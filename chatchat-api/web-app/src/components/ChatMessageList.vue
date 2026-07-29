@@ -110,19 +110,20 @@
           v-html="renderMarkdown(message.content, message)"
           @click="handleMarkdownClick"
         ></div>
-        <section
+        <details
           v-if="message.role === 'assistant' && !message.streaming && metadataTableCatalog(message).rows.length"
           class="metadata-catalog-section"
         >
-          <header>
-            <div>
-              <strong>工具命中的物理表</strong>
-              <small>
+          <summary class="metadata-catalog-summary">
+            <span class="metadata-catalog-summary-copy">
+              <span class="metadata-catalog-summary-title">工具命中的物理表</span>
+              <span class="metadata-catalog-summary-meta">
                 共命中 {{ metadataTableCatalog(message).totalMatched }} 张，当前展示 {{ metadataTableCatalog(message).rows.length }} 张
                 <template v-if="metadataTableCatalog(message).catalogTruncated">，结果已截断</template>
-              </small>
-            </div>
-          </header>
+              </span>
+            </span>
+            <span class="metadata-catalog-summary-chevron" aria-hidden="true"></span>
+          </summary>
           <div class="metadata-catalog-table-scroll">
             <table class="metadata-catalog-table">
               <thead>
@@ -147,7 +148,7 @@
               </tbody>
             </table>
           </div>
-        </section>
+        </details>
         <div
           v-if="message.role === 'assistant' && !message.streaming && metadataColumnSections(message).length"
           class="metadata-column-sections"

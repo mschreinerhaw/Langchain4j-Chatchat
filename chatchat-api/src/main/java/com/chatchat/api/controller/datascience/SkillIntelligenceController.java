@@ -42,8 +42,8 @@ public class SkillIntelligenceController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "agentId required for scoped skill authorization");
         if (!authorization.canAccessAgent(user.id(), body.agentId()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Agent is not authorized");
-        String engine = body.engine() == null || body.engine().isBlank() ? "GOOGLE_ADK_NATIVE" : body.engine().toUpperCase(Locale.ROOT);
-        if (!Set.of("GOOGLE_ADK_NATIVE", "LANGCHAIN4J", "OPENAI_COMPATIBLE").contains(engine))
+        String engine = body.engine() == null || body.engine().isBlank() ? "CLINE_NATIVE" : body.engine().toUpperCase(Locale.ROOT);
+        if (!Set.of("CLINE_NATIVE", "GOOGLE_ADK_NATIVE", "LANGCHAIN4J", "OPENAI_COMPATIBLE").contains(engine))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Analysis engine is not registered");
         String model = agents.resolve(body.agentId()).modelName();
         if (model == null || model.isBlank())

@@ -39,7 +39,7 @@ public class SkillDataAnalysisController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Supply at most 32 bounded scalar business inputs");
         var identity = new SkillRoleContext(user.tenantId(), user.id(), user.roleIds(), List.of(), Map.of());
         return ApiResponse.success(runtime.execute(new SkillExecutionRequest(body.query(), identity,
-            List.of(skillId), 1, "LANGCHAIN4J", Map.of("workflowId", body.workflowId(), "workflowType", "DATA_ANALYSIS",
+            List.of(skillId), 1, "CLINE_NATIVE", Map.of("workflowId", body.workflowId(), "workflowType", "DATA_ANALYSIS",
                 "dataContractsRequired", true),
             Map.of(SkillDataAcquisition.INPUTS, inputs, "modelName", body.modelName() == null ? "" : body.modelName(),
                 "maxSteps", 4, "maxToolCalls", 1, "timeoutMs", 60000L))));

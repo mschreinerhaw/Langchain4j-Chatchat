@@ -60,7 +60,7 @@ export default {
     busy: false, error: "", message: "", skills: [], builtinSkills: [], builtinDetail: null, categories: [],
     builtinCategorySelected: false,
     publishOpen: false, publishLoading: false, publishError: "", publishTarget: null,
-    publishEngines: [], publishBinding: { engine: "GOOGLE_ADK_NATIVE" },
+    publishEngines: [], publishBinding: { engine: "CLINE_NATIVE" },
     quota: { maximum: 5, published: 0, remaining: 5, source: "DEFAULT", limited: true, licenseValid: true },
     filters: { keyword: "", category: "", status: "", page: 0, pageSize: 12 },
     total: 0, skillCount: 0, totalPages: 0, editorOpen: false, importOpen: false, form: emptyForm(),
@@ -114,14 +114,18 @@ export default {
     compilationLabel(skill) { return skill.runtimeCompilationEnabled === false ? "系统编译关闭" : ({ SUCCEEDED: "系统编译成功", FAILED: "系统编译失败", DISABLED: "待系统编译" })[skill.compilationStatus] || "沿用原编译行为"; },
     changeImportKind() { this.importCompilationEnabled = this.importSkillKind === "RUNTIME"; this.importFiles = []; this.importDirectory = false; },
     chooseDirectory(event) { this.importFiles = [...(event.target.files || [])]; this.importMessage = ""; },
-    engineLabel(engine) { return ({ GOOGLE_ADK_NATIVE: "Google ADK（原生 Skills）", LANGCHAIN4J: "LangChain4j", OPENAI_COMPATIBLE: "OpenAI 兼容运行时" })[engine] || engine; },
+    engineLabel(engine) { return ({ CLINE_NATIVE: "Cline", GOOGLE_ADK_NATIVE: "Google ADK（原生 Skills）", LANGCHAIN4J: "LangChain4j", OPENAI_COMPATIBLE: "OpenAI 兼容运行时" })[engine] || engine; },
     async openPublish(skill) {
       this.publishTarget = skill; this.publishOpen = true; this.publishLoading = true; this.publishError = "";
       this.publishEngines = [];
-      this.publishBinding = { engine: skill.executionEngine || "GOOGLE_ADK_NATIVE" };
+      this.publishBinding = { engine: "CLINE_NATIVE" };
       try {
         const options = await fetchSkillPublicationOptions();
         this.publishEngines = options.engines || [];
+        if (this.publishEngines.length) {
+          this.publishBinding.engine = this.publishEngines.includes(skill.executionEngine)
+            ? skill.executionEngine : this.publishEngines[0];
+        }
       } catch (error) { this.publishError = error?.message || "加载发布配置失败，请重试"; }
       finally { this.publishLoading = false; }
     },

@@ -100,7 +100,7 @@ public class SkillCompositionController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Supply bounded scalar business inputs");
         try {
             return new SkillCompositionRequest(body.query(),identity(user),body.capabilities(),body.skillIds(),body.workflowIds(),
-                inputs,"LANGCHAIN4J",Map.of("modelName",body.modelName()==null ? "" : body.modelName(),
+                inputs,"CLINE_NATIVE",Map.of("modelName",body.modelName()==null ? "" : body.modelName(),
                 "maxSteps",4,"maxToolCalls",0,"timeoutMs",60000L),body.maxSkills()==null ? 4 : body.maxSkills());
         } catch(IllegalArgumentException invalid){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,invalid.getMessage());}
     }

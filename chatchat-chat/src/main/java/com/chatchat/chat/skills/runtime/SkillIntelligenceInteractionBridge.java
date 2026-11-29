@@ -36,8 +36,8 @@ public class SkillIntelligenceInteractionBridge {
         return enabled(request, agent, roles) && !candidates(request, agent, roles).isEmpty();
     }
     public InteractionResponse execute(InteractionRequest request, InteractionContext context, SkillDefinition agent, List<String> roles) {
-        String engine = String.valueOf(agent.workflowConfig().getOrDefault("skillIntelligenceEngine", "LANGCHAIN4J")).trim().toUpperCase(Locale.ROOT);
-        if (!Set.of("GOOGLE_ADK_NATIVE", "LANGCHAIN4J", "OPENAI_COMPATIBLE").contains(engine))
+        String engine = String.valueOf(agent.workflowConfig().getOrDefault("skillIntelligenceEngine", "CLINE_NATIVE")).trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("CLINE_NATIVE", "GOOGLE_ADK_NATIVE", "LANGCHAIN4J", "OPENAI_COMPATIBLE").contains(engine))
             throw new IllegalArgumentException("Skill Intelligence engine is not registered");
         String model = agent.modelName() == null || agent.modelName().isBlank() ? request.getModelName() : agent.modelName();
         if (model == null || model.isBlank()) throw new IllegalArgumentException("Analysis model is required");

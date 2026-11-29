@@ -48,17 +48,17 @@ public class DomainSkillService implements DomainSkillRuntimePort, SkillSource {
     /** modelName is retained only for old API clients; execution inherits the invoking Agent model. */
     public record PublicationBinding(String engine, String modelName) {}
     public Map<String, Object> publicationOptions() {
-        return Map.of("engines", List.of("GOOGLE_ADK_NATIVE", "LANGCHAIN4J", "OPENAI_COMPATIBLE"),
+        return Map.of("engines", List.of("CLINE_NATIVE"),
             "modelSource", "AGENT");
     }
     @Transactional
     public synchronized DomainSkillEntity publish(String tenantId, String id, PublicationBinding binding) {
         if (binding == null) return publish(tenantId, id);
         String engine = text(binding.engine()).toUpperCase(java.util.Locale.ROOT);
-        if (!Set.of("GOOGLE_ADK_NATIVE", "LANGCHAIN4J", "OPENAI_COMPATIBLE").contains(engine))
+        if (!Set.of("CLINE_NATIVE", "GOOGLE_ADK_NATIVE", "LANGCHAIN4J", "OPENAI_COMPATIBLE").contains(engine))
             throw new IllegalArgumentException("请选择已支持的技能执行引擎");
         var skill = owned(id, tenantId);
-        skill.setExecutionEngine(engine); skill.setExecutionModel(null);
+        skill.setExecutionEngine("CLINE_NATIVE"); skill.setExecutionModel(null);
         return publish(tenantId, id);
     }
     static final int DEFAULT_PUBLICATION_LIMIT = 5;

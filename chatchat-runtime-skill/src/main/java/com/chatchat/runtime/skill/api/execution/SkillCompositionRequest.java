@@ -16,7 +16,7 @@ public record SkillCompositionRequest(String query, SkillRoleContext identity, L
         workflowIds = workflowIds == null ? Map.of() : Map.copyOf(workflowIds);
         inputs = inputs == null ? Map.of() : Map.copyOf(inputs);
         attributes = attributes == null ? Map.of() : Map.copyOf(attributes);
-        engine = engine == null || engine.isBlank() ? "LANGCHAIN4J" : engine;
+        engine = engine == null || engine.isBlank() ? "CLINE_NATIVE" : engine;
         maxSkills = Math.max(1, Math.min(8, maxSkills));
     }
 }

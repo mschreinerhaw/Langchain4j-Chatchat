@@ -49,7 +49,7 @@ class DomainSkillServiceTest {
         var service = service(repository, entitlement, index);
         service.publish("tenant-a", "bound", new DomainSkillService.PublicationBinding("GOOGLE_ADK_NATIVE", "model-a"));
         verify(repository).saveAndFlush(skill);
-        assertThat(skill.getExecutionEngine()).isEqualTo("GOOGLE_ADK_NATIVE");
+        assertThat(skill.getExecutionEngine()).isEqualTo("CLINE_NATIVE");
         assertThat(skill.getExecutionModel()).isNull();
         assertThatThrownBy(() -> service.publish("tenant-a", "bound", new DomainSkillService.PublicationBinding("SPRING_AI", "model-a")))
             .isInstanceOf(IllegalArgumentException.class);

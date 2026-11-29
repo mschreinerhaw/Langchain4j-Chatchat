@@ -15,23 +15,23 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
-/** Executes the local LangChain4j runtime under the resolved database scope. */
+/** Dispatches the scoped Skill through the Runtime entry whose business planner is Cline. */
 @Component
 public class LangChain4jSkillRuntimeAdapter implements AgentRuntimeAdapter {
     private final AgentRuntime runtime;
 
     public LangChain4jSkillRuntimeAdapter(AgentRuntime runtime) { this.runtime = runtime; }
 
-    @Override public String adapterId() { return "langchain4j-agent-runtime"; }
+    @Override public String adapterId() { return "cline-agent-runtime"; }
     @Override public int priority() { return 100; }
     @Override public boolean supportsAcquiredData() { return true; }
     @Override public boolean supports(String engine) {
         String value = engine == null ? "" : engine.trim().toUpperCase(Locale.ROOT);
-        return "LANGCHAIN4J".equals(value);
+        return java.util.Set.of("CLINE_NATIVE", "LANGCHAIN4J", "GOOGLE_ADK_NATIVE").contains(value);
     }
 
     @Override public AgentRuntimeHealthResult health(AgentRuntimeHealthRequest request) {
-        return new AgentRuntimeHealthResult("READY", Map.of("adapterId", adapterId(), "engine", "LANGCHAIN4J"));
+        return new AgentRuntimeHealthResult("READY", Map.of("adapterId", adapterId(), "engine", "CLINE_NATIVE"));
     }
 
     @Override
@@ -71,7 +71,9 @@ public class LangChain4jSkillRuntimeAdapter implements AgentRuntimeAdapter {
                 return new RuntimeAgentExecutionResult("DATA_CONTEXT_INVALID", "", Map.of());
             }
         }
-        attributes.put("skillRuntimeEngine", request.engine());
+        attributes.put("skillRuntimeEngine", "CLINE_NATIVE");
+        if (request.roleContext().attributes().get("agentId") instanceof String agentId && !agentId.isBlank())
+            attributes.put("authorizationAgentId", agentId);
         if (request.workflow() != null) {
             attributes.put("workflowId", request.workflow().workflowId());
             attributes.put("workflowType", request.workflow().type().name());
@@ -91,7 +93,7 @@ public class LangChain4jSkillRuntimeAdapter implements AgentRuntimeAdapter {
             .boundDocumentIds(dataAnalysis ? java.util.List.of() : request.scope().documentIds())
             .boundDocumentTags(dataAnalysis ? java.util.List.of() : request.scope().knowledgeBaseIds())
             .maxSteps(maxSteps)
-            .maxToolCalls(dataAnalysis ? 0 : maxToolCalls)
+            .maxToolCalls(dataAnalysis ? Integer.valueOf(0) : maxToolCalls)
             .timeoutMs(timeoutMs == null ? 0L : timeoutMs)
             .attributes(attributes)
             .build());

@@ -43,7 +43,6 @@ REVIEW	chatchat-chat/src/main/java/com/chatchat/chat/skills/domain/adapter/Model
 REVIEW	chatchat-chat/src/main/java/com/chatchat/chat/skills/domain/adapter/ModelDrivenExternalSkillCompiler.java	compile	invoke:text	1
 REVIEW	chatchat-chat/src/main/java/com/chatchat/chat/skills/domain/planning/DomainSkillPlanningRouter.java	route	invoke:chat	1
 REVIEW	chatchat-chat/src/main/java/com/chatchat/chat/skills/domain/planning/DomainSkillPlanningRouter.java	route	invoke:text	1
-REVIEW	chatchat-chat/src/main/java/com/chatchat/chat/skills/runtime/GoogleAdkSkillRuntimeAdapter.java	execute	invoke:runAsync	1
 REVIEW	chatchat-chat/src/main/java/com/chatchat/chat/skills/runtime/ModelSkillIntentPlanner.java	infer	invoke:chat	1
 REVIEW	chatchat-chat/src/main/java/com/chatchat/chat/skills/runtime/ModelSkillIntentPlanner.java	infer	invoke:text	1
 REVIEW	chatchat-chat/src/main/java/com/chatchat/chat/task/learning/AgentLearningService.java	analyze	invoke:chat	1

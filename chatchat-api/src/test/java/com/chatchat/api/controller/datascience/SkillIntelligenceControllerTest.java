@@ -45,7 +45,7 @@ class SkillIntelligenceControllerTest {
         var capture = ArgumentCaptor.forClass(SkillCompositionRequest.class); verify(intelligence).plan(capture.capture());
         assertThat(capture.getValue().identity().tenantId()).isEqualTo("tenant");
         assertThat(capture.getValue().identity().attributes()).containsEntry("agentId", "agent");
-        assertThat(capture.getValue().engine()).isEqualTo("GOOGLE_ADK_NATIVE");
+        assertThat(capture.getValue().engine()).isEqualTo("CLINE_NATIVE");
         assertThat(capture.getValue().attributes()).doesNotContainKey("skillDataResults");
         assertThat(capture.getValue().attributes()).containsEntry("modelName", "agent-model");
     }

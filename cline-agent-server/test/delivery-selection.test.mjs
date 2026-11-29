@@ -4,7 +4,23 @@ import {mkdtemp,mkdir,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {buildDeliveryManifest,discoverAnalysisDelivery,discoverContractDelivery,readDeliverySelection} from '../src/delivery-manifest.mjs';
-import {isNativeAnalysis,signContract,verifyContract} from '../src/task-contract.mjs';
+import {isNativeAnalysis,restrictPlanningModelTools,signContract,verifyContract} from '../src/task-contract.mjs';
+
+test('planning advertises only signed tool capabilities in both model protocols',()=>{
+ const contract={nativeTaskKind:'INTERPRETATION_PLANNING',toolPermissions:['read_files','editor','skills','submit_and_exit']};
+ const chat=name=>({type:'function',function:{name}});
+ const response=name=>({type:'function',name});
+ const tools=[chat('read_files'),chat('run_commands'),response('skills'),response('editor'),
+  response('submit_and_exit'),response('runtime__workspace_metadata'),{type:'web_search'}];
+ const request={tools,tool_choice:chat('run_commands')};
+ restrictPlanningModelTools(contract,request);
+ assert.deepEqual(request.tools,[tools[0],tools[2],tools[3],tools[4]]);
+ assert.equal(request.tool_choice,'auto');
+ const generic={tools,tool_choice:chat('run_commands')};
+ restrictPlanningModelTools({nativeTaskKind:'GENERIC'},generic);
+ assert.equal(generic.tools,tools);
+ assert.deepEqual(generic.tool_choice,chat('run_commands'));
+});
 
 test('the Agent declares dynamic deliverables; Markdown repair notes are auxiliary',async()=>{
  const root=await mkdtemp(join(tmpdir(),'cline-selection-'));

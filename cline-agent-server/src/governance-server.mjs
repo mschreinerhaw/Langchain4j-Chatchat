@@ -6,7 +6,7 @@ import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
-import {isNativeAnalysis,isInterpretationPlanning,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline} from './task-contract.mjs';
+import {isNativeAnalysis,isInterpretationPlanning,restrictPlanningModelTools,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline} from './task-contract.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
 import {Journal} from './journal.mjs';
@@ -204,6 +204,7 @@ async function broker(r,path){
      return send(res,status,{error:{code,message:'Model service requires administrator action before retry.'}});
     }
     url=profile.baseUrl.replace('{sessionId}',r.contract.sessionId).replace(/\/$/,'')+req.url.slice('/model/v1'.length);headers={'Authorization':'Bearer '+profile.apiKey,'content-type':'application/json'};
+    restrictPlanningModelTools(r.contract,requestBody);
     applyPublishedModelLimit(requestBody,profile,req.url.endsWith('/responses'));
     applyPublishedReasoning(requestBody,profile,req.url.endsWith('/responses'));
     admitStudioModel(r,requestBody,req.url.endsWith('/responses'));

@@ -18,6 +18,14 @@ export function publishedTemplatePermission(contract,tenant,tool){
 }
 export const isNativeAnalysis=c=>c.nativeTaskKind===undefined?!!c.analysisMetadataPath:c.nativeTaskKind==='DATA_ANALYSIS';
 export const isInterpretationPlanning=c=>c.nativeTaskKind==='INTERPRETATION_PLANNING';
+export function restrictPlanningModelTools(contract,request){
+ if(!isInterpretationPlanning(contract)||!Array.isArray(request.tools))return;
+ const allowed=new Set(contract.toolPermissions);
+ const functionName=tool=>tool?.type==='function'?(tool.function?.name??tool.name):undefined;
+ request.tools=request.tools.filter(tool=>allowed.has(functionName(tool)));
+ if(typeof request.tool_choice==='object'&&request.tool_choice!==null&&!allowed.has(functionName(request.tool_choice)))
+  request.tool_choice='auto';
+}
 export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={}){
  const fail=()=>{throw Object.assign(Error('Invalid or expired task identity'),{status:401});};
  if(typeof token!=='string'||token.length>16384)return fail();

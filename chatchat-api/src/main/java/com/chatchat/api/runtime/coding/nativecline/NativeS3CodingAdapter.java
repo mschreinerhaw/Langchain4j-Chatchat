@@ -284,7 +284,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     if(recoverStartup(run,activeBinding,remote))continue;
                     return;
                 }
-                poll(run,"core");poll(run,"provider");
+                if(!pollWhileActive(run)){
+                    if(!outcome(run).status().terminal())stop(run,false,"Task stopped by Runtime");
+                    return;
+                }
                 if(remote.path("native").hasNonNull("sessionId")&&remote.path("native").hasNonNull("epoch")){
                     var currentBinding=state(run,BINDING);var nativeState=remote.path("native");
                     if(currentBinding.hasNonNull("receiptSessionId")&&(!currentBinding.path("receiptSessionId").equals(nativeState.path("sessionId"))||!currentBinding.path("receiptEpoch").equals(nativeState.path("epoch"))))throw new IllegalStateException("Native receipt Session changed without execution recovery");
@@ -564,12 +567,21 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             +"When the analysis and required deliverables are ready, invoke native completion. Runtime discovers files, validates the result, seals the inventory and verifies uploaded objects.";
     }
     private long cursor(Run r,String channel){var n=state(r,"native-s3:read:"+channel);return n==null?0:n.path("sequence").asLong();}
-    private void poll(Run r,String channel){
+    private boolean pollWhileActive(Run r){
+        return poll(r,"core",true)&&poll(r,"provider",true)&&!stopRequested(r);
+    }
+    private boolean stopRequested(Run r){
+        var current=outcome(r);
+        return current.status().terminal()||current.executionControl().stopReason()!=null;
+    }
+    private boolean poll(Run r,String channel,boolean yieldOnStop){
+        if(yieldOnStop&&stopRequested(r))return false;
         maintainLease(r);
         var b=state(r,BINDING);long after=cursor(r,channel);for(int page=0;page<16;page++){
+            if(yieldOnStop&&stopRequested(r))return false;
             maintainLease(r);
             var response=channel.equals("core")?client(r).observations(b.path("grant").asText(),b.path("sessionId").asText(),after,128):client(r).receipts(b.path("grant").asText(),b.path("sessionId").asText(),after,128);
-            var events=response.path("events");if(events.isEmpty())return;
+            var events=response.path("events");if(events.isEmpty())return true;
             var unprojected=json.createArrayNode();
             for(var event:events){
                 String type=event.path("eventType").asText();
@@ -577,14 +589,17 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     unprojected.add(event);
                     continue;
                 }
+                if(yieldOnStop&&stopRequested(r))return false;
                 maintainLease(r);
                 observe(r,channel,event);
             }
+            if(yieldOnStop&&stopRequested(r))return false;
             if(!unprojected.isEmpty())evidence.archive(r.c,channel+"-events","native-"+channel+"-events.json",
                 evidence.bytes(Map.of("events",unprojected,"nextEventId",response.path("nextEventId"))));
             maintainLease(r);
-            after=response.path("nextEventId").asLong();if(outcome(r).executionControl().stopReason()==null)save(r,"native-s3:read:"+channel,Map.of("sequence",after));if(!response.path("hasMore").asBoolean())return;
+            after=response.path("nextEventId").asLong();if(outcome(r).executionControl().stopReason()==null)save(r,"native-s3:read:"+channel,Map.of("sequence",after));if(!response.path("hasMore").asBoolean())return true;
         }
+        return true;
     }
     private void observe(Run r,String channel,JsonNode event){
         String type=event.path("eventType").asText();var rawAsset=evidence.archive(r.c,channel+"-event-"+event.path("eventId").asText(),"native-"+channel+"-receipt.json",evidence.bytes(event)).id();JsonNode p=channel.equals("provider")?event:event.path("payload");
@@ -719,7 +734,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             catch(NativeS3NodeClient.NodeException rejected){if(rejected.status()>=500)return false;throw rejected;}
         }
         // Drain genuine receipts after seal; no synthetic final tool events.
-        poll(r,"core");poll(r,"provider");remote=client(r).status(grant,session);
+        if(!pollWhileActive(r)){
+            if(!outcome(r).status().terminal())stop(r,false,"Task stopped during delivery");
+            return true;
+        }
+        remote=client(r).status(grant,session);
         if(!remote.path("stopProof").path("running").isBoolean()||remote.path("stopProof").path("running").asBoolean(true))throw new IllegalStateException("Native Executor stop not confirmed");
         String stopRef=stopReference(r,remote);reconcile(r,stopRef);
         ws=workspace.get(r.c.scope(),r.c.taskId());JsonNode upload=remote.path("uploadReceipt");
@@ -1003,7 +1022,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(stopped.executionControl().stopReason()!=null){
             tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,stopped.revision(),startupFailure(r));return;
         }
-        try{poll(r,"provider");poll(r,"core");}catch(RuntimeException unavailable){
+        try{poll(r,"provider",false);poll(r,"core",false);}catch(RuntimeException unavailable){
             try{evidence.archive(r.c,"stop-telemetry-unavailable","stop-telemetry-unavailable.json",
                 evidence.bytes(Map.of("workerStopVerified",true,"telemetryAvailable",false)));}
             catch(RuntimeException archiveUnavailable){/* The verified stop proof is already durable. */}

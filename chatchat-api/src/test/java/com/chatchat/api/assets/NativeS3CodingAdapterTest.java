@@ -37,6 +37,7 @@ class NativeS3CodingAdapterTest {
     ThreadPoolTaskScheduler scheduler;HttpServer http;
     JsonNode grant,manifest;boolean created,messaged,sealed;final AtomicInteger messageCalls=new AtomicInteger();
     volatile boolean blockStatus;
+    boolean cancellationBacklog;
     boolean dropBeforeAccept,dropAfterAccept;
     int previewRejections;
     boolean repairSchema;
@@ -450,6 +451,28 @@ class NativeS3CodingAdapterTest {
         assertThat(receipt.get("analysisEvents")).asList().isNotEmpty();assertThat(receipt.get("status")).isEqualTo("CANCELLED");
         assertThat(receipt).doesNotContainKey("dataSupplyEvidence");
     }
+    @Test void cancellationYieldsBetweenEventsInAnActiveObservationPage()throws Exception{
+        cancellationBacklog=true;
+        var firstObservation=new java.util.concurrent.CountDownLatch(1);
+        var releaseObservation=new java.util.concurrent.CountDownLatch(1);
+        doAnswer(call->{
+            firstObservation.countDown();
+            assertThat(releaseObservation.await(10,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            return call.callRealMethod();
+        }).when(nativeEvidence).archive(any(),eq("core-event-1"),anyString(),any(byte[].class));
+        String file=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes()).id();
+        var facade=new NativeCodingTasks(capture,adapter,settings,identity,fixture.assets,null,tasks);
+        var submitted=authorized(()->facade.submit(fixture.scope,"cancel-backlog",List.of(file),"Analyze input","published-model",List.of("RESULT"),Map.of()));
+        try{
+            assertThat(firstObservation.await(10,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            authorized(()->facade.cancel(fixture.scope,submitted.taskId()));
+        }finally{releaseObservation.countDown();}
+        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        var result=authorized(()->facade.await(fixture.scope,submitted.taskId(),()->System.nanoTime()>deadline));
+        assertThat(result.get("status")).isEqualTo("CANCELLED");
+        assertThat(authorized(()->tasks.get(fixture.scope,submitted.taskId())).executionControl().executorStopped()).isTrue();
+        verify(nativeEvidence,never()).archive(any(),eq("core-event-2"),anyString(),any(byte[].class));
+    }
     @Test void liveNodeWithoutStopProofFallsBackToIndependentExecutor()throws Exception{
         asynchronousStop=true;
         loseLiveStopProof=true;
@@ -554,6 +577,11 @@ class NativeS3CodingAdapterTest {
                 reply(exchange,200,liveStopLost||failAfterDispatch&&messaged?Map.of("workerState","RECOVERABLE"):state());return;
             }
             if(path.endsWith("/observations")||path.endsWith("/receipts")){
+                if(cancellationBacklog&&messaged&&!sealed&&path.endsWith("/observations")){
+                    var events=List.of(Map.of("eventId",1,"eventType","permission.requested"),
+                        Map.of("eventId",2,"eventType","permission.resolved"));
+                    reply(exchange,200,Map.of("events",events,"nextEventId",2,"hasMore",false));return;
+                }
                 if(sealed&&missingStoppedTelemetry){reply(exchange,410,Map.of("code","HISTORICAL_TELEMETRY_UNAVAILABLE"));return;}
                 if(path.endsWith("/receipts")&&grant.path("taskId").asText().equals("native-stopped-without-replay")&&recoveryStops.get()>0
                         &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){

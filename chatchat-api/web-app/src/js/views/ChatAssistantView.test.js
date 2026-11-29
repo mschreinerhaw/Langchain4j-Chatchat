@@ -21,6 +21,32 @@ describe('Zhice contextual question suggestions',()=>{
 });
 
 describe('task completion reconciles with the backend lifecycle', () => {
+  it('closes nested execution steps before saving a manually stopped conversation', async () => {
+    apiRequest.mockResolvedValue({ status: 'KILLED' });
+    const assistant = {
+      role: 'assistant', content: 'Partial result', streaming: false, status: 'running',
+      steps: [{ status: 'active', children: [{ status: 'waiting' }, { status: 'done' }] }]
+    };
+    const run = { taskId: 'task', question: 'question', messages: [assistant] };
+    const ctx = {
+      activeRunContext: run, effectiveTenantId: () => 'tenant', isActiveRun: () => true,
+      markContextCancelled: ChatAssistantView.methods.markContextCancelled,
+      emitActiveConversationSnapshot: vi.fn(), saveHistory: vi.fn(), removeRunContext: vi.fn(),
+      cancelMcpConfirmation: vi.fn(), scrollMessages: vi.fn()
+    };
+
+    await ChatAssistantView.methods.killActiveRun.call(ctx);
+
+    expect(apiRequest).toHaveBeenCalledWith('/agent/tasks/runtime/tasks/task/kill?tenantId=tenant', { method: 'POST' });
+    expect(ctx.saveHistory).toHaveBeenCalledWith('question', 'cancelled', run);
+    expect(assistant).toMatchObject({
+      content: 'Partial result', executionTerminal: true, streaming: false, status: 'cancelled',
+      steps: [{ status: 'cancelled', children: [{ status: 'cancelled' }, { status: 'done' }] }]
+    });
+    expect(ctx.messages).toEqual([assistant]);
+    expect(ctx.conversationStatus).toBe('cancelled');
+  });
+
   it('keeps streaming after a failed round and a result while the task is repairing, then accepts final success', async () => {
     let handlers;
     streamAgentTaskEvents.mockImplementation((_id, _filters, value) => {handlers=value;return Promise.resolve();});

@@ -2926,14 +2926,10 @@ export default {
     },
     markContextCancelled(context, message) {
       const lastAssistantMessage = [...context.messages].reverse()
-        .find((item) => item.role === "assistant" && (item.streaming || item.status === "waiting" || item.status === "streaming"));
+        .find((item) => item.role === "assistant" && (item.streaming || ["waiting", "running", "streaming"].includes(item.status)));
       if (lastAssistantMessage) {
-        lastAssistantMessage.streaming = false;
-        lastAssistantMessage.status = "cancelled";
+        Object.assign(lastAssistantMessage, finalizeExecutionUi(lastAssistantMessage, "cancelled"));
         lastAssistantMessage.content = lastAssistantMessage.content || message;
-        lastAssistantMessage.steps = (lastAssistantMessage.steps || []).map((step) =>
-          step.status === "active" ? { ...step, status: "cancelled" } : step
-        );
       } else {
         context.messages.push(this.createAssistantMessage({
           content: message,
@@ -4170,20 +4166,7 @@ export default {
       try {
         await killRuntimeTask(taskId, this.effectiveTenantId());
         const targetContext = runContext || this.createRunContext(this.pendingMcpRequest?.query || "");
-        const lastAssistantMessage = [...targetContext.messages].reverse()
-          .find((message) => message.role === "assistant" && (message.streaming || message.status === "waiting"));
-        if (lastAssistantMessage) {
-          lastAssistantMessage.streaming = false;
-          lastAssistantMessage.status = "cancelled";
-          lastAssistantMessage.content = lastAssistantMessage.content || "当前会话已停止。";
-        } else {
-          targetContext.messages.push(this.createAssistantMessage({
-            content: "当前会话已停止。",
-            streaming: false,
-            status: "cancelled"
-          }));
-        }
-        targetContext.status = "cancelled";
+        this.markContextCancelled(targetContext, "当前会话已停止。");
         if (this.isActiveRun(targetContext) || !runContext || targetContext.historyId === this.historyId) {
           this.messages = targetContext.messages;
           this.conversationStatus = "cancelled";

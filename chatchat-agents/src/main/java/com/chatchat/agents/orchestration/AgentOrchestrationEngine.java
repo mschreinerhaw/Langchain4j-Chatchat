@@ -1,6 +1,7 @@
 package com.chatchat.agents.orchestration;
 
 import com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort;
+import com.chatchat.agents.orchestration.planning.validation.PlanValidationFeedback;
 
 import com.chatchat.agents.orchestration.analysis.graph.InterpretationAnalysisGraph;
 
@@ -304,7 +305,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     }
 
     /** Read-only Native preview review. Admission still revalidates with the live request context. */
-    public List<String> reviewInterpretationPlanEnhancement(String candidate, com.fasterxml.jackson.databind.JsonNode context) {
+    public PlanValidationFeedback reviewInterpretationPlanEnhancement(String candidate, com.fasterxml.jackson.databind.JsonNode context) {
         return agentPlanner.reviewEnhancementCandidate(candidate, context);
     }
 

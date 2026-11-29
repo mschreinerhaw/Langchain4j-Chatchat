@@ -46,8 +46,11 @@ class InterpretationPlanEnhancementTest {
             assertThat(request.context().path("initialOutput").asText()).isEqualTo("invalid JSON");
             assertThat(request.context().path("schema").path("required").isArray()).isTrue();
             assertThat(request.maxTokens()).isBetween(1L, 80000L);
-            assertThat(planner.reviewEnhancementCandidate(VALID_PLAN, request.context())).isEmpty();
-            assertThat(planner.reviewEnhancementCandidate("{}", request.context())).isNotEmpty();
+            assertThat(planner.reviewEnhancementCandidate(VALID_PLAN, request.context()).status()).isEqualTo("PASSED");
+            var rejected = planner.reviewEnhancementCandidate("{}", request.context());
+            assertThat(rejected.status()).isEqualTo("REJECTED");
+            assertThat(rejected.contractVersion()).isEqualTo("1.0");
+            assertThat(rejected.issues()).anySatisfy(issue -> assertThat(issue.field()).isEqualTo("$"));
             return new InterpretationPlanEnhancementPort.Result("DELIVERED","native-test","digest",VALID_PLAN,2,4000);
         });
         var result = planner.plan(request("invalid JSON", false));

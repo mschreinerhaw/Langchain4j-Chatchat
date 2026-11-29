@@ -1,8 +1,6 @@
 package com.chatchat.chat.interaction.service;
 
 import com.chatchat.agents.evidence.answer.EvidenceAnswer;
-import com.chatchat.agents.orchestration.model.DirectModelInvocation;
-import com.chatchat.common.kernel.KernelDataScope;
 
 import com.chatchat.chat.conversation.model.Conversation;
 import com.chatchat.chat.conversation.model.ConversationSummary;
@@ -11,9 +9,6 @@ import com.chatchat.chat.interaction.model.InteractionResponse;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chatchat.common.interaction.InteractionToolTrace;
-import dev.langchain4j.model.chat.ChatModel;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -27,20 +22,12 @@ import java.util.stream.Collectors;
 /**
  * Persistent conversation memory facade to support interaction orchestration.
  */
-@Slf4j
 @Service
 public class ConversationMemoryService {
 
     private final ConversationService conversationService;
     private final ObjectMapper objectMapper;
-    private final ObjectProvider<ChatModel> chatModelProvider;
     private final ConversationContextProperties properties;
-    private DirectModelInvocation directModels;
-
-    @Autowired(required = false)
-    void setDirectModels(DirectModelInvocation directModels) {
-        this.directModels = directModels;
-    }
     private final ConversationEvidenceLedgerBridge evidenceLedgerBridge =
         new ConversationEvidenceLedgerBridge();
 
@@ -52,16 +39,14 @@ public class ConversationMemoryService {
     @Autowired
     public ConversationMemoryService(ConversationService conversationService,
                                      ObjectMapper objectMapper,
-                                     ObjectProvider<ChatModel> chatModelProvider,
                                      ConversationContextProperties properties) {
         this.conversationService = conversationService;
         this.objectMapper = objectMapper;
-        this.chatModelProvider = chatModelProvider;
         this.properties = properties == null ? new ConversationContextProperties() : properties;
     }
 
     public ConversationMemoryService(ConversationService conversationService, ObjectMapper objectMapper) {
-        this(conversationService, objectMapper, null, new ConversationContextProperties());
+        this(conversationService, objectMapper, new ConversationContextProperties());
     }
 
     /**
@@ -262,7 +247,7 @@ public class ConversationMemoryService {
             : conversationService.latestSummary(tenantId, conversationId))
             .map(ConversationSummary::summary)
             .orElse("");
-        String summary = summarize(tenantId, conversationId, previousSummary, candidates);
+        String summary = compactHistory(previousSummary, candidates);
         if (summary == null || summary.isBlank()) {
             return;
         }
@@ -284,54 +269,7 @@ public class ConversationMemoryService {
         }
     }
 
-    private String summarize(String tenantId, String conversationId, String previousSummary, List<Conversation.Message> messages) {
-        if (directModels != null) {
-            var owner = conversationService.conversationOwner(tenantId, conversationId);
-            if (owner.isEmpty()) return fallbackSummary(previousSummary, messages);
-            try {
-                int configured = properties.getSummaryMaxChars();
-                int outputLimit = configured < 1 ? 1600 : Math.min(configured, 16_384);
-                String runId = java.util.UUID.randomUUID().toString();
-                var scope = new KernelDataScope(tenantId, owner.get(), runId, conversationId, runId, null, Map.of());
-                String response = directModels.text(scope, "conversation-summary", buildSummaryPrompt(previousSummary, messages), outputLimit);
-                return response == null || response.isBlank() ? fallbackSummary(previousSummary, messages) : response;
-            } catch (RuntimeException ex) {
-                log.debug("Conversation summary uses local fallback, cause={}", ex.getClass().getSimpleName());
-                return fallbackSummary(previousSummary, messages);
-            }
-        }
-        ChatModel chatModel = chatModelProvider == null ? null : chatModelProvider.getIfAvailable();
-        if (chatModel == null) {
-            return fallbackSummary(previousSummary, messages);
-        }
-        try {
-            return chatModel.chat(buildSummaryPrompt(previousSummary, messages));
-        } catch (Exception ex) {
-            log.warn("Failed to update conversation summary, using local fallback: {}", ex.getMessage());
-            return fallbackSummary(previousSummary, messages);
-        }
-    }
-
-    private String buildSummaryPrompt(String previousSummary, List<Conversation.Message> messages) {
-        StringBuilder builder = new StringBuilder();
-        builder.append("You maintain compressed conversation context for a multi-turn AI assistant.\n")
-            .append("Update the summary using the prior summary and the new transcript. ")
-            .append("Keep durable facts, user goals, constraints, unresolved tasks, decisions, and important tool/document findings. ")
-            .append("Do not copy the transcript verbatim. Return only the updated summary");
-        if (properties.getSummaryMaxChars() >= 0) {
-            builder.append(", within ")
-                .append(properties.getSummaryMaxChars())
-                .append(" characters");
-        }
-        builder.append(".\n\n");
-        if (previousSummary != null && !previousSummary.isBlank()) {
-            builder.append("Prior summary:\n").append(limit(previousSummary, properties.getSummaryMaxChars())).append("\n\n");
-        }
-        builder.append("New transcript:\n").append(formatMessages(messages, 900));
-        return builder.toString();
-    }
-
-    private String fallbackSummary(String previousSummary, List<Conversation.Message> messages) {
+    private String compactHistory(String previousSummary, List<Conversation.Message> messages) {
         List<String> lines = new ArrayList<>();
         if (previousSummary != null && !previousSummary.isBlank()) {
             int previousSummaryLimit = properties.getSummaryMaxChars() < 0
@@ -351,20 +289,6 @@ public class ConversationMemoryService {
             }
         }
         return limit(String.join("\n", lines), properties.getSummaryMaxChars());
-    }
-
-    private String formatMessages(List<Conversation.Message> messages, int contentLimit) {
-        if (messages == null || messages.isEmpty()) {
-            return "";
-        }
-        return messages.stream()
-            .filter(message -> message != null && message.getContent() != null && !message.getContent().isBlank())
-            .map(message -> {
-                String line = formatRole(message.getRole()) + ": " + limit(message.getContent().trim(), contentLimit);
-                String memory = memoryContextText(message.getMemoryContext());
-                return memory.isBlank() ? line : line + "\n  context: " + limit(memory, 420);
-            })
-            .collect(Collectors.joining("\n"));
     }
 
     private String formatRole(String role) {

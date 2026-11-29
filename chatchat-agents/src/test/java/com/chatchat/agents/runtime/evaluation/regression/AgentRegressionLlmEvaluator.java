@@ -3,11 +3,9 @@ package com.chatchat.agents.runtime.evaluation.regression;
 import com.chatchat.agents.protocol.ModelProtocolJson;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.model.chat.ChatModel;
-import org.springframework.stereotype.Component;
 
 import java.util.Map;
 
-@Component
 public class AgentRegressionLlmEvaluator {
 
     private final ObjectMapper objectMapper;

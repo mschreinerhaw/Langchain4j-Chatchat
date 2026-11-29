@@ -824,22 +824,35 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             binding.path("sessionId").asText(), preview, path);
         if (content.length!=size || !UserAssetService.hash(content).equals(artifact.path("sha256").asText()))
             throw new SecurityException("Native interpretation plan preview integrity check failed");
+        final JsonNode plan;
         try {
-            var plan = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            plan = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(content);
-            if (plan.isObject() && plan.has("version") && plan.path("intent").isObject()
-                    && plan.path("context").isObject() && plan.path("plan").path("steps").isArray()
-                    && plan.path("review").isObject()) {
-                var scope = run.c.scope();
-                var frozen = workspace.get(scope, run.c.taskId()).inputs().get(0);
-                var context = json.readTree(evidence.assets.readTask(scope, run.c.taskId(), frozen.assetId()));
-                var diagnostics = planReviewers.getObject().reviewInterpretationPlanEnhancement(plan.toString(), context);
-                return diagnostics.isEmpty() ? null : "RESULT validation failed. " + String.join(" | ", diagnostics);
-            }
         } catch (java.io.IOException invalid) {
-            return "RESULT validation failed. Write a single valid JSON object with unique keys.";
+            return planningFeedback("INVALID_JSON", "$", "Write a single JSON object with unique keys.");
         }
-        return "RESULT validation failed. Expected the Runtime InterpretationPlan shape from the frozen input.";
+        if (!plan.isObject() || !plan.has("version") || !plan.path("intent").isObject()
+                || !plan.path("context").isObject() || !plan.path("plan").path("steps").isArray()
+                || !plan.path("review").isObject()) {
+            return planningFeedback("PLAN_CONTRACT_INVALID", "$", "Use the Runtime InterpretationPlan shape in the frozen input.");
+        }
+        var scope = run.c.scope();
+        var frozen = workspace.get(scope, run.c.taskId()).inputs().get(0);
+        final JsonNode context;
+        try {
+            context = json.readTree(evidence.assets.readTask(scope, run.c.taskId(), frozen.assetId()));
+        } catch (java.io.IOException invalid) {
+            throw new IllegalStateException("Frozen planning context is unreadable", invalid);
+        }
+        var receipt = planReviewers.getObject().reviewInterpretationPlanEnhancement(plan.toString(), context);
+        if (!receipt.repairable() && "REJECTED".equals(receipt.status())) throw new SecurityException("Plan violates frozen tool authorization");
+        return "PASSED".equals(receipt.status()) ? null : "RESULT validation failed. " + json.valueToTree(receipt);
+    }
+
+    private String planningFeedback(String code, String field, String rule) {
+        var issue = new com.chatchat.agents.orchestration.planning.validation.PlanValidationFeedback.Issue(code, field, rule);
+        var receipt = com.chatchat.agents.orchestration.planning.validation.PlanValidationFeedback.rejected(true, List.of(issue));
+        return "RESULT validation failed. " + json.valueToTree(receipt);
     }
 
     static List<List<String>> repairCandidate(JsonNode artifacts,String rejection){

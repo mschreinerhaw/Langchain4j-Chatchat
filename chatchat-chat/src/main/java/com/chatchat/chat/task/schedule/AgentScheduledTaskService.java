@@ -875,13 +875,13 @@ public class AgentScheduledTaskService {
             var modelScope = new com.chatchat.common.kernel.KernelDataScope(entity.getTenantId(), entity.getUserId(),
                 null, null, run.getRunId(), null, Map.of());
             if (supportsContentProtocol(entity.getNotificationChannelType())) {
-                Map<String, Object> contentProtocol = notificationContentFormatter.format(modelScope, fixedAnswer);
+                Map<String, Object> contentProtocol = notificationContentFormatter.format(fixedAnswer);
                 payload.put("contentProtocol", contentProtocol);
                 // Compatibility for old MCP servers; protocol-aware servers ignore these two fields.
                 payload.put("title", contentProtocol.get("title"));
                 payload.put("content", fixedAnswer);
             } else if (isSmsChannel(entity.getNotificationChannelType())) {
-                payload.put("title", notificationContentFormatter.extractTitle(modelScope, fixedAnswer, 36));
+                payload.put("title", notificationContentFormatter.extractTitle(fixedAnswer, 36));
                 payload.put("content", smsBrief(entity.getName(), normalizedStatus));
             } else {
                 payload.put("title", "Agent调度完成：" + entity.getName());

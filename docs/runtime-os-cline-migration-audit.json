@@ -1,0 +1,143 @@
+{
+  "schemaVersion": "runtime-os.cline-migration-audit.v1",
+  "sourceBaseline": "1759f1333",
+  "assessment": "PARTIAL",
+  "method": {
+    "java": "JDK syntax-tree scan across main source of Maven modules, followed by manual examination of call chains. The selector scan is lexical and does not prove type reachability or absence of reflection or custom HTTP dispatch.",
+    "nodeAndPython": "Inspected model API patterns and existing Native broker and Gateway call paths. This inventory has no runtime coverage claim across all workers.",
+    "runtime": "Authenticated candidate task events, Native startup registry and model-forwarding receipts. The deployment tested the previous enhancement revision, not the unified target."
+  },
+  "inventoryBaseline": "chatchat-agents/src/test/resources/java-generation-baseline.tsv",
+  "generatedSourceLocations": "chatchat-agents/target/java-generation-inventory.tsv",
+  "migration": [
+    {
+      "area": "conversation memory",
+      "entry": "ConversationMemoryService.maybeRefreshSummary",
+      "status": "REMOVED_GENERATION",
+      "replacement": "Bounded history excerpts and existing evidence summaries, stored under the original tenant and conversation scope."
+    },
+    {
+      "area": "notification display",
+      "entry": "AgentScheduledTaskService.buildNotificationPayload / NotificationContentFormatter",
+      "status": "REMOVED_GENERATION",
+      "replacement": "Ordered Markdown line ranges and verbatim title extraction, with unchanged source bytes and SHA-256."
+    },
+    {
+      "area": "offline regression evaluation",
+      "entry": "AgentRegressionLlmEvaluator",
+      "status": "TEST_ONLY",
+      "replacement": "Removed the model evaluator from runtime Spring registration and packaging. Existing regression tests retain their test fixture."
+    },
+    {
+      "area": "interpretation plan preview",
+      "entry": "NativeS3CodingAdapter.validatePlanningDelivery / AgentPlanner.reviewEnhancementCandidate",
+      "status": "DETERMINISTIC_FEEDBACK",
+      "replacement": "Frozen owner-scoped context and existing plan validation supply versioned status, repairability and bounded field diagnostics."
+    },
+    {
+      "area": "formal workflow identification",
+      "entry": "AgentChatModeHandler ? InteractionWorkflowCoordinator ? ProblemAnalysisPlanner",
+      "status": "PENDING",
+      "contract": "Task classification or ProblemAnalysisPlan.",
+      "model": "Selected Agent or configured chat model.",
+      "frequency": "Classification or problem analysis operates before the governed execution when required by the entry route."
+    },
+    {
+      "area": "plan generation and repair",
+      "entry": "AgentOrchestrationEngine ? AgentPlanner ? InterpretationAnalysisSession / InterpretationPlanRewriter",
+      "status": "PENDING",
+      "contract": "InterpretationPlan and plan decisions.",
+      "model": "Run-selected model through metering and deadline adapters.",
+      "frequency": "One initial business plan when required, with additional model-driven replan on eligible execution failures. A separate test-oriented Java retry routine also ships in main source."
+    },
+    {
+      "area": "bindings, semantic verification, business analysis and answer synthesis",
+      "entry": "AgentOrchestrationEngine and AnalysisCoverageCoordinator ? plan step policies, ModelNativeAnalysisHarness, evidence review and final synthesis",
+      "status": "PENDING",
+      "contract": "Tool parameters, review decisions, evidence selections, findings, and final narrative.",
+      "model": "Run-selected model.",
+      "frequency": "Varies with DAG, evidence, datasets and finalization stages."
+    },
+    {
+      "area": "skill runtime",
+      "entry": "SkillIntelligenceController / SkillIntelligenceInteractionBridge ? agent runtime dispatcher ? GoogleAdkSkillRuntimeAdapter or LangChain4jSkillRuntimeAdapter",
+      "status": "PENDING",
+      "contract": "RuntimeAgentExecutionResult with skill application and output.",
+      "model": "Published model attached to the skill or task.",
+      "frequency": "ADK has its own session and may make up to six calls per invocation. The LangChain4j adapter invokes the Java orchestration runtime."
+    },
+    {
+      "area": "skill discovery and authoring",
+      "entry": "ModelSkillIntentPlanner, DomainSkillPlanningRouter, ModelDrivenExternalSkillCompiler, ModelDrivenKnowledgeSkillSynthesizer",
+      "status": "PENDING",
+      "contract": "Intent, Skill selections, and draft Skill materials.",
+      "model": "Resolved chat model or governed direct invocation."
+    },
+    {
+      "area": "scheduled delivery condition and feedback attribution",
+      "entry": "NotificationPolicyEvaluator.evaluate / AgentLearningService.analyze",
+      "status": "PENDING",
+      "contract": "Evidence-backed send decision and feedback attribution.",
+      "frequency": "Condition evaluation for eligible scheduled notifications and configured feedback attribution."
+    },
+    {
+      "area": "other generation",
+      "entry": "SqlStudioMetadataAssistant, ImageUnderstandingService, QuestionIdeaService, ModelQueryRefinementConfiguration, ModelCompatibilityBenchmark",
+      "status": "PENDING",
+      "contract": "SQL metadata decisions, image interpretation, question suggestions, generated retrieval queries and model probe results."
+    },
+    {
+      "area": "generation transports",
+      "entry": "ConfigurableChatModelFactory, QuotaGovernedDirectModelInvocation, DashScopeNativeChatModel and ClineRuntimeModelBridge",
+      "status": "PENDING",
+      "contract": "Provider request, response and quota receipts. ClineRuntimeModelBridge covers a Java transport invoked by Coding callers and requires separate retirement verification."
+    },
+    {
+      "area": "retrieval infrastructure",
+      "entry": "OpenSearchEmbeddingClient.embed / EvidenceReranker.rerank",
+      "status": "RETAIN",
+      "contract": "Embedding vector and evidence ordering. Generated query refinement is flagged separately."
+    },
+    {
+      "area": "Native and Gateway",
+      "entry": "cline-agent-server/src/governance-server.mjs / llm-compatibility-gateway/server/main.ts",
+      "status": "RETAIN_TRANSPORT",
+      "contract": "Signed Native request admission, provider forwarding and model settlement. Administrative probes remain a distinct surface."
+    }
+  ],
+  "releaseCheck": {
+    "ordinary": "JavaGenerationBoundaryTest prevents introducing or expanding tracked generation sites.",
+    "strict": "Add -Druntime.architecture.requireClineOnly=true to the same test invocation to reject all unresolved review-class sites.",
+    "javaDirectBusinessGenerationZero": "NOT_ACHIEVED",
+    "singleContinuousClineSession": "NOT_ACHIEVED",
+    "businessReports": {
+      "InnoDB": "NOT_VERIFIED",
+      "Docker": "NOT_VERIFIED",
+      "multiDataset": "NOT_VERIFIED"
+    }
+  },
+  "previousCandidate": {
+    "revision": "1759f1333",
+    "evidenceDirectory": "/mnt/disk01/validation-interpretation-plan.RTAB2AII",
+    "qwenFaultInjection": {
+      "taskId": "85ee94d5-1ee3-3277-b9e0-15c9f559a807",
+      "status": "FAILED",
+      "javaPlanningRequests": 1,
+      "nativePlanningModelRequests": 0,
+      "nativeStartupFailure": "worker_api_ready",
+      "independentRecoveryEndpoint": "NOT_CONFIGURED"
+    },
+    "deepseek": {
+      "taskId": "ad9ed24b-4185-3d9d-9a1d-c6eff75572e2",
+      "status": "PARTIAL",
+      "elapsedSeconds": 103.61,
+      "businessReportVerified": false
+    },
+    "productionPromotion": false
+  },
+  "sourceCounts": {
+    "reviewKeys": 53,
+    "reviewOccurrences": 60,
+    "configurationKeys": 2
+  }
+}

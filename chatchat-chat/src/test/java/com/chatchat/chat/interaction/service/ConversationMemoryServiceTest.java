@@ -9,10 +9,8 @@ import com.chatchat.chat.interaction.model.InteractionResponse;
 import com.chatchat.chat.interaction.model.InteractionSource;
 import com.chatchat.common.interaction.InteractionToolTrace;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -29,8 +27,7 @@ import static org.mockito.Mockito.when;
 
 class ConversationMemoryServiceTest {
     @Test void capturesModelContentProvenanceForSubsequentConversationReads() {
-        @SuppressWarnings("unchecked") ObjectProvider<ChatModel> models=mock(ObjectProvider.class);
-        var service=new ConversationMemoryService(mock(ConversationService.class),new ObjectMapper(),models,new ConversationContextProperties());
+        var service=new ConversationMemoryService(mock(ConversationService.class),new ObjectMapper(),new ConversationContextProperties());
         var declaration=Map.of("author","MODEL","type","FINAL");
         var response=InteractionResponse.builder().metadata(Map.of("agent",Map.of(
             "modelAnalysisProtocol","model_native_analysis.v2","modelOutput",declaration))).build();
@@ -41,8 +38,6 @@ class ConversationMemoryServiceTest {
     @Test
     void refreshSummaryKeepsRecentMessagesAndSavesCondensedContext() {
         ConversationService conversationService = mock(ConversationService.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<ChatModel> chatModelProvider = mock(ObjectProvider.class);
         ConversationContextProperties properties = new ConversationContextProperties();
         properties.setSummaryTriggerMessages(3);
         properties.setSummaryKeepRecentMessages(2);
@@ -50,11 +45,9 @@ class ConversationMemoryServiceTest {
         ConversationMemoryService memoryService = new ConversationMemoryService(
             conversationService,
             new ObjectMapper(),
-            chatModelProvider,
             properties
         );
 
-        when(chatModelProvider.getIfAvailable()).thenReturn(null);
         when(conversationService.latestSummary("conv-1")).thenReturn(Optional.empty());
         when(conversationService.summaryCandidates("conv-1", 2)).thenReturn(messages(3));
 
@@ -67,15 +60,12 @@ class ConversationMemoryServiceTest {
     @Test
     void refreshSummarySkipsWhenCandidateWindowIsBelowThreshold() {
         ConversationService conversationService = mock(ConversationService.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<ChatModel> chatModelProvider = mock(ObjectProvider.class);
         ConversationContextProperties properties = new ConversationContextProperties();
         properties.setSummaryTriggerMessages(4);
         properties.setSummaryKeepRecentMessages(2);
         ConversationMemoryService memoryService = new ConversationMemoryService(
             conversationService,
             new ObjectMapper(),
-            chatModelProvider,
             properties
         );
 
@@ -89,8 +79,6 @@ class ConversationMemoryServiceTest {
     @Test
     void refreshSummarySupportsUnlimitedSummaryMaxChars() {
         ConversationService conversationService = mock(ConversationService.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<ChatModel> chatModelProvider = mock(ObjectProvider.class);
         ConversationContextProperties properties = new ConversationContextProperties();
         properties.setSummaryTriggerMessages(2);
         properties.setSummaryKeepRecentMessages(1);
@@ -98,12 +86,10 @@ class ConversationMemoryServiceTest {
         ConversationMemoryService memoryService = new ConversationMemoryService(
             conversationService,
             new ObjectMapper(),
-            chatModelProvider,
             properties
         );
 
         String longPriorSummary = "prior-" + "x".repeat(900);
-        when(chatModelProvider.getIfAvailable()).thenReturn(null);
         when(conversationService.latestSummary("conv-1")).thenReturn(Optional.of(new ConversationSummary(
             "summary-1",
             "conv-1",
@@ -128,7 +114,6 @@ class ConversationMemoryServiceTest {
         ConversationMemoryService memoryService = new ConversationMemoryService(
             conversationService,
             new ObjectMapper(),
-            null,
             new ConversationContextProperties()
         );
 

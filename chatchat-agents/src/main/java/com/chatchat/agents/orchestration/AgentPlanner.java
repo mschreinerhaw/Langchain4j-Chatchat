@@ -1,6 +1,7 @@
 package com.chatchat.agents.orchestration;
 
 import com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort;
+import com.chatchat.agents.orchestration.planning.validation.PlanValidationFeedback;
 
 import com.chatchat.agents.orchestration.planning.validation.AgentPlanBudgetPolicy;
 import com.chatchat.agents.orchestration.planning.model.AgentDecision;
@@ -239,7 +240,7 @@ public class AgentPlanner implements AgentPlanningPort {
             : withEnhancementAudit(enhanced, "PLAN_ACCEPTED", result, elapsedMs);
     }
 
-    List<String> reviewEnhancementCandidate(String candidate, com.fasterxml.jackson.databind.JsonNode context) {
+    PlanValidationFeedback reviewEnhancementCandidate(String candidate, com.fasterxml.jackson.databind.JsonNode context) {
         if (!"interpretation-plan-enhancement.v1".equals(context.path("contractVersion").asText())) {
             throw new IllegalArgumentException("Unknown frozen planning context");
         }
@@ -255,21 +256,27 @@ public class AgentPlanner implements AgentPlanningPort {
             objectMapper.convertValue(context.path("workflow"), Object.class), null,
             objectMapper.convertValue(context.path("optionalTools"), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {}));
         var plan = parseDecision(candidate, validation);
-        if (plan == null) return List.of("Expected a valid InterpretationPlan JSON object.");
-        if (!plannerPlanInvalid(plan)) return List.of();
-        List<String> diagnostics = new ArrayList<>();
+        if (plan == null) return PlanValidationFeedback.rejected(true, List.of(
+            new PlanValidationFeedback.Issue("INVALID_JSON", "$", "Expected a valid InterpretationPlan JSON object.")));
+        if (!plannerPlanInvalid(plan)) return PlanValidationFeedback.passed();
+
+        boolean authorized = !"R5".equals(plannerFailureClass(plan));
+        List<PlanValidationFeedback.Issue> diagnostics = new ArrayList<>();
         if (plan.executionPlan().get("interpretationPlanIssues") instanceof List<?> issues) {
             for (Object issue : issues) {
                 if (issue instanceof Map<?, ?> details && "ERROR".equalsIgnoreCase(String.valueOf(details.get("severity")))) {
-                    diagnostics.add(details.get("path") + " - " + details.get("message"));
+                    diagnostics.add(new PlanValidationFeedback.Issue("PLAN_CONTRACT_INVALID",
+                        String.valueOf(details.get("path")), String.valueOf(details.get("message"))));
                 }
             }
         }
         if (plan.executionPlan().get("interpretationPlanRuntimeIssues") instanceof List<?> issues) {
-            issues.forEach(issue -> diagnostics.add(String.valueOf(issue)));
+            issues.forEach(issue -> diagnostics.add(new PlanValidationFeedback.Issue(
+                "PLAN_RUNTIME_CONSTRAINT", "$", String.valueOf(issue))));
         }
-        if (diagnostics.isEmpty()) return List.of("The proposal does not satisfy the Runtime InterpretationPlan contract.");
-        return diagnostics.stream().limit(8).map(issue -> issue.substring(0, Math.min(300, issue.length()))).toList();
+        if (diagnostics.isEmpty()) diagnostics.add(new PlanValidationFeedback.Issue(
+            "PLAN_CONTRACT_INVALID", "$", "The proposal does not satisfy the Runtime InterpretationPlan contract."));
+        return PlanValidationFeedback.rejected(authorized, diagnostics);
     }
 
     private AgentDecision withEnhancementAudit(AgentDecision decision, String status,

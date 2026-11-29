@@ -105,7 +105,7 @@ overallScore = retrieval * 0.3 + evidence * 0.5 + review * 0.2
 
 ## Optional LLM Evaluation
 
-`AgentRegressionLlmEvaluator` accepts the case, normalized observation, and deterministic result. It asks a model for auxiliary semantic scores only:
+`AgentRegressionLlmEvaluator` (test sources only) accepts the case, normalized observation, and deterministic result. It asks a model for auxiliary semantic scores only:
 
 ```json
 {

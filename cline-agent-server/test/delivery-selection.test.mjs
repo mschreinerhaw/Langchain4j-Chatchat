@@ -29,8 +29,13 @@ test('planning advertises only signed tool capabilities in both model protocols'
   response('submit_and_exit'),response('runtime__workspace_metadata'),{type:'web_search'}];
  const request={tools,tool_choice:chat('run_commands')};
  restrictPlanningModelTools(contract,request);
- assert.deepEqual(request.tools,[tools[0],tools[2],tools[3],tools[4]]);
+ assert.deepEqual(request.tools.slice(0,3),[tools[0],tools[2],tools[3]]);
+ assert.equal(request.tools[3].name,'submit_and_exit');
+ assert.match(request.tools[3].description,/No commands/);
  assert.equal(request.tool_choice,'auto');
+ const chatSubmission={tools:[chat('submit_and_exit')]};
+ restrictPlanningModelTools(contract,chatSubmission);
+ assert.match(chatSubmission.tools[0].function.description,/Runtime validation/);
  const generic={tools,tool_choice:chat('run_commands')};
  restrictPlanningModelTools({nativeTaskKind:'GENERIC'},generic);
  assert.equal(generic.tools,tools);

@@ -18,11 +18,16 @@ export function publishedTemplatePermission(contract,tenant,tool){
 }
 export const isNativeAnalysis=c=>c.nativeTaskKind===undefined?!!c.analysisMetadataPath:c.nativeTaskKind==='DATA_ANALYSIS';
 export const isInterpretationPlanning=c=>c.nativeTaskKind==='INTERPRETATION_PLANNING';
+const PLAN_SUBMIT_DESCRIPTION='Submit the saved interpretation plan for Runtime validation. Verify the plan file and JSON shape from the successful editor result. This is a plan-only task. No commands, tests, tool execution or business data are required before submission.';
 export function restrictPlanningModelTools(contract,request){
  if(!isInterpretationPlanning(contract)||!Array.isArray(request.tools))return;
  const allowed=new Set(contract.toolPermissions);
  const functionName=tool=>tool?.type==='function'?(tool.function?.name??tool.name):undefined;
- request.tools=request.tools.filter(tool=>allowed.has(functionName(tool)));
+ request.tools=request.tools.filter(tool=>allowed.has(functionName(tool))).map(tool=>{
+  if(functionName(tool)!=='submit_and_exit')return tool;
+  return tool.function?{...tool,function:{...tool.function,description:PLAN_SUBMIT_DESCRIPTION}}:
+   {...tool,description:PLAN_SUBMIT_DESCRIPTION};
+ });
  if(typeof request.tool_choice==='object'&&request.tool_choice!==null&&!allowed.has(functionName(request.tool_choice)))
   request.tool_choice='auto';
 }

@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {timingSafeEqual} from 'node:crypto';
 import {DockerEngine} from './docker-engine.mjs';
 import {verifyExecutorDaemon} from './executor-daemon-policy.mjs';
-import {deliveryRulesFor,writeDeliveryManifest} from './delivery-manifest.mjs';
+import {deliveryRulesFor,interpretationPlanArtifact,writeDeliveryManifest} from './delivery-manifest.mjs';
 import {isInterpretationPlanning} from './task-contract.mjs';
 import {reject,exact,taskGrant,identity,validateCreate,safeTree,mountAnchor,assertAnchors,buildSpec,verifyOwned,uuid,workerRuntime} from './worker-executor-policy.mjs';
 
@@ -46,7 +46,7 @@ async function prepare(c,b){
   mkdirSync(join(workspace,'output'),{recursive:true,mode:0o700});
   await writeDeliveryManifest(workspace,{
    schemaVersion:'coding_node_delivery_selection.v1',
-   artifacts:[{path:'output/interpretation_plan.json',type:'RESULT'}]
+   artifacts:[interpretationPlanArtifact]
   });
  }
  tree(join(root,'workspace'),p=>chownSync(p,runtime.uid,runtime.uid));
@@ -54,7 +54,7 @@ async function prepare(c,b){
  const privateConfig={operationContext:!!cfg.operationContext,requireSubmitAndExit:cfg.mcpServerName==='runtime',sourceRoot:'/opt/runtime-os/cline/runtime',distDir:'/opt/runtime-os/cline/runtime',stateDir:'/var/lib/runtime-os/coding-node',socketPath:'/run/runtime-os/coding-node/bridge/worker.sock',apiToken:b.apiToken,apiKey:b.brokerToken,model:c.runtimeModel?.providerModel??cfg.modelNames[c.modelProfile],baseUrl:'http://127.0.0.1:18329/model/v1',workspaces:{project:'/workspace'},toolPermissions:c.toolPermissions,
   ...(cfg.tenants[c.tenantId].mcp?{mcpServers:{[cfg.mcpServerName??'tenant_data']:{type:'streamableHttp',url:'http://127.0.0.1:18329/mcp',headers:{Authorization:'Bearer '+b.brokerToken},disabled:false,autoApprove:[]}}}:{})};
  if(c.version===2){
-  privateConfig.requireSubmitAndExit=false;
+  privateConfig.requireSubmitAndExit=isInterpretationPlanning(c);
   privateConfig.deliveryBinding=c.deliveryBinding;
   if(c.analysisMetadataPath)privateConfig.analysisMetadataPath=c.analysisMetadataPath;
   if(rules)privateConfig.deliveryRules=rules;

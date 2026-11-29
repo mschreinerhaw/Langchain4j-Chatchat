@@ -26,6 +26,18 @@ export function restrictPlanningModelTools(contract,request){
  if(typeof request.tool_choice==='object'&&request.tool_choice!==null&&!allowed.has(functionName(request.tool_choice)))
   request.tool_choice='auto';
 }
+export function matchesPlanningSubmission(submission,session,events){
+ const context=submission?.nativeContext;
+ if(submission?.verified!==true||!session.taskId||!session.nativeSessionId||!session.epoch
+    ||!['running','awaiting_permission'].includes(session.status)
+    ||context?.epoch!==session.epoch||context?.nativeSessionId!==session.nativeSessionId
+    ||typeof context.nativeToolCallId!=='string'||!context.nativeToolCallId)return false;
+ const invocation=events.findLast(event=>event.sessionId===session.sessionId&&event.taskId===session.taskId
+    &&event.epoch===session.epoch&&['tool.started','tool.completed','tool.failed'].includes(event.eventType)
+    &&event.payload?.toolName==='submit_and_exit'
+    &&event.payload.toolCallId===context.nativeToolCallId);
+ return invocation?.eventType==='tool.started';
+}
 export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={}){
  const fail=()=>{throw Object.assign(Error('Invalid or expired task identity'),{status:401});};
  if(typeof token!=='string'||token.length>16384)return fail();

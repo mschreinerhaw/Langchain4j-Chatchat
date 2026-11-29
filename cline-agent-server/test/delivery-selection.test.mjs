@@ -4,7 +4,22 @@ import {mkdtemp,mkdir,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {buildDeliveryManifest,discoverAnalysisDelivery,discoverContractDelivery,readDeliverySelection} from '../src/delivery-manifest.mjs';
-import {isNativeAnalysis,restrictPlanningModelTools,signContract,verifyContract} from '../src/task-contract.mjs';
+import {isNativeAnalysis,matchesPlanningSubmission,restrictPlanningModelTools,signContract,verifyContract} from '../src/task-contract.mjs';
+
+test('a planning submission requires a current authenticated Native tool event',()=>{
+ const native={sessionId:'worker-session',nativeSessionId:'core-session',taskId:'task',epoch:'epoch',status:'running'};
+ const submission={verified:true,nativeContext:{nativeSessionId:native.nativeSessionId,epoch:native.epoch,nativeToolCallId:'call'}};
+ const event={sessionId:native.sessionId,taskId:native.taskId,epoch:native.epoch,eventType:'tool.started',
+  payload:{toolName:'submit_and_exit',toolCallId:'call'}};
+ assert.equal(matchesPlanningSubmission(submission,native,[event]),true);
+ assert.equal(matchesPlanningSubmission({...submission,verified:false},native,[event]),false);
+ assert.equal(matchesPlanningSubmission(submission,{...native,epoch:'new-turn'},[event]),false);
+ assert.equal(matchesPlanningSubmission(submission,{...native,status:'sealed'},[event]),false);
+ assert.equal(matchesPlanningSubmission(submission,native,[{...event,taskId:'other-task'}]),false);
+ assert.equal(matchesPlanningSubmission(submission,native,[{...event,payload:{...event.payload,toolName:'editor'}}]),false);
+ assert.equal(matchesPlanningSubmission(submission,native,[event,{...event,eventType:'tool.completed'}]),false);
+ assert.equal(matchesPlanningSubmission(submission,native,[]),false);
+});
 
 test('planning advertises only signed tool capabilities in both model protocols',()=>{
  const contract={nativeTaskKind:'INTERPRETATION_PLANNING',toolPermissions:['read_files','editor','skills','submit_and_exit']};

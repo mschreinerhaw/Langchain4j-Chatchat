@@ -6,7 +6,7 @@ import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
-import {isNativeAnalysis,isInterpretationPlanning,restrictPlanningModelTools,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline} from './task-contract.mjs';
+import {isNativeAnalysis,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline} from './task-contract.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
 import {Journal} from './journal.mjs';
@@ -20,6 +20,7 @@ import {readJsonBody as body,NATIVE_MODEL_BODY_LIMIT} from './request-body.mjs';
 import {admitStudioModel,settleStudioModel} from './studio-budget.mjs';
 import {verifyIssuedContract,issuerKey} from './task-issuer.mjs';
 import {executionRecords,executionContent} from './command-evidence.mjs';
+import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
 
 const cfg=JSON.parse(readFileSync(process.env.CLINE_GOVERNANCE_CONFIG,'utf8'));
 if(!cfg.signingKey||cfg.signingKey.length<32||!cfg.workerImage?.startsWith('sha256:'))throw Error('Pinned image and private task issuer key required');
@@ -120,7 +121,7 @@ function workerRequest(r,path,method='GET',value,headers={}){return new Promise(
  const req=http.request({socketPath:join(bridgeRoot(r),'worker.sock'),path,method,headers:{authorization:'Bearer '+r.apiToken,'content-type':'application/json',...headers}},resolve);
  req.setTimeout(95000,()=>req.destroy(error('Native control timeout',504)));req.on('error',reject);req.end(value===undefined?undefined:JSON.stringify(value));
 });}
-async function workerJSON(r,path,method,value){const response=await workerRequest(r,path,method,value);const chunks=[];for await(const b of response)chunks.push(b);const data=JSON.parse(Buffer.concat(chunks));if(response.statusCode>=400)throw error(data.code??'Native request rejected',response.statusCode);return {code:response.statusCode,data};}
+async function workerJSON(r,path,method,value,headers){const response=await workerRequest(r,path,method,value,headers);const chunks=[];for await(const b of response)chunks.push(b);const data=JSON.parse(Buffer.concat(chunks));if(response.statusCode>=400)throw error(data.code??'Native request rejected',response.statusCode);return {code:response.statusCode,data};}
 function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false}:{})};}
 async function operation(r,path,value={}){
  if(!cfg.operations)throw error('Operation authority unavailable',503);
@@ -151,8 +152,9 @@ async function stop(r,reason){
 async function broker(r,path){
  const server=http.createServer(async(req,res)=>{
   let observation,requestBody,upstreamSignal;
-  if(isInterpretationPlanning(r.contract)
-      && !['/model/v1/chat/completions','/model/v1/responses'].includes(req.url))
+  const planning=isInterpretationPlanning(r.contract);
+  const planSubmission=planning&&req.method==='POST'&&req.url==='/native/submit';
+  if(planning&&!planSubmission&&!['/model/v1/chat/completions','/model/v1/responses'].includes(req.url))
    return send(res,403,{error:{code:'PLANNING_TOOL_DENIED',message:'Planning only permits model and local file tools'}});
 
   const modelFailure=e=>upstreamSignal?.aborted
@@ -162,6 +164,25 @@ async function broker(r,path){
    const provided=Buffer.from(req.headers.authorization??''),expected=Buffer.from('Bearer '+r.brokerToken);
    if(provided.length!==expected.length||!timingSafeEqual(provided,expected))throw error('Broker authorization rejected',401);
    if(!live(r))throw error('Task lease inactive',403);
+   if(planSubmission){
+    if(!r.nativeSessionId||!r.contract.toolPermissions.includes('submit_and_exit'))
+     return send(res,403,{code:'PLANNING_SUBMISSION_DENIED'});
+    const submission=await body(req,16*1024);
+    const session='/v1/sessions/'+r.nativeSessionId;
+    const {data:native}=await workerJSON(r,session+'/status');
+    const after=Math.max(0,(Number(native.lastEventId)||0)-32);
+    const {data:history}=await workerJSON(r,session+'/events?after='+after,'GET',undefined,{accept:'application/json'});
+    if(!matchesPlanningSubmission(submission,native,history.events??[]))
+     return send(res,403,{code:'PLANNING_SUBMISSION_DENIED'});
+    let artifact;
+    try{[artifact]=await hashDeliveryArtifacts(join(cfg.workerRoot,r.workerId,'workspace'),[interpretationPlanArtifact]);}
+    catch{return send(res,422,{code:'PLANNING_ARTIFACT_REQUIRED',message:'Write the preselected interpretation plan before submitting.'});}
+    if(!artifact.size)return send(res,422,{code:'PLANNING_ARTIFACT_REQUIRED'});
+    if(!live(r))return send(res,403,{code:'PLANNING_SUBMISSION_DENIED'});
+    checkpoint(r,{planSubmissionHash:artifact.sha256});
+    event(r,'native.plan.submitted',{nativeToolCallId:submission.nativeContext.nativeToolCallId,sha256:artifact.sha256});
+    return send(res,200,{status:'SUBMITTED_FOR_RUNTIME_VALIDATION',sha256:artifact.sha256});
+   }
    if(await proxyFrontend(req,res,cfg.frontendHub,r,{save}))return;
    const tenant=cfg.tenants[r.contract.tenantId];let url,headers,modelProfile;
    if(req.url==='/mcp'){
@@ -480,12 +501,21 @@ const server=http.createServer(async(req,res)=>{
     if(parts[3]==='delivery'){
      if(r.delivery){if(b.deliveryVersion!==r.delivery.deliveryVersion)throw error('Delivery version immutable',409);return send(res,200,r.delivery);}
      if(Object.keys(b).some(k=>k!=='deliveryVersion')||!r.nativeSessionId||typeof b.deliveryVersion!=='string'||!(/^[A-Za-z0-9_-]{1,96}$/).test(b.deliveryVersion))throw error('Invalid delivery request');
+     const planning=isInterpretationPlanning(r.contract);
+     if(planning&&!r.planSubmissionHash)throw error('Native interpretation plan submission required',409);
      const root=join(cfg.workerRoot,r.workerId),session='/v1/sessions/'+r.nativeSessionId;
      const manifest=await sealDelivery(r,b.deliveryVersion,{
       checkpoint,
       nativeStatus:async()=>(await workerJSON(r,session+'/status')).data.status,
       nativeSeal:async()=>(await workerJSON(r,session+'/seal','POST',{})).data.status,
-      nativeDelivery:async deliveryVersion=>(await workerJSON(r,session+'/delivery','POST',{deliveryVersion})).data,
+      nativeDelivery:async deliveryVersion=>{
+       const {data}=await workerJSON(r,session+'/delivery','POST',{deliveryVersion});
+       const artifact=data.artifacts?.[0];
+       if(planning&&(data.artifacts?.length!==1||artifact?.path!==interpretationPlanArtifact.path
+          ||artifact?.type!==interpretationPlanArtifact.type||artifact?.sha256!==r.planSubmissionHash))
+        throw error('Sealed plan differs from the Native submission',409);
+       return data;
+      },
       workerStop:()=>stopWorker(r),
       verify:(candidate,proof)=>verifyStoppedDelivery(join(root,'workspace'),candidate,proof,cfg.s3),
       archive:()=>archiveNativeJournal(root,observationJournal(r).file)

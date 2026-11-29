@@ -4,6 +4,8 @@ import {lstat,realpath,writeFile,rename,open,opendir,rm} from 'node:fs/promises'
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import {reviewProfessionalReports} from './professional-report-review.mjs';
 
+export const interpretationPlanArtifact=Object.freeze({path:'output/interpretation_plan.json',type:'RESULT'});
+
 export function deliveryPath(value){
  if(typeof value!=='string'||!value||value.length>768||value.includes('\\')||value.includes(':')||/[\x00-\x1f]/.test(value)||isAbsolute(value)||value.split('/').some(p=>!p||p==='.'||p==='..'))throw Error('Invalid delivery path');
  if(['input','logs','evidence','.git'].includes(value.split('/')[0])||value==='delivery_manifest.json')throw Error('Reserved delivery path');

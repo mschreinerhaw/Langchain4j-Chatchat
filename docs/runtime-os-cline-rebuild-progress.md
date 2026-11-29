@@ -104,3 +104,7 @@
 第 2 次响应中，Docker、InnoDB 分别消耗 7,266 和 8,192 个推理 Token。计划任务改为从已发布模型配置选择最低可用推理档位，并按预算、期限、合同拒绝分别返回任务终态。该变更的模型档位映射、结构化失败、预算、授权和传输合同共 121 项定向测试通过。真实效果需以此变更对应候选的运行回执验收。
 
 候选构建及抽检证据位于验证服务器 `/opt/runtime-os/rebuild-source.Laru1mNs`，对应 `skill-build.log`、`skill-smoke.log`、`skill-retest.log` 与 `acceptance/`。真实 Native Provider 回执封存在独立工作目录。发布门禁规则和白名单沿用原版本。
+
+`5698ed543` 经服务器源码构建后在 18472 复验。任务 `a4e68da4-70b2-360c-b297-d86c2e2c8d58` 收到两次 Qwen 响应，供应商报告合计 20,763 Token。第 3 次请求仍在供应商派发前被预算门禁拒绝。任务详情、结果和用户响应均报告 `MODEL_BUDGET_EXHAUSTED`，事件保留 `BUDGET_EXCEEDED` 原因。供应商回执未记录生效的推理档位，本次验证未测得推理档位变更的节省效果。该候选没有交付完整报告。源代码构建和镜像见 `budget-build.log` 与 `budget-image.id`，会话结果见 `budget-smoke.log` 和 `acceptance/budget-innodb-qwen3.7-plus/`。
+
+当前源码的普通架构基线扫描通过，严格模式因 7 条 REVIEW 拦截。全量历史测试编译仍有旧类依赖，121 项定向测试只覆盖本批合同。候选运行已经结束，18100 与原隔离实例 18471 均已验证 HTTP 200。本批保留 Embedding、专用 Rerank、检索、任务授权及预算边界。最终放行仍需完成同一 Cline Session 的计划、授权取数、分析和报告提交，以及全量功能和隔离回归。

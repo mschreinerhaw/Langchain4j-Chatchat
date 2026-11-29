@@ -115,13 +115,22 @@ public final class CapabilityWorkflowRuntime {
         boolean content = response.getAnswer() != null && !response.getAnswer().isBlank();
         if (Set.of("CANCELLED", "KILLED", "TIMEOUT_CANCELLED", "REJECTED").contains(status))
             return new WorkflowOutcome(WorkflowOutcome.Type.CANCELLED, reason, List.of(), List.of(), false);
+        if (Boolean.TRUE.equals(agent.get("planningAdmissionFailed"))) {
+            String planningStatus = String.valueOf(agent.get("executionStatus"));
+            var type = switch (planningStatus) {
+                case "MODEL_BUDGET_EXHAUSTED" -> WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED;
+                case "TIME_BUDGET_EXHAUSTED" -> WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED;
+                default -> WorkflowOutcome.Type.FAILED;
+            };
+            return new WorkflowOutcome(type, reason, List.of(), List.of(), false);
+        }
         if (Set.of("TIME_BUDGET_EXHAUSTED", "MODEL_BUDGET_EXHAUSTED").contains(status))
             return new WorkflowOutcome(WorkflowOutcome.Type.valueOf(status), reason, List.of(), List.of(), content);
         if (Boolean.TRUE.equals(metadata.get("confirmationRequired")) || Boolean.TRUE.equals(agent.get("confirmationRequired")))
             return new WorkflowOutcome(WorkflowOutcome.Type.CONFIRMATION_REQUIRED, "CONFIRMATION_REQUIRED", List.of(), List.of(), false);
         if ("NO_EXECUTABLE_PLAN".equalsIgnoreCase(reason))
             return new WorkflowOutcome(WorkflowOutcome.Type.NO_EXECUTABLE_PLAN, reason, List.of(), List.of(), false);
-        if (Boolean.TRUE.equals(agent.get("planningAdmissionFailed")) || "FAILED".equals(status))
+        if ("FAILED".equals(status))
             return new WorkflowOutcome(WorkflowOutcome.Type.FAILED, reason, List.of(), List.of(), false);
         if (Boolean.TRUE.equals(agent.get("fatalExecutionBlocked")) || Boolean.TRUE.equals(agent.get("mandatoryWorkflowBlocked")))
             return new WorkflowOutcome(WorkflowOutcome.Type.INSUFFICIENT_EVIDENCE, "REQUIRED_CAPABILITY_BLOCKED", List.of("required_execution"), List.of(), false);

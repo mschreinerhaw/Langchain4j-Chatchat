@@ -163,6 +163,22 @@ class InteractionWorkflowCoordinatorTest {
         assertNativeOutcome(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME, WorkflowOutcome.Type.FAILED, "FAILED");
     }
 
+    @Test void nativePlanningBudgetKeepsItsPublicStateThroughWorkflowProjection() {
+        var response = InteractionResponse.builder().answer("Planning budget exhausted")
+            .metadata(Map.of("agent", Map.of(
+                "planningAdmissionFailed", true,
+                "executionStatus", "MODEL_BUDGET_EXHAUSTED",
+                "stopReason", "BUDGET_EXCEEDED",
+                "publicStatus", "FAILED"))).build();
+
+        CapabilityWorkflowRuntime.normalizeOutcome(response);
+
+        var outcome = (WorkflowOutcome) response.getMetadata().get(WorkflowOutcome.METADATA_KEY);
+        assertThat(outcome.publicStatus()).isEqualTo("MODEL_BUDGET_EXHAUSTED");
+        assertThat(outcome.reason()).isEqualTo("BUDGET_EXCEEDED");
+        assertThat(outcome.usableResult()).isFalse();
+    }
+
     private void assertNativeOutcome(WorkflowEntryPlan.Owner owner, WorkflowOutcome.Type type, String status) {
         var policy = mock(AgentToolPolicyResolver.class);
         var direct = mock(DirectAnswerWorkflow.class);

@@ -32,6 +32,19 @@ public class CodingReasoningPolicy {
         return CodingReasoning.LEVELS.stream().filter(profile.levels()::containsKey).toList();
     }
 
+    /** Plan output is validated against a schema. Use the lowest published effort for this stage. */
+    public Map<String, String> freezePlanningDefault(String model) {
+        var profile = profile(model);
+        var level = CodingReasoning.LEVELS.stream().filter(profile.levels()::containsKey).findFirst();
+        if (level.isEmpty()) return Map.of();
+        var frozen = new LinkedHashMap<String, String>();
+        frozen.put("requested", level.get());
+        frozen.put("effective", profile.levels().get(level.get()));
+        frozen.put("source", "model-default");
+        if (profile.parameter() != null) frozen.put("parameter", profile.parameter());
+        return Map.copyOf(frozen);
+    }
+
     private record Profile(String parameter, Map<String,String> levels) {}
     private static final Profile DISABLED = new Profile(null,Map.of());
 

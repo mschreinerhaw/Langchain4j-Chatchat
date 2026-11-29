@@ -113,6 +113,19 @@ class InterpretationPlanEnhancementTest {
         assertThat(budget.reserve(100)).isZero();
     }
 
+    @Test void budgetStopAndContractRejectionHaveDifferentPublicOutcomes() {
+        var budget = com.chatchat.agents.orchestration.presentation.AgentLifecyclePresentationPolicy
+            .planFailure("BUDGET_EXCEEDED").outcome();
+        var deadline = com.chatchat.agents.orchestration.presentation.AgentLifecyclePresentationPolicy
+            .planFailure("DEADLINE_EXCEEDED").outcome();
+        var rejected = com.chatchat.agents.orchestration.presentation.AgentLifecyclePresentationPolicy
+            .planFailure("PLAN_REJECTED").outcome();
+        assertThat(budget.publicStatus()).isEqualTo("MODEL_BUDGET_EXHAUSTED");
+        assertThat(deadline.publicStatus()).isEqualTo("TIME_BUDGET_EXHAUSTED");
+        assertThat(rejected.reason()).isEqualTo("invalid_interpretation_plan");
+        assertThat(rejected.usableResult()).isFalse();
+    }
+
     private AgentPlanningRequest request(boolean cancelled) {
         var scope = new KernelDataScope("tenant","user","request","conversation","run",null,Map.of());
         return new AgentPlanningRequest(new NativePlanningBudget(usage, 80000, 0),"Explain the principle","",List.of(),List.of(),

@@ -1089,15 +1089,15 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         metadata.put("orchestrationExecutionMode", "INTERPRETATION_GRAPH_ONLY");
         if (decision.interpretationPlan() == null
             || !Boolean.TRUE.equals(decision.executionPlan().get("interpretationPlanValid"))) {
-            metadata.put("executionStatus", "FAILED");
+            var failure = AgentLifecyclePresentationPolicy.planFailure(
+                stringValue(planningAudit.get("plannerEnhancementStatus")));
+            metadata.put("executionStatus", failure.outcome().publicStatus());
             metadata.put("planningAdmissionFailed", true);
             metadata.put("analysisGraphStatus", "FAILED");
-            metadata.put("stopReason", "invalid_interpretation_plan");
+            metadata.put("stopReason", failure.outcome().reason());
             metadata.put("interpretationPlanFinalResultProduced", false);
             metadata.remove("analyticalReport");
-            return answerFinalizer.finishExecution(
-                "未能生成通过校验的执行计划，本次运行已停止。请检查计划校验信息后重试。",
-                traces, metadata, observations);
+            return answerFinalizer.finishExecution(failure.message(), traces, metadata, observations);
         }
         return executeInterpretationPlanPipeline(
             decision.interpretationPlan(), activeChatModel, query, systemPrompt,

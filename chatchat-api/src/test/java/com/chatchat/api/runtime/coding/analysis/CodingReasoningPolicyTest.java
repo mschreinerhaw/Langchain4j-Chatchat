@@ -75,8 +75,14 @@ class CodingReasoningPolicyTest {
         assertThat(CodingReasoning.requestedFromContext(context)).isEqualTo("medium");
         assertThat(CodingReasoning.submittedFromContext(context)).isNull();
         assertThat(CodingReasoning.effective(context)).isEqualTo("high");
+        var planning = policy.freezePlanningDefault("model");
+        assertThat(planning).containsExactlyInAnyOrderEntriesOf(Map.of("requested", "low", "effective", "low",
+            "parameter", "deepseek-thinking", "source", "model-default"));
+        CodingRuntimeContext.validate(Map.of("schemaVersion", "runtime_os.coding.context.v1",
+            "consistency", "TASK_SNAPSHOT", CodingReasoning.CONTEXT_KEY, planning));
         when(catalog.publishedReasoning("model")).thenReturn(new com.chatchat.api.model.ModelReasoningConfig(false,null,null));
         assertThat(policy.options("model")).isEmpty();
+        assertThat(policy.freezePlanningDefault("model")).isEmpty();
         assertThat(policy.freeze(null,"model",1,0)).isEqualTo(Map.of("requested","off","source","model-default"));
         assertThat(policy.compatibleEffort("model",CodingReasoning.effective(context),CodingReasoning.parameter(context))).isNull();
         assertThat(policy.freeze("medium","model",1,0)).containsExactlyEntriesOf(Map.of("requested","medium"));

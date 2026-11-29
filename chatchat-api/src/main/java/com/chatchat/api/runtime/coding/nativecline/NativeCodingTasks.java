@@ -20,6 +20,8 @@ public final class NativeCodingTasks {
     @org.springframework.beans.factory.annotation.Autowired private NativeVisualReport visualReports;
     @org.springframework.beans.factory.annotation.Autowired private NativeBasicReport basicReports;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.data.NativePublishedTemplate publishedTemplates;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
     private final NativeSiloTaskService capture;
     private final NativeS3CodingAdapter adapter;
     private final NativeS3Settings settings;
@@ -114,9 +116,13 @@ public final class NativeCodingTasks {
         String objective = "Load the bundled interpretation-plan-builder Skill and read the frozen context directly at "
             + "input/data/0/planning-context.json. Write the plan to the preselected "
             + "output/interpretation_plan.json and finish with submit_and_exit.";
+        var capabilities = new LinkedHashMap<String, Object>();
+        capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
+        var reasoning = reasoningPolicy.freezePlanningDefault(model);
+        if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);
         var contract = capture.capture(scope, task, List.of(input.id()), objective, model, budget,
             Map.of("profile", "artifact-integrity-v1"), List.of("RESULT"), Map.of(),
-            Map.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING));
+            capabilities);
         return new Submitted(task, scope.runId(), adapter.submit(contract));
     }
 

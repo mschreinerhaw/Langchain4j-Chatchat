@@ -76,7 +76,8 @@ public final class NativeSiloTaskService {
         identity.require(scope,CodingTaskAccess.Action.READ);
         boolean workspaceReview=!studio.isEmpty();
         boolean planning=CodingRuntimeContext.isInterpretationPlanning(capabilities);
-        if (planning && (workspaceReview || capabilities.size()!=1 || originalFileIds.size()!=1
+        if (planning && (workspaceReview || !Set.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingReasoning.CONTEXT_KEY)
+                    .containsAll(capabilities.keySet()) || originalFileIds.size()!=1
                 || !List.of("RESULT").equals(artifactTypes) || !resultSchema.isEmpty()
                 || budget==null || !budget.hasDeadline() || budget.maxModelCalls()<1 || budget.maxModelTokens()<1
                 || budget.maxCodeExecutions()!=0 || budget.maxOutputBytes()<1))

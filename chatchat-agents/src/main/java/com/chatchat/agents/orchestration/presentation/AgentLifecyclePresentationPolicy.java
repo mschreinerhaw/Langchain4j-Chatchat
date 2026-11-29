@@ -1,6 +1,9 @@
 package com.chatchat.agents.orchestration.presentation;
 
 import com.chatchat.agents.orchestration.planning.model.AgentDecision;
+import com.chatchat.common.runtime.capability.WorkflowOutcome;
+
+import java.util.List;
 
 /** Produces stable, non-technical lifecycle descriptions for business-facing progress. */
 public final class AgentLifecyclePresentationPolicy {
@@ -10,7 +13,7 @@ public final class AgentLifecyclePresentationPolicy {
 
     public static String planGenerationContent(AgentDecision decision) {
         if (decision == null || decision.interpretationPlan() == null) {
-            return "Planner generated the next action.";
+            return "Cline did not deliver an executable InterpretationPlan.";
         }
         Object valid = decision.executionPlan() == null
             ? null : decision.executionPlan().get("interpretationPlanValid");
@@ -18,4 +21,26 @@ public final class AgentLifecyclePresentationPolicy {
             ? "Planner generated an executable InterpretationPlan DAG."
             : "Planner generated an InterpretationPlan DAG candidate that failed runtime validation.";
     }
+
+    public static PlanFailure planFailure(String nativeStatus) {
+        String status = nativeStatus == null ? "" : nativeStatus;
+        return switch (status) {
+            case "BUDGET_EXCEEDED", "PARENT_BUDGET_UNAVAILABLE" -> new PlanFailure(
+                failure(WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED, status), "Cline 规划达到预算上限，任务已停止。");
+            case "DEADLINE_EXCEEDED", "PARENT_DEADLINE_EXCEEDED", "NATIVE_DEADLINE_EXCEEDED" -> new PlanFailure(
+                failure(WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED, status), "Cline 规划达到时间上限，任务已停止。");
+            case "PLAN_REJECTED" -> new PlanFailure(
+                failure(WorkflowOutcome.Type.FAILED, "invalid_interpretation_plan"),
+                "Cline 提交的执行计划未通过校验。请查看计划校验记录后重试。");
+            default -> new PlanFailure(
+                failure(WorkflowOutcome.Type.FAILED, status.isBlank() ? "NATIVE_PLAN_UNAVAILABLE" : status),
+                "本次运行未取得可执行的 Cline 计划。请查看任务运行记录。");
+        };
+    }
+
+    private static WorkflowOutcome failure(WorkflowOutcome.Type type, String reason) {
+        return new WorkflowOutcome(type, reason, List.of(), List.of(), false);
+    }
+
+    public record PlanFailure(WorkflowOutcome outcome, String message) {}
 }

@@ -1,13 +1,11 @@
 package com.chatchat.agents.orchestration;
 
-import dev.langchain4j.model.chat.ChatModel;
-
 import java.util.List;
 import java.util.Map;
 
 /** Immutable input contract for one planner decision. */
 record AgentPlanningRequest(
-    ChatModel chatModel,
+    NativePlanningBudget budget,
     String query,
     String systemPrompt,
     List<String> availableTools,
@@ -22,13 +20,13 @@ record AgentPlanningRequest(
     Map<String, Object> runtimeAttributes,
     PlanEnhancementContext enhancement
 ) {
-    AgentPlanningRequest(ChatModel chatModel, String query, String systemPrompt,
+    AgentPlanningRequest(NativePlanningBudget budget, String query, String systemPrompt,
                          List<String> availableTools, List<String> observations,
                          List<String> boundDocumentIds, List<String> boundDocumentTags,
                          List<String> mandatoryTools, boolean requireToolBeforeFinal,
                          boolean requireDocumentWebVerification, String documentSearchTool,
                          String verificationWebSearchTool, Map<String, Object> runtimeAttributes) {
-        this(chatModel, query, systemPrompt, availableTools, observations, boundDocumentIds,
+        this(budget, query, systemPrompt, availableTools, observations, boundDocumentIds,
             boundDocumentTags, mandatoryTools, requireToolBeforeFinal, requireDocumentWebVerification,
             documentSearchTool, verificationWebSearchTool, runtimeAttributes, null);
     }

@@ -31,8 +31,6 @@ import com.chatchat.agents.orchestration.evidence.AgentEvidenceGraphService;
 import com.chatchat.agents.orchestration.evidence.EvidenceTrustEvaluator;
 import com.chatchat.agents.orchestration.model.AgentChatModelResolver;
 import com.chatchat.agents.orchestration.model.AgentDeadlineExceededException;
-import com.chatchat.agents.orchestration.model.DeadlineAwareChatModel;
-import com.chatchat.agents.orchestration.model.MeteredChatModel;
 import com.chatchat.agents.orchestration.planning.model.AgentContextBudget;
 import com.chatchat.agents.orchestration.planning.model.AgentDecision;
 import com.chatchat.agents.orchestration.planning.validation.AgentRuntimeGuard;
@@ -224,19 +222,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     final InterpretationPlanSnapshotService planSnapshotService;
     private ToolObservationBuilder toolObservationBuilder;
     private AgentChatModelResolver chatModelResolver;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.chatchat.agents.orchestration.model.DirectModelInvocation directModels;
-
-    private MeteredChatModel.EnterpriseScope modelQuotaScope(String tenant, String user, String request, String conversation,
-            Map<String, Object> runtime, Map<String, Object> configuration) {
-        if (directModels == null) return null;
-        String run = stringValue(runtime.get(AGENT_RUN_ID_ATTRIBUTE));
-        if (run == null || run.isBlank()) run = request;
-        if (run == null || run.isBlank()) run = java.util.UUID.randomUUID().toString();
-        var scope = new KernelDataScope(tenant, user, request, conversation, run, null, Map.of());
-        Integer output = configuration != null && configuration.get("maxTokens") instanceof Integer cap && cap > 0 ? cap : null;
-        return new MeteredChatModel.EnterpriseScope(directModels, scope, output);
-    }
     private final AgentToolNameResolver toolNames;
     private final AgentToolArgumentResolver toolArguments;
     private final AgentToolExecutor toolExecutor;
@@ -349,7 +334,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             evidenceTrustEvaluator, runStore, observationPipeline, null, new AgentRuntimeProperties());
     }
 
-    @Autowired
     public AgentOrchestrationEngine(ChatModel chatModel,
                              ToolRegistry toolRegistry,
                              ToolRuntimeService toolRuntimeService,
@@ -360,6 +344,16 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                              AgentObservationPipeline observationPipeline,
                              InterpretationPlanStore interpretationPlanStore,
                              AgentRuntimeProperties agentRuntimeProperties) {
+        this(new AgentChatModelResolver(chatModel, modelsConfig, agentRuntimeProperties),
+            toolRegistry, toolRuntimeService, objectMapper, modelsConfig, evidenceTrustEvaluator,
+            runStore, observationPipeline, interpretationPlanStore, agentRuntimeProperties);
+    }
+
+    protected AgentOrchestrationEngine(AgentChatModelResolver chatModelResolver, ToolRegistry toolRegistry,
+        ToolRuntimeService toolRuntimeService, ObjectMapper objectMapper, ModelsConfig modelsConfig,
+        EvidenceTrustEvaluator evidenceTrustEvaluator,
+        AgentRunStore runStore, AgentObservationPipeline observationPipeline,
+        InterpretationPlanStore interpretationPlanStore, AgentRuntimeProperties agentRuntimeProperties) {
         this.toolRegistry = toolRegistry;
         this.workflowDecisionEngine = new AgentWorkflowDecisionEngine(toolRegistry);
         this.workflowStateTracker = new AgentWorkflowStateTracker(toolRegistry);
@@ -395,7 +389,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         this.planEvolutionAuditor =
             new AgentPlanEvolutionAuditor(this.runResultAdapter, AGENT_RUN_ID_ATTRIBUTE);
         this.toolObservationBuilder = new ToolObservationBuilder(this.evidenceTrustEvaluator);
-        this.chatModelResolver = new AgentChatModelResolver(chatModel, modelsConfig, agentRuntimeProperties);
+        this.chatModelResolver = java.util.Objects.requireNonNull(chatModelResolver);
         this.toolNames = new AgentToolNameResolver(
             new RegistryMcpCapabilityHierarchy(toolRegistry), toolRegistry);
         this.analysisRefinementCoordinator = new AnalysisRefinementCoordinator(
@@ -504,7 +498,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     }
 
     /** Use the shared published model registry in production, including runtime model updates. */
-    @Autowired
     public void setChatModelResolver(AgentChatModelResolver resolver) {
         this.chatModelResolver = java.util.Objects.requireNonNull(resolver);
     }
@@ -854,25 +847,14 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         ChatModel activeChatModel = chatModelResolver.resolveChatModel(modelName);
         var modelConfiguration = chatModelResolver.checkpointModelConfiguration(modelName, activeChatModel);
         requestRuntimeAttributes.putIfAbsent("checkpointModelConfig", modelConfiguration);
-        activeChatModel = new DeadlineAwareChatModel(
-            activeChatModel,
-            () -> runtimeGuard.remainingTimeMs(requestRuntimeAttributes),
-            cancellationCheck, 0
-        );
         Map<String, Object> modelUsage = Collections.synchronizedMap(new LinkedHashMap<>());
         modelUsage.put("runId", stringValue(requestRuntimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE)));
-        activeChatModel = new MeteredChatModel(
-            activeChatModel,
+        var planningBudget = new NativePlanningBudget(
             modelUsage,
             runtimeGuard.runtimeLong(requestRuntimeAttributes.get("__agentTokenBudget"),
                 agentRuntimeProperties.modelTokenBudget()),
             runtimeDouble(requestRuntimeAttributes.get("__agentCostBudget"),
-                agentRuntimeProperties.modelCostBudget()),
-            agentRuntimeProperties.modelInputCostPerThousandTokens(),
-            agentRuntimeProperties.modelOutputCostPerThousandTokens(),
-            agentRuntimeProperties.budgetAlertRatio(),
-            modelQuotaScope(tenantId, userId, requestId, conversationId, requestRuntimeAttributes, modelConfiguration)
-        );
+                agentRuntimeProperties.modelCostBudget()));
         List<InteractionToolTrace> traces = new ArrayList<>();
         List<String> observations = runResultAdapter.runtimeObservationList(stringValue(requestRuntimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE)));
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -1023,7 +1005,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         List<String> plannerMandatoryTools = workflowTools.missingMandatoryTools(mandatoryTools, plannerCompletedTools);
         boolean plannerRequiresToolBeforeFinal = !plannerMandatoryTools.isEmpty();
         PlannerExecutionResult plannerResult = planner.plan(new AgentPlanningRequest(
-            activeChatModel, query, systemPrompt, plannerVisibleTools, observations, documentIds,
+            planningBudget, query, systemPrompt, plannerVisibleTools, observations, documentIds,
             documentTags, plannerMandatoryTools, plannerRequiresToolBeforeFinal,
             requireDocumentWebVerification, documentSearchTool,
             verificationWebSearchTool, RuntimeFunctionCallingPolicy.planningAttributes(requestRuntimeAttributes, plannerVisibleTools, mandatoryTools, plannerCompletedTools, authoritativeWorkflowDag, requireDocumentWebVerification, workflowTools, toolRegistry),

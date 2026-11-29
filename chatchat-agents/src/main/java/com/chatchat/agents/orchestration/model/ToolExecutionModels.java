@@ -14,8 +14,7 @@ public final class ToolExecutionModels {
     public static ChatModel independent(ChatModel model, LongSupplier remainingTimeMs,
             java.util.function.BooleanSupplier cancelled, long maxCallMillis) {
         while (true) {
-            if (model instanceof MeteredChatModel metered) model = metered.toolDelegate();
-            else if (model instanceof DeadlineAwareChatModel timed) {
+            if (model instanceof DeadlineAwareChatModel timed) {
                 LongSupplier ownRemaining=remainingTimeMs, inherited=timed.toolRemainingTimeMs();
                 remainingTimeMs=()->{
                     long own=ownRemaining.getAsLong(), parent=inherited.getAsLong();

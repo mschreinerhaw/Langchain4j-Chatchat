@@ -2,13 +2,9 @@ package com.chatchat.agents.orchestration;
 
 import com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort;
 
-import com.chatchat.agents.orchestration.model.MeteredChatModel;
 import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +23,6 @@ class InterpretationPlanEnhancementTest {
          "execution_policy":{"max_steps":1,"allow_parallel":false,"allow_tool":[],"deny_tool":[]},
          "review":{"self_check":{"tool_sufficiency":true,"missing_steps":[]},"fallback_plan":[]}}
         """;
-    private final AtomicInteger calls = new AtomicInteger();
     private final Map<String,Object> usage = new HashMap<>();
     private final AgentPlanner planner = new AgentPlanner(mock(ToolRegistry.class), new ObjectMapper());
 
@@ -43,7 +38,7 @@ class InterpretationPlanEnhancementTest {
         assertThat(result.plan().valid()).isTrue();
         assertThat(result.decision().executionPlan()).containsEntry("plannerGenerationMode","CLINE_NATIVE");
         assertThat(nativeCalls).hasValue(1);
-        assertThat(calls).hasValue(0);
+        assertThat(usage).containsEntry("invocations", 0);
     }
 
     @Test void nativePlanningReusesAuthorityValidationAndSettlement() {
@@ -65,7 +60,7 @@ class InterpretationPlanEnhancementTest {
         assertThat(result.decision().executionPlan()).containsEntry("plannerEnhancementStatus","PLAN_ACCEPTED");
         assertThat(usage).containsEntry("nativePlanningTokensCharged",4000L);
         assertThat(nativeCalls).hasValue(1);
-        assertThat(calls).hasValue(0);
+        assertThat(usage).containsEntry("invocations", 0);
     }
 
     @Test void rejectsAClaimedDeliveryWithAnInvalidPlanWithoutRedispatching() {
@@ -78,7 +73,7 @@ class InterpretationPlanEnhancementTest {
         assertThat(result.plan().valid()).isFalse();
         assertThat(result.decision().executionPlan()).containsEntry("plannerEnhancementStatus","PLAN_REJECTED");
         assertThat(nativeCalls).hasValue(1);
-        assertThat(calls).hasValue(0);
+        assertThat(usage).containsEntry("invocations", 0);
     }
 
     @Test void refusesAnUnauthorizedNativePlanAndDoesNotDispatchCancelledWork() {
@@ -92,26 +87,19 @@ class InterpretationPlanEnhancementTest {
         assertThat(planner.plan(request(false)).plan().valid()).isFalse();
         assertThatThrownBy(() -> planner.plan(request(true))).isInstanceOf(CancellationException.class);
         assertThat(nativeCalls).hasValue(1);
-        assertThat(calls).hasValue(0);
+        assertThat(usage).containsEntry("invocations", 0);
     }
 
     @Test void unconfiguredNativePlannerFailsClosed() {
         var result = planner.plan(request(false));
         assertThat(result.plan().valid()).isFalse();
         assertThat(result.decision().executionPlan()).containsEntry("plannerEnhancementStatus","NATIVE_PLANNING_UNAVAILABLE");
-        assertThat(calls).hasValue(0);
+        assertThat(usage).containsEntry("invocations", 0);
     }
 
     private AgentPlanningRequest request(boolean cancelled) {
-        ChatModel provider = new ChatModel() {
-            @Override public ChatResponse doChat(ChatRequest request) {
-                calls.incrementAndGet();
-                throw new AssertionError("Java must not dispatch a model request for planning");
-            }
-        };
-        var meter = new MeteredChatModel(provider, usage, 80000, 0, 0, 0, 0.8);
         var scope = new KernelDataScope("tenant","user","request","conversation","run",null,Map.of());
-        return new AgentPlanningRequest(meter,"Explain the principle","",List.of(),List.of(),
+        return new AgentPlanningRequest(new NativePlanningBudget(usage, 80000, 0),"Explain the principle","",List.of(),List.of(),
             List.of(),List.of(),List.of(),false,false,null,null,Map.of("__agentRunId","run"),
             new AgentPlanningRequest.PlanEnhancementContext(scope, "logical-model", () -> 30000, () -> cancelled));
     }

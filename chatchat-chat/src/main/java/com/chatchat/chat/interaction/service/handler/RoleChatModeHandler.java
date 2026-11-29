@@ -1,6 +1,5 @@
 package com.chatchat.chat.interaction.service.handler;
 
-import com.chatchat.agents.model.ConfigurableChatModelFactory;
 import com.chatchat.chat.interaction.model.InteractionContext;
 import com.chatchat.chat.interaction.model.InteractionMode;
 import com.chatchat.chat.interaction.model.InteractionRequest;
@@ -20,7 +19,6 @@ import com.chatchat.common.knowledge.model.KnowledgeScope;
 import com.chatchat.common.knowledge.model.KnowledgeSourceReference;
 import com.chatchat.common.skills.DomainSkillRuntimePort;
 import com.chatchat.common.retrieval.SkillExecutionScopePort;
-import dev.langchain4j.model.chat.ChatModel;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,8 +42,6 @@ public class RoleChatModeHandler implements InteractionModeHandler {
 
     private static final int DEFAULT_KNOWLEDGE_TOKEN_BUDGET = 1200;
 
-    private final ChatModel defaultChatModel;
-    private final ConfigurableChatModelFactory chatModelFactory;
     private final SkillCatalogService skillCatalogService;
     private final KnowledgeRuntimePort knowledgeRuntime;
     @Autowired
@@ -57,12 +53,8 @@ public class RoleChatModeHandler implements InteractionModeHandler {
     @Autowired(required = false)
     private SkillExecutionScopePort skillExecutionScope;
 
-    public RoleChatModeHandler(ChatModel defaultChatModel,
-                               ConfigurableChatModelFactory chatModelFactory,
-                               SkillCatalogService skillCatalogService,
+    public RoleChatModeHandler(SkillCatalogService skillCatalogService,
                                KnowledgeRuntimePort knowledgeRuntime) {
-        this.defaultChatModel = defaultChatModel;
-        this.chatModelFactory = chatModelFactory;
         this.skillCatalogService = skillCatalogService;
         this.knowledgeRuntime = knowledgeRuntime;
     }

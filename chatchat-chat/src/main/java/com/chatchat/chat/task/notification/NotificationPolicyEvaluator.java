@@ -1,15 +1,6 @@
 package com.chatchat.chat.task.notification;
 
 import com.chatchat.agents.protocol.ModelProtocolJson;
-import com.chatchat.agents.orchestration.model.DirectModelInvocation;
-import com.chatchat.common.kernel.KernelDataScope;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -24,23 +15,13 @@ import java.util.Set;
  * accepts that recommendation only when every cited evidence identifier exists
  * in the immutable Agent evidence and every supporting quote is verbatim.
  */
-@Slf4j
-@Service
-@RequiredArgsConstructor
 public class NotificationPolicyEvaluator {
 
     public static final String PROTOCOL_VERSION = "notification_policy_decision_v1";
-    private static final int MAX_REPORT_CHARS = 24_000;
     private static final int MAX_EVIDENCE_ITEMS = 80;
 
-    private final ObjectProvider<ChatModel> chatModelProvider;
-    private final ObjectMapper objectMapper;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private DirectModelInvocation directModels;
-
-
-
-    private Decision validate(Map<String, Object> response, List<EvidenceItem> evidence) {
+    public Decision validate(Map<String, Object> response, List<Map<String, Object>> references) {
+        List<EvidenceItem> evidence = evidenceItems(references);
         if (!Boolean.TRUE.equals(response.get("send"))) {
             return Decision.skip(firstText(response.get("reason"), "未满足发送条件"),
                 stringList(response.get("matched_conditions")), List.of(), true);
@@ -110,16 +91,6 @@ public class NotificationPolicyEvaluator {
         return value;
     }
 
-    private String jsonObject(String raw) {
-        String value = raw == null ? "" : raw.trim();
-        int start = value.indexOf('{');
-        int end = value.lastIndexOf('}');
-        if (start < 0 || end < start) {
-            throw new IllegalArgumentException("model output does not contain a JSON object");
-        }
-        return value.substring(start, end + 1);
-    }
-
     private List<String> stringList(Object value) {
         if (!(value instanceof List<?> values)) {
             return List.of();
@@ -141,21 +112,7 @@ public class NotificationPolicyEvaluator {
         return value == null ? "" : String.valueOf(value).trim();
     }
 
-    private String limit(String value, int maxLength) {
-        String normalized = value == null ? "" : value;
-        return normalized.length() <= maxLength ? normalized : normalized.substring(0, maxLength);
-    }
-
-    private String safeMessage(Exception ex) {
-        String message = ex == null ? "" : text(ex.getMessage());
-        return message.isBlank() ? "unknown error" : limit(message, 300);
-    }
-
-    private record EvidenceItem(String id, String content) {
-        private Map<String, Object> promptView() {
-            return Map.of("evidence_id", id, "content", content);
-        }
-    }
+    private record EvidenceItem(String id, String content) {}
 
     public record EvidenceMatch(String evidenceId, String factQuote) {
     }

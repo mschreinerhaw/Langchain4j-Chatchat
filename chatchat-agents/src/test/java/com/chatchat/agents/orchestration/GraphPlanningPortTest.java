@@ -1,13 +1,11 @@
 package com.chatchat.agents.orchestration;
 
 import com.chatchat.agents.orchestration.planning.model.AgentDecision;
-import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.mock;
 
 class GraphPlanningPortTest {
     @Test void invalidBindingDoesNotCallTheModel() {
@@ -42,7 +40,7 @@ class GraphPlanningPortTest {
     }
 
     private AgentPlanningRequest request(String query, List<String> documents) {
-        return new AgentPlanningRequest(mock(ChatModel.class), query, "system", List.of(), List.of(),
+        return new AgentPlanningRequest(new NativePlanningBudget(new java.util.HashMap<>(), 100, 0), query, "system", List.of(), List.of(),
             documents, List.of(), List.of(), false, false, null, null, Map.of());
     }
 }

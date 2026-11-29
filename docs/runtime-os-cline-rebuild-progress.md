@@ -39,3 +39,24 @@
 | `ProblemAnalysisPlannerTest`、`InteractionWorkflowCoordinatorTest` | 通过授权附件目录提交结构化计划，拒绝越权引用及不完整的混合输入合同 | 待迁移 |
 | `ToolResultReviewBranchTest`、`CodingAdmissionContinuationTest` | DAG 依赖、授权和确定性校验保留。候选选择必须引用已授权工具回执 | 待迁移 |
 | `AnswerQualityPipelineTest`、`AgentAnswerFinalizerEvidenceAnswerTest` | 报告发布验证证据及引用，保存取消状态和数据完整性约束 | 待迁移 |
+
+## 第三批模型装配与外围调用清理
+
+| 核心指标 | 当前 | 最终目标 |
+| --- | --- | --- |
+| 待治理模型调用记录 | 6 条共享 Provider、流式、限流和截止期限调用仍待确认 | 0 |
+| Java 业务生成式模型请求 | 删除通用直接调用服务、默认 Java ChatModel Bean 和旧 SDK 计量包装器。对间接路径及运行期请求尚无归零证明 | 0 |
+| 旧 Java Agent 执行路径 | 旧 Java 模型生成器与审核器已拆除。正式业务编排仍跨越规划、执行和交付阶段，统一生命周期待迁移 | 0 |
+| 功能缺口 | 12 项开放 | 0 |
+| Native Worker | 新候选待启动及验收 | 通过 |
+| Cline 统一规划 | 已从首轮规划请求移除 ChatModel。跨数据阶段的同一 Session 待验证 | 通过 |
+| 正式报告交付 | 新候选未验收 | 全部通过 |
+| 严格架构门禁 | 拦截。原规则报告 7 条 REVIEW（含已审查的 Cline 模型转发） | 通过 |
+
+规划预算改为按 Native 回执核算。未获得可核验回执时保留保守预留，缺少可核验价格时继续拒绝执行具有金额上限的请求。企业角色冻结与 Native 转发计量仍在原任务边界生效。图片入口保留 OCR，OCR 成功标记部分完成，未提取到文字标记失败。任务反馈按已记录的反馈字段归因。条件通知在缺少可验证决策时保持拒绝发送。模型档案可读取历史结果，主动探测、提问推荐及旧 SQL 元数据助手返回明确的待迁移错误。SQL Studio 的授权工作区及历史元数据证据检查仍保留。
+
+| 历史测试覆盖 | 迁移验收合同 | 当前证据 |
+| --- | --- | --- |
+| `InterpretationPlanEnhancementTest`、`GraphPlanningPortTest` | 验证 Native 首次调度、计划 Schema 与授权校验、超期及取消、预算回执结算 | 已更新源码，待运行 |
+| `QuotaGovernedDirectModelInvocationTest` 等历史直接调用测试 | 验证相同的用户、租户与计费角色约束，通过 Native 回调检验额度拒绝和计量结算 | 待迁移 |
+| 图片、条件通知及 SQL Studio 历史测试 | 校验 OCR 的部分状态、证据不充分时不发送、SQL 元数据证据与原始快照绑定 | 待迁移 |

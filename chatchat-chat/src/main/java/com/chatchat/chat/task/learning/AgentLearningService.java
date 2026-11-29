@@ -11,10 +11,8 @@ import com.chatchat.chat.task.core.AgentTaskFeedbackRequest;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,9 +36,6 @@ public class AgentLearningService {
     private final AgentExperienceIndexRepository indexRepository;
     private final AgentEventStore eventStore;
     private final ObjectMapper objectMapper;
-    private final ObjectProvider<ChatModel> chatModelProvider;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.chatchat.agents.orchestration.model.DirectModelInvocation directModels;
     private final AgentLearningProperties properties;
 
     @Transactional
@@ -49,7 +44,7 @@ public class AgentLearningService {
         if (!properties.isEnabled() || task == null || feedback == null) {
             return null;
         }
-        Attribution attribution = analyze(task, feedback);
+        Attribution attribution = ruleAttribution(task);
         AgentExperienceEntity entity = experienceRepository
             .findByTenantIdAndTaskId(task.getTenantId(), task.getTaskId())
             .orElseGet(AgentExperienceEntity::new);
@@ -440,23 +435,6 @@ public class AgentLearningService {
         return index.getSampleCount() >= 2 || index.getSuccessRate() >= 80D;
     }
 
-    private Attribution parseAttribution(String raw, Attribution fallback) throws JsonProcessingException {
-        if (raw == null || raw.isBlank()) {
-            return fallback;
-        }
-        JsonNode root = objectMapper.readTree(extractJson(raw));
-        return new Attribution(
-            "model",
-            firstText(text(root, "scenarioKey"), fallback.scenarioKey()),
-            firstText(text(root, "scenarioName"), fallback.scenarioName()),
-            firstText(text(root, "summary"), fallback.summary()),
-            stringList(root, "primaryFactors", fallback.primaryFactors()),
-            stringList(root, "successPattern", fallback.successPattern()),
-            stringList(root, "improvementSuggestions", fallback.improvementSuggestions()),
-            raw
-        );
-    }
-
     private Attribution ruleAttribution(AgentTaskLatestEntity task) {
         List<String> factors = new ArrayList<>();
         List<String> successPattern = new ArrayList<>();
@@ -497,33 +475,6 @@ public class AgentLearningService {
             improvements.isEmpty() ? List.of("保持当前回答策略并观察更多样本") : improvements,
             null
         );
-    }
-
-    private String buildAttributionPrompt(AgentTaskLatestEntity task, AgentTaskFeedbackRequest feedback) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("taskId", task.getTaskId());
-        payload.put("agentId", task.getAgentId());
-        payload.put("question", task.getQuestion());
-        payload.put("answer", task.getAnswerSummary());
-        payload.put("useful", task.getFeedbackUseful());
-        payload.put("adopted", task.getFeedbackAdopted());
-        payload.put("resolved", task.getFeedbackResolved());
-        payload.put("reasonCategory", task.getFeedbackReasonCategory());
-        payload.put("comment", task.getFeedbackComment());
-        return """
-            You are analyzing enterprise Agent feedback. Return only one JSON object.
-            The JSON schema is:
-            {
-              "scenarioKey":"stable_snake_case_scenario",
-              "scenarioName":"short human readable scenario",
-              "summary":"why this feedback happened in one sentence",
-              "primaryFactors":["factor"],
-              "successPattern":["reusable successful step or pattern"],
-              "improvementSuggestions":["specific runtime or answer improvement"]
-            }
-            Prefer concise Chinese labels for values except scenarioKey.
-            Feedback payload:
-            """ + writeObject(payload);
     }
 
     private AgentExperienceSummary.ExperienceItem toItem(AgentExperienceEntity entity) {

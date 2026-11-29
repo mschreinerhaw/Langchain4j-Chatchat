@@ -70,7 +70,7 @@ public class ConfigurableChatModelFactory {
         int outputTokens = maximumOutputTokens == null ? config.getMaxTokens()
             : config.getMaxTokens() > 0 ? Math.min(config.getMaxTokens(), maximumOutputTokens) : maximumOutputTokens;
         int retries = disableRetries ? 0 : config.getMaxRetries();
-        if(disableRetries)com.chatchat.agents.orchestration.model.MeteredChatModel.singleAttemptProvider();
+        if(disableRetries)com.chatchat.agents.orchestration.model.ModelCallTiming.singleAttemptProvider();
         if (endpoint.protocol() == ModelEndpoint.Protocol.DASHSCOPE_NATIVE) {
             return new DashScopeNativeChatModel(
                 endpoint.url(), endpoint.multimodal(), config.getApiKey(), providerModelName,

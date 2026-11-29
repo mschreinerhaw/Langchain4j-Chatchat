@@ -1,6 +1,6 @@
 package com.chatchat.agents.model;
 
-import com.chatchat.agents.orchestration.model.MeteredChatModel;
+import com.chatchat.agents.orchestration.model.ModelCallTiming;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -30,7 +30,7 @@ public final class RuntimeStreamingChatModel implements ChatModel {
         var firstActivity=new CompletableFuture<Long>();
         final long started=System.nanoTime();
         var subscription=new AtomicReference<Flow.Subscription>();
-        var timing=MeteredChatModel.observeStream();
+        var timing=ModelCallTiming.observeStream();
         try {
         provider.chat(request).subscribe(new Flow.Subscriber<ChatModelStreamingEvent>() {
             @Override public void onSubscribe(Flow.Subscription value) {

@@ -43,7 +43,7 @@ final class ModelInvocationCapacityManager {
             if (rateWait > 0L) {
                 TimeUnit.NANOSECONDS.sleep(rateWait);
             }
-            MeteredChatModel.CallTiming timing = MeteredChatModel.currentTiming();
+            ModelCallTiming.CallTiming timing = ModelCallTiming.currentTiming();
             if (timing != null) {
                 timing.started();
             }

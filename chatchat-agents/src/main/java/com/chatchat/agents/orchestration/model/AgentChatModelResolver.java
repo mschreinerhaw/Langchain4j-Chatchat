@@ -50,6 +50,11 @@ public class AgentChatModelResolver {
     }
 
     @Autowired
+    public AgentChatModelResolver(ModelResourceRegistry modelResources, ConfigurableChatModelFactory chatModelFactory,
+                                  AgentRuntimeProperties runtimeProperties) {
+        this(null, modelResources, chatModelFactory, runtimeProperties);
+    }
+
     public AgentChatModelResolver(ChatModel defaultChatModel,
                                   ModelResourceRegistry modelResources,
                                   ConfigurableChatModelFactory chatModelFactory,
@@ -83,7 +88,7 @@ public class AgentChatModelResolver {
             }).getValue();
         }
         return governedModelsByName.computeIfAbsent(modelKey, ignored -> {
-            ChatModel resolved = isDefaultSelection(selected)
+            ChatModel resolved = defaultChatModel != null && isDefaultSelection(selected)
                 ? defaultChatModel
                 : chatModelsByName.computeIfAbsent(modelKey, chatModelFactory::create);
             return new CapacityGovernedChatModel(modelKey, resolved, modelCapacity,

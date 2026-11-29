@@ -1,9 +1,7 @@
 package com.chatchat.api.datascience.python;
 
-import com.chatchat.agents.model.ConfigurableChatModelFactory;
 import com.chatchat.common.config.ModelResourceRegistry;
 import com.chatchat.common.skills.DomainSkillRuntimePort;
-import dev.langchain4j.model.chat.ChatModel;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -22,9 +20,7 @@ public class PythonCodeAssistantService {
     private static final int MAX_APPLIED_SKILLS = 8;
     private static final int MAX_SKILL_CONTEXT_LENGTH = 48_000;
 
-    private final ChatModel chatModel;
     private final ModelResourceRegistry modelResources;
-    private final ConfigurableChatModelFactory chatModelFactory;
     private final DomainSkillRuntimePort domainSkillRuntime;
     private final com.chatchat.api.datascience.StudioCodePlanService codePlans;
     private com.chatchat.api.runtime.coding.workspace.CodingWorkspaceService codingWorkspace;

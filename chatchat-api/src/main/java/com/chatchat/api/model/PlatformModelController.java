@@ -18,7 +18,7 @@ import java.util.List;
 @RequestMapping("/api/v1/platform/models")
 public class PlatformModelController {
     private final PlatformModelCatalogService catalog;
-    private final ModelCompatibilityBenchmark benchmark;
+    private final com.fasterxml.jackson.databind.ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired
     private PlatformInternetPolicy internetPolicy;
     @GetMapping("/search-providers")
@@ -43,12 +43,22 @@ public class PlatformModelController {
 
     @GetMapping("/compatibility")
     public ApiResponse<?> capabilityProfile(@RequestParam("name") String name) throws Exception {
-        return ApiResponse.success(benchmark.profile(name));
+        long version = catalog.capabilityPublicationVersion(name);
+        String profile = catalog.capabilityProfile(name, version);
+        if (profile != null) return ApiResponse.success(json.readTree(profile));
+        var model = catalog.resolveChatModel(name);
+        var value = json.createObjectNode().put("contractVersion", "model_compatibility.v1")
+            .put("source", "UNVERIFIED").put("model", name)
+            .put("providerModel", model == null ? null : model.providerModelName())
+            .put("publicationVersion", version).putNull("testedAt");
+        value.putObject("capabilities");
+        return ApiResponse.success(value);
     }
 
     @PostMapping("/compatibility")
     public ApiResponse<?> testCompatibility(@RequestBody ModelIdentity identity) throws Exception {
-        return ApiResponse.success(benchmark.run(identity.name()));
+        throw new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "CLINE_MODEL_CAPABILITY_TEST_REQUIRED");
     }
 
     @PostMapping("/publish")

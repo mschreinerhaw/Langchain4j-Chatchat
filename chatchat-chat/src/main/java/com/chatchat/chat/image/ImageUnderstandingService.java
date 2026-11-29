@@ -1,15 +1,8 @@
 package com.chatchat.chat.image;
 
-import com.chatchat.agents.orchestration.model.AgentChatModelResolver;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chatchat.knowledgebase.search.document.infrastructure.extract.DocumentTextExtractor;
-import dev.langchain4j.data.message.ImageContent;
-import dev.langchain4j.data.message.TextContent;
-import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.response.ChatResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -40,28 +33,16 @@ public class ImageUnderstandingService {
     private final ImageAnalysisResultRepository resultRepository;
     private final ObjectMapper objectMapper;
     private final DocumentTextExtractor documentTextExtractor;
-    private final AgentChatModelResolver chatModelResolver;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.chatchat.agents.orchestration.model.DirectModelInvocation directModels;
 
     @Autowired
     public ImageUnderstandingService(ImageAssetRepository assetRepository,
                                      ImageAnalysisResultRepository resultRepository,
                                      ObjectMapper objectMapper,
-                                     DocumentTextExtractor documentTextExtractor,
-                                     AgentChatModelResolver chatModelResolver) {
+                                     DocumentTextExtractor documentTextExtractor) {
         this.assetRepository = assetRepository;
         this.resultRepository = resultRepository;
         this.objectMapper = objectMapper;
         this.documentTextExtractor = documentTextExtractor;
-        this.chatModelResolver = chatModelResolver;
-    }
-
-    ImageUnderstandingService(ImageAssetRepository assetRepository,
-                              ImageAnalysisResultRepository resultRepository,
-                              ObjectMapper objectMapper,
-                              DocumentTextExtractor documentTextExtractor) {
-        this(assetRepository, resultRepository, objectMapper, documentTextExtractor, null);
     }
 
     @Value("${chatchat.images.storage-dir:./data/images}")
@@ -176,31 +157,13 @@ public class ImageUnderstandingService {
 
     private ImageAnalysisResultEntity analyzeContent(ImageAssetEntity asset,String question,String mode,String userId,String modelName,byte[] bytes) {
         String normalizedMode = normalizeMode(mode);
-        VisionAttempt visionAttempt = analyzeWithVisionModel(asset, question, normalizedMode, userId, modelName,bytes);
-        VisionAnalysis vision = visionAttempt.analysis();
-        String imageType;
-        String extractedText;
-        String summary;
-        Map<String, Object> structuredData;
-        double confidence;
-        String analysisSource;
-
-        if (vision != null) {
-            imageType = firstText(vision.imageType(), inferImageType(asset, question, normalizedMode));
-            extractedText = truncate(vision.extractedText(), 16000);
-            summary = firstText(vision.summary(), "多模态模型已完成图片分析。");
-            confidence = normalizeConfidence(vision.confidence(), 0.85D);
-            structuredData = visionStructuredData(asset, imageType, normalizedMode, vision, modelName);
-            analysisSource = "multimodal_llm";
-        } else {
-            imageType = inferImageType(asset, question, normalizedMode);
-            extractedText = bytes==null?extractOcrText(asset):extractOcrBytes(asset,bytes);
-            summary = buildFallbackSummary(asset, question, imageType, normalizedMode, extractedText);
-            confidence = fallbackConfidence(normalizedMode, imageType, extractedText);
-            structuredData = fallbackStructuredData(
-                asset, imageType, normalizedMode, extractedText, modelName, visionAttempt.failureReason());
-            analysisSource = "tika_ocr_fallback";
-        }
+        String imageType = inferImageType(asset, question, normalizedMode);
+        String extractedText = bytes == null ? extractOcrText(asset) : extractOcrBytes(asset, bytes);
+        boolean textExtracted = extractedText != null && !extractedText.isBlank();
+        String summary = textExtracted
+            ? "已提取图片文字。视觉关系和图表结构还需通过 Cline 分析。"
+            : "未提取到图片文字。视觉分析还需通过 Cline 完成。";
+        Map<String, Object> structuredData = ocrStructuredData(asset, imageType, normalizedMode, extractedText, modelName);
 
         ImageAnalysisResultEntity result = new ImageAnalysisResultEntity();
         result.setFileId(asset.getFileId());
@@ -212,9 +175,9 @@ public class ImageUnderstandingService {
         result.setExtractedText(extractedText);
         result.setSummary(summary);
         result.setStructuredDataJson(writeJson(structuredData));
-        result.setConfidence(confidence);
-        result.setAnalysisSource(analysisSource);
-        result.setStatus("COMPLETED");
+        result.setConfidence(textExtracted ? fallbackConfidence(normalizedMode, imageType, extractedText) : 0D);
+        result.setAnalysisSource("tika_ocr");
+        result.setStatus(textExtracted ? "PARTIAL" : "FAILED");
         if(bytes==null)return resultRepository.save(result);
         // Workspace callers archive this derived result through their authorized Silo/PG boundary.
         // Do not create an unscoped legacy image-library record for a workspace asset.
@@ -407,81 +370,16 @@ public class ImageUnderstandingService {
         return truncate(documentTextExtractor.extractText(new ByteArrayInputStream(bytes),asset.getOriginalFileName()),16000);
     }
 
-    private VisionAnalysis parseVisionResponse(String responseText,
-                                               String responseModelName,
-                                               ImageAssetEntity asset,
-                                               String question,
-                                               String mode) {
-        String json = stripJsonFence(responseText);
-        try {
-            JsonNode root = objectMapper.readTree(json);
-            if (root != null && root.isObject()) {
-                Map<String, Object> modelData = objectMapper.convertValue(root, Map.class);
-                return new VisionAnalysis(
-                    text(root, "imageType"),
-                    text(root, "summary"),
-                    text(root, "extractedText"),
-                    root.path("confidence").isNumber() ? root.path("confidence").doubleValue() : null,
-                    responseModelName,
-                    modelData
-                );
-            }
-        } catch (Exception ignored) {
-            // A useful natural-language model response is still preferable to OCR fallback.
-        }
-        return new VisionAnalysis(
-            inferImageType(asset, question, mode),
-            responseText,
-            "",
-            0.75D,
-            responseModelName,
-            Map.of("rawResponse", truncate(responseText, 16000))
-        );
-    }
-
-    private Map<String, Object> visionStructuredData(ImageAssetEntity asset,
-                                                     String imageType,
-                                                     String mode,
-                                                     VisionAnalysis vision,
-                                                     String requestedModelName) {
-        Map<String, Object> data = baseStructuredData(asset, imageType, mode);
-        data.put("visionModelEnabled", true);
-        data.put("visionAttempted", true);
-        data.put("fallbackUsed", false);
-        data.put("requestedModelName", trimToNull(requestedModelName));
-        data.put("responseModelName", trimToNull(vision.responseModelName()));
-        data.put("modelResult", vision.modelData() == null ? Map.of() : vision.modelData());
-        return data;
-    }
-
-    private String buildFallbackSummary(ImageAssetEntity asset, String question, String imageType, String mode, String extractedText) {
-        StringBuilder builder = new StringBuilder();
-        builder.append("多模态模型识别不可用，已回退到 Tika/Tesseract OCR。图片类型：")
-            .append(imageType).append("，分析模式：").append(mode).append("。");
-        if (extractedText == null || extractedText.isBlank()) {
-            builder.append("未提取到有效文字，请检查图片质量、语言包和 Tesseract 安装。");
-        } else {
-            builder.append("共提取 ").append(extractedText.length()).append(" 个字符。");
-        }
-        builder.append("文件：").append(nullToEmpty(asset.getOriginalFileName())).append("。");
-        if (question != null && !question.isBlank()) {
-            builder.append("用户问题：").append(question.trim());
-        }
-        return builder.toString();
-    }
-
-    private Map<String, Object> fallbackStructuredData(ImageAssetEntity asset,
+    private Map<String, Object> ocrStructuredData(ImageAssetEntity asset,
                                                        String imageType,
                                                        String mode,
                                                        String extractedText,
-                                                       String modelName,
-                                                       String failureReason) {
+                                                       String modelName) {
         Map<String, Object> data = baseStructuredData(asset, imageType, mode);
-        data.put("visionModelEnabled", true);
-        data.put("visionAttempted", true);
-        data.put("fallbackUsed", true);
+        data.put("visionModelEnabled", false);
+        data.put("visionAttempted", false);
         data.put("requestedModelName", trimToNull(modelName));
-        data.put("fallbackReason", trimToNull(failureReason));
+        data.put("visionStatus", "CLINE_VISION_REQUIRED");
         data.put("ocrEnabled", true);
         data.put("ocrEngine", "tika+tesseract");
         data.put("sourceType", DocumentTextExtractor.OCR_CHUNK_TYPE);
@@ -515,34 +413,6 @@ public class ImageUnderstandingService {
         }
         double base = "auto".equals(mode) && imageType != null ? 0.52D : 0.6D;
         return Math.min(0.68D, base + Math.min(0.08D, extractedText.length() / 4000.0D));
-    }
-
-    private double normalizeConfidence(Double value, double fallback) {
-        if (value == null || value.isNaN() || value.isInfinite()) {
-            return fallback;
-        }
-        return Math.max(0D, Math.min(1D, value));
-    }
-
-    private String stripJsonFence(String value) {
-        String text = value == null ? "" : value.trim();
-        if (text.startsWith("```")) {
-            int firstLine = text.indexOf('\n');
-            int lastFence = text.lastIndexOf("```");
-            if (firstLine >= 0 && lastFence > firstLine) {
-                return text.substring(firstLine + 1, lastFence).trim();
-            }
-        }
-        int objectStart = text.indexOf('{');
-        int objectEnd = text.lastIndexOf('}');
-        return objectStart >= 0 && objectEnd > objectStart
-            ? text.substring(objectStart, objectEnd + 1)
-            : text;
-    }
-
-    private String text(JsonNode node, String field) {
-        JsonNode value = node == null ? null : node.get(field);
-        return value == null || value.isNull() ? null : trimToNull(value.asText());
     }
 
     private String firstText(String... values) {
@@ -666,18 +536,6 @@ public class ImageUnderstandingService {
     private record ImageInfo(Integer width, Integer height) {
     }
 
-    private record VisionAttempt(VisionAnalysis analysis, String failureReason) {
-    }
-
-    private record VisionAnalysis(
-        String imageType,
-        String summary,
-        String extractedText,
-        Double confidence,
-        String responseModelName,
-        Map<String, Object> modelData
-    ) {
-    }
 
     public record ImageAssetView(
         String fileId,

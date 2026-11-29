@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Graph-owned planning stages; the existing planner owns model/protocol repair behavior. */
+/** Graph-owned planning stages; Cline owns plan generation and repair. */
 final class GraphPlanningPort implements AgentPlanningPort {
     private final AgentPlanningPort delegate;
     GraphPlanningPort(AgentPlanningPort delegate) { this.delegate = Objects.requireNonNull(delegate); }
@@ -15,7 +15,7 @@ final class GraphPlanningPort implements AgentPlanningPort {
         var execution = new AnalysisExecutionGraph().execute(List.of(
             new AnalysisExecutionGraph.Step("binding_preflight", () -> {
                 Objects.requireNonNull(request, "Planning request is required");
-                Objects.requireNonNull(request.chatModel(), "Planning model is required");
+                Objects.requireNonNull(request.budget(), "Planning budget is required");
                 if (request.query() == null || request.query().isBlank())
                     throw new IllegalArgumentException("Analysis question is required before planning");
                 // Binding identifiers remain authoritative inputs; do not infer files or tools from prose.

@@ -75,12 +75,7 @@ public class AgentScheduledTaskService {
     private final SkillCatalogService skillCatalogService;
     private final NotificationContentFormatter notificationContentFormatter;
     private final AgentScheduleWindowPolicy scheduleWindowPolicy;
-    private NotificationPolicyEvaluator notificationPolicyEvaluator;
 
-    @Autowired(required = false)
-    void setNotificationPolicyEvaluator(NotificationPolicyEvaluator notificationPolicyEvaluator) {
-        this.notificationPolicyEvaluator = notificationPolicyEvaluator;
-    }
 
     @Transactional
     public ScheduledTaskResponse create(ScheduledAgentTaskRequest request) {
@@ -872,8 +867,6 @@ public class AgentScheduledTaskService {
                 ? notificationMessage(entity, run, latest)
                 : new NotificationMessage(firstText(errorMessage, "Agent任务执行失败"), List.of());
             String fixedAnswer = notification.answer();
-            var modelScope = new com.chatchat.common.kernel.KernelDataScope(entity.getTenantId(), entity.getUserId(),
-                null, null, run.getRunId(), null, Map.of());
             if (supportsContentProtocol(entity.getNotificationChannelType())) {
                 Map<String, Object> contentProtocol = notificationContentFormatter.format(fixedAnswer);
                 payload.put("contentProtocol", contentProtocol);
@@ -923,11 +916,8 @@ public class AgentScheduledTaskService {
             run.setNotificationStatus("SENDING");
             run.setNotificationSentAt(notificationStartedAt);
             if (Boolean.TRUE.equals(entity.getNotificationConditionEnabled())) {
-                NotificationPolicyEvaluator.Decision decision = notificationPolicyEvaluator == null
-                    ? NotificationPolicyEvaluator.Decision.skip(
-                        "通知条件判断服务不可用，按严格策略不发送", List.of(), List.of(), false)
-                    : notificationPolicyEvaluator.evaluate(
-                        modelScope, entity.getNotificationCondition(), fixedAnswer, notification.references());
+                NotificationPolicyEvaluator.Decision decision = NotificationPolicyEvaluator.Decision.skip(
+                    "CLINE_NOTIFICATION_EVIDENCE_REQUIRED", List.of(), List.of(), false);
                 run.setNotificationDecisionJson(writeJson(decision.audit()));
                 if (!decision.send()) {
                     recordNotificationResult(run, entity, receiver, "SKIPPED_CONDITION", decision.reason());

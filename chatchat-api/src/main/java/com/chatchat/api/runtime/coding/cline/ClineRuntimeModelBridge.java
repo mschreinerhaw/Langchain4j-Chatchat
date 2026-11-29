@@ -214,7 +214,7 @@ public final class ClineRuntimeModelBridge {
         ChatResponse answer;
         Long queueTime, firstToken, generationTime, retryTime;
         String responseMode;
-        try(var timing=com.chatchat.agents.orchestration.model.MeteredChatModel.observeTiming()) {
+        try(var timing=com.chatchat.agents.orchestration.model.ModelCallTiming.observeTiming()) {
             var selected=parent==null?models.create(modelName,Duration.ofMillis(remaining.getAsLong()),outputLimit):parent;
             var dispatchModel=com.chatchat.agents.orchestration.model.ToolExecutionModels.independent(selected,remaining,cancelled,0);
             String billingId = quota == null ? null : admitEnterpriseQuota(contract, request, outputLimit);

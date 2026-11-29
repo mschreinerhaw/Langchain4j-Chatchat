@@ -114,8 +114,8 @@ public class AgentPlanner implements AgentPlanningPort {
         var context = request.enhancement();
         if (context != null && context.cancelled().getAsBoolean())
             throw new java.util.concurrent.CancellationException("Planning cancelled");
-        if (port == null || context == null
-                || !(request.chatModel() instanceof com.chatchat.agents.orchestration.model.MeteredChatModel meter)) {
+        NativePlanningBudget budget = request.budget();
+        if (port == null || context == null || budget == null) {
             return planningFailure(validation, "NATIVE_PLANNING_UNAVAILABLE", null, 0);
         }
         if (context.remainingTimeMs().getAsLong() == 0)
@@ -152,7 +152,7 @@ public class AgentPlanner implements AgentPlanningPort {
         }
 
         var limits = port.limits();
-        long cap = meter.reservePlanEnhancementTokens(limits.tokens());
+        long cap = budget.reserve(limits.tokens());
         if (cap == 0) return planningFailure(validation, "PARENT_BUDGET_UNAVAILABLE", null, 0);
         long startedAt = System.currentTimeMillis();
         InterpretationPlanEnhancementPort.Result result = null;
@@ -169,7 +169,7 @@ public class AgentPlanner implements AgentPlanningPort {
         } catch (RuntimeException unavailable) {
             log.warn("planEnhancementUnavailable runId={} errorType={}", context.scope().runId(), unavailable.getClass().getSimpleName());
         } finally {
-            meter.settlePlanEnhancementTokens(cap, result == null ? -1 : result.modelTokens(),
+            budget.settle(cap, result == null ? -1 : result.modelTokens(),
                 result == null ? 0 : result.modelCalls());
         }
         if (context.cancelled().getAsBoolean()) throw new java.util.concurrent.CancellationException("Planning cancelled");

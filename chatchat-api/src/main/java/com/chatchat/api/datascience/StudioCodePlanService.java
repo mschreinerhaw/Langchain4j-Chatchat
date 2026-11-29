@@ -19,7 +19,6 @@ import java.util.*;
 @Service @RequiredArgsConstructor @Slf4j
 public class StudioCodePlanService {
     private static final String ORIGIN = "studio-code-request-sha256:";
-    private final ChatModel chatModel;
     private final ConfigurableChatModelFactory models;
     private final ModelResourceRegistry resources;
     private final AgentRunStore runStore;

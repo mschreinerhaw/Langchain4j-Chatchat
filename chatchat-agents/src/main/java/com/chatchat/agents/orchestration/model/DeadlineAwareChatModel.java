@@ -64,7 +64,7 @@ public final class DeadlineAwareChatModel implements ChatModel {
 
     private <T> T invoke(java.util.concurrent.Callable<T> operation) {
         requireActive();
-        MeteredChatModel.CallTiming timing = MeteredChatModel.currentTiming();
+        ModelCallTiming.CallTiming timing = ModelCallTiming.currentTiming();
         long remaining = ModelInvocationBudget.remaining(remainingTimeMs.getAsLong());
         if (remaining == 0) throw exhausted();
         // Custom unbounded embedders retain direct execution only when no call cap exists.
@@ -83,7 +83,7 @@ public final class DeadlineAwareChatModel implements ChatModel {
                 requireActive();
                 if (System.nanoTime()-started >= allowanceNanos || ModelInvocationBudget.remaining(remainingTimeMs.getAsLong())==0) throw exhausted();
                 if (timing != null) timing.started();
-                return MeteredChatModel.withTiming(timing, operation);
+                return ModelCallTiming.withTiming(timing, operation);
             });
         } catch (RejectedExecutionException e) {
             throw new AgentDeadlineExceededException("Agent model deadline executor is saturated");

@@ -4,6 +4,7 @@ import com.chatchat.agents.orchestration.analysis.model.AnalysisSummaryResult;
 
 
 import com.chatchat.agents.orchestration.evidence.EvidenceTrustEvaluator;
+import com.chatchat.agents.orchestration.model.AgentChatModelResolver;
 import com.chatchat.agents.runtime.config.AgentRuntimeProperties;
 import com.chatchat.agents.runtime.observation.AgentObservationPipeline;
 import com.chatchat.agents.runtime.plan.persistence.InterpretationPlanStore;
@@ -67,13 +68,13 @@ public class AgentOrchestrator extends AgentOrchestrationEngine {
     }
 
     @Autowired
-    public AgentOrchestrator(ChatModel chatModel, ToolRegistry toolRegistry,
+    public AgentOrchestrator(AgentChatModelResolver modelResolver, ToolRegistry toolRegistry,
                              ToolRuntimeService toolRuntimeService, ObjectMapper objectMapper,
                              ModelsConfig modelsConfig, EvidenceTrustEvaluator evidenceTrustEvaluator,
                              AgentRunStore runStore, AgentObservationPipeline observationPipeline,
                              InterpretationPlanStore interpretationPlanStore,
                              AgentRuntimeProperties agentRuntimeProperties) {
-        super(chatModel, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
+        super(modelResolver, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
             evidenceTrustEvaluator, runStore, observationPipeline,
             interpretationPlanStore, agentRuntimeProperties);
     }

@@ -1,6 +1,7 @@
 // Wire projection only: inference and its durable admission stay in Runtime.
 import {budgetGuidance} from '../../../coding-agent-node/src/completion-context.js';
 import {validLimit,isUnlimited} from '../../../coding-agent-node/src/execution-limits.js';
+import {nativeEditorSchema,NATIVE_EDITOR_TEXT_LIMIT} from '../native-editor-schema.mjs';
 export function withRuntimeBudget(request,snapshot,run) {
  try{return {...request,systemPrompt:request.systemPrompt+budgetGuidance(snapshot)};}
  catch(error){if(run)run.runtimeBudgetStopReason=error.message;throw error;}
@@ -19,10 +20,8 @@ function nativeTool(tool) {
  if(name!=='editor'||!parameters?.properties?.new_text)return {name,description,inputSchema:parameters};
  // The pinned official v4.1.27 editor already enforces this boundary. Advertise
  // its existing limit; do not change its executor or add another editing policy.
- const inputSchema=structuredClone(parameters);
- for(const field of ['old_text','new_text'])if(inputSchema.properties[field])
-  inputSchema.properties[field].maxLength=Math.min(inputSchema.properties[field].maxLength??6000,6000);
- return {name,description:description+'\nThe official Native editor limits each old_text/new_text value to 6000 UTF-16 code units.',inputSchema};
+ return {name,description:description+'\nThe official Native editor limits each old_text/new_text value to '+NATIVE_EDITOR_TEXT_LIMIT+' UTF-16 code units.',
+  inputSchema:nativeEditorSchema(parameters)};
 }
 export function projectRequest(body,contract,ordinal) {
  const names=new Map(),messages=[],system=[];

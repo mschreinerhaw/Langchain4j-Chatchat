@@ -25,13 +25,18 @@ test('planning advertises only signed tool capabilities in both model protocols'
  const contract={nativeTaskKind:'INTERPRETATION_PLANNING',toolPermissions:['read_files','editor','skills','submit_and_exit']};
  const chat=name=>({type:'function',function:{name}});
  const response=name=>({type:'function',name});
- const tools=[chat('read_files'),chat('run_commands'),response('skills'),response('editor'),
+ const editor={...response('editor'),parameters:{properties:{old_text:{maxLength:512},new_text:{type:'string'}}}};
+ const tools=[chat('read_files'),chat('run_commands'),response('skills'),editor,
   response('submit_and_exit'),response('runtime__workspace_metadata'),{type:'web_search'}];
  const request={tools,tool_choice:chat('run_commands')};
  restrictPlanningModelTools(contract,request);
- assert.deepEqual(request.tools.slice(0,3),[tools[0],tools[2],tools[3]]);
+ assert.deepEqual(request.tools.slice(0,2),[tools[0],tools[2]]);
+ assert.equal(request.tools[2].name,'editor');
+ assert.equal(request.tools[2].parameters.properties.old_text.maxLength,512);
+ assert.equal(request.tools[2].parameters.properties.new_text.maxLength,6000);
+ assert.equal(editor.parameters.properties.new_text.maxLength,undefined);
  assert.equal(request.tools[3].name,'submit_and_exit');
- assert.match(request.tools[3].description,/No commands/);
+ assert.match(request.tools[3].description,/No shell commands/);
  assert.equal(request.tool_choice,'auto');
  const chatSubmission={tools:[chat('submit_and_exit')]};
  restrictPlanningModelTools(contract,chatSubmission);

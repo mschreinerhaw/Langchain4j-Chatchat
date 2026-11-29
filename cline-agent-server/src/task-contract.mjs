@@ -1,5 +1,6 @@
 import {createHmac,timingSafeEqual,createHash} from 'node:crypto';
 import {validDeliveryRules} from './delivery-manifest.mjs';
+import {nativeEditorSchema,NATIVE_EDITOR_TEXT_LIMIT} from './native-editor-schema.mjs';
 const identifier=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/;
 export const USER_MANAGED_DEADLINE=Date.parse('9999-12-31T23:59:59.999Z');
 export const hasTaskDeadline=contract=>contract.userManagedDeadline!==true;
@@ -18,15 +19,22 @@ export function publishedTemplatePermission(contract,tenant,tool){
 }
 export const isNativeAnalysis=c=>c.nativeTaskKind===undefined?!!c.analysisMetadataPath:c.nativeTaskKind==='DATA_ANALYSIS';
 export const isInterpretationPlanning=c=>c.nativeTaskKind==='INTERPRETATION_PLANNING';
-const PLAN_SUBMIT_DESCRIPTION='Submit the saved interpretation plan for Runtime validation. Verify the plan file and JSON shape from the successful editor result. This is a plan-only task. No commands, tests, tool execution or business data are required before submission.';
+const PLAN_SUBMIT_DESCRIPTION='Submit the saved interpretation plan for Runtime validation. Verify the plan file and JSON shape from the successful editor result. This is a plan-only task. No shell commands, execution tests or business tool calls are required before submission.';
+const PLAN_EDITOR_GUIDANCE=' Write compact InterpretationPlan JSON directly. Each old_text or new_text field is limited to '
+ +NATIVE_EDITOR_TEXT_LIMIT+' UTF-16 code units. For longer plans, use multiple bounded edits.';
 export function restrictPlanningModelTools(contract,request){
  if(!isInterpretationPlanning(contract)||!Array.isArray(request.tools))return;
  const allowed=new Set(contract.toolPermissions);
  const functionName=tool=>tool?.type==='function'?(tool.function?.name??tool.name):undefined;
  request.tools=request.tools.filter(tool=>allowed.has(functionName(tool))).map(tool=>{
-  if(functionName(tool)!=='submit_and_exit')return tool;
-  return tool.function?{...tool,function:{...tool.function,description:PLAN_SUBMIT_DESCRIPTION}}:
-   {...tool,description:PLAN_SUBMIT_DESCRIPTION};
+  const name=functionName(tool);
+  const definition=tool.function??tool;
+  let scoped;
+  if(name==='submit_and_exit')scoped={...definition,description:PLAN_SUBMIT_DESCRIPTION};
+  else if(name==='editor')scoped={...definition,description:(definition.description??'')+PLAN_EDITOR_GUIDANCE,
+   ...(definition.parameters?{parameters:nativeEditorSchema(definition.parameters)}:{})};
+  else return tool;
+  return tool.function?{...tool,function:scoped}:scoped;
  });
  if(typeof request.tool_choice==='object'&&request.tool_choice!==null&&!allowed.has(functionName(request.tool_choice)))
   request.tool_choice='auto';

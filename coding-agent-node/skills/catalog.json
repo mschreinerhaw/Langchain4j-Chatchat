@@ -525,7 +525,7 @@
     "id": "builtin:html-image-assets",
     "name": "html-image-assets",
     "description": "Author HTML with separate image files, local JavaScript and chart layouts that respond to the report container width.",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "origin": "SYSTEM_BUILTIN",
     "category": "Frontend",
     "references": [
@@ -535,7 +535,7 @@
     "displayName": "HTML 图片资源",
     "descriptionZh": "使用相对路径和本地 JavaScript 加载图片，让图表随报告容器宽度等比缩放和换行。",
     "source": "Runtime OS",
-    "sourceVersion": "1.1.0",
+    "sourceVersion": "1.1.1",
     "builtin": true,
     "enabled": true
   },

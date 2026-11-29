@@ -13,15 +13,6 @@
       const width = grid.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
       const hasPair = figures.filter(figure => !figure.hasAttribute('data-report-chart-wide')).length >= 2;
       grid.dataset.reportChartColumns = hasPair && width >= 44 * rem + gap ? '2' : '1';
-
-      for (const figure of figures) {
-        for (const image of figure.querySelectorAll('img')) {
-          if (!image.naturalWidth || !image.naturalHeight) continue;
-          // Limit tall charts by converting the height cap to a width at the intrinsic ratio.
-          const maxWidth = Math.floor(30 * rem * image.naturalWidth / image.naturalHeight);
-          image.style.setProperty('--report-chart-image-width', `min(100%, ${Math.max(1, maxWidth)}px)`);
-        }
-      }
     }
   }
 
@@ -42,7 +33,6 @@
     for (const grid of grids) observer.observe(grid);
   }
 
-  for (const grid of grids) grid.addEventListener('load', queueLayout, true);
   window.addEventListener('resize', queueLayout);
   queueLayout();
 })();

@@ -24,7 +24,7 @@
 
 [data-report-chart] img {
   display: block;
-  width: var(--report-chart-image-width, 100%);
+  width: 100%;
   max-width: 100%;
   height: auto;
   margin-inline: auto;

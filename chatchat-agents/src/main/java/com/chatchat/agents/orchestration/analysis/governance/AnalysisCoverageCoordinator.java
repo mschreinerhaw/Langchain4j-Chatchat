@@ -108,6 +108,11 @@ public final class AnalysisCoverageCoordinator {
             if(coding!=null) {
                 request.metadata().put("initialBusinessDataAvailable",false);
                 request.metadata().put("limitedReportAfterUnavailableSupply",true);
+                if (com.chatchat.agents.orchestration.analysis.dataset.DataSupplyStatus
+                    .terminalAcquisitionFailure(request.metadata())) {
+                    request.metadata().put("analysisDataAcquisitionBlocked", true);
+                    return CoverageBundle.empty();
+                }
                 // No extra grants or query retries. Native Cline can explain the observed
                 // gap using the status receipt, without treating it as financial data.
                 return analyzeWithCoding(request,List.of(status));

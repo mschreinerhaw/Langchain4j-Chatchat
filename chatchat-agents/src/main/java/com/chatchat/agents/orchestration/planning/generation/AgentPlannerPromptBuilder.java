@@ -424,7 +424,7 @@ public final class AgentPlannerPromptBuilder {
         prompt.append("Optional tool applicability contract:\n")
             .append("- The absence of mandatory tools means only that no tool is forced. It MUST NOT bypass optional-tool analysis.\n")
             .append("- Evaluate every Runtime-authorized optional tool against every explicit facet of the current user request before building the DAG.\n")
-            .append("- Return exactly one review.optional_tool_decisions item per optional tool, using decision=SELECT or SKIP, a request-specific reason, and the question_aspects it can support.\n")
+            .append("- Return exactly one review.optional_tool_decisions item per optional tool. Use tool_name for the exact name from the list, decision=SELECT or SKIP, a request-specific reason, and question_aspects for the supported request facets.\n")
             .append("- Every SELECT tool MUST appear as an mcp_tool step and the final_answer must depend on its evidence. A SKIP tool MUST NOT appear as a step.\n")
             .append("- Select complementary cross-domain tools when they contribute distinct facts, dimensions, validation, explanation, or action evidence. Do not skip a relevant tool merely because another tool is mandatory, ranked higher, or from a different domain.\n")
             .append("- Cross-domain tool applicability does not prove that independently discovered assets are related. Join evidence across asset families only when the user supplied both identities or a tool observation exposes an explicit shared relation/canonical mapping. A shared environment, generic role, retrieval rank, or similar name is insufficient; otherwise keep the observations separate and report the missing mapping.\n")

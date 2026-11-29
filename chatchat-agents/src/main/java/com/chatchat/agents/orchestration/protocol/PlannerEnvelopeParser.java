@@ -1,5 +1,6 @@
 package com.chatchat.agents.orchestration.protocol;
 
+import com.chatchat.agents.protocol.ModelProtocolJson;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -23,14 +24,16 @@ public final class PlannerEnvelopeParser {
     }
 
     public PlannerEnvelopeDto parse(String json) throws IOException {
+        json = ModelProtocolJson.extractUniqueObject(json);
+        var reader = ModelProtocolJson.strictTreeReader(objectMapper);
         try {
-            return PlannerEnvelopeDto.from(objectMapper.readTree(json), objectMapper);
+            return PlannerEnvelopeDto.from(reader.readTree(json), objectMapper);
         } catch (JsonProcessingException initialFailure) {
             String repaired = repairInvalidStringCharacters(json);
             if (repaired.equals(json)) {
                 throw initialFailure;
             }
-            PlannerEnvelopeDto parsed = PlannerEnvelopeDto.from(objectMapper.readTree(repaired), objectMapper);
+            PlannerEnvelopeDto parsed = PlannerEnvelopeDto.from(reader.readTree(repaired), objectMapper);
             log.warn("Planner JSON contained unescaped quote or control characters inside string values; "
                 + "Runtime repaired the JSON syntax before InterpretationPlan validation.");
             return parsed;

@@ -4,11 +4,13 @@ import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.common.tool.ToolWorkflowContract;
 import com.chatchat.common.tool.ToolWorkflowRole;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Canonicalizes model-produced InterpretationPlan payloads before domain
@@ -16,6 +18,8 @@ import java.util.Map;
  * plan validation and candidate selection remain separate responsibilities.
  */
 public final class InterpretationPlanPayloadNormalizer {
+
+    public static final String CONTRACT_VERSION = "interpretation_plan.v1";
 
     private final ToolRegistry toolRegistry;
 
@@ -83,6 +87,11 @@ public final class InterpretationPlanPayloadNormalizer {
                     alias(step, "toolName", "tool_name");
                     alias(step, "dependsOn", "depends_on");
                     alias(step, "outputContract", "output_contract");
+                    if (step.get("id") != null) step.put("id", exactInteger(step.get("id"), "plan.steps.id"));
+                    if (step.get("depends_on") instanceof List<?> dependencies) {
+                        step.put("depends_on", dependencies.stream()
+                            .map(value -> exactInteger(value, "plan.steps.depends_on")).toList());
+                    }
                     Map<String, Object> outputContract = mutableMap(step.get("output_contract"));
                     if (!outputContract.isEmpty()) {
                         alias(outputContract, "schemaHint", "schema_hint");
@@ -158,7 +167,11 @@ public final class InterpretationPlanPayloadNormalizer {
                         continue;
                     }
                     alias(decision, "toolName", "tool_name");
+                    alias(decision, "tool", "tool_name");
                     alias(decision, "questionAspects", "question_aspects");
+                    if (decision.get("decision") instanceof String disposition) {
+                        decision.put("decision", disposition.trim().toUpperCase(Locale.ROOT));
+                    }
                     normalizedDecisions.add(decision);
                 }
                 review.put("optional_tool_decisions", normalizedDecisions);
@@ -259,10 +272,26 @@ public final class InterpretationPlanPayloadNormalizer {
     }
 
     private void alias(Map<String, Object> values, String alias, String canonical) {
-        if (values == null || !values.containsKey(alias) || values.containsKey(canonical)) {
+        if (!values.containsKey(alias)) {
             return;
         }
-        values.put(canonical, values.remove(alias));
+        Object value = values.remove(alias);
+        if (values.containsKey(canonical) && !Objects.equals(values.get(canonical), value)) {
+            throw new IllegalArgumentException("Conflicting fields: " + canonical + " and " + alias);
+        }
+        values.put(canonical, value);
+    }
+
+    private int exactInteger(Object value, String path) {
+        try {
+            String text = String.valueOf(value);
+            if (!(value instanceof Number) && (!(value instanceof String) || !text.matches("-?[0-9]+"))) {
+                throw new NumberFormatException();
+            }
+            return new BigDecimal(text).intValueExact();
+        } catch (ArithmeticException | NumberFormatException invalid) {
+            throw new IllegalArgumentException("Expected a lossless integer: " + path);
+        }
     }
 
     private Map<String, Object> mutableMap(Object value) {

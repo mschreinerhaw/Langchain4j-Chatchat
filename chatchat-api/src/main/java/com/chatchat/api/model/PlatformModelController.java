@@ -18,6 +18,7 @@ import java.util.List;
 @RequestMapping("/api/v1/platform/models")
 public class PlatformModelController {
     private final PlatformModelCatalogService catalog;
+    private final ModelCompatibilityBenchmark benchmark;
     @org.springframework.beans.factory.annotation.Autowired
     private PlatformInternetPolicy internetPolicy;
     @GetMapping("/search-providers")
@@ -39,6 +40,16 @@ public class PlatformModelController {
     }
 
     public record ModelIdentity(String type, String name) { }
+
+    @GetMapping("/compatibility")
+    public ApiResponse<?> capabilityProfile(@RequestParam("name") String name) throws Exception {
+        return ApiResponse.success(benchmark.profile(name));
+    }
+
+    @PostMapping("/compatibility")
+    public ApiResponse<?> testCompatibility(@RequestBody ModelIdentity identity) throws Exception {
+        return ApiResponse.success(benchmark.run(identity.name()));
+    }
 
     @PostMapping("/publish")
     public ApiResponse<PlatformModelCatalogService.ModelView> publish(@RequestBody ModelIdentity identity) {

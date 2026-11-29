@@ -89,10 +89,17 @@ public class InterpretationPlanRewriter {
         log.info("agentModelResponse phase=interpretation_plan_rewrite durationMs={} responseChars={}",
             System.currentTimeMillis() - startedAt,
             raw == null ? 0 : raw.length());
-        log.info("agentModelRawOutput phase=interpretation_plan_rewrite raw=\n{}",
-            ModelProtocolJson.prettyJsonForLog(raw));
+        log.info("agentModelRawOutput phase=interpretation_plan_rewrite sha256={}",
+            ModelProtocolJson.sha256Hex(raw));
         try {
-            InterpretationPlan rewrittenPlan = objectMapper.readValue(extractJson(raw), InterpretationPlan.class);
+            var payload = ModelProtocolJson.strictTreeReader(objectMapper)
+                .readTree(ModelProtocolJson.extractUniqueObject(raw));
+            Map<String, Object> fields = objectMapper.convertValue(payload,
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            var normalizer = new com.chatchat.agents.orchestration.planning.generation
+                .InterpretationPlanPayloadNormalizer(request.toolRegistry());
+            InterpretationPlan rewrittenPlan = objectMapper.convertValue(normalizer.normalize(fields),
+                InterpretationPlan.class);
             rewrittenPlan = normalizeRewritePlan(
                 request.originalPlan(), rewrittenPlan, request.availableTools(), request.toolRegistry());
             InterpretationPlanIncrementalRepair.RepairRegion repairRegion =
@@ -521,19 +528,6 @@ public class InterpretationPlanRewriter {
 
     private String toJson(Object value) {
         return ModelProtocolJson.compact(value);
-    }
-
-    private String extractJson(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "";
-        }
-        String text = raw.trim();
-        int firstBrace = text.indexOf('{');
-        int lastBrace = text.lastIndexOf('}');
-        if (firstBrace >= 0 && lastBrace > firstBrace) {
-            return text.substring(firstBrace, lastBrace + 1);
-        }
-        return text;
     }
 
     /**

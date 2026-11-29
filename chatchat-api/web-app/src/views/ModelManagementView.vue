@@ -136,6 +136,8 @@
           <button type="button" class="feature-button" @click="openEdit(model)"
             ><Pencil :size="14" />编辑</button
           >
+          <button v-if="model.type === 'chat' && model.published && model.activeEnabled" type="button"
+            class="feature-button" @click="showCompatibility(model)">能力档案</button>
           <button
             type="button"
             class="feature-button"
@@ -166,6 +168,34 @@
       @change="page = $event"
     />
 
+    <div v-if="compatibilityModel" class="feature-modal-backdrop" @click.self="closeCompatibility">
+      <section class="feature-modal" role="dialog" aria-modal="true" aria-labelledby="model-compatibility-heading"
+        :aria-busy="compatibilityBusy" @keydown.esc="closeCompatibility">
+        <header class="feature-modal-head">
+          <h2 id="model-compatibility-heading">{{ compatibilityModel.name }} 的能力档案</h2>
+          <button type="button" class="feature-button" :disabled="compatibilityBusy" @click="closeCompatibility">关闭</button>
+        </header>
+        <p v-if="compatibilityError" class="feature-alert error" role="alert">{{ compatibilityError }}</p>
+        <p v-if="compatibilityBusy" role="status">正在读取或测试模型能力…</p>
+        <template v-if="compatibilityProfile">
+          <p v-if="compatibilityProfile.testedAt">
+            合成测试 · {{ new Date(compatibilityProfile.testedAt).toLocaleString() }} · {{ compatibilityProfile.contractVersion }}
+          </p>
+          <dl class="model-details">
+            <div v-for="(probe, key) in compatibilityProfile.capabilities" :key="key">
+              <dt>{{ compatibilityLabels[key] || key }}</dt>
+              <dd>
+                {{ compatibilityStatuses[probe.status] }}
+                <span v-if="probe.elapsedMs != null"> · {{ probe.elapsedMs }} ms</span>
+                <span v-if="probe.providerTokens != null"> · {{ probe.providerTokens }} Token</span>
+              </dd>
+            </div>
+          </dl>
+        </template>
+        <button type="button" class="feature-button primary" :disabled="compatibilityBusy"
+          @click="loadCompatibility(true)">运行合成测试</button>
+      </section>
+    </div>
     <div v-if="editing" class="feature-modal-backdrop" @click.self="dismissOnBackdrop">
       <form
         class="feature-modal model-dialog"

@@ -1,6 +1,39 @@
 import { appendFile, rename, stat } from 'node:fs/promises';
 import { isObject, type JsonObject } from '../protocol/rules.js';
 
+export function classifyModelFailure(
+  status: number, upstreamCode: unknown, gatewayCode: string, retryAfter?: unknown,
+) {
+  const code = String(upstreamCode ?? '').toLowerCase();
+  let category = 'request_rejected';
+  if (['insufficient_quota', 'insufficient_user_quota', 'account_arrearage', 'account_deactivated',
+    'billing_hard_limit_reached', 'balance_insufficient'].includes(code) || status === 402) category = 'account_unavailable';
+  else if (['content_filter', 'content_policy_violation', 'safety_refusal'].includes(code)) category = 'content_refusal';
+  else if ([401, 403].includes(status)) category = 'credential_or_permission';
+  else if (status === 404 || code === 'model_not_found') category = 'model_not_found';
+  else if (status === 413 || code === 'context_length_exceeded' || code === 'max_tokens_exceeded') category = 'request_size_or_context';
+  else if (status === 429) category = 'rate_limited';
+  else if (['unsupported_parameter', 'unsupported_value', 'invalid_parameter'].includes(code)) category = 'parameter_incompatible';
+  else if (status === 499 || gatewayCode === 'runtime_deadline_exceeded') category = 'execution_stopped';
+  else if (gatewayCode === 'upstream_protocol_error') category = 'response_format';
+  else if (status === 504) category = 'timeout';
+  else if (['gateway_transport_failed', 'upstream_unavailable'].includes(gatewayCode)) category = 'connection';
+  else if ([500, 502, 503].includes(status)) category = 'upstream_unavailable';
+
+  const retryable = ['rate_limited', 'timeout', 'connection', 'upstream_unavailable'].includes(category);
+  const retryAfterText = typeof retryAfter === 'string' && retryAfter.length <= 64 ? retryAfter : undefined;
+  const retryAfterMs = retryAfterText && (/^\d{1,9}$/.test(retryAfterText)
+    ? Number(retryAfterText) * 1000
+    : /^\w{3}, [0-9]{2} \w{3} [0-9]{4} [0-9:]{8} GMT$/.test(retryAfterText)
+      ? Math.max(0, Date.parse(retryAfterText) - Date.now())
+      : undefined);
+  return {
+    category, retryable,
+    recovery: retryable ? 'bounded_retry' : category === 'request_size_or_context' ? 'reduce_request' : 'none',
+    ...(retryable && typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) ? { retryAfterMs } : {}),
+  };
+}
+
 export function modelErrorFields(value: unknown): JsonObject {
   if (!isObject(value)) return {};
   const error = isObject(value.error) ? value.error : value;

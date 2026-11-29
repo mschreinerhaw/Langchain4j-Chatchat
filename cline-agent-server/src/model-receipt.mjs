@@ -1,6 +1,19 @@
 // Observation of real provider bytes only. No model policy, retries or estimates.
 import {createHash,randomUUID} from 'node:crypto';
 const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+const unavailableAccounts = new Set(['insufficient_quota','insufficient_user_quota','account_arrearage',
+ 'account_deactivated','billing_hard_limit_reached','balance_insufficient']);
+export function permanentModelFailure(receipt) {
+ const {httpStatus,providerErrorCode,providerErrorType,modelFailureCategory}=receipt;
+ if(httpStatus===402 || modelFailureCategory==='account_unavailable'
+   || [providerErrorCode,providerErrorType].some(code=>unavailableAccounts.has(String(code).toLowerCase()))) {
+  return {status:402,code:'MODEL_ACCOUNT_UNAVAILABLE'};
+ }
+ if(httpStatus===401||httpStatus===403||modelFailureCategory==='credential_or_permission') {
+  return {status:httpStatus===401?401:403,code:'MODEL_CREDENTIAL_OR_PERMISSION'};
+ }
+ return null;
+}
 function providerErrorDetails(document,secrets){
  const error=document?.error??document?.response?.error??document;
  const message=typeof error==='string'?error:error?.message;
@@ -17,6 +30,8 @@ function providerErrorDetails(document,secrets){
  const detail=safe(message);
  if(code==null&&!type&&!detail)return undefined;
  return {providerErrorCode:code,providerErrorType:type,providerErrorMessage:detail?.slice(0,2048),
+  ...(['account_unavailable','credential_or_permission'].includes(error?.failure?.category)
+   ? {modelFailureCategory:error.failure.category}:{}),
   ...(detail?.length>2048?{providerErrorMessageTruncated:true}:{})};
 }
 export function providerUsage(raw){

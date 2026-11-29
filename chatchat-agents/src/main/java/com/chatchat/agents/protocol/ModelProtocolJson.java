@@ -1,5 +1,9 @@
 package com.chatchat.agents.protocol;
 
+import com.fasterxml.jackson.core.JsonParser.Feature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
@@ -9,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.ArrayDeque;
 
 public final class ModelProtocolJson {
 
@@ -24,6 +29,59 @@ public final class ModelProtocolJson {
         .create();
 
     private ModelProtocolJson() {
+    }
+
+    public static ObjectReader strictTreeReader(ObjectMapper mapper) {
+        return mapper.reader().with(Feature.STRICT_DUPLICATE_DETECTION)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    }
+
+    /** Extracts a single top-level object, including prose or Markdown wrappers. */
+    public static String extractUniqueObject(String output) {
+        if (output == null || output.isBlank()) {
+            throw new IllegalArgumentException("Structured output is empty");
+        }
+        ArrayDeque<Character> closers = new ArrayDeque<>();
+        int start = -1;
+        int end = -1;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < output.length(); i++) {
+            char c = output.charAt(i);
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == '"' && stringTerminator(output, i)) inString = false;
+                continue;
+            }
+            if (closers.isEmpty()) {
+                if (c != '{' && c != '[') continue;
+                if (start >= 0 || c == '[') {
+                    throw new IllegalArgumentException("Expected exactly one JSON object");
+                }
+                start = i;
+                closers.push('}');
+                continue;
+            }
+            switch (c) {
+                case '"' -> inString = true;
+                case '{' -> closers.push('}');
+                case '[' -> closers.push(']');
+                case '}', ']' -> {
+                    if (c != closers.pop()) throw new IllegalArgumentException("JSON delimiters do not match");
+                    if (closers.isEmpty()) end = i + 1;
+                }
+                default -> { }
+            }
+        }
+        if (end < 0) throw new IllegalArgumentException("A complete JSON object is required");
+        return output.substring(start, end);
+    }
+
+    private static boolean stringTerminator(String text, int quote) {
+        int next = quote + 1;
+        while (next < text.length() && Character.isWhitespace(text.charAt(next))) next++;
+        return next == text.length() || ":,}]".indexOf(text.charAt(next)) >= 0;
     }
 
     public static String compact(Object value) {

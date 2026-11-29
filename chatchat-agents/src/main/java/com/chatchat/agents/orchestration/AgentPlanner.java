@@ -237,6 +237,9 @@ public class AgentPlanner implements AgentPlanningPort {
         String lastRaw = null;
         String logRunId = runId == null ? "" : runId;
         List<PlanCandidate> candidates = new ArrayList<>();
+        String previousFailure = null;
+        int occurrences = 0;
+        int identicalFailureLimit = plannerAttemptSetting(runtimeAttributes, "plannerIdenticalFailureLimit", 2);
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             long startedAt = System.currentTimeMillis();
             log.info("agentModelRequest phase=planner runId={} attempt={}/{} modelClass={} promptChars={} estimatedTokens={} toolCount={} observationCount={}",
@@ -288,8 +291,18 @@ public class AgentPlanner implements AgentPlanningPort {
                     List.of()
                 );
             }
-            if (attempt < maxAttempts && shouldRepairPlan(lastDecision, validationContext)) {
-                currentPrompt = buildPlannerRepairPrompt(prompt, raw, lastDecision, attempt + 1, maxAttempts);
+            String failureClass = plannerFailureClass(lastDecision);
+            if ("R5".equals(failureClass)) {
+                return withRepairAudit(lastDecision, failureClass, attempt, "authorization_rejected");
+            }
+            String fingerprint = failureFingerprint(lastDecision);
+            occurrences = fingerprint.equals(previousFailure) ? occurrences + 1 : 1;
+            previousFailure = fingerprint;
+            if (occurrences >= identicalFailureLimit) {
+                return withRepairAudit(lastDecision, failureClass, attempt, "repeated_validation_failure");
+            }
+            if (attempt < maxAttempts) {
+                currentPrompt = buildPlannerRepairPrompt(prompt, raw, lastDecision, validationContext, attempt + 1, maxAttempts);
                 continue;
             }
             break;
@@ -421,9 +434,8 @@ public class AgentPlanner implements AgentPlanningPort {
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        String json = extractJson(raw);
         try {
-            PlannerEnvelopeDto envelope = envelopeParser.parse(json);
+            PlannerEnvelopeDto envelope = envelopeParser.parse(raw);
             Map<String, Object> payload = objectMapper.convertValue(envelope.planningPayload(), Map.class);
             AgentDecision interpretationPlanDecision = parseInterpretationPlanDecision(payload, validationContext);
             if (interpretationPlanDecision != null) {
@@ -431,8 +443,14 @@ public class AgentPlanner implements AgentPlanningPort {
             }
             return invalidPlannerDecision(raw, "legacy_action_not_allowed",
                 "Runtime requires an InterpretationPlan; legacy action JSON is not allowed.", validationContext);
+        } catch (IllegalArgumentException ex) {
+            String message = ex.getMessage();
+            if (message != null && (message.startsWith("Conflicting fields:") || message.startsWith("Expected a lossless integer:")
+                || message.startsWith("Expected exactly one JSON object"))) {
+                return invalidPlannerDecision(null, "structured_contract_error", message, validationContext);
+            }
+            return null;
         } catch (Exception ex) {
-            log.debug("Failed to parse planner decision: {}", raw, ex);
             return null;
         }
     }
@@ -473,7 +491,9 @@ public class AgentPlanner implements AgentPlanningPort {
         if (payload == null || !payload.containsKey("plan") || !payload.containsKey("intent")) {
             return null;
         }
-        payload = payloadNormalizer.normalize(payload);
+        var normalizedPayload = payloadNormalizer.normalize(payload);
+        boolean normalized = !normalizedPayload.equals(payload);
+        payload = normalizedPayload;
         InterpretationPlan interpretationPlan = objectMapper.convertValue(payload, InterpretationPlan.class);
         AgentPlanBudgetPolicy.ApplyResult budgetResult = AgentPlanBudgetPolicy.apply(
             interpretationPlan,
@@ -524,6 +544,9 @@ public class AgentPlanner implements AgentPlanningPort {
             );
         List<String> runtimeIssues = validateRuntimePlanRules(interpretationPlan, validationContext);
         Map<String, Object> validationMetadata = new LinkedHashMap<>(validationMetadata(validation, runtimeIssues));
+        validationMetadata.put("structuredContractVersion", InterpretationPlanPayloadNormalizer.CONTRACT_VERSION);
+        validationMetadata.put("structuredNormalizationApplied", normalized);
+        validationMetadata.put("structuredNormalizedSha256", ModelProtocolJson.sha256Hex(payload));
         // The optimizer deterministically compiles a model-authored plan into the
         // executable workflow (ordering, companion discovery steps and contracts).
         // That is normal planning, not a runtime recovery. Keep the audit details
@@ -1126,17 +1149,40 @@ public class AgentPlanner implements AgentPlanningPort {
             || !Boolean.TRUE.equals(decision.executionPlan().get("interpretationPlanValid"));
     }
 
-    private boolean shouldRepairPlan(AgentDecision decision, PlannerValidationContext context) {
-        return plannerPlanInvalid(decision);
+    private String plannerFailureClass(AgentDecision decision) {
+        Object schema = decision.executionPlan().get("interpretationPlanIssues");
+        if (schema instanceof List<?> issues && issues.stream().anyMatch(issue ->
+            issue instanceof Map<?, ?> details && "ERROR".equalsIgnoreCase(String.valueOf(details.get("severity")))
+                && String.valueOf(details.get("message")).contains("is not registered or available"))) {
+            return "R5";
+        }
+        return Boolean.TRUE.equals(decision.executionPlan().get("interpretationPlanSchemaValid")) ? "R2" : "R1";
+    }
+
+    private String failureFingerprint(AgentDecision decision) {
+        Map<String, Object> plan = decision.executionPlan();
+        return ModelProtocolJson.sha256Hex(List.of(decision.reason(),
+            plan.getOrDefault("interpretationPlanIssues", List.of()),
+            plan.getOrDefault("interpretationPlanRuntimeIssues", List.of())));
+    }
+
+    private AgentDecision withRepairAudit(AgentDecision decision, String failureClass, int attempts, String stop) {
+        Map<String, Object> metadata = new LinkedHashMap<>(decision.executionPlan());
+        metadata.put("plannerFailureClass", failureClass);
+        metadata.put("plannerRepairAttempts", attempts - 1);
+        metadata.put("plannerRepairStopReason", stop);
+        metadata.put("plannerFailureFingerprint", failureFingerprint(decision));
+        return new AgentDecision(decision.action(), decision.toolName(), decision.arguments(),
+            decision.answer(), decision.reason(), metadata, decision.sufficient(), decision.interpretationPlan());
     }
 
     private void logPlannerRawOutput(String runId, int attempt, int maxAttempts, String raw) {
-        log.info("agentPlannerRawOutput phase=planner runId={} attempt={}/{} chars={} content=\n{}",
+        log.info("agentPlannerRawOutput phase=planner runId={} attempt={}/{} chars={} sha256={}",
             runId,
             attempt,
             maxAttempts,
             raw == null ? 0 : raw.length(),
-            ModelProtocolJson.prettyJsonForLog(raw));
+            ModelProtocolJson.sha256Hex(raw));
     }
 
     private void logPlannerDecision(String runId, int attempt, int maxAttempts, AgentDecision decision) {
@@ -1291,10 +1337,19 @@ public class AgentPlanner implements AgentPlanningPort {
     private String buildPlannerRepairPrompt(String originalPrompt,
                                             String previousOutput,
                                             AgentDecision invalidDecision,
+                                            PlannerValidationContext context,
                                             int nextAttempt,
                                             int maxAttempts) {
         StringBuilder prompt = new StringBuilder();
-        prompt.append(originalPrompt).append("\n\n");
+        if (invalidDecision.interpretationPlan() == null) {
+            prompt.append(originalPrompt).append("\n\n");
+        } else {
+            prompt.append("Repair the rejected InterpretationPlan. Preserve valid fields and dependencies.\n")
+                .append("Contract: ").append(InterpretationPlanPayloadNormalizer.CONTRACT_VERSION).append('\n')
+                .append("Available tools: ").append(context.availableTools()).append('\n')
+                .append("Mandatory tools: ").append(context.mandatoryTools()).append('\n')
+                .append("Optional tools: ").append(context.optionalTools()).append('\n');
+        }
         prompt.append("Previous planner output was rejected by runtime validation.\n");
         prompt.append("Repair attempt: ").append(nextAttempt).append('/').append(maxAttempts).append("\n");
         prompt.append("Validation issues:\n");
@@ -1374,7 +1429,11 @@ public class AgentPlanner implements AgentPlanningPort {
     }
 
     private int plannerRepairAttempts(Map<String, Object> runtimeAttributes) {
-        Object configured = runtimeAttributes == null ? null : runtimeAttributes.get("plannerMaxRepairAttempts");
+        return plannerAttemptSetting(runtimeAttributes, "plannerMaxRepairAttempts", DEFAULT_PLAN_REPAIR_ATTEMPTS);
+    }
+
+    private int plannerAttemptSetting(Map<String, Object> runtimeAttributes, String key, int defaultValue) {
+        Object configured = runtimeAttributes == null ? null : runtimeAttributes.get(key);
         if (configured instanceof Number number) {
             return Math.max(1, Math.min(MAX_PLAN_REPAIR_ATTEMPTS, number.intValue()));
         }
@@ -1382,10 +1441,10 @@ public class AgentPlanner implements AgentPlanningPort {
             try {
                 return Math.max(1, Math.min(MAX_PLAN_REPAIR_ATTEMPTS, Integer.parseInt(String.valueOf(configured))));
             } catch (NumberFormatException ignored) {
-                return DEFAULT_PLAN_REPAIR_ATTEMPTS;
+                return defaultValue;
             }
         }
-        return DEFAULT_PLAN_REPAIR_ATTEMPTS;
+        return defaultValue;
     }
 
     private List<String> normalizeList(List<String> values) {
@@ -1397,28 +1456,6 @@ public class AgentPlanner implements AgentPlanningPort {
             .map(String::trim)
             .distinct()
             .toList();
-    }
-
-    private String extractJson(String raw) {
-        String text = raw.trim();
-        if (text.startsWith("{")) {
-            int lastBrace = text.lastIndexOf('}');
-            return lastBrace > 0 ? text.substring(0, lastBrace + 1) : text;
-        }
-        int blockStart = text.indexOf("```");
-        if (blockStart >= 0) {
-            int firstBrace = text.indexOf('{', blockStart);
-            int lastBrace = text.lastIndexOf('}');
-            if (firstBrace >= 0 && lastBrace > firstBrace) {
-                return text.substring(firstBrace, lastBrace + 1);
-            }
-        }
-        int firstBrace = text.indexOf('{');
-        int lastBrace = text.lastIndexOf('}');
-        if (firstBrace >= 0 && lastBrace > firstBrace) {
-            return text.substring(firstBrace, lastBrace + 1);
-        }
-        return text;
     }
 
     private String normalize(String value) {

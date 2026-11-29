@@ -98,6 +98,17 @@ export default {
     error: false,
     publishingKey: "",
     pendingDelete: null,
+    compatibilityModel: null,
+    compatibilityProfile: null,
+    compatibilityBusy: false,
+    compatibilityError: "",
+    compatibilityLabels: {
+      chat: "基本对话", json: "JSON 输出", schema: "Schema 遵循", dag: "DAG 规划",
+      nativeTools: "原生工具", multiTools: "多工具", toolContinuation: "多轮工具",
+      longContext: "长上下文", codeGeneration: "代码生成", codeRepair: "代码修复",
+      streaming: "流式响应", reportDelivery: "报告交付", taskRecovery: "任务恢复",
+    },
+    compatibilityStatuses: { PASS: "通过", FAIL: "未通过", ERROR: "请求异常", UNVERIFIED: "未验证" },
     searchQuery: "",
     typeFilter: "",
     page: 1,
@@ -185,6 +196,31 @@ export default {
     this.load();
   },
   methods: {
+    async showCompatibility(model) {
+      if (this.compatibilityBusy) return;
+      this.compatibilityModel = model;
+      this.compatibilityProfile = null;
+      await this.loadCompatibility(false);
+    },
+    async loadCompatibility(run) {
+      const model = this.compatibilityModel;
+      if (!model || this.compatibilityBusy) return;
+      this.compatibilityBusy = true;
+      this.compatibilityError = "";
+      try {
+        const path = "/platform/models/compatibility";
+        this.compatibilityProfile = run
+          ? await apiRequest(path, { method: "POST", body: JSON.stringify({ type: model.type, name: model.name }) })
+          : await apiRequest(`${path}?name=${encodeURIComponent(model.name)}`);
+      } catch (failure) {
+        this.compatibilityError = failure.message;
+      } finally {
+        this.compatibilityBusy = false;
+      }
+    },
+    closeCompatibility() {
+      if (!this.compatibilityBusy) this.compatibilityModel = null;
+    },
     onEnabledChange() {
       if (!this.form.enabled) this.form.defaultModel = false;
     },

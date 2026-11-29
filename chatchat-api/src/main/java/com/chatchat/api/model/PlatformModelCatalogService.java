@@ -331,6 +331,35 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
         return matches.isEmpty() ? null : matches.get(0);
     }
 
+    synchronized long capabilityPublicationVersion(String name) {
+        initialize();
+        return jdbc.query("SELECT published_at FROM platform_model_publication WHERE model_type='chat' AND name=? AND enabled=TRUE",
+            (rs, row) -> rs.getLong(1), name).stream().findFirst()
+            .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.NOT_FOUND, "已启用的发布模型不存在"));
+    }
+
+    synchronized String capabilityProfile(String name, long publication) {
+        return jdbc.query("SELECT profile_json FROM platform_model_capability_result WHERE model_name=? AND publication_version=?",
+            (rs, row) -> rs.getString(1), name, publication).stream().findFirst().orElse(null);
+    }
+
+    synchronized void saveCapabilityProfile(String name, long publication, String profile) {
+        if (capabilityPublicationVersion(name) != publication) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.CONFLICT, "模型已重新发布，请重新检测");
+        }
+        String update = "UPDATE platform_model_capability_result SET publication_version=?,profile_json=? WHERE model_name=?";
+        if (jdbc.update(update, publication, profile, name) == 0) {
+            try {
+                jdbc.update("INSERT INTO platform_model_capability_result (model_name,publication_version,profile_json) VALUES (?,?,?)",
+                    name, publication, profile);
+            } catch (org.springframework.dao.DuplicateKeyException collision) {
+                jdbc.update(update, publication, profile, name);
+            }
+        }
+    }
+
     private void initialize() {
         if (initialized) return;
         jdbc.execute("CREATE TABLE IF NOT EXISTS platform_model_config ("
@@ -348,6 +377,8 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
             + "dimension INTEGER,timeout INTEGER,max_tokens INTEGER,max_retries INTEGER,api_key_cipher TEXT,"
             + "enabled BOOLEAN NOT NULL,is_default BOOLEAN NOT NULL,source VARCHAR(24) NOT NULL,"
             + "published_at BIGINT NOT NULL,PRIMARY KEY(model_type,name))");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS platform_model_capability_result ("
+            + "model_name VARCHAR(128) PRIMARY KEY, publication_version BIGINT NOT NULL, profile_json TEXT NOT NULL)");
         for (String table : List.of("platform_model_config", "platform_model_publication")) {
             addColumnIfMissing(table, "request_timeout_seconds", "INTEGER DEFAULT 300");
             addColumnIfMissing(table, "coding_reasoning", "TEXT");

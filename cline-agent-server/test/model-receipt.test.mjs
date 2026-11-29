@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {modelReceipt,modelTransportErrorCode,providerUsage} from '../src/model-receipt.mjs';
+import {modelReceipt,modelTransportErrorCode,permanentModelFailure,providerUsage} from '../src/model-receipt.mjs';
+
+test('classifies account failure after fifteen completed calls for direct or managed models',()=>{
+ for(const error of [{code:'account_arrearage'}, {code:'upstream_http_error',failure:{category:'account_unavailable'}}]){
+  let rejected=null;
+  for(let attempt=1;attempt<=16;attempt++){
+   const receipt=modelReceipt({model:'synthetic',request:'{}',emit:(type,payload)=>{
+    if(type==='model.request.completed')rejected??=permanentModelFailure(payload);
+   }});
+   if(attempt===16)receipt.observe(Buffer.from(JSON.stringify({error})));
+   receipt.finish({httpStatus:attempt===16?400:200});
+   if(attempt<16)assert.equal(rejected,null);
+  }
+  assert.deepEqual(rejected,{status:402,code:'MODEL_ACCOUNT_UNAVAILABLE'});
+ }
+ assert.equal(permanentModelFailure({httpStatus:400,providerErrorCode:'invalid_request'}),null);
+ assert.equal(permanentModelFailure({httpStatus:429,providerErrorCode:'rate_limit_exceeded'}),null);
+});
 test('keeps the provider message and case-sensitive code, redacting only sensitive values',()=>{
  const events=[];
  const receipt=modelReceipt({model:'model',request:'{}',secrets:['opaque-fixture-secret'],emit:(_t,p)=>events.push(p)});

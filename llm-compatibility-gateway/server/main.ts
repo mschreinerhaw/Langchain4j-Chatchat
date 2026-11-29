@@ -62,7 +62,8 @@ const suppliedSecrets = [settingsValue.password, ...settingsValue.clients.map(cl
 const digest = (value: string) => createHash('sha256').update(value).digest();
 const equal = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
 const errorBody = (error: GatewayError) => ({ error: { message: error.message, code: error.code,
-  type: error.status >= 500 ? 'server_error' : 'invalid_request_error', param: null } });
+  type: error.status >= 500 ? 'server_error' : 'invalid_request_error', param: null,
+  ...(error.failure ? { failure: error.failure } : {}) } });
 const invalid = (message: string) => new GatewayError(400, 'invalid_request', message);
 function localError(error: unknown) {
   if (error instanceof z.ZodError) return invalid(error.issues.map(issue => issue.path.join('.') + ' ' + issue.message).join(' · ').slice(0, 1000));
@@ -218,8 +219,14 @@ api.post('/v1/chat/completions', async (req, reply) => {
       catch { /* The admin client disconnected while receiving the trace. */ }
       if (!client.started) {
         if (failure.code === 'concurrency_limit') reply.header('retry-after', '1');
+        if (failure.failure?.retryAfterMs !== undefined) {
+          reply.header('retry-after', String(Math.ceil(failure.failure.retryAfterMs / 1000)));
+        }
         reply.header('x-gateway-error-code', failure.code);
         return reply.code(failure.status).send(errorBody(failure));
+      }
+      if (failure.failure) {
+        failure.failure = { ...failure.failure, retryable: false, recovery: 'none' };
       }
       try { await client.write('data: ' + JSON.stringify(errorBody(failure)) + '\n\n'); }
       catch { /* Client disconnected while reporting the stream error. */ }

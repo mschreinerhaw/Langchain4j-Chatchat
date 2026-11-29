@@ -9,7 +9,9 @@ import { protocolSchema } from '../protocol/compat-schema.js';
 import { summarizeTraffic, trafficStart, type TrafficRange } from './traffic.js';
 
 export class GatewayError extends Error {
-  constructor(public status: number, public code: string, message: string) {
+  constructor(public status: number, public code: string, message: string,
+    public failure?: {category: string; retryable: boolean; recovery: string; retryAfterMs?: number;
+      upstreamCode?: string | number; upstreamRequestId?: string}) {
     super(message);
   }
 }

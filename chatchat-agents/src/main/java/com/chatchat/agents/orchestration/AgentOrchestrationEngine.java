@@ -1359,6 +1359,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         BooleanSupplier cancellationCheck,
         String stopReason
     ) {
+        if (Boolean.TRUE.equals(metadata.get("analysisDataAcquisitionBlocked"))) {
+            metadata.put("stopReason", "data_acquisition_failed");
+            metadata.put("analysisGraphStatus", "FAILED");
+            metadata.put("interpretationPlanFinalResultProduced", false);
+            return answerFinalizer.finishExecution(synthesizedAnswer, traces, metadata, observations);
+        }
         if (com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.active(metadata)) {
             return answerFinalizer.finishExecution("DELIVERED".equals(metadata.get("publicationState"))
                 ? synthesizedAnswer : "", traces, metadata, observations);
@@ -2284,6 +2290,15 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             ? buildRecordCoverageBundle(activeChatModel, query, cumulativeEvidenceResult,
                 runtimeAttributes, metadata, cancellationCheck)
             : precomputedRecordCoverage;
+        if (Boolean.TRUE.equals(metadata.get("analysisDataAcquisitionBlocked"))) {
+            Map<?, ?> supply = (Map<?, ?>) metadata.get("dataSupply");
+            String detail = switch (String.valueOf(supply.get("status"))) {
+                case "SELECTION_FAILED" -> "授权数据源或模板未能完成选择。";
+                case "PARAMETER_INVALID" -> "模板参数未通过校验。";
+                default -> "取数步骤未返回可验证的业务数据。";
+            };
+            return "分析已停止。"+ detail + "取得授权且可验证的数据后，可重新运行分析。";
+        }
         boolean traceReviewRequired = coverageCandidate.returnedRecordCount() > 0
             && !coverageCandidate.evidenceTraceComplete();
         if (traceReviewRequired) {

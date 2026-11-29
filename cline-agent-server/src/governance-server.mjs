@@ -13,7 +13,7 @@ import {Journal} from './journal.mjs';
 import {archiveNativeJournal,sealDelivery} from './seal-delivery.mjs';
 import {workerRuntime} from './worker-executor-policy.mjs';
 import {validateS3Inputs,prepareS3Inputs,verifyStoppedDelivery,uploadS3Delivery,jsonHash} from './s3-task-transport.mjs';
-import {modelReceipt,modelTransportErrorCode} from './model-receipt.mjs';
+import {modelReceipt,modelTransportErrorCode,permanentModelFailure} from './model-receipt.mjs';
 import {ModelSettlementOutbox} from './model-settlement-outbox.mjs';
 import {requestModelGateway} from './model-gateway-transport.mjs';
 import {readJsonBody as body,NATIVE_MODEL_BODY_LIMIT} from './request-body.mjs';
@@ -194,6 +194,11 @@ async function broker(r,path){
      return send(res,413,{error:{code,message:'Model request exceeds the broker byte limit. Use bounded file excerpts or computed summaries.'}});
     }
     if(requestBody.model!==profile.model)throw error('Model outside task profile',403);
+    if(r.permanentModelFailure){
+     const {status,code}=r.permanentModelFailure;
+     event(r,'model.request.rejected',{model:profile.model,code,providerDispatched:false});
+     return send(res,status,{error:{code,message:'Model service requires administrator action before retry.'}});
+    }
     url=profile.baseUrl.replace('{sessionId}',r.contract.sessionId).replace(/\/$/,'')+req.url.slice('/model/v1'.length);headers={'Authorization':'Bearer '+profile.apiKey,'content-type':'application/json'};
     applyPublishedModelLimit(requestBody,profile,req.url.endsWith('/responses'));
     applyPublishedReasoning(requestBody,profile,req.url.endsWith('/responses'));
@@ -240,6 +245,7 @@ async function broker(r,path){
        modelAttemptId:r.contract.modelAttemptId},
       emit:(type,payload)=>{
        if(type==='model.request.completed'){
+        r.permanentModelFailure??=permanentModelFailure(payload);
         settleStudioModel(r,payload);
         if(reservation)settlements.complete(reservation,{
          providerTokens:payload.usage?.totalTokens??null,neverDispatched:payload.providerDispatched===false

@@ -18,6 +18,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Method;
 import java.util.List;
@@ -79,6 +81,30 @@ class AgentPlannerTest {
         assertThat(result.decision().interpretationPlan().executionPolicy().maxSteps()).isEqualTo(4);
         assertThat(result.decision().interpretationPlan().executionPolicy().allowTool()).contains(template);
         assertThat(result.decision().interpretationPlan().executionPolicy().maxRewriteTimes()).isEqualTo(1);
+    }
+
+    @Test
+    void rejectsConflictingOptionalToolFieldsAndStopsAfterSameError() {
+        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        AtomicInteger calls = new AtomicInteger();
+        ChatModel model = new ChatModel() {
+            @Override
+            public String chat(String message) {
+                return """
+                    {"version":"1.0","intent":{"type":"mixed","goal":"test"},"plan":{"steps":[]},
+                     "review":{"optional_tool_decisions":[
+                       {"tool":"workflow_schema_lookup","tool_name":"workflow_standard_lookup","decision":"SKIP"}]}}
+                    """ + "\n".repeat(calls.incrementAndGet());
+            }
+        };
+        var result = planner.decideNextAction(model, "test", "", List.of("workflow_standard_lookup"),
+            List.of(), List.of(), List.of(), List.of(), false, false, null, null,
+            Map.of("plannerMaxRepairAttempts", 3, "plannerOptionalTools", List.of("workflow_standard_lookup")));
+        assertThat(calls).hasValue(2);
+        assertThat(result.plan().valid()).isFalse();
+        assertThat(result.plan().issues()).contains("Conflicting fields: tool_name and tool");
+        assertThat(result.decision().executionPlan()).containsEntry("plannerFailureClass", "R1")
+            .containsEntry("plannerRepairStopReason", "repeated_validation_failure");
     }
 
     @Test
@@ -144,8 +170,10 @@ class AgentPlannerTest {
             List.of(), true, false, null, null, Map.of("plannerMaxRepairAttempts", 3)
         );
 
-        assertThat(calls).hasValue(3);
+        assertThat(calls).hasValue(2);
         assertThat(result.decision().reason()).isEqualTo("non_json_response");
+        assertThat(result.decision().executionPlan())
+            .containsEntry("plannerRepairStopReason", "repeated_validation_failure");
         assertThat(result.candidateAnswer()).isNull();
         assertThat(result.plan().valid()).isFalse();
 
@@ -1781,14 +1809,16 @@ class AgentPlannerTest {
             .contains("Optional tool must have exactly one applicability decision: workflow_standard_lookup");
         assertThat(capturedPrompt[0])
             .contains("The absence of mandatory tools means only that no tool is forced")
+            .contains("Use tool_name for the exact name from the list")
             .contains("Cross-domain tool applicability does not prove that independently discovered assets are related")
             .contains("A shared environment, generic role, retrieval rank, or similar name is insufficient")
             .contains("does not impose a top-k selection limit")
             .contains("workflow_standard_lookup");
     }
 
-    @Test
-    void selectedOptionalToolMustEnterDagAndCanCoexistWithMandatoryWorkflow() {
+    @ParameterizedTest
+    @ValueSource(strings = {"tool_name", "toolName", "tool"})
+    void selectedOptionalToolMustEnterDagAndCanCoexistWithMandatoryWorkflow(String decisionToolField) {
         AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
         String response = """
             {
@@ -1805,12 +1835,12 @@ class AgentPlannerTest {
               "review":{"self_check":{"completeness_score":0.8,"hallucination_risk":0.1,
                 "tool_sufficiency":false,"missing_steps":[]},"fallback_plan":[],
                 "optional_tool_decisions":[{
-                  "tool_name":"workflow_standard_lookup","decision":"SELECT",
+                  "%s":"workflow_standard_lookup","decision":"SELECT",
                   "reason":"supplies an independent standards perspective",
                   "question_aspects":["standards validation"]
                 }]}
             }
-            """;
+            """.formatted(decisionToolField);
         ChatModel model = new ChatModel() {
             @Override
             public String chat(String message) {
@@ -1836,8 +1866,9 @@ class AgentPlannerTest {
             });
     }
 
-    @Test
-    void optionalToolMayBeSkippedByModelWithAnExplicitReason() {
+    @ParameterizedTest
+    @ValueSource(strings = {"tool_name", "toolName", "tool"})
+    void optionalToolMayBeSkippedByModelWithAnExplicitReason(String decisionToolField) {
         AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
         String response = """
             {
@@ -1851,11 +1882,11 @@ class AgentPlannerTest {
               "review":{"self_check":{"completeness_score":1.0,"hallucination_risk":0.0,
                 "tool_sufficiency":true,"missing_steps":[]},"fallback_plan":[],
                 "optional_tool_decisions":[{
-                  "tool_name":"workflow_standard_lookup","decision":"SKIP",
+                  "%s":"workflow_standard_lookup","decision":"SKIP",
                   "reason":"the greeting requests no standards evidence","question_aspects":[]
                 }]}
             }
-            """;
+            """.formatted(decisionToolField);
         ChatModel model = new ChatModel() {
             @Override
             public String chat(String message) {

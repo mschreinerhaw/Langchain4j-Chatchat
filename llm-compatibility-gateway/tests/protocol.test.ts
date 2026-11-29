@@ -2,8 +2,23 @@ import { describe, expect, it, vi } from 'vitest';
 import { applyRules, ruleSchema } from '../protocol/rules.js';
 import { eventText, readEvents } from '../protocol/sse.js';
 import { Store } from '../server/config.js';
+import { classifyModelFailure } from '../server/upstream-error-log.js';
 import { normalizeUpstreamUrl, upstreamEndpoint } from '../protocol/origin.js';
 import { integrationBase, integrationCurl } from '../protocol/integration.js';
+
+it.each([
+  [400, 'account_arrearage', 'account_unavailable', false],
+  [400, 'unsupported_parameter', 'parameter_incompatible', false],
+  [400, 'unrecognized_provider_error', 'request_rejected', false],
+  [413, undefined, 'request_size_or_context', false],
+  [429, 'insufficient_quota', 'account_unavailable', false],
+  [429, 'rate_limit_exceeded', 'rate_limited', true],
+  [500, undefined, 'upstream_unavailable', true],
+])('classifies upstream HTTP %s code %s', (status, code, category, retryable) => {
+  expect(classifyModelFailure(status, code, 'upstream_http_error', '3')).toMatchObject({ category, retryable });
+  expect(classifyModelFailure(status, code, 'upstream_http_error', '3').retryAfterMs)
+    .toBe(retryable ? 3000 : undefined);
+});
 
 it('normalizes SDK endpoints and renders file-free shell commands with exact model IDs', () => {
   const base = 'https://model.example.com/v1';

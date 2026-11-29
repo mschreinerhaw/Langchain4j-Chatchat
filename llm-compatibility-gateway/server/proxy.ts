@@ -3,7 +3,7 @@ import { openUpstream } from '../adapters/upstream.js';
 import { applyRules, isObject, headerName, type JsonObject } from '../protocol/rules.js';
 import { eventText, readEvents, protocolError } from '../protocol/sse.js';
 import { litellmRequest, litellmUsageBoundary } from '../protocol/litellm.js';
-import { modelErrorFields } from './upstream-error-log.js';
+import { classifyModelFailure, modelErrorFields } from './upstream-error-log.js';
 import { protocolRequest, ResponseProtocol } from '../protocol/compat.js';
 import type { Protocol } from '../protocol/compat-schema.js';
 import { GatewayError, limits, diagnosticTimeouts, type Model, type Service } from './config.js';
@@ -188,7 +188,7 @@ export async function proxy(options: {
       && /^[A-Za-z0-9_.:-]{1,128}$/.test(result.headers['x-request-id']))
       metrics.upstreamRequestId = result.headers['x-request-id'];
     if (status < 200 || status >= 300) {
-      if (trace || options.onUpstreamError) {
+      {
         const timer = AbortSignal.timeout(1000);
         const raw = await Promise.race([
           readText(result.body, 24_000, upstream.stopFirstTimer).catch(() => ''),
@@ -198,7 +198,14 @@ export async function proxy(options: {
         await report('upstream_response', { status, body: failureBody ?? raw });
       }
       if (status >= 300 && status < 400) throw protocolError('上游重定向已拒绝');
-      throw new GatewayError(status >= 400 && status <= 599 ? status : 502, 'upstream_http_error', `上游返回 HTTP ${status}`);
+      const upstreamError = modelErrorFields(redact(failureBody, secrets));
+      const failure = classifyModelFailure(status, upstreamError.code ?? upstreamError.type,
+        'upstream_http_error', result.headers['retry-after']);
+      const upstreamCode = typeof upstreamError.code === 'string' || typeof upstreamError.code === 'number'
+        ? upstreamError.code : undefined;
+      const upstreamRequestId = typeof metrics.upstreamRequestId === 'string' ? metrics.upstreamRequestId : undefined;
+      throw new GatewayError(status >= 400 && status <= 599 ? status : 502, 'upstream_http_error',
+        `上游返回 HTTP ${status}`, { ...failure, upstreamCode, upstreamRequestId });
     }
     if (!stream) {
       const rawText = await readText(result.body, bounds.responseBytes, upstream.stopFirstTimer);
@@ -304,6 +311,8 @@ export async function proxy(options: {
           'upstreamStatus', 'processingMode', 'mode'].filter(key => metrics[key] !== undefined).map(key => [key, metrics[key]])),
         model: model.alias, upstreamModel: model.upstream, upstreamOrigin: upstream.url.origin,
         code: failure.code, status: failure.status,
+        failure: failure.failure ?? classifyModelFailure(failure.status, undefined, failure.code),
+        elapsedMs: Math.round(performance.now() - start),
         upstreamError: modelErrorFields(redact(failureBody, secrets)),
       });
     }

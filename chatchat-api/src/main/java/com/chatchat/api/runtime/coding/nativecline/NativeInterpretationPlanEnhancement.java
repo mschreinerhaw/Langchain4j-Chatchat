@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 @Service
 @ConditionalOnProperty(name = "chatchat.runtime.coding.unified.enabled", havingValue = "true")
 final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnhancementPort, ApplicationRunner {
+    private static final int CONTEXT_LINE_CHARS = 1536;
     private final AgentOrchestrator orchestrator;
     private final NativeCodingTasks tasks;
     private final CodingInvocationContext identity;
@@ -53,13 +54,40 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
                 || request.model() == null || request.model().isBlank()) {
             return new Result("AUTHENTICATED_SCOPE_REQUIRED", null, null, null, 0, 0);
         }
-        // Native read_files truncates long lines. Keep the schema and tool
-        // parameters readable as structured JSON in the frozen workspace.
-        byte[] input = request.context().toPrettyString().getBytes(StandardCharsets.UTF_8);
+        byte[] input = readableContext(request.context().toString()).getBytes(StandardCharsets.UTF_8);
         if (input.length > 256 * 1024) return new Result("CONTEXT_TOO_LARGE", null, null, null, 0, 0);
         if (!request.deadline().isAfter(Instant.now())) return new Result("DEADLINE_EXCEEDED", null, null, null, 0, 0);
         return identity.as(scope, EnumSet.of(CodingTaskAccess.Action.READ, CodingTaskAccess.Action.SUBMIT,
             CodingTaskAccess.Action.STOP), () -> execute(request, input));
+    }
+
+    // Native read_files truncates long lines and adds line metadata to every
+    // line it returns. Pack compact JSON at legal whitespace boundaries.
+    static String readableContext(String json) {
+        var output = new StringBuilder(json.length());
+        int start = 0;
+        int boundary = 0;
+        for (int i = 0; i < json.length(); i++) {
+            char current = json.charAt(i);
+            if (current == '"') {
+                while (++i < json.length() && json.charAt(i) != '"') {
+                    if (json.charAt(i) == '\\') i++;
+                }
+                continue;
+            }
+            if (",{}[]:".indexOf(current) < 0) continue;
+            int end = i + 1;
+            if (end - start > CONTEXT_LINE_CHARS && boundary > start) {
+                output.append(json, start, boundary).append('\n');
+                start = boundary;
+            }
+            boundary = end;
+            if (end - start >= CONTEXT_LINE_CHARS) {
+                output.append(json, start, end).append('\n');
+                start = end;
+            }
+        }
+        return output.append(json, start, json.length()).toString();
     }
 
     private Result execute(Request request, byte[] input) {

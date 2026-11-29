@@ -15,7 +15,7 @@ import {inputManifestHash,jsonHash} from '../src/s3-task-transport.mjs';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const listen=(server,address)=>new Promise(r=>server.listen(address,r));
 const close=server=>new Promise(r=>{server.close(r);server.closeAllConnections?.();});
-for(const scenario of ['delivery','cancel-upload','cancel-model','published-model','worker-exit','seal-restart','seal-early-restart','settlement-restart','admission-disconnect','silo-outage'])test('S3 gateway HTTP '+scenario+' preserves SSE and rejects cross-task access',{
+for(const scenario of ['delivery','cancel-upload','cancel-model','published-model','account-unavailable','worker-exit','seal-restart','seal-early-restart','settlement-restart','admission-disconnect','silo-outage'])test('S3 gateway HTTP '+scenario+' preserves SSE and rejects cross-task access',{
  skip:process.platform==='win32'||process.getuid?.()!==0?'Linux/root Unix-socket integration fixture':false,
 },async()=>{
  const cancelUpload=scenario==='cancel-upload';
@@ -42,6 +42,10 @@ for(const scenario of ['delivery','cancel-upload','cancel-model','published-mode
   const chunks=[];for await(const data of req)chunks.push(data);
   const body=JSON.parse(Buffer.concat(chunks)),mode=body.messages[0].content;
   observedUpstream={path:req.url,authorization:req.headers.authorization,model:body.model};
+  if(scenario==='account-unavailable'&&providerCalls===16){
+   res.writeHead(400,{'content-type':'application/json'});
+   return res.end(JSON.stringify({error:{code:'account_arrearage',message:'Synthetic account failure'}}));
+  }
   if(gatewayEntry&&!body.stream){
    res.writeHead(200,{'content-type':'application/json'});
    return res.end(JSON.stringify({id:'offline',object:'chat.completion',model:body.model,created:1,
@@ -255,6 +259,15 @@ for(const scenario of ['delivery','cancel-upload','cancel-model','published-mode
    assert.equal(await modelRequest('expired identity').result,403);
    assert.equal(providerCalls,callsBeforeExpiry);
    assert.ok(!JSON.stringify(status).includes(token)&&!JSON.stringify(status).includes('gateway-fixture-key'));
+   return;
+  }
+  if(scenario==='account-unavailable'){
+   for(let n=1;n<=15;n++)assert.equal(await modelRequest('synthetic '+n).result,200);
+   assert.equal(await modelRequest('synthetic 16').result,400);
+   assert.equal(await modelRequest('new request after account failure').result,402);
+   assert.equal(providerCalls,16);
+   const usageReceipts=await until(async()=>{const seen=await receipts();return seen.length===16&&seen;});
+   assert.equal(usageReceipts[15].providerErrorCode,'account_arrearage');
    return;
   }
   if(scenario==='worker-exit'){

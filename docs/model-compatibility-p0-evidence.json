@@ -1,0 +1,272 @@
+{
+  "schemaVersion": "model_governance_p0_validation.v1",
+  "buildProxy": "http://192.168.195.225:18118",
+  "baseline": {
+    "docker": {
+      "taskId": "9fed3c03-8a67-4b40-a5b9-99d8c5563754",
+      "attemptId": "att-2-2e42289f-b7f0-4481-b390-4f5e4145117b",
+      "taskStatus": "FAILED",
+      "nativeOutcomes": [
+        {
+          "status": "COMPLETED",
+          "validation": "INCONCLUSIVE",
+          "consumed": {
+            "modelCalls": 124,
+            "modelTokens": 6857425,
+            "toolCalls": 118,
+            "codeExecutions": 58,
+            "cpuMillis": 0,
+            "peakMemoryBytes": 0,
+            "outputBytes": 52655,
+            "costAmount": "0"
+          }
+        }
+      ],
+      "reports": [
+        {
+          "name": "docker-analysis-report.html",
+          "nativeStatus": "COMPLETED",
+          "nativeValidation": "INCONCLUSIVE",
+          "bytes": 7309,
+          "sha256": "2119b7b04c05a6e8c274d6302bfc80feaffc5f75312e24fc6a83aed7ac322ec9",
+          "verified": true,
+          "matchesSyntheticExpectedContent": false
+        }
+      ],
+      "structurallyDelivered": false,
+      "syntheticExpectedContent": "UNVERIFIED",
+      "status": "FAIL"
+    },
+    "innodb": {
+      "taskId": "1a2165db-cf19-4c41-ab19-f518034d8eda",
+      "attemptId": "att-1-436f434f-82b9-4123-95d2-37d2da605a4e",
+      "taskStatus": "PARTIAL_SUCCESS",
+      "nativeOutcomes": [
+        {
+          "status": "COMPLETED",
+          "validation": "INCONCLUSIVE",
+          "consumed": {
+            "modelCalls": 110,
+            "modelTokens": 16882999,
+            "toolCalls": 124,
+            "codeExecutions": 22,
+            "cpuMillis": 0,
+            "peakMemoryBytes": 0,
+            "outputBytes": 9705,
+            "costAmount": "0"
+          }
+        }
+      ],
+      "reports": [
+        {
+          "name": "index.html",
+          "nativeStatus": "COMPLETED",
+          "nativeValidation": "INCONCLUSIVE",
+          "bytes": 28697,
+          "sha256": "2e59c287026e6d8c199e5974c193f03fb3b9b158eb598823daa9bc35eb22887b",
+          "verified": true,
+          "matchesSyntheticExpectedContent": false
+        }
+      ],
+      "structurallyDelivered": false,
+      "syntheticExpectedContent": "UNVERIFIED",
+      "status": "FAIL"
+    }
+  },
+  "candidateImages": {
+    "validation-18100-candidate/node:model-p0-ec7b8b0cacb1": "sha256:447827118c03ab76e851638b43483d0dbd54baf262f310f73b3d04ee9fdffb97",
+    "validation-18100-candidate/executor:model-p0-ec7b8b0cacb1": "sha256:95a58323811f753d234dac975f39e597f9564c22a1601b0db22e6f3dd7b875b2",
+    "validation-18100-candidate/gateway:model-p0-ec7b8b0cacb1": "sha256:208fcd458a8dd7f303f48d3892ff2612ae30310245c6c305008b2e6e6b79ba25",
+    "validation-18100-candidate/api:model-p0-54ffbe4a952e": "sha256:f969d061335df334d7c9abfb800aab2bb4b5e04af5adfb2f89782e2de97277f6"
+  },
+  "syntheticCompatibility": {
+    "runAt": "2026-11-29T18:40:10+08:00",
+    "candidateImage": "validation-18100-candidate/api:model-p0-54ffbe4a952e",
+    "verificationScope": "SYNTHETIC_PROVIDER_PROBES",
+    "profiles": [
+      {
+        "contractVersion": "model_compatibility.v1",
+        "source": "AUTOMATED_SYNTHETIC",
+        "model": "qwen3.7-plus",
+        "providerModel": "qwen3.7-plus",
+        "publicationVersion": 1793846669790,
+        "testedAt": 1795948808666,
+        "capabilities": {
+          "chat": {
+            "status": "PASS",
+            "elapsedMs": 4005,
+            "providerTokens": 186,
+            "errorType": null
+          },
+          "json": {
+            "status": "PASS",
+            "elapsedMs": 15633,
+            "providerTokens": 985,
+            "errorType": null
+          },
+          "schema": {
+            "status": "PASS",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "dag": {
+            "status": "PASS",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "nativeTools": {
+            "status": "PASS",
+            "elapsedMs": 1805,
+            "providerTokens": 337,
+            "errorType": null
+          },
+          "multiTools": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "toolContinuation": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "longContext": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "codeGeneration": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "codeRepair": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "streaming": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "reportDelivery": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "taskRecovery": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          }
+        }
+      },
+      {
+        "contractVersion": "model_compatibility.v1",
+        "source": "AUTOMATED_SYNTHETIC",
+        "model": "deepseek-v4-flash",
+        "providerModel": "deepseek-v4-flash",
+        "publicationVersion": 1790082262715,
+        "testedAt": 1795948810527,
+        "capabilities": {
+          "chat": {
+            "status": "PASS",
+            "elapsedMs": 536,
+            "providerTokens": 53,
+            "errorType": null
+          },
+          "json": {
+            "status": "PASS",
+            "elapsedMs": 651,
+            "providerTokens": 183,
+            "errorType": null
+          },
+          "schema": {
+            "status": "PASS",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "dag": {
+            "status": "PASS",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "nativeTools": {
+            "status": "PASS",
+            "elapsedMs": 516,
+            "providerTokens": 359,
+            "errorType": null
+          },
+          "multiTools": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "toolContinuation": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "longContext": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "codeGeneration": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "codeRepair": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "streaming": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "reportDelivery": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          },
+          "taskRecovery": {
+            "status": "UNVERIFIED",
+            "elapsedMs": null,
+            "providerTokens": null,
+            "errorType": null
+          }
+        }
+      }
+    ]
+  },
+  "rollback": {
+    "candidateStopped": true,
+    "candidateImage": "validation-18100-candidate/api:model-p0-54ffbe4a952e",
+    "productionImage": "validation-18100-live/api:plan-alias-56c34edaaf42",
+    "productionContainerIdUnchanged": true,
+    "productionGatewayHttp": 200
+  }
+}

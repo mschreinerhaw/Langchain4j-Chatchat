@@ -173,6 +173,7 @@ export default {
   components: {
     AssistantLayout,
     BusinessWorkspaceNavigation,
+    AsyncViewState,
     Check,
     Layers3,
     LoginView,
@@ -377,23 +378,24 @@ export default {
     this.stopTodoTimeoutKill();
   },
   methods: {
-    async loadWorkspaces({ requestedView = "", selectedWorkspaceId = "" } = {}) {
+    async loadWorkspaces({ requestedView = "", selectedWorkspaceId = "", background = false } = {}) {
       if (!isAuthenticatedSession(this.authSession)) return;
+      if (background && this.workspaceLoading) return;
       const bootstrap = (this.workspaceBootstrapSerial = (this.workspaceBootstrapSerial || 0) + 1);
+      const navigation = this.workspaceNavigationSerial;
       const identity = this.authSession.user.id;
-      this.workspaceLoading = true;
-      this.workspaceError = "";
+      if (!background) {
+        this.workspaceLoading = true;
+        this.workspaceError = "";
+      }
+      const isCurrent = () => bootstrap === this.workspaceBootstrapSerial
+        && navigation === this.workspaceNavigationSerial && identity === this.authSession?.user?.id;
       try {
         const [items, preference] = await Promise.all([
           fetchWorkspaces(),
           fetchWorkspacePreferences(),
         ]);
-        if (
-          !isAuthenticatedSession(this.authSession) ||
-          bootstrap !== this.workspaceBootstrapSerial ||
-          identity !== this.authSession.user.id
-        )
-          return;
+        if (!isCurrent()) return;
         this.workspaceItems = items;
         this.workspacePreference = preference;
         const route = parseWorkspaceRoute(window.location.hash || "");
@@ -410,38 +412,38 @@ export default {
           this.workspaceReady = false;
           return;
         }
-        await this.switchWorkspace(
-          target.workspaceId,
-          selectedWorkspaceId ? "" : route.pageId || requestedView || route.legacyView
-        );
+        const page = selectedWorkspaceId ? "" : route.pageId || requestedView || route.legacyView;
+        if (background) await this.switchWorkspace(target.workspaceId, page, { background: true });
+        else await this.switchWorkspace(target.workspaceId, page);
       } catch (error) {
-        if (bootstrap !== this.workspaceBootstrapSerial || identity !== this.authSession?.user?.id)
-          return;
+        if (!isCurrent() || background) return;
         this.workspaceError = errorMessage(error, "工作空间加载失败");
         this.navItems = [];
         this.workspaceReady = false;
         this.showWorkspaceSelection = true;
       } finally {
-        if (bootstrap === this.workspaceBootstrapSerial) this.workspaceLoading = false;
+        if (!background && isCurrent()) this.workspaceLoading = false;
       }
     },
-    async switchWorkspace(id, requestedPage = "") {
+    async switchWorkspace(id, requestedPage = "", { background = false } = {}) {
       const serial = ++this.workspaceNavigationSerial;
       const identity = this.authSession?.user?.id;
-      this.workspaceLoading = true;
-      this.workspaceError = "";
+      if (!background) {
+        this.workspaceLoading = true;
+        this.workspaceError = "";
+      }
+      const isCurrent = () => serial === this.workspaceNavigationSerial
+        && identity === this.authSession?.user?.id && !!this.authSession;
       try {
-        const loaded = await fetchWorkspaceManifest(id);
-        if (
-          serial !== this.workspaceNavigationSerial ||
-          identity !== this.authSession?.user?.id ||
-          !this.authSession
-        )
-          return;
+        // Share the async view's load so the navigation and its content can render together.
+        const businessView = id === "business" ? BusinessWorkspaceView.__asyncLoader().catch(() => {}) : null;
+        const [loaded] = await Promise.all([fetchWorkspaceManifest(id), businessView]);
+        if (!isCurrent()) return;
         const manifest = loaded.manifest;
         const pages = manifest.pages.filter((page) => views[page.componentKey]);
-        if (pages.length === 0) throw new Error("当前工作空间没有授权页面");
+        if (pages.length === 0) throw Object.assign(new Error("当前工作空间没有授权页面"), { status: 403 });
         if (
+          !background &&
           parseWorkspaceRoute(window.location.hash || "").workspaceId &&
           requestedPage &&
           !pages.some((page) => page.id === requestedPage)
@@ -514,6 +516,7 @@ export default {
         }
         this.activeView = selected;
         this.workspaceReady = true;
+        this.workspaceError = "";
         this.menuAuthorizationReady = true;
         this.showWorkspaceSelection = false;
         setWorkspaceContext({
@@ -523,15 +526,19 @@ export default {
           configVersion: manifest.configVersion,
         });
         this.setHashRoute(`w/${id}/${selected}`);
-        saveWorkspacePreferences({ lastWorkspaceId: id }).catch(() => {});
+        if (!background || from !== id) saveWorkspacePreferences({ lastWorkspaceId: id }).catch(() => {});
         if (from !== id) this.loadConversationHistory?.({ suppressError: true });
       } catch (error) {
-        if (serial === this.workspaceNavigationSerial) {
+        if (isCurrent() && (!background || [401, 403, 404].includes(error.status))) {
           this.workspaceError = errorMessage(error, "工作空间切换失败");
+          if (background) {
+            this.workspaceReady = false;
+            this.navItems = [];
+          }
           if (!this.workspaceReady) this.showWorkspaceSelection = true;
         }
       } finally {
-        if (serial === this.workspaceNavigationSerial) this.workspaceLoading = false;
+        if (!background && isCurrent()) this.workspaceLoading = false;
       }
     },
     async switchWorkspaceFromAccount(id, event) {
@@ -652,7 +659,7 @@ export default {
         this.tenantId = resolveSessionTenantId(session, this.userId);
         this.tenantName = user.tenantName || user.tenant_name || "";
         storeAuthSession(session);
-        await this.loadWorkspaces();
+        await this.loadWorkspaces(this.workspaceReady ? { background: true } : undefined);
         if (!this.canAccessView(this.activeView)) {
           const fallback = this.firstAccessibleView();
           if (fallback) this.navigateToView(fallback);
@@ -703,6 +710,7 @@ export default {
       this.workspacePreference = {};
       this.workspaceNotice = "";
       this.workspaceSaving = false;
+      this.workspaceLoading = false;
       this.workspaceContexts = {};
       this.workspaceReady = false;
       this.showWorkspaceSelection = false;

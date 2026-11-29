@@ -1088,6 +1088,13 @@
   margin: 0;
 }
 
+.token-quota-body > p:not(.permission-notice),
+.token-quota-body details {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .token-quota-body details {
   padding: 10px 12px;
   border: 1px solid #edf0f6;
@@ -1095,13 +1102,31 @@
 }
 
 .token-quota-body summary {
-  margin-bottom: 6px;
   cursor: pointer;
-  font-weight: 700;
+  font-weight: 600;
+}
+
+.token-quota-body details[open] > summary {
+  margin-bottom: 6px;
+}
+
+.token-quota-body details ul {
+  margin: 0;
+  padding-inline-start: 18px;
 }
 
 .account-token-quota-trigger {
   margin-inline-end: auto;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.account-token-quota-trigger:hover {
+  text-decoration: underline;
 }
 
 .authorization-modal {

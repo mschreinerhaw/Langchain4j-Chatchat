@@ -11,7 +11,9 @@ import com.chatchat.enterprise.repository.identity.SysUserRepository;
 import com.chatchat.enterprise.service.EnterpriseAdminService.UserView;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.MediaType;
 
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -53,6 +56,11 @@ class TokenQuotaControllerTest {
         mvc.perform(get(path + "/changes").param("page", "2").requestAttr(caller, admin("tenant-a"))
                 .accept(MediaType.APPLICATION_JSON))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.hasNext").value(false));
+        mvc.perform(get(path + "/changes").param("recentResets", "true").requestAttr(caller, admin("tenant-a"))
+                .accept(MediaType.APPLICATION_JSON))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.hasNext").value(false));
+        verify(audits).findAll(org.mockito.ArgumentMatchers.<Specification<SysAuditLog>>any(),
+            eq(PageRequest.of(0, 7, Sort.by("createdAt", "id").descending())));
         mvc.perform(get(path + "/changes").requestAttr(caller, admin("tenant-b")))
             .andExpect(status().isNotFound());
     }

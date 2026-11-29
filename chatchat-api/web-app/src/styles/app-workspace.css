@@ -1,3 +1,27 @@
+.workspace-startup {
+  height: 100%;
+  min-height: 0;
+}
+
+.workspace-switch-progress {
+  position: relative;
+  z-index: 5;
+  height: 0;
+  visibility: hidden;
+  animation: workspace-progress-reveal 0s 180ms forwards;
+}
+
+.workspace-switch-progress > span {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--primary);
+}
+
+@keyframes workspace-progress-reveal {
+  to { visibility: visible; }
+}
+
 .workspace-switcher {
   display: grid;
   gap: 8px;

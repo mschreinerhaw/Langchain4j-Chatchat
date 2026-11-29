@@ -232,7 +232,26 @@
 .business-catalog-banner p { color: #536783; margin: 0 0 18px; }
 .business-catalog-banner .business-actions { max-width: min(570px, 72%); }
 .business-catalog-banner input { flex: 1; min-width: min(180px, 100%); }
-.business-catalog .business-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); }
+.business-catalog-status {
+  min-height: 20px;
+  margin: 10px 0 0;
+  color: #536783;
+  font-size: 13px;
+  line-height: 20px;
+}
+.business-catalog-status [role="alert"] { color: #b42318; }
+.business-catalog .business-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  margin-top: 6px;
+}
+.business-catalog-placeholder {
+  min-height: 148px;
+  background:
+    linear-gradient(#e9effa, #e9effa) center 22px / 44px 44px no-repeat,
+    linear-gradient(#edf1f7, #edf1f7) center 84px / 48% 12px no-repeat,
+    linear-gradient(#f0f3f8, #f0f3f8) center 108px / 68% 10px no-repeat,
+    #fff;
+}
 .business-catalog-pagination {
   justify-content: flex-end;
   margin-top: 16px;

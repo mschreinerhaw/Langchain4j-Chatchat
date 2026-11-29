@@ -2,7 +2,7 @@
   <LoginView v-if="!authSession" @login-success="handleLoginSuccess" />
   <AssistantLayout
     v-else
-    :class="{ 'workspace-changing': workspaceLoading && workspaceReady, 'workspace-business': chatView === 'businessHome' }"
+    :class="{ 'workspace-business': chatView === 'businessHome' }"
     :active-view="activeView"
     :active-conversation-id="activeHistoryId"
     :history-error="historyError"
@@ -77,8 +77,13 @@
       </div>
     </template>
     <p v-if="workspaceError" class="workspace-error" role="alert">{{ workspaceError }}</p>
+    <div v-if="workspaceLoading && workspaceReady && !showWorkspaceSelection" class="workspace-switch-progress"
+      role="status" aria-label="正在切换工作空间">
+      <span aria-hidden="true"></span>
+    </div>
+    <AsyncViewState v-if="!workspaceReady && !showWorkspaceSelection && !workspaceError" class="workspace-startup" />
     <WorkspacesView
-      v-if="showWorkspaceSelection || !workspaceReady"
+      v-else-if="showWorkspaceSelection || !workspaceReady"
       :workspaces="workspaceItems"
       :loading="workspaceLoading || workspaceSaving"
       :default-workspace-id="workspacePreference.defaultWorkspaceId || ''"

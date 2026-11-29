@@ -73,7 +73,6 @@ export default {
       if (this.skillsBusy) return;
       this.skillsBusy = true;
       this.skillError = "";
-      this.skills = [];
       const params = new URLSearchParams({ keyword: this.skillKeyword.trim(), page, pageSize: 12, summary: true });
       const options = { workspaceContext: this.workspaceContext };
       try {
@@ -87,6 +86,10 @@ export default {
         this.skillPages = payload?.totalPages || 0;
       } catch (error) {
         this.skillError = error.message;
+        if ([401, 403].includes(error.status)) {
+          this.skills = [];
+          this.skillPages = 0;
+        }
       } finally {
         this.skillsBusy = false;
       }
@@ -95,7 +98,6 @@ export default {
       if (this.knowledgeBusy) return;
       this.knowledgeBusy = true;
       this.knowledgeError = "";
-      this.knowledge = [];
       const params = new URLSearchParams({
         keyword: this.knowledgeQuery.trim(), tag: this.knowledgeCategory, page, pageSize: 12,
       });
@@ -106,6 +108,10 @@ export default {
         this.knowledgePages = payload?.totalPages || 0;
       } catch (error) {
         this.knowledgeError = error.message;
+        if ([401, 403].includes(error.status)) {
+          this.knowledge = [];
+          this.knowledgePages = 0;
+        }
       } finally {
         this.knowledgeBusy = false;
       }

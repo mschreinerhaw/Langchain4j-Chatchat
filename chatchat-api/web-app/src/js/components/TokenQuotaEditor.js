@@ -49,7 +49,8 @@ export default {
     }
 
     async function loadHistory(nextPage) {
-      history.value = await apiRequest(`${path.value}/changes?page=${nextPage}`);
+      const query = personal.value ? "recentResets=true" : `page=${nextPage}`;
+      history.value = await apiRequest(`${path.value}/changes?${query}`);
       page.value = nextPage;
     }
 

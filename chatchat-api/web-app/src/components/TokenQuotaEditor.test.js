@@ -32,6 +32,8 @@ it("edits a personal quota in a separate dialog without submitting or clearing t
 
     trigger.click();
     await vi.waitFor(() => expect(dialog.textContent).toContain("可用 70"));
+    await vi.waitFor(() => expect(dialog.textContent).toContain("近 7 天暂无重置记录"));
+    expect(apiRequest).toHaveBeenCalledWith("/permission-center/token-pools/USER/person-1/changes?recentResets=true");
     expect(dialog.open).toBe(true);
     const limit = dialog.querySelector('input[inputmode="numeric"]');
     limit.value = "250";

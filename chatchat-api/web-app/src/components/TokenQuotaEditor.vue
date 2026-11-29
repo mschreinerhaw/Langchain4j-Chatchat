@@ -1,7 +1,7 @@
 <script src="../js/components/TokenQuotaEditor.js"></script>
 
 <template>
-  <button v-if="personal" ref="trigger" type="button" class="ghost-button account-token-quota-trigger"
+  <button v-if="personal" ref="trigger" type="button" class="account-token-quota-trigger"
     aria-haspopup="dialog" @click="openDialog">个人 Token 额度</button>
   <Teleport to="body" :disabled="!personal">
     <component :is="personal ? 'dialog' : 'details'" ref="container"
@@ -46,14 +46,14 @@
           </div>
           <details v-if="history" :open="personal">
             <summary>变更和重置记录</summary>
-            <p v-if="!history.entries.length">暂无记录</p>
+            <p v-if="!history.entries.length">{{ personal ? "近 7 天暂无重置记录" : "暂无记录" }}</p>
             <ul v-else>
               <li v-for="entry in history.entries" :key="entry.id">
                 {{ displayTime(entry.createdAt) }} · {{ entry.actor }} ·
                 {{ entry.action === "reset" ? "重置周期" : "设置额度" }}{{ displayChange(entry.detail) }}
               </li>
             </ul>
-            <footer v-if="page > 1 || history.hasNext" class="permission-pagination">
+            <footer v-if="!personal && (page > 1 || history.hasNext)" class="permission-pagination">
               <span>第 {{ page }} 页</span>
               <button type="button" class="ghost-button" :disabled="busy || page === 1" @click="run(() => loadHistory(page - 1))">上一页</button>
               <button type="button" class="ghost-button" :disabled="busy || !history.hasNext" @click="run(() => loadHistory(page + 1))">下一页</button>

@@ -22,3 +22,7 @@
     transform: rotate(360deg);
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .async-view-state__spinner { animation: none; }
+}

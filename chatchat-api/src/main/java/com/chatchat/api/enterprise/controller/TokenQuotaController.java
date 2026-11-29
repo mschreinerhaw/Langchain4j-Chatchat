@@ -11,6 +11,7 @@ import com.chatchat.enterprise.repository.identity.SysUserRepository;
 import com.chatchat.enterprise.service.EnterpriseAdminService.UserView;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -49,7 +50,9 @@ class TokenQuotaController {
 
     @GetMapping("/{type}/{principal}/changes")
     public ApiResponse<History> history(HttpServletRequest request, @PathVariable("type") TokenQuotaLedger.PoolType type,
-                                        @PathVariable("principal") String principal, @RequestParam(name = "page", defaultValue = "1") int page) {
+                                        @PathVariable("principal") String principal,
+                                        @RequestParam(name = "page", defaultValue = "1") int page,
+                                        @RequestParam(name = "recentResets", defaultValue = "false") boolean recentResets) {
         var admin = manager(request);
         requirePoolOwner(admin.tenantId(), type, principal);
         Specification<SysAuditLog> scope = (root, query, builder) -> builder.and(
@@ -58,9 +61,17 @@ class TokenQuotaController {
                 builder.equal(root.get("resourceType"), type.name()),
                 builder.equal(root.get("resourceId"), principal));
         var order = Sort.by("createdAt", "id").descending();
+        var resetScope = scope.and((root, query, builder) -> builder.equal(root.get("actionName"), "reset"));
+        var lastReset = audits.findAll(resetScope, PageRequest.of(0, 1, order))
+                .stream().findFirst().map(SysAuditLog::getCreatedAt).orElse(null);
+        if (recentResets) {
+            var start = Instant.now().minus(7, ChronoUnit.DAYS);
+            var recentScope = resetScope.and((root, query, builder) ->
+                    builder.greaterThanOrEqualTo(root.<Instant>get("createdAt"), start));
+            var entries = audits.findAll(recentScope, PageRequest.of(0, 7, order)).map(AuditEntry::from).getContent();
+            return ApiResponse.success(new History(entries, false, lastReset));
+        }
         var rows = audits.findAll(scope, PageRequest.of(Math.max(1, Math.min(page, 10000)) - 1, 10, order));
-        var lastReset = audits.findAll(scope.and((root, query, builder) -> builder.equal(root.get("actionName"), "reset")),
-                PageRequest.of(0, 1, order)).stream().findFirst().map(SysAuditLog::getCreatedAt).orElse(null);
         return ApiResponse.success(new History(rows.map(AuditEntry::from).getContent(), rows.hasNext(), lastReset));
     }
 

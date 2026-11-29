@@ -77,22 +77,6 @@ public final class FinalSynthesisNode {
             throw ex;
         }
     }
-    private FinalSynthesisResult publishModelReport(FinalModelSynthesisRequest request) {
-        if (com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.retainedContent(request.metadata()).isBlank()) {
-            // Legacy requests may generate a summary. A declared v2 final must never be silently replaced.
-            if (com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.active(request.metadata()))
-                throw new IllegalStateException("Declared final content is unavailable");
-            // A request without dataset evidence still receives one model-authored summary.
-            if (request.model() == null) throw new IllegalStateException("Analysis model unavailable");
-            if (new ContextTokenEstimator().estimate(request.prompt()).tokens() > SynthesisContextBudget.fromRuntime(request.metadata()).inputTokens())
-                throw new IllegalStateException("Report context exceeds the model input budget");
-            String draft = request.model().chat(request.prompt());
-            request.metadata().put("modelNativeReportDraft", draft == null ? "" : draft);
-            request.metadata().put("modelNativeHarnessActive", true);
-        }
-        request.metadata().put("modelNativeHarnessActive", true);
-        return publishHarnessReport(request);
-    }
     private FinalSynthesisResult publishHarnessReport(FinalModelSynthesisRequest request) {
         String answer = com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.retainedContent(request.metadata());
         if (com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.active(request.metadata())) {

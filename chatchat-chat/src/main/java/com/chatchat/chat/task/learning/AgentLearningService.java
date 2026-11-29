@@ -312,29 +312,6 @@ public class AgentLearningService {
             || normalizedRight.endsWith("_" + normalizedLeft);
     }
 
-    private Attribution analyze(AgentTaskLatestEntity task, AgentTaskFeedbackRequest feedback) {
-        Attribution fallback = ruleAttribution(task);
-        if (!properties.isModelAttributionEnabled()) {
-            return fallback;
-        }
-        ChatModel chatModel = directModels == null ? chatModelProvider.getIfAvailable() : null;
-        if (chatModel == null && directModels == null) {
-            return fallback;
-        }
-        String prompt = buildAttributionPrompt(task, feedback);
-        try {
-            var modelScope = new com.chatchat.common.kernel.KernelDataScope(task.getTenantId(), task.getUserId(),
-                null, task.getSessionId(), task.getExecutionAttemptId() == null ? task.getTaskId() : task.getExecutionAttemptId(), null, Map.of());
-            String raw = directModels == null ? chatModel.chat(prompt)
-                : directModels.text(modelScope, "task-learning", prompt, 2048);
-            Attribution parsed = parseAttribution(raw, fallback);
-            return parsed.withSource("model", raw);
-        } catch (Exception ex) {
-            log.warn("Model attribution failed for taskId={}, fallback to rule attribution: {}",
-                task.getTaskId(), ex.getMessage());
-            return fallback;
-        }
-    }
 
     @Transactional
     protected void rebuildExperienceIndex(String tenantId) {

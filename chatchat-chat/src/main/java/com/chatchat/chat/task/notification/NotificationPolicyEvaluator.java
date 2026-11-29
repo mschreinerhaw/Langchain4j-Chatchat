@@ -38,56 +38,7 @@ public class NotificationPolicyEvaluator {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DirectModelInvocation directModels;
 
-    public Decision evaluate(String condition, String report, List<Map<String, Object>> references) {
-        return evaluate(null, condition, report, references);
-    }
 
-    public Decision evaluate(KernelDataScope scope, String condition, String report, List<Map<String, Object>> references) {
-        String normalizedCondition = text(condition);
-        if (normalizedCondition.isBlank()) {
-            return Decision.skip("未配置发送条件", List.of(), List.of(), false);
-        }
-        List<EvidenceItem> evidence = evidenceItems(references);
-        if (evidence.isEmpty()) {
-            return Decision.skip("本次运行没有可验证的证据，禁止条件通知", List.of(), List.of(), false);
-        }
-        ChatModel model = directModels == null ? chatModelProvider.getIfAvailable() : null;
-        if (model == null && (directModels == null || scope == null)) {
-            return Decision.skip("通知条件判断模型不可用，按严格策略不发送", List.of(), List.of(), false);
-        }
-
-        String prompt = """
-            你是 Agent Runtime 的通知出口审查器，不负责生成或修改报告。
-            任务：仅根据给定发送条件、不可变报告和证据清单，判断本次是否允许发送通知。
-
-            强制规则：
-            1. 不得补充、推测或创造任何事实。
-            2. send=true 时必须至少给出一个 evidence_match。
-            3. evidence_id 必须逐字取自 evidenceInventory[].evidence_id。
-            4. fact_quote 必须是对应 evidenceInventory[].content 中连续、逐字一致的非空子串。
-            5. 只有 fact_quote 能直接证明发送条件成立时才可 send=true。
-            6. 报告仅用于理解上下文，不是独立证据；没有足够证据必须 send=false。
-            7. 只输出 JSON，不要 Markdown：
-               {"send":true|false,"matched_conditions":["已满足的条件"],"evidence_matches":[{"evidence_id":"原有ID","fact_quote":"证据原文"}],"reason":"简短理由"}
-
-            notificationConditionJson: "%s"
-            immutableReportJson: "%s"
-            evidenceInventoryJson: %s
-            """.formatted(
-                ModelProtocolJson.jsonStringContent(normalizedCondition),
-                ModelProtocolJson.jsonStringContent(limit(report, MAX_REPORT_CHARS)),
-                ModelProtocolJson.compact(evidence.stream().map(EvidenceItem::promptView).toList())
-            );
-        try {
-            String raw = directModels == null ? model.chat(prompt)
-                : directModels.text(scope, "notification-policy", prompt, 2048);
-            Map<String, Object> response = objectMapper.readValue(jsonObject(raw), new TypeReference<>() {});
-            return validate(response, evidence);
-        } catch (Exception ex) {
-            log.warn("Notification condition evaluation failed; notification will be skipped: {}", ex.getMessage());
-            return Decision.skip("通知条件判断失败，按严格策略不发送：" + safeMessage(ex), List.of(), List.of(), false);
-        }
-    }
 
     private Decision validate(Map<String, Object> response, List<EvidenceItem> evidence) {
         if (!Boolean.TRUE.equals(response.get("send"))) {

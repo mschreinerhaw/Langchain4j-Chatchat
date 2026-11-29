@@ -382,57 +382,6 @@ public class ImageUnderstandingService {
         return truncate(text, 16000);
     }
 
-    private VisionAttempt analyzeWithVisionModel(ImageAssetEntity asset,
-                                                 String question,
-                                                 String mode,
-                                                 String userId, String modelName,byte[] bytes) {
-        if (chatModelResolver == null) {
-            return new VisionAttempt(null, "multimodal model resolver is unavailable");
-        }
-        try {
-            Path imagePath = bytes==null?Path.of(requireText(asset.getFilePath(), "image file path")):null;
-            if (bytes==null && !Files.isRegularFile(imagePath)) {
-                return new VisionAttempt(null, "stored image file is unavailable");
-            }
-            ChatModel chatModel = chatModelResolver.resolveChatModel(modelName);
-            UserMessage message = UserMessage.from(
-                TextContent.from(visionPrompt(question, mode)),
-                bytes==null?ImageContent.from(imagePath, normalize(asset.getContentType(), "image/png"))
-                    :ImageContent.from(java.util.Base64.getEncoder().encodeToString(bytes),asset.getContentType())
-            );
-            ChatResponse response;
-            if (directModels == null) {
-                response = chatModel.chat(message);
-            } else {
-                String runId = java.util.UUID.randomUUID().toString();
-                var scope = new com.chatchat.common.kernel.KernelDataScope(asset.getTenantId(),
-                    normalize(userId, asset.getUserId()), runId, null, runId, null, Map.of());
-                var configuration = chatModelResolver.checkpointModelConfiguration(modelName, chatModel);
-                int maximum = configuration != null && configuration.get("maxTokens") instanceof Integer limit && limit > 0
-                    ? Math.min(limit, 8192) : 8192;
-                var request = dev.langchain4j.model.chat.request.ChatRequest.builder().messages(message)
-                    .parameters(dev.langchain4j.model.chat.request.DefaultChatRequestParameters.builder()
-                        .maxOutputTokens(maximum).build()).build();
-                var model = com.chatchat.agents.orchestration.model.ToolExecutionModels.independent(chatModel, () -> -1);
-                response = directModels.multimodal(scope, "image-analysis", model, request,
-                    chatModelResolver.contextWindowTokens(modelName), maximum);
-            }
-            String responseText = response == null || response.aiMessage() == null
-                ? null
-                : trimToNull(response.aiMessage().text());
-            if (responseText == null) {
-                return new VisionAttempt(null, "multimodal model returned an empty response");
-            }
-            return new VisionAttempt(
-                parseVisionResponse(responseText, response.modelName(), asset, question, mode),
-                null
-            );
-        } catch (Exception ex) {
-            log.warn("Multimodal image analysis failed for fileId={}, falling back to OCR: {}",
-                asset.getFileId(), ex.getMessage());
-            return new VisionAttempt(null, truncate(ex.getClass().getSimpleName() + ": " + nullToEmpty(ex.getMessage()), 500));
-        }
-    }
 
     private String visionPrompt(String question, String mode) {
         return """

@@ -1,0 +1,13 @@
+id	module	former_entry	removed_component	observed_failure	affected_function	contract	target_owner	needs_cline	deterministic_replacement	obsolete	status	evidence
+G001	chatchat-agents	InterpretationAnalysisSession	InterpretationPlanRewriter	编译缺类	计划重写及取数后继续规划	已验证的 DAG、证据及授权工具 → 新计划	Cline Session 与 Runtime 计划校验	是	校验可替代	否	OPEN	首次 reactor compile 与源码调用关系
+G002	chatchat-agents	AgentOrchestrationEngine、InterpretationAnalysisSession	DAG 决策、工具结论审查及补充回答方法	旧调用仍引用已删除方法	DAG 条件推进及补充发现	步骤、结构化回执、证据 → 调度决策与回答	Runtime 合同执行及 Cline	是	依赖、回执及状态检查可替代	否	OPEN	源码调用关系
+G003	chatchat-agents	InterpretationPlanEvidenceAnalyzer；AgentOrchestrationEngine	PlanGapReconciler；ModelAssistedContextParameterBridge	首次编译缺类型；旧调用留存	证据缺口与模板参数绑定	授权证据和工具 Schema → 缺口及经校验参数	Cline 与 Runtime 参数校验	是	参数及证据验证可替代	否	OPEN	首次 reactor compile 与源码调用关系
+G004	chatchat-agents	AnalysisCoverageCoordinator；BoundedAnalysisEvidence；DataWorkspaceOperations	独立分析 Agent、文本分区提取及分页推理	旧调用仍引用已删除实现	数据集分析、分区和分页结论	授权数据和问题 → 有证据引用的分析结果	Cline 分析与 Sandbox	是	分区、分页、计算可替代	否	OPEN	源码调用关系
+G005	chatchat-agents	AgentAnswerFinalizer；AnswerQualityCoordinator；FinalSynthesisNode	生成式报告、语义审查、答案修复及搜索决策	首次编译缺类型、旧调用留存	最终报告、证据检查及发布	执行回执、产物、证据 → 报告与可信终态	Cline 与 Runtime 产物验收	是	产物与证据检查可替代	否	OPEN	首次 reactor compile 与源码调用关系
+G006	chatchat-chat	InteractionWorkflowCoordinator	ProblemAnalysisPlanner	旧构造参数和附件规划调用留存	文件与工具混合任务	授权文件清单、工具权限、问题 → 计划或澄清	Cline 与 Runtime 附件校验	是	附件身份和哈希校验可替代	否	OPEN	源码调用关系
+G007	chatchat-chat	知识库、Domain Skill 及 Skill 合成入口	模型驱动知识规划、Skill 编译、路由及意图规划	旧 Bean 或类型引用待迁移	知识问答、Skill 选择、编写和执行	许可 Skill 和数据 → Skill 选择或编写结果	Cline 与 Skill 仓库	是	授权、注册和版本管理保留	否	OPEN	源码调用关系
+G008	chatchat-chat	ImageUnderstandingService	analyzeWithVisionModel	旧调用仍引用已删除方法	图片理解	授权图片和用户问题 → 结构化理解结果	具备视觉能力的 Cline	是	图片存储和权限可替代	否	OPEN	源码调用关系
+G009	chatchat-api	问题推荐及 SQL Studio 控制器	QuestionIdeaService.generate；SqlStudioMetadataAssistant.execute	旧调用仍引用已删除方法	问题推荐与 SQL Studio 智能辅助	授权资源和问题 → 建议或 SQL 方案	Cline 与 Studio 校验	是	SQL 解析及权限可替代	否	OPEN	源码调用关系
+G010	chatchat-chat	AgentLearningService；通知调度	反馈分析与通知语义判定方法	旧调用仍引用已删除方法	任务反馈、通知	反馈及事件 → 策略结果	Cline 或明确通知规则	待依据真实合同确定	明确规则可替代	否	OPEN	源码调用关系
+G011	chatchat-api	模型能力档案管理	ModelCompatibilityBenchmark	旧类型及 Bean 引用待迁移	管理员模型能力探测	发布模型配置 → 能力与计量档案	受控 Cline 探测任务	是	档案管理与结果校验保留	否	OPEN	源码调用关系
+G012	chatchat-agents、chatchat-api	编排和 Cline 模型回调	旧 Agent 的 SDK 模型连接与传输边界	12 条审查记录留存	模型转发及预算治理	受控 Cline 请求 → 用量、截止期限和真实响应	Cline Gateway 及 Runtime 预算	是	转发和计量可确定性执行	否	OPEN	调用清单与供应商网关关系

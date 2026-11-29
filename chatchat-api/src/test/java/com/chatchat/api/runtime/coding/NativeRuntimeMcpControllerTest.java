@@ -165,6 +165,15 @@ class NativeRuntimeMcpControllerTest {
         token=settings.client.signGrant(values,settings.issuerKey);when(tasks.privateState(any(),eq("task"),eq("native-s3:binding"))).thenReturn(json.valueToTree(Map.of("grant",token)));
         mvc.perform(post("/internal/runtime/native-coding/model").header("Authorization","Bearer invalid")).andExpect(status().isUnauthorized());
         mvc.perform(post("/internal/runtime/native-coding/model").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store")).andExpect(jsonPath("$.model").value("actual-provider")).andExpect(jsonPath("$.baseUrl").value("https://provider.example/v1"));
+        config.setMaxTokens(-1);
+        when(contract.runtimeContext()).thenReturn(Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,CodingRuntimeContext.INTERPRETATION_PLANNING));
+        when(contract.budget().maxModelCalls()).thenReturn(8L);
+        when(contract.budget().maxModelTokens()).thenReturn(96000L);
+        mvc.perform(post("/internal/runtime/native-coding/model").header("Authorization","Bearer "+token))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.maxTokens").value(12000));
+        config.setMaxTokens(4000);
+        mvc.perform(post("/internal/runtime/native-coding/model").header("Authorization","Bearer "+token))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.maxTokens").value(4000));
         values.put("runtimeModel",Map.of("logicalName","selected","providerModel","other"));token=settings.client.signGrant(values,settings.issuerKey);when(tasks.privateState(any(),eq("task"),eq("native-s3:binding"))).thenReturn(json.valueToTree(Map.of("grant",token)));
         mvc.perform(post("/internal/runtime/native-coding/model").header("Authorization","Bearer "+token)).andExpect(status().isForbidden());
         when(outcome.status()).thenReturn(CodingTaskOutcome.Status.CANCELLED);

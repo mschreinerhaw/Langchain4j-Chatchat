@@ -236,18 +236,34 @@ public class NativeRuntimeMcpController {
             var grant=verify(auth);String selected=modelInputs.requireAuthorized(c).get("selectedModel").toString();
             var descriptor=settings.descriptor(selected);
             if(!grant.path("runtimeModel").equals(json.valueToTree(descriptor))||!grant.path("modelProfile").asText().equals(settings.profile(selected)))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Published model binding changed");
-            var connection=settings.connection(selected);if(!connection.get("model").equals(descriptor.get("providerModel")))throw new ResponseStatusException(HttpStatus.CONFLICT,"Model publication changed during allocation");
+            var connection=new LinkedHashMap<>(settings.connection(selected));
+            if(!connection.get("model").equals(descriptor.get("providerModel")))
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"Model publication changed during allocation");
+            boundModelOutput(c,connection);
             String requested=com.chatchat.common.runtime.coding.CodingReasoning.requestedFromContext(c.runtimeContext());
             if(requested==null) return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(connection);
             String effective=com.chatchat.common.runtime.coding.CodingReasoning.effective(c.runtimeContext());
             String parameter=com.chatchat.common.runtime.coding.CodingReasoning.parameter(c.runtimeContext());
             effective=reasoningPolicy.compatibleEffort(selected,effective,parameter);
-            var response=new LinkedHashMap<String,Object>(connection);
-            response.put("requestedReasoningEffort",requested);
-            if(effective!=null) response.put("reasoningEffort",effective);
-            if(effective!=null && parameter!=null) response.put("reasoningParameter",parameter);
-            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
+            connection.put("requestedReasoningEffort",requested);
+            if(effective!=null) connection.put("reasoningEffort",effective);
+            if(effective!=null && parameter!=null) connection.put("reasoningParameter",parameter);
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(connection);
         });
+    }
+    private static void boundModelOutput(CodingTaskContract contract,Map<String,Object> connection) {
+        if(!com.chatchat.common.runtime.coding.CodingRuntimeContext.enforcesNativeModelBudget(contract.runtimeContext()))
+            return;
+        long available=contract.budget().maxModelTokens();
+        if(available<1) return;
+        // The same output ceiling is sent upstream and used by the broker to reserve quota.
+        long ceiling=Math.max(1,available/Math.max(1,contract.budget().maxModelCalls()));
+        if(connection.get("maxTokens") instanceof Number published && published.longValue()>0)
+            ceiling=Math.min(ceiling,published.longValue());
+        if(connection.get("contextWindow") instanceof Number window)
+            ceiling=Math.min(ceiling,window.longValue()-1);
+        if(ceiling<1) throw new ResponseStatusException(HttpStatus.CONFLICT,"Model publication has no output capacity");
+        connection.put("maxTokens",Math.min(ceiling,Integer.MAX_VALUE));
     }
     @PostMapping("/skills") public Object skills(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth){return authorized(auth,c->{
         var packages=new ArrayList<Map<String,Object>>();var catalog=c.runtimeContext().get("skills");

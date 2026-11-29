@@ -12,7 +12,7 @@ export const active = new Map<string, number>();
 let totalActive = 0;
 export const inFlight = () => totalActive;
 export type Trace = (stage: 'client' | 'upstream_request' | 'upstream_response' | 'gateway', value: unknown) => Promise<void>;
-type StreamWriter = { start: (status: number) => void; write: (value: string) => Promise<void> };
+type StreamWriter = { start: (status: number) => void; write: (value: string, signal: AbortSignal) => Promise<void> };
 
 export function processingMode(model: Model, protocol: Protocol) {
   return model.processingMode ?? (model.rules.length || Object.keys(protocol).length ? 'CUSTOM' : 'DIRECT');
@@ -222,8 +222,9 @@ export async function proxy(options: {
     let completed = false;
     let lastUsageFrame: string | undefined;
     const send = async (event: string) => {
+      signal.throwIfAborted();
       if (!started) { writer.start(status); started = true; }
-      await writer.write(event);
+      await writer.write(event, signal);
     };
     for await (const event of readEvents(result.body, bounds.eventBytes, bounds.streamBytes)) {
       metrics.firstSseEventMs ??= Math.round(performance.now() - start);
@@ -290,9 +291,11 @@ export async function proxy(options: {
     return { status, data: undefined };
   } catch (error) {
     if (signal.aborted) {
-      metrics.terminationComponent = deadline.signal.aborted && signal.reason === deadline.signal.reason
-        ? 'gateway_model_deadline' : 'caller_or_shutdown';
-      throw signal.reason;
+      const reason = signal.reason;
+      metrics.terminationComponent = deadline.signal.aborted && reason === deadline.signal.reason
+        ? 'gateway_model_deadline' : reason instanceof GatewayError && reason.code === 'runtime_deadline_exceeded'
+          ? 'runtime_deadline' : 'caller_or_shutdown';
+      throw reason;
     }
     if (upstream && options.onUpstreamError) {
       const failure = translate(error);

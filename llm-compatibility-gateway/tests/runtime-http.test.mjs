@@ -109,10 +109,15 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
  assert.equal(emptyStream.status,502);
  assert.equal((await emptyStream.json()).error.code,'upstream_protocol_error');
  calls.length = 0;
- const chat = (content, key, trace) => fetch(api + '/v1/chat/completions', { method:'POST', headers:{ ...json,
+ const chat = (content, key, trace, deadline) => fetch(api + '/v1/chat/completions', { method:'POST', headers:{ ...json,
   authorization:'Bearer ' + key, 'x-runtime-task-id':'native-task', 'x-runtime-session-id':'native-session',
-  'x-runtime-attempt-id':'native-task-fence-1', 'x-runtime-request-id':trace, 'x-runtime-deadline-ms':'1' },
+  'x-runtime-attempt-id':'native-task-fence-1', 'x-runtime-request-id':trace,
+  ...(deadline === undefined ? {} : {'x-runtime-deadline-ms':String(deadline)}) },
   body:JSON.stringify({ model:alias,messages:[{ role:'user', content }] }) });
+ const expired = await chat('expired','fixture-runtime-key','expired-trace',1);
+ assert.equal(expired.status,504);
+ assert.equal((await expired.json()).error.code,'runtime_deadline_exceeded');
+ assert.equal(calls.length,0);
  const held = chat('hold','fixture-runtime-key','runtime-42');
  while (!calls.length && Date.now() < window) await delay(10);
  assert.equal(calls.length,1);
@@ -123,7 +128,7 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
  const gatewayRequestId = old.headers.get('x-request-id');
  assert.equal(old.status,200);
  assert.equal((await old.json()).model,alias);
- const ordinary = await chat('slow','fixture-ordinary-key','ignored-trace');
+ const ordinary = await chat('slow','fixture-ordinary-key','ignored-trace',1);
  assert.equal(ordinary.status,200);
  await ordinary.json();
  assert.deepEqual(calls,[{ model:'vendor/old:v1',leakedRuntimeHeaders:false },{ model:'vendor/new:v2',leakedRuntimeHeaders:false }]);
@@ -131,6 +136,11 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
  assert.ok(metrics.some(row => row.id === gatewayRequestId && row.requestId === 'runtime-42' &&
   row.taskId === 'native-task' && row.sessionId === 'native-session' && row.attemptId === 'native-task-fence-1' && row.mode === 'runtime_managed'));
  assert.ok(metrics.some(row => row.mode === 'ordinary' && row.requestId === undefined));
+ const deadline = await chat('slow','fixture-runtime-key','during-request',Date.now()+100);
+ assert.equal(deadline.status,504);
+ assert.equal((await deadline.json()).error.code,'runtime_deadline_exceeded');
+ const deadlineMetrics = (await (await fetch(admin + '/admin/overview',{ headers:adminHeaders })).json()).metrics;
+ assert.ok(deadlineMetrics.some(row => row.requestId === 'during-request' && row.terminationComponent === 'runtime_deadline'));
  for (const direct of [false, true]) {
   const response = await fetch(admin + '/admin/lab', { method:'POST', headers:adminHeaders,
    body:JSON.stringify({ alias, direct, body:{ model:direct ? 'vendor/new:v2' : alias, messages:[{ role:'user', content:'slow' }] } }) });

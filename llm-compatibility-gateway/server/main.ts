@@ -19,7 +19,7 @@ import { CertificateStore, importSchema, namesSchema } from './tls.js';
 import { probeGateway, requestGateway } from './transport.js';
 import { checkIntegrationResponse, integrationBody } from './integration.js';
 import { trafficRanges, type TrafficRange } from './traffic.js';
-import { runtimeTrace } from '../protocol/runtime.js';
+import { runtimeRequest } from '../protocol/runtime.js';
 import { litellmRequest } from '../protocol/litellm.js';
 import { RequestCapture } from './request-capture.js';
 import { UpstreamErrorLog } from './upstream-error-log.js';
@@ -152,8 +152,7 @@ function downstream(reply: FastifyReply) {
       'x-content-type-options': 'nosniff' });
     started = true;
   };
-  const write = async (value: string) => {
-    const { signal } = abort;
+  const write = async (value: string, signal = abort.signal) => {
     signal.throwIfAborted();
     if (!raw.write(value)) await once(raw, 'drain', { signal });
   };
@@ -180,15 +179,17 @@ api.post('/v1/chat/completions', async (req, reply) => {
     upstreamOrigin: service?.origin, stream: body.stream === true, revision: snapshot.version };
   const mode = lab ? 'diagnostic' : identity.mode;
   metrics.mode = mode;
+  let runtime: ReturnType<typeof runtimeRequest> | undefined;
   let capture: ReturnType<RequestCapture['claim']>;
   try {
-    const traceIds = mode === 'runtime_managed' ? runtimeTrace(req.headers) : undefined;
-    Object.assign(metrics, traceIds);
-    client.abort.signal.throwIfAborted();
+    if (mode === 'runtime_managed') runtime = runtimeRequest(req.headers, client.abort.signal);
+    const signal = runtime?.signal ?? client.abort.signal;
+    Object.assign(metrics, runtime?.trace);
+    signal.throwIfAborted();
     if (!model || !service) throw new GatewayError(404, 'model_not_found', '模型不存在或未授权');
     if (!lab) capture = requestCapture.claim(model.alias, identity.id, {
       gatewayRequestId: req.id, endpoint: '/v1/chat/completions', clientId: identity.id,
-      profile, mode, revision: snapshot.version, ...traceIds,
+      profile, mode, revision: snapshot.version, ...runtime?.trace,
     }, body, [...suppliedSecrets, service.apiKey ?? '']);
     if (lab) {
       const socket = req.raw.socket;
@@ -197,13 +198,12 @@ api.post('/v1/chat/completions', async (req, reply) => {
         verified: socket instanceof TLSSocket, authenticated: true, profile });
     }
     const result = await proxy({ body, model: withProfile(model, profile), service,
-      signal: client.abort.signal, mode, metrics, probe: lab?.probe,
+      signal, mode, metrics, probe: lab?.probe,
       onForward: capture?.forwarded,
       onUpstreamError: details => upstreamErrorLog.write({ gatewayRequestId: req.id, ...details }),
       trace: lab ? async (stage, value) => { if (stage !== 'client') await lab.trace(stage, value); } : undefined,
       headers: lab?.headers, secrets: suppliedSecrets,
-      writer: { start: status => client.start('text/event-stream; charset=utf-8', status),
-        write: value => client.write(value) } });
+      writer: { start: status => client.start('text/event-stream; charset=utf-8', status), write: client.write } });
     metrics.status = result.status;
     await lab?.trace('compatibility', { status: 'PASS', profile, format: body.stream ? 'SSE' : 'JSON',
       nativeToolRequest: Array.isArray(body.tools) && body.tools.length > 0 });
@@ -226,6 +226,7 @@ api.post('/v1/chat/completions', async (req, reply) => {
       client.end();
     }
   } finally {
+    runtime?.close();
     capture?.finished({ status: metrics.status, upstreamStatus: metrics.upstreamStatus, error: metrics.error,
       elapsedMs: Math.round(performance.now() - start) });
     try { store.record(req.id, { ...metrics, phase: 'gateway_forwarding', elapsedMs: Math.round(performance.now() - start),

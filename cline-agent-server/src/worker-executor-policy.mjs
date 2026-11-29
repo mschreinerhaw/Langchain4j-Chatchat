@@ -2,7 +2,7 @@ import {createHash,createHmac} from 'node:crypto';
 import {lstatSync,realpathSync} from 'node:fs';
 import {join,resolve,sep,posix} from 'node:path';
 import {verifyContract,contractHash,studioMcpPermission,publishedTemplatePermission} from './task-contract.mjs';
-import {workerContainerSpec} from './docker-engine.mjs';
+import {workerBind,workerContainerSpec} from './docker-engine.mjs';
 
 export const reject=(message,status=403)=>Object.assign(Error(message),{status});
 export const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -48,7 +48,7 @@ export function buildSpec(c,body,cfg){
   spec.HostConfig.Init=true; // Reap detached Python children while the task runs.
   spec.Env=spec.Env.filter(value=>!value.startsWith('HOME='));
   spec.Env.push('HOME='+runtime.home,'SHELL=/bin/bash','CLINE_PYTHON_RUNTIME=1','PYTHONDONTWRITEBYTECODE=1','MPLCONFIGDIR=/tmp/matplotlib');
-  spec.HostConfig.Binds.push(posix.join(cfg.hostWorkersRoot,body.workerId,'workspace/input')+':/workspace/input:ro');
+  spec.HostConfig.Mounts.push(workerBind(posix.join(cfg.hostWorkersRoot,body.workerId,'workspace/input'),'/workspace/input',true));
  }
  spec.HostConfig.NanoCpus=cfg.resources.nanoCpus;spec.HostConfig.PidsLimit=cfg.resources.pidsLimit;
  const normalized={workerId:body.workerId,resourceProfile:body.resourceProfile,apiToken:body.apiToken,brokerToken:body.brokerToken,editTool:body.editTool,

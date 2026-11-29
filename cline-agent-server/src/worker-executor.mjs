@@ -73,7 +73,16 @@ async function create(c,b){
  // Explicit review-only mode, never silently advertise unsupported cgroup limits.
  if(!resourceSupport){built.spec.HostConfig.Memory=0;built.spec.HostConfig.NanoCpus=0;built.spec.HostConfig.CpusetCpus='';built.spec.HostConfig.PidsLimit=0;built.spec.HostConfig.Ulimits=[{Name:'nofile',Soft:1024,Hard:1024},{Name:'nproc',Soft:256,Hard:256}];}
  audit('worker.create.intent',{workerId:b.workerId,owner:built.owner,resourceEnforced:!!resourceSupport});
- const id=await docker.create(built.name,built.spec);audit('worker.created',{workerId:b.workerId,containerId:id});return view(await docker.inspect(id),c,b.workerId);
+ let id;
+ try{id=await docker.create(built.name,built.spec);}
+ catch(e){
+  if(e.dockerStatus===400&&/bind source path does not exist/i.test(e.dockerMessage??'')){
+   throw Object.assign(reject('Worker mount source is unavailable to the dedicated Docker daemon',503),
+    {executorCode:'WORKER_MOUNT_SOURCE_MISSING'});
+  }
+  throw e;
+ }
+ audit('worker.created',{workerId:b.workerId,containerId:id});return view(await docker.inspect(id),c,b.workerId);
 }
 function missingWorkerImage(){
  return Object.assign(reject('Pinned Native Worker image is missing from the dedicated Docker daemon',503),

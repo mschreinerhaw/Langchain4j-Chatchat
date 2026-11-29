@@ -13,7 +13,15 @@ export class DockerEngine {
  inspect(id){return this.call('GET','/containers/'+id+'/json');}
  async stop(id){try{await this.call('POST','/containers/'+id+'/stop?t=8');}catch(e){if(e.dockerStatus!==304)throw e;}const info=await this.inspect(id);if(info.State.Running)throw Error('Container stop not confirmed');return {containerId:id,running:false,exitCode:info.State.ExitCode,finishedAt:info.State.FinishedAt};}
 }
+export function workerBind(source, target, readOnly = false) {
+ return {Type:'bind',Source:source,Target:target,ReadOnly:readOnly,BindOptions:{CreateMountpoint:false}};
+}
 export function workerContainerSpec({image,root,workerId,sessionId,tenantId,memoryBytes,cpuSet}){
  return {Image:image,User:'1000:1000',WorkingDir:'/opt/runtime-os/coding-node/service',Cmd:['node','/opt/runtime-os/coding-node/service/src/isolated-worker.mjs'],Env:['CLINE_SERVER_CONFIG=/run/runtime-os/coding-node/config.json','HOME=/home/cline','PATH=/usr/local/bin:/usr/bin:/bin'],Labels:{'cline.p3':'stage1','cline.workerId':workerId,'cline.sessionId':sessionId,'cline.tenantId':tenantId},Healthcheck:{Test:['NONE']},
-  HostConfig:{NetworkMode:'none',ReadonlyRootfs:true,CapDrop:['ALL'],SecurityOpt:['no-new-privileges'],Memory:memoryBytes,NanoCpus:2000000000,CpusetCpus:cpuSet,PidsLimit:256,RestartPolicy:{Name:'no'},Tmpfs:{'/tmp':'rw,nosuid,nodev,size=128m,mode=1777'},Binds:[root+'/workspace:/workspace:rw',root+'/state:/var/lib/runtime-os/coding-node:rw',root+'/bridge:/run/runtime-os/coding-node/bridge:rw',root+'/config.json:/run/runtime-os/coding-node/config.json:ro']}};
+  HostConfig:{NetworkMode:'none',ReadonlyRootfs:true,CapDrop:['ALL'],SecurityOpt:['no-new-privileges'],Memory:memoryBytes,NanoCpus:2000000000,CpusetCpus:cpuSet,PidsLimit:256,RestartPolicy:{Name:'no'},Tmpfs:{'/tmp':'rw,nosuid,nodev,size=128m,mode=1777'},Mounts:[
+   workerBind(root+'/workspace','/workspace'),
+   workerBind(root+'/state','/var/lib/runtime-os/coding-node'),
+   workerBind(root+'/bridge','/run/runtime-os/coding-node/bridge'),
+   workerBind(root+'/config.json','/run/runtime-os/coding-node/config.json',true)
+  ]}};
 }

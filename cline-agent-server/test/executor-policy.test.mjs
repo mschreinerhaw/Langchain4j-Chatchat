@@ -15,7 +15,7 @@ test('Executor refuses every caller-controlled Docker parameter',()=>{
  for(const resourceProfile of ['unlimited','../standard','STANDARD'])assert.throws(()=>validateCreate({...request(),resourceProfile}),{status:403});
 });
 test('Worker specification and ownership are server policy, including on privileged service calls',()=>{
- const b=request(),built=buildSpec(contract,b,cfg),s=built.spec;assert.equal(s.Image,cfg.workerImage);assert.equal(s.User,'1000:1000');assert.equal(s.HostConfig.NetworkMode,'none');assert.equal(s.HostConfig.ReadonlyRootfs,true);assert.deepEqual(s.HostConfig.CapDrop,['ALL']);assert.equal(s.HostConfig.Memory,2147483648);assert(s.HostConfig.Binds.every(p=>p.startsWith('/isolated/workers/'+b.workerId+'/')));assert(s.HostConfig.Binds.every(p=>!p.includes('docker.sock')));
+ const b=request(),built=buildSpec(contract,b,cfg),s=built.spec;assert.equal(s.Image,cfg.workerImage);assert.equal(s.User,'1000:1000');assert.equal(s.HostConfig.NetworkMode,'none');assert.equal(s.HostConfig.ReadonlyRootfs,true);assert.deepEqual(s.HostConfig.CapDrop,['ALL']);assert.equal(s.HostConfig.Memory,2147483648);assert(s.HostConfig.Mounts.every(p=>p.Source.startsWith('/isolated/workers/'+b.workerId+'/')&&p.BindOptions.CreateMountpoint===false));assert(s.HostConfig.Mounts.every(p=>!p.Source.includes('docker.sock')));
  const info={Config:{Labels:s.Labels}};assert.equal(verifyOwned(info,contract,b.workerId,cfg),info);assert.throws(()=>verifyOwned(info,{...contract,userId:'bob'},b.workerId,cfg),{status:404});assert.throws(()=>verifyOwned(info,contract,randomUUID(),cfg),{status:404});
 });
 test('Executor verifies grants independently and expired grants authorize observation/stop only',()=>{
@@ -34,8 +34,8 @@ test('Python image profile keeps resource/network isolation and mounts only its 
  assert.equal(s.HostConfig.ReadonlyRootfs,true);
  assert.equal(s.HostConfig.Memory,cfg.resources.memoryBytes);
  assert.equal(s.HostConfig.PidsLimit,cfg.resources.pidsLimit);
- assert.deepEqual(s.HostConfig.Binds.filter(p=>p.endsWith(':/workspace/input:ro')),['/isolated/workers/'+b.workerId+'/workspace/input:/workspace/input:ro']);
- assert(s.HostConfig.Binds.every(p=>p.startsWith('/isolated/workers/'+b.workerId+'/')));
+ assert.deepEqual(s.HostConfig.Mounts.filter(p=>p.Target==='/workspace/input'),[{Type:'bind',Source:'/isolated/workers/'+b.workerId+'/workspace/input',Target:'/workspace/input',ReadOnly:true,BindOptions:{CreateMountpoint:false}}]);
+ assert(s.HostConfig.Mounts.every(p=>p.Source.startsWith('/isolated/workers/'+b.workerId+'/')&&p.BindOptions.CreateMountpoint===false));
  assert.throws(()=>buildSpec(contract,b,{...cfg,workerRuntime:'root'}),/Unknown/);
  assert.throws(()=>validateCreate({...b,workerRuntime:'cline-python311'}),{status:403});
 });

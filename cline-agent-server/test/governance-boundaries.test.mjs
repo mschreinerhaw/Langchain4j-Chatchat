@@ -28,7 +28,7 @@ test('worker launch provides no network, host ports, docker socket or shared ten
  const a=workerContainerSpec({image:'sha256:pin',root:'/isolated/a',workerId:'a',sessionId:'sa',tenantId:'ta',memoryBytes:1024,cpuSet:'8,9'});
  const b=workerContainerSpec({image:'sha256:pin',root:'/isolated/b',workerId:'b',sessionId:'sb',tenantId:'tb',memoryBytes:1024,cpuSet:'10,11'});
  assert.equal(a.HostConfig.NetworkMode,'none');assert.equal(a.HostConfig.ReadonlyRootfs,true);assert.equal(a.HostConfig.PortBindings,undefined);assert.equal(a.User,'1000:1000');
- assert(!a.HostConfig.Binds.some(x=>x.includes('docker.sock')||x.startsWith('/isolated/b')));assert(!b.HostConfig.Binds.some(x=>x.startsWith('/isolated/a')));assert(a.Env.every(x=>!x.includes('KEY=')));
+ assert(!a.HostConfig.Mounts.some(x=>x.Source.includes('docker.sock')||x.Source.startsWith('/isolated/b')));assert(!b.HostConfig.Mounts.some(x=>x.Source.startsWith('/isolated/a')));assert(a.Env.every(x=>!x.includes('KEY=')));
 });
 test('uncertain or failed provisioning cannot free a worker slot without a stop proof',()=>{
  assert.equal(holdsCapacity({workerState:'RECOVERABLE'}),true);

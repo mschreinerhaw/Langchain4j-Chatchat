@@ -366,7 +366,18 @@ async function allocate(r){
   const spec=workerContainerSpec({image:cfg.workerImage,root:join(cfg.hostStateRoot,'workers',r.workerId),workerId:r.workerId,sessionId:r.contract.sessionId,tenantId:r.contract.tenantId,memoryBytes:cfg.memoryBytes??3221225472,cpuSet:cfg.cpuSets[index%cfg.cpuSets.length]});
   if(r.revoked)throw Error('Allocation revoked');r.provisioningAttempted=true;save(r);r.containerId=await docker.create('cline-p3-'+r.workerId,spec);save(r);if(r.revoked)throw Error('Allocation revoked');await docker.call('POST','/containers/'+r.containerId+'/start');
   }
-  stage='worker_api_ready';for(let n=0;n<180;n++){if(r.revoked)throw Error('Allocation revoked');try{await workerJSON(r,'/health/ready');break;}catch{if(n===179)throw Error('Worker API startup deadline');await delay(500);}}
+  stage='worker_api_ready';
+  for(let n=0;n<180;n++){
+   if(r.revoked)throw Error('Allocation revoked');
+   try{await workerJSON(r,'/health/ready');break;}
+   catch(failure){
+    const worker=await (executor?executor.inspect(grant(r),r.workerId):docker.inspect(r.containerId)).catch(()=>null);
+    if(['exited','dead'].includes(worker?.State?.Status))
+     throw Object.assign(Error('Worker exited before API readiness'),{executorCode:'WORKER_EXITED_BEFORE_READY',exitCode:worker.State.ExitCode});
+    if(n===179)throw Object.assign(Error('Worker API startup deadline'),{status:failure.status});
+    await delay(500);
+   }
+  }
   stage='native_session';
   const created=await workerJSON(r,'/v1/sessions','POST',{workspaceRef:'project',editTool:r.editTool});r.nativeSessionId=created.data.sessionId;save(r);
   for(let n=0;n<200;n++){if(r.revoked)throw Error('Allocation revoked');const state=(await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status')).data;if(state.status==='idle')break;if(state.status==='failed'||n===199)throw Error('Native startup failed');await delay(500);}
@@ -375,7 +386,8 @@ async function allocate(r){
  }catch(e){
   const status=e?.status;
   r.startFailure={stage,...(Number.isInteger(status)&&status>=400&&status<=599?{httpStatus:status}:{}),
-   ...(e?.executorCode==='WORKER_IMAGE_MISSING'?{code:e.executorCode}:{})};
+   ...(['WORKER_IMAGE_MISSING','WORKER_MOUNT_SOURCE_MISSING','WORKER_EXITED_BEFORE_READY'].includes(e?.executorCode)?{code:e.executorCode}:{}),
+   ...(Number.isInteger(e?.exitCode)?{exitCode:e.exitCode}:{})};
   r.revoked=true;r.workerState='START_FAILED';r.taskState='FAILED';
   event(r,'worker.start_failed',{reason:'Worker provisioning or native startup failed',...r.startFailure});
   // Expose the terminal startup state even if the process exits during cleanup.

@@ -18,7 +18,7 @@
     },
     {
       "area": "notification display",
-      "entry": "AgentScheduledTaskService.buildNotificationPayload / NotificationContentFormatter",
+      "entry": "AgentScheduledTaskService ? NotificationContentFormatter",
       "status": "REMOVED_GENERATION",
       "replacement": "Ordered Markdown line ranges and verbatim title extraction, with unchanged source bytes and SHA-256."
     },
@@ -133,11 +133,51 @@
       "elapsedSeconds": 103.61,
       "businessReportVerified": false
     },
-    "productionPromotion": false
+    "productionPromotion": false,
+    "rollback": {
+      "candidateContainersStopped": 6,
+      "temporaryRelaysStopped": 2,
+      "productionContainerIdPreserved": true
+    }
   },
   "sourceCounts": {
     "reviewKeys": 53,
     "reviewOccurrences": 60,
     "configurationKeys": 2
+  },
+  "annotatedInventory": "docs/runtime-os-java-generation-inventory.tsv",
+  "verification": {
+    "localTargeted": {
+      "testsPassed": 26,
+      "scope": "Architecture source ratchet, deterministic formatting and history, archived regression fixture, and plan validation."
+    },
+    "nativeApiTargeted": {
+      "testsPassed": 15,
+      "scope": "Native delivery policy and authenticated Native Runtime MCP controller."
+    },
+    "strictArchitectureGate": {
+      "passed": false,
+      "reason": "Unresolved review-class Java generation sites remain."
+    },
+    "agentsFullRegression": {
+      "tests": 1909,
+      "failures": 90,
+      "errors": 38,
+      "skipped": 2,
+      "additionalIdentifiedFailingCases": [],
+      "removedIdentifiedFailingCases": []
+    },
+    "serverBuild": {
+      "sourceRevision": "4addf4aaccaef66f89b3a3400b65d9efe161397a",
+      "proxy": "http://192.168.195.225:18118",
+      "evidenceDirectory": "/mnt/disk01/validation-cline-migration.FzxuHepX",
+      "image": "validation-18100-candidate/api:runtime-migration-4addf4aaccae",
+      "imageId": "sha256:61dd73a12568b3109fd6f5a82e516c797eaaa535123664f90f7cc4144226fde4",
+      "startupHealthHttp": 200,
+      "validationScope": "Isolated API source build and startup. Coding, assets, and background task dispatch disabled for this smoke.",
+      "candidateStopped": true,
+      "productionContainerPreserved": true,
+      "businessAcceptance": false
+    }
   }
 }

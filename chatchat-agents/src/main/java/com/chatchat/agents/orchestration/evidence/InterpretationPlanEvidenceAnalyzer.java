@@ -81,7 +81,6 @@ public final class InterpretationPlanEvidenceAnalyzer {
         List<Object> missingEvidence = new ArrayList<>();
         List<Object> conflicts = new ArrayList<>();
         List<Object> nextActions = new ArrayList<>();
-        List<Object> supersededMissingEvidence = new ArrayList<>();
         List<String> conclusions = new ArrayList<>();
         List<Map<String, Object>> currentHypotheses = new ArrayList<>();
         boolean explicitIterationDecision = false;
@@ -135,17 +134,7 @@ public final class InterpretationPlanEvidenceAnalyzer {
             }
         }
         nextActions.addAll(pendingEvidenceNextActions(toolEvidence));
-        var gapReview = new PlanGapReconciler().reconcile(activeChatModel, query, plan, toolEvidence,
-            missingEvidence, cancellationCheck);
-        supersededMissingEvidence.addAll(gapReview.closed());
-        missingEvidence.removeAll(gapReview.closed());
-        if (gapReview.sufficient() && missingEvidence.isEmpty() && conflicts.isEmpty() && nextActions.isEmpty()
-                && diagnosticCoverageComplete && result != null && result.success()) {
-            iterationSufficient = true;
-            explicitIterationDecision = true;
-        }
-        // Completed diagnostic checks cannot erase unrelated semantic gaps. Interim
-        // acquisition statements are superseded only by the dependency-bound review above.
+        // Evidence gaps remain open until a subsequent authorized phase supplies evidence.
         analysis.put("sufficient", explicitIterationDecision ? iterationSufficient : fallbackSufficient);
         analysis.put("conclusion", conclusions.isEmpty()
             ? (fallbackSufficient ? "The round returned usable evidence." : "The round did not return sufficient evidence.")
@@ -185,8 +174,7 @@ public final class InterpretationPlanEvidenceAnalyzer {
             "evidence_used", "evidenceUsed", "basis", "based_on"));
         snapshot.put("missingEvidence", evidenceAnalysisValue(analysis,
             "missing_evidence", "missingEvidence", "missing", "gaps"));
-        snapshot.put("supersededMissingEvidence", supersededMissingEvidence);
-        snapshot.put("gapReconciliation", gapReview.audit());
+        snapshot.put("supersededMissingEvidence", List.of());
         snapshot.put("conflicts", evidenceAnalysisValue(analysis,
             "conflicts", "contradictions", "uncertainty"));
         snapshot.put("hypotheses", hypotheses);

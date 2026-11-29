@@ -6,38 +6,26 @@ import com.chatchat.agents.orchestration.analysis.context.*;
 import com.chatchat.agents.protocol.ModelProtocolJson;
 import com.chatchat.agents.runtime.analysis.AnalysisEvidenceSpillStore;
 import com.chatchat.agents.runtime.governance.GovernanceIsolationScope;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
 import java.math.*;
 import java.util.*;
-import java.util.concurrent.*;
-import java.util.function.Consumer;
 
 /** Scoped data execution, without another Agent loop, business partitioning or automatic synthesis. */
 public final class DataWorkspaceOperations {
-    private static final ObjectMapper JSON = new ObjectMapper();
     private final Map<String,Dataset> datasets;
     private final AnalysisEvidenceSpillStore store;
     private final GovernanceIsolationScope scope;
-    private final ChatModel model;
     private final Runnable guard;
-    private final Consumer<Map<String,Object>> observe;
     private final Map<String,Object> metadata;
-    private final java.util.concurrent.atomic.AtomicInteger modelCalls = new java.util.concurrent.atomic.AtomicInteger();
     public DataWorkspaceOperations(Map<String,Dataset> datasets, AnalysisEvidenceSpillStore store,
-        GovernanceIsolationScope scope, ChatModel model, Runnable guard, Consumer<Map<String,Object>> observe,
+        GovernanceIsolationScope scope, Runnable guard,
         Map<String,Object> metadata) {
-        this.datasets = datasets; this.store = store; this.scope = scope; this.model = model;
-        this.guard = guard; this.observe = observe; this.metadata = metadata;
+        this.datasets = datasets; this.store = store; this.scope = scope;
+        this.guard = guard; this.metadata = metadata;
     }
     public Map<String,String> capabilities() {
-        Map<String,String> capabilities = new LinkedHashMap<>(Map.of(
+        return Map.of(
             "CATALOG", "{operation,offset:0,limit:1..20}: discover scoped source/result handles and field names, with continuation",
-            "QUERY_DATASET", "{operation,datasetReference,groupBy:[],aggregates:[{as,function:COUNT|SUM|AVG|MIN|MAX,field}],filters:[{field,operator:EQ|NE|GT|GE|LT|LE,value}]}: full scan; nested objects use dotted field paths (literal keys take precedence); COUNT counts matching rows; only explicit predicates; result handle and bounded preview. Null measures are excluded from numeric aggregates. SQL/Python remain external registered tools/provider operations.",
-            "BATCH_MODEL_INFERENCE", "{operation,datasetReference,scope:{mode:'all'},batchSize:1..100,concurrency:1..8,instruction,outputSchema,fields:[],retryFailed:false}: explicit per-record semantic execution, no autonomous tools or analysis loop. Return a durable scoped result handle with statuses, counts, source record refs; READ_RECORDS pages results. Supported schema keywords: type,properties,required,items,enum,additionalProperties,description,title. Failed records are never silently dropped; retryFailed retries only failures with identical instruction/schema/source. No automatic final synthesis."));
-        if (!store.isEnabled()) capabilities.remove("BATCH_MODEL_INFERENCE");
-        return Collections.unmodifiableMap(capabilities);
+            "QUERY_DATASET", "{operation,datasetReference,groupBy:[],aggregates:[{as,function:COUNT|SUM|AVG|MIN|MAX,field}],filters:[{field,operator:EQ|NE|GT|GE|LT|LE,value}]}: full scan; nested objects use dotted field paths (literal keys take precedence); COUNT counts matching rows; only explicit predicates; result handle and bounded preview. Null measures are excluded from numeric aggregates. SQL/Python remain external registered tools/provider operations.");
     }
     public boolean supports(String operation) { return capabilities().containsKey(operation); }
     public Map<String,Object> execute(Map<String,Object> request) {
@@ -48,7 +36,6 @@ public final class DataWorkspaceOperations {
         if (source == null) throw new IllegalArgumentException("Unknown dataset in this run");
         return switch(operation) {
             case "QUERY_DATASET" -> query(request,source);
-            case "BATCH_MODEL_INFERENCE" -> batch(request,source);
             default -> throw new IllegalArgumentException("Unregistered workspace operation");
         };
     }
@@ -103,48 +90,6 @@ public final class DataWorkspaceOperations {
         });
         return retain(request,source,rows,Map.of("scannedRecords",scanned[0],"matchedRecords",matched[0],"sourceCountExact",source.handle().recordCountExact()));
     }
-    private Map<String,Object> batch(Map<String,Object> request, Dataset source) {
-        if(!store.isEnabled()) throw new IllegalArgumentException("Batch inference requires the durable workspace store");
-        if(!"all".equals(WorkspaceResultSchema.object(request.get("scope")).get("mode"))) throw new IllegalArgumentException("Batch scope must explicitly be all");
-        if(!(request.get("instruction") instanceof String instruction) || instruction.isBlank()) throw new IllegalArgumentException("Model-selected instruction is required");
-        Map<String,Object> schema = WorkspaceResultSchema.object(request.get("outputSchema"));
-        WorkspaceResultSchema.checkContract(schema);
-        int size=integer(request,"batchSize",100,1,100),concurrency=integer(request,"concurrency",1,1,8);
-        long count=source.recordCount();
-        if(!source.handle().recordCountExact())throw new IllegalArgumentException("Resolve exact source extent before requesting all-record inference");
-        if(count>100_000 || (count+size-1)/size>2_000) throw new IllegalArgumentException("Batch request exceeds execution capacity");
-        List<String> selected=strings(request.getOrDefault("fields",List.of()));
-        String fingerprint=ModelProtocolJson.sha256Hex(Map.of("source",source.handle().contentSha256(),"request",semanticRequest(request)));
-        String resultRef="workspace:"+fingerprint;
-        int callsBefore=modelCalls.get();
-        ExecutorService pool=Executors.newFixedThreadPool(concurrency);
-        List<Future<List<Map<String,Object>>>> futures=new ArrayList<>();
-        observe.accept(Map.of("eventKind","BATCH_EXECUTION","eventState","STARTED","datasetReference",source.reference(),"resultReference",resultRef,"totalRecords",count));
-        try {
-            for(long offset=0;offset<count;offset+=size) {
-                guard.run();
-                long start=offset;
-                futures.add(pool.submit(() -> inferPage(request,source,start,size,selected,instruction,schema,fingerprint)));
-            }
-            List<Map<String,Object>> rows=new ArrayList<>();
-            for(var future:futures) {guard.run();rows.addAll(future.get());}
-            long completed=rows.stream().filter(row -> "COMPLETED".equals(row.get("status"))).count();
-            var summary=Map.<String,Object>of("totalRecords",count,"processedRecords",completed,"failedRecords",count-completed,
-                "semanticQualityCertified",false,"coverageMeaning","PER_RECORD_EXECUTION_STATUS_ONLY","modelCalls",modelCalls.get()-callsBefore);
-            metadata.put("harnessBatchExecution",summary);
-            metadata.put("harnessBatchModelCalls",modelCalls.get());
-            observe.accept(Map.of("eventKind","BATCH_EXECUTION","eventState",completed==count?"COMPLETED":"PARTIAL","resultReference",resultRef,"counts",summary));
-            return retain(request,source,rows,summary);
-        } catch(InterruptedException interrupted) {
-            Thread.currentThread().interrupt();throw new CancellationException("Batch inference interrupted; completed checkpoints retained");
-        } catch(ExecutionException failure) {
-            if(failure.getCause() instanceof RuntimeException runtime)throw runtime;
-            throw new IllegalStateException("Batch execution failed",failure.getCause());
-        } finally {
-            futures.forEach(future -> future.cancel(true));pool.shutdownNow();
-        }
-    }
-    private static void fail(Map<String,Object> state,Exception failure){state.put("status","FAILED");state.put("reason",failure.getClass().getSimpleName()+": "+String.valueOf(failure.getMessage()));state.remove("output");}
     private Map<String,Object> retain(Map<String,Object> request,Dataset source,List<Map<String,Object>> rows,Map<String,Object> counts) {
         String ref="workspace:"+ModelProtocolJson.sha256Hex(Map.of("source",source.handle().contentSha256(),"request",semanticRequest(request)));
         Map<String,Object> lineage=Map.of("sourceDatasetReference",String.valueOf(request.get("datasetReference")),"sourceContentSha256",source.handle().contentSha256(),"operation",semanticRequest(request),"executionCounts",counts);

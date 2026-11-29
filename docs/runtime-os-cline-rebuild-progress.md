@@ -16,3 +16,26 @@
 本批删除规划改写、DAG 语义决策、参数推理、独立分析、生成式报告及审查、Skills 推理、图片理解、问题建议、Studio 推理、反馈、通知和模型探测入口。保留已有计划合同及确定性校验、授权读取、归档、非生成式检索和模型资源治理代码。现阶段源码编译在 `chatchat-agents` 报出已删除类型的调用残留。历史安全、权限、计量及生命周期测试仍保留。
 
 第一批源码改动对应 `runtime-os-java-generation-inventory.tsv` 中注明 Legacy business inference removed 的 36 条条目。12 条待治理记录包含 Cline 传输、配额、限流、期限、计量和 Provider。清单状态表示源码审查进度，运行验收使用新版本的真实任务。
+
+服务器使用 `98866f28e` 的完整 Git 归档，校验 SHA-256 后在 `/opt/runtime-os/rebuild-source.Laru1mNs/exact-src` 编译。Maven 在 Agents 模块报旧调用方引用已删除类型，退出码为 1。编译日志位于同级目录的 `exact-compile.log`。服务器原验证服务 18100 返回 HTTP 200。
+
+## 第二批旧调用方拆除
+
+| 核心指标 | 当前 | 最终目标 |
+| --- | --- | --- |
+| 待治理模型调用记录 | 11。另有 1 条完成 Cline 传输调用关系审查 | 0 |
+| Java 业务生成式模型请求 | 已删除已知清单中的旧业务请求实现。仍需验证剩余共享组件和间接调用路径 | 0 |
+| 旧 Java Agent 执行路径 | 已解除文件规划、DAG 模型审查、独立分析及最终答案修复的旧调用关系。编排和模型装配仍有待审查路径 | 0 |
+| 功能缺口 | 12 项开放 | 0 |
+| Native Worker | 新版本待验收 | 通过 |
+| Cline 统一规划 | 新版本待验收，混合输入与取数后规划发现明确缺口 | 通过 |
+| 正式报告交付 | 新版本未验收 | 全部通过 |
+| 严格架构门禁 | 拦截。扫描规则与白名单沿用现有版本 | 通过 |
+
+本地源码编译已通过 Agents，并运行到 Chat 模块。图片理解、任务反馈和通知存在已删除方法的旧引用。授权清单、证据检查、数据计算和已有报告发布校验沿用现有合同。需要语义选择的旧 DAG 路径报告明确失败，等待 Cline 提供可验证的选择。Cline 模型代理已静态确认由绑定活动任务的模型回调调用。完整门禁和部署验收仍需在可构建版本上执行。
+
+| 历史测试覆盖 | 迁移验收合同 | 当前证据 |
+| --- | --- | --- |
+| `ProblemAnalysisPlannerTest`、`InteractionWorkflowCoordinatorTest` | 通过授权附件目录提交结构化计划，拒绝越权引用及不完整的混合输入合同 | 待迁移 |
+| `ToolResultReviewBranchTest`、`CodingAdmissionContinuationTest` | DAG 依赖、授权和确定性校验保留。候选选择必须引用已授权工具回执 | 待迁移 |
+| `AnswerQualityPipelineTest`、`AgentAnswerFinalizerEvidenceAnswerTest` | 报告发布验证证据及引用，保存取消状态和数据完整性约束 | 待迁移 |

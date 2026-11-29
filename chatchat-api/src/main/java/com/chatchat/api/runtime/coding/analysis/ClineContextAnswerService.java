@@ -85,14 +85,14 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
         for (String value : new String[]{request.getTenantId(), request.getUserId(), context.requestId()})
             if (value == null || value.isBlank() || Set.of("default", "anonymous", "unknown-request").contains(value))
                 throw new SecurityException("Authenticated request identity is required for Coding answers");
-        String sqlSource = ProblemAnalysisPlanner.sqlSource(request.getQuery());
+        String sqlSource = ProblemAnalysisContracts.sqlSource(request.getQuery());
         boolean withAttachments = internal.get(com.chatchat.api.assets.AssetAnalysisInputs.IDS) instanceof List<?> ids && !ids.isEmpty();
         var sqlIntent = context.problemAnalysisPlan() == null ? null : context.problemAnalysisPlan().sqlIntent();
         if (sqlIntent == com.chatchat.common.runtime.capability.ProblemAnalysisPlan.SqlIntent.EXECUTE
                 && (!withAttachments || context.problemAnalysisPlan().fileAnalysis() == null
                     || context.problemAnalysisPlan().fileAnalysis().toolDataDependency()
                         == com.chatchat.common.runtime.capability.ProblemAnalysisPlan.ToolDataDependency.REQUIRED))
-            return ProblemAnalysisPlanner.sqlDataRequired(context.problemAnalysisPlan());
+            return ProblemAnalysisContracts.sqlDataRequired(context.problemAnalysisPlan());
         CodingAnalysisService coding=codingServices.get();
         if(coding==null)throw new IllegalStateException("Cline analysis service must be enabled for this task");
         String alias = agent == null || agent.modelName() == null || agent.modelName().isBlank() ? request.getModelName() : agent.modelName();

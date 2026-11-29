@@ -3,7 +3,7 @@ package com.chatchat.agents.orchestration.analysis.loop;
 import com.chatchat.agents.assessment.EvidenceAugmentationPolicy;
 import com.chatchat.agents.orchestration.tool.AgentToolNameResolver;
 import com.chatchat.agents.runtime.plan.InterpretationPlan;
-import com.chatchat.agents.runtime.plan.InterpretationPlanRewriter;
+import com.chatchat.agents.runtime.plan.RequiredToolExecution;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import com.chatchat.common.runtime.analysis.execution.AdaptiveAnalysisController;
 
@@ -214,7 +214,7 @@ public final class AnalysisRefinementCoordinator {
         return expected;
     }
 
-    public List<InterpretationPlanRewriter.RequiredToolExecution> requiredTools(
+    public List<RequiredToolExecution> requiredTools(
         List<Map<String, Object>> evidenceHistory,
         List<String> availableTools,
         boolean evidenceSufficient
@@ -224,7 +224,7 @@ public final class AnalysisRefinementCoordinator {
         }
         Object nextActions = evidenceHistory.get(evidenceHistory.size() - 1).get("nextActions");
         if (!(nextActions instanceof Iterable<?> actions)) return List.of();
-        List<InterpretationPlanRewriter.RequiredToolExecution> required = new ArrayList<>();
+        List<RequiredToolExecution> required = new ArrayList<>();
         for (Object action : actions) {
             if (!(action instanceof Map<?, ?> actionMap)) continue;
             String requested = stringValue(firstObject(asStringMap(actionMap),
@@ -232,7 +232,7 @@ public final class AnalysisRefinementCoordinator {
             String available = matchingAvailableTool(requested, availableTools);
             if (available == null || required.stream().anyMatch(item ->
                 toolNames.sameToolName(item.toolName(), available))) continue;
-            required.add(new InterpretationPlanRewriter.RequiredToolExecution(
+            required.add(new RequiredToolExecution(
                 available, "EVIDENCE_REFINEMENT", true));
         }
         return List.copyOf(required);

@@ -14,9 +14,7 @@ import com.chatchat.agents.evidence.answer.EvidenceAnswer;
 import com.chatchat.agents.protocol.AnswerContract;
 
 import com.chatchat.agents.orchestration.AgentOrchestrator;
-import com.chatchat.agents.orchestration.planning.validation.AgentRuntimeGuard;
 
-import com.chatchat.agents.runtime.config.AgentRuntimeProperties;
 
 import com.chatchat.agents.assessment.TaskResultAssessment;
 import com.chatchat.agents.assessment.TaskResultAssessmentCompiler;
@@ -27,22 +25,16 @@ import com.chatchat.agents.evidence.answer.AnswerAssemblyPolicy;
 import com.chatchat.agents.evidence.answer.DeterministicAnswerCompiler;
 import com.chatchat.agents.evidence.answer.EvidenceAnswerGroundingGuard;
 import com.chatchat.agents.protocol.ModelProtocolJson;
-import com.chatchat.agents.runtime.answer.AgentAnswerReview;
-import com.chatchat.agents.runtime.answer.AgentAnswerReviewer;
 import com.chatchat.agents.runtime.observation.AgentRuntimeFactGroundingContract;
 import com.chatchat.agents.runtime.answer.DraftArtifactRuntimePolicy;
 import com.chatchat.agents.runtime.governance.GovernanceIsolationScope;
-import com.chatchat.agents.runtime.tool.ToolRuntimeService;
 import com.chatchat.common.runtime.summary.analysis.spi.DataAnalysisSummaryProtocol;
 import com.chatchat.agents.orchestration.protocol.RuntimeProtocolDefaults;
-import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.common.interaction.InteractionToolTrace;
 import com.chatchat.common.interaction.UserFacingAnswerSanitizer;
-import com.chatchat.common.config.ModelsConfig;
 import com.chatchat.common.config.ModelResourceRegistry;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
@@ -75,8 +67,6 @@ public class AgentAnswerFinalizer implements AgentAnswerFinalizationPort {
     private static final Pattern WEB_REF_PATTERN =
         Pattern.compile("web://([^\\s\"',;\\]\\)}]+)#result=([^\\s\"',;\\]\\)}]+)");
 
-    private final AgentAnswerReviewer answerReviewer;
-    private final AgentRuntimeGuard runtimeGuard;
     private final EvidenceAnswerGroundingGuard groundingGuard = new EvidenceAnswerGroundingGuard();
     private final AnswerAssemblyEngine answerAssemblyEngine = new AnswerAssemblyEngine();
     private final TaskResultAssessmentCompiler taskResultAssessmentCompiler =
@@ -97,10 +87,6 @@ public class AgentAnswerFinalizer implements AgentAnswerFinalizationPort {
         new AnswerEvidenceLedgerCompiler();
     private final AnswerEvidenceAuditService answerEvidenceAuditService =
         new AnswerEvidenceAuditService(answerEvidenceLedgerCompiler, userFacingPolicy);
-    private final AnswerReviewCoordinator answerReviewCoordinator;
-    private final AnswerQualityCoordinator answerQualityCoordinator;
-    private final FinalSummaryWebSearchEnhancer finalSummaryWebSearchEnhancer;
-    private final AgentRuntimeProperties agentRuntimeProperties;
 
     public void setAnalysisSummaryProtocol(
         DataAnalysisSummaryProtocol<AnalysisSummaryResult, GovernanceIsolationScope> analysisSummaryProtocol
@@ -110,53 +96,17 @@ public class AgentAnswerFinalizer implements AgentAnswerFinalizationPort {
         }
     }
 
-    public AgentAnswerFinalizer(AgentAnswerReviewer answerReviewer, AgentRuntimeGuard runtimeGuard) {
-        this(answerReviewer, runtimeGuard, null);
-    }
-
-    public AgentAnswerFinalizer(AgentAnswerReviewer answerReviewer,
-                         AgentRuntimeGuard runtimeGuard,
-                         ModelsConfig modelsConfig) {
-        this(answerReviewer, runtimeGuard, modelsConfig, null, null, null, null);
-    }
-
-    public AgentAnswerFinalizer(AgentAnswerReviewer answerReviewer,
-                         AgentRuntimeGuard runtimeGuard,
-                         ModelsConfig modelsConfig,
-                         ToolRegistry toolRegistry,
-                         ToolRuntimeService toolRuntimeService,
-                         ObjectMapper objectMapper,
-                         AgentRuntimeProperties agentRuntimeProperties) {
-        this.answerReviewer = answerReviewer;
-        this.runtimeGuard = runtimeGuard;
-        this.answerReviewCoordinator = new AnswerReviewCoordinator(
-            answerReviewer, this.answerEvidenceLedgerCompiler);
-        this.agentRuntimeProperties = agentRuntimeProperties == null
-            ? new AgentRuntimeProperties() : agentRuntimeProperties;
-        this.answerQualityCoordinator = new AnswerQualityCoordinator(
-            objectMapper, this.agentRuntimeProperties, this.answerEvidenceLedgerCompiler);
-        this.finalSummaryWebSearchEnhancer = new FinalSummaryWebSearchEnhancer(
-            toolRegistry, toolRuntimeService, objectMapper, this.agentRuntimeProperties);
-    }
-
     public AgentOrchestrator.AgentExecutionResult finishExecution(String answer,
                                                            List<InteractionToolTrace> traces,
                                                            Map<String, Object> metadata,
                                                            List<String> observations) {
-        return finishWithDecision(null, null, null, answer, null, null, null,
-            traces, metadata, observations);
+        return finishExecution(null, answer, traces, metadata, observations);
     }
 
-    private AgentOrchestrator.AgentExecutionResult finishWithDecision(ChatModel activeChatModel,
-                                                                      String query,
-                                                                      String systemPrompt,
-                                                                      String candidateAnswer,
-                                                                      AgentAnswerReview review,
-                                                                      AnswerDecisionEngine.EvidenceSignal evidenceSignal,
-                                                                      AnswerQualityEvaluator.QualityReport qualityReport,
-                                                                      List<InteractionToolTrace> traces,
-                                                                      Map<String, Object> metadata,
-                                                                      List<String> observations) {
+    private AgentOrchestrator.AgentExecutionResult finishExecution(
+        String query, String candidateAnswer, List<InteractionToolTrace> traces,
+        Map<String, Object> metadata, List<String> observations
+    ) {
         Map<String, Object> values = metadata == null ? new LinkedHashMap<>() : metadata;
         if (values.get("harnessToolTraces") instanceof Iterable<?> additional) {
             var combined = new java.util.ArrayList<InteractionToolTrace>(traces == null ? List.of() : traces);
@@ -208,37 +158,12 @@ public class AgentAnswerFinalizer implements AgentAnswerFinalizationPort {
                     "non_empty_runtime_evidence_requires_scoped_analysis");
             }
         }
-        AnswerQualityEvaluator.QualityReport policyCompliantQuality =
-            Boolean.TRUE.equals(values.get("evidenceRefusalBlocked")) ? null : qualityReport;
-        AnswerDecisionEngine.EvidenceSignal signal = evidenceSignal == null
-            ? evidenceSignal(policyCompliantCandidate, observations, values)
-            : evidenceSignal;
         AnswerDecisionEngine.AnswerDecision decision = answerDecisionEngine.decide(
             new AnswerDecisionEngine.AnswerDecisionRequest(
-                policyCompliantCandidate,
-                review,
-                signal,
-                policyCompliantQuality,
-                values
-            )
-        );
+                policyCompliantCandidate, evidenceSignal(policyCompliantCandidate, observations, values), values));
         values.putAll(decision.metadata());
         recordSelectedAnswerCandidate(values, decision);
         String selectedAnswer = decision.finalAnswer();
-        selectedAnswer = answerQualityCoordinator.applyTargetedRepair(
-            activeChatModel, query, systemPrompt, selectedAnswer, values, observations,
-            candidate -> sanitizeFinalMarkdown(candidate, values));
-        boolean governedReviewerRepair = governedAnalysisReport
-            && AnswerDecisionEngine.REVIEWER_REWRITE.equals(decision.action())
-            && Boolean.TRUE.equals(values.get("modelEvidenceReviewRewriteAllowed"));
-        if (governedAnalysisReport && !governedReviewerRepair
-            && !policyCompliantCandidate.equals(selectedAnswer)) {
-            values.put("postAnalysisRewriteRejected", true);
-            values.put("postAnalysisRewriteRejectedReason", "governed_analysis_report_is_authoritative");
-            selectedAnswer = policyCompliantCandidate;
-        } else if (governedReviewerRepair) {
-            values.put("governedAnalysisPublicationRepairApplied", true);
-        }
         String finalAnswer = sanitizeFinalMarkdown(selectedAnswer, values);
         if (values.containsKey("analysisReportContract")) {
             finalAnswer = enforceAnalysisReportContract(finalAnswer, values);
@@ -449,194 +374,20 @@ public class AgentAnswerFinalizer implements AgentAnswerFinalizationPort {
         return userFacingPolicy.shouldExposeEvidenceReferences(query, metadata);
     }
 
-    public AgentOrchestrator.AgentExecutionResult finishBudgetedSummary(ChatModel activeChatModel,
-                                                                 String query,
-                                                                 String systemPrompt,
-                                                                 List<InteractionToolTrace> traces,
-                                                                 Map<String, Object> metadata,
-                                                                 List<String> observations,
-                                                                 BooleanSupplier cancellationCheck) {
-        runtimeGuard.checkCancelled(cancellationCheck);
-        recordMcpResultEvidencePolicy(metadata, traces);
-        String finalAnswer = summarizeWithObservations(activeChatModel, query, systemPrompt, observations, metadata);
-        FinalSummaryWebSearchEnhancer.Enhancement enhancement = enhanceFinalSummary(
-            activeChatModel, query, systemPrompt, finalAnswer, observations, traces, metadata);
-        List<String> effectiveObservations = enhancement.observations();
-        List<InteractionToolTrace> effectiveTraces = enhancement.traces();
-        finalAnswer = bindReturnedEvidenceUnlessModelOwnedAnalysis(finalAnswer, metadata,
-            effectiveObservations, userFacingPolicy.toolResultEvidence(effectiveTraces), "pre_review");
-        recordCancellationAfterAnswer(cancellationCheck, metadata, "after_summary");
-        AgentAnswerReview review = reviewForPublication(activeChatModel, query, systemPrompt,
-            effectiveObservations, finalAnswer, metadata);
-        recordCancellationAfterAnswer(cancellationCheck, metadata, "after_review");
-        recordAnswerReview(metadata, review);
-        metadata.put("stopReason", "tool_budget_exceeded");
-        AnswerDecisionEngine.EvidenceSignal signal = evidenceSignal(finalAnswer, effectiveObservations, metadata);
-        AnswerQualityEvaluator.QualityReport quality = evaluateQualityUnlessModelOwnedAnalysis(
-            activeChatModel, query, systemPrompt, effectiveObservations, finalAnswer, review, signal, metadata);
-        return finishWithDecision(activeChatModel, query, systemPrompt, finalAnswer, review, signal, quality,
-            effectiveTraces, metadata, effectiveObservations);
-    }
-
-    public AgentOrchestrator.AgentExecutionResult finishReviewedSummary(ChatModel activeChatModel,
-                                                                 String query,
-                                                                 String systemPrompt,
-                                                                 List<InteractionToolTrace> traces,
-                                                                 Map<String, Object> metadata,
-                                                                 List<String> observations,
-                                                                 BooleanSupplier cancellationCheck,
-                                                                 String stopReason) {
-        runtimeGuard.checkCancelled(cancellationCheck);
-        recordMcpResultEvidencePolicy(metadata, traces);
-        String finalAnswer = summarizeWithObservations(activeChatModel, query, systemPrompt, observations, metadata);
-        FinalSummaryWebSearchEnhancer.Enhancement enhancement = enhanceFinalSummary(
-            activeChatModel, query, systemPrompt, finalAnswer, observations, traces, metadata);
-        List<String> effectiveObservations = enhancement.observations();
-        List<InteractionToolTrace> effectiveTraces = enhancement.traces();
-        finalAnswer = bindReturnedEvidenceUnlessModelOwnedAnalysis(finalAnswer, metadata,
-            effectiveObservations, userFacingPolicy.toolResultEvidence(effectiveTraces), "pre_review");
-        recordCancellationAfterAnswer(cancellationCheck, metadata, "after_summary");
-        AgentAnswerReview review = reviewForPublication(activeChatModel, query, systemPrompt,
-            effectiveObservations, finalAnswer, metadata);
-        recordCancellationAfterAnswer(cancellationCheck, metadata, "after_review");
-        recordAnswerReview(metadata, review);
-        metadata.put("stopReason", stopReason);
-        AnswerDecisionEngine.EvidenceSignal signal = evidenceSignal(finalAnswer, effectiveObservations, metadata);
-        AnswerQualityEvaluator.QualityReport quality = evaluateQualityUnlessModelOwnedAnalysis(
-            activeChatModel, query, systemPrompt, effectiveObservations, finalAnswer, review, signal, metadata);
-        return finishWithDecision(activeChatModel, query, systemPrompt, finalAnswer, review, signal, quality,
-            effectiveTraces, metadata, effectiveObservations);
-    }
-
-    public AgentOrchestrator.AgentExecutionResult finishReviewedAnswer(ChatModel activeChatModel,
-                                                                String query,
-                                                                String systemPrompt,
-                                                                List<InteractionToolTrace> traces,
-                                                                Map<String, Object> metadata,
-                                                                List<String> observations,
-                                                                String answer,
-                                                                BooleanSupplier cancellationCheck,
-                                                                String stopReason) {
-        recordMcpResultEvidencePolicy(metadata, traces);
-        answerQualityCoordinator.prepareContext(query, systemPrompt, observations, metadata);
-        String finalAnswer = safeAnswer(activeChatModel, answer, query, observations, systemPrompt, metadata);
-        FinalSummaryWebSearchEnhancer.Enhancement enhancement = enhanceFinalSummary(
-            activeChatModel, query, systemPrompt, finalAnswer, observations, traces, metadata);
-        List<String> effectiveObservations = enhancement.observations();
-        List<InteractionToolTrace> effectiveTraces = enhancement.traces();
-        finalAnswer = bindReturnedEvidenceUnlessModelOwnedAnalysis(finalAnswer, metadata,
-            effectiveObservations, userFacingPolicy.toolResultEvidence(effectiveTraces), "pre_review");
-        recordCancellationAfterAnswer(cancellationCheck, metadata, "after_answer");
-        AgentAnswerReview review = reviewForPublication(activeChatModel, query, systemPrompt,
-            effectiveObservations, finalAnswer, metadata);
-        recordCancellationAfterAnswer(cancellationCheck, metadata, "after_review");
-        recordAnswerReview(metadata, review);
-        metadata.put("stopReason", stopReason);
-        AnswerDecisionEngine.EvidenceSignal signal = evidenceSignal(finalAnswer, effectiveObservations, metadata);
-        AnswerQualityEvaluator.QualityReport quality = evaluateQualityUnlessModelOwnedAnalysis(
-            activeChatModel, query, systemPrompt, effectiveObservations, finalAnswer, review, signal, metadata);
-        return finishWithDecision(activeChatModel, query, systemPrompt, finalAnswer, review, signal, quality,
-            effectiveTraces, metadata, effectiveObservations);
-    }
-
-    private AgentAnswerReview reviewForPublication(ChatModel activeChatModel,
-                                                   String query,
-                                                   String systemPrompt,
-                                                   List<String> observations,
-                                                   String answer,
-                                                   Map<String, Object> metadata) {
-        if (isModelOwnedDataAnalysisReport(metadata)) {
-            // Runtime supplies the governed datasets and provenance. The analysis model owns the
-            // reasoning and the complete report, so a Runtime reviewer must never judge or rewrite it.
-            metadata.remove("modelAnalysisReviewContext");
-            metadata.remove("modelEvidenceReviewRewriteAllowed");
-            metadata.remove("governedAnalysisPublicationReviewEnabled");
-            metadata.put("answerReviewAuthority", "none");
-            metadata.put("answerReviewSkipped", true);
-            metadata.put("answerReviewSkippedReason", "analysis_model_owns_report");
-            return new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer,
-                "Runtime review skipped: the analysis model owns the report.");
-        }
-        return answerReviewCoordinator.review(activeChatModel, query, systemPrompt,
-            observations, answer, metadata);
-    }
-
-    private AnswerQualityEvaluator.QualityReport evaluateQualityUnlessModelOwnedAnalysis(
-        ChatModel activeChatModel,
-        String query,
-        String systemPrompt,
-        List<String> observations,
-        String answer,
-        AgentAnswerReview review,
-        AnswerDecisionEngine.EvidenceSignal signal,
-        Map<String, Object> metadata
-    ) {
-        if (isModelOwnedDataAnalysisReport(metadata)) {
-            metadata.put("answerQualityEvaluationSkipped", true);
-            metadata.put("answerQualityEvaluationSkippedReason", "analysis_model_owns_report");
-            return null;
-        }
-        return answerQualityCoordinator.evaluate(activeChatModel, query, systemPrompt,
-            observations, answer, review, signal, metadata);
-    }
-
-    public AgentOrchestrator.AgentExecutionResult finishProducedAnswerAfterCancellation(
+    public AgentOrchestrator.AgentExecutionResult finishProducedAnswer(
         String query,
         List<InteractionToolTrace> traces,
         Map<String, Object> metadata,
         List<String> observations,
         String answer,
-        String reason
+        BooleanSupplier cancellationCheck,
+        String stopReason
     ) {
-        recordAnswerCompletedAfterCancellation(
-            metadata,
-            "after_planner_answer",
-            firstNonBlank(reason, "Agent deadline reached after a displayable answer was produced")
-        );
-        metadata.put("stopReason", "answer_completed_after_cancellation");
-        metadata.put("resultRecoveredAtDeadline", true);
-        return finishWithDecision(null, query, null, answer, null, null, null,
-            traces, metadata, observations);
-    }
-
-    private FinalSummaryWebSearchEnhancer.Enhancement enhanceFinalSummary(
-        ChatModel activeChatModel,
-        String query,
-        String systemPrompt,
-        String candidateAnswer,
-        List<String> observations,
-        List<InteractionToolTrace> traces,
-        Map<String, Object> metadata
-    ) {
-        if (isModelOwnedDataAnalysisReport(metadata)) {
-            metadata.put("finalSummaryEnhancementSkippedReason", "analysis_model_owns_report");
-            return FinalSummaryWebSearchEnhancer.Enhancement.skipped(observations, traces);
-        }
-        String runId = stringValue(metadata == null ? null : metadata.get("agentRunId"));
-        try {
-            FinalSummaryWebSearchEnhancer.Enhancement enhancement = finalSummaryWebSearchEnhancer.enhance(
-                activeChatModel, query, systemPrompt, candidateAnswer, observations, traces, metadata);
-            if (enhancement.used() && enhancement.enhancedAnswer() != null
-                && !enhancement.enhancedAnswer().isBlank()) {
-                answerQualityCoordinator.registerCandidate(
-                    metadata,
-                    FinalSummaryWebSearchEnhancer.CANDIDATE_STAGE,
-                    enhancement.enhancedAnswer(),
-                    List.of(),
-                    Map.of("source", "tencent_wsa", "internalEnhancement", true)
-                );
-            }
-            return enhancement;
-        } catch (Exception ex) {
-            if (metadata != null) {
-                metadata.put("finalSummaryWebSearchFailed", true);
-                metadata.put("finalSummaryWebSearchFailure", firstNonBlank(ex.getMessage(), ex.getClass().getSimpleName()));
-                metadata.put("finalSummaryWebSearchUsed", false);
-            }
-            log.warn("agentModelFailed phase=final_summary_web_search runId={} error={}",
-                firstNonBlank(runId, ""), ex.getMessage());
-        }
-        return FinalSummaryWebSearchEnhancer.Enhancement.skipped(observations, traces);
+        String finalAnswer = bindReturnedEvidenceUnlessModelOwnedAnalysis(
+            answer, metadata, observations, userFacingPolicy.toolResultEvidence(traces), "publication");
+        recordCancellationAfterAnswer(cancellationCheck, metadata, "after_answer");
+        metadata.put("stopReason", stopReason);
+        return finishExecution(query, finalAnswer, traces, metadata, observations);
     }
 
     private void recordCancellationAfterAnswer(BooleanSupplier cancellationCheck,
@@ -664,54 +415,6 @@ public class AgentAnswerFinalizer implements AgentAnswerFinalizationPort {
         metadata.put("answerCancellationPhase", phase);
         metadata.put("answerCancellationReason", reason);
         metadata.putIfAbsent("stopReason", "answer_completed_after_cancellation");
-    }
-
-    private String safeAnswer(ChatModel activeChatModel,
-                              String answer,
-                              String query,
-                              List<String> observations,
-                              String systemPrompt,
-                              Map<String, Object> metadata) {
-        if (answer != null && !answer.isBlank()) {
-            String sanitized = sanitizeFinalMarkdown(answer, metadata == null ? Map.of() : metadata);
-            if (!sanitized.isBlank()) {
-                return sanitized;
-            }
-            if (metadata != null) {
-                metadata.put("userFacingAnswerRegenerationRequired", true);
-                metadata.put("userFacingAnswerRegenerationReason", "internal_protocol_or_unreadable_answer");
-            }
-        }
-        return summarizeWithObservations(activeChatModel, query, systemPrompt, observations, metadata);
-    }
-
-
-    private void appendDatasetEvidence(StringBuilder prompt, Map<String, Object> metadata) {
-        Object rawDatasets = metadata == null ? null : metadata.get("datasets");
-        if (!(rawDatasets instanceof List<?> datasets) || datasets.isEmpty()) return;
-        prompt.append("<dataset_evidence>\n");
-        prompt.append("Each section is an independent dataset boundary. Synthesize across all sections; ")
-            .append("do not let an earlier or larger dataset replace a later one.\n");
-        for (Object dataset : datasets) {
-            if (!(dataset instanceof Map<?, ?> value)) continue;
-            Object id = value.get("datasetId");
-            Object status = value.get("status");
-            prompt.append("<dataset id=\"").append(xml(String.valueOf(id)))
-                .append("\" status=\"").append(xml(String.valueOf(status))).append("\">\n")
-                .append(ModelProtocolJson.compact(value)).append("\n</dataset>\n");
-        }
-        prompt.append("</dataset_evidence>\n");
-        Object missing = metadata.get("missingDatasets");
-        if (missing instanceof List<?> values && !values.isEmpty()) {
-            prompt.append("Dataset completeness gate: the following datasets are missing: ")
-                .append(ModelProtocolJson.compact(values))
-                .append(". The answer must be explicitly PARTIAL and list every missing dataset.\n");
-        }
-    }
-
-    private String xml(String value) {
-        return value == null ? "" : value.replace("&", "&amp;")
-            .replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private String sanitizeFinalMarkdown(String answer, Map<String, Object> metadata) {
@@ -789,22 +492,6 @@ public class AgentAnswerFinalizer implements AgentAnswerFinalizationPort {
         return answer.trim() + "\n\n引用：" + citations;
     }
 
-
-    private void recordAnswerReview(Map<String, Object> metadata, AgentAnswerReview review) {
-        if (metadata == null || review == null) {
-            return;
-        }
-        metadata.put("answerReviewStatus", review.status());
-        if (review.feedback() != null && !review.feedback().isBlank()) {
-            metadata.put("answerReviewFeedback", review.feedback());
-        }
-        if (AgentAnswerReview.REVISED.equals(review.status())
-            && review.answer() != null
-            && !review.answer().isBlank()) {
-            metadata.put("answerReviewRewriteSuggested", true);
-            metadata.put("answerReviewSuggestedAnswerPreview", shortText(review.answer(), 1000));
-        }
-    }
 
     private void logAnswerDecision(AnswerDecisionEngine.AnswerDecision decision, Map<String, Object> metadata) {
         if (decision == null || AnswerDecisionEngine.NO_REWRITE.equals(decision.action())) {

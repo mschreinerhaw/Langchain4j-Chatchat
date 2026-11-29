@@ -4,7 +4,6 @@ import com.chatchat.agents.orchestration.analysis.model.AnalysisSummaryResult;
 
 
 import com.chatchat.agents.orchestration.evidence.EvidenceTrustEvaluator;
-import com.chatchat.agents.runtime.answer.AgentAnswerReviewer;
 import com.chatchat.agents.runtime.config.AgentRuntimeProperties;
 import com.chatchat.agents.runtime.observation.AgentObservationPipeline;
 import com.chatchat.agents.runtime.plan.persistence.InterpretationPlanStore;
@@ -67,36 +66,15 @@ public class AgentOrchestrator extends AgentOrchestrationEngine {
             evidenceTrustEvaluator, runStore, observationPipeline);
     }
 
-    public AgentOrchestrator(ChatModel chatModel, ToolRegistry toolRegistry,
-                             ToolRuntimeService toolRuntimeService, ObjectMapper objectMapper,
-                             ModelsConfig modelsConfig, EvidenceTrustEvaluator evidenceTrustEvaluator,
-                             AgentRunStore runStore, AgentObservationPipeline observationPipeline,
-                             AgentAnswerReviewer answerReviewer) {
-        super(chatModel, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
-            evidenceTrustEvaluator, runStore, observationPipeline, answerReviewer);
-    }
-
-    public AgentOrchestrator(ChatModel chatModel, ToolRegistry toolRegistry,
-                             ToolRuntimeService toolRuntimeService, ObjectMapper objectMapper,
-                             ModelsConfig modelsConfig, EvidenceTrustEvaluator evidenceTrustEvaluator,
-                             AgentRunStore runStore, AgentObservationPipeline observationPipeline,
-                             AgentAnswerReviewer answerReviewer,
-                             InterpretationPlanStore interpretationPlanStore) {
-        super(chatModel, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
-            evidenceTrustEvaluator, runStore, observationPipeline, answerReviewer,
-            interpretationPlanStore);
-    }
-
     @Autowired
     public AgentOrchestrator(ChatModel chatModel, ToolRegistry toolRegistry,
                              ToolRuntimeService toolRuntimeService, ObjectMapper objectMapper,
                              ModelsConfig modelsConfig, EvidenceTrustEvaluator evidenceTrustEvaluator,
                              AgentRunStore runStore, AgentObservationPipeline observationPipeline,
-                             AgentAnswerReviewer answerReviewer,
                              InterpretationPlanStore interpretationPlanStore,
                              AgentRuntimeProperties agentRuntimeProperties) {
         super(chatModel, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
-            evidenceTrustEvaluator, runStore, observationPipeline, answerReviewer,
+            evidenceTrustEvaluator, runStore, observationPipeline,
             interpretationPlanStore, agentRuntimeProperties);
     }
 

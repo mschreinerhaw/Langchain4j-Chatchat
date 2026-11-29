@@ -16,13 +16,14 @@ public final class InteractionWorkflowCoordinator {
     }
 
     private final AgentToolPolicyResolver policies;
-    private final ProblemAnalysisPlanner planner;
     private final DirectAnswerWorkflow direct;
     private final AssetGuidanceInteractionBridge assets;
 
-    public InteractionWorkflowCoordinator(AgentToolPolicyResolver policies, ProblemAnalysisPlanner planner,
+    public InteractionWorkflowCoordinator(AgentToolPolicyResolver policies,
                                           DirectAnswerWorkflow direct, AssetGuidanceInteractionBridge assets) {
-        this.policies = policies; this.planner = planner; this.direct = direct; this.assets = assets;
+        this.policies = policies;
+        this.direct = direct;
+        this.assets = assets;
     }
 
     public InteractionResponse execute(InteractionRequest request, InteractionContext context, SkillDefinition skill,
@@ -35,31 +36,18 @@ public final class InteractionWorkflowCoordinator {
                 return execution.complete(execution.call("CLINE_SUBMITTING", () -> direct.execute(request, planned, skill)),
                     WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.DIRECT_ANSWER, "USER_FILE_ANALYSIS"));
             }
-            var files = execution.call("FILE_REFERENCES_PREPARING", () -> direct.describeFiles(request));
-            var purposes = selectedCapabilities ? policies.planningSnapshot(request, skill).toolPurposes()
-                : java.util.List.<java.util.Map<String,Object>>of();
-            // A supplied/client plan cannot authorize a file reference or waive a business dependency.
-            var plan = planner == null ? ProblemAnalysisPlan.unavailable()
-                : execution.call("PROBLEM_ANALYSIS_PLAN", () -> planner.analyzeFiles(request, context, skill, purposes, files));
-            if (plan.fileAnalysis() != null && !files.equals(plan.fileAnalysis().inputs()))
-                throw new SecurityException("File references changed since planning");
-            if (!ProblemAnalysisPlanner.executable(plan) || plan.fileAnalysis() == null)
-                return execution.complete(ProblemAnalysisPlanner.blockedResponse(plan),
-                    WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.PROBLEM_ANALYSIS, "USER_FILE_ANALYSIS"));
-            var planned = context.toBuilder().problemAnalysisPlan(plan)
-                .taskType(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS).build();
-            if (plan.sqlIntent() == ProblemAnalysisPlan.SqlIntent.EXECUTE
-                    && plan.fileAnalysis().toolDataDependency() == ProblemAnalysisPlan.ToolDataDependency.REQUIRED
-                    && !AgentToolPolicyResolver.hasSelectedCapabilities(request, skill))
-                return execution.complete(ProblemAnalysisPlanner.sqlDataRequired(plan),
-                    WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.PROBLEM_ANALYSIS, "SQL_SOURCE_REQUIRED"));
-            var response = plan.fileAnalysis().toolDataDependency() == ProblemAnalysisPlan.ToolDataDependency.NONE
-                ? execution.call("CLINE_SUBMITTING", () -> direct.execute(request, planned, skill))
-                : execution.call("GOVERNED_RUNTIME", () -> governed.execute(planned, plan));
-            return execution.complete(ProblemAnalysisPlanner.attach(response, plan),
-                WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.PROBLEM_ANALYSIS, "USER_FILE_ANALYSIS"));
+            // Check the caller's attachment access before reporting the migration gap.
+            execution.call("FILE_REFERENCES_PREPARING", () -> direct.describeFiles(request));
+            var result = InteractionResponse.builder()
+                .answer("?????????????????????????")
+                .metadata(java.util.Map.of(WorkflowOutcome.METADATA_KEY,
+                    new WorkflowOutcome(WorkflowOutcome.Type.NO_EXECUTABLE_PLAN,
+                        "CLINE_MIXED_INPUT_PLANNING_UNAVAILABLE", java.util.List.of(), java.util.List.of(), false)))
+                .build();
+            return execution.complete(result,
+                WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME, "USER_FILE_ANALYSIS"));
         }
-        if (ProblemAnalysisPlanner.sqlSource(request.getQuery()) != null && context.problemAnalysisPlan() == null) {
+        if (ProblemAnalysisContracts.sqlSource(request.getQuery()) != null && context.problemAnalysisPlan() == null) {
             var entry = WorkflowEntryPlan.of(AgentToolPolicyResolver.hasSelectedCapabilities(request, skill)
                 ? WorkflowEntryPlan.Owner.GOVERNED_RUNTIME : WorkflowEntryPlan.Owner.DIRECT_ANSWER, "SQL_SOURCE_INPUT");
             var response = entry.owner() == WorkflowEntryPlan.Owner.GOVERNED_RUNTIME
@@ -85,10 +73,10 @@ public final class InteractionWorkflowCoordinator {
             }
             case PROVIDED_PLAN -> {
                 var understanding = context.problemAnalysisPlan();
-                if (!ProblemAnalysisPlanner.executable(understanding)) yield ProblemAnalysisPlanner.blockedResponse(understanding);
+                if (!ProblemAnalysisContracts.executable(understanding)) yield ProblemAnalysisContracts.blockedResponse(understanding);
                 RuntimeWorkflowFamily family = execution.call("SELECT_WORKFLOW", () -> new CapabilityWorkflowRouter().route(understanding));
                 InteractionContext planned = context.toBuilder().problemAnalysisPlan(understanding).build();
-                yield ProblemAnalysisPlanner.attach(executeWorkflow(execution, family, request, planned, skill, understanding, governed), understanding);
+                yield ProblemAnalysisContracts.attach(executeWorkflow(execution, family, request, planned, skill, understanding, governed), understanding);
             }
             case ROLE_CONVERSATION -> throw new IllegalStateException("Role conversation has its own context adapter");
         };

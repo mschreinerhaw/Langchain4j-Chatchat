@@ -343,23 +343,6 @@ final class BoundedAnalysisEvidence {
                         REQUEST_RESULT_BUDGET)));
                 continue;
             }
-            if ("EXTRACT_TEXT".equals(request.get("operation"))) {
-                int row = integer(request.get("record"));
-                String field = String.valueOf(request.get("field"));
-                Map<String, Object> original = row < 1 || row > dataset.recordCount() ? Map.of()
-                    : dataset.handle().readPage(row - 1L, 1).rows().get(0);
-                if (!(original.get(field) instanceof String text))
-                    throw new IllegalArgumentException("Text extraction requires an original string field");
-                var result = new TextPartitionExtractor().extract(text, ref + ".records[" + row + "]", field,
-                    question, integer(request.getOrDefault("fromChar", 0)), model, scope, store, guard,
-                    Math.max(0, 64 - ((Number) metadata.getOrDefault("textExtractionModelCalls", 0)).intValue()));
-                var stableEvidence = new LinkedHashMap<>(result);
-                stableEvidence.remove("modelCalls"); stableEvidence.remove("restoredPartitions");
-                results.add(Map.of("datasetReference", ref, "extraction", fit(stableEvidence, REQUEST_RESULT_BUDGET)));
-                metadata.put("textExtractionModelCalls", ((Number) metadata.getOrDefault("textExtractionModelCalls", 0)).intValue()
-                    + ((Number) result.get("modelCalls")).intValue());
-                continue;
-            }
             if ("READ_CONTEXT".equals(request.get("operation"))) {
                 if (!(request.get("path") instanceof List<?> path) || path.isEmpty() || path.size() > 8)
                     throw new IllegalArgumentException("Invalid context path");

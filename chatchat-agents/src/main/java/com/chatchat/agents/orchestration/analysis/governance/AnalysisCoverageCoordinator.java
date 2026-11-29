@@ -128,7 +128,10 @@ public final class AnalysisCoverageCoordinator {
                 !sourceFailed, true, !sourceFailed, 0, List.of(), List.of());
         }
 
-        return codingOwned ? analyzeWithCoding(request, datasets) : analyzeWithHarness(request, datasets);
+        if (codingOwned) {
+            return analyzeWithCoding(request, datasets);
+        }
+        throw new IllegalStateException("CLINE_EVIDENCE_ANALYSIS_REQUIRED");
     }
     private boolean hasUnavailableRequiredTemplates(Map<String, Object> metadata) {
         return metadata.get("dataSupply") instanceof Map<?, ?> status
@@ -403,97 +406,6 @@ public final class AnalysisCoverageCoordinator {
         return List.copyOf(result);
     }
 
-    private CoverageBundle analyzeWithHarness(Request request, List<AnalysisEvidenceCoordinator.Dataset> datasets) {
-        var skillContext = com.chatchat.agents.runtime.context.SkillAnalysisContext.from(request.runtimeAttributes());
-        if (!skillContext.isEmpty()) request.metadata().put("skillAnalysisContext", skillContext);
-        else request.metadata().remove("skillAnalysisContext");
-        request.metadata().put("agentRoleAnalysisContext",
-            com.chatchat.agents.runtime.context.AgentRoleAnalysisContext.fromRuntimeAttributes(request.runtimeAttributes()));
-        for (String key : List.of("visualizationAuthorizedTypes", "visualizationSupportedTypes")) {
-            if (request.runtimeAttributes().containsKey(key)) request.metadata().put(key, request.runtimeAttributes().get(key));
-            else request.metadata().remove(key);
-        }
-        request.metadata().put("modelNativeHarnessActive", true);
-        request.metadata().put("datasetAnalysisMode", "MODEL_NATIVE_HARNESS");
-        request.metadata().put("recordAnalysisSummaryDispatchMode", "MODEL_NATIVE_HARNESS");
-        request.metadata().put("analysisSemanticReviewPolicy", "NONE_USER_JUDGES");
-        if ("PYTHON_REQUIRED".equals(request.metadata().get("analysisExecutionPolicy")))
-            request.metadata().put("finalReportSemanticReviewPolicy", "COMPUTED_OUTPUT_SUPPORT");
-        var result = new com.chatchat.agents.orchestration.analysis.graph.ModelNativeAnalysisHarness(configuration.harnessMaxModelTurns())
-            .withCoding(coding, request)
-            .execute(request.query(), datasets, request.model(), request.isolationScope(), spillStore,
-                request.metadata(), request.cancellationGuard(), trace -> {
-                    if ("CODING_TRACE".equals(trace.get("eventKind"))) {
-                        observe(request, "Python 分析：" + trace.getOrDefault("summary", trace.get("codingEventType")),
-                            "coding_agent", trace);
-                        return;
-                    }
-                    String stage = String.valueOf(trace.getOrDefault("stage", "MODEL_NATIVE_ANALYSIS"));
-                    String state = String.valueOf(trace.getOrDefault("eventState", "OBSERVED"));
-                    String message = "第 " + trace.getOrDefault("turn", "?") + " 轮自主分析：" + switch (stage) {
-                        case "MODEL_RETURNED" -> "模型已返回，正在处理其探索请求";
-                        case "EVIDENCE_REQUEST_STARTED" -> "正在执行模型请求的取证操作";
-                        case "EVIDENCE_REQUEST_FINISHED" -> "取证操作已返回（" + trace.getOrDefault("completedRequestCount", 0)
-                            + "/" + trace.getOrDefault("requestCount", 0) + "）";
-                        default -> "STARTED".equals(state) ? "模型分析中" : "FAILED".equals(state)
-                            ? "本轮执行失败" : "本轮执行已结束";
-                    };
-                    log.info("Runtime analysis progress runId={} turn={} stage={} state={} requests={}/{}",
-                        request.isolationScope().runId(), trace.get("turn"), stage, state,
-                        trace.getOrDefault("completedRequestCount", 0), trace.getOrDefault("requestCount", 0));
-                    observe(request, message, "model_native_harness", trace);
-                });
-        // The model can acquire new datasets during this loop; account for those too.
-        var returned = request.metadata().get("runtimeReturnedReportDatasets");
-        long rows = returned instanceof List<?> items ? items.stream()
-            .filter(com.chatchat.agents.orchestration.analysis.report.ReturnedReportDataset.class::isInstance)
-            .map(com.chatchat.agents.orchestration.analysis.report.ReturnedReportDataset.class::cast)
-            .mapToLong(com.chatchat.agents.orchestration.analysis.report.ReturnedReportDataset::returnedRowCount).sum()
-            : datasets.stream().mapToLong(AnalysisEvidenceCoordinator.Dataset::recordCount).sum();
-        int count = Math.toIntExact(rows);
-        var intentMetadata = new LinkedHashMap<String,Object>();
-        for (String key : List.of("modelAnalysisProtocol", "modelDecision", "executionState", "executionStopReason",
-            "publicationState", "modelPublicationRequest", "modelEvidenceSnapshotRef", "modelOutput"))
-            if (request.metadata().containsKey(key)) intentMetadata.put(key, request.metadata().get(key));
-        request.metadata().put("analysisModelIntent", Map.copyOf(intentMetadata));
-        var summary = AnalysisSummaryResult.chunk(request.isolationScope(), Map.of("datasetReference", "harness:question",
-            "recordFrom", 1, "recordTo", count, "totalRecords", count), Map.of("analysisMode", "MODEL_NATIVE_HARNESS"),
-            result.markdown(), "MODEL_AUTHORED", Map.of("authority", "MODEL_AUTHORED_NOT_RUNTIME_CERTIFIED",
-                "datasetReferences", result.datasetReferences(),
-                "modelEvidenceAssessmentAudit", request.metadata().getOrDefault("modelEvidenceAssessmentAudit", Map.of()),
-                "modelEvidenceAssessmentHistory", request.metadata().getOrDefault("modelEvidenceAssessmentHistory", List.of()),
-                "modelIntent", Map.copyOf(intentMetadata)));
-        request.metadata().put(com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.active(request.metadata()) ? "modelAnalysisOutput" : "modelNativeReportDraft", result.markdown());
-        request.metadata().put("analysisSynthesisBarrierReady", true);
-        request.metadata().put("analysisSynthesisBarrierStatus", "READY");
-        request.metadata().put("recordAnalysisDatasetCount", result.datasetReferences().size());
-        request.metadata().put("recordAnalysisSuccessfulDatasetCount", result.datasetReferences().size());
-        var failures = sourceFailureDatasets(request.metadata());
-        boolean[] sourceCompleteness = {datasets.stream().noneMatch(
-            com.chatchat.agents.orchestration.analysis.dataset.DataSupplyStatus::sourceIncomplete)};
-        datasets.forEach(dataset -> dataset.handle().scan(1000, page -> {
-            request.cancellationGuard().run();
-            sourceCompleteness[0] &= page.rows().stream().noneMatch(record -> Boolean.FALSE.equals(record.get("sourceComplete")));
-        }));
-        boolean sourceComplete = sourceCompleteness[0];
-        boolean availableComplete = failures.isEmpty() && sourceCompleteness[0]
-            && !hasUnavailableRequiredTemplates(request.metadata())
-            && datasets.stream().noneMatch(this::supplyStatus);
-        request.metadata().put("recordAnalysisFailedDatasetCount", failures.size());
-        request.metadata().put("recordAnalysisReturnedRecordCount", count);
-        request.metadata().put("recordAnalysisProcessedRecordCount", count);
-        request.metadata().put("recordAnalysisCoverageComplete", availableComplete);
-        request.metadata().put("recordAnalysisProcessingMeaning", "RUNTIME_EVIDENCE_ACCESS_PREPARATION_NOT_MODEL_SEMANTIC_COVERAGE");
-        request.metadata().put("recordAnalysisEvidenceTraceComplete", availableComplete);
-        request.metadata().put("recordAnalysisSourceContentComplete", sourceComplete);
-        request.metadata().put("datasetCompletionSnapshot", Map.of("successfulDatasetReferences", result.datasetReferences(),
-            "failedDatasetReferences", failures.stream().map(item -> item.get("datasetReference")).toList(), "partial", !availableComplete));
-        return new CoverageBundle(com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.active(request.metadata())
-                ? "Model-authored working state and scoped evidence workspace retained; publication follows explicit model intent."
-                : "Model-authored report and complete scoped evidence workspace retained; no semantic quality gate.",
-            "", List.of(), count, count, result.modelCalls(), result.modelCalls() > 1, availableComplete, sourceComplete, availableComplete,
-            0, List.of(summary), List.of(summary));
-    }
     public record Request(ChatModel model, String query,
         InterpretationPlanRuntime.ExecutionResult result, Map<String, Object> runtimeAttributes,
         Map<String, Object> metadata, BooleanSupplier cancellationCheck,

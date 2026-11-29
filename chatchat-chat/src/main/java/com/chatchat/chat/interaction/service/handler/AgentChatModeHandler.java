@@ -14,7 +14,6 @@ import com.chatchat.chat.interaction.service.AgentToolPolicyResolver;
 import com.chatchat.chat.interaction.service.ConversationMemoryService;
 import com.chatchat.chat.interaction.service.InteractionModeHandler;
 import com.chatchat.chat.skills.catalog.SkillCatalogService;
-import com.chatchat.chat.skills.domain.planning.DomainSkillPlanningRouter;
 import com.chatchat.chat.skills.runtime.AgentRuntimePolicy;
 import com.chatchat.chat.skills.model.SkillDefinition;
 import com.chatchat.chat.skills.model.SkillToolConfig;
@@ -60,15 +59,11 @@ public class AgentChatModeHandler implements InteractionModeHandler {
     @Autowired(required = false)
     private DomainSkillRuntimePort domainSkillRuntime;
     @Autowired(required = false)
-    private DomainSkillPlanningRouter domainSkillPlanningRouter;
-    @Autowired(required = false)
     private com.chatchat.chat.skills.runtime.SkillAnalysisContextService skillAnalysisContexts;
     @Autowired(required = false)
     private SkillExecutionScopePort skillExecutionScope;
     @Autowired(required = false)
     private com.chatchat.chat.asset.AssetGuidanceInteractionBridge assetGuidance;
-    @Autowired
-    private com.chatchat.chat.interaction.service.ProblemAnalysisPlanner problemAnalysisPlanner;
     @Autowired
     private com.chatchat.chat.interaction.service.DirectAnswerWorkflow directAnswerWorkflow;
 
@@ -173,7 +168,7 @@ public class AgentChatModeHandler implements InteractionModeHandler {
             .skillAnalysisContext(skillAnalysisContexts.prepare(request, skill,
                 resolveSkillScope(request, skill, resolvedSkillId(request, skill)).roles(), context)).build();
         var response = new com.chatchat.chat.interaction.service.InteractionWorkflowCoordinator(
-            toolPolicyResolver, problemAnalysisPlanner, directAnswerWorkflow, assetGuidance)
+            toolPolicyResolver, directAnswerWorkflow, assetGuidance)
             .execute(request, preparedContext, skill,
                 (plannedContext, understanding) -> executeGovernedAgent(request, plannedContext, skill, understanding));
         if (preparedContext.skillAnalysisContext() != null) {
@@ -228,7 +223,6 @@ public class AgentChatModeHandler implements InteractionModeHandler {
         String modelName = skill.modelName() != null && !skill.modelName().isBlank()
             ? skill.modelName()
             : request.getModelName();
-        DomainSkillPlanningRouter.RoutingResult domainSkillRouting = null;
         String systemPrompt = appendResponseContract(
             appendDefaultDataAssetPolicy(
                 appendMcpExecutionContext(
@@ -272,10 +266,6 @@ public class AgentChatModeHandler implements InteractionModeHandler {
             runtimeAttributes.put("capabilityPlan", com.chatchat.common.runtime.capability.CapabilityWorkflowPlan.forFamily(workflowFamily));
         }
         runtimeAttributes.put("plannerOptionalTools", toolPolicy.optionalTools());
-        if (domainSkillRouting != null && !domainSkillRouting.selected().isEmpty()) {
-            runtimeAttributes.put(DomainSkillRuntimePort.PLANNING_CONTEXT_ATTRIBUTE,
-                domainSkillPlanningRouter.projection(domainSkillRouting));
-        }
         var methodologyProjection = com.chatchat.agents.runtime.context.SkillAnalysisContext.planningProjection(
             skillContext, configuredDomainSkillIds(skill));
         if (!methodologyProjection.isEmpty()) {

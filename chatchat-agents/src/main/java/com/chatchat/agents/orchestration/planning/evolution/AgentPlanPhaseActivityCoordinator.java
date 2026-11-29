@@ -1,6 +1,5 @@
 package com.chatchat.agents.orchestration.planning.evolution;
 
-import com.chatchat.agents.runtime.plan.InterpretationExecutionProtocol;
 import com.chatchat.agents.runtime.plan.InterpretationPlan;
 import com.chatchat.agents.runtime.plan.InterpretationPlanOptimizer;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
@@ -21,7 +20,6 @@ import com.chatchat.agents.runtime.plan.execution.DeferredPlanToolExecutionExcep
 import com.chatchat.agents.runtime.store.AgentRunStore;
 import com.chatchat.agents.runtime.tool.ToolRuntimeService;
 import com.chatchat.agents.tool.ToolRegistry;
-import dev.langchain4j.model.chat.ChatModel;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -51,25 +49,9 @@ public final class AgentPlanPhaseActivityCoordinator {
     }
 
     public PlanModelArbitrationResult arbitrate(PlanModelArbitrationCommand command) {
-        PlanExecutionContinuation state = command.continuation();
-        Map<String, Object> context = state.context();
-        ChatModel model = operations.model(text(context.get("modelName")));
-        Map<Integer, InterpretationPlanRuntime.StepExecution> completed = state.completedSteps()
-            .stream().filter(Objects::nonNull).filter(step -> step.stepId() != null)
-            .collect(Collectors.toMap(InterpretationPlanRuntime.StepExecution::stepId, step -> step,
-                (left, right) -> right, LinkedHashMap::new));
-        InterpretationPlanRuntime.DagDecision decision = operations.decide(
-            model, text(context.get("query")), text(context.get("systemPrompt")),
-            new InterpretationPlanRuntime.DagDecisionRequest(
-                state.plan(), new LinkedHashSet<>(state.remainingStepIds()),
-                new LinkedHashSet<>(command.readyStepIds()), completed, state.completedSteps(),
-                new LinkedHashSet<>(completed.keySet()), state.decisionCount() + 1,
-                InterpretationExecutionProtocol.VERSION, state.sessionId(),
-                state.completedSteps().stream().map(InterpretationPlanRuntime.StepExecution::finalAnswer)
-                    .filter(value -> value != null && !value.isBlank())
-                    .reduce((ignored, value) -> value).orElse(null), command.purpose()));
-        return new PlanModelArbitrationResult(decision.action(), decision.stepIds(),
-            parameterOverrides(decision.metadata()), decision.finalAnswer(), decision.reason());
+        var abort = InterpretationPlanRuntime.DagDecision.abort("CLINE_DAG_ARBITRATION_REQUIRED");
+        return new PlanModelArbitrationResult(abort.action(), abort.stepIds(),
+            Map.of(), abort.finalAnswer(), abort.reason());
     }
 
     public PlanStepPreparationResult prepare(PlanStepPreparationCommand command) {
@@ -89,9 +71,7 @@ public final class AgentPlanPhaseActivityCoordinator {
                                      int stepId,
                                      List<PlanToolExecutionReceipt> receipts) {
         Map<String, Object> context = state.context();
-        ChatModel model = operations.model(text(context.get("modelName")));
         String query = text(context.get("query"));
-        String prompt = text(context.get("systemPrompt"));
         InterpretationPlan executablePlan = applyOverrides(
             state.plan(), parameterOverrides);
         InterpretationPlanRuntime.ExecutionRequest request = new InterpretationPlanRuntime.ExecutionRequest(
@@ -107,12 +87,9 @@ public final class AgentPlanPhaseActivityCoordinator {
         InterpretationPlanRuntime runtime = new InterpretationPlanRuntime(
             toolRuntimeService, new InterpretationPlanValidator(),
             new InterpretationPlanOptimizer(toolRegistry), runStore,
-            review -> operations.review(model, query, prompt, review, request.attributes(),
-                new com.chatchat.common.kernel.KernelDataScope(request.tenantId(), request.userId(),
-                    request.requestId(), request.conversationId(), null,
-                    null, Map.of()), text(context.get("modelName"))),
-            decision -> operations.decide(model, query, prompt, decision),
-            enrichment -> operations.enrich(model, query, enrichment),
+            InterpretationPlanRuntime::requireClineToolResultSelection,
+            null,
+            enrichment -> operations.enrich(query, enrichment),
             replayPort, new LocalPlanDagControlPort());
         runtime.setJournalWritesEnabled(false);
         try {
@@ -198,17 +175,6 @@ public final class AgentPlanPhaseActivityCoordinator {
         return java.util.Collections.unmodifiableMap(value);
     }
 
-    private Map<Integer, Map<String, Object>> parameterOverrides(Map<String, Object> metadata) {
-        Object raw = metadata == null ? null : metadata.get("parameterOverrides");
-        if (!(raw instanceof Map<?, ?> values)) return Map.of();
-        Map<Integer, Map<String, Object>> result = new LinkedHashMap<>();
-        values.forEach((key, value) -> {
-            try { result.put(Integer.parseInt(String.valueOf(key)), map(value)); }
-            catch (NumberFormatException ignored) { }
-        });
-        return Map.copyOf(result);
-    }
-
     private InterpretationPlan applyOverrides(
         InterpretationPlan source, Map<Integer, Map<String, Object>> overrides) {
         if (source == null || overrides == null || overrides.isEmpty()) return source;
@@ -243,22 +209,7 @@ public final class AgentPlanPhaseActivityCoordinator {
     private String text(Object value) { return value == null ? null : String.valueOf(value); }
 
     public interface Operations {
-        ChatModel model(String modelName);
-        InterpretationPlanRuntime.DagDecision decide(ChatModel model, String query, String prompt,
-                                                     InterpretationPlanRuntime.DagDecisionRequest request);
-        InterpretationPlanRuntime.StepReview review(ChatModel model, String query, String prompt,
-                                                    InterpretationPlanRuntime.StepReviewRequest request);
-        default InterpretationPlanRuntime.StepReview review(ChatModel model, String query, String prompt,
-                InterpretationPlanRuntime.StepReviewRequest request, Map<String,Object> attributes) {
-            return review(model, query, prompt, request);
-        }
-        default InterpretationPlanRuntime.StepReview review(ChatModel model, String query, String prompt,
-                InterpretationPlanRuntime.StepReviewRequest request, Map<String,Object> attributes,
-                com.chatchat.common.kernel.KernelDataScope scope, String modelName) {
-            return review(model, query, prompt, request, attributes);
-        }
-        Map<String, Object> enrich(ChatModel model, String query,
+        Map<String, Object> enrich(String query,
                                    InterpretationPlanRuntime.StepInputEnrichmentRequest request);
-        PlanToolExecutionPort toolPort();
     }
 }

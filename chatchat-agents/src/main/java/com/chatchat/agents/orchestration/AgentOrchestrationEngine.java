@@ -46,7 +46,6 @@ import com.chatchat.agents.orchestration.planning.evolution.AgentPlanPhaseActivi
 import com.chatchat.agents.orchestration.lifecycle.AgentRunLifecycleCoordinator;
 import com.chatchat.agents.orchestration.lifecycle.AgentRuntimeAttributeCompiler;
 import com.chatchat.agents.orchestration.lifecycle.AgentRunScopeBinder;
-import com.chatchat.agents.orchestration.retrieval.ModelAssistedContextParameterBridge;
 import com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort;
 import com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort;
 import com.chatchat.agents.orchestration.retrieval.ClineSearchInput;
@@ -71,7 +70,6 @@ import com.chatchat.agents.assessment.EvidenceAugmentationPolicy;
 import com.chatchat.agents.assessment.RuntimeAnswerCandidate;
 import com.chatchat.agents.assessment.TaskContract;
 import com.chatchat.agents.protocol.ModelProtocolJson;
-import com.chatchat.agents.runtime.answer.AgentAnswerReviewer;
 import com.chatchat.agents.runtime.answer.AnswerCandidateCollector;
 import com.chatchat.agents.runtime.observation.AgentObservation;
 import com.chatchat.agents.runtime.observation.AgentObservationPipeline;
@@ -81,7 +79,6 @@ import com.chatchat.agents.runtime.AgentRunExecutor;
 import com.chatchat.agents.runtime.store.AgentRunStore;
 import com.chatchat.agents.runtime.observation.AgentRuntimeFactGroundingContract;
 import com.chatchat.agents.runtime.analysis.AnalysisEvidenceSpillStore;
-import com.chatchat.agents.runtime.answer.DefaultAgentAnswerReviewer;
 import com.chatchat.agents.runtime.observation.DefaultAgentObservationPipeline;
 import com.chatchat.agents.runtime.store.InMemoryAgentRunStore;
 import com.chatchat.agents.runtime.governance.GovernanceIsolationScope;
@@ -97,7 +94,7 @@ import com.chatchat.agents.runtime.plan.InterpretationPlan;
 import com.chatchat.agents.runtime.plan.InterpretationExecutionProtocol;
 import com.chatchat.agents.runtime.plan.diagnostic.DiagnosticRunStateMachine;
 import com.chatchat.agents.runtime.plan.DagGovernanceContractProvider;
-import com.chatchat.agents.runtime.plan.InterpretationPlanRewriter;
+import com.chatchat.agents.runtime.plan.RequiredToolExecution;
 import com.chatchat.agents.runtime.batch.ToolCallBatchSchema;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata;
@@ -121,8 +118,6 @@ import com.chatchat.agents.runtime.plan.persistence.InterpretationPlanStore;
 import com.chatchat.agents.runtime.plan.persistence.NodeAttemptStore;
 import com.chatchat.agents.runtime.plan.InterpretationPlanValidator;
 import com.chatchat.common.kernel.KernelDataScope;
-import com.chatchat.agents.runtime.plan.selection.EvidenceBasedAssetCandidateEvaluator;
-import com.chatchat.agents.runtime.plan.selection.EvidenceBasedTemplateCandidateEvaluator;
 import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.common.interaction.InteractionToolTrace;
 import com.chatchat.common.knowledge.template.matching.TemplateMatchAnalysis;
@@ -256,7 +251,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     public void setClineDiscoveryPort(ClineDiscoveryPort port) {
         this.clineDiscovery = port;
     }
-    final ModelAssistedContextParameterBridge modelAssistedContextParameterBridge;
     private final AnswerCandidateCollector answerCandidateCollector = new AnswerCandidateCollector();
     final AgentWorkflowStatePort workflowStateTracker;
     final AgentAnswerFinalizationPort answerFinalizer;
@@ -320,8 +314,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                              ObjectMapper objectMapper,
                              ModelsConfig modelsConfig) {
         this(chatModel, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
-            new EvidenceTrustEvaluator(), new InMemoryAgentRunStore(), new DefaultAgentObservationPipeline(),
-            new DefaultAgentAnswerReviewer(objectMapper));
+            new EvidenceTrustEvaluator(), new InMemoryAgentRunStore(), new DefaultAgentObservationPipeline());
     }
     public AgentOrchestrationEngine(ChatModel chatModel,
                              ToolRegistry toolRegistry,
@@ -330,8 +323,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                              ModelsConfig modelsConfig,
                              EvidenceTrustEvaluator evidenceTrustEvaluator) {
         this(chatModel, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
-            evidenceTrustEvaluator, new InMemoryAgentRunStore(), new DefaultAgentObservationPipeline(),
-            new DefaultAgentAnswerReviewer(objectMapper));
+            evidenceTrustEvaluator, new InMemoryAgentRunStore(), new DefaultAgentObservationPipeline());
     }
 
     public AgentOrchestrationEngine(ChatModel chatModel,
@@ -342,8 +334,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                              EvidenceTrustEvaluator evidenceTrustEvaluator,
                              AgentRunStore runStore) {
         this(chatModel, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
-            evidenceTrustEvaluator, runStore, new DefaultAgentObservationPipeline(),
-            new DefaultAgentAnswerReviewer(objectMapper));
+            evidenceTrustEvaluator, runStore, new DefaultAgentObservationPipeline());
     }
 
     public AgentOrchestrationEngine(ChatModel chatModel,
@@ -355,35 +346,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                              AgentRunStore runStore,
                              AgentObservationPipeline observationPipeline) {
         this(chatModel, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
-            evidenceTrustEvaluator, runStore, observationPipeline, new DefaultAgentAnswerReviewer(objectMapper));
-    }
-
-    public AgentOrchestrationEngine(ChatModel chatModel,
-                             ToolRegistry toolRegistry,
-                             ToolRuntimeService toolRuntimeService,
-                             ObjectMapper objectMapper,
-                             ModelsConfig modelsConfig,
-                             EvidenceTrustEvaluator evidenceTrustEvaluator,
-                             AgentRunStore runStore,
-                             AgentObservationPipeline observationPipeline,
-                             AgentAnswerReviewer answerReviewer) {
-        this(chatModel, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
-            evidenceTrustEvaluator, runStore, observationPipeline, answerReviewer, null);
-    }
-
-    public AgentOrchestrationEngine(ChatModel chatModel,
-                             ToolRegistry toolRegistry,
-                             ToolRuntimeService toolRuntimeService,
-                             ObjectMapper objectMapper,
-                             ModelsConfig modelsConfig,
-                             EvidenceTrustEvaluator evidenceTrustEvaluator,
-                             AgentRunStore runStore,
-                             AgentObservationPipeline observationPipeline,
-                             AgentAnswerReviewer answerReviewer,
-                             InterpretationPlanStore interpretationPlanStore) {
-        this(chatModel, toolRegistry, toolRuntimeService, objectMapper, modelsConfig,
-            evidenceTrustEvaluator, runStore, observationPipeline, answerReviewer,
-            interpretationPlanStore, new AgentRuntimeProperties());
+            evidenceTrustEvaluator, runStore, observationPipeline, null, new AgentRuntimeProperties());
     }
 
     @Autowired
@@ -395,7 +358,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                              EvidenceTrustEvaluator evidenceTrustEvaluator,
                              AgentRunStore runStore,
                              AgentObservationPipeline observationPipeline,
-                             AgentAnswerReviewer answerReviewer,
                              InterpretationPlanStore interpretationPlanStore,
                              AgentRuntimeProperties agentRuntimeProperties) {
         this.toolRegistry = toolRegistry;
@@ -416,7 +378,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         this.evidenceTrustEvaluator = evidenceTrustEvaluator == null ? new EvidenceTrustEvaluator() : evidenceTrustEvaluator;
         this.runStore = runStore == null ? new InMemoryAgentRunStore() : runStore;
         this.observationPipeline = observationPipeline == null ? new DefaultAgentObservationPipeline() : observationPipeline;
-        AgentAnswerReviewer resolvedAnswerReviewer = answerReviewer == null ? new DefaultAgentAnswerReviewer(objectMapper) : answerReviewer;
         this.agentPlanner = new AgentPlanner(toolRegistry, objectMapper);
         this.planner = new GraphPlanningPort(agentPlanner);
         this.runResultAdapter = new AgentRunResultAdapter(this.runStore, this.observationPipeline);
@@ -459,19 +420,9 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         this.workflowTools = new AgentWorkflowToolResolver(this.toolNames);
         this.mandatoryWorkflowTopology = new MandatoryWorkflowTopology(this.toolNames, this.workflowTools);
         this.mandatoryWorkflowRecoveryPolicy = new MandatoryWorkflowRecoveryPolicy(toolRegistry, this.toolNames);
-        this.modelAssistedContextParameterBridge =
-            new ModelAssistedContextParameterBridge(this.toolRegistry, objectMapper);
         this.planPhaseActivities = new AgentPlanPhaseActivityCoordinator(
             toolRegistry, toolRuntimeService, this.runStore, phaseActivityOperations());
-        this.answerFinalizer = new AgentAnswerFinalizer(
-            resolvedAnswerReviewer,
-            this.runtimeGuard,
-            modelsConfig,
-            toolRegistry,
-            toolRuntimeService,
-            objectMapper,
-            agentRuntimeProperties
-        );
+        this.answerFinalizer = new AgentAnswerFinalizer();
         this.mandatoryWorkflowRecoveryCoordinator = new MandatoryWorkflowRecoveryCoordinator(
             this.toolNames, this.toolArguments, this.workflowTools, this.workflowStateTracker,
             this.mandatoryWorkflowTopology, this.mandatoryWorkflowRecoveryPolicy,
@@ -667,31 +618,13 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
 
     private AgentPlanPhaseActivityCoordinator.Operations phaseActivityOperations() {
         return new AgentPlanPhaseActivityCoordinator.Operations() {
-            public ChatModel model(String name) { return chatModelResolver.resolveChatModel(name); }
-            public InterpretationPlanRuntime.DagDecision decide(ChatModel model, String query,
-                String prompt, InterpretationPlanRuntime.DagDecisionRequest request) {
-                return decideInterpretationPlanDagStep(model, query, prompt, () -> false, request);
-            }
-            public InterpretationPlanRuntime.StepReview review(ChatModel model, String query,
-                String prompt, InterpretationPlanRuntime.StepReviewRequest request) {
-                return reviewInterpretationPlanToolResult(model, query, prompt, () -> false, request);
-            }
-            public InterpretationPlanRuntime.StepReview review(ChatModel model, String query,
-                String prompt, InterpretationPlanRuntime.StepReviewRequest request, Map<String,Object> attributes,
-                KernelDataScope scope, String modelName) {
-                return reviewInterpretationPlanToolResult(model, query, prompt, () -> false, request, attributes,
-                    planKernelScope(scope.tenantId(), scope.userId(), scope.requestId(), scope.conversationId(), attributes),
-                    modelName);
-            }
-            public Map<String, Object> enrich(ChatModel model, String query,
+            public Map<String, Object> enrich(String query,
                 InterpretationPlanRuntime.StepInputEnrichmentRequest request) {
-                String tool = request.step() == null ? null : request.step().toolName();
                 var call = request.executionRequest();
-                return enrichPlanSearchInput(model, query, request,
+                return enrichPlanSearchInput(query, request,
                     planKernelScope(call.tenantId(), call.userId(), call.requestId(), call.conversationId(), call.attributes()),
                     stringValue(call.attributes().get("modelName")), () -> false);
             }
-            public PlanToolExecutionPort toolPort() { return planToolExecutionPort; }
         };
     }
 
@@ -1350,37 +1283,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             metadata.put("answerReviewSkipReason", directPublication);
             return answerFinalizer.finishExecution(synthesizedAnswer, traces, metadata, observations);
         }
-        boolean governedAnalysisReport = metadata != null && metadata.get("analysisReportContract") != null;
-        boolean governedPublicationReview = governedAnalysisReport
-            && agentRuntimeProperties.isGovernedAnalysisPublicationReviewEnabled();
-        if ((hasBatchExecutionTrace(traces)
-            || Boolean.TRUE.equals(metadata.get("cumulativeBatchEvidencePresent")))
-            && !governedPublicationReview) {
-            metadata.put("stopReason", stopReason);
-            metadata.put("reservedFinalizationCalls", 1);
-            metadata.put("batchFinalizationModelCalls", 1);
-            metadata.put("answerReviewSkipped", true);
-            metadata.put("answerReviewSkipReason",
-                "analysis model output is final; Runtime only supplies batch data");
-            return answerFinalizer.finishExecution(synthesizedAnswer, traces, metadata, observations);
-        }
-        if (governedPublicationReview && (hasBatchExecutionTrace(traces)
-            || Boolean.TRUE.equals(metadata.get("cumulativeBatchEvidencePresent")))) {
-            metadata.put("batchFinalizationModelCalls", 2);
-            metadata.put("batchAnswerReviewRequired", true);
-            metadata.put("governedAnalysisPublicationReviewEnabled", true);
-        }
-        return answerFinalizer.finishReviewedAnswer(
-            activeChatModel,
-            query,
-            systemPrompt,
-            traces,
-            metadata,
-            observations,
-            synthesizedAnswer,
-            cancellationCheck,
-            stopReason
-        );
+        return answerFinalizer.finishProducedAnswer(
+            query, traces, metadata, observations, synthesizedAnswer, cancellationCheck, stopReason);
     }
 
     /**
@@ -1604,7 +1508,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         return new RetrievalEvidenceContext(userQuery, outputs);
     }
 
-    Map<String, Object> enrichPlanSearchInput(ChatModel model, String query,
+    Map<String, Object> enrichPlanSearchInput(String query,
             InterpretationPlanRuntime.StepInputEnrichmentRequest request, KernelDataScope scope,
             String modelName, BooleanSupplier cancelled) {
         String tool = request.step() == null ? null : request.step().toolName();
@@ -1620,8 +1524,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             return searchInput(tool, request.input(), query, scope, modelName,
                 request.step() == null ? 0 : request.step().id(), cancelled);
         }
-        return modelAssistedContextParameterBridge.propose(model, tool, request.input(),
-            templateRetrievalEvidenceContext(query, request.completed()));
+        return new LinkedHashMap<>(request.input());
     }
 
     private Map<String, Object> searchInput(String tool, Map<String, Object> input, String query,
@@ -1761,7 +1664,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                                                                      List<String> userSelectedTools,
                                                                      List<String> workflowMandatoryTools) {
         List<Map<String, Object>> contracts = new ArrayList<>();
-        for (InterpretationPlanRewriter.RequiredToolExecution execution : requiredToolExecutions(
+        for (RequiredToolExecution execution : requiredToolExecutions(
             tools,
             userSelectedTools,
             workflowMandatoryTools
@@ -1775,12 +1678,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         return contracts;
     }
 
-    List<InterpretationPlanRewriter.RequiredToolExecution> requiredToolExecutions(List<String> tools,
+    List<RequiredToolExecution> requiredToolExecutions(List<String> tools,
                                                                                           List<String> userSelectedTools,
                                                                                           List<String> workflowMandatoryTools) {
-        List<InterpretationPlanRewriter.RequiredToolExecution> executions = new ArrayList<>();
+        List<RequiredToolExecution> executions = new ArrayList<>();
         for (String tool : normalizeList(tools)) {
-            executions.add(new InterpretationPlanRewriter.RequiredToolExecution(
+            executions.add(new RequiredToolExecution(
                 tool,
                 requiredToolSource(tool, userSelectedTools, workflowMandatoryTools),
                 true
@@ -4624,7 +4527,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         analysisLoopCoordinator.recordStop(metadata, evidenceHistory, stopReason, iterations);
     }
 
-    List<InterpretationPlanRewriter.RequiredToolExecution> evidenceRefinementRequiredTools(
+    List<RequiredToolExecution> evidenceRefinementRequiredTools(
         List<Map<String, Object>> evidenceHistory,
         List<String> availableTools
     ) {
@@ -4947,72 +4850,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             return MandatoryCandidateReview.rejected(
                 "candidate discovery did not return a successful ToolOutput", Map.of());
         }
-        Map<String, Object> factMetadata = new LinkedHashMap<>();
-        factMetadata.put("localDecisionPhase", "fact_check");
-        factMetadata.put("localFactCheckSatisfied", true);
-        factMetadata.put("localFactCheckHasEvidence", true);
-        factMetadata.put("localFactCheckEvidenceType", assetDiscovery
-            ? "asset_discovery" : "template_discovery");
-        InterpretationPlan.Step step = new InterpretationPlan.Step(
-            1, "mcp_tool", toolName,
-            input == null ? Map.of() : new LinkedHashMap<>(input),
-            List.of(), null, null
-        );
-        InterpretationPlanRuntime.StepExecution stepExecution = new InterpretationPlanRuntime.StepExecution(
-            1, "mcp_tool", toolName, true, output.getData(), null,
-            null, null, output.getExecutionTimeMs() == null ? 0L : output.getExecutionTimeMs(),
-            factMetadata
-        );
-        InterpretationPlanRuntime.StepReview review = reviewInterpretationPlanToolResult(
-            activeChatModel,
-            query,
-            systemPrompt,
-            cancellationCheck,
-            new InterpretationPlanRuntime.StepReviewRequest(
-                null, step, stepExecution, Map.of(), 1, 1,
-                runtimeAttributes == null ? null : stringValue(runtimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE))
-            ),
-            runtimeAttributes, scope, modelName
-        );
-        if (review == null) {
-            return MandatoryCandidateReview.rejected(
-                "model candidate reviewer returned no decision", Map.of()
-            );
-        }
-        if (assetDiscovery) {
-            EvidenceBasedAssetCandidateEvaluator.Evaluation evaluation =
-                new EvidenceBasedAssetCandidateEvaluator().evaluate(output.getData(), review.metadata());
-            boolean accepted = evaluation.applied() && evaluation.selectedCount() > 0;
-            Map<String, Object> audit = new LinkedHashMap<>(review.metadata());
-            audit.put("reviewerSatisfied", review.satisfied());
-            audit.put("candidateType", "ASSET");
-            audit.put("candidateCount", evaluation.candidateCount());
-            audit.put("selectedCount", evaluation.selectedCount());
-            audit.put("selectedIds", evaluation.selectedIds());
-            audit.put("projectionApplied", evaluation.applied());
-            return accepted
-                ? MandatoryCandidateReview.accepted(review.reason(), evaluation.output(), audit)
-                : MandatoryCandidateReview.rejected(
-                    "model review did not admit any asset id from the returned candidate set",
-                    audit
-                );
-        }
-        EvidenceBasedTemplateCandidateEvaluator.Evaluation evaluation =
-            new EvidenceBasedTemplateCandidateEvaluator().evaluate(output.getData(), review.metadata());
-        boolean accepted = evaluation.applied() && evaluation.selectedCount() > 0;
-        Map<String, Object> audit = new LinkedHashMap<>(review.metadata());
-        audit.put("reviewerSatisfied", review.satisfied());
-        audit.put("candidateType", "TEMPLATE");
-        audit.put("candidateCount", evaluation.candidateCount());
-        audit.put("selectedCount", evaluation.selectedCount());
-        audit.put("selectedIds", evaluation.selectedIds());
-        audit.put("projectionApplied", evaluation.applied());
-        return accepted
-            ? MandatoryCandidateReview.accepted(review.reason(), evaluation.output(), audit)
-            : MandatoryCandidateReview.rejected(
-                "model review did not admit any template id from the returned candidate set",
-                audit
-            );
+        return MandatoryCandidateReview.rejected(
+            "CLINE_CANDIDATE_SELECTION_REQUIRED", Map.of("candidateType", assetDiscovery ? "ASSET" : "TEMPLATE"));
     }
 
     record MandatoryCandidateReview(

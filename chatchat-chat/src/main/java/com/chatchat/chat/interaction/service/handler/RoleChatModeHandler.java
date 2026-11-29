@@ -12,7 +12,6 @@ import com.chatchat.chat.interaction.service.InteractionExecution;
 import com.chatchat.chat.interaction.service.WorkflowEntryPlan;
 import com.chatchat.common.runtime.capability.WorkflowOutcome;
 import com.chatchat.chat.skills.catalog.SkillCatalogService;
-import com.chatchat.chat.skills.domain.planning.DomainSkillPlanningRouter;
 import com.chatchat.chat.skills.runtime.AgentRuntimePolicy;
 import com.chatchat.chat.skills.model.SkillDefinition;
 import com.chatchat.common.knowledge.runtime.KnowledgeRequest;
@@ -53,8 +52,6 @@ public class RoleChatModeHandler implements InteractionModeHandler {
     private com.chatchat.chat.interaction.service.CodingAnswerPort codingAnswers;
     @Autowired(required = false)
     private DomainSkillRuntimePort domainSkillRuntime;
-    @Autowired(required = false)
-    private DomainSkillPlanningRouter domainSkillPlanningRouter;
     @Autowired(required = false)
     private com.chatchat.chat.skills.runtime.SkillAnalysisContextService skillAnalysisContexts;
     @Autowired(required = false)
@@ -106,8 +103,7 @@ public class RoleChatModeHandler implements InteractionModeHandler {
         List<DomainSkillRuntimePort.DomainSkillContent> domainSkills = skillAnalysisContexts != null ? List.of() : resolveDomainSkills(
             request, skill, effectiveScope.roles(), configuredDomainSkillIds);
         // Selection of analytical methods belongs to Coding; Runtime only supplies authorized Skills.
-        DomainSkillPlanningRouter.RoutingResult domainSkillRouting = null;
-        String prompt = InteractionExecution.measure(request,"CLINE_REFERENCE_CONTEXT",()->buildPrompt(request, context, skill, knowledge, domainSkills, domainSkillRouting));
+        String prompt = InteractionExecution.measure(request,"CLINE_REFERENCE_CONTEXT",()->buildPrompt(request, context, skill, knowledge, domainSkills));
         prompt += com.chatchat.agents.runtime.context.SkillAnalysisContext.prompt(skillContext, "REPORT");
 
         long startedAt = System.currentTimeMillis();
@@ -139,7 +135,7 @@ public class RoleChatModeHandler implements InteractionModeHandler {
         metadata.put("knowledgeTruncated", knowledge.truncated());
         metadata.put("knowledgeSkillCount", knowledge.plan() == null ? 0 : knowledge.plan().skills().size());
         Map<String, Object> domainSkillProjection = domainSkillProjection(
-            configuredDomainSkillIds, domainSkills, domainSkillRouting);
+            configuredDomainSkillIds, domainSkills);
         var methodologyProjection = com.chatchat.agents.runtime.context.SkillAnalysisContext.planningProjection(
             skillContext, configuredDomainSkillIds);
         if (!methodologyProjection.isEmpty()) domainSkillProjection = methodologyProjection;
@@ -171,8 +167,7 @@ public class RoleChatModeHandler implements InteractionModeHandler {
                                InteractionContext context,
                                SkillDefinition skill,
                                com.chatchat.common.knowledge.runtime.KnowledgeContext knowledge,
-                               List<DomainSkillRuntimePort.DomainSkillContent> domainSkills,
-                               DomainSkillPlanningRouter.RoutingResult domainSkillRouting) {
+                               List<DomainSkillRuntimePort.DomainSkillContent> domainSkills) {
         StringBuilder prompt = new StringBuilder();
         if("cline_exploration".equals(knowledge.status()))prompt.append(
             "Runtime has authorized read-only knowledge tools. Search and deeply read the current authorized project documents when the question needs them. "
@@ -191,7 +186,7 @@ public class RoleChatModeHandler implements InteractionModeHandler {
         appendList(prompt, "Role tags", skill.skillTags());
         // The Coding handoff already supplies maintained instructions, request instructions,
         // history and the user objective. Only role-specific supplemental context belongs here.
-        appendDomainSkills(prompt, domainSkills, domainSkillRouting);
+        appendDomainSkills(prompt, domainSkills);
         if (hasText(knowledge.compiledContext())) {
             prompt.append("\n<domain_knowledge>\n")
                 .append(PromptBoundaryEscaper.escapeMarkupText(knowledge.compiledContext().trim()))
@@ -236,15 +231,7 @@ public class RoleChatModeHandler implements InteractionModeHandler {
     }
 
     private void appendDomainSkills(StringBuilder prompt,
-                                    List<DomainSkillRuntimePort.DomainSkillContent> skills,
-                                    DomainSkillPlanningRouter.RoutingResult routing) {
-        if (routing != null) {
-            if (hasText(routing.compiledContext())) {
-                prompt.append("\n").append(PromptBoundaryEscaper.escapeMarkupText(routing.compiledContext()))
-                    .append("\nApply this governed, task-specific Skill knowledge when answering.\n");
-            }
-            return;
-        }
+                                    List<DomainSkillRuntimePort.DomainSkillContent> skills) {
         if (skills == null || skills.isEmpty()) return;
         prompt.append("\n<domain_skills>\n");
         skills.forEach(item -> prompt.append("## ").append(item.name()).append(" [").append(item.category()).append("]\n")
@@ -254,19 +241,15 @@ public class RoleChatModeHandler implements InteractionModeHandler {
 
     private Map<String, Object> domainSkillProjection(
         List<String> configuredIds,
-        List<DomainSkillRuntimePort.DomainSkillContent> selected,
-        DomainSkillPlanningRouter.RoutingResult routing) {
+        List<DomainSkillRuntimePort.DomainSkillContent> selected) {
         Map<String, Object> projection = new LinkedHashMap<>();
-        if (routing != null) projection.putAll(domainSkillPlanningRouter.projection(routing));
-        else {
-            projection.put("schemaVersion", "domain_skill_planning.v2");
-            projection.put("status", selected.isEmpty() ? "NO_CANDIDATES" : "DIRECT_APPLIED");
-            projection.put("selectedCount", selected.size());
-            projection.put("activatedCount", selected.size());
-            projection.put("loadedCount", selected.size());
-            projection.put("skills", skillCards(selected));
-            projection.put("activatedSkills", skillCards(selected));
-        }
+        projection.put("schemaVersion", "domain_skill_planning.v2");
+        projection.put("status", selected.isEmpty() ? "NO_CANDIDATES" : "DIRECT_APPLIED");
+        projection.put("selectedCount", selected.size());
+        projection.put("activatedCount", selected.size());
+        projection.put("loadedCount", selected.size());
+        projection.put("skills", skillCards(selected));
+        projection.put("activatedSkills", skillCards(selected));
         projection.put("configuredCount", configuredIds.size());
         projection.put("configuredSkillIds", configuredIds);
         return Map.copyOf(projection);
@@ -281,11 +264,6 @@ public class RoleChatModeHandler implements InteractionModeHandler {
             card.put("category", item.category() == null ? "" : item.category());
             return Map.copyOf(card);
         }).toList();
-    }
-
-    private int activatedDomainSkillCount(List<DomainSkillRuntimePort.DomainSkillContent> selected,
-                                          DomainSkillPlanningRouter.RoutingResult routing) {
-        return routing == null ? selected.size() : routing.activated().size();
     }
 
     private SkillExecutionScopePort.EffectiveScope resolveSkillScope(InteractionRequest request, SkillDefinition skill) {

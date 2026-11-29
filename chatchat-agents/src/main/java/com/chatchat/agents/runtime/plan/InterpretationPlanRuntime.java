@@ -2905,6 +2905,11 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         attributes.put("diagnosticAuthorizedTemplateAssets", authorization);
     }
 
+    public static StepReview requireClineToolResultSelection(StepReviewRequest request) {
+        return StepReview.rejected("CLINE_TOOL_RESULT_REVIEW_UNAVAILABLE",
+            Map.of("toolResultReviewUnavailable", true, "completionRequiresCline", true));
+    }
+
     private StepExecution reviewToolResult(ExecutionRequest request,
                                            InterpretationPlan.Step step,
                                            StepExecution execution,

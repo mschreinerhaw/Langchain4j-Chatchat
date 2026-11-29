@@ -9,25 +9,18 @@ import java.util.function.Function;
 import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 import static org.bsc.langgraph4j.action.AsyncEdgeAction.edge_async;
 
-/** Owns analysis phase edges and the evidence refinement cycle, without owning side effects. */
+/** Owns the initial analysis phase transitions. */
 public final class InterpretationAnalysisGraph {
     public enum Phase {
-        PREPARE, INITIAL_DATA, INITIAL_ANALYSIS, PREPARE_REFINEMENT, REFINEMENT_GATE,
-        REFINEMENT_PLAN, REFINEMENT_DATA, REFINEMENT_ANALYSIS, FINAL_INITIAL, FINAL_REFINED, FINAL_SUPPLEMENTAL, FINALIZE, END
+        PREPARE, INITIAL_DATA, INITIAL_ANALYSIS, FINAL_INITIAL, FINAL_SUPPLEMENTAL, END
     }
-    private static final Map<Phase, List<Phase>> EDGES = Map.ofEntries(
-        Map.entry(Phase.PREPARE, List.of(Phase.INITIAL_DATA)),
-        Map.entry(Phase.INITIAL_DATA, List.of(Phase.INITIAL_ANALYSIS, Phase.END)),
-        Map.entry(Phase.INITIAL_ANALYSIS, List.of(Phase.FINAL_INITIAL, Phase.FINAL_SUPPLEMENTAL, Phase.PREPARE_REFINEMENT)),
-        Map.entry(Phase.PREPARE_REFINEMENT, List.of(Phase.REFINEMENT_GATE)),
-        Map.entry(Phase.REFINEMENT_GATE, List.of(Phase.REFINEMENT_PLAN, Phase.FINALIZE)),
-        Map.entry(Phase.REFINEMENT_PLAN, List.of(Phase.REFINEMENT_DATA, Phase.REFINEMENT_GATE, Phase.FINALIZE)),
-        Map.entry(Phase.REFINEMENT_DATA, List.of(Phase.REFINEMENT_ANALYSIS, Phase.END)),
-        Map.entry(Phase.REFINEMENT_ANALYSIS, List.of(Phase.FINAL_REFINED, Phase.FINALIZE, Phase.REFINEMENT_GATE)),
-        Map.entry(Phase.FINAL_SUPPLEMENTAL, List.of(Phase.END)),
-        Map.entry(Phase.FINAL_INITIAL, List.of(Phase.END)),
-        Map.entry(Phase.FINAL_REFINED, List.of(Phase.END)),
-        Map.entry(Phase.FINALIZE, List.of(Phase.END)));
+
+    private static final Map<Phase, List<Phase>> EDGES = Map.of(
+        Phase.PREPARE, List.of(Phase.INITIAL_DATA),
+        Phase.INITIAL_DATA, List.of(Phase.INITIAL_ANALYSIS, Phase.END),
+        Phase.INITIAL_ANALYSIS, List.of(Phase.FINAL_INITIAL, Phase.FINAL_SUPPLEMENTAL),
+        Phase.FINAL_SUPPLEMENTAL, List.of(Phase.END),
+        Phase.FINAL_INITIAL, List.of(Phase.END));
 
     public void execute(Function<Phase, Phase> nodes, Map<String, Object> metadata) {
         RuntimeException[] failure = new RuntimeException[1];

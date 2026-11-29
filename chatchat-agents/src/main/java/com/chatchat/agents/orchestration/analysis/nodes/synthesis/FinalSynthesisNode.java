@@ -60,7 +60,7 @@ public final class FinalSynthesisNode {
             return new FinalSynthesisResult("", null, false);
         }
         try {
-            var result = new ReportPublicationGraph().execute(request, this::publishModelReport);
+            var result = new ReportPublicationGraph().execute(request, this::publishRetainedReport);
             if (com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.active(request.metadata()) && !result.generated()) {
                 request.metadata().put("publicationState", "REJECTED");
                 request.metadata().put("executionStopReason", "GOVERNANCE_REJECTION");
@@ -77,7 +77,7 @@ public final class FinalSynthesisNode {
             throw ex;
         }
     }
-    private FinalSynthesisResult publishHarnessReport(FinalModelSynthesisRequest request) {
+    private FinalSynthesisResult publishRetainedReport(FinalModelSynthesisRequest request) {
         String answer = com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.retainedContent(request.metadata());
         if (com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.active(request.metadata())) {
             Object raw = request.metadata().get("modelPublicationRequest");
@@ -90,7 +90,7 @@ public final class FinalSynthesisNode {
                 throw new IllegalArgumentException("Publication version binding does not match retained report and evidence");
             }
         }
-        if (answer.isBlank()) throw new IllegalStateException("Model-native report is empty");
+        if (answer.isBlank()) throw new IllegalStateException("CLINE_REPORT_SUBMISSION_REQUIRED");
         var catalog = VerifiedReportDataCatalog.fromRuntime(request.metadata());
         request.metadata().remove("reportBlocks");
         request.metadata().remove("visualizationPlanning");

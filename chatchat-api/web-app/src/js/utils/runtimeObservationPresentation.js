@@ -603,6 +603,13 @@ export function runtimeObservationPresentation(runtimePayload = {}) {
     }
     return { title: "DAG 修复未通过", toolName: "dag_repair", status: "warning" };
   }
+  if (metadata.plannerGenerationMode === "CLINE_SKILL_FALLBACK") {
+    const result = metadata.plannerEnhancementStatus;
+    if (!result) return { title: "Cline ????", toolName: "plan_enhancement", status: "active" };
+    return result === "PLAN_ACCEPTED"
+      ? { title: "Cline ??????", toolName: "plan_enhancement", status: "done" }
+      : { title: "Cline ???????", toolName: "plan_enhancement", status: "warning" };
+  }
   if (eventKind === "DAG_VALIDATION") {
     return eventState === "FAILED"
       ? { title: "检测到 DAG 漂移", toolName: "dag_validation", status: "warning" }

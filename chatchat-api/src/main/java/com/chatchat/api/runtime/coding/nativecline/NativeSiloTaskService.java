@@ -117,6 +117,11 @@ public final class NativeSiloTaskService {
                         ||!Objects.equals(contract.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES),capabilities.get(CodingRuntimeContext.DELIVERY_RULES)))
                     ||!artifactTypes.equals(input.get("artifactTypes"))||!resultSchema.equals(input.getOrDefault("resultSchema",Map.of())))
                 throw new IllegalArgumentException("Immutable Native task request conflict");
+            if (planning && (contract.budget().maxModelTokens() > budget.maxModelTokens()
+                    || contract.budget().maxModelCalls() > budget.maxModelCalls()
+                    || contract.budget().maxOutputBytes() > budget.maxOutputBytes()
+                    || contract.budget().deadlineAt().isAfter(budget.deadlineAt())))
+                throw new IllegalArgumentException("Existing Native planning task exceeds current parent budget");
             return contract; // Never extend its deadline or replace a failed task.
         }
         // Existing owner checks happen inside Silo create before reading any

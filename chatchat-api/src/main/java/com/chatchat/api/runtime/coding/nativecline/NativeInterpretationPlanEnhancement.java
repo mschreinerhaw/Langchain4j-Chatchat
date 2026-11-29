@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.concurrent.CancellationException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,15 +26,23 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
     private final CodingInvocationContext identity;
     private final SiloCodingWorkspaceService workspace;
     private final UserAssetService assets;
+    private final Limits limits;
 
     NativeInterpretationPlanEnhancement(AgentOrchestrator orchestrator, NativeCodingTasks tasks,
-            CodingInvocationContext identity, SiloCodingWorkspaceService workspace, UserAssetService assets) {
+            CodingInvocationContext identity, SiloCodingWorkspaceService workspace, UserAssetService assets,
+            @Value("${chatchat.runtime.interpretation-plan-enhancement.max-model-calls:8}") long modelCalls,
+            @Value("${chatchat.runtime.interpretation-plan-enhancement.max-tokens:96000}") long tokens,
+            @Value("${chatchat.runtime.interpretation-plan-enhancement.timeout-ms:180000}") long timeoutMs,
+            @Value("${chatchat.runtime.interpretation-plan-enhancement.max-plan-bytes:131072}") int planBytes) {
         this.orchestrator = orchestrator;
         this.tasks = tasks;
         this.identity = identity;
         this.workspace = workspace;
         this.assets = assets;
+        this.limits = new Limits(modelCalls, tokens, timeoutMs, planBytes);
     }
+
+    @Override public Limits limits() { return limits; }
 
     @Override public void run(ApplicationArguments args) {
         orchestrator.setInterpretationPlanEnhancementPort(this);
@@ -55,7 +64,8 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
     private Result execute(Request request, byte[] input) {
         var scope = request.scope();
         if (request.cancelled().getAsBoolean()) throw new CancellationException("Planning cancelled");
-        var submitted = tasks.submitInterpretationPlan(scope, request.model(), input, request.deadline(), request.maxTokens());
+        var submitted = tasks.submitInterpretationPlan(scope, request.model(), input, request.deadline(),
+            request.maxTokens(), request.limits());
         String taskId = submitted.taskId();
         CodingTaskOutcome outcome;
         try {
@@ -75,7 +85,7 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         long tokens = outcome.usage().meteringComplete() ? outcome.usage().consumed().modelTokens() : -1;
         if (outcome.status() != CodingTaskOutcome.Status.COMPLETED || outcome.cancellationRequested()
                 || outcome.executionControl().reconciliationRequired() || outcome.evidenceBundleRef() == null
-                || tokens < 0 || tokens > request.maxTokens() || calls < 1 || calls > 8) {
+                || tokens < 0 || tokens > request.maxTokens() || calls < 1 || calls > request.limits().modelCalls()) {
             var reason = outcome.reasonCode();
             return new Result(reason == null ? "NATIVE_DELIVERY_UNVERIFIED" : reason.name(), taskId, null, null, calls, tokens);
         }
@@ -86,7 +96,7 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         }
         var artifact = sealed.delivery().artifacts().get(0);
         if (!OUTPUT_PATH.equals(artifact.path()) || !"RESULT".equals(artifact.type())
-                || artifact.size() < 1 || artifact.size() > MAX_PLAN_BYTES) {
+                || artifact.size() < 1 || artifact.size() > request.limits().planBytes()) {
             return new Result("NATIVE_ARTIFACT_UNVERIFIED", taskId, null, null, calls, tokens);
         }
         byte[] content = assets.readTask(scope, taskId, sealed.assetIds().get(0));

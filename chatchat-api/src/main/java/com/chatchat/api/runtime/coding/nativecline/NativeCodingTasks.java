@@ -1,5 +1,6 @@
 package com.chatchat.api.runtime.coding.nativecline;
 
+import com.chatchat.agents.orchestration.InterpretationPlanEnhancementPort;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.evidence.*;
@@ -71,7 +72,7 @@ public final class NativeCodingTasks {
         return new Submitted(task,scope.runId(),adapter.submit(contract));
     }
     Submitted submitInterpretationPlan(KernelDataScope scope, String model, byte[] context,
-                                       Instant deadline, long maxTokens) {
+                                       Instant deadline, long maxTokens, InterpretationPlanEnhancementPort.Limits limits) {
         identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
         identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
         if (!adapter.activeIdentity(scope)) throw new SecurityException("Runtime identity is unavailable or expired");
@@ -80,7 +81,7 @@ public final class NativeCodingTasks {
         var input = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CONTEXT, task, scope.runId(),
             "native-plan-context:" + task, "planning-context.json", "application/json", context);
         var budget = new CodingTaskContract.Budget("native-budget:" + task, deadline,
-            8, maxTokens, -1, 0, "unlimited", "USD", -1, 3L * 1024 * 1024 * 1024, 512 * 1024);
+            limits.modelCalls(), maxTokens, -1, 0, "unlimited", "USD", -1, 3L * 1024 * 1024 * 1024, limits.planBytes());
         String objective = "Load the bundled interpretation-plan-builder Skill. Use only the frozen context at "
             + "input/data/0/planning-context.json. Produce a single InterpretationPlan JSON file as "
             + "RESULT at output/interpretation_plan.json, declare it in delivery_manifest.json, and finish with submit_and_exit.";

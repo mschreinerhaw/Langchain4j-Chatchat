@@ -10,8 +10,21 @@ public interface InterpretationPlanEnhancementPort {
     int MAX_PLAN_BYTES = 128 * 1024;
     String OUTPUT_PATH = "output/interpretation_plan.json";
 
+    record Limits(long modelCalls, long tokens, long timeoutMs, int planBytes) {
+        public Limits {
+            if (modelCalls < 1 || modelCalls > 32 || tokens < 1 || tokens > 1_000_000
+                    || timeoutMs < 1 || timeoutMs > 600_000 || planBytes < 1024 || planBytes > MAX_PLAN_BYTES) {
+                throw new IllegalArgumentException("Invalid interpretation plan enhancement limits");
+            }
+        }
+    }
+
+    default Limits limits() {
+        return new Limits(8, 96_000, 180_000, MAX_PLAN_BYTES);
+    }
+
     record Request(KernelDataScope scope, String model, JsonNode context, Instant deadline,
-                   long maxTokens, BooleanSupplier cancelled) {}
+                   long maxTokens, Limits limits, BooleanSupplier cancelled) {}
 
     record Result(String status, String taskId, String sha256, String planJson,
                   long modelCalls, long modelTokens) {}

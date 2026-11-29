@@ -816,7 +816,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         long size = artifact.path("size").asLong(-1);
         if (artifacts.size()!=1 || !path.equals(artifact.path("path").asText())
                 || !"RESULT".equals(artifact.path("type").asText()) || size<1
-                || size>com.chatchat.agents.orchestration.InterpretationPlanEnhancementPort.MAX_PLAN_BYTES) {
+                || size>run.c.outputContract().maxResultBytes()) {
             return "Deliver exactly one bounded RESULT at " + path;
         }
         var binding = state(run,BINDING);

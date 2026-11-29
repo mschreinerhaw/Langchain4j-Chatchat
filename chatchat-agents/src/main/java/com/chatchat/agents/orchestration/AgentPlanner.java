@@ -143,17 +143,24 @@ public class AgentPlanner implements AgentPlanningPort {
         log.info("agentModelRequest phase=planner runId={} attempt=1/1 promptChars={} toolCount={}",
             runId, prompt.length(), request.availableTools().size());
         String raw = request.chatModel().chat(prompt);
+        long directDurationMs = System.currentTimeMillis() - startedAt;
         log.info("agentModelResponse phase=planner runId={} attempt=1/1 durationMs={} responseChars={}",
-            runId, System.currentTimeMillis() - startedAt, raw == null ? 0 : raw.length());
+            runId, directDurationMs, raw == null ? 0 : raw.length());
         logPlannerRawOutput(runId, 1, 1, raw);
         var decision = parseDecision(raw, validation);
         if (decision == null) {
             decision = invalidPlannerDecision(raw, "non_json_response", "Planner did not return valid JSON.", validation);
         }
         logPlannerDecision(runId, 1, 1, decision);
-        if (plannerPlanInvalid(decision)) {
-            decision = enhancePlan(request, validation, decision, raw);
-        }
+        boolean directValid = !plannerPlanInvalid(decision);
+        String directFailure = directValid ? "" : decision.reason();
+        if (!directValid) decision = enhancePlan(request, validation, decision, raw);
+        var audit = new LinkedHashMap<>(decision.executionPlan());
+        audit.putIfAbsent("plannerGenerationMode", "FAST_PATH");
+        audit.put("directPlanValid", directValid);
+        audit.put("directPlanningDurationMs", directDurationMs);
+        if (!directValid) audit.put("directPlanFailure", directFailure);
+        decision = planWithAudit(decision, audit);
         return plannerExecutionResult(decision, request.query(), request.mandatoryTools(), request.requireToolBeforeFinal());
     }
 
@@ -200,13 +207,18 @@ public class AgentPlanner implements AgentPlanningPort {
             throw new IllegalStateException("Invalid Runtime InterpretationPlan schema", brokenContract);
         }
 
-        long cap = meter.reservePlanEnhancementTokens(96000);
-        if (cap == 0) return withEnhancementAudit(initial, "PARENT_BUDGET_UNAVAILABLE", null);
-        long duration = remainingMs < 0 ? 180000 : Math.min(remainingMs, 180000);
+        var limits = port.limits();
+        long cap = meter.reservePlanEnhancementTokens(limits.tokens());
+        if (cap == 0) return withEnhancementAudit(initial, "PARENT_BUDGET_UNAVAILABLE", null, 0);
+        long startedAt = System.currentTimeMillis();
         InterpretationPlanEnhancementPort.Result result = null;
         try {
+            context.progress().accept(Map.of("plannerGenerationMode", "CLINE_SKILL_FALLBACK",
+                "directPlanValid", false, "directPlanFailure", initial.reason()));
+            remainingMs = context.remainingTimeMs().getAsLong();
+            long duration = remainingMs < 0 ? limits.timeoutMs() : Math.min(remainingMs, limits.timeoutMs());
             result = port.enhance(new InterpretationPlanEnhancementPort.Request(context.scope(), context.model(), input,
-                java.time.Instant.now().plusMillis(duration), cap, context.cancelled()));
+                java.time.Instant.ofEpochMilli(startedAt).plusMillis(duration), cap, limits, context.cancelled()));
         } catch (java.util.concurrent.CancellationException stopped) {
             throw stopped;
         } catch (RuntimeException unavailable) {
@@ -216,12 +228,13 @@ public class AgentPlanner implements AgentPlanningPort {
                 result == null ? 0 : result.modelCalls());
         }
         if (context.cancelled().getAsBoolean()) throw new java.util.concurrent.CancellationException("Planning cancelled");
-        if (result == null) return withEnhancementAudit(initial, "NATIVE_UNAVAILABLE", null);
-        if (result.planJson() == null) return withEnhancementAudit(initial, result.status(), result);
+        long elapsedMs = System.currentTimeMillis() - startedAt;
+        if (result == null) return withEnhancementAudit(initial, "NATIVE_UNAVAILABLE", null, elapsedMs);
+        if (result.planJson() == null) return withEnhancementAudit(initial, result.status(), result, elapsedMs);
         AgentDecision enhanced = parseDecision(result.planJson(), validation);
         return plannerPlanInvalid(enhanced)
-            ? withEnhancementAudit(initial, "PLAN_REJECTED", result)
-            : withEnhancementAudit(enhanced, "PLAN_ACCEPTED", result);
+            ? withEnhancementAudit(initial, "PLAN_REJECTED", result, elapsedMs)
+            : withEnhancementAudit(enhanced, "PLAN_ACCEPTED", result, elapsedMs);
     }
 
     List<String> reviewEnhancementCandidate(String candidate, com.fasterxml.jackson.databind.JsonNode context) {
@@ -258,12 +271,21 @@ public class AgentPlanner implements AgentPlanningPort {
     }
 
     private AgentDecision withEnhancementAudit(AgentDecision decision, String status,
-                                               InterpretationPlanEnhancementPort.Result result) {
+                                               InterpretationPlanEnhancementPort.Result result, long elapsedMs) {
         var metadata = new LinkedHashMap<>(decision.executionPlan());
         metadata.put("plannerGenerationMode", "CLINE_SKILL_FALLBACK");
         metadata.put("plannerEnhancementStatus", status);
+        metadata.put("plannerEnhancementDurationMs", elapsedMs);
+        if (result != null) {
+            metadata.put("plannerEnhancementModelCalls", result.modelCalls());
+            if (result.modelTokens() >= 0) metadata.put("plannerEnhancementModelTokens", result.modelTokens());
+        }
         if (result != null && result.taskId() != null) metadata.put("plannerEnhancementTaskId", result.taskId());
         if (result != null && result.sha256() != null) metadata.put("plannerEnhancementSha256", result.sha256());
+        return planWithAudit(decision, metadata);
+    }
+
+    private AgentDecision planWithAudit(AgentDecision decision, Map<String, Object> metadata) {
         return new AgentDecision(decision.action(), decision.toolName(), decision.arguments(), decision.answer(),
             decision.reason(), metadata, decision.sufficient(), decision.interpretationPlan());
     }

@@ -297,7 +297,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     public void setClineTemplateParameterPort(ClineTemplateParameterPort port) {
         this.clineTemplateParameters = port;
     }
-    @Autowired(required = false)
     public void setInterpretationPlanEnhancementPort(InterpretationPlanEnhancementPort port) {
         agentPlanner.setPlanEnhancement(port);
     }
@@ -307,6 +306,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         return agentPlanner.reviewEnhancementCandidate(candidate, context);
     }
 
+    @Autowired(required = false)
     public void setAnalysisCodingPort(com.chatchat.agents.orchestration.analysis.graph.AnalysisCodingPort port) {
         this.analysisCodingPort = port;
         this.analysisCoverageCoordinator.setCodingPort(port);
@@ -1145,13 +1145,18 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 new KernelDataScope(tenantId, userId, requestId, conversationId,
                     stringValue(requestRuntimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE)), null, Map.of()),
                 stringValue(modelConfiguration.get("selectedModel")),
-                () -> runtimeGuard.remainingTimeMs(requestRuntimeAttributes), cancellationCheck)));
+                () -> runtimeGuard.remainingTimeMs(requestRuntimeAttributes), cancellationCheck,
+                progress -> recordLifecyclePhase(requestRuntimeAttributes, metadata, "plan_enhancement",
+                    "?????????????? Cline ?? Skill ?????", progress))));
         metadata.put("analysisPlanningNodes", plannerResult.graphNodes());
         AgentDecision decision = plannerResult.decision();
-        for (String key : List.of("plannerGenerationMode", "plannerEnhancementStatus", "plannerEnhancementTaskId",
-                                  "plannerEnhancementSha256")) {
-            if (decision.executionPlan().containsKey(key)) metadata.put(key, decision.executionPlan().get(key));
-        }
+        Map<String, Object> planningAudit = new LinkedHashMap<>();
+        decision.executionPlan().forEach((key, value) -> {
+            if (key.startsWith("plannerEnhancement") || key.startsWith("directPlan") || "plannerGenerationMode".equals(key)) {
+                planningAudit.put(key, value);
+            }
+        });
+        metadata.putAll(planningAudit);
         if (decision.interpretationPlan() != null
             && decision.interpretationPlan().executionPolicy() != null) {
             metadata.put("modelDeclaredLatencyBudgetMs",
@@ -1200,23 +1205,18 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         plannerStep.put("observationCount", observations.size());
         plannerSteps.add(plannerStep);
         runResultAdapter.recordRuntimeStep(requestRuntimeAttributes, AGENT_RUN_ID_ATTRIBUTE, plannerStep);
-        recordLifecyclePhase(
-            requestRuntimeAttributes,
-            metadata,
-            "plan_generation",
-            AgentLifecyclePresentationPolicy.planGenerationContent(decision),
-            metadataOf(
+        var planningEvent = metadataOf(
                 "step", step,
                 "action", decision.action(),
                 "toolName", stringValue(decision.toolName()),
                 "resolvedToolName", plannedToolName,
                 "plannerProtocol", decision.executionPlan() == null ? null : decision.executionPlan().get("plannerProtocol"),
-                "eventKind", decision.interpretationPlan() == null ? null : "DAG_VALIDATION",
-                "eventState", decision.interpretationPlan() == null ? null
-                    : (decision.executionPlan() != null
-                        && Boolean.TRUE.equals(decision.executionPlan().get("interpretationPlanValid")) ? "PASSED" : "FAILED")
-            )
+                "eventKind", "DAG_VALIDATION",
+                "eventState", Boolean.TRUE.equals(decision.executionPlan().get("interpretationPlanValid")) ? "PASSED" : "FAILED"
         );
+        planningEvent.putAll(planningAudit);
+        recordLifecyclePhase(requestRuntimeAttributes, metadata, "plan_generation",
+            AgentLifecyclePresentationPolicy.planGenerationContent(decision), planningEvent);
 
         metadata.put("orchestrationExecutionMode", "INTERPRETATION_GRAPH_ONLY");
         if (decision.interpretationPlan() == null

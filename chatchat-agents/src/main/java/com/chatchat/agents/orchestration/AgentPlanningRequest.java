@@ -35,7 +35,14 @@ record AgentPlanningRequest(
 
     record PlanEnhancementContext(com.chatchat.common.kernel.KernelDataScope scope, String model,
                                   java.util.function.LongSupplier remainingTimeMs,
-                                  java.util.function.BooleanSupplier cancelled) {}
+                                  java.util.function.BooleanSupplier cancelled,
+                                  java.util.function.Consumer<Map<String, Object>> progress) {
+        PlanEnhancementContext(com.chatchat.common.kernel.KernelDataScope scope, String model,
+                               java.util.function.LongSupplier remainingTimeMs,
+                               java.util.function.BooleanSupplier cancelled) {
+            this(scope, model, remainingTimeMs, cancelled, ignored -> {});
+        }
+    }
 
     AgentPlanningRequest {
         availableTools = immutableList(availableTools);

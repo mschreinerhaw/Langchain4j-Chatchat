@@ -14,25 +14,6 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ProblemAnalysisPlannerTest {
-    @Test @SuppressWarnings("unchecked") void exactLabelsAreRecoveredWithoutAcceptingAmbiguousOrDuplicateOutput() throws Exception {
-        var planner=new ProblemAnalysisPlanner(mock(ChatModel.class),mock(ConfigurableChatModelFactory.class),new ObjectMapper(),mock(ObjectProvider.class));
-        assertThat(planner.decodeClassification("  DATA_ANALYSIS  ")).isEqualTo(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS);
-        assertThat(planner.decodeClassification("```json\n{\"taskType\":\"QA\"}\n```")).isEqualTo(ProblemAnalysisPlan.TaskType.QA);
-        assertThatThrownBy(()->planner.decodeClassification("{\"taskType\":\"QA\",\"taskType\":\"DATA_ANALYSIS\"}"))
-            .isInstanceOf(java.io.IOException.class);
-        assertThatThrownBy(()->planner.decodeClassification("QA or DATA_ANALYSIS")).isInstanceOf(java.io.IOException.class);
-    }
-    @Test @SuppressWarnings("unchecked") void classificationDoesNotRepeatExecutionDescriptionsOrSchemas() {
-        var model=mock(ChatModel.class);when(model.chat(anyString())).thenReturn("{\"taskType\":\"DATA_ANALYSIS\"}");
-        var planner=new ProblemAnalysisPlanner(model,mock(ConfigurableChatModelFactory.class),new ObjectMapper(),mock(ObjectProvider.class));
-        String question="Analyze the current authorized records for 070200046604";
-        assertThat(planner.classify(InteractionRequest.builder().query(question).build(),InteractionContext.builder().build(),
-            mock(SkillDefinition.class),List.of(java.util.Map.of("tool","authorized_template_query","data_type","TEMPLATE_QUERY",
-                "description","LONG_EXECUTION_HANDBOOK".repeat(2000),"inputSchema",java.util.Map.of("secretPlaceholder","not needed for classification")))).taskType())
-            .isEqualTo(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS);
-        verify(model).chat(argThat((String prompt)->prompt.contains(question)&&prompt.contains("authorized_template_query")
-            &&prompt.contains("TEMPLATE_QUERY")&&!prompt.contains("LONG_EXECUTION_HANDBOOK")&&!prompt.contains("secretPlaceholder")));
-    }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
     @SuppressWarnings("unchecked") void readyPlanDoesNotFailForAnUnusedNullOrOmittedClarification(boolean omitted) {
@@ -111,61 +92,31 @@ class ProblemAnalysisPlannerTest {
                 mock(SkillDefinition.class),List.of(),List.of(file)).status()).isEqualTo(ProblemAnalysisPlan.Status.PLANNING_FAILED);
         }
     }
-    @Test @SuppressWarnings("unchecked") void classificationReplyBudgetIsConfigurableForTheSelectedModel() {
-        var model=mock(ChatModel.class);var factory=mock(ConfigurableChatModelFactory.class);
-        var agent=mock(SkillDefinition.class);when(agent.modelName()).thenReturn("registered-model");
-        when(factory.create("registered-model",null,4096)).thenReturn(model);
-        when(model.chat(anyString())).thenReturn("{\"taskType\":\"DATA_ANALYSIS\"}");
-        var planner=new ProblemAnalysisPlanner(mock(ChatModel.class),factory,new ObjectMapper(),mock(ObjectProvider.class));
-        planner.setClassificationMaxOutputTokens(4096);
-        assertThat(planner.classify(InteractionRequest.builder().query("analyze current observations").build(),
-            InteractionContext.builder().build(),agent,List.of()).taskType()).isEqualTo(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS);
-        verify(factory).create("registered-model",null,4096);
-    }
-    @Test @SuppressWarnings("unchecked") void maintainedWorkflowClassificationIsNotAnotherExecutionPlan() {
-        var model=mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn("{\"taskType\":\"DATA_ANALYSIS\"}");
-        var planner=new ProblemAnalysisPlanner(model,mock(ConfigurableChatModelFactory.class),new ObjectMapper(),mock(ObjectProvider.class));
-        var request=InteractionRequest.builder().query("inspect the current observations").build();
-        assertThat(planner.classify(request,InteractionContext.builder().build(),mock(SkillDefinition.class),List.of()).taskType())
-            .isEqualTo(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS);
-        verify(model).chat(argThat((String prompt)->prompt.contains("Do not plan tools") && !prompt.contains("\"tasks\"")));
-    }
 
-    @Test @SuppressWarnings("unchecked") void classificationUsesTheModelEvenWhenQuestionContainsAnalysisWords() {
-        var model=mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn("{\"taskType\":\"QA\"}");
-        var planner=new ProblemAnalysisPlanner(model,mock(ConfigurableChatModelFactory.class),new ObjectMapper(),mock(ObjectProvider.class));
-        assertThat(planner.classify(InteractionRequest.builder().query("Explain data analysis and statistics").build(),
-            InteractionContext.builder().build(),mock(SkillDefinition.class),List.of()).taskType()).isEqualTo(ProblemAnalysisPlan.TaskType.QA);
-    }
-
-    @Test @SuppressWarnings("unchecked") void malformedClassificationHasNoKeywordFallback() {
-        var model=mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn("DATA_ANALYSIS or QA");
-        var planner=new ProblemAnalysisPlanner(model,mock(ConfigurableChatModelFactory.class),new ObjectMapper(),mock(ObjectProvider.class));
-        assertThat(planner.classify(InteractionRequest.builder().query("analyze current data").build(),
-            InteractionContext.builder().build(),mock(SkillDefinition.class),List.of()).taskType()).isNull();
-    }
-
-    @Test @SuppressWarnings("unchecked") void unpublishedModelFailureHasASeparateReasonAndNeverCallsTheProvider() {
-        var resolver=mock(com.chatchat.agents.orchestration.model.AgentChatModelResolver.class);
-        var direct=mock(com.chatchat.agents.orchestration.model.DirectModelInvocation.class);
-        var publisher=mock(com.chatchat.agents.runtime.event.AgentRunEventPublisher.class);
-        ObjectProvider<com.chatchat.agents.runtime.event.AgentRunEventPublisher> providers=mock(ObjectProvider.class);
-        when(providers.orderedStream()).thenAnswer(ignored->java.util.stream.Stream.of(publisher));
+    @Test @SuppressWarnings("unchecked") void unpublishedMixedInputModelFailsWithoutCallingTheProvider() {
+        var resolver = mock(com.chatchat.agents.orchestration.model.AgentChatModelResolver.class);
+        var direct = mock(com.chatchat.agents.orchestration.model.DirectModelInvocation.class);
+        var fallback = mock(ChatModel.class);
+        var factory = mock(ConfigurableChatModelFactory.class);
+        var publisher = mock(com.chatchat.agents.runtime.event.AgentRunEventPublisher.class);
+        ObjectProvider<com.chatchat.agents.runtime.event.AgentRunEventPublisher> providers = mock(ObjectProvider.class);
+        when(providers.orderedStream()).thenAnswer(ignored -> java.util.stream.Stream.of(publisher));
         when(resolver.resolveChatModel("unpublished-model")).thenThrow(new IllegalArgumentException("missing publication"));
-        var planner=new ProblemAnalysisPlanner(mock(ChatModel.class),mock(ConfigurableChatModelFactory.class),
-            new ObjectMapper(),providers);
-        planner.setDirectModels(direct,resolver);
-        var result=planner.classify(InteractionRequest.builder().query("Inspect the permitted data")
+        var planner = new ProblemAnalysisPlanner(fallback, factory, new ObjectMapper(), providers);
+        planner.setDirectModels(direct, resolver);
+        var request = InteractionRequest.builder().query("Compare the attachment with authorized data")
             .modelName("unpublished-model").tenantId("tenant").userId("user")
-            .toolInput(Map.of("__agentRunId","run")).build(),InteractionContext.builder().build(),null,List.of());
-        assertThat(result.taskType()).isNull();
-        assertThat(result.failureReason()).isEqualTo("CLASSIFICATION_MODEL_CONFIGURATION_INVALID");
-        verifyNoInteractions(direct);
-        verify(publisher).publish(argThat(event->event.payload().toString().contains("CLASSIFICATION_MODEL_CONFIGURATION_INVALID")));
+            .toolInput(Map.of("__agentRunId", "run")).build();
+        var input = new ProblemAnalysisPlan.FileInput("sample.csv", "user-asset:" + "a".repeat(64) + ":" + "b".repeat(64),
+            "text/csv", 123, "b".repeat(64));
+
+        var result = planner.analyzeFiles(request, InteractionContext.builder().build(), null, List.of(), List.of(input));
+
+        assertThat(result.status()).isEqualTo(ProblemAnalysisPlan.Status.PLANNING_FAILED);
+        verifyNoInteractions(direct, fallback, factory);
+        verify(publisher).publish(argThat(event -> "PLANNING_FAILED".equals(event.payload().get("status"))));
     }
+
     @Test @SuppressWarnings("unchecked") void publishesFailedObservationWhenModelFails() {
         var model = mock(ChatModel.class);
         when(model.chat(anyString())).thenThrow(new IllegalStateException("model unavailable"));

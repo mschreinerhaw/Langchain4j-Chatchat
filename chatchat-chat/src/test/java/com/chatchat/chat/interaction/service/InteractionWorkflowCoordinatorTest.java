@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class InteractionWorkflowCoordinatorTest {
-    @Test void compiledRequiredWorkflowDoesNotCallTheClassifier() {
+    @Test void compiledRequiredWorkflowStartsNativeWithDeterministicTaskType() {
         var policy = mock(AgentToolPolicyResolver.class);
         var planner = mock(ProblemAnalysisPlanner.class);
         var direct = mock(DirectAnswerWorkflow.class);
@@ -70,7 +70,8 @@ class InteractionWorkflowCoordinatorTest {
         });
         new InteractionWorkflowCoordinator(policy,planner,direct,null).execute(request,context,agent,governed);
         verify(governed,times(1)).execute(any(),eq(plan));verify(direct,never()).execute(any(),any(),any());
-        verify(planner,never()).classify(any(),any(),any(),anyList());
+        verify(planner).analyzeFiles(eq(request),eq(context),eq(agent),anyList(),eq(files));
+        verifyNoMoreInteractions(planner);
     }
     @Test void governedQuestionStartsNativeWithoutJavaIntentClassification() {
         var policy = mock(AgentToolPolicyResolver.class);

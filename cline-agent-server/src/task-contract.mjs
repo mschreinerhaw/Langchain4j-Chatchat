@@ -39,11 +39,11 @@ export function restrictPlanningModelTools(contract,request){
  if(typeof request.tool_choice==='object'&&request.tool_choice!==null&&!allowed.has(functionName(request.tool_choice)))
   request.tool_choice='auto';
 }
-export function compactPlanningReadHistory(request){
+export function compactPlanningReadHistory(request,draftExists){
  if(!Array.isArray(request.messages))return;
  const frozenInput='input/data/0/planning-context.json';
  const inWorkspace=(actual,expected)=>actual===expected||actual==='/workspace/'+expected;
- const reads=new Set();
+ const reads=new Map();
  let draftWrite=-1;
  for(const [index,message] of request.messages.entries()){
   if(message.role!=='assistant')continue;
@@ -52,17 +52,33 @@ export function compactPlanningReadHistory(request){
    if(name!=='editor'&&name!=='read_files')continue;
    let args;
    try{args=JSON.parse(call.function.arguments);}catch{continue;}
-   if(name==='editor'&&inWorkspace(args?.path,interpretationPlanArtifact.path))draftWrite=index;
-   if(name==='read_files'&&args?.files?.length===1&&inWorkspace(args.files[0]?.path,frozenInput))reads.add(call.id);
+   if(draftExists&&name==='editor'&&inWorkspace(args?.path,interpretationPlanArtifact.path))draftWrite=index;
+   if(name==='read_files'&&args?.files?.length===1&&inWorkspace(args.files[0]?.path,frozenInput)){
+    const {start_line,end_line}=args.files[0];
+    reads.set(call.id,JSON.stringify([start_line,end_line]));
+   }
   }
  }
- if(draftWrite<0)return;
- request.messages=request.messages.map((message,index)=>index<draftWrite&&message.role==='tool'
-   &&reads.has(message.tool_call_id)&&typeof message.content==='string'&&message.content.length>4096
-  ?{...message,content:'The frozen planning context was read before the current plan draft was written. '
-    +'Its immutable contents remain available at '+frozenInput+'. Use the draft and editor receipt to submit. '
-    +'Read the frozen input again if a Runtime validation issue requires it.'}
-  :message);
+ const latestByRange=new Map();
+ for(let index=request.messages.length-1;index>=0;index--){
+  const message=request.messages[index];
+  if(message.role!=='tool')continue;
+  const range=reads.get(message.tool_call_id);
+  if(range===undefined)continue;
+  const parts=Array.isArray(message.content);
+  const value=parts&&message.content.every(part=>part.type==='text'&&typeof part.text==='string')
+   ?message.content.map(part=>part.text).join('\n'):message.content;
+  if(typeof value!=='string'||value.length<=4096)continue;
+  const later=latestByRange.get(range);
+  if(later===undefined)latestByRange.set(range,value);
+  const superseded=index<draftWrite;
+  if(!superseded&&later!==value)continue;
+  const summary=superseded?'The frozen planning context was read before the current plan draft was written. '
+   +'Its immutable contents remain available at '+frozenInput+'. Use the draft and editor receipt to submit. '
+   +'Read the frozen input again if a Runtime validation issue requires it.'
+   :'The same frozen planning input read is included in a more recent tool result.';
+  request.messages[index]={...message,content:parts?[{type:'text',text:summary}]:summary};
+ }
 }
 export function matchesPlanningSubmission(submission,session,events){
  const context=submission?.nativeContext;

@@ -15,15 +15,23 @@ test('planning compacts earlier frozen reads while preserving the draft and curr
  const edit=call('edit','editor',{path:'/workspace/output/interpretation_plan.json',new_text:'plan contents'});
  const receipt={role:'tool',tool_call_id:'edit',content:'saved'};
  const newerRead=call('new-read','read_files',{files:[{path}]});
- const newResult=result('new-read');
+ const newResult={...result('new-read'),content:'Current repair input. '+source};
  const request={messages:[oldRead,result('read'),edit,receipt,newerRead,newResult]};
- compactPlanningReadHistory(request);
+ compactPlanningReadHistory(request,true);
  assert.match(request.messages[1].content,/immutable contents remain available/);
  assert.equal(request.messages[1].tool_call_id,'read');
  assert.deepEqual(request.messages.slice(2),[edit,receipt,newerRead,newResult]);
  const beforeWrite={messages:[oldRead,result('read')]};
- compactPlanningReadHistory(beforeWrite);
+ compactPlanningReadHistory(beforeWrite,false);
  assert.equal(beforeWrite.messages[1].content,source);
+ const repeat={messages:[oldRead,result('read'),newerRead,result('new-read')]};
+ compactPlanningReadHistory(repeat,false);
+ assert.match(repeat.messages[1].content,/more recent/);
+ assert.equal(repeat.messages[3].content,source);
+ const otherRange=call('other','read_files',{files:[{path,start_line:3,end_line:5}]});
+ const ranges={messages:[oldRead,result('read'),otherRange,result('other')]};
+ compactPlanningReadHistory(ranges,false);
+ assert.equal(ranges.messages[1].content,source);
 });
 
 test('a planning submission requires a current authenticated Native tool event',()=>{

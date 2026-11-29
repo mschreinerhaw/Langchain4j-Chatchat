@@ -226,8 +226,8 @@ async function broker(r,path){
     }
     url=profile.baseUrl.replace('{sessionId}',r.contract.sessionId).replace(/\/$/,'')+req.url.slice('/model/v1'.length);headers={'Authorization':'Bearer '+profile.apiKey,'content-type':'application/json'};
     restrictPlanningModelTools(r.contract,requestBody);
-    if(planning&&existsSync(join(cfg.workerRoot,r.workerId,'workspace',interpretationPlanArtifact.path)))
-     compactPlanningReadHistory(requestBody);
+    if(planning)compactPlanningReadHistory(requestBody,
+     existsSync(join(cfg.workerRoot,r.workerId,'workspace',interpretationPlanArtifact.path)));
     applyPublishedModelLimit(requestBody,profile,req.url.endsWith('/responses'));
     applyPublishedReasoning(requestBody,profile,req.url.endsWith('/responses'));
     admitStudioModel(r,requestBody,req.url.endsWith('/responses'));

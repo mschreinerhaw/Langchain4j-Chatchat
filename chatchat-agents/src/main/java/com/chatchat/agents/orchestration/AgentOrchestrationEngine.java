@@ -1,5 +1,7 @@
 package com.chatchat.agents.orchestration;
 
+import com.chatchat.agents.orchestration.planning.InterpretationPlanEnhancementPort;
+
 import com.chatchat.agents.orchestration.analysis.graph.InterpretationAnalysisGraph;
 
 import com.chatchat.agents.orchestration.analysis.context.ContextCompressionEnvelope;

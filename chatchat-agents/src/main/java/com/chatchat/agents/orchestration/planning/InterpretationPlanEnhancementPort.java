@@ -1,4 +1,4 @@
-package com.chatchat.agents.orchestration;
+package com.chatchat.agents.orchestration.planning;
 
 import com.chatchat.common.kernel.KernelDataScope;
 import com.fasterxml.jackson.databind.JsonNode;

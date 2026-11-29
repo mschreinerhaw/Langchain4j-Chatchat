@@ -1,6 +1,6 @@
 package com.chatchat.api.runtime.coding.nativecline;
 
-import com.chatchat.agents.orchestration.InterpretationPlanEnhancementPort;
+import com.chatchat.agents.orchestration.planning.InterpretationPlanEnhancementPort;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.evidence.*;

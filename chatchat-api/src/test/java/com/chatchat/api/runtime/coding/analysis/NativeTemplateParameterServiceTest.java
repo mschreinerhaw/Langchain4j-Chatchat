@@ -1,6 +1,7 @@
 package com.chatchat.api.runtime.coding.analysis;
 
 import com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort;
+import com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.Selection;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
@@ -18,6 +19,55 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeTemplateParameterServiceTest {
+    @Test void handsClineTheOriginalQuestionSeparatelyFromLongTemplateDescriptors() throws Exception {
+        var coding = mock(NativeCodingTasks.class);
+        var assets = mock(UserAssetService.class);
+        var json = new ObjectMapper();
+        var service = new NativeTemplateParameterService(coding, assets, new CodingInvocationContext(), json, "");
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        var captured = new LinkedHashMap<String, byte[]>();
+        String question = "Show current positions for portfolio 004271.";
+        when(coding.snapshot(eq(scope), anyString())).thenReturn(Optional.empty());
+        when(coding.taskIdentity(eq(scope), anyString())).thenReturn("task");
+        when(assets.store(any(), any(), eq("task"), eq("run"), anyString(), anyString(), anyString(), any(byte[].class)))
+            .thenAnswer(call -> {
+                String name = call.getArgument(5);
+                byte[] bytes = call.getArgument(7);
+                captured.put(name, bytes);
+                return file(name, bytes);
+            });
+        when(coding.submit(eq(scope), anyString(), anyList(), anyString(), eq("model"), anyList(), anyMap()))
+            .thenReturn(new NativeCodingTasks.Submitted("task", "run", null));
+        var argument = Map.of("value", "004271", "source", "user_query", "evidence", Map.of("quote", "004271"));
+        var proposal = Map.<String, Object>of(
+            "protocol_version", "template_parameter_protocol_v2", "template_id", "portfolio-template",
+            "arguments", Map.of("portfolio", argument), "unresolved_parameters", List.of("asOf"));
+        byte[] result = json.writeValueAsBytes(Map.of("parameterProtocols", List.of(proposal)));
+        when(coding.await(eq(scope), eq("task"), any())).thenReturn(Map.of(
+            "status", "COMPLETED", "artifacts", List.of(file("template-parameters.json", result))));
+        when(assets.readTask(scope, "task", "template-parameters.json")).thenReturn(result);
+        var template = Map.<String, Object>of("templateId", "portfolio-template",
+            "description", "Long published catalog metadata. ".repeat(150));
+
+        assertThat(service.propose(scope, "model", 7, question, List.of(template),
+            Selection.ALL_PUBLISHED, () -> false)).containsExactly(proposal);
+
+        var questionPayload = json.readTree(captured.get("user-question.json"));
+        assertThat(questionPayload.path("question").asText()).isEqualTo(question);
+        byte[] templateBytes = captured.get("template-input.json");
+        assertThat(templateBytes).hasSizeGreaterThan(2400);
+        var templatePayload = json.readTree(templateBytes);
+        assertThat(templatePayload.has("question")).isFalse();
+        assertThat(templatePayload.path("templates").get(0).path("templateId").asText()).isEqualTo("portfolio-template");
+        verify(coding).submit(eq(scope), startsWith("template-parameter-extraction-question-file-v1-"),
+            eq(List.of("user-question.json", "template-input.json", "SKILL.md")),
+            argThat(instruction -> instruction.contains("first from input/data/0/user-question.json")
+                && instruction.contains("input/data/1/template-input.json")
+                && instruction.contains("input/data/2/SKILL.md")
+                && !instruction.contains(question)),
+            eq("model"), eq(List.of("RESULT")), anyMap());
+    }
+
     @Test void deliversTheWholeCatalogAsTypeGroupedFilesInOneNativeTask() throws Exception {
         var coding = mock(NativeCodingTasks.class);
         var assets = mock(UserAssetService.class);

@@ -16,6 +16,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -33,6 +34,7 @@ import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.*;
 public final class NativeTemplateParameterService implements ClineTemplateParameterPort, ClineDiscoveryPort {
     private static final int MAX_BYTES = 96 * 1024;
     private static final String PARAMETER_SKILL = "template-parameter-extraction";
+    private static final String PARAMETER_QUESTION = "user-question.json";
     private static final String PARAMETER_INPUT = "template-input.json";
     private static final String PARAMETER_RESULT = "template-parameters.json";
     private final NativeCodingTasks coding;
@@ -60,15 +62,10 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
     @Override
     public List<Map<String, Object>> propose(KernelDataScope scope, String modelName, int discoveryStepId,
             String query, List<Map<String, Object>> templates, Selection selection, BooleanSupplier cancelled) {
-        var enriched=templates.stream().map(template->{
-            var schema=json.convertValue(template.get("parameterSchema"),new TypeReference<Map<String,Object>>(){});
-            var literal=TemplateInvocationBridge.literalQueryArguments(query,schema==null?Map.of():schema);
-            if(literal.isEmpty())return template;
-            var descriptor=new java.util.LinkedHashMap<>(template);
-            descriptor.put("verifiedUserArguments",literal);
-            return Map.copyOf(descriptor);
-        }).toList();
-        var input=Map.<String,Object>of("question",query,"templates",enriched,"selection",selection.name());
+        var input = new LinkedHashMap<String, Object>();
+        input.put("question", query);
+        input.put("selection", selection.name());
+        input.put("templates", templates);
         var result = runProposal(scope, modelName, discoveryStepId, PARAMETER_SKILL,
             PARAMETER_INPUT, PARAMETER_RESULT, input, cancelled);
         return protocols(result, templates, selection);
@@ -93,12 +90,14 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
             scope.conversationId(), scope.runId(), scope.environment(), Map.of());
         return identity.as(ownerScope, Set.of(READ, SUBMIT, STOP), () -> {
             try {
+                boolean parameters = PARAMETER_SKILL.equals(skillName);
                 byte[] descriptors = json.writeValueAsBytes(inputData);
                 boolean catalog = "CONFIRM_ASSETS".equals(inputData.get("stage"))
                     && inputData.get("catalogVersion") instanceof String;
                 if (catalog && descriptors.length > 4 * 1024 * 1024) throw new ClineDiscoveryPort.CatalogLimitException();
                 if (!catalog && descriptors.length > MAX_BYTES) throw new IllegalArgumentException("Parameter task input too large");
-                String requestId = skillName + "-" + stepId + "-" + UserAssetService.hash(descriptors);
+                String requestId = skillName + (parameters ? "-question-file-v1-" : "-")
+                    + stepId + "-" + UserAssetService.hash(descriptors);
                 var existing = coding.snapshot(ownerScope, requestId);
                 String task = coding.taskIdentity(ownerScope, requestId);
                 if (existing.isEmpty()) {
@@ -111,13 +110,29 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                     if (catalog) {
                         descriptors = publishCatalog(ownerScope, task, requestId, inputData, files);
                     }
+                    String instruction;
+                    if (parameters) {
+                        var templateInput = new LinkedHashMap<>(inputData);
+                        var question = templateInput.remove("question");
+                        var questionFile = assets.store(owner, UserAssetService.Kind.CONTEXT, task, scope.runId(),
+                            requestId + ":question", PARAMETER_QUESTION, "application/json",
+                            json.writeValueAsBytes(Map.of("question", question)));
+                        files.add(questionFile.id());
+                        descriptors = json.writeValueAsBytes(templateInput);
+                        instruction = "Read the original user question first from input/data/0/" + PARAMETER_QUESTION
+                            + ". Then follow input/data/2/SKILL.md and use the descriptors in input/data/1/" + inputName
+                            + ". If a preview is truncated, read the missing text from the relevant file before deciding"
+                            + " which parameters are unresolved."
+                            + temporalReference(skillName, question)
+                            + " Deliver only the skill's RESULT.";
+                    } else {
+                        instruction = "Read the supplied SKILL.md and " + inputName
+                            + ". Follow the skill and deliver only its RESULT.";
+                    }
                     var input = assets.store(owner, UserAssetService.Kind.CONTEXT, task, scope.runId(),
                         requestId + ":input", inputName, "application/json", descriptors);
                     var guide = assets.store(owner, UserAssetService.Kind.CONTEXT, task, scope.runId(),
                         requestId + ":skill", "SKILL.md", "text/markdown", skill);
-                    String instruction = "Read the supplied SKILL.md and " + inputName + "."
-                        + temporalReference(skillName, inputData.get("question"))
-                        + " Follow the skill and deliver only its RESULT.";
                     files.add(input.id());
                     files.add(guide.id());
                     task = coding.submit(ownerScope, requestId, files, instruction,

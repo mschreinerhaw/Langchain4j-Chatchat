@@ -62,9 +62,10 @@ class LightCodingMonitorControlTest {
         var output=mock(CodingTaskContract.OutputContract.class);
         when(output.resultFormat()).thenReturn(CodingTaskContract.ResultFormat.WORKSPACE_FILES);
         when(contract.outputContract()).thenReturn(output);
-        when(contract.objective()).thenReturn(new CodingTaskContract.Objective("Analyze",List.of("RESULT"),List.of()));
+        when(contract.objective()).thenReturn(new CodingTaskContract.Objective("Analyze",List.of("RESULT"),List.of("criterion")));
         when(tasks.contract(any(),eq("task"))).thenReturn(contract);
-        when(tasks.get(owner,"task")).thenReturn(outcome(CodingTaskOutcome.Status.FAILED));
+        var failed=outcome(CodingTaskOutcome.Status.FAILED);
+        when(tasks.get(owner,"task")).thenReturn(failed);
         var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
         when(tasks.nativeTelemetry(owner,"task","model")).thenReturn(List.of(mapper.readTree(
             "{\"status\":\"FAILED\",\"httpStatus\":400,\"providerRequestId\":\"provider-id\"}")));

@@ -85,6 +85,11 @@ async function loadDetail(){
  if(result.workflow)$('overview').append(facts([['Workflow ID',result.workflowId||result.workflow.workflowId],['Temporal',result.workflow.workflowStatus||result.workflow.availability],['Node',result.nodeId||'QUEUED'],['Execution Epoch',result.executionEpoch||'--']]));
  if(!candidate&&!terminalStatuses.has(out.status)){const stop=text('button',stopPending(out)?'\u91cd\u8bd5\u505c\u6b62':'\u505c\u6b62\u4efb\u52a1','danger');stop.disabled=stopBusy;stop.onclick=()=>stopTasks([result]);$('overview').append(stop);}
  if(candidate&&typeof out.fixtureValidationPassed==='boolean')$('overview').append(facts([['Independent fixture verification',out.fixtureValidationPassed?'PASSED':'FAILED']]));
+ const failure=out.status==='FAILED'&&failedModelReceipts(result.modelReceipts).at(-1);
+ if(failure)$('overview').append(text('p','模型调用失败：'+modelErrorDetail(failure),'error'));
+ const original=failure?.providerErrorMessage?failure:receiptRows(result.clineModelErrors)[0];
+ const originalText=originalErrorText(original);
+ if(out.status==='FAILED'&&originalText)$('overview').append(text('pre',originalText,'error'));
  renderModels(result.modelReceipts,result.requestedReasoningEffort);renderExecutions(result.executions);renderRepairs();
 }
 async function loadEvents(after=0){const data=await request(route('/events')+'?afterSequence='+after+'&limit=128');mergeEvents(data.events);}
@@ -120,28 +125,43 @@ function startStream(){
 function scheduleDetail(){if(refreshTimer)return;refreshTimer=setTimeout(async()=>{refreshTimer=null;try{await loadDetail();}catch(error){notice(error.message);}},1000);}
 function receiptRows(value){if(Array.isArray(value))return value;return value&&typeof value==='object'?Object.values(value).filter(row=>row&&typeof row==='object'):[];}
 const reasoningLabels={off:'\u5173\u95ed',auto:'\u81ea\u52a8',none:'\u5173\u95ed',minimal:'\u6781\u7b80',low:'\u4f4e',medium:'\u4e2d',high:'\u9ad8',xhigh:'\u6781\u9ad8',max:'max',no_think:'no_think'};
-const modelTransportErrors={UPSTREAM_TIMEOUT:'上游连接或响应超时',UPSTREAM_DNS_FAILURE:'上游地址解析失败',
- UPSTREAM_TLS_FAILURE:'上游 TLS 握手失败',UPSTREAM_CONNECTION_FAILURE:'上游连接失败',
- UPSTREAM_RESPONSE_STREAM_INTERRUPTED:'上游响应流中断',
- UPSTREAM_TRANSPORT_FAILURE:'上游传输失败',UPSTREAM_ABORTED:'请求已中止',UPSTREAM_STREAM_ERROR:'上游返回流式错误',
- RUNTIME_DEADLINE_EXCEEDED:'Runtime 截止时间已到',RUNTIME_TASK_STOPPED:'Runtime 已停止本次执行',
- CORE_DISCONNECTED:'Cline 连接已关闭',GATEWAY_RUNTIME_DEADLINE_EXCEEDED:'Runtime 截止时间已到',
- GATEWAY_UPSTREAM_PROTOCOL_ERROR:'Gateway 检测到上游流协议错误',GATEWAY_UPSTREAM_ERROR_EVENT:'Gateway 收到上游错误事件',
- GATEWAY_CONCURRENCY_LIMIT:'Gateway 并发额度已用完'};
+function modelErrorDetail(row){
+ const http=Number.isInteger(row.httpStatus)&&row.httpStatus>=400?`HTTP ${row.httpStatus}`:
+  row.httpStatus===null?'未收到上游 HTTP 响应':'';
+ return [http,...new Set([row.providerErrorCode??row.errorCode,row.providerErrorType].filter(value=>value!=null&&value!==''))]
+  .filter(value=>value!=null&&value!=='').join(' · ')||'未记录状态码或错误码';
+}
+function originalErrorText(row){
+ const message=row?.providerErrorMessage??row?.message;
+ return message?(message+(row.providerErrorMessageTruncated||row.messageTruncated?'\n[消息已截断]':'')):'';
+}
+function distinctModelReceipts(value){
+ const unique=new Map();
+ for(const row of receiptRows(value)){
+  const id=row.requestId||[row.attemptId,row.operationId].join(':');
+  unique.set(id,row);
+ }
+ return [...unique.values()];
+}
+function failedModelReceipts(value){
+ return distinctModelReceipts(value).filter(row=>(row.status||row.state)==='FAILED'||row.httpStatus>=400)
+  .sort((left,right)=>String(left.finishedAt||left.startedAt||'').localeCompare(String(right.finishedAt||right.startedAt||'')));
+}
 const reasoningUnknown='\u672a\u8bb0\u5f55';
 function renderModels(value,taskReasoning){
- const unique=new Map();for(const row of receiptRows(value)){const id=row.requestId||[row.attemptId,row.operationId].join(':');unique.set(id,row);}const rows=[...unique.values()];$('model-rows').replaceChildren();
+ const rows=distinctModelReceipts(value);$('model-rows').replaceChildren();
  function aggregate(field){let sum=0,unknown=0;for(const row of rows){const value=row.usage?.[field];if(typeof value==='number'&&Number.isFinite(value))sum+=value;else unknown++;}return unknown?`${sum.toLocaleString()} 已确认 · ${unknown} 次未提供`:number(sum);}
  $('usage').replaceChildren(facts([['实际模型请求',number(rows.length)],['输入 Token',rows.length?aggregate('inputTokens'):'未提供'],['输出 Token',rows.length?aggregate('outputTokens'):'未提供'],['累计请求耗时',rows.length&&rows.every(row=>typeof (row.durationMs??row.durationMillis)==='number')?duration(rows.reduce((sum,row)=>sum+(row.durationMs??row.durationMillis),0)):'未提供']]));
  $('usage').append(facts([['\u4efb\u52a1\u601d\u8003\u5f3a\u5ea6',reasoningLabels[taskReasoning]||reasoningUnknown]]));
  for(const row of rows){const usage=row.usage||{},tr=document.createElement('tr'),model=document.createElement('td');model.append(text('span',row.providerModel||row.model||row.selectedModel||'未提供'),text('small',row.requestId||row.operationId));
   if(row.gatewayRequestId)model.append(text('small','Gateway '+row.gatewayRequestId));
+  if(row.providerRequestId)model.append(text('small','上游请求 ID '+row.providerRequestId));
   if(row.modelAttemptId)model.append(text('small',row.modelAttemptId));
   const total=usage.totalTokens??(typeof usage.inputTokens==='number'&&typeof usage.outputTokens==='number'?usage.inputTokens+usage.outputTokens:null);
   const state=row.status||row.state||'STARTED',status=text('td',state);
   if(state==='FAILED'){
-   const detail=modelTransportErrors[row.errorCode]||(typeof row.httpStatus==='number'?`HTTP ${row.httpStatus}`:row.httpStatus===null?'未收到上游 HTTP 响应':'');
-   if(detail)status.append(text('small',detail));
+   status.append(text('small',modelErrorDetail(row)));
+   const original=originalErrorText(row);if(original)status.append(text('pre',original,'error'));
    const timing=row.responseTiming;
    if(timing && typeof timing.headersMs==='number'){
     status.append(text('small',`响应头 ${duration(timing.headersMs)}`));
@@ -156,10 +176,26 @@ function renderModels(value,taskReasoning){
 function renderExecutions(value){$('executions').replaceChildren();for(const row of receiptRows(value)){const box=document.createElement('details');box.append(text('summary',row.command||row.executionId||row.toolCallId||'执行回执'),text('pre',JSON.stringify(row,null,2)));for(const output of Array.isArray(row.output)?row.output:row.output?[row.output]:[]){if(output.query)box.append(text('h4','Command'),text('pre',output.query));if(output.result)box.append(text('h4','Native command output'),text('pre',output.result));}if(row.detailAssetId)box.append(detailButton(row.detailAssetId,'查看原始命令回执'));for(const stream of ['stdout','stderr'])if(row[stream+'AssetId'])box.append(detailButton(row[stream+'AssetId'],stream));for(const source of row.sourceSnapshots||[])if(source.assetId)box.append(detailButton(source.assetId,source.path));if(row.exceptionSummary)box.append(text('p',row.exceptionSummary,'error'));$('executions').append(box);}if(!$('executions').children.length)$('executions').append(text('p','尚无已记录的执行回执；源码按产物清单按需读取。'));}
 function renderRepairs(){
  if(!selected)return;$('repairs').replaceChildren();const errors=[...events.values()].filter(row=>row.type==='ERROR_OCCURRED');
+ const modelErrors=failedModelReceipts(selected.modelReceipts);
+ for(const row of modelErrors){
+  const box=document.createElement('article');
+  box.append(text('p',`模型调用失败 · ${row.providerModel||row.model||row.selectedModel||'未提供'} · ${modelErrorDetail(row)}`,'error'));
+  box.append(facts([['发生时间',date(row.finishedAt||row.startedAt)],['请求 ID',row.requestId||row.operationId],
+   ['上游请求 ID',row.providerRequestId],['Gateway 请求 ID',row.gatewayRequestId],['Cline Session',row.sessionId]]));
+  const original=originalErrorText(row);if(original)box.append(text('pre',original,'error'));
+  $('repairs').append(box);
+ }
+ const clineErrors=receiptRows(selected.clineModelErrors);
+ for(const row of clineErrors){
+  const box=document.createElement('article');
+  box.append(text('p','Cline 原始错误','error'),text('pre',originalErrorText(row),'error'),
+   facts([['原始错误码',row.code],['发生时间',date(row.occurredAt)],['Cline Session',row.sessionId],['事件序号',row.sequence]]));
+  $('repairs').append(box);
+ }
  for(const error of errors){const box=document.createElement('article');box.append(text('p',error.errorSummary||error.summary,'error'));if(error.detailAssetId)box.append(detailButton(error.detailAssetId,'查看完整异常与对应执行'));$('repairs').append(box);}
  const repairs=receiptRows(selected.repairs).filter(row=>row.verified===true&&row.failureEventId&&row.editEventId&&row.executionEventId);
  for(const repair of repairs){const box=document.createElement('article');box.append(text('p',repair.exceptionSummary||'异常后修改源码并重跑'),text('pre',JSON.stringify(repair,null,2)));for(const [key,label] of [['failureStdoutAssetId','异常 stdout'],['failureStderrAssetId','异常 stderr'],['rerunStdoutAssetId','重跑输出']])if(repair[key])box.append(detailButton(repair[key],label));$('repairs').append(box);}
- if(!errors.length&&!repairs.length)$('repairs').append(text('p','暂无已记录的异常或修复证据。'));else if(!repairs.length)$('repairs').append(text('p','尚未建立经核验的失败—修改—再次执行关联。'));
+ if(!errors.length&&!repairs.length&&!modelErrors.length&&!clineErrors.length)$('repairs').append(text('p','暂无已记录的异常或修复证据。'));else if(!repairs.length)$('repairs').append(text('p','尚未建立经核验的失败—修改—再次执行关联。'));
 }
 async function loadFiles(){
  if(!selected)return;const key=selected.runId+'\0'+selected.taskId,result=await request(route('/artifacts'));if(!selected||key!==selected.runId+'\0'+selected.taskId)return;

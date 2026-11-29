@@ -235,6 +235,7 @@ async function broker(r,path){
      }
     }
     if(modelProfile)observation=modelReceipt({model:modelProfile.model,request,body:requestBody,requestId,
+      secrets:[modelProfile.apiKey,r.apiToken,r.brokerToken],
       reasoning:{...r.analysisTurn,requestedReasoningEffort:modelProfile.requestedReasoningEffort,reasoningEffort:modelProfile.requestedReasoningEffort===undefined?modelProfile.reasoningEffort:modelProfile.reasoningEffort??'off',
        modelAttemptId:r.contract.modelAttemptId},
       emit:(type,payload)=>{

@@ -31,6 +31,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RequestMapping("/api/v1/coding-monitor")
 @ConditionalOnProperty(prefix="chatchat.coding",name="enabled",havingValue="true")
 public final class LightCodingMonitorController {
+    private static final com.fasterxml.jackson.databind.ObjectMapper ERROR_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private final DurableCodingTaskService tasks;private final CodingInvocationContext identity;
     private final CodingMonitorProjection projection;private final EnterpriseAdminService accounts;
     private final ObjectProvider<ClineModelReceiptStore> models;private final ObjectProvider<CodingExecutionFeedbackService> executions;
@@ -82,7 +83,15 @@ public final class LightCodingMonitorController {
                 result.put(field,binding.hasNonNull(field)?binding.path(field).asText():null);
             boolean nativeTask=com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.supports(contract);
             if(nativeTask&&scheduler!=null)result.put("workflow",scheduler.status(scope,taskId));
-            if(nativeTask)result.put("modelReceipts",tasks.nativeTelemetry(scope,taskId,"model"));
+            if(nativeTask){
+                var receipts=tasks.nativeTelemetry(scope,taskId,"model");
+                result.put("modelReceipts",receipts);
+                boolean missingDetails=receipts.stream().anyMatch(row->"FAILED".equals(row.path("status").asText())
+                    &&!row.hasNonNull("providerErrorMessage"));
+                if(missingDetails||(outcome.status()==CodingTaskOutcome.Status.FAILED
+                        &&receipts.stream().noneMatch(row->row.hasNonNull("providerErrorMessage"))))
+                    result.put("clineModelErrors",archivedClineErrors(scope,taskId));
+            }
             else{
                 var store=models.getIfAvailable();var receipts=new ArrayList<CodingModelCallTelemetry>();
                 if(store!=null)for(var op:tasks.startedModelOperations(scope,taskId))store.telemetry(contract,op.operationId(),op.fencingToken()).ifPresent(receipts::add);
@@ -93,6 +102,35 @@ public final class LightCodingMonitorController {
             result.put("repairs",nativeTask?tasks.nativeTelemetry(scope,taskId,"repair"):List.of());
             result.put("readOnly",false);result.put("canStop",!outcome.status().terminal());return ApiResponse.success(result);
         });
+    }
+    private List<Map<String,Object>> archivedClineErrors(KernelDataScope scope,String task){
+        var service=assets.getIfAvailable();
+        if(service==null)return List.of();
+        var errors=new ArrayList<Map<String,Object>>();
+        for(var event:projection.recentClineErrors(scope,task)){
+            if(!(event.get("detailAssetId") instanceof String assetId))continue;
+            try{
+                var file=service.get(UserAssetService.Owner.of(scope),assetId);
+                if(!"LOG".equals(file.kind())||file.size()>64*1024)continue;
+                var document=ERROR_JSON.readTree(service.readTask(scope,task,assetId));
+                if(!"model.error".equals(document.path("eventType").asText()))continue;
+                var error=document.path("payload").path("error");
+                if(!error.path("message").isTextual())continue;
+                String message=CodingArtifactRedactor.redactModelError(error.path("message").asText());
+                var item=new LinkedHashMap<String,Object>();
+                item.put("message",message.substring(0,Math.min(2048,message.length())));
+                item.put("messageTruncated",message.length()>2048);
+                if(error.path("code").isIntegralNumber())item.put("code",error.path("code").numberValue());
+                else if(error.path("code").isTextual())
+                    item.put("code",CodingArtifactRedactor.redactModelError(error.path("code").asText()).codePoints()
+                        .limit(128).collect(StringBuilder::new,StringBuilder::appendCodePoint,StringBuilder::append).toString());
+                item.put("occurredAt",event.get("occurredAt"));
+                item.put("sessionId",event.get("sessionId"));
+                item.put("sequence",event.get("sequence"));
+                errors.add(item);
+            }catch(java.io.IOException|RuntimeException unavailable){/* An unavailable historical asset cannot block task details. */}
+        }
+        return List.copyOf(errors);
     }
     @PostMapping("/tasks/{runId}/{taskId}/cancel") public ApiResponse<?> cancel(HttpServletRequest request,
             @PathVariable("runId")String runId,@PathVariable("taskId")String taskId){

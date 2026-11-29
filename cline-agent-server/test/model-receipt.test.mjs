@@ -1,6 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {modelReceipt,modelTransportErrorCode,providerUsage} from '../src/model-receipt.mjs';
+test('keeps the provider message and case-sensitive code, redacting only sensitive values',()=>{
+ const events=[];
+ const receipt=modelReceipt({model:'model',request:'{}',secrets:['opaque-fixture-secret'],emit:(_t,p)=>events.push(p)});
+ const message='Provider refused access.\nSee https://example.test/help#billing.\nKey: opaque-fixture-secret';
+ const body=Buffer.from(JSON.stringify({error:{code:'UnknownVendor.Code',type:'CustomType',message}}));
+ receipt.observe(body.subarray(0,20));receipt.observe(body.subarray(20));
+ receipt.finish({httpStatus:400,providerRequestId:'upstream-id'});
+ const end=events.at(-1);
+ assert.equal(end.providerErrorCode,'UnknownVendor.Code');
+ assert.equal(end.providerErrorType,'CustomType');
+ assert.equal(end.providerErrorMessage,message.replace('opaque-fixture-secret','[REDACTED]'));
+ assert.equal(end.providerRequestId,'upstream-id');
+ assert.doesNotMatch(JSON.stringify(events),/opaque-fixture-secret/);
+});
+test('bounds error messages and leaves success receipts free of provider error details',()=>{
+ for(const status of [400,200]){
+  const events=[];
+  const receipt=modelReceipt({model:'model',request:'{}',emit:(_t,p)=>events.push(p)});
+  receipt.observe(Buffer.from(JSON.stringify({error:{code:123,message:'x'.repeat(2100)}})));
+  receipt.finish({httpStatus:status});
+  const end=events.at(-1);
+  if(status===400){
+   assert.equal(end.providerErrorCode,123);
+   assert.equal(end.providerErrorMessage.length,2048);
+   assert.equal(end.providerErrorMessageTruncated,true);
+  }else assert.equal(end.providerErrorMessage,undefined);
+ }
+});
 test('records a safe transport failure without claiming a provider HTTP response',()=>{
  const error=new TypeError('fetch failed',{cause:Object.assign(new Error('private endpoint'),{code:'UND_ERR_CONNECT_TIMEOUT'})});
  const events=[];

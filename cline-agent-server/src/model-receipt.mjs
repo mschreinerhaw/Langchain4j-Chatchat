@@ -1,6 +1,24 @@
 // Observation of real provider bytes only. No model policy, retries or estimates.
 import {createHash,randomUUID} from 'node:crypto';
 const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+function providerErrorDetails(document,secrets){
+ const error=document?.error??document?.response?.error??document;
+ const message=typeof error==='string'?error:error?.message;
+ const safe=value=>{
+  if(typeof value!=='string')return undefined;
+  for(const secret of secrets)if(typeof secret==='string'&&secret)value=value.split(secret).join('[REDACTED]');
+  return value.replace(/(\bBearer\s+)[\w.~+/-]+=*/gi,'$1[REDACTED]')
+   .replace(/(\b(?:api[_-]?key|authorization|password|secret|access[_-]?token|refresh[_-]?token)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s&,;]+)/gi,'$1[REDACTED]')
+   .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi,'$1[REDACTED]@')
+   .replace(/\bsk-[A-Za-z0-9_-]{8,}\b|\b\d{10,20}\b/g,'[REDACTED]');
+ };
+ const code=Number.isSafeInteger(error?.code)?error.code:safe(error?.code)?.slice(0,128);
+ const type=safe(error?.type)?.slice(0,128);
+ const detail=safe(message);
+ if(code==null&&!type&&!detail)return undefined;
+ return {providerErrorCode:code,providerErrorType:type,providerErrorMessage:detail?.slice(0,2048),
+  ...(detail?.length>2048?{providerErrorMessageTruncated:true}:{})};
+}
 export function providerUsage(raw){
  if(!raw||typeof raw!=='object')return null;
  const anthropic=Object.hasOwn(raw,'cache_read_input_tokens')||Object.hasOwn(raw,'cache_creation_input_tokens');
@@ -60,12 +78,12 @@ export function modelTransportErrorCode(error){
  return 'UPSTREAM_TRANSPORT_FAILURE';
 }
 
-export function modelReceipt({model,request,body,reasoning={},emit,now=Date.now,requestId=randomUUID()}){
+export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,now=Date.now,requestId=randomUUID()}){
  const started=now(),responseHash=createHash('sha256'),decoder=new TextDecoder();
  const requestSha256=createHash('sha256').update(request).digest('hex');
  let requestContext = null;
  try { requestContext = contextShape(body, request); } catch { /* Usage observation still proceeds. */ }
- let pending='',jsonBody='',usage=null,providerModel=model,responseBytes=0,finished=false,observationTruncated=false,streamError;
+ let pending='',jsonBody='',usage=null,providerModel=model,responseBytes=0,finished=false,observationTruncated=false,streamError,observedProviderError;
  let frameLines=[],frameSize=0,discardFrame=false;
  let headersAt=null,firstBodyAt=null,lastBodyAt=null,firstDataAt=null,lastDataAt=null,firstModelDeltaAt=null;
  const MAX=4*1024*1024;
@@ -89,8 +107,10 @@ export function modelReceipt({model,request,body,reasoning={},emit,now=Date.now,
   if(!data||data==='[DONE]')return;
   try{
    const frame=JSON.parse(data);
-   if(frame?.error&&typeof frame.error==='object')streamError=gatewayRequestId
-    ?gatewayError(frame.error.code)??'UPSTREAM_STREAM_ERROR':'UPSTREAM_STREAM_ERROR';
+   if(frame?.error&&typeof frame.error==='object'){
+    streamError=gatewayRequestId?gatewayError(frame.error.code)??'UPSTREAM_STREAM_ERROR':'UPSTREAM_STREAM_ERROR';
+    observedProviderError??=providerErrorDetails(frame,secrets);
+   }
    firstDataAt??=now();lastDataAt=now();
    if (frame && ((Array.isArray(frame.choices)&&frame.choices.some(choice=>
      choice?.delta?.content||choice?.delta?.reasoning_content||choice?.delta?.tool_calls?.length))
@@ -120,7 +140,11 @@ export function modelReceipt({model,request,body,reasoning={},emit,now=Date.now,
  },finish({httpStatus=null,providerRequestId=null,errorType=null,errorCode=null,providerDispatched=httpStatus!==null?true:null}={}){
   if(finished)return;finished=true;
   decoder.decode();
-  if(!usage)try{value(JSON.parse(jsonBody));}catch{}
+  if(!usage||httpStatus>=400)try{
+   const document=JSON.parse(jsonBody);
+   if(!usage)value(document);
+   if(httpStatus>=400)observedProviderError??=providerErrorDetails(document,secrets);
+  }catch{}
   if(streamError&&!errorType){errorType='UpstreamStreamError';errorCode=streamError;}
   errorCode??=gatewayHttpError;
   const ended=now();
@@ -135,6 +159,7 @@ export function modelReceipt({model,request,body,reasoning={},emit,now=Date.now,
    startedAt:new Date(started).toISOString(),finishedAt:new Date(ended).toISOString(),durationMs:Math.max(0,ended-started),
    httpStatus,status:errorType||httpStatus===null||httpStatus>=400?'FAILED':'SUCCEEDED',errorType,
    ...(gatewayRequestId?{gatewayRequestId}:{}),
+   ...observedProviderError,
    ...(code?{errorCode:code,failurePhase:phase,transportErrorCode:errorCode}:{}),
    responseTiming:{headersMs:relative(headersAt),firstBodyMs:relative(firstBodyAt),lastBodyMs:relative(lastBodyAt),
     firstSseDataMs:relative(firstDataAt),lastSseDataMs:relative(lastDataAt),firstModelDeltaMs:relative(firstModelDeltaAt),

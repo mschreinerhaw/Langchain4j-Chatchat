@@ -53,6 +53,45 @@ class LightCodingMonitorControlTest {
     }
 
     @Test
+    void historicalModelErrorRemainsOriginalAndOwnerScoped() throws Exception {
+        var contract=mock(CodingTaskContract.class);
+        when(contract.scope()).thenReturn(owner);
+        when(contract.runtimeContext()).thenReturn(Map.of());
+        when(contract.schemaVersion()).thenReturn(CodingProtocol.WORKSPACE_VERSION);
+        when(contract.metadataRefs()).thenReturn(List.of(com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.PROFILE));
+        var output=mock(CodingTaskContract.OutputContract.class);
+        when(output.resultFormat()).thenReturn(CodingTaskContract.ResultFormat.WORKSPACE_FILES);
+        when(contract.outputContract()).thenReturn(output);
+        when(contract.objective()).thenReturn(new CodingTaskContract.Objective("Analyze",List.of("RESULT"),List.of()));
+        when(tasks.contract(any(),eq("task"))).thenReturn(contract);
+        when(tasks.get(owner,"task")).thenReturn(outcome(CodingTaskOutcome.Status.FAILED));
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        when(tasks.nativeTelemetry(owner,"task","model")).thenReturn(List.of(mapper.readTree(
+            "{\"status\":\"FAILED\",\"httpStatus\":400,\"providerRequestId\":\"provider-id\"}")));
+        var projection=mock(com.chatchat.api.runtime.coding.monitor.CodingMonitorProjection.class);
+        when(projection.recentClineErrors(owner,"task")).thenReturn(List.of(
+            Map.of("detailAssetId","error-asset","sequence",4,"sessionId","cline-session")));
+        @SuppressWarnings("unchecked") ObjectProvider<UserAssetService> provider=mock(ObjectProvider.class);
+        var assets=mock(UserAssetService.class);
+        when(provider.getIfAvailable()).thenReturn(assets);
+        byte[] bytes=mapper.writeValueAsBytes(Map.of("eventType","model.error","payload",Map.of("error",Map.of(
+            "message","Custom upstream message\nhttps://example.test/help Authorization: Bearer secret-token",
+            "stack","private stack"))));
+        when(assets.get(UserAssetService.Owner.of(owner),"error-asset")).thenReturn(new UserAssetService.File(
+            "error-asset","LOG","receipt.json","application/octet-stream","",bytes.length,"AVAILABLE","task","run",null,0));
+        when(assets.readTask(owner,"task","error-asset")).thenReturn(bytes);
+        var monitor=new LightCodingMonitorController(tasks,identity,projection,null,mock(ObjectProvider.class),
+            mock(ObjectProvider.class),provider,coding);
+        assertThatThrownBy(()->monitor.task(request("other","owner"),"run","task")).isInstanceOf(ResponseStatusException.class);
+        verifyNoInteractions(assets);
+        var result=(Map<?,?>)monitor.task(request("tenant","owner"),"run","task").getData();
+        assertThat(mapper.writeValueAsString(result.get("clineModelErrors")))
+            .contains("Custom upstream message","https://example.test/help","cline-session","[REDACTED]")
+            .doesNotContain("secret-token","private stack");
+        assertThat(mapper.writeValueAsString(result.get("modelReceipts"))).contains("provider-id");
+    }
+
+    @Test
     void htmlArtifactCanBePreviewedButCannotBeDownloadedFromMonitor() {
         contract();
         @SuppressWarnings("unchecked") ObjectProvider<UserAssetService> provider = mock(ObjectProvider.class);

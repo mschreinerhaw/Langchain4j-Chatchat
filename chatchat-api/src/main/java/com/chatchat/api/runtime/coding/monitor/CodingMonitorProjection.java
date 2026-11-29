@@ -153,6 +153,10 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
     public List<Map<String,Object>> events(String tenant,String user,String run,String task,long after,int limit){
         return jdbc.queryForList("select event_json from runtime_coding_event_view where view_id=? and sequence>? order by sequence limit ?",id(tenant,user,run,task),after,Math.max(1,Math.min(limit,256))).stream().map(row->decode(row.get("event_json"))).toList();
     }
+    public List<Map<String,Object>> recentClineErrors(KernelDataScope scope,String task){
+        return jdbc.queryForList("select event_json from runtime_coding_event_view where view_id=? and native_type=? order by sequence desc limit 8",
+            id(scope.tenantId(),scope.userId(),scope.runId(),task),"model.error").stream().map(row->decode(row.get("event_json"))).toList();
+    }
     public static Map<String,Object> event(CodingExecutionEvent event){
         var payload=event.payload();var result=new LinkedHashMap<String,Object>();
         result.put("eventId",event.eventId());result.put("sequence",event.sequence());result.put("occurredAt",event.occurredAt());result.put("taskId",event.taskId());result.put("runId",event.scope().runId());

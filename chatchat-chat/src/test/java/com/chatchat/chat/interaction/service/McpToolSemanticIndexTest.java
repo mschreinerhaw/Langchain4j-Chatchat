@@ -37,7 +37,7 @@ class McpToolSemanticIndexTest {
         server.start();
         SearchProperties properties=new SearchProperties();
         properties.getOpenSearch().setUrl("http://127.0.0.1:"+server.getAddress().getPort());
-        var index=new McpToolSemanticIndex(properties,mock(OpenSearchEmbeddingClient.class),new SearchTokenizer(),new ObjectMapper(),new MockEnvironment());
+        var index=new McpToolSemanticIndex(properties,new OpenSearchEmbeddingClient(properties, new ObjectMapper()),new SearchTokenizer(),new ObjectMapper(),new MockEnvironment());
         McpToolAsset allowed=new McpToolAsset();allowed.setId("allowed-id");allowed.setLocalToolName("market_query");allowed.setRemoteToolName("market_query");allowed.setDescription("顶点软件 股票行情 融资买入");
         String question="分析顶点软件（603383），不得把缺少数据判断为没有融资买入。"+"行情、融资买入、融资偿还、融资余额、投资机会。".repeat(7);
         try {
@@ -80,8 +80,8 @@ class McpToolSemanticIndexTest {
         properties.getOpenSearch().getEmbedding().setEnabled(true);
         properties.getOpenSearch().getEmbedding().setDimension(2);
         var embedding = mock(OpenSearchEmbeddingClient.class);
-        when(embedding.configured()).thenReturn(true);
-        when(embedding.embed(anyString())).thenReturn(List.of(0.1F, 0.2F));
+        when(embedding.snapshot()).thenReturn(properties.getOpenSearch().getEmbedding());
+        when(embedding.embed(anyString(), org.mockito.ArgumentMatchers.same(properties.getOpenSearch().getEmbedding()))).thenReturn(List.of(0.1F, 0.2F));
         var index = new McpToolSemanticIndex(properties, embedding, new SearchTokenizer(),
             new ObjectMapper(), new MockEnvironment());
         try {
@@ -117,7 +117,7 @@ class McpToolSemanticIndexTest {
             SearchProperties properties = new SearchProperties();
             properties.getOpenSearch().setUrl("http://127.0.0.1:" + server.getAddress().getPort());
             McpToolSemanticIndex index = new McpToolSemanticIndex(properties,
-                mock(OpenSearchEmbeddingClient.class), new SearchTokenizer(),
+                new OpenSearchEmbeddingClient(properties, new ObjectMapper()), new SearchTokenizer(),
                 new ObjectMapper(), new MockEnvironment());
             McpToolAsset allowed = new McpToolAsset();
             allowed.setId("allowed-id");

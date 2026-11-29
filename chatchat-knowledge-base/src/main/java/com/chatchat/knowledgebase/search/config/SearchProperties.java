@@ -135,7 +135,7 @@ public class SearchProperties {
         private int maxPermissionRoles = 64;
         private boolean logQueryDsl = false;
         /** Shared only by the Skill and MCP capability catalogs; documents use lexical search. */
-        private Embedding embedding = new Embedding();
+        private volatile Embedding embedding = new Embedding();
 
         @Getter
         @Setter

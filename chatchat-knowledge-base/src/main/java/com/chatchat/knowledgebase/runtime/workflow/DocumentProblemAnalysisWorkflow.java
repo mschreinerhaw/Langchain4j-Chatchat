@@ -71,7 +71,7 @@ public class DocumentProblemAnalysisWorkflow extends AbstractAnalysisWorkflow {
         return new StandardWorkflowPlan(UUID.randomUUID().toString(), type(), List.of(
             step("1", "QUERY_ANALYZE"), step("2", "SKILL_ROLE_CONTEXT"),
             step("3", "POSTGRES_DOCUMENT_ROUTE"), step("4", "OPENSEARCH_HYBRID_RETRIEVE"),
-            step("5", "RRF_FUSION"), step("6", "BGE_RERANK"),
+            step("5", "RRF_FUSION"), step("6", "DETERMINISTIC_RANK"),
             step("7", "POSTGRES_PARENT_SECTION"), step("8", "ROCKSDB_SOURCE_VERIFY"),
             step("9", "CONTENT_SKILL_CANDIDATE_EXTRACT"),
             step("10", "AUTHORIZED_SKILL_MATCH"),

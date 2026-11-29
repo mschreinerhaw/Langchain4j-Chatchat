@@ -140,6 +140,9 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
         }
         String url = required(draft.baseUrl(), "baseUrl");
         validateUrl(url);
+        if ("embedding".equals(type) && !com.chatchat.common.retrieval.embedding.EmbeddingSpace.acceptsEndpoint(url)) {
+            throw new IllegalArgumentException("Embedding requires a dedicated HTTP endpoint");
+        }
         var reasoning = draft.codingReasoning();
         if (reasoning != null && reasoning.enabled() && (!"chat".equals(type)
                 || com.chatchat.agents.model.ModelEndpoint.resolve(url, text(draft.protocol(),"auto")).protocol()
@@ -228,7 +231,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 + "api_key_cipher,enabled,is_default,source,?,coding_reasoning,context_window_tokens FROM platform_model_config WHERE model_type=? AND name=?",
             System.currentTimeMillis(), type, name);
         ensureDefault(type);
-        applyEmbedding();
+        if ("embedding".equals(type)) applyEmbeddingAfterCommit();
         String publishedType = type;
         return list().stream().filter(row -> publishedType.equals(row.type()) && name.equals(row.name()))
             .findFirst().orElseThrow();
@@ -276,7 +279,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
         jdbc.update("DELETE FROM platform_model_publication WHERE model_type=? AND name=?", type, name);
         if("chat".equals(type)&&internetPolicy!=null)internetPolicy.save(name,false,null);
         ensureDefault(type);
-        applyEmbedding();
+        if ("embedding".equals(type)) applyEmbeddingAfterCommit();
     }
 
     @Override public synchronized String defaultChatModel() {
@@ -436,23 +439,38 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
         }
     }
 
-    private void applyEmbedding() {
+    private void applyEmbeddingAfterCommit() {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            applyEmbedding();
+            return;
+        }
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+            new org.springframework.transaction.support.TransactionSynchronization() {
+                @Override public void afterCommit() { applyEmbedding(); }
+            });
+    }
+
+    private synchronized void applyEmbedding() {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT provider_model,base_url,api_key_cipher,dimension,request_timeout_seconds "
             + "FROM platform_model_publication WHERE model_type='embedding' AND enabled=TRUE "
             + "ORDER BY is_default DESC,published_at DESC");
         if (searchProperties.getOpenSearch() == null) return;
+        var embedding = new SearchProperties.OpenSearch.Embedding();
+        org.springframework.beans.BeanUtils.copyProperties(searchProperties.getOpenSearch().getEmbedding(), embedding);
         if (rows.isEmpty()) {
-            searchProperties.getOpenSearch().getEmbedding().setEnabled(false);
+            embedding.setEnabled(false);
+            embedding.setApiKey("");
+            searchProperties.getOpenSearch().setEmbedding(embedding);
             return;
         }
         Map<String, Object> row = rows.get(0);
-        SearchProperties.OpenSearch.Embedding embedding = searchProperties.getOpenSearch().getEmbedding();
         embedding.setModel((String) row.get("provider_model"));
         embedding.setEndpoint((String) row.get("base_url"));
         embedding.setApiKey(decrypt((String) row.get("api_key_cipher")));
         embedding.setDimension(((Number) row.get("dimension")).intValue());
         embedding.setRequestTimeoutMs(((Number) row.get("request_timeout_seconds")).intValue() * 1000);
         embedding.setEnabled(true);
+        searchProperties.getOpenSearch().setEmbedding(embedding);
     }
 
     private void ensureDefault(String type) {

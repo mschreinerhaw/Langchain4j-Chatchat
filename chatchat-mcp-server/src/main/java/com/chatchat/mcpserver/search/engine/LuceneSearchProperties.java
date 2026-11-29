@@ -44,7 +44,7 @@ public class LuceneSearchProperties {
         /** Maximum UTF-8 NDJSON payload per bulk request, independent of vector dimension. */
         private int bulkMaxBytes = 4 * 1024 * 1024;
         private boolean debugSearch = false;
-        private Embedding embedding = new Embedding();
+        private volatile Embedding embedding = new Embedding();
         private SearchConcurrency searchConcurrency = new SearchConcurrency();
 
         @Data

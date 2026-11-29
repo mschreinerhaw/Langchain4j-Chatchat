@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import jakarta.persistence.LockModeType;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -53,6 +54,8 @@ interface PythonTemplateRepository extends JpaRepository<PythonTemplateEntity, S
     List<PythonTemplateEntity> findByStatus(String status);
 
     Optional<PythonTemplateEntity> findByIdAndTenantId(String id, String tenantId);
+
+    List<PythonTemplateEntity> findByTenantIdAndStatusAndIdIn(String tenantId, String status, Collection<String> ids);
 
     Optional<PythonTemplateEntity> findByToolName(String toolName);
 

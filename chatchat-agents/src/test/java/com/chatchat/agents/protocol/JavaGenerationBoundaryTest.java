@@ -95,7 +95,10 @@ class JavaGenerationBoundaryTest {
                     }
 
                     private void record(String method, String kind, long position) {
-                        String role = configOnly && "endpoint-literal".equals(kind) ? "CONFIGURATION" : "REVIEW";
+                        boolean endpointGuard = relative.equals("chatchat-common/src/main/java/com/chatchat/common/retrieval/embedding/EmbeddingSpace.java")
+                            && "acceptsEndpoint".equals(method);
+                        String role = (configOnly || endpointGuard) && "endpoint-literal".equals(kind)
+                            ? "CONFIGURATION" : "REVIEW";
                         String key = role + "\t" + relative + "\t" + method + "\t" + kind;
                         current.merge(key, 1, Integer::sum);
                         locations.add(key + "\t" + unit.getLineMap().getLineNumber(position));

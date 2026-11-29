@@ -38,7 +38,7 @@ class DomainSkillIndexServiceTest {
             config.getOpenSearch().getEmbedding().setEnabled(false);
             var embedding = mock(OpenSearchEmbeddingClient.class);
             String query = "分析以下SQL并解释字段映射 " + "CREATE TABLE t AS SELECT customer_id, amount FROM orders; ".repeat(1000);
-            when(embedding.embed(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of());
+            when(embedding.snapshot()).thenReturn(config.getOpenSearch().getEmbedding());
             var service = new DomainSkillIndexService(new DomainSkillProperties(), config, embedding, mapper);
             assertThat(service.searchIds(query, List.of("authorized-skill"), 3)).containsExactly("authorized-skill");
             var bool = mapper.readTree(captured.get()).path("query").path("bool");
@@ -48,7 +48,7 @@ class DomainSkillIndexServiceTest {
             assertThat(bounded.length()).isLessThan(query.length());
             assertThat(match.path("analyzer").asText()).isEqualTo("standard");
             assertThat(bool.path("filter").toString()).contains("authorized-skill", "PUBLISHED");
-            verify(embedding).embed(bounded); // Both channels reuse the accepted full-input extraction.
+            verify(embedding).embed(bounded, config.getOpenSearch().getEmbedding()); // Both channels reuse the accepted full-input extraction.
         } finally { server.stop(0); }
     }
 

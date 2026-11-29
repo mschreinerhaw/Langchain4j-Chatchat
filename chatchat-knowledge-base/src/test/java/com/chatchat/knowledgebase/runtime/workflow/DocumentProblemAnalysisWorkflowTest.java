@@ -47,7 +47,7 @@ class DocumentProblemAnalysisWorkflowTest {
 
         assertThat(result.plan().steps()).extracting(step -> step.operation()).containsExactly(
             "QUERY_ANALYZE", "SKILL_ROLE_CONTEXT", "POSTGRES_DOCUMENT_ROUTE",
-            "OPENSEARCH_HYBRID_RETRIEVE", "RRF_FUSION", "BGE_RERANK",
+            "OPENSEARCH_HYBRID_RETRIEVE", "RRF_FUSION", "DETERMINISTIC_RANK",
             "POSTGRES_PARENT_SECTION", "ROCKSDB_SOURCE_VERIFY",
             "CONTENT_SKILL_CANDIDATE_EXTRACT", "AUTHORIZED_SKILL_MATCH",
             "SKILL_ENRICHED_DOCUMENT_ANALYSIS", "EVIDENCE_BUNDLE");

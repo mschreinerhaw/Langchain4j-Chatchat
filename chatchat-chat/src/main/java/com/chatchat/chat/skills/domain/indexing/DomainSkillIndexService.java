@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 
 @Slf4j
@@ -45,15 +46,14 @@ public class DomainSkillIndexService {
     private final SearchProperties searchProperties;
     private final OpenSearchEmbeddingClient embeddingClient;
     private final ObjectMapper objectMapper;
-    private volatile String resolvedProfile;
-    private volatile String resolvedIndex;
 
     /** Returns IDs only; database authorization and content loading remain outside the index. */
     public List<String> searchIds(String query, List<String> allowedIds, int limit) {
         if (!openSearchEnabled() || query == null || query.isBlank()
             || allowedIds == null || allowedIds.isEmpty() || limit <= 0) return List.of();
         try (var budgetScope = queryOptimizer.openScope(); RestClient client = client()) {
-            ensureIndex(client);
+            var config = embeddingClient.snapshot();
+            String index = ensureIndex(client, config);
             int size = Math.min(Math.max(limit * 3, limit), allowedIds.size());
             List<Object> filters = List.of(
                 Map.of("terms", Map.of("skillId", allowedIds)),
@@ -63,17 +63,17 @@ public class DomainSkillIndexService {
                     "query", query,
                     "fields", List.of("name^5", "category^3", "description^2", "searchText")))),
                     "filter", filters)));
-            List<String> lexicalIds = queryIds(client, lexical);
+            List<String> lexicalIds = queryIds(client, index, lexical);
             List<String> vectorIds = List.of();
             try {
                 String semanticQuery = queryOptimizer.semanticText(query);
-                List<Float> vector = queryOptimizer.withinBudget(() -> embeddingClient.embed(semanticQuery));
+                List<Float> vector = queryOptimizer.withinBudget(() -> embeddingClient.embed(semanticQuery, config));
                 if (!vector.isEmpty()) {
                     Map<String, Object> semantic = Map.of("size", size, "_source", List.of("skillId"),
                         "query", Map.of("knn", Map.of("embedding", Map.of(
                             "vector", vector, "k", size,
                             "filter", Map.of("bool", Map.of("filter", filters))))));
-                    vectorIds = queryIds(client, semantic);
+                    vectorIds = queryIds(client, index, semantic);
                 }
             } catch (Exception ex) {
             if (ex instanceof QueryOptimizationException diagnosed) throw diagnosed;
@@ -85,7 +85,7 @@ public class DomainSkillIndexService {
             return scores.entrySet().stream()
                 .sorted(Map.Entry.<String, Double>comparingByValue().reversed()
                     .thenComparing(Map.Entry::getKey))
-                .map(Map.Entry::getKey).limit(limit).toList();
+                .map(Map.Entry::getKey).filter(Set.copyOf(allowedIds)::contains).limit(limit).toList();
         } catch (QueryOptimizationException diagnosed) {
             throw diagnosed;
         } catch (Exception ex) {
@@ -95,9 +95,9 @@ public class DomainSkillIndexService {
         }
     }
 
-    private List<String> queryIds(RestClient client, Map<String, Object> body) throws Exception {
+    private List<String> queryIds(RestClient client, String index, Map<String, Object> body) throws Exception {
         JsonNode hits = objectMapper.valueToTree(com.chatchat.knowledgebase.search.index.infrastructure.opensearch.BudgetedOpenSearchRequests
-            .search(queryOptimizer, client, objectMapper, "/" + indexName() + "/_search", body))
+            .search(queryOptimizer, client, objectMapper, "/" + index + "/_search", body))
             .path("hits").path("hits");
         List<String> ids = new ArrayList<>();
         for (JsonNode hit : hits) {
@@ -114,7 +114,8 @@ public class DomainSkillIndexService {
     public IndexResult index(DomainSkillEntity skill) {
         if (!openSearchEnabled()) return new IndexResult(true, "LOCAL_ONLY", "OpenSearch disabled; database search remains available");
         try (RestClient client = client()) {
-            ensureIndex(client);
+            var config = embeddingClient.snapshot();
+            String index = ensureIndex(client, config);
             Map<String, Object> document = new LinkedHashMap<>();
             document.put("skillId", skill.getId());
             document.put("tenantId", skill.getTenantId());
@@ -128,14 +129,14 @@ public class DomainSkillIndexService {
             String searchText = String.join("\n", safe(skill.getName()), safe(skill.getCategory()), safe(skill.getDescription()), safe(skill.getMarkdownContent()));
             document.put("searchText", searchText);
             // Keep the lexical source current for the next embedding-space migration.
-            if (!properties.getIndexName().equals(indexName())) {
+            if (!properties.getIndexName().equals(index)) {
                 Request lexicalWrite = new Request("PUT", "/" + properties.getIndexName() + "/_doc/" + skill.getId());
                 lexicalWrite.setJsonEntity(objectMapper.writeValueAsString(document));
                 client.performRequest(lexicalWrite);
             }
-            List<Float> vector = embeddingClient.embed(searchText);
+            List<Float> vector = embeddingClient.embed(searchText, config);
             if (!vector.isEmpty()) document.put("embedding", vector);
-            Request request = new Request("PUT", "/" + indexName() + "/_doc/" + skill.getId() + "?refresh=true");
+            Request request = new Request("PUT", "/" + index + "/_doc/" + skill.getId() + "?refresh=true");
             request.setJsonEntity(objectMapper.writeValueAsString(document));
             int status = client.performRequest(request).getStatusLine().getStatusCode();
             return new IndexResult(status < 300, vector.isEmpty() ? "BM25" : "BM25_KNN", status < 300 ? "" : "index write failed");
@@ -149,15 +150,16 @@ public class DomainSkillIndexService {
     public IndexResult remove(String skillId) {
         if (!openSearchEnabled()) return new IndexResult(true, "LOCAL_ONLY", "");
         try (RestClient client = client()) {
-            ensureIndex(client);
-            if (!properties.getIndexName().equals(indexName())) {
+            var config = embeddingClient.snapshot();
+            String index = ensureIndex(client, config);
+            if (!properties.getIndexName().equals(index)) {
                 try {
                     client.performRequest(new Request("DELETE", "/" + properties.getIndexName() + "/_doc/" + skillId));
                 } catch (ResponseException failure) {
                     if (failure.getResponse().getStatusLine().getStatusCode() != 404) throw failure;
                 }
             }
-            int status = client.performRequest(new Request("DELETE", "/" + indexName() + "/_doc/" + skillId + "?refresh=true"))
+            int status = client.performRequest(new Request("DELETE", "/" + index + "/_doc/" + skillId + "?refresh=true"))
                 .getStatusLine().getStatusCode();
             return new IndexResult(status < 300, "DELETE", status < 300 ? "" : "index removal failed");
         } catch (ResponseException ex) {
@@ -171,25 +173,14 @@ public class DomainSkillIndexService {
         }
     }
 
-    private String indexName() {
-        String profile = profileIndexName();
-        return profile.equals(resolvedProfile) && resolvedIndex != null ? resolvedIndex : profile;
-    }
-
-    private String profileIndexName() {
-        return OpenSearchSemanticIndexSchema.indexName(properties.getIndexName(),
-            searchProperties.getOpenSearch().getEmbedding());
-    }
-
-    private synchronized void ensureIndex(RestClient client) throws Exception {
+    private synchronized String ensureIndex(RestClient client, SearchProperties.OpenSearch.Embedding config) throws Exception {
         Map<String, Object> fields = new LinkedHashMap<>();
         for (String field : List.of("name", "description", "markdownContent", "searchText")) fields.put(field, Map.of("type", "text"));
         for (String field : List.of("skillId", "tenantId", "ownerId", "category", "status")) fields.put(field, Map.of("type", "keyword"));
         fields.put("publishedAt", Map.of("type", "date"));
-        String profile = profileIndexName();
-        resolvedIndex = OpenSearchSemanticIndexSchema.ensure(client, objectMapper, properties.getIndexName(), profile,
-            "embedding", searchProperties.getOpenSearch().getEmbedding(), fields, true);
-        resolvedProfile = profile;
+        String profile = OpenSearchSemanticIndexSchema.indexName(properties.getIndexName(), config);
+        return OpenSearchSemanticIndexSchema.ensure(client, objectMapper, properties.getIndexName(), profile,
+            "embedding", config, fields, true);
     }
 
     private boolean openSearchEnabled() {

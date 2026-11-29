@@ -1,7 +1,8 @@
 package com.chatchat.runtime.news.store.embedding;
 
 import com.chatchat.runtime.news.config.NewsRuntimeProperties;
-import com.fasterxml.jackson.databind.JsonNode;
+import com.chatchat.common.retrieval.embedding.EmbeddingResponse;
+import com.chatchat.common.retrieval.embedding.EmbeddingSpace;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,7 +15,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -39,7 +39,7 @@ public class NewsEmbeddingClient {
     }
 
     public boolean enabled() {
-        return properties.isEnabled() && text(properties.getEndpoint()) && text(properties.getApiKey())
+        return properties.isEnabled() && EmbeddingSpace.acceptsEndpoint(properties.getEndpoint()) && text(properties.getApiKey())
             && text(properties.getModel()) && properties.getDimension() > 0;
     }
 
@@ -64,40 +64,18 @@ public class NewsEmbeddingClient {
                 log.warn("News embedding request failed status={}", response.statusCode());
                 return List.of();
             }
-            List<List<Float>> vectors = parse(mapper.readTree(response.body()));
-            if (vectors.size() != inputs.size() || vectors.stream().anyMatch(v -> v.size() != properties.getDimension())) {
-                log.warn("News embedding response shape mismatch expectedCount={} expectedDimension={}",
-                    inputs.size(), properties.getDimension());
-                return List.of();
-            }
+            var vectors = EmbeddingResponse.decode(mapper.readValue(response.body(), Object.class), inputs.size(), properties.getDimension());
+            if (vectors.isEmpty()) log.warn("Invalid News embedding response expectedCount={} expectedDimension={}",
+                inputs.size(), properties.getDimension());
             return vectors;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             log.warn("News embedding request interrupted", ex);
             return List.of();
         } catch (Exception ex) {
-            log.warn("News embedding request failed endpoint={} error={}", properties.getEndpoint(), ex.getMessage());
+            log.warn("News embedding request failed errorType={}", ex.getClass().getSimpleName());
             return List.of();
         }
-    }
-
-    private List<List<Float>> parse(JsonNode root) {
-        JsonNode data = root.path("data");
-        if (!data.isArray()) {
-            JsonNode single = root.path("embedding");
-            if (!single.isArray()) single = root.path("output").path("embeddings").path(0).path("embedding");
-            return single.isArray() ? List.of(vector(single)) : List.of();
-        }
-        List<List<Float>> result = new ArrayList<>();
-        for (JsonNode item : data) result.add(vector(item.path("embedding")));
-        return result;
-    }
-
-    private List<Float> vector(JsonNode node) {
-        if (!node.isArray()) return List.of();
-        List<Float> values = new ArrayList<>();
-        node.forEach(value -> { if (value.isNumber()) values.add((float) value.asDouble()); });
-        return values;
     }
 
     private String normalize(String value) {

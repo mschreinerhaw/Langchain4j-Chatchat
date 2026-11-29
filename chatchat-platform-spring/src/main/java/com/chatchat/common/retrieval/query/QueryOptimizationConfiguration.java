@@ -13,7 +13,7 @@ public class QueryOptimizationConfiguration {
     public QueryOptimizationBudget queryOptimizationBudget() { return new QueryOptimizationBudget(); }
 
     @Bean(destroyMethod = "close")
-    public SearchQueryOptimizer searchQueryOptimizer(QueryOptimizationBudget budget, ObjectProvider<QueryRefiner> refiner,
+    public SearchQueryOptimizer searchQueryOptimizer(QueryOptimizationBudget budget,
         ObjectProvider<QueryTermProtector> protectors) {
         // Vocabulary adapters can themselves use existing search-backed registries.
         // Resolve them on invocation, after the application graph has been constructed.
@@ -25,6 +25,8 @@ public class QueryOptimizationConfiguration {
                 return protectors.orderedStream().flatMap(provider -> provider.keywordCandidates(source, maximum).stream()).distinct().toList();
             }
         };
-        return new SearchQueryOptimizer(budget, refiner.getIfAvailable(), java.util.List.of(vocabulary));
+        // Old deployments may still set the retired refinement property.
+        budget.setModelRefinementEnabled(false);
+        return new SearchQueryOptimizer(budget, null, java.util.List.of(vocabulary));
     }
 }

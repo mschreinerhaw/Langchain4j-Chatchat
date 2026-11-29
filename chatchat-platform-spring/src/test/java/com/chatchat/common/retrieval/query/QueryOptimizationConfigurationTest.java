@@ -7,8 +7,9 @@ import static org.assertj.core.api.Assertions.*;
 class QueryOptimizationConfigurationTest {
     private final ApplicationContextRunner context = new ApplicationContextRunner()
         .withUserConfiguration(QueryOptimizationConfiguration.class);
-    @Test void oneSharedOptimizerUsesBoundConfigurationAndModelIsOptIn() {
+    @Test void oneSharedOptimizerUsesBoundConfigurationAndIgnoresRetiredModelFlag() {
         context.withPropertyValues("chatchat.search.query-optimization.max-batches=7",
+            "chatchat.search.query-optimization.model-refinement-enabled=true",
             "chatchat.search.query-optimization.total-timeout-ms=4500",
             "chatchat.search.query-optimization.protected-terms[0]=经营活动现金流")
             .run(ctx -> {

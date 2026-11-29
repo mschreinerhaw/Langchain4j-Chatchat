@@ -1,6 +1,7 @@
 package com.chatchat.api.datascience.python;
 
 import com.chatchat.common.retrieval.query.SearchQueryOptimizer;
+import com.chatchat.common.retrieval.embedding.EmbeddingSpace;
 
 import com.chatchat.common.retrieval.query.QueryOptimizationException;
 
@@ -41,8 +42,10 @@ public class PythonTemplateIndexService {
     public IndexResult index(PythonTemplateEntity template) {
         if (!openSearchEnabled()) return new IndexResult(true, "LOCAL_ONLY", "OpenSearch 未启用，已保留数据库检索索引");
         try (RestClient client = client()) {
-            ensureIndex(client);
-            List<Float> vector = embeddingClient.embed(template.getSearchText());
+            var config = embeddingClient.snapshot();
+            ensureIndex(client, config);
+            List<Float> vector = vectorCompatible(client, config)
+                ? embeddingClient.embed(template.getSearchText(), config) : List.of();
             Map<String, Object> document = document(template);
             if (!vector.isEmpty()) document.put(vectorField(), vector);
             Request request = new Request("PUT", "/" + properties.getIndexName() + "/_doc/" + template.getId() + "?refresh=true");
@@ -73,11 +76,23 @@ public class PythonTemplateIndexService {
         try (var budgetScope = queryOptimizer.openScope(); RestClient client = client()) {
             Map<String, RankedHit> merged = new LinkedHashMap<>();
             merge(merged, searchBm25(client, tenantId, query, limit), "BM25");
-            String semanticQuery = queryOptimizer.semanticText(query);
-            List<Float> vector = queryOptimizer.withinBudget(() -> embeddingClient.embed(semanticQuery));
-            if (!vector.isEmpty()) merge(merged, searchKnn(client, tenantId, vector, limit), "KNN");
-            return merged.values().stream().sorted(Comparator.comparingDouble(RankedHit::score).reversed()).limit(limit)
-                    .map(hit -> new SearchHit(hit.id(), hit.name(), hit.scenario(), hit.score(), String.join("+", hit.channels()))).toList();
+            var config = embeddingClient.snapshot();
+            if (vectorCompatible(client, config)) {
+                String semanticQuery = queryOptimizer.semanticText(query);
+                List<Float> vector = queryOptimizer.withinBudget(() -> embeddingClient.embed(semanticQuery, config));
+                if (!vector.isEmpty()) merge(merged, searchKnn(client, tenantId, vector, limit), "KNN");
+            }
+            if (merged.isEmpty()) return List.of();
+            Map<String, PythonTemplateEntity> visible = new HashMap<>();
+            repository.findByTenantIdAndStatusAndIdIn(tenantId, "PUBLISHED", merged.keySet())
+                .forEach(template -> visible.put(template.getId(), template));
+            return merged.values().stream().filter(hit -> visible.containsKey(hit.id()))
+                .sorted(Comparator.comparingDouble(RankedHit::score).reversed()).limit(limit)
+                .map(hit -> {
+                    var template = visible.get(hit.id());
+                    return new SearchHit(hit.id(), template.getTemplateName(), template.getScenario(), hit.score(),
+                        String.join("+", hit.channels()));
+                }).toList();
         } catch (QueryOptimizationException diagnosed) {
             throw diagnosed;
         } catch (Exception ex) {
@@ -95,9 +110,10 @@ public class PythonTemplateIndexService {
     }
 
     private List<JsonNode> searchKnn(RestClient client, String tenant, List<Float> vector, int limit) throws Exception {
-        Map<String, Object> body = Map.of("size", limit, "query", Map.of("bool", Map.of(
-                "filter", List.of(Map.of("term", Map.of("tenantId", tenant)), Map.of("term", Map.of("status", "PUBLISHED"))),
-                "must", List.of(Map.of("knn", Map.of(vectorField(), Map.of("vector", vector, "k", limit)))))));
+        var filter = Map.of("bool", Map.of("filter", List.of(
+            Map.of("term", Map.of("tenantId", tenant)), Map.of("term", Map.of("status", "PUBLISHED")))));
+        var knn = Map.of(vectorField(), Map.of("vector", vector, "k", limit, "filter", filter));
+        Map<String, Object> body = Map.of("size", limit, "query", Map.of("knn", knn));
         return hits(client, body);
     }
 
@@ -111,10 +127,10 @@ public class PythonTemplateIndexService {
 
     private void merge(Map<String, RankedHit> merged, List<JsonNode> hits, String channel) {
         for (int rank = 0; rank < hits.size(); rank++) {
-            JsonNode hit = hits.get(rank), source = hit.path("_source");
-            String id = hit.path("_id").asText();
+            String id = hits.get(rank).path("_id").asText();
+            if (id.isBlank()) continue;
             double rrf = 1d / (60 + rank + 1);
-            merged.compute(id, (key, current) -> current == null ? new RankedHit(id, source.path("templateName").asText(), source.path("scenario").asText(), rrf, new LinkedHashSet<>(List.of(channel))) : current.add(rrf, channel));
+            merged.compute(id, (key, current) -> current == null ? new RankedHit(id, rrf, new LinkedHashSet<>(List.of(channel))) : current.add(rrf, channel));
         }
     }
 
@@ -146,24 +162,52 @@ public class PythonTemplateIndexService {
         return map;
     }
 
-    private void ensureIndex(RestClient client) throws Exception {
+    private void ensureIndex(RestClient client, SearchProperties.OpenSearch.Embedding config) throws Exception {
         try {
-            client.performRequest(new Request("HEAD", "/" + properties.getIndexName()));
-            return;
-        } catch (Exception ignored) {
-            if (ignored instanceof QueryOptimizationException diagnosed) throw diagnosed;
+            if (client.performRequest(new Request("HEAD", "/" + properties.getIndexName()))
+                    .getStatusLine().getStatusCode() != 404) return;
+        } catch (org.opensearch.client.ResponseException failure) {
+            if (failure.getResponse().getStatusLine().getStatusCode() != 404) throw failure;
         }
-        int dimension = searchProperties.getOpenSearch().getEmbedding().getDimension();
+        int dimension = config.getDimension();
         Map<String, Object> fields = new LinkedHashMap<>();
         for (String f : List.of("templateName", "scenario", "description", "keywords", "searchText"))
             fields.put(f, Map.of("type", "text"));
         for (String f : List.of("templateId", "tenantId", "ownerId", "assetId", "scriptId", "version", "status", "domain"))
             fields.put(f, Map.of("type", "keyword"));
         fields.put("publishedAt", Map.of("type", "date"));
-        fields.put(vectorField(), Map.of("type", "knn_vector", "dimension", dimension, "method", Map.of("name", "hnsw", "space_type", "cosinesimil", "engine", "lucene")));
+        Map<String, Object> schema = new LinkedHashMap<>();
+        schema.put("properties", fields);
+        boolean withVector = config.isEnabled() && dimension > 0;
+        if (withVector) {
+            fields.put(vectorField(), Map.of("type", "knn_vector", "dimension", dimension, "method",
+                Map.of("name", "hnsw", "space_type", "cosinesimil", "engine", "lucene")));
+            schema.put("_meta", Map.of(EmbeddingSpace.MAPPING_KEY, space(config)));
+        }
         Request create = new Request("PUT", "/" + properties.getIndexName());
-        create.setJsonEntity(objectMapper.writeValueAsString(Map.of("settings", Map.of("index.knn", true), "mappings", Map.of("properties", fields))));
+        create.setJsonEntity(objectMapper.writeValueAsString(Map.of("settings", Map.of("index.knn", withVector), "mappings", schema)));
         client.performRequest(create);
+    }
+
+    private boolean vectorCompatible(RestClient client, SearchProperties.OpenSearch.Embedding config) {
+        if (!config.isEnabled()) return false;
+        try {
+            var response = client.performRequest(new Request("GET", "/" + properties.getIndexName() + "/_mapping"));
+            try (var body = response.getEntity().getContent()) {
+                var schema = objectMapper.readTree(body).path(properties.getIndexName()).path("mappings");
+                var field = schema.path("properties").path(vectorField());
+                return space(config).equals(schema.path("_meta").path(EmbeddingSpace.MAPPING_KEY).asText())
+                    && "knn_vector".equals(field.path("type").asText())
+                    && config.getDimension() == field.path("dimension").asInt();
+            }
+        } catch (java.io.IOException unavailable) {
+            log.debug("Python template vector mapping unavailable");
+            return false;
+        }
+    }
+
+    private String space(SearchProperties.OpenSearch.Embedding config) {
+        return EmbeddingSpace.identity(config.getEndpoint(), config.getModel(), config.getDimension());
     }
 
     private RestClient client() {
@@ -202,10 +246,10 @@ public class PythonTemplateIndexService {
     public record SearchHit(String templateId, String templateName, String scenario, double score, String channel) {
     }
 
-    private record RankedHit(String id, String name, String scenario, double score, LinkedHashSet<String> channels) {
+    private record RankedHit(String id, double score, LinkedHashSet<String> channels) {
         RankedHit add(double delta, String channel) {
             channels.add(channel);
-            return new RankedHit(id, name, scenario, score + delta, channels);
+            return new RankedHit(id, score + delta, channels);
         }
     }
 }

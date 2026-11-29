@@ -68,23 +68,23 @@ public class McpToolSemanticIndex {
         List<String> fallback = localRank(query, allowed, bounded);
         if (!enabled() || query == null || query.isBlank()) return fallback;
         try (var budgetScope = queryOptimizer.openScope()) {
-            ensureIndex();
-            synchronize(allowed);
+            var config = embeddings.snapshot();
+            String index = prepareIndex(allowed, config);
             List<String> ids = allowed.stream().map(McpToolAsset::getId).toList();
             Map<String, String> namesById = new HashMap<>();
             allowed.forEach(tool -> namesById.put(tool.getId(), tool.getLocalToolName()));
-            List<String> lexical = searchIds(Map.of("size", Math.min(100, ids.size()),
+            List<String> lexical = searchIds(index, Map.of("size", Math.min(100, ids.size()),
                 "_source", List.of("toolId"), "query", Map.of("bool", Map.of(
                     "must", List.of(Map.of("multi_match", Map.of("query", query,
                         "fields", List.of("name^5", "description^3", "schema^2", "serviceName")))),
                     "filter", List.of(Map.of("terms", Map.of("toolId", ids)))))), namesById);
             List<String> vector = List.of();
-            if (embeddings.configured()) {
+            if (config.isEnabled()) {
                 try {
                     String semanticQuery = queryOptimizer.semanticText(query);
-                    List<Float> queryVector = queryOptimizer.withinBudget(() -> embeddings.embed(semanticQuery));
+                    List<Float> queryVector = queryOptimizer.withinBudget(() -> embeddings.embed(semanticQuery, config));
                     if (!queryVector.isEmpty()) {
-                        vector = searchIds(Map.of("size", Math.min(100, ids.size()),
+                        vector = searchIds(index, Map.of("size", Math.min(100, ids.size()),
                             "_source", List.of("toolId"), "query", Map.of("knn", Map.of("vector",
                                 Map.of("vector", queryVector, "k", Math.min(100, ids.size()),
                                     "filter", Map.of("terms", Map.of("toolId", ids)))))), namesById);
@@ -144,19 +144,27 @@ public class McpToolSemanticIndex {
         return score;
     }
 
-    private synchronized void ensureIndex() throws Exception {
-        String current = profileIndexName();
-        if (current.equals(readyIndex)) return;
+    private synchronized String prepareIndex(List<McpToolAsset> tools, SearchProperties.OpenSearch.Embedding config) throws Exception {
+        String index = ensureIndex(config);
+        synchronize(tools, index, config);
+        return index;
+    }
+
+    private String ensureIndex(SearchProperties.OpenSearch.Embedding config) throws Exception {
+        String current = OpenSearchSemanticIndexSchema.indexName(baseIndexName(), config);
+        if (current.equals(readyIndex)) return resolvedIndex;
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("toolId", Map.of("type", "keyword"));
         for (String field : List.of("name", "description", "schema", "serviceName")) fields.put(field, Map.of("type", "text"));
         fields.put("serviceId", Map.of("type", "keyword"));
         resolvedIndex = OpenSearchSemanticIndexSchema.ensure(client(), mapper, baseIndexName(), current,
-            "vector", properties.getOpenSearch().getEmbedding(), fields, false);
+            "vector", config, fields, false);
         indexed.clear();
         readyIndex = current;
+        return resolvedIndex;
     }
-    private synchronized void synchronize(List<McpToolAsset> tools) throws Exception {
+
+    private void synchronize(List<McpToolAsset> tools, String index, SearchProperties.OpenSearch.Embedding config) throws Exception {
         StringBuilder operations = new StringBuilder();
         Map<String, String> changed = new HashMap<>();
         for (McpToolAsset tool : tools) {
@@ -172,9 +180,9 @@ public class McpToolSemanticIndex {
             document.put("schema", safe(tool.getInputSchemaJson()) + " " + safe(tool.getOutputSchemaJson()));
             document.put("serviceName", safe(tool.getServiceName()));
             document.put("serviceId", safe(tool.getServiceId()));
-            List<Float> vector = embeddings.embed(tool.getLocalToolName() + " " + safe(tool.getDescription()));
+            List<Float> vector = embeddings.embed(tool.getLocalToolName() + " " + safe(tool.getDescription()), config);
             if (!vector.isEmpty()) document.put("vector", vector);
-            operations.append(mapper.writeValueAsString(Map.of("index", Map.of("_index", indexName(), "_id", tool.getId()))))
+            operations.append(mapper.writeValueAsString(Map.of("index", Map.of("_index", index, "_id", tool.getId()))))
                 .append('\n').append(mapper.writeValueAsString(document)).append('\n');
             changed.put(tool.getId(), revision);
         }
@@ -186,9 +194,9 @@ public class McpToolSemanticIndex {
         indexed.putAll(changed);
     }
 
-    private List<String> searchIds(Map<String, Object> body, Map<String, String> namesById) throws Exception {
+    private List<String> searchIds(String index, Map<String, Object> body, Map<String, String> namesById) throws Exception {
         JsonNode hits = mapper.valueToTree(com.chatchat.knowledgebase.search.index.infrastructure.opensearch.BudgetedOpenSearchRequests
-            .search(queryOptimizer, client(), mapper, indexPath() + "/_search", body)).path("hits").path("hits");
+            .search(queryOptimizer, client(), mapper, "/" + index + "/_search", body)).path("hits").path("hits");
         List<String> names = new ArrayList<>();
         for (JsonNode hit : hits) {
             String name = namesById.get(hit.path("_source").path("toolId").asText());
@@ -267,13 +275,6 @@ public class McpToolSemanticIndex {
             && !properties.getOpenSearch().getUrl().isBlank();
     }
 
-    private String indexPath() { return "/" + indexName(); }
-    private String indexName() {
-        return profileIndexName().equals(readyIndex) && resolvedIndex != null ? resolvedIndex : profileIndexName();
-    }
-    private String profileIndexName() {
-        return OpenSearchSemanticIndexSchema.indexName(baseIndexName(), properties.getOpenSearch().getEmbedding());
-    }
     private String baseIndexName() {
         String configured = environment.getProperty("chatchat.mcp.capability-retrieval.index-name",
             properties.getOpenSearch().getIndexName() + "_mcp_tools_v1");

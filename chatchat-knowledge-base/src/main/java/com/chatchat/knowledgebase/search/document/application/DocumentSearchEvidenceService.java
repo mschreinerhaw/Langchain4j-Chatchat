@@ -429,7 +429,7 @@ public class DocumentSearchEvidenceService {
         }
         List<DocumentEvidenceChunk> reranked = evidenceReranker.rerank(query, chunks, evidenceLimit);
         DocumentSearchResult indexed = visibleResult(query, plan.intent(), reranked, List.of(), List.of(),
-            plan.visibilityContext(), plan.permissionContext(), focus, verified);
+            plan.visibilityContext(), plan.permissionContext(), focus);
         if (!indexed.results().isEmpty() || recall.irDocumentIds().isEmpty()) return indexed;
 
         // An index miss may be caused by an incomplete/stale passage index. Only
@@ -447,7 +447,7 @@ public class DocumentSearchEvidenceService {
         }
         List<DocumentEvidenceChunk> rerankedFallback = evidenceReranker.rerank(query, fallback, evidenceLimit);
         return visibleResult(query, plan.intent(), rerankedFallback, List.of(), List.of(),
-            plan.visibilityContext(), plan.permissionContext(), focus, verified);
+            plan.visibilityContext(), plan.permissionContext(), focus);
     }
 
     private DocumentSearchResult searchScopedDocuments(String query,

@@ -1,7 +1,8 @@
 package com.chatchat.mcpserver.search.engine;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
+import com.chatchat.common.retrieval.embedding.EmbeddingResponse;
+import com.chatchat.common.retrieval.embedding.EmbeddingSpace;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,35 +32,41 @@ class McpEmbeddingClient {
     private final HttpClient httpClient = HttpClient.newBuilder().build();
     private final Set<String> dimensionParameterUnsupported = ConcurrentHashMap.newKeySet();
 
-    boolean enabled() {
-        LuceneSearchProperties.OpenSearch.Embedding config = config();
+    boolean enabled() { return enabled(snapshot()); }
+
+    boolean enabled(LuceneSearchProperties.OpenSearch.Embedding config) {
         return properties != null
             && properties.isOpenSearchEngine()
             && config.isEnabled()
-            && hasText(config.getEndpoint())
-            && !config.getEndpoint().contains("{WorkspaceId}")
+            && EmbeddingSpace.acceptsEndpoint(config.getEndpoint())
             && hasText(config.getApiKey())
             && hasText(config.getModel())
             && config.getDimension() > 0;
     }
 
-    boolean configured() {
-        LuceneSearchProperties.OpenSearch.Embedding config = config();
+    boolean configured() { return configured(snapshot()); }
+
+    boolean configured(LuceneSearchProperties.OpenSearch.Embedding config) {
         return config.isEnabled()
             && hasText(config.getVectorField())
             && config.getDimension() > 0;
     }
 
     List<Float> embed(String input) {
-        List<List<Float>> vectors = embedAll(List.of(input));
+        return embed(input, snapshot());
+    }
+
+    List<Float> embed(String input, LuceneSearchProperties.OpenSearch.Embedding config) {
+        List<List<Float>> vectors = embedAll(List.of(input), config);
         return vectors.isEmpty() ? List.of() : vectors.get(0);
     }
 
     List<List<Float>> embedAll(List<String> inputs) {
-        if (!enabled()) {
-            return emptyVectors(inputs == null ? 0 : inputs.size());
-        }
-        LuceneSearchProperties.OpenSearch.Embedding config = config();
+        return embedAll(inputs, snapshot());
+    }
+
+    List<List<Float>> embedAll(List<String> inputs, LuceneSearchProperties.OpenSearch.Embedding config) {
+        if (!enabled(config)) return emptyVectors(inputs == null ? 0 : inputs.size());
         if (inputs == null || inputs.isEmpty()) {
             return List.of();
         }
@@ -84,37 +91,30 @@ class McpEmbeddingClient {
             HttpResponse<String> response = send(config, payloadInput, includeDimension);
             if (includeDimension && shouldRetryWithoutDimension(config, response)) {
                 log.warn("MCP embedding endpoint rejected the dimensions parameter; retrying without it "
-                    + "endpoint={} model={}", config.getEndpoint(), config.getModel());
+                    + "model={}", config.getModel());
                 response = send(config, payloadInput, false);
                 if (response.statusCode() >= 200 && response.statusCode() < 300) {
                     dimensionParameterUnsupported.add(capabilityKey);
                 }
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                log.warn("MCP embedding request failed status={} body={}", response.statusCode(), response.body());
+                log.warn("MCP embedding request failed status={}", response.statusCode());
                 return result;
             }
-            List<List<Float>> vectors = parseEmbeddings(objectMapper.readTree(response.body()));
+            var vectors = EmbeddingResponse.decode(objectMapper.readValue(response.body(), Object.class),
+                positions.size(), config.getDimension());
             if (vectors.isEmpty()) {
-                log.warn("MCP embedding response has no vector model={}", config.getModel());
+                log.warn("Invalid MCP embedding batch model={} count={}", config.getModel(), positions.size());
                 return result;
             }
-            for (int i = 0; i < Math.min(vectors.size(), positions.size()); i++) {
-                List<Float> vector = vectors.get(i);
-                if (vector.size() != config.getDimension()) {
-                    log.warn("MCP embedding dimension mismatch expected={} actual={} model={}",
-                        config.getDimension(), vector.size(), config.getModel());
-                    continue;
-                }
-                result.set(positions.get(i), vector);
-            }
+            for (int i = 0; i < positions.size(); i++) result.set(positions.get(i), vectors.get(i));
             return result;
         } catch (IOException ex) {
-            log.warn("MCP embedding request failed endpoint={} error={}", config.getEndpoint(), ex.getMessage(), ex);
+            log.warn("MCP embedding request failed errorType={}", ex.getClass().getSimpleName());
             return result;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            log.warn("MCP embedding request interrupted endpoint={}", config.getEndpoint(), ex);
+            log.warn("MCP embedding request interrupted");
             return result;
         }
     }
@@ -159,45 +159,6 @@ class McpEmbeddingClient {
             && (response.statusCode() == 400 || response.statusCode() == 422);
     }
 
-    private List<List<Float>> parseEmbeddings(JsonNode root) {
-        JsonNode data = root.path("data");
-        if (data.isArray()) {
-            List<List<Float>> vectors = new ArrayList<>();
-            for (JsonNode item : data) {
-                List<Float> vector = parseVector(item.path("embedding"));
-                if (!vector.isEmpty()) {
-                    vectors.add(vector);
-                }
-            }
-            return vectors;
-        }
-        List<Float> vector = parseEmbedding(root);
-        return vector.isEmpty() ? List.of() : List.of(vector);
-    }
-
-    private List<Float> parseEmbedding(JsonNode root) {
-        JsonNode embedding = root.path("data").isArray()
-            ? root.path("data").path(0).path("embedding")
-            : root.path("embedding");
-        if (!embedding.isArray()) {
-            embedding = root.path("output").path("embeddings").path(0).path("embedding");
-        }
-        return parseVector(embedding);
-    }
-
-    private List<Float> parseVector(JsonNode embedding) {
-        if (!embedding.isArray()) {
-            return List.of();
-        }
-        List<Float> values = new ArrayList<>();
-        for (JsonNode item : embedding) {
-            if (item.isNumber()) {
-                values.add((float) item.asDouble());
-            }
-        }
-        return values;
-    }
-
     private List<List<Float>> emptyVectors(int size) {
         return size <= 0 ? List.of() : new ArrayList<>(Collections.nCopies(size, List.of()));
     }
@@ -210,7 +171,7 @@ class McpEmbeddingClient {
         }
     }
 
-    private LuceneSearchProperties.OpenSearch.Embedding config() {
+    LuceneSearchProperties.OpenSearch.Embedding snapshot() {
         LuceneSearchProperties.OpenSearch openSearch = openSearchConfig();
         return openSearch.getEmbedding() == null
             ? new LuceneSearchProperties.OpenSearch.Embedding()

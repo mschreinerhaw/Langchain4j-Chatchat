@@ -27,7 +27,3 @@ chatchat:
       protected-terms: [] # Add published domain phrases; do not put tenant credentials here.
       # API and MCP reuse ConfigurableChatModelFactory/ModelResourceRegistry when explicitly enabled.
       # News runtime retains deterministic extraction without adding an Agent/model framework.
-      model-refinement-enabled: false
-      max-refinement-calls: 1
-      refinement-model: "" # Empty selects the existing default registered chat model.
-      refinement-max-output-tokens: 512

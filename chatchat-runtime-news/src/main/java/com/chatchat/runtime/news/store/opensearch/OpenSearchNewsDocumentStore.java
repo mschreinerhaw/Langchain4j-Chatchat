@@ -1,5 +1,7 @@
 package com.chatchat.runtime.news.store.opensearch;
 
+import com.chatchat.common.retrieval.embedding.EmbeddingSpace;
+
 import com.chatchat.common.retrieval.query.SearchQueryOptimizer;
 
 import com.chatchat.common.retrieval.query.QueryOptimizationException;
@@ -126,11 +128,7 @@ public class OpenSearchNewsDocumentStore implements NewsDocumentStore {
     /** Ensures that the physical index for the current calendar day exists even before the first Bulk flush. */
     public String ensureDailyIndex() throws Exception {
         String index = indexNaming.writeIndex(java.time.Instant.now());
-        if (embeddingClient.enabled()) {
-            if (!ensureVectorIndex(index)) {
-                throw new IllegalStateException("Failed to create vector-ready daily news index " + index);
-            }
-        } else {
+        if (!embeddingClient.enabled() || !ensureVectorIndex(index)) {
             Request create = new Request("PUT", "/" + index);
             create.setJsonEntity("{}");
             try {
@@ -184,13 +182,13 @@ public class OpenSearchNewsDocumentStore implements NewsDocumentStore {
                 throw ex;
             }
             if (!semantic) return rankedDocuments(query.query(), lexical, requested);
-            List<Float> queryVector = queryOptimizer.withinBudget(() -> embeddingClient.embed(lexicalQuery));
-            if (queryVector.isEmpty()) return rankedDocuments(query.query(), lexical, requested);
             List<SearchHit> vector = List.of();
             try {
                 String vectorTargets = indexNaming.readableIndices().stream().filter(this::hasVectorIndex)
                     .collect(java.util.stream.Collectors.joining(","));
                 if (vectorTargets.isBlank()) return rankedDocuments(query.query(), lexical, requested);
+                List<Float> queryVector = queryOptimizer.withinBudget(() -> embeddingClient.embed(lexicalQuery));
+                if (queryVector.isEmpty()) return rankedDocuments(query.query(), lexical, requested);
                 ObjectNode vectorRoot = objectMapper.createObjectNode();
                 vectorRoot.put("size", candidateLimit);
                 ObjectNode field = vectorRoot.putObject("query").putObject("knn").putObject(vectorField());
@@ -337,16 +335,15 @@ public class OpenSearchNewsDocumentStore implements NewsDocumentStore {
         try {
             ObjectNode create = objectMapper.createObjectNode();
             create.putObject("settings").putObject("index").put("knn", true);
-            create.putObject("mappings").putObject("properties").set(vectorField(), vectorMapping());
+            ObjectNode mappings = create.putObject("mappings");
+            mappings.putObject("_meta").put(EmbeddingSpace.MAPPING_KEY, embeddingSpace());
+            mappings.putObject("properties").set(vectorField(), vectorMapping());
             Request request = new Request("PUT", "/" + index);
             request.setJsonEntity(objectMapper.writeValueAsString(create));
             try { client.performRequest(request); }
             catch (ResponseException ex) {
                 if (ex.getResponse() == null || ex.getResponse().getStatusLine().getStatusCode() != 400) throw ex;
-                enableKnnOnExistingIndex(index);
-                Request mapping = new Request("PUT", "/" + index + "/_mapping");
-                mapping.setJsonEntity(objectMapper.writeValueAsString(Map.of("properties", Map.of(vectorField(), vectorMapping()))));
-                client.performRequest(mapping);
+                return hasVectorIndex(index);
             }
             vectorReadyIndices.add(index);
             checkedVectorIndices.add(index);
@@ -359,27 +356,15 @@ public class OpenSearchNewsDocumentStore implements NewsDocumentStore {
         }
     }
 
-    private void enableKnnOnExistingIndex(String index) throws Exception {
-        boolean closed = false;
-        try {
-            client.performRequest(new Request("POST", "/" + index + "/_close"));
-            closed = true;
-            Request settings = new Request("PUT", "/" + index + "/_settings");
-            settings.setJsonEntity("{\"index.knn\":true}");
-            client.performRequest(settings);
-        } finally {
-            if (closed) client.performRequest(new Request("POST", "/" + index + "/_open"));
-        }
-        log.info("news_opensearch_existing_index_knn_enabled index={}", index);
-    }
-
     private boolean hasVectorIndex(String index) {
         if (vectorReadyIndices.contains(index)) return true;
         if (!checkedVectorIndices.add(index)) return false;
         try {
             JsonNode mapping = read(client.performRequest(new Request("GET", "/" + index + "/_mapping")));
-            JsonNode field = mapping.path(index).path("mappings").path("properties").path(vectorField());
-            if ("knn_vector".equals(field.path("type").asText())
+            JsonNode schema = mapping.path(index).path("mappings");
+            JsonNode field = schema.path("properties").path(vectorField());
+            if (embeddingSpace().equals(schema.path("_meta").path(EmbeddingSpace.MAPPING_KEY).asText())
+                && "knn_vector".equals(field.path("type").asText())
                 && field.path("dimension").asInt() == properties.getEmbedding().getDimension()) {
                 vectorReadyIndices.add(index);
                 return true;
@@ -387,6 +372,11 @@ public class OpenSearchNewsDocumentStore implements NewsDocumentStore {
         } catch (Exception ignored) {
             if (ignored instanceof QueryOptimizationException diagnosed) throw diagnosed; }
         return false;
+    }
+
+    private String embeddingSpace() {
+        var config = properties.getEmbedding();
+        return EmbeddingSpace.identity(config.getEndpoint(), config.getModel(), config.getDimension());
     }
 
     private ObjectNode vectorMapping() {

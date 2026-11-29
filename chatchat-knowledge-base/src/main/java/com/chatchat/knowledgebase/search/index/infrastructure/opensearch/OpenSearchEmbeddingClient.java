@@ -3,7 +3,8 @@ package com.chatchat.knowledgebase.search.index.infrastructure.opensearch;
 import com.chatchat.knowledgebase.search.config.SearchProperties;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
+import com.chatchat.common.retrieval.embedding.EmbeddingResponse;
+import com.chatchat.common.retrieval.embedding.EmbeddingSpace;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,11 +16,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -34,7 +33,7 @@ public class OpenSearchEmbeddingClient {
     private final SearchProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient = HttpClient.newBuilder().build();
-    private final AtomicLong incompatibleDimensionUntil = new AtomicLong();
+    private final Map<String, Long> incompatibleDimensionUntil = new ConcurrentHashMap<>();
     private final Set<String> dimensionParameterUnsupported = ConcurrentHashMap.newKeySet();
     private final Map<String, List<Float>> embeddingCache = java.util.Collections.synchronizedMap(
         new LinkedHashMap<>(64, 0.75f, true) {
@@ -44,32 +43,35 @@ public class OpenSearchEmbeddingClient {
             }
         });
 
-    public boolean enabled() {
-        SearchProperties.OpenSearch.Embedding config = config();
+    public boolean enabled() { return enabled(snapshot()); }
+
+    private boolean enabled(SearchProperties.OpenSearch.Embedding config) {
         return properties.isOpenSearchEngine()
             && config.isEnabled()
-            && hasText(config.getEndpoint())
-            && !config.getEndpoint().contains("{WorkspaceId}")
+            && EmbeddingSpace.acceptsEndpoint(config.getEndpoint())
             && hasText(config.getApiKey())
             && hasText(config.getModel())
             && config.getDimension() > 0;
     }
 
     public boolean configured() {
-        SearchProperties.OpenSearch.Embedding config = config();
+        SearchProperties.OpenSearch.Embedding config = snapshot();
         return config.isEnabled() && config.getDimension() > 0;
     }
 
     public List<Float> embed(String input) {
-        if (!enabled() || !hasText(input)) {
-            return List.of();
-        }
-        SearchProperties.OpenSearch.Embedding config = config();
+        return embed(input, snapshot());
+    }
+
+    public List<Float> embed(String input, SearchProperties.OpenSearch.Embedding config) {
+        if (!enabled(config) || !hasText(input)) return List.of();
         String text = truncate(input.trim(), Math.max(1, config.getMaxInputChars()));
-        String cacheKey = config.getEndpoint() + "|" + config.getModel() + "|" + config.getDimension() + "|" + text;
+        String space = EmbeddingSpace.identity(
+            config.getEndpoint(), config.getModel(), config.getDimension());
+        String cacheKey = space + "|" + text;
         List<Float> cached = embeddingCache.get(cacheKey);
         if (cached != null) return cached;
-        if (System.currentTimeMillis() < incompatibleDimensionUntil.get()) {
+        if (System.currentTimeMillis() < incompatibleDimensionUntil.getOrDefault(space, 0L)) {
             return List.of();
         }
         try {
@@ -77,38 +79,31 @@ public class OpenSearchEmbeddingClient {
             boolean includeDimension = shouldSendDimension(config, capabilityKey);
             HttpResponse<String> response = send(config, text, includeDimension);
             if (includeDimension && shouldRetryWithoutDimension(config, response)) {
-                log.warn("Embedding endpoint rejected the dimensions parameter; retrying without it endpoint={} model={}",
-                    config.getEndpoint(), config.getModel());
+                log.warn("Embedding endpoint rejected the dimensions parameter; retrying without it model={}", config.getModel());
                 response = send(config, text, false);
                 if (response.statusCode() >= 200 && response.statusCode() < 300) {
                     dimensionParameterUnsupported.add(capabilityKey);
                 }
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                log.warn("Embedding request failed status={} body={}", response.statusCode(), response.body());
+                log.warn("Embedding request failed status={}", response.statusCode());
                 return List.of();
             }
-            List<Float> vector = parseEmbedding(objectMapper.readTree(response.body()));
-            if (vector.isEmpty()) {
-                log.warn("Embedding response has no vector model={}", config.getModel());
+            var vectors = EmbeddingResponse.decode(objectMapper.readValue(response.body(), Object.class), 1, config.getDimension());
+            if (vectors.isEmpty()) {
+                incompatibleDimensionUntil.put(space, System.currentTimeMillis() + INCOMPATIBLE_DIMENSION_BACKOFF_MS);
+                log.warn("Invalid embedding response model={}", config.getModel());
                 return List.of();
             }
-            if (vector.size() != config.getDimension()) {
-                log.warn("Embedding dimension mismatch expected={} actual={} model={}",
-                    config.getDimension(), vector.size(), config.getModel());
-                incompatibleDimensionUntil.set(
-                    System.currentTimeMillis() + INCOMPATIBLE_DIMENSION_BACKOFF_MS);
-                return List.of();
-            }
-            List<Float> immutable = List.copyOf(vector);
+            List<Float> immutable = vectors.get(0);
             embeddingCache.put(cacheKey, immutable);
             return immutable;
         } catch (IOException ex) {
-            log.warn("Embedding request failed endpoint={} error={}", config.getEndpoint(), ex.getMessage(), ex);
+            log.warn("Embedding request failed errorType={}", ex.getClass().getSimpleName());
             return List.of();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            log.warn("Embedding request interrupted endpoint={}", config.getEndpoint(), ex);
+            log.warn("Embedding request interrupted");
             return List.of();
         }
     }
@@ -151,25 +146,6 @@ public class OpenSearchEmbeddingClient {
             && (response.statusCode() == 400 || response.statusCode() == 422);
     }
 
-    private List<Float> parseEmbedding(JsonNode root) {
-        JsonNode embedding = root.path("data").isArray()
-            ? root.path("data").path(0).path("embedding")
-            : root.path("embedding");
-        if (!embedding.isArray()) {
-            embedding = root.path("output").path("embeddings").path(0).path("embedding");
-        }
-        if (!embedding.isArray()) {
-            return List.of();
-        }
-        List<Float> values = new ArrayList<>();
-        for (JsonNode item : embedding) {
-            if (item.isNumber()) {
-                values.add((float) item.asDouble());
-            }
-        }
-        return values;
-    }
-
     private String json(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
@@ -178,7 +154,7 @@ public class OpenSearchEmbeddingClient {
         }
     }
 
-    private SearchProperties.OpenSearch.Embedding config() {
+    public SearchProperties.OpenSearch.Embedding snapshot() {
         SearchProperties.OpenSearch openSearch = openSearchConfig();
         return openSearch.getEmbedding() == null ? new SearchProperties.OpenSearch.Embedding() : openSearch.getEmbedding();
     }

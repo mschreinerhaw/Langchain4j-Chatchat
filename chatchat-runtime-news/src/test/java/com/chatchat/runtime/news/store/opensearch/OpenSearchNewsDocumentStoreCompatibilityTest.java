@@ -47,7 +47,7 @@ class OpenSearchNewsDocumentStoreCompatibilityTest {
     }
 
     @Test
-    void closesExistingOpenIndexBeforeEnablingStaticKnnSetting() throws Exception {
+    void leavesUnboundExistingIndexOpenForLexicalRetrieval() throws Exception {
         List<String> requests = new CopyOnWriteArrayList<>();
         server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext("/", exchange -> {
@@ -75,11 +75,50 @@ class OpenSearchNewsDocumentStoreCompatibilityTest {
 
         assertThat(requests).containsExactly(
             "PUT /" + index,
-            "POST /" + index + "/_close",
-            "PUT /" + index + "/_settings",
-            "POST /" + index + "/_open",
-            "PUT /" + index + "/_mapping"
+            "GET /" + index + "/_mapping",
+            "PUT /" + index
         );
+    }
+
+    @Test
+    void skipsEmbeddingWhenExistingIndicesUseDifferentModelAtSameDimension() throws Exception {
+        var properties = new NewsRuntimeProperties();
+        var config = properties.getOpenSearch().getEmbedding();
+        config.setModel("model-b");
+        config.setDimension(2);
+        config.setEndpoint("https://model.example/v1/embeddings");
+        var foreignSpace = com.chatchat.common.retrieval.embedding.EmbeddingSpace.identity(config.getEndpoint(), "model-a", 2);
+        var mapper = new ObjectMapper();
+        var searches = new java.util.concurrent.atomic.AtomicInteger();
+        server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            byte[] body;
+            if (path.endsWith("/_mapping")) {
+                String index = path.split("/")[1];
+                body = mapper.writeValueAsBytes(java.util.Map.of(index, java.util.Map.of("mappings",
+                    java.util.Map.of("_meta", java.util.Map.of("embeddingSpace", foreignSpace),
+                        "properties", java.util.Map.of(config.getVectorField(),
+                            java.util.Map.of("type", "knn_vector", "dimension", 2))))));
+            } else {
+                searches.incrementAndGet();
+                body = "{\"hits\":{\"hits\":[]}}".getBytes(StandardCharsets.UTF_8);
+            }
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        properties.getOpenSearch().setEndpoint("http://localhost:" + server.getAddress().getPort());
+        var embeddings = mock(NewsEmbeddingClient.class);
+        when(embeddings.enabled()).thenReturn(true);
+        store = new OpenSearchNewsDocumentStore(properties, mapper, new NewsIndexNamingStrategy(properties), embeddings);
+
+        store.search(new NewsSearchQuery("search terms", List.of(), null, null, List.of(), 5));
+
+        assertThat(searches.get()).isEqualTo(1);
+        org.mockito.Mockito.verify(embeddings, org.mockito.Mockito.never()).embed(org.mockito.ArgumentMatchers.anyString());
     }
 
     @Test

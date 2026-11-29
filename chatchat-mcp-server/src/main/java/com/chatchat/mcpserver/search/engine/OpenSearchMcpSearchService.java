@@ -1,5 +1,7 @@
 package com.chatchat.mcpserver.search.engine;
 
+import com.chatchat.common.retrieval.embedding.EmbeddingSpace;
+
 import com.chatchat.common.retrieval.query.SearchQueryOptimizer;
 
 import com.chatchat.common.retrieval.query.QueryOptimizationException;
@@ -362,8 +364,9 @@ public class OpenSearchMcpSearchService {
                 "metadataEvidence",Map.of("type","object","enabled",false),
                 "metadataTableRef",Map.of("type","keyword"),"metadataVersion",Map.of("type","keyword"))),false);
         BulkBuffer bulkBuffer = new BulkBuffer(index);
-        boolean vectorEnabled = embeddingClient.configured();
-        boolean vectorWritable = vectorEnabled && vectorSearchAvailable(index);
+        var config = embeddingConfig();
+        boolean vectorEnabled = embeddingClient.configured(config);
+        boolean vectorWritable = vectorEnabled && vectorSearchAvailable(index, config);
         if (!vectorEnabled) {
             log.info("MCP OpenSearch vector indexing skipped index={} reason=embedding-disabled", index);
         } else if (!vectorWritable) {
@@ -382,7 +385,7 @@ public class OpenSearchMcpSearchService {
             }
             batch.add(new LinkedHashMap<>(source));
             if (batch.size() >= BULK_BATCH_SIZE) {
-                int[] counts = appendBatch(bulkBuffer, batch, vectorWritable);
+                int[] counts = appendBatch(bulkBuffer, batch, vectorWritable, config);
                 written += counts[0];
                 vectorized += counts[1];
                 bulkBuffer.flush();
@@ -397,7 +400,7 @@ public class OpenSearchMcpSearchService {
             }
         }
         if (!batch.isEmpty()) {
-            int[] counts = appendBatch(bulkBuffer, batch, vectorWritable);
+            int[] counts = appendBatch(bulkBuffer, batch, vectorWritable, config);
             written += counts[0];
             vectorized += counts[1];
         }
@@ -409,14 +412,15 @@ public class OpenSearchMcpSearchService {
         return written;
     }
 
-    private int[] appendBatch(BulkBuffer bulkBuffer, List<Map<String, Object>> sources, boolean vectorWritable) {
+    private int[] appendBatch(BulkBuffer bulkBuffer, List<Map<String, Object>> sources, boolean vectorWritable,
+                              LuceneSearchProperties.OpenSearch.Embedding config) {
         int vectorized = 0;
         if (vectorWritable) {
-            List<List<Float>> vectors = embeddingClient.embedAll(sources.stream().map(this::embeddingInput).toList());
+            List<List<Float>> vectors = embeddingClient.embedAll(sources.stream().map(this::embeddingInput).toList(), config);
             for (int i = 0; i < Math.min(sources.size(), vectors.size()); i++) {
                 List<Float> vector = vectors.get(i);
                 if (!vector.isEmpty()) {
-                    sources.get(i).put(vectorField(), vector);
+                    sources.get(i).put(vectorField(config), vector);
                     vectorized++;
                 }
             }
@@ -535,16 +539,17 @@ public class OpenSearchMcpSearchService {
                                                                 Map<String, Object> vectorFilter,
                                                                 String searchRequestId) {
         String text = queryOptimizer.semanticText(normalizeText(semanticText));
-        if (!embeddingClient.enabled() || text == null || !vectorSearchAvailable(index)) {
+        var config = embeddingConfig();
+        if (!embeddingClient.enabled(config) || text == null || !vectorSearchAvailable(index, config)) {
             return List.of();
         }
         try {
             return vectorSearchBulkhead.execute(() -> {
-                List<Float> vector = queryOptimizer.withinBudget(() -> embeddingClient.embed(text));
+                List<Float> vector = queryOptimizer.withinBudget(() -> embeddingClient.embed(text, config));
                 if (vector.isEmpty()) {
                     return List.of();
                 }
-                int vectorLimit = Math.max(limit, Math.max(1, embeddingConfig().getVectorCandidateLimit()));
+                int vectorLimit = Math.max(limit, Math.max(1, config.getVectorCandidateLimit()));
                 Map<String, Object> knnOptions = new LinkedHashMap<>();
                 knnOptions.put("vector", vector);
                 knnOptions.put("k", vectorLimit);
@@ -554,7 +559,7 @@ public class OpenSearchMcpSearchService {
                 Map<String, Object> body = Map.of(
                     "size", vectorLimit,
                     "_source", sourceWithoutVectors(),
-                    "query", Map.of("knn", Map.of(vectorField(), knnOptions))
+                    "query", Map.of("knn", Map.of(vectorField(config), knnOptions))
                 );
                 long startedAt = System.nanoTime();
                 JsonNode vectorRoot = searchRequest("POST", "/" + index + "/_search", body);
@@ -688,16 +693,17 @@ public class OpenSearchMcpSearchService {
     }
 
     private void ensureIndex(String index) {
+        var config = embeddingConfig();
         if (physicalIndexExists(index)) {
-            if (embeddingClient.configured()) {
-                vectorSearchAvailable(index);
+            if (embeddingClient.configured(config)) {
+                vectorSearchAvailable(index, config);
             }
             return;
         }
         Map<String, Object> settings = new LinkedHashMap<>();
         settings.put("index.max_ngram_diff", 13);
         settings.put("analysis", analysisSettings());
-        if (embeddingClient.configured()) {
+        if (embeddingClient.configured(config)) {
             settings.put("index.knn", true);
         }
         Map<String, Object> mappings = new LinkedHashMap<>(Map.ofEntries(
@@ -723,25 +729,29 @@ public class OpenSearchMcpSearchService {
             Map.entry(FIELD_TEXT, textMapping()),
             Map.entry("source", Map.of("type", "keyword"))
         ));
-        if (embeddingClient.configured()) {
-            mappings.put(vectorField(), Map.of(
+        if (embeddingClient.configured(config)) {
+            mappings.put(vectorField(config), Map.of(
                 "type", "knn_vector",
-                "dimension", Math.max(1, embeddingConfig().getDimension())
+                "dimension", Math.max(1, config.getDimension())
             ));
         }
         try {
-            request("PUT", "/" + index, Map.of("settings", settings, "mappings", Map.of("properties", mappings)), false);
+            Map<String, Object> schema = new LinkedHashMap<>();
+            schema.put("properties", mappings);
+            if (embeddingClient.configured(config)) schema.put("_meta", Map.of(EmbeddingSpace.MAPPING_KEY,
+                EmbeddingSpace.identity(config.getEndpoint(), config.getModel(), config.getDimension())));
+            request("PUT", "/" + index, Map.of("settings", settings, "mappings", schema), false);
             log.info("MCP OpenSearch index created index={} vectorEnabled={} vectorField={} dimension={}",
-                index, embeddingClient.configured(), vectorField(), embeddingConfig().getDimension());
+                index, embeddingClient.configured(config), vectorField(config), config.getDimension());
         } catch (Exception ex) {
             if (ex instanceof QueryOptimizationException diagnosed) throw diagnosed;
-            if (!embeddingClient.configured()) {
+            if (!embeddingClient.configured(config)) {
                 throw ex;
             }
             log.warn("MCP OpenSearch KNN index creation failed index={} error={}. Falling back to lexical index.",
                 index, ex.getMessage());
             settings.remove("index.knn");
-            mappings.remove(vectorField());
+            mappings.remove(vectorField(config));
             request("PUT", "/" + index, Map.of("settings", settings, "mappings", Map.of("properties", mappings)), false);
             log.info("MCP OpenSearch index created index={} vectorEnabled=false", index);
         }
@@ -1283,25 +1293,28 @@ public class OpenSearchMcpSearchService {
         return request("HEAD", "/" + index, null, true) != null;
     }
 
-    private boolean vectorSearchAvailable(String index) {
-        if (!embeddingClient.configured()) {
+    private boolean vectorSearchAvailable(String index, LuceneSearchProperties.OpenSearch.Embedding config) {
+        if (!embeddingClient.configured(config)) {
             return false;
         }
         try {
             JsonNode settings = request("GET", "/" + index + "/_settings", null, false);
             boolean knnEnabled = settings.path(index).path("settings").path("index").path("knn").asBoolean(false);
             JsonNode mapping = request("GET", "/" + index + "/_mapping", null, false);
-            JsonNode vectorMapping = mapping.path(index).path("mappings").path("properties").path(vectorField());
+            JsonNode schema = mapping.path(index).path("mappings");
+            String space = EmbeddingSpace.identity(config.getEndpoint(), config.getModel(), config.getDimension());
+            JsonNode vectorMapping = schema.path("properties").path(vectorField(config));
             String type = vectorMapping.path("type").asText("");
             int dimension = vectorMapping.path("dimension").asInt(0);
             boolean available = knnEnabled && "knn_vector".equalsIgnoreCase(type)
-                && dimension == embeddingConfig().getDimension();
+                && dimension == config.getDimension()
+                && space.equals(schema.path("_meta").path(EmbeddingSpace.MAPPING_KEY).asText());
             if (!available && vectorCompatibilityWarnings.add(index)) {
                 log.warn("MCP OpenSearch vector search disabled for index={} because index.knn={} vectorField={} type={} "
                         + "indexDimension={} modelDimension={}. "
-                        + "Delete this MCP index and rebuild it to enable KNN vectors.",
-                    index, knnEnabled, vectorField(), type == null || type.isBlank() ? "<missing>" : type,
-                    dimension, embeddingConfig().getDimension());
+                        + "A compatible bound index is required for KNN.",
+                    index, knnEnabled, vectorField(config), type == null || type.isBlank() ? "<missing>" : type,
+                    dimension, config.getDimension());
             }
             return available;
         } catch (Exception ex) {
@@ -2092,8 +2105,10 @@ public class OpenSearchMcpSearchService {
         return openSearch.getEmbedding() == null ? new LuceneSearchProperties.OpenSearch.Embedding() : openSearch.getEmbedding();
     }
 
-    private String vectorField() {
-        String value = embeddingConfig().getVectorField();
+    private String vectorField() { return vectorField(embeddingConfig()); }
+
+    private String vectorField(LuceneSearchProperties.OpenSearch.Embedding config) {
+        String value = config.getVectorField();
         return value == null || value.isBlank() ? "mcpContentVector" : value.trim();
     }
 

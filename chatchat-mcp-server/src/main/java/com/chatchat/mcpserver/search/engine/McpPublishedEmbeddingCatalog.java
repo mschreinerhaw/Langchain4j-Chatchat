@@ -9,7 +9,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.net.URI;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -49,7 +48,7 @@ public class McpPublishedEmbeddingCatalog implements ApplicationRunner {
         for (EmbeddingModel model : snapshot.models()) {
             if (model == null || model.name() == null || model.name().isBlank()
                 || model.providerModel() == null || model.providerModel().isBlank()
-                || model.dimension() <= 0 || !validUrl(model.baseUrl())
+                || model.dimension() <= 0 || !com.chatchat.common.retrieval.embedding.EmbeddingSpace.acceptsEndpoint(model.baseUrl())
                 || !names.add(model.name())) {
                 throw new IllegalArgumentException("Invalid embedding model snapshot");
             }
@@ -69,20 +68,29 @@ public class McpPublishedEmbeddingCatalog implements ApplicationRunner {
         }
         jdbc.update("DELETE FROM mcp_embedding_catalog_state WHERE id=1");
         jdbc.update("INSERT INTO mcp_embedding_catalog_state (id,synced) VALUES (1,TRUE)");
-        applyFromStore();
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void afterCommit() { applyFromStore(); }
+                });
+        } else {
+            applyFromStore();
+        }
     }
 
-    private void applyFromStore() {
+    private synchronized void applyFromStore() {
         List<Map<String, Object>> rows = jdbc.queryForList(
             "SELECT provider_model,base_url,dimension,timeout,api_key_cipher "
                 + "FROM mcp_published_embedding_model WHERE enabled=TRUE "
                 + "ORDER BY is_default DESC,name ASC");
-        LuceneSearchProperties.OpenSearch.Embedding embedding = properties.getOpenSearch().getEmbedding();
+        var embedding = new LuceneSearchProperties.OpenSearch.Embedding();
+        org.springframework.beans.BeanUtils.copyProperties(properties.getOpenSearch().getEmbedding(), embedding);
         if (rows.isEmpty()) {
             embedding.setEnabled(false);
             embedding.setModel("");
             embedding.setEndpoint("");
             embedding.setApiKey("");
+            properties.getOpenSearch().setEmbedding(embedding);
             return;
         }
         Map<String, Object> row = rows.get(0);
@@ -94,15 +102,6 @@ public class McpPublishedEmbeddingCatalog implements ApplicationRunner {
         embedding.setDimension(((Number) row.get("dimension")).intValue());
         if (row.get("timeout") != null) embedding.setRequestTimeoutMs(((Number) row.get("timeout")).intValue());
         embedding.setEnabled(true);
-    }
-
-    private boolean validUrl(String value) {
-        try {
-            URI uri = URI.create(value);
-            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
-                && uri.getHost() != null;
-        } catch (RuntimeException ex) {
-            return false;
-        }
+        properties.getOpenSearch().setEmbedding(embedding);
     }
 }

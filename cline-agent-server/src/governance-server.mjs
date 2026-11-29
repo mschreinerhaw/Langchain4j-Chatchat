@@ -6,7 +6,7 @@ import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
-import {isNativeAnalysis,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline} from './task-contract.mjs';
+import {isNativeAnalysis,isInterpretationPlanning,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline} from './task-contract.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
 import {Journal} from './journal.mjs';
@@ -151,6 +151,10 @@ async function stop(r,reason){
 async function broker(r,path){
  const server=http.createServer(async(req,res)=>{
   let observation,requestBody,upstreamSignal;
+  if(isInterpretationPlanning(r.contract)
+      && !['/model/v1/chat/completions','/model/v1/responses'].includes(req.url))
+   return send(res,403,{error:{code:'PLANNING_TOOL_DENIED',message:'Planning only permits model and local file tools'}});
+
   const modelFailure=e=>upstreamSignal?.aborted
     ?upstreamSignal.reason?.name==='TimeoutError'?'RUNTIME_DEADLINE_EXCEEDED':modelTransportErrorCode(upstreamSignal.reason)
     :modelTransportErrorCode(e);
@@ -339,11 +343,11 @@ async function allocate(r){
    if(workerRuntime(cfg).python){
     stage='skills_and_assets';
     let packages=[];
-    if(tenant.mcp?.authMode==='native-runtime'){
+    if(!isInterpretationPlanning(r.contract)&&tenant.mcp?.authMode==='native-runtime'){
      const response=await fetch(tenant.mcp.url.replace(/\/mcp$/,'/skills'),{method:'POST',headers:{Authorization:'Bearer '+runtimeGrant(r)},signal:AbortSignal.timeout(60000),redirect:'error'});
      if(!response.ok)throw Error('Authorized Skill package delivery failed');packages=(await response.json()).packages;
     }
-    r.nativeSkillIndex=await stageNativeSkills(join(cfg.workerRoot,r.workerId,'workspace'),packages,(type,payload)=>event(r,type,payload));
+    r.nativeSkillIndex=await stageNativeSkills(join(cfg.workerRoot,r.workerId,'workspace'),packages,(type,payload)=>event(r,type,payload),{nativeTaskKind:r.contract.nativeTaskKind});
     if(cfg.frontendHub)await stageFrontendTransport(join(cfg.workerRoot,r.workerId,'workspace'),r.brokerToken,workerRuntime(cfg).uid);
     save(r);
    }
@@ -393,7 +397,7 @@ const server=http.createServer(async(req,res)=>{
   const c=granted(req,issuerGrant),tenant=Object.hasOwn(cfg.tenants,c.tenantId)?cfg.tenants[c.tenantId]:undefined;if(!tenant||!(tenant.users.includes(c.userId)||c.version===2&&tenant.dynamicUsers===true)||!Object.hasOwn(tenant.workspaces,c.workspaceRef)||!(c.runtimeModel?typeof tenant.runtimeModelAuthority==='string':tenant.models.includes(c.modelProfile))||!c.dataPermissions.every(x=>tenant.datasets.includes(x))||!c.toolPermissions.every(x=>tenant.tools.includes(x)||studioMcpPermission(c,tenant,x)||publishedTemplatePermission(c,tenant,x)))throw error('Task policy not granted',403);
   if(path==='/v1/sessions'&&req.method==='POST'){
    const b=await body(req),key=req.headers['idempotency-key'];if(!key||Object.keys(b).some(k=>!['editTool',...(c.s3?['inputs']:[])].includes(k))||b.editTool&&!['editor','apply_patch'].includes(b.editTool))throw error('Invalid create request');
-   if(isNativeAnalysis(c)&&!executor)throw error('Analysis requires a restricted Native Executor',409);
+   if((isNativeAnalysis(c)||isInterpretationPlanning(c))&&!executor)throw error('Analysis requires a restricted Native Executor',409);
    if(c.analysisModelBudget&&typeof tenant.runtimeModelAuthority!=='string')throw error('Analysis budget requires Runtime model admission',403);
    if(c.s3)validateS3Inputs(c,b.inputs,cfg.s3);
    if(expired(c))throw error('Task identity expired',401);

@@ -443,6 +443,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         grant.put("deliveryBinding",Map.of("tenantId",c.scope().tenantId(),"taskId",c.taskId(),"runId",c.scope().runId(),"inputSnapshotVersion",ws.snapshotVersion()));
         String analysisDelivery="";
         boolean analysisModelBudget=false;
+        boolean planning=CodingRuntimeContext.isInterpretationPlanning(c.runtimeContext());
+        if(planning) {
+            analysisModelBudget=true;
+            grant.put("analysisModelBudget",true);
+        }
         if(c.runtimeContext().get("analysisMetadataPath") instanceof String path){
             if(files.stream().noneMatch(file->file.path().equals(path)))
                 throw new IllegalStateException("Analysis metadata is absent from the frozen input inventory");
@@ -779,6 +784,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
 
     private String validateCandidate(Run r,JsonNode preview){
         if(NativeSiloTaskService.studio(r.c))return validateStudio(r,preview);
+        if(CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext()))
+            return validatePlanningDelivery(r,preview);
         if(!matchesDeliveryRules(r.c,preview.path("artifacts")))
             return "Delivery files do not match the frozen artifact contract. Check the declared directories, formats and counts.";
         var frozen=inputs.requireAuthorized(r.c);var types=new HashSet<String>();preview.path("artifacts").forEach(a->types.add(a.path("type").asText()));
@@ -799,6 +806,42 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         return "RESULT validation failed. Repair only the indicated JSON fields and keep the report unchanged unless its conclusions change. "
             +String.join(" | ",diagnostics);
     }
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.chatchat.agents.orchestration.AgentOrchestrator> planReviewers;
+
+    private String validatePlanningDelivery(Run run, JsonNode preview) {
+        var artifacts = preview.path("artifacts");
+        var artifact = artifacts.path(0);
+        String path = com.chatchat.agents.orchestration.InterpretationPlanEnhancementPort.OUTPUT_PATH;
+        long size = artifact.path("size").asLong(-1);
+        if (artifacts.size()!=1 || !path.equals(artifact.path("path").asText())
+                || !"RESULT".equals(artifact.path("type").asText()) || size<1
+                || size>com.chatchat.agents.orchestration.InterpretationPlanEnhancementPort.MAX_PLAN_BYTES) {
+            return "Deliver exactly one bounded RESULT at " + path;
+        }
+        var binding = state(run,BINDING);
+        byte[] content = client(run).previewContent(binding.path("grant").asText(),
+            binding.path("sessionId").asText(), preview, path);
+        if (content.length!=size || !UserAssetService.hash(content).equals(artifact.path("sha256").asText()))
+            throw new SecurityException("Native interpretation plan preview integrity check failed");
+        try {
+            var plan = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(content);
+            if (plan.isObject() && plan.has("version") && plan.path("intent").isObject()
+                    && plan.path("context").isObject() && plan.path("plan").path("steps").isArray()
+                    && plan.path("review").isObject()) {
+                var scope = run.c.scope();
+                var frozen = workspace.get(scope, run.c.taskId()).inputs().get(0);
+                var context = json.readTree(evidence.assets.readTask(scope, run.c.taskId(), frozen.assetId()));
+                var diagnostics = planReviewers.getObject().reviewInterpretationPlanEnhancement(plan.toString(), context);
+                return diagnostics.isEmpty() ? null : "RESULT validation failed. " + String.join(" | ", diagnostics);
+            }
+        } catch (java.io.IOException invalid) {
+            return "RESULT validation failed. Write a single valid JSON object with unique keys.";
+        }
+        return "RESULT validation failed. Expected the Runtime InterpretationPlan shape from the frozen input.";
+    }
+
     static List<List<String>> repairCandidate(JsonNode artifacts,String rejection){
         boolean resultValidation=rejection.startsWith("RESULT validation failed.");
         return java.util.stream.StreamSupport.stream(artifacts.spliterator(),false)

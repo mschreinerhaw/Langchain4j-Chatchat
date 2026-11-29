@@ -17,6 +17,7 @@ export function publishedTemplatePermission(contract,tenant,tool){
   && contract.runtimeTools?.includes('execute_published_template');
 }
 export const isNativeAnalysis=c=>c.nativeTaskKind===undefined?!!c.analysisMetadataPath:c.nativeTaskKind==='DATA_ANALYSIS';
+export const isInterpretationPlanning=c=>c.nativeTaskKind==='INTERPRETATION_PLANNING';
 export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={}){
  const fail=()=>{throw Object.assign(Error('Invalid or expired task identity'),{status:401});};
  if(typeof token!=='string'||token.length>16384)return fail();
@@ -43,11 +44,15 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  if(c.analysisMetadataPath!==undefined&&(c.version!==2||!c.s3||c.studioBudget!==undefined
    ||typeof c.analysisMetadataPath!=='string'||!/^input\/data\/[0-9]{1,2}\/data-supply-manifest\.json$/.test(c.analysisMetadataPath)))return fail();
  if(c.nativeTaskKind!==undefined&&(c.version!==2||!c.s3||c.studioBudget!==undefined
-    ||!['DATA_ANALYSIS','GENERIC'].includes(c.nativeTaskKind)
+    ||!['DATA_ANALYSIS','GENERIC','INTERPRETATION_PLANNING'].includes(c.nativeTaskKind)
     ||(c.nativeTaskKind==='DATA_ANALYSIS')!==(c.deliveryRules!==undefined)))return fail();
  if(c.deliveryRules!==undefined&&(c.nativeTaskKind!=='DATA_ANALYSIS'||!validDeliveryRules(c.deliveryRules)))return fail();
  if(c.analysisDelivery!==undefined&&(c.nativeTaskKind!==undefined||!c.analysisMetadataPath||!['plain','visual'].includes(c.analysisDelivery)))return fail();
- if(c.analysisModelBudget!==undefined&&(!isNativeAnalysis(c)||c.analysisModelBudget!==true))return fail();
+ if(c.analysisModelBudget!==undefined&&(!(isNativeAnalysis(c)||isInterpretationPlanning(c))||c.analysisModelBudget!==true))return fail();
+ if(isInterpretationPlanning(c)&&(c.analysisModelBudget!==true||c.userManagedDeadline!==undefined
+     ||c.analysisMetadataPath!==undefined||c.runtimeTools?.length||c.dataPermissions?.length
+     ||!Array.isArray(c.toolPermissions)
+     ||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills','submit_and_exit'].includes(t))))return fail();
  if(c.userManagedDeadline!==undefined&&(c.userManagedDeadline!==true||c.version!==2||!c.s3
      ||c.studioBudget!==undefined||c.expiresAt!==USER_MANAGED_DEADLINE))return fail();
  if(!Number.isSafeInteger(c.expiresAt)||hasTaskDeadline(c)&&(!allowExpired&&c.expiresAt<=now||c.expiresAt>now+86400000))return fail();

@@ -169,7 +169,8 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
             if(studio && !CodingBudgetMath.within(usage(task).consumed(),task.contract.budget()))
                 requestStop(task,BUDGET_EXCEEDED,"Studio cumulative budget exceeded by observed usage");
             var modelBudget=task.contract.budget();
-            if(analysis&&nativeUsage!=null&&nativeUsage.kind()==CodingJournal.OperationKind.MODEL
+            if(CodingRuntimeContext.enforcesNativeModelBudget(task.contract.runtimeContext())
+                    &&nativeUsage!=null&&nativeUsage.kind()==CodingJournal.OperationKind.MODEL
                     &&(modelBudget.maxModelCalls()>=0||modelBudget.maxModelTokens()>=0)){
                 var consumed=usage(task).consumed();
                 if(!CodingLimit.permits(modelBudget.maxModelCalls(),consumed.modelCalls())

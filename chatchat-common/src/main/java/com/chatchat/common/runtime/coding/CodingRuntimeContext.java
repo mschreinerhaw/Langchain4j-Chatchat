@@ -5,9 +5,18 @@ import java.util.*;
 /** Public, secret-free configuration snapshot. It grants no permissions beyond Authorization. */
 public final class CodingRuntimeContext {
     private CodingRuntimeContext() { }
+    public static final String INTERPRETATION_PLANNING = "INTERPRETATION_PLANNING";
     public static final String NATIVE_TASK_KIND = "nativeTaskKind";
     public static final String DATA_ANALYSIS = "DATA_ANALYSIS";
     public static final String DELIVERY_RULES = "nativeDeliveryRules";
+
+    public static boolean isInterpretationPlanning(Map<String,Object> context) {
+        return context != null && INTERPRETATION_PLANNING.equals(context.get(NATIVE_TASK_KIND));
+    }
+
+    public static boolean enforcesNativeModelBudget(Map<String,Object> context) {
+        return isNativeAnalysis(context) || isInterpretationPlanning(context);
+    }
 
     public static boolean isNativeAnalysis(Map<String,Object> context) {
         // Old snapshots retain their original policy and canonical hash.
@@ -20,7 +29,7 @@ public final class CodingRuntimeContext {
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
             "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, DELIVERY_RULES, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
         if(value.containsKey(NATIVE_TASK_KIND)) {
-            CodingProtocol.require(value.get(NATIVE_TASK_KIND) instanceof String kind&&Set.of(DATA_ANALYSIS,"GENERIC").contains(kind),
+            CodingProtocol.require(value.get(NATIVE_TASK_KIND) instanceof String kind&&Set.of(DATA_ANALYSIS,"GENERIC",INTERPRETATION_PLANNING).contains(kind),
                 "Unknown Native task kind");
             CodingProtocol.require(DATA_ANALYSIS.equals(value.get(NATIVE_TASK_KIND))==value.containsKey(DELIVERY_RULES),
                 "Native analysis requires frozen delivery rules");

@@ -88,9 +88,9 @@ public class NativeRuntimeMcpController {
                     ||admission.inputUpperBound()==null||admission.inputUpperBound()<1||admission.inputUpperBound()>Integer.MAX_VALUE
                     ||admission.outputUpperBound()!=null&&(admission.outputUpperBound()<1||admission.outputUpperBound()>Integer.MAX_VALUE))
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Model input bound required");
-            boolean analysis=com.chatchat.common.runtime.coding.CodingRuntimeContext.isNativeAnalysis(c.runtimeContext());
+            boolean bounded=com.chatchat.common.runtime.coding.CodingRuntimeContext.enforcesNativeModelBudget(c.runtimeContext());
             String receiptId=modelReceiptId(grant,admission.requestId());
-            var decision=analysis
+            var decision=bounded
                 ?quota.reserve(c.scope(),c.taskId(),receiptId,admission.inputUpperBound(),admission.outputUpperBound(),
                     c.budget().maxModelCalls(),c.budget().maxModelTokens())
                 :quota.reserve(c.scope(),c.taskId(),receiptId,admission.inputUpperBound(),admission.outputUpperBound());

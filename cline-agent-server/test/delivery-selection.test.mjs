@@ -108,6 +108,13 @@ test('signed analysis kind controls admission even without a metadata path',()=>
  assert.throws(()=>verifyContract(signContract({...generic,analysisModelBudget:true},key),key),/Invalid or expired/);
  assert.throws(()=>verifyContract(signContract({...analysis,deliveryRules:[]},key),key),/Invalid or expired/);
  assert.throws(()=>verifyContract(signContract({...analysis,nativeTaskKind:'GENERIC'},key),key),/Invalid or expired/);
+ const planning={...grant,nativeTaskKind:'INTERPRETATION_PLANNING',analysisModelBudget:true,
+  toolPermissions:['read_files','skills','editor','submit_and_exit']};
+ assert.equal(verifyContract(signContract(planning,key),key).nativeTaskKind,'INTERPRETATION_PLANNING');
+ for(const forbidden of [
+  {analysisModelBudget:false},{runtimeTools:['workspace_validate']},{dataPermissions:['dataset']},
+  {toolPermissions:['run_commands']},{toolPermissions:['runtime__*']},metadata
+ ])assert.throws(()=>verifyContract(signContract({...planning,...forbidden},key),key),/Invalid or expired/);
  const legacy={...grant,...metadata,analysisDelivery:'visual',analysisModelBudget:true};
  assert.equal(isNativeAnalysis(verifyContract(signContract(legacy,key),key)),true);
 });

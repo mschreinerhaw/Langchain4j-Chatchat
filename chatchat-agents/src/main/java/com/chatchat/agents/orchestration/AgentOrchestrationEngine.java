@@ -212,6 +212,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     );
     private final AgentRuntimeAttributeCompiler runtimeAttributeCompiler;
     private final AgentPlanningPort planner;
+    private final AgentPlanner agentPlanner;
     private final AgentRunResultAdapter runResultAdapter;
     final SemanticClaimCoordinator semanticClaimCoordinator;
     private final AnalysisLoopCoordinator analysisLoopCoordinator;
@@ -297,6 +298,15 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         this.clineTemplateParameters = port;
     }
     @Autowired(required = false)
+    public void setInterpretationPlanEnhancementPort(InterpretationPlanEnhancementPort port) {
+        agentPlanner.setPlanEnhancement(port);
+    }
+
+    /** Read-only Native preview review. Admission still revalidates with the live request context. */
+    public List<String> reviewInterpretationPlanEnhancement(String candidate, com.fasterxml.jackson.databind.JsonNode context) {
+        return agentPlanner.reviewEnhancementCandidate(candidate, context);
+    }
+
     public void setAnalysisCodingPort(com.chatchat.agents.orchestration.analysis.graph.AnalysisCodingPort port) {
         this.analysisCodingPort = port;
         this.analysisCoverageCoordinator.setCodingPort(port);
@@ -404,7 +414,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         this.runStore = runStore == null ? new InMemoryAgentRunStore() : runStore;
         this.observationPipeline = observationPipeline == null ? new DefaultAgentObservationPipeline() : observationPipeline;
         AgentAnswerReviewer resolvedAnswerReviewer = answerReviewer == null ? new DefaultAgentAnswerReviewer(objectMapper) : answerReviewer;
-        this.planner = new GraphPlanningPort(new AgentPlanner(toolRegistry, objectMapper, agentRuntimeProperties));
+        this.agentPlanner = new AgentPlanner(toolRegistry, objectMapper, agentRuntimeProperties);
+        this.planner = new GraphPlanningPort(agentPlanner);
         this.runResultAdapter = new AgentRunResultAdapter(this.runStore, this.observationPipeline);
         this.semanticClaimCoordinator = new SemanticClaimCoordinator(
             this.runResultAdapter, AGENT_RUN_ID_ATTRIBUTE);
@@ -1129,9 +1140,18 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             activeChatModel, query, systemPrompt, plannerVisibleTools, observations, documentIds,
             documentTags, plannerMandatoryTools, plannerRequiresToolBeforeFinal,
             requireDocumentWebVerification, documentSearchTool,
-            verificationWebSearchTool, RuntimeFunctionCallingPolicy.planningAttributes(requestRuntimeAttributes, plannerVisibleTools, mandatoryTools, plannerCompletedTools, authoritativeWorkflowDag, requireDocumentWebVerification, workflowTools, toolRegistry)));
+            verificationWebSearchTool, RuntimeFunctionCallingPolicy.planningAttributes(requestRuntimeAttributes, plannerVisibleTools, mandatoryTools, plannerCompletedTools, authoritativeWorkflowDag, requireDocumentWebVerification, workflowTools, toolRegistry),
+            new AgentPlanningRequest.PlanEnhancementContext(
+                new KernelDataScope(tenantId, userId, requestId, conversationId,
+                    stringValue(requestRuntimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE)), null, Map.of()),
+                stringValue(modelConfiguration.get("selectedModel")),
+                () -> runtimeGuard.remainingTimeMs(requestRuntimeAttributes), cancellationCheck)));
         metadata.put("analysisPlanningNodes", plannerResult.graphNodes());
         AgentDecision decision = plannerResult.decision();
+        for (String key : List.of("plannerGenerationMode", "plannerEnhancementStatus", "plannerEnhancementTaskId",
+                                  "plannerEnhancementSha256")) {
+            if (decision.executionPlan().containsKey(key)) metadata.put(key, decision.executionPlan().get(key));
+        }
         if (decision.interpretationPlan() != null
             && decision.interpretationPlan().executionPolicy() != null) {
             metadata.put("modelDeclaredLatencyBudgetMs",

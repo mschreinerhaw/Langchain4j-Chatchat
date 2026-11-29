@@ -1,0 +1,102 @@
+package com.chatchat.agents.orchestration;
+
+import com.chatchat.agents.orchestration.model.MeteredChatModel;
+import com.chatchat.agents.tool.ToolRegistry;
+import com.chatchat.common.kernel.KernelDataScope;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.data.message.AiMessage;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+
+class InterpretationPlanEnhancementTest {
+    private static final String VALID_PLAN = """
+        {"version":"1.0","intent":{"type":"reasoning","goal":"Explain the principle","risk_level":"low"},
+         "context":{"key_facts":[],"assumptions":[],"missing_info":[],"constraints":[]},
+         "plan":{"steps":[{"id":1,"action_type":"final_answer","tool_name":"",
+             "input":{"answer":"Explanation"},"depends_on":[]}]},
+         "execution_policy":{"max_steps":1,"allow_parallel":false,"allow_tool":[],"deny_tool":[]},
+         "review":{"self_check":{"tool_sufficiency":true,"missing_steps":[]},"fallback_plan":[]}}
+        """;
+    private final AtomicInteger calls = new AtomicInteger();
+    private final Map<String,Object> usage = new HashMap<>();
+    private final AgentPlanner planner = new AgentPlanner(mock(ToolRegistry.class), new ObjectMapper());
+
+    @Test void validDirectPlanUsesOneCallAndNeverInvokesNative() {
+        planner.setPlanEnhancement(request -> { throw new AssertionError("Unexpected Native task"); });
+        var result = planner.plan(request(VALID_PLAN, false));
+        assertThat(result.plan().valid()).isTrue();
+        assertThat(calls).hasValue(1);
+    }
+
+    @Test void invalidDirectPlanInvokesNativeOnceAndRevalidatesThePlan() {
+        var nativeCalls = new AtomicInteger();
+        planner.setPlanEnhancement(request -> {
+            nativeCalls.incrementAndGet();
+            assertThat(request.context().path("initialOutput").asText()).isEqualTo("invalid JSON");
+            assertThat(request.context().path("schema").path("required").isArray()).isTrue();
+            assertThat(request.maxTokens()).isBetween(1L, 80000L);
+            assertThat(planner.reviewEnhancementCandidate(VALID_PLAN, request.context())).isEmpty();
+            assertThat(planner.reviewEnhancementCandidate("{}", request.context())).isNotEmpty();
+            return new InterpretationPlanEnhancementPort.Result("DELIVERED","native-test","digest",VALID_PLAN,2,4000);
+        });
+        var result = planner.plan(request("invalid JSON", false));
+        assertThat(result.plan().valid()).isTrue();
+        assertThat(result.decision().executionPlan()).containsEntry("plannerEnhancementStatus","PLAN_ACCEPTED");
+        assertThat(usage).containsEntry("nativePlanningTokensCharged",4000L);
+        assertThat(nativeCalls).hasValue(1);
+        assertThat(calls).hasValue(1);
+    }
+
+    @Test void rejectsAClaimedDeliveryWithAnInvalidPlanWithoutRedispatching() {
+        var nativeCalls = new AtomicInteger();
+        planner.setPlanEnhancement(ignored -> {
+            nativeCalls.incrementAndGet();
+            return new InterpretationPlanEnhancementPort.Result("DELIVERED","native-test","digest","{}",2,4000);
+        });
+        var result = planner.plan(request("invalid JSON", false));
+        assertThat(result.plan().valid()).isFalse();
+        assertThat(result.decision().executionPlan()).containsEntry("plannerEnhancementStatus","PLAN_REJECTED");
+        assertThat(nativeCalls).hasValue(1);
+        assertThat(calls).hasValue(1);
+    }
+
+    @Test void refusesAnUnauthorizedToolAndACancelledParent() {
+        planner.setPlanEnhancement(request -> { throw new AssertionError("Unexpected Native task"); });
+        String unauthorized = VALID_PLAN.replace("\"action_type\":\"final_answer\",\"tool_name\":\"\"",
+            "\"action_type\":\"mcp_tool\",\"tool_name\":\"unpublished\"");
+        assertThat(planner.plan(request(unauthorized, false)).plan().valid()).isFalse();
+        assertThatThrownBy(() -> planner.plan(request("invalid JSON", true))).isInstanceOf(CancellationException.class);
+        assertThat(calls).hasValue(2);
+    }
+
+    @Test void propagatesProviderFailuresBeforeStartingNative() {
+        planner.setPlanEnhancement(request -> { throw new AssertionError("Unexpected Native task"); });
+        assertThatThrownBy(() -> planner.plan(request(null, false)))
+            .isInstanceOf(IllegalStateException.class).hasMessage("provider unavailable");
+        assertThat(calls).hasValue(1);
+    }
+
+    private AgentPlanningRequest request(String reply, boolean cancelled) {
+        ChatModel provider = new ChatModel() {
+            @Override public ChatResponse doChat(ChatRequest request) {
+                calls.incrementAndGet();
+                if (reply == null) throw new IllegalStateException("provider unavailable");
+                return ChatResponse.builder().aiMessage(AiMessage.from(reply)).build();
+            }
+        };
+        var meter = new MeteredChatModel(provider, usage, 80000, 0, 0, 0, 0.8);
+        var scope = new KernelDataScope("tenant","user","request","conversation","run",null,Map.of());
+        return new AgentPlanningRequest(meter,"Explain the principle","",List.of(),List.of(),
+            List.of(),List.of(),List.of(),false,false,null,null,Map.of("__agentRunId","run"),
+            new AgentPlanningRequest.PlanEnhancementContext(scope, "logical-model", () -> 30000, () -> cancelled));
+    }
+}

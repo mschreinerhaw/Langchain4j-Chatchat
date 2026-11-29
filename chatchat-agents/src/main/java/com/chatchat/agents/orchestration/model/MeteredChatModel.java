@@ -168,7 +168,7 @@ public final class MeteredChatModel implements ChatModel {
         Map<String, Object> call = new LinkedHashMap<>();
         call.put("requestContext", requestContext);
         synchronized (this) {
-            enforce(inputTokens + outputTokens + promptTokens,
+            enforce(inputTokens + outputTokens + enhancementTokens + promptTokens,
                 estimatedCost + promptTokens * inputCostPerThousandTokens / 1_000D);
             // Reserve submitted input so concurrent calls cannot all spend the same budget.
             inputTokens += promptTokens;
@@ -240,7 +240,7 @@ public final class MeteredChatModel implements ChatModel {
                     elapsed, queue, promptTokens, call.get("outputTokensEstimated"), call.get("inputTokens"), call.get("outputTokens"),
                     call.get("totalTokens"), call.get("errorType"));
                 // Preserve the original transport failure when accounting for failed attempts.
-                if (success) enforce(inputTokens + outputTokens, estimatedCost);
+                if (success) enforce(inputTokens + outputTokens + enhancementTokens, estimatedCost);
             }
         }
     }
@@ -288,9 +288,27 @@ public final class MeteredChatModel implements ChatModel {
     }
 
     private boolean alert() {
-        boolean tokenAlert = tokenBudget > 0 && inputTokens + outputTokens >= tokenBudget * alertRatio;
+        boolean tokenAlert = tokenBudget > 0 && inputTokens + outputTokens + enhancementTokens >= tokenBudget * alertRatio;
         boolean costAlert = costBudget > 0D && estimatedCost >= costBudget * alertRatio;
         return tokenAlert || costAlert;
+    }
+
+    private long enhancementTokens;
+
+    /** Reserve before dispatch and retain the reservation when reconciliation is incomplete. */
+    public synchronized long reservePlanEnhancementTokens(long limit) {
+        // Native billing and this meter use different monetary contracts.
+        if (costBudget > 0) return 0;
+        long available = tokenBudget > 0 ? tokenBudget - inputTokens - outputTokens - enhancementTokens : limit;
+        long reserved = Math.max(0, Math.min(limit, available));
+        enhancementTokens += reserved;
+        return reserved;
+    }
+
+    public synchronized void settlePlanEnhancementTokens(long reserved, long settled, long calls) {
+        if (settled >= 0) enhancementTokens += settled - reserved;
+        usage.put("nativePlanningModelCalls", calls);
+        usage.put("nativePlanningTokensCharged", enhancementTokens);
     }
 
     private double round(double value) {

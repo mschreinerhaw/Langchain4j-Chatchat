@@ -1,5 +1,19 @@
 [
   {
+    "id": "builtin:interpretation-plan-builder",
+    "name": "interpretation-plan-builder",
+    "description": "Build and repair a Runtime OS InterpretationPlan from a frozen authorized planning context.",
+    "version": "1.0.0",
+    "origin": "SYSTEM_BUILTIN",
+    "category": "Runtime OS",
+    "nativeTaskKind": "INTERPRETATION_PLANNING",
+    "displayName": "??????",
+    "source": "Runtime OS",
+    "sourceVersion": "1.0.0",
+    "builtin": true,
+    "enabled": true
+  },
+  {
     "id": "builtin:python-data-analysis",
     "name": "python-data-analysis",
     "description": "Analyze delivered Python datasets, inspect quality, join sources, compute statistics and business metrics, and deliver reproducible static charts and Runtime OS reports.",

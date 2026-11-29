@@ -75,6 +75,13 @@ public final class NativeSiloTaskService {
         identity.require(scope,CodingTaskAccess.Action.SUBMIT);
         identity.require(scope,CodingTaskAccess.Action.READ);
         boolean workspaceReview=!studio.isEmpty();
+        boolean planning=CodingRuntimeContext.isInterpretationPlanning(capabilities);
+        if (planning && (workspaceReview || capabilities.size()!=1 || originalFileIds.size()!=1
+                || !List.of("RESULT").equals(artifactTypes) || !resultSchema.isEmpty()
+                || budget==null || !budget.hasDeadline() || budget.maxModelCalls()<1 || budget.maxModelTokens()<1
+                || budget.maxCodeExecutions()!=0 || budget.maxOutputBytes()<1))
+            throw new IllegalArgumentException("Native planning requires one frozen input and a bounded plan-only task");
+        boolean workspaceOnly=workspaceReview||planning;
         if(workspaceReview&&(budget==null||!budget.hasDeadline()||budget.maxCodeExecutions()!=0||!artifactTypes.equals(List.of("RESULT"))))
             throw new IllegalArgumentException("Studio only permits bounded source proposals");
         String profile=Objects.toString(verification.get("profile"),"");
@@ -89,7 +96,7 @@ public final class NativeSiloTaskService {
         if(selectedModel==null||selectedModel.isBlank()||selectedModel.length()>256
                 ||selectedModel.chars().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException("Native model logical name must contain 1–256 UTF-16 code units and no control characters");
-        if(budget==null||!workspaceReview&&(budget.maxModelCalls()!=-1
+        if(budget==null||!workspaceOnly&&(budget.maxModelCalls()!=-1
                 &&!CodingRuntimeContext.isNativeAnalysis(capabilities)||budget.maxToolCalls()!=-1||budget.maxCodeExecutions()!=-1))
             throw new IllegalArgumentException("Native profile requires unlimited model/tool/code execution counts");
         if(!workspaceReview&&(budget.maxMemoryBytes()<1||budget.maxOutputBytes()<1))
@@ -133,6 +140,10 @@ public final class NativeSiloTaskService {
         var runtime=new LinkedHashMap<String,Object>(capabilities);runtime.put("schemaVersion","runtime_os.coding.context.v1");runtime.put("consistency","TASK_SNAPSHOT");var effectiveModel=new LinkedHashMap<String,Object>();if(runtime.get("model") instanceof Map<?,?> captured)captured.forEach((k,v)->effectiveModel.put(k.toString(),v));effectiveModel.put("selectedModel",selectedModel);runtime.put("model",effectiveModel);CodingRuntimeContext.validate(runtime);
         var tools=new ArrayList<String>(TOOLS);
         var profiles=new ArrayList<>(List.of(PROFILE));
+        if(planning) {
+            tools.remove("run_commands");
+            tools.add("submit_and_exit");
+        }
         if(workspaceReview){
             profiles.add(STUDIO_PROFILE);
             tools.remove("run_commands");
@@ -158,11 +169,11 @@ public final class NativeSiloTaskService {
             "runtime-evidence:"+inputId(task),List.copyOf(profiles),work,
             new CodingTaskContract.Authorization(decision,tools,state.inputs().stream().map(SiloCodingWorkspaceService.Input::assetId).toList(),
                 List.of("native-task-input"),List.of("native-task-workspace"),CodingTaskContract.NetworkPolicy.NONE,List.of(),
-                workspaceReview?List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE):List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE,CodingTaskContract.SideEffect.CODE_EXECUTION)),
+                workspaceOnly?List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE):List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE,CodingTaskContract.SideEffect.CODE_EXECUTION)),
             budget,"native-runtime:cline4.1.27-python3.11",profile,
             new CodingTaskContract.OutputContract(CodingTaskContract.ResultFormat.WORKSPACE_FILES,"native-delivery-result.v1","native-delivery-validation.v1",
                 List.of("delivery_manifest.json"),List.of("application/json","text/markdown","image/png","text/x-python"),
-                workspaceReview?1:CodingProtocol.MAX_SAFE_INTEGER,workspaceReview?512*1024:budget.maxOutputBytes(),
+                workspaceOnly?1:CodingProtocol.MAX_SAFE_INTEGER,workspaceReview?512*1024:budget.maxOutputBytes(),
                 List.of(CodingTaskContract.RequiredEvidence.values())),
             runtime);
         if(!evidence.compareAndSetExecutionCheckpoint(scope,contractKey(task),null,encode(contract)))

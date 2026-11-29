@@ -29,9 +29,9 @@ async function downloadDirectory(workspace){
  }catch(e){if(['ELOOP','ENOTDIR'].includes(e.code))throw Error('Capability directory symlink forbidden');throw e;}
  finally{await root?.close();}
 }
-export async function stageNativeSkills(workspace,packages=[],observe=()=>{}){
+export async function stageNativeSkills(workspace,packages=[],observe=()=>{},context={}){
  const root=workspace,index=[];
- for(const pkg of taskSkillPackages({}).map(p=>({id:p.card.id,name:p.card.name,description:p.card.description,version:p.card.version,source:'image',files:[{path:'SKILL.md',bytes:imageSkillBytes(p)},...p.resources.map(r=>({path:r.path,bytes:imageSkillBytes(p,r.path)}))]})).concat(packages.map(p=>({...p,source:'agent'})))){
+ for(const pkg of taskSkillPackages(context).map(p=>({id:p.card.id,name:p.card.name,description:p.card.description,version:p.card.version,source:'image',files:[{path:'SKILL.md',bytes:imageSkillBytes(p)},...p.resources.map(r=>({path:r.path,bytes:imageSkillBytes(p,r.path)}))]})).concat(packages.map(p=>({...p,source:'agent'})))){
   const name=('runtime-'+pkg.source+'-'+hash(Buffer.from(pkg.id)).slice(0,12)+'-'+String(pkg.name).toLowerCase().replace(/[^a-z0-9]+/g,'-')).slice(0,64).replace(/-+$/,'');
   const folder='.agents/skills/'+name;let size=0;const files=[];
   for(const f of pkg.files){safeResourcePath(f.path);let bytes=f.bytes??Buffer.from(f.content,f.encoding==='base64'?'base64':'utf8');size+=bytes.length;if(size>4*1024*1024)throw Error('Skill package byte budget exceeded');if(f.sha256&&hash(bytes)!==f.sha256)throw Error('Skill source hash mismatch');

@@ -19,8 +19,24 @@ record AgentPlanningRequest(
     boolean requireDocumentWebVerification,
     String documentSearchTool,
     String verificationWebSearchTool,
-    Map<String, Object> runtimeAttributes
+    Map<String, Object> runtimeAttributes,
+    PlanEnhancementContext enhancement
 ) {
+    AgentPlanningRequest(ChatModel chatModel, String query, String systemPrompt,
+                         List<String> availableTools, List<String> observations,
+                         List<String> boundDocumentIds, List<String> boundDocumentTags,
+                         List<String> mandatoryTools, boolean requireToolBeforeFinal,
+                         boolean requireDocumentWebVerification, String documentSearchTool,
+                         String verificationWebSearchTool, Map<String, Object> runtimeAttributes) {
+        this(chatModel, query, systemPrompt, availableTools, observations, boundDocumentIds,
+            boundDocumentTags, mandatoryTools, requireToolBeforeFinal, requireDocumentWebVerification,
+            documentSearchTool, verificationWebSearchTool, runtimeAttributes, null);
+    }
+
+    record PlanEnhancementContext(com.chatchat.common.kernel.KernelDataScope scope, String model,
+                                  java.util.function.LongSupplier remainingTimeMs,
+                                  java.util.function.BooleanSupplier cancelled) {}
+
     AgentPlanningRequest {
         availableTools = immutableList(availableTools);
         observations = immutableList(observations);

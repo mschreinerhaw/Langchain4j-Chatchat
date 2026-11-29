@@ -111,9 +111,9 @@ public final class NativeCodingTasks {
             "native-plan-context:" + task, "planning-context.json", "application/json", context);
         var budget = new CodingTaskContract.Budget("native-budget:" + task, deadline,
             limits.modelCalls(), maxTokens, -1, 0, "unlimited", "USD", -1, 3L * 1024 * 1024 * 1024, limits.planBytes());
-        String objective = "Load the bundled interpretation-plan-builder Skill. Use only the frozen context at "
-            + "input/data/0/planning-context.json. Produce a single InterpretationPlan JSON file as "
-            + "RESULT at output/interpretation_plan.json, declare it in delivery_manifest.json, and finish with submit_and_exit.";
+        String objective = "Load the bundled interpretation-plan-builder Skill and read the frozen context directly at "
+            + "input/data/0/planning-context.json. Write the plan to the preselected "
+            + "output/interpretation_plan.json and finish with submit_and_exit.";
         var contract = capture.capture(scope, task, List.of(input.id()), objective, model, budget,
             Map.of("profile", "artifact-integrity-v1"), List.of("RESULT"), Map.of(),
             Map.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING));

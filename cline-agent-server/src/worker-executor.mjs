@@ -4,7 +4,8 @@ import {join} from 'node:path';
 import {timingSafeEqual} from 'node:crypto';
 import {DockerEngine} from './docker-engine.mjs';
 import {verifyExecutorDaemon} from './executor-daemon-policy.mjs';
-import {deliveryRulesFor} from './delivery-manifest.mjs';
+import {deliveryRulesFor,writeDeliveryManifest} from './delivery-manifest.mjs';
+import {isInterpretationPlanning} from './task-contract.mjs';
 import {reject,exact,taskGrant,identity,validateCreate,safeTree,mountAnchor,assertAnchors,buildSpec,verifyOwned,uuid,workerRuntime} from './worker-executor-policy.mjs';
 
 const cfg=JSON.parse(readFileSync(process.env.CLINE_EXECUTOR_CONFIG));
@@ -31,7 +32,7 @@ function closed(id){return join(cfg.workersRoot,id,'closed');}
 function taskClosed(c){return join(cfg.controlRoot,'closed-'+identity(c,cfg).owner);}
 function durableMark(path,parent){const fd=openSync(path,'a',0o600);try{writeFileSync(fd,'closed\n');fsyncSync(fd);}finally{closeSync(fd);}const d=openSync(parent,'r');fsyncSync(d);closeSync(d);}
 function freeze(c,id){durableMark(closed(id),join(cfg.workersRoot,id));durableMark(taskClosed(c),cfg.controlRoot);}
-function prepare(c,b){
+async function prepare(c,b){
  const root=mountAnchor(cfg.workersRoot,b.workerId);if(existsSync(root))throw reject('UNKNOWN: prepared anchor without confirmed container; manual reconciliation required',409);
  mkdirSync(root,{mode:0o755});
  for(const name of ['workspace','state','bridge'])mkdirSync(join(root,name),{mode:0o700});
@@ -40,6 +41,14 @@ function prepare(c,b){
  const rules=deliveryRulesFor(c);
  for(const {directory} of rules??[])
   mkdirSync(join(root,'workspace',directory),{recursive:true,mode:0o700});
+ if(isInterpretationPlanning(c)){
+  const workspace=join(root,'workspace');
+  mkdirSync(join(workspace,'output'),{recursive:true,mode:0o700});
+  await writeDeliveryManifest(workspace,{
+   schemaVersion:'coding_node_delivery_selection.v1',
+   artifacts:[{path:'output/interpretation_plan.json',type:'RESULT'}]
+  });
+ }
  tree(join(root,'workspace'),p=>chownSync(p,runtime.uid,runtime.uid));
  for(const name of ['state','bridge'])chownSync(join(root,name),runtime.supervisorUid??runtime.uid,runtime.supervisorUid??runtime.uid);
  const privateConfig={operationContext:!!cfg.operationContext,requireSubmitAndExit:cfg.mcpServerName==='runtime',sourceRoot:'/opt/runtime-os/cline/runtime',distDir:'/opt/runtime-os/cline/runtime',stateDir:'/var/lib/runtime-os/coding-node',socketPath:'/run/runtime-os/coding-node/bridge/worker.sock',apiToken:b.apiToken,apiKey:b.brokerToken,model:c.runtimeModel?.providerModel??cfg.modelNames[c.modelProfile],baseUrl:'http://127.0.0.1:18329/model/v1',workspaces:{project:'/workspace'},toolPermissions:c.toolPermissions,
@@ -69,7 +78,7 @@ async function create(c,b){
  // Verify the image before preparing a durable workspace. The outer Docker
  // image store and the private Executor image store are independent.
  built.spec.Image=await resolvePinnedWorkerImage();
- prepare(c,b);
+ await prepare(c,b);
  // Explicit review-only mode, never silently advertise unsupported cgroup limits.
  if(!resourceSupport){built.spec.HostConfig.Memory=0;built.spec.HostConfig.NanoCpus=0;built.spec.HostConfig.CpusetCpus='';built.spec.HostConfig.PidsLimit=0;built.spec.HostConfig.Ulimits=[{Name:'nofile',Soft:1024,Hard:1024},{Name:'nproc',Soft:256,Hard:256}];}
  audit('worker.create.intent',{workerId:b.workerId,owner:built.owner,resourceEnforced:!!resourceSupport});

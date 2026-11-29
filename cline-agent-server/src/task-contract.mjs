@@ -1,5 +1,5 @@
 import {createHmac,timingSafeEqual,createHash} from 'node:crypto';
-import {validDeliveryRules} from './delivery-manifest.mjs';
+import {interpretationPlanArtifact,validDeliveryRules} from './delivery-manifest.mjs';
 import {nativeEditorSchema,NATIVE_EDITOR_TEXT_LIMIT} from './native-editor-schema.mjs';
 const identifier=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/;
 export const USER_MANAGED_DEADLINE=Date.parse('9999-12-31T23:59:59.999Z');
@@ -38,6 +38,31 @@ export function restrictPlanningModelTools(contract,request){
  });
  if(typeof request.tool_choice==='object'&&request.tool_choice!==null&&!allowed.has(functionName(request.tool_choice)))
   request.tool_choice='auto';
+}
+export function compactPlanningReadHistory(request){
+ if(!Array.isArray(request.messages))return;
+ const frozenInput='input/data/0/planning-context.json';
+ const inWorkspace=(actual,expected)=>actual===expected||actual==='/workspace/'+expected;
+ const reads=new Set();
+ let draftWrite=-1;
+ for(const [index,message] of request.messages.entries()){
+  if(message.role!=='assistant')continue;
+  for(const call of message.tool_calls??[]){
+   const name=call.function?.name;
+   if(name!=='editor'&&name!=='read_files')continue;
+   let args;
+   try{args=JSON.parse(call.function.arguments);}catch{continue;}
+   if(name==='editor'&&inWorkspace(args?.path,interpretationPlanArtifact.path))draftWrite=index;
+   if(name==='read_files'&&args?.files?.length===1&&inWorkspace(args.files[0]?.path,frozenInput))reads.add(call.id);
+  }
+ }
+ if(draftWrite<0)return;
+ request.messages=request.messages.map((message,index)=>index<draftWrite&&message.role==='tool'
+   &&reads.has(message.tool_call_id)&&typeof message.content==='string'&&message.content.length>4096
+  ?{...message,content:'The frozen planning context was read before the current plan draft was written. '
+    +'Its immutable contents remain available at '+frozenInput+'. Use the draft and editor receipt to submit. '
+    +'Read the frozen input again if a Runtime validation issue requires it.'}
+  :message);
 }
 export function matchesPlanningSubmission(submission,session,events){
  const context=submission?.nativeContext;

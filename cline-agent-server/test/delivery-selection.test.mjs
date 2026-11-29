@@ -4,7 +4,27 @@ import {mkdtemp,mkdir,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {buildDeliveryManifest,discoverAnalysisDelivery,discoverContractDelivery,readDeliverySelection} from '../src/delivery-manifest.mjs';
-import {isNativeAnalysis,matchesPlanningSubmission,restrictPlanningModelTools,signContract,verifyContract} from '../src/task-contract.mjs';
+import {compactPlanningReadHistory,isNativeAnalysis,matchesPlanningSubmission,restrictPlanningModelTools,signContract,verifyContract} from '../src/task-contract.mjs';
+
+test('planning compacts earlier frozen reads while preserving the draft and current repair context',()=>{
+ const path='/workspace/input/data/0/planning-context.json';
+ const call=(id,name,args)=>({role:'assistant',tool_calls:[{id,function:{name,arguments:JSON.stringify(args)}}]});
+ const oldRead=call('read','read_files',{files:[{path}]});
+ const source='authorized input '.repeat(700);
+ const result=id=>({role:'tool',tool_call_id:id,content:source});
+ const edit=call('edit','editor',{path:'/workspace/output/interpretation_plan.json',new_text:'plan contents'});
+ const receipt={role:'tool',tool_call_id:'edit',content:'saved'};
+ const newerRead=call('new-read','read_files',{files:[{path}]});
+ const newResult=result('new-read');
+ const request={messages:[oldRead,result('read'),edit,receipt,newerRead,newResult]};
+ compactPlanningReadHistory(request);
+ assert.match(request.messages[1].content,/immutable contents remain available/);
+ assert.equal(request.messages[1].tool_call_id,'read');
+ assert.deepEqual(request.messages.slice(2),[edit,receipt,newerRead,newResult]);
+ const beforeWrite={messages:[oldRead,result('read')]};
+ compactPlanningReadHistory(beforeWrite);
+ assert.equal(beforeWrite.messages[1].content,source);
+});
 
 test('a planning submission requires a current authenticated Native tool event',()=>{
  const native={sessionId:'worker-session',nativeSessionId:'core-session',taskId:'task',epoch:'epoch',status:'running'};

@@ -1,0 +1,58 @@
+{
+  "revision": "3dd863f775ae49d792c22bec44aa957edd7b3e25",
+  "serverBuildPath": "/mnt/disk01/validation-retrieval.aqFWPoEC",
+  "targetedMavenTests": {
+    "passed": 57,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "isolatedSmoke": [
+    {
+      "service": "api",
+      "passed": true,
+      "http_status": 200,
+      "administrator_login": "passed",
+      "image": "validation-18100-candidate/api:retrieval-3dd863f775ae",
+      "imageId": "sha256:1ed2ed4e605ba0352c056cfdd1a407a51965ebd476661f76a6abdd3d74c007aa",
+      "revision": "3dd863f775ae49d792c22bec44aa957edd7b3e25"
+    },
+    {
+      "service": "mcp",
+      "passed": true,
+      "http_status": 200,
+      "image": "validation-18100-candidate/mcp:retrieval-3dd863f775ae",
+      "imageId": "sha256:b1e28c7eb7cb8d7d89773a3251e762f5f6db727c6fb6f756d230230d51723e01",
+      "revision": "3dd863f775ae49d792c22bec44aa957edd7b3e25"
+    },
+    {
+      "service": "news",
+      "passed": true,
+      "http_status": 200,
+      "image": "validation-18100-candidate/news:retrieval-3dd863f775ae",
+      "imageId": "sha256:1efa961bdb92668c7b1d13d7f88ec721b404a49f58bd68706036f83b5289841d",
+      "revision": "3dd863f775ae49d792c22bec44aa957edd7b3e25"
+    }
+  ],
+  "providerProbe": {
+    "configuredDimension": 2560,
+    "returnedDimension": 2560,
+    "elapsedMs": 1805,
+    "passed": true,
+    "revision": "3dd863f775ae49d792c22bec44aa957edd7b3e25",
+    "kind": "SYNTHETIC_SINGLE_EMBEDDING_WITH_PUBLISHED_PROVIDER"
+  },
+  "existingGatewayHttp": 200,
+  "existingDeploymentImages": {
+    "api": "validation-18100-live/api:plan-alias-56c34edaaf42",
+    "mcp": "validation-18100-rebuild/mcp:c1b058524",
+    "news": "validation-18100-rebuild/news:c1b058524"
+  },
+  "businessWorkflowAcceptance": false,
+  "localTargetedTests": {
+    "passed": 83,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  }
+}

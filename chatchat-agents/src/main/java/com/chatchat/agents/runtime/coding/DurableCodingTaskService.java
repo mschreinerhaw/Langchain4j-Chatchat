@@ -132,9 +132,10 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
                     &&Objects.equals(nativeBinding.path("executionEpoch").asText(),observation.payload().get("executionEpoch")),
                     AUTHORIZATION_DENIED,"Native observation belongs to a superseded execution");
             boolean studio=task.contract.metadataRefs().contains("runtime-coding:native-studio:v1");
-            boolean analysis=com.chatchat.common.runtime.coding.CodingRuntimeContext.isNativeAnalysis(task.contract.runtimeContext());
+            boolean analysis=CodingRuntimeContext.isNativeAnalysis(task.contract.runtimeContext());
+            boolean planning=CodingRuntimeContext.isInterpretationPlanning(task.contract.runtimeContext());
             require(task.contract.metadataRefs().contains("runtime-coding:native-python-silo:v1")
-                &&(studio?task.contract.budget().maxCodeExecutions()==0:
+                &&(studio||planning?task.contract.budget().maxCodeExecutions()==0:
                     (analysis||CodingLimit.unlimited(task.contract.budget().maxModelCalls()))
                     &&CodingLimit.unlimited(task.contract.budget().maxToolCalls())&&CodingLimit.unlimited(task.contract.budget().maxCodeExecutions())),
                 AUTHORIZATION_DENIED,"Frozen Native execution profile required");
@@ -145,6 +146,8 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
             revision(task,expectedRevision);
             var nativeUsage=observation.usage();
             if(nativeUsage!=null){
+                require(!planning || nativeUsage.kind()!=CodingJournal.OperationKind.CODE,
+                    AUTHORIZATION_DENIED,"Native planning cannot execute code");
                 require(task.privateState.containsKey("native-s3:binding"),AUTHORIZATION_DENIED,"Native session binding required");
                 bounded(nativeUsage.operationId(),"Native operation");require(nativeUsage.kind()!=CodingJournal.OperationKind.ACCOUNTING,CONTRACT_INVALID,"Native observation is an actual invocation");
                 var operation=task.operations.get(nativeUsage.operationId());

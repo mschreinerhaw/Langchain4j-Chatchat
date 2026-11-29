@@ -1,7 +1,7 @@
 package com.chatchat.api.runtime.coding.nativecline;
 
 import com.chatchat.agents.orchestration.AgentOrchestrator;
-import com.chatchat.agents.orchestration.planning.InterpretationPlanEnhancementPort;
+import com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort;
 import com.chatchat.agents.runtime.coding.CodingTaskAccess;
 import com.chatchat.api.assets.SiloCodingWorkspaceService;
 import com.chatchat.api.assets.UserAssetService;

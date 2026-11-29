@@ -812,7 +812,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private String validatePlanningDelivery(Run run, JsonNode preview) {
         var artifacts = preview.path("artifacts");
         var artifact = artifacts.path(0);
-        String path = com.chatchat.agents.orchestration.planning.InterpretationPlanEnhancementPort.OUTPUT_PATH;
+        String path = com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.OUTPUT_PATH;
         long size = artifact.path("size").asLong(-1);
         if (artifacts.size()!=1 || !path.equals(artifact.path("path").asText())
                 || !"RESULT".equals(artifact.path("type").asText()) || size<1

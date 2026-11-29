@@ -14,7 +14,7 @@
       </div>
     </header>
 
-    <p v-if="message" role="status" class="feature-alert" :class="error ? 'error' : 'success'">{{
+    <p v-if="message && !editing" role="status" class="feature-alert" :class="error ? 'error' : 'success'">{{
       message
     }}</p>
     <div class="feature-summary-panel model-summary">
@@ -166,7 +166,7 @@
       @change="page = $event"
     />
 
-    <div v-if="editing" class="feature-modal-backdrop" @click.self="editing = false">
+    <div v-if="editing" class="feature-modal-backdrop" @click.self="dismissOnBackdrop">
       <form
         class="feature-modal model-dialog"
         aria-labelledby="model-dialog-title"
@@ -185,12 +185,13 @@
             ><X :size="20"
           /></button>
         </div>
+        <p v-if="message" :role="error ? 'alert' : 'status'" class="feature-alert" :class="error ? 'error' : 'success'">{{ message }}</p>
         <div class="model-form-section">
           <h3>基础信息</h3>
           <div class="model-form-grid">
             <label class="feature-form-field"
               ><span>类型</span
-              ><select v-model="form.type" :disabled="!isNew"
+              ><select v-model="form.type" :disabled="!isNew || saving"
                 ><option value="chat">大语言模型</option
                 ><option value="embedding">向量模型</option></select
               ></label
@@ -200,7 +201,7 @@
               ><input
                 v-model.trim="form.name"
                 required
-                :readonly="!isNew"
+                :readonly="!isNew || saving"
                 placeholder="例如 deepseek-chat"
             /></label>
             <label class="feature-form-field"

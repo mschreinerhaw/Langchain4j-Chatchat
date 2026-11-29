@@ -6,6 +6,52 @@ import {fetchPlatformModels,savePlatformModel,apiRequest} from '../../services/a
 vi.mock('../../services/api',()=>({fetchPlatformModels:vi.fn(async()=>[]),savePlatformModel:vi.fn(async()=>({})),
   apiRequest:vi.fn(async()=>[{id:'tavily',name:'Tavily',enabled:true,configured:true,status:'NOT_TESTED'}]),
   deletePlatformModel:vi.fn(),publishPlatformModel:vi.fn(),setDefaultPlatformModel:vi.fn()}));
+
+it('keeps the new model dialog open after backdrop clicks and save results until the user closes it', async () => {
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(View)});
+  try {
+    const root = app.mount(host);
+    await nextTick();
+    const view = root.$.subTree.component.proxy;
+    view.openCreate();
+    view.form.name = 'draft-model';
+    view.form.alias = 'Test draft';
+    view.form.baseUrl = 'https://example.test/v1';
+    view.form.apiKey = 'test-key';
+    await nextTick();
+    const dialog = () => host.querySelector('.model-dialog');
+    const clickBackdrop = async () => {
+      dialog().parentElement.click();
+      await nextTick();
+      expect(dialog()).not.toBeNull();
+      expect(view.form.name).toBe('draft-model');
+    };
+    await clickBackdrop();
+
+    savePlatformModel.mockRejectedValueOnce(new Error('Save failed'));
+    await view.save();
+    await nextTick();
+    expect(dialog().querySelector('[role="alert"]').textContent).toBe('Save failed');
+    expect(view.form.apiKey).toBe('test-key');
+
+    await view.save();
+    await nextTick();
+    expect(dialog().querySelector('[role="status"]')).not.toBeNull();
+    expect(view.form.alias).toBe('Test draft');
+    expect(view.form.apiKey).toBe('');
+    expect(dialog().querySelector('input[required]').readOnly).toBe(true);
+    await clickBackdrop();
+
+    dialog().querySelector('.feature-modal-header button').click();
+    await nextTick();
+    expect(dialog()).toBeNull();
+  } finally {
+    app.unmount();
+    savePlatformModel.mockClear();
+  }
+});
+
 describe('model request timeout form',()=>{
   it('paginates engines, locates saved entries and clamps the page after deletion', async () => {
     const host = document.createElement('div'), app = createApp({render: () => h(View)});

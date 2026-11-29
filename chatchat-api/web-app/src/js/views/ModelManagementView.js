@@ -89,6 +89,7 @@ export default {
     loading: false,
     saving: false,
     editing: false,
+    keepEditorOpen: false,
     isNew: true,
     form: emptyForm(),
     reasoningFormats,
@@ -208,8 +209,13 @@ export default {
     },
     openCreate() {
       this.form = emptyForm();
+      this.message = "";
       this.isNew = true;
+      this.keepEditorOpen = true;
       this.editing = true;
+    },
+    dismissOnBackdrop() {
+      if (!this.keepEditorOpen) this.editing = false;
     },
     setReasoningEnabled(enabled) {
       if(!enabled) { this.form.codingReasoning={enabled:false}; return; }
@@ -225,10 +231,13 @@ export default {
         ? {...model.codingReasoning, levels:{...model.codingReasoning.levels}}
         : defaultReasoning();
       this.form.searchProviderIds = [...(model.searchProviderIds ?? (model.searchProviderId ? [model.searchProviderId] : []))];
+      this.message = "";
       this.isNew = false;
+      this.keepEditorOpen = false;
       this.editing = true;
     },
     async save() {
+      if (this.saving) return;
       if(this.form.type==='chat'&&this.form.internetSearchEnabled&&(!this.form.searchProviderIds.length||this.unavailableSearchProviders.length)){
         this.message="请选择至少一个已配置并启用的检索引擎";this.error=true;return;
       }
@@ -250,17 +259,23 @@ export default {
         }
         codingReasoning={...codingReasoning,levels};
       }
+      const form = this.form;
       this.saving = true;
       try {
-        await savePlatformModel({...this.form,contextWindowTokens:this.form.contextWindowTokens || null,codingReasoning,searchProviderId:this.form.searchProviderIds[0]||""});
-        this.form.apiKey = "";
-        this.editing = false;
-        this.message = "模型草稿已保存，请点击发布后使用";
-        this.error = false;
+        await savePlatformModel({...form,contextWindowTokens:form.contextWindowTokens || null,codingReasoning,searchProviderId:form.searchProviderIds[0]||""});
+        if (this.form === form) {
+          form.apiKey = "";
+          this.isNew = false;
+          if (!this.keepEditorOpen) this.editing = false;
+          this.message = "模型草稿已保存，请在列表中发布";
+          this.error = false;
+        }
         await this.load();
       } catch (error) {
-        this.message = error.message;
-        this.error = true;
+        if (this.form === form) {
+          this.message = error.message;
+          this.error = true;
+        }
       } finally {
         this.saving = false;
       }

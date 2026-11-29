@@ -32,6 +32,9 @@ import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.*;
 @ConditionalOnProperty(prefix = "chatchat.runtime.coding.unified", name = "enabled", havingValue = "true")
 public final class NativeTemplateParameterService implements ClineTemplateParameterPort, ClineDiscoveryPort {
     private static final int MAX_BYTES = 96 * 1024;
+    private static final String PARAMETER_SKILL = "template-parameter-extraction";
+    private static final String PARAMETER_INPUT = "template-input.json";
+    private static final String PARAMETER_RESULT = "template-parameters.json";
     private final NativeCodingTasks coding;
     private final UserAssetService assets;
     private final CodingInvocationContext identity;
@@ -57,9 +60,17 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
     @Override
     public List<Map<String, Object>> propose(KernelDataScope scope, String modelName, int discoveryStepId,
             String query, List<Map<String, Object>> templates, Selection selection, BooleanSupplier cancelled) {
-        var result = runProposal(scope, modelName, discoveryStepId, "template-parameter-extraction",
-            "template-input.json", "template-parameters.json", Map.of("question", query, "templates", templates,
-                "selection", selection.name()), cancelled);
+        var enriched=templates.stream().map(template->{
+            var schema=json.convertValue(template.get("parameterSchema"),new TypeReference<Map<String,Object>>(){});
+            var literal=TemplateInvocationBridge.literalQueryArguments(query,schema==null?Map.of():schema);
+            if(literal.isEmpty())return template;
+            var descriptor=new java.util.LinkedHashMap<>(template);
+            descriptor.put("verifiedUserArguments",literal);
+            return Map.copyOf(descriptor);
+        }).toList();
+        var input=Map.<String,Object>of("question",query,"templates",enriched,"selection",selection.name());
+        var result = runProposal(scope, modelName, discoveryStepId, PARAMETER_SKILL,
+            PARAMETER_INPUT, PARAMETER_RESULT, input, cancelled);
         return protocols(result, templates, selection);
     }
 
@@ -168,7 +179,7 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
     }
 
     static String temporalReference(String skillName, Object question) {
-        if (!"template-parameter-extraction".equals(skillName) || !(question instanceof String query)
+        if (!PARAMETER_SKILL.equals(skillName) || !(question instanceof String query)
             || !RequiredTemporalArgumentGrounding.hasRelativeTimeExpression(query)) return "";
         ZoneId zone = ZoneId.systemDefault();
         return " Interpret only the explicit relative time in the question using " + LocalDate.now(zone)

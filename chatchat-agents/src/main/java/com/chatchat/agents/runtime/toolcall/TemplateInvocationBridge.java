@@ -110,9 +110,19 @@ public final class TemplateInvocationBridge {
             runtimeEvidenceRecovered = !parameterAudit.evidence().isEmpty();
         }
 
+        parameterAudit=recoverExplicitQueryParameters(parameters,parameterAudit,schema,request.evidenceContext());
         List<String> required = requiredParameters(template, schema);
 
         ToolArgumentCompiler.CompilationResult compilation = argumentCompiler.compileTemplate(parameters, schema);
+        if(request.evidenceContext()!=null){
+            for(var repair:compilation.repairs()){
+                if("INVALID_OVERRIDE_DROPPED_DEFAULT_APPLIED".equals(repair.repairCode())
+                    &&TemplateQueryLiterals.identifiers(request.evidenceContext().userQuery(),
+                        objectMap(objectMap(schema.get("properties")).get(repair.field()))).size()==1)
+                    throw failure("TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE",
+                        "The explicit identifier does not satisfy the published schema for "+repair.field()+".");
+            }
+        }
         if (!compilation.valid()) {
             String code="INVALID_TOOL_ARGUMENTS";
             if(compilation.validationErrors().stream().allMatch(error->"REQUIRED_PARAMETER_MISSING".equals(error.errorCode()))) {
@@ -121,6 +131,17 @@ public final class TemplateInvocationBridge {
             }
             throw new TemplateBridgeException(code,code+": "+
                 compilation.structuredError(request.executorTool(),runtimeTemplateId),compilation.validationErrors());
+        }
+        if (request.evidenceContext()!=null&&TemplateQueryLiterals.requestsCurrentData(request.evidenceContext().userQuery())) {
+            var staleDefaults=compilation.repairs().stream()
+                .filter(repair->Set.of("DEFAULT_VALUE_APPLIED","INVALID_OVERRIDE_DROPPED_DEFAULT_APPLIED")
+                    .contains(repair.repairCode()))
+                .map(ToolArgumentCompiler.Repair::field)
+                .filter(field->TemplateQueryLiterals.fixedDateDefault(objectMap(objectMap(schema.get("properties")).get(field))))
+                .toList();
+            if (!staleDefaults.isEmpty()) throw failure("TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE",
+                "Specify the observation date or date range for "+staleDefaults
+                    +"; fixed template dates cannot establish current data.");
         }
         List<String> unresolvedWithoutDefault = parameterAudit.unresolved().stream()
             .filter(required::contains)
@@ -463,7 +484,7 @@ public final class TemplateInvocationBridge {
             try {
                 Map<String, Object> property = objectMap(objectMap(schema.get("properties")).get(declaredName));
                 ParameterEvidence verifiedEvidence = verifyEvidence(name, value, source, evidence, evidenceContext,
-                    "date".equals(property.get("format")) || "date-time".equals(property.get("format")));
+                    TemplateQueryLiterals.temporal(property));
                 parameters.put(name, value);
                 evidenceByParameter.put(declaredName, verifiedEvidence);
             } catch(TemplateBridgeException unverified) {
@@ -472,6 +493,40 @@ public final class TemplateInvocationBridge {
             }
         }
         return new ParameterAudit(Map.copyOf(parameters), Map.copyOf(evidenceByParameter), unresolved);
+    }
+
+    private ParameterAudit recoverExplicitQueryParameters(Map<String,Object> parameters,ParameterAudit prior,
+            Map<String,Object> schema,EvidenceContext context) {
+        if(context==null||!hasText(context.userQuery()))return prior;
+        var evidence=new LinkedHashMap<>(prior.evidence());
+        var unresolved=new LinkedHashSet<>(prior.unresolved());
+        objectMap(schema.get("properties")).forEach((field,definition)->{
+            var literals=TemplateQueryLiterals.identifiers(context.userQuery(),objectMap(definition));
+            var audited=evidence.get(field);
+            if(literals.size()>1&&(audited==null
+                    ||USER_QUERY_SOURCE.equals(audited.source())&&!literals.containsKey(String.valueOf(parameters.get(field)))))
+                throw failure("TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE","More than one identifier matches "+field+"; specify its intended scope.");
+            if(literals.size()==1&&(audited==null||USER_QUERY_SOURCE.equals(audited.source()))){
+                var literal=literals.entrySet().iterator().next();
+                parameters.put(field,literal.getKey());
+                evidence.put(field,new ParameterEvidence(USER_QUERY_SOURCE,Map.of("quote",literal.getValue()),literal.getKey()));
+                unresolved.remove(field);
+            }
+        });
+        return new ParameterAudit(Map.copyOf(parameters),Map.copyOf(evidence),List.copyOf(unresolved));
+    }
+
+    public static Map<String,Object> literalQueryArguments(String query,Map<String,Object> schema) {
+        var verified=new LinkedHashMap<String,Object>();
+        objectMap(schema.get("properties")).forEach((field,definition)->{
+            var values=TemplateQueryLiterals.identifiers(query,objectMap(definition));
+            if(values.size()==1){
+                var literal=values.entrySet().iterator().next();
+                verified.put(field,Map.of("value",literal.getKey(),"source",USER_QUERY_SOURCE,
+                    "evidence",Map.of("quote",literal.getValue())));
+            }
+        });
+        return Map.copyOf(verified);
     }
 
     private ParameterEvidence verifyEvidence(String parameter,
@@ -627,7 +682,7 @@ public final class TemplateInvocationBridge {
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> objectMap(Object value) {
+    private static Map<String, Object> objectMap(Object value) {
         return value instanceof Map<?, ?> map
             ? new LinkedHashMap<>((Map<String, Object>) map)
             : new LinkedHashMap<>();

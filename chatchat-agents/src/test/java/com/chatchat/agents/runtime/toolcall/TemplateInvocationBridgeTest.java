@@ -17,16 +17,60 @@ class TemplateInvocationBridgeTest {
         var descriptor = template("ORDER_QUERY",
             Map.of("asOf", Map.of("type", "string", "format", "date", "default", "2025-01-01")),
             new String[]{"asOf"});
-        String question = "Show current assets for account 12345678";
+        String question = "Show assets for account 12345678";
         var protocol = Map.<String, Object>of("protocol_version", TemplateInvocationBridge.PROTOCOL_VERSION,
             "template_id", "ORDER_QUERY", "arguments", Map.of("asOf", Map.of("value", "2026-11-23",
-                "source", "user_query", "evidence", Map.of("quote", "current assets for account 12345678",
+                "source", "user_query", "evidence", Map.of("quote", "assets for account 12345678",
                     "interpretation", "model"))), "unresolved_parameters", List.of());
         var result = bridge.prepare(new TemplateInvocationBridge.BridgeRequest("api_template_execute", null,
             "ORDER_QUERY", descriptor, Map.of(), protocol, true, false,
             new TemplateInvocationBridge.EvidenceContext(question, Map.of())));
         assertThat(result.parameters()).containsEntry("asOf", "2025-01-01");
         assertThat(result.parameterEvidence().get("asOf").source()).isEqualTo("template_default");
+    }
+
+    @Test void recoversAnExplicitIdentifierFromPublishedDescriptionsEvenWhenClineReturnsEmptyArguments() {
+        String identifier="001234567890";
+        String question="帮我分析这个"+identifier+"客户的资产。";
+        for (var field:Map.of("CUST_NUM","客户编号","khh","客户号").entrySet()) {
+            var descriptor=template("ORDERS",
+                Map.of(field.getKey(),Map.of("type","string","description",field.getValue(),"default","9999999999")),
+                new String[0]);
+            var proposal=Map.<String,Object>of("protocol_version",TemplateInvocationBridge.PROTOCOL_VERSION,
+                "template_id","ORDERS","arguments",Map.of(),"unresolved_parameters",List.of(field.getKey()));
+            var result=bridge.prepare(new TemplateInvocationBridge.BridgeRequest("execute",null,
+                "ORDERS",descriptor,Map.of(),proposal,true,true,new TemplateInvocationBridge.EvidenceContext(question,Map.of())));
+            assertThat(result.parameters()).containsEntry(field.getKey(),identifier);
+            assertThat(result.parameterEvidence().get(field.getKey()).source()).isEqualTo("user_query");
+        }
+    }
+
+    @Test void doesNotFillAnAmbiguousIdentifierWithAPublishedDefault() {
+        var descriptor=template("ORDERS",
+            Map.of("subject",Map.of("type","string","description","客户编号","default","9999999999")),new String[0]);
+        assertThatThrownBy(()->bridge.prepare(new TemplateInvocationBridge.BridgeRequest("execute",null,
+            "ORDERS",descriptor,Map.of(),null,true,true,
+            new TemplateInvocationBridge.EvidenceContext("比较客户号001234567890和客户号001234567891",Map.of()))))
+            .hasMessageContaining("TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE","subject");
+    }
+
+    @Test void currentDataRequiresDateEvidenceEvenForLegacyCompactDateDefaults() {
+        var descriptor=template("ORDERS",Map.of(
+            "subject",Map.of("type","string","description","客户编号","default","9999999999"),
+            "rq",Map.of("type","string","description","日期","default","20260731")),new String[0]);
+        var empty=Map.<String,Object>of("protocol_version",TemplateInvocationBridge.PROTOCOL_VERSION,
+            "template_id","ORDERS","arguments",Map.of(),"unresolved_parameters",List.of("subject","rq"));
+        var noDate=new TemplateInvocationBridge.EvidenceContext("分析001234567890客户当前的资产",Map.of());
+        assertThatThrownBy(()->bridge.prepare(new TemplateInvocationBridge.BridgeRequest("execute",null,
+            "ORDERS",descriptor,Map.of(),empty,true,true,noDate)))
+            .hasMessageContaining("TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE","rq","fixed template dates");
+
+        var explicit=new java.util.LinkedHashMap<>(empty);
+        explicit.put("arguments",Map.of("rq",Map.of("value","20261126","source","user_query",
+            "evidence",Map.of("quote","20261126"))));
+        var bound=bridge.prepare(new TemplateInvocationBridge.BridgeRequest("execute",null,"ORDERS",descriptor,
+            Map.of(),explicit,true,true,new TemplateInvocationBridge.EvidenceContext("分析001234567890客户当前的资产，日期为20261126",Map.of())));
+        assertThat(bound.parameters()).containsEntry("subject","001234567890").containsEntry("rq","20261126");
     }
 
     @Test void acceptsClineNormalizedValuesAndRecordsDefaultsForOmittedFields() {

@@ -29,12 +29,20 @@ public final class InteractionWorkflowCoordinator {
                                        GovernedExecution governed) {
         var execution = new InteractionExecution(request);
         if (request.getToolInput() != null && request.getToolInput().get("__userAssetIds") instanceof java.util.List<?> ids && !ids.isEmpty()) {
+            boolean selectedCapabilities = AgentToolPolicyResolver.hasSelectedCapabilities(request, skill);
+            if (!selectedCapabilities && context.problemAnalysisPlan() == null) {
+                var planned = context.toBuilder().taskType(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS).build();
+                return execution.complete(execution.call("CLINE_SUBMITTING", () -> direct.execute(request, planned, skill)),
+                    WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.DIRECT_ANSWER, "USER_FILE_ANALYSIS"));
+            }
             var files = execution.call("FILE_REFERENCES_PREPARING", () -> direct.describeFiles(request));
-            var purposes = AgentToolPolicyResolver.hasSelectedCapabilities(request, skill)
-                ? policies.planningSnapshot(request, skill).toolPurposes() : java.util.List.<java.util.Map<String,Object>>of();
+            var purposes = selectedCapabilities ? policies.planningSnapshot(request, skill).toolPurposes()
+                : java.util.List.<java.util.Map<String,Object>>of();
             // A supplied/client plan cannot authorize a file reference or waive a business dependency.
             var plan = planner == null ? ProblemAnalysisPlan.unavailable()
                 : execution.call("PROBLEM_ANALYSIS_PLAN", () -> planner.analyzeFiles(request, context, skill, purposes, files));
+            if (plan.fileAnalysis() != null && !files.equals(plan.fileAnalysis().inputs()))
+                throw new SecurityException("File references changed since planning");
             if (!ProblemAnalysisPlanner.executable(plan) || plan.fileAnalysis() == null)
                 return execution.complete(ProblemAnalysisPlanner.blockedResponse(plan),
                     WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.PROBLEM_ANALYSIS, "USER_FILE_ANALYSIS"));
@@ -51,26 +59,13 @@ public final class InteractionWorkflowCoordinator {
             return execution.complete(ProblemAnalysisPlanner.attach(response, plan),
                 WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.PROBLEM_ANALYSIS, "USER_FILE_ANALYSIS"));
         }
-        if (ProblemAnalysisPlanner.sqlSource(request.getQuery()) != null) {
-            boolean hasCapabilities = AgentToolPolicyResolver.hasSelectedCapabilities(request, skill);
-            var purposes = hasCapabilities ? policies.planningSnapshot(request, skill).toolPurposes()
-                : java.util.List.<java.util.Map<String,Object>>of();
-            var plan = execution.call("SQL_INTENT_RECOGNIZING", () -> planner == null
-                ? ProblemAnalysisPlan.unavailable() : planner.analyze(request, context, skill, purposes));
-            var entry = WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.PROBLEM_ANALYSIS, "SQL_SOURCE_INPUT");
-            if (!ProblemAnalysisPlanner.executable(plan))
-                return execution.complete(ProblemAnalysisPlanner.blockedResponse(plan), entry);
-            if (plan.sqlIntent() == null)
-                return execution.complete(ProblemAnalysisPlanner.blockedResponse(ProblemAnalysisPlan.unavailable()), entry);
-            var planned = context.toBuilder().problemAnalysisPlan(plan).taskType(
-                plan.sqlIntent() == ProblemAnalysisPlan.SqlIntent.EXECUTE
-                    ? ProblemAnalysisPlan.TaskType.DATA_ANALYSIS : ProblemAnalysisPlan.TaskType.QA).build();
-            var response = execution.call("SQL_DATA_BINDING", () -> {
-                if (plan.sqlIntent() != ProblemAnalysisPlan.SqlIntent.EXECUTE)
-                    return direct.execute(request, planned, skill);
-                return hasCapabilities ? governed.execute(planned, plan) : ProblemAnalysisPlanner.sqlDataRequired(plan);
-            });
-            return execution.complete(ProblemAnalysisPlanner.attach(response, plan), entry);
+        if (ProblemAnalysisPlanner.sqlSource(request.getQuery()) != null && context.problemAnalysisPlan() == null) {
+            var entry = WorkflowEntryPlan.of(AgentToolPolicyResolver.hasSelectedCapabilities(request, skill)
+                ? WorkflowEntryPlan.Owner.GOVERNED_RUNTIME : WorkflowEntryPlan.Owner.DIRECT_ANSWER, "SQL_SOURCE_INPUT");
+            var response = entry.owner() == WorkflowEntryPlan.Owner.GOVERNED_RUNTIME
+                ? execution.call("GOVERNED_RUNTIME", () -> governed.execute(context, null))
+                : execution.call("CLINE_SUBMITTING", () -> direct.execute(request, context, skill));
+            return execution.complete(response, entry);
         }
         WorkflowEntryPlan entry = execution.call("SELECT_PLANNING_OWNER", () -> {
             if (context.problemAnalysisPlan() != null)

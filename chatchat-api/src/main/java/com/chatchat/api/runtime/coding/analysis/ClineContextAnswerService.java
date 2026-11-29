@@ -31,8 +31,6 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.chatchat.agents.runtime.event.AgentRunEventPublisher> publishers;
     @org.springframework.beans.factory.annotation.Autowired
-    private org.springframework.beans.factory.ObjectProvider<ProblemAnalysisPlanner> problemPlanners;
-    @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.chatchat.api.runtime.coding.knowledge.CodingKnowledgeService> knowledgeTools;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private LocalMarketWorkflow localMarketWorkflow;
@@ -89,15 +87,6 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                 throw new SecurityException("Authenticated request identity is required for Coding answers");
         String sqlSource = ProblemAnalysisPlanner.sqlSource(request.getQuery());
         boolean withAttachments = internal.get(com.chatchat.api.assets.AssetAnalysisInputs.IDS) instanceof List<?> ids && !ids.isEmpty();
-        if (sqlSource != null && context.problemAnalysisPlan() == null) {
-            var planner = problemPlanners == null ? null : problemPlanners.getIfAvailable();
-            var plan = planner == null ? com.chatchat.common.runtime.capability.ProblemAnalysisPlan.unavailable()
-                : planner.analyzeFiles(request, context, agent, List.of(), withAttachments ? describeFiles(request) : List.of());
-            if (!ProblemAnalysisPlanner.executable(plan)) return ProblemAnalysisPlanner.blockedResponse(plan);
-            if (plan.sqlIntent() == null) return ProblemAnalysisPlanner.blockedResponse(
-                com.chatchat.common.runtime.capability.ProblemAnalysisPlan.unavailable());
-            context = context.toBuilder().problemAnalysisPlan(plan).build();
-        }
         var sqlIntent = context.problemAnalysisPlan() == null ? null : context.problemAnalysisPlan().sqlIntent();
         if (sqlIntent == com.chatchat.common.runtime.capability.ProblemAnalysisPlan.SqlIntent.EXECUTE
                 && (!withAttachments || context.problemAnalysisPlan().fileAnalysis() == null
@@ -183,7 +172,7 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                 .userId(request.getUserId()).requestId(context.requestId()).conversationId(context.conversationId())
                 .query(request.getQuery()).skillId(agent == null ? request.getSkillId() : agent.id()).modelName(alias)
                 .attributes(Map.of("workflowFamily", "DIRECT_ANSWER", "codingOwnedAnalysisActive", true)).build());
-        if (sqlSource != null) runs.recordObservation(runId, new AgentObservation("sql_analysis", "runtime", "SQL intent identified",
+        if (sqlSource != null) runs.recordObservation(runId, new AgentObservation("sql_analysis", "runtime", "SQL source recorded",
             Map.of("eventKind", "SQL_INTENT_IDENTIFIED", "sqlIntent", sqlIntent == null ? "UNCLASSIFIED" : sqlIntent.name(),
                 "sourceKind", "SQL_SOURCE", "sourceCharacters", sqlSource.length(), "sqlExecuted", false)));
         sources.put(reference, new Dataset(reference, contextMetadata(inputKind), List.of(input)));

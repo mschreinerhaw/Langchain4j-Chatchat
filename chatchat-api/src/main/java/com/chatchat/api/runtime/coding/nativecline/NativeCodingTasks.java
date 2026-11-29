@@ -31,12 +31,26 @@ public final class NativeCodingTasks {
         this.capture=capture;this.adapter=adapter;this.settings=settings;this.identity=identity;this.assets=assets;this.collector=collector;this.tasks=tasks;
     }
     public record Submitted(String taskId,String runId,CodingTaskOutcome outcome){}
+    public record BusinessLimits(Instant deadline,long modelCalls,long modelTokens){
+        public BusinessLimits {
+            Objects.requireNonNull(deadline);
+            CodingLimit.validate(modelCalls);
+            CodingLimit.validate(modelTokens);
+            if(deadline.equals(CodingTaskContract.Budget.USER_MANAGED_DEADLINE)||modelCalls<1||modelTokens<1)
+                throw new IllegalArgumentException("Native business analysis requires finite model limits and deadline");
+        }
+    }
     public static String taskId(KernelDataScope scope,String requestId){return "native-"+UserAssetService.hash((scope.tenantId()+"\0"+scope.userId()+"\0"+scope.runId()+"\0"+requestId).getBytes(StandardCharsets.UTF_8));}
     public String taskIdentity(KernelDataScope scope,String requestId){String legacy=taskId(scope,requestId);return capture.taskIdentity(scope,legacy,adapter.temporalScheduling()?"temporal-"+legacy:legacy);}
     public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,Map<String,Object> schema){
         return submit(scope,requestId,files,instruction,model,artifactTypes,schema,Map.of());
     }
     public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,Map<String,Object> schema,Map<String,Object> capabilities){
+        return submit(scope,requestId,files,instruction,model,artifactTypes,schema,capabilities,null);
+    }
+    public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,
+            List<String> artifactTypes,Map<String,Object> schema,Map<String,Object> capabilities,
+            BusinessLimits parentBudget){
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
         if(requestId==null||!requestId.matches("[A-Za-z0-9_-]{1,128}"))throw new IllegalArgumentException("Invalid Native request ID");
@@ -60,6 +74,18 @@ public final class NativeCodingTasks {
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
         var budget=settings.analysisBudget(task,analysis);
+        if(parentBudget!=null){
+            if(!analysis) throw new IllegalArgumentException("Business limits require a Native analysis task");
+            Instant deadline=budget.deadlineAt().isBefore(parentBudget.deadline())
+                ? budget.deadlineAt() : parentBudget.deadline();
+            if(!deadline.isAfter(Instant.now()))
+                throw new com.chatchat.agents.orchestration.model.AgentDeadlineExceededException("Parent analysis deadline reached");
+            budget=new CodingTaskContract.Budget(budget.budgetId(),deadline,
+                boundModelLimit(budget.maxModelCalls(),parentBudget.modelCalls()),
+                boundModelLimit(budget.maxModelTokens(),parentBudget.modelTokens()),budget.maxToolCalls(),
+                budget.maxCodeExecutions(),budget.maxCostAmount(),budget.costCurrency(),budget.maxCpuMillis(),
+                budget.maxMemoryBytes(),budget.maxOutputBytes());
+        }
         var contract=capture.capture(scope,task,original,instruction,selected,budget,Map.of("profile","artifact-integrity-v1"),deliverables,schema,runtimeContext);
         if(analysis&&basicReports!=null&&adapter.activeIdentity(scope)){
             try{basicReports.prepare(contract);}
@@ -70,6 +96,9 @@ public final class NativeCodingTasks {
             }
         }
         return new Submitted(task,scope.runId(),adapter.submit(contract));
+    }
+    private static long boundModelLimit(long configured,long parent) {
+        return CodingLimit.unlimited(configured) ? parent : Math.min(configured,parent);
     }
     Submitted submitInterpretationPlan(KernelDataScope scope, String model, byte[] context,
                                        Instant deadline, long maxTokens, InterpretationPlanEnhancementPort.Limits limits) {
@@ -226,9 +255,24 @@ public final class NativeCodingTasks {
     }
     private Map<String,Object> await(KernelDataScope scope,String task,BooleanSupplier cancelled,
             java.util.function.Consumer<Map<String,Object>> observer,boolean allowBasicReport){
+        try {
+            return waitForDelivery(scope,task,cancelled,observer,allowBasicReport);
+        } catch(java.util.concurrent.CancellationException stopped) {
+            boolean interrupted=Thread.interrupted();
+            try { adapter.cancel(scope,task,"Parent stopped waiting for Native analysis"); }
+            catch(RuntimeException unavailable) { stopped.addSuppressed(unavailable); }
+            finally { if(interrupted) Thread.currentThread().interrupt(); }
+            throw stopped;
+        }
+    }
+
+    private Map<String,Object> waitForDelivery(KernelDataScope scope,String task,BooleanSupplier cancelled,
+            java.util.function.Consumer<Map<String,Object>> observer,boolean allowBasicReport){
         var budget=tasks.contract(scope,task).budget();
         long cursor=0;
         for(;;){
+            if(Thread.currentThread().isInterrupted() || cancelled.getAsBoolean())
+                throw new java.util.concurrent.CancellationException("Parent Native wait stopped");
             var outcome=adapter.get(scope,task);
             if(observer!=null){
                 try{for(int page=0;page<4;page++){
@@ -248,20 +292,19 @@ public final class NativeCodingTasks {
                 }
                 return receipt(scope,task,outcome);
             }
-            if(cancelled.getAsBoolean()){adapter.cancel(scope,task,"Parent task cancelled");throw new java.util.concurrent.CancellationException("Parent task cancelled; Native stop reconciliation continues");}
             long remaining=budget.hasDeadline()?Duration.between(Instant.now(),budget.deadlineAt()).toMillis():500;
             if(remaining<=0){
                 // Deadline is a stop request. A report must wait for authoritative reconciliation.
                 if(allowBasicReport&&remaining>-Duration.ofSeconds(35).toMillis()){
                     try{Thread.sleep(500);}
-                    catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new IllegalStateException("Native stop reconciliation continues",stopped);}
+                    catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new java.util.concurrent.CancellationException("Native wait interrupted");}
                     continue;
                 }
                 var pending=receipt(scope,task,outcome);
                 pending.put("waitDeadlineReached",true);
                 return pending;
             }
-            try{Thread.sleep(Math.min(500,remaining));}catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new IllegalStateException("Native task remains durably owned; request was interrupted",stopped);}
+            try{Thread.sleep(Math.min(500,remaining));}catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new java.util.concurrent.CancellationException("Native wait interrupted");}
         }
     }
 }

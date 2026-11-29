@@ -441,7 +441,9 @@ class NativeS3CodingAdapterTest {
         assertThat(messageCalls).hasValue(1);
         assertThat(grant.path("userManagedDeadline").asBoolean()).isTrue();
         assertThat(grant.path("expiresAt").asLong()).isEqualTo(frozen.budget().deadlineAt().toEpochMilli());
-        authorized(()->facade.cancel(fixture.scope,task));
+        assertThatThrownBy(()->authorized(()->facade.await(fixture.scope,task,()->{
+            throw new java.util.concurrent.CancellationException("Parent guard");
+        }))).isInstanceOf(java.util.concurrent.CancellationException.class).hasMessage("Parent guard");
         CodingTaskOutcome result=null;for(int i=0;i<100;i++){result=authorized(()->tasks.get(fixture.scope,task));if(result.status().terminal())break;Thread.sleep(100);}
         assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.CANCELLED);assertThat(result.executionControl().executorStopped()).isTrue();
         assertThat(result.resultDatasetRef()).isNull();assertThat(System.nanoTime()).isGreaterThanOrEqualTo(stopReadyAt);

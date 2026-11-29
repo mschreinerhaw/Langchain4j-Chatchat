@@ -74,18 +74,13 @@ class ClineContextAnswerServiceTest {
         verifyNoInteractions(model);
     }
     @Test void sqlExecutionWithoutSourceCannotBecomeAContextDatasetOrCodingSubmission() {
-        var planner = mock(com.chatchat.chat.interaction.service.ProblemAnalysisPlanner.class);
-        var beans = new org.springframework.beans.factory.support.DefaultListableBeanFactory(); beans.registerSingleton("planner", planner);
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "problemPlanners",
-            beans.getBeanProvider(com.chatchat.chat.interaction.service.ProblemAnalysisPlanner.class));
         var plan = new com.chatchat.common.runtime.capability.ProblemAnalysisPlan(
             com.chatchat.common.runtime.capability.ProblemAnalysisPlan.Status.READY, "Execute SQL", "source", "SQL", "Requires data",
             List.of(new com.chatchat.common.runtime.capability.ProblemAnalysisPlan.Task("Execute SQL",
                 com.chatchat.common.runtime.capability.ProblemAnalysisPlan.Intent.DATA_ANALYSIS, List.of("authorized source"), "Query result")), "", null,
             com.chatchat.common.runtime.capability.ProblemAnalysisPlan.SqlIntent.EXECUTE);
-        when(planner.analyzeFiles(any(), any(), any(), anyList(), anyList())).thenReturn(plan);
         var request = request(); request.setQuery("SELECT * FROM sales");
-        assertThat(service.answer(request, context, skill, "").getMetadata().toString()).contains("SQL_DATA_SOURCE_REQUIRED");
+        assertThat(service.answer(request, context.toBuilder().problemAnalysisPlan(plan).build(), skill, "").getMetadata().toString()).contains("SQL_DATA_SOURCE_REQUIRED");
         verifyNoInteractions(coding, models, model, runs);
     }
     @org.junit.jupiter.params.ParameterizedTest

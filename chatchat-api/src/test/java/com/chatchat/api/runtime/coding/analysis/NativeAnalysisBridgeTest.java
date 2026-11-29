@@ -35,7 +35,8 @@ class NativeAnalysisBridgeTest {
             new CodingAnalysisProperties());
         ReflectionTestUtils.setField(bridge, "capabilities", capabilities);
         var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
-        var context = new AnalysisCoverageCoordinator.Request(null, "Analyze", null, Map.of(),
+        long parentDeadline = java.time.Instant.now().plusSeconds(120).toEpochMilli();
+        var context = new AnalysisCoverageCoordinator.Request(null, "Analyze", null, Map.of("__agentDeadlineAt", parentDeadline),
             Map.of("modelName", "test-model"), null, null, null, null);
         var offsets = new ArrayList<Long>();
         var pageable = new PagedDatasetHandle(10_000, true, (offset, limit) -> {
@@ -78,7 +79,11 @@ class NativeAnalysisBridgeTest {
         when(capabilities.capture(eq(scope), eq("test-model"), anyMap(), anyMap(), eq(20), eq(10_019L)))
             .thenReturn(Map.of());
         when(coding.submit(eq(scope), eq("request"), anyList(), anyString(), eq("test-model"),
-            anyList(), anyMap(), anyMap())).thenAnswer(call -> {
+            anyList(), anyMap(), anyMap(), any(NativeCodingTasks.BusinessLimits.class))).thenAnswer(call -> {
+                var parentBudget = call.<NativeCodingTasks.BusinessLimits>getArgument(8);
+                assertThat(parentBudget.deadline().toEpochMilli()).isEqualTo(parentDeadline);
+                assertThat(parentBudget.modelCalls()).isPositive();
+                assertThat(parentBudget.modelTokens()).isPositive();
                 assertThat(call.<List<String>>getArgument(2)).hasSize(41);
                 assertThat(call.<Map<String, Object>>getArgument(7))
                     .containsEntry("analysisMetadataPath", "input/data/40/data-supply-manifest.json");
@@ -87,7 +92,7 @@ class NativeAnalysisBridgeTest {
                     .isEqualTo("[\"PARTIAL\",\"INPUT_REQUIRED\"]");
                 return new NativeCodingTasks.Submitted("task", "run", null);
             });
-        when(coding.await(eq(scope), eq("task"), any(), any())).thenReturn(new LinkedHashMap<>());
+        when(coding.awaitWithBasicReport(eq(scope), eq("task"), any(), any())).thenReturn(new LinkedHashMap<>());
 
         var result = bridge.execute(context, scope, "request", "Analyze", CodingAnalysisService.primaryReportSchema(), sources, ignored -> {}, false);
 

@@ -21,7 +21,7 @@ for (const [workerImage, restoredImage] of [
  const template=join(root,'template');mkdirSync(template);
  const apiToken='private-executor', signingKey='s'.repeat(64);
  const dockerSocket=join(root,'docker.sock'), socketPath=join(root,'executor.sock'), workersRoot=join(root,'workers');
- let available=false, created=null;
+ let available=false, mountVisible=true, created=null;
  const engine=http.createServer(async(req,res)=>{
   const path=req.url.replace(/^\/v1\.45/,'');
   function reply(code,value){res.writeHead(code,{'content-type':'application/json'});res.end(JSON.stringify(value));}
@@ -35,6 +35,8 @@ for (const [workerImage, restoredImage] of [
    const input=[];for await(const chunk of req)input.push(chunk);
    const spec=JSON.parse(Buffer.concat(input));
    assert.equal(spec.Image,restoredImage);
+   assert(spec.HostConfig.Mounts.every(m=>m.BindOptions.CreateMountpoint===false));
+   if(!mountVisible)return reply(400,{message:'invalid mount config for type "bind": bind source path does not exist'});
    created={Id:'test-container',Config:{Labels:spec.Labels},HostConfig:spec.HostConfig,State:{Status:'created',Running:false}};
    return reply(201,{Id:created.Id});
   }
@@ -54,10 +56,11 @@ for (const [workerImage, restoredImage] of [
  });
  t.after(()=>child.kill());
  await Promise.race([once(child.stdout,'data'),once(child,'exit').then(([code])=>{throw Error('Executor exited '+code);})]);
- const grant=signContract({version:1,tenantId:'alpha',userId:'alice',sessionId:'session',taskId:'task',workspaceRef:'project',
+ const contract={version:1,tenantId:'alpha',userId:'alice',sessionId:'session',taskId:'task',workspaceRef:'project',
   modelProfile:'model',toolPermissions:[],dataPermissions:[],networkPolicy:'broker-only',budgetPolicy:{status:'DEFERRED_STAGE_2_REVIEW'},
   expiresAt:Date.now()+60000,
- },signingKey);
+ };
+ const grant=signContract(contract,signingKey);
  const input={workerId:randomUUID(),resourceProfile:'standard',apiToken:'a'.repeat(64),brokerToken:'b'.repeat(64),editTool:'editor'};
  const client=new WorkerExecutorClient({socketPath,token:apiToken});
  await assert.rejects(client.create(grant,input),{status:503,executorCode:'WORKER_IMAGE_MISSING'});
@@ -65,4 +68,9 @@ for (const [workerImage, restoredImage] of [
  assert.equal(created,null);
  available=true;
  assert.equal((await client.create(grant,input)).Id,'test-container');
+ mountVisible=false;
+ const secondGrant=signContract({...contract,sessionId:'mount-session',taskId:'mount-task'},signingKey);
+ await assert.rejects(client.create(secondGrant,{...input,workerId:randomUUID()}),
+  {status:503,executorCode:'WORKER_MOUNT_SOURCE_MISSING'});
+ assert.deepEqual(await client.revoke(secondGrant),{running:false,neverAllocated:true,allocationFenced:true});
 });

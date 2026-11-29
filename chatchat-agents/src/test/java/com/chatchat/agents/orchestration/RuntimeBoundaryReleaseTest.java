@@ -46,7 +46,7 @@ class RuntimeBoundaryReleaseTest {
     @Test
     void plannerUsesInjectedClockAcrossUtcYearBoundaryAndRuntimeTimezone() {
         Clock clock = Clock.fixed(Instant.parse("2025-12-31T16:00:00Z"), ZoneId.of("UTC"));
-        AgentPlanner planner = new AgentPlanner(mock(ToolRegistry.class), new ObjectMapper(), clock);
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(mock(ToolRegistry.class), new ObjectMapper(), clock);
         AtomicReference<String> prompt = new AtomicReference<>();
         ChatModel model = new ChatModel() {
             @Override
@@ -65,7 +65,7 @@ class RuntimeBoundaryReleaseTest {
     @Test
     void plannerUsesLeapDayWithoutSystemClockDependency() {
         Clock clock = Clock.fixed(Instant.parse("2024-02-29T04:00:00Z"), ZoneId.of("UTC"));
-        AgentPlanner planner = new AgentPlanner(mock(ToolRegistry.class), new ObjectMapper(), clock);
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(mock(ToolRegistry.class), new ObjectMapper(), clock);
         AtomicReference<String> prompt = new AtomicReference<>();
         ChatModel model = new ChatModel() {
             @Override

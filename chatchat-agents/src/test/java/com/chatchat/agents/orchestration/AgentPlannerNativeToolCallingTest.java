@@ -39,7 +39,7 @@ class AgentPlannerNativeToolCallingTest {
             .build());
         AgentRuntimeProperties properties = new AgentRuntimeProperties();
         properties.setNativeToolCallingEnabled(true);
-        AgentPlanner planner = new AgentPlanner(registry, new ObjectMapper(), properties);
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(registry, new ObjectMapper(), properties);
         AtomicInteger nativeRequests = new AtomicInteger();
         ChatModel model = new ChatModel() {
             @Override
@@ -93,7 +93,7 @@ class AgentPlannerNativeToolCallingTest {
         ToolRegistry registry = directRegistry();
         AgentRuntimeProperties properties = new AgentRuntimeProperties();
         properties.setNativeToolCallingEnabled(true);
-        AgentPlanner planner = new AgentPlanner(registry, new ObjectMapper(), properties);
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(registry, new ObjectMapper(), properties);
         AtomicInteger nativeRequests = new AtomicInteger();
         ChatModel model = jsonFallbackModel(nativeRequests);
 
@@ -112,7 +112,7 @@ class AgentPlannerNativeToolCallingTest {
         ToolRegistry registry = directRegistry();
         AgentRuntimeProperties properties = new AgentRuntimeProperties();
         properties.setNativeToolCallingEnabled(true);
-        AgentPlanner planner = new AgentPlanner(registry, new ObjectMapper(), properties);
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(registry, new ObjectMapper(), properties);
         AtomicInteger nativeRequests = new AtomicInteger();
         Map<String, Object> runtime = Map.of(
             RuntimeDesignatedFunctionCall.CONTEXT_KEY,
@@ -135,7 +135,7 @@ class AgentPlannerNativeToolCallingTest {
             .thenReturn(ToolWorkflowRole.TEMPLATE_EXECUTION);
         AgentRuntimeProperties properties = new AgentRuntimeProperties();
         properties.setNativeToolCallingEnabled(true);
-        AgentPlanner planner = new AgentPlanner(registry, new ObjectMapper(), properties);
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(registry, new ObjectMapper(), properties);
         AtomicInteger nativeRequests = new AtomicInteger();
 
         planner.decideNextAction(

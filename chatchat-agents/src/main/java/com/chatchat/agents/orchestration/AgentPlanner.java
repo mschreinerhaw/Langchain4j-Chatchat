@@ -6,16 +6,10 @@ import com.chatchat.agents.orchestration.planning.validation.PlanValidationFeedb
 import com.chatchat.agents.orchestration.planning.validation.AgentPlanBudgetPolicy;
 import com.chatchat.agents.orchestration.planning.model.AgentDecision;
 import com.chatchat.agents.orchestration.planning.selection.AgentPlanCandidateScorer;
-import com.chatchat.agents.orchestration.planning.selection.AgentPlanAttributionPolicy;
-import com.chatchat.agents.orchestration.planning.model.PlanCandidate;
-import com.chatchat.agents.orchestration.planning.model.PlanRewriteContext;
 import com.chatchat.agents.orchestration.planning.model.PlannerValidationContext;
 import com.chatchat.agents.runtime.plan.AgentWorkflowApprovalPolicy;
 import com.chatchat.agents.orchestration.planning.generation.AgentPlannerPromptBuilder;
 import com.chatchat.agents.orchestration.planning.generation.InterpretationPlanPayloadNormalizer;
-import com.chatchat.agents.orchestration.planning.generation.NativeToolCallingPlanner;
-import com.chatchat.agents.orchestration.planning.generation.RuntimeDesignatedFunctionCallingAdapter;
-import com.chatchat.agents.orchestration.analysis.context.ContextTokenEstimator;
 import com.chatchat.agents.orchestration.protocol.PlannerEnvelopeDto;
 import com.chatchat.agents.orchestration.protocol.PlannerEnvelopeParser;
 import com.chatchat.agents.tool.RegistryMcpCapabilityHierarchy;
@@ -25,7 +19,6 @@ import com.chatchat.agents.assessment.TaskContract;
 import com.chatchat.agents.protocol.ModelProtocolJson;
 import com.chatchat.agents.protocol.ToolProtocolContractResolver;
 import com.chatchat.agents.runtime.observation.AgentRuntimeFactGroundingContract;
-import com.chatchat.agents.runtime.config.AgentRuntimeProperties;
 import com.chatchat.agents.runtime.batch.ToolCallBatchSchema;
 import com.chatchat.agents.runtime.plan.DagRepairResult;
 import com.chatchat.agents.runtime.plan.InterpretationPlan;
@@ -39,7 +32,6 @@ import com.chatchat.common.tool.ToolWorkflowContract;
 import com.chatchat.common.tool.ToolWorkflowRole;
 import com.chatchat.common.mcp.capability.McpCapabilityHierarchy;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Clock;
@@ -66,10 +58,7 @@ public class AgentPlanner implements AgentPlanningPort {
     private static final String DOCUMENT_SEARCH_TOOL = "document_search";
     private static final String FINAL = "final";
     private static final String TOOL = "tool";
-    private static final int DEFAULT_PLAN_REPAIR_ATTEMPTS = 3;
-    private static final int MAX_PLAN_REPAIR_ATTEMPTS = 3;
     private static final int MAX_USER_QUERY_PROMPT_CHARS = 32_000;
-    private static final ContextTokenEstimator TOKEN_ESTIMATOR = new ContextTokenEstimator();
     private static final Pattern FINAL_ANSWER_STEP_PATTERN = Pattern.compile(
         "(?s)\"action_type\"\\s*:\\s*\"final_answer\".*?\"answer\"\\s*:\\s*\"(.*?)\"\\s*}\\s*,\\s*\"depends_on\""
     );
@@ -84,34 +73,15 @@ public class AgentPlanner implements AgentPlanningPort {
     private final AgentPlannerPromptBuilder promptBuilder;
     private final InterpretationPlanPayloadNormalizer payloadNormalizer;
     private final AgentPlanCandidateScorer candidateScorer;
-    private final AgentPlanAttributionPolicy attributionPolicy;
     private final PlannerEnvelopeParser envelopeParser;
-    private final NativeToolCallingPlanner nativeToolCallingPlanner;
     private final InterpretationPlanValidator interpretationPlanValidator = new InterpretationPlanValidator();
     private final ToolProtocolContractResolver toolProtocolContracts = new ToolProtocolContractResolver();
 
     AgentPlanner(ToolRegistry toolRegistry, ObjectMapper objectMapper) {
-        this(toolRegistry, objectMapper, Clock.systemDefaultZone(),
-            new NativeToolCallingPlanner(toolRegistry, objectMapper, false));
+        this(toolRegistry, objectMapper, Clock.systemDefaultZone());
     }
 
     AgentPlanner(ToolRegistry toolRegistry, ObjectMapper objectMapper, Clock clock) {
-        this(toolRegistry, objectMapper, clock,
-            new NativeToolCallingPlanner(toolRegistry, objectMapper, false));
-    }
-
-    AgentPlanner(ToolRegistry toolRegistry, ObjectMapper objectMapper,
-                 AgentRuntimeProperties runtimeProperties) {
-        this(toolRegistry, objectMapper, Clock.systemDefaultZone(),
-            new NativeToolCallingPlanner(
-                toolRegistry,
-                objectMapper,
-                runtimeProperties != null && runtimeProperties.isNativeToolCallingEnabled()
-            ));
-    }
-
-    AgentPlanner(ToolRegistry toolRegistry, ObjectMapper objectMapper, Clock clock,
-                 NativeToolCallingPlanner nativeToolCallingPlanner) {
         this.toolRegistry = toolRegistry;
         this.objectMapper = objectMapper;
         this.clock = clock == null ? Clock.systemDefaultZone() : clock;
@@ -121,9 +91,7 @@ public class AgentPlanner implements AgentPlanningPort {
         this.promptBuilder = new AgentPlannerPromptBuilder(toolRegistry, objectMapper, this.clock);
         this.payloadNormalizer = new InterpretationPlanPayloadNormalizer(toolRegistry);
         this.candidateScorer = new AgentPlanCandidateScorer(toolRegistry);
-        this.attributionPolicy = new AgentPlanAttributionPolicy(MAX_PLAN_REPAIR_ATTEMPTS);
         this.envelopeParser = new PlannerEnvelopeParser(objectMapper);
-        this.nativeToolCallingPlanner = nativeToolCallingPlanner;
     }
 
     private volatile InterpretationPlanEnhancementPort planEnhancement;
@@ -137,54 +105,27 @@ public class AgentPlanner implements AgentPlanningPort {
         var validation = validationContext(request.query(), request.availableTools(), request.mandatoryTools(),
             request.requireToolBeforeFinal(), request.requireDocumentWebVerification(), request.documentSearchTool(),
             request.verificationWebSearchTool(), request.runtimeAttributes());
-        String prompt = buildPlannerPrompt(request.query(), request.systemPrompt(), request.availableTools(),
-            request.observations(), request.boundDocumentIds(), request.boundDocumentTags(), request.mandatoryTools(),
-            request.requireToolBeforeFinal(), request.requireDocumentWebVerification(), request.documentSearchTool(),
-            request.verificationWebSearchTool(), request.runtimeAttributes());
-        String runId = stringValue(request.runtimeAttributes().get("__agentRunId"));
-        long startedAt = System.currentTimeMillis();
-        log.info("agentModelRequest phase=planner runId={} attempt=1/1 promptChars={} toolCount={}",
-            runId, prompt.length(), request.availableTools().size());
-        String raw = request.chatModel().chat(prompt);
-        long directDurationMs = System.currentTimeMillis() - startedAt;
-        log.info("agentModelResponse phase=planner runId={} attempt=1/1 durationMs={} responseChars={}",
-            runId, directDurationMs, raw == null ? 0 : raw.length());
-        logPlannerRawOutput(runId, 1, 1, raw);
-        var decision = parseDecision(raw, validation);
-        if (decision == null) {
-            decision = invalidPlannerDecision(raw, "non_json_response", "Planner did not return valid JSON.", validation);
-        }
-        logPlannerDecision(runId, 1, 1, decision);
-        boolean directValid = !plannerPlanInvalid(decision);
-        String directFailure = directValid ? "" : decision.reason();
-        if (!directValid) decision = enhancePlan(request, validation, decision, raw);
-        var audit = new LinkedHashMap<>(decision.executionPlan());
-        audit.putIfAbsent("plannerGenerationMode", "FAST_PATH");
-        audit.put("directPlanValid", directValid);
-        audit.put("directPlanningDurationMs", directDurationMs);
-        if (!directValid) audit.put("directPlanFailure", directFailure);
-        decision = planWithAudit(decision, audit);
+        AgentDecision decision = generateNativePlan(request, validation);
         return plannerExecutionResult(decision, request.query(), request.mandatoryTools(), request.requireToolBeforeFinal());
     }
 
-    private AgentDecision enhancePlan(AgentPlanningRequest request, PlannerValidationContext validation,
-                                      AgentDecision initial, String raw) {
+    private AgentDecision generateNativePlan(AgentPlanningRequest request, PlannerValidationContext validation) {
         var port = planEnhancement;
         var context = request.enhancement();
-        if (port == null || context == null || "R5".equals(plannerFailureClass(initial))
+        if (context != null && context.cancelled().getAsBoolean())
+            throw new java.util.concurrent.CancellationException("Planning cancelled");
+        if (port == null || context == null
                 || !(request.chatModel() instanceof com.chatchat.agents.orchestration.model.MeteredChatModel meter)) {
-            return initial;
+            return planningFailure(validation, "NATIVE_PLANNING_UNAVAILABLE", null, 0);
         }
-        if (context.cancelled().getAsBoolean()) throw new java.util.concurrent.CancellationException("Planning cancelled");
-        long remainingMs = context.remainingTimeMs().getAsLong();
-        if (remainingMs == 0) return initial;
+        if (context.remainingTimeMs().getAsLong() == 0)
+            return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
         var input = objectMapper.createObjectNode();
         input.put("contractVersion", "interpretation-plan-enhancement.v1");
         input.put("query", request.query());
-        input.put("initialOutput", raw == null ? "" : raw.substring(0, Math.min(raw.length(), 16000)));
-        if (initial.interpretationPlan() != null) input.set("normalizedPlan", objectMapper.valueToTree(initial.interpretationPlan()));
-        input.set("validationIssues", objectMapper.valueToTree(initial.executionPlan().getOrDefault("interpretationPlanIssues", List.of())));
-        input.set("runtimeIssues", objectMapper.valueToTree(initial.executionPlan().getOrDefault("interpretationPlanRuntimeIssues", List.of())));
+        input.put("systemPrompt", request.systemPrompt());
+        input.set("observations", objectMapper.valueToTree(request.observations()));
+        input.set("boundDocumentTags", objectMapper.valueToTree(request.boundDocumentTags()));
         input.set("mandatoryTools", objectMapper.valueToTree(validation.mandatoryTools()));
         input.set("optionalTools", objectMapper.valueToTree(validation.optionalTools()));
         input.set("boundDocumentIds", objectMapper.valueToTree(request.boundDocumentIds()));
@@ -197,7 +138,7 @@ public class AgentPlanner implements AgentPlanningPort {
         var tools = input.putArray("authorizedTools");
         for (String name : validation.availableTools()) {
             var entry = tools.addObject().put("name", name);
-            var tool = toolRegistry.getToolMetadata(name);
+            var tool = toolRegistry == null ? null : toolRegistry.getToolMetadata(name);
             if (tool == null) continue;
             entry.put("description", tool.getDescription());
             if (tool.getMetadata() != null && tool.getMetadata().get("inputSchema") instanceof Map<?, ?> schema) {
@@ -212,13 +153,14 @@ public class AgentPlanner implements AgentPlanningPort {
 
         var limits = port.limits();
         long cap = meter.reservePlanEnhancementTokens(limits.tokens());
-        if (cap == 0) return withEnhancementAudit(initial, "PARENT_BUDGET_UNAVAILABLE", null, 0);
+        if (cap == 0) return planningFailure(validation, "PARENT_BUDGET_UNAVAILABLE", null, 0);
         long startedAt = System.currentTimeMillis();
         InterpretationPlanEnhancementPort.Result result = null;
         try {
-            context.progress().accept(Map.of("plannerGenerationMode", "CLINE_SKILL_FALLBACK",
-                "directPlanValid", false, "directPlanFailure", initial.reason()));
-            remainingMs = context.remainingTimeMs().getAsLong();
+            context.progress().accept(Map.of("plannerGenerationMode", "CLINE_NATIVE"));
+            long remainingMs = context.remainingTimeMs().getAsLong();
+            if (remainingMs == 0)
+                return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
             long duration = remainingMs < 0 ? limits.timeoutMs() : Math.min(remainingMs, limits.timeoutMs());
             result = port.enhance(new InterpretationPlanEnhancementPort.Request(context.scope(), context.model(), input,
                 java.time.Instant.ofEpochMilli(startedAt).plusMillis(duration), cap, limits, context.cancelled()));
@@ -232,12 +174,18 @@ public class AgentPlanner implements AgentPlanningPort {
         }
         if (context.cancelled().getAsBoolean()) throw new java.util.concurrent.CancellationException("Planning cancelled");
         long elapsedMs = System.currentTimeMillis() - startedAt;
-        if (result == null) return withEnhancementAudit(initial, "NATIVE_UNAVAILABLE", null, elapsedMs);
-        if (result.planJson() == null) return withEnhancementAudit(initial, result.status(), result, elapsedMs);
-        AgentDecision enhanced = parseDecision(result.planJson(), validation);
-        return plannerPlanInvalid(enhanced)
-            ? withEnhancementAudit(initial, "PLAN_REJECTED", result, elapsedMs)
-            : withEnhancementAudit(enhanced, "PLAN_ACCEPTED", result, elapsedMs);
+        if (result == null) return planningFailure(validation, "NATIVE_UNAVAILABLE", null, elapsedMs);
+        if (result.planJson() == null) return planningFailure(validation, result.status(), result, elapsedMs);
+        var decision = parseDecision(result.planJson(), validation);
+        if (decision == null) return planningFailure(validation, "PLAN_REJECTED", result, elapsedMs);
+        return withEnhancementAudit(decision, plannerPlanInvalid(decision) ? "PLAN_REJECTED" : "PLAN_ACCEPTED",
+            result, elapsedMs);
+    }
+
+    private AgentDecision planningFailure(PlannerValidationContext validation, String status,
+                                          InterpretationPlanEnhancementPort.Result result, long elapsedMs) {
+        var rejected = invalidPlannerDecision(null, status, "Native planning did not deliver an accepted plan.", validation);
+        return withEnhancementAudit(rejected, status, result, elapsedMs);
     }
 
     PlanValidationFeedback reviewEnhancementCandidate(String candidate, com.fasterxml.jackson.databind.JsonNode context) {
@@ -282,7 +230,7 @@ public class AgentPlanner implements AgentPlanningPort {
     private AgentDecision withEnhancementAudit(AgentDecision decision, String status,
                                                InterpretationPlanEnhancementPort.Result result, long elapsedMs) {
         var metadata = new LinkedHashMap<>(decision.executionPlan());
-        metadata.put("plannerGenerationMode", "CLINE_SKILL_FALLBACK");
+        metadata.put("plannerGenerationMode", "CLINE_NATIVE");
         metadata.put("plannerEnhancementStatus", status);
         metadata.put("plannerEnhancementDurationMs", elapsedMs);
         if (result != null) {
@@ -299,7 +247,7 @@ public class AgentPlanner implements AgentPlanningPort {
             decision.reason(), metadata, decision.sufficient(), decision.interpretationPlan());
     }
 
-    private PlannerValidationContext validationContext(String query, List<String> availableTools,
+    PlannerValidationContext validationContext(String query, List<String> availableTools,
             List<String> mandatoryTools, boolean requireToolBeforeFinal, boolean requireDocumentWebVerification,
             String documentSearchTool, String verificationWebSearchTool, Map<String, Object> runtimeAttributes) {
         return new PlannerValidationContext(
@@ -318,181 +266,7 @@ public class AgentPlanner implements AgentPlanningPort {
         );
     }
 
-    PlannerExecutionResult decideNextAction(ChatModel activeChatModel,
-                                            String query,
-                                            String systemPrompt,
-                                            List<String> availableTools,
-                                            List<String> observations,
-                                            List<String> boundDocumentIds,
-                                            List<String> boundDocumentTags,
-                                            List<String> mandatoryTools,
-                                            boolean requireToolBeforeFinal,
-                                            boolean requireDocumentWebVerification,
-                                            String documentSearchTool,
-                                            String verificationWebSearchTool,
-                                            Map<String, Object> runtimeAttributes) {
-        AgentDecision decision = decideNextDecision(
-            activeChatModel, query, systemPrompt, availableTools, observations,
-            boundDocumentIds, boundDocumentTags, mandatoryTools, requireToolBeforeFinal,
-            requireDocumentWebVerification, documentSearchTool, verificationWebSearchTool,
-            runtimeAttributes
-        );
-        return plannerExecutionResult(decision, query, mandatoryTools, requireToolBeforeFinal);
-    }
-
-    private AgentDecision decideNextDecision(ChatModel activeChatModel,
-                                             String query,
-                                             String systemPrompt,
-                                             List<String> availableTools,
-                                             List<String> observations,
-                                             List<String> boundDocumentIds,
-                                             List<String> boundDocumentTags,
-                                             List<String> mandatoryTools,
-                                             boolean requireToolBeforeFinal,
-                                             boolean requireDocumentWebVerification,
-                                             String documentSearchTool,
-                                             String verificationWebSearchTool,
-                                             Map<String, Object> runtimeAttributes) {
-        String prompt = buildPlannerPrompt(
-            query,
-            systemPrompt,
-            availableTools,
-            observations,
-            boundDocumentIds,
-            boundDocumentTags,
-            mandatoryTools,
-            requireToolBeforeFinal,
-            requireDocumentWebVerification,
-            documentSearchTool,
-            verificationWebSearchTool,
-            runtimeAttributes
-        );
-        PlannerValidationContext validationContext = validationContext(query, availableTools, mandatoryTools,
-            requireToolBeforeFinal, requireDocumentWebVerification, documentSearchTool, verificationWebSearchTool,
-            runtimeAttributes);
-        List<String> optionalTools = validationContext.optionalTools();
-        // Native function calling selects a single call and therefore cannot express the
-        // Runtime OS applicability ledger for a cross-domain optional tool set. Route such
-        // requests through InterpretationPlan generation so the model evaluates every
-        // authorized candidate before constructing the execution DAG.
-        var nativeDecision = optionalTools.isEmpty()
-            ? RuntimeDesignatedFunctionCallingAdapter.decide(nativeToolCallingPlanner,
-                toolRegistry, activeChatModel, query, systemPrompt, availableTools, observations,
-                requireDocumentWebVerification, runtimeAttributes)
-            : java.util.Optional.<AgentDecision>empty();
-        if (nativeDecision.isPresent()) {
-            AgentDecision call = nativeDecision.get();
-            Map<String, Object> payload = Map.of(
-                "version", "1.0",
-                "intent", Map.of("type", "tool_execution", "goal", query, "risk_level", "low"),
-                "context", Map.of("key_facts", List.of(), "assumptions", List.of(),
-                    "missing_info", List.of(), "constraints", List.of()),
-                "plan", Map.of("steps", List.of(
-                    Map.of("id", 1, "action_type", "mcp_tool", "tool_name", call.toolName(),
-                        "input", call.arguments(), "depends_on", List.of()),
-                    Map.of("id", 2, "action_type", "final_answer", "tool_name", "",
-                        "input", Map.of(), "depends_on", List.of(1)))),
-                "execution_policy", Map.of("max_steps", 2, "allow_parallel", false,
-                    "allow_tool", List.of(call.toolName()), "deny_tool", List.of(), "timeout_ms", 30000),
-                "review", Map.of("self_check", Map.of("tool_sufficiency", false,
-                    "missing_steps", List.of()), "fallback_plan", List.of()));
-            AgentDecision compiled = parseInterpretationPlanDecision(payload, validationContext);
-            if (compiled != null) {
-                Map<String, Object> provenance = new LinkedHashMap<>(compiled.executionPlan());
-                provenance.putAll(call.executionPlan());
-                return new AgentDecision(compiled.action(), compiled.toolName(), compiled.arguments(),
-                    compiled.answer(), compiled.reason(), provenance, compiled.sufficient(), compiled.interpretationPlan());
-            }
-        }
-        String runId = stringValue(runtimeAttributes == null ? null : runtimeAttributes.get("__agentRunId"));
-        int maxAttempts = plannerRepairAttempts(runtimeAttributes);
-        String currentPrompt = prompt;
-        AgentDecision lastDecision = null;
-        String lastRaw = null;
-        String logRunId = runId == null ? "" : runId;
-        List<PlanCandidate> candidates = new ArrayList<>();
-        String previousFailure = null;
-        int occurrences = 0;
-        int identicalFailureLimit = plannerAttemptSetting(runtimeAttributes, "plannerIdenticalFailureLimit", 2);
-        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            long startedAt = System.currentTimeMillis();
-            log.info("agentModelRequest phase=planner runId={} attempt={}/{} modelClass={} promptChars={} estimatedTokens={} toolCount={} observationCount={}",
-                logRunId,
-                attempt,
-                maxAttempts,
-                activeChatModel == null ? null : activeChatModel.getClass().getName(),
-                currentPrompt.length(),
-                TOKEN_ESTIMATOR.estimate(currentPrompt).tokens(),
-                availableTools == null ? 0 : availableTools.size(),
-                observations == null ? 0 : observations.size());
-            String raw;
-            try {
-                raw = activeChatModel.chat(currentPrompt);
-            } catch (RuntimeException failure) {
-                log.warn("agentModelFailure phase=planner runId={} attempt={} errorType={}",
-                    logRunId, attempt, failure.getClass().getSimpleName());
-                throw failure;
-            }
-            lastRaw = raw;
-            log.info("agentModelResponse phase=planner runId={} attempt={}/{} durationMs={} responseChars={}",
-                logRunId,
-                attempt,
-                maxAttempts,
-                System.currentTimeMillis() - startedAt,
-                raw == null ? 0 : raw.length());
-            logPlannerRawOutput(logRunId, attempt, maxAttempts, raw);
-            AgentDecision decision = parseDecision(raw, validationContext);
-            if (decision == null) {
-                lastDecision = invalidPlannerDecision(
-                    raw, "non_json_response", "Planner did not return valid JSON.", validationContext);
-                logPlannerDecision(logRunId, attempt, maxAttempts, lastDecision);
-            } else {
-                logPlannerDecision(logRunId, attempt, maxAttempts, decision);
-            }
-            if (decision != null) {
-                lastDecision = decision;
-            }
-            candidates.add(candidateScorer.score(attempt, raw, lastDecision, validationContext));
-            if (decision != null && !plannerPlanInvalid(decision)) {
-                PlanCandidate currentCandidate = candidates.get(candidates.size() - 1);
-                PlanRewriteContext rewriteContext = candidateScorer.rewriteContext(candidates);
-                return attributionPolicy.attribute(
-                    decision,
-                    currentCandidate,
-                    rewriteContext,
-                    "Selected the first runtime-valid plan candidate.",
-                    false,
-                    List.of()
-                );
-            }
-            String failureClass = plannerFailureClass(lastDecision);
-            if ("R5".equals(failureClass)) {
-                return withRepairAudit(lastDecision, failureClass, attempt, "authorization_rejected");
-            }
-            String fingerprint = failureFingerprint(lastDecision);
-            occurrences = fingerprint.equals(previousFailure) ? occurrences + 1 : 1;
-            previousFailure = fingerprint;
-            if (occurrences >= identicalFailureLimit) {
-                return withRepairAudit(lastDecision, failureClass, attempt, "repeated_validation_failure");
-            }
-            if (attempt < maxAttempts) {
-                currentPrompt = buildPlannerRepairPrompt(prompt, raw, lastDecision, validationContext, attempt + 1, maxAttempts);
-                continue;
-            }
-            break;
-        }
-        PlanRewriteContext rewriteContext = candidateScorer.rewriteContext(candidates);
-        AgentDecision attributionDecision = attributeAndSelectBestPlan(rewriteContext, validationContext, logRunId);
-        if (attributionDecision != null) {
-            return attributionDecision;
-        }
-        return lastDecision == null
-            ? invalidPlannerDecision(
-                lastRaw, "non_json_response", "Planner did not return valid JSON.", validationContext)
-            : lastDecision;
-    }
-
-    private PlannerExecutionResult plannerExecutionResult(AgentDecision decision,
+    PlannerExecutionResult plannerExecutionResult(AgentDecision decision,
                                                           String query,
                                                           List<String> mandatoryTools,
                                                           boolean requireToolBeforeFinal) {
@@ -578,7 +352,7 @@ public class AgentPlanner implements AgentPlanningPort {
             .orElse(null);
     }
 
-    private String buildPlannerPrompt(String query,
+    String buildPlannerPrompt(String query,
                                       String systemPrompt,
                                       List<String> availableTools,
                                       List<String> observations,
@@ -604,7 +378,7 @@ public class AgentPlanner implements AgentPlanningPort {
     private String describeTools(List<String> availableTools, Map<String, Object> runtimeAttributes) {
         return promptBuilder.describeTools(availableTools, runtimeAttributes);
     }
-    private AgentDecision parseDecision(String raw, PlannerValidationContext validationContext) {
+    AgentDecision parseDecision(String raw, PlannerValidationContext validationContext) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
@@ -660,7 +434,7 @@ public class AgentPlanner implements AgentPlanningPort {
         );
     }
 
-    private AgentDecision parseInterpretationPlanDecision(Map<String, Object> payload,
+    AgentDecision parseInterpretationPlanDecision(Map<String, Object> payload,
                                                          PlannerValidationContext validationContext) {
         if (payload == null || !payload.containsKey("plan") || !payload.containsKey("intent")) {
             return null;
@@ -1318,12 +1092,12 @@ public class AgentPlanner implements AgentPlanningPort {
         return false;
     }
 
-    private boolean plannerPlanInvalid(AgentDecision decision) {
+    boolean plannerPlanInvalid(AgentDecision decision) {
         return decision == null || decision.interpretationPlan() == null
             || !Boolean.TRUE.equals(decision.executionPlan().get("interpretationPlanValid"));
     }
 
-    private String plannerFailureClass(AgentDecision decision) {
+    String plannerFailureClass(AgentDecision decision) {
         Object schema = decision.executionPlan().get("interpretationPlanIssues");
         if (schema instanceof List<?> issues && issues.stream().anyMatch(issue ->
             issue instanceof Map<?, ?> details && "ERROR".equalsIgnoreCase(String.valueOf(details.get("severity")))
@@ -1334,71 +1108,7 @@ public class AgentPlanner implements AgentPlanningPort {
         return Boolean.TRUE.equals(decision.executionPlan().get("interpretationPlanSchemaValid")) ? "R2" : "R1";
     }
 
-    private String failureFingerprint(AgentDecision decision) {
-        Map<String, Object> plan = decision.executionPlan();
-        return ModelProtocolJson.sha256Hex(List.of(decision.reason(),
-            plan.getOrDefault("interpretationPlanIssues", List.of()),
-            plan.getOrDefault("interpretationPlanRuntimeIssues", List.of())));
-    }
-
-    private AgentDecision withRepairAudit(AgentDecision decision, String failureClass, int attempts, String stop) {
-        Map<String, Object> metadata = new LinkedHashMap<>(decision.executionPlan());
-        metadata.put("plannerFailureClass", failureClass);
-        metadata.put("plannerRepairAttempts", attempts - 1);
-        metadata.put("plannerRepairStopReason", stop);
-        metadata.put("plannerFailureFingerprint", failureFingerprint(decision));
-        return new AgentDecision(decision.action(), decision.toolName(), decision.arguments(),
-            decision.answer(), decision.reason(), metadata, decision.sufficient(), decision.interpretationPlan());
-    }
-
-    private void logPlannerRawOutput(String runId, int attempt, int maxAttempts, String raw) {
-        log.info("agentPlannerRawOutput phase=planner runId={} attempt={}/{} chars={} sha256={}",
-            runId,
-            attempt,
-            maxAttempts,
-            raw == null ? 0 : raw.length(),
-            ModelProtocolJson.sha256Hex(raw));
-    }
-
-    private void logPlannerDecision(String runId, int attempt, int maxAttempts, AgentDecision decision) {
-        if (decision == null) {
-            log.warn("agentPlannerDecision phase=planner_parse runId={} attempt={}/{} status=null_decision",
-                runId, attempt, maxAttempts);
-            return;
-        }
-        Map<String, Object> executionPlan = decision.executionPlan() == null ? Map.of() : decision.executionPlan();
-        Object protocol = executionPlan.get("plannerProtocol");
-        Object valid = executionPlan.get("interpretationPlanValid");
-        Object executable = executionPlan.get("interpretationPlanExecutable");
-        int runtimeIssueCount = executionPlan.get("interpretationPlanRuntimeIssues") instanceof List<?> issues
-            ? issues.size() : 0;
-        log.info(
-            "agentPlannerDecision phase=planner_parse runId={} attempt={}/{} action={} protocol={} planPresent={} valid={} executable={} sufficient={} runtimeIssueCount={} contract={} normalized={} normalizedSha256={}",
-            runId,
-            attempt,
-            maxAttempts,
-            decision.action(),
-            protocol,
-            decision.interpretationPlan() != null,
-            valid,
-            executable,
-            decision.sufficient(),
-            runtimeIssueCount,
-            executionPlan.get("structuredContractVersion"),
-            executionPlan.get("structuredNormalizationApplied"),
-            executionPlan.get("structuredNormalizedSha256")
-        );
-        if (decision.interpretationPlan() == null) {
-            log.warn("agentPlannerNoInterpretationPlan phase=planner_parse runId={} attempt={}/{} action={} reason={}",
-                runId,
-                attempt,
-                maxAttempts,
-                decision.action(),
-                decision.reason());
-        }
-    }
-
-    private AgentDecision invalidPlannerDecision(String raw,
+    AgentDecision invalidPlannerDecision(String raw,
                                                  String reason,
                                                  String issue,
                                                  PlannerValidationContext validationContext) {
@@ -1474,127 +1184,6 @@ public class AgentPlanner implements AgentPlanningPort {
                 .replace("\\\\", "\\")
                 .trim();
         }
-    }
-
-    private static String plannerRepairExcerpt(String output) {
-        if (output == null) return "";
-        int limit = 8_000;
-        if (output.length() <= limit) return output;
-        return output.substring(0, limit / 2) + "\n[Planner output truncated]\n"
-            + output.substring(output.length() - limit / 2);
-    }
-
-    private String buildPlannerRepairPrompt(String originalPrompt,
-                                            String previousOutput,
-                                            AgentDecision invalidDecision,
-                                            PlannerValidationContext context,
-                                            int nextAttempt,
-                                            int maxAttempts) {
-        StringBuilder prompt = new StringBuilder();
-        if (invalidDecision.interpretationPlan() == null) {
-            prompt.append(originalPrompt).append("\n\n");
-        } else {
-            prompt.append("Repair the rejected InterpretationPlan. Preserve valid fields and dependencies.\n")
-                .append("Contract: ").append(InterpretationPlanPayloadNormalizer.CONTRACT_VERSION).append('\n')
-                .append("Available tools: ").append(context.availableTools()).append('\n')
-                .append("Mandatory tools: ").append(context.mandatoryTools()).append('\n')
-                .append("Optional tools: ").append(context.optionalTools()).append('\n');
-        }
-        prompt.append("Previous planner output was rejected by runtime validation.\n");
-        prompt.append("Repair attempt: ").append(nextAttempt).append('/').append(maxAttempts).append("\n");
-        prompt.append("Validation issues:\n");
-        Object runtimeIssues = invalidDecision == null || invalidDecision.executionPlan() == null
-            ? null
-            : invalidDecision.executionPlan().get("interpretationPlanRuntimeIssues");
-        Object schemaIssues = invalidDecision == null || invalidDecision.executionPlan() == null
-            ? null
-            : invalidDecision.executionPlan().get("interpretationPlanIssues");
-        boolean issueWritten = false;
-        if (schemaIssues instanceof List<?> issues && !issues.isEmpty()) {
-            for (Object issue : issues) {
-                prompt.append("- ").append(issue).append("\n");
-                issueWritten = true;
-            }
-        }
-        if (runtimeIssues instanceof List<?> issues && !issues.isEmpty()) {
-            for (Object issue : issues) {
-                prompt.append("- ").append(issue).append("\n");
-                issueWritten = true;
-            }
-        }
-        if (!issueWritten) {
-            prompt.append("- ").append(invalidDecision == null ? "Invalid planner output" : invalidDecision.reason()).append("\n");
-        }
-        prompt.append("Rejected output:\n").append(plannerRepairExcerpt(previousOutput)).append("\n\n");
-        prompt.append("Regenerate the entire response as strict InterpretationPlan JSON only. ");
-        prompt.append("Do not omit any mandatory MCP tool and do not return legacy action JSON. ");
-        prompt.append("Keep tool_priority and accuracy_vs_speed values within 0.0 to 1.0.");
-        return prompt.toString();
-    }
-
-    private ZoneId runtimeZoneId(Map<String, Object> runtimeAttributes) {
-        Object configured = null;
-        if (runtimeAttributes != null) {
-            for (String key : List.of("timezone", "timeZone", "zoneId")) {
-                Object candidate = runtimeAttributes.get(key);
-                if (candidate != null && !String.valueOf(candidate).isBlank()) {
-                    configured = candidate;
-                    break;
-                }
-            }
-        }
-        if (configured != null) {
-            try {
-                return ZoneId.of(String.valueOf(configured).trim());
-            } catch (Exception ignored) {
-                // Invalid model/request values cannot replace the server's Runtime timezone.
-            }
-        }
-        return ZoneId.systemDefault();
-    }
-
-    private AgentDecision attributeAndSelectBestPlan(PlanRewriteContext rewriteContext,
-                                                     PlannerValidationContext validationContext,
-                                                     String runId) {
-        AgentDecision attributed = attributionPolicy.selectAndAttribute(
-            rewriteContext,
-            validationContext,
-            repairedPlan -> parseInterpretationPlanDecision(
-                objectMapper.convertValue(repairedPlan, Map.class), validationContext),
-            tool -> toolAvailable(tool, validationContext)
-        );
-        if (attributed == null) {
-            return null;
-        }
-        Map<String, Object> attribution = attributed.executionPlan() == null
-            ? Map.of() : attributed.executionPlan();
-        log.info("agentPlannerAttribution phase=planner_attribution runId={} source=deterministic selected={} score={} repairApplied={} candidateCount={}",
-            runId == null ? "" : runId,
-            attribution.get("plannerAttributionSelected"),
-            attribution.get("plannerAttributionScores"),
-            attribution.get("plannerAttributionRepairApplied"),
-            rewriteContext == null ? 0 : rewriteContext.candidates().size());
-        logPlannerDecision(runId == null ? "" : runId, rewriteContext.rewriteCount(), rewriteContext.rewriteCount(), attributed);
-        return attributed;
-    }
-
-    private int plannerRepairAttempts(Map<String, Object> runtimeAttributes) {
-        return plannerAttemptSetting(runtimeAttributes, "plannerMaxRepairAttempts", DEFAULT_PLAN_REPAIR_ATTEMPTS);
-    }
-
-    private int plannerAttemptSetting(Map<String, Object> runtimeAttributes, String key, int defaultValue) {
-        Object configured = runtimeAttributes == null ? null : runtimeAttributes.get(key);
-        if (configured instanceof Number number) {
-            return Math.max(1, Math.min(MAX_PLAN_REPAIR_ATTEMPTS, number.intValue()));
-        }
-        if (configured != null) {
-            try {
-                return Math.max(1, Math.min(MAX_PLAN_REPAIR_ATTEMPTS, Integer.parseInt(String.valueOf(configured))));
-            } catch (NumberFormatException ignored) {
-                return defaultValue;
-            }
-        }
-        return defaultValue;
     }
 
     private List<String> normalizeList(List<String> values) {
@@ -1780,7 +1369,7 @@ public class AgentPlanner implements AgentPlanningPort {
         return marker >= 0 ? normalized.substring(marker + "_mcp_server_".length()) : normalized;
     }
 
-    private boolean toolAvailable(String toolName, PlannerValidationContext validationContext) {
+    boolean toolAvailable(String toolName, PlannerValidationContext validationContext) {
         if (toolName == null || toolName.isBlank()) {
             return false;
         }
@@ -1819,7 +1408,7 @@ public class AgentPlanner implements AgentPlanningPort {
         return Map.of();
     }
 
-    private String stringValue(Object value) {
+    String stringValue(Object value) {
         return value == null ? null : String.valueOf(value);
     }
 

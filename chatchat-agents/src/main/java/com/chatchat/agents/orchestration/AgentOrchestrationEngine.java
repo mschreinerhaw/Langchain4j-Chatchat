@@ -417,7 +417,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         this.runStore = runStore == null ? new InMemoryAgentRunStore() : runStore;
         this.observationPipeline = observationPipeline == null ? new DefaultAgentObservationPipeline() : observationPipeline;
         AgentAnswerReviewer resolvedAnswerReviewer = answerReviewer == null ? new DefaultAgentAnswerReviewer(objectMapper) : answerReviewer;
-        this.agentPlanner = new AgentPlanner(toolRegistry, objectMapper, agentRuntimeProperties);
+        this.agentPlanner = new AgentPlanner(toolRegistry, objectMapper);
         this.planner = new GraphPlanningPort(agentPlanner);
         this.runResultAdapter = new AgentRunResultAdapter(this.runStore, this.observationPipeline);
         this.semanticClaimCoordinator = new SemanticClaimCoordinator(
@@ -1080,56 +1080,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         }
 
         requestRuntimeAttributes.remove("compiledPublishedDataAcquisition");
-        InterpretationPlan deterministicTemplatePlan = new com.chatchat.agents.runtime.plan.template.PublishedDataAcquisitionPlanner(toolRegistry)
-            // Planner projection hides delegated parents; it is not the authorization set.
-            .compile(query, tools, workflowMandatoryTools);
-        if (deterministicTemplatePlan != null) {
-            requestRuntimeAttributes.put("compiledPublishedDataAcquisition", true);
-            metadata.put("analysisPlanningNodes", List.of(Map.of(
-                "node", "deterministic_bound_template_plan",
-                "status", "COMPLETED"
-            )));
-            metadata.put("taskContractVersion", TaskContract.CONTRACT_VERSION);
-            metadata.put("taskType", "mixed");
-            metadata.put("evidenceRequirement", TaskContract.EvidenceRequirement.REQUIRED.name());
-            metadata.put("deterministicBoundTemplatePlan", true);
-            metadata.put("modelDeclaredLatencyBudgetAdvisory", false);
-            Map<String, Object> plannerStep = metadataOf(
-                "step", 1,
-                "action", "tool",
-                "toolName", deterministicTemplatePlan.steps().get(0).toolName(),
-                "resolvedToolName", deterministicTemplatePlan.steps().get(0).toolName(),
-                "reason", "Runtime compiled the fixed bound template discovery/execution workflow.",
-                "plannedAt", System.currentTimeMillis(),
-                "observationCount", observations.size(),
-                "generationMode", "RUNTIME_DETERMINISTIC_BOUND_TEMPLATE_PLAN"
-            );
-            plannerSteps.add(plannerStep);
-            runResultAdapter.recordRuntimeStep(
-                requestRuntimeAttributes, AGENT_RUN_ID_ATTRIBUTE, plannerStep);
-            recordLifecyclePhase(
-                requestRuntimeAttributes,
-                metadata,
-                "plan_generation",
-                "Runtime generated the fixed bound template discovery and execution plan.",
-                metadataOf(
-                    "step", 1,
-                    "action", "tool",
-                    "toolName", deterministicTemplatePlan.steps().get(0).toolName(),
-                    "eventKind", "DAG_VALIDATION",
-                    "eventState", "PASSED",
-                    "generationMode", "RUNTIME_DETERMINISTIC_BOUND_TEMPLATE_PLAN"
-                )
-            );
-            return executeInterpretationPlanPipeline(
-                deterministicTemplatePlan, activeChatModel, query, systemPrompt,
-                tenantId, requestId, conversationId, userId, tools,
-                workflowStateTracker.attributesWithCompletedTools(
-                    requestRuntimeAttributes, completedWorkflowTools),
-                traces, observations, metadata, documentIds, documentTags,
-                webSearchResultLimit, maxToolCalls, cancellationCheck);
-        }
-
         int step = 1;
         runtimeGuard.checkCancelled(cancellationCheck);
         long plannedAt = System.currentTimeMillis();
@@ -1150,12 +1100,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 stringValue(modelConfiguration.get("selectedModel")),
                 () -> runtimeGuard.remainingTimeMs(requestRuntimeAttributes), cancellationCheck,
                 progress -> recordLifecyclePhase(requestRuntimeAttributes, metadata, "plan_enhancement",
-                    "?????????????? Cline ?? Skill ?????", progress))));
+                    "Cline ????????", progress))));
         metadata.put("analysisPlanningNodes", plannerResult.graphNodes());
         AgentDecision decision = plannerResult.decision();
         Map<String, Object> planningAudit = new LinkedHashMap<>();
         decision.executionPlan().forEach((key, value) -> {
-            if (key.startsWith("plannerEnhancement") || key.startsWith("directPlan") || "plannerGenerationMode".equals(key)) {
+            if (key.startsWith("plannerEnhancement") || "plannerGenerationMode".equals(key)) {
                 planningAudit.put(key, value);
             }
         });

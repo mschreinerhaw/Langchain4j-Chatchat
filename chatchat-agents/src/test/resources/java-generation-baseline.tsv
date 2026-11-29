@@ -6,8 +6,6 @@ REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/model/RuntimeStreamingC
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/AgentOrchestrationEngine.java	decideInterpretationPlanDagStep	invoke:chat	1
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/AgentOrchestrationEngine.java	reviewInterpretationPlanToolResult	invoke:chat	1
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/AgentOrchestrationEngine.java	synthesizeSupplementalDiscoveryAnswer	invoke:chat	1
-REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/AgentPlanner.java	decideNextDecision	invoke:chat	1
-REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/AgentPlanner.java	plan	invoke:chat	1
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/analysis/graph/DataWorkspaceOperations.java	inferPage	invoke:chat	1
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/analysis/graph/ModelNativeAnalysisHarness.java	executeInternal	invoke:chat	2
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/analysis/graph/TextPartitionExtractor.java	extract	invoke:chat	1
@@ -26,7 +24,6 @@ REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/model/Dea
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/model/DeadlineAwareChatModel.java	doChat	invoke:chat	1
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/model/MeteredChatModel.java	chat	invoke:chat	2
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/model/MeteredChatModel.java	dispatch	invoke:chat	2
-REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/planning/generation/NativeToolCallingPlanner.java	decide	invoke:chat	1
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/retrieval/ModelAssistedContextParameterBridge.java	propose	invoke:chat	1
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/runtime/answer/DefaultAgentAnswerReviewer.java	review	invoke:chat	1
 REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/runtime/plan/InterpretationPlanRewriter.java	rewrite	invoke:chat	1

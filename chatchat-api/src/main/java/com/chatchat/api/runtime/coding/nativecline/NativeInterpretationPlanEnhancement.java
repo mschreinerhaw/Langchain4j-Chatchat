@@ -18,8 +18,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Service
-@ConditionalOnProperty(name = {"chatchat.runtime.coding.unified.enabled",
-    "chatchat.runtime.interpretation-plan-enhancement.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = "chatchat.runtime.coding.unified.enabled", havingValue = "true")
 final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnhancementPort, ApplicationRunner {
     private final AgentOrchestrator orchestrator;
     private final NativeCodingTasks tasks;

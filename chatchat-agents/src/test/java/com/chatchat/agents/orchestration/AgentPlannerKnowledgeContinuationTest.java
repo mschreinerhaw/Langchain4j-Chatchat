@@ -17,7 +17,7 @@ class AgentPlannerKnowledgeContinuationTest {
 
     @Test
     void doesNotDelegateKnowledgeEvidenceExpansionToTheModel() {
-        AgentPlanner planner = new AgentPlanner(mock(ToolRegistry.class), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(mock(ToolRegistry.class), new ObjectMapper());
         AtomicReference<String> prompt = new AtomicReference<>();
         ChatModel model = new ChatModel() {
             @Override

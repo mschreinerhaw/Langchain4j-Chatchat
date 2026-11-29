@@ -36,7 +36,7 @@ class AgentPlannerTest {
         String asset = "mcp_chatchat_mcp_server_api_service_query";
         String template = "mcp_chatchat_mcp_server_api_template_query";
         String execute = "mcp_chatchat_mcp_server_api_template_execute";
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String response = """
             {
               "version":"1.0",
@@ -85,7 +85,7 @@ class AgentPlannerTest {
 
     @Test
     void rejectsConflictingOptionalToolFieldsAndStopsAfterSameError() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         AtomicInteger calls = new AtomicInteger();
         ChatModel model = new ChatModel() {
             @Override
@@ -110,7 +110,7 @@ class AgentPlannerTest {
     @Test
     @SuppressWarnings("unchecked")
     void buildsItemLevelEvidenceContractFromPlannerSemantics() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         InterpretationPlan plan = new InterpretationPlan("1.0", null, null,
             new InterpretationPlan.Plan(List.of(
                 new InterpretationPlan.Step(1, "mcp_tool", "source-a", Map.of(), List.of(), null,
@@ -141,7 +141,7 @@ class AgentPlannerTest {
 
     @Test
     void plainMarkdownCannotBecomeAnAdmittedPlanAfterBoundedRepair() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         AtomicInteger calls = new AtomicInteger();
         String report = """
             # 持仓分析报告
@@ -181,7 +181,7 @@ class AgentPlannerTest {
 
     @Test
     void authoritativeWorkflowDagAllowsIndependentMandatoryBranchAndRepairsModelEdge() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String assetTool = "workflow_asset_lookup";
         String schemaTool = "workflow_schema_lookup";
         String standardTool = "workflow_standard_lookup";
@@ -243,7 +243,7 @@ class AgentPlannerTest {
 
     @Test
     void authoritativeFinalBarrierRepairsMissingIndependentMandatoryBranch() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String firstTool = "workflow_first_lookup";
         String secondTool = "workflow_second_lookup";
         String response = """
@@ -303,7 +303,7 @@ class AgentPlannerTest {
 
     @Test
     void repairsUnescapedQuotesInsideInterpretationPlanMarkdownAnswer() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String raw = """
             {
               "version": "1.0",
@@ -348,7 +348,7 @@ class AgentPlannerTest {
 
     @Test
     void repairsUnescapedNewlinesInsideInterpretationPlanMarkdownAnswer() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String raw = """
             {
               "version": "1.0",
@@ -395,7 +395,7 @@ class AgentPlannerTest {
 
     @Test
     void parsesInterpretationPlanWhoseFinalAnswerContainsMarkdownCodeFence() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String raw = """
             {
               "version": "1.0",
@@ -440,7 +440,7 @@ class AgentPlannerTest {
 
     @Test
     void quoteRepairDoesNotHideMissingJsonPropertyComma() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         Method parseDecision = AgentPlanner.class.getDeclaredMethod(
             "parseDecision", String.class, PlannerValidationContext.class);
         parseDecision.setAccessible(true);
@@ -453,7 +453,7 @@ class AgentPlannerTest {
 
     @Test
     void propagatesStructuredDraftArtifactContractWithoutKeywordInference() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String response = """
             {
               "version":"1.0",
@@ -503,7 +503,7 @@ class AgentPlannerTest {
 
     @Test
     void parsesPlanningAndCandidateAnswerAsIndependentProducts() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String envelope = """
             {
               "planning":{
@@ -548,7 +548,7 @@ class AgentPlannerTest {
 
     @Test
     void invalidPlanRetainsRepairTextWithoutPublishableCandidate() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String malformedPlan = """
             {
               "intent":{"type":"reasoning","goal":"设计通用客户信息表" "risk_level":"low"},
@@ -598,7 +598,7 @@ class AgentPlannerTest {
 
     @Test
     void malformedEnvelopeCannotPublishRecoveredAnswer() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String malformedEnvelope = """
             {
               "planning":{
@@ -649,7 +649,7 @@ class AgentPlannerTest {
 
     @Test
     void plannerPromptPublishesAgentConfiguredBudgetAsHardCeilings() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         Method method = AgentPlanner.class.getDeclaredMethod(
             "buildPlannerPrompt", String.class, String.class, List.class, List.class, List.class,
             List.class, List.class, boolean.class, boolean.class, String.class, String.class, Map.class);
@@ -685,7 +685,7 @@ class AgentPlannerTest {
 
     @Test
     void plannerPromptAlwaysIncludesAuthoritativeRuntimeDateEvenWithoutWebCrawlerTools() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         Method method = AgentPlanner.class.getDeclaredMethod(
             "buildPlannerPrompt", String.class, String.class, List.class, List.class, List.class,
             List.class, List.class, boolean.class, boolean.class, String.class, String.class, Map.class);
@@ -710,7 +710,7 @@ class AgentPlannerTest {
 
     @Test
     void plannerLoadsProtocolRulesPublishedByAnUnknownAvailableTool() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         Method method = AgentPlanner.class.getDeclaredMethod(
             "buildPlannerPrompt", String.class, String.class, List.class, List.class, List.class,
             List.class, List.class, boolean.class, boolean.class, String.class, String.class, Map.class);
@@ -729,7 +729,7 @@ class AgentPlannerTest {
 
     @Test
     void plannerDescribesGenericRuntimeRequiredToolParameters() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         Method method = AgentPlanner.class.getDeclaredMethod(
             "buildPlannerPrompt", String.class, String.class, List.class, List.class, List.class,
             List.class, List.class, boolean.class, boolean.class, String.class, String.class, Map.class);
@@ -752,7 +752,7 @@ class AgentPlannerTest {
 
     @Test
     void describesPublisherApplicabilityWithoutTurningItIntoToolSelectionPolicy() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(true), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(true), new ObjectMapper());
         Method method = AgentPlanner.class.getDeclaredMethod("describeTools", List.class, Map.class);
         method.setAccessible(true);
 
@@ -771,7 +771,7 @@ class AgentPlannerTest {
 
     @Test
     void mcpControlPlanePromptDoesNotTeachInventedDockerServiceLabels() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         Method method = AgentPlanner.class.getDeclaredMethod(
             "appendMcpControlPlaneToolContracts",
             StringBuilder.class,
@@ -824,7 +824,7 @@ class AgentPlannerTest {
 
     @Test
     void plannerPromptIncludesAgentRuntimeOsWorkflowGraph() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         Method method = AgentPlanner.class.getDeclaredMethod(
             "buildPlannerPrompt",
             String.class,
@@ -885,7 +885,7 @@ class AgentPlannerTest {
 
     @Test
     void plannerPromptUsesLeafCapabilityDagInsteadOfRawParentWorkflow() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         Method method = AgentPlanner.class.getDeclaredMethod(
             "buildPlannerPrompt",
             String.class, String.class, List.class, List.class, List.class, List.class,
@@ -922,7 +922,7 @@ class AgentPlannerTest {
 
     @Test
     void plannerPromptTreatsConfiguredAgentEnvironmentAsAuthoritative() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         Method method = AgentPlanner.class.getDeclaredMethod(
             "buildPlannerPrompt",
             String.class,
@@ -965,7 +965,7 @@ class AgentPlannerTest {
 
     @Test
     void normalizesRecoverableInterpretationPlanBeforeValidation() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         List<String> requiredTools = List.of(
             "mcp_chatchat_mcp_server_asset_query",
             "mcp_chatchat_mcp_server_linux_command_execute"
@@ -1079,7 +1079,7 @@ class AgentPlannerTest {
 
     @Test
     void rejectsInterpretationPlanThatSkipsConfiguredAssetDiscoveryOrder() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         List<String> requiredTools = List.of(
             "mcp_chatchat_mcp_server_asset_query",
             "mcp_chatchat_mcp_server_template_query"
@@ -1159,7 +1159,7 @@ class AgentPlannerTest {
 
     @Test
     void rejectsReasoningStepThatGuessesAssetRoutingContext() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         List<String> requiredTools = List.of(
             "mcp_chatchat_mcp_server_asset_query",
             "mcp_chatchat_mcp_server_linux_command_execute"
@@ -1238,7 +1238,7 @@ class AgentPlannerTest {
 
     @Test
     void rejectsTemplateToSqlPlanThatAssumesAssetRoutingContext() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         List<String> requiredTools = List.of(
             "mcp_chatchat_mcp_server_asset_query",
             "mcp_chatchat_mcp_server_template_query",
@@ -1314,7 +1314,7 @@ class AgentPlannerTest {
 
     @Test
     void acceptsDomainPrefixedAssetQueryAsTypedAssetDiscovery() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         List<String> requiredTools = List.of(
             "mcp_chatchat_mcp_server_sql_datasource_asset_query",
             "mcp_chatchat_mcp_server_sql_datasource_template_query",
@@ -1401,7 +1401,7 @@ class AgentPlannerTest {
 
     @Test
     void acceptsDatabaseAssetSearchAsTypedAssetDiscovery() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         List<String> requiredTools = List.of(
             "mcp_chatchat_mcp_server_database_asset_search",
             "mcp_chatchat_mcp_server_database_ops_template_search",
@@ -1494,7 +1494,7 @@ class AgentPlannerTest {
 
     @Test
     void normalizesCompoundContextStringAsExactAssetName() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         List<String> requiredTools = List.of("mcp_chatchat_mcp_server_asset_query");
         PlannerValidationContext context = new PlannerValidationContext(
             requiredTools,
@@ -1550,7 +1550,7 @@ class AgentPlannerTest {
 
     @Test
     void normalizesTemplateQueryContextStringAsExactAssetName() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         List<String> requiredTools = List.of("mcp_chatchat_mcp_server_template_query");
         PlannerValidationContext context = new PlannerValidationContext(
             requiredTools,
@@ -1607,7 +1607,7 @@ class AgentPlannerTest {
     @Test
     @SuppressWarnings("unchecked")
     void experiencePriorRewardsResilienceWithoutChangingWorkflowTools() throws Exception {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String tool = "mcp_chatchat_mcp_server_asset_query";
         List<InterpretationPlan.Step> steps = List.of(
             new InterpretationPlan.Step(1, "mcp_tool", tool, Map.of(), List.of(), null, null),
@@ -1652,7 +1652,7 @@ class AgentPlannerTest {
 
     @Test
     void doesNotPublishDagRepairForAuthoritativeContractEnrichmentWithoutTopologyChange() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String firstTool = "workflow_first_lookup";
         String secondTool = "workflow_second_lookup";
         String response = """
@@ -1729,7 +1729,7 @@ class AgentPlannerTest {
                 return super.getToolMetadata(toolName);
             }
         };
-        AgentPlanner planner = new AgentPlanner(registry, new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(registry, new ObjectMapper());
         String response = """
             {
               "version":"1.0",
@@ -1774,7 +1774,7 @@ class AgentPlannerTest {
 
     @Test
     void optionalToolsRequireExplicitApplicabilityDecisionsEvenWithoutMandatoryTools() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String response = """
             {
               "version":"1.0",
@@ -1819,7 +1819,7 @@ class AgentPlannerTest {
     @ParameterizedTest
     @ValueSource(strings = {"tool_name", "toolName", "tool"})
     void selectedOptionalToolMustEnterDagAndCanCoexistWithMandatoryWorkflow(String decisionToolField) {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String response = """
             {
               "version":"1.0",
@@ -1869,7 +1869,7 @@ class AgentPlannerTest {
     @ParameterizedTest
     @ValueSource(strings = {"tool_name", "toolName", "tool"})
     void optionalToolMayBeSkippedByModelWithAnExplicitReason(String decisionToolField) {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String response = """
             {
               "version":"1.0",
@@ -1910,7 +1910,7 @@ class AgentPlannerTest {
 
     @Test
     void optionalToolValidationDoesNotConfuseCrossDomainToolsWithTheSameWorkflowRole() {
-        AgentPlanner planner = new AgentPlanner(new TestToolRegistry(), new ObjectMapper());
+        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
         String databaseDiscovery = "mcp_chatchat_mcp_server_database_capability_query";
         String serverDiscovery = "mcp_chatchat_mcp_server_server_capability_query";
         String response = """

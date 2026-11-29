@@ -82,33 +82,14 @@ public final class InteractionWorkflowCoordinator {
         InteractionResponse response = switch (entry.owner()) {
             case DIRECT_ANSWER -> executeWorkflow(execution, RuntimeWorkflowFamily.DIRECT_ANSWER,
                 request, context, skill, null, governed);
-            case GOVERNED_RUNTIME -> {
-                if ("COMPILED_REQUIRED_DATA_WORKFLOW".equals(entry.reason())) {
-                    var bound = context.toBuilder().taskType(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS).build();
-                    yield execution.call("GOVERNED_RUNTIME", () -> governed.execute(bound, null));
-                }
-                var classification = planner == null ? null
-                    : execution.call("TASK_CLASSIFICATION", () -> planner.classify(request, context, skill, entry.toolPurposes()));
-                if (classification != null && classification.failureReason() != null
-                    && !"INVALID_CLASSIFICATION_INPUT".equals(classification.failureReason()))
-                    yield ProblemAnalysisPlanner.classificationFailureResponse(classification.failureReason());
-                var type=classification==null?null:classification.taskType();
-                if (type == null) yield ProblemAnalysisPlanner.classificationBlockedResponse(new ProblemAnalysisPlan(
-                    ProblemAnalysisPlan.Status.NEEDS_CLARIFICATION, "", "", "", "Task intent could not be confirmed.",
-                    java.util.List.of(), "请确认本次是要直接解答，还是使用已授权数据完成分析。如果需要分析，请说明要使用的数据范围。"));
-                var classified = context.toBuilder().taskType(type).build();
-                var result = type == ProblemAnalysisPlan.TaskType.QA
-                    ? executeWorkflow(execution, RuntimeWorkflowFamily.DIRECT_ANSWER, request, classified, skill, null, governed)
-                    : execution.call("GOVERNED_RUNTIME", () -> governed.execute(classified, null));
-                var metadata = new java.util.LinkedHashMap<String,Object>(result.getMetadata() == null ? java.util.Map.of() : result.getMetadata());
-                metadata.put("taskType", type.name());
-                result.setMetadata(metadata);
-                yield result;
+            case GOVERNED_RUNTIME, PROBLEM_ANALYSIS -> {
+                var planned = "COMPILED_REQUIRED_DATA_WORKFLOW".equals(entry.reason())
+                    ? context.toBuilder().taskType(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS).build()
+                    : context;
+                yield execution.call("GOVERNED_RUNTIME", () -> governed.execute(planned, null));
             }
-            case PROBLEM_ANALYSIS, PROVIDED_PLAN -> {
-                ProblemAnalysisPlan understanding = context.problemAnalysisPlan() != null ? context.problemAnalysisPlan()
-                    : execution.call("PROBLEM_ANALYSIS_PLAN", () -> planner == null ? ProblemAnalysisPlan.unavailable()
-                        : planner.analyze(request, context, skill, entry.toolPurposes()));
+            case PROVIDED_PLAN -> {
+                var understanding = context.problemAnalysisPlan();
                 if (!ProblemAnalysisPlanner.executable(understanding)) yield ProblemAnalysisPlanner.blockedResponse(understanding);
                 RuntimeWorkflowFamily family = execution.call("SELECT_WORKFLOW", () -> new CapabilityWorkflowRouter().route(understanding));
                 InteractionContext planned = context.toBuilder().problemAnalysisPlan(understanding).build();

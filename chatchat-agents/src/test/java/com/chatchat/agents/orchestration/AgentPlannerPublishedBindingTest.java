@@ -17,7 +17,7 @@ class AgentPlannerPublishedBindingTest {
         String child="published_inspection", bridge="capability_bridge", execute="template_executor";
         var dag=List.of(Map.of("tool",bridge,"dependsOnTools",List.of()),
             Map.of("tool",execute,"dependsOnTools",List.of(bridge)));
-        var decision=new AgentPlanner(registry,json).decideNextAction(model,"Inspect authorized data","",
+        var decision=new LegacyPlannerFixture(registry,json).decideNextAction(model,"Inspect authorized data","",
             List.of(child,bridge,execute),List.of(),List.of(),List.of(),List.of(bridge,execute),true,false,null,null,
             Map.of("authoritativeWorkflowDag",dag,"plannerMaxRepairAttempts",1));
         assertThat(decision.plan().valid()).as(decision.decision().executionPlan().toString()).isTrue();

@@ -1195,57 +1195,32 @@ public class AgentPlanner implements AgentPlanningPort {
         Object protocol = executionPlan.get("plannerProtocol");
         Object valid = executionPlan.get("interpretationPlanValid");
         Object executable = executionPlan.get("interpretationPlanExecutable");
-        Object runtimeIssues = executionPlan.get("interpretationPlanRuntimeIssues");
+        int runtimeIssueCount = executionPlan.get("interpretationPlanRuntimeIssues") instanceof List<?> issues
+            ? issues.size() : 0;
         log.info(
-            "agentPlannerDecision phase=planner_parse runId={} attempt={}/{} action={} reason={} protocol={} planPresent={} valid={} executable={} sufficient={} toolName={} runtimeIssues={} answerPreview={}",
+            "agentPlannerDecision phase=planner_parse runId={} attempt={}/{} action={} protocol={} planPresent={} valid={} executable={} sufficient={} runtimeIssueCount={} contract={} normalized={} normalizedSha256={}",
             runId,
             attempt,
             maxAttempts,
             decision.action(),
-            decision.reason(),
             protocol,
             decision.interpretationPlan() != null,
             valid,
             executable,
             decision.sufficient(),
-            decision.toolName(),
-            runtimeIssues,
-            abbreviate(decision.answer(), 500)
+            runtimeIssueCount,
+            executionPlan.get("structuredContractVersion"),
+            executionPlan.get("structuredNormalizationApplied"),
+            executionPlan.get("structuredNormalizedSha256")
         );
-        if (decision.interpretationPlan() != null) {
-            log.info("agentPlannerInterpretationPlan phase=planner_parse runId={} attempt={}/{} planJson=\n{}",
-                runId,
-                attempt,
-                maxAttempts,
-                prettyJson(decision.interpretationPlan()));
-            log.info("agentPlannerInterpretationPlanValidation phase=planner_parse runId={} attempt={}/{} validationMetadata=\n{}",
-                runId,
-                attempt,
-                maxAttempts,
-                prettyJson(executionPlan));
-        } else {
-            log.warn("agentPlannerNoInterpretationPlan phase=planner_parse runId={} attempt={}/{} action={} reason={} rawAnswerPreview={}",
+        if (decision.interpretationPlan() == null) {
+            log.warn("agentPlannerNoInterpretationPlan phase=planner_parse runId={} attempt={}/{} action={} reason={}",
                 runId,
                 attempt,
                 maxAttempts,
                 decision.action(),
-                decision.reason(),
-                abbreviate(decision.answer(), 1000));
+                decision.reason());
         }
-    }
-
-    private String prettyJson(Object value) {
-        return ModelProtocolJson.pretty(value);
-    }
-
-    private String abbreviate(String value, int maxChars) {
-        if (value == null) {
-            return "";
-        }
-        if (maxChars <= 0 || value.length() <= maxChars) {
-            return value;
-        }
-        return value.substring(0, maxChars) + "...";
     }
 
     private AgentDecision invalidPlannerDecision(String raw,

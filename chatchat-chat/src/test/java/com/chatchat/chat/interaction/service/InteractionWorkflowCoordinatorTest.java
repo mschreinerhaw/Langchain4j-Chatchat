@@ -15,7 +15,6 @@ import static org.mockito.Mockito.*;
 class InteractionWorkflowCoordinatorTest {
     @Test void compiledRequiredWorkflowStartsNativeWithDeterministicTaskType() {
         var policy = mock(AgentToolPolicyResolver.class);
-        var planner = mock(ProblemAnalysisPlanner.class);
         var direct = mock(DirectAnswerWorkflow.class);
         var governed = mock(InteractionWorkflowCoordinator.GovernedExecution.class);
         var agent = mock(SkillDefinition.class);
@@ -28,14 +27,14 @@ class InteractionWorkflowCoordinatorTest {
             assertThat(context.taskType()).isEqualTo(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS);
             return InteractionResponse.builder().answer("observed data").build();
         });
-        var result = new InteractionWorkflowCoordinator(policy, planner, direct, null)
+        var result = new InteractionWorkflowCoordinator(policy, direct, null)
             .execute(request, InteractionContext.builder().build(), agent, governed);
         assertThat(result.getAnswer()).isEqualTo("observed data");
         verify(governed).execute(any(), isNull());
-        verifyNoInteractions(planner, direct);
+        verifyNoInteractions(direct);
     }
     @Test void readingStructureAndAnalyzingTheSameAuthorizedFileInvokeCodingOnlyOnce() {
-        var policy=mock(AgentToolPolicyResolver.class);var planner=mock(ProblemAnalysisPlanner.class);
+        var policy=mock(AgentToolPolicyResolver.class);
         var direct=mock(DirectAnswerWorkflow.class);var governed=mock(InteractionWorkflowCoordinator.GovernedExecution.class);
         var agent=mock(SkillDefinition.class);when(agent.boundMcpToolNames()).thenReturn(List.of());
         var request=InteractionRequest.builder().query("understand and analyze uploaded originals").toolInput(Map.of("__userAssetIds",List.of("a".repeat(64)))).build();
@@ -46,36 +45,55 @@ class InteractionWorkflowCoordinatorTest {
             assertThat(planned.taskType()).isEqualTo(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS);
             return InteractionResponse.builder().answer("reviewed report").build();
         });
-        new InteractionWorkflowCoordinator(policy,planner,direct,null).execute(request,context,agent,governed);
-        verify(direct,times(1)).execute(eq(request),any(),eq(agent));verifyNoInteractions(governed,planner);
+        new InteractionWorkflowCoordinator(policy,direct,null).execute(request,context,agent,governed);
+        verify(direct,times(1)).execute(eq(request),any(),eq(agent));verifyNoInteractions(governed);
     }
-    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(strings={"OPTIONAL","REQUIRED"})
-    void mixedSourcesKeepTheGovernedWorkflowAndBothAuthorizedFileReferences(String dependency) {
-        var policy=mock(AgentToolPolicyResolver.class);var planner=mock(ProblemAnalysisPlanner.class);
-        var direct=mock(DirectAnswerWorkflow.class);var governed=mock(InteractionWorkflowCoordinator.GovernedExecution.class);
-        var agent=mock(SkillDefinition.class);when(agent.boundMcpToolNames()).thenReturn(List.of("opaque"));
-        var request=InteractionRequest.builder().query("compare").toolInput(Map.of("__userAssetIds",List.of("a".repeat(64),"c".repeat(64)))).build();
-        var context=InteractionContext.builder().build();
-        var first=new ProblemAnalysisPlan.FileInput("one.xlsx","user-asset:"+"a".repeat(64)+":"+"b".repeat(64),"application/xlsx",100,"b".repeat(64));
-        var second=new ProblemAnalysisPlan.FileInput("two.xlsx","user-asset:"+"c".repeat(64)+":"+"d".repeat(64),"application/xlsx",200,"d".repeat(64));
-        var files=List.of(first,second);when(direct.describeFiles(request)).thenReturn(files);
-        when(policy.planningSnapshot(request,agent)).thenReturn(WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME,"MAINTAINED_DAG"));
-        var plan=new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.READY,"compare","files","data","mixed evidence",
-            List.of(new ProblemAnalysisPlan.Task("compare",ProblemAnalysisPlan.Intent.DATA_ANALYSIS,List.of("originals","business source"),"comparison report")),"",
-            new ProblemAnalysisPlan.FileAnalysis(files,ProblemAnalysisPlan.ToolDataDependency.valueOf(dependency)));
-        when(planner.analyzeFiles(eq(request),eq(context),eq(agent),anyList(),eq(files))).thenReturn(plan);
-        when(governed.execute(any(),eq(plan))).thenAnswer(call->{
-            InteractionContext planned=call.getArgument(0);assertThat(planned.problemAnalysisPlan().fileAnalysis().inputs()).containsExactly(first,second);
-            return InteractionResponse.builder().answer("business evidence required or optional according to plan").build();
-        });
-        new InteractionWorkflowCoordinator(policy,planner,direct,null).execute(request,context,agent,governed);
-        verify(governed,times(1)).execute(any(),eq(plan));verify(direct,never()).execute(any(),any(),any());
-        verify(planner).analyzeFiles(eq(request),eq(context),eq(agent),anyList(),eq(files));
-        verifyNoMoreInteractions(planner);
+    @Test void mixedInputsRequireAnAuthorizedManifestAndNeverExecuteAnIncompletePlan() {
+        var policy = mock(AgentToolPolicyResolver.class);
+        var direct = mock(DirectAnswerWorkflow.class);
+        var governed = mock(InteractionWorkflowCoordinator.GovernedExecution.class);
+        var agent = mock(SkillDefinition.class);
+        when(agent.boundMcpToolNames()).thenReturn(List.of("opaque"));
+        var request = InteractionRequest.builder().query("compare")
+            .toolInput(Map.of("__userAssetIds", List.of("a".repeat(64), "c".repeat(64)))).build();
+        var context = InteractionContext.builder().build();
+        var first = new ProblemAnalysisPlan.FileInput("one.xlsx", "user-asset:"+"a".repeat(64)+":"+"b".repeat(64),
+            "application/xlsx", 100, "b".repeat(64));
+        var second = new ProblemAnalysisPlan.FileInput("two.xlsx", "user-asset:"+"c".repeat(64)+":"+"d".repeat(64),
+            "application/xlsx", 200, "d".repeat(64));
+        when(direct.describeFiles(request)).thenReturn(List.of(first, second));
+        var coordinator = new InteractionWorkflowCoordinator(policy, direct, null);
+
+        var response = coordinator.execute(request, context, agent, governed);
+
+        var outcome = (WorkflowOutcome) response.getMetadata().get(WorkflowOutcome.METADATA_KEY);
+        assertThat(outcome.type()).isEqualTo(WorkflowOutcome.Type.NO_EXECUTABLE_PLAN);
+        assertThat(outcome.reason()).isEqualTo("CLINE_MIXED_INPUT_PLANNING_UNAVAILABLE");
+        verify(direct).describeFiles(request);
+        verifyNoMoreInteractions(direct);
+        verifyNoInteractions(policy, governed);
     }
+
+    @Test void unauthorizedMixedInputIsRejectedBeforeAnyWorkflowDispatch() {
+        var policy = mock(AgentToolPolicyResolver.class);
+        var direct = mock(DirectAnswerWorkflow.class);
+        var governed = mock(InteractionWorkflowCoordinator.GovernedExecution.class);
+        var agent = mock(SkillDefinition.class);
+        when(agent.boundMcpToolNames()).thenReturn(List.of("opaque"));
+        var request = InteractionRequest.builder().query("compare")
+            .toolInput(Map.of("__userAssetIds", List.of("a".repeat(64)))).build();
+        when(direct.describeFiles(request)).thenThrow(new SecurityException("Input is not authorized"));
+
+        assertThatThrownBy(() -> new InteractionWorkflowCoordinator(policy, direct, null)
+            .execute(request, InteractionContext.builder().build(), agent, governed))
+            .isInstanceOf(SecurityException.class);
+        verify(direct).describeFiles(request);
+        verifyNoMoreInteractions(direct);
+        verifyNoInteractions(policy, governed);
+    }
+
     @Test void governedQuestionStartsNativeWithoutJavaIntentClassification() {
         var policy = mock(AgentToolPolicyResolver.class);
-        var planner = mock(ProblemAnalysisPlanner.class);
         var direct = mock(DirectAnswerWorkflow.class);
         var governed = mock(InteractionWorkflowCoordinator.GovernedExecution.class);
         var agent = mock(SkillDefinition.class);
@@ -87,15 +105,14 @@ class InteractionWorkflowCoordinatorTest {
         when(governed.execute(context, null)).thenReturn(InteractionResponse.builder().answer("explanation")
             .metadata(Map.of(WorkflowOutcome.METADATA_KEY, new WorkflowOutcome(WorkflowOutcome.Type.READY_TO_ANSWER,
                 "DIRECT_ANSWER_COMPLETED", List.of(), List.of(), true))).build());
-        var result = new InteractionWorkflowCoordinator(policy, planner, direct, null).execute(request, context, agent, governed);
+        var result = new InteractionWorkflowCoordinator(policy, direct, null).execute(request, context, agent, governed);
         assertThat(result.getAnswer()).isEqualTo("explanation");
         verify(governed).execute(context, null);
-        verifyNoInteractions(planner, direct);
+        verifyNoInteractions(direct);
     }
     @Test @Timeout(10)
     void nativePlannerOwnsItsChildUntilItReturnsAndUsesCommonCompletion() throws Exception {
         var policy = mock(AgentToolPolicyResolver.class);
-        var frontPlanner = mock(ProblemAnalysisPlanner.class);
         var direct = mock(DirectAnswerWorkflow.class);
         var assets = mock(AssetGuidanceInteractionBridge.class);
         var agent = mock(SkillDefinition.class);
@@ -104,7 +121,7 @@ class InteractionWorkflowCoordinatorTest {
         var entry = new WorkflowEntryPlan(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME, "DECLARED_EXECUTION_CONTRACT",
             List.of(Map.of("tool", "opaque", "data_type", "TEMPLATE_QUERY")));
         when(policy.planningSnapshot(request, agent)).thenReturn(entry);
-        var coordinator = new InteractionWorkflowCoordinator(policy, frontPlanner, direct, assets);
+        var coordinator = new InteractionWorkflowCoordinator(policy, direct, assets);
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var executor = Executors.newSingleThreadExecutor();
@@ -121,7 +138,6 @@ class InteractionWorkflowCoordinatorTest {
                 }));
             assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
             assertThatThrownBy(() -> result.get(150, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
-            verifyNoInteractions(frontPlanner);
             verifyNoInteractions(direct, assets);
             release.countDown();
             var response = result.get(3, TimeUnit.SECONDS);
@@ -149,7 +165,6 @@ class InteractionWorkflowCoordinatorTest {
 
     private void assertNativeOutcome(WorkflowEntryPlan.Owner owner, WorkflowOutcome.Type type, String status) {
         var policy = mock(AgentToolPolicyResolver.class);
-        var planner = mock(ProblemAnalysisPlanner.class);
         var direct = mock(DirectAnswerWorkflow.class);
         var assets = mock(AssetGuidanceInteractionBridge.class);
         var governed = mock(InteractionWorkflowCoordinator.GovernedExecution.class);
@@ -162,7 +177,7 @@ class InteractionWorkflowCoordinatorTest {
         var outcome = new WorkflowOutcome(type, "NATIVE_PLANNING_OUTCOME", List.of(), List.of(), false);
         when(governed.execute(context, null)).thenReturn(InteractionResponse.builder().answer("Native outcome")
             .metadata(Map.of(WorkflowOutcome.METADATA_KEY, outcome)).build());
-        var response = new InteractionWorkflowCoordinator(policy, planner, direct, assets)
+        var response = new InteractionWorkflowCoordinator(policy, direct, assets)
             .execute(request, context, agent, governed);
         assertThat(((WorkflowOutcome) response.getMetadata().get(WorkflowOutcome.METADATA_KEY)).publicStatus())
             .isEqualTo(status);
@@ -170,6 +185,6 @@ class InteractionWorkflowCoordinatorTest {
             List.of("SELECT_PLANNING_OWNER", "GOVERNED_RUNTIME", "EVALUATE", "COMPLETE"));
         verify(policy).planningSnapshot(request, agent);
         verify(governed).execute(context, null);
-        verifyNoInteractions(planner, direct, assets);
+        verifyNoInteractions(direct, assets);
     }
 }

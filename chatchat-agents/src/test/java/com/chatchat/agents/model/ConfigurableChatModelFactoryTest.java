@@ -31,7 +31,7 @@ class ConfigurableChatModelFactoryTest {
             var resolved=new com.chatchat.common.config.ModelResourceRegistry(files).require("registered-test-model");
             var factory=new ConfigurableChatModelFactory(files,new ObjectMapper());
             factory.setRuntimeStreamingEnabled(streaming);
-            try(var timing=com.chatchat.agents.orchestration.model.MeteredChatModel.observeTiming()) {
+            try(var timing=com.chatchat.agents.orchestration.model.ModelCallTiming.observeTiming()) {
                 assertThatThrownBy(()->factory.createRuntime(resolved).chat("test")).isInstanceOf(RuntimeException.class);
                 assertThat(timing.retryTimeMs()).isZero();
             }

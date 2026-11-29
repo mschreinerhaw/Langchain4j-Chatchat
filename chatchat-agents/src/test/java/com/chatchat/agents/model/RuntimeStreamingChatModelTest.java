@@ -123,7 +123,7 @@ class RuntimeStreamingChatModelTest {
             files.getChatModels().put("stream-test",connection);
             var factory=new ConfigurableChatModelFactory(files,new ObjectMapper());factory.setRuntimeStreamingEnabled(true);
             var provider=factory.createRuntime(new ModelResourceRegistry(files).require("stream-test"));
-            try(var timing=MeteredChatModel.observeTiming()) {
+            try(var timing=ModelCallTiming.observeTiming()) {
                 var response=new DeadlineAwareChatModel(provider,()->5000).chat(ChatRequest.builder().messages(UserMessage.from("test")).build());
                 assertThat(response.aiMessage().text()).isEqualTo("OK");
                 assertThat(response.tokenUsage().totalTokenCount()).isEqualTo(4);

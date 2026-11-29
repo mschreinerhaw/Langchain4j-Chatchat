@@ -97,6 +97,22 @@ class InterpretationPlanEnhancementTest {
         assertThat(usage).containsEntry("invocations", 0);
     }
 
+    @Test void incompleteNativeUsageRetainsTheReservation() {
+        var budget = new NativePlanningBudget(usage, 100, 0);
+        long reservation = budget.reserve(80);
+        assertThat(reservation).isEqualTo(80);
+        budget.settle(reservation, -1, 2);
+        assertThat(usage).containsEntry("nativePlanningTokensCharged", 80L)
+            .containsEntry("nativePlanningModelCalls", 2L);
+        assertThat(budget.reserve(80)).isEqualTo(20);
+        assertThat(budget.reserve(1)).isZero();
+    }
+
+    @Test void nativePlanningDoesNotDispatchWithoutVerifiablePriceWhenCostIsCapped() {
+        var budget = new NativePlanningBudget(usage, 100, 0.01);
+        assertThat(budget.reserve(100)).isZero();
+    }
+
     private AgentPlanningRequest request(boolean cancelled) {
         var scope = new KernelDataScope("tenant","user","request","conversation","run",null,Map.of());
         return new AgentPlanningRequest(new NativePlanningBudget(usage, 80000, 0),"Explain the principle","",List.of(),List.of(),

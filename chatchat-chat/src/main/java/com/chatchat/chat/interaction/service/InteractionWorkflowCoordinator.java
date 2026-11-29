@@ -39,7 +39,7 @@ public final class InteractionWorkflowCoordinator {
             // Check the caller's attachment access before reporting the migration gap.
             execution.call("FILE_REFERENCES_PREPARING", () -> direct.describeFiles(request));
             var result = InteractionResponse.builder()
-                .answer("?????????????????????????")
+                .answer("本次请求同时包含附件与外部数据能力，当前无法生成覆盖全部输入的执行计划。")
                 .metadata(java.util.Map.of(WorkflowOutcome.METADATA_KEY,
                     new WorkflowOutcome(WorkflowOutcome.Type.NO_EXECUTABLE_PLAN,
                         "CLINE_MIXED_INPUT_PLANNING_UNAVAILABLE", java.util.List.of(), java.util.List.of(), false)))

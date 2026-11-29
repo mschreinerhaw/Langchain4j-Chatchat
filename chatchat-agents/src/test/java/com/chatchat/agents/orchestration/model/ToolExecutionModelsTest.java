@@ -1,21 +1,18 @@
 package com.chatchat.agents.orchestration.model;
 
 import dev.langchain4j.model.chat.ChatModel;
-import java.util.LinkedHashMap;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ToolExecutionModelsTest {
-    @Test void usesSameProviderWithoutCallerTokenCostAccounting() {
+    @Test void forwardsTheRequestToTheSelectedProviderOnce() {
         var provider=mock(ChatModel.class);
         when(provider.chat(anyString())).thenReturn("computed");
-        var usage=new LinkedHashMap<String,Object>();
-        var parent=new MeteredChatModel(new DeadlineAwareChatModel(provider,()->10_000),usage,1,0.001,1,1,0.8);
+        var parent=new DeadlineAwareChatModel(provider,()->10_000);
         assertThat(ToolExecutionModels.independent(parent,()->10_000).chat("long coding prompt")).isEqualTo("computed");
-        assertThat(usage.get("invocations")).isEqualTo(0L);
-        assertThatThrownBy(()->parent.chat("long coding prompt")).isInstanceOf(AgentBudgetExceededException.class);
-        verify(provider,times(1)).chat(anyString());
+        verify(provider).chat("long coding prompt");
+        verifyNoMoreInteractions(provider);
     }
     @Test void retainsIndependentToolDeadline() {
         var provider=mock(ChatModel.class);

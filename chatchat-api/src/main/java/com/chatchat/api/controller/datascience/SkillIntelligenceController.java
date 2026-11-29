@@ -1,13 +1,11 @@
 package com.chatchat.api.controller.datascience;
 
-import com.chatchat.api.runtime.skill.SkillAnalysisRunService;
 import com.chatchat.api.security.ApiAuthenticationFilter;
 import com.chatchat.common.constants.AppConstants;
 import com.chatchat.common.response.ApiResponse;
 import com.chatchat.enterprise.service.EnterpriseAdminService;
 import com.chatchat.runtime.skill.api.execution.SkillCompositionRequest;
 import com.chatchat.runtime.skill.api.identity.SkillRoleContext;
-import com.chatchat.runtime.skill.application.SkillIntelligenceLayer;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.*;
 import org.springframework.http.HttpStatus;
@@ -18,21 +16,20 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping(AppConstants.API_V1 + "/data-science/domain-skills/intelligence")
 public class SkillIntelligenceController {
-    private final SkillIntelligenceLayer intelligence;
-    private final SkillAnalysisRunService runs;
     private final EnterpriseAdminService authorization;
     private final com.chatchat.chat.skills.catalog.SkillCatalogService agents;
-    public SkillIntelligenceController(SkillIntelligenceLayer intelligence, SkillAnalysisRunService runs,
-                                       EnterpriseAdminService authorization, com.chatchat.chat.skills.catalog.SkillCatalogService agents) {
-        this.intelligence = intelligence; this.runs = runs; this.authorization = authorization; this.agents = agents;
+    public SkillIntelligenceController(EnterpriseAdminService authorization,
+            com.chatchat.chat.skills.catalog.SkillCatalogService agents) {
+        this.authorization = authorization;
+        this.agents = agents;
     }
     @PostMapping("/plan") public ApiResponse<?> plan(@RequestBody Request body, HttpServletRequest http) {
-        return ApiResponse.success(intelligence.plan(request(body, http)));
+        request(body, http);
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "CLINE_SKILL_ANALYSIS_REQUIRED");
     }
     @PostMapping("/execute") public ApiResponse<?> execute(@RequestBody Request body, HttpServletRequest http) {
-        var request = request(body, http);
-        var result = intelligence.execute(request);
-        return ApiResponse.success(Map.of("runId", runs.save(request.identity(), request, result), "result", result));
+        request(body, http);
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "CLINE_SKILL_ANALYSIS_REQUIRED");
     }
     private SkillCompositionRequest request(Request body, HttpServletRequest http) {
         if (!(http.getAttribute(ApiAuthenticationFilter.CURRENT_USER_VIEW) instanceof EnterpriseAdminService.UserView user)
@@ -43,7 +40,7 @@ public class SkillIntelligenceController {
         if (!authorization.canAccessAgent(user.id(), body.agentId()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Agent is not authorized");
         String engine = body.engine() == null || body.engine().isBlank() ? "CLINE_NATIVE" : body.engine().toUpperCase(Locale.ROOT);
-        if (!Set.of("CLINE_NATIVE", "GOOGLE_ADK_NATIVE", "LANGCHAIN4J", "OPENAI_COMPATIBLE").contains(engine))
+        if (!"CLINE_NATIVE".equals(engine))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Analysis engine is not registered");
         String model = agents.resolve(body.agentId()).modelName();
         if (model == null || model.isBlank())

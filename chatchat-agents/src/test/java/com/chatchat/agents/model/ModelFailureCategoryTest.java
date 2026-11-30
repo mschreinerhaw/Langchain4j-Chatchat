@@ -10,8 +10,8 @@ class ModelFailureCategoryTest {
             .isEqualTo(ModelFailureCategory.MODEL_RATE_LIMITED);
         assertThat(ModelFailureCategory.classify(new dev.langchain4j.exception.HttpException(413,"redacted")))
             .isEqualTo(ModelFailureCategory.MODEL_REQUEST_TOO_LARGE);
-        assertThat(ModelFailureCategory.classify(new RuntimeStreamingChatModel.FirstTokenTimeoutException(new java.util.concurrent.TimeoutException())))
-            .isEqualTo(ModelFailureCategory.MODEL_FIRST_TOKEN_TIMEOUT);
+        assertThat(ModelFailureCategory.classify(new java.util.concurrent.TimeoutException()))
+            .isEqualTo(ModelFailureCategory.MODEL_REQUEST_TIMEOUT);
         assertThat(ModelFailureCategory.classify(new IllegalStateException("slow reasoning context too large")))
             .isEqualTo(ModelFailureCategory.MODEL_REQUEST_FAILED);
     }

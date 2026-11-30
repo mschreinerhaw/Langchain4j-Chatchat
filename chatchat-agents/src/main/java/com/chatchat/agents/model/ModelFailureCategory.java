@@ -8,9 +8,6 @@ public enum ModelFailureCategory {
     public static ModelFailureCategory classify(Throwable failure) {
         ModelFailureCategory fallback=MODEL_REQUEST_FAILED;
         for(int depth=0;failure!=null&&depth<32;depth++,failure=failure.getCause()) {
-            if(failure instanceof RuntimeStreamingChatModel.NoResponseTimeoutException)return MODEL_NO_RESPONSE;
-            if(failure instanceof RuntimeStreamingChatModel.FirstTokenTimeoutException)return MODEL_FIRST_TOKEN_TIMEOUT;
-            if(failure instanceof RuntimeStreamingChatModel.RequestTimeoutException)return MODEL_RESPONSE_TIMEOUT;
             if(failure instanceof java.util.concurrent.CancellationException)return MODEL_CANCELLED;
             if(failure instanceof dev.langchain4j.exception.RateLimitException)return MODEL_RATE_LIMITED;
             if(failure instanceof dev.langchain4j.exception.HttpException http) {

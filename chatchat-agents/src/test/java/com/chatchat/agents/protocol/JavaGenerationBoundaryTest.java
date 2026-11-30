@@ -34,6 +34,8 @@ class JavaGenerationBoundaryTest {
     private static final Set<String> GENERATION_METHODS = Set.of(
         "chat", "doChat", "generate", "generateContent", "streamGenerateContent", "streamingChat");
     private static final Set<String> QUOTA_BRIDGE_METHODS = Set.of("text", "multimodal");
+    private static final Pattern PROVIDER_CHAT_BUILDER = Pattern.compile(
+        "(?:^|\\.)(?:OpenAi|Ollama|Anthropic|Gemini|VertexAi|MistralAi|DashScope|Bedrock|AzureOpenAi)(?:Streaming)?ChatModel$");
     // These sites only parse model endpoint paths for configuration.
     private static final Set<String> CONFIGURATION_ONLY = Set.of(
         "ModelEndpoint.java", "NativeS3Settings.java");
@@ -85,6 +87,7 @@ class JavaGenerationBoundaryTest {
                             if (("chat".equals(name) && !"orchestrationService".equals(receiver))
                                     || (!"chat".equals(name) && GENERATION_METHODS.contains(name) && knownModel)
                                     || (QUOTA_BRIDGE_METHODS.contains(name) && knownModel)
+                                    || ("builder".equals(name) && PROVIDER_CHAT_BUILDER.matcher(receiver).find())
                                     || ("runAsync".equals(name) && "GoogleAdkSkillRuntimeAdapter.java".equals(file.getFileName().toString()))
                                     || ("send".equals(name) && "DashScopeNativeChatModel.java".equals(file.getFileName().toString()))) {
                                 record(method, "invoke:" + name, positions.getStartPosition(unit, tree));

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 class DeterministicPlanDagStateMachineTest {
@@ -81,6 +82,50 @@ class DeterministicPlanDagStateMachineTest {
 
         assertThat(decision.reason()).isEqualTo("CLINE_DAG_ARBITRATION_REQUIRED");
         assertThat(decision.selectedStepIds()).isEmpty();
+    }
+
+    @Test
+    void checkpointCommitsIndependentSuccessAndBlocksOnlyFailedDescendants() {
+        var plan = plan(List.of(step(1, List.of()), step(2, List.of()),
+            step(3, List.of(1)), step(4, List.of(2))));
+        var before = wave(plan, List.of(1, 2, 3, 4), List.of(), List.of(1, 2)).continuation();
+        var decision = activity.persist(new PlanNodePersistenceCommand(
+            PlanNodePersistenceCommand.CHECKPOINT_SCHEMA_VERSION, before, 1,
+            "COMMIT_INDEPENDENT", List.of(receipt(1, true), receipt(2, false))));
+
+        assertThat(decision.status()).isEqualTo("RUNNING");
+        assertThat(decision.continuation().remainingStepIds()).containsExactly(3);
+        assertThat(decision.continuation().skippedStepIds()).containsExactly(4);
+        assertThat(decision.continuation().failedStepIds()).containsExactly(2);
+        assertThat(decision.continuation().context()).containsKey("stepAttemptHistory");
+
+        var checkpoint = activity.persist(new PlanNodePersistenceCommand(
+            PlanNodePersistenceCommand.CHECKPOINT_SCHEMA_VERSION, decision.continuation(), 2,
+            "COMMIT_ALL", List.of(receipt(3, true))));
+        assertThat(checkpoint.status()).isEqualTo("PARTIAL_SUCCESS");
+        assertThat(checkpoint.continuation().completedSteps())
+            .extracting(InterpretationPlanRuntime.StepExecution::stepId).containsExactly(1, 2, 3);
+    }
+
+    @Test
+    void checkpointRejectsStaleAndDuplicateReceiptsAndNeverCommitsRejectedSuccesses() {
+        var plan = plan(List.of(step(1, List.of()), step(2, List.of()), step(3, List.of(1))));
+        var before = wave(plan, List.of(1, 2, 3), List.of(), List.of(1, 2)).continuation();
+
+        assertThatThrownBy(() -> activity.persist(new PlanNodePersistenceCommand(
+            PlanNodePersistenceCommand.CHECKPOINT_SCHEMA_VERSION, before, 2,
+            "COMMIT_ALL", List.of(receipt(1, true))))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> activity.persist(new PlanNodePersistenceCommand(
+            PlanNodePersistenceCommand.CHECKPOINT_SCHEMA_VERSION, before, 1,
+            "COMMIT_ALL", List.of(receipt(1, true), receipt(1, false))))).isInstanceOf(IllegalArgumentException.class);
+
+        var rejected = activity.persist(new PlanNodePersistenceCommand(
+            PlanNodePersistenceCommand.CHECKPOINT_SCHEMA_VERSION, before, 1,
+            "REJECT_WAVE", List.of(receipt(1, true), receipt(2, false))));
+        assertThat(rejected.status()).isEqualTo("FAILED");
+        assertThat(rejected.continuation().completedSteps())
+            .extracting(InterpretationPlanRuntime.StepExecution::stepId).containsExactly(2);
+        assertThat(rejected.continuation().skippedStepIds()).containsExactly(1, 3);
     }
 
     private PlanModelArbitrationCommand wave(InterpretationPlan plan, List<Integer> remaining,

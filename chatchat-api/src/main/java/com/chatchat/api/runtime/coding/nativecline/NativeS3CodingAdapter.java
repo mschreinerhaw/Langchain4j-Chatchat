@@ -379,7 +379,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             return true;
         }
         var receipt=sendWithReceipt(r,remote,grant,session,intent.path("messageId").asText(),
-            intent.hasNonNull("text")?intent.path("text").asText():instruction(r),ready,"native-s3:objective-send-attempts");
+            intent.hasNonNull("text")?intent.path("text").asText():instruction(r),ready,"native-s3:objective-send-attempts",null);
         if(receipt==null)return false;
         save(r,"native-s3:message-ack",receipt);
         log.info("Native objective acknowledged runId={} taskId={} sessionId={} messageId={}",
@@ -387,7 +387,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         return true;
     }
     private JsonNode sendWithReceipt(Run r,JsonNode remote,String grant,String session,String key,String text,
-                                     boolean ready,String attemptsKey){
+                                     boolean ready,String attemptsKey,JsonNode continuation){
         var node=client(r);
         if(remote.path("native").path("messageReceipts").asBoolean()){
             var observed=node.messageReceipt(grant,session,key);
@@ -400,7 +400,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(count>=3)throw new IllegalStateException("NATIVE_MESSAGE_DISPATCH_EXHAUSTED");
         save(r,attemptsKey,Map.of("count",count+1));
         assertCurrent(r);
-        try{return node.message(grant,session,text,key);}
+        try{return continuation==null ? node.message(grant,session,text,key)
+            : node.continueTurn(grant,session,text,key,continuation);}
         catch(NativeS3NodeClient.TransportException unknown){return null;}
         catch(NativeS3NodeClient.NodeException rejected){if(rejected.status()>=500)return null;throw rejected;}
     }
@@ -419,7 +420,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(attempts!=null&&!remote.path("native").path("messageReceipts").asBoolean())
             throw new IllegalStateException("NATIVE_REPAIR_RECEIPT_UNAVAILABLE");
         var receipt=sendWithReceipt(r,remote,grant,session,"delivery-rejection-"+version,pending.path("text").asText(),
-            "turn_completed".equals(remote.path("native").path("status").asText()),attemptsKey);
+            "turn_completed".equals(remote.path("native").path("status").asText()),attemptsKey,pending.get("continuation"));
         if(receipt==null)return false;
         int next=Integer.parseInt(version.substring(1))+1;
         var acknowledged=(ObjectNode)pending.deepCopy();
@@ -737,10 +738,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 if(remote.path("deliveryInProgress").asBoolean())
                     throw new IllegalStateException("Native sealing has no Runtime validation intent");
                 JsonNode preview;
-                try{preview=client(r).preview(grant,session,version);}catch(NativeS3NodeClient.NodeException invalid){if(invalid.validationFeedback()==null)throw invalid;feedback(r,version,invalid.validationFeedback(),invalid.candidateSha256());return false;}
+                try{preview=client(r).preview(grant,session,version);}catch(NativeS3NodeClient.NodeException invalid){if(invalid.validationFeedback()==null)throw invalid;feedback(r,version,invalid.validationFeedback(),invalid.candidateSha256(),remote.path("native"));return false;}
                 String rejection=validateCandidate(r,preview);
                 if(rejection!=null){
-                    feedback(r,version,rejection,evidence.hash(repairCandidate(preview.path("artifacts"),rejection)));return false;
+                    feedback(r,version,rejection,evidence.hash(repairCandidate(preview.path("artifacts"),rejection)),remote.path("native"));return false;
                 }
                 save(r,SEAL_INTENT,Map.of("sessionId",session,"version",version));
             }
@@ -929,7 +930,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private static final class DeliveryRejected extends IllegalStateException {
         private DeliveryRejected(){super("OUTPUT_CONTRACT_VIOLATION: Native delivery repair limit reached");}
     }
-    private void feedback(Run r,String version,String rejection,String candidateHash){
+    private void feedback(Run r,String version,String rejection,String candidateHash,JsonNode nativeTurn){
         String fingerprint=evidence.hash(Map.of("reason",rejection,"candidate",Objects.toString(candidateHash,"")));
         var previous=state(r,"native-s3:delivery-version");
         int repeats=previous!=null&&fingerprint.equals(previous.path("fingerprint").asText())
@@ -949,8 +950,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             nextStep=" Correct the specified deliverable in this same session, then use native completion.";
         else
             nextStep=" Correct the deliverable and its selection manifest in this same session, then finish again.";
-        save(r,"native-s3:repair-intent",Map.of("version",version,"fingerprint",fingerprint,"repeats",repeats,
-            "receiptAssetId",receipt.id(),"text","Actual Runtime delivery contract rejection: "+rejection+"."+nextStep));
+        var intent=json.createObjectNode().put("version",version).put("fingerprint",fingerprint).put("repeats",repeats)
+            .put("receiptAssetId",receipt.id()).put("text","Actual Runtime delivery contract rejection: "+rejection+"."+nextStep);
+        if(nativeTurn.path("turnFencing").asBoolean()){
+            if(!nativeTurn.hasNonNull("taskId")||!nativeTurn.hasNonNull("epoch")
+                    ||!"turn_completed".equals(nativeTurn.path("status").asText()))
+                throw new IllegalStateException("Completed Native turn identity is required for continuation");
+            intent.putObject("continuation").put("taskId",nativeTurn.path("taskId").asText())
+                .put("epoch",nativeTurn.path("epoch").asText());
+        }
+        save(r,"native-s3:repair-intent",intent);
     }
     private static boolean workerStopped(JsonNode remote){
         var running=remote.path("stopProof").path("running");

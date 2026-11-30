@@ -17,6 +17,32 @@ class AnswerEvidenceLedgerCompilerTest {
     private final AnswerEvidenceLedgerCompiler compiler = new AnswerEvidenceLedgerCompiler();
 
     @Test
+    void nativeReportChecksNumericValuesEvenWhenTheCitationExists() {
+        var source = List.of(Map.<String, Object>of(
+            "toolName", "capacity", "success", true, "outputPreview", "Snapshot capacity is 100 units"));
+        var metadata = Map.<String, Object>of("codingOwnedAnalysisStatus", "COMPLETE");
+        var accepted = compiler.compile("Snapshot capacity is 100 units [tool://capacity#result=1]",
+            metadata, List.of(), source);
+        var rejected = compiler.compile("Snapshot capacity is 10 units [tool://capacity#result=1]",
+            metadata, List.of(), source);
+
+        assertThat(accepted.status()).isEqualTo("PASS");
+        assertThat(rejected.status()).isEqualTo("FAIL");
+        assertThat(rejected.criticalUnboundClaims()).isEqualTo(1);
+        assertThat(rejected.claimLedger().toString()).contains("REFERENCED_UNVERIFIED");
+    }
+
+    @Test
+    void nativeReportWithoutEvidenceDoesNotPassNumericClaims() {
+        var result = compiler.compile("Snapshot capacity is 100 units.",
+            Map.of("codingOwnedAnalysisStatus", "COMPLETE"), List.of(), List.of());
+
+        assertThat(result.status()).isEqualTo("FAIL");
+        assertThat(result.coverage()).isZero();
+        assertThat(result.criticalUnboundClaims()).isEqualTo(1);
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void verifiesExplicitClaimReferencesAndBuildsTenantScopedManifest() {
         AnswerEvidenceLedgerCompiler.Result result = compiler.compile(

@@ -48,6 +48,7 @@ class NativeS3CodingAdapterTest {
     boolean failAfterDispatch,unfencedStartup;
     String dispatchedAnalysisFailure;
     boolean reportedInitialTransportFailure;
+    final Map<String,JsonNode> continuationFences=new java.util.concurrent.ConcurrentHashMap<>();
     final Map<String,Map<String,Object>> messageReceipts=new java.util.concurrent.ConcurrentHashMap<>();
     volatile boolean wrongReceiptSession;
     final java.util.concurrent.CountDownLatch blockedStatus=new java.util.concurrent.CountDownLatch(1),releaseStatus=new java.util.concurrent.CountDownLatch(1);
@@ -333,6 +334,9 @@ class NativeS3CodingAdapterTest {
         assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
         assertThat(messageReceipts).containsKey("delivery-rejection-v1").hasSize(2);
         assertThat(manifest.path("deliveryVersion").asText()).isEqualTo("v2");
+        assertThat(continuationFences.get("delivery-rejection-v1")).isEqualTo(
+            json.valueToTree(Map.of("taskId","turn-1","epoch","native-epoch")));
+        assertThat(continuationFences).hasSize(1);
     }
     @Test void schemaMismatchRepairsTheArtifactBeforeFinalization()throws Exception{
         repairSchema=true;
@@ -636,6 +640,8 @@ class NativeS3CodingAdapterTest {
                 messageCalls.incrementAndGet();
                 if(dropBeforeAccept){dropBeforeAccept=false;exchange.close();return;}
                 String key=exchange.getRequestHeaders().getFirst("Idempotency-Key");
+                var message=json.readTree(exchange.getRequestBody());
+                if(message.hasNonNull("continuation"))continuationFences.put(key,message.get("continuation"));
                 var accepted=Map.<String,Object>of("taskId","native-task","status","accepted");
                 messageReceipts.putIfAbsent(key,accepted);
                 if(repairSchema&&key.equals("delivery-rejection-v1"))
@@ -665,7 +671,7 @@ class NativeS3CodingAdapterTest {
             reply(exchange,404,Map.of("path",path));
         }catch(Exception failed){reply(exchange,500,Map.of("error",failed.toString()));}
     }
-    private Map<String,Object> state(){if(stopReadyAt>0&&System.nanoTime()>=stopReadyAt)sealed=true;var state=new LinkedHashMap<String,Object>();state.put("workerState",sealed?"STOPPED":messaged?asynchronousStop?"RUNNING":"COMPLETED":"READY");state.put("native",Map.of("sessionId","native-session","epoch","native-epoch","messageReceipts",true,"status",messaged?asynchronousStop?"running":"turn_completed":"idle"));if(sealed){if(manifest!=null)state.put("delivery",manifest);state.put("stopProof",Map.of("containerId","a".repeat(64),"running",false));}else if(stopReadyAt>0){state.put("stopProof",Map.of("containerId","a".repeat(64),"running",true));}return state;}
+    private Map<String,Object> state(){if(stopReadyAt>0&&System.nanoTime()>=stopReadyAt)sealed=true;var state=new LinkedHashMap<String,Object>();state.put("workerState",sealed?"STOPPED":messaged?asynchronousStop?"RUNNING":"COMPLETED":"READY");state.put("native",Map.of("sessionId","native-session","epoch","native-epoch","messageReceipts",true,"turnFencing",true,"taskId","turn-"+messageReceipts.size(),"status",messaged?asynchronousStop?"running":"turn_completed":"idle"));if(sealed){if(manifest!=null)state.put("delivery",manifest);state.put("stopProof",Map.of("containerId","a".repeat(64),"running",false));}else if(stopReadyAt>0){state.put("stopProof",Map.of("containerId","a".repeat(64),"running",true));}return state;}
     private Map<String,Object> put(String url,byte[] bytes){String key=url.substring("put:".length());var stored=fixture.blobs.put(key,bytes,"application/octet-stream",UserAssetService.hash(bytes));return Map.of("size",bytes.length,"sha256",UserAssetService.hash(bytes),"objectVersion",stored.versionId());}
     private void reply(HttpExchange e,int code,Object value)throws java.io.IOException{byte[] bytes=json.writeValueAsBytes(value);e.getResponseHeaders().set("Content-Type","application/json");e.sendResponseHeaders(code,bytes.length);try(var out=e.getResponseBody()){out.write(bytes);}}
 }

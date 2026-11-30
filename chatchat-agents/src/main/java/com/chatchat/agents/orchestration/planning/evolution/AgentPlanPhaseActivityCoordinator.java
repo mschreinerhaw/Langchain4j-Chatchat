@@ -4,6 +4,7 @@ import com.chatchat.agents.runtime.plan.InterpretationPlan;
 import com.chatchat.agents.runtime.plan.InterpretationPlanOptimizer;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import com.chatchat.agents.runtime.plan.InterpretationPlanValidator;
+import com.chatchat.agents.runtime.plan.execution.DeterministicPlanDagStateMachine;
 import com.chatchat.agents.runtime.plan.execution.LocalPlanDagControlPort;
 import com.chatchat.agents.runtime.plan.execution.PlanExecutionContinuation;
 import com.chatchat.agents.runtime.plan.execution.PlanModelArbitrationCommand;
@@ -115,6 +116,87 @@ public final class AgentPlanPhaseActivityCoordinator {
     }
 
     public PlanNodePersistenceResult persist(PlanNodePersistenceCommand command) {
+        if (PlanNodePersistenceCommand.CHECKPOINT_SCHEMA_VERSION.equals(command.schemaVersion())) {
+            return persistCheckpoint(command);
+        }
+        if (!PlanNodePersistenceCommand.SCHEMA_VERSION.equals(command.schemaVersion())) {
+            throw new IllegalArgumentException("Unknown plan persistence contract");
+        }
+        return persistHistoricalWave(command);
+    }
+
+    private PlanNodePersistenceResult persistCheckpoint(PlanNodePersistenceCommand command) {
+        PlanExecutionContinuation current = command.continuation();
+        if (command.workflowRevision() != (long) current.decisionCount() + 1) {
+            throw new IllegalArgumentException("Plan wave belongs to a different continuation revision");
+        }
+        var machine = new DeterministicPlanDagStateMachine();
+        var graph = machine.compile(current.plan());
+        var completedIds = current.completedSteps().stream()
+            .filter(InterpretationPlanRuntime.StepExecution::success)
+            .map(InterpretationPlanRuntime.StepExecution::stepId).toList();
+        Set<Integer> ready = Set.copyOf(machine.ready(graph, current.remainingStepIds(), completedIds));
+        Map<Integer, InterpretationPlanRuntime.StepExecution> wave = new LinkedHashMap<>();
+        for (var receipt : command.waveResults()) {
+            if (receipt.stepId() == null || !ready.contains(receipt.stepId())
+                    || wave.putIfAbsent(receipt.stepId(), receipt) != null) {
+                throw new IllegalArgumentException("Wave returned a duplicate or non-ready node receipt");
+            }
+        }
+        if (wave.isEmpty()) {
+            throw new IllegalArgumentException("Wave must have at least one receipt");
+        }
+        var barrier = machine.decideBarrier(wave.values().stream()
+            .map(receipt -> new DeterministicPlanDagStateMachine.NodeOutcome(receipt.stepId(), receipt.success()))
+            .toList(), "COMMIT_INDEPENDENT".equals(command.barrierAction()));
+        if (!barrier.action().equals(command.barrierAction())) {
+            throw new IllegalArgumentException("Wave receipts do not match the barrier action");
+        }
+
+        Set<Integer> remaining = new LinkedHashSet<>(current.remainingStepIds());
+        remaining.removeAll(wave.keySet());
+        Set<Integer> failed = new LinkedHashSet<>(current.failedStepIds());
+        failed.addAll(barrier.failedStepIds());
+        Set<Integer> skipped = new LinkedHashSet<>(current.skippedStepIds());
+        skipped.addAll(barrier.rejectStepIds());
+        Set<Integer> unavailable = new LinkedHashSet<>(failed);
+        unavailable.addAll(barrier.rejectStepIds());
+        var blocked = machine.descendants(graph, unavailable);
+        remaining.stream().filter(blocked::contains).forEach(skipped::add);
+        remaining.removeAll(skipped);
+
+        var completed = new ArrayList<>(current.completedSteps());
+        Map<String, Object> nextContext = new LinkedHashMap<>(current.context());
+        var attempts = attemptHistory(nextContext.get("stepAttemptHistory"));
+        for (var receipt : wave.values()) {
+            boolean rejected = barrier.rejectStepIds().contains(receipt.stepId());
+            if (!rejected) completed.add(receipt);
+            var attempt = new LinkedHashMap<>(attemptRecord(receipt, attempts.size() + 1, false));
+            attempt.put("workflowRevision", command.workflowRevision());
+            attempt.put("disposition", rejected ? "REJECTED_AT_BARRIER" : receipt.success() ? "COMMITTED" : "FAILED");
+            attempts.add(java.util.Collections.unmodifiableMap(attempt));
+        }
+        nextContext.put("stepAttemptHistory", List.copyOf(attempts));
+
+        var next = new PlanExecutionContinuation(current.schemaVersion(), current.sessionId(), current.plan(),
+            List.copyOf(remaining), completed, List.copyOf(skipped), List.copyOf(failed),
+            current.decisionCount() + 1, nextContext);
+        String status;
+        if ("REJECT_WAVE".equals(barrier.action())) {
+            status = "FAILED";
+        } else if (!remaining.isEmpty()) {
+            status = "RUNNING";
+        } else if (failed.isEmpty()) {
+            status = "COMPLETED";
+        } else {
+            boolean hasSuccess = completed.stream().anyMatch(InterpretationPlanRuntime.StepExecution::success);
+            status = hasSuccess ? "PARTIAL_SUCCESS" : "FAILED";
+        }
+        return new PlanNodePersistenceResult(next, status);
+    }
+
+    // Existing Workflow histories can still have an in-flight v1 Activity.
+    private PlanNodePersistenceResult persistHistoricalWave(PlanNodePersistenceCommand command) {
         PlanExecutionContinuation current = command.continuation();
         Map<String, Object> nextContext = new LinkedHashMap<>(current.context());
         List<Map<String, Object>> attemptHistory = attemptHistory(nextContext.get("stepAttemptHistory"));

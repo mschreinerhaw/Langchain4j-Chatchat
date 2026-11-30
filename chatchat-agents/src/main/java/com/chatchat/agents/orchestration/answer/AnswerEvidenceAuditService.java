@@ -56,6 +56,10 @@ final class AnswerEvidenceAuditService {
             metadata.put("evidenceWarningSuppressedForExecutionFailure", true);
             return answer;
         }
+        if (metadata.containsKey("codingOwnedAnalysisStatus")) {
+            metadata.put("answerEvidenceUserVisible", true);
+            return markUnverifiedReportClaims(answer, result.claimLedger());
+        }
         if (isModelAuthoredAnalysisReport(metadata)) {
             metadata.put("answerEvidenceUserVisible", false);
             metadata.put("evidenceWarningSuppressedForModelAuthoredReport", true);
@@ -66,6 +70,20 @@ final class AnswerEvidenceAuditService {
                 + "或引用无法核验。相关内容应视为待核验分析，不宜直接作为决策依据。";
         }
         return answer;
+    }
+
+    private String markUnverifiedReportClaims(String answer, Map<String, Object> ledger) {
+        if (answer == null || !(ledger.get("claims") instanceof List<?> claims)) return answer;
+        var notice = new StringBuilder();
+        for (Object item : claims) {
+            if (!(item instanceof Map<?, ?> claim) || !"HIGH".equals(claim.get("risk"))
+                    || text(claim.get("verification")).startsWith("VERIFIED")) continue;
+            String statement = text(claim.get("text")).replaceAll("[\\r\\n]", " ");
+            if (!statement.isBlank()) {
+                notice.append("\n> - **未验证** ").append(statement);
+            }
+        }
+        return notice.isEmpty() ? answer : answer + "\n\n> **证据完整性提示**" + notice;
     }
 
     private boolean isModelAuthoredAnalysisReport(Map<String, Object> metadata) {

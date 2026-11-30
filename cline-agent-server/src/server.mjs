@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {matchesCompletedTurn} from './turn-continuation.mjs';
 import {spawnSync} from 'node:child_process';
 import {readFileSync,writeFileSync,mkdirSync,existsSync,readdirSync,realpathSync,openSync,readSync,closeSync,chownSync,chmodSync,lstatSync,renameSync,fsyncSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -213,7 +214,7 @@ const server=http.createServer(async(req,res)=>{
   if(parts[0]!=='v1'||parts[1]!=='sessions')return send(res,404,{code:'NOT_FOUND'});
   const s=sessions.get(parts[2]);if(!s)return send(res,404,{code:'NOT_FOUND'});
   if(s.persistenceFailed&&parts[3]!=='cancel')return send(res,503,{code:'SESSION_PERSISTENCE_FAILED'});
-  if(method==='GET'&&(parts.length===3||parts[3]==='status'))return send(res,200,{sessionId:s.id,status:s.status,messageReceipts:true,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,lastEventId:s.journal.lastEventId,pendingPermissions:[...permissions.values()].filter(p=>p.sessionId===s.id&&p.state==='pending').map(({timer,...p})=>redact(p))});
+  if(method==='GET'&&(parts.length===3||parts[3]==='status'))return send(res,200,{sessionId:s.id,status:s.status,messageReceipts:true,turnFencing:true,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,lastEventId:s.journal.lastEventId,pendingPermissions:[...permissions.values()].filter(p=>p.sessionId===s.id&&p.state==='pending').map(({timer,...p})=>redact(p))});
   if(method==='GET'&&parts[3]==='message-receipt'){
    const key=req.headers['idempotency-key'];
    if(typeof key!=='string'||!key||key.length>128)return send(res,400,{code:'IDEMPOTENCY_KEY_REQUIRED'});
@@ -292,6 +293,8 @@ const server=http.createServer(async(req,res)=>{
    const b=await body(req),key=req.headers['idempotency-key'];if(!key||typeof b.text!=='string'||!b.text.trim())return send(res,400,{code:'TEXT_AND_IDEMPOTENCY_KEY_REQUIRED'});
    if(key.length>128)return send(res,400,{code:'INVALID_IDEMPOTENCY_KEY'});
    if(Object.hasOwn(s.commands,key))return send(res,s.commands[key].hash===digest(b)?202:409,s.commands[key].hash===digest(b)?s.commands[key].response:{code:'IDEMPOTENCY_CONFLICT'});
+   if(Object.hasOwn(b,'continuation')&&!matchesCompletedTurn(s,b.continuation))
+    return send(res,409,{code:'CONTINUATION_TURN_MISMATCH'});
    if(s.status==='awaiting_input'){
     if(b.interactionId!==s.question?.questionId)return send(res,409,{code:'INTERACTION_MISMATCH'});
     const response={taskId:s.taskId,status:'accepted'};Object.defineProperty(s.commands,key,{value:{hash:digest(b),response},enumerable:true});status(s,'running');s.worker.send({kind:'question.respond',epoch:s.epoch,questionId:s.question.questionId,text:b.text});s.question=null;emit(s,'interaction.resolved',{});return send(res,202,response);

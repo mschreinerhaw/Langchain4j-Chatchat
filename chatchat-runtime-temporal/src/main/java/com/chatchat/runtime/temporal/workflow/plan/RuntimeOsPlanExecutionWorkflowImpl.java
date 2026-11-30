@@ -24,6 +24,7 @@ import io.temporal.api.enums.v1.ParentClosePolicy;
 import io.temporal.api.enums.v1.WorkflowIdReusePolicy;
 import io.temporal.common.RetryOptions;
 import io.temporal.failure.ApplicationFailure;
+import io.temporal.workflow.Async;
 import io.temporal.workflow.ChildWorkflowOptions;
 import io.temporal.workflow.Workflow;
 
@@ -43,6 +44,7 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
     public TemporalPlanExecutionResult execute(TemporalPlanExecutionCommand command) {
         RuntimeOsPlanStageActivity stages = Workflow.newActivityStub(
             RuntimeOsPlanStageActivity.class, activityOptions(command));
+        boolean checkpointWaves = Workflow.getVersion("checkpoint-plan-waves", Workflow.DEFAULT_VERSION, 1) == 1;
         PlanExecutionContinuation state = command.continuation();
         DeterministicPlanDagStateMachine.Graph graph = machine.compile(state.plan());
         List<InterpretationPlanRuntime.StepExecution> executions =
@@ -51,7 +53,7 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
             .map(InterpretationPlanRuntime.StepExecution::finalAnswer)
             .filter(value -> value != null && !value.isBlank())
             .reduce((ignored, value) -> value).orElse(null);
-        long revision = 0L;
+        long revision = checkpointWaves ? state.decisionCount() : 0L;
 
         while (!state.remainingStepIds().isEmpty()) {
             List<Integer> completedIds = executions.stream()
@@ -79,13 +81,22 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
                     PlanStepPreparationCommand.SCHEMA_VERSION,
                     state, decision.selectedStepIds(), decision.parameterOverrides()));
             validatePreparedWave(decision.selectedStepIds(), prepared);
+            PlanExecutionContinuation waveState = state;
             List<InterpretationPlanRuntime.StepExecution> waveResults = new ArrayList<>();
-            for (PreparedPlanStep step : prepared.steps()) {
-                InterpretationPlanRuntime.StepExecution result = finishPreparedStep(
-                    stages, state, decision.parameterOverrides(), step);
-                waveResults.add(result);
-                if (result.finalAnswer() != null && !result.finalAnswer().isBlank()) {
-                    finalAnswer = result.finalAnswer();
+            if (checkpointWaves && "execute_parallel_steps".equals(decision.action())) {
+                var pending = prepared.steps().stream()
+                    .map(step -> Async.function(() -> finishPreparedStep(
+                        stages, waveState, decision.parameterOverrides(), step, true)))
+                    .toList();
+                pending.forEach(result -> waveResults.add(result.get()));
+            } else {
+                for (PreparedPlanStep step : prepared.steps()) {
+                    waveResults.add(finishPreparedStep(stages, state, decision.parameterOverrides(), step, checkpointWaves));
+                }
+            }
+            if (!checkpointWaves) {
+                for (var receipt : waveResults) {
+                    finalAnswer = firstText(receipt.finalAnswer(), finalAnswer);
                 }
             }
             if (waveResults.isEmpty()) {
@@ -101,25 +112,33 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
             revision++;
             PlanNodePersistenceResult persisted = stages.persist(
                 new PlanNodePersistenceCommand(
-                    PlanNodePersistenceCommand.SCHEMA_VERSION,
+                    checkpointWaves ? PlanNodePersistenceCommand.CHECKPOINT_SCHEMA_VERSION
+                        : PlanNodePersistenceCommand.SCHEMA_VERSION,
                     state, revision, barrier.action(), waveResults));
             PlanExecutionContinuation previous = state;
             state = persisted.continuation();
             validateContinuationProgress(previous, state);
             executions = new ArrayList<>(state.completedSteps());
+            if (checkpointWaves) {
+                for (var receipt : executions) {
+                    if (receipt.success()) finalAnswer = firstText(receipt.finalAnswer(), finalAnswer);
+                }
+            }
             if ("FAILED".equalsIgnoreCase(persisted.status())) {
                 return terminal("FAILED", state, executions, finalAnswer,
                     "Node persistence rejected the wave");
             }
         }
-        return terminal("COMPLETED", state, executions, finalAnswer, null);
+        String status = checkpointWaves && !state.failedStepIds().isEmpty() ? "PARTIAL_SUCCESS" : "COMPLETED";
+        return terminal(status, state, executions, finalAnswer, null);
     }
 
     private InterpretationPlanRuntime.StepExecution finishPreparedStep(
         RuntimeOsPlanStageActivity stages,
         PlanExecutionContinuation state,
         Map<Integer, Map<String, Object>> parameterOverrides,
-        PreparedPlanStep initial) {
+        PreparedPlanStep initial,
+        boolean checkpointWaves) {
         PreparedPlanStep current = initial;
         List<PlanToolExecutionReceipt> receipts = new ArrayList<>();
         int invocationLimit = 4;
@@ -128,7 +147,8 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
                 throw invariantViolation(
                     "Prepared step exceeded its Tool Child invocation limit");
             }
-            ToolRuntimeExecution execution = executeToolChild(state, current);
+            ToolRuntimeExecution execution = executeToolChild(state, current,
+                checkpointWaves ? receipts.size() + 1 : null);
             receipts.add(new PlanToolExecutionReceipt(current.toolCommand(), execution));
             current = stages.finalizeStep(new PlanStepFinalizationCommand(
                 PlanStepFinalizationCommand.SCHEMA_VERSION, state, current.stepId(),
@@ -138,14 +158,19 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
                     "Step finalization changed the prepared node identity");
             }
         }
+        if (checkpointWaves && !java.util.Objects.equals(initial.stepId(), current.immediateResult().stepId())) {
+            throw invariantViolation("Step returned a receipt for another node");
+        }
         return current.immediateResult();
     }
 
     private ToolRuntimeExecution executeToolChild(
-        PlanExecutionContinuation state, PreparedPlanStep step) {
+        PlanExecutionContinuation state, PreparedPlanStep step, Integer invocation) {
+        String workflowId = Workflow.getInfo().getWorkflowId() + "::step::" + step.stepId()
+            + "::decision::" + state.decisionCount();
+        if (invocation != null) workflowId += "::invocation::" + invocation;
         ChildWorkflowOptions options = ChildWorkflowOptions.newBuilder()
-            .setWorkflowId(Workflow.getInfo().getWorkflowId() + "::step::" + step.stepId()
-                + "::decision::" + state.decisionCount())
+            .setWorkflowId(workflowId)
             .setTaskQueue(Workflow.getInfo().getTaskQueue())
             .setWorkflowIdReusePolicy(WorkflowIdReusePolicy.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE)
             .setParentClosePolicy(ParentClosePolicy.PARENT_CLOSE_POLICY_TERMINATE)

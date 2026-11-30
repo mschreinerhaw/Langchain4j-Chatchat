@@ -39,6 +39,8 @@ public final class AnswerEvidenceLedgerCompiler {
             + "\\n\\s*(?:citation|refId|sourceRef)\\s*[:=]|\\z)");
     private static final Pattern NUMBER_OR_DATE = Pattern.compile(
         "(?:\\d+(?:[.,]\\d+)?%?|\\d{4}(?:[-/年]\\d{1,2}(?:[-/月]\\d{1,2}日?)?))");
+    private static final Pattern REPORT_NUMBER = Pattern.compile(
+        "(?<![0-9.,])[-+]?[0-9]+(?:[.,][0-9]+)*%?(?![0-9]|[.,][0-9])");
     private static final Pattern WORD = Pattern.compile("[a-z][a-z0-9_-]{2,}|[\\p{IsHan}]{2,}");
     private static final Pattern AGGREGATE_COUNT = Pattern.compile(
         "(?i)(?:\\b(?:count|total)\\s*(?:is|=|:)?\\s*\\d+"
@@ -51,11 +53,12 @@ public final class AnswerEvidenceLedgerCompiler {
     public Result compile(String answer, Map<String, Object> metadata, List<String> observations,
                    List<Map<String, Object>> toolEvidence) {
         Map<String, EvidenceItem> manifestItems = manifestItems(metadata, observations, toolEvidence);
-        List<Map<String, Object>> extractedClaims = claims(answer, manifestItems);
+        boolean nativeReport = metadata != null && metadata.containsKey("codingOwnedAnalysisStatus");
+        List<Map<String, Object>> extractedClaims = claims(answer, manifestItems, nativeReport);
         // Explanatory synthesis has no business-record claim contract. Its ordinary
         // semantic answer review checks the narrative; this ledger still validates
         // every explicit source reference, including fabricated references.
-        boolean explanatory = com.chatchat.agents.runtime.plan.DiscoveryEvidencePolicy.enabled(metadata)
+        boolean explanatory = !nativeReport && com.chatchat.agents.runtime.plan.DiscoveryEvidencePolicy.enabled(metadata)
             && Boolean.TRUE.equals(metadata.get("discoverySynthesisCompleted"));
         List<Map<String, Object>> claims = explanatory ? extractedClaims.stream()
             .filter(claim -> !refs(text(claim.get("text"))).isEmpty()).toList() : extractedClaims;
@@ -63,11 +66,12 @@ public final class AnswerEvidenceLedgerCompiler {
         int verified = (int) claims.stream()
             .filter(item -> String.valueOf(item.get("verification")).startsWith("VERIFIED")).count();
         int criticalUnbound = (int) claims.stream()
-            .filter(item -> "UNBOUND".equals(item.get("verification")))
+            .filter(item -> "UNBOUND".equals(item.get("verification"))
+                || nativeReport && Set.of("REFERENCED_UNVERIFIED", "NO_EXTERNAL_EVIDENCE").contains(item.get("verification")))
             .filter(item -> "HIGH".equals(item.get("risk"))).count();
         int unknown = (int) claims.stream()
             .filter(item -> "UNKNOWN_REFERENCE".equals(item.get("verification"))).count();
-        boolean evidenceApplicable = (!explanatory || material > 0) && (manifestItems.values().stream()
+        boolean evidenceApplicable = (nativeReport && material > 0) || (!explanatory || material > 0) && (manifestItems.values().stream()
             .anyMatch(item -> "TRUSTED".equals(item.trustStatus())) || unknown > 0);
         double coverage = !evidenceApplicable || material == 0 ? 1.0 : round((double) verified / material);
         String status = unknown > 0 || criticalUnbound > 0
@@ -516,7 +520,7 @@ public final class AnswerEvidenceLedgerCompiler {
         return values;
     }
 
-    private List<Map<String, Object>> claims(String answer, Map<String, EvidenceItem> manifest) {
+    private List<Map<String, Object>> claims(String answer, Map<String, EvidenceItem> manifest, boolean nativeReport) {
         if (answer == null || answer.isBlank()) return List.of();
         List<Map<String, Object>> claims = new ArrayList<>();
         int id = 0;
@@ -532,7 +536,7 @@ public final class AnswerEvidenceLedgerCompiler {
                 nonFactualSection = isNonFactualSectionHeading(line);
                 continue;
             }
-            if (codeFence || nonFactualSection || line.isBlank() || line.startsWith("|")
+            if (codeFence || nonFactualSection || line.isBlank() || (!nativeReport && line.startsWith("|"))
                 || line.matches("^[|: \\-]+$")) {
                 continue;
             }
@@ -545,13 +549,17 @@ public final class AnswerEvidenceLedgerCompiler {
                 List<String> known = refs.stream()
                     .filter(ref -> eligibleExplicitReference(ref, manifest)).toList();
                 List<String> unknown = refs.stream().filter(ref -> !manifest.containsKey(ref)).toList();
-                List<String> inferred = refs.isEmpty() ? inferredEvidenceRefs(claimText, manifest) : List.of();
+                String statement = nativeReport ? EVIDENCE_REF.matcher(claimText).replaceAll("").trim() : claimText;
+                String risk = NUMBER_OR_DATE.matcher(statement).find()
+                    || (strongClaim(statement) && !isNormativeGuidance(statement)) ? "HIGH" : "NORMAL";
+                boolean strictClaim = nativeReport && "HIGH".equals(risk);
+                List<String> inferred = refs.isEmpty() && !strictClaim ? inferredEvidenceRefs(claimText, manifest) : List.of();
+                boolean valuesVerified = !strictClaim || verifiedReportClaim(statement,
+                    known.stream().map(manifest::get).toList());
                 String verification = !unknown.isEmpty() ? "UNKNOWN_REFERENCE"
-                    : !known.isEmpty() ? "VERIFIED"
+                    : !known.isEmpty() ? (valuesVerified ? "VERIFIED" : "REFERENCED_UNVERIFIED")
                     : !inferred.isEmpty() ? "VERIFIED_VALUE_MATCH"
                     : manifest.isEmpty() ? "NO_EXTERNAL_EVIDENCE" : "UNBOUND";
-                String risk = NUMBER_OR_DATE.matcher(claimText).find()
-                    || (strongClaim(claimText) && !isNormativeGuidance(claimText)) ? "HIGH" : "NORMAL";
                 Map<String, Object> claim = new LinkedHashMap<>();
                 claim.put("claimId", "C" + id);
                 claim.put("text", claimText);
@@ -567,6 +575,26 @@ public final class AnswerEvidenceLedgerCompiler {
             }
         }
         return List.copyOf(claims);
+    }
+
+    /** References prove provenance; high-risk findings also require matching content. */
+    private boolean verifiedReportClaim(String claim, List<EvidenceItem> references) {
+        String statement = claim.replaceAll("[\\[\\]()*`]", "").trim();
+        String normalized = normalizedComparable(statement);
+        if (normalized.isBlank()) return false;
+        var values = REPORT_NUMBER.matcher(statement).results().map(java.util.regex.MatchResult::group).toList();
+        return references.stream().anyMatch(evidence -> {
+            String content = evidence.contentPreview();
+            if (content.lines().map(this::normalizedComparable).anyMatch(normalized::equals)) return true;
+            if (values.isEmpty()) return false;
+            Set<String> claimTerms = terms(statement);
+            return content.lines().anyMatch(line -> {
+                Set<String> observed = REPORT_NUMBER.matcher(line).results()
+                    .map(java.util.regex.MatchResult::group).collect(java.util.stream.Collectors.toSet());
+                return !claimTerms.isEmpty() && observed.containsAll(values) && terms(line).containsAll(claimTerms)
+                    && aggregateCountsSupported(statement, List.of(evidence));
+            });
+        });
     }
 
     /** Narrow structured-value binding: all values and at least one meaningful term must match. */

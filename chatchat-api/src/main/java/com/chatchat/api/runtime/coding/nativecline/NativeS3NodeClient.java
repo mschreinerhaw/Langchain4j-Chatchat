@@ -123,6 +123,9 @@ public final class NativeS3NodeClient {
     }
     public JsonNode messageReceipt(String grant,String session,String key){return request(path(session,"message-receipt"),grant,null,key);}
     public JsonNode message(String grant,String session,String text,String idempotencyKey){return request(path(session,"messages"),grant,Map.of("text",text),idempotencyKey);}
+    public JsonNode continueTurn(String grant,String session,String text,String idempotencyKey,JsonNode continuation){
+        return request(path(session,"messages"),grant,Map.of("text",text,"continuation",continuation),idempotencyKey);
+    }
     public JsonNode cancel(String grant,String session){return request(path(session,"cancel"),grant,Map.of(),null);}
     public JsonNode preview(String grant,String session,String version){return request(path(session,"delivery-preview"),grant,Map.of("deliveryVersion",version),null);}
     public byte[] previewContent(String grant,String session,JsonNode preview,String artifactPath){

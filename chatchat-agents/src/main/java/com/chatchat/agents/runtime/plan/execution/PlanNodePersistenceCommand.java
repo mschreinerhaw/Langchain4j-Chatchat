@@ -13,6 +13,7 @@ public record PlanNodePersistenceCommand(
     List<InterpretationPlanRuntime.StepExecution> waveResults
 ) {
     public static final String SCHEMA_VERSION = "plan_node_persistence.v1";
+    public static final String CHECKPOINT_SCHEMA_VERSION = "plan_node_persistence.v2";
 
     public PlanNodePersistenceCommand {
         schemaVersion = schemaVersion == null || schemaVersion.isBlank()

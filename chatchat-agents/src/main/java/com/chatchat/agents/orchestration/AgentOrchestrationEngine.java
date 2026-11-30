@@ -3397,16 +3397,26 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     }
 
     private InterpretationPlanRuntime.StepReview attachPublishedSupplyScope(
-            InterpretationPlanRuntime.StepExecution execution, InterpretationPlanRuntime.StepReview review) {
-        if (TemplateWorkflowMetadata.fixedScope(toolMetadataOrNull(execution.toolName())).isEmpty()) return review;
-        Map<String, Object> publication = asMap(execution.output());
-        if (!publication.containsKey("publicationScope")) publication = asMap(publication.get("data"));
+            String toolName, Map<?, ?> publication, List<Map<String, Object>> candidates,
+            InterpretationPlanRuntime.StepReview review) {
+        if (TemplateWorkflowMetadata.fixedScope(toolMetadataOrNull(toolName)).isEmpty()) return review;
         if (!Boolean.TRUE.equals(asMap(publication.get("publicationScope")).get("completeSupply"))) return review;
         var metadata = new LinkedHashMap<>(review.metadata());
-        metadata.put("publishedSupplyCounts", asMap(publication.get("dataSupply")));
-        var optional = findCandidateMaps(publication, "templates", 0).stream()
-            .filter(template -> "OPTIONAL".equals(template.get("supplyMode")))
+        var selected = new LinkedHashSet<>(stringList(metadata.get("selectedTemplateIds")));
+        if (selected.isEmpty()) return review;
+        var required = candidates.stream().filter(template -> "REQUIRED".equals(template.get("supplyMode")))
             .map(template -> stringValue(template.get("templateId"))).filter(Objects::nonNull).distinct().toList();
+        if (!selected.containsAll(required)) {
+            return InterpretationPlanRuntime.StepReview.accepted("Cline did not cover the required published templates.",
+                Map.of("candidateSelectionErrorCode", "CLINE_REQUIRED_TEMPLATE_SELECTION_INCOMPLETE",
+                    "candidateSelectionError", "One or more required published templates are missing from the selection.",
+                    "selectedTemplateIds", List.of(), "mcpDiscoverySucceeded", true));
+        }
+        metadata.put("publishedSupplyCounts", asMap(publication.get("dataSupply")));
+        var optional = candidates.stream()
+            .filter(template -> "OPTIONAL".equals(template.get("supplyMode")))
+            .map(template -> stringValue(template.get("templateId"))).filter(Objects::nonNull)
+            .filter(id -> !selected.contains(id)).distinct().toList();
         metadata.put("publishedOptionalTemplateIds", optional);
         return new InterpretationPlanRuntime.StepReview(review.satisfied(), review.reason(), metadata);
     }
@@ -3518,7 +3528,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         var candidates = rawCandidates.stream().filter(Map.class::isInstance).map(this::asMap).toList();
         if (candidates.isEmpty() || candidates.size() != rawCandidates.size()) return fallback;
         runtimeGuard.checkCancelled(cancelled);
-        return reviewClineTemplateParameters(execution, query, attributes, scope, modelName, cancelled, candidates, null);
+        var review = reviewClineTemplateParameters(execution, query, attributes, scope, modelName, cancelled, candidates, null);
+        return attachPublishedSupplyScope(execution.toolName(), catalog, candidates, review);
     }
 
     private InterpretationPlanRuntime.StepReview reviewClineTemplateParameters(
@@ -3530,11 +3541,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             for (var candidate : candidates) {
                 String id = stringValue(firstObject(candidate, "templateId", "template_id", "id"));
                 if (id == null) continue;
-                var descriptor = Map.<String, Object>of("templateId", id,
+                var descriptor = new LinkedHashMap<>(Map.<String, Object>of("templateId", id,
                     "title", Objects.toString(firstObject(candidate, "title", "name"), ""),
                     "description", Objects.toString(firstObject(candidate, "description", "summary"), ""),
-                    "parameterSchema", asMap(firstObject(candidate, "parameterSchema", "inputSchema", "schema")));
-                var previous = descriptors.putIfAbsent(id, descriptor);
+                    "parameterSchema", asMap(firstObject(candidate, "parameterSchema", "inputSchema", "schema"))));
+                if (candidate.get("supplyMode") instanceof String mode) descriptor.put("supplyMode", mode);
+                var previous = descriptors.putIfAbsent(id, Map.copyOf(descriptor));
                 if (previous != null && !previous.equals(descriptor))
                     throw new IllegalArgumentException("Ambiguous template descriptor");
             }

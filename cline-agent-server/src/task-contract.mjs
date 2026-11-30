@@ -130,7 +130,8 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
      ||!Array.isArray(c.toolPermissions)
      ||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills','submit_and_exit'].includes(t))))return fail();
  if(c.userManagedDeadline!==undefined&&(c.userManagedDeadline!==true||c.version!==2||!c.s3
-     ||c.studioBudget!==undefined||c.expiresAt!==USER_MANAGED_DEADLINE))return fail();
+     ||c.studioBudget!==undefined&&(c.studioBudget.modelCalls!==-1||c.studioBudget.modelTokens!==-1)
+     ||c.expiresAt!==USER_MANAGED_DEADLINE))return fail();
  if(!Number.isSafeInteger(c.expiresAt)||hasTaskDeadline(c)&&(!allowExpired&&c.expiresAt<=now||c.expiresAt>now+86400000))return fail();
  if(!Array.isArray(c.toolPermissions)||!c.toolPermissions.every(x=>typeof x==='string'&&x.length<128)||!Array.isArray(c.dataPermissions)||!c.dataPermissions.every(x=>typeof x==='string'&&identifier.test(x)))return fail();
  if(c.networkPolicy!=='broker-only'||!c.budgetPolicy||c.budgetPolicy.status!=='DEFERRED_STAGE_2_REVIEW')return fail();

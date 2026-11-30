@@ -145,12 +145,10 @@ public final class CodingWorkspaceService {
         var prior=evidence.readExecutionCheckpoint(scope,key);
         if(prior.isEmpty())evidence.compareAndSetExecutionCheckpoint(scope,key,null,nativeTasks.taskIdentity(scope,logicalTask));
         String task=dispatchedTask(scope,logicalTask);
-        boolean python="python".equals(dialect);
-        boolean unlimited=python?!pythonCumulativeLimitsEnabled:!sqlCumulativeLimitsEnabled;
-        boolean autonomous=!python && schema.get("discoveryId") instanceof String && schema.get("projectId") instanceof String;
-        var budget=workspaceBudget(task,autonomous,unlimited);
+        var budget=new CodingTaskContract.Budget("workspace-budget:"+task,
+            CodingTaskContract.Budget.USER_MANAGED_DEADLINE, -1,-1,-1,0,"unlimited","USD",0,0,1024*1024);
         var studio=Map.<String,Object>of("dialect",dialect,"schema",schema,
-            "sqlRepairPolicy",Map.of("maxRepairAttempts",unlimited||unlimitedExecutionCounts?-1:maxSqlRepairAttempts));
+            "sqlRepairPolicy",Map.of("maxRepairAttempts",-1));
         var frozen=reasoningPolicy==null?Map.of():reasoningPolicy.freeze(requested,model,1,0);
         var capabilities=frozen.isEmpty()?Map.<String,Object>of():Map.<String,Object>of(CodingReasoning.CONTEXT_KEY,frozen);
         var outcome=nativeTasks.submitStudio(scope,task,context,model,budget,studio,capabilities);

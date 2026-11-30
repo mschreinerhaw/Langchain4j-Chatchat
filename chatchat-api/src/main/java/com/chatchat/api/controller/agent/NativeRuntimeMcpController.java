@@ -230,6 +230,8 @@ public class NativeRuntimeMcpController {
     }
     @org.springframework.beans.factory.annotation.Autowired private NativeSiloTaskService modelInputs;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.validation-baseline:false}")
+    private boolean validationBaseline;
     @PostMapping("/model") public ResponseEntity<?> model(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth){
         return authorized(auth,c->{
             if(!settings.dynamicModels)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Dynamic model routing disabled");
@@ -239,7 +241,7 @@ public class NativeRuntimeMcpController {
             var connection=new LinkedHashMap<>(settings.connection(selected));
             if(!connection.get("model").equals(descriptor.get("providerModel")))
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"Model publication changed during allocation");
-            boundModelOutput(c,connection);
+            boundModelOutput(c, connection, validationBaseline);
             String requested=com.chatchat.common.runtime.coding.CodingReasoning.requestedFromContext(c.runtimeContext());
             if(requested==null) return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(connection);
             String effective=com.chatchat.common.runtime.coding.CodingReasoning.effective(c.runtimeContext());
@@ -251,13 +253,14 @@ public class NativeRuntimeMcpController {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(connection);
         });
     }
-    private static void boundModelOutput(CodingTaskContract contract,Map<String,Object> connection) {
+    static void boundModelOutput(CodingTaskContract contract, Map<String,Object> connection, boolean validationBaseline) {
         if(!com.chatchat.common.runtime.coding.CodingRuntimeContext.enforcesNativeModelBudget(contract.runtimeContext()))
             return;
         long available=contract.budget().maxModelTokens();
         if(available<1) return;
         // The same output ceiling is sent upstream and used by the broker to reserve quota.
-        long ceiling=Math.max(1,available/Math.max(1,contract.budget().maxModelCalls()));
+        long ceiling = validationBaseline ? available
+            : Math.max(1, available / Math.max(1, contract.budget().maxModelCalls()));
         if(connection.get("maxTokens") instanceof Number published && published.longValue()>0)
             ceiling=Math.min(ceiling,published.longValue());
         if(connection.get("contextWindow") instanceof Number window)

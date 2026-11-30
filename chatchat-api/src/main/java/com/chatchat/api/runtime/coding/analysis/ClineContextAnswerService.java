@@ -323,7 +323,7 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
     }
     private static Map<String,Object> contextMetadata(String inputKind) {
         return Map.of("recordMeaning", "SUPPLIED_CONTEXT_NOT_OBSERVATIONS", "inputKind", inputKind,
-            "isBusinessDataset", false, "currentBusinessDataAcquired", false);
+            "isBusinessDataset", false, "currentBusinessDataAcquired", false, "sourceComplete", true);
     }
     static WorkflowOutcome reportOutcome(Map<String,Object> row) {
         // Historical report rows predate structured completion scope. Do not reclassify their text.

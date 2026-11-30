@@ -30,6 +30,7 @@ class AssetAnalysisInputsTest {
         byte[] bytes=new byte[1024*1024+23];new Random(42).nextBytes(bytes);
         when(assets.get(owner,id)).thenReturn(file(id,bytes));when(assets.read(owner,id)).thenReturn(bytes);
         var sources=inputs.load(owner,List.of(id));var dataset=sources.values().iterator().next();
+        assertThat(dataset.analysisContext()).containsEntry("sourceComplete", true);
         var rows=dataset.handle().readPage(0,10).rows();assertThat(rows).hasSize(2);
         var output=new java.io.ByteArrayOutputStream();
         for(var row:rows) {
@@ -45,6 +46,12 @@ class AssetAnalysisInputsTest {
         when(assets.get(owner,other)).thenThrow(new SecurityException("foreign"));
         assertThatThrownBy(()->inputs.load(owner,List.of(id,other))).isInstanceOf(SecurityException.class);
         verify(assets,never()).read(any(),anyString());
+    }
+    @Test void alteredBytesCannotBecomeACompleteSnapshot() {
+        when(assets.get(owner,id)).thenReturn(file(id,new byte[]{1, 2}));
+        when(assets.read(owner,id)).thenReturn(new byte[]{2, 1});
+        assertThatThrownBy(()->inputs.load(owner,List.of(id)))
+            .isInstanceOf(IllegalStateException.class).hasMessageContaining("size or hash");
     }
     @Test void duplicateOversizeAndTaskCodeAreRejected() {
         assertThatThrownBy(()->inputs.validate(owner,List.of(id,id))).isInstanceOf(IllegalArgumentException.class);

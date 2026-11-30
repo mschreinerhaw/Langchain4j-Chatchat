@@ -1,0 +1,15 @@
+chatchat:
+  agent-runtime:
+    execution-timeout-ms: 1200000
+  runtime:
+    coding:
+      validation-baseline: true
+    interpretation-plan-enhancement:
+      max-model-calls: 32
+      max-tokens: 600000
+      timeout-ms: 600000
+  coding:
+    analysis:
+      max-model-calls: 48
+      max-model-tokens: 1250000
+      timeout-seconds: 900

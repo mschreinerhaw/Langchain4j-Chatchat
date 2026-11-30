@@ -22,6 +22,8 @@ public final class NativeCodingTasks {
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.data.NativePublishedTemplate publishedTemplates;
     @org.springframework.beans.factory.annotation.Autowired
     private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.validation-baseline:false}")
+    private boolean validationBaseline;
     private final NativeSiloTaskService capture;
     private final NativeS3CodingAdapter adapter;
     private final NativeS3Settings settings;
@@ -118,8 +120,10 @@ public final class NativeCodingTasks {
             + "output/interpretation_plan.json and finish with submit_and_exit.";
         var capabilities = new LinkedHashMap<String, Object>();
         capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
-        var reasoning = reasoningPolicy.freezePlanningDefault(model);
-        if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);
+        if (!validationBaseline) {
+            var reasoning = reasoningPolicy.freezePlanningDefault(model);
+            if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);
+        }
         var contract = capture.capture(scope, task, List.of(input.id()), objective, model, budget,
             Map.of("profile", "artifact-integrity-v1"), List.of("RESULT"), Map.of(),
             capabilities);

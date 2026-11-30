@@ -55,6 +55,9 @@ public class AssetAnalysisInputs {
         // Validate every owner/size before reading any object or invoking a model.
         for(var file:validate(owner,ids)) {
             byte[] bytes=assets.read(owner,file.id()); var rows=new ArrayList<Map<String,Object>>();
+            if (bytes.length != file.size() || !UserAssetService.hash(bytes).equals(file.sha256())) {
+                throw new IllegalStateException("Authorized attachment content differs from its recorded size or hash");
+            }
             int chunkSize=1024*1024,parts=Math.max(1,(bytes.length+chunkSize-1)/chunkSize);
             for(int i=0;i<parts;i++) {
                 byte[] chunk=Arrays.copyOfRange(bytes,i*chunkSize,Math.min(bytes.length,(i+1)*chunkSize));
@@ -65,7 +68,8 @@ public class AssetAnalysisInputs {
                 row.put("contentBase64",Base64.getEncoder().encodeToString(chunk));rows.add(row);
             }
             String ref="user-asset:"+file.id()+":"+file.sha256();
-            result.put(ref,new Dataset(ref,Map.of("representation","BASE64_ORIGINAL_FILE_CHUNKS","sourceSha256",file.sha256()),rows));
+            result.put(ref,new Dataset(ref,Map.of("representation","BASE64_ORIGINAL_FILE_CHUNKS",
+                "sourceSha256",file.sha256(),"sourceComplete",true),rows));
             if(file.contentType().startsWith("image/")) {
                 var vision=images==null?null:images.getIfAvailable();
                 if(vision==null)throw new IllegalStateException("Image understanding is unavailable");

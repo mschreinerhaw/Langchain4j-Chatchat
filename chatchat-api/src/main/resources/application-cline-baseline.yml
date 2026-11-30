@@ -10,6 +10,6 @@ chatchat:
       timeout-ms: 600000
   coding:
     analysis:
-      max-model-calls: 48
-      max-model-tokens: 1250000
+      max-model-calls: "48"
+      max-model-tokens: "1250000"
       timeout-seconds: 900

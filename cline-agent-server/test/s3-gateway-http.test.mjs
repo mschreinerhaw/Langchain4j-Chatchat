@@ -28,7 +28,7 @@ for(const scenario of ['delivery','planning-submission','cancel-upload','cancel-
  const hash=x=>createHash('sha256').update(x).digest('hex');
  let workerId,brokerToken,manifest,nativeState='idle',stopped=false,blockUploads=false,releaseUpload,submitEvent=false;
  const nativeIdentity={sessionId:'native-session',nativeSessionId:'core-session',taskId:'native-task',epoch:'epoch'};
- const planContents='{}';
+ let planContents='{}';
  let storageAvailable=scenario!=='silo-outage';
  const uploads=[];
  const s3=http.createServer(async(req,res)=>{
@@ -105,11 +105,12 @@ for(const scenario of ['delivery','planning-submission','cancel-upload','cancel-
    nativeState='turn_completed';value={status:'accepted'};
    await writeFile(join(workers,workerId,'workspace','business.py'),'fixture');
   }else if(req.url.endsWith('/seal')){nativeState='sealed';value={status:nativeState};}
-  else if(req.url.endsWith('/delivery')){
+  else if(req.url.endsWith('/delivery')||planning&&req.url.endsWith('/delivery-preview')){
    if(failNativeDelivery){failNativeDelivery=false;res.writeHead(503);res.end('{}');return;}
    const artifact=planning?{...interpretationPlanArtifact,size:planContents.length,sha256:hash(planContents)}:
     {path:'business.py',type:'SOURCE',size:7,sha256:hash('fixture')};
-   manifest={schemaVersion:'coding_node_delivery.v1',deliveryVersion:b.deliveryVersion,artifacts:[artifact]};value=manifest;
+   manifest={schemaVersion:'coding_node_delivery.v1',deliveryVersion:b.deliveryVersion,artifacts:[artifact],
+    ...(planning?{sessionId:nativeIdentity.sessionId,epoch:nativeIdentity.epoch}:{})};value=manifest;
   }else if(req.url.endsWith('/cancel')){nativeState='cancelled';value={status:nativeState};}
   else{res.writeHead(404);res.end('{}');return;}
   res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(value));
@@ -252,8 +253,27 @@ for(const scenario of ['delivery','planning-submission','cancel-upload','cancel-
    const workspace=join(workers,workerId,'workspace');
    await mkdir(join(workspace,'output'));
    await writeFile(join(workspace,interpretationPlanArtifact.path),planContents);
+   const preview=()=>request('/v1/sessions/session/delivery-preview',{deliveryVersion:'v1'});
+   nativeState='turn_completed';
+   assert.equal((await preview()).body.code,'DELIVERY_CONTENT_INVALID');
+   nativeState='running';
    assert.deepEqual(await submit(submission),{status:200,body:{status:'SUBMITTED_FOR_RUNTIME_VALIDATION',sha256:hash(planContents)}});
    nativeState='turn_completed';
+   assert.equal((await preview()).status,200);
+   assert.equal(stopped,false);
+   nativeIdentity.taskId='another-turn';
+   assert.equal((await preview()).status,422);
+   assert.equal((await request('/v1/sessions/session/delivery',{deliveryVersion:'v1'})).status,409);
+   assert.equal(stopped,false);
+   nativeState='running';
+   assert.equal((await submit(submission)).status,200);
+   nativeState='turn_completed';
+   const validPlan=planContents;
+   planContents='{"modifiedAfterSubmission":true}';
+   assert.equal((await preview()).status,422);
+   assert.equal(stopped,false);
+   planContents=validPlan;
+   assert.equal((await preview()).status,200);
    const delivered=await request('/v1/sessions/session/delivery',{deliveryVersion:'v1'});
    assert.equal(delivered.status,200,JSON.stringify(delivered));
    assert.equal(delivered.body.artifacts[0].sha256,hash(planContents));

@@ -66,6 +66,18 @@ function save(r,flush=false){
  }
 }
 function checkpoint(r,delta){save({...r,...delta},true);Object.assign(r,delta);}
+function matchesSubmittedTurn(submission,native){
+ return !!submission&&['sessionId','nativeSessionId','epoch','taskId']
+  .every(key=>typeof submission[key]==='string'&&submission[key]&&submission[key]===native[key]);
+}
+function matchesSubmittedPlan(r,manifest){
+ const artifact=manifest.artifacts?.[0];
+ return manifest.artifacts?.length===1&&artifact?.path===interpretationPlanArtifact.path
+  &&artifact?.type===interpretationPlanArtifact.type&&artifact?.sha256===r.planSubmissionHash;
+}
+function rejectPlanPreview(res,message){
+ return send(res,422,{code:'DELIVERY_CONTENT_INVALID',message});
+}
 function event(r,type,detail={}){
  const recorded=audit.append({type,sessionId:r?.contract.sessionId,tenantId:r?.contract.tenantId,workerId:r?.workerId,...detail});
  if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
@@ -178,8 +190,18 @@ async function broker(r,path){
     try{[artifact]=await hashDeliveryArtifacts(join(cfg.workerRoot,r.workerId,'workspace'),[interpretationPlanArtifact]);}
     catch{return send(res,422,{code:'PLANNING_ARTIFACT_REQUIRED',message:'Write the preselected interpretation plan before submitting.'});}
     if(!artifact.size)return send(res,422,{code:'PLANNING_ARTIFACT_REQUIRED'});
-    if(!live(r))return send(res,403,{code:'PLANNING_SUBMISSION_DENIED'});
-    checkpoint(r,{planSubmissionHash:artifact.sha256});
+    const {sessionId,nativeSessionId,epoch,taskId}=native;
+    const turn={sessionId,nativeSessionId,epoch,taskId};
+    const {data:current}=await workerJSON(r,session+'/status');
+    if(!live(r)||r.sealProgress||!matchesSubmittedTurn(turn,current)
+        ||!['running','awaiting_permission'].includes(current.status))
+     return send(res,403,{code:'PLANNING_SUBMISSION_DENIED'});
+    if(matchesSubmittedTurn(r.planSubmissionTurn,current)){
+     if(r.planSubmissionHash!==artifact.sha256)return send(res,409,{code:'PLANNING_SUBMISSION_CHANGED'});
+     return send(res,200,{status:'SUBMITTED_FOR_RUNTIME_VALIDATION',sha256:artifact.sha256});
+    }
+    checkpoint(r,{planSubmissionHash:artifact.sha256,
+     planSubmissionTurn:turn});
     event(r,'native.plan.submitted',{nativeToolCallId:submission.nativeContext.nativeToolCallId,sha256:artifact.sha256});
     return send(res,200,{status:'SUBMITTED_FOR_RUNTIME_VALIDATION',sha256:artifact.sha256});
    }
@@ -503,12 +525,32 @@ const server=http.createServer(async(req,res)=>{
   }
   if(parts[3]==='status'&&req.method==='GET'&&r.revoked)return send(res,200,publicState(r));
   if(['cancel','revoke'].includes(parts[3])&&req.method==='POST'){if(r.acceptance)throw error('Runtime validation is already final',409);send(res,202,{workerState:'STOPPING',remoteStopConfirmed:false});void stop(r,parts[3]);return;}
-  if(r.contract.s3&&['delivery','upload','acceptance'].includes(parts[3])&&req.method==='POST'){
+  const planningPreview=r.contract.s3&&isInterpretationPlanning(r.contract)&&parts[3]==='delivery-preview';
+  if(r.contract.s3&&(planningPreview||['delivery','upload','acceptance'].includes(parts[3]))&&req.method==='POST'){
    if(!live(r)&&!(r.workerState==='STOPPED'&&!r.revoked&&!expired(r.contract)))throw error('Task lease inactive',403);
    const b=await body(req);
    if(r.s3Busy)throw error('Delivery operation in progress',409);
    r.s3Busy=true;
    try{
+    if(planningPreview){
+     if(!r.nativeSessionId||r.sealProgress)throw error('Planning preview unavailable',409);
+     const session='/v1/sessions/'+r.nativeSessionId;
+     const {data:before}=await workerJSON(r,session+'/status');
+     const submission=r.planSubmissionTurn;
+     if(!matchesSubmittedTurn(submission,before)||before.status!=='turn_completed')
+      return rejectPlanPreview(res,'Submit the plan from the current completed turn.');
+     const reply=await workerRequest(r,session+'/delivery-preview','POST',b,{accept:'application/json'});
+     const chunks=[];
+     for await(const chunk of reply)chunks.push(chunk);
+     const preview=JSON.parse(Buffer.concat(chunks));
+     if(reply.statusCode>=400)return send(res,reply.statusCode,preview);
+     const {data:after}=await workerJSON(r,session+'/status');
+     if(!live(r)||r.planSubmissionTurn!==submission||after.status!=='turn_completed'
+         ||!matchesSubmittedTurn(submission,after)||!matchesSubmittedPlan(r,preview)
+         ||preview.sessionId!==submission.sessionId||preview.epoch!==submission.epoch)
+      return rejectPlanPreview(res,'The preview no longer matches the current submitted plan.');
+     return send(res,reply.statusCode,preview);
+    }
     if(parts[3]==='delivery'){
      if(r.delivery){if(b.deliveryVersion!==r.delivery.deliveryVersion)throw error('Delivery version immutable',409);return send(res,200,r.delivery);}
      if(Object.keys(b).some(k=>k!=='deliveryVersion')||!r.nativeSessionId||typeof b.deliveryVersion!=='string'||!(/^[A-Za-z0-9_-]{1,96}$/).test(b.deliveryVersion))throw error('Invalid delivery request');
@@ -517,13 +559,16 @@ const server=http.createServer(async(req,res)=>{
      const root=join(cfg.workerRoot,r.workerId),session='/v1/sessions/'+r.nativeSessionId;
      const manifest=await sealDelivery(r,b.deliveryVersion,{
       checkpoint,
-      nativeStatus:async()=>(await workerJSON(r,session+'/status')).data.status,
+      nativeStatus:async()=>{
+       const {data:native}=await workerJSON(r,session+'/status');
+       if(planning&&!matchesSubmittedTurn(r.planSubmissionTurn,native))
+        throw error('Native interpretation plan submission belongs to another turn',409);
+       return native.status;
+      },
       nativeSeal:async()=>(await workerJSON(r,session+'/seal','POST',{})).data.status,
       nativeDelivery:async deliveryVersion=>{
        const {data}=await workerJSON(r,session+'/delivery','POST',{deliveryVersion});
-       const artifact=data.artifacts?.[0];
-       if(planning&&(data.artifacts?.length!==1||artifact?.path!==interpretationPlanArtifact.path
-          ||artifact?.type!==interpretationPlanArtifact.type||artifact?.sha256!==r.planSubmissionHash))
+       if(planning&&!matchesSubmittedPlan(r,data))
         throw error('Sealed plan differs from the Native submission',409);
        return data;
       },
@@ -567,6 +612,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(!live(r))throw error('Task lease inactive',403);
   if(parts[3]==='messages'&&req.method==='POST'){
+   if(r.s3Busy&&isInterpretationPlanning(r.contract))throw error('Delivery operation in progress',409);
    if(r.contract.deliveryRules||r.contract.analysisDelivery){
     const key=req.headers['idempotency-key'];
     if(typeof key==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(key)){

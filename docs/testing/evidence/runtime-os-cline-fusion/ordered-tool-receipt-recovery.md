@@ -15,3 +15,9 @@
 本轮 Temporal 与架构测试通过 15 项，Native 适配器通过 36 项。依赖 SQLGlot Python 的独立 Studio 测试容器按既有条件未运行。两处整改完成后再次执行 Java 生成边界扫描，待治理位置为 0。
 
 取数后回到原 Cline Session、实际 Worker 重启、三个真实 MCP 调用及动态分支仍需验收。首份计划当前仍需封存才交给 Runtime，生产流程尚未从这份计划返回原 Session。G001/G002 保持开放。
+
+## 封存前的计划预览
+
+用 `55a0cef88` 的 Gateway 执行同一 HTTP 回归。整改前，未提交计划时 Gateway 返回预览，测试在预期的 `DELIVERY_CONTENT_INVALID` 缺失处失败。整改后，计划提交的 SHA-256 绑定 Core Session、对话 Session、Epoch 和当前轮次，Gateway 在预览前后核对该身份及文件哈希。测试覆盖当前轮次成功预览且 Worker 保持运行、旧轮次被拒绝、同一会话新一轮重新提交通过、提交后文件内容变化被拒绝，以及正常封存。
+
+部署服务器上的独立 Linux 测试容器执行 Node 全套测试，188 项通过，1 项需要独立 Cline 环境的测试跳过。原始对照及回归日志保存在隔离目录 `/mnt/disk01/cline-preview-test.9TfOoT` 的 `planning-preview-baseline.log` 和 `planning-preview-full-linux.log`。测试使用受控 Worker，候选服务尚未切换，真实 MCP 取数回传仍未验证。

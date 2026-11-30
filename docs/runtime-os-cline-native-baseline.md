@@ -88,3 +88,6 @@ Spring 的 `cline-baseline` 配置需要管理员显式启用。它设置规划 
 - Docker 历史报告复核覆盖 10 条高风险声明，8 条有原始记录支持。另 2 条将 containerd 的启动时间和内存作为 Docker 守护进程数据，均标为未验证。逐项记录及授权快照哈希见 [Docker 声明核对](testing/evidence/runtime-os-cline-fusion/docker-3e0c8460-claim-review.md)。
 - 本阶段新增强制证据绑定允许在规划型工具报告中引用已授权、已封存的快照哈希。高风险声明须与可信记录逐项核对。未知或伪造的引用以及数值不符都会影响正式结果状态。当前核对覆盖 Markdown 高风险声明，HTML、CSV 和图表的一致性仍需正式验收。
 - Temporal v2 波次记录独立子工作流身份及通过、失败、拒绝的收据，已验证重复/过期回执拒绝和 SDK 历史重放。独立节点可先推进，互斥分支在获得有效决策前不执行。父流程保留 Runtime 计划快照，Native 分析读取该状态及冻结数据。原规划 Session 的业务续跑和 Worker 重启恢复仍待实现。
+- 清理隔离构建产生的重复包后，`7a75dccec` 的 InnoDB 复验任务 `a81323fd-a5f6-3d41-a7e5-13cac649eaae` 从正式入口完成授权资产查询、模板参数选择和只读 SQL 批次执行。Native 封存的 HTML 和 JSON 经授权下载后按大小和 SHA-256 核对。报告列出 9 个证据引用，业务终态为 `PARTIAL_SUCCESS`，证据声明审计为 `FAIL`。已识别 11 条实质性声明，2 条通过校验，4 条关键声明缺少可核验绑定。报告包 SHA-256 为 `48b400e4384fa906d983fdecc34176484775290745d744e0a53f6b051773d7d8`。
+- API `63e97d99f` 已从服务器源码构建，在隔离端口 18477 通过健康检查。API Jar SHA-256 为 `9c94472044d3e5d996608c088505266213c52f6e9fb781d29214c0a4cc10579a`，Native Worker 使用已从源构建的 `d813e0658`。验收期间核对生产 18100 和既有验证 18471 均返回 HTTP 200。
+- 当前 `NativeInterpretationPlanEnhancement` 只在规划任务进入 `COMPLETED` 且首份计划制品封存后返回计划。取数后的继续规划仍停在 `CLINE_PLAN_REFINEMENT_UNAVAILABLE`。完成 G001 和 G002 需要将计划版本验收与 Session 封存分开，按原 Session、计划版本和已确认工具回执投递受控证据，再由 Temporal 接纳经校验的续跑计划。验收要求在取数后重启 Worker、恢复原 Session 并证明已完成调用未重放。

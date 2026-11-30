@@ -12,6 +12,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -215,7 +216,16 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
         Set<String> remaining = new HashSet<>();
         templates.forEach(template -> remaining.add(template.get("templateId").toString()));
         List<Map<String, Object>> proposals = new ArrayList<>();
-        for (var proposal : result.path("parameterProtocols")) {
+        for (var raw : result.path("parameterProtocols")) {
+            JsonNode proposal = raw;
+            if (raw instanceof ObjectNode object && object.size() == 5
+                    && object.path("evidence").isObject() && object.path("arguments").isObject()
+                    && object.path("arguments").isEmpty()) {
+                // Parameterless proposals cannot bind provenance at the proposal level.
+                var canonical = object.deepCopy();
+                canonical.remove("evidence");
+                proposal = canonical;
+            }
             String id = proposal.path("template_id").asText();
             if (!proposal.isObject() || proposal.size() != 4 || !remaining.remove(id)
                 || !TemplateInvocationBridge.PROTOCOL_VERSION.equals(proposal.path("protocol_version").asText())

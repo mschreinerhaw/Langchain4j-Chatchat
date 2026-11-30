@@ -167,6 +167,32 @@ class NativeTemplateParameterServiceTest {
         verifyNoInteractions(assets);
     }
 
+    @Test void normalizesExtraEvidenceOnlyForAnAuthorizedParameterlessProposal() throws Exception {
+        var json = new ObjectMapper();
+        var service = new NativeTemplateParameterService(
+            mock(NativeCodingTasks.class), mock(UserAssetService.class), new CodingInvocationContext(), json, "");
+        var authorized = List.of(Map.<String, Object>of("templateId", "published-check"));
+        var proposal = json.readTree("""
+            {"parameterProtocols":[{
+              "protocol_version":"template_parameter_protocol_v2",
+              "template_id":"published-check",
+              "arguments":{},
+              "unresolved_parameters":[],
+              "evidence":{"source":"catalog"}
+            }]}
+            """);
+        assertThat(service.protocols(proposal, authorized, Selection.ALL_PUBLISHED)).singleElement()
+            .satisfies(item -> assertThat(item).containsEntry("template_id", "published-check")
+                .containsEntry("arguments", Map.of()).doesNotContainKey("evidence"));
+
+        assertThatThrownBy(() -> service.protocols(proposal, List.of(), Selection.ALL_PUBLISHED))
+            .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unauthorized");
+        var row = (com.fasterxml.jackson.databind.node.ObjectNode) proposal.path("parameterProtocols").get(0);
+        row.putObject("arguments").putObject("resource").put("value", "unverified");
+        assertThatThrownBy(() -> service.protocols(proposal, authorized, Selection.ALL_PUBLISHED))
+            .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Invalid");
+    }
+
     private static UserAssetService.File file(String name, byte[] bytes) {
         return new UserAssetService.File(name, "CONTEXT", name, "application/json",
             UserAssetService.hash(bytes), bytes.length, "READY", "task", "run", name, 0);

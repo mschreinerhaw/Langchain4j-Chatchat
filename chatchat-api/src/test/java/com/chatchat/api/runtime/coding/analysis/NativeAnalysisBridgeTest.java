@@ -37,9 +37,11 @@ class NativeAnalysisBridgeTest {
         ReflectionTestUtils.setField(bridge, "capabilities", capabilities);
         var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
         long parentDeadline = java.time.Instant.now().minusSeconds(120).toEpochMilli();
+        var checkpoint = Map.of("schemaVersion", "runtime-plan-checkpoint.v1", "sessionId", "plan",
+            "workflowRevision", 1, "completedStepIds", List.of(1));
         var execution = new InterpretationPlanRuntime.ExecutionResult("COMPLETED", true, false, null, null,
             List.of(new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "query", true,
-                null, null, null, null, 0)), Map.of(), 0L);
+                null, null, null, null, 0)), Map.of("runtimePlanCheckpoint", checkpoint), 0L);
         var context = new AnalysisCoverageCoordinator.Request(null, "Analyze", execution, Map.of("__agentDeadlineAt", parentDeadline),
             Map.of("modelName", "test-model"), null, null, null, null);
         var offsets = new ArrayList<Long>();
@@ -99,6 +101,7 @@ class NativeAnalysisBridgeTest {
         assertThat(offsets).containsExactlyElementsOf(LongStream.range(0, 10).map(i -> i * 1000).boxed().toList());
         var manifest = json.readTree(transferred.get("data-supply-manifest.json"));
         assertThat(manifest.path("datasets").size()).isEqualTo(20);
+        assertThat(manifest.path("runtimePlanCheckpoint")).isEqualTo(json.valueToTree(checkpoint));
         assertThat(manifest.path("datasets").get(0).path("inputStatus").asText()).isEqualTo("DELIVERED_SNAPSHOT");
         assertThat(manifest.path("datasets").get(1).path("inputStatus").asText()).isEqualTo("SOURCE_UNKNOWN");
         String digest = UserAssetService.hash(transferred.get("source-1.jsonl"));

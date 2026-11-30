@@ -73,11 +73,30 @@ public final class RuntimeOsWorkflowActivityImpl implements RuntimeOsWorkflowAct
         ResumableAgentRunExecutor executor = requiredResumableExecutor();
         AgentRunRequest request = command.continuation().request();
         var result = command.planResult();
+        var checkpoint = result.continuation();
+        var expected = command.continuation().execution();
+        if (checkpoint == null || !expected.sessionId().equals(checkpoint.sessionId())
+                || checkpoint.decisionCount() < expected.decisionCount()) {
+            throw ApplicationFailure.newNonRetryableFailure(
+                "Plan execution checkpoint does not belong to the suspended run",
+                "PLAN_EXECUTION_CHECKPOINT_MISMATCH");
+        }
+        var executionCheckpoint = Map.of(
+            "schemaVersion", "runtime-plan-checkpoint.v1",
+            "sessionId", checkpoint.sessionId(),
+            "planVersion", checkpoint.plan().version(),
+            "workflowRevision", checkpoint.decisionCount(),
+            "remainingStepIds", checkpoint.remainingStepIds(),
+            "completedStepIds", checkpoint.completedSteps().stream()
+                .filter(InterpretationPlanRuntime.StepExecution::success)
+                .map(InterpretationPlanRuntime.StepExecution::stepId).toList(),
+            "failedStepIds", checkpoint.failedStepIds(),
+            "skippedStepIds", checkpoint.skippedStepIds());
         InterpretationPlanRuntime.ExecutionResult executionResult =
             new InterpretationPlanRuntime.ExecutionResult(
                 result.status(), "COMPLETED".equalsIgnoreCase(result.status()), false,
                 result.reason(), result.finalAnswer(), result.executions(),
-                Map.of("temporalPlanExecutionStatus", result.status()), 0L);
+                Map.of("temporalPlanExecutionStatus", result.status(), "runtimePlanCheckpoint", executionCheckpoint), 0L);
         return temporalSlice(executor.resumeAfterPlanExecution(
             command.continuation(), executionResult, kernelScope(request)));
     }

@@ -195,6 +195,10 @@ public final class NativeAnalysisBridge {
                     for(String field:List.of("status","businessDataAvailable","deliveryComplete","supplyMetrics","excludedSourceCount"))
                         if(supply.containsKey(field))facts.set(field,json.valueToTree(supply.get(field)));
                 }
+                if (context.result() != null && context.result().metadata() != null
+                        && context.result().metadata().get("runtimePlanCheckpoint") instanceof Map<?, ?> checkpoint) {
+                    inventoryDocument.set("runtimePlanCheckpoint", json.valueToTree(checkpoint));
+                }
                 inventoryDocument.set("datasets",json.valueToTree(inventory));
                 byte[] facts=json.writer().with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
                     .writeValueAsBytes(Map.of("schemaVersion","runtime_basic_report_facts.v1",

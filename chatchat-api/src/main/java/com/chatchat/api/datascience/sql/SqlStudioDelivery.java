@@ -51,6 +51,18 @@ public final class SqlStudioDelivery {
             Map.of("stage","ARTIFACT_DELIVERY","state","SAVED_FOR_REVIEW")));
         return Collections.unmodifiableMap(result);
     }
+    /** Evidence-only delivery does not assert that SQL was proposed, parsed or executed. */
+    public static Map<String,Object> metadataNotes(String dialect,Map<String,Object> metadata){
+        if(!(metadata.get("snapshots") instanceof Map<?,?> snapshots) || snapshots.isEmpty()){
+            throw new IllegalArgumentException("Use workspace_metadata to capture an authorized metadata snapshot before delivering exploration notes");
+        }
+        return Map.of("schemaVersion","sql-studio.delivery.v1","targetDialect",dialect,
+            "files",List.of(),"metadata",metadata,
+            "validation",Map.of("syntax","NOT_APPLICABLE","fields","NOT_APPLICABLE","businessSemantics","NOT_EVALUATED"),
+            "execution",Map.of("state","SKIPPED","sqlExecuted",false,"reasonCode","METADATA_EXPLORATION_ONLY"),
+            "stages",List.of(Map.of("stage","METADATA_DISCOVERY","state","COMPLETED"),
+                Map.of("stage","ARTIFACT_DELIVERY","state","SAVED_FOR_REVIEW")));
+    }
     private static String sha(String content){
         try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8)));}
         catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}

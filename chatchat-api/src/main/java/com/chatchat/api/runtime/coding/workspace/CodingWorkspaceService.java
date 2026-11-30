@@ -587,8 +587,12 @@ public final class CodingWorkspaceService {
         var validation=reviewed.validation();
         var index=new LinkedHashMap<String,Object>(Map.of("files",reviewed.files(),
             "notes",Objects.toString(proposal.get("notes"),""),"validation",validation));
-        if(Boolean.TRUE.equals(validation.get("valid"))&&SqlWorkspaceMetadataTools.enabled(contract)&&!reviewed.files().isEmpty()){
-            index.put("delivery",SqlStudioDelivery.manifest(input.get("dialect").toString(),reviewed.files(),validation,exploration.deliveryEvidence(contract)));
+        if(Boolean.TRUE.equals(validation.get("valid"))&&SqlWorkspaceMetadataTools.enabled(contract)){
+            Map<String,Object> metadataEvidence=exploration.deliveryEvidence(contract);
+            String dialect=input.get("dialect").toString();
+            index.put("delivery",reviewed.files().isEmpty()
+                ?SqlStudioDelivery.metadataNotes(dialect,metadataEvidence)
+                :SqlStudioDelivery.manifest(dialect,reviewed.files(),validation,metadataEvidence));
         }
         return index;
     }

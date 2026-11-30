@@ -538,19 +538,35 @@ public class SqlStudioService {
         return new Prepared(id, taskRequest);
     }
     private Prepared prepareExploration(HttpServletRequest request,Project project,Generate body,String id){
-        require(body.codingReasoningEffort()==null,"Database discovery does not use the Cline reasoning setting");
+        require(coding!=null,"Coding workspace profile is unavailable");
         require(body.agentId()==null||body.agentId().isBlank()||body.modelName()==null||body.modelName().isBlank(),"Choose either Agent or model");
         String selected=body.agentId()==null||body.agentId().isBlank()?body.modelName():requireUsableAgent(project.ownerId(),body.agentId()).modelName();
-        var context=metadataAssistant.getObject().prepare(request,project.id(),body.metadataDiscoveryId(),body.metadataBindingContextId(),dialect(body.dialect()));
+        String dialect=dialect(body.dialect());
+        var context=metadataAssistant.getObject().prepare(request,project.id(),body.metadataDiscoveryId(),body.metadataBindingContextId(),dialect);
         var session=origins.createForStudio(request,"SQL_STUDIO","SQL metadata: "+project.name());
         var task=new AgentTaskSubmitRequest();task.setTenantId(project.tenantId());task.setUserId(project.ownerId());
         task.setSessionId(session.getId());task.setHistoryWindow(0);task.setMode("llm_chat");task.setModelName(selected);
-        // Database conversation uses the owner-bound metadata assistant, not file engineering.
-        // Preserve the question verbatim: SQL proposals are produced only when requested.
-        task.setQuery(body.prompt());
+        task.setAgentId(body.agentId());
+        task.setQuery("""
+            Explore the authorized SQL Studio metadata using Runtime workspace_metadata.
+            Start by listing the bindings, then query relevant metadata and use the returned snapshot evidence.
+            Answer in notes and leave files empty unless the user explicitly requests SQL source.
+            Drafted SQL requires workspace_validate. Database access is limited to the authorized metadata tools.
+            Dialect: %s
+            User question:
+            %s
+            """.formatted(dialect, body.prompt()));
         task.setIdempotencyKey("sql-generation:"+id);
-        task.setToolInput(new LinkedHashMap<>(Map.of("sqlStudioAction","explore","sqlMetadataGenerationId",id,
-            "sqlMetadataDiscoveryId",context.discoveryId(),"sqlStudioDialect",dialect(body.dialect()),"studioUserRequest",body.prompt())));
+        var applicationContext=new LinkedHashMap<String,Object>(Map.of(
+            "codingWorkspaceProfile","SQL_WORKSPACE_V2","sqlStudioAction","explore",
+            "sqlCodingDiscoveryId",context.discoveryId(),"sqlCodingProjectId",project.id(),
+            "sqlStudioDialect",dialect,"studioUserRequest",body.prompt()));
+        if(body.codingReasoningEffort()!=null){
+            var key=com.chatchat.common.runtime.coding.CodingReasoning.REQUEST_KEY;
+            applicationContext.put(key,com.chatchat.common.runtime.coding.CodingReasoning.requested(
+                Map.of(key,body.codingReasoningEffort())));
+        }
+        task.setToolInput(applicationContext);
         var base=new LinkedHashMap<String,Integer>();files(request,project.id()).forEach(file->base.put(file.path().toLowerCase(Locale.ROOT),file.version()));
         jdbc.update("insert into ds_sql_generation(id,project_id,context_json,base_versions_json,applied,created_at) values(?,?,?,?,false,CURRENT_TIMESTAMP)",id,project.id(),json(task),json(base));
         generationScopes.register(new SqlStudioGenerationScopeStore.Scope(session.getId(),project.id(),project.tenantId(),project.ownerId()));

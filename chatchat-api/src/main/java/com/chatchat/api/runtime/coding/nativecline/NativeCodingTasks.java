@@ -114,11 +114,13 @@ public final class NativeCodingTasks {
             "studio-source-context:"+task,"studio-context.txt","text/plain",context.getBytes(StandardCharsets.UTF_8));
         String dialect=studio.get("dialect").toString();
         String profile="python".equals(dialect)?"python":"sql";
-        String objective="Use the authorized Studio context in input/data/0/studio-context.txt to propose complete "
-            +dialect+" source files. Preserve code outside the requested changes. "
+        boolean metadata=studio.get("schema") instanceof Map<?,?> schema&&schema.containsKey("discoveryId");
+        String objective="Use the authorized Studio context in input/data/0/studio-context.txt. "
+            +(metadata?"For metadata questions, answer in notes with an empty files array unless the user explicitly requests source. ":"")
+            +"For source requests propose complete "+dialect+" files and preserve code outside the requested changes. "
             +"Deliver exactly one RESULT, output/studio-proposal.json, using "+profile
             +"-studio.output.v1 with files [{path,content}] and notes. Never execute the proposed code or access a database directly."
-            +(studio.get("schema") instanceof Map<?,?> schema&&schema.containsKey("discoveryId")
+            +(metadata
                 ?" Use Runtime workspace_metadata and workspace_validate to verify authorized physical fields and business definitions; do not invent evidence.":"");
         var contract=capture.capture(scope,task,List.of(input.id()),objective,selected,budget,
             Map.of("profile","artifact-integrity-v1"),List.of("RESULT"),Map.of(),capabilities,studio);

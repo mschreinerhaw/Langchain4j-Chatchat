@@ -64,4 +64,32 @@ class SqlStudioAgentAccessTest {
         when(identities.canAccessAgent("alice","own")).thenReturn(true);when(catalog.list()).thenReturn(List.of(agent("own","recalled")));
         assertThatThrownBy(()->studio.submitCoding(http,project,prepared.generationId())).hasMessageContaining("403");
     }
+    @Test void metadataExplorationPersistsOwnerBoundNativeStudioContext(){
+        var assistant=mock(SqlStudioMetadataAssistant.class);
+        ObjectProvider<SqlStudioMetadataAssistant> provider=mock(ObjectProvider.class);
+        when(provider.getObject()).thenReturn(assistant);
+        studio.setMetadataAssistant(provider);
+        when(assistant.prepare(http,project,"selected",null,"postgresql")).thenReturn(
+            new SqlStudioMetadataService.Context("verified",project,"QUERY","postgresql",List.of(),"ACTIVE"));
+        var request=new SqlStudioService.Generate("Which tables are visible?","postgresql",List.of(),
+            List.of(),null,"configured-model",List.of(),"explore",true,null,null,"selected",null);
+
+        var task=studio.prepare(http,project,request).taskRequest();
+
+        assertThat(task.getToolInput()).containsEntry("codingWorkspaceProfile","SQL_WORKSPACE_V2")
+            .containsEntry("sqlCodingDiscoveryId","verified").containsEntry("sqlCodingProjectId",project)
+            .containsEntry("studioUserRequest","Which tables are visible?").doesNotContainKey("sqlMetadataGenerationId");
+        assertThat(task.getTenantId()).isEqualTo("tenant");
+        assertThat(task.getUserId()).isEqualTo("alice");
+        assertThat(task.getQuery()).contains("workspace_metadata","Which tables are visible?");
+        verifyNoInteractions(plans);
+    }
+    @Test void metadataNotesDeliveryRequiresSnapshotsAndNeverReportsSqlExecution(){
+        assertThatThrownBy(()->SqlStudioDelivery.metadataNotes("postgresql",Map.of("snapshots",Map.of())))
+            .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("authorized metadata snapshot");
+        var evidence=Map.<String,Object>of("snapshots",Map.of("binding","version"),"tables",List.of());
+        assertThat(SqlStudioDelivery.metadataNotes("postgresql",evidence))
+            .containsEntry("files",List.of()).containsEntry("metadata",evidence)
+            .containsEntry("execution",Map.of("state","SKIPPED","sqlExecuted",false,"reasonCode","METADATA_EXPLORATION_ONLY"));
+    }
 }

@@ -47,6 +47,21 @@ class NativeRuntimeMcpControllerTest {
         mvc=standaloneSetup(new NativeRuntimeMcpController(settings,json,new CodingInvocationContext(),tasks,internet,skills,mock(NativeS3Evidence.class),enterprise,quota)).setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(json)).build();
     }
     String grant(long expiry,String run){return settings.client.signGrant(Map.of("version",2,"tenantId","tenant","userId","user","taskId","task","expiresAt",expiry,"deliveryBinding",Map.of("runId",run)),settings.issuerKey);}
+    @Test void validationUsesASeparateOutputCeilingWhenTheModelDoesNotPublishOne() {
+        when(contract.runtimeContext()).thenReturn(
+            Map.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING));
+        when(contract.budget().maxModelTokens()).thenReturn(600_000L);
+        when(contract.budget().maxModelCalls()).thenReturn(32L);
+        var connection = new LinkedHashMap<String, Object>();
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            NativeRuntimeMcpController.class, "boundModelOutput", contract, connection, true);
+        Assertions.assertEquals(18_750L, connection.get("maxTokens"));
+
+        connection.put("maxTokens", 32_768);
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+            NativeRuntimeMcpController.class, "boundModelOutput", contract, connection, true);
+        Assertions.assertEquals(32_768L, connection.get("maxTokens"));
+    }
     @Test void referenceAllocationDoesNotLoadSkillContentAndClineCanExplicitlyReadIt()throws Exception{
         var evidence=mock(NativeS3Evidence.class);when(evidence.bytes(any())).thenAnswer(call->json.writeValueAsBytes(call.getArgument(0)));
         mvc=standaloneSetup(new NativeRuntimeMcpController(settings,json,new CodingInvocationContext(),tasks,internet,skills,evidence,enterprise,quota)).setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(json)).build();

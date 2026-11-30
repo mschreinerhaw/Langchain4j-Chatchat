@@ -38,6 +38,7 @@ class NativeS3CodingAdapterTest {
     JsonNode grant,manifest;boolean created,messaged,sealed;final AtomicInteger messageCalls=new AtomicInteger();
     volatile boolean blockStatus;
     boolean cancellationBacklog;
+    String observedToolTerminal;
     boolean dropBeforeAccept,dropAfterAccept;
     int previewRejections;
     boolean repairSchema;
@@ -110,6 +111,16 @@ class NativeS3CodingAdapterTest {
         assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
         assertThat(allocations).hasValue(0);
         assertThat(messageCalls).hasValue(0);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"tool.completed","tool.failed"})
+    void nativeTerminalToolReceiptSettlesItsInvocation(String terminal) {
+        observedToolTerminal=terminal;
+        var result=runManagedStartup("native-tool-metering");
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(result.usage().consumed().toolCalls()).isEqualTo(1);
+        assertThat(result.usage().meteringComplete()).isTrue();
     }
 
     @Test void persistentStartupFailureFinishesAfterOneReplacementWithoutDispatch(){
@@ -579,6 +590,13 @@ class NativeS3CodingAdapterTest {
                 reply(exchange,200,liveStopLost||failAfterDispatch&&messaged?Map.of("workerState","RECOVERABLE"):state());return;
             }
             if(path.endsWith("/observations")||path.endsWith("/receipts")){
+                if(observedToolTerminal!=null&&messaged&&path.endsWith("/observations")
+                        &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
+                    var tool=Map.of("toolName","read_files","toolCallId","fixture-read");
+                    var events=List.of(Map.of("eventId",1,"eventType","tool.started","payload",tool),
+                        Map.of("eventId",2,"eventType",observedToolTerminal,"payload",tool));
+                    reply(exchange,200,Map.of("events",events,"nextEventId",2,"hasMore",false));return;
+                }
                 if(cancellationBacklog&&messaged&&!sealed&&path.endsWith("/observations")){
                     var events=List.of(Map.of("eventId",1,"eventType","permission.requested"),
                         Map.of("eventId",2,"eventType","permission.resolved"));

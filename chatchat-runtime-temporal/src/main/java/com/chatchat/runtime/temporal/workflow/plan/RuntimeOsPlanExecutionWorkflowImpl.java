@@ -45,6 +45,8 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
         RuntimeOsPlanStageActivity stages = Workflow.newActivityStub(
             RuntimeOsPlanStageActivity.class, activityOptions(command));
         boolean checkpointWaves = Workflow.getVersion("checkpoint-plan-waves", Workflow.DEFAULT_VERSION, 1) == 1;
+        boolean bindInvocationProgress = checkpointWaves
+            && Workflow.getVersion("plan-invocation-progress", Workflow.DEFAULT_VERSION, 1) == 1;
         PlanExecutionContinuation state = command.continuation();
         DeterministicPlanDagStateMachine.Graph graph = machine.compile(state.plan());
         List<InterpretationPlanRuntime.StepExecution> executions =
@@ -87,12 +89,13 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
             if (checkpointWaves && "execute_parallel_steps".equals(decision.action())) {
                 var pending = prepared.steps().stream()
                     .map(step -> Async.function(() -> finishPreparedStep(
-                        stages, waveState, decision.parameterOverrides(), step, true)))
+                        stages, waveState, decision.parameterOverrides(), step, true, bindInvocationProgress)))
                     .toList();
                 pending.forEach(result -> waveResults.add(result.get()));
             } else {
                 for (PreparedPlanStep step : prepared.steps()) {
-                    waveResults.add(finishPreparedStep(stages, state, decision.parameterOverrides(), step, checkpointWaves));
+                    waveResults.add(finishPreparedStep(stages, state, decision.parameterOverrides(), step,
+                        checkpointWaves, bindInvocationProgress));
                 }
             }
             if (!checkpointWaves) {
@@ -139,14 +142,21 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
         PlanExecutionContinuation state,
         Map<Integer, Map<String, Object>> parameterOverrides,
         PreparedPlanStep initial,
-        boolean checkpointWaves) {
+        boolean checkpointWaves,
+        boolean bindInvocationProgress) {
         PreparedPlanStep current = initial;
         List<PlanToolExecutionReceipt> receipts = new ArrayList<>();
-        int invocationLimit = 4;
+        Set<String> invocations = new LinkedHashSet<>();
         while (current.immediateResult() == null) {
-            if (current.toolCommand() == null || receipts.size() >= invocationLimit) {
-                throw invariantViolation(
-                    "Prepared step exceeded its Tool Child invocation limit");
+            if (current.toolCommand() == null) {
+                throw invariantViolation("Prepared step did not return a Tool Child command");
+            }
+            if (bindInvocationProgress) {
+                if (!invocations.add(current.toolCommand().idempotencyKey())) {
+                    throw invariantViolation("Prepared step repeated an already dispatched invocation");
+                }
+            } else if (receipts.size() >= 4) {
+                throw invariantViolation("Prepared step exceeded its Tool Child invocation limit");
             }
             ToolRuntimeExecution execution = executeToolChild(state, current,
                 checkpointWaves ? receipts.size() + 1 : null);

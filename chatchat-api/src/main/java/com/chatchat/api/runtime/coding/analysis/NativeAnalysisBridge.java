@@ -164,15 +164,22 @@ public final class NativeAnalysisBridge {
 
                         Map.entry("path", "input/data/" + fileIndex + "/" + file.fileName()),
                         Map.entry("contextPath", "input/data/" + (fileIndex + 1) + "/" + meta.fileName())));
-                    if (plannedToolAnalysis && complete && !excerpt.isEmpty()) {
-                        String citation = "dataset://" + file.sha256() + "#snapshot";
-                        entry.put("reportCitation", citation);
-                        citationEvidence.add(Map.of("datasetReference", source.reference(),
-                            "citation", citation, "sha256", file.sha256(), "content", excerpt.toString()));
+                    Map<String, Object> statisticsByField = statistics.snapshot(offset);
+                    if (plannedToolAnalysis && complete) {
+                        var facts = expectedRows >= 0 && offset == expectedRows
+                            ? citationFacts(offset, statisticsByField) : List.<String>of();
+                        String evidence = (String.join("\n", facts) + "\n" + excerpt).trim();
+                        if (!evidence.isEmpty()) {
+                            String citation = "dataset://" + file.sha256() + "#snapshot";
+                            entry.put("reportCitation", citation);
+                            if (!facts.isEmpty()) entry.put("verifiedSnapshotFacts", facts);
+                            citationEvidence.add(Map.of("datasetReference", source.reference(),
+                                "citation", citation, "sha256", file.sha256(), "content", evidence));
+                        }
                     }
                     inventory.add(Map.copyOf(entry));
                     var fact=new LinkedHashMap<>(entry);
-                    fact.put("basicFacts", Map.of("fields",statistics.snapshot(offset),
+                    fact.put("basicFacts", Map.of("fields", statisticsByField,
                         "recordType",Objects.toString(contextFields.get("recordType"),""),
                         "template",Objects.toString(contextFields.get("sourceTemplateId"),""),
                         "snapshotPersistedAt",description.get("snapshotPersistedAt")));
@@ -221,8 +228,9 @@ public final class NativeAnalysisBridge {
                 instruction += "\n" + """
                     Each verified snapshot may declare reportCitation in the data-supply inventory.
                     In Markdown and in the report, cite the exact reportCitation after a material finding.
-                    For a verified finding quote the full supporting observation verbatim, followed by the citation.
-                    Match the metric, entity, unit and time of the underlying record.
+                    For a verified finding quote the full supporting observation or verifiedSnapshotFacts entry
+                    verbatim, followed by the citation. The verifiedSnapshotFacts entries describe only the named fields
+                    and the delivered snapshot. Match the metric, entity, unit and time of the underlying record.
                     State any finding that cannot be corroborated as unverified and include the limitation.
                     Keep evidenceReferences as the exact datasetReference values from the same inventory.
                     """;
@@ -289,6 +297,19 @@ public final class NativeAnalysisBridge {
             }
             return result;
         });
+    }
+
+    private static List<String> citationFacts(long rowCount, Map<String, Object> statistics) {
+        var facts = new ArrayList<String>();
+        facts.add("Snapshot row count = " + rowCount);
+        statistics.forEach((field, value) -> {
+            if (!field.matches("[\\p{L}\\p{N}_.-]{1,128}") || !(value instanceof Map<?, ?> column)
+                    || !(column.get("numeric") instanceof Map<?, ?> numeric)) return;
+            for (String operation : List.of("sum", "min", "max")) {
+                facts.add("Snapshot field " + field + " " + operation + " = " + numeric.get(operation));
+            }
+        });
+        return List.copyOf(facts);
     }
 
     private static void appendCitableLines(StringBuilder excerpt, String text) {

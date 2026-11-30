@@ -111,7 +111,11 @@ class NativeAnalysisBridgeTest {
         var citations = json.valueToTree(result.get("runtimeSnapshotCitations"));
         assertThat(citations.size()).isEqualTo(1);
         assertThat(citations.path(0).path("citation").asText()).isEqualTo(citation);
-        assertThat(citations.path(0).path("content").asText().length()).isLessThanOrEqualTo(8192);
+        assertThat(citations.path(0).path("content").asText()).contains(
+            "Snapshot row count = 10000", "Snapshot field n sum = 49995000");
+        assertThat(manifest.path("datasets").get(0).path("verifiedSnapshotFacts").toString())
+            .contains("Snapshot field n sum = 49995000");
+        assertThat(citations.path(0).path("content").asText().length()).isLessThan(9000);
         assertThat(manifest.path("datasets").get(0).path("rowCount").asLong()).isEqualTo(10_000);
         assertThat(manifest.path("datasets").get(0).path("countAssurance").asText()).isEqualTo("VERIFIED_TOTAL");
         assertThat(manifest.path("datasets").get(0).path("observedFields").toString()).isEqualTo("[\"lateField\",\"n\"]");

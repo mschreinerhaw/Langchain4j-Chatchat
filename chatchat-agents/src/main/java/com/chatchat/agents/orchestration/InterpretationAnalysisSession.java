@@ -289,7 +289,16 @@ final class InterpretationAnalysisSession {
     }
 
     Phase initialAnalysis() {
-        if (DiscoveryEvidencePolicy.enabled(runtimeAttributes)) {
+        boolean reportFromToolResult = com.chatchat.common.runtime.coding.VisualReportMode.active(runtimeAttributes)
+                && firstResult != null && firstResult.steps().stream().anyMatch(step ->
+                    step.success() && step.toolName() != null && !step.toolName().isBlank());
+        if (reportFromToolResult) {
+            // A report requested for tool results uses the same frozen evidence
+            // transport as data analysis, even when the workflow starts as an action.
+            runtimeAttributes = new java.util.LinkedHashMap<>(runtimeAttributes);
+            runtimeAttributes.put("analysisExecutionMode", "CODING_OWNED_DATA_ANALYSIS");
+        }
+        if (DiscoveryEvidencePolicy.enabled(runtimeAttributes) && !reportFromToolResult) {
             metadata.put("interpretationPlanRewriteCount", 0);
             metadata.put("interpretationPlanMaxRewriteTimes", 0);
             metadata.put("refinementStopReason", "supplemental_discovery_complete");

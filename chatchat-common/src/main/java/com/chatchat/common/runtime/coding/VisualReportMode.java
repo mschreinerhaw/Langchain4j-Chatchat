@@ -13,7 +13,8 @@ public final class VisualReportMode {
     }
     public static boolean active(Map<String,?> attributes){return "visual".equals(read(attributes));}
     public static boolean analysisRequested(Map<String,?> attributes){return active(attributes)
-        && ("DATA_ANALYSIS".equals(attributes.get("taskType"))||"DATA_ANALYSIS".equals(attributes.get("workflowFamily")));}
+        && ("DATA_ANALYSIS".equals(attributes.get("taskType"))||"DATA_ANALYSIS".equals(attributes.get("workflowFamily"))
+            ||"CODING_OWNED_DATA_ANALYSIS".equals(attributes.get("analysisExecutionMode")));}
     public static final String SCHEMA="python_visual_report.v1";
     public static String instruction(Map<String,?> attributes){return INSTRUCTION+ReportPresentation.instruction(attributes);}
     public static final String INSTRUCTION="""

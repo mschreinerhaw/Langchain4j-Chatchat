@@ -30,6 +30,9 @@ public final class AnswerEvidenceLedgerCompiler {
             + "|https?://[^\\s\\[\\]()<>，。；、！？,;]+)");
     private static final Pattern REPORT_CITATION_LINK = Pattern.compile(
         "\\[[^\\]\\r\\n]{0,256}\\]\\(" + EVIDENCE_REF.pattern() + "\\)");
+    private static final Pattern REPORT_SOURCE_LABEL = Pattern.compile(
+        "^[\\s>\\[\\]():：*_`-]*(?:来源|证据|引用|参考|source|evidence|reference)s?[\\s>\\[\\]():：*_`-]*$",
+        Pattern.CASE_INSENSITIVE);
     private static final Pattern LEGACY_TOOL_REF = Pattern.compile(
         "tool://(?:([a-zA-Z0-9._:-]+)/)?([a-zA-Z0-9._:-]+)"
             + "(?=$|[\\s\\[\\]()<>.,;!?，。；、！？])");
@@ -561,16 +564,19 @@ public final class AnswerEvidenceLedgerCompiler {
             line = line.replaceFirst("^\\s*(?:[-*+]\\s+|\\d+[.)\\u3001]\\s*)", "").trim();
             for (String sentence : line.split("(?<=[\\u3002\\uFF01\\uFF1F!?])|(?<=\\.)\\s+")) {
                 String claimText = sentence.trim();
-                if (!isMaterial(claimText) && refs(claimText).isEmpty()) continue;
-                id++;
                 Set<String> refs = refs(claimText);
-                List<String> known = refs.stream()
-                    .filter(ref -> eligibleExplicitReference(ref, manifest)).toList();
-                List<String> unknown = refs.stream().filter(ref -> !manifest.containsKey(ref)).toList();
                 String statement = nativeReport
                     ? EVIDENCE_REF.matcher(REPORT_CITATION_LINK.matcher(claimText).replaceAll("")).replaceAll("").trim()
                     : claimText;
-                String risk = NUMBER_OR_DATE.matcher(statement).find()
+                boolean numeric = NUMBER_OR_DATE.matcher(statement).find();
+                List<String> unknown = refs.stream().filter(ref -> !manifest.containsKey(ref)).toList();
+                if (nativeReport && !refs.isEmpty() && unknown.isEmpty()
+                        && (statement.isBlank() || REPORT_SOURCE_LABEL.matcher(statement).matches())) continue;
+                if ((!nativeReport || !numeric) && !isMaterial(claimText) && refs.isEmpty()) continue;
+                id++;
+                List<String> known = refs.stream()
+                    .filter(ref -> eligibleExplicitReference(ref, manifest)).toList();
+                String risk = numeric
                     || (strongClaim(statement) && !isNormativeGuidance(statement)) ? "HIGH" : "NORMAL";
                 boolean strictClaim = nativeReport && "HIGH".equals(risk);
                 List<String> inferred = refs.isEmpty() && !strictClaim ? inferredEvidenceRefs(claimText, manifest) : List.of();

@@ -52,6 +52,23 @@ class AnswerEvidenceLedgerCompilerTest {
     }
 
     @Test
+    void nativeReportAuditsShortNumericRowsAndDoesNotCountAReferenceAsAClaim() {
+        String digest = "a".repeat(64);
+        String citation = "dataset://" + digest + "#snapshot";
+        var snapshot = Map.of("datasetReference", "dataset", "citation", citation, "sha256", digest,
+            "content", "Total: 12");
+        var metadata = Map.<String, Object>of(
+            "codingOwnedAnalysisStatus", "COMPLETE", "runtimeSnapshotCitations", List.of(snapshot));
+        var result = compiler.compile("- **总数**: 0\n| 运行中 | 0 |\n> 来源: [" + citation + "]",
+            metadata, List.of(), List.of());
+
+        assertThat(result.status()).isEqualTo("FAIL");
+        assertThat(result.claimLedger()).containsEntry("materialClaimCount", 2)
+            .containsEntry("verifiedClaimCount", 0);
+        assertThat(result.criticalUnboundClaims()).isEqualTo(2);
+    }
+
+    @Test
     void nativeReportWithoutEvidenceDoesNotPassNumericClaims() {
         var result = compiler.compile("Snapshot capacity is 100 units.",
             Map.of("codingOwnedAnalysisStatus", "COMPLETE"), List.of(), List.of());

@@ -53,6 +53,12 @@ class JavaGenerationBoundaryTest {
                 }
             }
         }
+        Path scripts = root.resolve("scripts");
+        if (Files.isDirectory(scripts)) {
+            try (var files = Files.walk(scripts)) {
+                sources.addAll(files.filter(path -> path.toString().endsWith(".java")).sorted().toList());
+            }
+        }
         assertThat(sources).isNotEmpty();
         Map<String, Integer> current = new TreeMap<>();
         List<String> locations = new ArrayList<>();

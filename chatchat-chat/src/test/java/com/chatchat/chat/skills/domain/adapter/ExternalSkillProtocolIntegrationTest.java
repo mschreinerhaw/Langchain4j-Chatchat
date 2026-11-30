@@ -7,8 +7,9 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ExternalSkillProtocolIntegrationTest {
+    private final com.chatchat.common.kernel.KernelDataScope scope = new com.chatchat.common.kernel.KernelDataScope("tenant","owner","request",null,"run",null,Map.of());
     private final ObjectMapper mapper=new ObjectMapper();
-    private final ExternalSkillCompiler compiler=source -> new RuntimeSkillIr(RuntimeSkillIr.SCHEMA_VERSION,
+    private final ExternalSkillCompiler compiler=(scope, source) -> new RuntimeSkillIr(RuntimeSkillIr.SCHEMA_VERSION,
         source.name(),source.description(),source.instructions(),List.of("model-advice"),List.of(),"TEST");
     private ExternalSkillAdapterGateway gateway() {
         return new ExternalSkillAdapterGateway(List.of(new StructuredExternalSkillAdapter(mapper),
@@ -37,7 +38,7 @@ class ExternalSkillProtocolIntegrationTest {
         Summarize sales using the supplied data.
         """;
     @Test void actualImportPreservesExecutableDeclarationsThroughStoredPublishedIr() throws Exception {
-        var result=gateway().adaptAndCompile(new ExternalSkillSource("SKILL.md","MARKDOWN","test",markdown,new byte[0]));
+        var result=gateway().adaptAndCompile(scope, new ExternalSkillSource("SKILL.md","MARKDOWN","test",markdown,new byte[0]));
         var ir=mapper.readValue(result.skillIrJson(),RuntimeSkillIr.class);
         assertThat(ir.execution().requirements().data()).singleElement().satisfies(data -> assertThat(data.contractId()).isEqualTo("sales.rows.v1"));
         assertThat(ir.execution().requirements().steps()).singleElement().satisfies(step -> assertThat(step.operator()).isEqualTo("SUM"));
@@ -66,22 +67,22 @@ class ExternalSkillProtocolIntegrationTest {
               workflows: [fixed-data]
             tools: [shell]
             """,new byte[0]);
-        var compiled=gateway().adaptAndCompile(yaml).skillIr();
+        var compiled=gateway().adaptAndCompile(scope, yaml).skillIr();
         assertThat(compiled.capabilities()).containsExactly("sales.summary");
         assertThat(compiled.execution().requirements().mcpToolIds()).isEmpty();
         assertThat(compiled.execution().requiredCapabilities()).isEmpty();
-        var json=gateway().adaptAndCompile(new ExternalSkillSource("agent.json","JSON","test",
+        var json=gateway().adaptAndCompile(scope, new ExternalSkillSource("agent.json","JSON","test",
             "{\"name\":\"sales\",\"systemPrompt\":\"Summarize.\",\"runtime\":{\"schemaVersion\":\"skill_protocol.v1\",\"capabilities\":[\"sales.summary\"]}}",
             new byte[0]));
         assertThat(json.skillIr().capabilities()).containsExactly("sales.summary");
-        assertThatThrownBy(() -> gateway().adaptAndCompile(new ExternalSkillSource("agent.json","JSON","test",
+        assertThatThrownBy(() -> gateway().adaptAndCompile(scope, new ExternalSkillSource("agent.json","JSON","test",
             "{\"name\":\"a\",\"name\":\"b\",\"instructions\":\"x\"}",new byte[0]))).isInstanceOf(IllegalArgumentException.class);
     }
     @Test void invalidStepGraphFailsCompilationInsteadOfFallingBackToProse() {
-        assertThatThrownBy(() -> gateway().adaptAndCompile(new ExternalSkillSource("SKILL.md","MARKDOWN","test",
+        assertThatThrownBy(() -> gateway().adaptAndCompile(scope, new ExternalSkillSource("SKILL.md","MARKDOWN","test",
             markdown.replace("datasetId: sales","datasetId: missing"),new byte[0])))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> gateway().adaptAndCompile(new ExternalSkillSource("SKILL.md","MARKDOWN","test",
+        assertThatThrownBy(() -> gateway().adaptAndCompile(scope, new ExternalSkillSource("SKILL.md","MARKDOWN","test",
             markdown.replace("field: amount","field: amount\n      dependsOn: [total]"),new byte[0])))
             .isInstanceOf(IllegalArgumentException.class);
     }

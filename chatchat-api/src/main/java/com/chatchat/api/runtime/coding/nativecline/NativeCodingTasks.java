@@ -64,7 +64,8 @@ public final class NativeCodingTasks {
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
         var budget=new CodingTaskContract.Budget("native-budget:"+task, CodingTaskContract.Budget.USER_MANAGED_DEADLINE,
-            -1,-1,-1,-1,"unlimited","USD",-1,3L*1024*1024*1024,64L*1024*1024);
+            -1,-1,-1,Boolean.TRUE.equals(runtimeContext.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))?0:-1,
+            "unlimited","USD",-1,3L*1024*1024*1024,64L*1024*1024);
         var contract=capture.capture(scope,task,original,instruction,selected,budget,Map.of("profile","artifact-integrity-v1"),deliverables,schema,runtimeContext);
         if(analysis&&basicReports!=null&&adapter.activeIdentity(scope)){
             try{basicReports.prepare(contract);}

@@ -45,12 +45,12 @@ public class DomainSkillController {
     @PostMapping("/{id}/compile")
     public ApiResponse<?> compile(@PathVariable("id") String id, @RequestBody Map<String, Object> protocol,
                                   HttpServletRequest request) {
-        return call(() -> { Scope scope = scope(request); requireAdmin(scope); return service.compileProtocol(scope.tenantId(), id, protocol); });
+        return call(() -> { Scope scope = scope(request); requireAdmin(scope); return service.compileProtocol(scope.tenantId(), scope.ownerId(), id, protocol); });
     }
 
     @PostMapping("/{id}/recompile")
     public ApiResponse<?> recompile(@PathVariable("id") String id, HttpServletRequest request) {
-        return call(() -> { Scope scope = scope(request); requireAdmin(scope); return service.recompileProtocol(scope.tenantId(), id); });
+        return call(() -> { Scope scope = scope(request); requireAdmin(scope); return service.recompileProtocol(scope.tenantId(), scope.ownerId(), id); });
     }
 
     @GetMapping

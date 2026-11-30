@@ -1,5 +1,6 @@
 package com.chatchat.chat.skills.domain.adapter;
 
+import com.chatchat.common.kernel.KernelDataScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
@@ -29,14 +30,14 @@ public final class ExternalSkillAdapterGateway {
             .orElseThrow(() -> new IllegalArgumentException("No adapter supports this external skill format")).adapt(source);
     }
 
-    public ExternalSkillCompilation adaptAndCompile(ExternalSkillSource source) {
+    public ExternalSkillCompilation adaptAndCompile(KernelDataScope scope, ExternalSkillSource source) {
         ExternalSkillAdapter adapter = adapters.stream().filter(candidate -> candidate.supports(source)).findFirst()
             .orElseThrow(() -> new IllegalArgumentException("No adapter supports this external skill format"));
         AdaptedExternalSkill document = adapter.adapt(source);
         if (compiler == null) {
             throw new IllegalStateException("CLINE_EXTERNAL_SKILL_COMPILATION_REQUIRED");
         }
-        RuntimeSkillIr skillIr = new ExternalSkillProtocolConverter(objectMapper).convert(document, compiler.compile(document));
+        RuntimeSkillIr skillIr = new ExternalSkillProtocolConverter(objectMapper).convert(document, compiler.compile(scope, document));
         try {
             byte[] original = source.originalArtifact();
             byte[] artifact = original.length == 0

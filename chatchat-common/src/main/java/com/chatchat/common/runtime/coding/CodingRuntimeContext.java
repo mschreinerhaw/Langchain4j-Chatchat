@@ -9,6 +9,7 @@ public final class CodingRuntimeContext {
     public static final String NATIVE_TASK_KIND = "nativeTaskKind";
     public static final String DATA_ANALYSIS = "DATA_ANALYSIS";
     public static final String DELIVERY_RULES = "nativeDeliveryRules";
+    public static final String SOURCE_ONLY_WORKSPACE = "sourceOnlyWorkspace";
 
     public static boolean isInterpretationPlanning(Map<String,Object> context) {
         return context != null && INTERPRETATION_PLANNING.equals(context.get(NATIVE_TASK_KIND));
@@ -27,7 +28,11 @@ public final class CodingRuntimeContext {
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, DELIVERY_RULES, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
+        if (value.containsKey(SOURCE_ONLY_WORKSPACE)) {
+            CodingProtocol.require(Boolean.TRUE.equals(value.get(SOURCE_ONLY_WORKSPACE))
+                && "GENERIC".equals(value.get(NATIVE_TASK_KIND)), "Invalid offline source workspace");
+        }
         if(value.containsKey(NATIVE_TASK_KIND)) {
             CodingProtocol.require(value.get(NATIVE_TASK_KIND) instanceof String kind&&Set.of(DATA_ANALYSIS,"GENERIC",INTERPRETATION_PLANNING).contains(kind),
                 "Unknown Native task kind");

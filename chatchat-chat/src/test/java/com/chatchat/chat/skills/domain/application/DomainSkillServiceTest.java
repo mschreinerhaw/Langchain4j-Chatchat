@@ -138,8 +138,8 @@ class DomainSkillServiceTest {
         when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(packageReader.latestCompilation("tenant-a", "compiled"))
             .thenReturn(Optional.of(new DomainSkillPackageReader.CompilationView("compile-v1", previous)));
-        when(gateway.adaptAndCompile(any())).thenAnswer(invocation -> {
-            var source = (com.chatchat.chat.skills.domain.adapter.ExternalSkillSource) invocation.getArgument(0);
+        when(gateway.adaptAndCompile(any(), any())).thenAnswer(invocation -> {
+            var source = (com.chatchat.chat.skills.domain.adapter.ExternalSkillSource) invocation.getArgument(1);
             assertThat(source.content()).contains(
                 "# Changed\\n\\nUse the latest instructions.",
                 "\"capabilities\":[\"sales.summary\"]");
@@ -152,7 +152,7 @@ class DomainSkillServiceTest {
             mock(McpLicenseEntitlementPort.class), mock(DomainSkillIndexService.class),
             mock(DomainSkillRemoteImporter.class), gateway, artifactStore, packageReader);
 
-        DomainSkillEntity result = service.recompileProtocol("tenant-a", "compiled");
+        DomainSkillEntity result = service.recompileProtocol("tenant-a", "user-a", "compiled");
         assertThat(result.getCompilationStatus()).isEqualTo("SUCCEEDED");
         assertThat(result.getCompilationError()).isNull();
 
@@ -344,7 +344,7 @@ class DomainSkillServiceTest {
             List.of("必须核验数据来源"), "MODEL");
         ExternalSkillCompilation compilation = new ExternalSkillCompilation(ir, "raw".getBytes(StandardCharsets.UTF_8),
             "hash", "{}", "{}", "SKILL.md");
-        when(gateway.adaptAndCompile(any())).thenReturn(compilation);
+        when(gateway.adaptAndCompile(any(), any())).thenReturn(compilation);
         byte[] content = "---\nname: upstream\nallowed-tools: [anything]\n---\n# Raw"
             .getBytes(StandardCharsets.UTF_8);
         DomainSkillService service = new DomainSkillService(repository,
@@ -358,7 +358,7 @@ class DomainSkillServiceTest {
         assertThat(imported.getName()).isEqualTo("compiled-skill");
         assertThat(imported.getDescription()).isEqualTo("平台归一化说明");
         assertThat(imported.getMarkdownContent()).isEqualTo("# Compiled\n\n只使用 Runtime 已授权的数据与工具。");
-        verify(gateway).adaptAndCompile(argThat(source ->
+        verify(gateway).adaptAndCompile(any(), argThat(source ->
             "SKILL.md".equals(source.fileName())
                 && "MARKDOWN".equals(source.sourceType())
                 && source.content().contains("allowed-tools")));
@@ -570,7 +570,7 @@ class DomainSkillServiceTest {
         return reader;
     }
     private ExternalSkillAdapterGateway externalSkillGateway() {
-        return new ExternalSkillAdapterGateway(List.of(new SkillMdExternalSkillAdapter(new SkillFormatDetector())), skill ->
+        return new ExternalSkillAdapterGateway(List.of(new SkillMdExternalSkillAdapter(new SkillFormatDetector())), (scope, skill) ->
             new RuntimeSkillIr(RuntimeSkillIr.SCHEMA_VERSION, skill.name(), skill.description(),
                 skill.instructions(), List.of(), List.of(), "TEST_DETERMINISTIC"), new ObjectMapper());
     }

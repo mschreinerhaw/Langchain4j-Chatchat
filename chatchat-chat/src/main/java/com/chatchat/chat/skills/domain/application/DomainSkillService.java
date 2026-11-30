@@ -1,5 +1,7 @@
 package com.chatchat.chat.skills.domain.application;
 
+import com.chatchat.common.kernel.KernelDataScope;
+
 import static com.chatchat.chat.skills.domain.source.DomainSkillImportPolicy.MAX_UPLOAD_BYTES;
 
 import com.chatchat.common.mcp.license.McpLicenseEntitlementPort;
@@ -304,23 +306,23 @@ public class DomainSkillService implements DomainSkillRuntimePort, SkillSource {
     }
 
     @Transactional
-    public DomainSkillEntity compileProtocol(String tenantId, String id, Map<String, Object> protocol) {
+    public DomainSkillEntity compileProtocol(String tenantId, String actorId, String id, Map<String, Object> protocol) {
         DomainSkillEntity skill = owned(id, tenantId);
         requireCompilationEnabled(skill);
-        if(skill.isNativeSkill()) { compileNative(skill); return repository.save(skill); }
+        if(skill.isNativeSkill()) { compileNative(skill, actorId); return repository.save(skill); }
         Map<String, Object> document = new LinkedHashMap<>();
         document.put("name", skill.getName());
         document.put("description", text(skill.getDescription()));
         document.put("instructions", skill.getMarkdownContent());
         document.put("runtime", protocol == null ? Map.of() : protocol);
-        return compileProtocolDocument(tenantId, skill, document);
+        return compileProtocolDocument(tenantId, actorId, skill, document);
     }
 
     @Transactional
-    public DomainSkillEntity recompileProtocol(String tenantId, String id) {
+    public DomainSkillEntity recompileProtocol(String tenantId, String actorId, String id) {
         DomainSkillEntity skill = owned(id, tenantId);
         requireCompilationEnabled(skill);
-        if(skill.isNativeSkill()) { compileNative(skill); return repository.save(skill); }
+        if(skill.isNativeSkill()) { compileNative(skill, actorId); return repository.save(skill); }
         RuntimeSkillIr previous = packageReader.latestCompilation(tenantId, id)
             .orElseThrow(() -> new IllegalArgumentException(
                 "SKILL_PROTOCOL_UNAVAILABLE: 当前技能没有可重新编译的协议"))
@@ -346,14 +348,14 @@ public class DomainSkillService implements DomainSkillRuntimePort, SkillSource {
         document.put("instructions", skill.getMarkdownContent());
         document.put("requirements", declaredRequirements);
         document.put("runtime", runtime);
-        return compileProtocolDocument(tenantId, skill, document);
+        return compileProtocolDocument(tenantId, actorId, skill, document);
     }
 
-    private DomainSkillEntity compileProtocolDocument(String tenantId, DomainSkillEntity skill,
+    private DomainSkillEntity compileProtocolDocument(String tenantId, String actorId, DomainSkillEntity skill,
                                                        Map<String, Object> document) {
         try {
             String json = PROTOCOL_MAPPER.writeValueAsString(document);
-            var result = externalSkillGateway.adaptAndCompile(new ExternalSkillSource("skill.json", "JSON",
+            var result = externalSkillGateway.adaptAndCompile(compilationScope(tenantId, actorId), new ExternalSkillSource("skill.json", "JSON",
                 "editor:" + skill.getId(), json, json.getBytes(StandardCharsets.UTF_8)));
             artifactStore.store(tenantId, skill.getId(), "JSON", "skill.json", result);
             skill.setMarkdownContent(result.skillIr().markdownInstructions());
@@ -519,10 +521,10 @@ public class DomainSkillService implements DomainSkillRuntimePort, SkillSource {
         if(request.runtimeCompilationEnabled()!=null) skill.setRuntimeCompilationEnabled(request.runtimeCompilationEnabled());
         skill.setMarkdownContent(skill.isNativeSkill()?request.markdownContent():markdown.trim());
         if(!skill.participatesInRuntimeCompilation()) skill.setCompilationStatus("DISABLED");
-        else if(skill.isNativeSkill() && !wasEnabled) compileNative(skill);
+        else if(skill.isNativeSkill() && !wasEnabled) compileNative(skill, ownerId);
         else if(!skill.isNativeSkill() && Boolean.TRUE.equals(request.runtimeCompilationEnabled()) && (newSkill || !wasEnabled)) {
             if(newSkill) skill.setId(UUID.randomUUID().toString());
-            skill=repository.save(skill); compileSystemContent(skill);
+            skill=repository.save(skill); compileSystemContent(skill, ownerId);
         }
         ensureCategory(tenantId, category);
         DomainSkillEntity saved = repository.saveAndFlush(skill);
@@ -737,7 +739,7 @@ public class DomainSkillService implements DomainSkillRuntimePort, SkillSource {
             return importUncompiled(tenantId,ownerId,bytes,fileName,name,category,description,sourceType,markdown,null);
         externalSkillGateway.validateSource(new ExternalSkillSource(fileName,sourceType,sourceReference,markdown,bytes));
         ExternalSkillCompilation compilation;
-        try { compilation = externalSkillGateway.adaptAndCompile(new ExternalSkillSource(
+        try { compilation = externalSkillGateway.adaptAndCompile(compilationScope(tenantId, ownerId), new ExternalSkillSource(
             fileName, sourceType, sourceReference, markdown, bytes)); }
         catch(RuntimeException failure) {
             return importUncompiled(tenantId,ownerId,bytes,fileName,name,category,description,sourceType,markdown,failure);
@@ -784,7 +786,7 @@ public class DomainSkillService implements DomainSkillRuntimePort, SkillSource {
             skill.setNativeSourceId(artifactStore.storeOriginal(tenantId,skill.getId(),skill.getSourceType(),fileName,
                 reference,bytes,skill.getNativeMetadataJson()));
             ensureCategory(tenantId,skill.getCategory());
-            if(skill.participatesInRuntimeCompilation()) compileNative(skill);
+            if(skill.participatesInRuntimeCompilation()) compileNative(skill, ownerId);
             return repository.save(skill);
         } catch(java.io.IOException invalid) { throw new IllegalArgumentException("Invalid Skill metadata",invalid); }
     }
@@ -804,10 +806,16 @@ public class DomainSkillService implements DomainSkillRuntimePort, SkillSource {
     private void requireCompilationEnabled(DomainSkillEntity skill) {
         if(!skill.participatesInRuntimeCompilation()) throw new IllegalArgumentException("Runtime OS system compilation is disabled for this Skill");
     }
-    private void compileSystemContent(DomainSkillEntity skill) {
+    private KernelDataScope compilationScope(String tenantId, String actorId) {
+        String runId = "skill-compilation-" + UUID.randomUUID();
+        return new KernelDataScope(required(tenantId, "Skill tenant is required"),
+            required(actorId, "Skill compiler identity is required"), runId, null, runId, null, Map.of());
+    }
+
+    private void compileSystemContent(DomainSkillEntity skill, String actorId) {
         try {
             String content=skill.getMarkdownContent();
-            var result=externalSkillGateway.adaptAndCompile(new ExternalSkillSource("SKILL.md","MARKDOWN","editor:"+skill.getId(),
+            var result=externalSkillGateway.adaptAndCompile(compilationScope(skill.getTenantId(), actorId), new ExternalSkillSource("SKILL.md","MARKDOWN","editor:"+skill.getId(),
                 content,content.getBytes(StandardCharsets.UTF_8)));
             artifactStore.store(skill.getTenantId(),skill.getId(),"MARKDOWN","SKILL.md",result);
             skill.setCompilationStatus("SUCCEEDED"); skill.setCompilationError(null); skill.setPublicationDirty(true);
@@ -821,12 +829,12 @@ public class DomainSkillService implements DomainSkillRuntimePort, SkillSource {
         return packageReader.latestCompilation(skill.getTenantId(),skill.getId())
             .filter(c -> Objects.equals(c.id(),skill.getPublishedCompilationId())).map(c -> c.protocol().markdownInstructions()).orElse("");
     }
-    private void compileNative(DomainSkillEntity skill) {
+    private void compileNative(DomainSkillEntity skill, String actorId) {
         requireCompilationEnabled(skill);
         var pack=packageReader.nativePackage(skill.getTenantId(),skill.getId(),skill.getNativeSourceId());
         try {
             var original=pack.markdown().getBytes(StandardCharsets.UTF_8);
-            var compiled=externalSkillGateway.adaptAndCompile(new ExternalSkillSource("SKILL.md","MARKDOWN",
+            var compiled=externalSkillGateway.adaptAndCompile(compilationScope(skill.getTenantId(), actorId), new ExternalSkillSource("SKILL.md","MARKDOWN",
                 "original:"+skill.getNativeSourceId(),pack.markdown(),original));
             artifactStore.store(skill.getTenantId(),skill.getId(),"NATIVE_COMPILATION_INPUT","SKILL.md",compiled);
             skill.setCompilationStatus("SUCCEEDED"); skill.setCompilationError(null); skill.setPublicationDirty(true);

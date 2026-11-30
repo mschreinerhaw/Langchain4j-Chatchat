@@ -76,6 +76,7 @@ public final class NativeSiloTaskService {
         identity.require(scope,CodingTaskAccess.Action.READ);
         boolean workspaceReview=!studio.isEmpty();
         boolean planning=CodingRuntimeContext.isInterpretationPlanning(capabilities);
+        boolean sourceOnly=Boolean.TRUE.equals(capabilities.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE));
         if (planning && (workspaceReview || !Set.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingReasoning.CONTEXT_KEY)
                     .containsAll(capabilities.keySet()) || originalFileIds.size()!=1
                 || !List.of("RESULT").equals(artifactTypes) || !resultSchema.isEmpty()
@@ -84,7 +85,11 @@ public final class NativeSiloTaskService {
                     : budget.maxModelCalls()!=-1 || budget.maxModelTokens()!=-1)
                 || budget.maxCodeExecutions()!=0 || budget.maxOutputBytes()<1))
             throw new IllegalArgumentException("Native planning requires one frozen input and a bounded plan-only task");
-        boolean workspaceOnly=workspaceReview||planning;
+        boolean workspaceOnly=workspaceReview||planning||sourceOnly;
+        if(sourceOnly&&(workspaceReview||planning||budget==null||budget.maxCodeExecutions()!=0
+                ||!List.of("RESULT").equals(artifactTypes)
+                ||!Set.of(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE,CodingRuntimeContext.NATIVE_TASK_KIND).containsAll(capabilities.keySet())))
+            throw new IllegalArgumentException("An offline source workspace can only deliver a result");
         if(workspaceReview&&(budget==null||budget.maxCodeExecutions()!=0
                 ||!budget.hasDeadline()&&(budget.maxModelCalls()!=-1||budget.maxModelTokens()!=-1)
                 ||!artifactTypes.equals(List.of("RESULT"))))
@@ -116,6 +121,7 @@ public final class NativeSiloTaskService {
                     ||!Objects.equals(com.chatchat.common.runtime.coding.CodingReasoning.submittedFromContext(contract.runtimeContext()),
                         com.chatchat.common.runtime.coding.CodingReasoning.submittedFromContext(capabilities))
                     ||!studio.equals(input.getOrDefault("studio",Map.of()))
+                    ||sourceOnly!=Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))
                     ||!Objects.equals(capabilities.get("publishedTemplate"),contract.runtimeContext().get("publishedTemplate"))
                     ||contract.runtimeContext().containsKey(CodingRuntimeContext.NATIVE_TASK_KIND)
                         &&(!Objects.equals(contract.runtimeContext().get(CodingRuntimeContext.NATIVE_TASK_KIND),capabilities.get(CodingRuntimeContext.NATIVE_TASK_KIND))
@@ -153,7 +159,7 @@ public final class NativeSiloTaskService {
         var runtime=new LinkedHashMap<String,Object>(capabilities);runtime.put("schemaVersion","runtime_os.coding.context.v1");runtime.put("consistency","TASK_SNAPSHOT");var effectiveModel=new LinkedHashMap<String,Object>();if(runtime.get("model") instanceof Map<?,?> captured)captured.forEach((k,v)->effectiveModel.put(k.toString(),v));effectiveModel.put("selectedModel",selectedModel);runtime.put("model",effectiveModel);CodingRuntimeContext.validate(runtime);
         var tools=new ArrayList<String>(TOOLS);
         var profiles=new ArrayList<>(List.of(PROFILE));
-        if(planning) {
+        if(planning||sourceOnly) {
             tools.remove("run_commands");
             tools.add("submit_and_exit");
         }
@@ -217,6 +223,10 @@ public final class NativeSiloTaskService {
                 ||contract.authorization().allowedTools().contains("run_commands")
                 ||!contract.authorization().allowedSideEffects().equals(List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE))))
             throw new SecurityException("Studio source-only capability differs");
+        if(Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))
+                &&(contract.budget().maxCodeExecutions()!=0||contract.authorization().allowedTools().contains("run_commands")
+                ||!contract.authorization().allowedSideEffects().equals(List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE))))
+            throw new SecurityException("Offline source workspace capability differs");
         if(!state.snapshotVersion().equals(input.get("snapshotVersion"))||!state.epoch().equals(input.get("transportEpoch"))
                 ||!contract.authorization().allowedDataRefs().equals(state.inputs().stream().map(SiloCodingWorkspaceService.Input::assetId).sorted().toList()))
             throw new SecurityException("Native input versions or scope changed");

@@ -44,7 +44,7 @@ class NativeSkillCompilationControlTest {
         verifyNoInteractions(compiler); verify(store).storeOriginal(eq("tenant"),eq(s.getId()),eq("NATIVE_MARKDOWN"),eq("SKILL.md"),anyString(),eq(raw.getBytes(StandardCharsets.UTF_8)),anyString());
     }
     @Test void compilerFailureRetainsOriginalAndStillResolvesForAgentButNotJava() {
-        when(compiler.adaptAndCompile(any())).thenThrow(new IllegalArgumentException("Compiler unavailable"));
+        when(compiler.adaptAndCompile(any(), any())).thenThrow(new IllegalArgumentException("Compiler unavailable"));
         var s=imported(true); owned(s); s.setStatus("PUBLISHED");
         assertThat(s.getCompilationStatus()).isEqualTo("FAILED"); assertThat(s.getCompilationError()).contains("unavailable");
         assertThat(s.getMarkdownContent()).isEqualTo(raw);
@@ -61,8 +61,8 @@ class NativeSkillCompilationControlTest {
         var s=imported(false); owned(s); clearInvocations(store);
         service.save("tenant","admin",new DomainSkillService.SaveSkillCommand(s.getId(),"Display label","General","",raw,false));
         assertThat(s.getMarkdownContent()).isEqualTo(raw); assertThat(s.getNativeSourceId()).isEqualTo("original-id");
-        assertThatThrownBy(()->service.compileProtocol("tenant",s.getId(),Map.of())).hasMessageContaining("disabled");
-        assertThatThrownBy(()->service.recompileProtocol("tenant",s.getId())).hasMessageContaining("disabled");
+        assertThatThrownBy(()->service.compileProtocol("tenant","owner",s.getId(),Map.of())).hasMessageContaining("disabled");
+        assertThatThrownBy(()->service.recompileProtocol("tenant","owner",s.getId())).hasMessageContaining("disabled");
         assertThatThrownBy(()->service.save("tenant","admin",new DomainSkillService.SaveSkillCommand(s.getId(),"Name","General","",raw+"changed",false)))
             .hasMessageContaining("immutable");
         verifyNoInteractions(compiler); verifyNoInteractions(store);

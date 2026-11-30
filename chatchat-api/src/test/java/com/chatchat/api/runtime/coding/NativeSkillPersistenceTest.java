@@ -48,7 +48,7 @@ class NativeSkillPersistenceTest {
         assertThat(before.getCreatedAt()).isNotNull(); assertThat(before.getMarkdownContent()).isEqualTo(raw);
         var original=originals.findById(sourceId).orElseThrow();
         assertThat(original.getOriginalArtifact()).isEqualTo(raw.getBytes(StandardCharsets.UTF_8));
-        when(compiler.adaptAndCompile(any())).thenThrow(new IllegalArgumentException("Compiler offline"));
+        when(compiler.adaptAndCompile(any(), any())).thenThrow(new IllegalArgumentException("Compiler offline"));
         service.save("tenant","admin",new DomainSkillService.SaveSkillCommand(before.getId(),before.getName(),"General","",raw,true));
         skills.flush(); entityManager.clear();
         var after=skills.findById(before.getId()).orElseThrow();
@@ -66,7 +66,7 @@ class NativeSkillPersistenceTest {
         verifyNoInteractions(compiler);
     }
     @Test void newEditorCompilationFailureStillPersistsOriginalDraftAndCreationTime() {
-        when(compiler.adaptAndCompile(any())).thenThrow(new IllegalArgumentException("Compiler offline"));
+        when(compiler.adaptAndCompile(any(), any())).thenThrow(new IllegalArgumentException("Compiler offline"));
         var saved=service.save("tenant","admin",new DomainSkillService.SaveSkillCommand(null,"System draft","General","","# Original editor input",true));
         skills.flush(); entityManager.clear();
         var stored=skills.findById(saved.getId()).orElseThrow();

@@ -532,6 +532,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             +"\nKeep input/ read-only. Create delivery_manifest.json with schemaVersion coding_node_delivery_selection.v1 "
             +"and artifacts [{path:\"output/studio-proposal.json\",type:\"RESULT\"}]. Runtime validates proposed files before review. "
             +"Finish using the native completion action.";
+        if(Boolean.TRUE.equals(r.c.runtimeContext().get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE)))
+            return r.c.objective().instruction()+"\nInput is read-only. Use the Native editor, without running commands. "
+                +"Write delivery_manifest.json with schemaVersion coding_node_delivery_selection.v1 and one entry "
+                +"in artifacts with its relative path and type RESULT. Use submit_and_exit to complete the task.";
         var frozen=inputs.requireAuthorized(r.c);var ws=workspace.get(r.c.scope(),r.c.taskId());
         boolean hostSelection=hostSelectsAnalysisFiles(r);
         if(hostSelection)return analysisInstruction(r.c,frozen);

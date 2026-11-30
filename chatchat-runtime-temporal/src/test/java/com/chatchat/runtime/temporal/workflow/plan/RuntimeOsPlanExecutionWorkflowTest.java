@@ -20,6 +20,7 @@ import com.chatchat.runtime.temporal.contract.plan.TemporalPlanExecutionCommand;
 import com.chatchat.runtime.temporal.contract.tool.TemporalToolActivityCommand;
 import com.chatchat.runtime.temporal.contract.tool.TemporalToolExecutionSnapshot;
 import com.chatchat.runtime.temporal.workflow.tool.RuntimeOsToolExecutionWorkflow;
+import io.temporal.client.WorkflowFailedException;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.testing.WorkflowReplayer;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RuntimeOsPlanExecutionWorkflowTest {
 
@@ -62,6 +64,33 @@ class RuntimeOsPlanExecutionWorkflowTest {
                 id + "::step::1::decision::0::invocation::1",
                 id + "::step::1::decision::0::invocation::2");
             WorkflowReplayer.replayWorkflowExecution(history, RuntimeOsPlanExecutionWorkflowImpl.class);
+        }
+    }
+
+    @Test
+    void repeatedInvocationKeyStopsBeforeASecondToolChildIsStarted() {
+        try (var environment = TestWorkflowEnvironment.newInstance()) {
+            var worker = environment.newWorker("duplicate-tool-test");
+            worker.registerWorkflowImplementationTypes(RuntimeOsPlanExecutionWorkflowImpl.class, ToolWorkflow.class);
+            worker.registerActivitiesImplementations(new Stages(true));
+            environment.start();
+
+            String id = "duplicate-tool-key";
+            var workflow = environment.getWorkflowClient().newWorkflowStub(RuntimeOsPlanExecutionWorkflow.class,
+                WorkflowOptions.newBuilder().setTaskQueue("duplicate-tool-test").setWorkflowId(id).build());
+            var step = new InterpretationPlan.Step(1, "mcp_tool", "query", Map.of(), List.of(), null, null);
+            var plan = new InterpretationPlan("1.0", null, null, new InterpretationPlan.Plan(List.of(step)),
+                new InterpretationPlan.ExecutionPolicy(1, false, List.of("query"), List.of(), null), null);
+            var state = new PlanExecutionContinuation(null, "duplicate-session", plan, List.of(1),
+                List.of(), List.of(), List.of(), 0, Map.of());
+
+            assertThatThrownBy(() -> workflow.execute(new TemporalPlanExecutionCommand(null, state, 20, 15, true)))
+                .isInstanceOf(WorkflowFailedException.class)
+                .hasRootCauseInstanceOf(io.temporal.failure.ApplicationFailure.class)
+                .satisfies(failure -> assertThat(failure.getCause().getMessage())
+                    .contains("Prepared step repeated an already dispatched invocation"));
+            assertThat(environment.getWorkflowClient().fetchHistory(id).getHistory().getEventsList().stream()
+                .filter(event -> event.hasStartChildWorkflowExecutionInitiatedEventAttributes())).hasSize(1);
         }
     }
 
@@ -150,6 +179,16 @@ class RuntimeOsPlanExecutionWorkflowTest {
     }
 
     public static final class Stages implements RuntimeOsPlanStageActivity {
+        private final boolean repeatInvocation;
+
+        Stages() {
+            this(false);
+        }
+
+        Stages(boolean repeatInvocation) {
+            this.repeatInvocation = repeatInvocation;
+        }
+
         private final AgentPlanPhaseActivityCoordinator coordinator =
             new AgentPlanPhaseActivityCoordinator(null, null, null, null);
 
@@ -165,7 +204,7 @@ class RuntimeOsPlanExecutionWorkflowTest {
 
         @Override
         public PreparedPlanStep finalizeStep(PlanStepFinalizationCommand command) {
-            if (command.receipts().size() == 1) return invocation(2);
+            if (command.receipts().size() == 1) return invocation(repeatInvocation ? 1 : 2);
             assertThat(command.receipts()).extracting(receipt -> receipt.execution().audit().get("receipt"))
                 .containsExactly("key-1", "key-2");
             var result = new InterpretationPlanRuntime.StepExecution(

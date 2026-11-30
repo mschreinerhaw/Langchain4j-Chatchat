@@ -17,6 +17,26 @@ public final class CanonicalAssetReferenceReviewer {
         "(?iu)(?:\\b(?:compare|comparison|versus|vs|both|either|all|every|including|other)\\b|比较|对比|所有|全部|各个|每个|以及|同时|还有)");
     private CanonicalAssetReferenceReviewer() {}
 
+    /** Preserves literal spacing from the user's request before the catalog lookup. */
+    public static String preserveLiteralSpacing(String query, String assetName) {
+        if (query == null || query.length() > 32_000 || assetName == null || assetName.length() > 128
+                || assetName.isBlank() || literalReference(normalize(query), normalize(assetName))) return assetName;
+        var parts = assetName.codePoints().filter(code -> !Character.isWhitespace(code) && !Character.isSpaceChar(code))
+            .mapToObj(code -> Pattern.quote(Character.toString(code))).toList();
+        if (parts.size() < 3) return assetName;
+        var matcher = Pattern.compile(String.join("\\h*+", parts), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
+            .matcher(query);
+        String unique = null;
+        while (matcher.find()) {
+            if (matcher.start() > 0 && identifierPart(query.codePointBefore(matcher.start()))
+                    || matcher.end() < query.length() && identifierPart(query.codePointAt(matcher.end()))) continue;
+            String found = matcher.group();
+            if (unique != null && !unique.equals(found)) return assetName;
+            unique = found;
+        }
+        return unique == null ? assetName : unique;
+    }
+
     public static Optional<InterpretationPlanRuntime.StepReview> review(String userQuery, Object output) {
         String query = normalize(userQuery);
         if (query.isEmpty() || QUALIFIED_REFERENCE.matcher(query).find()

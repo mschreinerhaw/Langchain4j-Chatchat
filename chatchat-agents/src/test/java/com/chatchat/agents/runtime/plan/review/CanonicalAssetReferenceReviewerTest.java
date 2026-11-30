@@ -6,6 +6,14 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 
 class CanonicalAssetReferenceReviewerTest {
+    @Test void restoresTheUniqueLiteralSpacingWithoutTreatingPrefixesAsAssets() {
+        assertThat(CanonicalAssetReferenceReviewer.preserveLiteralSpacing("Read the \"node alpha\" status", "nodealpha"))
+            .isEqualTo("node alpha");
+        assertThat(CanonicalAssetReferenceReviewer.preserveLiteralSpacing("Read node alphabeta", "nodealpha"))
+            .isEqualTo("nodealpha");
+        assertThat(CanonicalAssetReferenceReviewer.preserveLiteralSpacing("Read node alpha and no dealpha", "nodealpha"))
+            .isEqualTo("nodealpha");
+    }
     @Test void verifiesExplicitPlanEnvironmentAndRejectsUnqualifiedAmbiguity() {
         var dev = Map.of("asset", Map.of("id", "dev", "name", "db-alpha", "environment", "DEV", "enabled", true));
         var prod = Map.of("asset", Map.of("id", "prod", "name", "db-alpha", "environment", "PROD", "enabled", true));

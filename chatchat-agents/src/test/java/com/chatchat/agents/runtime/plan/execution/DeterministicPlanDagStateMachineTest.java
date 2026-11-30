@@ -3,16 +3,20 @@ package com.chatchat.agents.runtime.plan.execution;
 import com.chatchat.agents.orchestration.planning.evolution.AgentPlanPhaseActivityCoordinator;
 import com.chatchat.agents.runtime.plan.InterpretationPlan;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
+import com.chatchat.agents.runtime.tool.ToolRuntimeService;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 class DeterministicPlanDagStateMachineTest {
 
     private final DeterministicPlanDagStateMachine machine = new DeterministicPlanDagStateMachine();
+    private final AgentPlanPhaseActivityCoordinator activity =
+        new AgentPlanPhaseActivityCoordinator(null, mock(ToolRuntimeService.class), null, null);
 
     @Test
     void computesStableReadyWavesAndDescendants() {
@@ -46,7 +50,6 @@ class DeterministicPlanDagStateMachineTest {
 
     @Test
     void temporalActivityAdmitsOnlyReadyStepsAndHonorsParallelPolicy() {
-        var activity = new AgentPlanPhaseActivityCoordinator(null, null, null, null);
         var steps = List.of(step(3, List.of(1, 2)), step(2, List.of()), step(1, List.of()));
 
         var parallel = activity.arbitrate(wave(plan(steps), List.of(1, 2, 3), List.of(), List.of(1, 2)));
@@ -70,7 +73,6 @@ class DeterministicPlanDagStateMachineTest {
 
     @Test
     void temporalActivityDoesNotSelectBothSidesOfAnExclusiveBranch() {
-        var activity = new AgentPlanPhaseActivityCoordinator(null, null, null, null);
         var graph = new InterpretationPlan.Plan(
             List.of(step(1, List.of()), step(2, List.of()), step(3, List.of(1, 2))),
             List.of(), List.of(), List.of(), null, null, List.of(),

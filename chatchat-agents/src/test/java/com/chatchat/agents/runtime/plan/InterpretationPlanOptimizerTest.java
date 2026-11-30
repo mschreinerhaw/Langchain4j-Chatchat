@@ -134,6 +134,48 @@ class InterpretationPlanOptimizerTest {
     }
 
     @Test
+    void fixedTemplateGroupPreservesExplicitAssetLookupAndItsExecutionDependency() {
+        String staged = "mcp_chatchat_mcp_server_server_capability_query";
+        String fixed = "mcp_chatchat_mcp_server_host_health_template_query";
+        String execute = "mcp_chatchat_mcp_server_linux_command_execute";
+        ToolRegistry registry = mock(ToolRegistry.class);
+        when(registry.getAllToolNames()).thenReturn(Set.of(staged, fixed, execute));
+        when(registry.getToolMetadata(staged)).thenReturn(templateDiscoveryMetadata(
+            staged, "server_capability_query", "ssh_host", null));
+        when(registry.getToolMetadata(fixed)).thenReturn(templateDiscoveryMetadata(
+            fixed, "host_health_template_query", "ssh_host", "server_capability_query"));
+        when(registry.getWorkflowRole(staged)).thenReturn(ToolWorkflowRole.TEMPLATE_DISCOVERY);
+        when(registry.getWorkflowRole(fixed)).thenReturn(ToolWorkflowRole.TEMPLATE_DISCOVERY);
+        when(registry.getWorkflowRole(execute)).thenReturn(ToolWorkflowRole.TEMPLATE_EXECUTION);
+        InterpretationPlan plan = new InterpretationPlan(
+            "1.0", new InterpretationPlan.Intent("ops", "Read host-alpha", "low"),
+            new InterpretationPlan.Context(List.of(), List.of(), List.of(), List.of()),
+            new InterpretationPlan.Plan(List.of(
+                new InterpretationPlan.Step(1, "mcp_tool", staged,
+                    Map.of("stage", "asset", "filters", Map.of("assetName", "host-alpha", "env", "DEV")),
+                    List.of(), null, null),
+                new InterpretationPlan.Step(2, "mcp_tool", fixed, Map.of(), List.of(), null, null),
+                new InterpretationPlan.Step(3, "mcp_tool", staged,
+                    Map.of("stage", "template"), List.of(1), null, null),
+                new InterpretationPlan.Step(4, "mcp_tool", execute,
+                    Map.of("executionContext", Map.of("env", "DEV")), List.of(1, 2, 3), null, null),
+                new InterpretationPlan.Step(5, "final_answer", "", Map.of(), List.of(4), null, null))),
+            new InterpretationPlan.ExecutionPolicy(5, false, List.of(staged, fixed, execute), List.of(), 30_000),
+            new InterpretationPlan.Review(
+                new InterpretationPlan.SelfCheck(0.9, 0.1, false, List.of()), List.of()));
+
+        InterpretationPlan executable = new InterpretationPlanOptimizer(registry).optimize(plan).plan();
+
+        assertThat(executable.steps()).filteredOn(step -> staged.equals(step.toolName()))
+            .singleElement().satisfies(asset -> {
+                assertThat(asset.input()).containsEntry("stage", "asset")
+                    .containsEntry("filters", Map.of("assetName", "host-alpha", "env", "DEV"));
+                assertThat(stepByTool(executable, execute).dependsOn())
+                    .contains(asset.id(), stepByTool(executable, fixed).id());
+            });
+    }
+
+    @Test
     void canonicalizesAuthoritativeParentChildWorkflowAndAddsRuntimeTemplateBinding() {
         String parent = "mcp_chatchat_mcp_server_api_service_query";
         String child = "mcp_chatchat_mcp_server_customer_service_template_query";

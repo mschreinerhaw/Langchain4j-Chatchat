@@ -1284,6 +1284,13 @@ public class InterpretationPlanOptimizer implements BuiltInPlanPassOperations {
     private boolean feedsPublishedAssetSelection(InterpretationPlan.Step asset,
                                                 List<InterpretationPlan.Step> steps) {
         if (!isAssetDiscoveryStep(asset)) return false;
+        // A fixed template group constrains which operations can run. An asset
+        // lookup with an explicit target independently establishes where they run.
+        Object filters = asset.input() == null ? null : asset.input().get("filters");
+        if (filters instanceof Map<?, ?> scope
+            && mapValue(scope, "assetName", "asset_name", "assetId", "asset_id") != null) {
+            return true;
+        }
         return steps.stream().anyMatch(template -> template != null && template.dependsOn() != null
             && template.dependsOn().contains(asset.id()) && publishedSupplyDependency(asset, template));
     }

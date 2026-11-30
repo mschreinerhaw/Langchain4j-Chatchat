@@ -2038,22 +2038,23 @@ class InterpretationPlanRuntimeTest {
         var tools = mock(ToolRuntimeService.class);
         var inventory = Map.of("schemaVersion", "asset_query_result.v1", "stage", "asset", "success", true,
             "possiblyTruncated", false, "returnedCount", 2, "assets", List.of(
-                Map.of("asset", Map.of("id", "test-id", "name", "db-alpha", "environment", "DEV", "enabled", true)),
-                Map.of("asset", Map.of("id", "other-id", "name", "db-alpha-replica", "environment", "DEV", "enabled", true))));
+                Map.of("asset", Map.of("id", "test-id", "name", "db alpha", "environment", "DEV", "enabled", true)),
+                Map.of("asset", Map.of("id", "other-id", "name", "db alpha-replica", "environment", "DEV", "enabled", true))));
         when(tools.execute(any())).thenReturn(new ToolRuntimeExecution(
             ToolOutput.success(Map.of("schemaVersion", "mcp_analysis_payload.v1", "status", "SUCCESS", "data", inventory)),
             ToolMetadata.builder().id(tool).build(), null, "success", Map.of()));
-        var plan = new InterpretationPlan("1.0", new InterpretationPlan.Intent("ops", "read db-alpha", "low"),
+        var plan = new InterpretationPlan("1.0", new InterpretationPlan.Intent("ops", "read db alpha", "low"),
             context(), new InterpretationPlan.Plan(List.of(
                 new InterpretationPlan.Step(1, "mcp_tool", tool,
-                    Map.of("filters", Map.of("assetName", "db-alpha", "env", "DEV")), List.of(), null, null),
+                    Map.of("stage", "asset", "query", "dbalpha", "filters", Map.of("assetName", "dbalpha", "env", "DEV")),
+                    List.of(), null, null),
                 new InterpretationPlan.Step(2, "final_answer", "", Map.of("answer", "done"), List.of(1), null, null))),
             new InterpretationPlan.ExecutionPolicy(2, false, List.of(tool), List.of(), 30_000), review());
         var runtime = new InterpretationPlanRuntime(tools, new InterpretationPlanValidator(), new InterpretationPlanOptimizer(registry), null,
             InterpretationPlanRuntime::requireClineToolResultSelection,
             scriptedController(List.of(List.of(1), List.of(2))));
         var result = runtime.execute(new InterpretationPlanRuntime.ExecutionRequest(plan, registry, List.of(tool),
-            "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Read db-alpha DEV")));
+            "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Read \"db alpha\" in DEV")));
 
         assertThat(result.success()).as("%s %s", result.errorMessage(), result.steps().get(0).metadata()).isTrue();
         assertThat(result.steps().get(0).metadata()).containsEntry("runtimeSelectedAssetIds", List.of("test-id"))

@@ -7856,8 +7856,8 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         sanitizeDiscoveryEnvironment(step, request, completed, input);
         filters = firstMapValue(input, "filters", "executionContext", "mcpExecutionContext");
         if (filters instanceof Map<?, ?> filterMap
-            && TOOL_PAYLOAD_NAVIGATOR.discoveryRole(input, isAssetDiscoveryTool(step.toolName())
-                ? ToolWorkflowRole.ASSET_DISCOVERY : null) == ToolWorkflowRole.ASSET_DISCOVERY) {
+            && TOOL_PAYLOAD_NAVIGATOR.discoveryRole(input, workflowRole(step.toolName(), request))
+                == ToolWorkflowRole.ASSET_DISCOVERY) {
             var scope = new LinkedHashMap<>(asStringMap(filterMap));
             String assetName = stringValue(firstMapValue(scope, "assetName", "asset_name", "name"));
             String canonical = com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer
@@ -7867,6 +7867,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 scope.remove("name");
                 scope.put("assetName", canonical);
                 input.put("filters", scope);
+                if (Objects.equals(input.get("query"), assetName)) input.put("query", canonical);
                 filters = scope;
             }
         }

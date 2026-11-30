@@ -3744,36 +3744,6 @@ class AgentOrchestratorTest {
             .isInstanceOf(com.chatchat.agents.orchestration.model.AgentDeadlineExceededException.class);
     }
 
-    @Test void qaDiscoveryAlsoUsesTheSelectedModelAndRequestBudget() {
-        var review=reviewSlowAssetCandidates(Map.of(),1000);
-        assertThat(review.metadata()).containsEntry("selectedAssetIds",List.of("b"));
-    }
-
-    private InterpretationPlanRuntime.StepReview reviewSlowAssetCandidates(Map<String,Object> attributes,long remaining) {
-        ChatModel delegate=new ChatModel() {
-            @Override public String chat(String prompt) {
-                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(30));
-                return "{\"satisfied\":true,\"selected_asset_ids\":[\"b\"]}";
-            }
-        };
-        ChatModel model=new com.chatchat.agents.orchestration.model.DeadlineAwareChatModel(delegate,()->remaining);
-        var registry=mock(ToolRegistry.class);
-        when(registry.getToolMetadata("assets")).thenReturn(ToolMetadata.builder().metadata(Map.of(
-            "workflowContract",com.chatchat.common.tool.ToolWorkflowContract.declaration(
-                com.chatchat.common.tool.ToolWorkflowRole.ASSET_DISCOVERY,"asset.v1","filters"))).build());
-        var properties=new AgentRuntimeProperties();
-        var service=new ToolRuntimeService(registry,new ObjectMapper(),toolRuntimeProperties(),List.of(),List.of());
-        try {
-            var orchestrator=new AgentOrchestrator(model,registry,service,new ObjectMapper(),new ModelsConfig(),
-                null,null,null,null,null,properties);
-            var execution=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool","assets",true,
-                Map.of("assets",List.of(Map.of("asset",Map.of("id","a")),Map.of("asset",Map.of("id","b")))),
-                null,null,null,1L);
-            return orchestrator.reviewInterpretationPlanToolResult(model,"Find the requested capability",null,()->false,
-                new InterpretationPlanRuntime.StepReviewRequest(null,null,execution,Map.of(),1,1),attributes);
-        } finally { service.shutdown(); }
-    }
-
     @Test void codingAnalysisReusesCompletedSelectionDespiteAnUnavailableLegacyReview() {
         var model=mock(ChatModel.class);
         var execution=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool",

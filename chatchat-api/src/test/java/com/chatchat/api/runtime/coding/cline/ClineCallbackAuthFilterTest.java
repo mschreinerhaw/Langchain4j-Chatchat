@@ -18,7 +18,7 @@ class ClineCallbackAuthFilterTest {
 
     @Test void deploymentPreflightRequiresTheSameSignatureBeforeControllerAccess() throws Exception {
         String path="/internal/coding/cline/preflight";
-        var controller=new ClineModelCallbackController(null,null,null,null,null,null,null,new com.fasterxml.jackson.databind.ObjectMapper());
+        var controller=new ClineModelCallbackController(null,null,null,null,null,null,new com.fasterxml.jackson.databind.ObjectMapper());
         var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
             .addFilters(new ClineCallbackAuthFilter(SECRET)).build();
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path).content("{}")

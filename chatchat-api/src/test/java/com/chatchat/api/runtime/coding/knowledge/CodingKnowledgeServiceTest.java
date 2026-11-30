@@ -47,7 +47,7 @@ class CodingKnowledgeServiceTest {
     @Test void privateCheckpointRetainsContractFencingWhileExpiredSourcesStillBlockModelAdmission() {
         var guard=mock(CodingKnowledgeService.class);
         doThrow(new SecurityException("Source changed")).when(guard).validateContext(any());
-        var controller=new com.chatchat.api.runtime.coding.cline.ClineModelCallbackController(identity,tasks,null,null,null,null,null,json);
+        var controller=new com.chatchat.api.runtime.coding.cline.ClineModelCallbackController(identity,tasks,null,null,null,null,json);
         controller.setKnowledge(guard);
         String hash=CodingCanonicalHash.sha256(contract);
         var body=json.createObjectNode();body.set("scope",json.valueToTree(scope));body.put("taskId","task");
@@ -404,7 +404,7 @@ class CodingKnowledgeServiceTest {
                 new EvidenceLineage(null,id,scope,List.of(),"task","test",null,Map.of()));return "runtime-evidence:"+id;
         });
         var plans=mock(com.chatchat.api.runtime.coding.evidence.CodingValidationPlanService.class);
-        var controller=new com.chatchat.api.runtime.coding.cline.ClineModelCallbackController(identity,tasks,null,null,inputs,plans,collector,json);
+        var controller=new com.chatchat.api.runtime.coding.cline.ClineModelCallbackController(identity,tasks,null,inputs,plans,collector,json);
         controller.setKnowledge(knowledge);
         var body=json.createObjectNode();body.set("scope",json.valueToTree(scope));body.put("taskId","task");
         body.put("contractHash",CodingCanonicalHash.sha256(contract));body.put("fencingToken",lease.fencingToken());body.set("contract",json.valueToTree(contract));

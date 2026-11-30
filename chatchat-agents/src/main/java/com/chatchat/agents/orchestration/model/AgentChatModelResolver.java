@@ -1,7 +1,6 @@
 package com.chatchat.agents.orchestration.model;
 
 import com.chatchat.agents.model.ConfigurableChatModelFactory;
-import com.chatchat.agents.runtime.config.AgentRuntimeProperties;
 import com.chatchat.common.config.ModelsConfig;
 import com.chatchat.common.config.ModelResourceRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,49 +24,31 @@ public class AgentChatModelResolver {
     private final ModelResourceRegistry modelResources;
     private final ConfigurableChatModelFactory chatModelFactory;
     private final Map<String, ChatModel> chatModelsByName = new ConcurrentHashMap<>();
-    private final Map<String, ChatModel> governedModelsByName = new ConcurrentHashMap<>();
     private final Map<String, Map.Entry<ModelsConfig.ModelConnectionConfig, ChatModel>> publishedModels = new ConcurrentHashMap<>();
-    private final ModelInvocationCapacityManager modelCapacity;
 
     public AgentChatModelResolver(ChatModel defaultChatModel, ModelsConfig modelsConfig) {
         this(defaultChatModel, new ModelResourceRegistry(modelsConfig),
-            new ConfigurableChatModelFactory(modelsConfig, new ObjectMapper()),
-            new AgentRuntimeProperties());
+            new ConfigurableChatModelFactory(modelsConfig, new ObjectMapper()));
     }
 
     public AgentChatModelResolver(ChatModel defaultChatModel,
                                   ModelsConfig modelsConfig,
                                   ConfigurableChatModelFactory chatModelFactory) {
         this(defaultChatModel, new ModelResourceRegistry(modelsConfig),
-            chatModelFactory, new AgentRuntimeProperties());
-    }
-
-    public AgentChatModelResolver(ChatModel defaultChatModel,
-                                  ModelsConfig modelsConfig,
-                                  AgentRuntimeProperties runtimeProperties) {
-        this(defaultChatModel, new ModelResourceRegistry(modelsConfig),
-            new ConfigurableChatModelFactory(modelsConfig, new ObjectMapper()), runtimeProperties);
+            chatModelFactory);
     }
 
     @Autowired
-    public AgentChatModelResolver(ModelResourceRegistry modelResources, ConfigurableChatModelFactory chatModelFactory,
-                                  AgentRuntimeProperties runtimeProperties) {
-        this(null, modelResources, chatModelFactory, runtimeProperties);
+    public AgentChatModelResolver(ModelResourceRegistry modelResources, ConfigurableChatModelFactory chatModelFactory) {
+        this(null, modelResources, chatModelFactory);
     }
 
     public AgentChatModelResolver(ChatModel defaultChatModel,
                                   ModelResourceRegistry modelResources,
-                                  ConfigurableChatModelFactory chatModelFactory,
-                                  AgentRuntimeProperties runtimeProperties) {
+                                  ConfigurableChatModelFactory chatModelFactory) {
         this.defaultChatModel = defaultChatModel;
         this.modelResources = modelResources;
         this.chatModelFactory = chatModelFactory;
-        AgentRuntimeProperties configured = runtimeProperties == null
-            ? new AgentRuntimeProperties() : runtimeProperties;
-        this.modelCapacity = new ModelInvocationCapacityManager(
-            configured.modelMaxConcurrentPerModel(),
-            configured.modelMaxRequestsPerSecond(),
-            configured.modelCapacityAcquireTimeoutMs());
     }
 
     public ChatModel resolveChatModel(String modelName) {
@@ -81,19 +62,12 @@ public class AgentChatModelResolver {
         if (modelResources.usesPublishedChatModels()) {
             return publishedModels.compute(modelKey, (key, cached) -> {
                 if (cached != null && cached.getKey().equals(selected.config())) return cached;
-                ChatModel model = new CapacityGovernedChatModel(key, chatModelFactory.createRuntime(selected), modelCapacity,
-                    remaining -> chatModelFactory.createResolved(modelResources.require(key), remaining, null),
-                    () -> ((CapacityGovernedChatModel) resolveChatModel(key)).providerDelegate());
+                ChatModel model = chatModelFactory.createRuntime(selected);
                 return new java.util.AbstractMap.SimpleImmutableEntry<>(selected.config(), model);
             }).getValue();
         }
-        return governedModelsByName.computeIfAbsent(modelKey, ignored -> {
-            ChatModel resolved = defaultChatModel != null && isDefaultSelection(selected)
-                ? defaultChatModel
-                : chatModelsByName.computeIfAbsent(modelKey, chatModelFactory::create);
-            return new CapacityGovernedChatModel(modelKey, resolved, modelCapacity,
-                remaining -> chatModelFactory.createResolved(modelResources.require(modelKey), remaining, null));
-        });
+        if (defaultChatModel != null && isDefaultSelection(selected)) return defaultChatModel;
+        return chatModelsByName.computeIfAbsent(modelKey, chatModelFactory::create);
     }
 
     private boolean isDefaultSelection(ModelsConfig.ResolvedModelConnection selected) {
@@ -121,9 +95,7 @@ public class AgentChatModelResolver {
         ModelsConfig.ModelConnectionConfig config = modelResources.connection(selected);
         Map<String, Object> identity = new LinkedHashMap<>();
         identity.put("selectedModel", selected == null ? "default" : selected);
-        Class<?> implementation = resolvedModel instanceof CapacityGovernedChatModel governed
-            ? governed.delegateType()
-            : resolvedModel == null ? null : resolvedModel.getClass();
+        Class<?> implementation = resolvedModel == null ? null : resolvedModel.getClass();
         identity.put("implementation", implementation == null ? "none" : implementation.getName());
         if (config != null) {
             identity.put("providerModel", config.getModelName() == null ? "" : config.getModelName());

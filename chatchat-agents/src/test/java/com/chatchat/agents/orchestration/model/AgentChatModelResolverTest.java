@@ -1,9 +1,6 @@
 package com.chatchat.agents.orchestration.model;
 
-import com.chatchat.agents.orchestration.model.AgentChatModelResolver;
-
 import com.chatchat.agents.model.ConfigurableChatModelFactory;
-import com.chatchat.agents.runtime.config.AgentRuntimeProperties;
 import com.chatchat.common.config.ModelsConfig;
 import com.chatchat.common.config.ModelResourceRegistry;
 import dev.langchain4j.model.chat.ChatModel;
@@ -39,7 +36,7 @@ class AgentChatModelResolverTest {
         when(factory.createRuntime(org.mockito.ArgumentMatchers.any())).thenReturn(one, two);
         when(one.chat("hello")).thenReturn("first");
         when(two.chat("hello")).thenReturn("second");
-        var resolver = new AgentChatModelResolver(mock(ChatModel.class), registry, factory, new AgentRuntimeProperties());
+        var resolver = new AgentChatModelResolver(mock(ChatModel.class), registry, factory);
         ChatModel original = resolver.resolveChatModel(null);
         assertThat(original.chat("hello")).isEqualTo("first");
         assertThat(resolver.resolveChatModel("page-model")).isSameAs(original);
@@ -72,7 +69,7 @@ class AgentChatModelResolverTest {
         AgentChatModelResolver resolver = new AgentChatModelResolver(defaultModel, config, factory);
 
         ChatModel resolved = resolver.resolveChatModel("alternate-model");
-        assertThat(resolved).isInstanceOf(CapacityGovernedChatModel.class);
+        assertThat(resolved).isSameAs(alternateModel);
         assertThat(resolver.resolveChatModel("alternate-model")).isSameAs(resolved);
         assertThat(resolved.chat("hello")).isEqualTo("world");
         verify(factory).create("alternate-model");
@@ -92,8 +89,7 @@ class AgentChatModelResolverTest {
 
         AgentChatModelResolver resolver = new AgentChatModelResolver(defaultModel, config, factory);
 
-        assertThat(resolver.resolveChatModel("/models/primary-provider-id"))
-            .isInstanceOf(CapacityGovernedChatModel.class);
+        assertThat(resolver.resolveChatModel("/models/primary-provider-id")).isSameAs(defaultModel);
         verify(factory, never()).create("primary-model");
     }
 
@@ -105,19 +101,20 @@ class AgentChatModelResolverTest {
         primaryConnection.setBaseUrl("http://primary.example/v1");
         config.getChatModels().put("primary-model", primaryConnection);
         ChatModel defaultModel = mock(ChatModel.class);
+        ChatModel publishedModel = mock(ChatModel.class);
         ConfigurableChatModelFactory factory = mock(ConfigurableChatModelFactory.class);
+        when(factory.create("primary-model")).thenReturn(publishedModel);
 
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.registerBean(ModelsConfig.class, () -> config);
             context.registerBean(ModelResourceRegistry.class, () -> new ModelResourceRegistry(config));
             context.registerBean(ChatModel.class, () -> defaultModel);
             context.registerBean(ConfigurableChatModelFactory.class, () -> factory);
-            context.registerBean(AgentRuntimeProperties.class, AgentRuntimeProperties::new);
             context.register(AgentChatModelResolver.class);
             context.refresh();
 
             AgentChatModelResolver resolver = context.getBean(AgentChatModelResolver.class);
-            assertThat(resolver.resolveChatModel(null)).isInstanceOf(CapacityGovernedChatModel.class);
+            assertThat(resolver.resolveChatModel(null)).isSameAs(publishedModel);
         }
     }
 }

@@ -34,11 +34,11 @@ try {
     $nodeExit=Invoke-Check 'npm.cmd' @('test') (Join-Path $repo 'coding-agent-node') 'node.log'
     if($nodeExit -ne 0){$report.node='FAILED';throw 'Node SDK regression failed'}
     $report.node='PASSED'
-    $names=@('CodingCanonicalHashTest','CodingContractsTest','CodingJsonSchemaTest','CodingBudgetMathTest','HarnessCodingIntegrationTest','ModelNativeAnalysisHarnessTest','BoundedAnalysisEvidenceTest','DataWorkspaceOperationsTest',
+    $names=@('JavaGenerationBoundaryTest','CodingCanonicalHashTest','CodingContractsTest','CodingJsonSchemaTest','CodingBudgetMathTest','HarnessCodingIntegrationTest','ModelNativeAnalysisHarnessTest','BoundedAnalysisEvidenceTest','DataWorkspaceOperationsTest',
         'CodingTaskPersistenceTest','CodingAnalysisServiceTest','CodingDataSupplyServiceTest','CodingFinancialResultVerifierTest',
-        'CodingAnalysisDockerGateTest','CodingEvidenceDockerIntegrationTest','CodingEvidenceCollectorTest','CodingInputSnapshotServiceTest','CodingChunkedSnapshotTest','CodingInvocationContextTest',
-        'ClineCodingAdapterRecoveryTest','ClineCodingAdapterDispatchTest','ClineModelCallbackControllerTest','ClineRuntimeModelBridgeTest','ClinePythonCallbackControllerTest','ClineCallbackAuthFilterTest',
-        'CodingWorkspaceServiceTest','CodingWorkspaceNodeIntegrationTest','SqlGlotToolchainTest','SqlStudioIntegrationTest','SqlStudioMetadataServiceTest','SqlStudioMetadataGatewayTest','SqlStudioGenerationToolPolicyTest','SqlOutputBundleTest',
+        'NativeS3CodingAdapterTest','CodingEvidenceDockerIntegrationTest','CodingEvidenceCollectorTest','CodingInputSnapshotServiceTest','CodingChunkedSnapshotTest','CodingInvocationContextTest',
+        'ClineCodingAdapterRecoveryTest','ClineCodingAdapterDispatchTest','ClineModelCallbackControllerTest','ClinePythonCallbackControllerTest','ClineCallbackAuthFilterTest',
+        'CodingWorkspaceServiceTest','SiloCodingWorkspaceServiceTest','SqlGlotToolchainTest','SqlStudioIntegrationTest','SqlStudioMetadataServiceTest','SqlStudioMetadataGatewayTest','SqlStudioGenerationToolPolicyTest','SqlOutputBundleTest',
         'PythonCodeAssistantServiceTest','RegisteredToolAnalysisOperatorTest','PythonManagedExecutionServiceTest','PythonOperationWorkspaceTest','PythonDataFileServiceTest','PythonManagedInternalAuthFilterTest','LivedataSettingsConfigurationTest')
     $started=[DateTime]::UtcNow
     $maven=@('-pl','chatchat-api','-am','-Pbackend-only','-Dfrontend.skip=true','-Dcoding.realDocker=true','-Dcoding.nodeE2e=true',
@@ -61,7 +61,7 @@ try {
     }
     $report.G1=if(Passed @('PythonManagedExecutionServiceTest','PythonOperationWorkspaceTest','PythonManagedInternalAuthFilterTest')){'PASSED'}else{'FAILED_OR_NOT_RUN'}
     $report.G2=if($report.G1 -eq 'PASSED' -and (Passed @('CodingEvidenceDockerIntegrationTest','CodingEvidenceCollectorTest'))){'PASSED'}else{'PRECONDITION_OR_TEST_FAILED'}
-    $report.G3=if($report.G2 -eq 'PASSED' -and $javaExit -eq 0 -and (Passed @('CodingAnalysisDockerGateTest','CodingWorkspaceNodeIntegrationTest','CodingDataSupplyServiceTest','CodingTaskPersistenceTest','CodingAnalysisServiceTest','CodingFinancialResultVerifierTest'))){'PASSED'}else{'PRECONDITION_OR_TEST_FAILED'}
+    $report.G3=if($report.G2 -eq 'PASSED' -and $javaExit -eq 0 -and (Passed @('JavaGenerationBoundaryTest','NativeS3CodingAdapterTest','SiloCodingWorkspaceServiceTest','CodingDataSupplyServiceTest','CodingTaskPersistenceTest','CodingAnalysisServiceTest','CodingFinancialResultVerifierTest'))){'PASSED'}else{'PRECONDITION_OR_TEST_FAILED'}
     $report.javaSuites=$results;Save-Report
     if($javaExit -ne 0 -or $report.G3 -ne 'PASSED'){throw 'Java gate failed; G3 requires current successful G1 and G2, with no skipped required tests'}
     if(-not $SkipFrontend) {

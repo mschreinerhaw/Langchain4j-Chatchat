@@ -745,11 +745,7 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
             accepted.runtimeContext(),context.runtimeAttributes(),context.metadata());
         CodingTaskOutcome outcome=null;
         boolean bound=false;
-        try(var binding=models.bind(scope,taskId,
-                com.chatchat.agents.orchestration.model.ToolExecutionModels.independent(
-                    selectedCodingModel(context,accepted),
-                    () -> Math.max(0, accepted.budget().deadlineAt().toEpochMilli()-System.currentTimeMillis()),
-                    context.cancellationCheck(), 0))) {
+        try(var binding=models.bind(scope,taskId,selectedCodingModel(context,accepted))) {
             long traceCursor = 0;
             observer.accept(Map.of("eventKind","CODING_BUDGET_ISOLATED","taskId",taskId,
                 "runId",scope.runId(),"budgetId",accepted.budget().budgetId(),

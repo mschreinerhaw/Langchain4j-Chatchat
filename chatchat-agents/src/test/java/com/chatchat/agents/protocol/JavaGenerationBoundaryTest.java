@@ -134,9 +134,7 @@ class JavaGenerationBoundaryTest {
         assertThat(current.entrySet().stream()
             .filter(e -> e.getValue() > limits.getOrDefault(e.getKey(), 0)).toList())
             .as("New or expanded Java generation sites").isEmpty();
-        if (Boolean.getBoolean("runtime.architecture.requireClineOnly")) {
-            assertThat(current.keySet().stream().filter(key -> key.startsWith("REVIEW\t")).toList())
-                .as("Review-class Java generation sites remaining before Cline-only release").isEmpty();
-        }
+        assertThat(current.keySet().stream().filter(key -> key.startsWith("REVIEW\t")).toList())
+            .as("Java generation sites are excluded from the Cline-only Runtime").isEmpty();
     }
 }

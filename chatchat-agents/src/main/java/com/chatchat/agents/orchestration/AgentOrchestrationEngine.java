@@ -344,7 +344,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                              AgentObservationPipeline observationPipeline,
                              InterpretationPlanStore interpretationPlanStore,
                              AgentRuntimeProperties agentRuntimeProperties) {
-        this(new AgentChatModelResolver(chatModel, modelsConfig, agentRuntimeProperties),
+        this(new AgentChatModelResolver(chatModel, modelsConfig),
             toolRegistry, toolRuntimeService, objectMapper, modelsConfig, evidenceTrustEvaluator,
             runStore, observationPipeline, interpretationPlanStore, agentRuntimeProperties);
     }

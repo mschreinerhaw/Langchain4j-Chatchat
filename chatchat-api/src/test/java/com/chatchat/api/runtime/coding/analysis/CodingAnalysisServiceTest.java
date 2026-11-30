@@ -930,27 +930,6 @@ class CodingAnalysisServiceTest {
         assertThat(contracts.getAllValues()).allSatisfy(c -> assertThat(c.budget().maxModelTokens()).isEqualTo(policy.getMaxModelTokens().value()));
     }
 
-    @Test void codingDeadlineIsCappedByParentWithoutChargingParentTokensOrExtendingTime() {
-        prepare(outcome(CodingTaskOutcome.Status.FAILED,CodingTaskOutcome.ValidationStatus.NOT_RUN));
-        var provider=mock(ChatModel.class);when(provider.chat(anyString())).thenReturn("tool response");
-        var usage=new LinkedHashMap<String,Object>();
-        var deadline=new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()+60_000);
-        var parentModel=new com.chatchat.agents.orchestration.model.MeteredChatModel(
-            new com.chatchat.agents.orchestration.model.DeadlineAwareChatModel(provider,()->Math.max(0,deadline.get()-System.currentTimeMillis())),usage,1,0,0,0,0.8);
-        var parent=context("tenant");
-        var ctx=new AnalysisCoverageCoordinator.Request(parentModel,parent.query(),null,Map.of("__agentDeadlineAt",deadline),
-            parent.metadata(),()->false,()->{},parent.isolationScope(),null);
-        when(agent.submit(any())).thenAnswer(call -> {
-            CodingTaskContract contract=call.getArgument(0);
-            assertThat(contract.budget().deadlineAt().toEpochMilli()).isEqualTo(deadline.get());
-            assertThat(models.find(contract.scope(),contract.taskId()).chat("a large code generation prompt")).isEqualTo("tool response");
-            return outcome(CodingTaskOutcome.Status.FAILED,CodingTaskOutcome.ValidationStatus.NOT_RUN);
-        });
-        service().execute(ctx,request(),sources());
-        assertThat(usage.get("invocations")).isEqualTo(0L);
-        assertThat(deadline.get()-System.currentTimeMillis()).isBetween(55_000L,60_000L);
-    }
-
     @Test void reportContractRequiresCompletionScopeAndChecksFieldProvenanceShape() {
         var schema = CodingAnalysisService.primaryReportSchema();
         var row = new LinkedHashMap<String,Object>(Map.of("reportMarkdown", "Source structure only",

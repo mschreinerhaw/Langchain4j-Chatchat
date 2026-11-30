@@ -26,39 +26,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
-/** First D1 callback slice: durable model admission and receipt reconciliation. */
+/** Workspace callbacks and historical model receipt reconciliation. */
 @RestController
 @RequestMapping("/internal/coding/cline")
 @ConditionalOnProperty(prefix = "chatchat.coding.cline", name = "enabled", havingValue = "true")
 @ConditionalOnProperty(prefix = "chatchat.coding", name = "enabled", havingValue = "true")
 public final class ClineModelCallbackController {
-    private static final java.util.concurrent.ScheduledExecutorService MODEL_LEASE_RENEWALS =
-        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(work -> {
-            var thread = new Thread(work, "coding-model-lease-renewal");
-            thread.setDaemon(true);
-            return thread;
-        });
-    private java.util.concurrent.ScheduledExecutorService modelLeaseRenewals = MODEL_LEASE_RENEWALS;
-    void setModelLeaseRenewals(java.util.concurrent.ScheduledExecutorService scheduler) {
-        modelLeaseRenewals = scheduler;
-    }
-    private static final Logger LOG = LoggerFactory.getLogger(ClineModelCallbackController.class);
     private static final Set<CodingTaskAccess.Action> GRANTS = EnumSet.of(
         CodingTaskAccess.Action.READ, CodingTaskAccess.Action.WORKER, CodingTaskAccess.Action.EVIDENCE, CodingTaskAccess.Action.SUBMIT);
     private final CodingInvocationContext identity;
     private final DurableCodingTaskService tasks;
-    private final ClineRuntimeModelBridge model;
-    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.enabled:false}")
-    private boolean unifiedNativeEnabled;
     private final ClineModelReceiptStore receipts;
     private final CodingInputSnapshotService inputs;
     private final CodingValidationPlanService plans;
@@ -66,7 +49,6 @@ public final class ClineModelCallbackController {
     private final ObjectMapper mapper;
     @org.springframework.beans.factory.annotation.Autowired
     private com.chatchat.enterprise.service.EnterpriseAdminService enterpriseIdentity;
-    private final Map<String, Instant> freshDispatches = new ConcurrentHashMap<>();
     @org.springframework.beans.factory.annotation.Value("${chatchat.coding.completion-reserve.minimum-ratio:0.15}")
     private double completionMinimumRatio = 0.15;
     @org.springframework.beans.factory.annotation.Value("${chatchat.coding.completion-reserve.maximum-ratio:0.35}")
@@ -78,14 +60,12 @@ public final class ClineModelCallbackController {
     @PostMapping("/budget")
     public Map<String,Object> budget(@RequestBody JsonNode body) {
         return bound(body,call->{
-            var contract=contract(body,call);
+            contract(body,call);
             var estimate=body.path("contextTokensEstimate");
             if(!estimate.isIntegralNumber()||!estimate.canConvertToLong()||estimate.asLong()<0)
                 throw new IllegalArgumentException("Nonnegative context token estimate required");
-            var snapshot=new java.util.LinkedHashMap<String,Object>(tasks.budgetSnapshot(call.scope(),call.taskId(),estimate.asLong(),
-                new com.chatchat.agents.runtime.coding.CodingCompletionBudget(completionMinimumRatio,completionMaximumRatio)));
-            snapshot.put("modelContext",model.contextPolicy(contract));
-            return snapshot;
+            return tasks.budgetSnapshot(call.scope(),call.taskId(),estimate.asLong(),
+                new com.chatchat.agents.runtime.coding.CodingCompletionBudget(completionMinimumRatio,completionMaximumRatio));
         });
     }
     private CodingWorkspaceService workspace;
@@ -396,10 +376,10 @@ public final class ClineModelCallbackController {
     }
 
     public ClineModelCallbackController(CodingInvocationContext identity, DurableCodingTaskService tasks,
-            ClineRuntimeModelBridge model, ClineModelReceiptStore receipts,
+            ClineModelReceiptStore receipts,
             CodingInputSnapshotService inputs, CodingValidationPlanService plans,
             CodingEvidenceCollector collector, ObjectMapper mapper) {
-        this.identity = identity; this.tasks = tasks; this.model = model; this.receipts = receipts;
+        this.identity = identity; this.tasks = tasks; this.receipts = receipts;
         this.inputs = inputs; this.plans = plans; this.collector = collector; this.mapper = mapper;
     }
 
@@ -410,44 +390,11 @@ public final class ClineModelCallbackController {
             "serverTime",Instant.now().toString());
     }
 
-    private void requireLegacyModelDispatch() {
-        if (unifiedNativeEnabled)
-            throw new ResponseStatusException(HttpStatus.GONE, "Native Cline model transport is required");
-    }
-
     @PostMapping("/reserve-model")
     public Map<String, Object> reserve(@RequestBody JsonNode body) {
         return bound(body, call -> {
             requireActiveIdentity(call.scope());
-            requireLegacyModelDispatch();
-            CodingTaskContract contract = contract(body, call);
-            if (skillReader!=null) skillReader.freezeCatalog(contract,call.lease());
-            JsonNode request = body.path("model");
-            String operationId = operationId(request.path("operationId").asText(null));
-            if (request.path("modelCalls").asLong(-1) != 1)
-                throw new IllegalArgumentException("Exactly one model call must be reserved");
-            long tokens = request.path("maxTokens").asLong(-1);
-            if (tokens < 1 || !CodingLimit.permits(contract.budget().maxModelTokens(),tokens))
-                throw new IllegalArgumentException("Model token reservation exceeds contract");
-            tokens = Math.max(tokens, model.modelTokenReservation(contract));
-            String cost = CodingBudgetShare.amount(contract.budget().maxCostAmount(),
-                contract.budget().maxModelCalls());
-            final long reservedTokens = tokens;
-            var reserved = CodingTaskRevisions.mutate(tasks, call.scope(), call.taskId(), revision ->
-                tasks.reserve(call.scope(), call.taskId(), call.lease(), revision,
-                operationId, sha(call.contractHash() + "\0" + operationId + "\0" + reservedTokens),
-                CodingJournal.OperationKind.MODEL,
-                new CodingTaskOutcome.Counters(1, reservedTokens, 0, 0, 0, 0, 0, cost)));
-            if (!reserved.admitted()) throw new ResponseStatusException(HttpStatus.CONFLICT, "Model budget denied");
-            var intent = CodingTaskRevisions.mutate(tasks, call.scope(), call.taskId(), revision ->
-                tasks.startIntent(call.scope(), call.taskId(), call.lease(), revision, operationId, "runtime-model:" + operationId));
-            if (intent.dispatchIntentCreated()) {
-                Instant cutoff = Instant.now().minus(Duration.ofMinutes(5));
-                freshDispatches.entrySet().removeIf(entry -> entry.getValue().isBefore(cutoff));
-                freshDispatches.put(key(call, operationId), Instant.now());
-            }
-            return Map.of("admitted", true, "dispatchIntentCreated", intent.dispatchIntentCreated(),
-                "revision", intent.outcome().revision());
+            throw new ResponseStatusException(HttpStatus.GONE, "Native Cline model transport is required");
         });
     }
 
@@ -457,8 +404,8 @@ public final class ClineModelCallbackController {
             requireActiveIdentity(call.scope());
             JsonNode request = body.path("request");
             boolean managedAttempt = request.path("managedAttempt").asBoolean(false);
-            // Managed admission validates sources in reserve below; legacy dispatch validates here.
-            CodingTaskContract contract = contract(body, call,!managedAttempt);
+            // Historical managed receipts require full source validation before replay.
+            contract(body, call, !managedAttempt);
             String operationId = operationId(request.path("operationId").asText(null));
             boolean supportsModelFeedback = "runtime_os.coding.model_feedback.v1".equals(request.path("modelResponseFeedbackVersion").asText());
             var accounting = body.deepCopy();
@@ -478,80 +425,8 @@ public final class ClineModelCallbackController {
             }
             if(request.path("receiptReplayExpected").asBoolean())
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"Restored SDK requires an existing model receipt; dispatch forbidden");
-            requireLegacyModelDispatch();
-            if(request.has("sdkCheckpointOrdinal"))tasks.bindModelCheckpoint(call.scope(),call.taskId(),call.lease(),
-                operationId,request.path("sdkCheckpointOrdinal").asLong(-1));
-            // One authenticated transport request, preserving the existing durable
-            // admission/start/receipt/settlement transactions and crash semantics.
-            if (managedAttempt) reserve(accounting);
-            Instant permittedAt = freshDispatches.get(key(call, operationId));
-            if (!tasks.unresolvedOperations(call.scope(), call.taskId()).contains(operationId)
-                    || permittedAt == null || permittedAt.isBefore(Instant.now().minus(Duration.ofMinutes(5))))
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Model dispatch is not a fresh A2 start intent");
-            // Renew before dispatch. The bound model uses the tool deadline; a late
-            // response remains archival evidence even if ownership expires meanwhile.
-            CodingTaskRevisions.mutate(tasks, call.scope(), call.taskId(), revision ->
-                tasks.renew(call.scope(), call.taskId(), call.lease(), Duration.ofMinutes(5), revision));
-            if (!freshDispatches.remove(key(call, operationId), permittedAt))
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Model dispatch permission was already consumed");
-            Map<String, Object> response;
-            long localRequestStarted=System.nanoTime();
-            var renewal = modelLeaseRenewals.scheduleWithFixedDelay(() -> identity.as(call.scope(), GRANTS, () -> {
-                var current = tasks.get(call.scope(), call.taskId());
-                if (current.status().terminal() || current.cancellationRequested()
-                        || current.executionControl().stopReason() != null
-                        || !contract.budget().deadlineAt().isAfter(Instant.now())) return null;
-                CodingTaskRevisions.mutate(tasks, call.scope(), call.taskId(), revision ->
-                    tasks.renew(call.scope(), call.taskId(), call.lease(), Duration.ofMinutes(5), revision));
-                return null;
-            }), 60, 60, java.util.concurrent.TimeUnit.SECONDS);
-            try {
-                response = model.complete(contract, request);
-            } catch (ClineRuntimeModelBridge.InvalidModelResponseException invalid) {
-                receipts.commit(contract, operationId, "runtime-model:" + operationId, invalid.receipt());
-                if (Boolean.FALSE.equals(invalid.receipt().get("providerDispatched")))
-                    settle(accounting); // Definitive local rejection must not leave an unknown execution.
-                if (supportsModelFeedback && repairableModelResponse(invalid.receipt())) {
-                    assertStillOwned(call);
-                    if (managedAttempt) settle(accounting);
-                    return invalid.receipt();
-                }
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    Boolean.FALSE.equals(invalid.receipt().get("providerDispatched"))
-                        ? "Runtime model request rejected before provider dispatch; local stop receipt archived"
-                        : "Model response rejected; provider stop and usage receipt archived", invalid);
-            } catch (RuntimeException providerFailure) {
-                // No provider response can be delivered by this callback after it throws.
-                // Upstream inference/billing may remain unknown: do NOT release its reservation.
-                receipts.commitLocalTermination(contract,operationId,
-                    java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-localRequestStarted),
-                    com.chatchat.agents.model.ModelFailureCategory.classify(providerFailure).name());
-                LOG.warn("Bound Coding model operation {} failed after its durable start intent",
-                    operationId, providerFailure);
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    isRequestTimeout(providerFailure)
-                        ? "Model API request timed out; local request terminated, provider usage must be reconciled"
-                        : "Runtime model request failed; execution outcome must be reconciled", providerFailure);
-            } finally {
-                renewal.cancel(false);
-            }
-            // Preserve a genuine late provider receipt even when cancellation/fencing won the race.
-            // Receipt archival cannot publish a result or grant another dispatch.
-            receipts.commit(contract, operationId, "runtime-model:" + operationId, response);
-            assertStillOwned(call);
-            if (managedAttempt) settle(accounting);
-            return response;
+            throw new ResponseStatusException(HttpStatus.GONE, "Native Cline model transport is required");
         });
-    }
-
-    static boolean isRequestTimeout(Throwable failure) {
-        for (int depth = 0; failure != null && depth < 32; depth++, failure = failure.getCause()) {
-            if (failure instanceof java.net.http.HttpTimeoutException
-                    || failure instanceof java.net.SocketTimeoutException
-                    || failure instanceof java.util.concurrent.TimeoutException
-                    || failure.getClass().getSimpleName().equals("TimeoutException")) return true;
-        }
-        return false;
     }
 
     private static boolean repairableModelResponse(Map<String, Object> response) {
@@ -873,11 +748,6 @@ public final class ClineModelCallbackController {
         if (!(actual instanceof Number number) || number.longValue() < 0)
             throw new IllegalStateException("Provider token usage is unknown; retain reservation");
         return number.longValue();
-    }
-
-    private static String key(Call call, String operation) {
-        return call.scope().tenantId() + "\0" + call.scope().userId() + "\0" + call.scope().runId()
-            + "\0" + call.taskId() + "\0" + operation + "\0" + call.lease().fencingToken();
     }
 
     private static String sha(String value) {

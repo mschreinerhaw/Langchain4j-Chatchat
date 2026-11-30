@@ -173,7 +173,7 @@ class CodingEvidenceDockerIntegrationTest extends CodingDockerFixture {
         var stale = body.deepCopy(); stale.put("fencingToken", lease.fencingToken() + 1);
         assertThatThrownBy(() -> controller.execute(stale)).isInstanceOf(RuntimeException.class);
         var finish = new ClineModelCallbackController(identity, tasks,
-            mock(ClineRuntimeModelBridge.class), new ClineModelReceiptStore(evidence),
+            new ClineModelReceiptStore(evidence),
             inputs, plans, collector, json);
         var completion = body.deepCopy();
         completion.set("outcome", json.valueToTree(Map.of("status", "completed", "operationId", operationId)));

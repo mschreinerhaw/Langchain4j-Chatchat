@@ -1,9 +1,4 @@
-# Remaining sites. Strict Cline-only release requires zero REVIEW sites.
+# Model endpoint configuration only. The Runtime has zero Java generation call sites.
 CONFIGURATION	chatchat-agents/src/main/java/com/chatchat/agents/model/ModelEndpoint.java	openAiBaseUrl	endpoint-literal	2
 CONFIGURATION	chatchat-api/src/main/java/com/chatchat/api/runtime/coding/nativecline/NativeS3Settings.java	connection	endpoint-literal	2
 CONFIGURATION	chatchat-common/src/main/java/com/chatchat/common/retrieval/embedding/EmbeddingSpace.java	acceptsEndpoint	endpoint-literal	1
-REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/model/CapacityGovernedChatModel.java	chat	invoke:chat	1
-REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/model/CapacityGovernedChatModel.java	doChat	invoke:chat	2
-REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/model/DeadlineAwareChatModel.java	chat	invoke:chat	1
-REVIEW	chatchat-agents/src/main/java/com/chatchat/agents/orchestration/model/DeadlineAwareChatModel.java	doChat	invoke:chat	1
-REVIEW	chatchat-api/src/main/java/com/chatchat/api/runtime/coding/cline/ClineRuntimeModelBridge.java	complete	invoke:chat	1

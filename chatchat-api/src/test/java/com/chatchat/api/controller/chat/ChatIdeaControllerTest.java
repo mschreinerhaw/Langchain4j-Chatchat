@@ -30,7 +30,7 @@ class ChatIdeaControllerTest {
         c.setMessages(List.of(message("system","private-system"),message("user","09:30开始登录超时"),
             message("assistant","<think>private-reasoning</think>请确认影响范围"),unfinished));
         when(conversations.getConversation("tenant","owned")).thenReturn(Optional.of(c));
-        when(ideas.generate(eq(owner),isNull(),anyMap(),eq(List.of("file")))).thenReturn(Map.of("ideas",List.of()));
+        when(ideas.generate(eq(owner),isNull(),anyMap(),eq(List.of("file")))).thenReturn(List.of());
         controller.generate(http,new ChatIdeaController.Request("owned","补充影响范围",null,List.of("file")));
         verify(access).requireConversation(http,"owned",false);verify(access).requireOwner(http,"tenant","alice",false);
         verify(ideas).generate(eq(owner),isNull(),argThat(context->context.toString().contains("09:30开始登录超时")&&context.toString().contains("请确认影响范围")

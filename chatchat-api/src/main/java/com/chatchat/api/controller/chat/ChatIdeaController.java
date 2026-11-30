@@ -16,7 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
-/** Read-only suggestions for the current owned Zhice conversation. Never creates a chat or task. */
+/** Read-only suggestions for the current owned Zhice conversation. */
 @RestController @RequiredArgsConstructor
 @RequestMapping("/api/v1/interactions")
 @ConditionalOnProperty(prefix="chatchat.assets",name="enabled",havingValue="true")

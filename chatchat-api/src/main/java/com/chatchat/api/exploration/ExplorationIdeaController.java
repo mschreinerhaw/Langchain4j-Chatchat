@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import jakarta.servlet.http.HttpServletRequest;
 
-/** Suggestions only: one bounded model call with owner-loaded context, without tools or task submission. */
+/** Suggestions generated from the current owner's selected context. */
 @RestController @RequiredArgsConstructor
 @RequestMapping("/api/v1/data-science/explorations")
 @ConditionalOnProperty(prefix="chatchat.coding.analysis",name="enabled",havingValue="true")

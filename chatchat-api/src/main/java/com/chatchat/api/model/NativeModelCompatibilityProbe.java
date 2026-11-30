@@ -1,6 +1,7 @@
 package com.chatchat.api.model;
 
 import com.chatchat.agents.runtime.coding.CodingTaskAccess.Action;
+import com.chatchat.agents.runtime.coding.DurableCodingTaskService;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
@@ -32,17 +33,19 @@ final class NativeModelCompatibilityProbe {
 
     private final PlatformModelCatalogService catalog;
     private final NativeCodingTasks coding;
+    private final DurableCodingTaskService journal;
     private final CodingInvocationContext identity;
     private final UserAssetService assets;
     private final ObjectAccessService access;
     private final EnterpriseAdminService enterprise;
     private final ObjectMapper json;
 
-    NativeModelCompatibilityProbe(PlatformModelCatalogService catalog, NativeCodingTasks coding,
+    NativeModelCompatibilityProbe(PlatformModelCatalogService catalog, NativeCodingTasks coding, DurableCodingTaskService journal,
             CodingInvocationContext identity, UserAssetService assets, ObjectAccessService access,
             EnterpriseAdminService enterprise, ObjectMapper json) {
         this.catalog = catalog;
         this.coding = coding;
+        this.journal = journal;
         this.identity = identity;
         this.assets = assets;
         this.access = access;
@@ -70,18 +73,26 @@ final class NativeModelCompatibilityProbe {
             var outcome = coding.get(scope, submitted.taskId());
             var usage = outcome.usage();
             var measured = usage.consumed();
-            boolean answered = usage.meteringComplete() && measured.modelCalls() > 0
-                && measured.modelTokens() > 0 && !outcome.executionControl().reconciliationRequired();
+            var receipts = journal.nativeTelemetry(scope, submitted.taskId(), "model");
+            var responses = receipts.stream().filter(NativeModelCompatibilityProbe::successfulProviderResponse).toList();
+            boolean answered = !responses.isEmpty() && !outcome.executionControl().reconciliationRequired();
+            boolean providerMeteringComplete = answered && responses.size() == receipts.size()
+                && responses.stream().allMatch(receipt -> "COMPLETE".equals(receipt.path("usageStatus").asText())
+                    && receipt.path("usage").path("totalTokens").canConvertToLong());
             var value = json.createObjectNode().put("contractVersion", "model_compatibility.v1")
                 .put("source", "CLINE_NATIVE").put("model", model).put("providerModel", connection.providerModelName())
                 .put("publicationVersion", publication).put("testedAt", Instant.now().toString())
                 .put("taskId", submitted.taskId()).put("taskStatus", outcome.status().name());
             if (outcome.reasonCode() != null) value.put("reasonCode", outcome.reasonCode().name());
             value.putObject("usage").put("modelCalls", measured.modelCalls())
-                .put("modelTokens", measured.modelTokens()).put("meteringComplete", usage.meteringComplete());
+                .put("modelTokens", measured.modelTokens()).put("meteringComplete", usage.meteringComplete())
+                .put("successfulProviderResponses", responses.size())
+                .put("providerMeteringComplete", providerMeteringComplete);
             var capabilities = value.putObject("capabilities");
             var chat = capabilities.putObject("chat").put("status", answered ? "PASS" : "ERROR");
-            if (answered) chat.put("providerTokens", measured.modelTokens());
+            if (providerMeteringComplete) {
+                chat.put("providerTokens", responses.stream().mapToLong(receipt -> receipt.path("usage").path("totalTokens").asLong()).sum());
+            }
             if (outcome.startedAt() != null && outcome.endedAt() != null) {
                 chat.put("elapsedMs", Duration.between(outcome.startedAt(), outcome.endedAt()).toMillis());
             }
@@ -93,6 +104,13 @@ final class NativeModelCompatibilityProbe {
             catalog.saveCapabilityProfile(model, publication, value.toString());
             return value;
         });
+    }
+
+    private static boolean successfulProviderResponse(JsonNode receipt) {
+        int status = receipt.path("httpStatus").asInt();
+        return "model.request.completed".equals(receipt.path("eventType").asText())
+            && receipt.path("providerDispatched").asBoolean(false) && status >= 200 && status < 300
+            && !receipt.hasNonNull("errorCode");
     }
 
     private boolean verifiesChallenge(KernelDataScope scope, String task, CodingTaskOutcome outcome,

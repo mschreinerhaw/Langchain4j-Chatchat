@@ -1,5 +1,6 @@
 package com.chatchat.api.model;
 
+import com.chatchat.agents.runtime.coding.DurableCodingTaskService;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
@@ -28,13 +29,14 @@ import static org.mockito.Mockito.when;
 class NativeModelCompatibilityProbeTest {
     private final PlatformModelCatalogService catalog = mock(PlatformModelCatalogService.class);
     private final NativeCodingTasks coding = mock(NativeCodingTasks.class);
+    private final DurableCodingTaskService journal = mock(DurableCodingTaskService.class);
     private final UserAssetService assets = mock(UserAssetService.class);
     private final ObjectAccessService access = mock(ObjectAccessService.class);
     private final EnterpriseAdminService enterprise = mock(EnterpriseAdminService.class);
     private final HttpServletRequest request = mock(HttpServletRequest.class);
     private final ObjectMapper json = new ObjectMapper();
     private final NativeModelCompatibilityProbe probe = new NativeModelCompatibilityProbe(
-        catalog, coding, new CodingInvocationContext(), assets, access, enterprise, json);
+        catalog, coding, journal, new CodingInvocationContext(), assets, access, enterprise, json);
 
     @Test
     void rejectsCallerWithoutModelManagementPermissionBeforeResolvingModel() {
@@ -44,11 +46,11 @@ class NativeModelCompatibilityProbeTest {
         assertThatThrownBy(() -> probe.run(request, "model"))
             .isInstanceOfSatisfying(ResponseStatusException.class,
                 error -> assertThat(error.getStatusCode().value()).isEqualTo(403));
-        verifyNoInteractions(catalog, coding, assets);
+        verifyNoInteractions(catalog, coding, journal, assets);
     }
 
     @Test
-    void publishesOnlyMeasuredCapabilitiesWithSettledNativeUsage() {
+    void publishesOnlyMeasuredCapabilitiesWithSettledNativeUsage() throws Exception {
         when(access.tenant(request)).thenReturn("tenant");
         when(access.user(request)).thenReturn("actor");
         when(enterprise.hasPermission("actor", "platform:models:manage")).thenReturn(true);
@@ -63,7 +65,12 @@ class NativeModelCompatibilityProbeTest {
         when(outcome.executionControl()).thenReturn(new CodingTaskOutcome.ExecutionControl(null, null, true, false));
         var used = new CodingTaskOutcome.Counters(3, 445, 2, 0, 0, 0, 100, "0");
         var reserved = new CodingTaskOutcome.Counters(0, 0, 0, 0, 0, 0, 0, "0");
-        when(outcome.usage()).thenReturn(new CodingTaskOutcome.Usage("budget", "USD", used, reserved, true));
+        when(outcome.usage()).thenReturn(new CodingTaskOutcome.Usage("budget", "USD", used, reserved, false));
+        when(journal.nativeTelemetry(any(), eq("native-task"), eq("model"))).thenReturn(List.of(
+            json.readTree("""
+                {"eventType":"model.request.completed","providerDispatched":true,"httpStatus":200,
+                 "usageStatus":"COMPLETE","usage":{"totalTokens":445}}
+                """)));
         when(coding.submit(any(), eq("compatibility"), eq(List.of()), anyString(), eq("model"),
             eq(List.of("RESULT")), eq(Map.of()))).thenAnswer(call -> {
                 KernelDataScope scope = call.getArgument(0);
@@ -89,6 +96,8 @@ class NativeModelCompatibilityProbeTest {
         assertThat(result.at("/capabilities/chat/providerTokens").asLong()).isEqualTo(445);
         assertThat(result.at("/capabilities/json/status").asText()).isEqualTo("PASS");
         assertThat(result.at("/capabilities/nativeTools/status").asText()).isEqualTo("UNVERIFIED");
+        assertThat(result.at("/usage/meteringComplete").asBoolean()).isFalse();
+        assertThat(result.at("/usage/providerMeteringComplete").asBoolean()).isTrue();
         verify(catalog).saveCapabilityProfile("model", 12L, result.toString());
     }
 }

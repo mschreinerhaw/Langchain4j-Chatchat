@@ -300,6 +300,8 @@ for(const scenario of ['delivery','planning-submission','cancel-upload','cancel-
    assert.equal(Object.hasOwn(current.planCheckpoint,'data'),false);
    const registry=JSON.parse(await readFile(join(states,'workers',workerId,'registry.json'),'utf8'));
    assert.deepEqual(registry.planCheckpoint,{receipt:staged.body,data:Buffer.from(validPlan).toString('base64')});
+   const frozen=await request('/v1/sessions/session/plan-checkpoint-content');
+   assert.deepEqual(frozen,{status:200,body:registry.planCheckpoint});
    assert.equal((await request('/v1/sessions/session/messages',{text:'Unbound continuation'})).status,409);
    assert.equal(stopped,false);
    const delivered=await request('/v1/sessions/session/delivery',{deliveryVersion:'v1'});

@@ -28,6 +28,8 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
     private final SiloCodingWorkspaceService workspace;
     private final UserAssetService assets;
     private final Limits limits;
+    @Value("${chatchat.runtime.interpretation-plan-enhancement.stage-checkpoint:false}")
+    private boolean stagePlanCheckpoint;
 
     NativeInterpretationPlanEnhancement(AgentOrchestrator orchestrator, NativeCodingTasks tasks,
             CodingInvocationContext identity, SiloCodingWorkspaceService workspace, UserAssetService assets,
@@ -96,13 +98,35 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         String taskId = submitted.taskId();
         CodingTaskOutcome outcome;
         try {
-            tasks.await(scope, taskId, request.cancelled());
+            if (stagePlanCheckpoint) tasks.awaitPlanCheckpoint(scope, taskId, request.cancelled());
+            else tasks.await(scope, taskId, request.cancelled());
             outcome = tasks.get(scope, taskId);
             if (request.cancelled().getAsBoolean()) throw new CancellationException("Planning cancelled");
         } catch (RuntimeException stopped) {
             try { tasks.cancel(scope, taskId); }
             catch (RuntimeException cancelFailed) { stopped.addSuppressed(cancelFailed); }
             throw stopped;
+        }
+        if (stagePlanCheckpoint && !outcome.status().terminal()
+                && !outcome.cancellationRequested() && !outcome.executionControl().reconciliationRequired()
+                && outcome.executionControl().stopReason() == null) {
+            var checkpoint = tasks.planCheckpoint(scope, taskId);
+            if (checkpoint != null) {
+                long calls = outcome.usage().consumed().modelCalls();
+                long tokens = outcome.usage().meteringComplete() ? outcome.usage().consumed().modelTokens() : -1;
+                var receipt = checkpoint.path("receipt");
+                byte[] content = java.util.Base64.getDecoder().decode(checkpoint.path("data").asText());
+                String digest = receipt.path("sha256").asText();
+                if (content.length != receipt.path("size").asInt(-1) || content.length < 1
+                        || content.length > request.limits().planBytes() || !digest.equals(UserAssetService.hash(content)))
+                    throw new SecurityException("Native plan checkpoint integrity check failed");
+                if (calls < 1 || tokens < 0 || !CodingLimit.permits(request.maxTokens(), tokens)
+                        || !CodingLimit.permits(request.limits().modelCalls(), calls)) {
+                    tasks.cancel(scope, taskId);
+                    return new Result("NATIVE_DELIVERY_UNVERIFIED", taskId, null, null, calls, tokens);
+                }
+                return new Result("DELIVERED", taskId, digest, new String(content, StandardCharsets.UTF_8), calls, tokens);
+            }
         }
         if (!outcome.status().terminal()) {
             tasks.cancel(scope, taskId);

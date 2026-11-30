@@ -41,6 +41,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private static final String BINDING="native-s3:binding";
     private static final String ANALYSIS_REPLAY="native-s3:analysis-replay";
     private static final String SEAL_INTENT="native-s3:seal-intent";
+    static final String PLAN_CHECKPOINT="native-s3:plan-checkpoint";
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.stage-checkpoint:false}")
+    private boolean stagePlanCheckpoint;
     private static final String STARTUP_RETRY="native-s3:startup-retry";
     private static final String STARTUP_FAILURE="native-s3:startup-failure";
     private final DurableCodingTaskService tasks;
@@ -778,11 +781,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(intent==null){
                 if(remote.path("deliveryInProgress").asBoolean())
                     throw new IllegalStateException("Native sealing has no Runtime validation intent");
+                if(state(r,PLAN_CHECKPOINT)!=null)return false;
                 JsonNode preview;
                 try{preview=client(r).preview(grant,session,version);}catch(NativeS3NodeClient.NodeException invalid){if(invalid.validationFeedback()==null)throw invalid;feedback(r,version,invalid.validationFeedback(),invalid.candidateSha256(),remote.path("native"));return false;}
                 String rejection=validateCandidate(r,preview);
                 if(rejection!=null){
                     feedback(r,version,rejection,evidence.hash(repairCandidate(preview.path("artifacts"),rejection)),remote.path("native"));return false;
+                }
+                if(stagePlanCheckpoint&&CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext())){
+                    checkpointPlan(r,remote,preview,grant,session,version);
+                    return false;
                 }
                 save(r,SEAL_INTENT,Map.of("sessionId",session,"version",version));
             }
@@ -830,6 +838,37 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             return false;
         }
     }
+    private void checkpointPlan(Run r,JsonNode remote,JsonNode preview,String grant,String session,String version){
+        var nativeTurn=remote.path("native");
+        var artifact=preview.path("artifacts").path(0);
+        String sha256=artifact.path("sha256").asText();
+        String epoch=nativeTurn.path("epoch").asText();
+        String round=nativeTurn.path("taskId").asText();
+        assertCurrent(r);
+        var node=client(r);
+        var receipt=node.checkpointPlan(grant,session,version,epoch,round,sha256);
+        var frozen=node.checkpointPlanContent(grant,session);
+        var turn=receipt.path("turn");
+        if(!"native_plan_checkpoint.v1".equals(receipt.path("schemaVersion").asText())
+                ||!"PLAN_COMPLETED".equals(receipt.path("status").asText())
+                ||!r.c.taskId().equals(receipt.path("taskId").asText())
+                ||!session.equals(receipt.path("sessionId").asText())
+                ||!version.equals(receipt.path("deliveryVersion").asText())
+                ||!artifact.path("path").equals(receipt.path("path"))
+                ||!artifact.path("size").equals(receipt.path("size"))
+                ||!sha256.equals(receipt.path("sha256").asText())
+                ||!receipt.equals(frozen.path("receipt"))
+                ||!List.of("sessionId","nativeSessionId","epoch","taskId").stream()
+                    .allMatch(key->nativeTurn.hasNonNull(key)&&nativeTurn.get(key).equals(turn.path(key))))
+            throw new SecurityException("Native plan checkpoint identity differs");
+        byte[] content=Base64.getDecoder().decode(frozen.path("data").asText());
+        if(content.length!=receipt.path("size").asLong(-1)||!sha256.equals(UserAssetService.hash(content)))
+            throw new SecurityException("Native plan checkpoint integrity differs");
+        save(r,PLAN_CHECKPOINT,frozen);
+        log.info("Native plan checkpoint committed taskId={} sessionId={} coreSessionId={} epoch={} roundId={} sha256={}",
+            r.c.taskId(),session,turn.path("nativeSessionId").asText(),epoch,round,sha256);
+    }
+
     private boolean matchesDeliveryRules(CodingTaskContract task,JsonNode artifacts){
         Object rules=task.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES);
         return rules==null||NativeDeliveryPolicy.accepts(json.valueToTree(rules),artifacts);

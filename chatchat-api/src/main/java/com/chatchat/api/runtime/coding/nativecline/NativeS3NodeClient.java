@@ -137,6 +137,13 @@ public final class NativeS3NodeClient {
                 ||!hash(content).equals(metadata.path("sha256").asText()))throw new IllegalStateException("Candidate artifact integrity differs");
         return content;
     }
+    JsonNode checkpointPlan(String grant,String session,String version,String epoch,String round,String sha256) {
+        return request(path(session,"plan-checkpoint"),grant,
+            Map.of("deliveryVersion",version,"epoch",epoch,"roundId",round,"sha256",sha256),null);
+    }
+    JsonNode checkpointPlanContent(String grant,String session) {
+        return request(path(session,"plan-checkpoint-content"),grant,null,null);
+    }
     public JsonNode seal(String grant,String session,String version){return request(path(session,"delivery"),grant,Map.of("deliveryVersion",version),null);}
     public JsonNode upload(String grant,String session,JsonNode plan){return request(path(session,"upload"),grant,plan,null);}
     public JsonNode accept(String grant,String session,String manifestSha256,boolean passed,String validationRef){

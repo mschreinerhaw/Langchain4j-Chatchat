@@ -6,6 +6,7 @@ import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.evidence.*;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.runtime.coding.*;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
@@ -228,6 +229,22 @@ public final class NativeCodingTasks {
                 ||!outcome.status().terminal()&&outcome.executionControl().stopReason()==null
                 ||NativeBasicReport.eligible(outcome));
     }
+    void awaitPlanCheckpoint(KernelDataScope scope,String task,BooleanSupplier cancelled){
+        var budget=tasks.contract(scope,task).budget();
+        while(!cancelled.getAsBoolean()&&!Thread.currentThread().isInterrupted()){
+            var outcome=adapter.get(scope,task);
+            if(outcome.status().terminal()||planCheckpoint(scope,task)!=null
+                    ||budget.hasDeadline()&&!budget.deadlineAt().isAfter(Instant.now()))return;
+            try{Thread.sleep(500);}catch(InterruptedException stopped){Thread.currentThread().interrupt();}
+        }
+        throw new java.util.concurrent.CancellationException("Parent Native wait stopped");
+    }
+
+    JsonNode planCheckpoint(KernelDataScope scope,String task){
+        var checkpoint=tasks.privateState(scope,task,NativeS3CodingAdapter.PLAN_CHECKPOINT);
+        return checkpoint==null||checkpoint.isNull()?null:checkpoint;
+    }
+
     public Map<String,Object> await(KernelDataScope scope,String task,BooleanSupplier cancelled){
         return await(scope,task,cancelled,null);
     }

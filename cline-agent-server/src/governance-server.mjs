@@ -524,6 +524,11 @@ const server=http.createServer(async(req,res)=>{
    }
   }
   if(parts[3]==='status'&&req.method==='GET'&&r.revoked)return send(res,200,publicState(r));
+  if(parts[1]==='sessions'&&parts.length===4&&parts[3]==='plan-checkpoint-content'&&req.method==='GET'){
+   if(!r.contract.s3||!isInterpretationPlanning(r.contract))throw error('Route not found',404);
+   if(!live(r)||r.sealProgress||r.delivery||!r.planCheckpoint)throw error('Planning checkpoint unavailable',409);
+   return send(res,200,r.planCheckpoint);
+  }
   if(['cancel','revoke'].includes(parts[3])&&req.method==='POST'){if(r.acceptance)throw error('Runtime validation is already final',409);send(res,202,{workerState:'STOPPING',remoteStopConfirmed:false});void stop(r,parts[3]);return;}
   const planningPreview=r.contract.s3&&isInterpretationPlanning(r.contract)&&parts[3]==='delivery-preview';
   const planningCheckpoint=r.contract.s3&&isInterpretationPlanning(r.contract)

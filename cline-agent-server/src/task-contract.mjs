@@ -19,7 +19,9 @@ export function publishedTemplatePermission(contract,tenant,tool){
 }
 export const isNativeAnalysis=c=>c.nativeTaskKind===undefined?!!c.analysisMetadataPath:c.nativeTaskKind==='DATA_ANALYSIS';
 export const isInterpretationPlanning=c=>c.nativeTaskKind==='INTERPRETATION_PLANNING';
-const PLAN_SUBMIT_DESCRIPTION='Submit the saved interpretation plan for Runtime validation. Verify the plan file and JSON shape from the successful editor result. This is a plan-only task. No shell commands, execution tests or business tool calls are required before submission.';
+const PLAN_SUBMIT_DESCRIPTION='Call this after saving output/interpretation_plan.json to submit it for Runtime validation. '
+ +'The host already created the delivery manifest; leave it alone. Use the successful write receipt as verification. '
+ +'No shell commands, execution tests or business tool calls are required before submission.';
 const PLAN_EDITOR_GUIDANCE=' Write compact InterpretationPlan JSON directly. Each old_text or new_text field is limited to '
  +NATIVE_EDITOR_TEXT_LIMIT+' UTF-16 code units. For longer plans, use multiple bounded edits.';
 export function restrictPlanningModelTools(contract,request){

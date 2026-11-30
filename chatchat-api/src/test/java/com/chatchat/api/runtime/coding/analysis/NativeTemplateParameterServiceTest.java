@@ -15,6 +15,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -119,6 +120,35 @@ class NativeTemplateParameterServiceTest {
         assertThat(ids).hasSize(150).contains("asset-149");
         verify(coding).submit(eq(scope), anyString(), argThat(files -> files.size() == 6),
             anyString(), eq("model"), anyList(), anyMap());
+    }
+
+    @Test void rejectsTamperedOrAmbiguousNativeProposalsBeforeAdmission() {
+        var coding = mock(NativeCodingTasks.class);
+        var assets = mock(UserAssetService.class);
+        var service = new NativeTemplateParameterService(coding, assets, new CodingInvocationContext(), new ObjectMapper(), "");
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        when(coding.snapshot(eq(scope), anyString())).thenReturn(Optional.of(Map.of()));
+        when(coding.taskIdentity(eq(scope), anyString())).thenReturn("task");
+        String fileName = "asset-discovery.json";
+        byte[] sealed = "{\"selectionStatus\":\"MATCHED\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] changed = "{\"selectionStatus\":\"UNKNOWN\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        when(coding.await(eq(scope), eq("task"), any())).thenReturn(Map.of(
+            "status", "COMPLETED", "artifacts", List.of(file(fileName, sealed))));
+        when(assets.readTask(scope, "task", fileName)).thenReturn(changed);
+        var input = Map.<String, Object>of("question", "inspect authorized asset");
+
+        assertThatThrownBy(() -> service.propose(scope, "model", 1,
+            ClineDiscoveryPort.Stage.CONFIRM_ASSETS, input, () -> false))
+            .isInstanceOf(SecurityException.class).hasMessageContaining("integrity");
+
+        byte[] duplicate = "{\"selectionStatus\":\"MATCHED\",\"selectionStatus\":\"UNKNOWN\"}"
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        when(coding.await(eq(scope), eq("task"), any())).thenReturn(Map.of(
+            "status", "COMPLETED", "artifacts", List.of(file(fileName, duplicate))));
+        when(assets.readTask(scope, "task", fileName)).thenReturn(duplicate);
+        assertThatThrownBy(() -> service.propose(scope, "model", 1,
+            ClineDiscoveryPort.Stage.CONFIRM_ASSETS, input, () -> false))
+            .isInstanceOf(IllegalStateException.class).hasMessageContaining("Invalid Cline parameter artifact");
     }
 
     private static UserAssetService.File file(String name, byte[] bytes) {

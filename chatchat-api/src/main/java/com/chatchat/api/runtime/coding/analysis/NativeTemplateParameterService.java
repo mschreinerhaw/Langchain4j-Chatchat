@@ -9,6 +9,7 @@ import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -142,9 +143,15 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                     throw new IllegalStateException("Cline did not deliver template parameters");
                 var matches = artifacts.stream().filter(UserAssetService.File.class::isInstance)
                     .map(UserAssetService.File.class::cast).filter(file -> outputName.equals(file.fileName())).toList();
-                if (matches.size() != 1 || matches.get(0).size() > MAX_BYTES)
+                if (matches.size() != 1 || matches.get(0).size() < 1 || matches.get(0).size() > MAX_BYTES)
                     throw new IllegalStateException("Expected one bounded parameter artifact");
-                return json.readTree(assets.readTask(ownerScope, task, matches.get(0).id()));
+                var artifact = matches.get(0);
+                byte[] bytes = assets.readTask(ownerScope, task, artifact.id());
+                if (bytes.length != artifact.size() || !UserAssetService.hash(bytes).equals(artifact.sha256())) {
+                    throw new SecurityException("Native proposal artifact integrity check failed");
+                }
+                return json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(bytes);
             } catch (IOException invalid) {
                 throw new IllegalStateException("Invalid Cline parameter artifact", invalid);
             }

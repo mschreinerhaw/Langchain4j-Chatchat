@@ -49,9 +49,10 @@ public final class AgentPlanPhaseActivityCoordinator {
     }
 
     public PlanModelArbitrationResult arbitrate(PlanModelArbitrationCommand command) {
-        var abort = InterpretationPlanRuntime.DagDecision.abort("CLINE_DAG_ARBITRATION_REQUIRED");
-        return new PlanModelArbitrationResult(abort.action(), abort.stepIds(),
-            Map.of(), abort.finalAnswer(), abort.reason());
+        // Keep the registered Temporal Activity name for durable histories.
+        // The validated plan and successful receipts now determine the wave.
+        return new InterpretationPlanRuntime(toolRuntimeService, null, runStore, null)
+            .admitReadyWave(command);
     }
 
     public PlanStepPreparationResult prepare(PlanStepPreparationCommand command) {

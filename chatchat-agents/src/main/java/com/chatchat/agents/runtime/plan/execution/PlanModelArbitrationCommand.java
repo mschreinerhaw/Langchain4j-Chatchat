@@ -2,7 +2,7 @@ package com.chatchat.agents.runtime.plan.execution;
 
 import java.util.List;
 
-/** Serializable request for the non-deterministic model-arbitration Activity. */
+/** Historic Temporal message name for the validated Ready-wave request. */
 public record PlanModelArbitrationCommand(
     String schemaVersion,
     PlanExecutionContinuation continuation,

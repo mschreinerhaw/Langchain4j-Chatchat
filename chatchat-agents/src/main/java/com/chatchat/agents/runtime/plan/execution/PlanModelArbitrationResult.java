@@ -3,7 +3,7 @@ package com.chatchat.agents.runtime.plan.execution;
 import java.util.List;
 import java.util.Map;
 
-/** Serializable decision returned by the model-arbitration Activity. */
+/** Historic Temporal message name for a deterministic Ready-wave decision. */
 public record PlanModelArbitrationResult(
     String action,
     List<Integer> selectedStepIds,

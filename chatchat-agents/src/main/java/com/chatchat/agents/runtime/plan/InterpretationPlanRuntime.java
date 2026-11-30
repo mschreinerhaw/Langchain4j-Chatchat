@@ -3,6 +3,8 @@ package com.chatchat.agents.runtime.plan;
 import com.chatchat.agents.runtime.plan.persistence.NodeAttemptStore;
 import com.chatchat.agents.runtime.plan.persistence.PlanStepCheckpoint;
 import com.chatchat.agents.runtime.plan.persistence.PlanCheckpointCoordinator;
+import com.chatchat.agents.runtime.plan.execution.PlanModelArbitrationCommand;
+import com.chatchat.agents.runtime.plan.execution.PlanModelArbitrationResult;
 import com.chatchat.agents.runtime.plan.execution.LocalPlanToolExecutionPort;
 import com.chatchat.agents.runtime.plan.execution.PlanToolExecutionCommand;
 import com.chatchat.agents.runtime.plan.execution.DeferredPlanToolExecutionException;
@@ -1323,6 +1325,38 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
             .sorted(java.util.Comparator.comparing(SemanticBranch::targetStepId))
             .findFirst()
             .orElseGet(SemanticBranch::none);
+    }
+
+    /** Admits a Temporal wave using the same deterministic eligibility rules as local execution. */
+    public PlanModelArbitrationResult admitReadyWave(PlanModelArbitrationCommand command) {
+        var state = command.continuation();
+        Map<Integer, StepExecution> completed = new LinkedHashMap<>();
+        state.completedSteps().stream().filter(StepExecution::success)
+            .filter(step -> step.stepId() != null)
+            .forEach(step -> completed.put(step.stepId(), step));
+        List<Integer> ready = dagStateMachine.ready(dagStateMachine.compile(state.plan()),
+            state.remainingStepIds(), completed.keySet());
+        if (ready.isEmpty() || !ready.equals(command.readyStepIds())) {
+            return new PlanModelArbitrationResult("abort", List.of(), Map.of(), null, "DAG_READY_WAVE_MISMATCH");
+        }
+        SemanticBranch branch = semanticBranch(state.plan(), ready);
+        boolean needsBranchDecision = state.plan().plan().branchGroups().stream()
+            .filter(group -> "exclusive".equalsIgnoreCase(group.mode()))
+            .anyMatch(group -> ready.contains(group.targetStepId())
+                || group.candidateStepIds().stream().anyMatch(ready::contains));
+        Map<Integer, InterpretationPlan.Step> steps = state.plan().steps().stream()
+            .collect(Collectors.toMap(InterpretationPlan.Step::id, step -> step));
+        DagDecision decision = branch.required() || needsBranchDecision ? null : deterministicReadyDecision(
+            state.plan(), ready, steps, completed, branch, state.decisionCount(), state.sessionId());
+        if (decision == null) {
+            return new PlanModelArbitrationResult(
+                "abort", List.of(), Map.of(), null, "CLINE_DAG_ARBITRATION_REQUIRED");
+        }
+        if ("final_answer".equals(decision.action()) && state.remainingStepIds().size() != 1) {
+            return new PlanModelArbitrationResult("abort", List.of(), Map.of(), null, "DAG_FINAL_ANSWER_NOT_LAST");
+        }
+        return new PlanModelArbitrationResult(decision.action(), decision.stepIds(),
+            Map.of(), decision.finalAnswer(), decision.reason());
     }
 
     private DagDecision deterministicReadyDecision(InterpretationPlan plan,

@@ -1,6 +1,8 @@
 package com.chatchat.agents.runtime.plan.execution;
 
+import com.chatchat.agents.orchestration.planning.evolution.AgentPlanPhaseActivityCoordinator;
 import com.chatchat.agents.runtime.plan.InterpretationPlan;
+import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -42,12 +44,66 @@ class DeterministicPlanDagStateMachineTest {
                 List.of(2), List.of(), List.of(1), "COMMIT_INDEPENDENT"));
     }
 
+    @Test
+    void temporalActivityAdmitsOnlyReadyStepsAndHonorsParallelPolicy() {
+        var activity = new AgentPlanPhaseActivityCoordinator(null, null, null, null);
+        var steps = List.of(step(3, List.of(1, 2)), step(2, List.of()), step(1, List.of()));
+
+        var parallel = activity.arbitrate(wave(plan(steps), List.of(1, 2, 3), List.of(), List.of(1, 2)));
+        assertThat(parallel.action()).isEqualTo("execute_parallel_steps");
+        assertThat(parallel.selectedStepIds()).containsExactly(1, 2);
+        assertThat(parallel.parameterOverrides()).isEmpty();
+
+        var serialPlan = plan(new InterpretationPlan.Plan(steps), false);
+        var serial = activity.arbitrate(wave(serialPlan, List.of(1, 2, 3), List.of(), List.of(1, 2)));
+        assertThat(serial.action()).isEqualTo("execute_step");
+        assertThat(serial.selectedStepIds()).containsExactly(1);
+
+        var next = activity.arbitrate(wave(serialPlan, List.of(3),
+            List.of(receipt(1, true), receipt(2, true)), List.of(3)));
+        assertThat(next.selectedStepIds()).containsExactly(3);
+        var rejected = activity.arbitrate(wave(serialPlan, List.of(3),
+            List.of(receipt(1, true), receipt(2, false)), List.of(3)));
+        assertThat(rejected.action()).isEqualTo("abort");
+        assertThat(rejected.reason()).isEqualTo("DAG_READY_WAVE_MISMATCH");
+    }
+
+    @Test
+    void temporalActivityDoesNotSelectBothSidesOfAnExclusiveBranch() {
+        var activity = new AgentPlanPhaseActivityCoordinator(null, null, null, null);
+        var graph = new InterpretationPlan.Plan(
+            List.of(step(1, List.of()), step(2, List.of()), step(3, List.of(1, 2))),
+            List.of(), List.of(), List.of(), null, null, List.of(),
+            List.of(new InterpretationPlan.BranchGroup("branch", List.of(1, 2), 3, "exclusive", null)));
+        var decision = activity.arbitrate(wave(plan(graph, true), List.of(1, 2, 3), List.of(), List.of(1, 2)));
+
+        assertThat(decision.reason()).isEqualTo("CLINE_DAG_ARBITRATION_REQUIRED");
+        assertThat(decision.selectedStepIds()).isEmpty();
+    }
+
+    private PlanModelArbitrationCommand wave(InterpretationPlan plan, List<Integer> remaining,
+                                            List<InterpretationPlanRuntime.StepExecution> receipts,
+                                            List<Integer> ready) {
+        var state = new PlanExecutionContinuation(null, "test", plan, remaining,
+            receipts, List.of(), List.of(), 0, Map.of());
+        return new PlanModelArbitrationCommand(null, state, ready, null);
+    }
+
+    private InterpretationPlanRuntime.StepExecution receipt(int id, boolean success) {
+        return new InterpretationPlanRuntime.StepExecution(
+            id, "mcp_tool", "query", success, null, null, null, null, 0);
+    }
+
     private InterpretationPlan plan(List<InterpretationPlan.Step> steps) {
+        return plan(new InterpretationPlan.Plan(steps), true);
+    }
+
+    private InterpretationPlan plan(InterpretationPlan.Plan graph, boolean parallel) {
         return new InterpretationPlan(
             "1.0", new InterpretationPlan.Intent("analysis", "test", "low"),
             new InterpretationPlan.Context(List.of(), List.of(), List.of(), List.of()),
-            new InterpretationPlan.Plan(steps),
-            new InterpretationPlan.ExecutionPolicy(steps.size(), true, List.of("query"), List.of(), 10_000),
+            graph,
+            new InterpretationPlan.ExecutionPolicy(graph.steps().size(), parallel, List.of("query"), List.of(), 10_000),
             new InterpretationPlan.Review(
                 new InterpretationPlan.SelfCheck(1.0, 0.0, true, List.of()), List.of()));
     }

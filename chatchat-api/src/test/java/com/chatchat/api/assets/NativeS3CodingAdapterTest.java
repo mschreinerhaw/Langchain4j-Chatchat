@@ -53,6 +53,8 @@ class NativeS3CodingAdapterTest {
     volatile boolean wrongReceiptSession;
     final java.util.concurrent.CountDownLatch blockedStatus=new java.util.concurrent.CountDownLatch(1),releaseStatus=new java.util.concurrent.CountDownLatch(1);
     volatile boolean asynchronousStop,missingStoppedTelemetry,rejectAllocation;volatile long stopReadyAt;
+    int allocationRejectionStatus = 429;
+    final java.util.concurrent.CountDownLatch allocationRejected = new java.util.concurrent.CountDownLatch(1);
     volatile boolean loseLiveStopProof, liveStopLost;
     boolean failFirstRecovery;
     final com.chatchat.api.enterprise.service.TokenQuotaLedger quota=mock(com.chatchat.api.enterprise.service.TokenQuotaLedger.class);
@@ -112,6 +114,25 @@ class NativeS3CodingAdapterTest {
         assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
         assertThat(allocations).hasValue(0);
         assertThat(messageCalls).hasValue(0);
+    }
+
+    @Test void capacityRetryKeepsWorkspaceOpenAndDispatchesOnce() throws Exception {
+        rejectAllocation = true;
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var run = executor.submit(() -> runManagedStartup("native-capacity-retry"));
+            assertThat(allocationRejected.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(workspace.get(fixture.scope, "native-capacity-retry").status()).isEqualTo("RUNNING");
+            assertThat(messageCalls).hasValue(0);
+            rejectAllocation = false;
+            assertThat(run.get(15, java.util.concurrent.TimeUnit.SECONDS).status())
+                .isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+            assertThat(allocations).hasValue(1);
+            assertThat(messageCalls).hasValue(1);
+            assertThat(recoveryStops).hasValue(0);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -540,6 +561,7 @@ class NativeS3CodingAdapterTest {
     }
     @Test void cancellationDuringControllerExitRetainsItsWakeup()throws Exception{
         rejectAllocation=true;
+        allocationRejectionStatus=503;
         failFirstRecovery=true;
         var atExit=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
         doAnswer(call->{atExit.countDown();if(!release.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("Controller exit not released");return call.callRealMethod();})
@@ -565,7 +587,15 @@ class NativeS3CodingAdapterTest {
                         Map.of("containerId","a".repeat(64),"running",false,"allocationFenced",!"UNFENCED".equals(dispatchedAnalysisFailure))));
                 return;
             }
-            if(path.equals("/v1/sessions")){if(rejectAllocation){reply(exchange,429,Map.of("code","CAPACITY_EXHAUSTED"));return;}if(allocations.incrementAndGet()>1&&dispatchedAnalysisFailure!=null)messaged=false;created=true;grant=identity;reply(exchange,201,state());return;}
+            if(path.equals("/v1/sessions")){
+                if(rejectAllocation){
+                    reply(exchange,allocationRejectionStatus,Map.of("code","ALLOCATION_REJECTED"));
+                    allocationRejected.countDown();
+                    return;
+                }
+                if(allocations.incrementAndGet()>1&&dispatchedAnalysisFailure!=null)messaged=false;
+                created=true;grant=identity;reply(exchange,201,state());return;
+            }
             if(!created){reply(exchange,404,Map.of("code","NOT_FOUND"));return;}
             if(path.endsWith("/status")){
                 if(dispatchedAnalysisFailure!=null&&!identity.path("sessionId").equals(grant.path("sessionId"))){

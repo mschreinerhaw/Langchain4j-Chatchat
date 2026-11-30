@@ -255,7 +255,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             var binding=state(run,BINDING);
             if(binding==null){binding=binding(run);save(run,BINDING,binding);}
             else if(control!=null&&control.attempt()>1&&!recoverBinding(run))return;
-            ensureSession(run);
+            if (!ensureSession(run)) return;
             for(;;){
                 var activeBinding=state(run,BINDING);
                 String grant=activeBinding.path("grant").asText(),session=activeBinding.path("sessionId").asText();
@@ -271,7 +271,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                         &&canReplayAnalysis(run)){
                     if(stopForInactiveIdentity(run))return;
                     replaceStoppedBinding(run,activeBinding,false);
-                    ensureSession(run);
+                    if (!ensureSession(run)) return;
                     continue;
                 }
                 String workerState=remote.path("workerState").asText();
@@ -317,29 +317,49 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 stop(run,true,failed.getMessage()==null?failed.getClass().getSimpleName():failed.getMessage());
         }catch(RuntimeException unknown){recordControlFailure(run,unknown);}}
     }
-    private void ensureSession(Run r){
+    private boolean ensureSession(Run r) throws InterruptedException {
         var binding=state(r,BINDING);
         String grant=binding.path("grant").asText(),session=binding.path("sessionId").asText();
-        try{client(r).status(grant,session);}
-        catch(NativeS3NodeClient.NodeException absent){
+        try {
+            client(r).status(grant,session);
+            return true;
+        } catch (NativeS3NodeClient.NodeException absent) {
             if(absent.status()!=404||state(r,"native-s3:message-intent")!=null)throw absent;
-            var inputs=json.convertValue(binding.path("inputs"),new com.fasterxml.jackson.core.type.TypeReference<List<NativeS3NodeClient.Input>>(){});
-            // Retrying the same allocation keeps its grant, body and idempotency key.
-            client(r).create(grant,inputs,"create-"+session);
+        }
+        while (true) {
+            enforceDeadline(r);
+            var current = outcome(r);
+            if (current.status().terminal()) return false;
+            if (current.executionControl().stopReason() != null) {
+                stop(r, false, "Task stopped while waiting for Native Worker");
+                return false;
+            }
+            if (!Instant.now().isBefore(r.renewAt) && stopForInactiveIdentity(r)) return false;
+            maintainLease(r);
+            assertCurrent(r);
+            try {
+                // Each retry signs fresh URLs for the same frozen object versions.
+                client(r).create(grant, inputCapabilities(r.c), "create-" + session);
+                return true;
+            } catch (NativeS3NodeClient.NodeException rejected) {
+                if (rejected.status() != 429) throw rejected;
+                if (r.control != null) r.control.heartbeat("WAITING_NATIVE_CAPACITY",
+                    binding.path("nodeId").asText("default"), session, binding.path("executionEpoch").asText());
+                Thread.sleep(3000);
+            }
         }
     }
     private static boolean workerNeedsRecovery(JsonNode remote){
         return Set.of("START_FAILED","RECOVERABLE").contains(remote.path("workerState").asText());
     }
-    private boolean recoverStartup(Run r,JsonNode binding,JsonNode remote){
+    private boolean recoverStartup(Run r,JsonNode binding,JsonNode remote) throws InterruptedException {
         boolean beforeDispatch=state(r,"native-s3:message-intent")==null&&!tasks.hasStartedOperations(r.c.scope(),r.c.taskId());
         var failure=remote.path("startFailure");
         int status=failure.path("httpStatus").asInt();
         boolean rejected=status>=400&&status<500&&status!=408&&status!=429;
         if(beforeDispatch&&!rejected&&state(r,STARTUP_RETRY)==null){
             replaceStoppedBinding(r,binding,true);
-            ensureSession(r);
-            return true;
+            return ensureSession(r);
         }
         String reason=workerFailureSummary(failure,beforeDispatch);
         guarded(r,()->{
@@ -438,7 +458,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
     private JsonNode binding(Run r){
         var c=r.c;var frozen=inputs.requireAuthorized(c);var ws=workspace.get(c.scope(),c.taskId());var policy=workspace.transferPolicy(c.scope(),c.taskId(),ws.epoch());
-        var files=inputs.inputCapabilities(c).stream().map(i->new NativeS3NodeClient.Input(i.input().path(),i.input().size(),i.input().sha256(),i.input().objectVersion(),i.url())).toList();
+        var files=inputCapabilities(c);
         String session="native-"+UUID.randomUUID();var grant=new LinkedHashMap<String,Object>();
         grant.put("version",2);grant.put("tenantId",c.scope().tenantId());grant.put("userId",c.scope().userId());grant.put("taskId",c.taskId());grant.put("sessionId",session);grant.put("workspaceRef","project");
         grant.put("modelAttemptId",c.taskId()+"-fence-"+r.lease.fencingToken());
@@ -475,7 +495,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         grant.put("runtimeTools",c.authorization().allowedTools().stream().filter(t->Set.of("agent_skill_read","workspace_metadata","workspace_validate","execute_published_template").contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS.contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.NATIVE_TOOLS.contains(t)).toList());
         grant.put("s3",Map.of("origin",policy.get("origin"),"inputPrefix",policy.get("inputPrefix"),"outputPrefix",policy.get("outputPrefix"),"inputManifestSha256",client(r).inputManifestHash(files)));
-        return json.valueToTree(Map.of("sessionId",session,"grant",client(r).signGrant(grant,settings.issuerKey),"inputs",files,"transportEpoch",ws.epoch(),"nodeId",settings.nodeId(),"executionEpoch",UUID.randomUUID().toString(),"workflowId",r.control==null?"":r.control.workflowId(),"fencingToken",r.lease.fencingToken(),"analysisDelivery",analysisDelivery,"analysisModelBudget",analysisModelBudget));
+        return json.valueToTree(Map.of("sessionId",session,"grant",client(r).signGrant(grant,settings.issuerKey),"transportEpoch",ws.epoch(),"nodeId",settings.nodeId(),"executionEpoch",UUID.randomUUID().toString(),"workflowId",r.control==null?"":r.control.workflowId(),"fencingToken",r.lease.fencingToken(),"analysisDelivery",analysisDelivery,"analysisModelBudget",analysisModelBudget));
+    }
+    private List<NativeS3NodeClient.Input> inputCapabilities(CodingTaskContract task) {
+        return inputs.inputCapabilities(task).stream().map(capability -> {
+            var input = capability.input();
+            return new NativeS3NodeClient.Input(input.path(), input.size(), input.sha256(),
+                input.objectVersion(), capability.url());
+        }).toList();
     }
     private boolean recoverBinding(Run r){
         if(state(r,SEAL_INTENT)!=null)return true;

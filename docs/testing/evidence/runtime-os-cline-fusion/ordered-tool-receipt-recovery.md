@@ -32,4 +32,16 @@
 
 同镜像的 `analysis`、`coding` 和 `python` 冒烟回归全部通过。续跑日志 SHA-256 为 `93327f6dc863dc60ab0a897db6d221fc5fcf857cbb314d74c2fa72efc0bb5574`。
 
-隔离端口 18477 返回 HTTP 200，其配置引用的 Worker 镜像 `sha256:2cb421a603550ed9f95a6ba2e0ca8ac66aeecb60c1f03736bf99fc691ede4b81` 在本地镜像库缺失，原构建配方指定的基础镜像同样缺失。验证镜像在独立容器中运行。正式入口的 MCP 回传、Worker 重启恢复和动态分支仍待验收。
+隔离端口 18477 返回 HTTP 200，宿主 Docker 镜像库当时未找到配置引用的 Worker 和原构建配方指定的基础镜像。验证镜像在独立容器中运行。正式入口的 MCP 回传、Worker 重启恢复和动态分支仍待验收。
+
+## 18477 的 Worker 镜像核验与恢复
+
+以 `606e3e89a` 为部署基线，以 `3f53089c5` 为 Core 续跑证据基线。隔离 Executor 使用独立 Docker 守护进程 `0ce03f53-cc85-4230-b461-0e0a6002bd54`。独立镜像库仍保留从源码构建的 `runtime-os-native-worker:fusion-d813e0658`，镜像 ID 为 `sha256:2cb421a603550ed9f95a6ba2e0ca8ac66aeecb60c1f03736bf99fc691ede4b81`。宿主 Docker 镜像库与 Executor 镜像库独立。
+
+绑定宿主验证镜像的对照任务 `b6bd195f-103d-3ac5-836d-595d674bfd0a` 在分配阶段收到 `WORKER_IMAGE_MISSING`，无真实派发，已通过正式接口取消。恢复 Node 与 Executor 的原始绑定后，正式任务 `070667f6-43f7-3cab-9835-40e3fefa8f16` 成功分配原始镜像，Worker `b21edeb5-664a-4935-8b97-7631678e646d` 收到实际供应商回执。隔离对象存储用合成 CSV 写入验证通过。生产端口 18100 与验证端口 18477 均返回 HTTP 200。
+
+独立恢复服务在隔离 API 网络命名空间监听本地端口 18362。合成任务测试确认错误 Session 返回 HTTP 403，匹配的 Session 返回来自独立 Executor 的 `neverAllocated=true`、`allocationFenced=true` 和 `running=false`。该证据覆盖恢复命令的身份校验和未分配任务封锁。原始配置备份、对照任务日志、正式复验日志和恢复探测保留在 `/mnt/disk01/runtime-worker-restore.TlvkWr`。
+
+正式复验在 `att-1-dc655bee-958c-4a9a-94f2-d3a942a744b7` 完成 Cline 计划交付、授权资产及模板查询、参数准入和只读命令采集。8 份冻结输入共 9 行，每份的大小、SHA-256 和行数与 Runtime 清单一致。`docker info` 原始输出记录 `Containers: 11`。冻结记录中 `docker.service` 为 `09:04:09 CST` 和 `1.2G`，`containerd.service` 为 `16:54:24 CST` 和 `92.6M`。
+
+Worker 的已封存规划先于首个 MCP 查询。报告任务在另一个 Native Session 收到封存前反馈，同 Session 执行修订。该运行验证了恢复镜像后的正式分配、取数和报告校验反馈。原计划 Session 的 MCP 回执回传、执行中途重启和动态分支仍待验收。

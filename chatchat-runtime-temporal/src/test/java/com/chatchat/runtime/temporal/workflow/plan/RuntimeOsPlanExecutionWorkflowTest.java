@@ -65,15 +65,87 @@ class RuntimeOsPlanExecutionWorkflowTest {
         }
     }
 
+    @Test
+    void temporalSchedulesBothIndependentChildrenBeforeTheirWaveCommits() {
+        try (var environment = TestWorkflowEnvironment.newInstance()) {
+            var worker = environment.newWorker("parallel-wave-test");
+            worker.registerWorkflowImplementationTypes(RuntimeOsPlanExecutionWorkflowImpl.class, ToolWorkflow.class);
+            worker.registerActivitiesImplementations(new ParallelStages());
+            environment.start();
+
+            String id = "parallel-plan";
+            var workflow = environment.getWorkflowClient().newWorkflowStub(RuntimeOsPlanExecutionWorkflow.class,
+                WorkflowOptions.newBuilder().setTaskQueue("parallel-wave-test").setWorkflowId(id).build());
+            var steps = List.of(
+                new InterpretationPlan.Step(1, "mcp_tool", "query", Map.of(), List.of(), null, null),
+                new InterpretationPlan.Step(2, "mcp_tool", "query", Map.of(), List.of(), null, null));
+            var plan = new InterpretationPlan("1.0", null, null, new InterpretationPlan.Plan(steps),
+                new InterpretationPlan.ExecutionPolicy(2, true, List.of("query"), List.of(), null), null);
+            var state = new PlanExecutionContinuation(null, "parallel-session", plan, List.of(1, 2),
+                List.of(), List.of(), List.of(), 0, Map.of());
+
+            var result = workflow.execute(new TemporalPlanExecutionCommand(null, state, 20, 15, true));
+            assertThat(result.status()).isEqualTo("COMPLETED");
+            assertThat(result.executions()).extracting(InterpretationPlanRuntime.StepExecution::stepId)
+                .containsExactly(1, 2);
+            var events = environment.getWorkflowClient().fetchHistory(id).getHistory().getEventsList();
+            var childrenStarted = events.stream()
+                .filter(event -> event.hasStartChildWorkflowExecutionInitiatedEventAttributes())
+                .map(event -> event.getEventId()).toList();
+            assertThat(childrenStarted).hasSize(2);
+            long firstCompletion = events.stream().filter(event -> event.hasChildWorkflowExecutionCompletedEventAttributes())
+                .findFirst().orElseThrow().getEventId();
+            assertThat(childrenStarted).allMatch(event -> event < firstCompletion);
+        }
+    }
+
     public static final class ToolWorkflow implements RuntimeOsToolExecutionWorkflow {
         @Override
         public ToolRuntimeExecution execute(TemporalToolActivityCommand command) {
+            if (command.idempotencyKey().startsWith("parallel-")) {
+                io.temporal.workflow.Workflow.sleep(java.time.Duration.ofSeconds(2));
+            }
             return new ToolRuntimeExecution(null, null, null, "SUCCESS", Map.of("receipt", command.idempotencyKey()));
         }
 
         @Override
         public TemporalToolExecutionSnapshot status() {
             return null;
+        }
+    }
+
+    public static final class ParallelStages implements RuntimeOsPlanStageActivity {
+        private final AgentPlanPhaseActivityCoordinator coordinator =
+            new AgentPlanPhaseActivityCoordinator(null, null, null, null);
+
+        @Override
+        public PlanModelArbitrationResult arbitrate(PlanModelArbitrationCommand command) {
+            return new PlanModelArbitrationResult("execute_parallel_steps", command.readyStepIds(), Map.of(), null, null);
+        }
+
+        @Override
+        public PlanStepPreparationResult prepare(PlanStepPreparationCommand command) {
+            var steps = command.selectedStepIds().stream().map(id -> {
+                var request = ToolRuntimeRequest.builder().toolName("query").build();
+                var invoke = new PlanToolExecutionCommand(null, "run", "plan", "1",
+                    id, "TEST", "fingerprint-" + id, "parallel-" + id, request);
+                return new PreparedPlanStep(id, "mcp_tool", "query", invoke, 1, 20, false, null, null, Map.of());
+            }).toList();
+            return new PlanStepPreparationResult(steps);
+        }
+
+        @Override
+        public PreparedPlanStep finalizeStep(PlanStepFinalizationCommand command) {
+            assertThat(command.receipts()).hasSize(1);
+            int id = command.stepId();
+            var outcome = new InterpretationPlanRuntime.StepExecution(
+                id, "mcp_tool", "query", true, null, null, null, null, 0);
+            return new PreparedPlanStep(id, "mcp_tool", "query", null, 1, 20, false, null, outcome, Map.of());
+        }
+
+        @Override
+        public PlanNodePersistenceResult persist(PlanNodePersistenceCommand command) {
+            return coordinator.persist(command);
         }
     }
 

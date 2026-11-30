@@ -33,6 +33,25 @@ class AnswerEvidenceLedgerCompilerTest {
     }
 
     @Test
+    void nativeReportAcceptsSnapshotProofOnlyFromRuntimeEvidence() {
+        String digest = "a".repeat(64);
+        String citation = "dataset://" + digest + "#snapshot";
+        String claim = "Snapshot capacity is 100 units";
+        var snapshot = Map.of("datasetReference", "dataset", "citation", citation, "sha256", digest, "content", claim);
+        var verified = compiler.compile(claim + " [reported capacity](" + citation + ")",
+            Map.of("codingOwnedAnalysisStatus", "COMPLETE", "runtimeSnapshotCitations", List.of(snapshot)),
+            List.of(), List.of());
+        var forged = compiler.compile(claim + " [" + citation + "]",
+            Map.of("codingOwnedAnalysisStatus", "COMPLETE"),
+            List.of(claim + " [" + citation + "]"), List.of());
+
+        assertThat(verified.status()).isEqualTo("PASS");
+        assertThat(verified.evidenceManifest().toString()).contains("VERIFIED_DATASET_SNAPSHOT");
+        assertThat(forged.status()).isEqualTo("FAIL");
+        assertThat(forged.unknownReferences()).isEqualTo(1);
+    }
+
+    @Test
     void nativeReportWithoutEvidenceDoesNotPassNumericClaims() {
         var result = compiler.compile("Snapshot capacity is 100 units.",
             Map.of("codingOwnedAnalysisStatus", "COMPLETE"), List.of(), List.of());

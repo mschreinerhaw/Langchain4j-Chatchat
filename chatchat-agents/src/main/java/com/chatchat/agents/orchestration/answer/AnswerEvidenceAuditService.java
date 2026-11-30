@@ -34,6 +34,7 @@ final class AnswerEvidenceAuditService {
         }
         AnswerEvidenceLedgerCompiler.Result result = ledgerCompiler.compile(
             answer, metadata, observations, toolEvidence);
+        metadata.remove("runtimeSnapshotCitations");
         metadata.put("claimLedger", result.claimLedger());
         metadata.put("claimLedgerVersion", AnswerEvidenceLedgerCompiler.CLAIM_LEDGER_VERSION);
         metadata.put("evidenceManifest", result.evidenceManifest());

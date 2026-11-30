@@ -4,6 +4,7 @@ import com.chatchat.agents.orchestration.analysis.dataset.AnalysisEvidenceCoordi
 import com.chatchat.agents.orchestration.analysis.dataset.DatasetHandle;
 import com.chatchat.agents.orchestration.analysis.dataset.PagedDatasetHandle;
 import com.chatchat.agents.orchestration.analysis.governance.AnalysisCoverageCoordinator;
+import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
@@ -36,7 +37,10 @@ class NativeAnalysisBridgeTest {
         ReflectionTestUtils.setField(bridge, "capabilities", capabilities);
         var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
         long parentDeadline = java.time.Instant.now().minusSeconds(120).toEpochMilli();
-        var context = new AnalysisCoverageCoordinator.Request(null, "Analyze", null, Map.of("__agentDeadlineAt", parentDeadline),
+        var execution = new InterpretationPlanRuntime.ExecutionResult("COMPLETED", true, false, null, null,
+            List.of(new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "query", true,
+                null, null, null, null, 0)), Map.of(), 0L);
+        var context = new AnalysisCoverageCoordinator.Request(null, "Analyze", execution, Map.of("__agentDeadlineAt", parentDeadline),
             Map.of("modelName", "test-model"), null, null, null, null);
         var offsets = new ArrayList<Long>();
         var pageable = new PagedDatasetHandle(10_000, true, (offset, limit) -> {
@@ -97,6 +101,14 @@ class NativeAnalysisBridgeTest {
         assertThat(manifest.path("datasets").size()).isEqualTo(20);
         assertThat(manifest.path("datasets").get(0).path("inputStatus").asText()).isEqualTo("DELIVERED_SNAPSHOT");
         assertThat(manifest.path("datasets").get(1).path("inputStatus").asText()).isEqualTo("SOURCE_UNKNOWN");
+        String digest = UserAssetService.hash(transferred.get("source-1.jsonl"));
+        String citation = "dataset://" + digest + "#snapshot";
+        assertThat(manifest.path("datasets").get(0).path("reportCitation").asText()).isEqualTo(citation);
+        assertThat(manifest.path("datasets").get(1).has("reportCitation")).isFalse();
+        var citations = json.valueToTree(result.get("runtimeSnapshotCitations"));
+        assertThat(citations.size()).isEqualTo(1);
+        assertThat(citations.path(0).path("citation").asText()).isEqualTo(citation);
+        assertThat(citations.path(0).path("content").asText().length()).isLessThanOrEqualTo(8192);
         assertThat(manifest.path("datasets").get(0).path("rowCount").asLong()).isEqualTo(10_000);
         assertThat(manifest.path("datasets").get(0).path("countAssurance").asText()).isEqualTo("VERIFIED_TOTAL");
         assertThat(manifest.path("datasets").get(0).path("observedFields").toString()).isEqualTo("[\"lateField\",\"n\"]");

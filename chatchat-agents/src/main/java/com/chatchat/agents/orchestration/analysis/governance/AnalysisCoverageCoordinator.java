@@ -349,6 +349,11 @@ public final class AnalysisCoverageCoordinator {
         request.metadata().put("runtimeReturnedReportDatasets", List.of(reportDataset));
         request.metadata().put("modelNativeReportDraft", report);
         request.metadata().put("codingOwnedReportEvidenceReferences", cited);
+        if (receipt.get("runtimeSnapshotCitations") instanceof List<?> snapshots) {
+            request.metadata().put("runtimeSnapshotCitations", snapshots.stream()
+                .filter(item -> item instanceof Map<?, ?> source && cited.contains(source.get("datasetReference")))
+                .toList());
+        }
         request.metadata().put("codingOwnedReportLimitations", limitations);
         request.metadata().put("analysisResultDatasetReference", resultReference);
         request.metadata().put("analysisSynthesisBarrierReady", true);

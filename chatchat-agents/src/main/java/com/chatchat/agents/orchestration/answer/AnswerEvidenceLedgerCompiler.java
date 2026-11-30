@@ -26,7 +26,10 @@ public final class AnswerEvidenceLedgerCompiler {
         "(?:tool://[^\\s\\[\\]()<>，。；、！？,;]+#result=[^\\s\\[\\]()<>，。；、！？,;]+"
             + "|doc://[^\\s\\[\\]()<>，。；、！？,;]+#chunk=[^\\s\\[\\]()<>，。；、！？,;]+"
             + "|web://[^\\s\\[\\]()<>，。；、！？,;]+#result=[^\\s\\[\\]()<>，。；、！？,;]+"
+            + "|dataset://[a-f0-9]{64}#snapshot(?![A-Za-z0-9_%/#-])"
             + "|https?://[^\\s\\[\\]()<>，。；、！？,;]+)");
+    private static final Pattern REPORT_CITATION_LINK = Pattern.compile(
+        "\\[[^\\]\\r\\n]{0,256}\\]\\(" + EVIDENCE_REF.pattern() + "\\)");
     private static final Pattern LEGACY_TOOL_REF = Pattern.compile(
         "tool://(?:([a-zA-Z0-9._:-]+)/)?([a-zA-Z0-9._:-]+)"
             + "(?=$|[\\s\\[\\]()<>.,;!?，。；、！？])");
@@ -39,8 +42,6 @@ public final class AnswerEvidenceLedgerCompiler {
             + "\\n\\s*(?:citation|refId|sourceRef)\\s*[:=]|\\z)");
     private static final Pattern NUMBER_OR_DATE = Pattern.compile(
         "(?:\\d+(?:[.,]\\d+)?%?|\\d{4}(?:[-/年]\\d{1,2}(?:[-/月]\\d{1,2}日?)?))");
-    private static final Pattern REPORT_NUMBER = Pattern.compile(
-        "(?<![0-9.,])[-+]?[0-9]+(?:[.,][0-9]+)*%?(?![0-9]|[.,][0-9])");
     private static final Pattern WORD = Pattern.compile("[a-z][a-z0-9_-]{2,}|[\\p{IsHan}]{2,}");
     private static final Pattern AGGREGATE_COUNT = Pattern.compile(
         "(?i)(?:\\b(?:count|total)\\s*(?:is|=|:)?\\s*\\d+"
@@ -417,7 +418,9 @@ public final class AnswerEvidenceLedgerCompiler {
         Matcher refs = EVIDENCE_REF.matcher(joined);
         while (refs.find()) {
             String ref = cleanRef(refs.group());
-            items.putIfAbsent(ref, evidence(ref, evidenceType(ref), contents.get(ref), null, true));
+            if (!ref.startsWith("dataset://")) {
+                items.putIfAbsent(ref, evidence(ref, evidenceType(ref), contents.get(ref), null, true));
+            }
         }
         int index = 0;
         for (Map<String, Object> tool : toolEvidence == null ? List.<Map<String, Object>>of() : toolEvidence) {
@@ -447,8 +450,23 @@ public final class AnswerEvidenceLedgerCompiler {
                 }
             }
         }
+        addVerifiedSnapshots(items, metadata);
         addGovernedReportClaims(items, metadata == null ? null : metadata.get("analyticalReport"));
         return items;
+    }
+
+    private void addVerifiedSnapshots(Map<String, EvidenceItem> items, Map<String, Object> metadata) {
+        if (metadata == null || !(metadata.get("runtimeSnapshotCitations") instanceof List<?> snapshots)) return;
+        for (Object snapshot : snapshots) {
+            if (!(snapshot instanceof Map<?, ?> source)) continue;
+            String digest = text(source.get("sha256"));
+            String citation = text(source.get("citation"));
+            String excerpt = text(source.get("content"));
+            if (digest.matches("[a-f0-9]{64}") && citation.equals("dataset://" + digest + "#snapshot")
+                    && !excerpt.isBlank()) {
+                items.putIfAbsent(citation, evidence(citation, "VERIFIED_DATASET_SNAPSHOT", excerpt, "", true));
+            }
+        }
     }
 
     /**
@@ -502,7 +520,7 @@ public final class AnswerEvidenceLedgerCompiler {
         for (Object value : list) {
             Map<String, Object> citation = map(value);
             String ref = firstNonBlank(citation.get("refId"), citation.get("sourceRef"), citation.get("url"));
-            if (ref.isBlank()) continue;
+            if (ref.isBlank() || ref.startsWith("dataset://")) continue;
             String content = firstNonBlank(citation.get("text"), citation.get("content"),
                 citation.get("snippet"), contents.get(ref));
             items.putIfAbsent(ref, evidence(ref, firstNonBlank(citation.get("type"), evidenceType(ref)),
@@ -549,7 +567,9 @@ public final class AnswerEvidenceLedgerCompiler {
                 List<String> known = refs.stream()
                     .filter(ref -> eligibleExplicitReference(ref, manifest)).toList();
                 List<String> unknown = refs.stream().filter(ref -> !manifest.containsKey(ref)).toList();
-                String statement = nativeReport ? EVIDENCE_REF.matcher(claimText).replaceAll("").trim() : claimText;
+                String statement = nativeReport
+                    ? EVIDENCE_REF.matcher(REPORT_CITATION_LINK.matcher(claimText).replaceAll("")).replaceAll("").trim()
+                    : claimText;
                 String risk = NUMBER_OR_DATE.matcher(statement).find()
                     || (strongClaim(statement) && !isNormativeGuidance(statement)) ? "HIGH" : "NORMAL";
                 boolean strictClaim = nativeReport && "HIGH".equals(risk);
@@ -577,24 +597,11 @@ public final class AnswerEvidenceLedgerCompiler {
         return List.copyOf(claims);
     }
 
-    /** References prove provenance; high-risk findings also require matching content. */
+    /** A high-risk claim must reproduce a verified observation, including its values and units. */
     private boolean verifiedReportClaim(String claim, List<EvidenceItem> references) {
-        String statement = claim.replaceAll("[\\[\\]()*`]", "").trim();
-        String normalized = normalizedComparable(statement);
-        if (normalized.isBlank()) return false;
-        var values = REPORT_NUMBER.matcher(statement).results().map(java.util.regex.MatchResult::group).toList();
-        return references.stream().anyMatch(evidence -> {
-            String content = evidence.contentPreview();
-            if (content.lines().map(this::normalizedComparable).anyMatch(normalized::equals)) return true;
-            if (values.isEmpty()) return false;
-            Set<String> claimTerms = terms(statement);
-            return content.lines().anyMatch(line -> {
-                Set<String> observed = REPORT_NUMBER.matcher(line).results()
-                    .map(java.util.regex.MatchResult::group).collect(java.util.stream.Collectors.toSet());
-                return !claimTerms.isEmpty() && observed.containsAll(values) && terms(line).containsAll(claimTerms)
-                    && aggregateCountsSupported(statement, List.of(evidence));
-            });
-        });
+        String statement = normalize(claim.replaceAll("[\\[\\]()*`]", ""));
+        return !statement.isBlank() && references.stream().anyMatch(evidence ->
+            evidence.contentPreview().lines().map(this::normalize).anyMatch(statement::equalsIgnoreCase));
     }
 
     /** Narrow structured-value binding: all values and at least one meaningful term must match. */
@@ -968,7 +975,8 @@ public final class AnswerEvidenceLedgerCompiler {
             value.put("type", type);
             value.put("toolName", toolName);
             value.put("trustStatus", trustStatus);
-            value.put("contentPreview", contentPreview);
+            value.put("contentPreview", "VERIFIED_DATASET_SNAPSHOT".equals(type)
+                ? contentPreview.substring(0, Math.min(700, contentPreview.length())) : contentPreview);
             value.put("contentHash", contentHash);
             return Map.copyOf(value);
         }

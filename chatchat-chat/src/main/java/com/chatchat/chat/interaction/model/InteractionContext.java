@@ -19,6 +19,7 @@ public record InteractionContext(
     String explorationParentContext,
     List<ConversationMemoryService.MessageSnapshot> history,
     com.chatchat.common.runtime.capability.ProblemAnalysisPlan problemAnalysisPlan,
+    com.chatchat.common.runtime.capability.ProblemAnalysisPlan.FileAnalysis authorizedFiles,
     java.util.Map<String, Object> skillAnalysisContext,
     com.chatchat.common.runtime.capability.ProblemAnalysisPlan.TaskType taskType
 ) {

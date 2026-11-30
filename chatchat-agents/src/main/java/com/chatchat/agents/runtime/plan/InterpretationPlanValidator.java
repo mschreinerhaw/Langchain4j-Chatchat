@@ -966,6 +966,7 @@ public class InterpretationPlanValidator {
         if (plan == null || plan.plan() == null || plan.plan().edgeContracts() == null) {
             return;
         }
+        var payloads = new com.chatchat.agents.runtime.plan.protocol.ToolProtocolPayloadNavigator();
         for (int index = 0; index < plan.plan().edgeContracts().size(); index++) {
             InterpretationPlan.EdgeContract contract = plan.plan().edgeContracts().get(index);
             String path = "plan.edge_contracts[" + index + "]";
@@ -981,6 +982,14 @@ public class InterpretationPlanValidator {
             }
             if (blank(contract.field())) {
                 state.error(path + ".field", "Edge contract field is required");
+            } else {
+                var source = stepsById.get(contract.from());
+                if (source != null && !source.mcpToolAction() && !Boolean.FALSE.equals(contract.required())
+                    && payloads.valueAtPath(source.input(), contract.field()) == null) {
+                    state.error(path + ".field", "A local step only returns its declared input. "
+                        + "Keep the dependencies on the actual evidence steps and delegate computation to Native analysis. "
+                        + "This source does not produce " + contract.field() + ".");
+                }
             }
             if (blank(contract.type())) {
                 state.error(path + ".type", "Edge contract type is required");

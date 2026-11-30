@@ -9,8 +9,15 @@ import java.util.*;
 
 /** Task-scoped source dependency, never a modification of the maintained MCP DAG. */
 public final class FileAnalysisDependencies {
+    public static final String AUTHORIZED_FILES = "authorizedFileAnalysis";
     private FileAnalysisDependencies() {}
     public static ProblemAnalysisPlan.FileAnalysis files(Map<String,Object> attributes) {
+        Object manifest = attributes.get(AUTHORIZED_FILES);
+        if (manifest instanceof ProblemAnalysisPlan.FileAnalysis authorized) return authorized;
+        if (manifest instanceof Map<?, ?> stored) {
+            try { return new ObjectMapper().convertValue(stored, ProblemAnalysisPlan.FileAnalysis.class); }
+            catch (IllegalArgumentException invalid) { throw new IllegalStateException("Stored authorized file manifest is invalid", invalid); }
+        }
         Object plan = attributes.get(ProblemAnalysisPlan.METADATA_KEY);
         if (plan instanceof ProblemAnalysisPlan accepted) return accepted.fileAnalysis();
         if (plan instanceof Map<?,?> restored) {

@@ -21,6 +21,24 @@ class InterpretationPlanValidatorTest {
     private final InterpretationPlanValidator validator = new InterpretationPlanValidator();
 
     @Test
+    void rejectsComputedEdgeFieldsFromAnInstructionOnlyAggregationStepBeforeToolExecution() {
+        var steps = List.of(new InterpretationPlan.Step(1, "aggregation", null,
+            Map.of("description", "Aggregate runtime readings"), List.of(), null, null), finalStep(2, List.of(1)));
+        var plan = new InterpretationPlan("1.0", new InterpretationPlan.Intent("mixed", "Analyze evidence", "low"),
+            context(), new InterpretationPlan.Plan(steps,
+                List.of(new InterpretationPlan.EdgeContract(1, 2, "aggregated_data", "object", true))),
+            new InterpretationPlan.ExecutionPolicy(2, false, List.of(), List.of(), 30_000), review(true));
+
+        var result = validator.validate(plan, mock(ToolRegistry.class), Set.of());
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.issues()).anySatisfy(issue -> {
+            assertThat(issue.path()).isEqualTo("plan.edge_contracts[0].field");
+            assertThat(issue.message()).contains("does not produce aggregated_data");
+        });
+    }
+
+    @Test
     void bindingProtocolAcceptsCamelCaseAliasesFromModelRewrite() throws Exception {
         InterpretationPlan.Binding binding = new ObjectMapper().readValue("""
             {"from":1,"outputPath":"$.templates[0].templateId","to":2,

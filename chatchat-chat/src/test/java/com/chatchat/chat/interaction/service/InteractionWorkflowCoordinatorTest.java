@@ -48,7 +48,7 @@ class InteractionWorkflowCoordinatorTest {
         new InteractionWorkflowCoordinator(policy,direct,null).execute(request,context,agent,governed);
         verify(direct,times(1)).execute(eq(request),any(),eq(agent));verifyNoInteractions(governed);
     }
-    @Test void mixedInputsRequireAnAuthorizedManifestAndNeverExecuteAnIncompletePlan() {
+    @Test void governedClineReceivesTheCompleteAuthorizedMixedInputManifest() {
         var policy = mock(AgentToolPolicyResolver.class);
         var direct = mock(DirectAnswerWorkflow.class);
         var governed = mock(InteractionWorkflowCoordinator.GovernedExecution.class);
@@ -62,16 +62,18 @@ class InteractionWorkflowCoordinatorTest {
         var second = new ProblemAnalysisPlan.FileInput("two.xlsx", "user-asset:"+"c".repeat(64)+":"+"d".repeat(64),
             "application/xlsx", 200, "d".repeat(64));
         when(direct.describeFiles(request)).thenReturn(List.of(first, second));
+        when(governed.execute(any(), isNull())).thenReturn(InteractionResponse.builder().answer("delivered").build());
         var coordinator = new InteractionWorkflowCoordinator(policy, direct, null);
 
         var response = coordinator.execute(request, context, agent, governed);
 
-        var outcome = (WorkflowOutcome) response.getMetadata().get(WorkflowOutcome.METADATA_KEY);
-        assertThat(outcome.type()).isEqualTo(WorkflowOutcome.Type.NO_EXECUTABLE_PLAN);
-        assertThat(outcome.reason()).isEqualTo("CLINE_MIXED_INPUT_PLANNING_UNAVAILABLE");
-        verify(direct).describeFiles(request);
+        assertThat(response.getAnswer()).isEqualTo("delivered");
+        var calls = inOrder(direct, governed);
+        calls.verify(direct).describeFiles(request);
+        calls.verify(governed).execute(argThat(planned -> planned.taskType() == ProblemAnalysisPlan.TaskType.DATA_ANALYSIS
+            && planned.authorizedFiles().inputs().equals(List.of(first, second))), isNull());
         verifyNoMoreInteractions(direct);
-        verifyNoInteractions(policy, governed);
+        verifyNoInteractions(policy);
     }
 
     @Test void unauthorizedMixedInputIsRejectedBeforeAnyWorkflowDispatch() {

@@ -36,15 +36,26 @@ public final class InteractionWorkflowCoordinator {
                 return execution.complete(execution.call("CLINE_SUBMITTING", () -> direct.execute(request, planned, skill)),
                     WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.DIRECT_ANSWER, "USER_FILE_ANALYSIS"));
             }
-            // Check the caller's attachment access before reporting the migration gap.
-            execution.call("FILE_REFERENCES_PREPARING", () -> direct.describeFiles(request));
-            var result = InteractionResponse.builder()
-                .answer("本次请求同时包含附件与外部数据能力，当前无法生成覆盖全部输入的执行计划。")
-                .metadata(java.util.Map.of(WorkflowOutcome.METADATA_KEY,
-                    new WorkflowOutcome(WorkflowOutcome.Type.NO_EXECUTABLE_PLAN,
-                        "CLINE_MIXED_INPUT_PLANNING_UNAVAILABLE", java.util.List.of(), java.util.List.of(), false)))
-                .build();
-            return execution.complete(result,
+            var files = execution.call("FILE_REFERENCES_PREPARING", () -> direct.describeFiles(request));
+            if (files == null || files.size() != ids.size()) throw new SecurityException("Complete authorized file manifest required");
+            for (int index = 0; index < files.size(); index++) {
+                if (!files.get(index).reference().split(":")[1].equals(ids.get(index)))
+                    throw new SecurityException("Authorized file manifest differs from requested attachments");
+            }
+            var existing = context.problemAnalysisPlan();
+            if (existing != null && !ProblemAnalysisContracts.executable(existing)) {
+                return execution.complete(ProblemAnalysisContracts.blockedResponse(existing),
+                    WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.PROVIDED_PLAN, "USER_FILE_ANALYSIS"));
+            }
+            var declared = existing == null ? null : existing.fileAnalysis();
+            if (declared != null && !declared.inputs().equals(files))
+                throw new SecurityException("File manifest differs from the accepted plan");
+            var manifest = declared != null ? declared : new ProblemAnalysisPlan.FileAnalysis(files,
+                ProblemAnalysisPlan.ToolDataDependency.OPTIONAL);
+            var planned = context.toBuilder().authorizedFiles(manifest)
+                .taskType(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS).build();
+            var result = execution.call("GOVERNED_RUNTIME", () -> governed.execute(planned, existing));
+            return execution.complete(existing == null ? result : ProblemAnalysisContracts.attach(result, existing),
                 WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME, "USER_FILE_ANALYSIS"));
         }
         if (ProblemAnalysisContracts.sqlSource(request.getQuery()) != null && context.problemAnalysisPlan() == null) {

@@ -134,8 +134,9 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
             boolean studio=task.contract.metadataRefs().contains("runtime-coding:native-studio:v1");
             boolean analysis=CodingRuntimeContext.isNativeAnalysis(task.contract.runtimeContext());
             boolean planning=CodingRuntimeContext.isInterpretationPlanning(task.contract.runtimeContext());
+            boolean sourceOnly=Boolean.TRUE.equals(task.contract.runtimeContext().get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE));
             require(task.contract.metadataRefs().contains("runtime-coding:native-python-silo:v1")
-                &&(studio||planning?task.contract.budget().maxCodeExecutions()==0:
+                &&(studio||planning||sourceOnly?task.contract.budget().maxCodeExecutions()==0:
                     (analysis||CodingLimit.unlimited(task.contract.budget().maxModelCalls()))
                     &&CodingLimit.unlimited(task.contract.budget().maxToolCalls())&&CodingLimit.unlimited(task.contract.budget().maxCodeExecutions())),
                 AUTHORIZATION_DENIED,"Frozen Native execution profile required");
@@ -146,8 +147,8 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
             revision(task,expectedRevision);
             var nativeUsage=observation.usage();
             if(nativeUsage!=null){
-                require(!planning || nativeUsage.kind()!=CodingJournal.OperationKind.CODE,
-                    AUTHORIZATION_DENIED,"Native planning cannot execute code");
+                require(!(planning||studio||sourceOnly) || nativeUsage.kind()!=CodingJournal.OperationKind.CODE,
+                    AUTHORIZATION_DENIED,"Native source-only tasks cannot execute code");
                 require(task.privateState.containsKey("native-s3:binding"),AUTHORIZATION_DENIED,"Native session binding required");
                 bounded(nativeUsage.operationId(),"Native operation");require(nativeUsage.kind()!=CodingJournal.OperationKind.ACCOUNTING,CONTRACT_INVALID,"Native observation is an actual invocation");
                 var operation=task.operations.get(nativeUsage.operationId());
@@ -164,7 +165,16 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
                 require(NATIVE_TELEMETRY_GROUPS.contains(observation.telemetryGroup())&&observation.telemetryId()!=null&&observation.telemetryId().matches("[A-Za-z0-9_-]{1,96}"),CONTRACT_INVALID,"Invalid Native read telemetry");
                 task.privateState.put("native-s3:"+observation.telemetryGroup()+":"+observation.telemetryId(),observation.telemetry().deepCopy());
             }
-            advance(task,RECOVERY_RECONCILED,null,observation.summary(),null,List.of(observation.evidenceRef()),copy(task,task.outcome.status(),task.outcome.reasonCode(),task.outcome.executionControl(),null));
+            var control=task.outcome.executionControl();
+            var reason=task.outcome.reasonCode();
+            if(nativeUsage!=null&&nativeUsage.stopped()&&control.reconciliationRequired()
+                    &&control.stopReason()==null&&task.outcome.status()==Status.RUNNING&&!unresolved(task)){
+                // A tool may finish before the polling loop consumes the model's
+                // terminal receipt. Verified completion clears that transient fence.
+                control=control(task,false,false);
+                reason=reasonAfterReconciliation(task,false);
+            }
+            advance(task,RECOVERY_RECONCILED,null,observation.summary(),null,List.of(observation.evidenceRef()),copy(task,task.outcome.status(),reason,control,null));
             int last=task.events.size()-1;var payload=new LinkedHashMap<String,Object>(observation.payload());
             payload.put("normalizedType",observation.normalizedType());payload.put("nativeEventId",observation.sourceEventId());payload.put("nativeEvidenceRef",observation.evidenceRef());
             payload.put("summary",observation.summary());payload.put("attemptId",taskId+":fence-"+lease.fencingToken());

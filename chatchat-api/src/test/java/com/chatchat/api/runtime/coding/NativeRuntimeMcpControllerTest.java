@@ -76,6 +76,20 @@ class NativeRuntimeMcpControllerTest {
         verify(skills).read(eq(contract),any(),eq("method"),eq("SKILL.md"));
     }
     ResultActions request(String bearer,String body)throws Exception{return mvc.perform(post("/internal/runtime/native-coding/mcp").header("Authorization","Bearer "+bearer).contentType("application/json").content(body));}
+    @Test void reusedMcpMessageNumberDoesNotCollideWithDifferentStudioArguments() throws Exception {
+        var evidence=mock(NativeS3Evidence.class);
+        when(evidence.hash(any())).thenAnswer(call -> com.chatchat.api.assets.UserAssetService.hash(json.writeValueAsBytes(call.getArgument(0))));
+        var controller=new NativeRuntimeMcpController(settings,json,new CodingInvocationContext(),tasks,internet,skills,evidence,enterprise,quota);
+        var grant=json.valueToTree(Map.of("sessionId","session"));
+        var rpc=json.readTree("{\"jsonrpc\":\"2.0\",\"id\":2,\"params\":{}}");
+        var list=Map.of("operation","LIST_BINDINGS");
+        var inspect=Map.of("operation","LIST_TABLES");
+        String first=org.springframework.test.util.ReflectionTestUtils.invokeMethod(controller,"studioOperation",grant,rpc,"workspace_metadata",list);
+        String next=org.springframework.test.util.ReflectionTestUtils.invokeMethod(controller,"studioOperation",grant,rpc,"workspace_metadata",inspect);
+        String replay=org.springframework.test.util.ReflectionTestUtils.invokeMethod(controller,"studioOperation",grant,rpc,"workspace_metadata",list);
+        Assertions.assertNotEquals(first,next);
+        Assertions.assertEquals(first,replay);
+    }
     @Test void nativeDocumentToolUsesTheExistingDocumentAdapterWithoutEnablingInternet()throws Exception{
         var evidence=mock(NativeS3Evidence.class);when(evidence.bytes(any())).thenAnswer(call->json.writeValueAsBytes(call.getArgument(0)));
         var controller=new NativeRuntimeMcpController(settings,json,new CodingInvocationContext(),tasks,internet,skills,evidence,enterprise,quota);

@@ -26,6 +26,37 @@ import static org.assertj.core.api.Assertions.*;
 
 /** Real JDBC transactions and independent connections. No mocked store, CAS, lock or recovery. */
 class CodingTaskPersistenceTest {
+    @Test void verifiedNativeModelCompletionUnblocksStudioAfterInterleavedReceipts() {
+        service=new DurableCodingTaskService(evidence,json,clock,
+            new BoundCodingTaskAccess(()->scope,EnumSet.allOf(CodingTaskAccess.Action.class)),
+            (owner,reference)->true,(s,t,o,h,p)->true,workers,new ConcurrentTaskScheduler(timer));
+        String task="studio-receipt-order";
+        var base=contract(task,10);
+        var budget=new CodingTaskContract.Budget("workspace-budget:"+task,
+            CodingTaskContract.Budget.USER_MANAGED_DEADLINE,-1,-1,-1,0,"unlimited","USD",0,0,1024*1024);
+        var nativeContract=new CodingTaskContract(base.schemaVersion(), base.taskId(), base.scope(),
+            base.objective(), base.inputSnapshotRef(), List.of("runtime-coding:native-python-silo:v1","runtime-coding:native-studio:v1"),
+            base.workspaceRef(), base.authorization(), budget, base.environmentRef(),base.validationPlanRef(),base.outputContract());
+        service.submit(nativeContract);
+        var lease=claim(task,"worker");
+        service.privateState(scope,task,lease,"native-s3:binding",null,json.valueToTree(Map.of("sessionId","session")));
+        var actual=new Counters(1,0,0,0,0,0,0,"0");
+        var started=new DurableCodingTaskService.NativeUsage("model",CodingJournal.OperationKind.MODEL,actual,false,false);
+        service.recordNativeObservation(scope,task,lease,rev(task),new DurableCodingTaskService.NativeObservation(
+            "provider",1,"1","a".repeat(64),"receipt:started","MODEL_REQUEST_STARTED","Model started",Map.of(),started,null,null,null));
+        var tools=new Counters(0,0,1,0,0,0,0,"0");
+        service.reserve(scope,task,lease,rev(task),"metadata",intent,CodingJournal.OperationKind.TOOL,tools);
+        service.startIntent(scope,task,lease,rev(task),"metadata","runtime-workspace:metadata");
+        service.reconcileStopped(scope,task,lease,rev(task),"metadata","receipt:metadata");
+        assertThat(service.get(scope,task).executionControl().reconciliationRequired()).isTrue();
+
+        var stopped=new DurableCodingTaskService.NativeUsage("model",CodingJournal.OperationKind.MODEL,actual,true,true);
+        service.recordNativeObservation(scope,task,lease,rev(task),new DurableCodingTaskService.NativeObservation(
+            "provider",2,"2","b".repeat(64),"receipt:stopped","MODEL_REQUEST_COMPLETED","Model stopped",Map.of(),stopped,null,null,null));
+
+        assertThat(service.get(scope,task).executionControl().reconciliationRequired()).isFalse();
+        assertThat(service.reserve(scope,task,lease,rev(task),"metadata-next",intent,CodingJournal.OperationKind.TOOL,tools).admitted()).isTrue();
+    }
     @Test void largeModelIdentifiersRemainVisibleWithoutSixDigitOrIntegerProjectionLimits(){
         service=new DurableCodingTaskService(evidence,json,clock,
             new BoundCodingTaskAccess(()->scope,EnumSet.allOf(CodingTaskAccess.Action.class)),

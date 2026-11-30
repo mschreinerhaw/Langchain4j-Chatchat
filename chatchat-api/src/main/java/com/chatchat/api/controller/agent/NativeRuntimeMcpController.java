@@ -78,6 +78,12 @@ public class NativeRuntimeMcpController {
         if(outcome.status().terminal()||outcome.executionControl().stopReason()!=null||!c.budget().deadlineAt().isAfter(java.time.Instant.now()))
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Task is closed");
     }
+    private String studioOperation(JsonNode grant, JsonNode rpc, String tool, Map<String,Object> arguments) {
+        String nativeCall = rpc.path("params").path("_meta").path("runtimeNative").path("nativeToolCallId").asText();
+        // RPC sequence numbers can restart when the MCP client reconnects.
+        Object invocation = nativeCall.isBlank() ? List.of(rpc.path("id"), arguments) : nativeCall;
+        return "workspace-"+evidence.hash(List.of(grant.path("sessionId").asText(), tool, invocation));
+    }
 
     @PostMapping("/model-admission")
     public ResponseEntity<Void> modelAdmission(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,
@@ -179,7 +185,7 @@ public class NativeRuntimeMcpController {
                     var args=rpc.path("params").path("arguments");
                     if(!args.isObject())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Studio arguments must be an object");
                     var parameters=json.convertValue(args,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
-                    String operation="workspace-"+evidence.hash(List.of(grant.path("sessionId").asText(),rpc.path("id").asText(),tool));
+                    String operation=studioOperation(grant, rpc, tool, parameters);
                     var lease=tasks.ownership(c.scope(),c.taskId());
                     var value=tool.equals("workspace_metadata")?studioWorkspace.getObject().metadata(c,lease,operation,parameters)
                         :studioWorkspace.getObject().validateSql(c,lease,operation,parameters);

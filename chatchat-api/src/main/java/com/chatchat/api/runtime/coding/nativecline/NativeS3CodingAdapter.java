@@ -415,7 +415,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                                      boolean ready,String attemptsKey,JsonNode continuation){
         var node=client(r);
         if(remote.path("native").path("messageReceipts").asBoolean()){
-            var observed=node.messageReceipt(grant,session,key);
+            JsonNode observed;
+            try {
+                observed=node.messageReceipt(grant,session,key);
+            } catch (NativeS3NodeClient.TransportException unavailable) {
+                if (Thread.currentThread().isInterrupted()) throw unavailable;
+                return null;
+            } catch (NativeS3NodeClient.NodeException rejected) {
+                if (rejected.status()<500) throw rejected;
+                return null;
+            }
             if(!key.equals(observed.path("messageId").asText()))throw new IllegalStateException("Native message receipt binding differs");
             if(observed.hasNonNull("receipt"))return observed.get("receipt");
         }

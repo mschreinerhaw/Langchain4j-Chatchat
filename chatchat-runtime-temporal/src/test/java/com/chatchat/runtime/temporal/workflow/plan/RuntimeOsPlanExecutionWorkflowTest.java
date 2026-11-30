@@ -35,6 +35,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RuntimeOsPlanExecutionWorkflowTest {
 
     @Test
+    void replaysHistoryWrittenBeforeOrderedReceipts() throws Exception {
+        try (var resource = getClass().getResourceAsStream("/temporal/plan-before-ordered-receipts.json")) {
+            assertThat(resource).isNotNull();
+            var history = io.temporal.common.WorkflowExecutionHistory.fromJson(
+                new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), "plan-two-invocations");
+            WorkflowReplayer.replayWorkflowExecution(history, RuntimeOsPlanExecutionWorkflowImpl.class);
+        }
+    }
+
+    @Test
     void twoInvocationsOfOneStepHaveDistinctDurableIdentitiesAndReplay() throws Exception {
         try (var environment = TestWorkflowEnvironment.newInstance()) {
             var worker = environment.newWorker("plan-checkpoint-test");
@@ -204,6 +214,7 @@ class RuntimeOsPlanExecutionWorkflowTest {
 
         @Override
         public PreparedPlanStep finalizeStep(PlanStepFinalizationCommand command) {
+            assertThat(command.schemaVersion()).isEqualTo(PlanStepFinalizationCommand.ORDERED_RECEIPTS_SCHEMA_VERSION);
             if (command.receipts().size() == 1) return invocation(repeatInvocation ? 1 : 2);
             assertThat(command.receipts()).extracting(receipt -> receipt.execution().audit().get("receipt"))
                 .containsExactly("key-1", "key-2");

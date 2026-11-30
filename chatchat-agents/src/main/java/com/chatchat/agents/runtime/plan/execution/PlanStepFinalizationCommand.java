@@ -12,6 +12,7 @@ public record PlanStepFinalizationCommand(
     List<PlanToolExecutionReceipt> receipts
 ) {
     public static final String SCHEMA_VERSION = "plan_step_finalization.v1";
+    public static final String ORDERED_RECEIPTS_SCHEMA_VERSION = "plan_step_finalization.v2";
 
     public PlanStepFinalizationCommand {
         schemaVersion = schemaVersion == null || schemaVersion.isBlank()

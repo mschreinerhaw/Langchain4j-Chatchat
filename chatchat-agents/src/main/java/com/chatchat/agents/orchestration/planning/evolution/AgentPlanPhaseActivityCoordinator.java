@@ -58,20 +58,25 @@ public final class AgentPlanPhaseActivityCoordinator {
 
     public PlanStepPreparationResult prepare(PlanStepPreparationCommand command) {
         List<PreparedPlanStep> steps = command.selectedStepIds().stream()
-            .map(stepId -> advance(command.continuation(), command.parameterOverrides(), stepId, List.of()))
+            .map(stepId -> advance(command.continuation(), command.parameterOverrides(), stepId, List.of(), false))
             .toList();
         return new PlanStepPreparationResult(steps);
     }
 
     public PreparedPlanStep finalizeStep(PlanStepFinalizationCommand command) {
+        boolean ordered = PlanStepFinalizationCommand.ORDERED_RECEIPTS_SCHEMA_VERSION.equals(command.schemaVersion());
+        if (!ordered && !PlanStepFinalizationCommand.SCHEMA_VERSION.equals(command.schemaVersion())) {
+            throw new IllegalArgumentException("Unknown step finalization contract");
+        }
         return advance(command.continuation(), command.parameterOverrides(),
-            command.stepId(), command.receipts());
+            command.stepId(), command.receipts(), ordered);
     }
 
     private PreparedPlanStep advance(PlanExecutionContinuation state,
                                      Map<Integer, Map<String, Object>> parameterOverrides,
                                      int stepId,
-                                     List<PlanToolExecutionReceipt> receipts) {
+                                     List<PlanToolExecutionReceipt> receipts,
+                                     boolean orderedReceipts) {
         Map<String, Object> context = state.context();
         String query = text(context.get("query"));
         InterpretationPlan executablePlan = applyOverrides(
@@ -81,7 +86,8 @@ public final class AgentPlanPhaseActivityCoordinator {
             text(context.get("tenantId")), text(context.get("requestId")),
             text(context.get("conversationId")), text(context.get("userId")),
             map(context.get("attributes")));
-        PlanToolExecutionPort replayPort = toolCommand -> receipts.stream()
+        var replay = orderedReceipts ? new PlanToolReceiptReplay(stepId, receipts) : null;
+        PlanToolExecutionPort replayPort = replay != null ? replay : toolCommand -> receipts.stream()
             .filter(receipt -> receipt.command().idempotencyKey().equals(toolCommand.idempotencyKey()))
             .map(PlanToolExecutionReceipt::execution)
             .findFirst()
@@ -98,6 +104,7 @@ public final class AgentPlanPhaseActivityCoordinator {
             List<InterpretationPlanRuntime.StepExecution> results = runtime.executeAdmittedWave(
                 request, List.of(stepId), state.completedSteps(),
                 state.sessionId() + ":decision:" + (state.decisionCount() + 1));
+            if (replay != null) replay.requireConsumed();
             if (results.size() != 1) {
                 throw new IllegalStateException("Prepared step did not produce exactly one result");
             }
@@ -105,6 +112,7 @@ public final class AgentPlanPhaseActivityCoordinator {
             return new PreparedPlanStep(result.stepId(), result.actionType(), result.toolName(),
                 null, 1, 1L, false, "not_applicable", result, result.metadata());
         } catch (DeferredPlanToolExecutionException deferred) {
+            if (replay != null) replay.requireConsumed();
             InterpretationPlan.Step definition = executablePlan.steps().stream()
                 .filter(step -> Objects.equals(step.id(), stepId)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Unknown prepared step " + stepId));

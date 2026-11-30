@@ -47,6 +47,10 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
         boolean checkpointWaves = Workflow.getVersion("checkpoint-plan-waves", Workflow.DEFAULT_VERSION, 1) == 1;
         boolean bindInvocationProgress = checkpointWaves
             && Workflow.getVersion("plan-invocation-progress", Workflow.DEFAULT_VERSION, 1) == 1;
+        String finalizationSchema = bindInvocationProgress
+            && Workflow.getVersion("plan-ordered-tool-receipts", Workflow.DEFAULT_VERSION, 1) == 1
+            ? PlanStepFinalizationCommand.ORDERED_RECEIPTS_SCHEMA_VERSION
+            : PlanStepFinalizationCommand.SCHEMA_VERSION;
         PlanExecutionContinuation state = command.continuation();
         DeterministicPlanDagStateMachine.Graph graph = machine.compile(state.plan());
         List<InterpretationPlanRuntime.StepExecution> executions =
@@ -89,13 +93,14 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
             if (checkpointWaves && "execute_parallel_steps".equals(decision.action())) {
                 var pending = prepared.steps().stream()
                     .map(step -> Async.function(() -> finishPreparedStep(
-                        stages, waveState, decision.parameterOverrides(), step, true, bindInvocationProgress)))
+                        stages, waveState, decision.parameterOverrides(), step, true, bindInvocationProgress,
+                        finalizationSchema)))
                     .toList();
                 pending.forEach(result -> waveResults.add(result.get()));
             } else {
                 for (PreparedPlanStep step : prepared.steps()) {
                     waveResults.add(finishPreparedStep(stages, state, decision.parameterOverrides(), step,
-                        checkpointWaves, bindInvocationProgress));
+                        checkpointWaves, bindInvocationProgress, finalizationSchema));
                 }
             }
             if (!checkpointWaves) {
@@ -143,7 +148,8 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
         Map<Integer, Map<String, Object>> parameterOverrides,
         PreparedPlanStep initial,
         boolean checkpointWaves,
-        boolean bindInvocationProgress) {
+        boolean bindInvocationProgress,
+        String finalizationSchema) {
         PreparedPlanStep current = initial;
         List<PlanToolExecutionReceipt> receipts = new ArrayList<>();
         Set<String> invocations = new LinkedHashSet<>();
@@ -165,7 +171,7 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
                 checkpointWaves ? receipts.size() + 1 : null);
             receipts.add(new PlanToolExecutionReceipt(current.toolCommand(), execution));
             current = stages.finalizeStep(new PlanStepFinalizationCommand(
-                PlanStepFinalizationCommand.SCHEMA_VERSION, state, current.stepId(),
+                finalizationSchema, state, current.stepId(),
                 parameterOverrides, receipts));
             if (current.stepId() != initial.stepId()) {
                 throw invariantViolation(

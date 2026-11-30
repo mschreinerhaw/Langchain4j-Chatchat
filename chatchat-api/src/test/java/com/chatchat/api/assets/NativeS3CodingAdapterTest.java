@@ -40,6 +40,8 @@ class NativeS3CodingAdapterTest {
     boolean cancellationBacklog;
     String observedToolTerminal;
     boolean dropBeforeAccept,dropAfterAccept;
+    boolean loseRepairResponse, failRepairReceiptProbe;
+    final AtomicInteger failedRepairProbes = new AtomicInteger();
     int previewRejections;
     boolean repairSchema;
     final AtomicInteger recoveryStops=new AtomicInteger();
@@ -359,6 +361,16 @@ class NativeS3CodingAdapterTest {
             json.valueToTree(Map.of("taskId","turn-1","epoch","native-epoch")));
         assertThat(continuationFences).hasSize(1);
     }
+    @Test void lostRepairResponseAndUnavailableReceiptProbeDoNotDispatchAgain() throws Exception {
+        previewRejections=1;
+        loseRepairResponse=true;
+        var result=runDelivery("native-repair-receipt-recovery");
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(failedRepairProbes).hasValue(1);
+        assertThat(messageCalls).hasValue(2);
+        assertThat(continuationFences).containsOnlyKeys("delivery-rejection-v1");
+        assertThat(manifest.path("deliveryVersion").asText()).isEqualTo("v2");
+    }
     @Test void schemaMismatchRepairsTheArtifactBeforeFinalization()throws Exception{
         repairSchema=true;
         output="{\"value\":\"not an integer\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -662,6 +674,11 @@ class NativeS3CodingAdapterTest {
             }
             if(path.endsWith("/message-receipt")){
                 String key=exchange.getRequestHeaders().getFirst("Idempotency-Key");
+                if(failRepairReceiptProbe&&"delivery-rejection-v1".equals(key)){
+                    failRepairReceiptProbe=false;
+                    failedRepairProbes.incrementAndGet();
+                    reply(exchange,503,Map.of("code","RECEIPT_TEMPORARILY_UNAVAILABLE"));return;
+                }
                 var payload=new LinkedHashMap<String,Object>();
                 payload.put("messageId",key);payload.put("receipt",messageReceipts.get(key));
                 reply(exchange,200,payload);return;
@@ -676,6 +693,11 @@ class NativeS3CodingAdapterTest {
                 if(repairSchema&&key.equals("delivery-rejection-v1"))
                     output="{\"value\":42}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 messaged=true;
+                if(loseRepairResponse&&"delivery-rejection-v1".equals(key)){
+                    loseRepairResponse=false;
+                    failRepairReceiptProbe=true;
+                    exchange.close();return;
+                }
                 if(dropAfterAccept){dropAfterAccept=false;exchange.close();return;}
                 reply(exchange,202,accepted);return;
             }

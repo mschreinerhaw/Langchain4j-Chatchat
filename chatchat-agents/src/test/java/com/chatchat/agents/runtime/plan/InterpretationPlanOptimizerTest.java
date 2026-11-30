@@ -656,6 +656,27 @@ class InterpretationPlanOptimizerTest {
     }
 
     @Test
+    void projectedBindingDoesNotInheritItsParentCollectionType() {
+        String discover = "mcp_catalog_assets";
+        String detail = "mcp_catalog_metadata";
+        var steps = List.of(
+            new InterpretationPlan.Step(1, "mcp_tool", discover, Map.of(), List.of(), null, null),
+            new InterpretationPlan.Step(2, "mcp_tool", detail, Map.of(), List.of(1), null, null));
+        var coarseEdge = new InterpretationPlan.EdgeContract(1, 2, "$.assets", "array", true);
+        String selectedName = "$.assets[0].asset.name";
+        var binding = new InterpretationPlan.Binding(1, selectedName, 2, "$.filters.assetName", "jsonpath", true);
+        var graph = new InterpretationPlan.Plan(steps, List.of(coarseEdge), List.of(), List.of(binding),
+            new InterpretationPlan.Stability(List.of(1, 2), List.of(discover, detail), true, List.of()), null);
+        var plan = new InterpretationPlan("1.0", new InterpretationPlan.Intent("tool_chain", "Read metadata", "low"),
+            null, graph, new InterpretationPlan.ExecutionPolicy(2, false, List.of(discover, detail), List.of(), null), null);
+
+        var optimized = new InterpretationPlanOptimizer().optimize(plan).plan();
+
+        assertThat(optimized.plan().edgeContracts()).contains(
+            coarseEdge, new InterpretationPlan.EdgeContract(1, 2, selectedName, "any", true));
+    }
+
+    @Test
     void classifiesCanonicalContractEnrichmentAsNormalizationAndIsIdempotent() {
         String queryTool = "mcp_chatchat_mcp_server_http_capability_query";
         String executeTool = "mcp_chatchat_mcp_server_http_request_execute";

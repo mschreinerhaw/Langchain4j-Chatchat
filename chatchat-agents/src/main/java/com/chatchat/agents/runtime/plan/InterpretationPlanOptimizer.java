@@ -919,21 +919,15 @@ public class InterpretationPlanOptimizer implements BuiltInPlanPassOperations {
                 || hasEdgeContract(edges, binding.from(), binding.to(), binding.outputPath())) {
                 continue;
             }
-            InterpretationPlan.EdgeContract authorizedEdge = edges.stream()
-                .filter(Objects::nonNull)
-                .filter(edge -> Objects.equals(edge.from(), binding.from())
-                    && Objects.equals(edge.to(), binding.to()))
-                .findFirst()
-                .orElse(null);
-            if (authorizedEdge == null) {
-                continue;
-            }
-            String type = normalizeField(binding.outputPath()).endsWith("templateid")
-                ? "string"
-                : authorizedEdge.type();
+            boolean authorized = edges.stream().filter(Objects::nonNull)
+                .anyMatch(edge -> Objects.equals(edge.from(), binding.from())
+                    && Objects.equals(edge.to(), binding.to()));
+            if (!authorized) continue;
+            // The dependency authorizes a field binding. Its collection type cannot
+            // constrain a different projected field. The destination Schema governs it.
+            String type = normalizeField(binding.outputPath()).endsWith("templateid") ? "string" : "any";
             edges.add(new InterpretationPlan.EdgeContract(
-                binding.from(), binding.to(), binding.outputPath(),
-                type == null || type.isBlank() ? "any" : type, true));
+                binding.from(), binding.to(), binding.outputPath(), type, true));
             changed = true;
         }
         return new EdgeContractRepairResult(edges, changed);

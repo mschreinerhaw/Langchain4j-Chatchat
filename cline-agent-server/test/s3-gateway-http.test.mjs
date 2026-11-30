@@ -105,6 +105,10 @@ for(const scenario of ['delivery','planning-submission','cancel-upload','cancel-
    nativeState='turn_completed';value={status:'accepted'};
    await writeFile(join(workers,workerId,'workspace','business.py'),'fixture');
   }else if(req.url.endsWith('/seal')){nativeState='sealed';value={status:nativeState};}
+  else if(planning&&req.url.endsWith('/delivery-content')){
+   value={path:interpretationPlanArtifact.path,encoding:'base64',size:Buffer.byteLength(planContents),
+    data:Buffer.from(planContents).toString('base64')};
+  }
   else if(req.url.endsWith('/delivery')||planning&&req.url.endsWith('/delivery-preview')){
    if(failNativeDelivery){failNativeDelivery=false;res.writeHead(503);res.end('{}');return;}
    const artifact=planning?{...interpretationPlanArtifact,size:planContents.length,sha256:hash(planContents)}:
@@ -261,8 +265,12 @@ for(const scenario of ['delivery','planning-submission','cancel-upload','cancel-
    nativeState='turn_completed';
    assert.equal((await preview()).status,200);
    assert.equal(stopped,false);
+   const checkpoint=(patch={})=>request('/v1/sessions/session/plan-checkpoint',{
+    deliveryVersion:'v1',epoch:nativeIdentity.epoch,roundId:nativeIdentity.taskId,sha256:hash(planContents),...patch});
+   assert.equal((await checkpoint({epoch:'old'})).status,409);
    nativeIdentity.taskId='another-turn';
    assert.equal((await preview()).status,422);
+   assert.equal((await checkpoint()).status,409);
    assert.equal((await request('/v1/sessions/session/delivery',{deliveryVersion:'v1'})).status,409);
    assert.equal(stopped,false);
    nativeState='running';
@@ -274,10 +282,31 @@ for(const scenario of ['delivery','planning-submission','cancel-upload','cancel-
    assert.equal(stopped,false);
    planContents=validPlan;
    assert.equal((await preview()).status,200);
+   planContents='{"checkpointBytesChanged":true}';
+   assert.equal((await checkpoint({sha256:hash(validPlan)})).status,409);
+   planContents=validPlan;
+   const staged=await checkpoint();
+   assert.equal(staged.status,201,JSON.stringify(staged));
+   assert.equal(staged.body.status,'PLAN_COMPLETED');
+   assert.equal(staged.body.sha256,hash(planContents));
+   assert.equal(staged.body.turn.taskId,'another-turn');
+   assert.equal(staged.body.turn.epoch,nativeIdentity.epoch);
+   for(let attempt=0;attempt<10;attempt++)
+    assert.deepEqual(await checkpoint(),{status:200,body:staged.body});
+   assert.equal((await checkpoint({deliveryVersion:'v2'})).status,409);
+   const current=(await request('/v1/sessions/session/status')).body;
+   assert.equal(current.taskState,'PLAN_COMPLETED');
+   assert.deepEqual(current.planCheckpoint,staged.body);
+   assert.equal(Object.hasOwn(current.planCheckpoint,'data'),false);
+   const registry=JSON.parse(await readFile(join(states,'workers',workerId,'registry.json'),'utf8'));
+   assert.deepEqual(registry.planCheckpoint,{receipt:staged.body,data:Buffer.from(validPlan).toString('base64')});
+   assert.equal((await request('/v1/sessions/session/messages',{text:'Unbound continuation'})).status,409);
+   assert.equal(stopped,false);
    const delivered=await request('/v1/sessions/session/delivery',{deliveryVersion:'v1'});
    assert.equal(delivered.status,200,JSON.stringify(delivered));
    assert.equal(delivered.body.artifacts[0].sha256,hash(planContents));
    assert(stopped);
+   assert.equal((await checkpoint()).status,409);
    return;
   }
   if(published){

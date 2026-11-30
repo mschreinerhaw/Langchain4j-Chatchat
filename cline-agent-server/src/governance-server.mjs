@@ -5,7 +5,7 @@ import http from 'node:http';
 import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
-import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
+import {createHash,randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
 import {compactPlanningReadHistory,isNativeAnalysis,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline} from './task-contract.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
@@ -134,7 +134,7 @@ function workerRequest(r,path,method='GET',value,headers={}){return new Promise(
  req.setTimeout(95000,()=>req.destroy(error('Native control timeout',504)));req.on('error',reject);req.end(value===undefined?undefined:JSON.stringify(value));
 });}
 async function workerJSON(r,path,method,value,headers){const response=await workerRequest(r,path,method,value,headers);const chunks=[];for await(const b of response)chunks.push(b);const data=JSON.parse(Buffer.concat(chunks));if(response.statusCode>=400)throw error(data.code??'Native request rejected',response.statusCode);return {code:response.statusCode,data};}
-function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false}:{})};}
+function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,...(r.planCheckpoint?{planCheckpoint:r.planCheckpoint.receipt}:{}),uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false}:{})};}
 async function operation(r,path,value={}){
  if(!cfg.operations)throw error('Operation authority unavailable',503);
  const response=await fetch(cfg.operations.url+path,{method:'POST',headers:{authorization:'Bearer '+cfg.operations.secret,'content-type':'application/json'},body:JSON.stringify({identity:r.contract,...value})});
@@ -526,12 +526,54 @@ const server=http.createServer(async(req,res)=>{
   if(parts[3]==='status'&&req.method==='GET'&&r.revoked)return send(res,200,publicState(r));
   if(['cancel','revoke'].includes(parts[3])&&req.method==='POST'){if(r.acceptance)throw error('Runtime validation is already final',409);send(res,202,{workerState:'STOPPING',remoteStopConfirmed:false});void stop(r,parts[3]);return;}
   const planningPreview=r.contract.s3&&isInterpretationPlanning(r.contract)&&parts[3]==='delivery-preview';
-  if(r.contract.s3&&(planningPreview||['delivery','upload','acceptance'].includes(parts[3]))&&req.method==='POST'){
+  const planningCheckpoint=r.contract.s3&&isInterpretationPlanning(r.contract)
+   &&parts[1]==='sessions'&&parts.length===4&&parts[3]==='plan-checkpoint';
+  if(r.contract.s3&&(planningPreview||planningCheckpoint||['delivery','upload','acceptance'].includes(parts[3]))&&req.method==='POST'){
    if(!live(r)&&!(r.workerState==='STOPPED'&&!r.revoked&&!expired(r.contract)))throw error('Task lease inactive',403);
    const b=await body(req);
    if(r.s3Busy)throw error('Delivery operation in progress',409);
    r.s3Busy=true;
    try{
+    if(planningCheckpoint){
+     if(!b||Object.keys(b).sort().join(',')!=='deliveryVersion,epoch,roundId,sha256'
+        ||typeof b.deliveryVersion!=='string'||!/^[A-Za-z0-9_-]{1,96}$/.test(b.deliveryVersion)
+        ||typeof b.sha256!=='string'||!/^[a-f0-9]{64}$/.test(b.sha256)
+        ||typeof b.epoch!=='string'||typeof b.roundId!=='string')
+      throw error('Invalid planning checkpoint request');
+     if(!live(r)||!r.nativeSessionId||r.sealProgress||r.delivery||r.acceptance)
+      throw error('Planning checkpoint unavailable',409);
+     const session='/v1/sessions/'+r.nativeSessionId, submitted=r.planSubmissionTurn;
+     const {data:before}=await workerJSON(r,session+'/status');
+     if(before.status!=='turn_completed'||!matchesSubmittedTurn(submitted,before)
+        ||b.roundId!==before.taskId||b.epoch!==before.epoch||b.sha256!==r.planSubmissionHash)
+      throw error('Planning checkpoint belongs to another turn or artifact',409);
+     if(r.planCheckpoint){
+      const receipt=r.planCheckpoint.receipt;
+      if(!matchesSubmittedTurn(receipt.turn,before)||receipt.deliveryVersion!==b.deliveryVersion||receipt.sha256!==b.sha256)
+       throw error('Planning checkpoint immutable',409);
+      return send(res,200,receipt);
+     }
+     const path=interpretationPlanArtifact.path;
+     const {data:content}=await workerJSON(r,session+'/delivery-content','POST',{deliveryVersion:b.deliveryVersion,path});
+     if(content.path!==path||content.encoding!=='base64'||typeof content.data!=='string'
+         ||!Number.isSafeInteger(content.size)||content.size<1||content.size>128*1024
+         ||content.data.length>4*Math.ceil(content.size/3))
+      throw error('Invalid planning checkpoint bytes',409);
+     const bytes=Buffer.from(content.data,'base64');
+     if(bytes.length!==content.size||bytes.toString('base64')!==content.data
+         ||createHash('sha256').update(bytes).digest('hex')!==b.sha256)
+      throw error('Planning checkpoint hash mismatch',409);
+     const {data:after}=await workerJSON(r,session+'/status');
+     if(!live(r)||after.status!=='turn_completed'||r.planSubmissionTurn!==submitted
+         ||!matchesSubmittedTurn(submitted,after))
+      throw error('Planning checkpoint lost its turn fence',409);
+     const receipt={schemaVersion:'native_plan_checkpoint.v1',status:'PLAN_COMPLETED',
+      taskId:r.contract.taskId,sessionId:r.contract.sessionId,turn:submitted,
+      deliveryVersion:b.deliveryVersion,path,size:bytes.length,sha256:b.sha256};
+     checkpoint(r,{planCheckpoint:{receipt,data:content.data},taskState:'PLAN_COMPLETED'});
+     event(r,'native.plan.checkpointed',{sha256:b.sha256,epoch:b.epoch,roundId:b.roundId});
+     return send(res,201,receipt);
+    }
     if(planningPreview){
      if(!r.nativeSessionId||r.sealProgress)throw error('Planning preview unavailable',409);
      const session='/v1/sessions/'+r.nativeSessionId;
@@ -613,6 +655,7 @@ const server=http.createServer(async(req,res)=>{
   if(!live(r))throw error('Task lease inactive',403);
   if(parts[3]==='messages'&&req.method==='POST'){
    if(r.s3Busy&&isInterpretationPlanning(r.contract))throw error('Delivery operation in progress',409);
+   if(r.planCheckpoint)throw error('Planning checkpoint requires a Runtime tool receipt',409);
    if(r.contract.deliveryRules||r.contract.analysisDelivery){
     const key=req.headers['idempotency-key'];
     if(typeof key==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(key)){
@@ -637,7 +680,20 @@ const server=http.createServer(async(req,res)=>{
    }
    throw failure;
   }
-  if(parts[3]==='status'&&reply.statusCode===200){const chunks=[];for await(const b of reply)chunks.push(b);if(r.revoked)return send(res,200,publicState(r));const native=JSON.parse(Buffer.concat(chunks));if(r.workerState==='STARTING')return send(res,200,publicState(r,native));r.workerState=native.status==='awaiting_permission'?'WAITING_APPROVAL':native.status==='turn_completed'?'COMPLETED':native.status==='failed'?'RECOVERABLE':native.status==='idle'?'READY':'RUNNING';r.taskState=native.status==='turn_completed'?'AGENT_TURN_COMPLETED':native.status==='failed'?'UNKNOWN':['running','awaiting_permission','awaiting_input'].includes(native.status)?'RUNNING':r.taskState;save(r);if(r.contract.s3&&['failed','recoverable','cancelled'].includes(native.status))void stop(r,'native-core-unavailable');return send(res,200,publicState(r,native));}
+  if(parts[3]==='status'&&reply.statusCode===200){
+   const chunks=[];for await(const b of reply)chunks.push(b);
+   if(r.revoked)return send(res,200,publicState(r));
+   const native=JSON.parse(Buffer.concat(chunks));
+   if(r.workerState==='STARTING')return send(res,200,publicState(r,native));
+   r.workerState=native.status==='awaiting_permission'?'WAITING_APPROVAL':native.status==='turn_completed'?'COMPLETED':native.status==='failed'?'RECOVERABLE':native.status==='idle'?'READY':'RUNNING';
+   if(native.status==='turn_completed')
+    r.taskState=matchesSubmittedTurn(r.planCheckpoint?.receipt?.turn,native)?'PLAN_COMPLETED':'AGENT_TURN_COMPLETED';
+   else if(native.status==='failed')r.taskState='UNKNOWN';
+   else if(['running','awaiting_permission','awaiting_input'].includes(native.status))r.taskState='RUNNING';
+   save(r);
+   if(r.contract.s3&&['failed','recoverable','cancelled'].includes(native.status))void stop(r,'native-core-unavailable');
+   return send(res,200,publicState(r,native));
+  }
   res.writeHead(reply.statusCode,{'content-type':reply.headers['content-type']??'application/json','cache-control':'no-store'});
   if(!streams.has(r.workerId))streams.set(r.workerId,new Set());streams.get(r.workerId).add(res);
   const expiry=hasTaskDeadline(r.contract)?setTimeout(()=>res.end(),Math.max(1,r.contract.expiresAt-Date.now())):undefined;

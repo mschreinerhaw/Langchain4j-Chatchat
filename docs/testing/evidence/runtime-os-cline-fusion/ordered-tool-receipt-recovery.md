@@ -53,3 +53,13 @@ Worker 的已封存规划先于首个 MCP 查询。报告任务在另一个 Nati
 - 四次报告修订在同一个报告 Session 内执行。经授权入口读取并核对了 v1 至 v5 的退回回执，原因均为 `REPORT_EVIDENCE_UNVERIFIED`。v4 样本仍将容器总数写为 0，并将时长填入 CPU 核心数字段。Native 报告最终为 `FAILED`，原因 `OUTPUT_CONTRACT_VIOLATION`。业务终态 `PARTIAL_SUCCESS`，声明校验为 `FAIL`，70 条实质声明中没有通过核验的声明，67 条关键声明缺少绑定。
 - 正式交付包包含 Runtime 基础报告 JSON 和 Markdown，文件的大小和 SHA-256 均已核验。包 SHA-256 为 `ae1016b4f5b5ba5794a7dfad02f9ed728d3cbe86e49d0c305b64b040c5daa0d5`。本次无通过验收的 HTML 或完整报告。
 - 正式任务与导出均结束后，隔离 Java 配置接入 `http://127.0.0.1:18362` 并完成协调重启。宿主配置和容器挂载的配置 SHA-256 相同。Gateway 健康路由返回 200，恢复服务根路径返回 404，生产 18100 和隔离 18477 均返回 200。恢复服务当前提供受控停止及分配封锁，尚无将 MCP 回执送回已封存原 Session 的接口。
+
+## 原规划 Session 的阶段封存
+
+正式运行的 HTTP 409 来自实体 Worker 已停止。Java 在读取计划前等待子任务 `COMPLETED`，而旧交付路径要先封存 Core，再验证 Worker 已停止，才允许上传并完成交付。因此，第一次 MCP 查询开始时，续跑请求已经无法到达原 Core。
+
+Gateway 新增 `POST /v1/sessions/{sessionId}/plan-checkpoint`。已授权的 Runtime 在当前完成轮次校验计划后，可以按交付版本和 SHA-256 封存计划。Gateway 核对外部 Session、原 Core Session、Epoch、完成轮次、提交哈希和 Worker 提供的原始字节，再将计划内容和回执持久化。成功后状态为 `PLAN_COMPLETED`，Core 与 Worker 仍可等待后续受控回执。状态接口只返回检查点元数据。普通消息入口会拒绝此阶段的自由文本续跑。最终封存、撤销、租约失效和 Worker 停止继续使用原有校验。已停止的实体 Worker 尚无同 Session 恢复能力。
+
+以 `19005c777` Gateway 运行同一个 HTTP 用例时，新路由返回 404。改动后的隔离 Linux 容器使用相同的测试契约验证旧 Epoch、旧轮次、文件被篡改和版本冲突均被拒绝，10 次相同检查点请求均返回同一持久化回执。还验证了最终封存后不能重新提交检查点。Node 回归 188 项通过，1 项依赖独立 Cline 环境的测试跳过。Java 生成边界门禁通过。原始日志位于服务器隔离目录 `/mnt/disk01/cline-plan-checkpoint.2HSZJx`。
+
+正式 Java 入口尚未采用阶段封存。当前 MCP 回执能关联父运行和执行步，但缺少绑定原 Core Session、Epoch、轮次及 Tool Call ID 的可信记录。正式验收需要在实际工具分派和回执持久化时建立绑定，随后由受控入口将原始结果注入原 Core，并以供应商日志中的下一轮请求及响应核验。G001/G002 继续开放。本轮隔离容器未接管候选服务，18100 与 18477 的入口均响应 HTTP 200。

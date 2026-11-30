@@ -1,6 +1,8 @@
 package com.chatchat.runtime.temporal.workflow.agent;
 
+import com.chatchat.agents.runtime.plan.DagGovernanceContractProvider;
 import com.chatchat.agents.runtime.plan.execution.AgentRunExecutionSlice;
+import com.chatchat.agents.runtime.plan.execution.PlanExecutionContinuation;
 import com.chatchat.runtime.temporal.activity.agent.RuntimeOsWorkflowActivity;
 import com.chatchat.runtime.temporal.contract.agent.TemporalAgentExecutionSlice;
 import com.chatchat.runtime.temporal.contract.agent.TemporalAgentResumeCommand;
@@ -19,6 +21,7 @@ import io.temporal.workflow.Workflow;
 import io.temporal.workflow.ChildWorkflowOptions;
 
 import java.time.Duration;
+import java.util.Map;
 
 /**
  * First phase-three child workflow. It preserves the mature Agent executor as one Activity while
@@ -49,6 +52,7 @@ public class RuntimeOsAgentExecutionWorkflowImpl implements RuntimeOsAgentExecut
         if (version == Workflow.DEFAULT_VERSION) {
             return activity.execute(command);
         }
+        boolean checkpointPolicy = Workflow.getVersion("plan-child-governed-barrier", Workflow.DEFAULT_VERSION, 1) == 1;
         TemporalAgentExecutionSlice slice = activity.bootstrapAgent(command);
         int suspensionCount = 0;
         while (AgentRunExecutionSlice.PLAN_SUSPENDED.equals(slice.status())) {
@@ -74,7 +78,7 @@ public class RuntimeOsAgentExecutionWorkflowImpl implements RuntimeOsAgentExecut
                     suspended.execution(),
                     command.activityStartToCloseSeconds(),
                     command.activityHeartbeatSeconds(),
-                    false));
+                    checkpointPolicy && admitsIndependentSuccesses(suspended.execution())));
             slice = activity.resumeAgent(new TemporalAgentResumeCommand(suspended, planResult));
         }
         if (!AgentRunExecutionSlice.COMPLETED.equals(slice.status())
@@ -85,4 +89,13 @@ public class RuntimeOsAgentExecutionWorkflowImpl implements RuntimeOsAgentExecut
         }
         return new TemporalWorkflowResult(slice.outputJson());
     }
+    private boolean admitsIndependentSuccesses(PlanExecutionContinuation state) {
+        Object attributes = state.context().get("attributes");
+        return attributes instanceof Map<?, ?> scope
+            && scope.get(DagGovernanceContractProvider.CONTRACT_ATTRIBUTE) instanceof Map<?, ?> contract
+            && contract.get("rules") instanceof Map<?, ?> rules
+            && rules.get("execution") instanceof Map<?, ?> execution
+            && Boolean.TRUE.equals(execution.get("continueIndependentBranches"));
+    }
+
 }

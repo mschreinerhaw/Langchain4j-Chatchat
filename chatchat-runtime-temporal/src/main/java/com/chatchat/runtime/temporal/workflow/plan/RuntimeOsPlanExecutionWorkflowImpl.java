@@ -50,6 +50,7 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
         List<InterpretationPlanRuntime.StepExecution> executions =
             new ArrayList<>(state.completedSteps());
         String finalAnswer = executions.stream()
+            .filter(receipt -> !checkpointWaves || receipt.success())
             .map(InterpretationPlanRuntime.StepExecution::finalAnswer)
             .filter(value -> value != null && !value.isBlank())
             .reduce((ignored, value) -> value).orElse(null);

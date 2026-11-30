@@ -172,7 +172,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(Instant.now().isBefore(r.renewAt))return;
         // Renewals preserve owner and fencing token. The journal checks the
         // current expiry on every write, including after a takeover.
-        var renewed=tasks.renew(r.c.scope(),r.c.taskId(),r.lease,LEASE_DURATION,outcome(r).revision());
+        var renewed=guarded(r,()->tasks.renew(r.c.scope(),r.c.taskId(),r.lease,LEASE_DURATION,outcome(r).revision()));
         r.renewAt=renewed.leaseUntil().minus(LEASE_DURATION).plus(LEASE_RENEW_INTERVAL);
         if(r.control!=null){
             var binding=state(r,BINDING);
@@ -181,6 +181,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
     }
     private CodingTaskOutcome outcome(Run r){return tasks.get(r.c.scope(),r.c.taskId());}
+    private void enforceDeadline(Run r){
+        if(r.c.budget().hasDeadline())
+            guarded(r,()->tasks.enforceDeadline(r.c.scope(),r.c.taskId(),r.lease,outcome(r).revision()));
+    }
     private JsonNode state(Run r,String key){assertCurrent(r);var value=tasks.privateState(r.c.scope(),r.c.taskId(),key);return value==null||value.isNull()?null:value;}
     private void assertCurrent(Run r){var lease=tasks.ownership(r.c.scope(),r.c.taskId());if(lease.fencingToken()!=r.lease.fencingToken()||!Objects.equals(lease.owner(),r.lease.owner())||!lease.leaseUntil().isAfter(Instant.now()))throw new IllegalStateException("Stale Native execution fence");}
     private <T>T guarded(Run r,Supplier<T> work){return evidence.atomic(r.c,()->{assertCurrent(r);return work.get();});}
@@ -244,7 +248,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             existing=tasks.get(c.scope(),c.taskId());if(existing.status().terminal())return;
             var lease=controller.equals(held.owner())&&held.leaseUntil().isAfter(Instant.now())?held:tasks.claim(c.scope(),c.taskId(),controller,LEASE_DURATION,existing.revision());
             run=new Run(c,lease,control);
-            tasks.enforceDeadline(c.scope(),c.taskId(),run.lease,outcome(run).revision());
+            enforceDeadline(run);
             if(outcome(run).executionControl().stopReason()!=null){stop(run,false,"Cancellation requested or deadline reached");return;}
             if(stopForInactiveIdentity(run))return;
             if(!license.codingDispatchEntitlement().licenseValid())throw new SecurityException("Coding dispatch entitlement required");
@@ -257,7 +261,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 String grant=activeBinding.path("grant").asText(),session=activeBinding.path("sessionId").asText();
                 if(control!=null)control.heartbeat("RUNNING",activeBinding.path("nodeId").asText("default"),session,activeBinding.path("executionEpoch").asText());
                 var current=outcome(run);if(current.status().terminal())return;
-                tasks.enforceDeadline(c.scope(),c.taskId(),run.lease,current.revision());
+                enforceDeadline(run);
                 if(outcome(run).executionControl().stopReason()!=null){stop(run,false,"Task stopped by Runtime");return;}
                 if(!Instant.now().isBefore(run.renewAt)&&stopForInactiveIdentity(run))return;
                 maintainLease(run);
@@ -503,7 +507,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var proof=stopped.path("stopProof");
         if(proof.hasNonNull("containerId"))reconcile(r,stopReference(r,stopped));
         else if(dispatched||!proof.path("neverAllocated").asBoolean()||tasks.hasStartedOperations(r.c.scope(),r.c.taskId()))throw new IllegalStateException("Unallocated stop cannot reconcile actual starts");
-        tasks.enforceDeadline(r.c.scope(),r.c.taskId(),r.lease,outcome(r).revision());
+        enforceDeadline(r);
         guarded(r,()->{
             if(outcome(r).status().terminal()||outcome(r).executionControl().stopReason()!=null)
                 throw new IllegalStateException("Native task stopped during execution recovery");
@@ -671,7 +675,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if("FILE_CHANGED".equals(normalized)&&outcome(r).executionControl().stopReason()==null)save(r,"native-s3:edit:"+event.path("eventId").asText(),Map.of("nativeEventId",event.path("eventId").asText(),"detailAssetId",rawAsset));
         var usage=operation==null?null:new DurableCodingTaskService.NativeUsage(operation,kind,actual,complete,metered);
         maintainLease(r);
-        tasks.recordNativeObservation(r.c.scope(),r.c.taskId(),r.lease,outcome(r).revision(),new DurableCodingTaskService.NativeObservation(channel,event.path("eventId").asLong(),event.path("eventId").asText(),evidence.hash(event),ref,normalized,summary.substring(0,Math.min(2048,summary.length())),projected,usage,group,telemetryId,telemetry));
+        var observation=new DurableCodingTaskService.NativeObservation(channel,event.path("eventId").asLong(),event.path("eventId").asText(),evidence.hash(event),ref,normalized,summary.substring(0,Math.min(2048,summary.length())),projected,usage,group,telemetryId,telemetry);
+        guarded(r,()->tasks.recordNativeObservation(r.c.scope(),r.c.taskId(),r.lease,outcome(r).revision(),observation));
         if("model".equals(group)&&complete){
             var total=p.path("usage").path("totalTokens");
             String receiptId=execution.path("analysisModelBudget").asBoolean()?

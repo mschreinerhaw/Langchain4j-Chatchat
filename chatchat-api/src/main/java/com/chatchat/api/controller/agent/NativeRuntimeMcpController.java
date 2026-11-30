@@ -186,9 +186,12 @@ public class NativeRuntimeMcpController {
                     if(!args.isObject())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Studio arguments must be an object");
                     var parameters=json.convertValue(args,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
                     String operation=studioOperation(grant, rpc, tool, parameters);
-                    var lease=tasks.ownership(c.scope(),c.taskId());
-                    var value=tool.equals("workspace_metadata")?studioWorkspace.getObject().metadata(c,lease,operation,parameters)
-                        :studioWorkspace.getObject().validateSql(c,lease,operation,parameters);
+                    var value=evidence.atomic(c,()->{
+                        requireActive(c);
+                        var lease=tasks.ownership(c.scope(),c.taskId());
+                        return tool.equals("workspace_metadata")?studioWorkspace.getObject().metadata(c,lease,operation,parameters)
+                            :studioWorkspace.getObject().validateSql(c,lease,operation,parameters);
+                    });
                     return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",json.convertValue(rpc.path("id"),Object.class),
                         "result",Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),
                             "isError",Boolean.FALSE.equals(value.get("valid"))||"FAILED".equals(value.get("status")))));

@@ -228,17 +228,12 @@ public class DomainSkillController {
         boolean manage = identity instanceof com.chatchat.enterprise.service.EnterpriseAdminService.UserView user
             && user.permissionCodes().contains("capability:data-science");
         return new Scope(attribute(request, ApiAuthenticationFilter.CURRENT_TENANT_ID, "default"),
-            first(attribute(request, ApiAuthenticationFilter.CURRENT_USERNAME, ""),
-                attribute(request, ApiAuthenticationFilter.CURRENT_USER_ID, "default")), manage);
+            attribute(request, ApiAuthenticationFilter.CURRENT_USER_ID, "default"), manage);
     }
 
     private String attribute(HttpServletRequest request, String key, String fallback) {
         Object value = request.getAttribute(key);
         return value == null || String.valueOf(value).isBlank() ? fallback : String.valueOf(value).trim();
-    }
-
-    private String first(String first, String second) {
-        return first == null || first.isBlank() ? second : first;
     }
 
     private void requireAdmin(Scope scope) {

@@ -78,3 +78,13 @@ Spring 的 `cline-baseline` 配置需要管理员显式启用。它设置规划 
 - `bfe1cf203` 使用指定代理在服务器源码构建并部署到隔离端口 18477，API 健康检查通过。应用与 11 个内嵌产品模块核对未发现已退休的 Java 智能体类。JAR SHA-256 为 `30c6cd7344a9524ac1ca4075a7d33202550f0af4ffbf03148b3e36db9500525f`。生产端口 18100 和现有验证端口 18471 均返回 HTTP 200。全量 Maven 测试编译有 20 个旧用例文件报告已删除类相关错误。
 
 业务合同以 [G001–G012](runtime-os-cline-migration-gaps.tsv) 的状态为准。现有模板参数任务同属父运行，使用独立 Native 任务。取数后回到原计划 Session 的能力仍待实现。
+
+
+## 深度融合阶段的隔离验收
+
+- `d813e0658` 在服务器源码构建 API 与 Cline Worker，并通过隔离环境启动。Docker `e7cee5cb-2cc5-30fa-b879-fbd3bbfedbb2` 和 InnoDB `86edcf61-a1c7-3ce0-a8fa-b7dbbfc66bce` 都在原生规划 Session 中接受一次 Runtime 校验反馈并封存新版本计划。该反馈步骤已使用完成轮次和 Worker Epoch 约束。
+- Docker 完成授权资产查询。执行阶段记录 `assets[0].asset.name expected array but was String`。源码审查定位到锁定 DAG 的字段绑定推导错误复用了集合类型。修复保持集合边的原类型，推导出的字段边验证存在性，目标字段继续由其授权 Schema 校验。
+- InnoDB 完成授权资产和模板查询。Cline 参数任务在归档回执时收到对象存储 HTTP 507，原父任务将其归类为参数提案不可用。后续源码沿用 `EVIDENCE_COMMIT_FAILED` 传播对象写入失败。经 SHA-256 核对清理了校验环境重复构建包，随后隔离入口的 Silo 上传通过。
+- Docker 历史报告复核覆盖 10 条高风险声明，8 条有原始记录支持。另 2 条将 containerd 的启动时间和内存作为 Docker 守护进程数据，均标为未验证。逐项记录及授权快照哈希见 [Docker 声明核对](testing/evidence/runtime-os-cline-fusion/docker-3e0c8460-claim-review.md)。
+- 本阶段新增强制证据绑定允许在规划型工具报告中引用已授权、已封存的快照哈希。高风险声明须与可信记录逐项核对。未知或伪造的引用以及数值不符都会影响正式结果状态。当前核对覆盖 Markdown 高风险声明，HTML、CSV 和图表的一致性仍需正式验收。
+- Temporal v2 波次记录独立子工作流身份及通过、失败、拒绝的收据，已验证重复/过期回执拒绝和 SDK 历史重放。独立节点可先推进，互斥分支在获得有效决策前不执行。父流程保留 Runtime 计划快照，Native 分析读取该状态及冻结数据。原规划 Session 的业务续跑和 Worker 重启恢复仍待实现。

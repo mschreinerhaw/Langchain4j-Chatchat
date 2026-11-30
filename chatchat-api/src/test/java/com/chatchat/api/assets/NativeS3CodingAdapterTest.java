@@ -640,8 +640,7 @@ class NativeS3CodingAdapterTest {
                 messageCalls.incrementAndGet();
                 if(dropBeforeAccept){dropBeforeAccept=false;exchange.close();return;}
                 String key=exchange.getRequestHeaders().getFirst("Idempotency-Key");
-                var message=json.readTree(exchange.getRequestBody());
-                if(message.hasNonNull("continuation"))continuationFences.put(key,message.get("continuation"));
+                if(request.hasNonNull("continuation"))continuationFences.put(key,request.get("continuation"));
                 var accepted=Map.<String,Object>of("taskId","native-task","status","accepted");
                 messageReceipts.putIfAbsent(key,accepted);
                 if(repairSchema&&key.equals("delivery-rejection-v1"))

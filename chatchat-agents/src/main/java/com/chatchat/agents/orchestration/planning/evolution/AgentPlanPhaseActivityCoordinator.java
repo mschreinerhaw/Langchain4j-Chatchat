@@ -87,7 +87,7 @@ public final class AgentPlanPhaseActivityCoordinator {
         InterpretationPlanRuntime runtime = new InterpretationPlanRuntime(
             toolRuntimeService, new InterpretationPlanValidator(),
             new InterpretationPlanOptimizer(toolRegistry), runStore,
-            InterpretationPlanRuntime::requireClineToolResultSelection,
+            review -> operations.review(query, text(context.get("modelName")), request, review),
             null,
             enrichment -> operations.enrich(query, enrichment),
             replayPort, new LocalPlanDagControlPort());
@@ -211,5 +211,10 @@ public final class AgentPlanPhaseActivityCoordinator {
     public interface Operations {
         Map<String, Object> enrich(String query,
                                    InterpretationPlanRuntime.StepInputEnrichmentRequest request);
+
+        default InterpretationPlanRuntime.StepReview review(String query, String modelName,
+                InterpretationPlanRuntime.ExecutionRequest execution, InterpretationPlanRuntime.StepReviewRequest request) {
+            return InterpretationPlanRuntime.requireClineToolResultSelection(request);
+        }
     }
 }

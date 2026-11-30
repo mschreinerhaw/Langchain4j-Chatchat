@@ -618,6 +618,13 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                     planKernelScope(call.tenantId(), call.userId(), call.requestId(), call.conversationId(), call.attributes()),
                     stringValue(call.attributes().get("modelName")), () -> false);
             }
+
+            @Override public InterpretationPlanRuntime.StepReview review(String query, String modelName,
+                    InterpretationPlanRuntime.ExecutionRequest call, InterpretationPlanRuntime.StepReviewRequest review) {
+                return reviewNativeDiscovery(query, call.attributes(),
+                    planKernelScope(call.tenantId(), call.userId(), call.requestId(), call.conversationId(), call.attributes()),
+                    modelName, Thread.currentThread()::isInterrupted, review);
+            }
         };
     }
 
@@ -3488,6 +3495,30 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             "toolResultReviewModelCalls", 0,
             "mcpDiscoverySucceeded", true));
         return InterpretationPlanRuntime.StepReview.accepted("Admit Runtime's published templates.", admission);
+    }
+
+    InterpretationPlanRuntime.StepReview reviewNativeDiscovery(String query, Map<String, Object> attributes,
+            KernelDataScope scope, String modelName, BooleanSupplier cancelled,
+            InterpretationPlanRuntime.StepReviewRequest request) {
+        var fallback = InterpretationPlanRuntime.requireClineToolResultSelection(request);
+        var execution = request.execution();
+        if (fallback.satisfied() || clineTemplateParameters == null || scope == null || !execution.success()
+                || !"template_discovery".equals(execution.metadata().get("localFactCheckEvidenceType")))
+            return fallback;
+        Object output = execution.output() instanceof String ? asMap(execution.output()) : execution.output();
+        var canonical = com.chatchat.common.mcp.runtime.McpAnalysisPayload.canonicalData(output);
+        if (!(canonical instanceof Map<?, ?> catalog)
+                || !"template_query_result.v1".equals(catalog.get("schemaVersion"))
+                || !Boolean.TRUE.equals(catalog.get("success"))
+                || Boolean.TRUE.equals(catalog.get("hasMore"))
+                || Boolean.TRUE.equals(catalog.get("possiblyTruncated"))
+                || !(catalog.get("templates") instanceof List<?> rawCandidates)
+                || !(catalog.get("returnedCount") instanceof Number returned)
+                || returned.doubleValue() != rawCandidates.size()) return fallback;
+        var candidates = rawCandidates.stream().filter(Map.class::isInstance).map(this::asMap).toList();
+        if (candidates.isEmpty() || candidates.size() != rawCandidates.size()) return fallback;
+        runtimeGuard.checkCancelled(cancelled);
+        return reviewClineTemplateParameters(execution, query, attributes, scope, modelName, cancelled, candidates, null);
     }
 
     private InterpretationPlanRuntime.StepReview reviewClineTemplateParameters(

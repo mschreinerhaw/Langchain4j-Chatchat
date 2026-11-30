@@ -3034,8 +3034,9 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 }
                 appendTemplateExecutionReviewContract(execution, lastReview, metadata);
                 if (lastReview.satisfied()) {
-                    var selectionSource = com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer.MODE
-                        .equals(lastReview.metadata().get("toolResultReviewMode")) ? evidenceReviewExecution : execution;
+                    Object reviewMode = lastReview.metadata().get("toolResultReviewMode");
+                    var selectionSource = com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer.MODE.equals(reviewMode)
+                        || "CLINE_TEMPLATE_PARAMETERS".equals(reviewMode) ? evidenceReviewExecution : execution;
                     execution = applyRuntimeAssetSelection(selectionSource, lastReview, metadata, startedAt);
                     execution = applyRuntimeTemplateSelection(
                         execution, lastReview, metadata, startedAt, request, completed);

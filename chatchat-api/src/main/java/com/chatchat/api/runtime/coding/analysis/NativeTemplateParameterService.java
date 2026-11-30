@@ -20,7 +20,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -138,8 +137,7 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                     task = coding.submit(ownerScope, requestId, files, instruction,
                         modelName, List.of("RESULT"), Map.of()).taskId();
                 }
-                long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
-                var result = coding.await(ownerScope, task, () -> cancelled.getAsBoolean() || System.nanoTime() >= deadline);
+                var result = coding.await(ownerScope, task, cancelled);
                 if (!"COMPLETED".equals(result.get("status")) || !(result.get("artifacts") instanceof List<?> artifacts))
                     throw new IllegalStateException("Cline did not deliver template parameters");
                 var matches = artifacts.stream().filter(UserAssetService.File.class::isInstance)
@@ -149,9 +147,6 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                 return json.readTree(assets.readTask(ownerScope, task, matches.get(0).id()));
             } catch (IOException invalid) {
                 throw new IllegalStateException("Invalid Cline parameter artifact", invalid);
-            } catch (java.util.concurrent.CancellationException stopped) {
-                if (cancelled.getAsBoolean()) throw stopped;
-                throw new IllegalStateException("Cline parameter task exceeded its wait budget", stopped);
             }
         });
     }

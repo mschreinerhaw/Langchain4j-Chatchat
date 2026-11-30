@@ -1339,15 +1339,32 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         if (ready.isEmpty() || !ready.equals(command.readyStepIds())) {
             return new PlanModelArbitrationResult("abort", List.of(), Map.of(), null, "DAG_READY_WAVE_MISMATCH");
         }
-        SemanticBranch branch = semanticBranch(state.plan(), ready);
-        boolean needsBranchDecision = state.plan().plan().branchGroups().stream()
-            .filter(group -> "exclusive".equalsIgnoreCase(group.mode()))
-            .anyMatch(group -> ready.contains(group.targetStepId())
-                || group.candidateStepIds().stream().anyMatch(ready::contains));
+        Set<Integer> awaitingDecision = new LinkedHashSet<>();
+        for (var group : state.plan().plan().branchGroups()) {
+            if ("exclusive".equalsIgnoreCase(group.mode())) {
+                awaitingDecision.add(group.targetStepId());
+                awaitingDecision.addAll(group.candidateStepIds());
+            }
+        }
+        // Legacy plans expressed exclusive choices as conditional optional dependencies.
+        Map<Integer, Set<Integer>> legacyCandidates = new LinkedHashMap<>();
+        for (var contract : state.plan().plan().dependencyContracts()) {
+            if (Boolean.FALSE.equals(contract.required()) && contract.condition() != null
+                    && !contract.condition().isBlank()) {
+                legacyCandidates.computeIfAbsent(contract.to(), ignored -> new LinkedHashSet<>()).add(contract.from());
+            }
+        }
+        legacyCandidates.forEach((target, candidates) -> {
+            if (candidates.size() > 1) {
+                awaitingDecision.add(target);
+                awaitingDecision.addAll(candidates);
+            }
+        });
+        List<Integer> deterministic = ready.stream().filter(id -> !awaitingDecision.contains(id)).toList();
         Map<Integer, InterpretationPlan.Step> steps = state.plan().steps().stream()
             .collect(Collectors.toMap(InterpretationPlan.Step::id, step -> step));
-        DagDecision decision = branch.required() || needsBranchDecision ? null : deterministicReadyDecision(
-            state.plan(), ready, steps, completed, branch, state.decisionCount(), state.sessionId());
+        DagDecision decision = deterministicReadyDecision(state.plan(), deterministic, steps, completed,
+            SemanticBranch.none(), state.decisionCount(), state.sessionId());
         if (decision == null) {
             return new PlanModelArbitrationResult(
                 "abort", List.of(), Map.of(), null, "CLINE_DAG_ARBITRATION_REQUIRED");

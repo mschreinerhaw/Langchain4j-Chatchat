@@ -85,6 +85,19 @@ class DeterministicPlanDagStateMachineTest {
     }
 
     @Test
+    void temporalActivityKeepsIndependentWorkMovingBeforeClineBranchSelection() {
+        var graph = new InterpretationPlan.Plan(
+            List.of(step(1, List.of()), step(2, List.of()), step(3, List.of()), step(4, List.of())),
+            List.of(), List.of(), List.of(), null, null, List.of(),
+            List.of(new InterpretationPlan.BranchGroup("branch", List.of(1, 2), 3, "exclusive", "llm")));
+        var result = activity.arbitrate(wave(plan(graph, true), List.of(1, 2, 3, 4),
+            List.of(), List.of(1, 2, 3, 4)));
+
+        assertThat(result.action()).isEqualTo("execute_step");
+        assertThat(result.selectedStepIds()).containsExactly(4);
+    }
+
+    @Test
     void checkpointCommitsIndependentSuccessAndBlocksOnlyFailedDescendants() {
         var plan = plan(List.of(step(1, List.of()), step(2, List.of()),
             step(3, List.of(1)), step(4, List.of(2))));

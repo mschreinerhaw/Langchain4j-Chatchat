@@ -45,3 +45,11 @@
 正式复验在 `att-1-dc655bee-958c-4a9a-94f2-d3a942a744b7` 完成 Cline 计划交付、授权资产及模板查询、参数准入和只读命令采集。8 份冻结输入共 9 行，每份的大小、SHA-256 和行数与 Runtime 清单一致。`docker info` 原始输出记录 `Containers: 11`。冻结记录中 `docker.service` 为 `09:04:09 CST` 和 `1.2G`，`containerd.service` 为 `16:54:24 CST` 和 `92.6M`。
 
 Worker 的已封存规划先于首个 MCP 查询。报告任务在另一个 Native Session 收到封存前反馈，同 Session 执行修订。该运行验证了恢复镜像后的正式分配、取数和报告校验反馈。原计划 Session 的 MCP 回执回传、执行中途重启和动态分支仍待验收。
+
+### 正式终态和原规划 Session 探测
+
+- 正式任务 `070667f6-43f7-3cab-9835-40e3fefa8f16` 的 Runtime 事件显示，规划子任务于 20:59:50（北京时间）结束，首个授权 MCP 查询于 20:59:52 记录，实际只读命令于 21:01:30 执行。采集证据归属于父运行 `att-1-dc655bee-958c-4a9a-94f2-d3a942a744b7` 的第 3 步。公开运行投影包含执行范围和证据 ID，未提供与原 Core Session、Epoch、原生 Tool Call ID 三者的关联证明。
+- 对同一正式运行的已封存规划 Session `native-6df3f13d-00de-4d21-aad1-2de245491ecd` 使用原轮次及 Epoch 进行受控续跑探测。Gateway 返回 HTTP 409 和 `Native worker unavailable`。Worker 已停止，探测前后供应商事件日志 SHA-256 一致。该探测使用合成消息，证明封存后当前入口无法派发续跑。
+- 四次报告修订在同一个报告 Session 内执行。经授权入口读取并核对了 v1 至 v5 的退回回执，原因均为 `REPORT_EVIDENCE_UNVERIFIED`。v4 样本仍将容器总数写为 0，并将时长填入 CPU 核心数字段。Native 报告最终为 `FAILED`，原因 `OUTPUT_CONTRACT_VIOLATION`。业务终态 `PARTIAL_SUCCESS`，声明校验为 `FAIL`，70 条实质声明中没有通过核验的声明，67 条关键声明缺少绑定。
+- 正式交付包包含 Runtime 基础报告 JSON 和 Markdown，文件的大小和 SHA-256 均已核验。包 SHA-256 为 `ae1016b4f5b5ba5794a7dfad02f9ed728d3cbe86e49d0c305b64b040c5daa0d5`。本次无通过验收的 HTML 或完整报告。
+- 正式任务与导出均结束后，隔离 Java 配置接入 `http://127.0.0.1:18362` 并完成协调重启。宿主配置和容器挂载的配置 SHA-256 相同。Gateway 健康路由返回 200，恢复服务根路径返回 404，生产 18100 和隔离 18477 均返回 200。恢复服务当前提供受控停止及分配封锁，尚无将 MCP 回执送回已封存原 Session 的接口。

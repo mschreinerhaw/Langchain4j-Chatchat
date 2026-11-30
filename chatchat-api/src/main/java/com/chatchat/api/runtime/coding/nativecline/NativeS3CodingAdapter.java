@@ -634,7 +634,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             }
         }else if(type.startsWith("tool.")){
             String tool=p.path("toolName").asText();operation="tool-"+evidence.hash(p.path("toolCallId")).substring(0,32);kind=CodingJournal.OperationKind.TOOL;
-            complete=!type.equals("tool.started");actual=new Counters(0,0,1,0,0,0,0,"0");projected.put("toolCallId",p.path("toolCallId").asText());
+            complete=Set.of("tool.completed","tool.failed").contains(type);
+            // A terminal tool receipt fully accounts for this invocation's single tool call.
+            metered=complete;
+            actual=new Counters(0,0,1,0,0,0,0,"0");projected.put("toolCallId",p.path("toolCallId").asText());
             if(p.has("input"))projected.put("argumentSha256",evidence.hash(p.get("input")));
             if(p.has("output")){
                 projected.put("resultSha256",evidence.hash(p.get("output")));

@@ -152,6 +152,9 @@ public class RuntimeOsPlanExecutionWorkflowImpl implements RuntimeOsPlanExecutio
                 throw invariantViolation("Prepared step did not return a Tool Child command");
             }
             if (bindInvocationProgress) {
+                if (!java.util.Objects.equals(initial.stepId(), current.toolCommand().stepId())) {
+                    throw invariantViolation("Prepared step returned an invocation for another node");
+                }
                 if (!invocations.add(current.toolCommand().idempotencyKey())) {
                     throw invariantViolation("Prepared step repeated an already dispatched invocation");
                 }

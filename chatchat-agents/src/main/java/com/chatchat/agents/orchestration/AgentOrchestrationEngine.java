@@ -751,7 +751,10 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         List<String> tools = availableTools == null ? List.of() : availableTools;
         Map<String, Object> deadlineSeed = new LinkedHashMap<>(
             runtimeAttributes == null ? Map.of() : runtimeAttributes);
-        if (runtimeGuard.runtimeLong(deadlineSeed.get(AGENT_TIMEOUT_MS_ATTRIBUTE), 0L) <= 0L
+        if (agentPlanner.usesUserManagedPlanning()) {
+            deadlineSeed.remove(AGENT_TIMEOUT_MS_ATTRIBUTE);
+            deadlineSeed.remove(AGENT_DEADLINE_AT_ATTRIBUTE);
+        } else if (runtimeGuard.runtimeLong(deadlineSeed.get(AGENT_TIMEOUT_MS_ATTRIBUTE), 0L) <= 0L
             && agentRuntimeProperties.executionTimeoutMs() > 0L) {
             deadlineSeed.put(AGENT_TIMEOUT_MS_ATTRIBUTE, agentRuntimeProperties.executionTimeoutMs());
         }

@@ -12,10 +12,18 @@ public interface InterpretationPlanEnhancementPort {
 
     record Limits(long modelCalls, long tokens, long timeoutMs, int planBytes) {
         public Limits {
-            if (modelCalls < 1 || modelCalls > 32 || tokens < 1 || tokens > 1_000_000
-                    || timeoutMs < 1 || timeoutMs > 600_000 || planBytes < 1024 || planBytes > MAX_PLAN_BYTES) {
+            boolean finite = modelCalls >= 1 && modelCalls <= 32 && tokens >= 1 && tokens <= 1_000_000
+                && timeoutMs >= 1 && timeoutMs <= 600_000;
+            if ((!finite && !userManaged(modelCalls, tokens, timeoutMs))
+                    || planBytes < 1024 || planBytes > MAX_PLAN_BYTES) {
                 throw new IllegalArgumentException("Invalid interpretation plan enhancement limits");
             }
+        }
+
+        public boolean userManaged() { return userManaged(modelCalls, tokens, timeoutMs); }
+
+        private static boolean userManaged(long calls, long tokens, long timeout) {
+            return calls == -1 && tokens == -1 && timeout == -1;
         }
     }
 

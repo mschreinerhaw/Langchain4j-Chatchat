@@ -442,12 +442,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(!c.budget().hasDeadline())grant.put("userManagedDeadline",true);
         grant.put("deliveryBinding",Map.of("tenantId",c.scope().tenantId(),"taskId",c.taskId(),"runId",c.scope().runId(),"inputSnapshotVersion",ws.snapshotVersion()));
         String analysisDelivery="";
-        boolean analysisModelBudget=false;
         boolean planning=CodingRuntimeContext.isInterpretationPlanning(c.runtimeContext());
-        if(planning) {
-            analysisModelBudget=true;
+        boolean analysis=CodingRuntimeContext.isNativeAnalysis(c.runtimeContext());
+        boolean analysisModelBudget=planning||analysis;
+        if(analysisModelBudget)
             grant.put("analysisModelBudget",true);
-        }
         if(c.runtimeContext().get("analysisMetadataPath") instanceof String path){
             if(files.stream().noneMatch(file->file.path().equals(path)))
                 throw new IllegalStateException("Analysis metadata is absent from the frozen input inventory");
@@ -455,9 +454,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         var kind=c.runtimeContext().get(CodingRuntimeContext.NATIVE_TASK_KIND);
         if(kind!=null)grant.put("nativeTaskKind",kind);
-        if(CodingRuntimeContext.isNativeAnalysis(c.runtimeContext())){
-            analysisModelBudget=c.budget().maxModelCalls()>=0||c.budget().maxModelTokens()>=0;
-            if(analysisModelBudget)grant.put("analysisModelBudget",true);
+        if(analysis){
             if(c.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES) instanceof List<?> rules){
                 grant.put("deliveryRules",rules);
                 analysisDelivery="contract";

@@ -96,6 +96,11 @@ public class AgentPlanner implements AgentPlanningPort {
 
     private volatile InterpretationPlanEnhancementPort planEnhancement;
 
+    boolean usesUserManagedPlanning() {
+        var port = planEnhancement;
+        return port != null && port.limits().userManaged();
+    }
+
     void setPlanEnhancement(InterpretationPlanEnhancementPort enhancement) {
         this.planEnhancement = enhancement;
     }
@@ -118,7 +123,9 @@ public class AgentPlanner implements AgentPlanningPort {
         if (port == null || context == null || budget == null) {
             return planningFailure(validation, "NATIVE_PLANNING_UNAVAILABLE", null, 0);
         }
-        if (context.remainingTimeMs().getAsLong() == 0)
+        var limits = port.limits();
+        boolean userManaged = limits.userManaged();
+        if (!userManaged && context.remainingTimeMs().getAsLong() == 0)
             return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
         var input = objectMapper.createObjectNode();
         input.put("contractVersion", "interpretation-plan-enhancement.v1");
@@ -151,25 +158,30 @@ public class AgentPlanner implements AgentPlanningPort {
             throw new IllegalStateException("Invalid Runtime InterpretationPlan schema", brokenContract);
         }
 
-        var limits = port.limits();
-        long cap = budget.reserve(limits.tokens());
+        long cap = userManaged ? -1 : budget.reserve(limits.tokens());
         if (cap == 0) return planningFailure(validation, "PARENT_BUDGET_UNAVAILABLE", null, 0);
         long startedAt = System.currentTimeMillis();
         InterpretationPlanEnhancementPort.Result result = null;
         try {
             context.progress().accept(Map.of("plannerGenerationMode", "CLINE_NATIVE"));
-            long remainingMs = context.remainingTimeMs().getAsLong();
+            long remainingMs = userManaged ? -1 : context.remainingTimeMs().getAsLong();
             if (remainingMs == 0)
                 return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
-            long duration = remainingMs < 0 ? limits.timeoutMs() : Math.min(remainingMs, limits.timeoutMs());
+            java.time.Instant deadline;
+            if (userManaged) {
+                deadline = com.chatchat.common.runtime.coding.CodingTaskContract.Budget.USER_MANAGED_DEADLINE;
+            } else {
+                long duration = remainingMs < 0 ? limits.timeoutMs() : Math.min(remainingMs, limits.timeoutMs());
+                deadline = java.time.Instant.ofEpochMilli(startedAt).plusMillis(duration);
+            }
             result = port.enhance(new InterpretationPlanEnhancementPort.Request(context.scope(), context.model(), input,
-                java.time.Instant.ofEpochMilli(startedAt).plusMillis(duration), cap, limits, context.cancelled()));
+                deadline, cap, limits, context.cancelled()));
         } catch (java.util.concurrent.CancellationException stopped) {
             throw stopped;
         } catch (RuntimeException unavailable) {
             log.warn("planEnhancementUnavailable runId={} errorType={}", context.scope().runId(), unavailable.getClass().getSimpleName());
         } finally {
-            budget.settle(cap, result == null ? -1 : result.modelTokens(),
+            budget.settle(Math.max(0, cap), result == null ? -1 : result.modelTokens(),
                 result == null ? 0 : result.modelCalls());
         }
         if (context.cancelled().getAsBoolean()) throw new java.util.concurrent.CancellationException("Planning cancelled");

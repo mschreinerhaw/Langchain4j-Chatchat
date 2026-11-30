@@ -378,7 +378,8 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
     }
     @Override public Map<String,Object> executeObserved(AnalysisCoverageCoordinator.Request context, Map<String,Object> request,
                                      Map<String,Dataset> sources, java.util.function.Consumer<Map<String,Object>> observer) {
-        ensureActive(context);
+        if (nativeS3Bridge == null) ensureActive(context);
+        else checkCancellation(context);
         if (!request.keySet().stream().allMatch(Set.of("operation","requestId","datasetReference","datasetReferences","instruction","outputSchema","reviewResult")::contains))
             throw new IllegalArgumentException("Unknown Coding request field");
         if (!"RUN_CODING".equals(request.get("operation"))) throw new IllegalArgumentException("Unknown Coding operation");
@@ -1026,11 +1027,14 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
         return List.of(text(request.get("datasetReference"),"datasetReference",512));
     }
     private static void ensureActive(AnalysisCoverageCoordinator.Request context) {
-        context.cancellationGuard().run();
-        if(context.cancellationCheck().getAsBoolean())throw new java.util.concurrent.CancellationException("Parent analysis cancelled");
+        checkCancellation(context);
         Object deadline=context.runtimeAttributes().get("__agentDeadlineAt");
         if(deadline instanceof Number number && number.longValue()>0 && System.currentTimeMillis()>=number.longValue())
             throw new com.chatchat.agents.orchestration.model.AgentDeadlineExceededException("Parent analysis deadline reached");
+    }
+    private static void checkCancellation(AnalysisCoverageCoordinator.Request context) {
+        context.cancellationGuard().run();
+        if(context.cancellationCheck().getAsBoolean())throw new java.util.concurrent.CancellationException("Parent analysis cancelled");
     }
     private CodingTaskContract.Budget budget(KernelDataScope scope,String taskId,AnalysisCoverageCoordinator.Request context) {
         String key="coding:analysis-tool-budget.v2:"+taskId;

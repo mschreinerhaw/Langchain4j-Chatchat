@@ -7,6 +7,7 @@ import com.chatchat.api.assets.SiloCodingWorkspaceService;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.common.runtime.coding.CodingTaskOutcome;
+import com.chatchat.common.runtime.coding.CodingLimit;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.EnumSet;
@@ -30,16 +31,13 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
 
     NativeInterpretationPlanEnhancement(AgentOrchestrator orchestrator, NativeCodingTasks tasks,
             CodingInvocationContext identity, SiloCodingWorkspaceService workspace, UserAssetService assets,
-            @Value("${chatchat.runtime.interpretation-plan-enhancement.max-model-calls:8}") long modelCalls,
-            @Value("${chatchat.runtime.interpretation-plan-enhancement.max-tokens:96000}") long tokens,
-            @Value("${chatchat.runtime.interpretation-plan-enhancement.timeout-ms:180000}") long timeoutMs,
             @Value("${chatchat.runtime.interpretation-plan-enhancement.max-plan-bytes:131072}") int planBytes) {
         this.orchestrator = orchestrator;
         this.tasks = tasks;
         this.identity = identity;
         this.workspace = workspace;
         this.assets = assets;
-        this.limits = new Limits(modelCalls, tokens, timeoutMs, planBytes);
+        this.limits = new Limits(-1, -1, -1, planBytes);
     }
 
     @Override public Limits limits() { return limits; }
@@ -114,7 +112,8 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         long tokens = outcome.usage().meteringComplete() ? outcome.usage().consumed().modelTokens() : -1;
         if (outcome.status() != CodingTaskOutcome.Status.COMPLETED || outcome.cancellationRequested()
                 || outcome.executionControl().reconciliationRequired() || outcome.evidenceBundleRef() == null
-                || tokens < 0 || tokens > request.maxTokens() || calls < 1 || calls > request.limits().modelCalls()) {
+                || tokens < 0 || !CodingLimit.permits(request.maxTokens(), tokens)
+                || calls < 1 || !CodingLimit.permits(request.limits().modelCalls(), calls)) {
             var reason = outcome.reasonCode();
             return new Result(reason == null ? "NATIVE_DELIVERY_UNVERIFIED" : reason.name(), taskId, null, null, calls, tokens);
         }

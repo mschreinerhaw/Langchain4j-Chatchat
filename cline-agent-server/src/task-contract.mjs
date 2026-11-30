@@ -125,7 +125,7 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  if(c.deliveryRules!==undefined&&(c.nativeTaskKind!=='DATA_ANALYSIS'||!validDeliveryRules(c.deliveryRules)))return fail();
  if(c.analysisDelivery!==undefined&&(c.nativeTaskKind!==undefined||!c.analysisMetadataPath||!['plain','visual'].includes(c.analysisDelivery)))return fail();
  if(c.analysisModelBudget!==undefined&&(!(isNativeAnalysis(c)||isInterpretationPlanning(c))||c.analysisModelBudget!==true))return fail();
- if(isInterpretationPlanning(c)&&(c.analysisModelBudget!==true||c.userManagedDeadline!==undefined
+ if(isInterpretationPlanning(c)&&(c.analysisModelBudget!==true
      ||c.analysisMetadataPath!==undefined||c.runtimeTools?.length||c.dataPermissions?.length
      ||!Array.isArray(c.toolPermissions)
      ||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills','submit_and_exit'].includes(t))))return fail();

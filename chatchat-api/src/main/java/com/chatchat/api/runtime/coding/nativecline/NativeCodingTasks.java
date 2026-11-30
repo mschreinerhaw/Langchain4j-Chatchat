@@ -35,26 +35,12 @@ public final class NativeCodingTasks {
         this.capture=capture;this.adapter=adapter;this.settings=settings;this.identity=identity;this.assets=assets;this.collector=collector;this.tasks=tasks;
     }
     public record Submitted(String taskId,String runId,CodingTaskOutcome outcome){}
-    public record BusinessLimits(Instant deadline,long modelCalls,long modelTokens){
-        public BusinessLimits {
-            Objects.requireNonNull(deadline);
-            CodingLimit.validate(modelCalls);
-            CodingLimit.validate(modelTokens);
-            if(deadline.equals(CodingTaskContract.Budget.USER_MANAGED_DEADLINE)||modelCalls<1||modelTokens<1)
-                throw new IllegalArgumentException("Native business analysis requires finite model limits and deadline");
-        }
-    }
     public static String taskId(KernelDataScope scope,String requestId){return "native-"+UserAssetService.hash((scope.tenantId()+"\0"+scope.userId()+"\0"+scope.runId()+"\0"+requestId).getBytes(StandardCharsets.UTF_8));}
     public String taskIdentity(KernelDataScope scope,String requestId){String legacy=taskId(scope,requestId);return capture.taskIdentity(scope,legacy,adapter.temporalScheduling()?"temporal-"+legacy:legacy);}
     public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,Map<String,Object> schema){
         return submit(scope,requestId,files,instruction,model,artifactTypes,schema,Map.of());
     }
     public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,Map<String,Object> schema,Map<String,Object> capabilities){
-        return submit(scope,requestId,files,instruction,model,artifactTypes,schema,capabilities,null);
-    }
-    public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,
-            List<String> artifactTypes,Map<String,Object> schema,Map<String,Object> capabilities,
-            BusinessLimits parentBudget){
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
         if(requestId==null||!requestId.matches("[A-Za-z0-9_-]{1,128}"))throw new IllegalArgumentException("Invalid Native request ID");
@@ -77,19 +63,8 @@ public final class NativeCodingTasks {
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
-        var budget=settings.analysisBudget(task,analysis);
-        if(parentBudget!=null){
-            if(!analysis) throw new IllegalArgumentException("Business limits require a Native analysis task");
-            Instant deadline=budget.deadlineAt().isBefore(parentBudget.deadline())
-                ? budget.deadlineAt() : parentBudget.deadline();
-            if(!deadline.isAfter(Instant.now()))
-                throw new com.chatchat.agents.orchestration.model.AgentDeadlineExceededException("Parent analysis deadline reached");
-            budget=new CodingTaskContract.Budget(budget.budgetId(),deadline,
-                boundModelLimit(budget.maxModelCalls(),parentBudget.modelCalls()),
-                boundModelLimit(budget.maxModelTokens(),parentBudget.modelTokens()),budget.maxToolCalls(),
-                budget.maxCodeExecutions(),budget.maxCostAmount(),budget.costCurrency(),budget.maxCpuMillis(),
-                budget.maxMemoryBytes(),budget.maxOutputBytes());
-        }
+        var budget=new CodingTaskContract.Budget("native-budget:"+task, CodingTaskContract.Budget.USER_MANAGED_DEADLINE,
+            -1,-1,-1,-1,"unlimited","USD",-1,3L*1024*1024*1024,64L*1024*1024);
         var contract=capture.capture(scope,task,original,instruction,selected,budget,Map.of("profile","artifact-integrity-v1"),deliverables,schema,runtimeContext);
         if(analysis&&basicReports!=null&&adapter.activeIdentity(scope)){
             try{basicReports.prepare(contract);}
@@ -100,9 +75,6 @@ public final class NativeCodingTasks {
             }
         }
         return new Submitted(task,scope.runId(),adapter.submit(contract));
-    }
-    private static long boundModelLimit(long configured,long parent) {
-        return CodingLimit.unlimited(configured) ? parent : Math.min(configured,parent);
     }
     Submitted submitInterpretationPlan(KernelDataScope scope, String model, byte[] context,
                                        Instant deadline, long maxTokens, InterpretationPlanEnhancementPort.Limits limits) {

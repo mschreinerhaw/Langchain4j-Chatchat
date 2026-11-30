@@ -180,6 +180,11 @@ test('signed analysis kind controls admission even without a metadata path',()=>
  const planning={...grant,nativeTaskKind:'INTERPRETATION_PLANNING',analysisModelBudget:true,
   toolPermissions:['read_files','skills','editor','submit_and_exit']};
  assert.equal(verifyContract(signContract(planning,key),key).nativeTaskKind,'INTERPRETATION_PLANNING');
+ const userManaged={userManagedDeadline:true,expiresAt:Date.parse('9999-12-31T23:59:59.999Z')};
+ for(const contract of [planning,analysis]){
+  assert.equal(verifyContract(signContract({...contract,...userManaged},key),key).userManagedDeadline,true);
+  assert.throws(()=>verifyContract(signContract({...contract,userManagedDeadline:true},key),key),/Invalid or expired/);
+ }
  for(const forbidden of [
   {analysisModelBudget:false},{runtimeTools:['workspace_validate']},{dataPermissions:['dataset']},
   {toolPermissions:['run_commands']},{toolPermissions:['runtime__*']},metadata

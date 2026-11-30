@@ -63,6 +63,21 @@ class InterpretationPlanEnhancementTest {
         assertThat(usage).containsEntry("invocations", 0);
     }
 
+    @Test void userManagedPlanningIgnoresParentModelBudgetButStillSettlesUsageAndCancels() {
+        planner.setPlanEnhancement(new InterpretationPlanEnhancementPort() {
+            @Override public Limits limits() { return new Limits(-1, -1, -1, MAX_PLAN_BYTES); }
+            @Override public Result enhance(Request request) {
+                assertThat(request.maxTokens()).isEqualTo(-1);
+                assertThat(request.deadline()).isEqualTo(
+                    com.chatchat.common.runtime.coding.CodingTaskContract.Budget.USER_MANAGED_DEADLINE);
+                return new Result("DELIVERED", "native-test", "digest", VALID_PLAN, 101, 2_000_000);
+            }
+        });
+        assertThat(planner.plan(request(false)).plan().valid()).isTrue();
+        assertThat(usage).containsEntry("nativePlanningTokensCharged", 2_000_000L);
+        assertThatThrownBy(() -> planner.plan(request(true))).isInstanceOf(CancellationException.class);
+    }
+
     @Test void rejectsAClaimedDeliveryWithAnInvalidPlanWithoutRedispatching() {
         var nativeCalls = new AtomicInteger();
         planner.setPlanEnhancement(ignored -> {

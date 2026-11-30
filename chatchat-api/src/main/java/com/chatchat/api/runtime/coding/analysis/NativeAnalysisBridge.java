@@ -38,19 +38,6 @@ public final class NativeAnalysisBridge {
         boolean visual=VisualReportMode.analysisRequested(context.runtimeAttributes());
         return execute(context,scope,visual?"primary-data-analysis-visual-v1":"primary-data-analysis-v1",context.query(),CodingAnalysisService.authorizedReportSchema(CodingAnalysisService.primaryReportSchema(false),sources.keySet()),sources,observer,visual);
     }
-    private NativeCodingTasks.BusinessLimits businessBudget(AnalysisCoverageCoordinator.Request context) {
-        var deadline=java.time.Instant.now().plusSeconds(policy.getTimeoutSeconds())
-            .truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
-        if(context.runtimeAttributes().get("__agentDeadlineAt") instanceof Number parent && parent.longValue()>0){
-            var parentDeadline=java.time.Instant.ofEpochMilli(parent.longValue());
-            if(parentDeadline.isBefore(deadline)) deadline=parentDeadline;
-        }
-        long calls=policy.getMaxModelCalls().value(), tokens=policy.getMaxModelTokens().value();
-        if(!deadline.isAfter(java.time.Instant.now()))
-            throw new com.chatchat.agents.orchestration.model.AgentDeadlineExceededException("Parent analysis deadline reached");
-        return new NativeCodingTasks.BusinessLimits(deadline,calls,tokens);
-    }
-
     private static Map<String, Object> constrainReportCoverage(Map<String, Object> schema,
             List<Map<String, Object>> inventory, Map<String, Object> taskMetadata) {
         boolean limited = inventory.stream().anyMatch(item ->
@@ -78,7 +65,6 @@ public final class NativeAnalysisBridge {
         if (2L * sources.size() + suppliedFiles + 3 > SiloCodingWorkspaceService.MAX_INPUT_FILES)
             throw new IllegalArgumentException("DATA_SUPPLY_LIMIT: snapshot inventory exceeds Silo file capacity");
         for(String part:List.of(scope.tenantId(),scope.userId(),scope.runId()))if(part.isBlank()||Set.of("anonymous","default","unknown-request").contains(part))throw new SecurityException("Authenticated Runtime scope required");
-        var parentBudget=businessBudget(context);
         return identity.as(scope,Set.of(READ,SUBMIT,STOP),()->{
             var files=new ArrayList<String>();
             if(context.runtimeAttributes().get("nativeOriginalAssetIds") instanceof List<?> original)for(Object id:original)files.add((String)id);
@@ -244,7 +230,7 @@ public final class NativeAnalysisBridge {
             }
             if(context.cancellationCheck().getAsBoolean())
                 throw new java.util.concurrent.CancellationException("Parent task cancelled");
-            var submitted=coding.submit(scope,request,files,instruction,model,types,frozenSchema,capabilitySnapshot,parentBudget);
+            var submitted=coding.submit(scope,request,files,instruction,model,types,frozenSchema,capabilitySnapshot);
             try {
                 observer.accept(Map.of("eventKind","CODING_TASK_SUBMITTED","taskId",submitted.taskId(),"source","JAVA_NATIVE_S3"));
             } catch (RuntimeException failure) {

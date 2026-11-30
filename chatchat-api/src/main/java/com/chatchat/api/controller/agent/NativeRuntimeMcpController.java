@@ -258,11 +258,11 @@ public class NativeRuntimeMcpController {
             return;
         long available=contract.budget().maxModelTokens();
         if(available<1) return;
-        // The same output ceiling is sent upstream and used by the broker to reserve quota.
-        long ceiling = validationBaseline ? available
-            : Math.max(1, available / Math.max(1, contract.budget().maxModelCalls()));
+        long fallback = Math.max(1, available / Math.max(1, contract.budget().maxModelCalls()));
+        long ceiling = fallback;
+        // An unknown output cap cannot use the full task allowance: admission must also reserve input.
         if(connection.get("maxTokens") instanceof Number published && published.longValue()>0)
-            ceiling=Math.min(ceiling,published.longValue());
+            ceiling=Math.min(validationBaseline ? available : fallback,published.longValue());
         if(connection.get("contextWindow") instanceof Number window)
             ceiling=Math.min(ceiling,window.longValue()-1);
         if(ceiling<1) throw new ResponseStatusException(HttpStatus.CONFLICT,"Model publication has no output capacity");

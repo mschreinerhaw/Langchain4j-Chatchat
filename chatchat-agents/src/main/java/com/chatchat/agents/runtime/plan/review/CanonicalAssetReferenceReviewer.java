@@ -3,6 +3,7 @@ package com.chatchat.agents.runtime.plan.review;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import java.text.Normalizer;
 import java.util.*;
+import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
 
 /** Resolves literal canonical references against a complete authorized discovery page. */
@@ -19,8 +20,27 @@ public final class CanonicalAssetReferenceReviewer {
     public static Optional<InterpretationPlanRuntime.StepReview> review(String userQuery, Object output) {
         String query = normalize(userQuery);
         if (query.isEmpty() || QUALIFIED_REFERENCE.matcher(query).find()
-            || MULTI_TARGET_REFERENCE.matcher(query).find()
-            || !(output instanceof Map<?,?> page)
+            || MULTI_TARGET_REFERENCE.matcher(query).find()) return Optional.empty();
+        return reviewMatching(output, (asset, field) -> literalReference(query, normalize(text(asset.get(field)))),
+            "The request names one canonical authorized asset.");
+    }
+
+    /** Verify the explicit target in the validated Cline plan against the authorized catalog. */
+    public static Optional<InterpretationPlanRuntime.StepReview> reviewPlanBinding(Object resolvedInput, Object output) {
+        if (!(resolvedInput instanceof Map<?,?> input) || !(input.get("filters") instanceof Map<?,?> filters))
+            return Optional.empty();
+        String name = normalize(text(filters.get("assetName")));
+        if (name.isEmpty()) return Optional.empty();
+        String environment = normalize(text(filters.get("env")));
+        return reviewMatching(output, (asset, field) ->
+                name.equals(normalize(text(asset.get(field))))
+                && (environment.isEmpty() || environment.equals(normalize(text(asset.get("environment"))))),
+            "Runtime verified the Cline plan's exact target against the authorized catalog.");
+    }
+
+    private static Optional<InterpretationPlanRuntime.StepReview> reviewMatching(
+            Object output, BiPredicate<Map<?,?>, String> matchesReference, String reason) {
+        if (!(output instanceof Map<?,?> page)
             || !"asset_query_result.v1".equals(page.get("schemaVersion"))
             || !Boolean.TRUE.equals(page.get("success"))
             || !Boolean.FALSE.equals(page.get("possiblyTruncated"))
@@ -36,22 +56,22 @@ public final class CanonicalAssetReferenceReviewer {
             if (id.isEmpty() || !allIds.add(id.toLowerCase(Locale.ROOT))) return Optional.empty();
             if (!Boolean.TRUE.equals(asset.get("enabled"))) continue;
             for (String field : List.of("name", "displayName")) {
-                String name = normalize(text(asset.get(field)));
-                if (literalReference(query, name)) matches.put(id, field);
+                if (matchesReference.test(asset, field)) matches.put(id, field);
             }
         }
         if (matches.size()!=1) return Optional.empty();
-        if (!unavailableReferencesAreDisjoint(query,page,allIds)) return Optional.empty();
+        if (!unavailableReferencesAreDisjoint(matchesReference,page,allIds)) return Optional.empty();
         var selected=matches.entrySet().iterator().next();
         return Optional.of(InterpretationPlanRuntime.StepReview.accepted(
-            "The user explicitly named one canonical authorized asset; no fuzzy or rank-based selection was used.",
+            reason,
             Map.of("toolResultReviewSkipped",true,"toolResultReviewMode",MODE,
                 "selectedAssetIds",List.of(selected.getKey()),"assetReferenceMatchedField",selected.getValue())));
     }
 
     /** Unrelated unavailable assets do not invalidate an exact authorized identity.
      * Their complete identities must still be present so ambiguity cannot be hidden. */
-    private static boolean unavailableReferencesAreDisjoint(String query,Map<?,?> page,Set<String> ids) {
+    private static boolean unavailableReferencesAreDisjoint(
+            BiPredicate<Map<?,?>, String> matchesReference,Map<?,?> page,Set<String> ids) {
         Object raw=page.get("unavailableAssets");
         List<?> unavailable=raw instanceof List<?> list?list:List.of();
         if (page.get("unavailableCount") instanceof Number count) {
@@ -63,7 +83,7 @@ public final class CanonicalAssetReferenceReviewer {
             if (id.isEmpty() || !ids.add(id.toLowerCase(Locale.ROOT))) return false;
             String name=normalize(text(asset.get("name"))),display=normalize(text(asset.get("displayName")));
             if (name.isEmpty() && display.isEmpty()) return false;
-            if (literalReference(query,name) || literalReference(query,display)) return false;
+            if (matchesReference.test(asset,"name") || matchesReference.test(asset,"displayName")) return false;
         }
         return true;
     }

@@ -2788,7 +2788,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         if (execution == null) {
             return false;
         }
-        if (execution.success()) {
+        if (execution.success() && "asset_discovery".equals(execution.metadata().get("localFactCheckEvidenceType"))) {
             return true;
         }
         return execution.toolExecution() != null
@@ -2906,6 +2906,14 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
     }
 
     public static StepReview requireClineToolResultSelection(StepReviewRequest request) {
+        var execution = request.execution();
+        if (execution.success()) {
+            Object output = com.chatchat.common.mcp.runtime.McpAnalysisPayload.canonicalData(
+                TOOL_PAYLOAD_NAVIGATOR.normalize(execution.output()));
+            var binding = com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer
+                .reviewPlanBinding(execution.metadata().get("resolvedInput"), output);
+            if (binding.isPresent()) return binding.get();
+        }
         return StepReview.rejected("CLINE_TOOL_RESULT_REVIEW_UNAVAILABLE",
             Map.of("toolResultReviewUnavailable", true, "completionRequiresCline", true));
     }
@@ -3026,7 +3034,9 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 }
                 appendTemplateExecutionReviewContract(execution, lastReview, metadata);
                 if (lastReview.satisfied()) {
-                    execution = applyRuntimeAssetSelection(execution, lastReview, metadata, startedAt);
+                    var selectionSource = com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer.MODE
+                        .equals(lastReview.metadata().get("toolResultReviewMode")) ? evidenceReviewExecution : execution;
+                    execution = applyRuntimeAssetSelection(selectionSource, lastReview, metadata, startedAt);
                     execution = applyRuntimeTemplateSelection(
                         execution, lastReview, metadata, startedAt, request, completed);
                     String selectionError = semanticCandidateSelectionError(execution, metadata);

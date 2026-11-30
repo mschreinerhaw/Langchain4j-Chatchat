@@ -6,6 +6,21 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 
 class CanonicalAssetReferenceReviewerTest {
+    @Test void verifiesExplicitPlanEnvironmentAndRejectsUnqualifiedAmbiguity() {
+        var dev = Map.of("asset", Map.of("id", "dev", "name", "db-alpha", "environment", "DEV", "enabled", true));
+        var prod = Map.of("asset", Map.of("id", "prod", "name", "db-alpha", "environment", "PROD", "enabled", true));
+        var page = Map.of("schemaVersion", "asset_query_result.v1", "success", true, "possiblyTruncated", false,
+            "returnedCount", 2, "assets", List.of(dev, prod));
+
+        assertThat(CanonicalAssetReferenceReviewer.reviewPlanBinding(
+            Map.of("filters", Map.of("assetName", "db-alpha", "env", "DEV")), page).orElseThrow().metadata())
+            .containsEntry("selectedAssetIds", List.of("dev"));
+        assertThat(CanonicalAssetReferenceReviewer.reviewPlanBinding(
+            Map.of("filters", Map.of("assetName", "db-alpha")), page)).isEmpty();
+        assertThat(CanonicalAssetReferenceReviewer.reviewPlanBinding(
+            Map.of("filters", Map.of("assetName", "db")), page)).isEmpty();
+    }
+
     private Map<String,Object> candidate(String id,String name) {
         return Map.of("asset",Map.of("id",id,"name",name,"enabled",true));
     }

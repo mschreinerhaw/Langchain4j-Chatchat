@@ -92,6 +92,7 @@ class ClineModelCallbackControllerTest {
             request.set("messages",json.createArrayNode());request.set("tools",json.createArrayNode());body.set("request",request);
             controller.model(body);
             var charged=access.as(scope,grants,()->tasks.get(scope,"task").usage());
+            org.springframework.test.util.ReflectionTestUtils.setField(controller, "unifiedNativeEnabled", true);
             var fresh=access.as(scope,grants,()->tasks.recoveryFence(scope,"task",lease,tasks.get(scope,"task").revision()));
             body.put("fencingToken",fresh.fencingToken());request.put("receiptReplayExpected",true);
             assertThat(controller.model(body)).containsEntry("runtimeReceiptReplayed",true);
@@ -100,6 +101,10 @@ class ClineModelCallbackControllerTest {
             assertThatThrownBy(()->controller.model(body)).hasMessageContaining("differs from the restored SDK boundary");
             request.put("sdkCheckpointOrdinal",1).put("operationId","model-2");
             assertThatThrownBy(()->controller.model(body)).hasMessageContaining("dispatch forbidden");
+            request.put("receiptReplayExpected", false);
+            assertThatThrownBy(()->controller.model(body)).hasMessageContaining("Native Cline model transport is required");
+            assertThatThrownBy(()->controller.reserve(body)).hasMessageContaining("Native Cline model transport is required");
+            assertThat(access.as(scope,grants,()->tasks.get(scope,"task").usage())).isEqualTo(charged);
             request.put("operationId","model-1");body.put("fencingToken",lease.fencingToken());
             assertThatThrownBy(()->controller.model(body)).hasMessageContaining("lease, or stop state is no longer current");
             verify(model,times(1)).complete(any(),any());

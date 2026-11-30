@@ -57,6 +57,8 @@ public final class ClineModelCallbackController {
     private final CodingInvocationContext identity;
     private final DurableCodingTaskService tasks;
     private final ClineRuntimeModelBridge model;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.enabled:false}")
+    private boolean unifiedNativeEnabled;
     private final ClineModelReceiptStore receipts;
     private final CodingInputSnapshotService inputs;
     private final CodingValidationPlanService plans;
@@ -408,10 +410,16 @@ public final class ClineModelCallbackController {
             "serverTime",Instant.now().toString());
     }
 
+    private void requireLegacyModelDispatch() {
+        if (unifiedNativeEnabled)
+            throw new ResponseStatusException(HttpStatus.GONE, "Native Cline model transport is required");
+    }
+
     @PostMapping("/reserve-model")
     public Map<String, Object> reserve(@RequestBody JsonNode body) {
         return bound(body, call -> {
             requireActiveIdentity(call.scope());
+            requireLegacyModelDispatch();
             CodingTaskContract contract = contract(body, call);
             if (skillReader!=null) skillReader.freezeCatalog(contract,call.lease());
             JsonNode request = body.path("model");
@@ -470,6 +478,7 @@ public final class ClineModelCallbackController {
             }
             if(request.path("receiptReplayExpected").asBoolean())
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"Restored SDK requires an existing model receipt; dispatch forbidden");
+            requireLegacyModelDispatch();
             if(request.has("sdkCheckpointOrdinal"))tasks.bindModelCheckpoint(call.scope(),call.taskId(),call.lease(),
                 operationId,request.path("sdkCheckpointOrdinal").asLong(-1));
             // One authenticated transport request, preserving the existing durable

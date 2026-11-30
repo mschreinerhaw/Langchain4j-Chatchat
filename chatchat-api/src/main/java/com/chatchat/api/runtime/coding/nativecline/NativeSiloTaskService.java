@@ -85,8 +85,10 @@ public final class NativeSiloTaskService {
                 || budget.maxCodeExecutions()!=0 || budget.maxOutputBytes()<1))
             throw new IllegalArgumentException("Native planning requires one frozen input and a bounded plan-only task");
         boolean workspaceOnly=workspaceReview||planning;
-        if(workspaceReview&&(budget==null||!budget.hasDeadline()||budget.maxCodeExecutions()!=0||!artifactTypes.equals(List.of("RESULT"))))
-            throw new IllegalArgumentException("Studio only permits bounded source proposals");
+        if(workspaceReview&&(budget==null||budget.maxCodeExecutions()!=0
+                ||!budget.hasDeadline()&&(budget.maxModelCalls()!=-1||budget.maxModelTokens()!=-1)
+                ||!artifactTypes.equals(List.of("RESULT"))))
+            throw new IllegalArgumentException("Studio permits only source proposals under its captured task contract");
         String profile=Objects.toString(verification.get("profile"),"");
         if(!verification.equals(Map.of("profile","artifact-integrity-v1")))throw new IllegalArgumentException("Only generic artifact integrity verification is supported");
         if(artifactTypes==null||artifactTypes.isEmpty()||!Set.of("SOURCE","REPORT","RESULT","CHART","TEST","AUXILIARY").containsAll(artifactTypes))throw new IllegalArgumentException("Known delivery types required");

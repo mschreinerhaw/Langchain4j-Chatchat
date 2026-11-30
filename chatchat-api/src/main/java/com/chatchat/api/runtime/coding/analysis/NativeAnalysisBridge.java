@@ -267,6 +267,19 @@ public final class NativeAnalysisBridge {
                     instruction += "\nIf the supplied files leave a material data gap, the task's authorized optional read-only templates are available through Runtime MCP. Continue the analysis in this workspace after inspecting its result.";
                 }
             }
+            if (!citationEvidence.isEmpty() && !capabilitySnapshot.containsKey(NativePublishedTemplate.CONTEXT)) {
+                try {
+                    byte[] evidenceIndex = json.writeValueAsBytes(citationEvidence);
+                    String hash = UserAssetService.hash(evidenceIndex);
+                    var sealedIndex = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CONTEXT,
+                        snapshotTask, scope.runId(), "native-report-evidence-index:" + hash,
+                        "report-evidence-index.json", "application/json", evidenceIndex);
+                    capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.REPORT_EVIDENCE_INDEX,
+                        Map.of("assetId", sealedIndex.id(), "sha256", sealedIndex.sha256(), "size", sealedIndex.size()));
+                } catch (IOException invalid) {
+                    throw new IllegalStateException("Report evidence index cannot be frozen", invalid);
+                }
+            }
             if(context.cancellationCheck().getAsBoolean())
                 throw new java.util.concurrent.CancellationException("Parent task cancelled");
             var submitted=coding.submit(scope,request,files,instruction,model,types,frozenSchema,capabilitySnapshot);

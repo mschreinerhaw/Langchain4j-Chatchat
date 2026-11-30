@@ -89,6 +89,10 @@ class NativeAnalysisBridgeTest {
                 assertThat(call.<List<String>>getArgument(2)).hasSize(41);
                 assertThat(call.<Map<String, Object>>getArgument(7))
                     .containsEntry("analysisMetadataPath", "input/data/40/data-supply-manifest.json");
+                byte[] evidenceIndex = transferred.get("report-evidence-index.json");
+                assertThat(call.<Map<String, Object>>getArgument(7)).containsEntry("reportEvidenceIndex", Map.of(
+                    "assetId", "report-evidence-index.json", "sha256", UserAssetService.hash(evidenceIndex),
+                    "size", (long) evidenceIndex.length));
                 assertThat(json.valueToTree(call.<Map<String, Object>>getArgument(6))
                     .path("properties").path("analysisStatus").path("enum").toString())
                     .isEqualTo("[\"PARTIAL\",\"INPUT_REQUIRED\"]");

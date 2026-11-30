@@ -817,12 +817,34 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             String path=a.path("path").asText();
             byte[] content=client(r).previewContent(b.path("grant").asText(),b.path("sessionId").asText(),preview,path);
             String diagnostic=validateResultJson(content,schema);
+            if(diagnostic==null && r.c.runtimeContext().get(CodingRuntimeContext.REPORT_EVIDENCE_INDEX) instanceof Map<?,?> index)
+                diagnostic=reportEvidenceFeedback(r,content,index);
             if(diagnostic==null)return null;
             if(diagnostics.size()<3)diagnostics.add(path+" - "+diagnostic);
         }
-        return "RESULT validation failed. Repair only the indicated JSON fields and keep the report unchanged unless its conclusions change. "
+        return "RESULT validation failed. Repair the indicated JSON fields. If the findings change, regenerate the report and its charts from the corrected data. "
             +String.join(" | ",diagnostics);
     }
+    private String reportEvidenceFeedback(Run run, byte[] candidate, Map<?, ?> index) {
+        byte[] proof=evidence.assets.readTask(run.c.scope(),run.c.taskId(),index.get("assetId").toString());
+        if(proof.length!=((Number)index.get("size")).longValue()
+                ||!UserAssetService.hash(proof).equals(index.get("sha256"))) {
+            throw new SecurityException("Native report evidence index integrity check failed");
+        }
+        try {
+            var reader=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+            var rows=reader.readTree(candidate);
+            var sources=reader.forType(List.class).<List<?>>readValue(proof);
+            if(!rows.isArray())return NativeReportEvidenceAdmission.feedback(rows,sources);
+            for(JsonNode row:rows){
+                String rejection=NativeReportEvidenceAdmission.feedback(row,sources);
+                if(rejection!=null)return rejection;
+            }
+            return null;
+        }catch(java.io.IOException invalid){return "REPORT_EVIDENCE_JSON_INVALID";}
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.chatchat.agents.orchestration.AgentOrchestrator> planReviewers;
 

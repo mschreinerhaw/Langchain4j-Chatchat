@@ -24,9 +24,8 @@ public class ImageUnderstandingToolRegistrar {
     public void register() {
         ToolMetadata metadata = ToolMetadata.builder()
             .id("image_understanding")
-            .title("多模态图片理解")
-            .description("使用当前 Agent 选择的多模态大模型直接理解已上传图片，可识别截图、扫描文档、表格、图表及视觉关系。"
-                + "当模型不支持图片、调用失败或返回空结果时，自动回退到 Apache Tika/Tesseract OCR，并在结果中明确标记分析来源和限制。")
+            .title("图片文字提取")
+            .description("通过 Apache Tika/Tesseract 提取当前用户已授权图片中的文字，返回提取状态和数据来源。")
             .version("2.0.0")
             .author("ChatChat System")
             .categories(List.of("multimodal", "image", "ocr", "vision"))
@@ -59,7 +58,7 @@ public class ImageUnderstandingToolRegistrar {
                 ToolParameter.builder()
                     .name("question")
                     .type("string")
-                    .description("用户希望模型重点分析的问题；模型会结合图片文字、结构和视觉关系回答。")
+                    .description("随本次提取结果记录的用户问题。")
                     .required(false)
                     .maxLength(2000)
                     .build(),
@@ -73,15 +72,9 @@ public class ImageUnderstandingToolRegistrar {
             ))
             .tags(List.of("image", "ocr", "vision", "agent"))
             .metadata(Map.of(
-                "engine", "current_multimodal_model_with_ocr_fallback",
-                "primarySourceType", "MULTIMODAL_LLM",
-                "fallbackSourceType", "OCR_TEXT",
-                "behaviorRules", List.of(
-                    "优先使用当前会话模型直接分析图片",
-                    "仅在模型不支持图片、调用失败或空响应时回退OCR",
-                    "结果必须标记 multimodal_llm 或 tika_ocr_fallback 来源",
-                    "OCR回退结果不得声称具备表格重建或视觉关系推理能力"
-                )
+                "engine", "tika_ocr",
+                "primarySourceType", "OCR_TEXT",
+                "visionStatus", "CLINE_VISION_REQUIRED"
             ))
             .build();
         toolRegistry.registerTool("image_understanding", metadata, new ImageUnderstandingTool(metadata));
@@ -109,7 +102,8 @@ public class ImageUnderstandingToolRegistrar {
                 }
                 String question = input.getParameterAsString("question", input.getRawInput());
                 String mode = input.getParameterAsString("mode", "auto");
-                String tenantId = input.getContext() == null ? null : String.valueOf(input.getContext().getOrDefault("tenantId", "default"));
+                String tenantId = input.getContext() != null && input.getContext().get("tenantId") instanceof String tenant
+                    ? tenant : null;
                 String modelName = input.getContext() == null ? null : String.valueOf(input.getContext().getOrDefault("modelName", ""));
                 var result = imageUnderstandingService.analyze(fileId, question, mode, tenantId, input.getUserId(), modelName);
                 return ToolOutput.success(

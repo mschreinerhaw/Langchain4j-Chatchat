@@ -1,6 +1,6 @@
 package com.chatchat.api.controller.datascience;
 
-import com.chatchat.api.security.ApiAuthenticationFilter;
+import com.chatchat.api.security.ObjectAccessService;
 import com.chatchat.chat.image.ImageAssetEntity;
 import com.chatchat.chat.image.ImageUnderstandingService;
 import com.chatchat.common.constants.AppConstants;
@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequiredArgsConstructor
@@ -26,6 +28,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class ImageUnderstandingController {
 
     private final ImageUnderstandingService imageUnderstandingService;
+    private final ObjectAccessService access;
 
     @Value("${chatchat.images.max-upload-bytes:10485760}")
     private long maxUploadBytes;
@@ -43,6 +46,7 @@ public class ImageUnderstandingController {
     public ApiResponse<ImageUnderstandingService.ImageAssetView> upload(@RequestPart("file") MultipartFile file,
                                                                         @RequestParam(value = "tenantId", required = false) String tenantId,
                                                                         HttpServletRequest request) {
+        String tenant = requireTenant(request, tenantId);
         try {
             if (file == null || file.isEmpty()) {
                 return ApiResponse.badRequest("image file is required");
@@ -51,8 +55,8 @@ public class ImageUnderstandingController {
                 return ApiResponse.badRequest("image file is too large");
             }
             ImageAssetEntity asset = imageUnderstandingService.saveImage(
-                firstText(tenantId, currentTenantId(request), "default"),
-                firstText(currentUsername(request), currentUserId(request), "anonymous"),
+                tenant,
+                access.user(request),
                 file.getOriginalFilename(),
                 file.getContentType(),
                 file.getBytes()
@@ -76,18 +80,20 @@ public class ImageUnderstandingController {
     @Operation(summary = "Analyze one uploaded image and store the result")
     public ApiResponse<ImageUnderstandingService.ImageAnalysisView> analyze(@org.springframework.web.bind.annotation.RequestBody AnalyzeRequest requestBody,
                                                                            HttpServletRequest servletRequest) {
+        String tenant = requireTenant(servletRequest, requestBody == null ? null : requestBody.tenantId());
         try {
             ImageUnderstandingService.ImageAnalysisView view = imageUnderstandingService.toAnalysisView(
-                imageUnderstandingService.analyze(
+                imageUnderstandingService.analyzeOwned(
                     requestBody == null ? null : requestBody.fileId(),
                     requestBody == null ? null : requestBody.question(),
                     requestBody == null ? "auto" : requestBody.mode(),
-                    firstText(requestBody == null ? null : requestBody.tenantId(), currentTenantId(servletRequest), "default"),
-                    firstText(currentUsername(servletRequest), currentUserId(servletRequest), "anonymous"),
+                    tenant, access.user(servletRequest), access.ownerAliases(servletRequest),
                     requestBody == null ? null : requestBody.modelName()
                 )
             );
             return ApiResponse.success(view, "image analyzed");
+        } catch (SecurityException denied) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, denied.getMessage());
         } catch (IllegalArgumentException ex) {
             return ApiResponse.badRequest(ex.getMessage());
         } catch (Exception ex) {
@@ -103,46 +109,27 @@ public class ImageUnderstandingController {
      */
     @GetMapping("/analysis/{analysisId}")
     @Operation(summary = "Get one stored image analysis result")
-    public ApiResponse<ImageUnderstandingService.ImageAnalysisView> getAnalysis(@PathVariable("analysisId") String analysisId) {
+    public ApiResponse<ImageUnderstandingService.ImageAnalysisView> getAnalysis(@PathVariable("analysisId") String analysisId,
+            HttpServletRequest request) {
+        String tenant = requireTenant(request, null);
         try {
             return ApiResponse.success(imageUnderstandingService.toAnalysisView(
-                imageUnderstandingService.getAnalysis(analysisId)
+                imageUnderstandingService.getAnalysis(analysisId, tenant, access.ownerAliases(request))
             ));
+        } catch (SecurityException denied) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, denied.getMessage());
         } catch (IllegalArgumentException ex) {
             return ApiResponse.badRequest(ex.getMessage());
         }
     }
 
-    private String currentUserId(HttpServletRequest request) {
-        return requestAttribute(request, ApiAuthenticationFilter.CURRENT_USER_ID);
-    }
-
-    private String currentUsername(HttpServletRequest request) {
-        return requestAttribute(request, ApiAuthenticationFilter.CURRENT_USERNAME);
-    }
-
-    private String currentTenantId(HttpServletRequest request) {
-        return requestAttribute(request, ApiAuthenticationFilter.CURRENT_TENANT_ID);
-    }
-
-    private String requestAttribute(HttpServletRequest request, String name) {
-        if (request == null) {
-            return null;
-        }
-        Object value = request.getAttribute(name);
-        return value == null ? null : String.valueOf(value);
-    }
-
-    private String firstText(String... values) {
-        if (values == null) {
-            return null;
-        }
-        for (String value : values) {
-            if (value != null && !value.isBlank()) {
-                return value.trim();
-            }
-        }
-        return null;
+    private String requireTenant(HttpServletRequest request, String requested) {
+        String tenant = access.tenant(request);
+        if (tenant == null || access.user(request) == null)
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "需要登录后访问图片");
+        if (requested != null && !requested.isBlank() && !tenant.equals(requested.strip()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "图片必须属于当前租户");
+        return tenant;
     }
 
     public record AnalyzeRequest(

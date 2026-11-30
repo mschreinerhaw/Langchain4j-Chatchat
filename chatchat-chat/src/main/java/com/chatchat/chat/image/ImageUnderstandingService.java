@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -115,7 +116,7 @@ public class ImageUnderstandingService {
     }
 
     /**
-     * Analyzes an uploaded image with the selected multimodal model and falls back to OCR.
+     * Extracts text from an uploaded image belonging to the caller.
      *
      * @param fileId the file id value
      * @param question the user question value
@@ -132,12 +133,19 @@ public class ImageUnderstandingService {
                                              String tenantId,
                                              String userId,
                                              String modelName) {
+        if (tenantId == null || tenantId.isBlank() || userId == null || userId.isBlank())
+            throw new SecurityException("Authenticated image owner required");
+        return analyzeOwned(fileId, question, mode, tenantId, userId, Set.of(userId), modelName);
+    }
+
+    @Transactional
+    public ImageAnalysisResultEntity analyzeOwned(String fileId, String question, String mode, String tenantId,
+            String userId, Set<String> ownerAliases, String modelName) {
+        if (userId == null || userId.isBlank() || ownerAliases == null || !ownerAliases.contains(userId))
+            throw new SecurityException("Authenticated image owner required");
         ImageAssetEntity asset = assetRepository.findById(requireText(fileId, "fileId"))
             .orElseThrow(() -> new IllegalArgumentException("image file not found: " + fileId));
-        String normalizedTenant = normalize(tenantId, asset.getTenantId());
-        if (!asset.getTenantId().equals(normalizedTenant)) {
-            throw new IllegalArgumentException("image file does not belong to tenant");
-        }
+        requireOwner(tenantId, ownerAliases, asset.getTenantId(), asset.getUserId());
         return analyzeContent(asset,question,mode,userId,modelName,null);
     }
 
@@ -192,9 +200,18 @@ public class ImageUnderstandingService {
      * @return the result
      */
     @Transactional(readOnly = true)
-    public ImageAnalysisResultEntity getAnalysis(String analysisId) {
-        return resultRepository.findById(requireText(analysisId, "analysisId"))
+    public ImageAnalysisResultEntity getAnalysis(String analysisId, String tenantId, Set<String> ownerAliases) {
+        var result = resultRepository.findById(requireText(analysisId, "analysisId"))
             .orElseThrow(() -> new IllegalArgumentException("image analysis not found: " + analysisId));
+        requireOwner(tenantId, ownerAliases, result.getTenantId(), result.getUserId());
+        return result;
+    }
+
+    private static void requireOwner(String tenant, Set<String> aliases, String objectTenant, String objectOwner) {
+        if (tenant == null || tenant.isBlank() || aliases == null || objectOwner == null
+                || !tenant.equals(objectTenant) || !aliases.contains(objectOwner)) {
+            throw new SecurityException("Image is outside the authenticated owner's scope");
+        }
     }
 
     /**
@@ -345,25 +362,6 @@ public class ImageUnderstandingService {
         return truncate(text, 16000);
     }
 
-
-    private String visionPrompt(String question, String mode) {
-        return """
-            你是企业多模态图片分析助手。请直接理解随消息提供的图片，识别文字、表格、图表、界面结构和关键视觉关系。
-            分析模式：%s
-            用户问题：%s
-
-            只返回一个 JSON 对象，不要使用 Markdown 代码块。字段如下：
-            {
-              "imageType": "screenshot|document|chart",
-              "summary": "结合用户问题给出的完整中文分析",
-              "extractedText": "图片中可确认的关键文字，无法确认的内容不要猜测",
-              "confidence": 0.0,
-              "observations": ["关键观察"],
-              "limitations": ["需要人工复核的内容"]
-            }
-            confidence 取值范围为 0 到 1。必须区分图片中的事实与分析推断。
-            """.formatted(mode, firstText(question, "请完整识别并解释图片内容。"));
-    }
 
     private String extractOcrBytes(ImageAssetEntity asset,byte[] bytes) {
         if(!documentTextExtractor.supports(asset.getOriginalFileName()))return "";

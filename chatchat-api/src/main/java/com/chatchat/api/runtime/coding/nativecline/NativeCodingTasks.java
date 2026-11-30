@@ -117,7 +117,8 @@ public final class NativeCodingTasks {
             limits.modelCalls(), maxTokens, -1, 0, "unlimited", "USD", -1, 3L * 1024 * 1024 * 1024, limits.planBytes());
         String objective = "Load the bundled interpretation-plan-builder Skill and read the frozen context directly at "
             + "input/data/0/planning-context.json. Write the plan to the preselected "
-            + "output/interpretation_plan.json and finish with submit_and_exit.";
+            + "output/interpretation_plan.json and finish with submit_and_exit. "
+            + "The host has already selected the artifact; leave delivery_manifest.json alone.";
         var capabilities = new LinkedHashMap<String, Object>();
         capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
         if (!validationBaseline) {

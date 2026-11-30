@@ -529,6 +529,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         return !state(r,BINDING).path("analysisDelivery").asText().isEmpty();
     }
     private String instruction(Run r){
+        if(CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext()))
+            return r.c.objective().instruction();
         if(NativeSiloTaskService.studio(r.c))return r.c.objective().instruction()
             +"\nKeep input/ read-only. Create delivery_manifest.json with schemaVersion coding_node_delivery_selection.v1 "
             +"and artifacts [{path:\"output/studio-proposal.json\",type:\"RESULT\"}]. Runtime validates proposed files before review. "
@@ -931,10 +933,15 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             ? ((Number)((Map<?,?>)((Map<?,?>)inputs.requireAuthorized(r.c).get("studio")).get("sqlRepairPolicy")).get("maxRepairAttempts")).longValue():-1;
         if(repeats>=3||round>=5||studioRepairs>=0&&round>studioRepairs)
             throw new DeliveryRejected();
+        String nextStep;
+        if(CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext()))
+            nextStep=" Correct the plan in this same session and call submit_and_exit again. Leave the host-managed selection manifest alone.";
+        else if(hostSelectsAnalysisFiles(r))
+            nextStep=" Correct the specified deliverable in this same session, then use native completion.";
+        else
+            nextStep=" Correct the deliverable and its selection manifest in this same session, then finish again.";
         save(r,"native-s3:repair-intent",Map.of("version",version,"fingerprint",fingerprint,"repeats",repeats,
-            "receiptAssetId",receipt.id(),"text","Actual Runtime delivery contract rejection: "+rejection
-                +(hostSelectsAnalysisFiles(r)?". Correct the specified deliverable in this same session, then use native completion."
-                    :". Correct the deliverable and its selection manifest in this same session, then finish again.")));
+            "receiptAssetId",receipt.id(),"text","Actual Runtime delivery contract rejection: "+rejection+"."+nextStep));
     }
     private static boolean workerStopped(JsonNode remote){
         var running=remote.path("stopProof").path("running");

@@ -3586,6 +3586,11 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                     "mcpDiscoverySucceeded", true));
         } catch (java.util.concurrent.CancellationException cancelledTask) {
             throw cancelledTask;
+        } catch (ClineTemplateParameterPort.EvidencePublicationException unavailable) {
+            return InterpretationPlanRuntime.StepReview.accepted("Native proposal evidence publication failed.", Map.of(
+                "candidateSelectionErrorCode", "EVIDENCE_COMMIT_FAILED",
+                "candidateSelectionError", "The proposal could not be published in artifact storage.",
+                "selectedTemplateIds", List.of(), "mcpDiscoverySucceeded", true));
         } catch (RuntimeException unavailable) {
             log.warn("Cline template parameter task failed: stepId={}, errorType={}",
                 execution.stepId(), unavailable.getClass().getSimpleName());

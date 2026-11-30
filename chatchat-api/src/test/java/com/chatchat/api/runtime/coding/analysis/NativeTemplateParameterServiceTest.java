@@ -151,6 +151,22 @@ class NativeTemplateParameterServiceTest {
             .isInstanceOf(IllegalStateException.class).hasMessageContaining("Invalid Cline parameter artifact");
     }
 
+    @Test void exposesEvidencePublicationFailureWithoutAdmittingAnyProposal() {
+        var coding = mock(NativeCodingTasks.class);
+        var assets = mock(UserAssetService.class);
+        var service = new NativeTemplateParameterService(coding, assets, new CodingInvocationContext(), new ObjectMapper(), "");
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        when(coding.snapshot(eq(scope), anyString())).thenReturn(Optional.of(Map.of()));
+        when(coding.taskIdentity(eq(scope), anyString())).thenReturn("task");
+        when(coding.await(eq(scope), eq("task"), any())).thenReturn(Map.of(
+            "status", "FAILED", "reasonCode", "EVIDENCE_COMMIT_FAILED"));
+
+        assertThatThrownBy(() -> service.propose(scope, "model", 1, ClineDiscoveryPort.Stage.CONFIRM_ASSETS,
+            Map.of("question", "inspect authorized asset"), () -> false))
+            .isInstanceOf(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.EvidencePublicationException.class);
+        verifyNoInteractions(assets);
+    }
+
     private static UserAssetService.File file(String name, byte[] bytes) {
         return new UserAssetService.File(name, "CONTEXT", name, "application/json",
             UserAssetService.hash(bytes), bytes.length, "READY", "task", "run", name, 0);

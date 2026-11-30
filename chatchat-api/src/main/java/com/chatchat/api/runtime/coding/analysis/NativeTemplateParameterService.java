@@ -139,6 +139,9 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                         modelName, List.of("RESULT"), Map.of()).taskId();
                 }
                 var result = coding.await(ownerScope, task, cancelled);
+                if ("EVIDENCE_COMMIT_FAILED".equals(result.get("reasonCode"))) {
+                    throw new EvidencePublicationException();
+                }
                 if (!"COMPLETED".equals(result.get("status")) || !(result.get("artifacts") instanceof List<?> artifacts))
                     throw new IllegalStateException("Cline did not deliver template parameters");
                 var matches = artifacts.stream().filter(UserAssetService.File.class::isInstance)
@@ -152,6 +155,9 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                 }
                 return json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                     .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(bytes);
+            } catch (org.springframework.web.server.ResponseStatusException unavailable) {
+                if (unavailable.getStatusCode().value() == 507) throw new EvidencePublicationException();
+                throw unavailable;
             } catch (IOException invalid) {
                 throw new IllegalStateException("Invalid Cline parameter artifact", invalid);
             }

@@ -9,6 +9,12 @@ import java.util.function.BooleanSupplier;
 public interface ClineTemplateParameterPort {
     enum Selection { ALL_PUBLISHED, MATCHING_CANDIDATES }
 
+    final class EvidencePublicationException extends RuntimeException {
+        public EvidencePublicationException() {
+            super("Native proposal evidence could not be published");
+        }
+    }
+
     boolean enabledFor(String agentId);
 
     List<Map<String, Object>> propose(KernelDataScope scope, String modelName, int discoveryStepId,

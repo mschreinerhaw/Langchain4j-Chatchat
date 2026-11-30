@@ -21,3 +21,15 @@
 用 `55a0cef88` 的 Gateway 执行同一 HTTP 回归。整改前，未提交计划时 Gateway 返回预览，测试在预期的 `DELIVERY_CONTENT_INVALID` 缺失处失败。整改后，计划提交的 SHA-256 绑定 Core Session、对话 Session、Epoch 和当前轮次，Gateway 在预览前后核对该身份及文件哈希。测试覆盖当前轮次成功预览且 Worker 保持运行、旧轮次被拒绝、同一会话新一轮重新提交通过、提交后文件内容变化被拒绝，以及正常封存。
 
 部署服务器上的独立 Linux 测试容器执行 Node 全套测试，188 项通过，1 项需要独立 Cline 环境的测试跳过。原始对照及回归日志保存在隔离目录 `/mnt/disk01/cline-preview-test.9TfOoT` 的 `planning-preview-baseline.log` 和 `planning-preview-full-linux.log`。测试使用受控 Worker，候选服务尚未切换，真实 MCP 取数回传仍未验证。
+
+## 真实 Cline Core 的同 Session 续跑
+
+在服务器隔离容器中使用固定的 Cline Core `8075d2e35cf5cad67c24f180c80a05d311b74a3e` 和本地模拟模型端点。预置 Worker 镜像在旧 Epoch 探测中返回 HTTP 202。以 `b2c9f73a1` 的完整 Node 源码目录构建验证镜像，镜像 ID 为 `sha256:c3845b7d10e2d3f8d418ac96dc0823471627ec00c940fbbde8103ba311cc47ef`。
+
+新镜像的真实 Core 执行 `read_files`，模型输入记录到 16,562 字符的工具结果。后续消息从同一 Core Session 继续，Epoch 保持一致，第二轮拥有独立轮次 ID。模型端收到原工具结果的内容标记。以同一幂等键重发返回原回执，模型端只收到一次后续请求。旧 Epoch 和已过期的完成轮次都返回 HTTP 409。
+
+原始日志位于 `/mnt/disk01/cline-native-turn-proof.pAKzS0`。`packaged-before.log` 保留旧 Epoch 被接纳的失败，`two-file-build-failure.log` 保留新服务入口和旧依赖不匹配的构建结果，`built-worker-final.log` 保留成功的 Session、Epoch 和两轮身份。
+
+同镜像的 `analysis`、`coding` 和 `python` 冒烟回归全部通过。续跑日志 SHA-256 为 `93327f6dc863dc60ab0a897db6d221fc5fcf857cbb314d74c2fa72efc0bb5574`。
+
+隔离端口 18477 返回 HTTP 200，其配置引用的 Worker 镜像 `sha256:2cb421a603550ed9f95a6ba2e0ca8ac66aeecb60c1f03736bf99fc691ede4b81` 在本地镜像库缺失，原构建配方指定的基础镜像同样缺失。验证镜像在独立容器中运行。正式入口的 MCP 回传、Worker 重启恢复和动态分支仍待验收。

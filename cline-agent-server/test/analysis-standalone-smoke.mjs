@@ -6,8 +6,8 @@ import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 const mode=process.argv[2];
-assert.ok(['analysis','coding','python'].includes(mode),'Specify analysis, coding or python');
-const analysis=mode!=='coding',python=mode==='python';
+assert.ok(['analysis','coding','python','continuation'].includes(mode),'Specify analysis, coding, python or continuation');
+const continuation=mode==='continuation',python=mode==='python',analysis=mode==='analysis'||python;
 const toolName=python?'run_commands':'read_files';
 const servicePath=process.env.CLINE_SMOKE_SERVICE_PATH??'/srv/app/src/server.mjs';
 const runtimePath=process.env.CLINE_SMOKE_RUNTIME_PATH??'/opt/cline/runtime';
@@ -21,7 +21,8 @@ writeFileSync(file,Array.from({length:240},(_,i)=>"line "+i+" "+'x'.repeat(52)).
 const coverage=join(workspace,'coverage.txt');
 const callInput=python?{commands:[{command:'python3',args:['-c',
   'from pathlib import Path; import sys; data=Path(sys.argv[1]).read_bytes(); Path(sys.argv[2]).write_text(str(len(data))); print(data.decode())',file,coverage]}]}:{files:[{path:file}]};
-let observed=null,offered=false;
+const continuationMarker='FOLLOW_UP_FROM_RUNTIME_532';
+let observed=null,offered=false,followUpRequests=0,followUpHasToolReceipt=false,continuationProof;
 const model=http.createServer(async(req,res)=>{
   if(req.method!=='POST'){
     res.writeHead(200,{'content-type':'application/json'});
@@ -33,10 +34,15 @@ const model=http.createServer(async(req,res)=>{
   const tool=input.tools?.find(t=>t.function?.name===toolName);
   if(tool)offered=true;
   if(returned)observed=typeof returned.content==='string'?returned.content:JSON.stringify(returned.content);
-  const delta=returned?{role:'assistant',content:'Read completed.'}:{role:'assistant',tool_calls:[{index:0,id:'call_read_smoke',type:'function',function:{name:toolName,arguments:JSON.stringify(callInput)}}]};
+  const followUp=continuation&&input.messages.some(message=>message.role==='user'&&JSON.stringify(message.content).includes(continuationMarker));
+  if(followUp){
+    followUpRequests++;
+    followUpHasToolReceipt ||= !!returned&&JSON.stringify(returned.content).includes(marker);
+  }
+  const delta=followUp||returned?{role:'assistant',content:followUp?'Follow-up completed.':'Read completed.'}:{role:'assistant',tool_calls:[{index:0,id:'call_read_smoke',type:'function',function:{name:toolName,arguments:JSON.stringify(callInput)}}]};
   res.writeHead(200,{'content-type':'text/event-stream'});
   const chunk=(value,finish_reason)=>JSON.stringify({id:'chatcmpl-smoke',object:'chat.completion.chunk',created:1,model:'isolated-smoke',choices:[{index:0,delta:value,finish_reason}]});
-  res.end('data: '+chunk(delta,null)+'\n\ndata: '+chunk({},returned?'stop':'tool_calls')+'\n\ndata: [DONE]\n\n');
+  res.end('data: '+chunk(delta,null)+'\n\ndata: '+chunk({},followUp||returned?'stop':'tool_calls')+'\n\ndata: [DONE]\n\n');
 });
 await new Promise(resolve=>model.listen(18325,'127.0.0.1',resolve));
 const token=randomUUID(), config=join(root,'config.json');
@@ -68,7 +74,7 @@ try {
   assert.ok(events.some(e=>e.eventType==='worker.ready'&&e.payload.native==='v4.1.27'));
   const task=await request(path+'/messages',{method:'POST',headers:{'idempotency-key':'read-smoke'},body:JSON.stringify({text:'Read large.txt and report its tail.'})});
   assert.equal(task.status,202);
-  await until(async()=>{
+  const completed=await until(async()=>{
     const x=await (await request(path+'/status')).json();
     if(x.status==='failed')throw Error('Native read turn failed');
     for(const pending of x.pendingPermissions) {
@@ -76,7 +82,7 @@ try {
       const ack=await request('/v1/permissions/'+pending.id+'/respond',{method:'POST',body:JSON.stringify({decision:'approve',reason:'Isolated read-only fixture'})});
       assert.ok(ack.ok);
     }
-    return x.status==='turn_completed';
+    return x.status==='turn_completed'?x:null;
   });
   assert.ok(offered,`${toolName} was not offered to the model`);
   assert.ok(observed,'The model did not receive any tool result');
@@ -98,11 +104,36 @@ try {
     assert.ok(observed.includes(marker),'The model did not receive the file tail');
     assert.ok(observed.length>8000,'Tool content was truncated before the model');
   }
+  if(continuation){
+    const send=(key,fence)=>request(path+'/messages',{method:'POST',headers:{'idempotency-key':key},
+      body:JSON.stringify({text:continuationMarker,continuation:fence})});
+    const fence={epoch:completed.epoch,taskId:completed.taskId};
+    assert.equal((await send('unexpected-epoch',{...fence,epoch:randomUUID()})).status,409);
+    const accepted=await send('continue-smoke',fence);
+    assert.equal(accepted.status,202);
+    const receipt=await accepted.json();
+    assert.notEqual(receipt.taskId,completed.taskId);
+    const duplicate=await send('continue-smoke',fence);
+    assert.equal(duplicate.status,202);
+    assert.deepEqual(await duplicate.json(),receipt);
+    const continued=await until(async()=>{
+      const state=await (await request(path+'/status')).json();
+      assert.notEqual(state.status,'failed','Native follow-up failed');
+      return state.status==='turn_completed'&&state.taskId===receipt.taskId?state:null;
+    });
+    assert.equal(continued.nativeSessionId,completed.nativeSessionId);
+    assert.equal(continued.epoch,completed.epoch);
+    assert.equal(followUpRequests,1);
+    assert.ok(followUpHasToolReceipt,'Original tool receipt missing from the follow-up model input');
+    assert.equal((await send('unexpected-completed-turn',fence)).status,409);
+    continuationProof={sessionId,nativeSessionId:continued.nativeSessionId,epoch:continued.epoch,
+      firstTurnId:completed.taskId,continuedTurnId:continued.taskId,followUpRequests,followUpHasToolReceipt};
+  }
   const stop=await request(path+'/cancel',{method:'POST',body:'{}'});
   assert.ok(stop.ok);
   const stopped=await until(async()=>{const x=await (await request(path+'/status')).json();return x.status==='cancelled'?x:null;});
   assert.equal(stopped.status,'cancelled');
-  console.log(JSON.stringify({mode,version:live.version,workerReady:true,cancelled:true,toolResultCharacters:observed.length,tailMarkerReceived:observed.includes(marker),pythonInputBytes,runtimeAssets:ready.runtimeAssets}));
+  console.log(JSON.stringify({mode,version:live.version,workerReady:true,cancelled:true,toolResultCharacters:observed.length,tailMarkerReceived:observed.includes(marker),pythonInputBytes,continuationProof,runtimeAssets:ready.runtimeAssets}));
 } finally {
   model.close();
   service.kill('SIGTERM');

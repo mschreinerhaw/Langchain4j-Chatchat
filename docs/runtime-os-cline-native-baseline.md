@@ -28,6 +28,10 @@ Spring 的 `cline-baseline` 配置需要管理员显式启用。它设置规划 
 
 18473 候选 `f4985e972` 的正式 InnoDB 任务 `acb5a67d-55dd-38b5-82c7-ece07f755525` 用时 437.17 秒，Cline 规划调用 10 次，结算 269,608 Token。Native 计划获 Runtime 接受，资产 MCP 返回并绑定一条授权候选，后续模板 MCP 返回 9 个获授权的模板。任务在模板筛选处因 `MODEL_SELECTION_UNAVAILABLE` 结束，尚未进入业务 SQL 取数和报告交付。在完成唯一资产匹配以前，Runtime 不会以模糊名称或单纯候选数量选择目标。模板仍需由 Cline 作出语义选择并提交可验证的结果。
 
+18475 的大样本双 CSV 任务 `7a5fc7f9-f650-35bb-9d61-9dd1b219bbfa` 在 658.98 秒内完成。正式入口返回 `SUCCESS`，Native 为 `COMPLETED`，Node 返回 `RUNTIME_ACCEPTED/PASSED`。真实模型请求 65 次，结算 3,319,131 Token，记录 27 次代码执行。独立核对确认两份文件各 2,400 行，匹配 1,200 条，共 3,600 个唯一键，单份金额 2,881,200 和 11,522,400，联合金额 14,403,600。已核验结果文件和报告，报告 SHA-256 为 `b55a2ae2ff4176b626ee9af98fa693997f125218df4af1408db206fe14b76546`。这次运行超过了旧分析任务的 48 次模型调用上限。
+
+18473 的 Docker 任务 `273cb152-a3c5-3449-8ada-20c021c5d119` 取得原生计划验收，在 Docker 模板发现阶段报告 `MODEL_SELECTION_UNAVAILABLE`，随后 Runtime 终止于 `CLINE_PLAN_REFINEMENT_UNAVAILABLE`。候选 `a76ab2498` 在传统和可恢复执行路径接入既有 Native Cline 参数 Skill。Runtime 只发送已通过工具调用及目录完整性检查的候选，并复用现有参数协议和证据校验。该参数任务同属父运行，使用独立 Native 任务。取数后回到同一计划 Session 的能力仍待验收。
+
 候选 `e86c4bae9` 经正式任务入口运行，供应商结算如下。缓存读和推理计数分别属于供应商输入、输出的组成部分，按原始回执并列展示。
 
 | 场景 | 用时（秒） | 派发 | 输入 | 输出 | 总 Token | 缓存读 | 推理 | 交付 |
@@ -47,16 +51,16 @@ Spring 的 `cline-baseline` 配置需要管理员显式启用。它设置规划 
 
 该候选首次以 1,250,000 Token 验证双 CSV 可视报告时，正式任务 `07db7960-7291-3ebe-b7d9-7f44be755de9` 执行了多个真实 Python 命令和文件修订，36 次供应商调用结算 1,073,283 Token，其中输入 1,050,665、输出 22,618、缓存读 1,026,432、推理 6,056。最后一次请求需要预留 185,315 + 26,041，高于 176,717 的余量，正式入口返回 `PARTIAL_SUCCESS`。报告验收统计只计入通过正式交付合同的产物。
 
-## 发布审查
+## 当前发布验收
 
-| REVIEW 调用点 | 源码用途与处理 |
-| --- | --- |
-| `DashScopeNativeChatModel.sendWithRetry` | Provider HTTP 传输，仍由 `ConfigurableChatModelFactory` 构造。待证明 Java 业务可达路径均已移除，并核实共享客户端用途。 |
-| `RuntimeStreamingChatModel.doChat` | Java SDK 流式响应适配，仍由同一工厂构造。待证明生成式业务入口不可达。 |
-| `CapacityGovernedChatModel.chat` | Java 字符串重载的限流包装，仍可由 `AgentChatModelResolver` 构造。待完成调用图和移除审查。 |
-| `CapacityGovernedChatModel.doChat` | Java 结构化请求的限流包装，和字符串重载分别计为门禁记录。 |
-| `DeadlineAwareChatModel.chat` | Java 字符串重载的超时和取消包装，仍由 `ToolExecutionModels` 构造。待确认是否还有生产调用。 |
-| `DeadlineAwareChatModel.doChat` | Java 结构化请求的超时和取消包装。待证明依赖其签名回调的旧适配器能安全移除。 |
-| `ClineRuntimeModelBridge.complete` | 旧 Cline 模型回调转发。请求受签名任务、计量和授权约束。Native S3 通过 Node broker 派发，旧回调仍需迁移或从可达表面移除。 |
+- 原 Java DashScope/OpenAI 流式与同步客户端、Java 模型限流和请求超时代理、旧 SDK 模型回调派发已删除。通过签名的历史回执保留回放及结算。源码门禁覆盖产品 Java 模块与 `scripts`，三个保留位置均用于端点配置解析或 Embedding 端点校验，`REVIEW` 为 0。零调用检查无需开启额外开关，并加入发布脚本的 G3 验证。Embedding 和专用 Rerank 保留独立检索职责。
+- `bcfe4b124` 使用指定代理在服务器从源码构建，部署于 18475。18100 和 18471 保持既有运行。架构门禁通过，业务强制验收按正式入口报告终态另行判定。
+- 删除 Java 模型代码后的正式双 CSV 任务 `fca718ea-2f1c-3963-a25a-7a660dd10dbf` 返回 `SUCCESS`。Cline 在 178.94 秒内完成 28 次真实供应商请求，累计 736,875 Token。Node 返回 `RUNTIME_ACCEPTED`，结果文件的 `analysisStatus` 为 `COMPLETE`。两份文件及账户金额与基准一致。报告 SHA-256 为 `3e4c7348810e39c4024abf0c8db6e087afbd18183eba010e20d7305443f441f7`。已检查发布 JAR 和内嵌模块，删除的 Java 模型类均未打包。
+- 最新候选 `f94f54e42` 通过 Java 编译、119 项定向回归和强制架构门禁。18477 提交精确资产的 Docker 复验 `623256af-7e28-3a45-91b4-cdc3a4f0c6f5`，18475 提交正式附件加工具复验 `92e2e69c-ff85-3d49-9ff2-4ead689453f5`，两项业务最终状态独立核验。
 
-本地架构基线扫描通过。严格扫描因上述 7 个位置仍在而失败。运行时授权和预算检查分别独立执行。功能缺口以 [G001–G012](runtime-os-cline-migration-gaps.tsv) 的状态为准，编排与资源限制见 [约束清单](runtime-os-cline-constraint-inventory.tsv)。现行流程仍分开提交规划与分析任务。取得新证据后返回同一 Cline Session 修订和混合附件与工具编排仍缺真实合同接入。
+- InnoDB `9859000c-f435-3fe8-977b-17b64f7dc1be` 从 9 项授权候选选择 3 个模板，3 次 SQL 查询成功，Cline 生成 HTML 与 JSON，Node 返回 `RUNTIME_ACCEPTED`。正式交付为 `PARTIAL_SUCCESS`，缺少锁等待数据，且 19 条实质性结论未逐条绑定证据。通过授权 API 取得的 HTML 与 JSON 大小和 SHA-256 均与封存记录一致。HTML SHA-256 为 `c843f4abb41ed11a723514987d67ee35cc0bcd5fc4c718825b739dea527d33df`。
+- Docker `4e8b11a4-7da7-309d-b28a-f0a38052baef` 的 DEV 过滤命中 12 台主机并拒绝歧义执行。用户明确资产后，`1d5138c4-7efb-3ce0-9ea8-db25e85cf7b6` 的资产查询、模板查询和指向该资产的只读命令批次均成功。随后一个仅有描述的本地聚合步骤没有产出计划所声明的 `aggregated_data`，父任务停止。校验现在在工具执行前将缺失的字段反馈给 Cline。
+- `e06d334fc` 在 18477 通过正式提问建议入口返回 3 条建议，无法读取的附件返回 404。Native 收到 6 次供应商回执，共 42,318 Token。
+- `76c58bd59` 在 18477 使用管理员模型能力入口完成 `deepseek-v4-flash` 合成探测。对话和 JSON 文件交付均为 `PASS`，4 次供应商回执共 28,458 Token。发布版本 `1790082262715` 的档案写入成功并通过 GET 一致性核对。任务总体计量与供应商回执完整情况分别保留，未测能力仍为 `UNVERIFIED`。
+
+业务合同以 [G001–G012](runtime-os-cline-migration-gaps.tsv) 的状态为准。现有模板参数任务同属父运行，使用独立 Native 任务。取数后回到原计划 Session 的能力仍待实现。

@@ -81,6 +81,12 @@ public class NotificationPolicyEvaluator {
         return List.copyOf(result);
     }
 
+    public List<Map<String, String>> decisionEvidence(List<Map<String, Object>> references) {
+        return evidenceItems(references).stream()
+            .map(item -> Map.of("evidence_id", item.id(), "evidence_text", item.content()))
+            .toList();
+    }
+
     private String uniqueId(String candidate, Set<String> used) {
         String base = candidate == null || candidate.isBlank() ? "reference" : candidate;
         String value = base;

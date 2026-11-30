@@ -31,9 +31,19 @@ public interface ScheduledTaskRunRepository extends JpaRepository<ScheduledTaskR
         update ScheduledTaskRunEntity run
            set run.notificationStatus = 'SENDING', run.notificationSentAt = :now
          where run.runId = :runId
-           and run.notificationStatus is null
+           and (run.notificationStatus is null or run.notificationStatus = 'PENDING_CONDITION')
         """)
     int claimNotification(@Param("runId") String runId, @Param("now") Instant now);
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+        update ScheduledTaskRunEntity run
+           set run.notificationStatus = 'PENDING_CONDITION', run.updatedAt = :now
+         where run.runId = :runId
+           and (run.notificationStatus is null or run.notificationStatus = 'PENDING_CONDITION')
+        """)
+    int deferNotification(@Param("runId") String runId, @Param("now") Instant now);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
@@ -56,6 +66,8 @@ public interface ScheduledTaskRunRepository extends JpaRepository<ScheduledTaskR
     );
 
     List<ScheduledTaskRunEntity> findByStatusInOrderByUpdatedAtAsc(List<String> statuses, Pageable pageable);
+
+    List<ScheduledTaskRunEntity> findByNotificationStatusOrderByUpdatedAtAsc(String status, Pageable pageable);
 
     Optional<ScheduledTaskRunEntity> findFirstByTaskIdOrderByFireTimeDesc(String taskId);
 

@@ -7,6 +7,7 @@ import com.chatchat.chat.task.notification.ScheduledNotificationHistoryResponse;
 import com.chatchat.chat.task.notification.ScheduledNotificationHistoryPageResponse;
 
 import com.chatchat.chat.task.notification.NotificationPolicyEvaluator;
+import com.chatchat.chat.task.notification.NotificationPolicyDecisionPort;
 
 import com.chatchat.chat.task.notification.NotificationContentFormatter;
 
@@ -75,7 +76,10 @@ public class AgentScheduledTaskService {
     private final SkillCatalogService skillCatalogService;
     private final NotificationContentFormatter notificationContentFormatter;
     private final AgentScheduleWindowPolicy scheduleWindowPolicy;
+    private NotificationPolicyDecisionPort notificationPolicy;
 
+    @Autowired(required = false)
+    public void setNotificationPolicy(NotificationPolicyDecisionPort value) { notificationPolicy = value; }
 
     @Transactional
     public ScheduledTaskResponse create(ScheduledAgentTaskRequest request) {
@@ -470,6 +474,7 @@ public class AgentScheduledTaskService {
         int changed = expireActiveTasks(now);
         changed += observeRunningRuns(now);
         changed += observeRunningTasks(now);
+        pollPendingNotifications();
         changed += fireDueTasks(now);
         return changed;
     }
@@ -855,9 +860,13 @@ public class AgentScheduledTaskService {
         if (run == null || run.getScheduledTaskId() == null) {
             return;
         }
-        scheduledTaskRepository.findById(run.getScheduledTaskId()).ifPresent(entity -> {
+        scheduledTaskRepository.findById(run.getScheduledTaskId()).ifPresentOrElse(entity -> {
             if (!Boolean.TRUE.equals(entity.getNotifyEnabled())
                 || entity.getNotificationChannelId() == null || entity.getNotificationChannelId().isBlank()) {
+                if ("PENDING_CONDITION".equals(run.getNotificationStatus())
+                        && scheduledTaskRunRepository.claimNotification(run.getRunId(), Instant.now()) == 1) {
+                    recordNotificationResult(run, entity, null, "SKIPPED_CONDITION", "NOTIFICATION_DISABLED");
+                }
                 return;
             }
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -908,6 +917,18 @@ public class AgentScheduledTaskService {
             }
             payload.put("receiver", receiver);
             Instant notificationStartedAt = Instant.now();
+            NotificationPolicyEvaluator.Decision decision = null;
+            if (Boolean.TRUE.equals(entity.getNotificationConditionEnabled())) {
+                if (scheduledTaskRunRepository.deferNotification(run.getRunId(), notificationStartedAt) != 1) return;
+                var evaluated = evaluateNotificationCondition(entity, run, latest, notification);
+                if (evaluated.isEmpty()) return;
+                decision = evaluated.get();
+            } else if ("PENDING_CONDITION".equals(run.getNotificationStatus())) {
+                // A previously conditional run cannot turn into an unconditional
+                // dispatch when the schedule is edited while the decision is pending.
+                decision = NotificationPolicyEvaluator.Decision.skip("NOTIFICATION_CONDITION_REMOVED",
+                    List.of(), List.of(), false);
+            }
             if (scheduledTaskRunRepository.claimNotification(run.getRunId(), notificationStartedAt) != 1) {
                 log.debug("Skipped Agent notification already claimed runId={} scheduleId={}",
                     run.getRunId(), entity.getTaskId());
@@ -915,11 +936,9 @@ public class AgentScheduledTaskService {
             }
             run.setNotificationStatus("SENDING");
             run.setNotificationSentAt(notificationStartedAt);
-            if (Boolean.TRUE.equals(entity.getNotificationConditionEnabled())) {
-                NotificationPolicyEvaluator.Decision decision = NotificationPolicyEvaluator.Decision.skip(
-                    "CLINE_NOTIFICATION_EVIDENCE_REQUIRED", List.of(), List.of(), false);
+            if (decision != null) {
                 run.setNotificationDecisionJson(writeJson(decision.audit()));
-                if (!decision.send()) {
+                if (!decision.send() || !decision.verified()) {
                     recordNotificationResult(run, entity, receiver, "SKIPPED_CONDITION", decision.reason());
                     log.info("Skipped scheduled Agent notification by evidence policy scheduleId={} runId={} reason={}",
                         entity.getTaskId(), run.getRunId(), decision.reason());
@@ -934,7 +953,43 @@ public class AgentScheduledTaskService {
                 log.warn("Failed to send scheduled Agent notification scheduleId={} channelId={}: {}",
                     entity.getTaskId(), entity.getNotificationChannelId(), ex.getMessage());
             }
+        }, () -> {
+            if ("PENDING_CONDITION".equals(run.getNotificationStatus())
+                    && scheduledTaskRunRepository.claimNotification(run.getRunId(), Instant.now()) == 1) {
+                run.setNotificationStatus("SKIPPED_CONDITION");
+                run.setNotificationError("NOTIFICATION_SCHEDULE_REMOVED");
+                scheduledTaskRunRepository.save(run);
+            }
         });
+    }
+
+    private void pollPendingNotifications() {
+        for (var run : scheduledTaskRunRepository.findByNotificationStatusOrderByUpdatedAtAsc(
+                "PENDING_CONDITION", batchPage())) {
+            var latest = run.getTaskId() == null ? null : latestRepository.findById(run.getTaskId()).orElse(null);
+            notifyRunCompletion(run, latest, latest == null ? "FAILED" : latest.getStatus(),
+                latest == null ? "Agent task snapshot not found" : latest.getErrorMessage());
+        }
+    }
+
+    private Optional<NotificationPolicyEvaluator.Decision> evaluateNotificationCondition(ScheduledTaskEntity entity,
+            ScheduledTaskRunEntity run, AgentTaskLatestEntity latest, NotificationMessage notification) {
+        String condition = text(entity.getNotificationCondition());
+        if (notificationPolicy == null || latest == null || condition.isBlank() || notification.references().isEmpty()
+                || !java.util.Objects.equals(entity.getTenantId(), latest.getTenantId())
+                || !java.util.Objects.equals(entity.getUserId(), latest.getUserId())) {
+            return Optional.of(NotificationPolicyEvaluator.Decision.skip(
+                "CLINE_NOTIFICATION_EVIDENCE_REQUIRED", List.of(), List.of(), false));
+        }
+        try {
+            return notificationPolicy.poll(new NotificationPolicyDecisionPort.Request(
+                entity.getTenantId(), entity.getUserId(), run.getRunId(), condition, notification.references()));
+        } catch (RuntimeException failure) {
+            log.warn("Conditional notification decision unavailable runId={} type={}",
+                run.getRunId(), failure.getClass().getSimpleName());
+            return Optional.of(NotificationPolicyEvaluator.Decision.skip(
+                "CLINE_NOTIFICATION_DECISION_UNAVAILABLE", List.of(), List.of(), false));
+        }
     }
 
     private NotificationMessage notificationMessage(ScheduledTaskEntity schedule, ScheduledTaskRunEntity run,

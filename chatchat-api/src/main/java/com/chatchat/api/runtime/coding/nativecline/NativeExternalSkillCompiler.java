@@ -8,6 +8,7 @@ import com.chatchat.chat.skills.domain.adapter.ExternalSkillCompiler;
 import com.chatchat.chat.skills.domain.adapter.RuntimeSkillIr;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.runtime.coding.CodingRuntimeContext;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -77,7 +78,8 @@ public class NativeExternalSkillCompiler implements ExternalSkillCompiler {
             byte[] bytes = assets.readTask(scope, submitted.taskId(), file.id());
             if (file.size() != bytes.length || !UserAssetService.hash(bytes).equals(file.sha256()))
                 throw new SecurityException("Skill compilation artifact integrity check failed");
-            var draft = json.readerFor(Draft.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            var draft = json.readerFor(Draft.class).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).<Draft>readValue(bytes);
             if (draft == null || draft.markdownInstructions() == null || draft.markdownInstructions().isBlank()
                     || draft.description() == null || !identifier(draft.domain())

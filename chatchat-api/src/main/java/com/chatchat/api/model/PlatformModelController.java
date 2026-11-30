@@ -1,7 +1,10 @@
 package com.chatchat.api.model;
 
 import com.chatchat.common.response.ApiResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -10,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -19,6 +23,7 @@ import java.util.List;
 public class PlatformModelController {
     private final PlatformModelCatalogService catalog;
     private final com.fasterxml.jackson.databind.ObjectMapper json;
+    private final ObjectProvider<NativeModelCompatibilityProbe> probes;
     @org.springframework.beans.factory.annotation.Autowired
     private PlatformInternetPolicy internetPolicy;
     @GetMapping("/search-providers")
@@ -56,9 +61,13 @@ public class PlatformModelController {
     }
 
     @PostMapping("/compatibility")
-    public ApiResponse<?> testCompatibility(@RequestBody ModelIdentity identity) throws Exception {
-        throw new org.springframework.web.server.ResponseStatusException(
-            org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "CLINE_MODEL_CAPABILITY_TEST_REQUIRED");
+    public ApiResponse<?> testCompatibility(HttpServletRequest request, @RequestBody ModelIdentity identity) {
+        if (identity == null || !"chat".equals(identity.type()) || identity.name() == null || identity.name().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择已发布的对话模型");
+        }
+        var probe = probes.getIfAvailable();
+        if (probe == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Native Cline 未启用");
+        return ApiResponse.success(probe.run(request, identity.name()));
     }
 
     @PostMapping("/publish")

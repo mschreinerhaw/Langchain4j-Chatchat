@@ -52,6 +52,17 @@ test('data acquisition stages the verified snapshot helper for Native analysis',
  assert.ok(resource);
  assert.equal(sha(await readFile(join(workspace,dirname(skill.path),resource.path))),resource.sourceSha256);
 });
+test('Native analysis stages the report generator, schema and linked data helper',async t=>{
+ const workspace=await root(t),events=[];
+ const index=await stageNativeSkills(workspace,[],(type,data)=>events.push({type,...data}),
+  {nativeTaskKind:'DATA_ANALYSIS'});
+ assert.ok(index.some(entry=>entry.id==='builtin:data-acquisition'));
+ const skill=index.find(entry=>entry.id==='builtin:report-generation');
+ assert.ok(skill);
+ const resources=events.find(e=>e.skillId===skill.id).files.filter(f=>f.path!=='SKILL.md');
+ assert.deepEqual(resources.map(f=>f.path).sort(),['assets/report.css','schemas/report.json','scripts/build_report.py']);
+ for(const f of resources)assert.equal(sha(await readFile(join(workspace,dirname(skill.path),f.path))),f.sourceSha256);
+});
 test('package traversal, changed source hash and symlink ancestry are rejected',async t=>{
  for(const files of [[{path:'../escape',content:'bad'}],[{path:'SKILL.md',content:'changed',sha256:'0'.repeat(64)}]]){
   const p=await root(t);await assert.rejects(stageNativeSkills(p,[{...card,files}]));

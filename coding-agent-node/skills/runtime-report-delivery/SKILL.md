@@ -2,7 +2,7 @@
 name: runtime-report-delivery
 description: Deliver autonomous evidence-based text and visual reports through Runtime OS; synthesize relevant sources rather than dumping retrieved records, preserve uncertainty, use actual Python chart artifacts and the existing report contract.
 metadata:
-  version: 1.0.2
+  version: 1.0.3
 ---
 
 Execution and delivery depend on the task's advertised transport profile. For Native Cline + Python + Silo tasks, execute local Python through native Shell, choose meaningful project and output paths, and declare the chosen files in the supplied delivery_manifest.json selection protocol. Java verifies and archives their bytes. The Sandbox, python_execute, report_submit, rows.jsonl and visualReport examples below apply only to tasks that explicitly advertise those managed protocols. They do not replace the Native task's delivery contract or add tools.
@@ -20,7 +20,7 @@ When python_execute is authorized, use the existing Sandbox and immutable input 
 
 Follow the supplied outputContract and visual-report schema, including the actual rows.jsonl location and chart basenames. The existing visualReport is the artifact manifest; do not invent a parallel manifest. Generate report values and charts from the same computed objects in one Sandbox execution. Static PNG/SVG is appropriate for report delivery; upstream examples of HTML, local hosting, shell commands and external databases do not apply to this task. Runtime stores files and execution evidence through its existing archive; never upload to an external service or request new credentials.
 
-For text-only output without Python, use report_submit when advertised, including the same-session source review. After Python, use its result-file and artifact review lifecycle; never submit a text receipt that hides a failed execution. Review the actual report and artifact/reference validation, repair defects within budget, then confirm completion. Tool success, exit code zero, a chart filename, or an assistant message alone cannot certify a delivered report. Preserve PARTIAL/INPUT_REQUIRED and actual failures; do not rewrite them as success.
+For a static HTML report over Native JSONL snapshots, use the `report-generation` Skill to render a structured description and snapshot-bound metrics. For text-only output without Python, use report_submit when advertised, including the same-session source review. After Python, use its result-file and artifact review lifecycle; never submit a text receipt that hides a failed execution. Review the actual report and artifact/reference validation, repair defects within budget, then confirm completion. Tool success, exit code zero, a chart filename, or an assistant message alone cannot certify a delivered report. Preserve PARTIAL/INPUT_REQUIRED and actual failures; do not rewrite them as success.
 
 For chart delivery, write files directly under `/workspace/output/results/` with safe basenames and register each actual file in the supplied `visualReport.charts` contract when enabled. A path such as `charts/trend.png` in Markdown does not register or deliver a file. Do not write outside the declared output channel or claim an unregistered image is delivered.
 

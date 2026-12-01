@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["report_type", "title", "sections"],
+  "properties": {
+    "report_type": {"enum": ["standard_analysis", "data_quality"]},
+    "title": {"$ref": "#/$defs/text"},
+    "sections": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/section"}},
+    "metrics": {"type": "array", "items": {"$ref": "#/$defs/metric"}},
+    "bar_chart": {"type": "array", "minItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+    "limitations": {"type": "array", "items": {"$ref": "#/$defs/text"}}
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "content", "evidence_references"],
+      "properties": {
+        "title": {"$ref": "#/$defs/text"},
+        "content": {"$ref": "#/$defs/text"},
+        "evidence_references": {"type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/text"}}
+      }
+    },
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "dataset_reference", "measure"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "dataset_reference": {"$ref": "#/$defs/text"},
+        "measure": {"enum": ["row_count", "null_count", "missing_count"]},
+        "field": {"$ref": "#/$defs/text"}
+      },
+      "if": {"properties": {"measure": {"const": "row_count"}}},
+      "then": {"not": {"required": ["field"]}},
+      "else": {"required": ["field"]}
+    }
+  }
+}

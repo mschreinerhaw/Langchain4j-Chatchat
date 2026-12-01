@@ -110,6 +110,17 @@ public class InterpretationPlanValidator {
                                      Set<String> availableTools,
                                      Object authoritativeWorkflowDag,
                                      String taskId) {
+        return validate(plan, toolRegistry, availableTools, authoritativeWorkflowDag, taskId, true);
+    }
+
+    /** A native proposal describes dependencies. Concrete template binding occurs on the active native tool call. */
+    public ValidationResult validateClinePlan(InterpretationPlan plan, ToolRegistry toolRegistry,
+                                              Set<String> availableTools, Object authoritativeWorkflowDag) {
+        return validate(plan, toolRegistry, availableTools, authoritativeWorkflowDag, null, false);
+    }
+
+    private ValidationResult validate(InterpretationPlan plan, ToolRegistry toolRegistry, Set<String> availableTools,
+                                      Object authoritativeWorkflowDag, String taskId, boolean requireExecutableBinding) {
         ValidationState state = new ValidationState();
         if (plan == null) {
             state.error("plan", "InterpretationPlan is required");
@@ -133,7 +144,7 @@ public class InterpretationPlanValidator {
         validateEdgeContracts(plan, stepsById, state);
         validateBindings(plan, stepsById, toolRegistry, state);
         validateTemplateExecutionEvidenceChains(
-            plan, stepsById, authoritativeWorkflowDag, toolRegistry, state);
+            plan, stepsById, authoritativeWorkflowDag, toolRegistry, state, requireExecutableBinding);
         validateAuthoritativeWorkflowDag(
             stepsById, authoritativeWorkflowDag, taskId, toolRegistry, state);
         List<InterpretationPlan.Step> orderedSteps = validateDag(stepsById, state);
@@ -1230,7 +1241,8 @@ public class InterpretationPlanValidator {
                                                          Map<Integer, InterpretationPlan.Step> stepsById,
                                                          Object authoritativeWorkflowDag,
                                                          ToolRegistry toolRegistry,
-                                                         ValidationState state) {
+                                                         ValidationState state,
+                                                         boolean requireExecutableBinding) {
         List<InterpretationPlan.Step> assetSteps = stepsById.values().stream()
             .filter(step -> discoveryRole(step, toolRegistry) == ToolWorkflowRole.ASSET_DISCOVERY)
             .toList();
@@ -1286,6 +1298,13 @@ public class InterpretationPlanValidator {
             boolean dependsOnTemplate = compatibleTemplates.stream()
                 .anyMatch(template -> dependsOnTransitively(
                     executeStep.id(), template.id(), stepsById, new HashSet<>()));
+            if (!requireExecutableBinding) {
+                if (!dependsOnTemplate) {
+                    state.error("plan.steps[" + executeStep.id() + "].depends_on",
+                        "The planned template execution must depend on compatible template discovery.");
+                }
+                continue;
+            }
             boolean selectedTemplateBinding = plan.plan().bindings() != null
                 && plan.plan().bindings().stream()
                     .filter(java.util.Objects::nonNull)

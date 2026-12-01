@@ -508,14 +508,10 @@ public class AgentPlanner implements AgentPlanningPort {
         LinkedHashSet<String> validationTools = new LinkedHashSet<>(
             validationContext == null ? List.of() : normalizeList(validationContext.availableTools()));
         if (planOptimizer != null) validationTools.addAll(planOptimizer.runtimeCompanionTools(interpretationPlan));
-        InterpretationPlanValidator.ValidationResult validation =
-            interpretationPlanValidator.validate(
-                interpretationPlan,
-                toolRegistry,
-                validationTools,
-                validationContext == null ? null : validationContext.authoritativeWorkflowDag(),
-                null
-            );
+        var authoritativeDag = validationContext == null ? null : validationContext.authoritativeWorkflowDag();
+        InterpretationPlanValidator.ValidationResult validation = clineOwnsExecution
+            ? interpretationPlanValidator.validateClinePlan(interpretationPlan, toolRegistry, validationTools, authoritativeDag)
+            : interpretationPlanValidator.validate(interpretationPlan, toolRegistry, validationTools, authoritativeDag, null);
         List<String> runtimeIssues = validateRuntimePlanRules(interpretationPlan, validationContext);
         Map<String, Object> validationMetadata = new LinkedHashMap<>(validationMetadata(validation, runtimeIssues));
         validationMetadata.put("structuredContractVersion", InterpretationPlanPayloadNormalizer.CONTRACT_VERSION);

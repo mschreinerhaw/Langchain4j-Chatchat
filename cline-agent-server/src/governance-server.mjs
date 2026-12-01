@@ -19,6 +19,7 @@ import {requestModelGateway} from './model-gateway-transport.mjs';
 import {readJsonBody as body,NATIVE_MODEL_BODY_LIMIT} from './request-body.mjs';
 import {admitStudioModel,settleStudioModel} from './studio-budget.mjs';
 import {verifyIssuedContract,issuerKey} from './task-issuer.mjs';
+import {matchNativeMcpInvocation} from './native-mcp-invocation.mjs';
 import {executionRecords,executionContent} from './command-evidence.mjs';
 import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
 
@@ -219,10 +220,27 @@ async function broker(r,path){
      event(r,'mcp.authorized',{tool:name,datasetId:requestBody.params?.arguments?.datasetId});
      if(cfg.operations&&!studioTool&&!templateTool){
       const context=requestBody.params?._meta?.runtimeNative;
-      if(!context||context.epoch!==r.nativeEpoch)throw error('Native operation context required',409);
-      const binding=await operation(r,'/resolve',{...context,toolName:requestBody.params.name,arguments:requestBody.params.arguments});
+      if(!r.nativeSessionId||!context||context.epoch!==r.nativeEpoch)throw error('Native operation context required',409);
+      const session='/v1/sessions/'+r.nativeSessionId;
+      const {data:native}=await workerJSON(r,session+'/status');
+      const journal=observationJournal(r);
+      const cursor=BigInt(journal.lastEventId);
+      const events=journal.page(String(cursor>128n?cursor-128n:0n),128).events;
+      const invocation=matchNativeMcpInvocation(context,native,events,name,requestBody.params.arguments);
+      if(!live(r)||!invocation)throw error('Native tool start does not match the active call',409);
+      const binding=await operation(r,'/resolve',{...context,toolName:name,arguments:requestBody.params.arguments});
+      const {data:current}=await workerJSON(r,session+'/status');
+      if(!live(r)||!matchesSubmittedTurn(native,current)||!['running','awaiting_permission'].includes(current.status))
+       throw error('Native tool call lost its turn fence',409);
+      const scope={...invocation,operationId:binding.operationId};
+      event(r,'runtime.tool.dispatching',scope);
       const result=await operation(r,'/dispatch',{operationId:binding.operationId,epoch:context.epoch,rpc:requestBody});
-      const actual={...result.mcpResponse,id:requestBody.id};return send(res,200,actual);
+      if(!result.mcpResponse||typeof result.mcpResponse!=='object')throw error('Missing Runtime MCP response',502);
+      const resultSha256=jsonHash(result.mcpResponse);
+      event(r,'runtime.tool.response_received',{...scope,resultSha256});
+      if(!live(r))throw error('Task lease inactive',403);
+      const actual={...result.mcpResponse,id:requestBody.id};
+      return send(res,200,actual);
      }
     }else if(!['initialize','notifications/initialized','tools/list','ping'].includes(requestBody.method))throw error('MCP method not granted',403);
     const token=tenant.mcp.authMode==='native-runtime'?runtimeGrant(r):

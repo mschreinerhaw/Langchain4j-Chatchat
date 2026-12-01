@@ -1,0 +1,20 @@
+import {inputHash} from './business/native-context.mjs';
+
+export function matchNativeMcpInvocation(context,native,events,tool,args,prefix='tenant_data__'){
+ if(!context||!native||!['running','awaiting_permission'].includes(native.status)
+    ||typeof context.nativeToolCallId!=='string'||!context.nativeToolCallId
+    ||typeof context.nativeSessionId!=='string'||!context.nativeSessionId
+    ||context.nativeSessionId!==native.nativeSessionId||context.epoch!==native.epoch
+    ||typeof native.sessionId!=='string'||!native.sessionId
+    ||typeof native.taskId!=='string'||!native.taskId
+    ||typeof native.epoch!=='string'||!native.epoch) return null;
+ const hash=inputHash(args??{});
+ const start=events.find(e=>e.eventType==='tool.started'&&e.sessionId===native.sessionId
+    &&e.epoch===native.epoch&&e.taskId===native.taskId
+    &&e.payload?.toolCallId===context.nativeToolCallId
+    &&e.payload?.toolName===prefix+tool&&inputHash(e.payload.input??{})===hash);
+ if(!start)return null;
+ return {coreSessionId:native.nativeSessionId,workerSessionId:native.sessionId,
+    epoch:native.epoch,roundId:native.taskId,toolCallId:context.nativeToolCallId,
+    toolName:tool,argumentsSha256:hash,sourceEventId:start.eventId};
+}

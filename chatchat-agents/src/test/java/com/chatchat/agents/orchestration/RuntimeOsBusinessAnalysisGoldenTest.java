@@ -1,9 +1,10 @@
 package com.chatchat.agents.orchestration;
 
+import com.chatchat.agents.orchestration.analysis.dataset.AnalysisEvidenceCoordinator.Dataset;
+import com.chatchat.agents.orchestration.analysis.graph.AnalysisCodingPort;
 import com.chatchat.agents.orchestration.evidence.EvidenceTrustEvaluator;
 import com.chatchat.agents.orchestration.model.AgentChatModelResolver;
 import com.chatchat.agents.runtime.config.AgentRuntimeProperties;
-import com.chatchat.agents.runtime.observation.AgentObservation;
 import com.chatchat.agents.runtime.observation.DefaultAgentObservationPipeline;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import com.chatchat.agents.runtime.store.InMemoryAgentRunStore;
@@ -18,196 +19,132 @@ import org.junit.jupiter.api.Test;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 /** Business-level release gates for the complete Runtime OS dataset-analysis path. */
 class RuntimeOsBusinessAnalysisGoldenTest {
 
     @Test
-    void rejectedWorkerAnalysisIsReportedForReviewWithoutAutomaticGovernanceRetry() {
-        InMemoryAgentRunStore runStore = new InMemoryAgentRunStore();
-        AtomicInteger modelCalls = new AtomicInteger();
-        ChatModel model = new ChatModel() {
-            @Override
-            public String chat(String prompt) {
-                modelCalls.incrementAndGet();
-                return "MCP_TOOL_ERROR: analysis protocol unavailable";
-            }
-        };
-        AgentOrchestrator orchestrator = orchestrator(model, runStore, 1);
-        InterpretationPlanRuntime.ExecutionResult result = execution(List.of(
-            dataset(1, "customer_assets", Map.of(
-                "CUSTOMER_ID", "070200046604", "TOTAL_ASSET", 847174.25,
-                "SECURITY_VALUE", 846262.20, "CASH", 912.05))));
-        Map<String, Object> metadata = new LinkedHashMap<>(Map.of(
-            "agentRunId", "automatic-reanalysis-golden"));
+    void rejectedCodingAnalysisIsReportedWithoutAutomaticRetry() {
+        var fixture = new Fixture("rejected-report");
+        when(fixture.coding.executePrimaryAnalysis(any(), anyMap(), any())).thenReturn(
+            Map.of("status", "FAILED", "resultAvailable", false, "reasonCode", "INVALID_REPORT_CONTRACT"));
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> orchestrator.buildRecordCoverageBundle(
-            model, "Analyze the customer's asset structure", result,
-            Map.of("__agentRunId", "automatic-reanalysis-golden"), metadata, () -> false))
-            .hasMessageContaining("invalid finding contract");
+        assertThatThrownBy(() -> fixture.analyze(execution(List.of(accountAssets()))))
+            .hasMessageContaining("PRIMARY_CODING_ANALYSIS_FAILED", "INVALID_REPORT_CONTRACT");
+        fixture.verifySingleDispatch();
     }
 
     @Test
-    void traceableWorkerNarrativeContinuesThroughThePipelineWhenJsonProtocolIsIncomplete() {
-        InMemoryAgentRunStore runStore = new InMemoryAgentRunStore();
-        ChatModel model = new ChatModel() {
-            @Override
-            public String chat(String prompt) {
-                return "The account has total assets of 847174.25, security value of 846262.20 "
-                    + "and only 912.05 in cash, so the returned snapshot is heavily invested.";
-            }
-        };
-        AgentOrchestrator orchestrator = orchestrator(model, runStore, 1);
-        InterpretationPlanRuntime.ExecutionResult result = execution(List.of(
-            dataset(1, "customer_assets", Map.of(
-                "CUSTOMER_ID", "070200046604", "TOTAL_ASSET", 847174.25,
-                "SECURITY_VALUE", 846262.20, "CASH", 912.05))));
-        Map<String, Object> metadata = new LinkedHashMap<>(Map.of(
-            "agentRunId", "degraded-analysis-golden"));
+    void preservesGroundedCodingProseWhenReportCitesItsSource() {
+        var fixture = new Fixture("grounded-prose");
+        String report = "Reported total assets are 847174.25, including 846262.20 of securities and 912.05 of cash.";
+        fixture.publish(report, List.of("customer_assets"), List.of("customer_assets"),
+            List.of("Only the returned snapshot was checked."));
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> orchestrator.buildRecordCoverageBundle(
-            model, "Analyze the customer's asset structure", result,
-            Map.of("__agentRunId", "degraded-analysis-golden"), metadata, () -> false))
-            .hasMessageContaining("invalid finding contract");
+        var coverage = fixture.analyze(execution(List.of(accountAssets())));
+
+        assertThat(coverage.summaryResults()).singleElement().satisfies(summary -> {
+            assertThat(summary.content()).isEqualTo(report);
+            assertThat(summary.evidence()).containsEntry("datasetReferences", List.of("customer_assets"))
+                .containsEntry("limitations", List.of("Only the returned snapshot was checked."));
+        });
+        fixture.verifySingleDispatch();
     }
 
     @Test
-    void customerProfileWaitsForAndAnalyzesEveryReturnedBusinessDataset() {
-        InMemoryAgentRunStore runStore = new InMemoryAgentRunStore();
-        ChatModel model = new ChatModel() {
-            @Override
-            public String chat(String prompt) {
-                return customerSummary(prompt);
-            }
-        };
-        AgentOrchestrator orchestrator = orchestrator(model, runStore, 4);
-        InterpretationPlanRuntime.ExecutionResult result = execution(List.of(
-            dataset(1, "customer_assets", Map.of(
-                "CUSTOMER_ID", "070200046604", "TOTAL_ASSET", 847174.25,
-                "SECURITY_VALUE", 846262.20, "CASH", 912.05)),
-            dataset(2, "customer_orders", Map.of(
-                "CUSTOMER_ID", "070200046604", "ORDER_COUNT", 20,
-                "FILLED_COUNT", 18, "CANCELLED_COUNT", 2)),
-            dataset(3, "customer_positions", Map.of(
-                "CUSTOMER_ID", "070200046604", "POSITION_COUNT", 20,
-                "MARKET_COUNT", 2)),
-            dataset(4, "customer_realized_results", Map.of(
-                "CUSTOMER_ID", "070200046604", "CLOSED_POSITION_COUNT", 2,
-                "MIN_HOLDING_DAYS", 1, "MAX_HOLDING_DAYS", 2))));
-        Map<String, Object> metadata = new LinkedHashMap<>(Map.of(
-            "agentRunId", "customer-analysis-golden"));
+    void customerProfilePassesEveryReturnedBusinessDatasetInOneCodingTask() {
+        var fixture = new Fixture("customer-analysis");
+        var references = List.of("customer_assets", "customer_orders", "customer_positions", "customer_realized_results");
+        fixture.publish("Assets 847174.25. Twenty orders, twenty positions and two realized positions.",
+            references, references, List.of());
 
-        AgentOrchestrator.RecordCoverageBundle coverage = orchestrator.buildRecordCoverageBundle(
-            model,
-            "查询客户070200046604的交易、资产与盈亏并总结交易偏好",
-            result,
-            Map.of("__agentRunId", "customer-analysis-golden"),
-            metadata,
-            () -> false);
+        var coverage = fixture.analyze(execution(List.of(
+            accountAssets(),
+            dataset(2, "customer_orders", Map.of("ORDER_COUNT", 20, "FILLED_COUNT", 18, "CANCELLED_COUNT", 2)),
+            dataset(3, "customer_positions", Map.of("POSITION_COUNT", 20, "MARKET_COUNT", 2)),
+            dataset(4, "customer_realized_results", Map.of("CLOSED_POSITION_COUNT", 2,
+                "MIN_HOLDING_DAYS", 1, "MAX_HOLDING_DAYS", 2)))));
 
         assertThat(coverage.returnedRecordCount()).isEqualTo(4);
         assertThat(coverage.processedRecordCount()).isEqualTo(4);
         assertThat(coverage.coverageComplete()).isTrue();
-        assertThat(coverage.summaryResults()).extracting(summary ->
-            String.valueOf(summary.position().get("datasetReference")))
-            .containsExactly("customer_assets", "customer_orders",
-                "customer_positions", "customer_realized_results");
-        assertThat(coverage.summaryResults()).allSatisfy(summary -> {
-            assertThat(summary.content()).doesNotContain("没有业务数据", "未进入分析");
-            assertThat(summary.evidence().get("insights")).asList().isNotEmpty();
+        assertThat(coverage.summaryResults()).singleElement().satisfies(summary -> {
+            assertThat(summary.content()).contains("Assets 847174.25", "twenty positions");
+            assertThat(summary.evidence()).containsEntry("datasetReferences", references);
         });
-        assertThat(metadata)
-            .containsEntry("recordAnalysisSummaryScheduledTaskCount", 1)
+        assertThat(fixture.metadata).containsEntry("primaryCodingDispatchCount", 1)
             .containsEntry("recordAnalysisReturnedRecordCount", 4)
             .containsEntry("recordAnalysisProcessedRecordCount", 4)
             .containsEntry("recordAnalysisCoverageComplete", true);
-
-        List<AgentObservation> progress = runStore.observations("customer-analysis-golden").stream()
-            .filter(observation -> "business_analysis_progress".equals(observation.source()))
-            .toList();
-        assertThat(progress.stream()
-            .filter(observation -> "BUSINESS_RESULT_READY".equals(observation.metadata().get("stage"))))
-            .hasSize(4);
-        assertThat(progress).allSatisfy(observation -> {
-            assertThat(observation.content()).doesNotContain("Driver", "Worker", "driver", "worker");
-            assertThat(observation.metadata()).doesNotContainKeys("workerId", "taskId");
-        });
+        fixture.verifySingleDispatch();
     }
 
     @Test
-    void etfFlowClaimIsRetainedForHumanReviewWithoutProducerSemantics() {
-        InMemoryAgentRunStore runStore = new InMemoryAgentRunStore();
-        ChatModel model = new ChatModel() {
-            @Override
-            public String chat(String prompt) {
-                return """
-                {
-              "summary":"ETF 资金净流入 120 万份。",
-              "demandAnalysis":{"decisionGoal":"Analyze ETF scale and flow","answeredQuestions":[],
-                "openQuestions":["Flow semantics require producer authorization"]},
-              "metricAssociations":[],
-              "schemaVersion":"unified_question_analysis.v1",
-              "findings":[{
-                "datasetReference":"etf_scale",
-                "claimClass":"AUTHORIZED_DERIVED_MEASURE",
-                "operation":"DERIVE",
-                "claim":"ETF 资金净流入 120 万份",
-                "significance":"判断市场资金流向",
-                "recordRefs":["etf_scale.records[1]"],
-                "supportingValues":["1120","1000"],
-                "method":"1120 - 1000",
-                "inputFields":["CURRENT_SHARE","PREVIOUS_SHARE"],
-                "outputUnit":"10k units",
-                "grain":"fund",
-                "timeScope":"two returned dates",
-                "populationScope":"returned funds",
-                "semanticBasis":["share change represents capital flow"],
-                "confidence":"HIGH",
-                "caveats":[],"alternativeExplanations":[]
-              }],
-              "facts":[{"claim":"返回份额为1120和1000",
-                "recordRefs":["etf_scale.records[1]"],
-                "exactValues":["1120","1000"]}],
-              "conflicts":[],"limitations":[],"rawReplayRecommended":false
-                }
-                """;
-            }
-        };
-        AgentOrchestrator orchestrator = orchestrator(model, runStore, 1);
-        InterpretationPlanRuntime.ExecutionResult result = execution(List.of(
-            dataset(1, "etf_scale", Map.of(
-                "FUND_CODE", "512000", "CURRENT_SHARE", 1120,
-                "PREVIOUS_SHARE", 1000))));
-        Map<String, Object> metadata = new LinkedHashMap<>(Map.of(
-            "agentRunId", "etf-analysis-golden"));
+    void producerSemanticsCannotBeCitedOutsideTheAuthorizedSnapshot() {
+        var fixture = new Fixture("etf-analysis");
+        fixture.publish("Issued shares increased by 120. The data does not establish cash flow.",
+            List.of("etf_scale"), List.of("etf_scale", "fund_flow_producer_semantics"), List.of());
+        var data = execution(List.of(dataset(1, "etf_scale", Map.of(
+            "FUND_CODE", "512000", "CURRENT_SHARE", 1120, "PREVIOUS_SHARE", 1000))));
 
-        AgentOrchestrator.RecordCoverageBundle coverage = orchestrator.buildRecordCoverageBundle(
-            model, "分析最新ETF规模与份额，观察市场资金流向", result,
-            Map.of("__agentRunId", "etf-analysis-golden"), metadata, () -> false);
-
-        assertThat(coverage.coverageComplete()).isTrue();
-        assertThat(coverage.summaryResults()).singleElement().satisfies(summary -> {
-            assertThat(summary.content())
-                .contains("资金净流入 120");
-            assertThat(summary.evidence())
-                .containsEntry("rejectedInsightCount", 1)
-                .containsEntry("reviewRequiredInsightCount", 1L)
-                .containsEntry("analysisNarrativeStatus", "PRESERVED_WITH_REVIEW_NOTES")
-                .containsEntry("rawReplayRecommended", true);
-            assertThat(summary.evidence().get("claimAdmissionDecisions")).asString()
-                .contains("OPERATION_NOT_AUTHORIZED", "SEMANTIC_BASIS_MISMATCH", "admitted=false",
-                    "reviewRequired=true", "governanceStatus=REVIEW_REQUIRED");
-            assertThat(summary.evidence().get("semanticGapRequests")).asString()
-                .contains("requiredCapabilities=[etf_scale, DERIVE]", "Resolve the rejected claim");
-        });
+        assertThatThrownBy(() -> fixture.analyze(data)).isInstanceOf(SecurityException.class)
+            .hasMessageContaining("cites data outside its authorized immutable inputs");
+        fixture.verifySingleDispatch();
     }
 
-    private AgentOrchestrator orchestrator(ChatModel model, InMemoryAgentRunStore runStore,
-        int workerCount) {
+    private InterpretationPlanRuntime.StepExecution accountAssets() {
+        return dataset(1, "customer_assets", Map.of("CUSTOMER_ID", "070200046604",
+            "TOTAL_ASSET", 847174.25, "SECURITY_VALUE", 846262.20, "CASH", 912.05));
+    }
+
+    private final class Fixture {
+        private final String runId;
+        private final ChatModel model = mock(ChatModel.class);
+        private final AnalysisCodingPort coding = mock(AnalysisCodingPort.class);
+        private final Map<String, Object> metadata = new LinkedHashMap<>();
+        private final AgentOrchestrator orchestrator = orchestrator(model, new InMemoryAgentRunStore());
+
+        Fixture(String runId) {
+            this.runId = runId;
+            metadata.put("agentRunId", runId);
+            orchestrator.setAnalysisCodingPort(coding);
+        }
+
+        void publish(String report, List<String> expectedSources, List<String> citations, List<String> limitations) {
+            when(coding.executePrimaryAnalysis(any(), anyMap(), any())).thenAnswer(invocation -> {
+                Map<String, Dataset> sources = invocation.getArgument(1);
+                var authorized = List.copyOf(sources.keySet());
+                assertThat(authorized).containsExactlyElementsOf(expectedSources);
+                sources.put("coding-report", new Dataset("coding-report", Map.of(), List.of(Map.of(
+                    "reportMarkdown", report, "evidenceReferences", citations, "limitations", limitations))));
+                return Map.of("status", "COMPLETED", "datasetReference", "coding-report", "resultAvailable", true,
+                    "authorizedEvidenceReferences", authorized);
+            });
+        }
+
+        AgentOrchestrator.RecordCoverageBundle analyze(InterpretationPlanRuntime.ExecutionResult result) {
+            return orchestrator.buildRecordCoverageBundle(model, "Analyze the authorized data", result,
+                Map.of("__agentRunId", runId, "workflowFamily", "DATA_ANALYSIS"), metadata, () -> false);
+        }
+
+        void verifySingleDispatch() {
+            verify(coding).executePrimaryAnalysis(any(), anyMap(), any());
+            verifyNoMoreInteractions(coding);
+            verifyNoInteractions(model);
+        }
+    }
+
+    private AgentOrchestrator orchestrator(ChatModel model, InMemoryAgentRunStore runStore) {
         ToolRegistry registry = mock(ToolRegistry.class);
         ObjectMapper mapper = new ObjectMapper();
         AgentRuntimeProperties runtime = new AgentRuntimeProperties();
@@ -236,21 +173,6 @@ class RuntimeOsBusinessAnalysisGoldenTest {
                     "schema", Map.of("fields", fields)),
                 "data", Map.of("body", List.of(record))),
             null, null, null, 5L, Map.of());
-    }
-
-    private String customerSummary(String prompt) {
-        assertThat(prompt).contains("customer_assets", "customer_orders", "customer_positions", "customer_realized_results");
-        var findings = new java.util.ArrayList<Map<String, Object>>();
-        for (String reference : List.of("customer_assets", "customer_orders", "customer_positions", "customer_realized_results")) {
-            String value = switch (reference) { case "customer_assets" -> "847174.25"; case "customer_realized_results" -> "2"; default -> "20"; };
-            var finding = new LinkedHashMap<String, Object>();
-            finding.put("datasetReference", reference); finding.put("claimClass", "OBSERVED_RETURNED_FACT");
-            finding.put("operation", "OBSERVE"); finding.put("claim", reference + " returned " + value);
-            finding.put("significance", "Current observation"); finding.put("confidence", "HIGH");
-            finding.put("recordRefs", List.of(reference + ".records[1]")); finding.put("supportingValues", List.of(value));
-            findings.add(finding);
-        }
-        return com.chatchat.agents.protocol.ModelProtocolJson.compact(Map.of("schemaVersion", "unified_question_analysis.v1", "findings", findings, "limitations", List.of()));
     }
 
     private ToolRuntimeProperties toolRuntimeProperties() {

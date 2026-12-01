@@ -139,3 +139,15 @@ test('request context measures both supported provider formats without retaining
   assert.doesNotMatch(JSON.stringify(events),/old question|earlier answer|policy/);
  }
 });
+
+test('links actual tool results in the request and records only advertised response tool names',()=>{
+ const events=[];
+ const body={messages:[{role:'tool',tool_call_id:'call_approved',content:'private result bytes'}],
+  tools:[{type:'function',function:{name:'catalog'}}]};
+ const receipt=modelReceipt({model:'test',request:JSON.stringify(body),body,emit:(_type,data)=>events.push(data)});
+ receipt.observe(Buffer.from('data: {"choices":[{"delta":{"tool_calls":[{"function":{"name":"catalog"}},{"function":{"name":"unadvertised"}}],"content":"private response"}}]}\n\n'));
+ receipt.finish({httpStatus:200});
+ assert.deepEqual(events.at(-1).requestContext.toolResultCallIds,['call_approved']);
+ assert.deepEqual(events.at(-1).observedOutput,{toolNames:['catalog'],textProduced:true});
+ assert.doesNotMatch(JSON.stringify(events),/private|unadvertised/);
+});

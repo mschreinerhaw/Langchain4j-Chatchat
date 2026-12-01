@@ -20,7 +20,7 @@ for raw in lock.read_text().splitlines():
     actual = importlib.metadata.version(name)
     if actual != version:
         raise RuntimeError(f'Dependency drift: {name}: {actual} != {version}')
-modules = ['pandas', 'numpy', 'pyarrow', 'duckdb', 'matplotlib', 'openpyxl',
+modules = ['pandas', 'numpy', 'pyarrow', 'duckdb', 'matplotlib', 'openpyxl', 'defusedxml', 'xlrd',
            'pytest', 'psycopg', 'pyodbc', 'oracledb', 'scipy', 'sklearn']
 for name in modules:
     importlib.import_module(name)

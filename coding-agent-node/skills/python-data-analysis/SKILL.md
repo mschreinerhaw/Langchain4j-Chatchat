@@ -2,7 +2,7 @@
 name: python-data-analysis
 description: Analyze delivered Python datasets, inspect quality, join sources, compute statistics and business metrics, and deliver reproducible static charts and Runtime OS reports.
 metadata:
-  version: 1.3.8
+  version: 1.3.9
 ---
 
 # Python data analysis in Runtime OS
@@ -16,6 +16,8 @@ Read the task's input manifest and schema before interpreting storage columns. R
 For native JSONL snapshots start with `data-supply-manifest.json` and the source context. Use the companion `data-acquisition` Skill's Python helper to verify file integrity and produce a compact quality summary before writing analysis code. The inventory lists observed field names when available. If the field inventory is incomplete or missing, discover fields in Python. Use the snapshot file as program input. Keep full results and long diagnostic logs in files. See the JSONL example in [data methods](references/data-methods.md).
 
 When analyzing an InnoDB diagnostic, scheduler incident or Java stack trace, use [log-analysis guidance](references/log-analysis.md). Choose parsers and diagnostic sections to fit the available evidence. Keep the complete record available to Python and attach source positions to summaries.
+
+For a delivered Excel original, use the companion `excel-analysis` Skill to verify the workbook and profile the relevant worksheet before computing business metrics.
 
 Inspect row counts, field types, units, date coverage, missing versus null values, duplicate keys and outliers. Preserve identifiers such as customer numbers as strings, including leading zeroes. Report absent fields and incomplete coverage; never invent observations, business definitions, joins, profit, loss or dates.
 

@@ -1,0 +1,225 @@
+"""Profile one worksheet of a delivered Excel attachment and emit JSON evidence."""
+
+import argparse
+from collections import Counter
+from datetime import date, time, timedelta
+from decimal import Decimal
+from hashlib import file_digest
+from itertools import islice
+import json
+import os
+from pathlib import Path
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile, ZipFile
+
+
+MAX_FILE_BYTES = 16 * 1024 * 1024
+MAX_UNPACKED_BYTES = 128 * 1024 * 1024
+MAX_COLUMNS = 256
+SUPPORTED = {".xlsx", ".xls"}
+
+
+class WorkbookError(ValueError):
+    pass
+
+
+def xlsx_cell(cell):
+    value = cell.value
+    if cell.data_type in ("f", "e"):
+        return ("formula" if cell.data_type == "f" else "error", None)
+    if value is None or value == "":
+        return ("blank", None)
+    if isinstance(value, bool):
+        return ("boolean", value)
+    if isinstance(value, (date, time, timedelta)):
+        return ("date_or_time", value)
+    if isinstance(value, (int, float)):
+        return ("number", value)
+    return ("text", value)
+
+
+def xls_rows(book, sheet_name, first_row):
+    import xlrd
+
+    sheet = book.sheet_by_name(sheet_name)
+    kinds = ("blank", "text", "number", "date_or_time", "boolean", "error", "blank")
+    for index in range(first_row - 1, sheet.nrows):
+        yield [(kinds[cell.ctype], cell.value) for cell in sheet.row(index)]
+
+
+def header_text(cell):
+    kind, value = cell
+    if kind in ("blank", "formula", "error"):
+        return None
+    text = str(value)
+    return text[:160] if text.strip() else None
+
+
+class Column:
+    def __init__(self, index, header):
+        self.index = index
+        self.header = header
+        self.types = Counter()
+        self.total = Decimal(0)
+        self.minimum = self.maximum = None
+
+    def add(self, cell):
+        kind, value = cell
+        if kind == "blank" or (kind == "text" and value == ""):
+            return
+        if kind == "number":
+            number = Decimal(str(value))
+            if not number.is_finite():
+                self.types["error"] += 1
+                return
+            self.total += number
+            self.minimum = number if self.minimum is None else min(self.minimum, number)
+            self.maximum = number if self.maximum is None else max(self.maximum, number)
+        self.types[kind] += 1
+
+    def result(self, data_rows):
+        numeric = None
+        if count := self.types["number"]:
+            numeric = {
+                "count": count, "min": str(self.minimum), "max": str(self.maximum),
+                "sum": str(self.total), "mean": str(self.total / count),
+            }
+        return {
+            "column": self.index, "header": self.header, "missing": data_rows - sum(self.types.values()),
+            "types": dict(self.types), "numeric": numeric,
+        }
+
+
+def profile_sheet(rows, header_row, max_rows):
+    header = next(rows, ())
+    columns = []
+    data_rows = scanned_rows = 0
+    truncated_columns = False
+
+    def include_columns(row, headings=False):
+        nonlocal truncated_columns
+        if len(row) > MAX_COLUMNS:
+            truncated_columns |= any(kind != "blank" and value != "" for kind, value in row[MAX_COLUMNS:])
+        for index, (kind, value) in enumerate(row[:MAX_COLUMNS], 1):
+            if kind != "blank" and value != "":
+                while len(columns) < index:
+                    position = len(columns)
+                    name = header_text(row[position]) if headings else None
+                    columns.append(Column(position + 1, name))
+
+    include_columns(header, headings=True)
+    for row in islice(rows, max_rows):
+        scanned_rows += 1
+        if all(kind == "blank" or value == "" for kind, value in row):
+            continue
+        data_rows += 1
+        include_columns(row)
+        for column, cell in zip(columns, row):
+            column.add(cell)
+
+    truncated_rows = next(rows, None) is not None
+    return {
+        "status": "PARTIAL_SUCCESS" if truncated_rows or truncated_columns else "SUCCESS",
+        "headerRow": header_row, "scannedRows": scanned_rows, "nonEmptyRows": data_rows,
+        "rowLimitReached": truncated_rows, "columnLimitReached": truncated_columns,
+        "columns": [column.result(data_rows) for column in columns],
+    }
+
+
+def workbook_profile(book, sheets, args, row_reader, formula_policy):
+    result = {"sheets": sheets, "formulaPolicy": formula_policy}
+    if args.list_sheets:
+        return dict(result, status="SUCCESS", mode="inventory")
+    sheet_name = args.sheet if args.sheet is not None else next(iter(sheets), None)
+    if sheet_name not in sheets:
+        raise WorkbookError("Select an exact worksheet name from the sheet inventory")
+    return dict(result, mode="profile", sheet=sheet_name, **profile_sheet(
+        row_reader(book, sheet_name, args.header_row), args.header_row, args.max_rows
+    ))
+
+
+def read_xlsx(source, args):
+    import openpyxl
+    from defusedxml.common import DefusedXmlException
+
+    if not openpyxl.DEFUSEDXML or openpyxl.LXML:
+        raise WorkbookError("The XLSX reader requires the preinstalled protected XML parser")
+    with ZipFile(source) as archive:
+        entries = archive.infolist()
+        if len(entries) > 10_000 or sum(entry.file_size for entry in entries) > MAX_UNPACKED_BYTES:
+            raise WorkbookError("Workbook exceeds the XLSX archive limits")
+    source.seek(0)
+
+    def rows(book, name, first_row):
+        sheet = book[name]
+        # Some producers set a stale worksheet dimension. Read the actual rows.
+        sheet.reset_dimensions()
+        return (tuple(map(xlsx_cell, row)) for row in sheet.iter_rows(min_row=first_row))
+
+    try:
+        book = openpyxl.load_workbook(source, read_only=True, data_only=False, keep_links=False)
+        try:
+            return workbook_profile(book, [sheet.title for sheet in book.worksheets], args, rows, "excluded")
+        finally:
+            book.close()
+    except DefusedXmlException as exc:
+        raise WorkbookError("Workbook contains unsupported XML constructs") from exc
+
+
+def read_xls(source, args):
+    import xlrd
+
+    try:
+        book = xlrd.open_workbook(file_contents=source.read(), on_demand=True, ragged_rows=True)
+        try:
+            return workbook_profile(book, book.sheet_names(), args, xls_rows, "cached_values_indistinguishable")
+        finally:
+            book.release_resources()
+    except xlrd.XLRDError as exc:
+        raise WorkbookError("Could not read the legacy XLS workbook") from exc
+
+
+def analyze(args):
+    path = args.file
+    suffix = path.suffix.lower()
+    if suffix not in SUPPORTED:
+        raise WorkbookError("Supported formats are .xlsx and .xls")
+    with path.open("rb") as source:
+        size = os.fstat(source.fileno()).st_size
+        if size > MAX_FILE_BYTES:
+            raise WorkbookError("Workbook exceeds the 16 MiB input limit")
+        digest = file_digest(source, "sha256").hexdigest()
+        if args.expect_sha256 is not None and digest != args.expect_sha256.lower():
+            raise WorkbookError("Workbook SHA-256 differs from the input manifest")
+        source.seek(0)
+        result = read_xlsx(source, args) if suffix == ".xlsx" else read_xls(source, args)
+    return dict(result, format=suffix[1:], sourceSha256=digest, sourceBytes=size)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--file", type=Path, required=True)
+    parser.add_argument("--expect-sha256")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--sheet")
+    selection.add_argument("--list-sheets", action="store_true")
+    parser.add_argument("--header-row", type=int, default=1, help="1-based Excel row number")
+    parser.add_argument("--max-rows", type=int, default=20_000)
+    args = parser.parse_args()
+    if not 1 <= args.header_row <= 10_000 or not 1 <= args.max_rows <= 50_000:
+        parser.error("Require header-row in 1..10000 and max-rows in 1..50000")
+    os.environ["OPENPYXL_LXML"] = "False"
+    try:
+        result = analyze(args)
+    except WorkbookError as exc:
+        result = {"status": "FAILED", "error": str(exc)}
+    except ImportError:
+        result = {"status": "FAILED", "error": "Required Excel reader is missing from the Python environment"}
+    except (BadZipFile, ParseError, OSError, ValueError, KeyError, IndexError):
+        result = {"status": "FAILED", "error": "Could not read the workbook in its declared format"}
+    print(json.dumps(result, ensure_ascii=True, allow_nan=False))
+    return 1 if result["status"] == "FAILED" else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

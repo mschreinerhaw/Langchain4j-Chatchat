@@ -2,9 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { taskSkillPackages, imageSkillBytes } from '../src/skill-distribution.js';
 test('legacy disable hints cannot remove authorized image packages or mutate metadata',()=>{
-  const a=taskSkillPackages({builtinSkillPolicy:{disabledSkillIds:['builtin:python-data-analysis']}});
-  assert.equal(a.length,taskSkillPackages().length);assert(a.some(p=>p.card.id==='builtin:python-data-analysis'));
-  a[0].card.name='mutated';assert.equal(taskSkillPackages()[0].card.name,'python-data-analysis');
+  const id='builtin:python-data-analysis';
+  const packages=taskSkillPackages({builtinSkillPolicy:{disabledSkillIds:[id]}});
+  assert.equal(packages.length,taskSkillPackages().length);
+  const skill=packages.find(p=>p.card.id===id);
+  assert.ok(skill);
+  skill.card.name='mutated';
+  assert.equal(taskSkillPackages().find(p=>p.card.id===id).card.name,'python-data-analysis');
 });
 test('delivery rejects duplicate source identities; SDK namespaces handle names',()=>{
   const dynamic={id:'dynamic',name:'python-data-analysis',version:'1'};

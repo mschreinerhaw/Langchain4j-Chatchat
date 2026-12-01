@@ -10,7 +10,9 @@ scikit-learn
 # File / Data Formats
 # ============================================================
 pyarrow
+defusedxml
 openpyxl
+xlrd
 xlsxwriter
 
 # ============================================================

@@ -1,4 +1,4 @@
-package com.chatchat.mcpserver.templatepublication.admin;
+package com.chatchat.platform.spring.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.networknt.schema.*;

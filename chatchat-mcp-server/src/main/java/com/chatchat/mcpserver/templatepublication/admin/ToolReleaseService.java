@@ -1,5 +1,7 @@
 package com.chatchat.mcpserver.templatepublication.admin;
 
+import com.chatchat.platform.spring.mcp.ToolReleaseSchemas;
+
 import com.chatchat.mcpserver.authorization.McpAuthorizationService;
 import com.chatchat.mcpserver.templatepublication.binding.TemplateQueryBindingService;
 import com.chatchat.mcpserver.templatepublication.publisher.TemplateQueryMcpToolPublisher;

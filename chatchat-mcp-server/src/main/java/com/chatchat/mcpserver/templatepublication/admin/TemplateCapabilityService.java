@@ -1,5 +1,7 @@
 package com.chatchat.mcpserver.templatepublication.admin;
 
+import com.chatchat.platform.spring.mcp.ToolReleaseSchemas;
+
 import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.common.retrieval.ResourceAuthorizationPort;
 import com.chatchat.common.security.InternalCredentialProperties;

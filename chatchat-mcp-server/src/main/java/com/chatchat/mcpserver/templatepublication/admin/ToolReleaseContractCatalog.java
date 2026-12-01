@@ -1,5 +1,7 @@
 package com.chatchat.mcpserver.templatepublication.admin;
 
+import com.chatchat.platform.spring.mcp.ToolReleaseSchemas;
+
 import com.chatchat.mcpserver.templatepublication.policy.TemplateQueryToolNamePolicy;
 import com.fasterxml.jackson.databind.*;
 import io.modelcontextprotocol.spec.McpSchema;

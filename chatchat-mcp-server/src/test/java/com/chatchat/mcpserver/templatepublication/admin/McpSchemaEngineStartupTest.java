@@ -1,5 +1,7 @@
 package com.chatchat.mcpserver.templatepublication.admin;
 
+import com.chatchat.platform.spring.mcp.ToolReleaseSchemas;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;

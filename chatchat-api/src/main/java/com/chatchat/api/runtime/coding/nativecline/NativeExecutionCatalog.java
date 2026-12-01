@@ -12,7 +12,7 @@ import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.runtime.coding.CodingTaskContract;
 import com.chatchat.common.tool.ToolInput;
 import com.chatchat.common.tool.ToolMetadata;
-import com.chatchat.mcpserver.templatepublication.admin.ToolReleaseSchemas;
+import com.chatchat.platform.spring.mcp.ToolReleaseSchemas;
 import static com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

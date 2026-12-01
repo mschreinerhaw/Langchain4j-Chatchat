@@ -1,5 +1,6 @@
 package com.chatchat.mcpserver.sql.template;
 
+import com.chatchat.platform.spring.mcp.ToolReleaseSchemas;
 import com.chatchat.mcpserver.templatepublication.admin.*;
 import com.chatchat.mcpserver.templatepublication.catalog.*;
 import com.chatchat.mcpserver.sql.datasource.*;

@@ -18,7 +18,7 @@ docker ps -a
 
 ## LiveData 测试库 223
 
-两项均绑定 `db_ops_assistant`。历史目录发布为 `bbba8e73-a238-4d2b-ac68-0c23251f948c`。
+两项发布时均指定 `db_ops_assistant`。历史目录发布为 `bbba8e73-a238-4d2b-ac68-0c23251f948c`。
 
 ### MYSQL_INNODB_STATUS
 

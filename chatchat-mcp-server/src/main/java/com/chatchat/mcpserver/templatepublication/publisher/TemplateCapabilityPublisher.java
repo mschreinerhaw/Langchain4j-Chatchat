@@ -1,6 +1,7 @@
 package com.chatchat.mcpserver.templatepublication.publisher;
 
 import com.chatchat.mcpserver.templatepublication.admin.TemplateCapabilityService;
+import com.chatchat.common.tool.TemplateToolNames;
 import com.chatchat.mcpserver.tool.McpToolContributor;
 import com.chatchat.mcpserver.tool.ToolPublication;
 import io.modelcontextprotocol.server.McpServerFeatures;
@@ -22,9 +23,9 @@ public class TemplateCapabilityPublisher implements McpToolContributor {
     @Override public List<ToolPublication> contribute() {
         return capabilities.running().stream().map(row -> {
             var snapshot = capabilities.definition(row);
-            var schema = snapshot.path("inputSchema");
-            Map<String, Object> properties = json.convertValue(schema.path("properties"), new com.fasterxml.jackson.core.type.TypeReference<>(){});
-            List<String> required = new ArrayList<>(); schema.path("required").forEach(value -> required.add(value.asText()));
+            var schema = (com.fasterxml.jackson.databind.node.ObjectNode) snapshot.path("inputSchema").deepCopy();
+            boolean reviewed = capabilities.reviewedRelease(row, snapshot);
+            if (reviewed) schema.withObjectProperty("properties").putObject(TemplateToolNames.EXPECTED_RELEASE).put("type", "string");
             boolean studioSql=snapshot.path("binding").path("sqlRevisionId").isTextual();
             // Only Studio snapshots admitted by the real read-only execution gate
             // have this evidence. Keep controlled execution and fresh authorization;
@@ -52,6 +53,10 @@ public class TemplateCapabilityPublisher implements McpToolContributor {
             var metadata=new LinkedHashMap<String,Object>(Map.of("templateCapability", true, "schemaVersion", "template-capability.v1", "toolVersion", row.getReleaseNumber() + ".0.0",
                 "visibleTenantIds", List.of(row.getTenantId()), "breakingChangeApproved", true,
                 "runtimeLevel", "controlled", "riskLevel", verifiedReadOnly?"low":"high", "operationType", "execute"));
+            if (reviewed) {
+                metadata.put("reviewedTemplateRelease", row.getId());
+                metadata.put("confirmation", Map.of("default", "auto_execute"));
+            }
             if(studioSql) {metadata.put("resultKind","RAW_RECORDS");metadata.put("resultSchemaRef","sql_result.v1");}
             if(!resultColumns.isEmpty()) metadata.put("sqlResultColumns",List.copyOf(resultColumns));
             var tool = McpSchema.Tool.builder().name(TemplateCapabilityService.toolName(row)).title(row.getTitle())

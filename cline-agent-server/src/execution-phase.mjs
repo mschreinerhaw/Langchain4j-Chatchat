@@ -40,21 +40,21 @@ export function executionPrompt(phase) {
   +'Use '+executionMcpTool+' to discover only the authorized catalog. '
   +'First use operation discover with an empty input object, then use discover with input containing the chosen tool and its arguments. '
   +'When a result requires selecting an asset, use the same discovery tool with stage template and filters.assetIds containing exactly one asset ID from that result. '
-  +'For an authorized read-only SSH template returned for that asset, use execute with assetReceiptId, templateReceiptId, assetId, templateId and parameters. '
-  +'Use the two catalogReceiptId values from the actual results. If the tool reports an authorization or confirmation barrier, report it. '
+  +'Execute only capabilities marked execute in the authorized list. Provide the exact tool, releaseId and parameters from its published schema. '
+  +'If no suitable published capability exists, report the limitation. Do not retry a rejected authorization or an unchanged invalid request. '
   +'Choose the next action after reading actual tool results. Cite returned evidence references for each material finding. '
   +'If a capability is unavailable, report the limitation. Catalog version: '+phase.catalogVersion+'.';
 }
 
 export function executionToolSpecification() {
- return {name:executionMcpTool,description:'Discover authorized assets and published templates or execute a read-only SSH template using the returned asset and template receipts.',
+ return {name:executionMcpTool,description:'Discover authorized assets and published templates or execute an authorized reviewed template release.',
   inputSchema:{type:'object',additionalProperties:false,required:['operation','input'],properties:{
    operation:{type:'string',enum:['discover','execute']},
    input:{type:'object',additionalProperties:false,
     description:'Use {} to list capabilities. For a query, set tool and arguments. Runtime sets the authorized catalog mode.',
     properties:{tool:{type:'string',description:'Exact capability tool name returned by the authorized list.'},
      arguments:{type:'object',description:'Parameters described by the selected discovery capability, such as stage and filters.'},
-     assetReceiptId:{type:'string'},templateReceiptId:{type:'string'},assetId:{type:'string'},templateId:{type:'string'},
+     releaseId:{type:'string',description:'Exact release ID from the authorized capability list.'},
      parameters:{type:'object',description:'Only the selected template schema fields.'}}}
   }}};
 }

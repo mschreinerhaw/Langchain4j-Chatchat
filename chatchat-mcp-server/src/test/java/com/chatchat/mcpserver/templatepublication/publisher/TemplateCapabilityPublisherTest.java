@@ -10,6 +10,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class TemplateCapabilityPublisherTest {
+    @Test void advertisesAutoExecutionOnlyForReviewedReleases() throws Exception {
+        var capabilities = mock(TemplateCapabilityService.class);
+        var json = new ObjectMapper();
+        var reviewed = row("reviewed");
+        var unreviewed = row("unreviewed");
+        var definition = json.readTree("{\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}");
+        when(capabilities.running()).thenReturn(List.of(reviewed, unreviewed));
+        when(capabilities.definition(any())).thenReturn(definition);
+        when(capabilities.reviewedRelease(reviewed, definition)).thenReturn(true);
+        @SuppressWarnings("unchecked") ObjectProvider<McpSyncServer> server = mock(ObjectProvider.class);
+        var specs = new TemplateCapabilityPublisher(capabilities, server, json).contribute();
+        assertThat(specs.get(0).specification().tool().meta())
+            .containsEntry("reviewedTemplateRelease", "reviewed")
+            .containsEntry("confirmation", Map.of("default", "auto_execute"));
+        assertThat(specs.get(1).specification().tool().meta()).doesNotContainKeys("reviewedTemplateRelease", "confirmation");
+    }
     @Test void onlySuccessfullyTestedStudioReadQueriesReceiveLowRiskWhileControlledPolicyRemains() throws Exception {
         var capabilities=mock(TemplateCapabilityService.class);var json=new ObjectMapper();
         ToolRelease verified=row("verified"),unverified=row("unverified"),other=row("other");

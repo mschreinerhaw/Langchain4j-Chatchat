@@ -57,6 +57,23 @@ class TemplateCapabilityServiceTest {
         assertEquals(List.of(first), service.publications("tenant", "user"));
         assertTrue(service.publications("otherTenant", "user").isEmpty());
     }
+    @Test void reviewedPublicationRequiresItsReceiptAndRejectsAStaleReleaseBeforeDispatch() {
+        template = new TemplateAssetCatalogService.BoundTemplate(
+            template.key(), template.templateKey(), template.title(), template.description(), template.assetName(),
+            template.category(), template.inputSchema(), "a".repeat(64), template.executor(), template.binding());
+        when(catalog.businessTemplates(false)).thenReturn(List.of(template));
+        String tool = publish("user").get("toolName").toString();
+        var row = rows.get(0);
+        assertTrue(service.reviewedRelease(row, service.definition(row)));
+        var argument = com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE;
+        assertThrows(SecurityException.class, () -> service.invoke(tool, Map.of(argument, "stale"),
+            Map.of(McpCallerSignature.KEY, proof("agent"))));
+        row.setTestEvidenceJson("{}");
+        assertFalse(service.reviewedRelease(row, service.definition(row)));
+        assertThrows(SecurityException.class, () -> service.invoke(tool, Map.of(argument, row.getId()),
+            Map.of(McpCallerSignature.KEY, proof("agent"))));
+        verifyNoInteractions(registry);
+    }
     @Test void rejectsStaleVersionAndUnauthorizedPublicationBeforeSaving() {
         assertThrows(IllegalArgumentException.class, () -> service.publish("tenant", "user", template.key(), "stale"));
         when(catalog.businessTemplates(false)).thenReturn(List.of());

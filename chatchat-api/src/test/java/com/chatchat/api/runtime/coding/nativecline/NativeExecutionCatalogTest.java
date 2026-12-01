@@ -13,8 +13,6 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -51,17 +49,13 @@ class NativeExecutionCatalogTest {
     }
 
     @Test
-    void requiresTheCurrentPublisherToAuthorizeTheTemplateAsReadOnly() {
-        var json = new ObjectMapper();
-        var schema = json.createObjectNode().put("type", "object");
-        var grant = json.createObjectNode().put("riskLevel", "LOW").put("runtimeAction", "read_only");
-        grant.set("parameterSchema", schema);
-        assertTrue(NativeExecutionCatalog.readOnlyTemplate(grant, schema));
-        assertFalse(NativeExecutionCatalog.readOnlyTemplate(grant, json.createObjectNode()));
-        grant.put("runtimeAction", "confirm_required");
-        assertFalse(NativeExecutionCatalog.readOnlyTemplate(grant, schema));
-        grant.put("runtimeAction", "read_only").put("riskLevel", "HIGH");
-        assertFalse(NativeExecutionCatalog.readOnlyTemplate(grant, schema));
+    void requiresAReviewedReleaseFromPublisherMetadata() {
+        var metadata = ToolMetadata.builder().userVisible(true).agentCompatible(true).description("Template")
+            .metadata(Map.of("inputSchema", Map.of("type", "object"), "mcpToolMeta", Map.of(
+                "templateCapability", true, "schemaVersion", "template-capability.v1", "reviewedTemplateRelease", "release-a"))).build();
+        assertEquals("release-a", NativeExecutionCatalog.publicationId(metadata));
+        metadata.setMetadata(Map.of("inputSchema", Map.of("type", "object"), "runtimeAction", "readonly"));
+        assertEquals(null, NativeExecutionCatalog.publicationId(metadata));
     }
 
     private AgentTaskLatestEntity task(String tenant) {

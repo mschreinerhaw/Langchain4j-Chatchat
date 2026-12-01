@@ -6,6 +6,7 @@ import com.chatchat.common.security.InternalCredentialProperties;
 import com.chatchat.common.security.McpCallerSignature;
 import com.chatchat.common.tool.ToolInput;
 import com.chatchat.common.tool.ToolOutput;
+import com.chatchat.common.tool.TemplateToolNames;
 import com.chatchat.mcpserver.templatepublication.catalog.TemplateAssetCatalogService;
 import com.chatchat.mcpserver.templatepublication.catalog.TemplateCallerScope;
 import com.chatchat.mcpserver.templatepublication.publisher.TemplateCapabilityPublisher;
@@ -89,6 +90,8 @@ public class TemplateCapabilityService {
             row.setTitle(template.title()); row.setDescription(template.description());
             row.setCreatedAt(Instant.now()); row.setPublishedAt(row.getCreatedAt());
             var schema = json.valueToTree(template.inputSchema()); ToolReleaseSchemas.compile(schema);
+            if (schema.path("properties").has(TemplateToolNames.EXPECTED_RELEASE))
+                throw new IllegalArgumentException("Template parameter name is reserved");
             var definition=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(template);
             if(sqlSnapshot!=null) {
                 definition.set("sqlSnapshot",json.valueToTree(sqlSnapshot));
@@ -133,6 +136,10 @@ public class TemplateCapabilityService {
     public ToolOutput invoke(String name, Map<String, Object> input, Map<String, Object> meta) {
         var row = running().stream().filter(item -> toolName(item).equals(name)).findFirst()
             .orElseThrow(() -> new SecurityException("Template tool is offline"));
+        if (input != null && input.containsKey(TemplateToolNames.EXPECTED_RELEASE)
+                && (!row.getId().equals(input.get(TemplateToolNames.EXPECTED_RELEASE))
+                    || !reviewedRelease(row, definition(row))))
+            throw new SecurityException("Reviewed template release changed or is unavailable");
         Map<String, Object> proof = map(meta == null ? null : meta.get(McpCallerSignature.KEY));
         if (!available(row, proof)) {
             if (audit != null) audit.recordTemplateCapability(row.getId(), name, Map.of(), false, 0, "Authorization denied");
@@ -146,6 +153,8 @@ public class TemplateCapabilityService {
             var schema = json.readTree(row.getInputSchemaJson());
             Map<String, Object> parameters = new LinkedHashMap<>();
             for (var entry : (input == null ? Map.<String,Object>of() : input).entrySet()) {
+                if (TemplateToolNames.EXPECTED_RELEASE.equals(entry.getKey()) && !schema.path("properties").has(entry.getKey()))
+                    continue;
                 if (schema.path("properties").has(entry.getKey()) || !ENVELOPE.contains(entry.getKey())) parameters.put(entry.getKey(), entry.getValue());
             }
             var suppliedParameters = parameters;
@@ -203,6 +212,24 @@ public class TemplateCapabilityService {
     private static final Set<String> ENVELOPE = Set.of("tenantId", "userId", "username", "roles", "agentId", "mcpContext",
         "traceId", "requestId", "conversationId", "workspaceId", "env", "domain", "assetType", "permissionLevel", "scopeExpression");
     public List<ToolRelease> running() { return releases.findByState("RUNNING").stream().filter(row -> KIND.equals(row.getKind())).toList(); }
+    public boolean reviewedRelease(ToolRelease row, com.fasterxml.jackson.databind.JsonNode snapshot) {
+        if (!KIND.equals(row.getKind()) || !"RUNNING".equals(row.getState()) || row.getPublishedAt() == null
+                || !snapshot.path("revision").asText().matches("[a-f0-9]{64}")
+                || snapshot.path("inputSchema").path("properties").has(TemplateToolNames.EXPECTED_RELEASE)) return false;
+        if (snapshot.path("binding").path("sqlRevisionId").isTextual()) {
+            return "sql_query_execute".equals(snapshot.path("executor").asText())
+                && snapshot.path("sqlTest").path("success").asBoolean(false);
+        }
+        if (row.getTestEvidenceJson() == null) return false;
+        try {
+            var receipt = json.readTree(row.getTestEvidenceJson());
+            return "TEMPLATE_CONTRACT_VALIDATION".equals(receipt.path("type").asText())
+                && snapshot.path("revision").equals(receipt.path("revision"))
+                && snapshot.path("executor").equals(receipt.path("executor"));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            return false;
+        }
+    }
     public static String toolName(ToolRelease row) { return "tpl_" + row.getLogicalId().replace("-", ""); }
     public Map<String, Object> view(ToolRelease row) {
         var definition = definition(row);

@@ -25,3 +25,9 @@
 | `mcp-step.log` | `b22c2649a7ba1b4a8896bedfdde2f5c8885141fe2f7d2893d7df34e27a97652d` |
 | `agent-thread.log` | `116646d6fb61f160e772f5745cdaa07ab434b86cf30f60d53f818361ef083cec` |
 | `coding-states.log` | `c1b32325a488977f1ab9f6e35b1f21da2b27d9a18a2b2d278fcb3a527f470a47` |
+
+## 参数提议与原 Session 的执行冲突
+
+提交 `e6342af00` 在 Native 参数提议和资产发现入口读取当前运行的已持久化规划检查点。原规划任务仍活动时，入口返回 `CLINE_TOOL_RECEIPT_CONTINUATION_REQUIRED`，在写提议输入和提交第二个 Native 任务之前结束该路径。Runtime 保留 MCP 成功记录和明确的未决原因。执行依据是任务范围和检查点状态。定向回归 12 项通过，Java 生成边界门禁通过。
+
+复核 18477 首个原生规划 Session 的供应商事件日志，SHA-256 与上次记录一致。原 Worker 仍占唯一槽，18100 和 18477 响应 HTTP 200。为保留这次真实运行的原 Session，本轮未切换隔离服务。后续验收仍需让原 Core 发起可跟踪的 MCP Tool Call，将真实执行结果持久化并匹配该调用，再从同 Session 观测下一次真实模型请求与响应。

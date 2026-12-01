@@ -27,6 +27,9 @@ public final class NativeCodingTasks {
     private boolean validationBaseline;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.stage-checkpoint:false}")
     private boolean stagePlanCheckpoint;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.native-execution:false}")
+    private boolean nativeExecution;
+    @org.springframework.beans.factory.annotation.Autowired private NativeExecutionCatalog executionCatalog;
     private static final String PLANNING_REQUEST = "interpretation-plan-enhancement-v1";
     private final NativeSiloTaskService capture;
     private final NativeS3CodingAdapter adapter;
@@ -98,6 +101,10 @@ public final class NativeCodingTasks {
             + "The host has already selected the artifact; leave delivery_manifest.json alone.";
         var capabilities = new LinkedHashMap<String, Object>();
         capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
+        if (stagePlanCheckpoint && nativeExecution) {
+            var catalog = executionCatalog.freeze(scope, context);
+            if (!catalog.isEmpty()) capabilities.put(NativeExecutionCatalog.CONTEXT, catalog);
+        }
         if (!validationBaseline) {
             var reasoning = reasoningPolicy.freezePlanningDefault(model);
             if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);

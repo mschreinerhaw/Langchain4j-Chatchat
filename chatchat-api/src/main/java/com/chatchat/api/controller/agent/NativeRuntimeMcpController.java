@@ -133,6 +133,14 @@ public class NativeRuntimeMcpController {
         return grant.path("analysisModelBudget").asBoolean(false)?
             TokenQuotaLedger.nativeReceiptId(grant.path("sessionId").asText(),requestId):requestId;
     }
+    @org.springframework.beans.factory.annotation.Autowired private NativeExecutionCatalog nativeExecutionCatalog;
+
+    @PostMapping("/execution-mcp")
+    public Map<String, Object> executionMcp(@RequestHeader(HttpHeaders.AUTHORIZATION) String auth,
+                                            @RequestBody JsonNode request) {
+        return authorized(auth, contract -> nativeExecutionCatalog.call(contract, request));
+    }
+
     @PostMapping("/mcp") public ResponseEntity<?> mcp(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,@RequestBody JsonNode rpc){
         return authorized(auth,c->{
             if(!rpc.isObject()||rpc.toString().length()>(NativeSiloTaskService.studio(c)?250000:16000)||!rpc.path("jsonrpc").asText().equals("2.0"))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Bounded JSON-RPC 2.0 request required");

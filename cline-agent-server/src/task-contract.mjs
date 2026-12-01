@@ -24,9 +24,10 @@ const PLAN_SUBMIT_DESCRIPTION='Call this after saving output/interpretation_plan
  +'No shell commands, execution tests or business tool calls are required before submission.';
 const PLAN_EDITOR_GUIDANCE=' Write compact InterpretationPlan JSON directly. Each old_text or new_text field is limited to '
  +NATIVE_EDITOR_TEXT_LIMIT+' UTF-16 code units. For longer plans, use multiple bounded edits.';
-export function restrictPlanningModelTools(contract,request){
+export function restrictPlanningModelTools(contract,request,executionTool){
  if(!isInterpretationPlanning(contract)||!Array.isArray(request.tools))return;
  const allowed=new Set(contract.toolPermissions);
+ if(executionTool){allowed.delete("submit_and_exit");allowed.add(executionTool);}
  const functionName=tool=>tool?.type==='function'?(tool.function?.name??tool.name):undefined;
  request.tools=request.tools.filter(tool=>allowed.has(functionName(tool))).map(tool=>{
   const name=functionName(tool);
@@ -125,6 +126,7 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  if(c.deliveryRules!==undefined&&(c.nativeTaskKind!=='DATA_ANALYSIS'||!validDeliveryRules(c.deliveryRules)))return fail();
  if(c.analysisDelivery!==undefined&&(c.nativeTaskKind!==undefined||!c.analysisMetadataPath||!['plain','visual'].includes(c.analysisDelivery)))return fail();
  if(c.analysisModelBudget!==undefined&&(!(isNativeAnalysis(c)||isInterpretationPlanning(c))||c.analysisModelBudget!==true))return fail();
+ if(c.executionPhaseSupported!==undefined&&(c.executionPhaseSupported!==true||!isInterpretationPlanning(c)))return fail();
  if(isInterpretationPlanning(c)&&(c.analysisModelBudget!==true
      ||c.analysisMetadataPath!==undefined||c.runtimeTools?.length||c.dataPermissions?.length
      ||!Array.isArray(c.toolPermissions)

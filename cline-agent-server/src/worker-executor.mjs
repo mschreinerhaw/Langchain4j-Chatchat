@@ -1,3 +1,4 @@
+import {executionMcpTool} from './execution-phase.mjs';
 import http from 'node:http';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,cpSync,chmodSync,chownSync,existsSync,unlinkSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
@@ -55,6 +56,10 @@ async function prepare(c,b){
   ...(cfg.tenants[c.tenantId].mcp?{mcpServers:{[cfg.mcpServerName??'tenant_data']:{type:'streamableHttp',url:'http://127.0.0.1:18329/mcp',headers:{Authorization:'Bearer '+b.brokerToken},disabled:false,autoApprove:[]}}}:{})};
  if(c.version===2){
   privateConfig.requireSubmitAndExit=isInterpretationPlanning(c);
+  if(c.executionPhaseSupported&&cfg.tenants[c.tenantId].mcp){
+   privateConfig.operationContext=true;
+   privateConfig.toolPermissions=[...c.toolPermissions,(cfg.mcpServerName??'tenant_data')+'__'+executionMcpTool];
+  }
   privateConfig.deliveryBinding=c.deliveryBinding;
   if(c.analysisMetadataPath)privateConfig.analysisMetadataPath=c.analysisMetadataPath;
   if(rules)privateConfig.deliveryRules=rules;

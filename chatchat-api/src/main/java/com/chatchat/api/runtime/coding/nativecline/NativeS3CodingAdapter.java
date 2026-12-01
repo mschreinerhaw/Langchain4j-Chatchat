@@ -306,6 +306,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     Thread.sleep(500);
                     continue;
                 }
+                if (!sealing && run.c.runtimeContext().containsKey(NativeExecutionCatalog.CONTEXT)
+                        && state(run, PLAN_CHECKPOINT) != null) {
+                    startExecution(run);
+                }
                 if(sealing||"turn_completed".equals(nativeStatus)||remote.hasNonNull("delivery")){
                     if(deliver(run,remote))return;
                 }
@@ -496,6 +500,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         var kind=c.runtimeContext().get(CodingRuntimeContext.NATIVE_TASK_KIND);
         if(kind!=null)grant.put("nativeTaskKind",kind);
+        if(planning&&c.runtimeContext().containsKey(NativeExecutionCatalog.CONTEXT))
+            grant.put("executionPhaseSupported",true);
         if(analysis){
             if(c.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES) instanceof List<?> rules){
                 grant.put("deliveryRules",rules);
@@ -903,6 +909,55 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         save(r,PLAN_CHECKPOINT,checkpoint);
         log.info("Native plan checkpoint committed taskId={} sessionId={} coreSessionId={} epoch={} roundId={} sha256={}",
             r.c.taskId(),session,turn.path("nativeSessionId").asText(),epoch,round,sha256);
+    }
+
+    private void startExecution(Run run) {
+        var pending = state(run, NativeExecutionCatalog.PHASE);
+        if (pending != null && pending.hasNonNull("roundId")) return;
+        var saved = state(run, PLAN_CHECKPOINT);
+        var receipt = saved.path("receipt");
+        var turn = receipt.path("turn");
+        var binding = state(run, BINDING);
+        String fence = Long.toString(run.lease.fencingToken());
+        if (!fence.equals(binding.path("fencingToken").asText())
+                || !fence.equals(saved.path("registration").path("checkpointFenceToken").asText()))
+            throw new SecurityException("Planning checkpoint belongs to another execution fence");
+        if (pending == null) {
+            var catalog = json.valueToTree(run.c.runtimeContext().get(NativeExecutionCatalog.CONTEXT));
+            var claims = new LinkedHashMap<String,Object>();
+            claims.put("schemaVersion", "native_execution_phase.v1");
+            claims.put("tenantId", run.c.scope().tenantId());
+            claims.put("businessTaskId", catalog.path("businessTaskId").asText());
+            claims.put("runId", run.c.scope().runId());
+            claims.put("nativeTaskId", run.c.taskId());
+            claims.put("gatewaySessionId", receipt.path("sessionId").asText());
+            claims.put("coreSessionId", turn.path("nativeSessionId").asText());
+            claims.put("epoch", turn.path("epoch").asText());
+            claims.put("planningRoundId", turn.path("taskId").asText());
+            claims.put("fenceToken", fence);
+            claims.put("checkpointId", evidence.hash(List.of(receipt.path("taskId"), receipt.path("sessionId"),
+                turn.path("sessionId"), turn.path("nativeSessionId"), turn.path("epoch"), turn.path("taskId"),
+                receipt.path("deliveryVersion"), receipt.path("sha256"))));
+            claims.put("planSha256", receipt.path("sha256").asText());
+            claims.put("catalogVersion", catalog.path("version").asText());
+            claims.put("catalogSha256", NativeExecutionCatalog.catalogHash(catalog, evidence));
+            claims.put("expiresAt", run.c.budget().deadlineAt().toEpochMilli());
+            var intent = (ObjectNode)json.valueToTree(claims);
+            intent.put("grant", client(run).signGrant(claims, settings.issuerKey));
+            save(run, NativeExecutionCatalog.PHASE, intent);
+            pending = intent;
+        }
+        try {
+            var started = client(run).startExecution(binding.path("grant").asText(), binding.path("sessionId").asText(),
+                pending.path("grant").asText());
+            if (!"EXECUTION_STARTED".equals(started.path("status").asText()) || !started.path("roundId").isTextual())
+                throw new SecurityException("Invalid Native execution start receipt");
+            var admitted = (ObjectNode)pending.deepCopy();
+            admitted.set("roundId", started.path("roundId"));
+            save(run, NativeExecutionCatalog.PHASE, admitted);
+        } catch (NativeS3NodeClient.TransportException uncertain) {
+            log.warn("Native execution start acknowledgement pending taskId={}", run.c.taskId());
+        }
     }
 
     private boolean matchesDeliveryRules(CodingTaskContract task,JsonNode artifacts){

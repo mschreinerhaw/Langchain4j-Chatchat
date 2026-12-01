@@ -141,6 +141,9 @@ public final class NativeS3NodeClient {
         return request(path(session,"plan-checkpoint"),grant,
             Map.of("deliveryVersion",version,"epoch",epoch,"roundId",round,"sha256",sha256),null);
     }
+    JsonNode startExecution(String grant, String session, String phaseGrant) {
+        return request(path(session, "execution-start"), grant, Map.of("phaseGrant", phaseGrant), null);
+    }
     JsonNode checkpointPlanContent(String grant,String session) {
         return request(path(session,"plan-checkpoint-content"),grant,null,null);
     }

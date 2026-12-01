@@ -7,6 +7,7 @@ public final class CodingRuntimeContext {
     private CodingRuntimeContext() { }
     public static final String INTERPRETATION_PLANNING = "INTERPRETATION_PLANNING";
     public static final String NATIVE_TASK_KIND = "nativeTaskKind";
+    public static final String NATIVE_EXECUTION_CATALOG = "nativeExecutionCatalog";
     public static final String DATA_ANALYSIS = "DATA_ANALYSIS";
     public static final String DELIVERY_RULES = "nativeDeliveryRules";
     public static final String SOURCE_ONLY_WORKSPACE = "sourceOnlyWorkspace";
@@ -29,7 +30,19 @@ public final class CodingRuntimeContext {
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
+        if (value.containsKey(NATIVE_EXECUTION_CATALOG)) {
+            CodingProtocol.require(isInterpretationPlanning(value)
+                && value.get(NATIVE_EXECUTION_CATALOG) instanceof Map<?, ?> catalog
+                && catalog.keySet().equals(Set.of("businessTaskId", "agentId", "tools", "version"))
+                && "authorized_catalog.v1".equals(catalog.get("version"))
+                && catalog.get("businessTaskId") instanceof String task && task.matches("[A-Za-z0-9_.:-]{1,160}")
+                && catalog.get("agentId") instanceof String agent && agent.matches("[A-Za-z0-9_.:-]{1,160}")
+                && catalog.get("tools") instanceof Map<?, ?> tools && !tools.isEmpty() && tools.size() <= 64
+                && tools.entrySet().stream().allMatch(entry -> entry.getKey() instanceof String tool
+                    && tool.matches("[A-Za-z0-9_-]{1,128}") && entry.getValue() instanceof String revision
+                    && revision.matches("[0-9]{1,19}")), "Invalid Native execution catalog");
+        }
         if (value.containsKey(SOURCE_ONLY_WORKSPACE)) {
             CodingProtocol.require(Boolean.TRUE.equals(value.get(SOURCE_ONLY_WORKSPACE))
                 && "GENERIC".equals(value.get(NATIVE_TASK_KIND)), "Invalid offline source workspace");

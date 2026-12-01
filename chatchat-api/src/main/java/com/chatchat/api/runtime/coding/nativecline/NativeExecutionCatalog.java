@@ -1,0 +1,164 @@
+package com.chatchat.api.runtime.coding.nativecline;
+
+import com.chatchat.agents.runtime.coding.DurableCodingTaskService;
+import com.chatchat.agents.runtime.tool.ToolRuntimeRequest;
+import com.chatchat.agents.runtime.tool.ToolRuntimeService;
+import com.chatchat.agents.tool.ToolRegistry;
+import com.chatchat.api.service.AgentTemplateToolPolicy;
+import com.chatchat.common.kernel.KernelDataScope;
+import com.chatchat.common.runtime.coding.CodingTaskContract;
+import com.chatchat.common.tool.ToolInput;
+import com.chatchat.common.tool.ToolMetadata;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Service;
+
+/** The planning input supplies candidates. The registry and active business grant own admission. */
+@Service
+@ConditionalOnProperty(prefix = "chatchat.runtime.coding.unified", name = "enabled", havingValue = "true")
+public class NativeExecutionCatalog {
+    static final String CONTEXT = com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_EXECUTION_CATALOG;
+    static final String PHASE = "native-s3:execution-phase";
+    private static final String CATALOG_MODE = "AUTHORIZED_CATALOG";
+    private final ToolRegistry registry;
+    private final AgentTemplateToolPolicy policy;
+    private final ToolRuntimeService runtime;
+    private final DurableCodingTaskService tasks;
+    private final NativeS3Evidence evidence;
+    private final ObjectMapper json;
+    private final NativeS3Settings settings;
+
+    public NativeExecutionCatalog(ToolRegistry registry, AgentTemplateToolPolicy policy, ToolRuntimeService runtime,
+                                  DurableCodingTaskService tasks, NativeS3Evidence evidence, ObjectMapper json,
+                                  NativeS3Settings settings) {
+        this.registry = registry;
+        this.policy = policy;
+        this.runtime = runtime;
+        this.tasks = tasks;
+        this.evidence = evidence;
+        this.json = json;
+        this.settings = settings;
+    }
+
+    Map<String, Object> freeze(KernelDataScope scope, byte[] input) {
+        if (!(scope.attributes().get("businessTaskId") instanceof String taskId) || taskId.isBlank()
+                || !(scope.attributes().get("authorizationAgentId") instanceof String agentId) || agentId.isBlank())
+            return Map.of();
+        JsonNode source;
+        try {
+            source = json.readTree(input);
+        } catch (java.io.IOException invalid) {
+            throw new IllegalArgumentException("Invalid frozen planning input", invalid);
+        }
+        var candidates = new java.util.TreeSet<String>();
+        source.path("authorizedTools").forEach(tool -> {
+            var name = tool.path("name").asText();
+            if (catalogTool(registry.getToolMetadata(name))) candidates.add(name);
+        });
+        if (candidates.isEmpty()) return Map.of();
+        var allowed = policy.allowed(scope.tenantId(), scope.userId(), agentId, candidates);
+        var tools = new LinkedHashMap<String, String>();
+        candidates.stream().filter(allowed::contains).forEach(name -> tools.put(name, Long.toString(registry.getToolRevision(name))));
+        if (tools.isEmpty() || tools.size() > 64) return Map.of();
+        return Map.of("businessTaskId", taskId, "agentId", agentId, "tools", tools, "version", "authorized_catalog.v1");
+    }
+
+    public Map<String, Object> call(CodingTaskContract task, JsonNode request) {
+        var phase = tasks.privateState(task.scope(), task.taskId(), PHASE);
+        var binding = tasks.privateState(task.scope(), task.taskId(), "native-s3:binding");
+        var lease = tasks.ownership(task.scope(), task.taskId());
+        var caller = request.path("identity");
+        var catalog = json.valueToTree(task.runtimeContext().get(CONTEXT));
+        if (phase == null || binding == null || !request.path("phaseGrant").isTextual()
+                || !java.security.MessageDigest.isEqual(request.path("phaseGrant").asText().getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                    phase.path("grant").asText().getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+                || !lease.leaseUntil().isAfter(Instant.now()) || !Long.toString(lease.fencingToken()).equals(caller.path("fenceToken").asText())
+                || !binding.path("receiptEpoch").equals(caller.path("epoch"))
+                || !binding.path("receiptSessionId").equals(caller.path("workerSessionId"))
+                || !binding.path("coreSessionId").equals(caller.path("coreSessionId"))
+                || !catalog.path("version").equals(caller.path("catalogVersion"))
+                || phase.path("expiresAt").asLong() <= Instant.now().toEpochMilli()
+                || !catalogHash(catalog, evidence).equals(phase.path("catalogSha256").asText())
+                || !caller.path("toolCallId").asText().matches("[A-Za-z0-9_.:-]{1,160}")
+                || !caller.path("receiptId").asText().matches("[a-f0-9]{64}"))
+            throw new SecurityException("Native execution phase identities differ");
+        var round = caller.path("roundId");
+        if (!round.isTextual() || round.equals(phase.path("planningRoundId")))
+            throw new SecurityException("Native execution round is invalid");
+        if (phase.hasNonNull("roundId") && !round.equals(phase.path("roundId")))
+            throw new SecurityException("Native execution round differs");
+        if (!phase.hasNonNull("roundId")) {
+            var nativeState = settings.client(binding.path("nodeId").asText("default"))
+                .status(binding.path("grant").asText(), binding.path("sessionId").asText()).path("native");
+            if (!round.equals(nativeState.path("taskId")) || !caller.path("epoch").equals(nativeState.path("epoch"))
+                    || !caller.path("coreSessionId").equals(nativeState.path("nativeSessionId")))
+                throw new SecurityException("Native execution round is not active");
+        }
+        var args = request.path("arguments");
+        if (!"discover".equals(args.path("operation").asText()))
+            return result("TEMPLATE_EXECUTION_UNAVAILABLE", Map.of(), true);
+        var input = args.path("input");
+        if (input.isEmpty()) {
+            var visible = new java.util.ArrayList<Map<String, Object>>();
+            catalog.path("tools").fieldNames().forEachRemaining(name -> {
+                var metadata = registry.getToolMetadata(name);
+                if (authorized(task, catalog, name, metadata)) visible.add(Map.of("tool", name,
+                    "description", metadata.getDescription(), "inputSchema", metadata.getMetadata().get("inputSchema")));
+            });
+            return result("SUCCEEDED", Map.of("catalogVersion", catalog.path("version").asText(), "capabilities", visible), false);
+        }
+        var tool = input.path("tool").asText();
+        var metadata = registry.getToolMetadata(tool);
+        if (!authorized(task, catalog, tool, metadata)) return result("AUTHORIZATION_DENIED", Map.of(), true);
+        if (input.size() != 2 || !input.path("arguments").isObject()
+                || !CATALOG_MODE.equals(input.path("arguments").path("catalogMode").asText()))
+            return result("AUTHORIZED_CATALOG_ARGUMENTS_REQUIRED", Map.of(), true);
+        var parameters = json.convertValue(input.path("arguments"), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        var requestId = caller.path("receiptId").asText();
+        var scope = task.scope();
+        var execution = runtime.execute(ToolRuntimeRequest.builder().toolName(tool).runtimeMode("analysis")
+            .tenantId(scope.tenantId()).userId(scope.userId()).requestId(requestId).allowedTools(List.of(tool))
+            .toolInput(ToolInput.builder().requestId(requestId).userId(scope.userId()).parameters(parameters).build())
+            .attributes(Map.of("authorizationAgentId", catalog.path("agentId").asText(),
+                "toolRegistryRevisions", Map.of(tool, catalog.path("tools").path(tool).asLong()), "toolRetryAttempts", 0)).build());
+        var output = execution.output();
+        if (output == null || !output.isSuccess()) return result("CATALOG_REQUEST_FAILED", Map.of(), true);
+        byte[] body = evidence.bytes(output.getData());
+        var asset = evidence.archive(task, "execution-catalog-" + requestId, "authorized-catalog.json", body);
+        return result("SUCCEEDED", Map.of("data", json.valueToTree(output.getData()), "evidenceRef", asset.id(),
+            "sha256", com.chatchat.api.assets.UserAssetService.hash(body)), false);
+    }
+
+    static String catalogHash(JsonNode catalog, NativeS3Evidence evidence) {
+        var tools = new java.util.TreeMap<String, Long>();
+        catalog.path("tools").fields().forEachRemaining(tool -> tools.put(tool.getKey(), tool.getValue().asLong()));
+        return evidence.hash(List.of(catalog.path("version"), catalog.path("businessTaskId"),
+            catalog.path("agentId"), tools));
+    }
+
+    private boolean authorized(CodingTaskContract task, JsonNode catalog, String name, ToolMetadata metadata) {
+        return catalog.path("tools").has(name) && catalogTool(metadata)
+            && catalog.path("tools").path(name).asLong(-1) == registry.getToolRevision(name)
+            && policy.allowed(task.scope().tenantId(), task.scope().userId(), catalog.path("agentId").asText(), Set.of(name)).contains(name);
+    }
+
+    private static boolean catalogTool(ToolMetadata tool) {
+        return tool != null && "read".equalsIgnoreCase(tool.getOperationType()) && tool.isAgentCompatible()
+            && tool.isUserVisible() && tool.getDescription() != null && tool.getMetadata() != null
+            && Boolean.TRUE.equals(tool.getMetadata().get("authorizedAssetCatalog"))
+            && tool.getMetadata().get("inputSchema") instanceof Map<?, ?>;
+    }
+
+    private Map<String, Object> result(String status, Map<String, Object> data, boolean error) {
+        var payload = new LinkedHashMap<String, Object>(data);
+        payload.put("status", status);
+        return Map.of("isError", error, "structuredContent", payload,
+            "content", List.of(Map.of("type", "text", "text", new String(evidence.bytes(payload), java.nio.charset.StandardCharsets.UTF_8))));
+    }
+}

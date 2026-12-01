@@ -2,6 +2,7 @@ import {resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} fr
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
 import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext} from './native-capability-files.mjs';
 import http from 'node:http';
+import {Readable} from 'node:stream';
 import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
@@ -20,6 +21,7 @@ import {readJsonBody as body,NATIVE_MODEL_BODY_LIMIT} from './request-body.mjs';
 import {admitStudioModel,settleStudioModel} from './studio-budget.mjs';
 import {verifyIssuedContract,issuerKey} from './task-issuer.mjs';
 import {matchNativeMcpInvocation} from './native-mcp-invocation.mjs';
+import {executionMcpTool,verifyExecutionPhase,executionPrompt,executionToolSpecification,matchesExecutionRound} from './execution-phase.mjs';
 import {executionRecords,executionContent} from './command-evidence.mjs';
 import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
 
@@ -58,7 +60,7 @@ const error=(message,status=400)=>Object.assign(Error(message),{status});
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 function save(r,flush=false){
  const dir=join(cfg.stateRoot,'workers',r.workerId),temp=join(dir,'registry.tmp');
- const {s3Busy,approvalBusy,monitorBusy,...durable}=r;
+ const {s3Busy,approvalBusy,monitorBusy,executionStartBusy,...durable}=r;
  writeFileSync(temp,JSON.stringify(durable),{mode:0o600,flush});
  renameSync(temp,join(dir,'registry.json'));
  if(flush){
@@ -76,12 +78,31 @@ function matchesSubmittedPlan(r,manifest){
  return manifest.artifacts?.length===1&&artifact?.path===interpretationPlanArtifact.path
   &&artifact?.type===interpretationPlanArtifact.type&&artifact?.sha256===r.planSubmissionHash;
 }
+function recordExecutionRound(r,roundId){
+ if(r.execution.roundId===roundId)return;
+ if(r.execution.roundId||!live(r)||typeof roundId!=='string'||!roundId||roundId===r.execution.phase.planningRoundId)
+  throw error('Native execution turn receipt rejected',409);
+ checkpoint(r,{execution:{...r.execution,roundId},taskState:'EXECUTION_STARTED'});
+ event(r,'native.execution.started',{roundId,checkpointId:r.execution.phase.checkpointId});
+}
+async function recoverAcceptedExecutionRound(r){
+ if(!r.execution||r.execution.roundId)return;
+ const session='/v1/sessions/'+r.nativeSessionId;
+ const {data:accepted}=await workerJSON(r,session+'/message-receipt','GET',undefined,
+  {'idempotency-key':'execute-'+r.execution.phase.checkpointId});
+ const receipt=accepted.receipt;
+ const {data:native}=await workerJSON(r,session+'/status');
+ if(!receipt||native.sessionId!==r.execution.workerSessionId||native.nativeSessionId!==r.execution.phase.coreSessionId
+    ||native.epoch!==r.execution.phase.epoch||receipt.taskId!==native.taskId)
+  throw error('Native execution turn receipt rejected',409);
+ recordExecutionRound(r,receipt.taskId);
+}
 function rejectPlanPreview(res,message){
  return send(res,422,{code:'DELIVERY_CONTENT_INVALID',message});
 }
 function event(r,type,detail={}){
  const recorded=audit.append({type,sessionId:r?.contract.sessionId,tenantId:r?.contract.tenantId,workerId:r?.workerId,...detail});
- if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
+ if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type.startsWith('native.execution.')))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
   sessionId:r.contract.sessionId,tenantId:r.contract.tenantId,sourceEventId:recorded.eventId,...detail});
 }
 const settlementDir=r=>join(cfg.stateRoot,'workers',r.workerId,'model-settlement');
@@ -166,8 +187,10 @@ async function broker(r,path){
  const server=http.createServer(async(req,res)=>{
   let observation,requestBody,upstreamSignal;
   const planning=isInterpretationPlanning(r.contract);
-  const planSubmission=planning&&req.method==='POST'&&req.url==='/native/submit';
-  if(planning&&!planSubmission&&!['/model/v1/chat/completions','/model/v1/responses'].includes(req.url))
+  const planSubmission=planning&&!r.execution&&req.method==='POST'&&req.url==='/native/submit';
+  const phaseMcp=planning&&r.contract.executionPhaseSupported===true&&req.url==='/mcp';
+  const mcpPrefix=(cfg.mcpServerName??'tenant_data')+'__';
+  if(planning&&!planSubmission&&!phaseMcp&&!['/model/v1/chat/completions','/model/v1/responses'].includes(req.url))
    return send(res,403,{error:{code:'PLANNING_TOOL_DENIED',message:'Planning only permits model and local file tools'}});
 
   const modelFailure=e=>upstreamSignal?.aborted
@@ -206,8 +229,80 @@ async function broker(r,path){
     event(r,'native.plan.submitted',{nativeToolCallId:submission.nativeContext.nativeToolCallId,sha256:artifact.sha256});
     return send(res,200,{status:'SUBMITTED_FOR_RUNTIME_VALIDATION',sha256:artifact.sha256});
    }
-   if(await proxyFrontend(req,res,cfg.frontendHub,r,{save}))return;
    const tenant=cfg.tenants[r.contract.tenantId];let url,headers,modelProfile;
+   if(phaseMcp){
+    if(tenant.mcp?.authMode!=='native-runtime'||req.method!=='POST')throw error('Execution MCP unavailable',403);
+    const rpc=await body(req);
+    const result=value=>send(res,200,{jsonrpc:'2.0',id:rpc.id,result:value});
+    if(rpc.method==='initialize')return result({protocolVersion:'2025-03-26',
+     capabilities:{tools:{}},serverInfo:{name:'runtime-execution',version:'1.0.0'}});
+    if(rpc.method==='notifications/initialized'){res.writeHead(202);return res.end();}
+    if(rpc.method==='ping')return result({});
+    // Core discovers a single protocol schema at connection time. The model
+    // cannot see it until the separate execution phase is active.
+    if(rpc.method==='tools/list')return result({tools:[executionToolSpecification()]});
+    if(rpc.method!=='tools/call'||rpc.params?.name!==executionMcpTool||!r.execution?.roundId)
+     throw error('Execution phase tool is not granted',403);
+    if(!['discover','execute'].includes(rpc.params.arguments?.operation)
+       ||!rpc.params.arguments?.input||typeof rpc.params.arguments.input!=='object'
+       ||Array.isArray(rpc.params.arguments.input)||Object.keys(rpc.params.arguments).length!==2)
+     throw error('Structured execution phase arguments required',400);
+    const phase=verifyExecutionPhase(r.execution.token,issuerKey(cfg,r.contract.tenantId),r);
+    const session='/v1/sessions/'+r.nativeSessionId;
+    const {data:native}=await workerJSON(r,session+'/status');
+    const journal=observationJournal(r), cursor=BigInt(journal.lastEventId);
+    const events=journal.page(String(cursor>128n?cursor-128n:0n),128).events;
+    const call=matchNativeMcpInvocation(rpc.params?._meta?.runtimeNative,native,events,
+     executionMcpTool,rpc.params.arguments,mcpPrefix);
+    if(!live(r)||!matchesExecutionRound(r.execution,native)||!call)
+     throw error('Execution phase call is outside the active native turn',409);
+    const receiptId=createHash('sha256').update(JSON.stringify([call.roundId,call.toolCallId])).digest('hex');
+    const receiptDir=join(cfg.stateRoot,'workers',r.workerId,'execution-mcp');
+    const receiptFile=join(receiptDir,receiptId+'.json');
+    const intentFile=join(receiptDir,receiptId+'.intent');
+    if(existsSync(receiptFile)){
+     const saved=JSON.parse(readFileSync(receiptFile,'utf8'));
+     if(saved.argumentsSha256!==call.argumentsSha256||jsonHash(saved.response)!==saved.resultSha256)
+      throw error('Native execution receipt does not match invocation',409);
+     event(r,'runtime.tool.response_replayed',{...call,receiptId,resultSha256:saved.resultSha256});
+     return result(saved.response);
+    }
+    const endpoint=new URL(tenant.mcp.url);
+    if(!endpoint.pathname.endsWith('/mcp'))throw error('Runtime execution endpoint unavailable',503);
+    endpoint.pathname=endpoint.pathname.replace(/\/mcp$/,'/execution-mcp');
+    mkdirSync(receiptDir,{recursive:true,mode:0o700});
+    try{writeFileSync(intentFile,call.argumentsSha256,{flag:'wx',mode:0o600,flush:true});}
+    catch(e){if(e.code==='EEXIST')throw error('Native execution outcome requires reconciliation',409);throw e;}
+    const controller=new AbortController();
+    if(!calls.has(r.workerId))calls.set(r.workerId,new Set());
+    calls.get(r.workerId).add(controller);
+    const identity={...call,receiptId,catalogVersion:phase.catalogVersion,fenceToken:phase.fenceToken};
+    event(r,'runtime.tool.dispatching',identity);
+    try{
+     const reply=await fetch(endpoint,{method:'POST',redirect:'error',signal:taskSignal(r.contract,controller),
+      headers:{authorization:'Bearer '+runtimeGrant(r),'content-type':'application/json'},
+      body:JSON.stringify({phaseGrant:r.execution.token,identity,arguments:rpc.params.arguments})});
+     if(!reply.ok){await reply.body?.cancel();throw error('Runtime execution callback rejected',reply.status);}
+     if(!reply.body)throw error('Missing Runtime execution response body',502);
+     const stream=Readable.fromWeb(reply.body);
+     stream.headers={'content-length':reply.headers.get('content-length')??undefined};
+     const response=await body(stream);
+     if(!response||!Array.isArray(response.content)||typeof response.isError!=='boolean')
+      throw error('Runtime execution returned an invalid MCP result',502);
+     const resultSha256=jsonHash(response);
+     writeFileSync(receiptFile+'.tmp',JSON.stringify({argumentsSha256:call.argumentsSha256,resultSha256,response}),
+      {mode:0o600,flush:true});
+     renameSync(receiptFile+'.tmp',receiptFile);
+     const dir=openSync(receiptDir,'r');
+     try{fsyncSync(dir);}finally{closeSync(dir);}
+     event(r,'runtime.tool.response_received',{...identity,resultSha256});
+     const {data:current}=await workerJSON(r,session+'/status');
+     if(!live(r)||phase.expiresAt<=Date.now()||!matchesExecutionRound(r.execution,current))
+      throw error('Native execution receipt lost its turn fence',409);
+     return result(response);
+    }finally{calls.get(r.workerId).delete(controller);}
+   }
+   if(await proxyFrontend(req,res,cfg.frontendHub,r,{save}))return;
    if(req.url==='/mcp'){
     if(!tenant.mcp)throw error('MCP not granted',403);
     if(req.method!=='POST')return send(res,405,{code:'STATELESS_MCP_POST_ONLY'});
@@ -265,7 +360,9 @@ async function broker(r,path){
      return send(res,status,{error:{code,message:'Model service requires administrator action before retry.'}});
     }
     url=profile.baseUrl.replace('{sessionId}',r.contract.sessionId).replace(/\/$/,'')+req.url.slice('/model/v1'.length);headers={'Authorization':'Bearer '+profile.apiKey,'content-type':'application/json'};
-    restrictPlanningModelTools(r.contract,requestBody);
+    if(r.execution&&!r.execution.roundId)await recoverAcceptedExecutionRound(r);
+    restrictPlanningModelTools(r.contract,requestBody,r.execution?.roundId
+     &&r.execution.phase.expiresAt>Date.now()?mcpPrefix+executionMcpTool:undefined);
     if(planning)compactPlanningReadHistory(requestBody,
      existsSync(join(cfg.workerRoot,r.workerId,'workspace',interpretationPlanArtifact.path)));
     applyPublishedModelLimit(requestBody,profile,req.url.endsWith('/responses'));
@@ -311,7 +408,9 @@ async function broker(r,path){
     if(modelProfile)observation=modelReceipt({model:modelProfile.model,request,body:requestBody,requestId,
       secrets:[modelProfile.apiKey,r.apiToken,r.brokerToken],
       reasoning:{...r.analysisTurn,requestedReasoningEffort:modelProfile.requestedReasoningEffort,reasoningEffort:modelProfile.requestedReasoningEffort===undefined?modelProfile.reasoningEffort:modelProfile.reasoningEffort??'off',
-       modelAttemptId:r.contract.modelAttemptId},
+       modelAttemptId:r.contract.modelAttemptId,
+       ...(planning?{executionStage:r.execution?.roundId?'EXECUTION':'PLANNING',
+        ...(r.execution?.roundId?{roundId:r.execution.roundId,catalogVersion:r.execution.phase.catalogVersion}:{})}:{})},
       emit:(type,payload)=>{
        if(type==='model.request.completed'){
         r.permanentModelFailure??=permanentModelFailure(payload);
@@ -548,6 +647,35 @@ const server=http.createServer(async(req,res)=>{
    return send(res,200,r.planCheckpoint);
   }
   if(['cancel','revoke'].includes(parts[3])&&req.method==='POST'){if(r.acceptance)throw error('Runtime validation is already final',409);send(res,202,{workerState:'STOPPING',remoteStopConfirmed:false});void stop(r,parts[3]);return;}
+  if(parts[1]==='sessions'&&parts.length===4&&parts[3]==='execution-start'&&req.method==='POST'){
+   if(!r.contract.executionPhaseSupported||cfg.tenants[r.contract.tenantId].mcp?.authMode!=='native-runtime')
+    throw error('Execution phase unavailable',404);
+   if(!live(r)||!r.nativeSessionId||r.sealProgress||r.delivery||r.acceptance)
+    throw error('Execution checkpoint unavailable',409);
+   if(r.s3Busy||r.executionStartBusy)throw error('Execution transition in progress',409);
+   r.executionStartBusy=true;
+   try{
+    const b=await body(req);
+    if(!b||Object.keys(b).join(',')!=='phaseGrant')throw error('Execution phase grant required');
+    const phase=verifyExecutionPhase(b.phaseGrant,issuerKey(cfg,r.contract.tenantId),r);
+    if(r.execution&&r.execution.token!==b.phaseGrant)throw error('Execution phase is immutable',409);
+    if(r.execution?.roundId)return send(res,200,{status:'EXECUTION_STARTED',roundId:r.execution.roundId});
+    const turn=r.planCheckpoint.receipt.turn, session='/v1/sessions/'+r.nativeSessionId;
+    const key='execute-'+phase.checkpointId;
+    const {data:native}=await workerJSON(r,session+'/status');
+    if(!live(r)||(!r.execution&&(native.status!=='turn_completed'||!matchesSubmittedTurn(turn,native))))
+     throw error('Execution phase does not match the completed planning turn',409);
+    if(!r.execution){
+     checkpoint(r,{execution:{phase,token:b.phaseGrant,workerSessionId:turn.sessionId}});
+     event(r,'native.execution.admitted',{checkpointId:phase.checkpointId,catalogVersion:phase.catalogVersion});
+    }
+    const {data:receipt}=await workerJSON(r,session+'/messages','POST',
+     {text:executionPrompt(phase),continuation:{taskId:turn.taskId,epoch:turn.epoch}},{'idempotency-key':key});
+    if(typeof receipt.taskId!=='string')throw error('Native execution turn receipt rejected',409);
+    recordExecutionRound(r,receipt.taskId);
+    return send(res,202,{status:'EXECUTION_STARTED',roundId:receipt.taskId});
+   }finally{r.executionStartBusy=false;}
+  }
   const planningPreview=r.contract.s3&&isInterpretationPlanning(r.contract)&&parts[3]==='delivery-preview';
   const planningCheckpoint=r.contract.s3&&isInterpretationPlanning(r.contract)
    &&parts[1]==='sessions'&&parts.length===4&&parts[3]==='plan-checkpoint';
@@ -677,7 +805,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(!live(r))throw error('Task lease inactive',403);
   if(parts[3]==='messages'&&req.method==='POST'){
-   if(r.s3Busy&&isInterpretationPlanning(r.contract))throw error('Delivery operation in progress',409);
+   if((r.s3Busy||r.executionStartBusy)&&isInterpretationPlanning(r.contract))throw error('Delivery operation in progress',409);
    if(r.planCheckpoint)throw error('Planning checkpoint requires a Runtime tool receipt',409);
    if(r.contract.deliveryRules||r.contract.analysisDelivery){
     const key=req.headers['idempotency-key'];
@@ -732,7 +860,9 @@ if(cfg.s3?.autoApproveAuthorizedTools){
    const state=(await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status')).data;
    for(const p of state.pendingPermissions??[]){
     if(!live(r))break;
-    const allowed=r.contract.toolPermissions.some(t=>t===p.toolName||t.endsWith('*')&&p.toolName.startsWith(t.slice(0,-1)));
+    const phaseTool=r.execution?.roundId&&r.execution.phase.expiresAt>Date.now()
+     &&p.toolName===(cfg.mcpServerName??'tenant_data')+'__'+executionMcpTool;
+    const allowed=phaseTool||r.contract.toolPermissions.some(t=>t===p.toolName||t.endsWith('*')&&p.toolName.startsWith(t.slice(0,-1)));
     await workerJSON(r,'/v1/permissions/'+p.id+'/respond','POST',{decision:allowed?'approve':'deny',reason:'Frozen Runtime task tool authorization'});
    }
   }catch(e){event(r,'permission.control_error',{status:e.status??503});}finally{r.approvalBusy=false;}})();

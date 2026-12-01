@@ -77,7 +77,7 @@ public final class NativeSiloTaskService {
         boolean workspaceReview=!studio.isEmpty();
         boolean planning=CodingRuntimeContext.isInterpretationPlanning(capabilities);
         boolean sourceOnly=Boolean.TRUE.equals(capabilities.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE));
-        if (planning && (workspaceReview || !Set.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingReasoning.CONTEXT_KEY)
+        if (planning && (workspaceReview || !Set.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingReasoning.CONTEXT_KEY, NativeExecutionCatalog.CONTEXT)
                     .containsAll(capabilities.keySet()) || originalFileIds.size()!=1
                 || !List.of("RESULT").equals(artifactTypes) || !resultSchema.isEmpty()
                 || budget==null || (budget.hasDeadline()
@@ -123,6 +123,7 @@ public final class NativeSiloTaskService {
                     ||!studio.equals(input.getOrDefault("studio",Map.of()))
                     ||sourceOnly!=Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))
                     ||!Objects.equals(capabilities.get("publishedTemplate"),contract.runtimeContext().get("publishedTemplate"))
+                    ||!Objects.equals(capabilities.get(NativeExecutionCatalog.CONTEXT),contract.runtimeContext().get(NativeExecutionCatalog.CONTEXT))
                     ||contract.runtimeContext().containsKey(CodingRuntimeContext.NATIVE_TASK_KIND)
                         &&(!Objects.equals(contract.runtimeContext().get(CodingRuntimeContext.NATIVE_TASK_KIND),capabilities.get(CodingRuntimeContext.NATIVE_TASK_KIND))
                         ||!Objects.equals(contract.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES),capabilities.get(CodingRuntimeContext.DELIVERY_RULES)))

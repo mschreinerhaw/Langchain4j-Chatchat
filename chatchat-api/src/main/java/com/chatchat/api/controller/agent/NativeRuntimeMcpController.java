@@ -142,7 +142,7 @@ public class NativeRuntimeMcpController {
     }
 
     @PostMapping("/execution-mcp/receipt")
-    public Map<String, Object> executionMcpReceipt(@RequestHeader(HttpHeaders.AUTHORIZATION) String auth,
+    public Map<String, Object> executionMcpReceipt(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String auth,
                                                    @RequestBody JsonNode request) {
         return authorized(auth, contract -> nativeExecutionCatalog.recoverCompleted(contract, request)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,

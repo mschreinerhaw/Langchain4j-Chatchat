@@ -102,6 +102,19 @@ public class CapabilityAccessService {
         if (!Set.of("PUBLISHED", "DEPRECATED").contains(manifest.status())) return false;
         String name = text(manifest.provider().get("toolName"));
         String service = text(manifest.provider().get("serverId"));
+        return allowedRegisteredTool(scope, agent, name, service);
+    }
+
+    /** Revalidate a tool already selected from the formal task's published inventory. */
+    public boolean allowedRegisteredTool(Scope scope, String name) {
+        var metadata = tools.getToolMetadata(name);
+        if (metadata == null || metadata.getMetadata() == null) return false;
+        String service = text(metadata.getMetadata().get("serviceId"));
+        if (service == null || service.isBlank()) return false;
+        return allowedRegisteredTool(scope, agent(scope), name, service);
+    }
+
+    private boolean allowedRegisteredTool(Scope scope, SkillDefinition agent, String name, String service) {
         ToolMetadata metadata = tools.getToolMetadata(name);
         if (metadata == null || !metadata.isAgentCompatible()) return false;
         if (metadata.getVisibleTenantIds() != null && !metadata.getVisibleTenantIds().isEmpty()

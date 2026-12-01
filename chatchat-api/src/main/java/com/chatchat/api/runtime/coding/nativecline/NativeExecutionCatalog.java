@@ -4,7 +4,7 @@ import com.chatchat.agents.runtime.coding.DurableCodingTaskService;
 import com.chatchat.agents.runtime.tool.ToolRuntimeRequest;
 import com.chatchat.agents.runtime.tool.ToolRuntimeService;
 import com.chatchat.agents.tool.ToolRegistry;
-import com.chatchat.api.service.AgentTemplateToolPolicy;
+import com.chatchat.api.service.CapabilityAccessService;
 import com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata;
 import com.chatchat.chat.task.core.AgentTaskLatestRepository;
 import com.chatchat.chat.task.core.AgentExecutionState;
@@ -32,7 +32,7 @@ public class NativeExecutionCatalog {
     static final String PHASE = "native-s3:execution-phase";
     private static final String CATALOG_MODE = "AUTHORIZED_CATALOG";
     private final ToolRegistry registry;
-    private final AgentTemplateToolPolicy policy;
+    private final CapabilityAccessService policy;
     private final ToolRuntimeService runtime;
     private final DurableCodingTaskService tasks;
     private final NativeS3Evidence evidence;
@@ -40,7 +40,7 @@ public class NativeExecutionCatalog {
     private final NativeS3Settings settings;
     private final AgentTaskLatestRepository businessTasks;
 
-    public NativeExecutionCatalog(ToolRegistry registry, AgentTemplateToolPolicy policy, ToolRuntimeService runtime,
+    public NativeExecutionCatalog(ToolRegistry registry, CapabilityAccessService policy, ToolRuntimeService runtime,
                                   DurableCodingTaskService tasks, NativeS3Evidence evidence, ObjectMapper json,
                                   NativeS3Settings settings, AgentTaskLatestRepository businessTasks) {
         this.registry = registry;
@@ -77,9 +77,10 @@ public class NativeExecutionCatalog {
             log.info("Native execution catalog unavailable runId={} reason=NO_PUBLISHED_CATALOG_TOOLS", scope.runId());
             return Map.of();
         }
-        var allowed = policy.allowed(scope.tenantId(), scope.userId(), agentId, candidates);
+        var catalogScope = new CapabilityAccessService.Scope(scope.tenantId(), scope.userId(), agentId);
         var tools = new LinkedHashMap<String, String>();
-        candidates.stream().filter(allowed::contains).forEach(name -> tools.put(name, Long.toString(registry.getToolRevision(name))));
+        candidates.stream().filter(name -> policy.allowedRegisteredTool(catalogScope, name))
+            .forEach(name -> tools.put(name, Long.toString(registry.getToolRevision(name))));
         if (tools.isEmpty() || tools.size() > 64) {
             log.info("Native execution catalog unavailable runId={} reason=NO_BOUNDED_AUTHORIZED_TOOLS candidates={} allowed={}",
                 scope.runId(), candidates.size(), tools.size());
@@ -169,7 +170,8 @@ public class NativeExecutionCatalog {
     private boolean authorized(CodingTaskContract task, JsonNode catalog, String name, ToolMetadata metadata) {
         return catalog.path("tools").has(name) && catalogTool(metadata)
             && catalog.path("tools").path(name).asLong(-1) == registry.getToolRevision(name)
-            && policy.allowed(task.scope().tenantId(), task.scope().userId(), catalog.path("agentId").asText(), Set.of(name)).contains(name);
+            && policy.allowedRegisteredTool(new CapabilityAccessService.Scope(task.scope().tenantId(),
+                task.scope().userId(), catalog.path("agentId").asText()), name);
     }
 
     private boolean activeBusinessTask(KernelDataScope scope, String businessTask, String agent) {

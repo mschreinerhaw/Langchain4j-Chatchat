@@ -41,6 +41,8 @@ public class NativeExecutionCatalog {
     private final ObjectMapper json;
     private final NativeS3Settings settings;
     private final AgentTaskLatestRepository businessTasks;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NativeMcpTemporalDispatch temporalDispatch;
 
     public NativeExecutionCatalog(ToolRegistry registry, CapabilityAccessService policy, ToolRuntimeService runtime,
                                   DurableCodingTaskService tasks, NativeS3Evidence evidence, ObjectMapper json,
@@ -110,12 +112,22 @@ public class NativeExecutionCatalog {
     static final class PublishedExecutionUnavailable extends IllegalStateException { }
 
     public Map<String, Object> call(CodingTaskContract task, JsonNode request) {
+        return call(task, request, true);
+    }
+
+    Map<String, Object> executeFromActivity(CodingTaskContract task, JsonNode request) {
+        if (!"execute".equals(request.at("/arguments/operation").asText()))
+            throw new SecurityException("Only a published template execution can be dispatched");
+        return call(task, request, false);
+    }
+
+    private Map<String, Object> call(CodingTaskContract task, JsonNode request, boolean schedule) {
         var phase = tasks.privateState(task.scope(), task.taskId(), PHASE);
         var binding = tasks.privateState(task.scope(), task.taskId(), "native-s3:binding");
         var lease = tasks.ownership(task.scope(), task.taskId());
         var caller = request.path("identity");
         var catalog = json.valueToTree(task.runtimeContext().get(CONTEXT));
-        if (phase == null || binding == null || !request.path("phaseGrant").isTextual()
+        if (phase == null || binding == null || lease == null || !request.path("phaseGrant").isTextual()
                 || !activeBusinessTask(task.scope(), catalog.path("businessTaskId").asText(), catalog.path("agentId").asText())
                 || !java.security.MessageDigest.isEqual(request.path("phaseGrant").asText().getBytes(java.nio.charset.StandardCharsets.US_ASCII),
                     phase.path("grant").asText().getBytes(java.nio.charset.StandardCharsets.US_ASCII))
@@ -132,6 +144,9 @@ public class NativeExecutionCatalog {
         var round = caller.path("roundId");
         if (!round.isTextual() || round.equals(phase.path("planningRoundId")))
             throw new SecurityException("Native execution round is invalid");
+        if (!evidence.hash(List.of(round.asText(), caller.path("toolCallId").asText()))
+                .equals(caller.path("receiptId").asText()))
+            throw new SecurityException("Native tool receipt does not match the original invocation");
         if (phase.hasNonNull("roundId") && !round.equals(phase.path("roundId")))
             throw new SecurityException("Native execution round differs");
         if (!phase.hasNonNull("roundId")) {
@@ -143,7 +158,7 @@ public class NativeExecutionCatalog {
         }
         var args = request.path("arguments");
         var input = args.path("input");
-        if ("execute".equals(args.path("operation").asText())) return executePublished(task, catalog, caller, input);
+        if ("execute".equals(args.path("operation").asText())) return executePublished(task, catalog, caller, input, request, schedule);
         if (!"discover".equals(args.path("operation").asText()))
             return result("INVALID_OPERATION", Map.of(), true);
         if (input.isEmpty()) {
@@ -190,7 +205,8 @@ public class NativeExecutionCatalog {
             "sha256", digest, "catalogReceiptId", requestId, "catalogReceiptRef", record), false);
     }
 
-    private Map<String, Object> executePublished(CodingTaskContract task, JsonNode catalog, JsonNode caller, JsonNode input) {
+    private Map<String, Object> executePublished(CodingTaskContract task, JsonNode catalog, JsonNode caller, JsonNode input,
+            JsonNode request, boolean schedule) {
         if (input.size() != 3 || !input.path("tool").isTextual() || !input.path("releaseId").isTextual()
                 || !input.path("parameters").isObject())
             return result("PUBLISHED_TEMPLATE_ARGUMENTS_REQUIRED", Map.of(), true);
@@ -207,6 +223,7 @@ public class NativeExecutionCatalog {
             if (EXPECTED_RELEASE.equals(name) || !schema.path("properties").has(name))
                 return result("INVALID_TEMPLATE_PARAMETERS", Map.of(), true);
         }
+        if (schedule && temporalDispatch != null) return temporalDispatch.submit(task, request);
         var parameters = json.convertValue(values, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
         parameters.put(EXPECTED_RELEASE, release);
         String invocation = caller.path("receiptId").asText();

@@ -55,11 +55,21 @@ public class NativeTemporalConfiguration {
             public NativeAnalysisResult stop(NativeAnalysisReference r,String reason){verify(r);return result(r,adapter.stopManaged(scope(r),r.taskId(),reason));}
         };
     }
+    @Bean NativeMcpTemporalDispatch nativeMcpTemporalDispatch(@Qualifier("nativeAnalysisClient") WorkflowClient client,
+            NativeTemporalProperties p, com.chatchat.agents.runtime.coding.DurableCodingTaskService tasks,
+            NativeS3Evidence evidence, com.chatchat.api.runtime.coding.CodingInvocationContext identity,
+            com.chatchat.enterprise.service.EnterpriseAdminService enterprise, com.fasterxml.jackson.databind.ObjectMapper json) {
+        return new NativeMcpTemporalDispatch(client, p, tasks, evidence, identity, enterprise, json);
+    }
     @Bean @ConditionalOnProperty(prefix="chatchat.runtime.coding.temporal",name="worker-enabled",havingValue="true")
-    NativeWorkerLifecycle nativeAnalysisWorker(@Qualifier("nativeAnalysisClient")WorkflowClient client,NativeAnalysisPort port,NativeTemporalProperties p,NativeS3Settings settings){return new NativeWorkerLifecycle(client,port,p,settings);}
+    NativeWorkerLifecycle nativeAnalysisWorker(@Qualifier("nativeAnalysisClient")WorkflowClient client,NativeAnalysisPort port,
+            NativeTemporalProperties p,NativeS3Settings settings,NativeMcpTemporalDispatch dispatch,NativeExecutionCatalog catalog){
+        return new NativeWorkerLifecycle(client,port,p,settings,dispatch.activity(catalog));
+    }
     static final class NativeWorkerLifecycle implements SmartLifecycle {
         private final WorkerFactory factory;private final Worker worker;private final NativeS3Settings settings;private volatile boolean running;
-        NativeWorkerLifecycle(WorkflowClient client,NativeAnalysisPort port,NativeTemporalProperties p,NativeS3Settings settings){
+        NativeWorkerLifecycle(WorkflowClient client,NativeAnalysisPort port,NativeTemporalProperties p,NativeS3Settings settings,
+                NativeMcpWorkflow.Dispatch dispatch){
             this.settings=settings;factory=WorkerFactory.newInstance(client);worker=factory.newWorker(p.getTaskQueue(),WorkerOptions.newBuilder().setMaxConcurrentActivityExecutionSize(p.getMaxConcurrentTasks()).setMaxConcurrentWorkflowTaskExecutionSize(8).build());
             var activity=new NativeAnalysisActivityImpl(port,client);
             worker.registerWorkflowImplementationTypes(AnalysisTaskWorkflowImpl.class);worker.registerActivitiesImplementations(activity);
@@ -68,6 +78,10 @@ public class NativeTemporalConfiguration {
             // analysis worker is suspended by the Native health check.
             var control=factory.newWorker(p.getTaskQueue()+".control",WorkerOptions.newBuilder().setMaxConcurrentActivityExecutionSize(1).build());
             control.registerActivitiesImplementations(activity);
+            var mcp=factory.newWorker(NativeMcpTemporalDispatch.queue(p), WorkerOptions.newBuilder()
+                .setMaxConcurrentActivityExecutionSize(p.getMaxConcurrentTasks()).build());
+            mcp.registerWorkflowImplementationTypes(NativeMcpWorkflow.Implementation.class);
+            mcp.registerActivitiesImplementations(dispatch);
         }
         public void start(){factory.start();running=true;}public void stop(){running=false;factory.suspendPolling();factory.shutdown();}public boolean isRunning(){return running;}
         @Scheduled(initialDelay=5000,fixedDelay=5000)public void localNodeHealth(){if(!running)return;try{settings.client(settings.nodeId()).requireNativeIdentity();worker.resumePolling();}catch(RuntimeException offline){worker.suspendPolling();}}

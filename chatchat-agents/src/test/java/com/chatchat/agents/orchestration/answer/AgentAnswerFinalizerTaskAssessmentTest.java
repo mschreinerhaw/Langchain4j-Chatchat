@@ -1,15 +1,10 @@
 package com.chatchat.agents.orchestration.answer;
 
-import com.chatchat.agents.evidence.answer.AnswerAssemblyMode;
 
 import com.chatchat.agents.orchestration.AgentOrchestrator;
 
 import com.chatchat.agents.orchestration.answer.AgentAnswerFinalizer;
-import com.chatchat.agents.orchestration.answer.AnswerDecisionEngine;
-import com.chatchat.agents.orchestration.planning.validation.AgentRuntimeGuard;
 
-import com.chatchat.agents.runtime.answer.AgentAnswerReview;
-import com.chatchat.agents.runtime.answer.AgentAnswerReviewer;
 import com.chatchat.common.interaction.InteractionToolTrace;
 import org.junit.jupiter.api.Test;
 
@@ -21,171 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class AgentAnswerFinalizerTaskAssessmentTest {
     @Test
-    void nativeModelReportHasExecutionProvenanceWithoutClaimScoringOrReviewGate() {
-        AgentAnswerReviewer reviewer = (model, query, prompt, observations, answer) ->
-            { throw new AssertionError("Native report cannot be sent to a reviewer"); };
-        var finalizer = new AgentAnswerFinalizer(reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt"));
-        String report = "# Report\n\nThe model selected its own interpretation of all available evidence.";
-        var metadata = new LinkedHashMap<String,Object>();
-        metadata.put("modelNativeHarnessActive", true);
-        metadata.put("harnessStopReason", "MODEL_COMPLETED");
-        metadata.put("analysisReportGenerationMode", "MODEL_NATIVE_HARNESS");
-        metadata.put("analysisReportContract", Map.of("reportType", "MODEL_REPORT", "renderedText", report));
-        metadata.put("claimCoverageStatus", "FAIL");
-        metadata.put("answerClaimAuditPassed", false);
-        var continuationTrace = InteractionToolTrace.builder().toolName("registered_read").success(true).output("{}").build();
-        metadata.put("harnessToolTraces", List.of(new com.fasterxml.jackson.databind.ObjectMapper().convertValue(continuationTrace, Map.class)));
-        var result = finalizer.finishReviewedAnswer(null, "Analyze", null, List.of(), metadata,
-            List.of("Available source records"), report, () -> false, "final_answer");
-        assertThat(result.answer()).isEqualTo(report);
-        assertThat(result.toolTraces()).containsExactly(continuationTrace);
-        assertThat(result.metadata()).containsEntry("toolTraceCount", 1);
-        assertThat(result.metadata()).containsEntry("answerClaimAuditSkipped", true)
-            .containsEntry("executionStatus", "COMPLETED")
-            .containsEntry("reportQualityAuthority", "USER")
-            .doesNotContainKeys("claimCoverage", "claimCoverageStatus", "answerClaimAuditPassed");
-        assertThat(((Map<?,?>)result.metadata().get("answerEvidenceAudit")).containsKey("claimCoverage")).isFalse();
-    }
-
-    @Test
-    void reviewerCannotReplaceASelectedBusinessResult() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(
-                AgentAnswerReview.REVISED,
-                "## 无法直接完成设计\n\n请补充数据库版本。",
-                "Missing optional context"
-            );
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("protectedCandidateAnswer", true);
-        metadata.put("answerOrigin", "planner_generated_recovered");
-        metadata.put("answerLifecycleStatus", "SELECTED");
-        String design = """
-            # 客户信息表设计
-
-            | 字段 | 类型 |
-            |---|---|
-            | cust_id | BIGINT |
-            """;
-
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
-            "设计客户信息表",
-            null,
-            List.of(),
-            metadata,
-            List.of(),
-            design,
-            () -> false,
-            "final_answer"
-        );
-
-        assertThat(result.answer())
-            .contains("# 客户信息表设计")
-            .contains("cust_id")
-            .doesNotContain("无法直接完成设计");
-        assertThat(result.metadata())
-            .containsEntry("answerDecision", AnswerDecisionEngine.NO_REWRITE)
-            .containsEntry("answerDecisionReason", "protected_business_result_retained")
-            .containsEntry("answerReviewAuthority", "diagnostic_only")
-            .containsEntry("answerReviewRewriteApplied", false);
-    }
-
-    @Test
-    void appliesReviewerModelReanalysisWhenRuntimeProvidesCompleteEvidenceContext() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) -> {
-            assertThat(observations).anyMatch(item -> item.contains("model_analysis_repair_v1"));
-            assertThat(observations).anyMatch(item -> item.contains("returned_record_42"));
-            return new AgentAnswerReview(
-                AgentAnswerReview.REVISED,
-                "## Revised analysis\n\nThe returned record is 42; no broader conclusion is asserted.",
-                "Unsupported candidate claims were removed."
-            );
-        };
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("modelEvidenceReviewRewriteAllowed", true);
-        metadata.put("modelAnalysisReviewContext", "Executed plan attempts: returned_record_42");
-
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
-            "Analyze the result",
-            null,
-            List.of(),
-            metadata,
-            List.of("initial observation"),
-            "The object is completely compliant based on its conventional name.",
-            () -> false,
-            "attempts_exhausted"
-        );
-
-        assertThat(result.answer())
-            .contains("The returned record is 42")
-            .doesNotContain("completely compliant");
-        assertThat(result.metadata())
-            .containsEntry("answerDecision", AnswerDecisionEngine.REVIEWER_REWRITE)
-            .containsEntry("answerDecisionReason", "model_reanalyzed_complete_executed_evidence")
-            .containsEntry("answerReviewAuthority", "evidence_analysis_repair")
-            .containsEntry("answerReviewRewriteApplied", true)
-            .containsEntry("modelAnalysisReviewContextApplied", true)
-            .doesNotContainKey("modelAnalysisReviewContext");
-    }
-
-    @Test
-    void publishesGovernedAnalysisWithoutCallingRuntimeReviewer() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            { throw new AssertionError("Runtime reviewer must not be called for an analysis report"); };
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("analysisReportContract", Map.of(
-            "reportType", "MODEL_REPORT",
-            "renderedText", "## Original report\n\nThe customer is always an aggressive trader."
-        ));
-        metadata.put("analysisDriverReturnedDatasetCount", 1);
-        metadata.put("modelEvidenceReviewRewriteAllowed", true);
-        metadata.put("modelAnalysisReviewContext", "One observed trading day with returned records.");
-
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
-            "Analyze trading preference",
-            null,
-            List.of(),
-            metadata,
-            List.of("one-day records"),
-            "## Original report\n\nThe customer is always an aggressive trader.",
-            () -> false,
-            "final_answer"
-        );
-
-        assertThat(result.answer()).isEqualTo(
-            "## Original report\n\nThe customer is always an aggressive trader.");
-        assertThat(result.metadata())
-            .containsEntry("answerDecision", AnswerDecisionEngine.NO_REWRITE)
-            .containsEntry("answerReviewAuthority", "none")
-            .containsEntry("answerReviewSkipped", true)
-            .containsEntry("answerReviewSkippedReason", "analysis_model_owns_report")
-            .doesNotContainKeys("modelAnalysisReviewContext", "modelEvidenceReviewRewriteAllowed",
-                "governedAnalysisPublicationRepairApplied");
-    }
-
-    @Test
     void attachesPublicAssessmentContractToFinalExecutionMetadata() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("interpretationPlanEvidenceHistory", List.of(Map.of(
             "sufficient", false,
@@ -214,10 +46,7 @@ class AgentAnswerFinalizerTaskAssessmentTest {
 
     @Test
     void blocksInsufficientEvidenceRefusalWhenMcpReturnedQueryRows() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            null,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("oracle_tablespace_query")
             .success(true)
@@ -254,10 +83,7 @@ class AgentAnswerFinalizerTaskAssessmentTest {
 
     @Test
     void preservesSubstantiveMultiSectionAnalysisWhenItAlsoDeclaresEvidenceGaps() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            null,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_runtime_registered_analysis_tool")
             .success(true)
@@ -312,10 +138,7 @@ class AgentAnswerFinalizerTaskAssessmentTest {
 
     @Test
     void malformedToolResultPreservesCandidateAnalysisWithExplicitLimitations() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            null,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace malformed = InteractionToolTrace.builder()
             .toolName("mcp_dynamic_web_search")
             .success(true)
@@ -346,12 +169,7 @@ class AgentAnswerFinalizerTaskAssessmentTest {
 
     @Test
     void finalizerEnforcesNonExecutedDisclosureForRequestedDdlDraft() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
 
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("artifactContract", Map.of(
@@ -363,10 +181,9 @@ class AgentAnswerFinalizerTaskAssessmentTest {
             "assumptions", List.of("字段设计需要人工复核"),
             "disclosure", "> 制品状态：以下内容是未执行的 DDL 草稿，仅供人工审核。"
         ));
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "请根据标准字段设计一份建表 DDL 草稿",
-            null,
+
             List.of(),
             metadata,
             List.of(),

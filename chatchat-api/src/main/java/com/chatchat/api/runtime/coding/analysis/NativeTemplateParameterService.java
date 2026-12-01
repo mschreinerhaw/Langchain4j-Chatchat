@@ -90,6 +90,10 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
         var ownerScope = new KernelDataScope(scope.tenantId(), scope.userId(), scope.requestId(),
             scope.conversationId(), scope.runId(), scope.environment(), Map.of());
         return identity.as(ownerScope, Set.of(READ, SUBMIT, STOP), () -> {
+            if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
+                throw new java.util.concurrent.CancellationException("Native proposal cancelled");
+            if (coding.hasActivePlanningCheckpoint(ownerScope))
+                throw new ClineTemplateParameterPort.ContinuationRequiredException();
             try {
                 boolean parameters = PARAMETER_SKILL.equals(skillName);
                 byte[] descriptors = json.writeValueAsBytes(inputData);

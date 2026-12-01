@@ -64,6 +64,20 @@ class NativeDiscoveryReviewTest {
     }
 
     @Test
+    void surfacesMissingReceiptContinuationWithoutAdmittingTemplates() {
+        when(cline.propose(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+            any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
+            eq(cancelled))).thenThrow(new ClineTemplateParameterPort.ContinuationRequiredException());
+
+        assertThat(review(false).metadata())
+            .containsEntry("candidateSelectionErrorCode", "CLINE_TOOL_RECEIPT_CONTINUATION_REQUIRED")
+            .containsEntry("selectedTemplateIds", List.of())
+            .containsEntry("mcpDiscoverySucceeded", true)
+            .doesNotContainKey("parameterProtocols");
+        verifyNoInteractions(legacyModel);
+    }
+
+    @Test
     void doesNotSendAnIncompleteCatalogToCline() {
         assertThat(review(true).satisfied()).isFalse();
         verifyNoInteractions(cline, legacyModel);

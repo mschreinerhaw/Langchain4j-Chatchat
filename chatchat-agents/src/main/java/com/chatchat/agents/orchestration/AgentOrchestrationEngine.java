@@ -3586,6 +3586,11 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                     "mcpDiscoverySucceeded", true));
         } catch (java.util.concurrent.CancellationException cancelledTask) {
             throw cancelledTask;
+        } catch (ClineTemplateParameterPort.ContinuationRequiredException continuationRequired) {
+            return InterpretationPlanRuntime.StepReview.accepted(continuationRequired.getMessage(), Map.of(
+                "candidateSelectionErrorCode", "CLINE_TOOL_RECEIPT_CONTINUATION_REQUIRED",
+                "candidateSelectionError", continuationRequired.getMessage(),
+                "selectedTemplateIds", List.of(), "mcpDiscoverySucceeded", true));
         } catch (ClineTemplateParameterPort.EvidencePublicationException unavailable) {
             return InterpretationPlanRuntime.StepReview.accepted("Native proposal evidence publication failed.", Map.of(
                 "candidateSelectionErrorCode", "EVIDENCE_COMMIT_FAILED",

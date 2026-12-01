@@ -20,6 +20,22 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeTemplateParameterServiceTest {
+    @Test void activePlanningCheckpointPreventsASecondNativeTask() {
+        var coding = mock(NativeCodingTasks.class);
+        var assets = mock(UserAssetService.class);
+        var service = new NativeTemplateParameterService(coding, assets, new CodingInvocationContext(), new ObjectMapper(), "");
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        when(coding.hasActivePlanningCheckpoint(scope)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.propose(scope, "model", 7, "Read published data.",
+            List.of(Map.of("templateId", "published")), Selection.MATCHING_CANDIDATES, () -> false))
+            .isInstanceOf(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.ContinuationRequiredException.class);
+
+        verify(coding).hasActivePlanningCheckpoint(scope);
+        verifyNoMoreInteractions(coding);
+        verifyNoInteractions(assets);
+    }
+
     @Test void handsClineTheOriginalQuestionSeparatelyFromLongTemplateDescriptors() throws Exception {
         var coding = mock(NativeCodingTasks.class);
         var assets = mock(UserAssetService.class);

@@ -25,6 +25,9 @@ public final class NativeCodingTasks {
     private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.validation-baseline:false}")
     private boolean validationBaseline;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.stage-checkpoint:false}")
+    private boolean stagePlanCheckpoint;
+    private static final String PLANNING_REQUEST = "interpretation-plan-enhancement-v1";
     private final NativeSiloTaskService capture;
     private final NativeS3CodingAdapter adapter;
     private final NativeS3Settings settings;
@@ -84,7 +87,7 @@ public final class NativeCodingTasks {
         identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
         if (!adapter.activeIdentity(scope)) throw new SecurityException("Runtime identity is unavailable or expired");
         settings.profile(model);
-        String task = taskIdentity(scope, "interpretation-plan-enhancement-v1");
+        String task = taskIdentity(scope, PLANNING_REQUEST);
         var input = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CONTEXT, task, scope.runId(),
             "native-plan-context:" + task, "planning-context.json", "application/json", context);
         var budget = new CodingTaskContract.Budget("native-budget:" + task, deadline,
@@ -229,6 +232,19 @@ public final class NativeCodingTasks {
                 ||!outcome.status().terminal()&&outcome.executionControl().stopReason()==null
                 ||NativeBasicReport.eligible(outcome));
     }
+    public boolean hasActivePlanningCheckpoint(KernelDataScope scope) {
+        if (!stagePlanCheckpoint) return false;
+        String planningId = capture.existingTaskIdentity(scope, taskId(scope, PLANNING_REQUEST));
+        if (planningId == null) return false;
+        try {
+            var outcome = adapter.get(scope, planningId);
+            return !outcome.status().terminal() && planCheckpoint(scope, planningId) != null;
+        } catch (CodingContractException absent) {
+            if (absent.error().code() == CodingErrorCode.NOT_FOUND) return false;
+            throw absent;
+        }
+    }
+
     void awaitPlanCheckpoint(KernelDataScope scope,String task,BooleanSupplier cancelled){
         var budget=tasks.contract(scope,task).budget();
         while(!cancelled.getAsBoolean()&&!Thread.currentThread().isInterrupted()){

@@ -15,6 +15,12 @@ public interface ClineTemplateParameterPort {
         }
     }
 
+    final class ContinuationRequiredException extends RuntimeException {
+        public ContinuationRequiredException() {
+            super("The active Cline planning session must receive the Runtime tool receipt");
+        }
+    }
+
     boolean enabledFor(String agentId);
 
     List<Map<String, Object>> propose(KernelDataScope scope, String modelName, int discoveryStepId,

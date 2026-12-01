@@ -276,10 +276,14 @@ public final class NativeSiloTaskService {
     public String taskIdentity(com.chatchat.common.kernel.KernelDataScope scope,String legacy,String preferred){
         identity.require(scope,CodingTaskAccess.Action.READ);
         String key="native-dispatch-identity:"+legacy;
-        var saved=evidence.readExecutionCheckpoint(scope,key);if(saved.isPresent())return saved.get();
+        String saved=existingTaskIdentity(scope,legacy);if(saved!=null)return saved;
         String selected=evidence.readExecutionCheckpoint(scope,contractKey(legacy)).isPresent()?legacy:preferred;
         evidence.compareAndSetExecutionCheckpoint(scope,key,null,selected);
         return evidence.readExecutionCheckpoint(scope,key).orElseThrow();
+    }
+    String existingTaskIdentity(KernelDataScope scope,String legacy){
+        identity.require(scope,CodingTaskAccess.Action.READ);
+        return evidence.readExecutionCheckpoint(scope,"native-dispatch-identity:"+legacy).orElse(null);
     }
     public List<SiloCodingWorkspaceService.InputCapability> inputCapabilities(CodingTaskContract contract){
         requireAuthorized(contract);var state=workspace.get(contract.scope(),contract.taskId());

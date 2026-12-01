@@ -1,7 +1,7 @@
 package com.chatchat.agents.orchestration;
 
 import com.chatchat.agents.orchestration.evidence.EvidenceTrustEvaluator;
-import com.chatchat.agents.runtime.answer.DefaultAgentAnswerReviewer;
+import com.chatchat.agents.orchestration.model.AgentChatModelResolver;
 import com.chatchat.agents.runtime.config.AgentRuntimeProperties;
 import com.chatchat.agents.runtime.observation.AgentObservation;
 import com.chatchat.agents.runtime.observation.DefaultAgentObservationPipeline;
@@ -211,11 +211,11 @@ class RuntimeOsBusinessAnalysisGoldenTest {
         ToolRegistry registry = mock(ToolRegistry.class);
         ObjectMapper mapper = new ObjectMapper();
         AgentRuntimeProperties runtime = new AgentRuntimeProperties();
-        return new AgentOrchestrator(model, registry,
+        ModelsConfig models = new ModelsConfig();
+        return new AgentOrchestrator(new AgentChatModelResolver(model, models), registry,
             new ToolRuntimeService(registry, mapper, toolRuntimeProperties(), List.of(), List.of()),
-            mapper, new ModelsConfig(), new EvidenceTrustEvaluator(), runStore,
-            new DefaultAgentObservationPipeline(), new DefaultAgentAnswerReviewer(mapper),
-            null, runtime);
+            mapper, models, new EvidenceTrustEvaluator(), runStore,
+            new DefaultAgentObservationPipeline(), null, runtime);
     }
 
     private InterpretationPlanRuntime.ExecutionResult execution(

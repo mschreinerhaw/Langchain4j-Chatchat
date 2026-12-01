@@ -26,7 +26,7 @@ import com.chatchat.agents.runtime.observation.AgentObservation;
 import com.chatchat.agents.runtime.AgentRunRequest;
 import com.chatchat.agents.runtime.AgentRunResult;
 import com.chatchat.agents.runtime.run.AgentRunStatus;
-import com.chatchat.agents.runtime.answer.DefaultAgentAnswerReviewer;
+import com.chatchat.agents.orchestration.model.AgentChatModelResolver;
 import com.chatchat.agents.runtime.observation.DefaultAgentObservationPipeline;
 import com.chatchat.agents.runtime.store.InMemoryAgentRunStore;
 import com.chatchat.agents.runtime.analysis.AnalysisEvidenceSpillStore;
@@ -432,12 +432,12 @@ class AgentOrchestratorTest {
             }
         };
         ToolRegistry registry = mock(ToolRegistry.class);
+        ModelsConfig models = new ModelsConfig();
         AgentOrchestrator orchestrator = new AgentOrchestrator(
-            model, registry,
+            new AgentChatModelResolver(model, models), registry,
             new ToolRuntimeService(registry, mapper, toolRuntimeProperties(), List.of(), List.of()),
-            mapper, new ModelsConfig(), new EvidenceTrustEvaluator(), runStore,
-            new DefaultAgentObservationPipeline(), new DefaultAgentAnswerReviewer(mapper),
-            null, new AgentRuntimeProperties());
+            mapper, models, new EvidenceTrustEvaluator(), runStore,
+            new DefaultAgentObservationPipeline(), null, new AgentRuntimeProperties());
         Map<String, Object> metadata = new LinkedHashMap<>(Map.of("agentRunId", "recovered-run"));
 
         stubUnified(model);

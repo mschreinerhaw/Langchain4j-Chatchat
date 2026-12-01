@@ -54,7 +54,9 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
                 || request.model() == null || request.model().isBlank()) {
             return new Result("AUTHENTICATED_SCOPE_REQUIRED", null, null, null, 0, 0);
         }
-        byte[] input = readableContext(request.context().toString()).getBytes(StandardCharsets.UTF_8);
+        var frozen = (com.fasterxml.jackson.databind.node.ObjectNode)request.context().deepCopy();
+        frozen.put("clineOwnsExecution", stagePlanCheckpoint);
+        byte[] input = readableContext(frozen.toString()).getBytes(StandardCharsets.UTF_8);
         if (input.length > 256 * 1024) return new Result("CONTEXT_TOO_LARGE", null, null, null, 0, 0);
         if (!request.deadline().isAfter(Instant.now())) return new Result("DEADLINE_EXCEEDED", null, null, null, 0, 0);
         return identity.as(scope, EnumSet.of(CodingTaskAccess.Action.READ, CodingTaskAccess.Action.SUBMIT,

@@ -188,7 +188,7 @@ public class AgentPlanner implements AgentPlanningPort {
         long elapsedMs = System.currentTimeMillis() - startedAt;
         if (result == null) return planningFailure(validation, "NATIVE_UNAVAILABLE", null, elapsedMs);
         if (result.planJson() == null) return planningFailure(validation, result.status(), result, elapsedMs);
-        var decision = parseDecision(result.planJson(), validation);
+        var decision = parseDecision(result.planJson(), validation, result.retainsExecutionSession());
         if (decision == null) return planningFailure(validation, "PLAN_REJECTED", result, elapsedMs);
         return withEnhancementAudit(decision, plannerPlanInvalid(decision) ? "PLAN_REJECTED" : "PLAN_ACCEPTED",
             result, elapsedMs);
@@ -215,7 +215,7 @@ public class AgentPlanner implements AgentPlanningPort {
             available, context.path("query").asText(), Map.of(), caps,
             objectMapper.convertValue(context.path("workflow"), Object.class), null,
             objectMapper.convertValue(context.path("optionalTools"), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {}));
-        var plan = parseDecision(candidate, validation);
+        var plan = parseDecision(candidate, validation, context.path("clineOwnsExecution").asBoolean());
         if (plan == null) return PlanValidationFeedback.rejected(true, List.of(
             new PlanValidationFeedback.Issue("INVALID_JSON", "$", "Expected a valid InterpretationPlan JSON object.")));
         if (!plannerPlanInvalid(plan)) return PlanValidationFeedback.passed();
@@ -395,13 +395,17 @@ public class AgentPlanner implements AgentPlanningPort {
         return promptBuilder.describeTools(availableTools, runtimeAttributes);
     }
     AgentDecision parseDecision(String raw, PlannerValidationContext validationContext) {
+        return parseDecision(raw, validationContext, false);
+    }
+
+    private AgentDecision parseDecision(String raw, PlannerValidationContext validationContext, boolean clineOwnsExecution) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
         try {
             PlannerEnvelopeDto envelope = envelopeParser.parse(raw);
             Map<String, Object> payload = objectMapper.convertValue(envelope.planningPayload(), Map.class);
-            AgentDecision interpretationPlanDecision = parseInterpretationPlanDecision(payload, validationContext);
+            AgentDecision interpretationPlanDecision = parseInterpretationPlanDecision(payload, validationContext, clineOwnsExecution);
             if (interpretationPlanDecision != null) {
                 return attachCandidateAnswer(interpretationPlanDecision, envelope.candidateAnswer());
             }
@@ -452,6 +456,11 @@ public class AgentPlanner implements AgentPlanningPort {
 
     AgentDecision parseInterpretationPlanDecision(Map<String, Object> payload,
                                                          PlannerValidationContext validationContext) {
+        return parseInterpretationPlanDecision(payload, validationContext, false);
+    }
+
+    private AgentDecision parseInterpretationPlanDecision(Map<String, Object> payload,
+            PlannerValidationContext validationContext, boolean clineOwnsExecution) {
         if (payload == null || !payload.containsKey("plan") || !payload.containsKey("intent")) {
             return null;
         }
@@ -468,13 +477,14 @@ public class AgentPlanner implements AgentPlanningPort {
             interpretationPlan,
             validationContext == null ? null : validationContext.agentWorkflow());
         InterpretationPlan sourcePlan = interpretationPlan;
-        InterpretationPlanOptimizer planOptimizer = new InterpretationPlanOptimizer(toolRegistry);
-        InterpretationPlanOptimizer.OptimizationResult optimization =
-            planOptimizer.optimize(
+        InterpretationPlanOptimizer planOptimizer = clineOwnsExecution ? null : new InterpretationPlanOptimizer(toolRegistry);
+        InterpretationPlanOptimizer.OptimizationResult optimization = planOptimizer == null
+            ? new InterpretationPlanOptimizer.OptimizationResult(sourcePlan, List.of())
+            : planOptimizer.optimize(
                 interpretationPlan,
                 validationContext == null ? null : validationContext.authoritativeWorkflowDag()
             );
-        if (optimization.plan() != null) {
+        if (planOptimizer != null && optimization.plan() != null) {
             InterpretationPlan optimized = optimization.plan();
             // Planning-time optimization repairs the graph before validation. Preserve the
             // request/model rewrite budget while retaining optimizer-owned graph capacity
@@ -497,7 +507,7 @@ public class AgentPlanner implements AgentPlanningPort {
             optimization.repairResult().passFailures());
         LinkedHashSet<String> validationTools = new LinkedHashSet<>(
             validationContext == null ? List.of() : normalizeList(validationContext.availableTools()));
-        validationTools.addAll(planOptimizer.runtimeCompanionTools(interpretationPlan));
+        if (planOptimizer != null) validationTools.addAll(planOptimizer.runtimeCompanionTools(interpretationPlan));
         InterpretationPlanValidator.ValidationResult validation =
             interpretationPlanValidator.validate(
                 interpretationPlan,

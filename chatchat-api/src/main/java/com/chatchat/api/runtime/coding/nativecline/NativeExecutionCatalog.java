@@ -27,6 +27,7 @@ import org.springframework.stereotype.Service;
 @Service
 @ConditionalOnProperty(prefix = "chatchat.runtime.coding.unified", name = "enabled", havingValue = "true")
 public class NativeExecutionCatalog {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(NativeExecutionCatalog.class);
     static final String CONTEXT = com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_EXECUTION_CATALOG;
     static final String PHASE = "native-s3:execution-phase";
     private static final String CATALOG_MODE = "AUTHORIZED_CATALOG";
@@ -53,10 +54,14 @@ public class NativeExecutionCatalog {
     }
 
     Map<String, Object> freeze(KernelDataScope scope, byte[] input) {
-        if (!(scope.attributes().get("businessTaskId") instanceof String taskId) || taskId.isBlank()
-                || !(scope.attributes().get("authorizationAgentId") instanceof String agentId) || agentId.isBlank())
+        var business = businessTasks.findByExecutionAttemptId(scope.runId())
+            .filter(task -> scopeMatches(scope, task)).orElse(null);
+        if (business == null || business.getAgentId() == null || business.getAgentId().isBlank()) {
+            log.info("Native execution catalog unavailable runId={} reason=NO_ACTIVE_BUSINESS_ATTEMPT", scope.runId());
             return Map.of();
-        if (!activeBusinessTask(scope, taskId, agentId)) return Map.of();
+        }
+        var taskId = business.getTaskId();
+        var agentId = business.getAgentId();
         JsonNode source;
         try {
             source = json.readTree(input);
@@ -68,11 +73,19 @@ public class NativeExecutionCatalog {
             var name = tool.path("name").asText();
             if (catalogTool(registry.getToolMetadata(name))) candidates.add(name);
         });
-        if (candidates.isEmpty()) return Map.of();
+        if (candidates.isEmpty()) {
+            log.info("Native execution catalog unavailable runId={} reason=NO_PUBLISHED_CATALOG_TOOLS", scope.runId());
+            return Map.of();
+        }
         var allowed = policy.allowed(scope.tenantId(), scope.userId(), agentId, candidates);
         var tools = new LinkedHashMap<String, String>();
         candidates.stream().filter(allowed::contains).forEach(name -> tools.put(name, Long.toString(registry.getToolRevision(name))));
-        if (tools.isEmpty() || tools.size() > 64) return Map.of();
+        if (tools.isEmpty() || tools.size() > 64) {
+            log.info("Native execution catalog unavailable runId={} reason=NO_BOUNDED_AUTHORIZED_TOOLS candidates={} allowed={}",
+                scope.runId(), candidates.size(), tools.size());
+            return Map.of();
+        }
+        log.info("Native execution catalog frozen runId={} authorizedToolCount={}", scope.runId(), tools.size());
         return Map.of("businessTaskId", taskId, "agentId", agentId, "tools", tools, "version", "authorized_catalog.v1");
     }
 
@@ -128,6 +141,9 @@ public class NativeExecutionCatalog {
                 || !CATALOG_MODE.equals(input.path("arguments").path("catalogMode").asText()))
             return result("AUTHORIZED_CATALOG_ARGUMENTS_REQUIRED", Map.of(), true);
         var parameters = json.convertValue(input.path("arguments"), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        if (!Set.of("catalogMode", "stage", "filters", "pageToken", "templateIds", "cursor", "limit", "query")
+                .containsAll(parameters.keySet()))
+            return result("INVALID_CATALOG_ARGUMENTS", Map.of(), true);
         var requestId = caller.path("receiptId").asText();
         var scope = task.scope();
         var execution = runtime.execute(ToolRuntimeRequest.builder().toolName(tool).runtimeMode("analysis")
@@ -157,17 +173,25 @@ public class NativeExecutionCatalog {
     }
 
     private boolean activeBusinessTask(KernelDataScope scope, String businessTask, String agent) {
-        return businessTasks.findById(businessTask).filter(task -> !AgentExecutionState.fromWire(task.getCanonicalState()).terminal()
-            && Objects.equals(scope.runId(), task.getExecutionAttemptId())
-            && Objects.equals(scope.tenantId(), task.getTenantId())
-            && Objects.equals(scope.userId(), task.getUserId())
+        return businessTasks.findById(businessTask).filter(task -> scopeMatches(scope, task)
             && Objects.equals(agent, task.getAgentId())).isPresent();
     }
 
+    private static boolean scopeMatches(KernelDataScope scope,
+                                        com.chatchat.chat.task.core.AgentTaskLatestEntity task) {
+        return !AgentExecutionState.fromWire(task.getCanonicalState()).terminal()
+            && Objects.equals(scope.runId(), task.getExecutionAttemptId())
+            && Objects.equals(scope.tenantId(), task.getTenantId())
+            && Objects.equals(scope.userId(), task.getUserId());
+    }
+
     private static boolean catalogTool(ToolMetadata tool) {
-        return tool != null && "read".equalsIgnoreCase(tool.getOperationType()) && tool.isAgentCompatible()
-            && tool.isUserVisible() && tool.getDescription() != null && tool.getMetadata() != null
-            && Boolean.TRUE.equals(TemplateWorkflowMetadata.publisher(tool).get("authorizedAssetCatalog"))
+        var publisher = TemplateWorkflowMetadata.publisher(tool);
+        return tool != null && tool.isAgentCompatible() && tool.isUserVisible()
+            && tool.getDescription() != null && tool.getMetadata() != null
+            && Boolean.TRUE.equals(publisher.get("authorizedAssetCatalog"))
+            && Boolean.TRUE.equals(publisher.get("readOnly"))
+            && "read_only".equals(publisher.get("runtimeAction"))
             && tool.getMetadata().get("inputSchema") instanceof Map<?, ?>;
     }
 

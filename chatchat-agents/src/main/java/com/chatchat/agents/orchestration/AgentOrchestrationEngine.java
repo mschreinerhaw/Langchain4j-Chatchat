@@ -1021,9 +1021,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             verificationWebSearchTool, RuntimeFunctionCallingPolicy.planningAttributes(requestRuntimeAttributes, plannerVisibleTools, mandatoryTools, plannerCompletedTools, authoritativeWorkflowDag, requireDocumentWebVerification, workflowTools, toolRegistry),
             new AgentPlanningRequest.PlanEnhancementContext(
                 new KernelDataScope(tenantId, userId, requestId, conversationId,
-                    stringValue(requestRuntimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE)), null,
-                    Map.of("businessTaskId", Objects.toString(requestRuntimeAttributes.get("__agentTaskId"), ""),
-                        "authorizationAgentId", Objects.toString(requestRuntimeAttributes.get("authorizationAgentId"), ""))),
+                    stringValue(requestRuntimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE)), null, Map.of()),
                 stringValue(modelConfiguration.get("selectedModel")),
                 () -> runtimeGuard.remainingTimeMs(requestRuntimeAttributes), cancellationCheck,
                 progress -> recordLifecyclePhase(requestRuntimeAttributes, metadata, "plan_enhancement",

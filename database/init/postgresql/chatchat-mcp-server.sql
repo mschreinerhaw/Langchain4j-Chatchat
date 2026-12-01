@@ -712,6 +712,16 @@
     );
 
     create table mcp_sql_template (
+    sql_test_evidence_json text,
+    released_capability_id varchar(64),
+    publication_version integer,
+    publication_state varchar(24),
+    publication_lock bigint,
+    publication_group_id varchar(64),
+    draft_request_digest varchar(64),
+    authoring_source_json text,
+    author_tenant_id varchar(64),
+    author_id varchar(64),
         enabled boolean not null,
         created_at timestamp(6) with time zone not null,
         updated_at timestamp(6) with time zone not null,
@@ -968,26 +978,6 @@ create table mcp_python_managed_operation (
     workspace_path varchar(2000) not null,
     primary key (id)
 );
-
-alter table mcp_sql_template add column author_id varchar(64);
-
-alter table mcp_sql_template add column author_tenant_id varchar(64);
-
-alter table mcp_sql_template add column authoring_source_json text;
-
-alter table mcp_sql_template add column draft_request_digest varchar(64);
-
-alter table mcp_sql_template add column publication_group_id varchar(64);
-
-alter table mcp_sql_template add column publication_lock bigint;
-
-alter table mcp_sql_template add column publication_state varchar(24);
-
-alter table mcp_sql_template add column publication_version integer;
-
-alter table mcp_sql_template add column released_capability_id varchar(64);
-
-alter table mcp_sql_template add column sql_test_evidence_json text;
 
 create table mcp_tool_release (
     id varchar(64) not null,

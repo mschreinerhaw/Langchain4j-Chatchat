@@ -316,6 +316,11 @@
     );
 
     create table ds_domain_skill (
+    runtime_compilation_enabled boolean,
+    native_source_id varchar(64),
+    native_metadata_json text,
+    compilation_status varchar(24),
+    compilation_error varchar(2000),
         builtin boolean default false not null,
         publication_dirty boolean not null,
         created_at timestamp(6) with time zone not null,
@@ -467,6 +472,7 @@
     );
 
     create table ds_python_script (
+    last_test_evidence_json TEXT,
         current_version integer not null,
         last_test_succeeded boolean not null,
         created_at timestamp(6) with time zone not null,
@@ -2038,16 +2044,6 @@ create table capability_version (
     primary key (id)
 );
 
-alter table ds_domain_skill add column compilation_error varchar(2000);
-
-alter table ds_domain_skill add column compilation_status varchar(24);
-
-alter table ds_domain_skill add column native_metadata_json text;
-
-alter table ds_domain_skill add column native_source_id varchar(64);
-
-alter table ds_domain_skill add column runtime_compilation_enabled boolean;
-
 create table ds_python_environment_preference (
     id varchar(64) not null,
     asset_id varchar(64) not null,
@@ -2056,8 +2052,6 @@ create table ds_python_environment_preference (
     tenant_id varchar(64) not null,
     primary key (id)
 );
-
-alter table ds_python_script add column last_test_evidence_json TEXT;
 
 create table mcp_tool_runtime_capability (
     remote_tool_name varchar(128) not null,

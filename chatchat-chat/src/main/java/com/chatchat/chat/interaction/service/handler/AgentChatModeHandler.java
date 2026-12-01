@@ -754,6 +754,10 @@ public class AgentChatModeHandler implements InteractionModeHandler {
         Map<String, Object> attributes = new LinkedHashMap<>();
         Object taskWorkflowDefinition = null;
         if (request != null && request.getToolInput() != null && !request.getToolInput().isEmpty()) {
+            String publishedExecution = com.chatchat.common.tool.TemplateToolNames.REQUIRES_PUBLISHED_EXECUTION;
+            if (Boolean.TRUE.equals(request.getToolInput().get(publishedExecution))) {
+                attributes.put(publishedExecution, true);
+            }
             taskWorkflowDefinition = request.getToolInput().get("__taskWorkflowDefinition");
             Object taskWorkflowTaskId = request.getToolInput().get("__taskWorkflowTaskId");
             if (taskWorkflowTaskId != null && !String.valueOf(taskWorkflowTaskId).isBlank()) {

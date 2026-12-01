@@ -84,13 +84,19 @@ public final class NativeCodingTasks {
         }
         return new Submitted(task,scope.runId(),adapter.submit(contract));
     }
-    Submitted submitInterpretationPlan(KernelDataScope scope, String model, byte[] context,
+    Submitted submitInterpretationPlan(KernelDataScope scope, String model, JsonNode planningContext, byte[] context,
                                        Instant deadline, long maxTokens, InterpretationPlanEnhancementPort.Limits limits) {
         identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
         identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
         if (!adapter.activeIdentity(scope)) throw new SecurityException("Runtime identity is unavailable or expired");
         settings.profile(model);
         String task = taskIdentity(scope, PLANNING_REQUEST);
+        var capabilities = new LinkedHashMap<String, Object>();
+        capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
+        Map<String, Object> catalog = stagePlanCheckpoint && nativeExecution
+            ? executionCatalog.freeze(scope, context) : Map.of();
+        executionCatalog.requirePublishedExecution(planningContext, catalog);
+        if (!catalog.isEmpty()) capabilities.put(NativeExecutionCatalog.CONTEXT, catalog);
         var input = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CONTEXT, task, scope.runId(),
             "native-plan-context:" + task, "planning-context.json", "application/json", context);
         var budget = new CodingTaskContract.Budget("native-budget:" + task, deadline,
@@ -99,12 +105,6 @@ public final class NativeCodingTasks {
             + "input/data/0/planning-context.json. Write the plan to the preselected "
             + "output/interpretation_plan.json and finish with submit_and_exit. "
             + "The host has already selected the artifact; leave delivery_manifest.json alone.";
-        var capabilities = new LinkedHashMap<String, Object>();
-        capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
-        if (stagePlanCheckpoint && nativeExecution) {
-            var catalog = executionCatalog.freeze(scope, context);
-            if (!catalog.isEmpty()) capabilities.put(NativeExecutionCatalog.CONTEXT, catalog);
-        }
         if (!validationBaseline) {
             var reasoning = reasoningPolicy.freezePlanningDefault(model);
             if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);

@@ -29,6 +29,9 @@ public final class AgentLifecyclePresentationPolicy {
                 failure(WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED, status), "Cline 规划达到预算上限，任务已停止。");
             case "DEADLINE_EXCEEDED", "PARENT_DEADLINE_EXCEEDED", "NATIVE_DEADLINE_EXCEEDED" -> new PlanFailure(
                 failure(WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED, status), "Cline 规划达到时间上限，任务已停止。");
+            case "AUTHORIZED_TEMPLATE_RELEASE_UNAVAILABLE" -> new PlanFailure(
+                failure(WorkflowOutcome.Type.FAILED, status),
+                "任务需要执行已发布模板，但当前 Agent 没有可用的已审核授权版本。请核对发布状态和 Agent 授权。");
             case "PLAN_REJECTED" -> new PlanFailure(
                 failure(WorkflowOutcome.Type.FAILED, "invalid_interpretation_plan"),
                 "Cline 提交的执行计划未通过校验。请查看计划校验记录后重试。");

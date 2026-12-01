@@ -9,6 +9,9 @@ import com.chatchat.common.tool.ToolOutput;
 import com.chatchat.common.tool.TemplateToolNames;
 import com.chatchat.mcpserver.templatepublication.catalog.TemplateAssetCatalogService;
 import com.chatchat.mcpserver.templatepublication.catalog.TemplateCallerScope;
+import com.chatchat.mcpserver.mcp.McpInvocationContext;
+import com.chatchat.mcpserver.templatepublication.binding.TemplateQueryBindingService;
+import com.chatchat.mcpserver.templatepublication.policy.TemplateQueryToolNamePolicy;
 import com.chatchat.mcpserver.templatepublication.publisher.TemplateCapabilityPublisher;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +46,8 @@ public class TemplateCapabilityService {
     private com.chatchat.mcpserver.license.McpLicenseService license;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private ObjectProvider<com.chatchat.mcpserver.sql.template.SqlTemplateAuthoringService> sqlAuthors;
+    @org.springframework.beans.factory.annotation.Autowired
+    private TemplateQueryBindingService legacyBindings;
 
     public List<Map<String, Object>> templates(String tenant, String actor, boolean management) {
         try (var ignored = callers.open(tenant, actor)) {
@@ -54,6 +59,60 @@ public class TemplateCapabilityService {
         return releases.findByTenantIdOrderByCreatedAtDesc(tenant).stream()
             .filter(row -> KIND.equals(row.getKind()) && actor.equals(row.getActorId()))
             .map(this::view).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> previewCompatibility(String tenant, String actor) {
+        try (var ignored = callers.open(tenant, actor)) {
+            var history = releases.findByTenantIdOrderByCreatedAtDesc(tenant);
+            var current = new HashMap<String, ToolRelease>();
+            var legacy = new HashMap<String, List<String>>();
+            var caller = McpInvocationContext.current();
+            var callerRoles = Arrays.asList(Objects.toString(caller.roles(), "").split(","));
+            for (var release : history) {
+                if (release.getPublishedAt() == null) continue;
+                var snapshot = definition(release);
+                if (KIND.equals(release.getKind()) && actor.equals(release.getActorId())) {
+                    current.putIfAbsent(snapshot.path("key").asText(), release);
+                } else if ("CONTROLLED_TEMPLATE".equals(release.getKind()) && "RUNNING".equals(release.getState())) {
+                    var domainCode = snapshot.path("domainCode").asText();
+                    if (domainCode.isBlank() || !callerRoles.contains(snapshot.path("roleId").asText())
+                            || ("USER".equals(snapshot.path("subjectType").asText())
+                                && !actor.equals(snapshot.path("userId").asText()))) continue;
+                    var toolName = TemplateQueryToolNamePolicy.toolName(domainCode);
+                    var authorized = legacyBindings.resolvePolicy(caller, toolName).allowedTemplates();
+                    snapshot.path("templateKeys").forEach(key -> {
+                        String value = key.asText();
+                        int divider = value.indexOf(':');
+                        if (divider > 0 && authorized.getOrDefault(value.substring(0, divider), Set.of())
+                                .contains(value.substring(divider + 1))) {
+                            legacy.computeIfAbsent(value, ignoredKey -> new ArrayList<>()).add(release.getId());
+                        }
+                    });
+                }
+            }
+            return catalog.businessTemplates(false).stream().map(template -> {
+                var prior = current.get(template.key());
+                var sources = legacy.getOrDefault(template.templateKey(), List.of());
+                var row = new LinkedHashMap<>(template.publicView());
+                row.put("legacyDirectoryReleaseIds", sources);
+                if (prior != null) {
+                    var snapshot = definition(prior);
+                    row.put("previousReleaseId", prior.getId());
+                    row.put("previousRevision", snapshot.path("revision").asText());
+                    row.put("previousInputSchema", snapshot.path("inputSchema"));
+                    boolean active = "RUNNING".equals(prior.getState());
+                    if (active && template.revision().equals(snapshot.path("revision").asText()) && reviewedRelease(prior, snapshot)) {
+                        row.put("status", "ELIGIBLE");
+                    } else {
+                        row.put("status", active ? "REVIEW_REQUIRED" : "INACTIVE_RELEASE");
+                    }
+                } else {
+                    row.put("status", sources.isEmpty() ? "NO_PUBLICATION" : "REVIEW_REQUIRED");
+                }
+                return Map.copyOf(row);
+            }).toList();
+        }
     }
 
     @Transactional
@@ -235,6 +294,7 @@ public class TemplateCapabilityService {
         var definition = definition(row);
         return Map.ofEntries(Map.entry("id", row.getId()), Map.entry("logicalId", row.getLogicalId()), Map.entry("toolName", toolName(row)),
             Map.entry("title", row.getTitle()), Map.entry("state", row.getState()), Map.entry("version", row.getReleaseNumber()),
+            Map.entry("key", definition.path("key").asText()), Map.entry("reviewed", reviewedRelease(row, definition)),
             Map.entry("templateKey", definition.path("templateKey").asText()), Map.entry("revision", definition.path("revision").asText()),
             Map.entry("assetName", definition.path("assetName").asText()),
             Map.entry("parameterSchema", definition.path("inputSchema")),

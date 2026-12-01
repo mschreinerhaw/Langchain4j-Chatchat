@@ -13,6 +13,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +48,30 @@ class NativeExecutionCatalogTest {
     void rejectsAnotherTenantEvenWhenTheAttemptIdentifierMatches() {
         when(business.findByExecutionAttemptId("attempt")).thenReturn(Optional.of(task("another-tenant")));
         assertEquals(Map.of(), catalog.freeze(scope, frozenPlan));
+    }
+
+    @Test
+    void onlyExplicitExecutionRequestsAndRequiredPublishedToolsNeedAnExecutableRelease() throws Exception {
+        var json = new ObjectMapper();
+        var optional = json.readTree("{\"mandatoryTools\":[\"registered_catalog\"]}");
+        var explicit = json.readTree("{\"requiresPublishedTemplateExecution\":true}");
+        var disclosureOnly = Map.<String, Object>of("tools", Map.of("registered_catalog", "47"));
+        assertDoesNotThrow(() -> catalog.requirePublishedExecution(optional, disclosureOnly));
+        assertThrows(NativeExecutionCatalog.PublishedExecutionUnavailable.class,
+            () -> catalog.requirePublishedExecution(explicit, disclosureOnly));
+
+        String tool = "tpl_" + "1".repeat(32);
+        var mandatory = json.createObjectNode();
+        mandatory.putArray("mandatoryTools").add(tool);
+        var permitted = Map.<String, Object>of("tools", Map.of(tool, "47"));
+        assertThrows(NativeExecutionCatalog.PublishedExecutionUnavailable.class,
+            () -> catalog.requirePublishedExecution(mandatory, permitted));
+        when(registry.getToolMetadata(tool)).thenReturn(ToolMetadata.builder().userVisible(true)
+            .agentCompatible(true).description("Template").metadata(Map.of("inputSchema", Map.of("type", "object"),
+                "mcpToolMeta", Map.of("templateCapability", true, "schemaVersion", "template-capability.v1",
+                    "reviewedTemplateRelease", "release-a"))).build());
+        assertDoesNotThrow(() -> catalog.requirePublishedExecution(explicit, permitted));
+        assertDoesNotThrow(() -> catalog.requirePublishedExecution(mandatory, permitted));
     }
 
     @Test

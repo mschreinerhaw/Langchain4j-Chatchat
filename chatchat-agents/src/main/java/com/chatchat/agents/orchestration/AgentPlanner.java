@@ -137,6 +137,10 @@ public class AgentPlanner implements AgentPlanningPort {
         input.set("optionalTools", objectMapper.valueToTree(validation.optionalTools()));
         input.set("boundDocumentIds", objectMapper.valueToTree(request.boundDocumentIds()));
         input.put("requiresToolBeforeFinal", request.requireToolBeforeFinal());
+        String publishedExecution = com.chatchat.common.tool.TemplateToolNames.REQUIRES_PUBLISHED_EXECUTION;
+        if (request.runtimeAttributes() != null && Boolean.TRUE.equals(request.runtimeAttributes().get(publishedExecution))) {
+            input.put(publishedExecution, true);
+        }
         input.put("requiresDocumentWebVerification", request.requireDocumentWebVerification());
         input.put("documentSearchTool", request.documentSearchTool());
         input.put("verificationWebSearchTool", request.verificationWebSearchTool());

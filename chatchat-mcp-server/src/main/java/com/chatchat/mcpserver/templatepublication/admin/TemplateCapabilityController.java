@@ -17,6 +17,8 @@ public class TemplateCapabilityController {
     }
     @GetMapping("/publications") public ApiResponse<List<Map<String,Object>>> publications(@RequestParam("tenantId") String tenant,
         @RequestParam("actorId") String actor) { return ApiResponse.success(service.publications(tenant, actor)); }
+    @GetMapping("/compatibility") public ApiResponse<List<Map<String,Object>>> compatibility(@RequestParam("tenantId") String tenant,
+        @RequestParam("actorId") String actor) { return ApiResponse.success(service.previewCompatibility(tenant, actor)); }
     @PostMapping("/publications") public ApiResponse<Map<String,Object>> publish(@RequestParam("tenantId") String tenant,
         @RequestParam("actorId") String actor, @RequestBody Publish input) {
         return ApiResponse.success(service.publish(tenant, actor, input.key(), input.revision()));

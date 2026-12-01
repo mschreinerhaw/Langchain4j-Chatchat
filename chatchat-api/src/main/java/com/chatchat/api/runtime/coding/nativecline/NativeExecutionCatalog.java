@@ -93,6 +93,22 @@ public class NativeExecutionCatalog {
         return Map.of("businessTaskId", taskId, "agentId", agentId, "tools", tools, "version", "authorized_catalog.v1");
     }
 
+    void requirePublishedExecution(JsonNode input, Map<String, Object> catalog) {
+        var required = new java.util.HashSet<String>();
+        input.path("mandatoryTools").forEach(tool -> {
+            if (com.chatchat.common.tool.TemplateToolNames.remote(tool.asText()) != null) required.add(tool.asText());
+        });
+        if (required.isEmpty() && !input.path(com.chatchat.common.tool.TemplateToolNames.REQUIRES_PUBLISHED_EXECUTION).asBoolean(false)) return;
+        if (!(catalog.get("tools") instanceof Map<?, ?> tools)) throw new PublishedExecutionUnavailable();
+        var executable = new java.util.HashSet<String>();
+        tools.forEach((name, revision) -> {
+            if (name instanceof String tool && publicationId(registry.getToolMetadata(tool)) != null) executable.add(tool);
+        });
+        if (executable.isEmpty() || !executable.containsAll(required)) throw new PublishedExecutionUnavailable();
+    }
+
+    static final class PublishedExecutionUnavailable extends IllegalStateException { }
+
     public Map<String, Object> call(CodingTaskContract task, JsonNode request) {
         var phase = tasks.privateState(task.scope(), task.taskId(), PHASE);
         var binding = tasks.privateState(task.scope(), task.taskId(), "native-s3:binding");

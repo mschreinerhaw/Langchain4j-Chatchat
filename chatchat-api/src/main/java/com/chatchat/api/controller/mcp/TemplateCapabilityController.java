@@ -68,12 +68,29 @@ public class TemplateCapabilityController {
         authorize(request, "mcp:publication:read");
         return ApiResponse.success(client.request("GET", "/api/v1/template-capabilities/publications" + scope(request), null));
     }
+    @GetMapping("/compatibility") public ApiResponse<JsonNode> compatibility(HttpServletRequest request) {
+        authorize(request, "mcp:publication:read");
+        return ApiResponse.success(client.request("GET", "/api/v1/template-capabilities/compatibility" + scope(request), null));
+    }
     @PostMapping("/publications") public ApiResponse<JsonNode> publish(HttpServletRequest request, @RequestBody JsonNode input) {
         authorize(request, "mcp:publication:publish");
-        var saved = client.request("POST", "/api/v1/template-capabilities/publications" + scope(request), input);
+        if (!input.isObject()) throw new IllegalArgumentException("Template publication must be a JSON object");
+        var body = (com.fasterxml.jackson.databind.node.ObjectNode) input.deepCopy();
+        var requestedAgent = body.remove("agentId");
+        SkillDefinition agent = null;
+        if (requestedAgent != null) {
+            if (!requestedAgent.isTextual() || requestedAgent.asText().isBlank())
+                throw new IllegalArgumentException("Agent assignment requires an Agent ID");
+            agent = requireAgent(request, requestedAgent.asText());
+        }
+        var saved = client.request("POST", "/api/v1/template-capabilities/publications" + scope(request), body);
         String name = TemplateToolNames.local(saved.path("toolName").asText());
         ownerGrants.ensureUserOwnerGrant(ResourceAuthorizationPort.MCP_TOOL, access.tenant(request), name, access.user(request));
-        audit(request, "template-publish", saved.path("id").asText()); runtime.refresh();
+        audit(request, "template-publish", saved.path("id").asText());
+        if (agent != null) {
+            bindReviewed(request, agent, saved.path("toolName").asText(), saved);
+        }
+        runtime.refresh();
         return ApiResponse.success(saved);
     }
     @PostMapping("/publications/{id}/offline") public ApiResponse<JsonNode> offline(HttpServletRequest request, @PathVariable("id") String id) {
@@ -98,10 +115,18 @@ public class TemplateCapabilityController {
         JsonNode published = java.util.stream.StreamSupport.stream(publications.spliterator(), false)
             .filter(row -> name.equals(row.path("toolName").asText()) && "RUNNING".equals(row.path("state").asText()))
             .findFirst().orElseThrow(() -> new SecurityException("Only an authorized running publication may be assigned"));
+        bindReviewed(request, agent, name, published);
+        return agentTools(request, id);
+    }
+    private void bindReviewed(HttpServletRequest request, SkillDefinition agent, String name, JsonNode published) {
+        if (!published.path("reviewed").asBoolean() || !"RUNNING".equals(published.path("state").asText()))
+            throw new SecurityException("Only an authorized reviewed publication may be assigned");
         var templates = client.request("GET", "/api/v1/template-capabilities/templates" + scope(request), null);
-        if (java.util.stream.StreamSupport.stream(templates.spliterator(), false).noneMatch(row -> published.path("revision").asText().equals(row.path("revision").asText())))
+        if (java.util.stream.StreamSupport.stream(templates.spliterator(), false).noneMatch(row ->
+                published.path("key").equals(row.path("key")) && published.path("revision").equals(row.path("revision"))))
             throw new SecurityException("Template authorization or version has changed");
-        saveBinding(agent, name, true); audit(request, "agent-template-bind", id + ":" + name); return agentTools(request, id);
+        saveBinding(agent, name, true);
+        audit(request, "agent-template-bind", agent.id() + ":" + name);
     }
     @DeleteMapping("/agents/{id}/tools/{name}") public ApiResponse<List<String>> unbind(HttpServletRequest request, @PathVariable("id") String id, @PathVariable("name") String name) {
         var agent = requireAgent(request, id);

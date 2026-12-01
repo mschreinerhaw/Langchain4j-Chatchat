@@ -3,6 +3,7 @@ package com.chatchat.common.tool;
 /** Stable template capability identity, independent of display names and local service aliases. */
 public final class TemplateToolNames {
     private TemplateToolNames() { }
+    public static final String REQUIRES_PUBLISHED_EXECUTION = "requiresPublishedTemplateExecution";
     public static final String EXPECTED_RELEASE = "__expectedTemplateRelease";
     public static String remote(String value) {
         if (value == null) return null;

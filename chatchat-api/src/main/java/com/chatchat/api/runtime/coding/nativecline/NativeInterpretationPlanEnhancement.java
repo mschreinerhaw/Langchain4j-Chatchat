@@ -95,8 +95,13 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
     private Result execute(Request request, byte[] input) {
         var scope = request.scope();
         if (request.cancelled().getAsBoolean()) throw new CancellationException("Planning cancelled");
-        var submitted = tasks.submitInterpretationPlan(scope, request.model(), input, request.deadline(),
-            request.maxTokens(), request.limits());
+        NativeCodingTasks.Submitted submitted;
+        try {
+            submitted = tasks.submitInterpretationPlan(scope, request.model(), request.context(), input, request.deadline(),
+                request.maxTokens(), request.limits());
+        } catch (NativeExecutionCatalog.PublishedExecutionUnavailable unavailable) {
+            return new Result("AUTHORIZED_TEMPLATE_RELEASE_UNAVAILABLE", null, null, null, 0, 0);
+        }
         String taskId = submitted.taskId();
         CodingTaskOutcome outcome;
         boolean executed = false;

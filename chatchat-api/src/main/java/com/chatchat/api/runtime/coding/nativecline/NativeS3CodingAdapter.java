@@ -291,14 +291,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     if(recoverStartup(run,activeBinding,remote))continue;
                     return;
                 }
+                if(!stopRequested(run)) {
+                    var currentBinding=state(run,BINDING);
+                    var observed=observedSessionBinding(currentBinding,remote,run.c.scope().runId(),run.c.taskId());
+                    if(!observed.equals(currentBinding)) save(run,BINDING,observed);
+                }
                 if(!pollWhileActive(run)){
                     if(!outcome(run).status().terminal())stop(run,false,"Task stopped by Runtime");
                     return;
-                }
-                if(remote.path("native").hasNonNull("sessionId")&&remote.path("native").hasNonNull("epoch")){
-                    var currentBinding=state(run,BINDING);var nativeState=remote.path("native");
-                    if(currentBinding.hasNonNull("receiptSessionId")&&(!currentBinding.path("receiptSessionId").equals(nativeState.path("sessionId"))||!currentBinding.path("receiptEpoch").equals(nativeState.path("epoch"))))throw new IllegalStateException("Native receipt Session changed without execution recovery");
-                    if(!currentBinding.hasNonNull("receiptSessionId")){var bound=(ObjectNode)currentBinding.deepCopy();bound.set("receiptSessionId",nativeState.get("sessionId"));bound.set("receiptEpoch",nativeState.get("epoch"));save(run,BINDING,bound);}
                 }
                 String nativeStatus=remote.path("native").path("status").asText();
                 if(!sealing&&(!dispatchObjective(run,remote,grant,session)
@@ -838,6 +838,29 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             return false;
         }
     }
+    static JsonNode observedSessionBinding(JsonNode binding,JsonNode remote,String runId,String taskId) {
+        var nativeState=remote.path("native");
+        if(!nativeState.hasNonNull("sessionId")||!nativeState.hasNonNull("epoch")) return binding;
+        var updated=(ObjectNode)binding.deepCopy();
+        bindIdentity(updated,"runId",runId);
+        bindIdentity(updated,"runtimeTaskId",taskId);
+        if(remote.hasNonNull("sessionId")) bindIdentity(updated,"sessionId",remote.path("sessionId").asText());
+        if(remote.hasNonNull("runtimeTaskId")) bindIdentity(updated,"runtimeTaskId",remote.path("runtimeTaskId").asText());
+        if(remote.hasNonNull("workerId")) bindIdentity(updated,"workerId",remote.path("workerId").asText());
+        bindIdentity(updated,"receiptSessionId",nativeState.path("sessionId").asText());
+        bindIdentity(updated,"receiptEpoch",nativeState.path("epoch").asText());
+        if(nativeState.hasNonNull("nativeSessionId"))
+            bindIdentity(updated,"coreSessionId",nativeState.path("nativeSessionId").asText());
+        if(nativeState.hasNonNull("taskId")) updated.put("observedRoundId",nativeState.path("taskId").asText());
+        return updated;
+    }
+
+    private static void bindIdentity(ObjectNode binding,String name,String value) {
+        if(value.isBlank()||binding.hasNonNull(name)&&!value.equals(binding.path(name).asText()))
+            throw new SecurityException("Native session binding differs for "+name);
+        binding.put(name,value);
+    }
+
     private void checkpointPlan(Run r,JsonNode remote,JsonNode preview,String grant,String session,String version){
         var nativeTurn=remote.path("native");
         var artifact=preview.path("artifacts").path(0);
@@ -864,7 +887,20 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         byte[] content=Base64.getDecoder().decode(frozen.path("data").asText());
         if(content.length!=receipt.path("size").asLong(-1)||!sha256.equals(UserAssetService.hash(content)))
             throw new SecurityException("Native plan checkpoint integrity differs");
-        save(r,PLAN_CHECKPOINT,frozen);
+        var binding=state(r,BINDING);
+        if(!turn.path("nativeSessionId").equals(binding.path("coreSessionId"))
+                ||!turn.path("taskId").equals(binding.path("observedRoundId")))
+            throw new SecurityException("Checkpoint belongs to a different registered Native round");
+        var checkpoint=(ObjectNode)frozen.deepCopy();
+        var registration=checkpoint.putObject("registration");
+        for(String key:List.of("runtimeTaskId","runId","sessionId","workerId","receiptSessionId","receiptEpoch",
+                "coreSessionId","observedRoundId","executionEpoch","fencingToken")){
+            if(!binding.hasNonNull(key)) throw new SecurityException("Incomplete Native checkpoint registration: "+key);
+            registration.set(key,binding.get(key));
+        }
+        registration.put("checkpointId",evidence.hash(receipt));
+        registration.put("checkpointFenceToken",r.lease.fencingToken());
+        save(r,PLAN_CHECKPOINT,checkpoint);
         log.info("Native plan checkpoint committed taskId={} sessionId={} coreSessionId={} epoch={} roundId={} sha256={}",
             r.c.taskId(),session,turn.path("nativeSessionId").asText(),epoch,round,sha256);
     }

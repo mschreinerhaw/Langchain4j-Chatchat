@@ -276,19 +276,24 @@ public class TemplateAssetCatalogService {
             // Query family is discovery metadata, not an execution-contract revision.
             // Existing Studio releases were hashed with this field unset.
             var snapshot = objectMapper.valueToTree(List.of(studioSql ? template.withQueryFamily(null) : template, binding, dependencies));
-            if(studioSql)snapshot=orderedSnapshot(snapshot);
-            String revision = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
-                .digest(objectMapper.writeValueAsBytes(snapshot)));
+            String legacyRevision = studioSql ? null : revisionDigest(snapshot);
+            String revision = revisionDigest(orderedSnapshot(snapshot));
             String stableKey=template.key();
             if(definitions.length>0 && definitions[0] instanceof com.chatchat.mcpserver.sql.template.SqlTemplateConfig sql && sql.getPublicationGroupId()!=null)
                 stableKey=SQL+":"+sql.getPublicationGroupId();
             return new BoundTemplate(stableKey + "@" + assetId, template.key(), template.title(),
                 template.description(), firstText(assetName, "关联资源"), template.businessCategoryName(),
-                contract, revision, executor, binding);
+                contract, revision, executor, binding, legacyRevision);
         } catch (Exception ex) { throw new IllegalStateException("Cannot snapshot template contract", ex); }
     }
 
-    /** Object order is not part of a Studio SQL contract; Map.of order changes between JVMs. */
+    private String revisionDigest(com.fasterxml.jackson.databind.JsonNode value)
+            throws java.security.NoSuchAlgorithmException, com.fasterxml.jackson.core.JsonProcessingException {
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+            .digest(objectMapper.writeValueAsBytes(value)));
+    }
+
+    /** JVM map iteration order is not part of a reviewed execution contract. */
     private com.fasterxml.jackson.databind.JsonNode orderedSnapshot(com.fasterxml.jackson.databind.JsonNode value) {
         if(value.isObject()) {
             var result=objectMapper.createObjectNode();var keys=new TreeSet<String>();value.fieldNames().forEachRemaining(keys::add);
@@ -302,7 +307,19 @@ public class TemplateAssetCatalogService {
 
     public record BoundTemplate(String key, String templateKey, String title, String description,
                                 String assetName, String category, Map<String, Object> inputSchema,
-                                String revision, String executor, Map<String, Object> binding) {
+                                String revision, String executor, Map<String, Object> binding,
+                                @com.fasterxml.jackson.annotation.JsonIgnore String legacyRevision) {
+        public BoundTemplate(String key, String templateKey, String title, String description, String assetName,
+                             String category, Map<String, Object> inputSchema, String revision, String executor,
+                             Map<String, Object> binding) {
+            this(key, templateKey, title, description, assetName, category, inputSchema, revision, executor,
+                binding, null);
+        }
+
+        public boolean matchesRevision(String value) {
+            return revision.equals(value) || (legacyRevision != null && legacyRevision.equals(value));
+        }
+
         public Map<String, Object> publicView() {
             return Map.of("key", key, "templateKey", templateKey, "title", title, "description", description,
                 "assetName", assetName, "category", category, "inputSchema", inputSchema, "revision", revision,

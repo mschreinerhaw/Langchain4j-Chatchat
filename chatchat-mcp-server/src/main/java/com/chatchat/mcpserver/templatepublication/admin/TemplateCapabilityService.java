@@ -102,7 +102,7 @@ public class TemplateCapabilityService {
                     row.put("previousRevision", snapshot.path("revision").asText());
                     row.put("previousInputSchema", snapshot.path("inputSchema"));
                     boolean active = "RUNNING".equals(prior.getState());
-                    if (active && template.revision().equals(snapshot.path("revision").asText()) && reviewedRelease(prior, snapshot)) {
+                    if (active && template.matchesRevision(snapshot.path("revision").asText()) && reviewedRelease(prior, snapshot)) {
                         row.put("status", "ELIGIBLE");
                     } else {
                         row.put("status", active ? "REVIEW_REQUIRED" : "INACTIVE_RELEASE");
@@ -188,7 +188,7 @@ public class TemplateCapabilityService {
         try (var ignored = callers.open(tenant, actor)) {
             var snapshot = definition(row);
             return catalog.businessTemplates(false).stream().anyMatch(template -> template.key().equals(snapshot.path("key").asText())
-                && template.revision().equals(snapshot.path("revision").asText()));
+                && template.matchesRevision(snapshot.path("revision").asText()));
         }
     }
 

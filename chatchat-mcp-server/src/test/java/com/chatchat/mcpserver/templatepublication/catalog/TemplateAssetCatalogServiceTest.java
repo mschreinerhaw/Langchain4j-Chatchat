@@ -87,6 +87,17 @@ class TemplateAssetCatalogServiceTest {
         TemplateAssetCatalogService.BoundTemplate before=org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,"bound",template,"db","Db","sql_query_execute",binding,new Object[]{oldDefinition,datasource});
         TemplateAssetCatalogService.BoundTemplate after=org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,"bound",template,"db","Db","sql_query_execute",binding,new Object[]{row,datasource});
         assertThat(after.revision()).isEqualTo(before.revision());
+        var reordered = new java.util.LinkedHashMap<String, Object>();
+        binding.keySet().stream().sorted().forEach(key -> reordered.put(key, binding.get(key)));
+        var reversed = new java.util.LinkedHashMap<String, Object>();
+        binding.keySet().stream().sorted(java.util.Comparator.reverseOrder()).forEach(key -> reversed.put(key, binding.get(key)));
+        TemplateAssetCatalogService.BoundTemplate sortedRevision = ReflectionTestUtils.invokeMethod(service, "bound",
+            template, "db", "Db", "sql_query_execute", reordered, new Object[]{row, datasource});
+        TemplateAssetCatalogService.BoundTemplate reversedRevision = ReflectionTestUtils.invokeMethod(service, "bound",
+            template, "db", "Db", "sql_query_execute", reversed, new Object[]{row, datasource});
+        assertThat(sortedRevision.revision()).isEqualTo(reversedRevision.revision());
+        assertThat(sortedRevision.legacyRevision()).isNotEqualTo(reversedRevision.legacyRevision());
+        assertThat(sortedRevision.matchesRevision(sortedRevision.legacyRevision())).isTrue();
     }
     @Test
     void studioSqlRevisionIgnoresMapOrderAndMutableLifecycleMetadata() {

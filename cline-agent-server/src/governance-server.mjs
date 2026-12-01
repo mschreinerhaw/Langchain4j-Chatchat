@@ -231,7 +231,8 @@ async function broker(r,path){
    }
    const tenant=cfg.tenants[r.contract.tenantId];let url,headers,modelProfile;
    if(phaseMcp){
-    if(tenant.mcp?.authMode!=='native-runtime'||req.method!=='POST')throw error('Execution MCP unavailable',403);
+    if(tenant.mcp?.authMode!=='native-runtime')throw error('Execution MCP unavailable',403);
+    if(req.method!=='POST')return send(res,405,{code:'STATELESS_MCP_POST_ONLY'});
     const rpc=await body(req);
     const result=value=>send(res,200,{jsonrpc:'2.0',id:rpc.id,result:value});
     if(rpc.method==='initialize')return result({protocolVersion:'2025-03-26',

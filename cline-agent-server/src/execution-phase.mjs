@@ -37,16 +37,17 @@ export function verifyExecutionPhase(token, key, record, now=Date.now()) {
 
 export function executionPrompt(phase) {
  return 'Runtime accepted your saved plan in output/interpretation_plan.json. Continue the original user task in this same conversation. '
-  +'Use '+executionMcpTool+' to discover only the authorized catalog and invoke registered read-only templates. '
+  +'Use '+executionMcpTool+' to discover only the authorized catalog. '
+  +'First use operation discover with an empty input object, then use discover with input containing the chosen tool and its arguments. '
   +'Choose the next action after reading actual tool results. Cite returned evidence references for each material finding. '
   +'If a capability is unavailable, report the limitation. Catalog version: '+phase.catalogVersion+'.';
 }
 
 export function executionToolSpecification() {
- return {name:executionMcpTool,description:'Discover authorized assets and published read-only templates, or invoke one registered template using structured arguments.',
+ return {name:executionMcpTool,description:'Discover authorized assets and published read-only templates. Pass an empty input object to list the available discovery capabilities.',
   inputSchema:{type:'object',additionalProperties:false,required:['operation','input'],properties:{
-   operation:{type:'string',enum:['discover','execute']},
-   input:{type:'object',description:'For discovery use catalog filters; for execution use a discovered template ID, asset identity and structured parameters.'}
+   operation:{type:'string',enum:['discover']},
+   input:{type:'object',description:'Use {} to list capabilities. To query one, provide its exact tool name in tool and the existing catalog parameters in arguments.'}
   }}};
 }
 

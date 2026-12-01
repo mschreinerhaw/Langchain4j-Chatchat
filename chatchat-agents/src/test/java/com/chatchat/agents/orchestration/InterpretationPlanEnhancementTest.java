@@ -80,6 +80,23 @@ class InterpretationPlanEnhancementTest {
         assertThat(usage).containsEntry("invocations", 0);
     }
 
+    @Test void liveClineCheckpointKeepsNativeStepIdentitiesAndRejectsNativeCycles() {
+        String nativePlan = VALID_PLAN.replace("\"id\":1", "\"id\":17");
+        planner.setPlanEnhancement(request -> {
+            var context = (com.fasterxml.jackson.databind.node.ObjectNode) request.context();
+            context.put("clineOwnsExecution", true);
+            assertThat(planner.reviewEnhancementCandidate(nativePlan, context).status()).isEqualTo("PASSED");
+            String cycle = nativePlan.replace("\"depends_on\":[]", "\"depends_on\":[17]");
+            assertThat(planner.reviewEnhancementCandidate(cycle, context).status()).isEqualTo("REJECTED");
+            return new InterpretationPlanEnhancementPort.Result(
+                InterpretationPlanEnhancementPort.PLAN_COMPLETED, "native-test", "digest", nativePlan, 1, 100);
+        });
+        var result = planner.plan(request(false));
+        assertThat(result.plan().valid()).isTrue();
+        assertThat(result.decision().interpretationPlan().steps())
+            .extracting(com.chatchat.agents.runtime.plan.InterpretationPlan.Step::id).containsExactly(17);
+    }
+
     @Test void userManagedPlanningIgnoresParentModelBudgetButStillSettlesUsageAndCancels() {
         planner.setPlanEnhancement(new InterpretationPlanEnhancementPort() {
             @Override public Limits limits() { return new Limits(-1, -1, -1, MAX_PLAN_BYTES); }

@@ -42,6 +42,16 @@ test('interpretation planning stages the pinned Python reviewer helper with the 
  assert.equal(sha(bytes),resource.sourceSha256);
  assert.match(await readFile(join(workspace,skill.path),'utf8'),/scripts\/check_plan\.py/);
 });
+test('data acquisition stages the verified snapshot helper for Native analysis',async t=>{
+ const workspace=await root(t),events=[];
+ const index=await stageNativeSkills(workspace,[],(type,data)=>events.push({type,...data}),
+  {nativeTaskKind:'DATA_ANALYSIS'});
+ const skill=index.find(entry=>entry.id==='builtin:data-acquisition');
+ assert.ok(skill);
+ const resource=events.find(e=>e.skillId===skill.id)?.files.find(f=>f.path==='scripts/runtime_jsonl.py');
+ assert.ok(resource);
+ assert.equal(sha(await readFile(join(workspace,dirname(skill.path),resource.path))),resource.sourceSha256);
+});
 test('package traversal, changed source hash and symlink ancestry are rejected',async t=>{
  for(const files of [[{path:'../escape',content:'bad'}],[{path:'SKILL.md',content:'changed',sha256:'0'.repeat(64)}]]){
   const p=await root(t);await assert.rejects(stageNativeSkills(p,[{...card,files}]));

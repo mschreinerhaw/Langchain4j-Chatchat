@@ -21,10 +21,30 @@
     ]
   },
   {
+    "id": "builtin:data-acquisition",
+    "name": "data-acquisition",
+    "description": "Receive and verify authorized Native Runtime JSONL snapshots, summarize fields, and preserve evidence references and coverage.",
+    "version": "1.0.0",
+    "origin": "SYSTEM_BUILTIN",
+    "category": "Runtime OS",
+    "displayName": "授权数据获取",
+    "source": "Runtime OS",
+    "sourceVersion": "1.0.0",
+    "builtin": true,
+    "enabled": true,
+    "resources": [
+      {
+        "path": "scripts/runtime_jsonl.py",
+        "sha256": "a11d57c9aeb48b350de56a3c3f40a48004094c9f0f9494e513bf6460f3cd3b23",
+        "size": 8796
+      }
+    ]
+  },
+  {
     "id": "builtin:python-data-analysis",
     "name": "python-data-analysis",
     "description": "Analyze delivered Python datasets, inspect quality, join sources, compute statistics and business metrics, and deliver reproducible static charts and Runtime OS reports.",
-    "version": "1.3.7",
+    "version": "1.3.8",
     "origin": "SYSTEM_BUILTIN",
     "category": "Python",
     "references": [
@@ -34,7 +54,7 @@
     "displayName": "Python 数据分析",
     "descriptionZh": "支持数据清洗、质量检查、统计分析、指标计算与可视化报告生成。",
     "source": "Runtime OS",
-    "sourceVersion": "1.3.7",
+    "sourceVersion": "1.3.8",
     "builtin": true,
     "enabled": true
   },

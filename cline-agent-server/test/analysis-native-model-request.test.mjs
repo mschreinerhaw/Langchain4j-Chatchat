@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {execFile} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {mkdtemp,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
@@ -7,6 +8,7 @@ import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {promisify} from 'node:util';
 import test from 'node:test';
 import {createAnalysisToolHooks} from '../scripts/analysis-tool-results.mjs';
 
@@ -44,14 +46,14 @@ async function upstreamAgent(root) {
     :{contents:'export const classifyProviderError = () => "unknown"; export const isRetryableProviderError = () => false; export function createGateway(){throw Error("Fixture must use its explicit model adapter");}'});
   }}],
  });
- return import(pathToFileURL(bundle).href);
+ return {...await import(pathToFileURL(bundle).href),bundle};
 }
 
 test('pinned Cline runtime sends first-use governed results across HTTP and restores their association',
  {skip:!checkout},async t=>{
  const root=await mkdtemp(join(tmpdir(),'native-model-request-'));
  t.after(()=>rm(root,{recursive:true,force:true}));
- const {AgentRuntime,formatMessagesForAiSdk}=await upstreamAgent(root);
+ const {AgentRuntime,formatMessagesForAiSdk,bundle}=await upstreamAgent(root);
  const calls=new Map();
  const gateway=createServer(async(req,res)=>{
   const chunks=[];
@@ -119,9 +121,36 @@ test('pinned Cline runtime sends first-use governed results across HTTP and rest
   .find(part=>part.output?.tool==='run_commands')?.output.evidence;
  assert.ok(ref?.path);
  assert.equal(JSON.parse(await readFile(join(analysisRoot,ref.path),'utf8')),raw);
- const restored=agent('restored',createAnalysisToolHooks(analysisRoot,manifest),[]);
- restored.restore(analysis.messages);
- assert.equal((await restored.run('Continue analysis')).status,'completed');
+ const history=join(root,'analysis-history.json');
+ const persisted=JSON.stringify(analysis.messages);
+ await writeFile(history,persisted,{mode:0o600});
+ const restoreProgram=`
+  import {readFile} from 'node:fs/promises';
+  import {createHash} from 'node:crypto';
+  import {pathToFileURL} from 'node:url';
+  import assert from 'node:assert/strict';
+  const [bundle,history,expectedHash,url]=process.argv.slice(1);
+  const {AgentRuntime,formatMessagesForAiSdk}=await import(pathToFileURL(bundle).href);
+  const bytes=await readFile(history);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),expectedHash);
+  const restored=new AgentRuntime({agentId:'restored',tools:[],model:{
+   async stream(request) {
+    const result=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},
+     body:JSON.stringify({messages:formatMessagesForAiSdk(request.systemPrompt,request.messages)})});
+    assert.equal(result.status,200);
+    await result.arrayBuffer();
+    return (async function*(){
+     yield {type:'text-delta',text:'Done'};
+     yield {type:'finish',reason:'stop'};
+    })();
+   }
+  }});
+  restored.restore(JSON.parse(bytes));
+  assert.equal((await restored.run('Continue analysis')).status,'completed');
+ `;
+ await promisify(execFile)(process.execPath,['--input-type=module','-e',restoreProgram,bundle,history,
+  createHash('sha256').update(persisted).digest('hex'),`http://127.0.0.1:${gateway.address().port}/restored`],{timeout:10000});
+ assert.equal(calls.get('/restored').length,1);
  const continued=JSON.stringify(calls.get('/restored')[0]);
  assert.doesNotMatch(continued,/PRIVATE_ROW_BODY_/);
  assert.ok(continued.includes(ref.sha256));

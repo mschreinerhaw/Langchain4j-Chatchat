@@ -1,8 +1,6 @@
 package com.chatchat.agents.orchestration.analysis.report;
 
 import com.chatchat.agents.orchestration.answer.AgentAnswerFinalizer;
-import com.chatchat.agents.orchestration.planning.validation.AgentRuntimeGuard;
-import com.chatchat.agents.runtime.answer.AgentAnswerReview;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
@@ -32,9 +30,7 @@ class ReportBlockMarkdownProtocolTest {
         assertThat(ReportBlockMarkdownProtocol.protectVerified(report.markdown(), Map.of()).payloads()).isEmpty();
     }
     @Test void finalAnswerCleanupPreservesVerifiedReportPayloadButDropsUnauditedCopies() {
-        var finalizer = new AgentAnswerFinalizer((model, query, prompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt"));
+        var finalizer = new AgentAnswerFinalizer();
         var report = report();
         var metadata = new LinkedHashMap<String,Object>();
         metadata.put("reportBlocks", Map.of("blocks", report.blocks()));

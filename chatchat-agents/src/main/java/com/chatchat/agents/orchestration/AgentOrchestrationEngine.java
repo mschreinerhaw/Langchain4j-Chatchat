@@ -1132,6 +1132,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
 
     static void requireRuntimePlanExecutionAuthority(Map<String, Object> planningAudit) {
         if ("CLINE".equals(planningAudit.get("plannerEnhancementExecutionOwner"))) {
+            if (InterpretationPlanEnhancementPort.EXECUTION_TURN_COMPLETED.equals(planningAudit.get("plannerEnhancementNativeStage")))
+                throw new IllegalStateException("CLINE_NATIVE_EXECUTION_DELIVERY_PENDING");
             throw new IllegalStateException("CLINE_NATIVE_EXECUTION_HANDOFF_REQUIRED");
         }
     }

@@ -268,6 +268,19 @@ public final class NativeCodingTasks {
         return checkpoint==null||checkpoint.isNull()?null:checkpoint;
     }
 
+    boolean awaitExecutionTurn(KernelDataScope scope, String task, BooleanSupplier cancelled) {
+        var contract = tasks.contract(scope, task);
+        if (!contract.runtimeContext().containsKey(NativeExecutionCatalog.CONTEXT)) return false;
+        while (!cancelled.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
+            var phase = tasks.privateState(scope, task, NativeExecutionCatalog.PHASE);
+            if (phase != null && phase.path("turnCompleted").asBoolean()) return true;
+            if (adapter.get(scope, task).status().terminal()) return false;
+            try { Thread.sleep(500); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        }
+        throw new java.util.concurrent.CancellationException("Parent Native wait stopped");
+    }
+
     public Map<String,Object> await(KernelDataScope scope,String task,BooleanSupplier cancelled){
         return await(scope,task,cancelled,null);
     }

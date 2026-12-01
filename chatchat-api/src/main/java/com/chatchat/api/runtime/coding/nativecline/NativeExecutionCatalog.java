@@ -5,6 +5,9 @@ import com.chatchat.agents.runtime.tool.ToolRuntimeRequest;
 import com.chatchat.agents.runtime.tool.ToolRuntimeService;
 import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.api.service.AgentTemplateToolPolicy;
+import com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata;
+import com.chatchat.chat.task.core.AgentTaskLatestRepository;
+import com.chatchat.chat.task.core.AgentExecutionState;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.runtime.coding.CodingTaskContract;
 import com.chatchat.common.tool.ToolInput;
@@ -15,6 +18,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -33,10 +37,11 @@ public class NativeExecutionCatalog {
     private final NativeS3Evidence evidence;
     private final ObjectMapper json;
     private final NativeS3Settings settings;
+    private final AgentTaskLatestRepository businessTasks;
 
     public NativeExecutionCatalog(ToolRegistry registry, AgentTemplateToolPolicy policy, ToolRuntimeService runtime,
                                   DurableCodingTaskService tasks, NativeS3Evidence evidence, ObjectMapper json,
-                                  NativeS3Settings settings) {
+                                  NativeS3Settings settings, AgentTaskLatestRepository businessTasks) {
         this.registry = registry;
         this.policy = policy;
         this.runtime = runtime;
@@ -44,12 +49,14 @@ public class NativeExecutionCatalog {
         this.evidence = evidence;
         this.json = json;
         this.settings = settings;
+        this.businessTasks = businessTasks;
     }
 
     Map<String, Object> freeze(KernelDataScope scope, byte[] input) {
         if (!(scope.attributes().get("businessTaskId") instanceof String taskId) || taskId.isBlank()
                 || !(scope.attributes().get("authorizationAgentId") instanceof String agentId) || agentId.isBlank())
             return Map.of();
+        if (!activeBusinessTask(scope, taskId, agentId)) return Map.of();
         JsonNode source;
         try {
             source = json.readTree(input);
@@ -76,6 +83,7 @@ public class NativeExecutionCatalog {
         var caller = request.path("identity");
         var catalog = json.valueToTree(task.runtimeContext().get(CONTEXT));
         if (phase == null || binding == null || !request.path("phaseGrant").isTextual()
+                || !activeBusinessTask(task.scope(), catalog.path("businessTaskId").asText(), catalog.path("agentId").asText())
                 || !java.security.MessageDigest.isEqual(request.path("phaseGrant").asText().getBytes(java.nio.charset.StandardCharsets.US_ASCII),
                     phase.path("grant").asText().getBytes(java.nio.charset.StandardCharsets.US_ASCII))
                 || !lease.leaseUntil().isAfter(Instant.now()) || !Long.toString(lease.fencingToken()).equals(caller.path("fenceToken").asText())
@@ -148,10 +156,18 @@ public class NativeExecutionCatalog {
             && policy.allowed(task.scope().tenantId(), task.scope().userId(), catalog.path("agentId").asText(), Set.of(name)).contains(name);
     }
 
+    private boolean activeBusinessTask(KernelDataScope scope, String businessTask, String agent) {
+        return businessTasks.findById(businessTask).filter(task -> !AgentExecutionState.fromWire(task.getCanonicalState()).terminal()
+            && Objects.equals(scope.runId(), task.getExecutionAttemptId())
+            && Objects.equals(scope.tenantId(), task.getTenantId())
+            && Objects.equals(scope.userId(), task.getUserId())
+            && Objects.equals(agent, task.getAgentId())).isPresent();
+    }
+
     private static boolean catalogTool(ToolMetadata tool) {
         return tool != null && "read".equalsIgnoreCase(tool.getOperationType()) && tool.isAgentCompatible()
             && tool.isUserVisible() && tool.getDescription() != null && tool.getMetadata() != null
-            && Boolean.TRUE.equals(tool.getMetadata().get("authorizedAssetCatalog"))
+            && Boolean.TRUE.equals(TemplateWorkflowMetadata.publisher(tool).get("authorizedAssetCatalog"))
             && tool.getMetadata().get("inputSchema") instanceof Map<?, ?>;
     }
 

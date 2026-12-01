@@ -309,6 +309,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 if (!sealing && run.c.runtimeContext().containsKey(NativeExecutionCatalog.CONTEXT)
                         && state(run, PLAN_CHECKPOINT) != null) {
                     startExecution(run);
+                    var phase = state(run, NativeExecutionCatalog.PHASE);
+                    if (phase != null && phase.hasNonNull("roundId") && !phase.path("turnCompleted").asBoolean()
+                            && "turn_completed".equals(nativeStatus)
+                            && phase.path("roundId").equals(remote.path("native").path("taskId"))) {
+                        var completed = (ObjectNode)phase.deepCopy();
+                        completed.put("turnCompleted", true);
+                        save(run, NativeExecutionCatalog.PHASE, completed);
+                    }
                 }
                 if(sealing||"turn_completed".equals(nativeStatus)||remote.hasNonNull("delivery")){
                     if(deliver(run,remote))return;

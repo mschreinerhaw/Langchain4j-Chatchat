@@ -58,6 +58,7 @@ function contextShape(body, request) {
  const messages = Array.isArray(body.messages) ? body.messages : Array.isArray(body.input) ? body.input : [];
  const lastUser = messages.findLastIndex(message => message?.role === 'user');
  let systemChars = textChars(body.instructions), userChars = textChars(body.input), historyChars = 0, toolResultChars = 0;
+ const toolResultCallIds=new Set();
  for (const [index, message] of messages.entries()) {
   if (!message || typeof message !== 'object') continue;
   const content = textChars(message.content);
@@ -65,6 +66,8 @@ function contextShape(body, request) {
   else if (index === lastUser) userChars += content;
   else if (message.role === 'tool' || message.type === 'function_call_output') {
    toolResultChars += content + textChars(message.output);
+   const callId=message.tool_call_id??message.call_id;
+   if(typeof callId==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(callId))toolResultCallIds.add(callId);
   } else {
    historyChars += content + textChars(message.name) + textChars(message.arguments);
    for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
@@ -74,7 +77,7 @@ function contextShape(body, request) {
  }
  return {
   format: Array.isArray(body.messages) ? 'CHAT_COMPLETIONS' : 'RESPONSES',
-  systemChars, userChars, historyChars, toolResultChars,
+  systemChars, userChars, historyChars, toolResultChars, toolResultCallIds:[...toolResultCallIds].slice(-32),
   toolsChars: Array.isArray(body.tools) ? JSON.stringify(body.tools).length : 0,
   skillsChars: null, evidenceChars: null,
   requestBytes: Buffer.byteLength(request)
@@ -102,11 +105,26 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
  let frameLines=[],frameSize=0,discardFrame=false;
  let headersAt=null,firstBodyAt=null,lastBodyAt=null,firstDataAt=null,lastDataAt=null,firstModelDeltaAt=null;
  const MAX=4*1024*1024;
+ const advertised=new Set((Array.isArray(body?.tools)?body.tools:[]).map(tool=>tool?.function?.name??tool?.name));
+ const toolNames=new Set();
+ let producedText=false;
+ const recordName=name=>{if(typeof name==='string'&&advertised.has(name))toolNames.add(name);};
+ const observeOutput=item=>{
+  if(!item||typeof item!=='object')return;
+  for(const call of item.tool_calls??[])recordName(call.function?.name);
+  if(['function_call','tool_use'].includes(item.type))recordName(item.name);
+  if(item.type==='response.output_text.delta'&&textChars(item.delta)>0
+      ||item.type==='output_text'&&textChars(item.text)>0||textChars(item.content)>0)producedText=true;
+ };
  function value(document){
   if(!document||typeof document!=='object')return;
   providerModel=document.model??document.message?.model??document.response?.model??providerModel;
   const observed=document.usage??document.message?.usage??document.response?.usage;
   if(observed){usage={...(usage??{}),...observed};}
+  for(const choice of document.choices??[])observeOutput(choice.delta??choice.message);
+  observeOutput(document);
+  observeOutput(document.item);
+  for(const item of document.response?.output??document.output??[])observeOutput(item);
  }
  function line(text){
   if(text.startsWith('data:')){
@@ -179,7 +197,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
    responseTiming:{headersMs:relative(headersAt),firstBodyMs:relative(firstBodyAt),lastBodyMs:relative(lastBodyAt),
     firstSseDataMs:relative(firstDataAt),lastSseDataMs:relative(lastDataAt),firstModelDeltaMs:relative(firstModelDeltaAt),
     idleAfterLastBodyMs:lastBodyAt===null?null:Math.max(0,ended-lastBodyAt)},
-   providerDispatched,usage:measured,responseBytes,
+   providerDispatched,usage:measured,responseBytes,observedOutput:{toolNames:[...toolNames],textProduced:producedText},
    responseSha256:responseHash.digest('hex'),requestSha256,requestContext,observationTruncated,source:'PROVIDER_HTTP_OBSERVATION'});
  }};
 }

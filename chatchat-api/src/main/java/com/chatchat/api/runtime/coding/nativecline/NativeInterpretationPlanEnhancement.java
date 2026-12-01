@@ -97,8 +97,12 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
             request.maxTokens(), request.limits());
         String taskId = submitted.taskId();
         CodingTaskOutcome outcome;
+        boolean executed = false;
         try {
-            if (stagePlanCheckpoint) tasks.awaitPlanCheckpoint(scope, taskId, request.cancelled());
+            if (stagePlanCheckpoint) {
+                tasks.awaitPlanCheckpoint(scope, taskId, request.cancelled());
+                executed = tasks.awaitExecutionTurn(scope, taskId, request.cancelled());
+            }
             else tasks.await(scope, taskId, request.cancelled());
             outcome = tasks.get(scope, taskId);
             if (request.cancelled().getAsBoolean()) throw new CancellationException("Planning cancelled");
@@ -125,7 +129,8 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
                     tasks.cancel(scope, taskId);
                     return new Result("NATIVE_DELIVERY_UNVERIFIED", taskId, null, null, calls, tokens);
                 }
-                return new Result(PLAN_COMPLETED, taskId, digest, new String(content, StandardCharsets.UTF_8), calls, tokens);
+                return new Result(executed ? EXECUTION_TURN_COMPLETED : PLAN_COMPLETED, taskId, digest,
+                    new String(content, StandardCharsets.UTF_8), calls, tokens);
             }
         }
         if (!outcome.status().terminal()) {

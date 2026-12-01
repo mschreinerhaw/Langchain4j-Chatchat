@@ -9,6 +9,7 @@ import java.util.function.BooleanSupplier;
 public interface InterpretationPlanEnhancementPort {
     int MAX_PLAN_BYTES = 128 * 1024;
     String PLAN_COMPLETED = "PLAN_COMPLETED";
+    String EXECUTION_TURN_COMPLETED = "EXECUTION_TURN_COMPLETED";
     String OUTPUT_PATH = "output/interpretation_plan.json";
 
     record Limits(long modelCalls, long tokens, long timeoutMs, int planBytes) {
@@ -38,7 +39,8 @@ public interface InterpretationPlanEnhancementPort {
     record Result(String status, String taskId, String sha256, String planJson,
                   long modelCalls, long modelTokens) {
         public boolean retainsExecutionSession() {
-            return PLAN_COMPLETED.equals(status) && taskId != null && planJson != null;
+            return (PLAN_COMPLETED.equals(status) || EXECUTION_TURN_COMPLETED.equals(status))
+                && taskId != null && planJson != null;
         }
     }
 

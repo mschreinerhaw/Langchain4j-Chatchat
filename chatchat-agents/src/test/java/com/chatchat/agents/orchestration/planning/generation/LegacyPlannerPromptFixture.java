@@ -7,7 +7,6 @@ import com.chatchat.agents.runtime.batch.ToolCallBatchSchema;
 import com.chatchat.agents.runtime.context.AgentRoleAnalysisContext;
 import com.chatchat.agents.runtime.observation.AgentRuntimeFactGroundingContract;
 import com.chatchat.agents.runtime.plan.InterpretationExecutionProtocol;
-import com.chatchat.agents.runtime.plan.InterpretationPlanJsonSchema;
 import com.chatchat.agents.tool.RegistryMcpCapabilityHierarchy;
 import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.agents.tool.CapabilityManifestInjector;
@@ -40,7 +39,7 @@ import static com.chatchat.agents.orchestration.support.AgentValueSupport.string
 
 /** Compiles Runtime OS policy and tool contracts into the model-facing plan prompt. */
 @Slf4j
-public final class AgentPlannerPromptBuilder {
+public final class LegacyPlannerPromptFixture {
     private static final String DOCUMENT_SEARCH_TOOL = "document_search";
     private static final int MAX_USER_QUERY_PROMPT_CHARS = 32_000;
     private static final int COMPACT_USER_QUERY_PROMPT_CHARS = 12_000;
@@ -55,7 +54,7 @@ public final class AgentPlannerPromptBuilder {
     private final McpCapabilityHierarchy capabilityHierarchy;
     private final ToolProtocolContractResolver toolProtocolContracts = new ToolProtocolContractResolver();
 
-    public AgentPlannerPromptBuilder(ToolRegistry toolRegistry, ObjectMapper objectMapper, Clock clock) {
+    public LegacyPlannerPromptFixture(ToolRegistry toolRegistry, ObjectMapper objectMapper, Clock clock) {
         this.toolRegistry = toolRegistry;
         this.objectMapper = objectMapper;
         this.clock = clock == null ? Clock.systemDefaultZone() : clock;
@@ -223,8 +222,7 @@ public final class AgentPlannerPromptBuilder {
         prompt.append("Respond with strict JSON only.\n");
         prompt.append("You MUST output ONLY a valid InterpretationPlan JSON following schema. No natural language.\n");
         prompt.append("If you cannot produce a valid plan, output a final_answer step whose input.answer explains the missing requirement.\n");
-        prompt.append("InterpretationPlan JSON Schema:\n");
-        prompt.append(InterpretationPlanJsonSchema.SCHEMA).append("\n\n");
+
         prompt.append("Final answer policy:\n");
         prompt.append("- Set review.self_check.tool_sufficiency=true only when observations already satisfy the user request without another tool call.\n");
         prompt.append("- When action is final_answer, write input.answer as Markdown with concise headings/lists where useful.\n");

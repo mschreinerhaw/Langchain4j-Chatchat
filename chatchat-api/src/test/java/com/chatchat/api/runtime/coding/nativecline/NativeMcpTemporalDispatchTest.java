@@ -51,6 +51,25 @@ class NativeMcpTemporalDispatchTest {
     }
 
     @Test
+    void pollsJavaDispatchWithoutNativeRoundAndReusesItsPersistedReceipt() throws Exception {
+        try (var fixture = new Fixture()) {
+            var request = fixture.request();
+            request.remove("phaseGrant");
+            ((com.fasterxml.jackson.databind.node.ObjectNode) request.path("identity")).remove("fenceToken");
+            request.put("source", "JAVA_CHECKPOINT");
+            when(fixture.catalog.executeFromActivity(eq(fixture.task), eq(request))).thenReturn(Map.of("result", "java"));
+            java.util.Optional<Map<String, Object>> result = java.util.Optional.empty();
+            long deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+            while (result.isEmpty() && System.nanoTime() < deadline)
+                result = fixture.dispatch.pollDirect(fixture.task, request);
+            assertThat(result).contains(Map.of("result", "java"));
+            assertThat(fixture.dispatch.pollDirect(fixture.task, request)).isEqualTo(result);
+            verify(fixture.catalog).executeFromActivity(fixture.task, request);
+            fixture.replay();
+        }
+    }
+
+    @Test
     void retryAfterUncertainDispatchDoesNotExecuteTheToolAgain() throws Exception {
         try (var fixture = new Fixture()) {
             when(fixture.catalog.executeFromActivity(eq(fixture.task), any()))

@@ -27,7 +27,7 @@ class AgentPlannerFixedTemplateScopePromptTest {
                 McpTemplateSelectionScope.fixedBinding("api_service").toMetadata()
             )))
             .build());
-        AgentPlannerPromptBuilder builder = new AgentPlannerPromptBuilder(
+        LegacyPlannerPromptFixture builder = new LegacyPlannerPromptFixture(
             registry, new ObjectMapper(), Clock.systemUTC());
 
         String tools = builder.describeTools(List.of(child), Map.of());

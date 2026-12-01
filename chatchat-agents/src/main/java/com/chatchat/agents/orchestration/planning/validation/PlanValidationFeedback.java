@@ -1,6 +1,5 @@
 package com.chatchat.agents.orchestration.planning.validation;
 
-import com.chatchat.agents.runtime.plan.InterpretationPlanJsonSchema;
 import java.util.List;
 
 /** Deterministic validation receipt for a candidate in a frozen Runtime plan context. */
@@ -18,10 +17,10 @@ public record PlanValidationFeedback(String status, String contractVersion, bool
     }
 
     public static PlanValidationFeedback passed() {
-        return new PlanValidationFeedback("PASSED", InterpretationPlanJsonSchema.VERSION, false, List.of());
+        return new PlanValidationFeedback("PASSED", "1.0", false, List.of());
     }
 
     public static PlanValidationFeedback rejected(boolean repairable, List<Issue> issues) {
-        return new PlanValidationFeedback("REJECTED", InterpretationPlanJsonSchema.VERSION, repairable, issues);
+        return new PlanValidationFeedback("REJECTED", "1.0", repairable, issues);
     }
 }

@@ -1,5 +1,6 @@
 package com.chatchat.agents.orchestration;
 
+import com.chatchat.agents.orchestration.planning.generation.LegacyPlannerPromptFixture;
 import com.chatchat.agents.orchestration.planning.model.AgentDecision;
 import com.chatchat.agents.orchestration.planning.model.PlannerValidationContext;
 
@@ -649,14 +650,9 @@ class AgentPlannerTest {
 
     @Test
     void plannerPromptPublishesAgentConfiguredBudgetAsHardCeilings() throws Exception {
-        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
-        Method method = AgentPlanner.class.getDeclaredMethod(
-            "buildPlannerPrompt", String.class, String.class, List.class, List.class, List.class,
-            List.class, List.class, boolean.class, boolean.class, String.class, String.class, Map.class);
-        method.setAccessible(true);
+        var fixture = new LegacyPlannerPromptFixture(new TestToolRegistry(), new ObjectMapper(), java.time.Clock.systemDefaultZone());
 
-        String prompt = (String) method.invoke(
-            planner,
+        String prompt = fixture.build(
             "检查数据库状态",
             "",
             List.of("database_asset_search"),
@@ -685,13 +681,8 @@ class AgentPlannerTest {
 
     @Test
     void plannerPromptAlwaysIncludesAuthoritativeRuntimeDateEvenWithoutWebCrawlerTools() throws Exception {
-        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
-        Method method = AgentPlanner.class.getDeclaredMethod(
-            "buildPlannerPrompt", String.class, String.class, List.class, List.class, List.class,
-            List.class, List.class, boolean.class, boolean.class, String.class, String.class, Map.class);
-        method.setAccessible(true);
-        String prompt = (String) method.invoke(
-            planner,
+        var fixture = new LegacyPlannerPromptFixture(new TestToolRegistry(), new ObjectMapper(), java.time.Clock.systemDefaultZone());
+        String prompt = fixture.build(
             "\u8bf7\u6839\u636e\u4eca\u65e5\u8d22\u7ecf\u8d44\u8baf\u751f\u6210\u590d\u76d8",
             "",
             List.of("mcp_chatchat_mcp_server_news_search"),
@@ -710,14 +701,10 @@ class AgentPlannerTest {
 
     @Test
     void plannerLoadsProtocolRulesPublishedByAnUnknownAvailableTool() throws Exception {
-        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
-        Method method = AgentPlanner.class.getDeclaredMethod(
-            "buildPlannerPrompt", String.class, String.class, List.class, List.class, List.class,
-            List.class, List.class, boolean.class, boolean.class, String.class, String.class, Map.class);
-        method.setAccessible(true);
+        var fixture = new LegacyPlannerPromptFixture(new TestToolRegistry(), new ObjectMapper(), java.time.Clock.systemDefaultZone());
 
-        String prompt = (String) method.invoke(
-            planner, "run tenant protocol", "", List.of("tenant_semantic_gateway"),
+        String prompt = fixture.build(
+            "run tenant protocol", "", List.of("tenant_semantic_gateway"),
             List.of(), List.of(), List.of(), List.of(), false, false, null, null, Map.of());
 
         assertThat(prompt)
@@ -729,14 +716,10 @@ class AgentPlannerTest {
 
     @Test
     void plannerDescribesGenericRuntimeRequiredToolParameters() throws Exception {
-        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
-        Method method = AgentPlanner.class.getDeclaredMethod(
-            "buildPlannerPrompt", String.class, String.class, List.class, List.class, List.class,
-            List.class, List.class, boolean.class, boolean.class, String.class, String.class, Map.class);
-        method.setAccessible(true);
+        var fixture = new LegacyPlannerPromptFixture(new TestToolRegistry(), new ObjectMapper(), java.time.Clock.systemDefaultZone());
         String tool = "mcp_chatchat_mcp_server_financial_data_search";
 
-        String prompt = (String) method.invoke(planner,
+        String prompt = fixture.build(
             "analyze current market with local observations and news", "",
             List.of(tool, "mcp_chatchat_mcp_server_web_search"),
             List.of(), List.of(), List.of(), List.of(tool), true, false, null, null,
@@ -752,12 +735,9 @@ class AgentPlannerTest {
 
     @Test
     void describesPublisherApplicabilityWithoutTurningItIntoToolSelectionPolicy() throws Exception {
-        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(true), new ObjectMapper());
-        Method method = AgentPlanner.class.getDeclaredMethod("describeTools", List.class, Map.class);
-        method.setAccessible(true);
+        var fixture = new LegacyPlannerPromptFixture(new TestToolRegistry(true), new ObjectMapper(), java.time.Clock.systemDefaultZone());
 
-        String description = (String) method.invoke(
-            planner,
+        String description = fixture.describeTools(
             List.of("mcp_chatchat_mcp_server_sql_query_execute"),
             Map.of()
         );
@@ -771,16 +751,11 @@ class AgentPlannerTest {
 
     @Test
     void mcpControlPlanePromptDoesNotTeachInventedDockerServiceLabels() throws Exception {
-        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
-        Method method = AgentPlanner.class.getDeclaredMethod(
-            "appendMcpControlPlaneToolContracts",
-            StringBuilder.class,
-            List.class
-        );
-        method.setAccessible(true);
+        var fixture = new LegacyPlannerPromptFixture(new TestToolRegistry(), new ObjectMapper(), java.time.Clock.systemDefaultZone());
         StringBuilder prompt = new StringBuilder();
 
-        method.invoke(planner, prompt, List.of(
+        fixture.appendMcpControlPlaneToolContracts(
+            prompt, List.of(
             "mcp_chatchat_mcp_server_asset_query",
             "mcp_chatchat_mcp_server_template_query",
             "mcp_chatchat_mcp_server_linux_command_execute"
@@ -824,23 +799,7 @@ class AgentPlannerTest {
 
     @Test
     void plannerPromptIncludesAgentRuntimeOsWorkflowGraph() throws Exception {
-        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
-        Method method = AgentPlanner.class.getDeclaredMethod(
-            "buildPlannerPrompt",
-            String.class,
-            String.class,
-            List.class,
-            List.class,
-            List.class,
-            List.class,
-            List.class,
-            boolean.class,
-            boolean.class,
-            String.class,
-            String.class,
-            Map.class
-        );
-        method.setAccessible(true);
+        var fixture = new LegacyPlannerPromptFixture(new TestToolRegistry(), new ObjectMapper(), java.time.Clock.systemDefaultZone());
         List<Map<String, Object>> workflow = List.of(
             Map.of("step", "asset_discovery", "tool", "mcp_chatchat_mcp_server_asset_query", "required", true),
             Map.of(
@@ -852,8 +811,7 @@ class AgentPlannerTest {
             )
         );
 
-        String prompt = (String) method.invoke(
-            planner,
+        String prompt = fixture.build(
             "分析本地MySQL测试服务InnoDB状态",
             "",
             List.of("mcp_chatchat_mcp_server_asset_query", "mcp_chatchat_mcp_server_template_query"),
@@ -885,13 +843,7 @@ class AgentPlannerTest {
 
     @Test
     void plannerPromptUsesLeafCapabilityDagInsteadOfRawParentWorkflow() throws Exception {
-        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
-        Method method = AgentPlanner.class.getDeclaredMethod(
-            "buildPlannerPrompt",
-            String.class, String.class, List.class, List.class, List.class, List.class,
-            List.class, boolean.class, boolean.class, String.class, String.class, Map.class
-        );
-        method.setAccessible(true);
+        var fixture = new LegacyPlannerPromptFixture(new TestToolRegistry(), new ObjectMapper(), java.time.Clock.systemDefaultZone());
         String parent = "mcp_chatchat_mcp_server_api_service_query";
         String customer = "mcp_chatchat_mcp_server_customer_service_template_query";
         String account = "mcp_chatchat_mcp_server_account_service_template_query";
@@ -905,8 +857,7 @@ class AgentPlannerTest {
             Map.of("id", "account", "tool", account, "dependsOnTools", List.of())
         );
 
-        String prompt = (String) method.invoke(
-            planner,
+        String prompt = fixture.build(
             "analyze customer and account data", "",
             List.of(customer, account), List.of(), List.of(), List.of(),
             List.of(customer, account), true, false, null, null,
@@ -922,26 +873,9 @@ class AgentPlannerTest {
 
     @Test
     void plannerPromptTreatsConfiguredAgentEnvironmentAsAuthoritative() throws Exception {
-        LegacyPlannerFixture planner = new LegacyPlannerFixture(new TestToolRegistry(), new ObjectMapper());
-        Method method = AgentPlanner.class.getDeclaredMethod(
-            "buildPlannerPrompt",
-            String.class,
-            String.class,
-            List.class,
-            List.class,
-            List.class,
-            List.class,
-            List.class,
-            boolean.class,
-            boolean.class,
-            String.class,
-            String.class,
-            Map.class
-        );
-        method.setAccessible(true);
+        var fixture = new LegacyPlannerPromptFixture(new TestToolRegistry(), new ObjectMapper(), java.time.Clock.systemDefaultZone());
 
-        String prompt = (String) method.invoke(
-            planner,
+        String prompt = fixture.build(
             "分析测试数据库",
             "",
             List.of(),

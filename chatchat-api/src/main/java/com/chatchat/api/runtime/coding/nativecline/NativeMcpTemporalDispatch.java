@@ -52,11 +52,33 @@ final class NativeMcpTemporalDispatch {
     }
 
     Map<String, Object> submit(CodingTaskContract task, JsonNode request) {
+        var workflowId = start(task, request);
+        client.newUntypedWorkflowStub(workflowId).getResult(Void.class);
+        return readCompleted(task, request).orElseThrow(
+            () -> new IllegalStateException("Native tool workflow finished without a persisted receipt"));
+    }
+
+    Optional<Map<String, Object>> pollDirect(CodingTaskContract task, JsonNode request) {
+        var completed = readCompleted(task, request);
+        if (completed.isPresent()) return completed;
+        var workflowId = start(task, request);
+        try {
+            client.newUntypedWorkflowStub(workflowId).getResult(50, java.util.concurrent.TimeUnit.MILLISECONDS, Void.class);
+        } catch (java.util.concurrent.TimeoutException running) {
+            return Optional.empty();
+        }
+        return Optional.of(readCompleted(task, request).orElseThrow(
+            () -> new IllegalStateException("Java template workflow finished without a persisted receipt")));
+    }
+
+    private String start(CodingTaskContract task, JsonNode request) {
         var scope = task.scope();
         var invocation = invocation(task, request);
         String key = stateKey(invocation);
         var lease = tasks.ownership(scope, task.taskId());
-        if (lease == null || !Long.toString(lease.fencingToken()).equals(request.at("/identity/fenceToken").asText()))
+        if (lease == null || !lease.leaseUntil().isAfter(java.time.Instant.now())
+                || !NativeExecutionCatalog.directRequest(request)
+                    && !Long.toString(lease.fencingToken()).equals(request.at("/identity/fenceToken").asText()))
             throw new SecurityException("Native tool execution lease changed");
         var state = tasks.privateState(scope, task.taskId(), key);
         if (state == null) {
@@ -71,6 +93,14 @@ final class NativeMcpTemporalDispatch {
         }
         requireSameRequest(invocation, state);
         String workflowId = workflowId(invocation);
+        if ("DISPATCHING".equals(state.path("status").asText())
+                || "COMPLETED".equals(state.path("status").asText())) {
+            if (!workflowId.equals(state.path("workflowId").asText()))
+                throw new SecurityException("Native tool receipt workflow binding changed");
+            return workflowId;
+        }
+        if (!"REGISTERED".equals(state.path("status").asText()))
+            throw new IllegalStateException("Native tool invocation state is invalid");
         var workflow = client.newWorkflowStub(NativeMcpWorkflow.class, WorkflowOptions.newBuilder().setWorkflowId(workflowId)
             .setTaskQueue(queue).setWorkflowIdReusePolicy(WorkflowIdReusePolicy.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE)
             .build());
@@ -79,9 +109,7 @@ final class NativeMcpTemporalDispatch {
         } catch (WorkflowExecutionAlreadyStarted alreadyStarted) {
             // The Runtime journal pins this workflow identity to its original request.
         }
-        client.newUntypedWorkflowStub(workflowId).getResult(Void.class);
-        return readCompleted(task, request).orElseThrow(
-            () -> new IllegalStateException("Native tool workflow finished without a persisted receipt"));
+        return workflowId;
     }
 
     Optional<Map<String, Object>> readCompleted(CodingTaskContract task, JsonNode request) {
@@ -126,7 +154,9 @@ final class NativeMcpTemporalDispatch {
                         "Previous MCP dispatch requires reconciliation", "NATIVE_MCP_OUTCOME_UNKNOWN");
                 var request = state.path("request");
                 var lease = tasks.ownership(scope, task.taskId());
-                if (lease == null || !Long.toString(lease.fencingToken()).equals(request.at("/identity/fenceToken").asText())
+                if (lease == null || !lease.leaseUntil().isAfter(java.time.Instant.now())
+                || !NativeExecutionCatalog.directRequest(request)
+                    && !Long.toString(lease.fencingToken()).equals(request.at("/identity/fenceToken").asText())
                         || !invocation.requestSha256().equals(evidence.hash(request)))
                     throw reject("Native tool request or lease changed");
                 var dispatching = ((ObjectNode)state).deepCopy().put("status", "DISPATCHING")

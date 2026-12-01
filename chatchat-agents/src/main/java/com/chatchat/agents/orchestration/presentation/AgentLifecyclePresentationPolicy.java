@@ -12,6 +12,8 @@ public final class AgentLifecyclePresentationPolicy {
     }
 
     public static String planGenerationContent(AgentDecision decision) {
+        if (decision != null && decision.executionPlan() != null && "JAVA".equals(decision.executionPlan().get("plannerEnhancementExecutionOwner")))
+            return "Cline explained the question and Java collected the authorized data.";
         if (decision == null || decision.interpretationPlan() == null) {
             return "Cline did not deliver an executable InterpretationPlan.";
         }
@@ -24,6 +26,11 @@ public final class AgentLifecyclePresentationPolicy {
 
     public static PlanFailure planFailure(String nativeStatus) {
         String status = nativeStatus == null ? "" : nativeStatus;
+        String parameterPrefix = "TEMPLATE_PARAMETERS_REQUIRED: ";
+        if (status.startsWith(parameterPrefix)) {
+            return new PlanFailure(failure(WorkflowOutcome.Type.INPUT_REQUIRED, WorkflowOutcome.TASK_CLASSIFICATION_CLARIFICATION),
+                "请补充取数所需参数: " + status.substring(parameterPrefix.length()));
+        }
         return switch (status) {
             case "BUDGET_EXCEEDED", "PARENT_BUDGET_UNAVAILABLE" -> new PlanFailure(
                 failure(WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED, status), "Cline 规划达到预算上限，任务已停止。");

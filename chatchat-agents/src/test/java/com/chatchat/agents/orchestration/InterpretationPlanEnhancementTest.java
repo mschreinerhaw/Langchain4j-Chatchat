@@ -23,6 +23,10 @@ class InterpretationPlanEnhancementTest {
          "execution_policy":{"max_steps":1,"allow_parallel":false,"allow_tool":[],"deny_tool":[]},
          "review":{"self_check":{"tool_sufficiency":true,"missing_steps":[]},"fallback_plan":[]}}
         """;
+    private static final String EXPLANATION = """
+        {"user_intent":"Explain the principle","analysis_requirement":"Explain the principle",
+         "tool_calls":[],"required_data":[]}
+        """;
     private final Map<String,Object> usage = new HashMap<>();
     private final AgentPlanner planner = new AgentPlanner(mock(ToolRegistry.class), new ObjectMapper());
 
@@ -63,14 +67,15 @@ class InterpretationPlanEnhancementTest {
         planner.setPlanEnhancement(request -> {
             nativeCalls.incrementAndGet();
             assertThat(request.context().has("initialOutput")).isFalse();
-            assertThat(request.context().path("schema").path("required").isArray()).isTrue();
+            assertThat(request.context().has("schema")).isFalse();
             assertThat(request.maxTokens()).isBetween(1L, 80000L);
-            assertThat(planner.reviewEnhancementCandidate(VALID_PLAN, request.context()).status()).isEqualTo("PASSED");
+            assertThat(planner.reviewEnhancementCandidate(EXPLANATION, request.context()).status()).isEqualTo("PASSED");
+            assertThat(planner.reviewEnhancementCandidate(VALID_PLAN, request.context()).status()).isEqualTo("REJECTED");
             var rejected = planner.reviewEnhancementCandidate("{}", request.context());
             assertThat(rejected.status()).isEqualTo("REJECTED");
             assertThat(rejected.contractVersion()).isEqualTo("1.0");
             assertThat(rejected.issues()).anySatisfy(issue -> assertThat(issue.field()).isEqualTo("$"));
-            return new InterpretationPlanEnhancementPort.Result("DELIVERED","native-test","digest",VALID_PLAN,2,4000);
+            return new InterpretationPlanEnhancementPort.Result("DELIVERED","native-test","digest",EXPLANATION,2,4000);
         });
         var result = planner.plan(request(false));
         assertThat(result.plan().valid()).isTrue();
@@ -84,6 +89,7 @@ class InterpretationPlanEnhancementTest {
         String nativePlan = VALID_PLAN.replace("\"id\":1", "\"id\":17");
         planner.setPlanEnhancement(request -> {
             var context = (com.fasterxml.jackson.databind.node.ObjectNode) request.context();
+            context.put("contractVersion", "interpretation-plan-enhancement.v1");
             context.put("clineOwnsExecution", true);
             assertThat(planner.reviewEnhancementCandidate(nativePlan, context).status()).isEqualTo("PASSED");
             String cycle = nativePlan.replace("\"depends_on\":[]", "\"depends_on\":[17]");

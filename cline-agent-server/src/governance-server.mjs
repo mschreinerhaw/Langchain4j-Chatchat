@@ -21,7 +21,7 @@ import {readJsonBody as body,NATIVE_MODEL_BODY_LIMIT} from './request-body.mjs';
 import {admitStudioModel,settleStudioModel} from './studio-budget.mjs';
 import {verifyIssuedContract,issuerKey} from './task-issuer.mjs';
 import {matchNativeMcpInvocation,hasMatchingExecutionIntent} from './native-mcp-invocation.mjs';
-import {executionMcpTool,verifyExecutionPhase,executionPrompt,executionToolSpecification,matchesExecutionRound} from './execution-phase.mjs';
+import {executionMcpTool,verifyExecutionPhase,executionToolSpecification,matchesExecutionRound} from './execution-phase.mjs';
 import {executionRecords,executionContent} from './command-evidence.mjs';
 import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
 
@@ -651,35 +651,6 @@ const server=http.createServer(async(req,res)=>{
    return send(res,200,r.planCheckpoint);
   }
   if(['cancel','revoke'].includes(parts[3])&&req.method==='POST'){if(r.acceptance)throw error('Runtime validation is already final',409);send(res,202,{workerState:'STOPPING',remoteStopConfirmed:false});void stop(r,parts[3]);return;}
-  if(parts[1]==='sessions'&&parts.length===4&&parts[3]==='execution-start'&&req.method==='POST'){
-   if(!r.contract.executionPhaseSupported||cfg.tenants[r.contract.tenantId].mcp?.authMode!=='native-runtime')
-    throw error('Execution phase unavailable',404);
-   if(!live(r)||!r.nativeSessionId||r.sealProgress||r.delivery||r.acceptance)
-    throw error('Execution checkpoint unavailable',409);
-   if(r.s3Busy||r.executionStartBusy)throw error('Execution transition in progress',409);
-   r.executionStartBusy=true;
-   try{
-    const b=await body(req);
-    if(!b||Object.keys(b).join(',')!=='phaseGrant')throw error('Execution phase grant required');
-    const phase=verifyExecutionPhase(b.phaseGrant,issuerKey(cfg,r.contract.tenantId),r);
-    if(r.execution&&r.execution.token!==b.phaseGrant)throw error('Execution phase is immutable',409);
-    if(r.execution?.roundId)return send(res,200,{status:'EXECUTION_STARTED',roundId:r.execution.roundId});
-    const turn=r.planCheckpoint.receipt.turn, session='/v1/sessions/'+r.nativeSessionId;
-    const key='execute-'+phase.checkpointId;
-    const {data:native}=await workerJSON(r,session+'/status');
-    if(!live(r)||(!r.execution&&(native.status!=='turn_completed'||!matchesSubmittedTurn(turn,native))))
-     throw error('Execution phase does not match the completed planning turn',409);
-    if(!r.execution){
-     checkpoint(r,{execution:{phase,token:b.phaseGrant,workerSessionId:turn.sessionId}});
-     event(r,'native.execution.admitted',{checkpointId:phase.checkpointId,catalogVersion:phase.catalogVersion});
-    }
-    const {data:receipt}=await workerJSON(r,session+'/messages','POST',
-     {text:executionPrompt(phase),continuation:{taskId:turn.taskId,epoch:turn.epoch}},{'idempotency-key':key});
-    if(typeof receipt.taskId!=='string')throw error('Native execution turn receipt rejected',409);
-    recordExecutionRound(r,receipt.taskId);
-    return send(res,202,{status:'EXECUTION_STARTED',roundId:receipt.taskId});
-   }finally{r.executionStartBusy=false;}
-  }
   const planningPreview=r.contract.s3&&isInterpretationPlanning(r.contract)&&parts[3]==='delivery-preview';
   const planningCheckpoint=r.contract.s3&&isInterpretationPlanning(r.contract)
    &&parts[1]==='sessions'&&parts.length===4&&parts[3]==='plan-checkpoint';
@@ -809,7 +780,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(!live(r))throw error('Task lease inactive',403);
   if(parts[3]==='messages'&&req.method==='POST'){
-   if((r.s3Busy||r.executionStartBusy)&&isInterpretationPlanning(r.contract))throw error('Delivery operation in progress',409);
+   if(r.s3Busy&&isInterpretationPlanning(r.contract))throw error('Delivery operation in progress',409);
    if(r.planCheckpoint)throw error('Planning checkpoint requires a Runtime tool receipt',409);
    if(r.contract.deliveryRules||r.contract.analysisDelivery){
     const key=req.headers['idempotency-key'];

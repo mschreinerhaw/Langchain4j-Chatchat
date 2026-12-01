@@ -27,6 +27,86 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
+    @Test void deliversDockerCountsAndDistinguishesVerifiedEmptySqlFromFailureInTheCatalog() throws Exception {
+        var assets = mock(UserAssetService.class);
+        var coding = mock(NativeCodingTasks.class);
+        var capabilities = mock(NativeTaskCapabilities.class);
+        var json = new ObjectMapper();
+        var bridge = new NativeAnalysisBridge(coding, assets, new CodingInvocationContext(), json,
+            new CodingAnalysisProperties());
+        ReflectionTestUtils.setField(bridge, "capabilities", capabilities);
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        String format = "%-16s%-16s%-16s%-24s%-10s%s%n";
+        var output = new StringBuilder(">>> [1] docker ps -a\n");
+        output.append(format.formatted("CONTAINER ID", "IMAGE", "COMMAND", "STATUS", "PORTS", "NAMES"));
+        for (int i = 0; i < 11; i++)
+            output.append(format.formatted("%012x".formatted(i), "image", "cmd",
+                i < 4 ? "Up 2 hours" : "Exited (0) 2 hours ago", "", "container-" + i));
+        var docker = Map.of("dataSchema", "ssh_steps.v1", "success", true,
+            "operation", Map.of("template", "CHECK_DOCKER_PS_ALL"),
+            "data", Map.of("exitCode", 0, "commandSuccess", true, "stdout", output.toString(),
+                "outputLimits", Map.of("fullAggregateAvailable", true)));
+        var status = Map.of("dataSchema", "sql_result.v1", "success", true, "data",
+            Map.of("complete", true, "rowCount", 1, "rows", List.of(Map.of("Status", "sample"))));
+        var trx = Map.of("dataSchema", "sql_result.v1", "success", true, "data",
+            Map.of("complete", true, "rowCount", 0, "columns", List.of("trx_id"), "rows", List.of()));
+        var receipts = new ArrayList<Map<String, Object>>();
+        for (var item : List.of(Map.entry("docker", docker), Map.entry("status", status), Map.entry("trx", trx))) {
+            byte[] raw = json.writeValueAsBytes(Map.of("schemaVersion", "mcp_analysis_payload.v1",
+                "data", Map.of("success", true, "data", item.getValue())));
+            when(assets.readTask(scope, "planning", item.getKey())).thenReturn(raw);
+            receipts.add(Map.of("invocationId", item.getKey(), "template", item.getKey(), "releaseId", "release",
+                "response", Map.of("status", "SUCCEEDED", "evidenceRef", item.getKey(),
+                    "sha256", UserAssetService.hash(raw), "startedAt", "2026-12-01T00:00:00Z")));
+        }
+        receipts.add(Map.of("invocationId", "failed", "template", "failed", "releaseId", "release",
+            "response", Map.of("status", "TEMPLATE_EXECUTION_REJECTED")));
+        var execution = json.valueToTree(Map.of("businessTaskId", "business-task", "receipts", receipts));
+        var checkpoint = json.createObjectNode().put("data", java.util.Base64.getEncoder().encodeToString(
+            json.writeValueAsBytes(Map.of("user_intent", "Analyze snapshots", "analysis_requirement", "Compare status",
+                "required_data", List.of("container_id", "status", "trx_id")))));
+        var transferred = new LinkedHashMap<String, byte[]>();
+        when(assets.storeSnapshot(any(), anyString(), anyString(), anyString(), anyString(), any(Path.class), anyLong(), anyString()))
+            .thenAnswer(call -> {
+                String name = call.getArgument(4);
+                byte[] content = Files.readAllBytes(call.<Path>getArgument(5));
+                transferred.put(name, content);
+                return file(name, content);
+            });
+        when(assets.store(any(), any(), anyString(), anyString(), anyString(), anyString(), anyString(), any(byte[].class)))
+            .thenAnswer(call -> {
+                String name = call.getArgument(5);
+                byte[] content = call.getArgument(7);
+                transferred.put(name, content);
+                return file(name, content);
+            });
+        when(coding.taskIdentity(scope, "java-template-analysis-v1")).thenReturn("analysis");
+        when(capabilities.capture(eq(scope), eq("test-model"), anyMap(), anyMap(), eq(4), eq(12L))).thenReturn(Map.of());
+        when(coding.submit(eq(scope), eq("java-template-analysis-v1"), anyList(), anyString(), eq("test-model"),
+            anyList(), anyMap(), anyMap())).thenReturn(new NativeCodingTasks.Submitted("analysis", "run", null));
+        when(coding.awaitWithBasicReport(eq(scope), eq("analysis"), any(), any())).thenReturn(
+            new LinkedHashMap<>(Map.of("status", "COMPLETED", "results", List.of(Map.of("reportMarkdown", "Snapshot report")))));
+        var metadata = new LinkedHashMap<String, Object>(Map.of("modelName", "test-model"));
+
+        var report = bridge.analyzeJavaExecution(scope, "planning", "Analyze", Map.of(), metadata, () -> false,
+            ignored -> {}, execution, checkpoint);
+        var catalog = json.readTree(transferred.get("data-supply-manifest.json")).path("analysisCatalog");
+        assertThat(catalog.path("computed_metrics").path("runtime-template:docker"))
+            .isEqualTo(json.valueToTree(Map.of("total", 11, "running", 4, "exited", 7)));
+        assertThat(catalog.path("execution_receipts").get(1).path("rowCount").asInt()).isEqualTo(1);
+        var empty = catalog.path("execution_receipts").get(2);
+        assertThat(empty.path("acquisitionStatus").asText()).isEqualTo("SUCCESS");
+        assertThat(empty.path("rowCount").asInt(-1)).isZero();
+        var failure = catalog.path("execution_receipts").get(3);
+        assertThat(failure.path("acquisitionStatus").asText()).isEqualTo("FAILED");
+        assertThat(failure.has("rowCount")).isFalse();
+        assertThat(catalog.path("required_data").path("missing").isEmpty()).isTrue();
+        assertThat(catalog.path("evidence_hashes").path("runtime-template:docker").asText())
+            .isEqualTo(UserAssetService.hash(transferred.get("source-1.jsonl")));
+        assertThat(metadata).containsEntry("javaTemplateDataComplete", false);
+        assertThat(report).containsEntry("status", "COMPLETED");
+    }
+
     @Test void freezesTenThousandRowsAndAllTwentySourcesIntoTheSameTaskInventory() throws Exception {
         var assets = mock(UserAssetService.class);
         var coding = mock(NativeCodingTasks.class);

@@ -42,8 +42,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private static final String ANALYSIS_REPLAY="native-s3:analysis-replay";
     private static final String SEAL_INTENT="native-s3:seal-intent";
     static final String PLAN_CHECKPOINT="native-s3:plan-checkpoint";
-    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.stage-checkpoint:false}")
-    private boolean stagePlanCheckpoint;
+    @org.springframework.beans.factory.annotation.Autowired
+    private NativeExecutionCatalog executionCatalog;
     private static final String STARTUP_RETRY="native-s3:startup-retry";
     private static final String STARTUP_FAILURE="native-s3:startup-failure";
     private final DurableCodingTaskService tasks;
@@ -306,18 +306,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     Thread.sleep(500);
                     continue;
                 }
-                if (!sealing && run.c.runtimeContext().containsKey(NativeExecutionCatalog.CONTEXT)
-                        && state(run, PLAN_CHECKPOINT) != null) {
-                    startExecution(run);
-                    var phase = state(run, NativeExecutionCatalog.PHASE);
-                    if (phase != null && phase.hasNonNull("roundId") && !phase.path("turnCompleted").asBoolean()
-                            && "turn_completed".equals(nativeStatus)
-                            && phase.path("roundId").equals(remote.path("native").path("taskId"))) {
-                        var completed = (ObjectNode)phase.deepCopy();
-                        completed.put("turnCompleted", true);
-                        save(run, NativeExecutionCatalog.PHASE, completed);
-                    }
-                }
                 if(sealing||"turn_completed".equals(nativeStatus)||remote.hasNonNull("delivery")){
                     if(deliver(run,remote))return;
                 }
@@ -508,8 +496,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         var kind=c.runtimeContext().get(CodingRuntimeContext.NATIVE_TASK_KIND);
         if(kind!=null)grant.put("nativeTaskKind",kind);
-        if(planning&&c.runtimeContext().containsKey(NativeExecutionCatalog.CONTEXT))
-            grant.put("executionPhaseSupported",true);
         if(analysis){
             if(c.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES) instanceof List<?> rules){
                 grant.put("deliveryRules",rules);
@@ -795,16 +781,32 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(intent==null){
                 if(remote.path("deliveryInProgress").asBoolean())
                     throw new IllegalStateException("Native sealing has no Runtime validation intent");
-                if(state(r,PLAN_CHECKPOINT)!=null)return false;
-                JsonNode preview;
-                try{preview=client(r).preview(grant,session,version);}catch(NativeS3NodeClient.NodeException invalid){if(invalid.validationFeedback()==null)throw invalid;feedback(r,version,invalid.validationFeedback(),invalid.candidateSha256(),remote.path("native"));return false;}
-                String rejection=validateCandidate(r,preview);
-                if(rejection!=null){
-                    feedback(r,version,rejection,evidence.hash(repairCandidate(preview.path("artifacts"),rejection)),remote.path("native"));return false;
-                }
-                if(stagePlanCheckpoint&&CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext())){
-                    checkpointPlan(r,remote,preview,grant,session,version);
-                    return false;
+                boolean direct = NativeExecutionCatalog.isDirect(r.c);
+                var checkpoint = state(r, PLAN_CHECKPOINT);
+                if (direct && checkpoint != null) {
+                    if (state(r, NativeExecutionCatalog.DIRECT_RESULT) == null) {
+                        var usage = outcome(r).usage();
+                        if (!usage.meteringComplete() || usage.consumed().modelCalls() < 1
+                                || !CodingLimit.permits(r.c.budget().maxModelCalls(), usage.consumed().modelCalls())
+                                || !CodingLimit.permits(r.c.budget().maxModelTokens(), usage.consumed().modelTokens()))
+                            throw new DeliveryRejected("NATIVE_PLAN_METERING_UNVERIFIED");
+                        var result = executionCatalog.executeCheckpoint(r.c, checkpoint, r.lease);
+                        if (result == null) return false;
+                        save(r, NativeExecutionCatalog.DIRECT_RESULT, result);
+                    }
+                } else {
+                    JsonNode preview;
+                    try{preview=client(r).preview(grant,session,version);}catch(NativeS3NodeClient.NodeException invalid){if(invalid.validationFeedback()==null)throw invalid;if(direct)throw new DeliveryRejected("INVALID_EXPLANATION_PLAN_ARTIFACT");feedback(r,version,invalid.validationFeedback(),invalid.candidateSha256(),remote.path("native"));return false;}
+                    String rejection=validateCandidate(r,preview);
+                    if(rejection!=null){
+                        if (direct && !(version.equals("v1") && rejection.startsWith("TEMPLATE_PARAMETERS_REQUIRED: ")))
+                            throw new DeliveryRejected(rejection);
+                        feedback(r,version,rejection,evidence.hash(repairCandidate(preview.path("artifacts"),rejection)),remote.path("native"));return false;
+                    }
+                    if(direct){
+                        checkpointPlan(r,remote,preview,grant,session,version);
+                        return false;
+                    }
                 }
                 save(r,SEAL_INTENT,Map.of("sessionId",session,"version",version));
             }
@@ -919,55 +921,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             r.c.taskId(),session,turn.path("nativeSessionId").asText(),epoch,round,sha256);
     }
 
-    private void startExecution(Run run) {
-        var pending = state(run, NativeExecutionCatalog.PHASE);
-        if (pending != null && pending.hasNonNull("roundId")) return;
-        var saved = state(run, PLAN_CHECKPOINT);
-        var receipt = saved.path("receipt");
-        var turn = receipt.path("turn");
-        var binding = state(run, BINDING);
-        String fence = Long.toString(run.lease.fencingToken());
-        if (!fence.equals(binding.path("fencingToken").asText())
-                || !fence.equals(saved.path("registration").path("checkpointFenceToken").asText()))
-            throw new SecurityException("Planning checkpoint belongs to another execution fence");
-        if (pending == null) {
-            var catalog = json.valueToTree(run.c.runtimeContext().get(NativeExecutionCatalog.CONTEXT));
-            var claims = new LinkedHashMap<String,Object>();
-            claims.put("schemaVersion", "native_execution_phase.v1");
-            claims.put("tenantId", run.c.scope().tenantId());
-            claims.put("businessTaskId", catalog.path("businessTaskId").asText());
-            claims.put("runId", run.c.scope().runId());
-            claims.put("nativeTaskId", run.c.taskId());
-            claims.put("gatewaySessionId", receipt.path("sessionId").asText());
-            claims.put("coreSessionId", turn.path("nativeSessionId").asText());
-            claims.put("epoch", turn.path("epoch").asText());
-            claims.put("planningRoundId", turn.path("taskId").asText());
-            claims.put("fenceToken", fence);
-            claims.put("checkpointId", evidence.hash(List.of(receipt.path("taskId"), receipt.path("sessionId"),
-                turn.path("sessionId"), turn.path("nativeSessionId"), turn.path("epoch"), turn.path("taskId"),
-                receipt.path("deliveryVersion"), receipt.path("sha256"))));
-            claims.put("planSha256", receipt.path("sha256").asText());
-            claims.put("catalogVersion", catalog.path("version").asText());
-            claims.put("catalogSha256", NativeExecutionCatalog.catalogHash(catalog, evidence));
-            claims.put("expiresAt", run.c.budget().deadlineAt().toEpochMilli());
-            var intent = (ObjectNode)json.valueToTree(claims);
-            intent.put("grant", client(run).signGrant(claims, settings.issuerKey));
-            save(run, NativeExecutionCatalog.PHASE, intent);
-            pending = intent;
-        }
-        try {
-            var started = client(run).startExecution(binding.path("grant").asText(), binding.path("sessionId").asText(),
-                pending.path("grant").asText());
-            if (!"EXECUTION_STARTED".equals(started.path("status").asText()) || !started.path("roundId").isTextual())
-                throw new SecurityException("Invalid Native execution start receipt");
-            var admitted = (ObjectNode)pending.deepCopy();
-            admitted.set("roundId", started.path("roundId"));
-            save(run, NativeExecutionCatalog.PHASE, admitted);
-        } catch (NativeS3NodeClient.TransportException uncertain) {
-            log.warn("Native execution start acknowledgement pending taskId={}", run.c.taskId());
-        }
-    }
-
     private boolean matchesDeliveryRules(CodingTaskContract task,JsonNode artifacts){
         Object rules=task.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES);
         return rules==null||NativeDeliveryPolicy.accepts(json.valueToTree(rules),artifacts);
@@ -1042,12 +995,17 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             plan = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(content);
         } catch (java.io.IOException invalid) {
+            if (NativeExecutionCatalog.isDirect(run.c)) throw new DeliveryRejected("INVALID_EXPLANATION_PLAN_JSON");
             return planningFeedback("INVALID_JSON", "$", "Write a single JSON object with unique keys.");
         }
-        if (!plan.isObject() || !plan.has("version") || !plan.path("intent").isObject()
-                || !plan.path("context").isObject() || !plan.path("plan").path("steps").isArray()
-                || !plan.path("review").isObject()) {
-            return planningFeedback("PLAN_CONTRACT_INVALID", "$", "Use the Runtime InterpretationPlan shape in the frozen input.");
+        if (NativeExecutionCatalog.isDirect(run.c)) {
+            try {
+                executionCatalog.validateExplanation(run.c, plan);
+            } catch (IllegalArgumentException invalid) {
+                if (invalid.getMessage().startsWith("TEMPLATE_PARAMETERS_REQUIRED: ")) return invalid.getMessage();
+                throw new DeliveryRejected(invalid.getMessage());
+            }
+            return null;
         }
         var scope = run.c.scope();
         var frozen = workspace.get(scope, run.c.taskId()).inputs().get(0);
@@ -1129,7 +1087,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
 
     private static final class DeliveryRejected extends IllegalStateException {
-        private DeliveryRejected(){super("OUTPUT_CONTRACT_VIOLATION: Native delivery repair limit reached");}
+        private DeliveryRejected(){this("Native delivery repair limit reached");}
+        private DeliveryRejected(String reason){super("OUTPUT_CONTRACT_VIOLATION: " + reason);}
     }
     private void feedback(Run r,String version,String rejection,String candidateHash,JsonNode nativeTurn){
         String fingerprint=evidence.hash(Map.of("reason",rejection,"candidate",Objects.toString(candidateHash,"")));
@@ -1142,11 +1101,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         int round=Integer.parseInt(version.substring(1));
         long studioRepairs=NativeSiloTaskService.studio(r.c)
             ? ((Number)((Map<?,?>)((Map<?,?>)inputs.requireAuthorized(r.c).get("studio")).get("sqlRepairPolicy")).get("maxRepairAttempts")).longValue():-1;
+        if (CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext()) && round >= 2)
+            throw new DeliveryRejected(rejection);
         if(repeats>=3||round>=5||studioRepairs>=0&&round>studioRepairs)
             throw new DeliveryRejected();
         String nextStep;
         if(CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext()))
-            nextStep=" Correct the plan in this same session and call submit_and_exit again. Leave the host-managed selection manifest alone.";
+            nextStep = rejection.startsWith("TEMPLATE_PARAMETERS_REQUIRED: ")
+                ? " Extract only those missing values from the original question or trusted context. Leave values absent if "
+                    + "they cannot be determined. Submit once more without changing templates or calling any business tool."
+                : " Correct the explanation in this same session and call submit_and_exit again. Leave the host-managed manifest alone.";
         else if(hostSelectsAnalysisFiles(r))
             nextStep=" Correct the specified deliverable in this same session, then use native completion.";
         else
@@ -1224,7 +1188,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         String code=evidence.register(r.c,"CODING_NATIVE_SOURCE_INVENTORY","code",Map.of("taskId",r.c.taskId(),"artifacts",assetRows.stream().filter(a->a.get("type").equals("SOURCE")||a.get("type").equals("TEST")).toList()),List.of(r.c.inputSnapshotRef()));
         String result=evidence.register(r.c,"CODING_STRUCTURED_DATASET","result",Map.of("taskId",r.c.taskId(),"delivery","NATIVE_SILO_ROWS","assetId",rowAsset.id(),"artifactSha256",rowAsset.sha256(),"size",rowAsset.size(),"rowCount",rows.size(),"schemaJson","{}"),List.of(r.c.inputSnapshotRef(),stopRef));
         String validation=evidence.register(r.c,"CODING_COMPUTATION_VALIDATION","validation",Map.of("taskId",r.c.taskId(),"status","INCONCLUSIVE","structuralChecksPassed",true,"businessEvaluated",false,"profile","artifact-integrity-v1","deliveryHash",ws.deliveryHash()),List.of(result,stopRef));
-        String bundle=evidence.bundle(r.c,List.of(r.c.inputSnapshotRef(),code,stopRef,result,validation));
+        var bundleRefs = new ArrayList<>(List.of(r.c.inputSnapshotRef(), code, stopRef, result, validation));
+        var acquisition = state(r, NativeExecutionCatalog.DIRECT_RESULT);
+        if (acquisition != null) {
+            var item = json.convertValue(acquisition, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+            bundleRefs.add(evidence.register(r.c, "CODING_JAVA_TEMPLATE_EXECUTION", "java-template-execution",
+                item, List.of(r.c.inputSnapshotRef(), result)));
+        }
+        String bundle=evidence.bundle(r.c,bundleRefs);
         var prior=outcome(r);var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);var proposed=new CodingTaskOutcome(prior.schemaVersion(),prior.taskId(),prior.scope(),prior.contractSha256(),Status.COMPLETED,prior.revision()+1,prior.lastEventSequence()+1,prior.createdAt(),at,prior.startedAt(),at,false,null,
             "Native delivery completed; Silo versions and SHA-256 verified",List.of("Delivery/structural acceptance only; business meaning is not evaluated by Runtime"),prior.inputSnapshotRef(),code,stopRef,result,validation,bundle,ValidationStatus.INCONCLUSIVE,
             new Reproducibility(ReproducibilityLevel.CONDITIONAL,List.of("Model generation is not deterministic"),List.of(r.c.environmentRef())),prior.usage(),new ExecutionControl(null,null,true,false),prior.parentTaskId(),prior.supersedesTaskId(),Map.of());

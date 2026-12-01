@@ -55,6 +55,7 @@ public class TemplateCapabilityPublisher implements McpToolContributor {
                 "runtimeLevel", "controlled", "riskLevel", verifiedReadOnly?"low":"high", "operationType", "execute"));
             if (reviewed) {
                 metadata.put("reviewedTemplateRelease", row.getId());
+                metadata.put("reviewedTemplateKey", snapshot.path("templateKey").asText());
                 metadata.put("confirmation", Map.of("default", "auto_execute"));
             }
             if(studioSql) {metadata.put("resultKind","RAW_RECORDS");metadata.put("resultSchemaRef","sql_result.v1");}

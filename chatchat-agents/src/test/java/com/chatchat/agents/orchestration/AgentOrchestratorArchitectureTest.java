@@ -25,6 +25,16 @@ class AgentOrchestratorArchitectureTest {
             .doesNotContain("new AnalysisDispatchCoordinator(", "analysisDispatchCoordinator");
     }
 
+    @Test
+    void productionPlannerDelegatesModelWorkToCline() throws IOException {
+        Path source = Path.of(System.getProperty("basedir", ".")).resolve(
+            "src/main/java/com/chatchat/agents/orchestration");
+        assertThat(source.resolve("planning/generation/AgentPlannerPromptBuilder.java")).doesNotExist();
+        assertThat(Files.readString(source.resolve("AgentPlanner.java")))
+            .contains("port.enhance(")
+            .doesNotContain("ChatModel", ".chat(", "buildPlannerPrompt", "LegacyPlannerPromptFixture");
+    }
+
     private static final int MAX_FACADE_LINES = 1_000;
     private static final int ENGINE_MIGRATION_RATCHET_LINES = 4_602;
     private static final int MAX_DOMAIN_COMPONENT_LINES = 1_000;
@@ -130,10 +140,6 @@ class AgentOrchestratorArchitectureTest {
             "src/main/java/com/chatchat/agents/orchestration/workflow/WorkflowConditionEvaluator.java",
             MAX_DOMAIN_COMPONENT_LINES,
             "Workflow conditions must remain independent from scheduling state");
-        assertSourceLineCount(
-            "src/main/java/com/chatchat/agents/orchestration/planning/generation/AgentPlannerPromptBuilder.java",
-            MAX_DOMAIN_COMPONENT_LINES,
-            "Planner prompt compilation must remain independent from model invocation and repair");
         assertSourceLineCount(
             "src/main/java/com/chatchat/agents/orchestration/planning/generation/InterpretationPlanPayloadNormalizer.java",
             MAX_DOMAIN_COMPONENT_LINES,

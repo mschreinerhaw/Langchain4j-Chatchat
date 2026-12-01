@@ -125,4 +125,17 @@ class AgentOutcomeProjectionTest {
         assertThat(outcome.workflowStatus()).isEqualTo("ANALYSIS_SYNTHESIS_FAILED");
         assertThat(outcome.publicStatus()).isEqualTo("FAILED");
     }
+    @Test
+    void nativeReportDeliveryFailureIsNotPublishedAsACompletedAnswer() {
+        var outcome = projection.project(Map.of(
+            "executionStatus", "FAILED",
+            "analysisGraphStatus", "FAILED",
+            "analysisSynthesisBlocked", true,
+            "stopReason", "native_analysis_delivery_failed"
+        ), "Analysis report delivery failed.");
+
+        assertThat(outcome.runStatus()).isEqualTo("FAILED");
+        assertThat(outcome.publicStatus()).isEqualTo("FAILED");
+    }
+
 }

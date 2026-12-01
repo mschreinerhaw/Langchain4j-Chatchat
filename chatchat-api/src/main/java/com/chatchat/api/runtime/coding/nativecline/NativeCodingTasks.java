@@ -25,9 +25,7 @@ public final class NativeCodingTasks {
     private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.validation-baseline:false}")
     private boolean validationBaseline;
-    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.stage-checkpoint:false}")
-    private boolean stagePlanCheckpoint;
-    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.native-execution:false}")
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.native-execution:true}")
     private boolean nativeExecution;
     @org.springframework.beans.factory.annotation.Autowired private NativeExecutionCatalog executionCatalog;
     private static final String PLANNING_REQUEST = "interpretation-plan-enhancement-v1";
@@ -93,18 +91,27 @@ public final class NativeCodingTasks {
         String task = taskIdentity(scope, PLANNING_REQUEST);
         var capabilities = new LinkedHashMap<String, Object>();
         capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
-        Map<String, Object> catalog = stagePlanCheckpoint && nativeExecution
+        Map<String, Object> catalog = nativeExecution
             ? executionCatalog.freeze(scope, context) : Map.of();
         executionCatalog.requirePublishedExecution(planningContext, catalog);
-        if (!catalog.isEmpty()) capabilities.put(NativeExecutionCatalog.CONTEXT, catalog);
+        boolean direct = catalog.containsKey("orderedTools");
+        if (direct) {
+            capabilities.put(NativeExecutionCatalog.CONTEXT, catalog);
+            context = executionCatalog.planningInput(planningContext, catalog);
+        }
         var input = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CONTEXT, task, scope.runId(),
             "native-plan-context:" + task, "planning-context.json", "application/json", context);
         var budget = new CodingTaskContract.Budget("native-budget:" + task, deadline,
             limits.modelCalls(), maxTokens, -1, 0, "unlimited", "USD", -1, 3L * 1024 * 1024 * 1024, limits.planBytes());
-        String objective = "Load the bundled interpretation-plan-builder Skill and read the frozen context directly at "
-            + "input/data/0/planning-context.json. Write the plan to the preselected "
-            + "output/interpretation_plan.json and finish with submit_and_exit. "
-            + "The host has already selected the artifact; leave delivery_manifest.json alone.";
+        String objective = "Read input/data/0/planning-context.json and submit one JSON object with "
+            + "user_intent, analysis_requirement, tool_calls, and required_data to output/interpretation_plan.json. "
+            + "Explain what the user wants to know and what evidence is needed. Each tool_calls entry contains "
+            + "template_id (the exact provided identifier) and parameters (an object). required_data is an array of field names. "
+            + "Use only the frozen tools and extract business values from the original question or trusted context. "
+            + "Leave ungrounded values absent and use {} when no arguments are needed. "
+            + (direct ? "Preserve the Java-configured template list and order. "
+                : "Include configured mandatory tools. Use an empty tool_calls array when no tools are needed. ")
+            + "Finish with submit_and_exit and leave the host-managed delivery manifest alone.";
         if (!validationBaseline) {
             var reasoning = reasoningPolicy.freezePlanningDefault(model);
             if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);
@@ -137,6 +144,14 @@ public final class NativeCodingTasks {
         var contract=capture.capture(scope,task,List.of(input.id()),objective,selected,budget,
             Map.of("profile","artifact-integrity-v1"),List.of("RESULT"),Map.of(),capabilities,studio);
         return adapter.submit(contract);
+    }
+
+    JsonNode acceptedPlan(KernelDataScope scope, String task) {
+        return tasks.privateState(scope, task, NativeS3CodingAdapter.PLAN_CHECKPOINT);
+    }
+
+    JsonNode directExecution(KernelDataScope scope, String task) {
+        return tasks.privateState(scope, task, NativeExecutionCatalog.DIRECT_RESULT);
     }
 
     public CodingTaskOutcome get(KernelDataScope scope,String task){return adapter.get(scope,task);}
@@ -240,7 +255,6 @@ public final class NativeCodingTasks {
                 ||NativeBasicReport.eligible(outcome));
     }
     public boolean hasActivePlanningCheckpoint(KernelDataScope scope) {
-        if (!stagePlanCheckpoint) return false;
         String planningId = capture.existingTaskIdentity(scope, taskId(scope, PLANNING_REQUEST));
         if (planningId == null) return false;
         try {
@@ -252,33 +266,9 @@ public final class NativeCodingTasks {
         }
     }
 
-    void awaitPlanCheckpoint(KernelDataScope scope,String task,BooleanSupplier cancelled){
-        var budget=tasks.contract(scope,task).budget();
-        while(!cancelled.getAsBoolean()&&!Thread.currentThread().isInterrupted()){
-            var outcome=adapter.get(scope,task);
-            if(outcome.status().terminal()||planCheckpoint(scope,task)!=null
-                    ||budget.hasDeadline()&&!budget.deadlineAt().isAfter(Instant.now()))return;
-            try{Thread.sleep(500);}catch(InterruptedException stopped){Thread.currentThread().interrupt();}
-        }
-        throw new java.util.concurrent.CancellationException("Parent Native wait stopped");
-    }
-
     JsonNode planCheckpoint(KernelDataScope scope,String task){
         var checkpoint=tasks.privateState(scope,task,NativeS3CodingAdapter.PLAN_CHECKPOINT);
         return checkpoint==null||checkpoint.isNull()?null:checkpoint;
-    }
-
-    boolean awaitExecutionTurn(KernelDataScope scope, String task, BooleanSupplier cancelled) {
-        var contract = tasks.contract(scope, task);
-        if (!contract.runtimeContext().containsKey(NativeExecutionCatalog.CONTEXT)) return false;
-        while (!cancelled.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
-            var phase = tasks.privateState(scope, task, NativeExecutionCatalog.PHASE);
-            if (phase != null && phase.path("turnCompleted").asBoolean()) return true;
-            if (adapter.get(scope, task).status().terminal()) return false;
-            try { Thread.sleep(500); }
-            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-        }
-        throw new java.util.concurrent.CancellationException("Parent Native wait stopped");
     }
 
     public Map<String,Object> await(KernelDataScope scope,String task,BooleanSupplier cancelled){

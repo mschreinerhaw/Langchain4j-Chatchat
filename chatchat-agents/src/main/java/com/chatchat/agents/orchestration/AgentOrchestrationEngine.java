@@ -279,7 +279,10 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     public void setClineTemplateParameterPort(ClineTemplateParameterPort port) {
         this.clineTemplateParameters = port;
     }
+    private volatile InterpretationPlanEnhancementPort nativePlanPort;
+
     public void setInterpretationPlanEnhancementPort(InterpretationPlanEnhancementPort port) {
+        nativePlanPort = port;
         agentPlanner.setPlanEnhancement(port);
     }
 
@@ -1096,6 +1099,45 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         recordLifecyclePhase(requestRuntimeAttributes, metadata, "plan_generation",
             AgentLifecyclePresentationPolicy.planGenerationContent(decision), planningEvent);
 
+        if ("JAVA".equals(planningAudit.get("plannerEnhancementExecutionOwner"))) {
+            var scope = new KernelDataScope(tenantId, userId, requestId, conversationId,
+                stringValue(requestRuntimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE)), null, Map.of());
+            var report = nativePlanPort.analyzeJavaExecution(scope,
+                stringValue(planningAudit.get("plannerEnhancementTaskId")), query, requestRuntimeAttributes, metadata,
+                cancellationCheck, event -> recordLifecyclePhase(requestRuntimeAttributes, metadata,
+                    "data_analysis", "Native data analysis", event));
+            runtimeGuard.checkCancelled(cancellationCheck);
+            var row = report.get("results") instanceof List<?> rows && rows.size() == 1
+                && rows.get(0) instanceof Map<?, ?> result ? result : Map.of();
+            String markdown = stringValue(row.get("reportMarkdown"));
+            if (markdown == null || markdown.isBlank() || !"COMPLETED".equals(report.get("status"))) {
+                metadata.put("executionStatus", "FAILED");
+                metadata.put("analysisGraphStatus", "FAILED");
+                metadata.put("analysisSynthesisBlocked", true);
+                metadata.put("interpretationPlanFinalResultProduced", false);
+                metadata.put("stopReason", "native_analysis_delivery_failed");
+                return answerFinalizer.finishExecution("Analysis report delivery failed.", traces, metadata, observations);
+            }
+            metadata.put("orchestrationExecutionMode", "JAVA_TEMPLATE_EXECUTION");
+            metadata.put("interpretationPlanFinalResultProduced", true);
+            metadata.put("analysisGraphStatus", "COMPLETED");
+            metadata.put("codingOwnedReportEvidenceReferences", row.get("evidenceReferences"));
+            if (report.containsKey("runtimeSnapshotCitations"))
+                metadata.put("runtimeSnapshotCitations", report.get("runtimeSnapshotCitations"));
+            metadata.put("analysisResultDatasetReference", report.get("datasetReference"));
+            metadata.put("analyticalReport", markdown);
+            var contract = com.chatchat.agents.orchestration.analysis.model.AnalysisReportContract.modelReport(markdown, 0, 0, 1);
+            metadata.put("analysisReportContract", contract.toMap());
+            if (report.containsKey("visualReport")) metadata.put("visualReport", report.get("visualReport"));
+            if (!Boolean.TRUE.equals(metadata.get("javaTemplateDataAvailable"))) {
+                metadata.put("executionStatus", "FAILED");
+                metadata.put("stopReason", "template_data_unavailable");
+            } else {
+                metadata.put("executionStatus", "COMPLETE".equals(row.get("analysisStatus"))
+                    && Boolean.TRUE.equals(metadata.get("javaTemplateDataComplete")) ? "SUCCESS" : "PARTIAL_SUCCESS");
+            }
+            return answerFinalizer.finishExecution(markdown, traces, metadata, observations);
+        }
         metadata.put("orchestrationExecutionMode", "INTERPRETATION_GRAPH_ONLY");
         if (decision.interpretationPlan() == null
             || !Boolean.TRUE.equals(decision.executionPlan().get("interpretationPlanValid"))) {

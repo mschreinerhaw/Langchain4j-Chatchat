@@ -99,8 +99,8 @@ class AgentPlannerDomainSkillContextTest {
             .contains("Require tools only for dynamic/current facts");
     }
 
-    private AgentPlannerPromptBuilder builder() {
-        return new AgentPlannerPromptBuilder(
+    private LegacyPlannerPromptFixture builder() {
+        return new LegacyPlannerPromptFixture(
             mock(ToolRegistry.class), new ObjectMapper(), Clock.systemUTC());
     }
 

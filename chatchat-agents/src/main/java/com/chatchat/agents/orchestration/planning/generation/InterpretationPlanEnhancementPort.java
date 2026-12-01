@@ -10,6 +10,7 @@ public interface InterpretationPlanEnhancementPort {
     int MAX_PLAN_BYTES = 128 * 1024;
     String PLAN_COMPLETED = "PLAN_COMPLETED";
     String EXECUTION_TURN_COMPLETED = "EXECUTION_TURN_COMPLETED";
+    String JAVA_EXECUTION_COMPLETED = "JAVA_EXECUTION_COMPLETED";
     String OUTPUT_PATH = "output/interpretation_plan.json";
 
     record Limits(long modelCalls, long tokens, long timeoutMs, int planBytes) {
@@ -45,4 +46,10 @@ public interface InterpretationPlanEnhancementPort {
     }
 
     Result enhance(Request request);
+
+    default java.util.Map<String, Object> analyzeJavaExecution(KernelDataScope scope, String planningTaskId,
+            String query, java.util.Map<String, Object> attributes, java.util.Map<String, Object> metadata,
+            BooleanSupplier cancelled, java.util.function.Consumer<java.util.Map<String, Object>> observer) {
+        throw new IllegalStateException("Java execution analysis is unavailable");
+    }
 }

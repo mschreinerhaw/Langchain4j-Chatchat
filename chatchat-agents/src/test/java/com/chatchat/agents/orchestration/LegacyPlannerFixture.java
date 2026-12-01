@@ -2,6 +2,7 @@ package com.chatchat.agents.orchestration;
 
 import com.chatchat.agents.orchestration.analysis.context.ContextTokenEstimator;
 import com.chatchat.agents.orchestration.planning.generation.InterpretationPlanPayloadNormalizer;
+import com.chatchat.agents.orchestration.planning.generation.LegacyPlannerPromptFixture;
 import com.chatchat.agents.orchestration.planning.generation.NativeToolCallingPlanner;
 import com.chatchat.agents.orchestration.planning.generation.RuntimeDesignatedFunctionCallingAdapter;
 import com.chatchat.agents.orchestration.planning.model.AgentDecision;
@@ -30,6 +31,7 @@ final class LegacyPlannerFixture extends AgentPlanner {
     private static final ContextTokenEstimator TOKEN_ESTIMATOR = new ContextTokenEstimator();
     private final ObjectMapper objectMapper;
     private final ToolRegistry toolRegistry;
+    private final LegacyPlannerPromptFixture prompt;
     private final NativeToolCallingPlanner nativeToolCallingPlanner;
     private final AgentPlanCandidateScorer candidateScorer;
     private final AgentPlanAttributionPolicy attributionPolicy = new AgentPlanAttributionPolicy(MAX_PLAN_REPAIR_ATTEMPTS);
@@ -47,7 +49,8 @@ final class LegacyPlannerFixture extends AgentPlanner {
     }
 
     private LegacyPlannerFixture(ToolRegistry registry, ObjectMapper mapper, Clock clock, boolean nativeCalling) {
-        super(registry, mapper, clock);
+        super(registry, mapper);
+        this.prompt = new LegacyPlannerPromptFixture(registry, mapper, clock == null ? Clock.systemDefaultZone() : clock);
         this.objectMapper = mapper;
         this.toolRegistry = registry;
         this.candidateScorer = new AgentPlanCandidateScorer(registry);
@@ -89,7 +92,7 @@ final class LegacyPlannerFixture extends AgentPlanner {
                                              String documentSearchTool,
                                              String verificationWebSearchTool,
                                              Map<String, Object> runtimeAttributes) {
-        String prompt = buildPlannerPrompt(
+        String prompt = this.prompt.build(
             query,
             systemPrompt,
             availableTools,

@@ -28,9 +28,8 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
     private final SiloCodingWorkspaceService workspace;
     private final UserAssetService assets;
     private final Limits limits;
-    @Value("${chatchat.runtime.interpretation-plan-enhancement.stage-checkpoint:false}")
-    private boolean stagePlanCheckpoint;
-
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.api.runtime.coding.analysis.NativeAnalysisBridge analysis;
     NativeInterpretationPlanEnhancement(AgentOrchestrator orchestrator, NativeCodingTasks tasks,
             CodingInvocationContext identity, SiloCodingWorkspaceService workspace, UserAssetService assets,
             @Value("${chatchat.runtime.interpretation-plan-enhancement.max-plan-bytes:131072}") int planBytes) {
@@ -55,7 +54,6 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
             return new Result("AUTHENTICATED_SCOPE_REQUIRED", null, null, null, 0, 0);
         }
         var frozen = (com.fasterxml.jackson.databind.node.ObjectNode)request.context().deepCopy();
-        frozen.put("clineOwnsExecution", stagePlanCheckpoint);
         byte[] input = readableContext(frozen.toString()).getBytes(StandardCharsets.UTF_8);
         if (input.length > 256 * 1024) return new Result("CONTEXT_TOO_LARGE", null, null, null, 0, 0);
         if (!request.deadline().isAfter(Instant.now())) return new Result("DEADLINE_EXCEEDED", null, null, null, 0, 0);
@@ -104,41 +102,14 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         }
         String taskId = submitted.taskId();
         CodingTaskOutcome outcome;
-        boolean executed = false;
         try {
-            if (stagePlanCheckpoint) {
-                tasks.awaitPlanCheckpoint(scope, taskId, request.cancelled());
-                executed = tasks.awaitExecutionTurn(scope, taskId, request.cancelled());
-            }
-            else tasks.await(scope, taskId, request.cancelled());
+            tasks.await(scope, taskId, request.cancelled());
             outcome = tasks.get(scope, taskId);
             if (request.cancelled().getAsBoolean()) throw new CancellationException("Planning cancelled");
         } catch (RuntimeException stopped) {
             try { tasks.cancel(scope, taskId); }
             catch (RuntimeException cancelFailed) { stopped.addSuppressed(cancelFailed); }
             throw stopped;
-        }
-        if (stagePlanCheckpoint && !outcome.status().terminal()
-                && !outcome.cancellationRequested() && !outcome.executionControl().reconciliationRequired()
-                && outcome.executionControl().stopReason() == null) {
-            var checkpoint = tasks.planCheckpoint(scope, taskId);
-            if (checkpoint != null) {
-                long calls = outcome.usage().consumed().modelCalls();
-                long tokens = outcome.usage().meteringComplete() ? outcome.usage().consumed().modelTokens() : -1;
-                var receipt = checkpoint.path("receipt");
-                byte[] content = java.util.Base64.getDecoder().decode(checkpoint.path("data").asText());
-                String digest = receipt.path("sha256").asText();
-                if (content.length != receipt.path("size").asInt(-1) || content.length < 1
-                        || content.length > request.limits().planBytes() || !digest.equals(UserAssetService.hash(content)))
-                    throw new SecurityException("Native plan checkpoint integrity check failed");
-                if (calls < 1 || tokens < 0 || !CodingLimit.permits(request.maxTokens(), tokens)
-                        || !CodingLimit.permits(request.limits().modelCalls(), calls)) {
-                    tasks.cancel(scope, taskId);
-                    return new Result("NATIVE_DELIVERY_UNVERIFIED", taskId, null, null, calls, tokens);
-                }
-                return new Result(executed ? EXECUTION_TURN_COMPLETED : PLAN_COMPLETED, taskId, digest,
-                    new String(content, StandardCharsets.UTF_8), calls, tokens);
-            }
         }
         if (!outcome.status().terminal()) {
             tasks.cancel(scope, taskId);
@@ -151,7 +122,13 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
                 || tokens < 0 || !CodingLimit.permits(request.maxTokens(), tokens)
                 || calls < 1 || !CodingLimit.permits(request.limits().modelCalls(), calls)) {
             var reason = outcome.reasonCode();
-            return new Result(reason == null ? "NATIVE_DELIVERY_UNVERIFIED" : reason.name(), taskId, null, null, calls, tokens);
+            String status = reason == null ? "NATIVE_DELIVERY_UNVERIFIED" : reason.name();
+            String prefix = "OUTPUT_CONTRACT_VIOLATION: TEMPLATE_PARAMETERS_REQUIRED: ";
+            if (outcome.summary() != null && outcome.summary().startsWith(prefix)) {
+                String fields = outcome.summary().substring(prefix.length());
+                if (fields.matches("[A-Za-z0-9_. ,\\-]{1,300}")) status = "TEMPLATE_PARAMETERS_REQUIRED: " + fields;
+            }
+            return new Result(status, taskId, null, null, calls, tokens);
         }
         var sealed = workspace.get(scope, taskId);
         if (!"COMPLETED".equals(sealed.status()) || sealed.delivery() == null
@@ -167,6 +144,23 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         if (content.length != artifact.size() || !UserAssetService.hash(content).equals(artifact.sha256())) {
             throw new SecurityException("Native plan delivery integrity check failed");
         }
-        return new Result("DELIVERED", taskId, artifact.sha256(), new String(content, StandardCharsets.UTF_8), calls, tokens);
+        String status = tasks.directExecution(scope, taskId) == null ? "DELIVERED" : JAVA_EXECUTION_COMPLETED;
+        return new Result(status, taskId, artifact.sha256(), new String(content, StandardCharsets.UTF_8), calls, tokens);
+    }
+    @Override
+    public java.util.Map<String, Object> analyzeJavaExecution(com.chatchat.common.kernel.KernelDataScope scope,
+            String planningTaskId, String query, java.util.Map<String, Object> attributes,
+            java.util.Map<String, Object> metadata, java.util.function.BooleanSupplier cancelled,
+            java.util.function.Consumer<java.util.Map<String, Object>> observer) {
+        return identity.as(scope, EnumSet.of(CodingTaskAccess.Action.READ, CodingTaskAccess.Action.SUBMIT,
+            CodingTaskAccess.Action.STOP), () -> {
+                var outcome = tasks.get(scope, planningTaskId);
+                var result = tasks.directExecution(scope, planningTaskId);
+                if (outcome.status() != CodingTaskOutcome.Status.COMPLETED || result == null
+                        || !result.path("checkpointSha256").asText().equals(metadata.get("plannerEnhancementSha256")))
+                    throw new SecurityException("Java execution does not belong to the accepted plan");
+                return analysis.analyzeJavaExecution(scope, planningTaskId, query, attributes, metadata,
+                    cancelled, observer, result, tasks.acceptedPlan(scope, planningTaskId));
+            });
     }
 }

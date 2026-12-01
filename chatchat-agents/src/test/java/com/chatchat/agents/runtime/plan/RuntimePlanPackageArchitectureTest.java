@@ -21,7 +21,6 @@ class RuntimePlanPackageArchitectureTest {
         "InterpretationPlanDagConverter.java",
         "InterpretationPlanEventState.java",
         "InterpretationPlanIncrementalRepair.java",
-        "InterpretationPlanJsonSchema.java",
         "InterpretationPlanOptimizer.java",
         "InterpretationPlanRewriter.java",
         "InterpretationPlanRuntime.java",

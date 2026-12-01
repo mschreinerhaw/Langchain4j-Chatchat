@@ -39,6 +39,177 @@ public final class NativeAnalysisBridge {
         boolean visual=VisualReportMode.analysisRequested(context.runtimeAttributes());
         return execute(context,scope,visual?"primary-data-analysis-visual-v1":"primary-data-analysis-v1",context.query(),CodingAnalysisService.authorizedReportSchema(CodingAnalysisService.primaryReportSchema(false),sources.keySet()),sources,observer,visual);
     }
+    public Map<String, Object> analyzeJavaExecution(KernelDataScope scope, String planningTask, String query,
+            Map<String, Object> attributes, Map<String, Object> metadata,
+            java.util.function.BooleanSupplier cancelled, java.util.function.Consumer<Map<String, Object>> observer,
+            com.fasterxml.jackson.databind.JsonNode execution, com.fasterxml.jackson.databind.JsonNode checkpoint) {
+        var plan = readJson(Base64.getDecoder().decode(checkpoint.path("data").asText()));
+        var sources = new LinkedHashMap<String, Dataset>();
+        var receipts = new ArrayList<Map<String, Object>>();
+        var computed = new LinkedHashMap<String, Object>();
+        var required = new LinkedHashSet<String>();
+        plan.path("required_data").forEach(field -> required.add(field.asText()));
+        var observed = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        boolean complete = true;
+        boolean available = false;
+        String sampleTime = "";
+        try {
+            for (var invocation : execution.path("receipts")) {
+                if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
+                var response = invocation.path("response");
+                String ref = "runtime-template:" + invocation.path("invocationId").asText();
+                var receipt = new LinkedHashMap<String, Object>();
+                for (String key : List.of("invocationId", "template", "releaseId"))
+                    receipt.put(key, invocation.path(key).asText());
+                for (String key : List.of("status", "startedAt", "finishedAt", "evidenceRef", "sha256"))
+                    if (response.hasNonNull(key)) receipt.put(key, response.get(key).asText());
+                if (sampleTime.isEmpty()) sampleTime = response.path("startedAt").asText();
+                receipt.put("datasetReference", ref);
+                com.fasterxml.jackson.databind.JsonNode raw = null;
+                if (response.hasNonNull("evidenceRef")) {
+                    byte[] bytes = assets.readTask(scope, planningTask, response.path("evidenceRef").asText());
+                    if (!UserAssetService.hash(bytes).equals(response.path("sha256").asText()))
+                        throw new SecurityException("Raw template evidence hash does not match the execution receipt");
+                    raw = readJson(bytes);
+                }
+                List<Map<String, Object>> rows = null;
+                if ("SUCCEEDED".equals(response.path("status").asText()) && raw != null)
+                    rows = acquiredRows(raw, computed, ref, observed);
+                boolean successful = rows != null;
+                complete &= successful;
+                available |= successful;
+                receipt.put("acquisitionStatus", successful ? "SUCCESS" : "FAILED");
+                if (successful) receipt.put("rowCount", rows.size());
+                if (!successful && "SUCCEEDED".equals(response.path("status").asText()))
+                    receipt.put("projectionStatus", "UNVERIFIED_RESULT");
+                receipts.add(receipt);
+                var sourceContext = new LinkedHashMap<String, Object>();
+                sourceContext.put("sourceComplete", successful);
+                sourceContext.put("sourceVerifiedEmpty", successful && rows.isEmpty());
+                sourceContext.put("sourceSha256", response.path("sha256").asText());
+                sourceContext.put("sourceTemplateId", invocation.path("template").asText());
+                sourceContext.put("executionReceipt", receipt);
+                if (successful && raw != null) {
+                    var columns = raw.findValue("columns");
+                    if (columns != null && columns.isArray())
+                        sourceContext.put("columns", json.convertValue(columns, List.class));
+                }
+                if (!successful) {
+                    sourceContext.put("recordType", "DATA_SUPPLY_STATUS");
+                    rows = List.of();
+                }
+                sources.put(ref, new Dataset(ref, sourceContext, rows));
+            }
+            var missing = required.stream().filter(field -> !observed.contains(field)).toList();
+            boolean datasetComplete = complete && missing.isEmpty();
+            var catalog = new LinkedHashMap<String, Object>();
+            catalog.put("task_id", execution.path("businessTaskId").asText());
+            catalog.put("user_intent", plan.path("user_intent").asText());
+            catalog.put("analysis_requirement", plan.path("analysis_requirement").asText());
+            catalog.put("required_data", Map.of("requested", required, "missing", missing));
+            catalog.put("computed_metrics", computed);
+            catalog.put("execution_receipts", receipts);
+            catalog.put("snapshot_time", sampleTime);
+            metadata.put("javaTemplateDataComplete", datasetComplete);
+            metadata.put("javaTemplateDataAvailable", available);
+            metadata.put("analysisCatalog", catalog);
+            var context = new AnalysisCoverageCoordinator.Request(null, query, null, attributes, metadata, cancelled,
+                null, null, null);
+            boolean visual = VisualReportMode.analysisRequested(attributes);
+            String objective = query + "\nAnalyze the supplied data-supply-manifest.json and authorized JSONL snapshots. "
+                + "Use the analysisCatalog execution receipts and computed metrics. Preserve these metrics in the report. "
+                + "Explain failed acquisition, missing fields and sampling limits. Use PARTIAL or INPUT_REQUIRED "
+                + "if any required evidence is missing. Cite the exact datasetReference for each evidence source.";
+            var schema = CodingAnalysisService.authorizedReportSchema(CodingAnalysisService.primaryReportSchema(false), sources.keySet());
+            return execute(context, scope, "java-template-analysis-v1", objective, schema, sources, observer, visual);
+        } finally {
+            sources.values().forEach(Dataset::close);
+        }
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode readJson(byte[] bytes) {
+        try {
+            return json.readTree(bytes);
+        } catch (IOException invalid) {
+            throw new IllegalStateException("Unreadable authorized template evidence", invalid);
+        }
+    }
+
+    private List<Map<String, Object>> acquiredRows(com.fasterxml.jackson.databind.JsonNode raw,
+            Map<String, Object> computed, String ref, Set<String> observed) {
+        var envelope = raw;
+        for (int depth = 0; depth < 12 && !envelope.has("dataSchema"); depth++) {
+            if (!envelope.isObject() || envelope.has("success") && !envelope.path("success").asBoolean()) return null;
+            envelope = envelope.path("data");
+        }
+        var data = envelope.path("data");
+        if (envelope.path("success").isBoolean() && !envelope.path("success").asBoolean()) return null;
+        if ("sql_result.v1".equals(envelope.path("dataSchema").asText())) {
+            var records = data.path("rows");
+            if (!records.isArray() || !data.path("complete").asBoolean()
+                    || data.path("possiblyTruncated").asBoolean() || data.path("rowCount").asLong(-1) != records.size())
+                return null;
+            var rows = new ArrayList<Map<String, Object>>();
+            for (var row : records) {
+                if (!row.isObject()) return null;
+                rows.add(json.convertValue(row, new com.fasterxml.jackson.core.type.TypeReference<>() {}));
+            }
+            rows.forEach(row -> observed.addAll(row.keySet()));
+            if (data.path("columns").isArray()) data.path("columns").forEach(column -> {
+                if (column.isTextual()) observed.add(column.asText());
+            });
+            computed.put(ref, Map.of("row_count", rows.size()));
+            return rows;
+        }
+        if ("ssh_steps.v1".equals(envelope.path("dataSchema").asText())) {
+            if (data.path("exitCode").asInt(-1) != 0 || !data.path("commandSuccess").asBoolean()
+                    || !data.at("/outputLimits/fullAggregateAvailable").asBoolean() || !data.path("stdout").isTextual())
+                return null;
+            if ("CHECK_DOCKER_PS_ALL".equals(envelope.at("/operation/template").asText())) {
+                var rows = dockerRows(data.path("stdout").asText());
+                if (rows == null) return null;
+                observed.addAll(Set.of("container_id", "container_name", "status", "image"));
+                computed.put(ref, Map.of("total", rows.size(),
+                    "running", rows.stream().filter(row -> row.get("status").toString().startsWith("Up ")).count(),
+                    "exited", rows.stream().filter(row -> row.get("status").toString().startsWith("Exited (")).count()));
+                return rows;
+            }
+            observed.addAll(Set.of("stdout", "stderr", "exitCode"));
+            return List.of(json.convertValue(data, new com.fasterxml.jackson.core.type.TypeReference<>() {}));
+        }
+        return null;
+    }
+
+    static List<Map<String, Object>> dockerRows(String stdout) {
+        var rows = new ArrayList<Map<String, Object>>();
+        var ids = new HashSet<String>();
+        int[] offsets = null;
+        for (String line : stdout.lines().toList()) {
+            if (line.isBlank()) continue;
+            if (line.startsWith("CONTAINER ID")) {
+                offsets = java.util.stream.Stream.of("IMAGE", "COMMAND", "STATUS", "PORTS", "NAMES")
+                    .mapToInt(line::indexOf).toArray();
+                int previous = 0;
+                for (int offset : offsets) {
+                    if (offset <= previous) return null;
+                    previous = offset;
+                }
+                continue;
+            }
+            if (offsets == null && line.matches("^>>> \\[\\d+\\] .+$")) continue;
+            if (offsets == null || line.length() <= offsets[4]) return null;
+            String id = line.substring(0, offsets[0]).trim();
+            String image = line.substring(offsets[0], offsets[1]).trim();
+            String status = line.substring(offsets[2], offsets[3]).trim();
+            String name = line.substring(offsets[4]).trim();
+            if (!id.matches("[a-f0-9]{12,64}") || !ids.add(id) || image.isEmpty() || status.isEmpty() || name.isEmpty())
+                return null;
+            rows.add(Map.of("container_id", id, "container_name", name, "status", status, "image", image,
+                "raw_line", line));
+        }
+        return offsets == null ? null : rows;
+    }
+
     private static Map<String, Object> constrainReportCoverage(Map<String, Object> schema,
             List<Map<String, Object>> inventory, Map<String, Object> taskMetadata) {
         boolean limited = inventory.stream().anyMatch(item ->
@@ -74,7 +245,8 @@ public final class NativeAnalysisBridge {
             var inventory = new ArrayList<Map<String, Object>>();
             var basicFacts = new ArrayList<Map<String, Object>>();
             var citationEvidence = new ArrayList<Map<String, String>>();
-            boolean plannedToolAnalysis = context.result() != null && context.result().steps().stream()
+            boolean directAnalysis = context.metadata().get("analysisCatalog") instanceof Map<?, ?>;
+            boolean plannedToolAnalysis = directAnalysis || context.result() != null && context.result().steps().stream()
                 .anyMatch(step -> step.success() && step.toolName() != null && !step.toolName().isBlank());
             for(var source:sources.values()){
                 long offset=0, sourceBytes=0;
@@ -135,7 +307,7 @@ public final class NativeAnalysisBridge {
                 int fileIndex = files.size();
                 files.add(file.id());
                 var contextFields=new LinkedHashMap<String,Object>();
-                for(String key:List.of("fieldSchema","fieldDefinitions","columns","dataQuality","recordMeaning","sourceDescription","snapshotSemantics","sourceComplete","sourceTemplateId","templateParameterBinding","representation","sourceSha256","recordType","sourceVerifiedEmpty","dataSupplyCursor"))if(source.analysisContext().containsKey(key))contextFields.put(key,source.analysisContext().get(key));
+                for(String key:List.of("fieldSchema","fieldDefinitions","columns","dataQuality","recordMeaning","sourceDescription","snapshotSemantics","sourceComplete","sourceTemplateId","templateParameterBinding","representation","sourceSha256","recordType","sourceVerifiedEmpty","dataSupplyCursor","executionReceipt"))if(source.analysisContext().containsKey(key))contextFields.put(key,source.analysisContext().get(key));
                 var description=new LinkedHashMap<String,Object>();
                 description.put("datasetReference",source.reference());
                 description.put("rowCount",offset);
@@ -166,8 +338,12 @@ public final class NativeAnalysisBridge {
                         Map.entry("contextPath", "input/data/" + (fileIndex + 1) + "/" + meta.fileName())));
                     Map<String, Object> statisticsByField = statistics.snapshot(offset);
                     if (plannedToolAnalysis && complete) {
-                        var facts = expectedRows >= 0 && offset == expectedRows
-                            ? citationFacts(offset, statisticsByField) : List.<String>of();
+                        var facts = new ArrayList<String>();
+                        if (expectedRows >= 0 && offset == expectedRows) facts.addAll(citationFacts(offset, statisticsByField));
+                        if (directAnalysis && context.metadata().get("analysisCatalog") instanceof Map<?, ?> catalog
+                                && catalog.get("computed_metrics") instanceof Map<?, ?> metrics
+                                && metrics.get(source.reference()) instanceof Map<?, ?> values)
+                            values.forEach((key, value) -> facts.add("Verified " + key + " = " + value));
                         String evidence = (String.join("\n", facts) + "\n" + excerpt).trim();
                         if (!evidence.isEmpty()) {
                             String citation = "dataset://" + file.sha256() + "#snapshot";
@@ -207,6 +383,26 @@ public final class NativeAnalysisBridge {
                     inventoryDocument.set("runtimePlanCheckpoint", json.valueToTree(checkpoint));
                 }
                 inventoryDocument.set("datasets",json.valueToTree(inventory));
+                if (directAnalysis) {
+                    var catalog = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(context.metadata().get("analysisCatalog"));
+                    var references = catalog.putArray("dataset_refs");
+                    for (var item : inventory) {
+                        var reference = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(item);
+                        if ("SOURCE_INCOMPLETE".equals(item.get("inputStatus"))) {
+                            reference.put("inputStatus", "FAILED");
+                            reference.remove("rowCount");
+                        }
+                        references.add(reference);
+                    }
+                    var schemaByDataset = catalog.putObject("schema");
+                    basicFacts.forEach(item -> schemaByDataset.set(item.get("datasetReference").toString(),
+                        json.valueToTree(item.get("basicFacts"))));
+                    var hashes = catalog.putObject("evidence_hashes");
+                    inventory.forEach(item -> hashes.put(item.get("datasetReference").toString(), item.get("sha256").toString()));
+                    inventoryDocument.set("analysisCatalog", catalog);
+                    context.metadata().put("analysisCatalog", json.convertValue(catalog,
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
+                }
                 byte[] facts=json.writer().with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
                     .writeValueAsBytes(Map.of("schemaVersion","runtime_basic_report_facts.v1",
                         "objective",Objects.toString(context.query(),objective),"datasets",basicFacts));

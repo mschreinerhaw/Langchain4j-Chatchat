@@ -6,6 +6,21 @@ import static com.chatchat.common.runtime.coding.CodingContractTestSupport.*;
 import static org.assertj.core.api.Assertions.*;
 
 class CodingRuntimeContextTest {
+    @Test void publishedExecutionOrderMayOnlyReferenceUniqueFrozenTools() {
+        var catalog = new HashMap<String, Object>(Map.of("version", "authorized_catalog.v1",
+            "businessTaskId", "business", "agentId", "agent", "tools", Map.of("tool_a", "1", "tool_b", "2")));
+        var context = Map.<String, Object>of("schemaVersion", "runtime_os.coding.context.v1", "consistency", "TASK_SNAPSHOT",
+            CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING,
+            CodingRuntimeContext.NATIVE_EXECUTION_CATALOG, catalog);
+        assertThat(CodingRuntimeContext.validate(context)).containsKey(CodingRuntimeContext.NATIVE_EXECUTION_CATALOG);
+        catalog.put("orderedTools", List.of("tool_b", "tool_a"));
+        assertThat(CodingRuntimeContext.validate(context).get(CodingRuntimeContext.NATIVE_EXECUTION_CATALOG)).isEqualTo(catalog);
+        for (var order : List.of(List.of("tool_c"), List.of("tool_a", "tool_a"), List.of())) {
+            catalog.put("orderedTools", order);
+            assertThatThrownBy(() -> CodingRuntimeContext.validate(context)).isInstanceOf(CodingContractException.class);
+        }
+    }
+
     @Test void negativeInternetAvailabilityIsDiagnosticAndCannotGrantToolsOrClaimAServiceProbe() {
         var status=new HashMap<String,Object>(Map.of("schemaVersion","runtime_os.internet.availability.v1",
             "status","UNAVAILABLE","reasonCode","MODEL_INTERNET_DISABLED","serviceChecked",false,"toolsAvailable",false));

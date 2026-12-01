@@ -35,17 +35,6 @@ export function verifyExecutionPhase(token, key, record, now=Date.now()) {
  return phase;
 }
 
-export function executionPrompt(phase) {
- return 'Runtime accepted your saved plan in output/interpretation_plan.json. Continue the original user task in this same conversation. '
-  +'Use '+executionMcpTool+' to discover only the authorized catalog. '
-  +'First use operation discover with an empty input object, then use discover with input containing the chosen tool and its arguments. '
-  +'When a result requires selecting an asset, use the same discovery tool with stage template and filters.assetIds containing exactly one asset ID from that result. '
-  +'Execute only capabilities marked execute in the authorized list. Provide the exact tool, releaseId and parameters from its published schema. '
-  +'If no suitable published capability exists, report the limitation. Do not retry a rejected authorization or an unchanged invalid request. '
-  +'Choose the next action after reading actual tool results. Cite returned evidence references for each material finding. '
-  +'If a capability is unavailable, report the limitation. Catalog version: '+phase.catalogVersion+'.';
-}
-
 export function executionToolSpecification() {
  return {name:executionMcpTool,description:'Discover authorized assets and published templates or execute an authorized reviewed template release.',
   inputSchema:{type:'object',additionalProperties:false,required:['operation','input'],properties:{

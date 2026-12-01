@@ -34,14 +34,19 @@ public final class CodingRuntimeContext {
         if (value.containsKey(NATIVE_EXECUTION_CATALOG)) {
             CodingProtocol.require(isInterpretationPlanning(value)
                 && value.get(NATIVE_EXECUTION_CATALOG) instanceof Map<?, ?> catalog
-                && catalog.keySet().equals(Set.of("businessTaskId", "agentId", "tools", "version"))
+                && (catalog.keySet().equals(Set.of("businessTaskId", "agentId", "tools", "version"))
+                    || catalog.keySet().equals(Set.of("businessTaskId", "agentId", "tools", "version", "orderedTools")))
                 && "authorized_catalog.v1".equals(catalog.get("version"))
                 && catalog.get("businessTaskId") instanceof String task && task.matches("[A-Za-z0-9_.:-]{1,160}")
                 && catalog.get("agentId") instanceof String agent && agent.matches("[A-Za-z0-9_.:-]{1,160}")
                 && catalog.get("tools") instanceof Map<?, ?> tools && !tools.isEmpty() && tools.size() <= 64
                 && tools.entrySet().stream().allMatch(entry -> entry.getKey() instanceof String tool
                     && tool.matches("[A-Za-z0-9_-]{1,128}") && entry.getValue() instanceof String revision
-                    && revision.matches("[0-9]{1,19}")), "Invalid Native execution catalog");
+                    && revision.matches("[0-9]{1,19}"))
+                && (!catalog.containsKey("orderedTools")
+                    || catalog.get("orderedTools") instanceof List<?> ordered && !ordered.isEmpty()
+                        && ordered.stream().allMatch(tools::containsKey)
+                        && new java.util.HashSet<>(ordered).size() == ordered.size()), "Invalid Native execution catalog");
         }
         if (value.containsKey(SOURCE_ONLY_WORKSPACE)) {
             CodingProtocol.require(Boolean.TRUE.equals(value.get(SOURCE_ONLY_WORKSPACE))

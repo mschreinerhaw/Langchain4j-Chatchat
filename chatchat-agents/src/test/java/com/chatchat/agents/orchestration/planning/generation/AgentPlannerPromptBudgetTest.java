@@ -14,7 +14,7 @@ import static org.mockito.Mockito.when;
 
 class AgentPlannerPromptBudgetTest {
     @Test void acquisitionContractPreservesTheMaintainedSystemPolicyInsteadOfClippingItBehindCodingGuidance() {
-        var builder=new AgentPlannerPromptBuilder(mock(ToolRegistry.class),new ObjectMapper(),Clock.systemUTC());
+        var builder=new LegacyPlannerPromptFixture(mock(ToolRegistry.class),new ObjectMapper(),Clock.systemUTC());
         String system="Maintained original acquisition policy. ".repeat(40);
         var attributes=Map.<String,Object>of("analysisCodingAvailable",true,"authoritativeWorkflowDag",
             List.of(Map.of("id","read","tool","authorized_read")));
@@ -32,7 +32,7 @@ class AgentPlannerPromptBudgetTest {
         var metadata=com.chatchat.common.tool.ToolMetadata.builder().description("Authorized lookup")
             .metadata(Map.of("inputSchema",schema)).build();
         for(String name:List.of("first_read","second_read"))when(registry.getToolMetadata(name)).thenReturn(metadata);
-        var prompt=new AgentPlannerPromptBuilder(registry,mapper,Clock.systemUTC()).build("070200046604",null,
+        var prompt=new LegacyPlannerPromptFixture(registry,mapper,Clock.systemUTC()).build("070200046604",null,
             List.of("first_read","second_read"),List.of(),List.of(),List.of(),List.of("first_read","second_read"),
             true,false,null,null,Map.of("authoritativeWorkflowDag",List.of(Map.of("id","first","tool","first_read"),Map.of("id","second","tool","second_read"))));
         assertThat(prompt).containsOnlyOnce(declaration).contains("User query:\n070200046604");
@@ -55,13 +55,13 @@ class AgentPlannerPromptBudgetTest {
                 "inputSchema",Map.of("type","object","properties",Map.of("customerNo",Map.of("type","string","description",declaration)),"required",List.of("customerNo"))))
             .build();
         when(registry.getToolMetadata("authorized_execute")).thenReturn(metadata);
-        String prompt=new AgentPlannerPromptBuilder(registry,new ObjectMapper(),Clock.systemUTC())
+        String prompt=new LegacyPlannerPromptFixture(registry,new ObjectMapper(),Clock.systemUTC())
             .describeTools(List.of("authorized_execute"),Map.of());
         assertThat(prompt).containsOnlyOnce(declaration).contains("execute_template","Formal runtime inputSchema","customerNo","required");
     }
 
     @Test void codingIsAdvertisedAsLaterAnalysisWithoutAddingAcquisitionAuthority() {
-        var builder=new AgentPlannerPromptBuilder(mock(ToolRegistry.class),new ObjectMapper(),Clock.systemUTC());
+        var builder=new LegacyPlannerPromptFixture(mock(ToolRegistry.class),new ObjectMapper(),Clock.systemUTC());
         var attributes=Map.<String,Object>of("analysisCodingAvailable",true,"authoritativeWorkflowDag",
             List.of(Map.of("id","read","tool","authorized_read")));
         String prompt=builder.build("Compute after acquisition","Role context ".repeat(1000),List.of("authorized_read"),List.of(),List.of(),List.of(),
@@ -83,7 +83,7 @@ class AgentPlannerPromptBudgetTest {
             .build();
         when(registry.getToolMetadata("authorized_tool")).thenReturn(metadata);
         when(registry.getToolMetadata("unauthorized_tool")).thenThrow(new AssertionError("Must not inspect unauthorized contracts"));
-        var builder = new AgentPlannerPromptBuilder(registry, new ObjectMapper(), Clock.systemUTC());
+        var builder = new LegacyPlannerPromptFixture(registry, new ObjectMapper(), Clock.systemUTC());
         var prompt = builder.build("analyze", null, List.of("authorized_tool"), List.of(), List.of(), List.of(),
             List.of("authorized_tool"), true, false, null, null,
             Map.of("authoritativeWorkflowDag", List.of(Map.of("id", "read", "tool", "authorized_tool"))));
@@ -92,7 +92,7 @@ class AgentPlannerPromptBudgetTest {
 
     @Test
     void authoritativeWorkflowUsesCompactModelFacingContract() {
-        AgentPlannerPromptBuilder builder = new AgentPlannerPromptBuilder(
+        LegacyPlannerPromptFixture builder = new LegacyPlannerPromptFixture(
             mock(ToolRegistry.class), new ObjectMapper(), Clock.systemUTC());
         List<String> tools = List.of("data_query", "sql_execute", "web_search");
         Map<String, Object> attributes = Map.of(

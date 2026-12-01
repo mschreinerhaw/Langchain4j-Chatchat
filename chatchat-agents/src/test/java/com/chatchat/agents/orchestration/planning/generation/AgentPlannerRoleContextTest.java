@@ -22,7 +22,7 @@ class AgentPlannerRoleContextTest {
             AgentRoleAnalysisContext.create("Risk analyst", "Identify operational risk",
                 List.of("Risk review"), List.of("risk"))));
         AgentRoleAnalysisContext.pinToRuntime(attributes, "run-risk", "agent-risk");
-        AgentPlannerPromptBuilder builder = new AgentPlannerPromptBuilder(
+        LegacyPlannerPromptFixture builder = new LegacyPlannerPromptFixture(
             mock(ToolRegistry.class), new ObjectMapper(), Clock.systemUTC());
 
         String prompt = builder.build(

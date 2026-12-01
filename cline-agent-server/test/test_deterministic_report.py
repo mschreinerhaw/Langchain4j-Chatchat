@@ -87,6 +87,14 @@ class DeterministicReportTest(unittest.TestCase):
             engine.build(self.workspace, self.description, output)
         self.assertFalse(output.exists())
 
+    def test_absent_field_is_not_reported_as_zero_nulls(self):
+        self.model["metrics"][1]["field"] = "absent"
+        with self.assertRaisesRegex(ValueError, "Cannot count nulls in an absent field"):
+            engine.bind_report(self.workspace.resolve(), engine.to_json(self.model))
+        self.model["metrics"][1]["measure"] = "missing_count"
+        report = engine.bind_report(self.workspace.resolve(), engine.to_json(self.model))
+        self.assertEqual(report["metrics"][1]["value"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

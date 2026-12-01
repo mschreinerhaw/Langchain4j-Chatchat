@@ -498,8 +498,8 @@
     "resources": [
       {
         "path": "scripts/build_report.py",
-        "sha256": "2fe698b0ceaa1bec311a4cf1bc3ae5c8f04ab4867ac3d79de105cffe3707a057",
-        "size": 8651
+        "sha256": "80c496a0969ada3e213ba85d9d7da354f0e1744b2a1a7042d077023c025573f9",
+        "size": 8913
       },
       {
         "path": "schemas/report.json",

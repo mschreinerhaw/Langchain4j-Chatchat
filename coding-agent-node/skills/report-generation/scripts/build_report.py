@@ -61,8 +61,13 @@ def bind_report(workspace, description_bytes):
         if item["rowCount"] == 0 and not item["verifiedEmpty"]:
             raise ValueError(f"Zero is unverified for {item['datasetReference']}")
         measure = metric["measure"]
-        value = item["rowCount"] if measure == "row_count" else item["fieldCounts"][metric["field"]].get(
-            {"null_count": "null", "missing_count": "missing"}[measure], 0)
+        if measure == "row_count":
+            value = item["rowCount"]
+        else:
+            counts = item["fieldCounts"][metric["field"]]
+            if measure == "null_count" and item["rowCount"] > 0 and counts.get("missing") == item["rowCount"]:
+                raise ValueError(f"Cannot count nulls in an absent field: {metric['field']}")
+            value = counts.get({"null_count": "null", "missing_count": "missing"}[measure], 0)
         computed.append({**metric, "value": value, "coverage": item["deliveryStatus"]})
     by_name = {metric["name"]: metric for metric in computed}
     if len(by_name) != len(computed):

@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowFailedException;
 import io.temporal.testing.TestWorkflowEnvironment;
 import io.temporal.testing.TestEnvironmentOptions;
+import io.temporal.testing.WorkflowReplayer;
 import io.temporal.client.WorkflowClientOptions;
 import java.time.Instant;
 import java.util.Map;
@@ -34,6 +35,7 @@ class NativeMcpTemporalDispatchTest {
             when(fixture.catalog.executeFromActivity(eq(fixture.task), any())).thenReturn(Map.of("result", "fixture"));
             assertThat(fixture.dispatch.submit(fixture.task, request)).containsEntry("result", "fixture");
             assertThat(fixture.dispatch.submit(fixture.task, request)).containsEntry("result", "fixture");
+            fixture.replay();
             verify(fixture.catalog, times(1)).executeFromActivity(eq(fixture.task), any());
             assertThat(fixture.state.get().path("activityId").asText()).isNotBlank();
             var changed = request.deepCopy();
@@ -50,6 +52,7 @@ class NativeMcpTemporalDispatchTest {
                 .thenThrow(new IllegalStateException("Interrupted after sending the request"));
             assertThatThrownBy(() -> fixture.dispatch.submit(fixture.task, fixture.request()))
                 .isInstanceOf(WorkflowFailedException.class).hasStackTraceContaining("NATIVE_MCP_OUTCOME_UNKNOWN");
+            fixture.replay();
             verify(fixture.catalog, times(1)).executeFromActivity(eq(fixture.task), any());
             assertThat(fixture.state.get().path("status").asText()).isEqualTo("DISPATCHING");
         }
@@ -114,6 +117,12 @@ class NativeMcpTemporalDispatchTest {
             var request = json.createObjectNode().put("phaseGrant", "exclusive-grant");
             request.putObject("identity").put("receiptId", RECEIPT).put("fenceToken", "42");
             return request;
+        }
+
+        void replay() throws Exception {
+            String workflowId = state.get().path("workflowId").asText();
+            var history = env.getWorkflowClient().fetchHistory(workflowId);
+            WorkflowReplayer.replayWorkflowExecution(history, NativeMcpWorkflow.Implementation.class);
         }
 
         @Override public void close() { env.close(); }

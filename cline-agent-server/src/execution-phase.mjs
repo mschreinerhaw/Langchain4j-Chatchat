@@ -47,7 +47,10 @@ export function executionToolSpecification() {
  return {name:executionMcpTool,description:'Discover authorized assets and published read-only templates. Pass an empty input object to list the available discovery capabilities.',
   inputSchema:{type:'object',additionalProperties:false,required:['operation','input'],properties:{
    operation:{type:'string',enum:['discover']},
-   input:{type:'object',description:'Use {} to list capabilities. To query one, provide its exact tool name in tool and the existing catalog parameters in arguments.'}
+   input:{type:'object',additionalProperties:false,
+    description:'Use {} to list capabilities. For a query, set tool and arguments. Runtime sets the authorized catalog mode.',
+    properties:{tool:{type:'string',description:'Exact capability tool name returned by the authorized list.'},
+     arguments:{type:'object',description:'Parameters described by the selected capability, such as stage and filters.'}}}
   }}};
 }
 

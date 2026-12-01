@@ -138,13 +138,16 @@ public class NativeExecutionCatalog {
         var tool = input.path("tool").asText();
         var metadata = registry.getToolMetadata(tool);
         if (!authorized(task, catalog, tool, metadata)) return result("AUTHORIZATION_DENIED", Map.of(), true);
-        if (input.size() != 2 || !input.path("arguments").isObject()
-                || !CATALOG_MODE.equals(input.path("arguments").path("catalogMode").asText()))
+        var supplied = input.has("arguments") ? input.path("arguments") : input.path("input");
+        if (input.size() != 2 || !supplied.isObject())
             return result("AUTHORIZED_CATALOG_ARGUMENTS_REQUIRED", Map.of(), true);
-        var parameters = json.convertValue(input.path("arguments"), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        if (supplied.has("catalogMode") && !CATALOG_MODE.equals(supplied.path("catalogMode").asText()))
+            return result("INVALID_CATALOG_ARGUMENTS", Map.of(), true);
+        var parameters = json.convertValue(supplied, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
         if (!Set.of("catalogMode", "stage", "filters", "pageToken", "templateIds", "cursor", "limit", "query")
                 .containsAll(parameters.keySet()))
             return result("INVALID_CATALOG_ARGUMENTS", Map.of(), true);
+        parameters.put("catalogMode", CATALOG_MODE);
         var requestId = caller.path("receiptId").asText();
         var scope = task.scope();
         var execution = runtime.execute(ToolRuntimeRequest.builder().toolName(tool).runtimeMode("analysis")

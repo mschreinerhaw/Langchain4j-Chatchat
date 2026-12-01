@@ -41,6 +41,23 @@ class InterpretationPlanEnhancementTest {
         assertThat(usage).containsEntry("invocations", 0);
     }
 
+    @Test void aCheckpointKeepsExecutionWithClineWhereasACompletedDeliveryPermitsRuntimeExecution() {
+        planner.setPlanEnhancement(ignored -> new InterpretationPlanEnhancementPort.Result(
+            InterpretationPlanEnhancementPort.PLAN_COMPLETED, "native-test", "digest", VALID_PLAN, 1, 100));
+        var checkpoint = planner.plan(request(false)).decision().executionPlan();
+        assertThat(checkpoint).containsEntry("plannerEnhancementStatus", "PLAN_ACCEPTED")
+            .containsEntry("plannerEnhancementExecutionOwner", "CLINE");
+        assertThatThrownBy(() -> AgentOrchestrationEngine.requireRuntimePlanExecutionAuthority(checkpoint))
+            .isInstanceOf(IllegalStateException.class).hasMessage("CLINE_NATIVE_EXECUTION_HANDOFF_REQUIRED");
+
+        planner.setPlanEnhancement(ignored -> new InterpretationPlanEnhancementPort.Result(
+            "DELIVERED", "native-test", "digest", VALID_PLAN, 1, 100));
+        var delivered = planner.plan(request(false)).decision().executionPlan();
+        assertThat(delivered).doesNotContainKey("plannerEnhancementExecutionOwner");
+        assertThatCode(() -> AgentOrchestrationEngine.requireRuntimePlanExecutionAuthority(delivered))
+            .doesNotThrowAnyException();
+    }
+
     @Test void nativePlanningReusesAuthorityValidationAndSettlement() {
         var nativeCalls = new AtomicInteger();
         planner.setPlanEnhancement(request -> {

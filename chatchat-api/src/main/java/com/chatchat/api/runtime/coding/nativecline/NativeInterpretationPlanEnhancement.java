@@ -125,7 +125,7 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
                     tasks.cancel(scope, taskId);
                     return new Result("NATIVE_DELIVERY_UNVERIFIED", taskId, null, null, calls, tokens);
                 }
-                return new Result("DELIVERED", taskId, digest, new String(content, StandardCharsets.UTF_8), calls, tokens);
+                return new Result(PLAN_COMPLETED, taskId, digest, new String(content, StandardCharsets.UTF_8), calls, tokens);
             }
         }
         if (!outcome.status().terminal()) {

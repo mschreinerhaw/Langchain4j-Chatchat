@@ -251,6 +251,8 @@ public class AgentPlanner implements AgentPlanningPort {
         }
         if (result != null && result.taskId() != null) metadata.put("plannerEnhancementTaskId", result.taskId());
         if (result != null && result.sha256() != null) metadata.put("plannerEnhancementSha256", result.sha256());
+        if (result != null && result.retainsExecutionSession() && "PLAN_ACCEPTED".equals(status))
+            metadata.put("plannerEnhancementExecutionOwner", "CLINE");
         return planWithAudit(decision, metadata);
     }
 

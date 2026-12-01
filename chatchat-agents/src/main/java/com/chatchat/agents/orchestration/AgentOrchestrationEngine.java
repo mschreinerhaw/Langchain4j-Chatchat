@@ -1109,6 +1109,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             metadata.remove("analyticalReport");
             return answerFinalizer.finishExecution(failure.message(), traces, metadata, observations);
         }
+        requireRuntimePlanExecutionAuthority(planningAudit);
         return executeInterpretationPlanPipeline(
             decision.interpretationPlan(), activeChatModel, query, systemPrompt,
             tenantId, requestId, conversationId, userId, tools,
@@ -1125,6 +1126,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     InterpretationPlan deterministicBoundTemplatePlan(String query, List<String> plannerVisibleTools) {
         return new com.chatchat.agents.runtime.plan.template.PublishedDataAcquisitionPlanner(toolRegistry)
             .compile(query, plannerVisibleTools, List.of());
+    }
+
+    static void requireRuntimePlanExecutionAuthority(Map<String, Object> planningAudit) {
+        if ("CLINE".equals(planningAudit.get("plannerEnhancementExecutionOwner"))) {
+            throw new IllegalStateException("CLINE_NATIVE_EXECUTION_HANDOFF_REQUIRED");
+        }
     }
 
     private AgentOrchestrator.AgentExecutionResult executeInterpretationPlanPipeline(InterpretationPlan plan,

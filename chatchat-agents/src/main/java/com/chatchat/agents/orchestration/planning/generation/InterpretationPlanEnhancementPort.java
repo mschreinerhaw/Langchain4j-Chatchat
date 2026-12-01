@@ -8,6 +8,7 @@ import java.util.function.BooleanSupplier;
 /** Requests one plan-only Native task. Java retains authority to accept and execute the result. */
 public interface InterpretationPlanEnhancementPort {
     int MAX_PLAN_BYTES = 128 * 1024;
+    String PLAN_COMPLETED = "PLAN_COMPLETED";
     String OUTPUT_PATH = "output/interpretation_plan.json";
 
     record Limits(long modelCalls, long tokens, long timeoutMs, int planBytes) {
@@ -35,7 +36,11 @@ public interface InterpretationPlanEnhancementPort {
                    long maxTokens, Limits limits, BooleanSupplier cancelled) {}
 
     record Result(String status, String taskId, String sha256, String planJson,
-                  long modelCalls, long modelTokens) {}
+                  long modelCalls, long modelTokens) {
+        public boolean retainsExecutionSession() {
+            return PLAN_COMPLETED.equals(status) && taskId != null && planJson != null;
+        }
+    }
 
     Result enhance(Request request);
 }

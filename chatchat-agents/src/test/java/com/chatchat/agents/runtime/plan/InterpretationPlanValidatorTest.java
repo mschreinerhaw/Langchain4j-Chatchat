@@ -203,6 +203,12 @@ class InterpretationPlanValidatorTest {
         assertThat(result.errors()).extracting(InterpretationPlanValidator.ValidationIssue::message)
             .anyMatch(message -> message.contains("must depend on asset discovery"))
             .anyMatch(message -> message.contains("Runtime-owned scalar templateId binding"));
+
+        var nativeProposal = validator.validateClinePlan(plan, toolRegistry, Set.of(asset, query, execute), null);
+        assertThat(nativeProposal.valid()).isFalse();
+        assertThat(nativeProposal.errors()).extracting(InterpretationPlanValidator.ValidationIssue::message)
+            .anyMatch(message -> message.contains("must depend on asset discovery"))
+            .noneMatch(message -> message.contains("Runtime-owned scalar templateId binding"));
     }
 
     @Test

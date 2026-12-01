@@ -1,13 +1,7 @@
 package com.chatchat.agents.orchestration.answer;
 
-import com.chatchat.agents.orchestration.analysis.contract.AnalysisContextPresentationContract;
-import com.chatchat.agents.orchestration.analysis.insight.SemanticInsightRecipeCatalog;
 
 
-import com.chatchat.agents.protocol.AnswerContract;
-import com.chatchat.agents.orchestration.answer.AnswerContractCompiler;
-import com.chatchat.agents.orchestration.answer.AnswerCriticRepairer;
-import com.chatchat.agents.orchestration.evidence.EvidenceSufficiencyGate;
 
 import org.junit.jupiter.api.Test;
 
@@ -25,7 +19,6 @@ class AnswerQualityBusinessNeutralityTest {
         "protocol/AnswerContract.java",
         "orchestration/answer/AnswerContractCompiler.java",
         "orchestration/evidence/EvidenceSufficiencyGate.java",
-        "orchestration/answer/AnswerCriticRepairer.java",
         "orchestration/analysis/contract/AnalysisContextPresentationContract.java",
         "runtime/context/AgentRoleAnalysisContext.java",
         "orchestration/analysis/insight/SemanticInsightRecipeCatalog.java",

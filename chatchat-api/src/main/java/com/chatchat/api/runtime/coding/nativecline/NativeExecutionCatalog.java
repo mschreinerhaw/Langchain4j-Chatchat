@@ -12,6 +12,7 @@ import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.runtime.coding.CodingTaskContract;
 import com.chatchat.common.tool.ToolInput;
 import com.chatchat.common.tool.ToolMetadata;
+import com.chatchat.mcpserver.templatepublication.admin.ToolReleaseSchemas;
 import static com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -223,6 +224,8 @@ public class NativeExecutionCatalog {
             if (EXPECTED_RELEASE.equals(name) || !schema.path("properties").has(name))
                 return result("INVALID_TEMPLATE_PARAMETERS", Map.of(), true);
         }
+        if (!validPublishedParameters(schema, values, task.scope(), catalog.path("agentId").asText()))
+            return result("INVALID_TEMPLATE_PARAMETERS", Map.of(), true);
         if (schedule && temporalDispatch != null) return temporalDispatch.submit(task, request);
         var parameters = json.convertValue(values, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
         parameters.put(EXPECTED_RELEASE, release);
@@ -235,6 +238,23 @@ public class NativeExecutionCatalog {
         var saved = evidence.archive(task, "execution-template-" + invocation, "native-template-result.json", bytes);
         return result("SUCCEEDED", Map.of("tool", tool, "releaseId", release, "data", json.valueToTree(output.getData()),
             "evidenceRef", saved.id(), "sha256", com.chatchat.api.assets.UserAssetService.hash(bytes)), false);
+    }
+
+    static boolean validPublishedParameters(JsonNode schema, JsonNode values, KernelDataScope scope, String agentId) {
+        var supplied = (com.fasterxml.jackson.databind.node.ObjectNode) values.deepCopy();
+        var identity = Map.of("tenantId", scope.tenantId(), "userId", scope.userId(), "agentId", agentId);
+        schema.path("properties").fields().forEachRemaining(property -> {
+            String key = property.getKey();
+            if (identity.containsKey(key)) supplied.put(key, identity.get(key));
+            else if (!supplied.has(key) && property.getValue().has("default"))
+                supplied.set(key, property.getValue().path("default"));
+        });
+        try {
+            ToolReleaseSchemas.validate(schema, supplied);
+            return true;
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
     }
 
     private com.chatchat.agents.runtime.tool.ToolRuntimeExecution invoke(CodingTaskContract task, JsonNode catalog,

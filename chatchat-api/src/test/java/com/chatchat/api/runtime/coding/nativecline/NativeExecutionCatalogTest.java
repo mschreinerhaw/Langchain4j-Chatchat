@@ -84,6 +84,21 @@ class NativeExecutionCatalogTest {
         assertEquals(null, NativeExecutionCatalog.publicationId(metadata));
     }
 
+    @Test
+    void validatesTypesConstraintsAndTrustedDefaultsBeforeTemporalDispatch() throws Exception {
+        var json = new ObjectMapper();
+        var schema = json.readTree("""
+            {"type":"object","required":["limit","tenantId"],"properties":{
+              "limit":{"type":"integer","maximum":10,"default":3},
+              "tenantId":{"type":"string","const":"tenant"}}}
+            """);
+        assertEquals(true, NativeExecutionCatalog.validPublishedParameters(schema, json.readTree("{}"), scope, "agent"));
+        assertEquals(false, NativeExecutionCatalog.validPublishedParameters(schema,
+            json.readTree("{\"limit\":11}"), scope, "agent"));
+        assertEquals(false, NativeExecutionCatalog.validPublishedParameters(schema,
+            json.readTree("{\"limit\":\"3\"}"), scope, "agent"));
+    }
+
     private AgentTaskLatestEntity task(String tenant) {
         var task = new AgentTaskLatestEntity();
         task.setTenantId(tenant);

@@ -11,8 +11,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.temporal.client.WorkflowFailedException;
 import io.temporal.testing.TestWorkflowEnvironment;
+import io.temporal.testing.TestEnvironmentOptions;
+import io.temporal.client.WorkflowClientOptions;
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
@@ -53,9 +56,10 @@ class NativeMcpTemporalDispatchTest {
     }
 
     private static final class Fixture implements AutoCloseable {
-        private final TestWorkflowEnvironment env = TestWorkflowEnvironment.newInstance();
+        private final TestWorkflowEnvironment env = environment();
         private final ObjectMapper json = new ObjectMapper();
-        private final KernelDataScope scope = new KernelDataScope("tenant", "user", null, null, "run", null, Map.of());
+        private final String runId = "fixture-" + UUID.randomUUID();
+        private final KernelDataScope scope = new KernelDataScope("tenant", "user", null, null, runId, null, Map.of());
         private final CodingTaskContract task = mock(CodingTaskContract.class);
         private final NativeExecutionCatalog catalog = mock(NativeExecutionCatalog.class);
         private final AtomicReference<JsonNode> state = new AtomicReference<>();
@@ -63,6 +67,7 @@ class NativeMcpTemporalDispatchTest {
 
         Fixture() {
             var properties = new NativeTemporalProperties();
+            properties.setTaskQueue(runId);
             var tasks = mock(DurableCodingTaskService.class);
             var assets = mock(UserAssetService.class);
             var file = mock(UserAssetService.File.class);
@@ -80,7 +85,7 @@ class NativeMcpTemporalDispatchTest {
                 return null;
             }).when(tasks).privateState(eq(scope), eq(TASK), eq(lease), eq(KEY), nullable(JsonNode.class), any(JsonNode.class));
             when(file.id()).thenReturn("fixture-response");
-            when(assets.store(any(), eq(UserAssetService.Kind.LOG), eq(TASK), eq("run"), anyString(),
+            when(assets.store(any(), eq(UserAssetService.Kind.LOG), eq(TASK), eq(runId), anyString(),
                 eq("native-mcp-response.json"), anyString(), any(byte[].class))).thenAnswer(invocation -> {
                     result.set(invocation.getArgument(7));
                     return file;
@@ -92,6 +97,17 @@ class NativeMcpTemporalDispatchTest {
             worker.registerWorkflowImplementationTypes(NativeMcpWorkflow.Implementation.class);
             worker.registerActivitiesImplementations(dispatch.activity(catalog));
             env.start();
+        }
+
+        private static TestWorkflowEnvironment environment() {
+            String target = System.getProperty("native.mcp.test.temporal.target");
+            if (target == null) return TestWorkflowEnvironment.newInstance();
+            String namespace = System.getProperty("native.mcp.test.temporal.namespace");
+            if (namespace == null || !namespace.startsWith("native-mcp-fixture-"))
+                throw new IllegalArgumentException("External Native MCP tests require a dedicated fixture namespace");
+            return TestWorkflowEnvironment.newInstance(TestEnvironmentOptions.newBuilder()
+                .setUseExternalService(true).setTarget(target).setUseTimeskipping(false)
+                .setWorkflowClientOptions(WorkflowClientOptions.newBuilder().setNamespace(namespace).build()).build());
         }
 
         com.fasterxml.jackson.databind.node.ObjectNode request() {

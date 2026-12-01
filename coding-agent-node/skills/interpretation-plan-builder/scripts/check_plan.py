@@ -62,9 +62,15 @@ def references(plan):
     for field, rows in groups:
         for index, row in enumerate(read_array(rows, field)):
             path = f"{field}[{index}].tool_name"
-            if not isinstance(row, dict) or not isinstance(row.get("tool_name"), str):
+            if not isinstance(row, dict):
+                raise ValueError(f"{field}[{index}] must be an object")
+            name = row.get("tool_name")
+            tool_required = field == "review.optional_tool_decisions" or row.get("action_type") == "mcp_tool"
+            if name is None and not tool_required:
+                continue
+            if not isinstance(name, str):
                 raise ValueError(f"{path} must be a string")
-            if row["tool_name"] or row.get("action_type") == "mcp_tool" or field == "review.optional_tool_decisions":
+            if name or tool_required:
                 yield path, row
 
 

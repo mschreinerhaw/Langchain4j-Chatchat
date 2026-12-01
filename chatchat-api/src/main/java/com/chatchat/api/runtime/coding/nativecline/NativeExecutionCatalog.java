@@ -9,9 +9,11 @@ import com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata;
 import com.chatchat.chat.task.core.AgentTaskLatestRepository;
 import com.chatchat.chat.task.core.AgentExecutionState;
 import com.chatchat.common.kernel.KernelDataScope;
+import com.chatchat.common.mcp.contract.McpTemplateBindingEvidence;
 import com.chatchat.common.runtime.coding.CodingTaskContract;
 import com.chatchat.common.tool.ToolInput;
 import com.chatchat.common.tool.ToolMetadata;
+import com.chatchat.common.tool.ToolWorkflowContract;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
@@ -31,6 +33,7 @@ public class NativeExecutionCatalog {
     static final String CONTEXT = com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_EXECUTION_CATALOG;
     static final String PHASE = "native-s3:execution-phase";
     private static final String CATALOG_MODE = "AUTHORIZED_CATALOG";
+    private static final String RECEIPT_TYPE = "CODING_NATIVE_CATALOG_RESULT";
     private final ToolRegistry registry;
     private final CapabilityAccessService policy;
     private final ToolRuntimeService runtime;
@@ -71,7 +74,8 @@ public class NativeExecutionCatalog {
         var candidates = new java.util.TreeSet<String>();
         source.path("authorizedTools").forEach(tool -> {
             var name = tool.path("name").asText();
-            if (catalogTool(registry.getToolMetadata(name))) candidates.add(name);
+            var metadata = registry.getToolMetadata(name);
+            if (catalogTool(metadata) || sshExecutor(metadata)) candidates.add(name);
         });
         if (candidates.isEmpty()) {
             log.info("Native execution catalog unavailable runId={} reason=NO_PUBLISHED_CATALOG_TOOLS", scope.runId());
@@ -123,9 +127,10 @@ public class NativeExecutionCatalog {
                 throw new SecurityException("Native execution round is not active");
         }
         var args = request.path("arguments");
-        if (!"discover".equals(args.path("operation").asText()))
-            return result("TEMPLATE_EXECUTION_UNAVAILABLE", Map.of(), true);
         var input = args.path("input");
+        if ("execute".equals(args.path("operation").asText())) return executeSsh(task, catalog, caller, input);
+        if (!"discover".equals(args.path("operation").asText()))
+            return result("INVALID_OPERATION", Map.of(), true);
         if (input.isEmpty()) {
             var visible = new java.util.ArrayList<Map<String, Object>>();
             catalog.path("tools").fieldNames().forEachRemaining(name -> {
@@ -149,18 +154,131 @@ public class NativeExecutionCatalog {
             return result("INVALID_CATALOG_ARGUMENTS", Map.of(), true);
         parameters.put("catalogMode", CATALOG_MODE);
         var requestId = caller.path("receiptId").asText();
-        var scope = task.scope();
-        var execution = runtime.execute(ToolRuntimeRequest.builder().toolName(tool).runtimeMode("analysis")
-            .tenantId(scope.tenantId()).userId(scope.userId()).requestId(requestId).allowedTools(List.of(tool))
-            .toolInput(ToolInput.builder().requestId(requestId).userId(scope.userId()).parameters(parameters).build())
-            .attributes(Map.of("authorizationAgentId", catalog.path("agentId").asText(),
-                "toolRegistryRevisions", Map.of(tool, catalog.path("tools").path(tool).asLong()), "toolRetryAttempts", 0)).build());
+        var execution = invoke(task, catalog, tool, requestId, parameters, Map.of());
         var output = execution.output();
         if (output == null || !output.isSuccess()) return result("CATALOG_REQUEST_FAILED", Map.of(), true);
         byte[] body = evidence.bytes(output.getData());
         var asset = evidence.archive(task, "execution-catalog-" + requestId, "authorized-catalog.json", body);
+        var digest = com.chatchat.api.assets.UserAssetService.hash(body);
+        var record = evidence.register(task, RECEIPT_TYPE, requestId,
+            Map.of("assetId", asset.id(), "sha256", digest, "tool", tool, "roundId", round.asText(),
+                "fenceToken", caller.path("fenceToken").asText(), "arguments", parameters), List.of(task.inputSnapshotRef()));
         return result("SUCCEEDED", Map.of("data", json.valueToTree(output.getData()), "evidenceRef", asset.id(),
-            "sha256", com.chatchat.api.assets.UserAssetService.hash(body)), false);
+            "sha256", digest, "catalogReceiptId", requestId, "catalogReceiptRef", record), false);
+    }
+
+    private Map<String, Object> executeSsh(CodingTaskContract task, JsonNode catalog, JsonNode caller, JsonNode input) {
+        if (input.size() != 5 || !input.path("parameters").isObject())
+            return result("TEMPLATE_EXECUTION_ARGUMENTS_REQUIRED", Map.of(), true);
+        String assetId = input.path("assetId").asText();
+        String templateId = input.path("templateId").asText();
+        var assetReceipt = catalogReceipt(task, caller, input.path("assetReceiptId").asText());
+        var templateReceipt = catalogReceipt(task, caller, input.path("templateReceiptId").asText());
+        if (assetId.isBlank() || templateId.isBlank() || assetReceipt == null || templateReceipt == null
+                || !assetReceipt.path("tool").equals(templateReceipt.path("tool"))
+                || !templateReceipt.path("arguments").path("filters").path("assetIds").isArray()
+                || templateReceipt.path("arguments").path("filters").path("assetIds").size() != 1
+                || !assetId.equals(templateReceipt.path("arguments").path("filters").path("assetIds").path(0).asText()))
+            return result("TEMPLATE_CATALOG_PROVENANCE_REQUIRED", Map.of(), true);
+        var assets = catalogDetail(task, assetReceipt);
+        var templates = catalogDetail(task, templateReceipt);
+        var selectedAsset = unique(assets.path("assets"), row -> assetId.equals(row.path("asset").path("id").asText()));
+        var selectedTemplate = unique(templates.path("templates"), row -> templateId.equals(row.path("templateId").asText()));
+        if (selectedAsset == null || selectedTemplate == null || !"ssh_host".equals(assets.path("assetType").asText())
+                || !"ssh_host".equals(templates.path("assetType").asText()) || !"template".equals(templates.path("stage").asText()))
+            return result("TEMPLATE_CATALOG_PROVENANCE_REQUIRED", Map.of(), true);
+        String remoteTool = templates.path("executionTool").asText();
+        if (remoteTool.isBlank() || !remoteTool.equals(assets.path("executionTool").asText()))
+            return result("AUTHORIZATION_DENIED", Map.of(), true);
+        var candidates = new java.util.ArrayList<String>();
+        catalog.path("tools").fieldNames().forEachRemaining(name -> {
+            var metadata = registry.getToolMetadata(name);
+            if (sshExecutor(metadata) && remoteTool.equals(Objects.toString(metadata.getMetadata().get("remoteToolName"), ""))
+                    && allowedRevision(task, catalog, name)) candidates.add(name);
+        });
+        if (candidates.size() != 1) return result("AUTHORIZATION_DENIED", Map.of(), true);
+        String tool = candidates.get(0);
+        var metadata = TemplateWorkflowMetadata.publisher(registry.getToolMetadata(tool));
+        var host = unique(json.valueToTree(metadata.get("authorizedCommandTemplatesByAsset")),
+            row -> assetId.equals(row.path("assetId").asText()));
+        var grant = host == null ? null : unique(host.path("templates"),
+            row -> templateId.equals(row.path("templateId").asText()));
+        if (!readOnlyTemplate(grant, selectedTemplate.path("parameterSchema")))
+            return result("READ_ONLY_TEMPLATE_NOT_AUTHORIZED", Map.of(), true);
+        var proposed = input.path("parameters");
+        if (proposed.fieldNames().hasNext() && !grant.path("parameterSchema").path("properties").isObject())
+            return result("INVALID_TEMPLATE_PARAMETERS", Map.of(), true);
+        var fields = proposed.fieldNames();
+        while (fields.hasNext()) {
+            if (!grant.path("parameterSchema").path("properties").has(fields.next()))
+                return result("INVALID_TEMPLATE_PARAMETERS", Map.of(), true);
+        }
+        var binding = new McpTemplateBindingEvidence(McpTemplateBindingEvidence.SCHEMA_VERSION,
+            "NATIVE_CATALOG_RECEIPT", templateId, tool, assetId, null, null, null, null);
+        var templateParameters = json.convertValue(proposed,
+            new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        var parameters = Map.<String, Object>of("template", templateId, "parameters", templateParameters,
+            "executionContext", Map.of("assetId", assetId), "sourceTaskId", catalog.path("businessTaskId").asText(),
+            "reason", "Run the registered read-only template selected from the authorized catalog.");
+        var proof = Map.of("executionPlan", Map.of("parameters", Map.of(McpTemplateBindingEvidence.CONTEXT_KEY, binding.toMap())));
+        String invocation = caller.path("receiptId").asText();
+        var execution = invoke(task, catalog, tool, invocation, parameters, proof);
+        if ("confirmation_required".equals(execution.outcome()))
+            return result("TEMPLATE_CONFIRMATION_REQUIRED", Map.of(), true);
+        var output = execution.output();
+        if (output == null || !output.isSuccess()) return result("TEMPLATE_EXECUTION_FAILED", Map.of(), true);
+        var bytes = evidence.bytes(output.getData());
+        var saved = evidence.archive(task, "execution-template-" + invocation, "native-template-result.json", bytes);
+        return result("SUCCEEDED", Map.of("templateId", templateId, "data", json.valueToTree(output.getData()),
+            "evidenceRef", saved.id(), "sha256", com.chatchat.api.assets.UserAssetService.hash(bytes)), false);
+    }
+
+    private com.chatchat.agents.runtime.tool.ToolRuntimeExecution invoke(CodingTaskContract task, JsonNode catalog,
+            String tool, String requestId, Map<String, Object> parameters, Map<String, ?> extra) {
+        var scope = task.scope();
+        var attributes = new LinkedHashMap<String, Object>(extra);
+        attributes.put("authorizationAgentId", catalog.path("agentId").asText());
+        attributes.put("toolRegistryRevisions", Map.of(tool, catalog.path("tools").path(tool).asLong()));
+        attributes.put("toolRetryAttempts", 0);
+        return runtime.execute(ToolRuntimeRequest.builder().toolName(tool).runtimeMode("analysis")
+            .tenantId(scope.tenantId()).userId(scope.userId()).requestId(requestId).allowedTools(List.of(tool))
+            .toolInput(ToolInput.builder().requestId(requestId).userId(scope.userId()).parameters(parameters).build())
+            .attributes(attributes).build());
+    }
+
+    private JsonNode catalogReceipt(CodingTaskContract task, JsonNode caller, String id) {
+        if (!id.matches("[a-f0-9]{64}")) return null;
+        var reference = evidence.reference(task, RECEIPT_TYPE, id);
+        JsonNode receipt = evidence.payload(task, reference).map(value -> json.<JsonNode>valueToTree(value)).orElse(null);
+        return receipt != null && caller.path("roundId").equals(receipt.path("roundId"))
+            && caller.path("fenceToken").equals(receipt.path("fenceToken")) ? receipt : null;
+    }
+
+    private JsonNode catalogDetail(CodingTaskContract task, JsonNode receipt) {
+        var bytes = evidence.assets.readTask(task.scope(), task.taskId(), receipt.path("assetId").asText());
+        if (!com.chatchat.api.assets.UserAssetService.hash(bytes).equals(receipt.path("sha256").asText()))
+            throw new SecurityException("Native catalog result integrity differs");
+        try {
+            return json.readTree(bytes).path("data");
+        } catch (java.io.IOException invalid) {
+            throw new IllegalStateException("Native catalog result cannot be decoded", invalid);
+        }
+    }
+
+    private static JsonNode unique(JsonNode records, java.util.function.Predicate<JsonNode> match) {
+        JsonNode found = null;
+        for (var record : records) {
+            if (!match.test(record)) continue;
+            if (found != null) return null;
+            found = record;
+        }
+        return found;
+    }
+
+    static boolean readOnlyTemplate(JsonNode grant, JsonNode discoveredSchema) {
+        return grant != null && "low".equalsIgnoreCase(grant.path("riskLevel").asText())
+            && Set.of("readonly", "read_only", "read-only").contains(grant.path("runtimeAction").asText().toLowerCase(java.util.Locale.ROOT))
+            && discoveredSchema.isObject() && grant.path("parameterSchema").equals(discoveredSchema);
     }
 
     static String catalogHash(JsonNode catalog, NativeS3Evidence evidence) {
@@ -171,7 +289,11 @@ public class NativeExecutionCatalog {
     }
 
     private boolean authorized(CodingTaskContract task, JsonNode catalog, String name, ToolMetadata metadata) {
-        return catalog.path("tools").has(name) && catalogTool(metadata)
+        return catalogTool(metadata) && allowedRevision(task, catalog, name);
+    }
+
+    private boolean allowedRevision(CodingTaskContract task, JsonNode catalog, String name) {
+        return catalog.path("tools").has(name)
             && catalog.path("tools").path(name).asLong(-1) == registry.getToolRevision(name)
             && policy.allowedRegisteredTool(new CapabilityAccessService.Scope(task.scope().tenantId(),
                 task.scope().userId(), catalog.path("agentId").asText()), name);
@@ -198,6 +320,12 @@ public class NativeExecutionCatalog {
             && Boolean.TRUE.equals(publisher.get("readOnly"))
             && "read_only".equals(publisher.get("runtimeAction"))
             && tool.getMetadata().get("inputSchema") instanceof Map<?, ?>;
+    }
+
+    private static boolean sshExecutor(ToolMetadata tool) {
+        return tool != null && tool.isAgentCompatible() && tool.isUserVisible() && tool.getMetadata() != null
+            && ToolWorkflowContract.declaredProtocolFamily(tool).filter("mcp.ssh-template.v1"::equals).isPresent()
+            && TemplateWorkflowMetadata.publisher(tool).get("authorizedCommandTemplatesByAsset") instanceof List<?>;
     }
 
     private Map<String, Object> result(String status, Map<String, Object> data, boolean error) {

@@ -13,6 +13,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +48,20 @@ class NativeExecutionCatalogTest {
     void rejectsAnotherTenantEvenWhenTheAttemptIdentifierMatches() {
         when(business.findByExecutionAttemptId("attempt")).thenReturn(Optional.of(task("another-tenant")));
         assertEquals(Map.of(), catalog.freeze(scope, frozenPlan));
+    }
+
+    @Test
+    void requiresTheCurrentPublisherToAuthorizeTheTemplateAsReadOnly() {
+        var json = new ObjectMapper();
+        var schema = json.createObjectNode().put("type", "object");
+        var grant = json.createObjectNode().put("riskLevel", "LOW").put("runtimeAction", "read_only");
+        grant.set("parameterSchema", schema);
+        assertTrue(NativeExecutionCatalog.readOnlyTemplate(grant, schema));
+        assertFalse(NativeExecutionCatalog.readOnlyTemplate(grant, json.createObjectNode()));
+        grant.put("runtimeAction", "confirm_required");
+        assertFalse(NativeExecutionCatalog.readOnlyTemplate(grant, schema));
+        grant.put("runtimeAction", "read_only").put("riskLevel", "HIGH");
+        assertFalse(NativeExecutionCatalog.readOnlyTemplate(grant, schema));
     }
 
     private AgentTaskLatestEntity task(String tenant) {

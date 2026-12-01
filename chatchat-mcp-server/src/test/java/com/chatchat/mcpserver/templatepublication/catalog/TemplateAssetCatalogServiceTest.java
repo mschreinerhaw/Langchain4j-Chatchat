@@ -98,6 +98,14 @@ class TemplateAssetCatalogServiceTest {
         assertThat(sortedRevision.revision()).isEqualTo(reversedRevision.revision());
         assertThat(sortedRevision.legacyRevision()).isNotEqualTo(reversedRevision.legacyRevision());
         assertThat(sortedRevision.matchesRevision(sortedRevision.legacyRevision())).isTrue();
+        row.setParameterSchemaJson("{\"properties\":{}, \"type\":\"object\"}");
+        TemplateAssetCatalogService.BoundTemplate reorderedSchema = ReflectionTestUtils.invokeMethod(service, "bound",
+            template, "db", "Db", "sql_query_execute", reordered, new Object[]{row, datasource});
+        assertThat(reorderedSchema.revision()).isEqualTo(sortedRevision.revision());
+        row.setParameterSchemaJson("{\"properties\":{}, \"type\":\"object\", \"additionalProperties\":false}");
+        TemplateAssetCatalogService.BoundTemplate modifiedSchema = ReflectionTestUtils.invokeMethod(service, "bound",
+            template, "db", "Db", "sql_query_execute", reordered, new Object[]{row, datasource});
+        assertThat(modifiedSchema.revision()).isNotEqualTo(sortedRevision.revision());
     }
     @Test
     void studioSqlRevisionIgnoresMapOrderAndMutableLifecycleMetadata() {

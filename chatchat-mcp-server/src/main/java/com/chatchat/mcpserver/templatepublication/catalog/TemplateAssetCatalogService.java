@@ -277,6 +277,7 @@ public class TemplateAssetCatalogService {
             // Existing Studio releases were hashed with this field unset.
             var snapshot = objectMapper.valueToTree(List.of(studioSql ? template.withQueryFamily(null) : template, binding, dependencies));
             String legacyRevision = studioSql ? null : revisionDigest(snapshot);
+            if (!studioSql) snapshot.path(2).forEach(this::normalizeStoredParameterSchema);
             String revision = revisionDigest(orderedSnapshot(snapshot));
             String stableKey=template.key();
             if(definitions.length>0 && definitions[0] instanceof com.chatchat.mcpserver.sql.template.SqlTemplateConfig sql && sql.getPublicationGroupId()!=null)
@@ -291,6 +292,18 @@ public class TemplateAssetCatalogService {
             throws java.security.NoSuchAlgorithmException, com.fasterxml.jackson.core.JsonProcessingException {
         return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
             .digest(objectMapper.writeValueAsBytes(value)));
+    }
+
+    private void normalizeStoredParameterSchema(com.fasterxml.jackson.databind.JsonNode dependency) {
+        if (!(dependency instanceof com.fasterxml.jackson.databind.node.ObjectNode object)
+                || !object.path("parameterSchemaJson").isTextual()) return;
+        try {
+            var schema = objectMapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readTree(object.path("parameterSchemaJson").asText());
+            if (schema != null && schema.isObject()) object.set("parameterSchemaJson", schema);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            // Preserve the original bytes when the stored schema cannot be interpreted.
+        }
     }
 
     /** JVM map iteration order is not part of a reviewed execution contract. */

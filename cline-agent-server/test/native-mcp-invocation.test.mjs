@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {matchNativeMcpInvocation} from '../src/native-mcp-invocation.mjs';
+import {matchNativeMcpInvocation,persistExecutionIntent} from '../src/native-mcp-invocation.mjs';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 
 const active={status:'running',sessionId:'worker-session',nativeSessionId:'core',epoch:'epoch',taskId:'round'};
 const context={nativeToolCallId:'provider-tool',nativeSessionId:'core',epoch:'epoch'};
@@ -25,4 +28,15 @@ test('rejects supplied identities, arguments or events outside the live native i
  assert.equal(matchNativeMcpInvocation(context,active,[event],'lookup',{a:3,b:2}),null);
  assert.equal(matchNativeMcpInvocation(context,active,[event],'different',{a:1,b:2}),null);
  assert.equal(matchNativeMcpInvocation(context,active,[{...event,eventType:'tool.completed'}],'lookup',{a:1,b:2}),null);
+});
+
+test('an existing dispatch intent blocks another external execution when the outcome is unknown',
+ {skip:process.platform==='win32'},t=>{
+ const root=mkdtempSync(join(tmpdir(),'native-intent-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const file=join(root,'execution-mcp','receipt.intent');
+ const hash='a'.repeat(64);
+ persistExecutionIntent(file,hash);
+ assert.throws(()=>persistExecutionIntent(file,'b'.repeat(64)),{code:'EEXIST'});
+ assert.equal(readFileSync(file,'utf8'),hash);
 });

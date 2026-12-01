@@ -1,4 +1,16 @@
 import {inputHash} from './business/native-context.mjs';
+import {closeSync,fsyncSync,mkdirSync,openSync,writeFileSync} from 'node:fs';
+import {dirname} from 'node:path';
+
+export function persistExecutionIntent(path,argumentsSha256){
+ const directory=dirname(path);
+ mkdirSync(directory,{recursive:true,mode:0o700});
+ const parent=openSync(dirname(directory),'r');
+ try{fsyncSync(parent);}finally{closeSync(parent);}
+ writeFileSync(path,argumentsSha256,{flag:'wx',mode:0o600,flush:true});
+ const dir=openSync(directory,'r');
+ try{fsyncSync(dir);}finally{closeSync(dir);}
+}
 
 export function matchNativeMcpInvocation(context,native,events,tool,args,prefix='tenant_data__'){
  if(!context||!native||!['running','awaiting_permission'].includes(native.status)

@@ -7,35 +7,31 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import static com.chatchat.agents.orchestration.analysis.graph.InterpretationAnalysisGraph.Phase.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
 class InterpretationAnalysisGraphTest {
-    @Test void refinementReentersPlanningAndPublishesOnlyOnce() {
+    @ParameterizedTest
+    @EnumSource(value = InterpretationAnalysisGraph.Phase.class, names = {"FINAL_INITIAL", "FINAL_SUPPLEMENTAL"})
+    void choosesOneFinalizationPath(InterpretationAnalysisGraph.Phase finalization) {
         var visited = new ArrayList<InterpretationAnalysisGraph.Phase>();
-        var rounds = new AtomicInteger();
         Map<String, Object> metadata = new LinkedHashMap<>();
         new InterpretationAnalysisGraph().execute(phase -> {
             visited.add(phase);
             return switch (phase) {
                 case PREPARE -> INITIAL_DATA;
                 case INITIAL_DATA -> INITIAL_ANALYSIS;
-                case INITIAL_ANALYSIS -> PREPARE_REFINEMENT;
-                case PREPARE_REFINEMENT -> REFINEMENT_GATE;
-                case REFINEMENT_GATE -> REFINEMENT_PLAN;
-                case REFINEMENT_PLAN -> REFINEMENT_DATA;
-                case REFINEMENT_DATA -> REFINEMENT_ANALYSIS;
-                case REFINEMENT_ANALYSIS -> rounds.incrementAndGet() == 2 ? FINAL_REFINED : REFINEMENT_GATE;
-                case FINAL_REFINED -> END;
+                case INITIAL_ANALYSIS -> finalization;
+                case FINAL_INITIAL, FINAL_SUPPLEMENTAL -> END;
                 default -> throw new AssertionError("Unexpected phase: " + phase);
             };
         }, metadata);
-        assertThat(visited.stream().filter(p -> p == FINAL_REFINED)).hasSize(1);
-        assertThat(rounds).hasValue(2);
-        assertThat(metadata).containsEntry("analysisPipelinePhase", "FINAL_REFINED");
-        assertThat((List<?>) metadata.get("analysisPipelineNodes")).hasSize(13);
+        assertThat(visited).containsExactly(PREPARE, INITIAL_DATA, INITIAL_ANALYSIS, finalization);
+        assertThat(metadata).containsEntry("analysisPipelinePhase", finalization.name());
+        assertThat((List<?>) metadata.get("analysisPipelineNodes")).hasSize(4);
     }
 
     @Test void invalidTransitionCannotSkipDataAdmission() {
@@ -58,18 +54,15 @@ class InterpretationAnalysisGraphTest {
         assertThat(metadata).containsEntry("analysisPipelineStatus", "SUSPENDED");
     }
 
-    @Test void corruptedRefinementBudgetCannotRunForeverOrReportSuccess() {
+    @Test void corruptedBackEdgeCannotReenterAnalysisOrReportSuccess() {
         Map<String, Object> metadata = new LinkedHashMap<>();
         assertThatThrownBy(() -> new InterpretationAnalysisGraph().execute(phase -> switch (phase) {
             case PREPARE -> INITIAL_DATA;
             case INITIAL_DATA -> INITIAL_ANALYSIS;
-            case INITIAL_ANALYSIS -> PREPARE_REFINEMENT;
-            case PREPARE_REFINEMENT -> REFINEMENT_GATE;
-            case REFINEMENT_GATE -> REFINEMENT_PLAN;
-            case REFINEMENT_PLAN -> REFINEMENT_GATE;
+            case INITIAL_ANALYSIS -> INITIAL_DATA;
             default -> throw new AssertionError("Must not publish");
         }, metadata)).isInstanceOf(RuntimeException.class);
         assertThat(metadata).containsEntry("analysisPipelineStatus", "FAILED");
-        assertThat((List<?>) metadata.get("analysisPipelineNodes")).hasSizeLessThanOrEqualTo(512);
+        assertThat((List<?>) metadata.get("analysisPipelineNodes")).hasSize(3);
     }
 }

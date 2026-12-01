@@ -20,7 +20,7 @@ import {requestModelGateway} from './model-gateway-transport.mjs';
 import {readJsonBody as body,NATIVE_MODEL_BODY_LIMIT} from './request-body.mjs';
 import {admitStudioModel,settleStudioModel} from './studio-budget.mjs';
 import {verifyIssuedContract,issuerKey} from './task-issuer.mjs';
-import {matchNativeMcpInvocation} from './native-mcp-invocation.mjs';
+import {matchNativeMcpInvocation,persistExecutionIntent} from './native-mcp-invocation.mjs';
 import {executionMcpTool,verifyExecutionPhase,executionPrompt,executionToolSpecification,matchesExecutionRound} from './execution-phase.mjs';
 import {executionRecords,executionContent} from './command-evidence.mjs';
 import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
@@ -271,8 +271,7 @@ async function broker(r,path){
     const endpoint=new URL(tenant.mcp.url);
     if(!endpoint.pathname.endsWith('/mcp'))throw error('Runtime execution endpoint unavailable',503);
     endpoint.pathname=endpoint.pathname.replace(/\/mcp$/,'/execution-mcp');
-    mkdirSync(receiptDir,{recursive:true,mode:0o700});
-    try{writeFileSync(intentFile,call.argumentsSha256,{flag:'wx',mode:0o600,flush:true});}
+    try{persistExecutionIntent(intentFile,call.argumentsSha256);}
     catch(e){if(e.code==='EEXIST')throw error('Native execution outcome requires reconciliation',409);throw e;}
     const controller=new AbortController();
     if(!calls.has(r.workerId))calls.set(r.workerId,new Set());

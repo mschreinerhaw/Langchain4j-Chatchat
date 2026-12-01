@@ -11,3 +11,19 @@ description: Build and repair a Runtime OS InterpretationPlan from the frozen au
 5. Write exactly one InterpretationPlan JSON object to output/interpretation_plan.json. The Executor has already selected this file in delivery_manifest.json. Before calling submit_and_exit, read back the saved plan with read_files. Compare every tool identifier used by a step or applicability decision against the exact strings in `authorizedTools[].name`. If necessary, re-read the relevant catalog lines. Do not submit while any identifier is missing from the catalog or any optional-tool decision is missing or duplicated. Correct the saved plan from the frozen catalog and read back the changed entries before submitting. If the required capability is absent, follow the contract's limitation or clarification path. Fix any structured delivery diagnostics within the same session and repeat the pre-submission check.
 
 The Runtime validates the sealed file and decides whether to execute the plan. Workspace commands, external tools and data reads outside the supplied planning context are outside this task's authority.
+
+## Python helper for reviewers
+
+`scripts/check_plan.py` uses Python 3.8+ and the standard library. Run it from an authorized review environment against the original frozen context and the delivered plan. The helper does not request or change workspace execution permissions.
+
+```sh
+# Print the compact catalog of exact names and mandatory/optional roles.
+python scripts/check_plan.py --context planning-context.json
+# Check a plan and get the exact field paths and suggestions for unknown names.
+python scripts/check_plan.py --context planning-context.json --plan interpretation_plan.json
+# Write a separate corrected copy after confirming the mapping in the catalog.
+python scripts/check_plan.py --context planning-context.json --plan interpretation_plan.json \
+  --replace 'misspelled-name=exact-authorized-name' --output interpretation_plan.reviewed.json
+```
+
+Use the compact catalog and issue list when they are available as authorized review inputs. Suggestions are for review. A reviewer must confirm each replacement and compare affected inputs and bindings against the selected tool's published schema. The helper changes only tool-name fields, preserves the original, and checks optional decisions against the resulting steps. The corrected copy is a candidate for normal Runtime validation and submission. The helper does not issue a submission or alter the Runtime-managed manifest.

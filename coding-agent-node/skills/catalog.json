@@ -3,15 +3,22 @@
     "id": "builtin:interpretation-plan-builder",
     "name": "interpretation-plan-builder",
     "description": "Build and repair a Runtime OS InterpretationPlan from a frozen authorized planning context.",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "origin": "SYSTEM_BUILTIN",
     "category": "Runtime OS",
     "nativeTaskKind": "INTERPRETATION_PLANNING",
     "displayName": "??????",
     "source": "Runtime OS",
-    "sourceVersion": "1.0.1",
+    "sourceVersion": "1.0.2",
     "builtin": true,
-    "enabled": true
+    "enabled": true,
+    "resources": [
+      {
+        "path": "scripts/check_plan.py",
+        "sha256": "3631c7e545fbdcb11bde7362143ca34428aa8fd7fc11ffc9e1e38880651ad33e",
+        "size": 6661
+      }
+    ]
   },
   {
     "id": "builtin:python-data-analysis",

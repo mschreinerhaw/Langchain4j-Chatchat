@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,readdir,writeFile,mkdir,symlink,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext} from '../src/native-capability-files.mjs';
 import {publishedTemplatePermission} from '../src/task-contract.mjs';
@@ -29,6 +29,18 @@ test('HTML image guidance is staged as an on-demand native Skill',async t=>{
  const discovery=nativeSkillDiscoveryContext(index);
  assert(discovery.includes(skill.path));
  assert(!discovery.includes('./assets/images/monthly-balance.png'));
+});
+test('interpretation planning stages the pinned Python reviewer helper with the Skill',async t=>{
+ const workspace=await root(t),events=[];
+ const index=await stageNativeSkills(workspace,[],(type,data)=>events.push({type,...data}),
+  {nativeTaskKind:'INTERPRETATION_PLANNING'});
+ const skill=index.find(entry=>entry.id==='builtin:interpretation-plan-builder');
+ assert.ok(skill);
+ const resource=events.find(e=>e.skillId===skill.id)?.files.find(f=>f.path==='scripts/check_plan.py');
+ assert.ok(resource);
+ const bytes=await readFile(join(workspace,dirname(skill.path),resource.path));
+ assert.equal(sha(bytes),resource.sourceSha256);
+ assert.match(await readFile(join(workspace,skill.path),'utf8'),/scripts\/check_plan\.py/);
 });
 test('package traversal, changed source hash and symlink ancestry are rejected',async t=>{
  for(const files of [[{path:'../escape',content:'bad'}],[{path:'SKILL.md',content:'changed',sha256:'0'.repeat(64)}]]){

@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -116,13 +117,27 @@ public class NativeExecutionCatalog {
         return call(task, request, true);
     }
 
+    public Optional<Map<String, Object>> recoverCompleted(CodingTaskContract task, JsonNode request) {
+        var catalog = validatedCatalog(task, request);
+        var input = request.at("/arguments/input");
+        String tool = input.path("tool").asText();
+        String release = publicationId(registry.getToolMetadata(tool));
+        if (!"execute".equals(request.at("/arguments/operation").asText()) || release == null
+                || !release.equals(input.path("releaseId").asText()) || !allowedRevision(task, catalog, tool))
+            throw new SecurityException("Reviewed template receipt authorization changed");
+        if (temporalDispatch == null) return Optional.empty();
+        var response = temporalDispatch.readCompleted(task, request);
+        if (response.isPresent()) validatedCatalog(task, request);
+        return response;
+    }
+
     Map<String, Object> executeFromActivity(CodingTaskContract task, JsonNode request) {
         if (!"execute".equals(request.at("/arguments/operation").asText()))
             throw new SecurityException("Only a published template execution can be dispatched");
         return call(task, request, false);
     }
 
-    private Map<String, Object> call(CodingTaskContract task, JsonNode request, boolean schedule) {
+    private JsonNode validatedCatalog(CodingTaskContract task, JsonNode request) {
         var phase = tasks.privateState(task.scope(), task.taskId(), PHASE);
         var binding = tasks.privateState(task.scope(), task.taskId(), "native-s3:binding");
         var lease = tasks.ownership(task.scope(), task.taskId());
@@ -157,6 +172,13 @@ public class NativeExecutionCatalog {
                     || !caller.path("coreSessionId").equals(nativeState.path("nativeSessionId")))
                 throw new SecurityException("Native execution round is not active");
         }
+        return catalog;
+    }
+
+    private Map<String, Object> call(CodingTaskContract task, JsonNode request, boolean schedule) {
+        var catalog = validatedCatalog(task, request);
+        var caller = request.path("identity");
+        var round = caller.path("roundId");
         var args = request.path("arguments");
         var input = args.path("input");
         if ("execute".equals(args.path("operation").asText())) return executePublished(task, catalog, caller, input, request, schedule);

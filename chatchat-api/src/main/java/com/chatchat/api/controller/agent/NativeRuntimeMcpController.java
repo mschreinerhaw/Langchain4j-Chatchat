@@ -141,6 +141,14 @@ public class NativeRuntimeMcpController {
         return authorized(auth, contract -> nativeExecutionCatalog.call(contract, request));
     }
 
+    @PostMapping("/execution-mcp/receipt")
+    public Map<String, Object> executionMcpReceipt(@RequestHeader(HttpHeaders.AUTHORIZATION) String auth,
+                                                   @RequestBody JsonNode request) {
+        return authorized(auth, contract -> nativeExecutionCatalog.recoverCompleted(contract, request)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                "Native execution outcome requires reconciliation")));
+    }
+
     @PostMapping("/mcp") public ResponseEntity<?> mcp(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,@RequestBody JsonNode rpc){
         return authorized(auth,c->{
             if(!rpc.isObject()||rpc.toString().length()>(NativeSiloTaskService.studio(c)?250000:16000)||!rpc.path("jsonrpc").asText().equals("2.0"))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Bounded JSON-RPC 2.0 request required");

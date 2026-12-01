@@ -33,13 +33,18 @@ class NativeMcpTemporalDispatchTest {
         try (var fixture = new Fixture()) {
             var request = fixture.request();
             when(fixture.catalog.executeFromActivity(eq(fixture.task), any())).thenReturn(Map.of("result", "fixture"));
+            assertThat(fixture.dispatch.readCompleted(fixture.task, request)).isEmpty();
+            verifyNoInteractions(fixture.catalog);
             assertThat(fixture.dispatch.submit(fixture.task, request)).containsEntry("result", "fixture");
+            assertThat(fixture.dispatch.readCompleted(fixture.task, request)).contains(Map.of("result", "fixture"));
             assertThat(fixture.dispatch.submit(fixture.task, request)).containsEntry("result", "fixture");
             fixture.replay();
             verify(fixture.catalog, times(1)).executeFromActivity(eq(fixture.task), any());
             assertThat(fixture.state.get().path("activityId").asText()).isNotBlank();
             var changed = request.deepCopy();
             changed.put("phaseGrant", "changed");
+            assertThatThrownBy(() -> fixture.dispatch.readCompleted(fixture.task, changed))
+                .isInstanceOf(SecurityException.class);
             assertThatThrownBy(() -> fixture.dispatch.submit(fixture.task, changed))
                 .hasMessageContaining("binding changed");
         }
@@ -53,6 +58,7 @@ class NativeMcpTemporalDispatchTest {
             assertThatThrownBy(() -> fixture.dispatch.submit(fixture.task, fixture.request()))
                 .isInstanceOf(WorkflowFailedException.class).hasStackTraceContaining("NATIVE_MCP_OUTCOME_UNKNOWN");
             fixture.replay();
+            assertThat(fixture.dispatch.readCompleted(fixture.task, fixture.request())).isEmpty();
             verify(fixture.catalog, times(1)).executeFromActivity(eq(fixture.task), any());
             assertThat(fixture.state.get().path("status").asText()).isEqualTo("DISPATCHING");
         }

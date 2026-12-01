@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {matchNativeMcpInvocation,persistExecutionIntent} from '../src/native-mcp-invocation.mjs';
+import {matchNativeMcpInvocation,persistExecutionIntent,hasMatchingExecutionIntent} from '../src/native-mcp-invocation.mjs';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -38,5 +38,8 @@ test('an existing dispatch intent blocks another external execution when the out
  const hash='a'.repeat(64);
  persistExecutionIntent(file,hash);
  assert.throws(()=>persistExecutionIntent(file,'b'.repeat(64)),{code:'EEXIST'});
+ assert.equal(hasMatchingExecutionIntent(file,hash),true);
+ assert.throws(()=>hasMatchingExecutionIntent(file,'b'.repeat(64)),{status:409});
+ assert.equal(hasMatchingExecutionIntent(join(root,'execution-mcp','new.intent'),hash),false);
  assert.equal(readFileSync(file,'utf8'),hash);
 });

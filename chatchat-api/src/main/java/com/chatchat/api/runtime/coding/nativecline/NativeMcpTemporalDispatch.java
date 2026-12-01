@@ -20,6 +20,7 @@ import io.temporal.client.WorkflowOptions;
 import io.temporal.failure.ApplicationFailure;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.*;
 
@@ -52,8 +53,7 @@ final class NativeMcpTemporalDispatch {
 
     Map<String, Object> submit(CodingTaskContract task, JsonNode request) {
         var scope = task.scope();
-        var invocation = new NativeMcpWorkflow.Invocation(scope.tenantId(), scope.userId(), scope.runId(), task.taskId(),
-            request.at("/identity/receiptId").asText(), evidence.hash(request));
+        var invocation = invocation(task, request);
         String key = stateKey(invocation);
         var lease = tasks.ownership(scope, task.taskId());
         if (lease == null || !Long.toString(lease.fencingToken()).equals(request.at("/identity/fenceToken").asText()))
@@ -80,18 +80,31 @@ final class NativeMcpTemporalDispatch {
             // The Runtime journal pins this workflow identity to its original request.
         }
         client.newUntypedWorkflowStub(workflowId).getResult(Void.class);
-        state = tasks.privateState(scope, task.taskId(), key);
-        requireSameRequest(invocation, state);
-        if (!"COMPLETED".equals(state.path("status").asText()))
-            throw new IllegalStateException("Native tool workflow finished without a persisted receipt");
+        return readCompleted(task, request).orElseThrow(
+            () -> new IllegalStateException("Native tool workflow finished without a persisted receipt"));
+    }
+
+    Optional<Map<String, Object>> readCompleted(CodingTaskContract task, JsonNode request) {
+        var scope = task.scope();
+        var invocation = invocation(task, request);
+        var state = tasks.privateState(scope, task.taskId(), stateKey(invocation));
+        if (state == null || !"COMPLETED".equals(state.path("status").asText())) return Optional.empty();
+        if (!invocation.requestSha256().equals(state.path("requestSha256").asText()))
+            throw new SecurityException("Native tool receipt request differs");
         byte[] bytes = evidence.assets.readTask(scope, task.taskId(), state.path("responseAssetId").asText());
         if (!UserAssetService.hash(bytes).equals(state.path("responseSha256").asText()))
             throw new SecurityException("Native tool receipt integrity check failed");
         try {
-            return json.readValue(bytes, new TypeReference<Map<String, Object>>() { });
+            return Optional.of(json.readValue(bytes, new TypeReference<Map<String, Object>>() { }));
         } catch (java.io.IOException invalid) {
             throw new IllegalStateException("Unreadable Native tool receipt", invalid);
         }
+    }
+
+    private NativeMcpWorkflow.Invocation invocation(CodingTaskContract task, JsonNode request) {
+        var scope = task.scope();
+        return new NativeMcpWorkflow.Invocation(scope.tenantId(), scope.userId(), scope.runId(), task.taskId(),
+            request.at("/identity/receiptId").asText(), evidence.hash(request));
     }
 
     NativeMcpWorkflow.Dispatch activity(NativeExecutionCatalog catalog) {

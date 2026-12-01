@@ -20,7 +20,7 @@ import {requestModelGateway} from './model-gateway-transport.mjs';
 import {readJsonBody as body,NATIVE_MODEL_BODY_LIMIT} from './request-body.mjs';
 import {admitStudioModel,settleStudioModel} from './studio-budget.mjs';
 import {verifyIssuedContract,issuerKey} from './task-issuer.mjs';
-import {matchNativeMcpInvocation,persistExecutionIntent} from './native-mcp-invocation.mjs';
+import {matchNativeMcpInvocation,hasMatchingExecutionIntent} from './native-mcp-invocation.mjs';
 import {executionMcpTool,verifyExecutionPhase,executionPrompt,executionToolSpecification,matchesExecutionRound} from './execution-phase.mjs';
 import {executionRecords,executionContent} from './command-evidence.mjs';
 import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
@@ -271,13 +271,16 @@ async function broker(r,path){
     const endpoint=new URL(tenant.mcp.url);
     if(!endpoint.pathname.endsWith('/mcp'))throw error('Runtime execution endpoint unavailable',503);
     endpoint.pathname=endpoint.pathname.replace(/\/mcp$/,'/execution-mcp');
-    try{persistExecutionIntent(intentFile,call.argumentsSha256);}
-    catch(e){if(e.code==='EEXIST')throw error('Native execution outcome requires reconciliation',409);throw e;}
+    const recovering=hasMatchingExecutionIntent(intentFile,call.argumentsSha256);
+    if(recovering){
+     if(rpc.params.arguments.operation!=='execute')throw error('Native execution outcome requires reconciliation',409);
+     endpoint.pathname+='/receipt';
+    }
     const controller=new AbortController();
     if(!calls.has(r.workerId))calls.set(r.workerId,new Set());
     calls.get(r.workerId).add(controller);
     const identity={...call,receiptId,catalogVersion:phase.catalogVersion,fenceToken:phase.fenceToken};
-    event(r,'runtime.tool.dispatching',identity);
+    event(r,recovering?'runtime.tool.receipt_lookup':'runtime.tool.dispatching',identity);
     try{
      const reply=await fetch(endpoint,{method:'POST',redirect:'error',signal:taskSignal(r.contract,controller),
       headers:{authorization:'Bearer '+runtimeGrant(r),'content-type':'application/json'},
@@ -290,12 +293,13 @@ async function broker(r,path){
      if(!response||!Array.isArray(response.content)||typeof response.isError!=='boolean')
       throw error('Runtime execution returned an invalid MCP result',502);
      const resultSha256=jsonHash(response);
-     writeFileSync(receiptFile+'.tmp',JSON.stringify({argumentsSha256:call.argumentsSha256,resultSha256,response}),
+     const temporaryReceipt=receiptFile+'.'+randomUUID()+'.tmp';
+     writeFileSync(temporaryReceipt,JSON.stringify({argumentsSha256:call.argumentsSha256,resultSha256,response}),
       {mode:0o600,flush:true});
-     renameSync(receiptFile+'.tmp',receiptFile);
+     renameSync(temporaryReceipt,receiptFile);
      const dir=openSync(receiptDir,'r');
      try{fsyncSync(dir);}finally{closeSync(dir);}
-     event(r,'runtime.tool.response_received',{...identity,resultSha256});
+     event(r,recovering?'runtime.tool.response_recovered':'runtime.tool.response_received',{...identity,resultSha256});
      const {data:current}=await workerJSON(r,session+'/status');
      if(!live(r)||phase.expiresAt<=Date.now()||!matchesExecutionRound(r.execution,current))
       throw error('Native execution receipt lost its turn fence',409);

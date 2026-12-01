@@ -1,5 +1,5 @@
 import {inputHash} from './business/native-context.mjs';
-import {closeSync,fsyncSync,mkdirSync,openSync,writeFileSync} from 'node:fs';
+import {closeSync,fsyncSync,mkdirSync,openSync,readFileSync,writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 
 export function persistExecutionIntent(path,argumentsSha256){
@@ -10,6 +10,16 @@ export function persistExecutionIntent(path,argumentsSha256){
  writeFileSync(path,argumentsSha256,{flag:'wx',mode:0o600,flush:true});
  const dir=openSync(directory,'r');
  try{fsyncSync(dir);}finally{closeSync(dir);}
+}
+
+export function hasMatchingExecutionIntent(path,argumentsSha256){
+ try{persistExecutionIntent(path,argumentsSha256);return false;}
+ catch(e){
+  if(e.code!=='EEXIST')throw e;
+  if(readFileSync(path,'utf8')!==argumentsSha256)
+   throw Object.assign(Error('Native execution intent does not match invocation'),{status:409});
+  return true;
+ }
 }
 
 export function matchNativeMcpInvocation(context,native,events,tool,args,prefix='tenant_data__'){

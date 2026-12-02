@@ -9,6 +9,138 @@ from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parents[1] / 'assets'
 VERSION = json.loads((ASSETS/'version.json').read_text(encoding='utf-8'))['version']
+COMPOSABLE_THEME_VERSION = "1.1.0"
+
+
+def render_bound_report(report, registry):
+    """Render the ordered components supplied by the Runtime snapshot binder."""
+    def esc(value):
+        return html.escape(str(value), quote=True)
+
+    sources = {item["datasetReference"]: index for index, item in enumerate(report["evidence"], 1)}
+    states = {"VERIFIED": "已核验", "VERIFIED_EMPTY": "已核验空集",
+              "MISSING": "字段缺失", "UNKNOWN": "未核验"}
+
+    def refs(values):
+        return " ".join(f'<a href="#source-{sources[ref]}">[{sources[ref]}]</a>' for ref in values)
+
+    def metric_value(item):
+        value = item["value"]
+        return "待确认" if value is None else esc(value)
+
+    def chart(item):
+        categories, series = item["categories"], item["series"]
+        lines = []
+        for index, label in enumerate(categories):
+            cells = [
+                f'<td>{metric_value(point)} {refs([point["data_ref"]])}</td>'
+                for row in series for point in [row["points"][index]]
+            ]
+            lines.append(f'<tr><th scope="row">{esc(label)}</th>{"".join(cells)}</tr>')
+        headers = "".join(f'<th scope="col">{esc(line["label"])}</th>' for line in series)
+        table = (f'<div class="table-wrap"><table><caption>{esc(item["title"])} · 数据</caption>'
+                 f'<thead><tr><th scope="col">类别</th>{headers}</tr></thead>'
+                 f'<tbody>{"".join(lines)}</tbody></table></div>')
+        if not item["ready"]:
+            return f'<p class="warning">{esc(item["title"])}：已核验数据不足，无法绘图。</p>{table}'
+        payload = {"kind": item["kind"], "categories": categories, "group": item.get("link_group"),
+                   "series": [{"name": line["label"], "data": [p["value"] for p in line["points"]]}
+                              for line in series]}
+        # Use JSON in an escaped attribute. Labels are data even if they contain markup.
+        config = esc(json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+        return (f'<figure class="report-chart"><figcaption>{esc(item["title"])}</figcaption>'
+                f'<div class="report-chart-canvas" role="img" aria-label="{esc(item["title"])}"'
+                f' data-report-chart="{config}"></div></figure>{table}')
+
+    def lock_wait_graph(item):
+        ref = refs([item["data_ref"]])
+        title = esc(item["title"])
+        if not item["ready"]:
+            status = ("已核验无锁等待关系。" if item["state"] == "VERIFIED_EMPTY"
+                      else "已授权的锁等待关系证据不足。")
+            return f'<p class="warning">{title}：{status} {ref}</p>'
+        edges = item["edges"]
+        labels = sorted({edge[key] for edge in edges for key in ("blocking", "waiting")})
+        rows = "".join(
+            f'<tr data-blocking="{esc(edge["blocking"])}" data-waiting="{esc(edge["waiting"])}">'
+            f'<td>{esc(edge["blocking"])}</td><td>{esc(edge["waiting"])}</td>'
+            f'<td>{esc(edge["wait_ms"])}</td><td>{esc(edge["state"])} {ref}</td></tr>'
+            for edge in edges
+        )
+        options = "".join(f'<option>{esc(label)}</option>' for label in labels)
+        config = esc(json.dumps({"kind": "lock_wait_graph", "edges": edges},
+                                separators=(",", ":"), allow_nan=False))
+        return (f'<div class="report-graph"><figure class="report-chart"><figcaption>{title} {ref}</figcaption>'
+                '<p>箭头从阻塞事务指向等待事务。事务标识为报告用别名。</p>'
+                f'<label class="graph-controls">查看事务 <select data-graph-filter>'
+                f'<option value="">全部关系</option>{options}</select></label>'
+                '<p class="graph-controls" data-graph-selection aria-live="polite"></p>'
+                f'<div class="report-chart-canvas" role="img" aria-label="{title}" data-report-chart="{config}"></div>'
+                '</figure><div class="table-wrap"><table><caption>锁等待关系明细</caption>'
+                '<thead><tr><th scope="col">阻塞事务</th><th scope="col">等待事务</th>'
+                '<th scope="col">等待毫秒</th><th scope="col">状态与证据</th></tr></thead>'
+                f'<tbody>{rows}</tbody></table></div></div>')
+
+    def metric_card(item):
+        return (f'<div class="kpi"><p>{esc(item["label"])}</p><strong>{metric_value(item)}</strong>'
+                f'<p>{states[item["status"]]} {refs([item["data_ref"]])}</p></div>')
+
+    def metric_table(item):
+        rows = "".join(f'<tr><th scope="row">{esc(row["label"])}</th><td>{metric_value(row)}</td>'
+                       f'<td>{states[row["status"]]}</td><td>{refs([row["data_ref"]])}</td></tr>'
+                       for row in item["rows"])
+        return (f'<div class="table-wrap"><table><caption>{esc(item["title"])}</caption>'
+                '<thead><tr><th scope="col">指标</th><th scope="col">值</th>'
+                '<th scope="col">核验状态</th><th scope="col">证据</th></tr></thead>'
+                f'<tbody>{rows}</tbody></table></div>')
+
+    def narrative(item):
+        styling = {"text": "", "conclusion": "summary", "alert": "warning"}[item["type"]]
+        return f'<p class="{styling}">{esc(item["content"])} {refs(item["evidence_references"])}</p>'
+
+    renderers = {"chart": chart, "metric_card": metric_card, "table": metric_table,
+                 "narrative": narrative, "lock_wait_graph": lock_wait_graph}
+    blocks = []
+    if report["status"] == "PARTIAL_SUCCESS":
+        blocks.append('<p class="warning">供给不完整，结论以已核验证据为准。</p>')
+    for section in report["sections"]:
+        layout = {"cards": ' class="kpis"', "columns": ' class="report-columns"'}.get(report["layout"], "")
+        contents = []
+        for item in section["components"]:
+            block = renderers[registry[item["type"]].html_renderer](item)
+            full_width = item["type"] in {"chart", "lock_wait_graph", "table"}
+            css_class = "report-row" if report["layout"] != "columns" or full_width else ""
+            contents.append(block if item["type"] == "metric_card" else f'<div class="{css_class}">{block}</div>')
+        blocks.append(f'<section><h2>{esc(section["title"])}</h2><div{layout}>'
+                      + "".join(contents) + "</div></section>")
+    if report["limitations"]:
+        blocks.append("<section><h2>局限</h2><ul>"
+                      + "".join(f"<li>{esc(item)}</li>" for item in report["limitations"]) + "</ul></section>")
+    blocks.append('<section class="report-evidence"><h2>数据证据</h2><ol>' + "".join(
+        f'<li id="source-{sources[item["datasetReference"]]}">{esc(item["datasetReference"])}'
+        f' · {esc(item["inputStatus"])}<br><code>{esc(item["sha256"])}</code>'
+        + (f'<br>{esc(item["reportCitation"])}</li>' if item["reportCitation"] else "</li>")
+        for item in report["evidence"]) + "</ol></section>")
+    css = (ASSETS / "report.css").read_text(encoding="utf-8") + (ASSETS / "composable.css").read_text(encoding="utf-8")
+    layout_css = ('.kpis>.report-row{grid-column:1/-1}.report-row,.table-wrap{min-width:0;max-width:100%}'
+                  '.report-evidence{overflow-wrap:anywhere}'
+                  '.report-chart{margin:16px 0;break-inside:avoid}'
+                  '.report-chart figcaption{font-weight:700;margin-bottom:8px}'
+                  '.report-chart-canvas{width:100%;height:290px}'
+                  '.table-wrap th,.table-wrap td{overflow-wrap:anywhere}'
+                  '@media print{section{break-inside:auto;margin:8px 0;padding:8px}'
+                  'h2,caption{break-after:avoid}h2{margin:.5em 0;padding-bottom:6px}'
+                  '.kpis{gap:6px}.kpi{padding:8px}p{margin:6px 0}td,th{padding:6px}'
+                  '.graph-controls,.report-chart-canvas .ec-tooltip{display:none}'
+                  'thead{display:table-header-group}tr,.report-evidence,.report-evidence li{break-inside:avoid}}')
+    scripts = ('<script src="assets/echarts.min.js"></script><script src="assets/report-charts.js"></script>'
+               if any(part.get("ready") for section in report["sections"] for part in section["components"])
+               else "")
+    return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>{esc(report["title"])}</title><style>{css}{layout_css}</style></head>'
+            f'<body data-theme="{esc(report["theme"])}"><main><header><h1>{esc(report["title"])}</h1></header>'
+            + "".join(blocks) + "</main>" + scripts + "</body></html>\n").encode("utf-8")
 
 def dump(path, obj):
     Path(path).write_text(json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')

@@ -58,6 +58,16 @@ class ReportExportControllerTest {
     }
 
     @Test
+    void printViewRequiresAnArchivedReportAndBoundedChartSelections() {
+        var selected = new ReportExportSource.ChartView(1, 40d, 100d, List.of(1), "T-002");
+        var invalid = new ReportExportSource.ChartView(1, 80d, 10d, List.of(), null);
+        assertThat(new ReportExportSource.Reference("report", null, null, List.of(selected)).validViewState()).isTrue();
+        assertThat(new ReportExportSource.Reference("report", null, null, List.of(selected, selected)).validViewState()).isFalse();
+        assertThat(new ReportExportSource.Reference("report", null, null, List.of(invalid)).validViewState()).isFalse();
+        assertThat(new ReportExportSource.Reference(null, "conversation", "message", List.of(selected)).validViewState()).isFalse();
+    }
+
+    @Test
     void exportRequiresTenantRoleAndFlattensWatermarkOnEveryPage() throws Exception {
         var manager = request("tenant-a", true, "admin");
         var user = request("tenant-a", false, "reader");

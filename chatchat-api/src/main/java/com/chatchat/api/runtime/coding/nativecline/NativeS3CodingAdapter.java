@@ -496,6 +496,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         var kind=c.runtimeContext().get(CodingRuntimeContext.NATIVE_TASK_KIND);
         if(kind!=null)grant.put("nativeTaskKind",kind);
+        if(com.chatchat.common.runtime.coding.ReportPresentation.composable(c.runtimeContext()))
+            grant.put("composableReport",true);
         if(analysis){
             if(c.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES) instanceof List<?> rules){
                 grant.put("deliveryRules",rules);

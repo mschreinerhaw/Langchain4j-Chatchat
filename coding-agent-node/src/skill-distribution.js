@@ -15,7 +15,8 @@ export function safeResourcePath(path) {
 export function taskSkillPackages(context = {}) {
   const policy = context.professionalReports ?? {};
   const enabled = policy.enabled ?? process.env.CLINE_PROFESSIONAL_REPORTS === 'true';
-  const packages = definitions.filter(c => c.enabled !== false && (!c.professionalReport || enabled)
+  const packages = definitions.filter(c => c.enabled !== false && (!c.professionalReport || enabled
+      || (context.composableReport === true && c.id === 'builtin:report-designer'))
     && (context.nativeTaskKind === 'INTERPRETATION_PLANNING'
       ? c.nativeTaskKind === context.nativeTaskKind : !c.nativeTaskKind)).map(card => ({ card: structuredClone(card), builtin: true,
     resources: structuredClone(card.resources ?? (card.references ?? []).map(path => ({ path }))),

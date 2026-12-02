@@ -60,8 +60,16 @@ test('Native analysis stages the report generator, schema and linked data helper
  const skill=index.find(entry=>entry.id==='builtin:report-generation');
  assert.ok(skill);
  const resources=events.find(e=>e.skillId===skill.id).files.filter(f=>f.path!=='SKILL.md');
- assert.deepEqual(resources.map(f=>f.path).sort(),['assets/report.css','schemas/report.json','scripts/build_report.py']);
+ assert.deepEqual(resources.map(f=>f.path).sort(),['assets/report.css','schemas/report-descriptor.json','schemas/report.json','scripts/build_report.py','scripts/component_registry.py']);
  for(const f of resources)assert.equal(sha(await readFile(join(workspace,dirname(skill.path),f.path))),f.sourceSha256);
+});
+test('frozen report Catalog tasks stage the renderer dependency without enabling other professional Skills',async t=>{
+ const workspace=await root(t),index=await stageNativeSkills(workspace,[],undefined,
+  {composableReport:true,professionalReports:{enabled:false}});
+ const designer=index.find(entry=>entry.id==='builtin:report-designer');
+ assert.ok(designer);
+ assert.match(await readFile(join(workspace,dirname(designer.path),'scripts/reportkit.py'),'utf8'),/def render_bound_report/);
+ assert.ok(!index.some(entry=>entry.id==='builtin:chart-designer'));
 });
 test('Native analysis stages the Excel Skill and hash-verified workbook profiler',async t=>{
  const workspace=await root(t),events=[];

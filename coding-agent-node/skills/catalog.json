@@ -507,25 +507,35 @@
   {
     "id": "builtin:report-generation",
     "name": "report-generation",
-    "description": "Render a deterministic static HTML report from structured findings and verified Native Runtime JSONL evidence.",
-    "version": "1.0.0",
+    "description": "Render composable reports from verified Native Runtime JSONL evidence, with optional trusted PDF output.",
+    "version": "1.4.0",
     "origin": "SYSTEM_BUILTIN",
     "category": "Report",
     "displayName": "确定性报告生成",
     "source": "Runtime OS",
-    "sourceVersion": "1.0.0",
+    "sourceVersion": "1.4.0",
     "builtin": true,
     "enabled": true,
     "resources": [
       {
         "path": "scripts/build_report.py",
-        "sha256": "80c496a0969ada3e213ba85d9d7da354f0e1744b2a1a7042d077023c025573f9",
-        "size": 8913
+        "sha256": "0ae11741282a48ccb5706b438351ece1499137b11887a4b09f8e50bed74e64c9",
+        "size": 18410
+      },
+      {
+        "path": "scripts/component_registry.py",
+        "sha256": "1206b2431a1bd0f9f4a6f1b9ade69d53c342984da89310328ae8fb4620060fd2",
+        "size": 5209
       },
       {
         "path": "schemas/report.json",
         "sha256": "985c091f349dcb4c163f90c0a810c1a4865443e77249f5acd1f5938d1bb1834b",
         "size": 1656
+      },
+      {
+        "path": "schemas/report-descriptor.json",
+        "sha256": "59f1e73cbfa68676d0ded50629711ec935c2f79b8ae47d61105b10d40e8c6d95",
+        "size": 6804
       },
       {
         "path": "assets/report.css",
@@ -666,7 +676,7 @@
     "id": "builtin:report-designer",
     "name": "report-designer",
     "description": "Design platform professional HTML reports with reusable themes, accessible layouts and offline deliverables when professional reporting is enabled.",
-    "version": "1.0.3",
+    "version": "1.4.1",
     "origin": "SYSTEM_BUILTIN",
     "category": "Reports",
     "source": "Runtime OS",
@@ -675,9 +685,19 @@
     "professionalReport": true,
     "resources": [
       {
+        "path": "assets/composable.css",
+        "sha256": "de7354a43e9a9580e69bd6d27e9a3f8a1e9779ff35af37a4643e3f929c8c7da4",
+        "size": 1011
+      },
+      {
         "path": "assets/report.css",
         "sha256": "a0f578bcd1589678dde22636c3633b30305d2ec2ddc8017d06458f7ec99be4b1",
         "size": 2103
+      },
+      {
+        "path": "assets/report-charts.js",
+        "sha256": "27f928b8e0fe0303557eeb4f723446e1c22eae52841830408bff6615ea253350",
+        "size": 6770
       },
       {
         "path": "assets/report.js",
@@ -701,8 +721,8 @@
       },
       {
         "path": "scripts/reportkit.py",
-        "sha256": "90a11815c247ec71e88ebff03680e6021a1d7bccaa7754b21c2fa8501ca69d9e",
-        "size": 14573
+        "sha256": "0dc45de337259bd8579ee2ac2d5785637d71d7f384bd5c2321f41b09f8e0bc05",
+        "size": 23448
       }
     ]
   },

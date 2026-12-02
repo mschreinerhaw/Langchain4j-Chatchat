@@ -55,6 +55,22 @@ export async function printReport(spec) {
     await page.goto(origin + entry, {waitUntil: 'networkidle', timeout: 15000});
     await page.evaluate(() => document.fonts.ready);
     if (new URL(page.url()).pathname !== entry) throw Error('Report changed its entry page');
+    if (spec.viewState?.length) {
+      await page.evaluate(state => {
+        if (typeof window.runtimeReportApplyViewState === 'function') {
+          window.runtimeReportApplyViewState(state);
+          return;
+        }
+        const nodes = document.querySelectorAll('[data-report-chart]');
+        for (const {chartIndex, start, end, hidden, transaction} of state) {
+          const node = nodes[chartIndex];
+          const chart = node && window.echarts?.getInstanceByDom(node);
+          if (!chart || hidden?.length || transaction || start == null || !chart.getOption().dataZoom?.length)
+            throw Error('Archived report does not support the requested view state');
+          chart.dispatchAction({type:'dataZoom', start, end});
+        }
+      }, spec.viewState);
+    }
     await page.addStyleTag({content: 'img,svg,canvas{max-width:100%;height:auto} @media print{pre{white-space:pre-wrap;overflow-wrap:anywhere}}'});
     const pdf = await page.pdf({format: 'A4', printBackground: true,
       margin: {top: '9mm', right: '9mm', bottom: '9mm', left: '9mm'}});

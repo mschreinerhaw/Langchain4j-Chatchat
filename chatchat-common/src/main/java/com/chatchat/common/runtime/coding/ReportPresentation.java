@@ -5,17 +5,22 @@ import java.util.*;
 /** Presentation only. No data, tools, model identity or executable rendering configuration. */
 public final class ReportPresentation {
     private ReportPresentation() { }
+    public static boolean composable(Map<String,?> attributes) {
+        return attributes != null && attributes.get("reportPresentation") instanceof Map<?,?> presentation
+            && "composable".equals(presentation.get("renderer"));
+    }
     public static Map<String,Object> read(Map<String,?> attributes) {
         Object raw=attributes==null?null:attributes.get("reportPresentation");
         if(raw==null)return defaults();
         if(!(raw instanceof Map<?,?> map))throw new IllegalArgumentException("reportPresentation must be an object");
-        if(!Set.of("strategy","template","density","autoCharts","autoImages","styleProfile","scenario").containsAll(map.keySet()))
+        if(!Set.of("strategy","template","density","autoCharts","autoImages","styleProfile","scenario","renderer").containsAll(map.keySet()))
             throw new IllegalArgumentException("Unknown report presentation option");
         var result=new LinkedHashMap<String,Object>(defaults());
         map.forEach((key,value)->result.put((String)key,value));
         choice(result,"strategy",Set.of("auto","template","concise"));
         choice(result,"template",Set.of("briefing","evidence-first"));
         choice(result,"density",Set.of("comfortable","compact"));
+        if(result.containsKey("renderer"))choice(result,"renderer",Set.of("composable"));
         for(String key:List.of("styleProfile","scenario"))if(result.containsKey(key)&&(!(result.get(key) instanceof String profile)
             ||!profile.matches("[a-z][a-z0-9-]{0,63}")))throw new IllegalArgumentException("Invalid report "+key);
         for(String key:List.of("autoCharts","autoImages"))if(!(result.get(key) instanceof Boolean))

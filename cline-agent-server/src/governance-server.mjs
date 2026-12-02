@@ -498,13 +498,18 @@ async function allocate(r){
   const modelOptions=Object.keys(modelLimits).length?{modelLimits}:{};
   stage='worker_allocation';
   if(executor){
+   const composableReport=r.contract.composableReport===true;
    if(r.revoked)throw Error('Allocation revoked');r.provisioningAttempted=true;save(r);
    const created=await executor.create(grant(r),{workerId:r.workerId,resourceProfile:'standard',apiToken:r.apiToken,brokerToken:r.brokerToken,editTool:r.editTool,...modelOptions});
    r.containerId=created.Id;r.resourceEnforced=created.resources.enforced;save(r);
    if(r.contract.s3){
     stage='workspace_inputs';
     const controller=new AbortController();if(!calls.has(r.workerId))calls.set(r.workerId,new Set());calls.get(r.workerId).add(controller);
-    try{await prepareS3Inputs(join(cfg.workerRoot,r.workerId,'workspace'),r.contract,r.s3Inputs,cfg.s3,{signal:taskSignal(r.contract,controller),uid:workerRuntime(cfg).uid});}
+    try{
+     const files=await prepareS3Inputs(join(cfg.workerRoot,r.workerId,'workspace'),r.contract,r.s3Inputs,cfg.s3,{signal:taskSignal(r.contract,controller),uid:workerRuntime(cfg).uid});
+     if(composableReport&&files.filter(file=>/^input\/data\/\d+\/data-supply-manifest\.json$/.test(file.path)).length!==1)
+      throw Error('Composable report requires exactly one frozen data supply Catalog');
+    }
     finally{calls.get(r.workerId).delete(controller);}
     delete r.s3Inputs;save(r);event(r,'s3.inputs.verified',{snapshotVersion:r.contract.deliveryBinding.inputSnapshotVersion});
    }
@@ -515,7 +520,7 @@ async function allocate(r){
      const response=await fetch(tenant.mcp.url.replace(/\/mcp$/,'/skills'),{method:'POST',headers:{Authorization:'Bearer '+runtimeGrant(r)},signal:AbortSignal.timeout(60000),redirect:'error'});
      if(!response.ok)throw Error('Authorized Skill package delivery failed');packages=(await response.json()).packages;
     }
-    r.nativeSkillIndex=await stageNativeSkills(join(cfg.workerRoot,r.workerId,'workspace'),packages,(type,payload)=>event(r,type,payload),{nativeTaskKind:r.contract.nativeTaskKind});
+    r.nativeSkillIndex=await stageNativeSkills(join(cfg.workerRoot,r.workerId,'workspace'),packages,(type,payload)=>event(r,type,payload),{nativeTaskKind:r.contract.nativeTaskKind,composableReport});
     if(cfg.frontendHub)await stageFrontendTransport(join(cfg.workerRoot,r.workerId,'workspace'),r.brokerToken,workerRuntime(cfg).uid);
     save(r);
    }

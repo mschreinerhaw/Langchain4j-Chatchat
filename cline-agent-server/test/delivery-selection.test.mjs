@@ -174,6 +174,9 @@ test('signed analysis kind controls admission even without a metadata path',()=>
  const metadata={analysisMetadataPath:'input/data/0/data-supply-manifest.json'};
  const generic={...grant,...metadata,nativeTaskKind:'GENERIC'};
  assert.equal(isNativeAnalysis(verifyContract(signContract(generic,key),key)),false);
+ assert.equal(verifyContract(signContract(generic,key),key).composableReport,undefined);
+ assert.equal(verifyContract(signContract({...generic,composableReport:true},key),key).composableReport,true);
+ assert.throws(()=>verifyContract(signContract({...generic,composableReport:true,s3:undefined},key),key),/Invalid or expired/);
  assert.throws(()=>verifyContract(signContract({...generic,analysisModelBudget:true},key),key),/Invalid or expired/);
  assert.throws(()=>verifyContract(signContract({...analysis,deliveryRules:[]},key),key),/Invalid or expired/);
  assert.throws(()=>verifyContract(signContract({...analysis,nativeTaskKind:'GENERIC'},key),key),/Invalid or expired/);
@@ -187,7 +190,7 @@ test('signed analysis kind controls admission even without a metadata path',()=>
  }
  for(const forbidden of [
   {analysisModelBudget:false},{runtimeTools:['workspace_validate']},{dataPermissions:['dataset']},
-  {toolPermissions:['run_commands']},{toolPermissions:['runtime__*']},metadata
+  {toolPermissions:['run_commands']},{toolPermissions:['runtime__*']},{composableReport:true},metadata
  ])assert.throws(()=>verifyContract(signContract({...planning,...forbidden},key),key),/Invalid or expired/);
  const legacy={...grant,...metadata,analysisDelivery:'visual',analysisModelBudget:true};
  assert.equal(isNativeAnalysis(verifyContract(signContract(legacy,key),key)),true);

@@ -42,6 +42,14 @@ class ReportPresentationTest {
         for(var bad:List.of(Map.of("strategy","html"),Map.of("autoCharts","true"),Map.of("javascript","alert(1)")))
             assertThatThrownBy(()->ReportPresentation.read(Map.of("reportPresentation",bad))).isInstanceOf(IllegalArgumentException.class);
     }
+    @Test void acceptsOnlyTheNamedComposableRenderer(){
+        var request=Map.of("reportPresentation",Map.of("renderer","composable"));
+        assertThat(ReportPresentation.read(request)).containsEntry("renderer","composable");
+        assertThat(ReportPresentation.composable(request)).isTrue();
+        assertThat(ReportPresentation.composable(Map.of())).isFalse();
+        assertThatThrownBy(()->ReportPresentation.read(Map.of("reportPresentation",Map.of("renderer","python"))))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
     @Test void layoutRequiresExistingReferencesAndAClosedVocabulary()throws Exception{
         var refs=Map.of("metric",Set.of("m"),"section",Set.of("s"),"chart",Set.of("c"),"table",Set.of("t"));
         var raw=Map.of("schemaVersion","report_layout.v1","blocks",List.of(Map.of("id","first","type","chart","ref","c","span","full")));

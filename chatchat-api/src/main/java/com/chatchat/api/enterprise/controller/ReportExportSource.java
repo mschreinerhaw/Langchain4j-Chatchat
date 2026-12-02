@@ -23,11 +23,32 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class ReportExportSource {
-    record Reference(String reportId, String conversationId, String messageId) {
+    record ChartView(Integer chartIndex, Double start, Double end, List<Integer> hidden, String transaction) {
+        boolean valid() {
+            return chartIndex != null && chartIndex >= 0 && chartIndex < 64
+                && (start == null && end == null || start != null && end != null && start >= 0 && end <= 100 && start < end)
+                && (hidden == null || hidden.size() <= 120 && hidden.stream().allMatch(i -> i != null && i >= 0 && i < 120))
+                && (transaction == null || transaction.matches("T-[0-9]{3}"));
+        }
+    }
+    record Reference(String reportId, String conversationId, String messageId, List<ChartView> viewState) {
+        Reference(String reportId, String conversationId, String messageId) {
+            this(reportId, conversationId, messageId, null);
+        }
+        boolean hasViewState() { return viewState != null && !viewState.isEmpty(); }
+        boolean validViewState() {
+            return !hasViewState() || isArchive() && viewState.size() <= 64
+                && viewState.stream().allMatch(view -> view != null && view.valid())
+                && viewState.stream().map(ChartView::chartIndex).distinct().count() == viewState.size();
+        }
         boolean isArchive() { return reportId != null; }
         String auditId() { return isArchive() ? reportId : messageId; }
     }
-    record Document(String entry, List<NativeHtmlReport.Resource> files) {}
+    record Document(String entry, List<NativeHtmlReport.Resource> files, List<ChartView> viewState) {
+        Document(String entry, List<NativeHtmlReport.Resource> files) {
+            this(entry, files, null);
+        }
+    }
 
     private final ObjectProvider<UserAssetService> assets;
     private final ObjectAccessService access;
@@ -55,7 +76,7 @@ class ReportExportSource {
             if (service == null) throw missing();
             var owner = new UserAssetService.Owner(access.tenant(request), access.user(request));
             var bundle = NativeHtmlReport.load(service, owner, reference.reportId());
-            return new Document(NativeHtmlReport.path(bundle.entry()), bundle.files());
+            return new Document(NativeHtmlReport.path(bundle.entry()), bundle.files(), reference.viewState());
         }
         access.requireConversation(request, reference.conversationId(), false);
         var conversation = conversations.getConversation(access.tenant(request), reference.conversationId()).orElseThrow(ReportExportSource::missing);

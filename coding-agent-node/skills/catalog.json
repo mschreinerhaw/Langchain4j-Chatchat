@@ -588,7 +588,7 @@
     "id": "builtin:report-designer",
     "name": "report-designer",
     "description": "Design platform professional HTML reports with reusable themes, accessible layouts and offline deliverables when professional reporting is enabled.",
-    "version": "1.0.3",
+    "version": "1.4.1",
     "origin": "SYSTEM_BUILTIN",
     "category": "Reports",
     "source": "Runtime OS",
@@ -597,14 +597,24 @@
     "professionalReport": true,
     "resources": [
       {
+        "path": "assets/composable.css",
+        "sha256": "de7354a43e9a9580e69bd6d27e9a3f8a1e9779ff35af37a4643e3f929c8c7da4",
+        "size": 1011
+      },
+      {
         "path": "assets/report.css",
-        "sha256": "a0f578bcd1589678dde22636c3633b30305d2ec2ddc8017d06458f7ec99be4b1",
-        "size": 2103
+        "sha256": "1638ce586a8e246fc2165ec6322821b0384410533634b5e2ad278d0dac2cd4a9",
+        "size": 2100
+      },
+      {
+        "path": "assets/report-charts.js",
+        "sha256": "b3177e90ecc1c19fc69848c6243f679401a790eaea218917c097cc387df00638",
+        "size": 6621
       },
       {
         "path": "assets/report.js",
-        "sha256": "2674a895432eabce371bcb3f13703648b7443e758845c4cf7ea9bdf8f684aee2",
-        "size": 2052
+        "sha256": "ec327da8f75bda8185a91cf6f7fc49ef235c1d66d2dad32796f8e33952f5da94",
+        "size": 2046
       },
       {
         "path": "assets/version.json",
@@ -623,8 +633,8 @@
       },
       {
         "path": "scripts/reportkit.py",
-        "sha256": "90a11815c247ec71e88ebff03680e6021a1d7bccaa7754b21c2fa8501ca69d9e",
-        "size": 14573
+        "sha256": "a03727a7e221ddbf52755276310056918a34a295aa139022242338a53545f987",
+        "size": 23136
       }
     ]
   },
@@ -666,5 +676,65 @@
     "enabled": true,
     "professionalReport": true,
     "resources": []
+  },
+  {
+    "id": "builtin:data-acquisition",
+    "name": "data-acquisition",
+    "description": "Receive and verify authorized Native Runtime JSONL snapshots, summarize fields, and preserve evidence references and coverage.",
+    "version": "1.0.0",
+    "origin": "SYSTEM_BUILTIN",
+    "category": "Runtime OS",
+    "displayName": "授权数据获取",
+    "source": "Runtime OS",
+    "sourceVersion": "1.0.0",
+    "builtin": true,
+    "enabled": true,
+    "resources": [
+      {
+        "path": "scripts/runtime_jsonl.py",
+        "sha256": "a11d57c9aeb48b350de56a3c3f40a48004094c9f0f9494e513bf6460f3cd3b23",
+        "size": 8796
+      }
+    ]
+  },
+  {
+    "id": "builtin:report-generation",
+    "name": "report-generation",
+    "description": "Render composable reports from verified Native Runtime JSONL evidence, with optional trusted PDF output.",
+    "version": "1.4.0",
+    "origin": "SYSTEM_BUILTIN",
+    "category": "Report",
+    "displayName": "确定性报告生成",
+    "source": "Runtime OS",
+    "sourceVersion": "1.4.0",
+    "builtin": true,
+    "enabled": true,
+    "resources": [
+      {
+        "path": "scripts/build_report.py",
+        "sha256": "72a3b8f6d9ad247ef273869137552a166ca87e995997203315d46e9db29a2821",
+        "size": 18076
+      },
+      {
+        "path": "scripts/component_registry.py",
+        "sha256": "6216fd333755017629bdd7b80968c09f007eabc734d22fe6af1afa760d8d87d3",
+        "size": 5097
+      },
+      {
+        "path": "schemas/report.json",
+        "sha256": "985c091f349dcb4c163f90c0a810c1a4865443e77249f5acd1f5938d1bb1834b",
+        "size": 1656
+      },
+      {
+        "path": "schemas/report-descriptor.json",
+        "sha256": "4f6fb1583e556a51b9153422a2feb88b034450ab4446f3c203c7c037ee09a4ec",
+        "size": 6472
+      },
+      {
+        "path": "assets/report.css",
+        "sha256": "d9520b37c87f57e8450b628417d5596688f7b51731c2bab51a2a1669cab8ff2e",
+        "size": 966
+      }
+    ]
   }
 ]

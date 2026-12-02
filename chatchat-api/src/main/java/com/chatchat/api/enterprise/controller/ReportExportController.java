@@ -114,7 +114,7 @@ public class ReportExportController {
             @RequestBody ReportExportSource.Reference reference) {
         var user = identity(request);
         var requestId = UUID.randomUUID().toString();
-        if (reference == null || (reference.isArchive()
+        if (reference == null || !reference.validViewState() || (reference.isArchive()
                 ? !validId(reference.reportId()) || reference.conversationId() != null || reference.messageId() != null
                 : !validId(reference.conversationId()) || !validId(reference.messageId())))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择一份已归档的报告或回答");
@@ -161,7 +161,7 @@ public class ReportExportController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "报告导出授权已失效");
         }
         byte[] pdf = result.bytes();
-        auditPdf(request, user, requestId, resource, policy, "success", null, pdf, result.pages(), sourceHash);
+        auditPdf(request, user, requestId, resource, policy, "success", null, pdf, result.pages(), sourceHash, reference.viewState());
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).cacheControl(CacheControl.noStore())
             .header("X-Content-Type-Options", "nosniff")
             .header("X-Report-Export-Request-Id", requestId)
@@ -208,11 +208,11 @@ public class ReportExportController {
 
     private void auditPdf(HttpServletRequest request, UserView user, String requestId, String reference, Policy policy,
                           String result, String failureReason, byte[] pdf, int pages) {
-        auditPdf(request, user, requestId, reference, policy, result, failureReason, pdf, pages, null);
+        auditPdf(request, user, requestId, reference, policy, result, failureReason, pdf, pages, null, null);
     }
 
     private void auditPdf(HttpServletRequest request, UserView user, String requestId, String reference, Policy policy,
-                          String result, String failureReason, byte[] pdf, int pages, String sourceHash) {
+                          String result, String failureReason, byte[] pdf, int pages, String sourceHash, List<ReportExportSource.ChartView> viewState) {
         var detail = json.createObjectNode();
         detail.put("requestId", requestId);
         detail.put("format", "PDF");
@@ -226,6 +226,12 @@ public class ReportExportController {
             detail.put("sizeBytes", pdf.length);
             detail.put("sha256", sha256(pdf));
             detail.put("sourceManifestSha256", sourceHash);
+            if (viewState != null && !viewState.isEmpty()) {
+                var state = json.valueToTree(viewState);
+                String encoded = state.toString();
+                detail.put("viewStateSha256", sha256(encoded.getBytes(StandardCharsets.UTF_8)));
+                if (encoded.length() <= 2800) detail.set("viewState", state);
+            }
             if (policy.watermarkEnabled()) detail.put("watermark", policy.watermark());
         }
         audit(user, "pdf", reference, result, detail.toString());

@@ -1,0 +1,332 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "report_type",
+    "title",
+    "sections"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "runtime-report-descriptor.v1"
+    },
+    "report_type": {
+      "enum": [
+        "standard_analysis",
+        "data_quality"
+      ]
+    },
+    "title": {
+      "$ref": "#/$defs/text"
+    },
+    "theme": {
+      "enum": [
+        "corporate-blue",
+        "financial-research",
+        "executive",
+        "minimal",
+        "dark"
+      ]
+    },
+    "layout": {
+      "enum": [
+        "stacked",
+        "cards",
+        "columns"
+      ]
+    },
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "items": {
+        "$ref": "#/$defs/section"
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "maxLength": 4000,
+      "pattern": "\\S"
+    },
+    "reference": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "metric": {
+      "type": "object",
+      "required": [
+        "label",
+        "data_ref",
+        "measure"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/text"
+        },
+        "data_ref": {
+          "$ref": "#/$defs/reference"
+        },
+        "measure": {
+          "enum": [
+            "row_count",
+            "null_count",
+            "missing_count"
+          ]
+        },
+        "field": {
+          "$ref": "#/$defs/reference"
+        }
+      },
+      "if": {
+        "properties": {
+          "measure": {
+            "const": "row_count"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "field"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "field"
+        ]
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "components"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": {
+            "$ref": "#/$defs/component"
+          }
+        }
+      }
+    },
+    "component": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/narrative"
+        },
+        {
+          "$ref": "#/$defs/metric_card"
+        },
+        {
+          "$ref": "#/$defs/table"
+        },
+        {
+          "$ref": "#/$defs/chart"
+        },
+        {
+          "$ref": "#/$defs/lock_wait_graph"
+        }
+      ]
+    },
+    "chart_label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96,
+      "pattern": "\\S"
+    },
+    "chart_series": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "points"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/chart_label"
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 120,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/metric"
+              }
+            ],
+            "unevaluatedProperties": false
+          }
+        }
+      }
+    },
+    "narrative": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "content",
+        "evidence_references"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "text",
+            "conclusion",
+            "alert"
+          ]
+        },
+        "content": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_references": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/reference"
+          }
+        }
+      }
+    },
+    "metric_card": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/metric"
+        },
+        {
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "metric_card"
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "title",
+        "rows"
+      ],
+      "properties": {
+        "type": {
+          "const": "table"
+        },
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/metric"
+              }
+            ],
+            "unevaluatedProperties": false
+          }
+        }
+      }
+    },
+    "chart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "title",
+        "kind",
+        "categories",
+        "series"
+      ],
+      "properties": {
+        "type": {
+          "const": "chart"
+        },
+        "title": {
+          "$ref": "#/$defs/chart_label"
+        },
+        "kind": {
+          "enum": [
+            "line",
+            "bar",
+            "stacked_bar",
+            "donut",
+            "heatmap"
+          ]
+        },
+        "categories": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 120,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/chart_label"
+          }
+        },
+        "series": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/chart_series"
+          }
+        },
+        "link_group": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+        }
+      }
+    },
+    "lock_wait_graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "title",
+        "data_ref"
+      ],
+      "properties": {
+        "type": {
+          "const": "lock_wait_graph"
+        },
+        "title": {
+          "$ref": "#/$defs/chart_label"
+        },
+        "data_ref": {
+          "$ref": "#/$defs/reference"
+        }
+      }
+    }
+  }
+}

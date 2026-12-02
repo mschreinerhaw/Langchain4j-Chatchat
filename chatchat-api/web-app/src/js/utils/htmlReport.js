@@ -113,7 +113,19 @@ export async function assembleHtmlReport(bundle){
   doc.body.append(sizing);
   const snapshot=doc.createElement('script');
   snapshot.textContent=`window.addEventListener('message',event=>{
-    if(event.source!==parent || event.data?.type!=='runtime-html-report-pdf-snapshot')return;
+    if(event.source!==parent)return;
+    if(event.data?.type==='runtime-html-report-pdf-view-state'){
+      const viewState=typeof window.runtimeReportViewState==='function' ? window.runtimeReportViewState()
+        : [...document.querySelectorAll('[data-report-chart]')].slice(0,64).flatMap((node,chartIndex)=>{
+          const option=window.echarts?.getInstanceByDom(node)?.getOption();
+          const zoom=option?.dataZoom?.[0];
+          if(!zoom || zoom.start>=zoom.end || (zoom.start===0&&zoom.end===100))return [];
+          return [{chartIndex,start:zoom.start,end:zoom.end,hidden:[],transaction:null}];
+        });
+      parent.postMessage({type:'runtime-html-report-pdf-view-state-ready',requestId:event.data.requestId,viewState},'*');
+      return;
+    }
+    if(event.data?.type!=='runtime-html-report-pdf-snapshot')return;
     const clone=document.documentElement.cloneNode(true);
     const canvases=[...clone.querySelectorAll('canvas')];
     document.querySelectorAll('canvas').forEach((canvas,index)=>{

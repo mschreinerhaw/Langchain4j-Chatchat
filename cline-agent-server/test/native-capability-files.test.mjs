@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,readdir,writeFile,mkdir,symlink,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext} from '../src/native-capability-files.mjs';
 import {publishedTemplatePermission} from '../src/task-contract.mjs';
@@ -81,4 +81,36 @@ test('Skill directories remain traversable with private supervisor umask',{skip:
  for(const folder of ['.agents','.agents/skills'])assert.equal((await stat(join(p,folder))).mode&0o777,0o755);
  const names=await readdir(join(p,'.agents/skills'));
  for(const name of names)assert.equal((await stat(join(p,'.agents/skills',name))).mode&0o777,0o755);
+});
+
+test('data acquisition stages the verified snapshot helper for Native analysis',async t=>{
+ const workspace=await root(t),events=[];
+ const index=await stageNativeSkills(workspace,[],(type,data)=>events.push({type,...data}),
+  {nativeTaskKind:'DATA_ANALYSIS'});
+ const skill=index.find(entry=>entry.id==='builtin:data-acquisition');
+ assert.ok(skill);
+ const resource=events.find(e=>e.skillId===skill.id)?.files.find(f=>f.path==='scripts/runtime_jsonl.py');
+ assert.ok(resource);
+ assert.equal(sha(await readFile(join(workspace,dirname(skill.path),resource.path))),resource.sourceSha256);
+});
+
+test('Native analysis stages the report generator, schema and linked data helper',async t=>{
+ const workspace=await root(t),events=[];
+ const index=await stageNativeSkills(workspace,[],(type,data)=>events.push({type,...data}),
+  {nativeTaskKind:'DATA_ANALYSIS'});
+ assert.ok(index.some(entry=>entry.id==='builtin:data-acquisition'));
+ const skill=index.find(entry=>entry.id==='builtin:report-generation');
+ assert.ok(skill);
+ const resources=events.find(e=>e.skillId===skill.id).files.filter(f=>f.path!=='SKILL.md');
+ assert.deepEqual(resources.map(f=>f.path).sort(),['assets/report.css','schemas/report-descriptor.json','schemas/report.json','scripts/build_report.py','scripts/component_registry.py']);
+ for(const f of resources)assert.equal(sha(await readFile(join(workspace,dirname(skill.path),f.path))),f.sourceSha256);
+});
+
+test('frozen report Catalog tasks stage the renderer dependency without enabling other professional Skills',async t=>{
+ const workspace=await root(t),index=await stageNativeSkills(workspace,[],undefined,
+  {composableReport:true,professionalReports:{enabled:false}});
+ const designer=index.find(entry=>entry.id==='builtin:report-designer');
+ assert.ok(designer);
+ assert.match(await readFile(join(workspace,dirname(designer.path),'scripts/reportkit.py'),'utf8'),/def render_bound_report/);
+ assert.ok(!index.some(entry=>entry.id==='builtin:chart-designer'));
 });

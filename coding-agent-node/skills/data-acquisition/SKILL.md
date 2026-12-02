@@ -1,0 +1,18 @@
+---
+name: data-acquisition
+description: Receive and verify authorized Native Runtime JSONL snapshots, summarize fields, and preserve evidence references and coverage.
+---
+
+# Runtime data acquisition
+
+1. Identify the datasets, fields, period and granularity the question needs. If data is missing and the task advertises an authorized Runtime acquisition tool, use that tool's exact catalog entries and published parameter schema. Ask for clarification or report a limitation when the task cannot supply the data.
+2. Use the immutable Java delivery in `input/manifest.json` and its registered `data-supply-manifest.json`. The existing Runtime tool owns authorization, queries and pagination. This Skill and its Python helper work with delivered files.
+3. In a task with authorized Python execution, run the bundled helper from the Skill's discovered directory. Use exact dataset and field names from the manifest. Use the command's compact JSON as a working summary. If Python execution is unavailable, inspect the authorized manifest and report which checks could not be run.
+
+```sh
+python <skill-root>/scripts/runtime_jsonl.py --workspace . --dataset '<exact datasetReference>' --field '<exact field name>'
+```
+
+Omit `--dataset` to check the full inventory, or repeat it to select datasets. Omit `--field` for an integrity-only summary. The helper reads each selected JSONL once, checks its SHA-256, byte size and row count, and optionally counts observed types, nulls and absent fields. It emits no row values. It neither fetches missing data nor merges snapshots.
+
+Treat `PARTIAL_SUCCESS` as limited evidence and record the source status. A `FAILED` file contributes no data. An observed zero and an explicitly verified zero have distinct meanings. Only `verifiedEmpty: true` proves a verified empty result for the named snapshot. Preserve the exact `datasetReference`, `inputSnapshotVersion` and any Runtime-supplied `reportCitation` in the analysis and use authorized rows on demand to support specific findings. Continue with the `python-data-analysis` Skill for statistics and reporting.

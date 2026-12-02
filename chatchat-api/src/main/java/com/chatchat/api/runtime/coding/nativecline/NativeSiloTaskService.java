@@ -77,6 +77,7 @@ public final class NativeSiloTaskService {
         boolean workspaceReview=!studio.isEmpty();
         boolean planning=CodingRuntimeContext.isInterpretationPlanning(capabilities);
         boolean sourceOnly=Boolean.TRUE.equals(capabilities.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE));
+        boolean composable=ReportPresentation.composable(capabilities);
         if (planning && (workspaceReview || !Set.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingReasoning.CONTEXT_KEY)
                     .containsAll(capabilities.keySet()) || originalFileIds.size()!=1
                 || !List.of("RESULT").equals(artifactTypes) || !resultSchema.isEmpty()
@@ -97,6 +98,8 @@ public final class NativeSiloTaskService {
         String profile=Objects.toString(verification.get("profile"),"");
         if(!verification.equals(Map.of("profile","artifact-integrity-v1")))throw new IllegalArgumentException("Only generic artifact integrity verification is supported");
         if(artifactTypes==null||artifactTypes.isEmpty()||!Set.of("SOURCE","REPORT","RESULT","CHART","TEST","AUXILIARY").containsAll(artifactTypes))throw new IllegalArgumentException("Known delivery types required");
+        if(composable&&(!VisualReportMode.active(capabilities)||!artifactTypes.contains("REPORT")))
+            throw new IllegalArgumentException("The composable renderer requires visual REPORT delivery");
         if(task==null||!task.matches("[A-Za-z0-9_-]{1,96}"))
             throw new IllegalArgumentException("Native task ID must contain 1–96 ASCII letters, digits, underscores or hyphens");
         if(instruction==null||instruction.isBlank())
@@ -122,6 +125,7 @@ public final class NativeSiloTaskService {
                         com.chatchat.common.runtime.coding.CodingReasoning.submittedFromContext(capabilities))
                     ||!studio.equals(input.getOrDefault("studio",Map.of()))
                     ||sourceOnly!=Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))
+                    ||composable!=ReportPresentation.composable(contract.runtimeContext())
                     ||!Objects.equals(capabilities.get("publishedTemplate"),contract.runtimeContext().get("publishedTemplate"))
                     ||contract.runtimeContext().containsKey(CodingRuntimeContext.NATIVE_TASK_KIND)
                         &&(!Objects.equals(contract.runtimeContext().get(CodingRuntimeContext.NATIVE_TASK_KIND),capabilities.get(CodingRuntimeContext.NATIVE_TASK_KIND))
@@ -141,6 +145,8 @@ public final class NativeSiloTaskService {
         // Existing owner checks happen inside Silo create before reading any
         // object. Original bytes/names/types are retained, not converted to rows.
         var state=workspace.create(scope,task,files);
+        if(composable&&state.inputs().stream().filter(file->file.path().endsWith("/data-supply-manifest.json")).count()!=1)
+            throw new IllegalArgumentException("The composable renderer requires exactly one frozen data supply Catalog");
         String decision="native-silo-owner-inputs:"+task,work="native-silo-workspace:"+task;
         var input=new LinkedHashMap<String,Object>();
         input.put("profile",PROFILE);input.put("taskId",task);input.put("runId",scope.runId());

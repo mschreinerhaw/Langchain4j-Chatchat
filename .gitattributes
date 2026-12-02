@@ -75,3 +75,9 @@ coding-agent-node/skills/interpretation-plan-builder/scripts/check_plan.py text 
 coding-agent-node/skills/data-acquisition/scripts/runtime_jsonl.py text eol=lf
 coding-agent-node/skills/report-generation/** text eol=lf
 coding-agent-node/skills/excel-analysis/scripts/profile_excel.py text eol=lf
+
+coding-agent-node/skills/report-designer/assets/composable.css text eol=lf
+
+coding-agent-node/skills/report-designer/assets/report-charts.js text eol=lf
+
+coding-agent-node/skills/report-designer/scripts/reportkit.py text eol=lf

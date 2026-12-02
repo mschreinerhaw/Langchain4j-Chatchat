@@ -1,4 +1,5 @@
 import * as core from '@cline/core';
+import { CLINE_VERSION } from '../src/sdk-packages.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve, join } from 'node:path';
@@ -46,5 +47,5 @@ try {
 const result={capturedAt:new Date().toISOString(),registry:'https://registry.npmjs.org',packages:entries,publicApis,
   extensionProbe,
   latestStableEvidence:'PUBLISHED_TARBALL_INTEGRITY_AND_PUBLIC_TYPES_NOT_RUNTIME_UPGRADE',
-  chosenVersion:'0.0.93',reason:'The installed version provides the tested native discovery, instruction service, Skills executor and tool construction APIs; no ClineCore migration or SDK upgrade required.'};
+  chosenVersion:CLINE_VERSION,reason:'The installed SDK exposes the native Skills discovery, instruction and executor APIs tested by this probe.'};
 const text=JSON.stringify(result,null,2)+'\n';if(output)await writeFile(output,text);else process.stdout.write(text);

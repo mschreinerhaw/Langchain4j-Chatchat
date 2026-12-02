@@ -1,5 +1,6 @@
 /** Real installed SDK, deterministic provider/validator. Not a live-model latency benchmark. */
 import { pathToFileURL } from 'node:url';
+import { CLINE_VERSION } from '../src/sdk-packages.js';
 import { createCodingRun } from '../src/runner.js';
 
 export function workspaceTask(fast, language = 'python') {
@@ -64,5 +65,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       before: metrics(before), after: metrics(after) });
   }
   console.log(JSON.stringify({ scope: 'INSTALLED_SDK_DETERMINISTIC_FIXTURE', actualProvider: false,
-    actualSandbox: false, sdkVersion: '0.0.93', cases }, null, 2));
+    actualSandbox: false, sdkVersion: CLINE_VERSION, cases }, null, 2));
 }

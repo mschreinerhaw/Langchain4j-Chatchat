@@ -1,4 +1,5 @@
 import {isUnlimited} from './execution-limits.js';
+import { CLINE_VERSION } from './sdk-packages.js';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { taskSkillPackages } from './skill-distribution.js';
@@ -340,7 +341,7 @@ export class MonitorStore {
     const counts: NodeSnapshot['tasks'] = { RUNNING: 0, COMPLETED: 0, FAILED: 0, CANCELLED: 0, INTERRUPTED: 0 };
     for (const task of this.tasks.values()) counts[this.summary(task).status]++;
     return { schemaVersion: VERSION, instanceId: this.instanceId, observedAt: new Date().toISOString(),
-      status: draining ? 'DRAINING' : 'READY', sdk: '@cline/agents@0.0.93', build: process.env.RUNTIME_CODING_BUILD ?? 'development',
+      status: draining ? 'DRAINING' : 'READY', sdk: `@cline/agents@${CLINE_VERSION}`, build: process.env.RUNTIME_CODING_BUILD ?? 'development',
       nodeVersion: process.version, platform: platform(), arch: arch(), hostname: hostname(),
       uptimeSeconds: Math.floor(process.uptime()), startedAt: this.startedAt,
       memory: { rssBytes: memory.rss, heapUsedBytes: memory.heapUsed, heapTotalBytes: memory.heapTotal },

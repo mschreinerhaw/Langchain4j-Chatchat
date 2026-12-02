@@ -18,7 +18,7 @@ const textParts=value=>typeof value==='string'?[{type:'text',text:value}]:value=
 function nativeTool(tool) {
  const {name,description='',parameters}=tool.function;
  if(name!=='editor'||!parameters?.properties?.new_text)return {name,description,inputSchema:parameters};
- // The pinned official v4.1.27 editor already enforces this boundary. Advertise
+ // The pinned official v4.1.28 editor already enforces this boundary. Advertise
  // its existing limit; do not change its executor or add another editing policy.
  return {name,description:description+'\nThe official Native editor limits each old_text/new_text value to '+NATIVE_EDITOR_TEXT_LIMIT+' UTF-16 code units.',
   inputSchema:nativeEditorSchema(parameters)};

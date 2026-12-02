@@ -5,14 +5,14 @@ metadata:
   version: 1.0.3
 ---
 
-Execution and delivery depend on the task's advertised transport profile. For Native Cline + Python + Silo tasks, execute local Python through native Shell, choose meaningful project and output paths, and declare the chosen files in the supplied delivery_manifest.json selection protocol. Java verifies and archives their bytes. The Sandbox, python_execute, report_submit, rows.jsonl and visualReport examples below apply only to tasks that explicitly advertise those managed protocols. They do not replace the Native task's delivery contract or add tools.
+For Native Cline + Python + Silo tasks, use local Python through native Shell when needed. Save the requested report and its companions in the directories specified by the task. When the task declares host-managed discovery, finish with native completion and let Java discover, verify and archive the files. Use a selection manifest or a separate structured result only when the task explicitly requests one. The managed Sandbox, python_execute, report_submit, rows.jsonl and visualReport instructions below apply only when those protocols are advertised.
 
 
 Choose analysis methods, depth, report structure and charts from the user's actual objective and available evidence. This skill describes delivery and source discipline, never a fixed analysis sequence or new authorization.
 
 Treat retrieved records as candidate evidence. Disambiguate the entity using explicit source identifiers; similar company names are not interchangeable. Inspect relevance, actual publication/observation time, source quality and duplicate content. Read original articles when necessary. Exclude irrelevant hits from conclusions. Explain which evidence supports each material claim, what is inference, and what remains unknown. Search counts do not establish company fundamentals, valuation or causation.
 
-Author a report that answers the business question, with compact comparisons and qualified conclusions when warranted. Do not reproduce the full retrieval inventory, sequential record cards, every source title/URL/body, technical dataset fields, or a raw JSON dump in reportMarkdown. Preserve exact source IDs in evidenceReferences and adjacent citations; a small relevant quotation or source table can support your analysis. Processing all delivered inputs does not require publishing all raw rows. Insufficient evidence supports a clear limitation, never an invented explanation.
+Author a report that answers the business question, with compact comparisons and qualified conclusions when warranted. Cite the exact source IDs beside findings. Use relevant quotations or a source table where useful. Explain evidence gaps in the report. Populate evidenceReferences only when the advertised structured result contract includes it.
 
 Use the task's reportMode and user preferences. Text mode does not forbid useful Python analysis. A visual preference allows useful charts based on real authorized numerical observations; it does not require a chart for qualitative text. Do not chart keyword-hit counts as financial performance, invent missing history, units or derived financial definitions. When no reliable numerical data is available, deliver supported text and explain why a chart is not justified.
 

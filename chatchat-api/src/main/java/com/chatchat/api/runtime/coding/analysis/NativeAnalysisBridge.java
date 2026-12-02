@@ -117,11 +117,10 @@ public final class NativeAnalysisBridge {
                 null, null, null);
             boolean visual = VisualReportMode.analysisRequested(attributes);
             String objective = query + "\nAnalyze the supplied data-supply-manifest.json and authorized JSONL snapshots. "
-                + "Use the analysisCatalog execution receipts and computed metrics. Preserve these metrics in the report. "
-                + "Explain failed acquisition, missing fields and sampling limits. Use PARTIAL or INPUT_REQUIRED "
-                + "if any required evidence is missing. Cite the exact datasetReference for each evidence source.";
-            var schema = CodingAnalysisService.authorizedReportSchema(CodingAnalysisService.primaryReportSchema(false), sources.keySet());
-            return execute(context, scope, "java-template-analysis-v1", objective, schema, sources, observer, visual);
+                + "Use the analysisCatalog execution receipts and the computed metrics relevant to the question. "
+                + "Explain failed acquisition, missing fields and sampling limits in the report. "
+                + "Cite the supplied sources for the findings they support.";
+            return execute(context, scope, "java-template-analysis-v1", objective, Map.of(), sources, observer, visual);
         } finally {
             sources.values().forEach(Dataset::close);
         }
@@ -245,6 +244,7 @@ public final class NativeAnalysisBridge {
             var inventory = new ArrayList<Map<String, Object>>();
             var basicFacts = new ArrayList<Map<String, Object>>();
             var citationEvidence = new ArrayList<Map<String, String>>();
+            var evidenceIndex = new ArrayList<Map<String, String>>();
             boolean directAnalysis = context.metadata().get("analysisCatalog") instanceof Map<?, ?>;
             boolean plannedToolAnalysis = directAnalysis || context.result() != null && context.result().steps().stream()
                 .anyMatch(step -> step.success() && step.toolName() != null && !step.toolName().isBlank());
@@ -272,9 +272,7 @@ public final class NativeAnalysisBridge {
                                     throw new IllegalArgumentException("DATA_SUPPLY_LIMIT: snapshot exceeds the configured row or byte budget");
                                 output.write(data);output.write('\n');
                                 if (plannedToolAnalysis && excerpt.length() < MAX_CITABLE_SNAPSHOT_CHARS) {
-                                    String rowText = row.get("content") instanceof String content && row.containsKey("stream")
-                                        ? content : new String(data, java.nio.charset.StandardCharsets.UTF_8);
-                                    appendCitableLines(excerpt, rowText);
+                                    appendCitableRow(excerpt, row, new String(data, java.nio.charset.StandardCharsets.UTF_8));
                                 }
                                 sourceBytes+=lineBytes;bytes+=lineBytes;rows++;
                                 for (var entry : row.entrySet()) {
@@ -337,6 +335,7 @@ public final class NativeAnalysisBridge {
                         Map.entry("path", "input/data/" + fileIndex + "/" + file.fileName()),
                         Map.entry("contextPath", "input/data/" + (fileIndex + 1) + "/" + meta.fileName())));
                     Map<String, Object> statisticsByField = statistics.snapshot(offset);
+                    String citationContent = "";
                     if (plannedToolAnalysis && complete) {
                         var facts = new ArrayList<String>();
                         if (expectedRows >= 0 && offset == expectedRows) facts.addAll(citationFacts(offset, statisticsByField));
@@ -346,6 +345,7 @@ public final class NativeAnalysisBridge {
                             values.forEach((key, value) -> facts.add("Verified " + key + " = " + value));
                         String evidence = (String.join("\n", facts) + "\n" + excerpt).trim();
                         if (!evidence.isEmpty()) {
+                            citationContent = evidence;
                             String citation = "dataset://" + file.sha256() + "#snapshot";
                             entry.put("reportCitation", citation);
                             if (!facts.isEmpty()) entry.put("verifiedSnapshotFacts", facts);
@@ -353,6 +353,9 @@ public final class NativeAnalysisBridge {
                                 "citation", citation, "sha256", file.sha256(), "content", evidence));
                         }
                     }
+                    evidenceIndex.add(Map.of("datasetReference", source.reference(), "sha256", file.sha256(),
+                        "citation", Objects.toString(entry.get("reportCitation"), ""), "path", entry.get("path").toString(),
+                        "content", citationContent, "rowCount", Long.toString(offset), "inputStatus", status));
                     inventory.add(Map.copyOf(entry));
                     var fact=new LinkedHashMap<>(entry);
                     fact.put("basicFacts", Map.of("fields", statisticsByField,
@@ -370,7 +373,7 @@ public final class NativeAnalysisBridge {
             try {
                 var inventoryDocument=json.createObjectNode();
                 inventoryDocument.put("schemaVersion","native-data-supply-inventory.v1");
-                inventoryDocument.set("resultSchema",json.valueToTree(frozenSchema));
+                if (!frozenSchema.isEmpty()) inventoryDocument.set("resultSchema",json.valueToTree(frozenSchema));
                 inventoryDocument.put("deliveredRows",rows);
                 inventoryDocument.put("deliveredSnapshotBytes",bytes);
                 if(context.metadata().get("dataSupply") instanceof Map<?,?> supply){
@@ -420,14 +423,10 @@ public final class NativeAnalysisBridge {
                 throw new IllegalStateException("Supply inventory cannot be frozen", invalid);
             }
             String instruction=objective;
-            if (!citationEvidence.isEmpty()) {
+            if (!citationEvidence.isEmpty() && !directAnalysis) {
                 instruction += "\n" + """
                     Each verified snapshot may declare reportCitation in the data-supply inventory.
-                    In Markdown and in the report, cite the exact reportCitation after a material finding.
-                    For a verified finding quote the full supporting observation or verifiedSnapshotFacts entry
-                    verbatim, followed by the citation. The verifiedSnapshotFacts entries describe only the named fields
-                    and the delivered snapshot. Match the metric, entity, unit and time of the underlying record.
-                    State any finding that cannot be corroborated as unverified and include the limitation.
+                    Use these citations for the findings they support. Explain any limitations in the report.
                     Keep evidenceReferences as the exact datasetReference values from the same inventory.
                     """;
             }
@@ -441,14 +440,14 @@ public final class NativeAnalysisBridge {
                     +"Verify current facts using the supplied authorized inputs.";
             }
             if(instruction.length()>16000){byte[] data=instruction.getBytes(java.nio.charset.StandardCharsets.UTF_8);var file=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.DATASET,snapshotTask,scope.runId(),"native-original-objective:"+UserAssetService.hash(data),"original-task-objective.txt","text/plain",data);files.add(file.id());instruction="Read original-task-objective.txt from the supplied files for the full original user objective.";}
-            var types=List.of("REPORT","RESULT"); // Charts are optional: missing evidence must never force invented figures.
+            var types=directAnalysis ? List.of("REPORT") : List.of("REPORT","RESULT");
             String model=Objects.toString(context.metadata().get("modelName"),null);
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
             capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_TASK_KIND,
                 com.chatchat.common.runtime.coding.CodingRuntimeContext.DATA_ANALYSIS);
             capabilitySnapshot.put("analysisMetadataPath", metadataPath);
-            capabilitySnapshot.put("analysisSchemaInInventory",true);
+            if (!frozenSchema.isEmpty()) capabilitySnapshot.put("analysisSchemaInInventory",true);
             capabilitySnapshot.put("analysisReportLanguage",com.chatchat.api.runtime.coding.nativecline.NativeReportLanguage.resolve(context.query(),context.metadata(),context.runtimeAttributes()));
             if (publishedTemplates != null && context.result() != null) {
                 Set<String> optionalIds = new LinkedHashSet<>();
@@ -463,22 +462,18 @@ public final class NativeAnalysisBridge {
                     instruction += "\nIf the supplied files leave a material data gap, the task's authorized optional read-only templates are available through Runtime MCP. Continue the analysis in this workspace after inspecting its result.";
                 }
             }
-            if (!citationEvidence.isEmpty() && !capabilitySnapshot.containsKey(NativePublishedTemplate.CONTEXT)) {
-                try {
-                    byte[] evidenceIndex = json.writeValueAsBytes(citationEvidence);
-                    String hash = UserAssetService.hash(evidenceIndex);
-                    var sealedIndex = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CONTEXT,
-                        snapshotTask, scope.runId(), "native-report-evidence-index:" + hash,
-                        "report-evidence-index.json", "application/json", evidenceIndex);
-                    capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.REPORT_EVIDENCE_INDEX,
-                        Map.of("assetId", sealedIndex.id(), "sha256", sealedIndex.sha256(), "size", sealedIndex.size()));
-                } catch (IOException invalid) {
-                    throw new IllegalStateException("Report evidence index cannot be frozen", invalid);
-                }
-            }
             if(context.cancellationCheck().getAsBoolean())
                 throw new java.util.concurrent.CancellationException("Parent task cancelled");
-            var submitted=coding.submit(scope,request,files,instruction,model,types,frozenSchema,capabilitySnapshot);
+            var submitted = directAnalysis ? coding.reattachAnalysis(scope, snapshotTask).orElse(null) : null;
+            if (submitted == null) {
+                byte[] indexBytes = json.valueToTree(evidenceIndex).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                var indexAsset = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CONTEXT,
+                    snapshotTask, scope.runId(), "native-report-evidence-index:" + UserAssetService.hash(indexBytes),
+                    "report-evidence-index.json", "application/json", indexBytes);
+                capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.REPORT_EVIDENCE_INDEX,
+                    Map.of("assetId", indexAsset.id(), "sha256", indexAsset.sha256(), "size", indexAsset.size()));
+                submitted = coding.submit(scope,request,files,instruction,model,types,frozenSchema,capabilitySnapshot);
+            }
             try {
                 observer.accept(Map.of("eventKind","CODING_TASK_SUBMITTED","taskId",submitted.taskId(),"source","JAVA_NATIVE_S3"));
             } catch (RuntimeException failure) {
@@ -487,6 +482,20 @@ public final class NativeAnalysisBridge {
                 throw failure;
             }
             var result=coding.awaitWithBasicReport(scope,submitted.taskId(),context.cancellationCheck(),observer);
+            if (directAnalysis && "COMPLETED".equals(result.get("status"))
+                    && result.get("results") instanceof List<?> rowsFromReport && rowsFromReport.size() == 1
+                    && rowsFromReport.get(0) instanceof Map<?, ?> reportRow && !reportRow.containsKey("analysisStatus")) {
+                var display = new LinkedHashMap<>(json.convertValue(reportRow,
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
+                String markdown = Objects.toString(display.get("reportMarkdown"), "");
+                display.put("evidenceReferences", inventory.stream().filter(item ->
+                        markdown.contains(item.get("datasetReference").toString())
+                        || item.get("reportCitation") instanceof String citation && markdown.contains(citation))
+                    .map(item -> item.get("datasetReference")).toList());
+                display.put("analysisStatus", !Boolean.TRUE.equals(context.metadata().get("javaTemplateDataAvailable"))
+                    ? "INPUT_REQUIRED" : Boolean.TRUE.equals(context.metadata().get("javaTemplateDataComplete")) ? "COMPLETE" : "PARTIAL");
+                result.put("results", List.of(display));
+            }
             result.put("authorizedDatasetReferences",authorizedReferences);
             if (!citationEvidence.isEmpty()) result.put("runtimeSnapshotCitations", List.copyOf(citationEvidence));
             result.put("deliveredSnapshotBytes", bytes);
@@ -521,13 +530,42 @@ public final class NativeAnalysisBridge {
         return List.copyOf(facts);
     }
 
+    static void appendCitableRow(StringBuilder excerpt, Map<String, Object> row, String serialized) {
+        if (row.get("content") instanceof String content && row.containsKey("stream")) {
+            appendCitableLines(excerpt, content);
+        } else if (serialized.length() < MAX_CITABLE_SNAPSHOT_CHARS) {
+            appendCitableLines(excerpt, serialized);
+        } else {
+            row.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .map(Map.Entry::getValue).filter(String.class::isInstance).map(String.class::cast)
+                .forEach(value -> appendCitableLines(excerpt, value));
+        }
+    }
+
     private static void appendCitableLines(StringBuilder excerpt, String text) {
-        var lines = text.lines().iterator();
-        while (lines.hasNext()) {
-            String line = lines.next();
-            if (excerpt.length() + line.length() + 1 > MAX_CITABLE_SNAPSHOT_CHARS) return;
+        int remaining = MAX_CITABLE_SNAPSHOT_CHARS - excerpt.length();
+        if (remaining <= 0) return;
+        var lines = text.lines().toList();
+        if (text.length() < remaining) {
+            lines.forEach(line -> excerpt.append(line).append('\n'));
+            return;
+        }
+        int headLimit = excerpt.length() + remaining / 2;
+        int head = 0;
+        for (; head < lines.size(); head++) {
+            String line = lines.get(head);
+            if (line.length() + 1 > headLimit - excerpt.length()) break;
             excerpt.append(line).append('\n');
         }
+        var tail = new ArrayDeque<String>();
+        remaining = MAX_CITABLE_SNAPSHOT_CHARS - excerpt.length();
+        for (int i = lines.size() - 1; i >= head && remaining > 0; i--) {
+            String line = lines.get(i);
+            if (line.length() + 1 > remaining) continue;
+            tail.addFirst(line);
+            remaining -= line.length() + 1;
+        }
+        tail.forEach(line -> excerpt.append(line).append('\n'));
     }
 
 }

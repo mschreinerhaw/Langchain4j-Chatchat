@@ -3,11 +3,11 @@ import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {mkdtempSync,mkdirSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 const mode=process.argv[2];
-assert.ok(['analysis','coding','python','continuation'].includes(mode),'Specify analysis, coding, python or continuation');
-const continuation=mode==='continuation',python=mode==='python',analysis=mode==='analysis'||python;
+assert.ok(['analysis','analysis-skills','coding','python','continuation'].includes(mode),'Specify analysis, analysis-skills, coding, python or continuation');
+const continuation=mode==='continuation',python=mode==='python',skills=mode==='analysis-skills',analysis=mode==='analysis'||python||skills;
 const toolName=python?'run_commands':'read_files';
 const servicePath=process.env.CLINE_SMOKE_SERVICE_PATH??'/srv/app/src/server.mjs';
 const runtimePath=process.env.CLINE_SMOKE_RUNTIME_PATH??'/opt/cline/runtime';
@@ -18,9 +18,16 @@ const metadata='input/data/0/data-supply-manifest.json';
 if(analysis)writeFileSync(join(workspace,metadata),'{"datasets":[]}');
 const marker='CLINE_READ_TAIL_4_1_27',file=join(data,'large.txt');
 writeFileSync(file,Array.from({length:240},(_,i)=>"line "+i+" "+'x'.repeat(52)).join('\n')+'\n'+marker+'\n');
+const skillPath='.agents/skills/runtime-image-fixture/SKILL.md',skillMarker='APPROVED_NATIVE_SKILL_SMOKE';
+let disclosedSkillFiles;
+if(skills){
+ const skill=join(workspace,skillPath),bytes=Buffer.from('# Task Skill\n'+skillMarker+'\n');
+ mkdirSync(dirname(skill),{recursive:true});writeFileSync(skill,bytes);
+ disclosedSkillFiles=[{path:skillPath,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}];
+}
 const coverage=join(workspace,'coverage.txt');
 const callInput=python?{commands:[{command:'python3',args:['-c',
-  'from pathlib import Path; import sys; data=Path(sys.argv[1]).read_bytes(); Path(sys.argv[2]).write_text(str(len(data))); print(data.decode())',file,coverage]}]}:{files:[{path:file}]};
+  'from pathlib import Path; import sys; data=Path(sys.argv[1]).read_bytes(); Path(sys.argv[2]).write_text(str(len(data))); print(data.decode())',file,coverage]}]}:{files:[{path:file},...(skills?[{path:skillPath,start_line:2,end_line:2}]:[])]};
 const continuationMarker='FOLLOW_UP_FROM_RUNTIME_532';
 let observed=null,offered=false,followUpRequests=0,followUpHasToolReceipt=false,continuationProof;
 const model=http.createServer(async(req,res)=>{
@@ -63,15 +70,15 @@ async function until(action) {
 }
 try {
   const ready=await until(async()=>{const r=await request('/health/ready');return r.ok?await r.json():null;});
-  assert.equal(ready.runtimeAssets.sourceCommit,'8075d2e35cf5cad67c24f180c80a05d311b74a3e');
+  assert.equal(ready.runtimeAssets.sourceCommit,'cbc7d1419a74464c622117a740fdfe87a5e0a7b2');
   const live=await (await request('/health/live')).json();
-  assert.match(live.version,/^4\.1\.27/);
-  const created=await request('/v1/sessions',{method:'POST',body:JSON.stringify({workspaceRef:'smoke'})});
+  assert.match(live.version,/^4\.1\.28/);
+  const created=await request('/v1/sessions',{method:'POST',body:JSON.stringify({workspaceRef:'smoke',disclosedSkillFiles})});
   assert.equal(created.status,201);
   const {sessionId}=await created.json(), path='/v1/sessions/'+sessionId;
   await until(async()=>{const x=await (await request(path+'/status')).json();if(x.status==='failed')throw Error('Native worker failed to start');return x.status==='idle';});
   const {events}=await (await request(path+'/events')).json();
-  assert.ok(events.some(e=>e.eventType==='worker.ready'&&e.payload.native==='v4.1.27'));
+  assert.ok(events.some(e=>e.eventType==='worker.ready'&&e.payload.native==='v4.1.28'));
   const task=await request(path+'/messages',{method:'POST',headers:{'idempotency-key':'read-smoke'},body:JSON.stringify({text:'Read large.txt and report its tail.'})});
   assert.equal(task.status,202);
   const completed=await until(async()=>{
@@ -99,7 +106,8 @@ try {
     assert.ok(!observed.includes(marker),'Python stdout reached the model');
   }else if(analysis){
     assert.ok(!observed.includes(marker),'Original data reached the model');
-    assert.match(observed,/Read approved inventory|Use Python/);
+    if(skills) assert.ok(observed.includes(skillMarker),'Approved Skill did not reach the model');
+    else assert.match(observed,/Read approved inventory|Use Python/);
   }else{
     assert.ok(observed.includes(marker),'The model did not receive the file tail');
     assert.ok(observed.length>8000,'Tool content was truncated before the model');

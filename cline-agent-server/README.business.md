@@ -24,7 +24,7 @@ Worker 的固定 MCP 名设置为 `runtime`，模型 broker 使用现有 Runtime
 
 ## 检查与操作
 
-`GET /healthz` 必须携带 Bearer shared-secret，检查 engine=cline-standalone、version=4.1.26、legacySdkWorker=false。健康响应含 productionReady=false。`/v1/runs`、`/get`、`/cancel` 使用既有 Java 适配器合同，禁止把裸用户输入当作可信合同；用户仍从 Runtime 业务入口提交。
+`GET /healthz` 必须携带 Bearer shared-secret，检查 engine=cline-standalone、version=4.1.28、legacySdkWorker=false。健康响应含 productionReady=false。`/v1/runs`、`/get`、`/cancel` 使用既有 Java 适配器合同，禁止把裸用户输入当作可信合同；用户仍从 Runtime 业务入口提交。
 
 ```sh
 node --test cline-agent-server/test/*.test.mjs

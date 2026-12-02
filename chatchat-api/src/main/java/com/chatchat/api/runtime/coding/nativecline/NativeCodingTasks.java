@@ -155,6 +155,14 @@ public final class NativeCodingTasks {
     }
 
     public CodingTaskOutcome get(KernelDataScope scope,String task){return adapter.get(scope,task);}
+    public Optional<Submitted> reattachAnalysis(KernelDataScope scope,String task){
+        identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
+        return capture.findPrepared(scope,task).map(contract->{
+            if(!CodingRuntimeContext.isNativeAnalysis(contract.runtimeContext()))
+                throw new SecurityException("Frozen task is not a Native analysis");
+            return new Submitted(task,scope.runId(),adapter.submit(contract));
+        });
+    }
     public Map<String,Object> delivery(KernelDataScope scope,String task){return receipt(scope,task,adapter.get(scope,task));}
     public CodingTaskOutcome cancel(KernelDataScope scope,String task){return adapter.cancel(scope,task,"Authenticated caller cancelled Native task");}
     public CodingTaskOutcome resume(KernelDataScope scope,String task){return adapter.resume(scope,task);}

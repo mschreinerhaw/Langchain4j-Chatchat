@@ -1,4 +1,4 @@
-# Cline Agent Server v4.1.27 POC
+# Cline Agent Server v4.1.28 POC
 
 P3 第一阶段新增独立治理入口，见 [隔离设计](../docs/design/cline-server-p3-stage1-isolation.md)、[根因矩阵](../docs/audits/cline-server-p3-root-causes-20261108.md)、[测试报告](../docs/testing/cline-server-p3-stage1-20261108.md) 和 [部署说明](docker/README.governance.md)。原 POC 方式保留；第一阶段基础测试不代表故障恢复、MCP/Sandbox 远端停止或完整 P3 验收通过。
 
@@ -8,7 +8,7 @@ P3 第一阶段新增独立治理入口，见 [隔离设计](../docs/design/clin
 
 ## 构建
 
-固定源码：`https://github.com/cline/cline`，提交 `8075d2e35cf5cad67c24f180c80a05d311b74a3e`（v4.1.27）。正式 VSIX SHA256：`62437813fc43e09b3c532e0bd50d924ad8625153db05b74d71a73ce87fe3754d`。
+固定源码：`https://github.com/cline/cline`，提交 `cbc7d1419a74464c622117a740fdfe87a5e0a7b2`（v4.1.28）。正式 VSIX SHA256：`83b87f50bbe83b8192f3f19c2a6c69be12526a58adaf6dcbc6bb8a2d0e382582`。
 
 在独立完整 Linux checkout 准备 Bun **1.4.2**（包括 bunx）、Node >=22、编译工具链及对应 native sqlite ABI；不使用已有 SDK 包代替源码。运行：
 

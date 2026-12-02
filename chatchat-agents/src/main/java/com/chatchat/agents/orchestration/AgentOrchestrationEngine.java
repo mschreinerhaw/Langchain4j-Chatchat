@@ -1110,6 +1110,11 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             var row = report.get("results") instanceof List<?> rows && rows.size() == 1
                 && rows.get(0) instanceof Map<?, ?> result ? result : Map.of();
             String markdown = stringValue(row.get("reportMarkdown"));
+            if ((markdown == null || markdown.isBlank()) && report.get("visualReport") instanceof Map<?, ?> visual
+                    && visual.get("htmlReport") instanceof Map<?, ?>) {
+                String title = stringValue(visual.get("title"));
+                markdown = title == null || title.isBlank() ? "Analysis report" : title;
+            }
             if (markdown == null || markdown.isBlank() || !"COMPLETED".equals(report.get("status"))) {
                 metadata.put("executionStatus", "FAILED");
                 metadata.put("analysisGraphStatus", "FAILED");

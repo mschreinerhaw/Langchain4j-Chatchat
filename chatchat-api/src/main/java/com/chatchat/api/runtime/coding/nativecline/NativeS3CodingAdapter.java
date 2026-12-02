@@ -286,6 +286,13 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     }
                     if("STOPPED".equals(workerState))throw new IllegalStateException(WORKER_STOPPED_WITHOUT_DELIVERY);
                 }
+                String nativeStatus=remote.path("native").path("status").asText();
+                if (CodingRuntimeContext.isNativeAnalysis(run.c.runtimeContext())
+                        && "turn_completed".equals(nativeStatus) && !stopRequested(run)
+                        && state(run,"native-s3:analysis-completion")==null) {
+                    save(run,"native-s3:analysis-completion",Map.of("sessionId",session,
+                        "turnId",remote.path("native").path("taskId").asText()));
+                }
                 if(!sealing&&workerNeedsRecovery(remote)&&!remote.hasNonNull("delivery")){
                     if(stopForInactiveIdentity(run))return;
                     if(recoverStartup(run,activeBinding,remote))continue;
@@ -300,7 +307,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     if(!outcome(run).status().terminal())stop(run,false,"Task stopped by Runtime");
                     return;
                 }
-                String nativeStatus=remote.path("native").path("status").asText();
                 if(!sealing&&(!dispatchObjective(run,remote,grant,session)
                         || !dispatchRepair(run,remote,grant,session))){
                     Thread.sleep(500);
@@ -443,6 +449,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         catch(NativeS3NodeClient.NodeException rejected){if(rejected.status()>=500)return null;throw rejected;}
     }
     private boolean dispatchRepair(Run r,JsonNode remote,String grant,String session){
+        if(CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext()))return true;
         var pending=state(r,"native-s3:repair-intent");
         if(pending==null)return true;
         String version=pending.path("version").asText();
@@ -538,6 +545,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         // callback must reconcile that callback through its own execution contract.
         return state(r,"native-s3:message-intent")!=null
             && state(r,ANALYSIS_REPLAY)==null
+            && state(r,"native-s3:analysis-completion")==null
             && CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext())
             && !r.c.runtimeContext().containsKey("publishedTemplate")
             && !NativeSiloTaskService.studio(r.c)
@@ -837,6 +845,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             var uploaded=upload;guarded(r,()->workspace.commit(r.c.scope(),r.c.taskId(),allocation.epoch(),json.convertValue(uploaded.path("artifacts"),new com.fasterxml.jackson.core.type.TypeReference<List<SiloCodingWorkspaceService.Uploaded>>(){})));
         }
         ws=workspace.get(r.c.scope(),r.c.taskId());if("RECEIVED_PENDING_BUSINESS_VALIDATION".equals(ws.status())){var verifying=ws;ws=guarded(r,()->workspace.verifyDeliveryIntegrity(r.c.scope(),r.c.taskId(),verifying.epoch()));}
+        if ("DELIVERY_VALIDATED_PENDING_SEAL".equals(ws.status())) {
+            String rejection = validateReportReferences(r, ws);
+            if (rejection != null) feedback(r, version, rejection, ws.deliveryHash(), remote.path("native"));
+        }
         var meta=upload.path("evidence");byte[] journal=workspace.transferEvidence(r.c.scope(),r.c.taskId(),ws.epoch(),"evidence",meta.path("objectVersion").asText(),meta.path("size").asLong());
         if(!UserAssetService.hash(journal).equals(meta.path("sha256").asText()))throw new IllegalStateException("Native Silo journal hash differs");
         archiveExecutions(r);
@@ -946,32 +958,45 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             String path=a.path("path").asText();
             byte[] content=client(r).previewContent(b.path("grant").asText(),b.path("sessionId").asText(),preview,path);
             String diagnostic=validateResultJson(content,schema);
-            if(diagnostic==null && r.c.runtimeContext().get(CodingRuntimeContext.REPORT_EVIDENCE_INDEX) instanceof Map<?,?> index)
-                diagnostic=reportEvidenceFeedback(r,content,index);
             if(diagnostic==null)return null;
             if(diagnostics.size()<3)diagnostics.add(path+" - "+diagnostic);
         }
-        return "RESULT validation failed. Repair the indicated JSON fields. If the findings change, regenerate the report and its charts from the corrected data. "
-            +String.join(" | ",diagnostics);
+        return "RESULT validation failed. " + String.join(" | ",diagnostics);
     }
-    private String reportEvidenceFeedback(Run run, byte[] candidate, Map<?, ?> index) {
-        byte[] proof=evidence.assets.readTask(run.c.scope(),run.c.taskId(),index.get("assetId").toString());
-        if(proof.length!=((Number)index.get("size")).longValue()
-                ||!UserAssetService.hash(proof).equals(index.get("sha256"))) {
+
+    private String validateReportReferences(Run run, SiloCodingWorkspaceService.State delivery) {
+        if (!(run.c.runtimeContext().get(CodingRuntimeContext.REPORT_EVIDENCE_INDEX) instanceof Map<?, ?> index))
+            return null;
+        byte[] proof = evidence.assets.readTask(run.c.scope(), run.c.taskId(), index.get("assetId").toString());
+        if (proof.length != ((Number) index.get("size")).longValue()
+                || !UserAssetService.hash(proof).equals(index.get("sha256")))
             throw new SecurityException("Native report evidence index integrity check failed");
-        }
         try {
-            var reader=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            var reader = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
-            var rows=reader.readTree(candidate);
-            var sources=reader.forType(List.class).<List<?>>readValue(proof);
-            if(!rows.isArray())return NativeReportEvidenceAdmission.feedback(rows,sources);
-            for(JsonNode row:rows){
-                String rejection=NativeReportEvidenceAdmission.feedback(row,sources);
-                if(rejection!=null)return rejection;
+            var sources = reader.readTree(proof);
+            var admission = new NativeReportEvidenceAdmission(sources);
+            for (var source : sources) {
+                String path = source.path("path").asText();
+                String sha256 = source.path("sha256").asText();
+                if (delivery.inputs().stream().noneMatch(input -> sha256.equals(input.sha256())
+                        && (path.isEmpty() ? input.path().endsWith(".jsonl") : path.equals(input.path()))))
+                    throw new SecurityException("Native report evidence location differs from the frozen input");
+            }
+            var artifacts = delivery.delivery().artifacts();
+            for (int i = 0; i < artifacts.size(); i++) {
+                var artifact = artifacts.get(i);
+                if (!Set.of("REPORT", "RESULT").contains(artifact.type())) continue;
+                byte[] body = evidence.assets.readTask(run.c.scope(), run.c.taskId(), delivery.assetIds().get(i));
+                String rejection = "REPORT".equals(artifact.type())
+                    ? admission.checkReport(new String(body, StandardCharsets.UTF_8))
+                    : admission.checkResult(reader.readTree(body));
+                if (rejection != null) return artifact.path() + " - " + rejection;
             }
             return null;
-        }catch(java.io.IOException invalid){return "REPORT_EVIDENCE_JSON_INVALID";}
+        } catch (java.io.IOException invalid) {
+            throw new IllegalStateException("Cannot read verified Native report evidence", invalid);
+        }
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -1038,7 +1063,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
     private String validateResultJson(byte[] content,Map<String,Object> schema){
         try{
-            var data=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(content);
+            var data=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(content);
             if(data==null||(!data.isArray()&&!data.isObject())||data.isEmpty()&&data.isArray())
                 return "INVALID_RESULT_ROOT - write a JSON object or a nonempty array of objects";
             if(data.isArray()){
@@ -1100,6 +1126,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var receipt=evidence.archive(r.c,"delivery-rejection-"+version,"delivery-rejection.json",
             evidence.bytes(Map.of("deliveryVersion",version,"reason",rejection,"fingerprint",fingerprint,
                 "source","JAVA_DELIVERY_CONTRACT_VALIDATION")));
+        if(CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext()))
+            throw new DeliveryRejected(rejection);
         int round=Integer.parseInt(version.substring(1));
         long studioRepairs=NativeSiloTaskService.studio(r.c)
             ? ((Number)((Map<?,?>)((Map<?,?>)inputs.requireAuthorized(r.c).get("studio")).get("sqlRepairPolicy")).get("maxRepairAttempts")).longValue():-1;
@@ -1113,8 +1141,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 ? " Extract only those missing values from the original question or trusted context. Leave values absent if "
                     + "they cannot be determined. Submit once more without changing templates or calling any business tool."
                 : " Correct the explanation in this same session and call submit_and_exit again. Leave the host-managed manifest alone.";
-        else if(hostSelectsAnalysisFiles(r))
-            nextStep=" Correct the specified deliverable in this same session, then use native completion.";
         else
             nextStep=" Correct the deliverable and its selection manifest in this same session, then finish again.";
         var intent=json.createObjectNode().put("version",version).put("fingerprint",fingerprint).put("repeats",repeats)
@@ -1172,7 +1198,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var assetRows=new ArrayList<Map<String,Object>>();
         for(int i=0;i<ws.delivery().artifacts().size();i++){
             var a=ws.delivery().artifacts().get(i);String asset=ws.assetIds().get(i);assetRows.add(Map.of("path",a.path(),"type",a.type(),"assetId",asset,"sha256",a.sha256(),"size",a.size()));
-            if(a.type().equals("REPORT")&&a.path().endsWith(".md")&&report.isEmpty())report=new String(evidence.assets.readTask(r.c.scope(),r.c.taskId(),asset),StandardCharsets.UTF_8);
+            if(a.type().equals("REPORT")&&a.path().toLowerCase(Locale.ROOT).endsWith(".md")&&report.isEmpty())report=new String(evidence.assets.readTask(r.c.scope(),r.c.taskId(),asset),StandardCharsets.UTF_8);
         }
         if(NativeSiloTaskService.studio(r.c)){
             commitStudio(r,ws,assetRows,stopRef);

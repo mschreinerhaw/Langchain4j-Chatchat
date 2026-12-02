@@ -75,7 +75,7 @@ if (business) {
   const artifact = execFileSync('docker', ['exec', process.env.CLINE_FIXTURE_CONTAINER ?? 'llm-gateway-cline-https',
     'cat', '/tmp/gateway-cline/workspace/gateway-result.txt'], { encoding: 'utf8' });
   assert.equal(artifact.trim(), 'HTTPS gateway verified');
-  console.log('Cline 4.1.27 HTTPS workspace artifact independently verified');
+  console.log('Cline 4.1.28 HTTPS workspace artifact independently verified');
 }
 await agent(route + '/cancel', { method: 'POST', status: [200, 202] });
 assert.equal((await waitFor(['cancelled'])).status, 'cancelled');

@@ -83,9 +83,10 @@ class NativeAnalysisBridgeTest {
         when(coding.taskIdentity(scope, "java-template-analysis-v1")).thenReturn("analysis");
         when(capabilities.capture(eq(scope), eq("test-model"), anyMap(), anyMap(), eq(4), eq(12L))).thenReturn(Map.of());
         when(coding.submit(eq(scope), eq("java-template-analysis-v1"), anyList(), anyString(), eq("test-model"),
-            anyList(), anyMap(), anyMap())).thenReturn(new NativeCodingTasks.Submitted("analysis", "run", null));
+            eq(List.of("REPORT")), eq(Map.of()), anyMap())).thenReturn(new NativeCodingTasks.Submitted("analysis", "run", null));
         when(coding.awaitWithBasicReport(eq(scope), eq("analysis"), any(), any())).thenReturn(
-            new LinkedHashMap<>(Map.of("status", "COMPLETED", "results", List.of(Map.of("reportMarkdown", "Snapshot report")))));
+            new LinkedHashMap<>(Map.of("status", "COMPLETED", "results",
+                List.of(Map.of("reportMarkdown", "Snapshot report\n\nSource: runtime-template:docker")))));
         var metadata = new LinkedHashMap<String, Object>(Map.of("modelName", "test-model"));
 
         var report = bridge.analyzeJavaExecution(scope, "planning", "Analyze", Map.of(), metadata, () -> false,
@@ -105,6 +106,12 @@ class NativeAnalysisBridgeTest {
             .isEqualTo(UserAssetService.hash(transferred.get("source-1.jsonl")));
         assertThat(metadata).containsEntry("javaTemplateDataComplete", false);
         assertThat(report).containsEntry("status", "COMPLETED");
+        assertThat(json.valueToTree(report.get("results")).get(0)).isEqualTo(json.valueToTree(Map.of(
+            "reportMarkdown", "Snapshot report\n\nSource: runtime-template:docker",
+            "analysisStatus", "PARTIAL", "evidenceReferences", List.of("runtime-template:docker"))));
+        assertThat(json.readTree(transferred.get("data-supply-manifest.json")).has("resultSchema")).isFalse();
+        assertThat(json.readTree(transferred.get("report-evidence-index.json")).get(1).path("path").asText())
+            .isEqualTo("input/data/2/source-2.jsonl");
     }
 
     @Test void freezesTenThousandRowsAndAllTwentySourcesIntoTheSameTaskInventory() throws Exception {
@@ -169,10 +176,10 @@ class NativeAnalysisBridgeTest {
                 assertThat(call.<List<String>>getArgument(2)).hasSize(41);
                 assertThat(call.<Map<String, Object>>getArgument(7))
                     .containsEntry("analysisMetadataPath", "input/data/40/data-supply-manifest.json");
-                byte[] evidenceIndex = transferred.get("report-evidence-index.json");
+                byte[] index = transferred.get("report-evidence-index.json");
                 assertThat(call.<Map<String, Object>>getArgument(7)).containsEntry("reportEvidenceIndex", Map.of(
-                    "assetId", "report-evidence-index.json", "sha256", UserAssetService.hash(evidenceIndex),
-                    "size", (long) evidenceIndex.length));
+                    "assetId", "report-evidence-index.json", "sha256", UserAssetService.hash(index),
+                    "size", (long) index.length));
                 assertThat(json.valueToTree(call.<Map<String, Object>>getArgument(6))
                     .path("properties").path("analysisStatus").path("enum").toString())
                     .isEqualTo("[\"PARTIAL\",\"INPUT_REQUIRED\"]");

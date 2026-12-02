@@ -118,7 +118,8 @@ async function startWorker(s){
   WORKSPACE_STORAGE_DIR:join(s.dir,'workspace-storage'),INSTALL_DIR:resolve(config.distDir),
   HOST_BRIDGE_ADDRESS:`127.0.0.1:${s.bridge.port}`,PROTOBUS_ADDRESS:`127.0.0.1:${port}`,
   CLINE_SERVER_EPOCH:s.epoch,CLINE_SERVER_OPERATION_CONTEXT:config.operationContext?'1':'0',CLINE_SERVER_EDIT_TOOL:s.editTool??'editor',CLINE_SERVER_REQUIRE_SUBMIT:config.requireSubmitAndExit?'1':'0',...(config.requireSubmitAndExit?{CLINE_SERVER_BROKER_TOKEN:config.apiKey}:{}),
-  ...(config.analysisMetadataPath?{CLINE_ANALYSIS_METADATA_PATH:config.analysisMetadataPath,CLINE_ANALYSIS_WORKSPACE:s.workspace}:{}),
+  ...(config.analysisMetadataPath?{CLINE_ANALYSIS_METADATA_PATH:config.analysisMetadataPath,CLINE_ANALYSIS_WORKSPACE:s.workspace,
+   ...(existsSync(join(s.dir,'disclosed-skills.json'))?{CLINE_ANALYSIS_DISCLOSED_SKILLS:join(s.dir,'disclosed-skills.json')}:{})}:{}),
   CLINE_SESSION_BACKEND_MODE:'local',DO_NOT_TRACK:'1'};
  mkdirSync(env.HOME,{recursive:true,mode:0o700});
  mkdirSync(env.WORKSPACE_STORAGE_DIR,{recursive:true,mode:0o700});
@@ -155,7 +156,7 @@ async function startWorker(s){
  });
  await ready;
  s.taskClient=new native.proto.cline.TaskService(`127.0.0.1:${port}`,native.grpc.credentials.createInsecure());
- status(s,'idle');emit(s,'worker.ready',{native:'v4.1.27',sourceCommit:'8075d2e35cf5cad67c24f180c80a05d311b74a3e',hostCapabilities:{workspace:true,editorUI:false,diagnostics:false,backgroundShell:true}});
+ status(s,'idle');emit(s,'worker.ready',{native:'v4.1.28',sourceCommit:'cbc7d1419a74464c622117a740fdfe87a5e0a7b2',hostCapabilities:{workspace:true,editorUI:false,diagnostics:false,backgroundShell:true}});
  emit(s,'context.configured',{model:config.model,contextWindow:config.modelOptions?.contextWindow??null,maxOutputTokens:config.modelOptions?.maxOutputTokens??null});
 }
 async function respond(s,p,decision,reason){
@@ -195,7 +196,7 @@ function authorize(req){const value=Buffer.from(req.headers.authorization??''),e
 const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost'),parts=url.pathname.split('/').filter(Boolean),method=req.method;
-  if(url.pathname==='/health/live')return send(res,200,{live:true,version:'4.1.27-poc.1'});
+  if(url.pathname==='/health/live')return send(res,200,{live:true,version:'4.1.28-poc.1'});
   authorize(req);
   if(url.pathname==='/health/ready')return send(res,200,{ready:true,runtimeAssets,scope:'Runtime assets verified; native worker readiness is per session',productionReady:false});
   if(url.pathname==='/v1/sessions'&&method==='POST'){
@@ -203,6 +204,8 @@ const server=http.createServer(async(req,res)=>{
    if(b.editTool&&!['editor','apply_patch'].includes(b.editTool))return send(res,400,{code:'INVALID_NATIVE_EDIT_PROFILE'});
    if([...sessions.values()].some(s=>(s.worker?.exitCode===null&&s.status!=='cancelled')||['starting','running','awaiting_permission'].includes(s.status)))return send(res,409,{code:'POC_SINGLE_WORKER_LIMIT',message:'Cancel existing worker before allocating another; multi-tenant isolation is not claimed'});
    const id=randomUUID(),dir=join(config.stateDir,id);mkdirSync(dir,{recursive:true,mode:0o700});
+   if(config.analysisMetadataPath&&Array.isArray(b.disclosedSkillFiles)&&b.disclosedSkillFiles.length)
+    writeFileSync(join(dir,'disclosed-skills.json'),JSON.stringify(b.disclosedSkillFiles),{flag:'wx',mode:0o444});
    const s={id,dir,workspaceRef:b.workspaceRef,editTool:b.editTool??'editor',workspace:realpathSync(config.workspaces[b.workspaceRef]),status:'starting',epoch:randomUUID(),revision:0,commands:Object.create(null),journal:new Journal(join(dir,'events.jsonl')),subscribers:new Set(),acks:new Map()};
    sessions.set(id,s);persist(s);emit(s,'session.created',{workspaceRef:b.workspaceRef});startWorker(s).catch(e=>failure(s,e));
    return send(res,201,{sessionId:id,status:s.status,epoch:s.epoch});
@@ -314,6 +317,6 @@ const server=http.createServer(async(req,res)=>{
   send(res,404,{code:'NOT_FOUND'});
  }catch(error){if(!res.headersSent)send(res,error.status??500,{code:'REQUEST_FAILED',message:redact(error.message)});else res.end();}
 });
-server.listen(config.socketPath?{path:config.socketPath}:{port:config.port??18326,host:config.host??'127.0.0.1'},()=>console.log(JSON.stringify({event:'listening',transport:config.socketPath?'private-unix-socket':'http',port:config.port??18326,upstream:'v4.1.27',mode:'single-worker'})));
+server.listen(config.socketPath?{path:config.socketPath}:{port:config.port??18326,host:config.host??'127.0.0.1'},()=>console.log(JSON.stringify({event:'listening',transport:config.socketPath?'private-unix-socket':'http',port:config.port??18326,upstream:'v4.1.28',mode:'single-worker'})));
 async function shutdown(){server.close();for(const s of sessions.values())if(s.worker?.exitCode===null&&!['cancelled','sealed'].includes(s.status))await cancel(s);process.exit(0);}
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);

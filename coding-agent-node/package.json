@@ -15,9 +15,11 @@
     "test:browser": "node scripts/test-monitor-browser.mjs"
   },
   "dependencies": {
-    "@cline/agents": "0.0.93",
-    "@cline/core": "0.0.93",
-    "@cline/sdk": "0.0.93"
+    "@cline/agents": "0.2.2",
+    "@cline/core": "0.2.2",
+    "@cline/llms": "0.2.2",
+    "@cline/sdk": "0.2.2",
+    "@cline/shared": "0.2.2"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

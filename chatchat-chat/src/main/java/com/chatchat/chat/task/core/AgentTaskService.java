@@ -2826,7 +2826,9 @@ public class AgentTaskService {
         ));
         boolean budgetExhausted = "TIME_BUDGET_EXHAUSTED".equals(explicitTerminalStatus)
             || "MODEL_BUDGET_EXHAUSTED".equals(explicitTerminalStatus);
-        String status = budgetExhausted
+        boolean nativeDeliveryFailed = "NATIVE_ANALYSIS_DELIVERY_FAILED".equals(
+            normalizeStatus(firstTextValue(agentMetadata.get("stopReason"))));
+        String status = nativeDeliveryFailed ? "FAILED" : budgetExhausted
             ? explicitTerminalStatus
             : workflowStatus != null ? workflowStatus
             : explicitTerminalStatus != null ? explicitTerminalStatus

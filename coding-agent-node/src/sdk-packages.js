@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const CLINE_VERSION = '0.0.93';
+export const CLINE_VERSION = '0.2.2';
 export const CLINE_PACKAGES = Object.freeze(['@cline/sdk', '@cline/core', '@cline/agents', '@cline/llms', '@cline/shared']);
 
 /** Verify deployed modules without creating sessions, registering tools or starting the hub. */

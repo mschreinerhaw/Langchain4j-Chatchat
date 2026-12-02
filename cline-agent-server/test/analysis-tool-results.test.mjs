@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {mkdtemp, mkdir, readFile, writeFile, rm, symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
@@ -28,9 +29,9 @@ test('analysis read policy keeps raw inputs and details off the model path',asyn
    {paths:[manifest,'input/data/0/rows.jsonl']},'../outside']){
   assert.equal((await hooks.beforeTool(call('read_files',input))).skip,true);
  }
- for(const path of [manifest,'analyze.py','output/analysis_summary.json']){
-  assert.equal(await hooks.beforeTool(call('read_files',{files:[{path}]})),undefined);
- }
+ assert.equal(await hooks.beforeTool(call('read_files',{files:[{path:manifest}]})),undefined);
+ for(const path of ['analyze.py','output/analysis_summary.json'])
+  assert.equal((await hooks.beforeTool(call('read_files',{files:[{path}]}))).skip,true);
  await writeFile(join(root,'output/analysis_summary.json'),'X'.repeat(4097));
  assert.equal((await hooks.beforeTool(call('read_files','output/analysis_summary.json'))).skip,true);
  assert.equal(await hooks.beforeTool(call('editor',{})),undefined);
@@ -50,6 +51,7 @@ test('native tool hook preserves correlation and compact diagnostics and archive
  assert.equal(context.toolCall.toolCallId,'native-call-1');
  assert.deepEqual(result.output.diagnostics,[{success:false,exitCode:1,errorType:'ValueError',file:'analyze.py',line:7}]);
  assert.doesNotMatch(JSON.stringify(result),/RAW PRIVATE ROW/);
+ assert.doesNotMatch(result.output.guidance,/analysis_summary\.json/);
  assert.ok(JSON.stringify(result).length<1_500);
  const ref=result.output.evidence;
  assert.equal(ref.bytes,Buffer.byteLength(JSON.stringify(original)));
@@ -63,7 +65,71 @@ test('native tool hook preserves correlation and compact diagnostics and archive
  }
  assert.equal(await hooks.afterTool(call('runtime__web_search',{}, {output:'small receipt'})),undefined);
  assert.equal(await hooks.afterTool(call('skills',{}, {output:'on demand guidance'})),undefined);
- assert.equal(await hooks.afterTool(call('read_files','analyze.py', {output:'source code'})),undefined);
+});
+
+test('a mixed native read preserves requested ranges and returns only authorized files',async t=>{
+ const {root,hooks}=await fixture(t);
+ const path='analyze.py', body='print("hello")';
+ await hooks.afterTool(call('editor',{path,new_text:body},{output:'created'}));
+ const allowed={path,start_line:1,end_line:1};
+ const input={files:[{path:'input/data/0/rows.jsonl'},allowed,{path:manifest}]};
+ const decision=await hooks.beforeTool(call('read_files',input));
+ assert.deepEqual(decision.input,{files:[allowed,{path:manifest}]});
+ const output=[{query:join(root,path),result:'1 | '+body},{query:join(root,manifest),result:'1 | {"datasets":[]}'}];
+ assert.equal(await hooks.afterTool(call('read_files',input,{output})),undefined);
+ const leaked=[...output,{query:join(root,'input/data/0/rows.jsonl'),result:'RAW PRIVATE ROW'}];
+ assert.equal((await hooks.afterTool(call('read_files',input,{output:leaked}))).result.output.code,
+  'ANALYSIS_TOOL_READ_NOT_ADMITTED');
+ await mkdir(join(root,'work'));
+ await writeFile(join(root,'work','copy.txt'),'RAW PRIVATE ROW');
+ await writeFile(join(root,'delivery_manifest.json'), '{}');
+ for(const artifact of ['work/copy.txt','delivery_manifest.json'])
+  assert.equal((await hooks.beforeTool(call('read_files',{files:[{path:artifact}]}))).skip,true);
+});
+
+test('model-authored report and safe shell metadata keep native output',async t=>{
+ const {root,hooks}=await fixture(t);
+ const path=join(root,'output/report/findings.md'), body='# Findings\nKnown observation.';
+ await mkdir(dirname(path),{recursive:true});
+ await writeFile(path,body);
+ const read=call('read_files',{files:[{path}]},{output:[{query:path,result:'1 | # Findings\n2 | Known observation.'}]});
+ assert.equal((await hooks.beforeTool(read)).skip,true);
+ await hooks.afterTool(call('editor',{path,new_text:body},{output:'created'}));
+ assert.equal(await hooks.beforeTool(read),undefined);
+ assert.equal(await hooks.afterTool(read),undefined);
+ const injected=await hooks.afterTool({...read,result:{output:[{query:path,result:'1 | Raw secret'}]}});
+ assert.equal(injected.result.output.code,'ANALYSIS_TOOL_READ_NOT_ADMITTED');
+ await writeFile(path,'report modified by Python');
+ assert.equal((await hooks.beforeTool(read)).skip,true);
+ assert.equal(await hooks.afterTool(call('run_commands',{commands:['pwd']},{output:'/workspace'})),undefined);
+ assert.equal((await hooks.afterTool(call('run_commands',{commands:['pwd; cat input/secret']},
+  {output:'raw'}))).result.output.modelView,'REFERENCE_ONLY');
+});
+
+test('task-distributed Skill reads keep native output and reject substitutions',async t=>{
+ const {root}=await fixture(t);
+ const path='.agents/skills/runtime-image-a/report/SKILL.md';
+ const body='# Safe Skill\nRun the task helper.';
+ const file=join(root,path);
+ await mkdir(dirname(file),{recursive:true});
+ await writeFile(file,body);
+ const list=join(root,'disclosed-skills.json');
+ const raw='input/data/0/rows.jsonl';
+ const grant=(path,bytes)=>({path,size:Buffer.byteLength(bytes),sha256:createHash('sha256').update(bytes).digest('hex')});
+ await writeFile(list,JSON.stringify([grant(path,body),grant(raw,await readFile(join(root,raw)))]));
+ const hooks=createAnalysisToolHooks(root,manifest,{},list);
+ const allowed={path,start_line:2,end_line:2};
+ const read=call('read_files',{files:[allowed,{path:raw}]},{output:[{query:path+':2-2',result:'2 | Run the task helper.'}]});
+ assert.deepEqual((await hooks.beforeTool(read)).input.files,[allowed]);
+ assert.equal(await hooks.afterTool(read),undefined);
+ const replaced=await hooks.afterTool({...read,result:{output:[{query:file,result:'2 | RAW DATA'}]}});
+ assert.equal(replaced.result.output.code,'ANALYSIS_TOOL_READ_NOT_ADMITTED');
+ const unlisted='.agents/skills/runtime-image-a/clone.md';
+ await writeFile(join(root,unlisted),body);
+ await hooks.afterTool(call('editor',{path:unlisted,new_text:body},{output:'created'}));
+ assert.equal((await hooks.beforeTool(call('read_files',unlisted))).skip,true);
+ await writeFile(file,body.replace('Safe','Fake'));
+ assert.equal((await hooks.beforeTool(call('read_files',path))).skip,true);
 });
 
 test('hook failures and results from other large tools never forward the raw payload',async t=>{

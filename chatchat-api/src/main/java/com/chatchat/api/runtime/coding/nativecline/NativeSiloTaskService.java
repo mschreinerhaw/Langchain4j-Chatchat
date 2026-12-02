@@ -197,7 +197,7 @@ public final class NativeSiloTaskService {
             new CodingTaskContract.Authorization(decision,tools,state.inputs().stream().map(SiloCodingWorkspaceService.Input::assetId).toList(),
                 List.of("native-task-input"),List.of("native-task-workspace"),CodingTaskContract.NetworkPolicy.NONE,List.of(),
                 workspaceOnly?List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE):List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE,CodingTaskContract.SideEffect.CODE_EXECUTION)),
-            budget,"native-runtime:cline4.1.27-python3.11",profile,
+            budget,"native-runtime:cline4.1.28-python3.11",profile,
             new CodingTaskContract.OutputContract(CodingTaskContract.ResultFormat.WORKSPACE_FILES,"native-delivery-result.v1","native-delivery-validation.v1",
                 List.of("delivery_manifest.json"),List.of("application/json","text/markdown","image/png","text/x-python"),
                 workspaceOnly?1:CodingProtocol.MAX_SAFE_INTEGER,workspaceReview?512*1024:budget.maxOutputBytes(),
@@ -274,9 +274,14 @@ public final class NativeSiloTaskService {
      * public user response, model context or a file inside the Agent workspace.
      */
     public CodingTaskContract prepared(com.chatchat.common.kernel.KernelDataScope scope,String task){
+        return findPrepared(scope,task).orElseThrow();
+    }
+    Optional<CodingTaskContract> findPrepared(com.chatchat.common.kernel.KernelDataScope scope,String task){
         identity.require(scope,CodingTaskAccess.Action.READ);
-        var contract=decode(evidence.readExecutionCheckpoint(scope,contractKey(task)).orElseThrow());
-        requireAuthorized(contract);return contract;
+        return evidence.readExecutionCheckpoint(scope,contractKey(task)).map(this::decode).map(contract->{
+            requireAuthorized(contract);
+            return contract;
+        });
     }
     /** Durable request-to-execution identity, including across scheduler
      * rollback. Existing local requests never become a second Temporal task. */

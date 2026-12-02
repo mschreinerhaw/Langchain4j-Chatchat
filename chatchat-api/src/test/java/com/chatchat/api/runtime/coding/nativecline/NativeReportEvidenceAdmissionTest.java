@@ -8,21 +8,18 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class NativeReportEvidenceAdmissionTest {
-    private final ObjectMapper json = new ObjectMapper();
-
-    @Test
-    void refusesUnsupportedZerosBeforeSealingButAcceptsTheMatchingObservation() {
-        String digest = "a".repeat(64);
-        String citation = "dataset://" + digest + "#snapshot";
-        var sources = List.of(Map.of("datasetReference", "authorized", "citation", citation, "sha256", digest,
-            "content", "Containers: 11"));
-        var rejected = json.valueToTree(Map.of("reportMarkdown", "- **Containers**: 0\n> Source: [" + citation + "]",
-            "evidenceReferences", List.of("authorized"), "analysisStatus", "PARTIAL"));
-        var accepted = json.valueToTree(Map.of("reportMarkdown", "Containers: 11 [Source](" + citation + ")",
-            "evidenceReferences", List.of("authorized"), "analysisStatus", "COMPLETE"));
-
-        assertThat(NativeReportEvidenceAdmission.feedback(rejected, sources))
-            .startsWith("REPORT_EVIDENCE_UNVERIFIED").contains("Containers**: 0");
-        assertThat(NativeReportEvidenceAdmission.feedback(accepted, sources)).isNull();
+    @Test void acceptsReasoningWithAnAuthorizedLocationAndRejectsUnknownLocationsAndSources() {
+        var json = new ObjectMapper();
+        String hash = "a".repeat(64);
+        String citation = "dataset://" + hash + "#snapshot";
+        var admission = new NativeReportEvidenceAdmission(json.valueToTree(List.of(Map.of(
+            "datasetReference", "authorized", "citation", citation, "sha256", hash,
+            "inputStatus", "DELIVERED_SNAPSHOT", "rowCount", "1"))));
+        assertThat(admission.checkReport("Inference: no active transactions in this sample. " + citation)).isNull();
+        assertThat(admission.checkReport(citation.replace("#snapshot", "#row=999")))
+            .isEqualTo("REPORT_EVIDENCE_LOCATION_NOT_AUTHORIZED");
+        assertThat(admission.checkReport(citation.replace("#snapshot", "#row=1"))).isNull();
+        assertThat(admission.checkResult(json.valueToTree(Map.of("reportMarkdown", "See " + citation,
+            "evidenceReferences", List.of("another-task"))))).isEqualTo("REPORT_EVIDENCE_SOURCE_NOT_AUTHORIZED");
     }
 }

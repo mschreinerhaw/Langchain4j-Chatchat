@@ -34,6 +34,7 @@ class NativeS3CodingAdapterTest {
     JdbcRuntimeEvidenceStore store;
     NativeS3Settings settings;
     String outputPath="output/answer.json";
+    String outputType="RESULT";
     ThreadPoolTaskScheduler scheduler;HttpServer http;
     JsonNode grant,manifest;boolean created,messaged,sealed;final AtomicInteger messageCalls=new AtomicInteger();
     volatile boolean blockStatus;
@@ -389,13 +390,76 @@ class NativeS3CodingAdapterTest {
         assertThat(result.executionControl().executorStopped()).isTrue();
         assertThat(messageCalls).hasValue(3);
     }
+    @Test void nativeAnalysisArchivesTheReportAfterOneNativeCompletion()throws Exception{
+        outputPath="output/report/check.md";
+        outputType="REPORT";
+        output=("# Snapshot report\n\nNo active transaction was observed in this sample. "
+            + "dataset://" + UserAssetService.hash("value\n42\n".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+            + "#snapshot\n")
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var result=runDelivery("native-analysis-report",Map.of(),List.of("REPORT"),analysisReportRules());
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(result.resultDatasetRef()).isNotBlank();
+        assertThat(messageCalls).hasValue(1);
+        assertThat(manifest.path("artifacts")).hasSize(1);
+        assertThat(manifest.path("artifacts").get(0).path("sha256").asText()).isEqualTo(UserAssetService.hash(output));
+        var artifacts=fixture.assets.list(fixture.owner,UserAssetService.Kind.ARTIFACT,result.taskId(),10);
+        assertThat(artifacts).hasSize(1);
+        assertThat(fixture.assets.read(fixture.owner,artifacts.get(0).id())).isEqualTo(output);
+        var coding=new NativeCodingTasks(capture,adapter,settings,identity,fixture.assets,null,tasks);
+        var resumed=authorized(()->coding.reattachAnalysis(fixture.scope,result.taskId())).orElseThrow();
+        assertThat(resumed.outcome().resultDatasetRef()).isEqualTo(result.resultDatasetRef());
+        assertThat(authorized(()->tasks.privateState(fixture.scope,result.taskId(),"native-s3:analysis-completion"))
+            .path("turnId").asText()).isEqualTo("turn-1");
+        assertThat(messageCalls).hasValue(1);
+    }
+    @Test void nativeAnalysisRecordsDeliveryRejectionWithoutSendingAnotherMessage()throws Exception{
+        previewRejections=1;
+        outputPath="output/report/check.md";
+        outputType="REPORT";
+        var result=runDelivery("native-analysis-delivery-rejected",Map.of(),List.of("REPORT"),analysisReportRules());
+        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+        assertThat(result.reasonCode()).isEqualTo(CodingErrorCode.OUTPUT_CONTRACT_VIOLATION);
+        assertThat(messageCalls).hasValue(1);
+        assertThat(continuationFences).isEmpty();
+        assertThat(manifest).isNull();
+        assertThat(result.executionControl().executorStopped()).isTrue();
+    }
+    @Test void nativeAnalysisCannotPublishAReportWithAnUnknownSnapshot()throws Exception{
+        outputPath="output/report/check.md";
+        outputType="REPORT";
+        output=("See dataset://"+"f".repeat(64)+"#snapshot").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var result=runDelivery("native-analysis-unknown-reference",Map.of(),List.of("REPORT"),analysisReportRules());
+        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+        assertThat(result.reasonCode()).isEqualTo(CodingErrorCode.OUTPUT_CONTRACT_VIOLATION);
+        assertThat(result.resultDatasetRef()).isNull();
+        assertThat(messageCalls).hasValue(1);
+    }
+    private Map<String,Object> analysisReportRules(){
+        return Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,CodingRuntimeContext.DATA_ANALYSIS,
+            CodingRuntimeContext.DELIVERY_RULES,List.of(Map.of("directory","output/report","type","REPORT",
+                "formats",List.of("md"),"minCount",1,"maxCount",1,"htmlCompanions",Map.of())));
+    }
     private CodingTaskOutcome runDelivery(String task)throws Exception{return runDelivery(task,Map.of());}
     private CodingTaskOutcome runDelivery(String task,Map<String,Object> schema)throws Exception{
-        String file=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes()).id();
+        return runDelivery(task,schema,List.of("RESULT"),Map.of());
+    }
+    private CodingTaskOutcome runDelivery(String task,Map<String,Object> schema,List<String> deliverables,
+            Map<String,Object> context)throws Exception{
+        var input=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes());
+        var capabilities=new LinkedHashMap<>(context);
+        if (CodingRuntimeContext.isNativeAnalysis(context)) {
+            byte[] index=json.writeValueAsBytes(List.of(Map.of("datasetReference","sample","sha256",input.sha256(),
+                "citation","dataset://"+input.sha256()+"#snapshot","path","input/data/0/input.csv")));
+            var file=fixture.assets.store(fixture.owner,UserAssetService.Kind.CONTEXT,task,fixture.scope.runId(),
+                "test-evidence-index","report-evidence-index.json","application/json",index);
+            capabilities.put(CodingRuntimeContext.REPORT_EVIDENCE_INDEX,
+                Map.of("assetId",file.id(),"sha256",file.sha256(),"size",file.size()));
+        }
         var budget=new CodingTaskContract.Budget("b",Instant.now().plusSeconds(90).truncatedTo(
             java.time.temporal.ChronoUnit.MILLIS),-1,-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024);
-        var contract=authorized(()->capture.capture(fixture.scope,task,List.of(file),"Analyze the supplied input",
-            "published-model",budget,Map.of("profile","artifact-integrity-v1"),List.of("RESULT"),schema));
+        var contract=authorized(()->capture.capture(fixture.scope,task,List.of(input.id()),"Analyze the supplied input",
+            "published-model",budget,Map.of("profile","artifact-integrity-v1"),deliverables,schema,capabilities));
         authorized(()->adapter.submit(contract));
         for(int i=0;i<100;i++){
             var result=authorized(()->tasks.get(fixture.scope,task));
@@ -590,7 +654,7 @@ class NativeS3CodingAdapterTest {
     private void node(HttpExchange exchange)throws java.io.IOException{
         try{
             String path=exchange.getRequestURI().getPath();byte[] body=exchange.getRequestBody().readAllBytes();JsonNode request=body.length==0?json.createObjectNode():json.readTree(body);
-            if(path.equals("/health/live")){reply(exchange,200,Map.of("engine","cline-standalone","version","4.1.27","legacySdkWorker",false));return;}
+            if(path.equals("/health/live")){reply(exchange,200,Map.of("engine","cline-standalone","version","4.1.28","legacySdkWorker",false));return;}
             String token=exchange.getRequestHeaders().getFirst("Authorization").substring(7);var identity=json.readTree(Base64.getUrlDecoder().decode(token.split("\\.")[0]));
             if(path.endsWith("/recovery-stop")){
                 if(recoveryStops.incrementAndGet()==1&&failFirstRecovery){reply(exchange,503,Map.of("code","RECOVERY_UNAVAILABLE"));return;}
@@ -708,7 +772,7 @@ class NativeS3CodingAdapterTest {
                 if(path.endsWith("/delivery-preview")&&previewRejections-->0){
                     reply(exchange,422,Map.of("code","DELIVERY_SELECTION_INVALID","message","Schema mismatch","selectionSha256","a".repeat(64)));return;
                 }
-                manifest=json.valueToTree(new SiloCodingWorkspaceService.Delivery("coding_node_delivery.v1",grant.path("taskId").asText(),grant.path("deliveryBinding").path("runId").asText(),grant.path("tenantId").asText(),grant.path("deliveryBinding").path("inputSnapshotVersion").asText(),request.path("deliveryVersion").asText(),wrongReceiptSession?"old-session":"native-session","native-epoch","NATIVE_TURN_COMPLETED","PENDING_RUNTIME_VALIDATION",List.of(new SiloCodingWorkspaceService.Artifact(outputPath,"RESULT",output.length,UserAssetService.hash(output))),List.of(new SiloCodingWorkspaceService.Receipt("1","turn.completed","native-session","native-epoch"))));
+                manifest=json.valueToTree(new SiloCodingWorkspaceService.Delivery("coding_node_delivery.v1",grant.path("taskId").asText(),grant.path("deliveryBinding").path("runId").asText(),grant.path("tenantId").asText(),grant.path("deliveryBinding").path("inputSnapshotVersion").asText(),request.path("deliveryVersion").asText(),wrongReceiptSession?"old-session":"native-session","native-epoch","NATIVE_TURN_COMPLETED","PENDING_RUNTIME_VALIDATION",List.of(new SiloCodingWorkspaceService.Artifact(outputPath,outputType,output.length,UserAssetService.hash(output))),List.of(new SiloCodingWorkspaceService.Receipt("1","turn.completed","native-session","native-epoch"))));
                 if(path.endsWith("/delivery"))sealed=true;reply(exchange,200,manifest);return;
             }
             if(path.endsWith("/executions")){reply(exchange,200,Map.of("executions",List.of()));return;}

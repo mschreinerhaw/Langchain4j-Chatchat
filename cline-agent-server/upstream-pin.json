@@ -1,15 +1,15 @@
 {
-  "tag": "v4.1.27",
-  "commit": "8075d2e35cf5cad67c24f180c80a05d311b74a3e",
-  "officialVsixSha256": "62437813fc43e09b3c532e0bd50d924ad8625153db05b74d71a73ce87fe3754d",
+  "tag": "v4.1.28",
+  "commit": "cbc7d1419a74464c622117a740fdfe87a5e0a7b2",
+  "officialVsixSha256": "83b87f50bbe83b8192f3f19c2a6c69be12526a58adaf6dcbc6bb8a2d0e382582",
   "files": [
     {
       "path": "bun.lock",
-      "sha256": "4ba1c3082a34f117a43389c21bba775799ddab33f432a07c8d0d8fccf995e1c9"
+      "sha256": "3ab6dc4cffec1933792e0ac3c73b45c3a9a64f226aab05b8060b73b75b3ccaa5"
     },
     {
       "path": "apps/vscode/package.json",
-      "sha256": "e4ab15097e9196b24df2cd813f65682b9f6042e0068ecc51f2f51a00607e8c16"
+      "sha256": "a19b6dc50a6bcc8517a486417c2976da9ce78c0e44e8588ffacbc4f70206575a"
     },
     {
       "path": "apps/vscode/src/standalone/cline-core.ts",
@@ -17,7 +17,7 @@
     },
     {
       "path": "apps/vscode/src/sdk/vscode-session-host.ts",
-      "sha256": "7c70d6acbabfd3346d6e973f3f7b6ae57d5b86fd2613f2493e33b962ff817abd"
+      "sha256": "f1e2bf34198df8384678992b054be8c2124bcae057608fb8d42489c11de27966"
     },
     {
       "path": "apps/vscode/src/sdk/sdk-interaction-coordinator.ts",

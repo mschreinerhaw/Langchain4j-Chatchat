@@ -288,6 +288,23 @@ class AgentTaskServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void nativeAnalysisDeliveryFailureWinsOverSuccessProjectionAndExplanatoryAnswer() throws Exception {
+        AgentTaskService service = taskService(mock(AgentEventBus.class), mock(AgentEventStore.class),
+            mock(AgentTaskLatestRepository.class), mock(TaskConfirmRepository.class), new ObjectMapper());
+        Method compile = AgentTaskService.class.getDeclaredMethod("compileExecutionResult", InteractionResponse.class);
+        compile.setAccessible(true);
+        var response = InteractionResponse.builder().answer("Analysis report delivery failed.")
+            .metadata(Map.of("agent", Map.of("stopReason", "native_analysis_delivery_failed", "publicStatus", "SUCCESS")))
+            .build();
+        Object contract = compile.invoke(service, response);
+        Method payloadMethod = contract.getClass().getDeclaredMethod("payload", InteractionResponse.class);
+        payloadMethod.setAccessible(true);
+        Map<String,Object> payload = (Map<String,Object>) payloadMethod.invoke(contract, response);
+        assertThat(payload).containsEntry("status", "FAILED");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void modelNativeNonPublicationRemainsAnExecutionFactAndNeverPublishesAStrayDraft() throws Exception {
         AgentTaskService service = taskService(mock(AgentEventBus.class), mock(AgentEventStore.class),
             mock(AgentTaskLatestRepository.class), mock(TaskConfirmRepository.class), new ObjectMapper());

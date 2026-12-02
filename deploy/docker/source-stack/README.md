@@ -6,7 +6,7 @@ already been restored are external dependencies and must not be recreated.
 
 `Dockerfile` builds API, MCP and News from uploaded Java and frontend sources.
 Application JARs and `target/` directories are excluded from the build context.
-The source build compiles the pinned Cline 4.1.27 Standalone before assembling
+The source build compiles the pinned Cline 4.1.28 Standalone before assembling
 the Coding Node with the Python 3.11 base. The Coding Node checks runtime
 integrity and Python imports and packages the current Native Server.
 

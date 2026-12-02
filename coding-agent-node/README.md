@@ -26,7 +26,7 @@ npm start
 
 金融参考代码另用 `python test/financial-methods.test.py` 验证，需在已有 PyArrow 的 Python 环境运行。测试只使用合成数据，直接提取打包 Markdown 中的示例代码；不会连接业务数据源。部署验收在现有 Python Sandbox 镜像中使用断网、只读及 UID1000/GID32101 运行，记录见 [参考函数测试](../docs/cline-agent-skills/financial-recipes-tests.json)。这组测试验证参考函数，不认证模型生成的任意程序或客户业务口径。
 
-五个 Cline 包均作为生产依赖显式锁定在 `0.0.93`：`@cline/sdk`、`@cline/core`、`@cline/agents`、`@cline/llms`、`@cline/shared`。SDK 入口依赖 core，core 依赖另外三个包；锁文件固定实际依赖和完整性。镜像构建与服务启动会实际导入五包并核对版本，失败时不进入就绪状态；已验证版本在受保护的 `/healthz` 中返回。`verify:sdk` 可独立执行。Docker 在 Node 24 Linux 内先 `npm ci --ignore-scripts`、编译，再 `npm prune --omit=dev --ignore-scripts`；独立生产依赖安装也可用 `npm ci --omit=dev --ignore-scripts`。离线构建必须更新生产 node_modules，不能继续复制缺包的旧目录。
+五个 Cline 包均作为生产依赖显式锁定在 `0.2.2`：`@cline/sdk`、`@cline/core`、`@cline/agents`、`@cline/llms`、`@cline/shared`。SDK 入口依赖 core，core 依赖另外三个包；锁文件固定实际依赖和完整性。镜像构建与服务启动会实际导入五包并核对版本，失败时不进入就绪状态；已验证版本在受保护的 `/healthz` 中返回。`verify:sdk` 可独立执行。Docker 在 Node 24 Linux 内先 `npm ci --ignore-scripts`、编译，再 `npm prune --omit=dev --ignore-scripts`；独立生产依赖安装也可用 `npm ci --omit=dev --ignore-scripts`。离线构建必须更新生产 node_modules，不能继续复制缺包的旧目录。
 
 包的部署使相应 API 可供后续功能按需集成；现有分析继续调用已授权的 Agent 与 Runtime 回调工具，安装过程不会创建 core session、启动 hub 或自动注册宿主文件/命令工具。
 

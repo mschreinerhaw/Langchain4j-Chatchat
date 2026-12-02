@@ -6,7 +6,7 @@ const root=resolve(process.argv[2]??'');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const pin=JSON.parse(readFileSync(new URL('../upstream-pin.json',import.meta.url),'utf8'));
 for(const file of pin.files)if(hash(readFileSync(join(root,file.path)))!==file.sha256)throw Error('Fixed upstream fingerprint mismatch: '+file.path);
-if(JSON.parse(readFileSync(join(root,'apps/vscode/package.json'),'utf8')).version!=='4.1.27')throw Error('Expected v4.1.27 source');
+if(JSON.parse(readFileSync(join(root,'apps/vscode/package.json'),'utf8')).version!=='4.1.28')throw Error('Expected v4.1.28 source');
 const changes=[];
 function patch(path,transform){
  const file=join(root,'apps/vscode',path),before=readFileSync(file,'utf8');
@@ -62,7 +62,7 @@ patch('src/sdk/sdk-interaction-coordinator.ts',s=>{
 const sdk=join(root,'apps/vscode/src/sdk');
 writeFileSync(join(sdk,'analysis-tool-results.mjs'),readFileSync(new URL('./analysis-tool-results.mjs',import.meta.url)));
 writeFileSync(join(sdk,'analysis-tool-results.d.mts'),`import type { AgentHooks } from "@cline/shared";
-export declare function createAnalysisToolHooks(workspace: string, metadataPath: string, prior?: AgentHooks): AgentHooks;
+export declare function createAnalysisToolHooks(workspace: string, metadataPath: string, prior?: AgentHooks, disclosedSkillsPath?: string): AgentHooks;
 `);
 patch('src/sdk/vscode-session-host.ts',s=>{
  const anchor='telemetry: inputWithRemoteConfig.config.telemetry ?? options.telemetry,';
@@ -71,7 +71,8 @@ patch('src/sdk/vscode-session-host.ts',s=>{
  s=s.replace(anchor,anchor+`
                 ...(process.env.CLINE_ANALYSIS_METADATA_PATH && process.env.CLINE_ANALYSIS_WORKSPACE
                     ? { hooks: createAnalysisToolHooks(process.env.CLINE_ANALYSIS_WORKSPACE,
-                        process.env.CLINE_ANALYSIS_METADATA_PATH, inputWithRemoteConfig.config.hooks) }
+                        process.env.CLINE_ANALYSIS_METADATA_PATH, inputWithRemoteConfig.config.hooks,
+                        process.env.CLINE_ANALYSIS_DISCLOSED_SKILLS) }
                     : {}),
 `);
  return s.replace('const toolExecutors: Partial<ToolExecutors> = {}',`const toolExecutors: Partial<ToolExecutors> = {}

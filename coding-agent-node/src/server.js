@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createCodingRun } from './runner.js';
 import { createRuntimeModel } from './runtime-model.js';
-import { verifyClinePackages } from './sdk-packages.js';
+import { CLINE_VERSION, verifyClinePackages } from './sdk-packages.js';
 import { MonitorStore, createMonitorHandler } from './monitor.ts';
 
 const MAX_BODY = 1024 * 1024;
@@ -208,7 +208,7 @@ export function createCodingServer({ secret, callbackUrl, modelFactory, gatewayF
           workspaceProfiles: ['runtime-coding:workspace-fast-path:v1','runtime-coding:sql-metadata-tools:v1'] });
       }
       if (request.method === 'GET' && url.pathname === '/healthz')
-        return response(reply, 200, { status: 'UP', sdk: '@cline/agents@0.0.93',
+        return response(reply, 200, { status: 'UP', sdk: `@cline/agents@${CLINE_VERSION}`,
           packages: sdkPackages, runtime: process.version, build: process.env.RUNTIME_CODING_BUILD ?? 'development' });
       if (request.method === 'GET' && url.pathname === '/readyz')
         return response(reply, draining ? 503 : 200, { status: draining ? 'DRAINING' : 'READY',

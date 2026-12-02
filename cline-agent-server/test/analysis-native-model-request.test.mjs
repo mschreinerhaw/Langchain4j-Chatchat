@@ -69,21 +69,25 @@ test('pinned Cline runtime sends first-use governed results across HTTP and rest
  const codingRoot=join(root,'coding');
  await mkdir(join(analysisRoot,'input','data','0'),{recursive:true});
  await mkdir(join(codingRoot,'input','data','0'),{recursive:true});
- await writeFile(join(analysisRoot,manifest),'{"datasets":[]}');
+ await writeFile(join(analysisRoot,manifest),'{"datasets":[],"approvedMarker":"MIXED_READ_ALLOWED"}');
  for(const workspace of [analysisRoot,codingRoot]){
   await writeFile(join(workspace,'input/data/0/source.jsonl'),raw);
  }
  const inputs={read_files:{files:[{path:'input/data/0/source.jsonl'}]}};
  let nativeReads=0;
  const tools=workspace=>toolNames.map(name=>({name,description:'Native fixture tool',inputSchema:{type:'object'},
-  async execute() {
+  async execute(input) {
    if(name==='read_files'){
     nativeReads++;
+    if(input?.files?.some(file=>file.path===manifest)){
+     assert.deepEqual(input.files,[{path:manifest,start_line:1,end_line:1}]);
+     return [{query:join(workspace,manifest),result:'1 | '+await readFile(join(workspace,manifest),'utf8')}];
+    }
     return readFile(join(workspace,'input/data/0/source.jsonl'),'utf8');
    }
    return ['editor','apply_patch'].includes(name)?'CODE_REPAIR_READY':raw;
   }}));
- function agent(id,hooks,steps,onRequest) {
+ function agent(id,hooks,steps,onRequest,toolInputs=inputs) {
   return new AgentRuntime({agentId:id,hooks,tools:tools(hooks?analysisRoot:codingRoot),model:{
    async stream(request) {
     const response=await fetch(`http://127.0.0.1:${gateway.address().port}/${id}`,{
@@ -95,7 +99,7 @@ test('pinned Cline runtime sends first-use governed results across HTTP and rest
     await onRequest?.(request);
     const names=steps.shift()??[];
     return (async function*(){
-     for(const name of names)yield {type:'tool-call-delta',toolCallId:id+'-'+name,toolName:name,input:inputs[name]??{}};
+     for(const name of names)yield {type:'tool-call-delta',toolCallId:id+'-'+name,toolName:name,input:toolInputs[name]??{}};
      if(!names.length)yield {type:'text-delta',text:'Done'};
      yield {type:'finish',reason:names.length?'tool-calls':'stop'};
     })();
@@ -115,6 +119,14 @@ test('pinned Cline runtime sends first-use governed results across HTTP and rest
  assert.match(governed,/CODE_REPAIR_READY/);
  assert.match(ordinary,/PRIVATE_ROW_BODY_/);
  assert.doesNotMatch(ordinary,/REFERENCE_ONLY/);
+ const mixed=await agent('mixed',createAnalysisToolHooks(analysisRoot,manifest),[['read_files']],undefined,{
+  read_files:{files:[{path:'input/data/0/source.jsonl'},{path:manifest,start_line:1,end_line:1}]},
+ }).run('Read the authorized lines');
+ assert.equal(mixed.status,'completed');
+ assert.equal(nativeReads,2);
+ const mixedRequest=JSON.stringify(calls.get('/mixed')[1]);
+ assert.match(mixedRequest,/MIXED_READ_ALLOWED/);
+ assert.doesNotMatch(mixedRequest,/PRIVATE_ROW_BODY_|REFERENCE_ONLY/);
  assert.equal(await readFile(join(analysisRoot,'input/data/0/source.jsonl'),'utf8'),raw);
  for(const tool of toolNames)assert.match(governed,new RegExp('analysis-'+tool));
  const ref=analysis.messages.flatMap(msg=>msg.content)

@@ -104,6 +104,8 @@ export function sdkPrepareTurn(sessionId, currentCode = () => null, options = {}
     providerId: 'runtime', modelId: 'runtime-authorized', compaction: { enabled: true, strategy: 'basic' } });
   const compact = options.statefulCompactionEnabled ? createCompactionStateAwarePrepareTurn({
     compact: basic, getState: () => state, saveState: value => { state = value; compactionCount++; },
+    // This adapter passes the same provider-ready message representation on the initial turn.
+    prepareApiMessages: async messages => messages,
   }) : basic;
   const prepare = async context => {
     if(options.toolsProjection)context={...context,tools:options.toolsProjection(context.tools??[])};
@@ -175,7 +177,8 @@ export function sdkPrepareTurn(sessionId, currentCode = () => null, options = {}
     const priorState = state;
     const result = completeToolBoundary(canonical) ? await compact({ ...context, conversationId: context.conversationId ?? sessionId,
       parentAgentId: context.parentAgentId ?? null, messages, apiMessages: messages,
-      abortSignal: context.signal, systemPrompt: context.systemPrompt ?? '',
+      abortSignal: context.abortSignal ?? context.signal ?? new AbortController().signal,
+      systemPrompt: context.systemPrompt ?? '',
       model }) : undefined;
     if (result && !options.statefulCompactionEnabled) compactionCount++;
     lastMeasurement = { compactionCount, contextSizeBefore: beforeBytes,

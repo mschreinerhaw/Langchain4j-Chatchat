@@ -289,7 +289,7 @@ class AgentPlannerDataRequestsTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void planningEntrySelectsAndBindsInOrderBeforeJavaAssembly(boolean malformedInterpretation) {
+    void planningEntrySelectsPublishedToolAndDefersParametersUntilExecution(boolean malformedInterpretation) {
         var registry = org.mockito.Mockito.mock(com.chatchat.agents.tool.ToolRegistry.class);
         String name = "reviewed_status";
         org.mockito.Mockito.when(registry.hasTool(name)).thenReturn(true);
@@ -337,17 +337,6 @@ class AgentPlannerDataRequestsTest {
                 }
                 return List.of(name);
             }
-            @Override public List<Map<String, Object>> bindCatalogTools(com.chatchat.common.kernel.KernelDataScope owner,
-                    String model, String query, com.fasterxml.jackson.databind.JsonNode explanation,
-                    List<Map<String, Object>> selected, java.util.function.BooleanSupplier cancelled,
-                    java.util.function.Consumer<Map<String, Object>> progress) {
-                order.add("bind");
-                progress.accept(Map.of("eventKind", "CODING_TRACE", "nodeType", "PARAMETER_BINDING"));
-                assertThat(selected).extracting(entry -> entry.get("templateId")).containsExactly(name);
-                return List.of(Map.of("protocol_version", "template_parameter_protocol_v2", "template_id", name,
-                    "arguments", Map.of("account", Map.of("value", "0001", "source", "user_query",
-                    "evidence", Map.of("quote", "0001"))), "unresolved_parameters", List.of()));
-            }
         });
         var request = new AgentPlanningRequest(new NativePlanningBudget(new java.util.LinkedHashMap<>(), 0, 0),
             "Read account 0001", "Read-only assistant", List.of(name), List.of(), List.of(), List.of(), List.of(),
@@ -357,15 +346,15 @@ class AgentPlannerDataRequestsTest {
             new AgentPlanningRequest.PlanEnhancementContext(scope, "model",
                 () -> 60_000, () -> false, observed::add));
         var decision = runtime.plan(request).decision();
-        assertThat(order).containsExactly("interpret", "select", "bind");
+        assertThat(order).containsExactly("interpret", "select");
         assertThat(observed).extracting(event -> event.get("nodeType") + ":" + event.getOrDefault("eventState", event.get("eventKind")))
             .containsExactly("INTERPRETATION:RUNNING", "INTERPRETATION:CODING_TRACE",
                 malformedInterpretation ? "INTERPRETATION:FAILED" : "INTERPRETATION:COMPLETED",
                 "CATALOG_SELECTION:RUNNING", "CATALOG_SELECTION:CODING_TRACE", "CATALOG_SELECTION:COMPLETED",
-                "PARAMETER_BINDING:RUNNING", "PARAMETER_BINDING:CODING_TRACE", "PARAMETER_BINDING:COMPLETED",
                 "WORKFLOW_ASSEMBLY:RUNNING", "WORKFLOW_ASSEMBLY:COMPLETED");
         assertThat(decision.executionPlan()).containsEntry("interpretationPlanValid", true);
-        assertThat(decision.interpretationPlan().steps().get(0).input()).containsEntry("account", "0001")
+        assertThat(decision.interpretationPlan().steps().get(0).input())
+            .containsOnlyKeys(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE)
             .containsEntry(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE, "release-1");
     }
 

@@ -39,36 +39,38 @@ class NativeDiscoveryReviewTest {
     private final BooleanSupplier cancelled = () -> false;
 
     @Test
-    void asksClineToSelectAndBindTheAuthorizedCandidates() {
-        when(cline.proposeFromCatalog(eq(scope), eq("model"), eq(2), eq("Show capacity"),
-            eq(List.of(TEMPLATE)), any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
-            eq(cancelled))).thenReturn(List.of(Map.of("template_id", "approved", "parameters", Map.of())));
+    void selectsAuthorizedCandidatesWithoutExtractingParameters() {
+        when(cline.selectTemplates(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+            eq(List.of(TEMPLATE)), any(),
+            eq(cancelled))).thenReturn(List.of(TEMPLATE));
 
         var review = review(false);
 
         assertThat(review.satisfied()).isTrue();
         assertThat(review.metadata()).containsEntry("selectedTemplateIds", List.of("approved"))
-            .containsEntry("toolResultReviewMode", "CLINE_TEMPLATE_PARAMETERS")
-            .containsEntry("toolResultReviewModelCalls", 0);
+            .containsEntry("toolResultReviewMode", "CLINE_TEMPLATE_SELECTION")
+            .containsEntry("toolResultReviewModelCalls", 0)
+            .doesNotContainKey("parameterProtocols");
+        verify(cline, org.mockito.Mockito.never()).propose(any(), any(), eq(2), any(), any(), any(), any());
         verifyNoInteractions(legacyModel);
     }
 
     @Test
     void rejectsAChoiceOutsideTheAuthorizedCatalog() {
-        when(cline.proposeFromCatalog(eq(scope), eq("model"), eq(2), eq("Show capacity"),
-            any(), any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
-            eq(cancelled))).thenReturn(List.of(Map.of("template_id", "unknown")));
+        when(cline.selectTemplates(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+            any(), any(),
+            eq(cancelled))).thenReturn(List.of(Map.of("templateId", "unknown")));
 
         assertThat(review(false).metadata())
-            .containsEntry("candidateSelectionErrorCode", "CLINE_TEMPLATE_PARAMETERS_UNAVAILABLE")
+            .containsEntry("candidateSelectionErrorCode", "CLINE_TEMPLATE_SELECTION_UNAVAILABLE")
             .containsEntry("selectedTemplateIds", List.of());
         verifyNoInteractions(legacyModel);
     }
 
     @Test
     void surfacesEvidencePublicationFailureWithoutAdmittingTemplates() {
-        when(cline.proposeFromCatalog(eq(scope), eq("model"), eq(2), eq("Show capacity"),
-            any(), any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
+        when(cline.selectTemplates(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+            any(), any(),
             eq(cancelled))).thenThrow(new ClineTemplateParameterPort.EvidencePublicationException());
 
         assertThat(review(false).metadata())
@@ -81,10 +83,10 @@ class NativeDiscoveryReviewTest {
 
     @Test
     void sendsTheCurrentAuthorizedCatalogPageToCline() {
-        when(cline.proposeFromCatalog(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+        when(cline.selectTemplates(eq(scope), eq("model"), eq(2), eq("Show capacity"),
             eq(List.of(TEMPLATE)), eq(Map.of("publicationScope", Map.of("completeSupply", false),
-                "hasMoreTemplates", true)), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
-            eq(cancelled))).thenReturn(List.of(Map.of("template_id", "approved")));
+                "hasMoreTemplates", true)),
+            eq(cancelled))).thenReturn(List.of(TEMPLATE));
 
         assertThat(review(true).metadata()).containsEntry("selectedTemplateIds", List.of("approved"));
         verifyNoInteractions(legacyModel);

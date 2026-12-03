@@ -99,7 +99,7 @@ class NativeTemplateParameterServiceTest {
         assertThat(captured).containsKey("selection-task/catalog-read.py");
         assertThat(manifest.path("catalogReader").asText()).endsWith("/catalog-read.py");
         assertThat(delivered).containsExactlyElementsOf(templates.stream().map(row -> (String) row.get("templateId")).toList());
-        var binding = json.readTree(captured.get("binding-task/template-catalog.json"));
+        var binding = json.readTree(captured.get("binding-task/template-input.json"));
         assertThat(binding.path("templates")).hasSize(1);
         assertThat(binding.path("templates").get(0).path("templateId").asText()).isEqualTo("position-template");
 
@@ -166,18 +166,15 @@ class NativeTemplateParameterServiceTest {
         byte[] templateBytes = captured.get("template-input.json");
         var templatePayload = json.readTree(templateBytes);
         assertThat(templatePayload.has("question")).isFalse();
-        byte[] catalogBytes = captured.get("template-catalog.json");
-        assertThat(catalogBytes).hasSizeGreaterThan(2400);
-        assertThat(templatePayload.path("catalog").path("sha256").asText()).isEqualTo(UserAssetService.hash(catalogBytes));
-        var catalog = json.readTree(catalogBytes);
-        assertThat(catalog.path("templates").get(0).path("templateId").asText()).isEqualTo("portfolio-template");
-        assertThat(catalog.path("context")).isEqualTo(json.valueToTree(context));
-        verify(coding).submit(eq(scope), startsWith("template-parameter-extraction-question-file-v1-"),
-            eq(List.of("user-question.json", "template-input.json", "SKILL.md", "template-catalog.json")),
+        assertThat(captured).containsOnlyKeys("user-question.json", "template-input.json", "SKILL.md");
+        assertThat(templatePayload.path("templates").size()).isEqualTo(1);
+        assertThat(templatePayload.path("templates").get(0).path("templateId").asText()).isEqualTo("portfolio-template");
+        assertThat(templatePayload.toString()).doesNotContain("Long published catalog metadata", "selectedAssets");
+        verify(coding).submit(eq(scope), startsWith("template-parameter-extraction-question-file-v2-"),
+            eq(List.of("user-question.json", "template-input.json", "SKILL.md")),
             argThat(instruction -> instruction.contains("first from input/data/0/user-question.json")
                 && instruction.contains("input/data/1/template-input.json")
                 && instruction.contains("input/data/2/SKILL.md")
-                && instruction.contains("input/data/3/template-catalog.json")
                 && instruction.contains("output/template-parameters.json with the Native editor, relative to /workspace")
                 && instruction.contains("submit_and_exit to validate the saved JSON")
                 && !instruction.contains(question)),

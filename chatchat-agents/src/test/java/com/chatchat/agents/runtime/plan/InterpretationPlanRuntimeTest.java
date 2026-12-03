@@ -400,39 +400,134 @@ class InterpretationPlanRuntimeTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void publishedBatchRequestsOnlyMissingParametersAndLeavesOtherCallsExecutable() throws Exception {
         var required = Map.of("type", "object", "properties", Map.of("account", Map.of("type", "string")),
             "required", List.of("account"));
+        var group = Map.of("type", "object", "properties", Map.of("group", Map.of("type", "string")),
+            "required", List.of("group"));
+        var both = Map.of("type", "object", "properties",
+            Map.of("account", Map.of("type", "string"), "group", Map.of("type", "string")),
+            "required", List.of("account", "group"));
         var noParameters = Map.of("type", "object", "properties", Map.of(), "required", List.of());
         var supplied = new ArrayList<List<Map<String, Object>>>();
+        var registry = mock(ToolRegistry.class);
+        when(registry.getAllToolNames()).thenReturn(Set.of("bound_query", "executor"));
+        when(registry.getWorkflowRole("bound_query")).thenReturn(ToolWorkflowRole.TEMPLATE_DISCOVERY);
+        when(registry.getWorkflowRole("executor")).thenReturn(ToolWorkflowRole.TEMPLATE_EXECUTION);
         var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
-            (AgentRunStore) null, null, null, request -> {
+            new InterpretationPlanOptimizer(registry), null, null, null, request -> {
                 supplied.add(request.templatesNeedingParameters());
-                return Map.of();
+                String id = (String) request.templatesNeedingParameters().get(0).get("templateId");
+                return "needs-group".equals(id) ? Map.of(id, Map.of("template_id", id,
+                    "protocol_version", "template_parameter_protocol_v2",
+                    "arguments", Map.of("group", Map.of("value", "team-9", "source", "user_query",
+                        "evidence", Map.of("quote", "team-9"))),
+                    "unresolved_parameters", List.of())) : Map.of();
             });
         var selection = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "bound_query", true,
             Map.of("stage", "template", "templates", List.of(
                 Map.of("templateId", "ready", "parameterSchema", noParameters),
                 Map.of("templateId", "needs-input", "parameterSchema", required),
+                Map.of("templateId", "needs-group", "parameterSchema", both),
                 Map.of("templateId", "already-bound", "parameterSchema", required))),
-            null, null, null, 1L, Map.of("publishedDataSupply", true));
+            null, null, null, 1L, Map.of("publishedDataSupply", true, "localFactCheckEvidenceType", "template_discovery"));
         var step = new InterpretationPlan.Step(2, "mcp_tool", "executor", Map.of(), List.of(1), null, null);
         var args = new LinkedHashMap<String, Object>(Map.of("calls", List.of(
             Map.of("arguments", Map.of("templateId", "ready")),
+            Map.of("arguments", Map.of("templateId", "needs-input", "parameters", Map.of("account", "unverified"))),
+            Map.of("arguments", Map.of("templateId", "needs-group", "parameters", Map.of("account", "acct-42"))),
             Map.of("arguments", Map.of("templateId", "needs-input")),
-            Map.of("arguments", Map.of("templateId", "already-bound", "parameters", Map.of("account", "A"))))));
-        var method = InterpretationPlanRuntime.class.getDeclaredMethod("resolvePublishedBatchParameters",
-            InterpretationPlan.Step.class, InterpretationPlanRuntime.ExecutionRequest.class, Map.class,
-            InterpretationPlanRuntime.StepExecution.class, Map.class);
+            Map.of("arguments", Map.of("templateId", "already-bound", "parameters", Map.of("account", "acct-42"))))));
+        var request = new InterpretationPlanRuntime.ExecutionRequest(simpleMcpPlan("executor"), registry, List.of("executor"),
+            "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Show account acct-42 for team-9"));
+        var method = InterpretationPlanRuntime.class.getDeclaredMethod("bridgeBatchTemplateInvocations",
+            InterpretationPlan.Step.class, InterpretationPlanRuntime.ExecutionRequest.class, Map.class, Map.class);
         method.setAccessible(true);
-        method.invoke(runtime, step, null, Map.of(1, selection), selection, args);
+        method.invoke(runtime, step, request, Map.of(1, selection), args);
 
-        assertThat(supplied).containsExactly(List.of(Map.of("templateId", "needs-input", "parameterSchema", required)));
-        assertThat(args.get("calls")).isEqualTo(List.of(
-            Map.of("arguments", Map.of("templateId", "ready")),
-            Map.of("arguments", Map.of("templateId", "needs-input"), "preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE",
-                "preflightMessage", "Required parameters were unavailable for the published template"),
-            Map.of("arguments", Map.of("templateId", "already-bound", "parameters", Map.of("account", "A")))));
+        assertThat(supplied).containsExactly(
+            List.of(Map.of("templateId", "needs-input", "parameterSchema", required)),
+            List.of(Map.of("templateId", "needs-group", "parameterSchema", group)));
+        var calls = (List<Map<String, Object>>) args.get("calls");
+        assertThat(calls.get(0)).doesNotContainKey("preflightErrorCode");
+        assertThat(calls.get(1)).containsEntry("preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE");
+        assertThat((Map<String, Object>) calls.get(2).get("arguments"))
+            .containsEntry("parameters", Map.of("account", "acct-42", "group", "team-9"));
+        assertThat(calls.get(3)).containsEntry("preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE");
+        assertThat(calls.get(4)).doesNotContainKey("preflightErrorCode");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void acquiresBeforeReusingParametersAndReextractsOnlyAfterAParameterRejection() throws Exception {
+        String discoveryTool = "approved_query";
+        String executor = "authorized_executor";
+        var registry = mock(ToolRegistry.class);
+        when(registry.getAllToolNames()).thenReturn(Set.of(discoveryTool, executor));
+        when(registry.getWorkflowRole(discoveryTool)).thenReturn(ToolWorkflowRole.TEMPLATE_DISCOVERY);
+        when(registry.getWorkflowRole(executor)).thenReturn(ToolWorkflowRole.TEMPLATE_EXECUTION);
+        when(registry.getToolMetadata(executor)).thenReturn(ToolMetadata.builder().operationType("read_sql").build());
+        var schema = Map.of("type", "object", "properties", Map.of("account", Map.of("type", "string")),
+            "required", List.of("account"));
+        var ids = List.of("seed", "compatible", "rejects-first-value");
+        var events = new ArrayList<String>();
+        var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
+            new InterpretationPlanOptimizer(registry), null, null, null, extraction -> {
+                var descriptor = extraction.templatesNeedingParameters().get(0);
+                String id = (String) descriptor.get("templateId");
+                assertThat(extraction.templatesNeedingParameters()).hasSize(1);
+                events.add("extract:" + id);
+                boolean correcting = "rejects-first-value".equals(id);
+                if (correcting) assertThat(descriptor).containsEntry("parameterFeedback", "INVALID_TOOL_ARGUMENTS");
+                String value = correcting ? "acct-44" : "acct-42";
+                return Map.of(id, Map.of("template_id", id, "protocol_version", "template_parameter_protocol_v2",
+                    "arguments", Map.of("account", Map.of("source", "user_query", "value", value,
+                        "evidence", Map.of("quote", value))), "unresolved_parameters", List.of()));
+            }, command -> {
+                var input = command.request().getToolInput().getParameters();
+                var batchCalls = (List<Map<String, Object>>) input.get("calls");
+                assertThat(batchCalls).hasSize(1);
+                var details = (Map<String, Object>) batchCalls.get(0).get("arguments");
+                String id = (String) details.get("templateId");
+                String value = (String) ((Map<?, ?>) details.get("parameters")).get("account");
+                events.add("fetch:" + id + ":" + value);
+                boolean rejected = "rejects-first-value".equals(id) && "acct-42".equals(value);
+                var result = new ToolCallResult(id, executor, id, null, rejected ? "FAILED" : "SUCCESS",
+                    1L, "evidence-" + id, rejected ? null : Map.of("balance", 10),
+                    rejected ? Map.of("code", "INVALID_TOOL_ARGUMENTS") : Map.of());
+                var output = new ToolCallBatchResult("reviewed", "SEQUENTIAL", null, null,
+                    result.status(), new ToolCallBatchResult.Summary(1, rejected ? 0 : 1, rejected ? 1 : 0, 0, 0, 1),
+                    List.of(result));
+                return new ToolRuntimeExecution(ToolOutput.success(new com.fasterxml.jackson.databind.ObjectMapper()
+                    .convertValue(output, Object.class)), null, null, "success", Map.of());
+            });
+        var selection = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", discoveryTool, true,
+            Map.of("stage", "template", "templates", ids.stream().map(id -> Map.of("templateId", id, "parameterSchema", schema)).toList()),
+            null, null, null, 1L, Map.of("publishedDataSupply", true));
+        var step = new InterpretationPlan.Step(2, "mcp_tool", executor, Map.of(), List.of(1), null, null);
+        var request = new InterpretationPlanRuntime.ExecutionRequest(simpleMcpPlan(executor), registry, List.of(executor),
+            "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Check acct-42 and acct-44",
+                InterpretationPlanRuntime.ACQUIRE_BEFORE_PARAMETER_REUSE, true));
+        var calls = ids.stream().map(id -> Map.of("callId", id, "toolName", executor, "arguments", Map.of("templateId", id))).toList();
+        var parameters = new LinkedHashMap<String, Object>(Map.of("batchId", "reviewed", "calls", calls));
+        var toolRequest = ToolRuntimeRequest.builder().toolName(executor).allowedTools(List.of(executor))
+            .toolInput(com.chatchat.common.tool.ToolInput.builder().parameters(parameters).build()).build();
+        var eligible = InterpretationPlanRuntime.class.getDeclaredMethod("canAcquireBeforeReuse",
+            InterpretationPlan.Step.class, InterpretationPlanRuntime.ExecutionRequest.class, Map.class, String.class, Map.class);
+        eligible.setAccessible(true);
+        assertThat(eligible.invoke(runtime, step, request, Map.of(1, selection), executor, parameters)).isEqualTo(true);
+        var method = InterpretationPlanRuntime.class.getDeclaredMethod("acquireTemplateBatchInOrder",
+            InterpretationPlan.Step.class, InterpretationPlanRuntime.ExecutionRequest.class, Map.class, ToolRuntimeRequest.class);
+        method.setAccessible(true);
+        var execution = (ToolRuntimeExecution) method.invoke(runtime, step, request, Map.of(1, selection), toolRequest);
+
+        assertThat(events).containsExactly("extract:seed", "fetch:seed:acct-42", "fetch:compatible:acct-42",
+            "fetch:rejects-first-value:acct-42", "extract:rejects-first-value", "fetch:rejects-first-value:acct-44");
+        assertThat(execution.output().isSuccess()).isTrue();
+        var batch = (ToolCallBatchResult) execution.output().getData();
+        assertThat(batch.summary()).isEqualTo(new ToolCallBatchResult.Summary(3, 3, 0, 0, 0, 4));
+        assertThat(batch.results()).extracting(ToolCallResult::callId).containsExactlyElementsOf(ids);
     }
 
     @Test
@@ -443,8 +538,15 @@ class InterpretationPlanRuntimeTest {
         when(registry.getAllToolNames()).thenReturn(new java.util.LinkedHashSet<>(List.of(discoveryTool, executionTool)));
         when(registry.getWorkflowRole(discoveryTool)).thenReturn(ToolWorkflowRole.TEMPLATE_DISCOVERY);
         when(registry.getWorkflowRole(executionTool)).thenReturn(ToolWorkflowRole.TEMPLATE_EXECUTION);
+        var received = new ArrayList<List<Map<String, Object>>>();
         var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
-            new InterpretationPlanOptimizer(registry), null, null, null, request -> Map.of());
+            new InterpretationPlanOptimizer(registry), null, null, null, request -> {
+                received.add(request.templatesNeedingParameters());
+                return Map.of("observations", Map.of("template_id", "observations",
+                    "protocol_version", "template_parameter_protocol_v2",
+                    "arguments", Map.of("period", Map.of("value", "2025", "source", "user_query",
+                        "evidence", Map.of("quote", "2025"))), "unresolved_parameters", List.of()));
+            });
         var template = Map.of("templateId", "observations", "parameterSchema",
             Map.of("type", "object", "properties", Map.of("period", Map.of("type", "string")),
                 "required", List.of("period")));
@@ -459,12 +561,31 @@ class InterpretationPlanRuntimeTest {
             Map.of("templates", List.of(template)), null, null, null, 1L);
         var published = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", discoveryTool, true,
             legacy.output(), null, null, null, 1L, Map.of("publishedDataSupply", true));
+        var selected = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", discoveryTool, true,
+            legacy.output(), null, null, null, 1L, Map.of("toolResultReviewMode", "CLINE_TEMPLATE_SELECTION"));
         var arbitration = InterpretationPlanRuntime.class.getDeclaredMethod("requiresModelTemplateParameterProtocol",
             InterpretationPlan.Step.class, InterpretationPlan.class, Map.class);
         arbitration.setAccessible(true);
 
         assertThat(arbitration.invoke(runtime, step, plan, Map.of(1, legacy))).isEqualTo(true);
         assertThat(arbitration.invoke(runtime, step, plan, Map.of(1, published))).isEqualTo(false);
+        assertThat(arbitration.invoke(runtime, step, plan, Map.of(1, selected))).isEqualTo(false);
+        assertThat(received).isEmpty();
+
+        var inputs = new LinkedHashMap<String, Object>();
+        var bindTemplate = InterpretationPlanRuntime.class.getDeclaredMethod("putRuntimeTemplateBinding",
+            Map.class, String.class, String.class, String.class);
+        bindTemplate.setAccessible(true);
+        bindTemplate.invoke(runtime, inputs, "observations", executionTool, "test-reviewed-template");
+        var request = new InterpretationPlanRuntime.ExecutionRequest(plan, registry, List.of(executionTool),
+            "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Show observations in 2025"));
+        var bridge = InterpretationPlanRuntime.class.getDeclaredMethod("bridgeTemplateInvocation",
+            InterpretationPlan.Step.class, InterpretationPlanRuntime.ExecutionRequest.class, Map.class, Map.class);
+        bridge.setAccessible(true);
+        bridge.invoke(runtime, step, request, Map.of(1, selected), inputs);
+
+        assertThat(received).containsExactly(List.of(template));
+        assertThat(inputs).containsEntry("parameters", Map.of("period", "2025"));
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -477,35 +598,34 @@ class InterpretationPlanRuntimeTest {
         var template = Map.<String, Object>of("templateId", "account-summary", "parameterSchema", schema,
             "assetType", assetType);
         var offered = new ArrayList<List<Map<String, Object>>>();
+        var registry = mock(ToolRegistry.class);
+        when(registry.getAllToolNames()).thenReturn(Set.of("query", "executor"));
+        when(registry.getWorkflowRole("query")).thenReturn(ToolWorkflowRole.TEMPLATE_DISCOVERY);
+        when(registry.getWorkflowRole("executor")).thenReturn(ToolWorkflowRole.TEMPLATE_EXECUTION);
         var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
-            (AgentRunStore) null, null, null, request -> {
+            new InterpretationPlanOptimizer(registry), null, null, null, request -> {
                 offered.add(request.templatesNeedingParameters());
                 return Map.of("account-summary", Map.of("protocol_version", "template_parameter_protocol_v2",
                     "template_id", "account-summary", "arguments", Map.of("account", Map.of("value", "0042",
                         "source", "user_query", "evidence", Map.of("quote", "0042"))), "unresolved_parameters", List.of()));
             });
         var selection = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "query", true,
-            Map.of("templates", List.of(template)), null, null, null, 1L, Map.of("publishedDataSupply", true));
+            Map.of("templates", List.of(template)), null, null, null, 1L, Map.of("publishedDataSupply", true, "localFactCheckEvidenceType", "template_discovery"));
         var step = new InterpretationPlan.Step(2, "mcp_tool", "executor", Map.of(), List.of(1), null, null);
         var input = new LinkedHashMap<String, Object>(Map.of("calls", List.of(Map.of("arguments",
             Map.of("templateId", "account-summary", "parameters", defaulted ? Map.of("account", "sample-account") : Map.of())))));
-        var method = InterpretationPlanRuntime.class.getDeclaredMethod("resolvePublishedBatchParameters",
-            InterpretationPlan.Step.class, InterpretationPlanRuntime.ExecutionRequest.class, Map.class,
-            InterpretationPlanRuntime.StepExecution.class, Map.class);
+        var request = new InterpretationPlanRuntime.ExecutionRequest(simpleMcpPlan("executor"), registry, List.of("executor"),
+            "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Show account 0042"));
+        var method = InterpretationPlanRuntime.class.getDeclaredMethod("bridgeBatchTemplateInvocations",
+            InterpretationPlan.Step.class, InterpretationPlanRuntime.ExecutionRequest.class, Map.class, Map.class);
         method.setAccessible(true);
-        method.invoke(runtime, step, null, Map.of(1, selection), selection, input);
+        method.invoke(runtime, step, request, Map.of(1, selection), input);
 
         assertThat(offered).containsExactly(List.of(Map.of("templateId", "account-summary", "parameterSchema", schema)));
         var call = (Map<?, ?>) ((List<?>) input.get("calls")).get(0);
         @SuppressWarnings("unchecked")
         var arguments = (Map<String, Object>) call.get("arguments");
-        @SuppressWarnings("unchecked")
-        var protocol = (Map<String, Object>) arguments.get("parameterProtocol");
-        var bridge = new com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge();
-        var result = bridge.prepare(new com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.BridgeRequest(
-            "executor", 2, "account-summary", template, arguments, protocol, false, true,
-            new com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.EvidenceContext("Show account 0042", Map.of())));
-        assertThat(result.parameters()).containsEntry("account", "0042");
+        assertThat(arguments).containsEntry("parameters", Map.of("account", "0042"));
     }
 
     @org.junit.jupiter.params.ParameterizedTest

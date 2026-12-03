@@ -22,8 +22,10 @@ public final class ExternalSearchQueryResolver {
         String originalQuery = normalize(parameters.get("query"));
 
         LinkedHashSet<String> terms = new LinkedHashSet<>();
-        addFields(terms, parameters, "queryTerms", "keywords");
-        removeOriginalQuestion(terms, originalQuery);
+        addFields(terms, parameters, "queryTerms");
+        boolean singleAnalyzedQuery = terms.size() == 1 && terms.iterator().next().equalsIgnoreCase(originalQuery);
+        addFields(terms, parameters, "keywords");
+        if (!singleAnalyzedQuery || terms.size() > 1) removeOriginalQuestion(terms, originalQuery);
         if (!terms.isEmpty()) return resolved(terms, "analyzed_keywords");
 
         addFields(terms, parameters, "intent");

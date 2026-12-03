@@ -45,6 +45,25 @@ test('public prepareTurn projects requests without overwriting canonical message
   assert.equal(result.messages[0].content[0].text, 'canonical');
 });
 
+test('completed native Agent accepts a targeted continuation before and after transcript restore', async () => {
+  const seen = [];
+  const model = { async *stream(request) {
+    seen.push(request.messages.flatMap(message => message.content).map(part => part.text).filter(Boolean));
+    yield { type: 'text-delta', text: 'answer ' + seen.length };
+    yield { type: 'finish', reason: 'stop' };
+  } };
+  const agent = new Agent({ model });
+  assert.equal((await agent.run('initial request')).status, 'completed');
+  const continued = await agent.continue('only supply the missing parameter');
+  assert.equal(continued.status, 'completed');
+  assert.deepEqual(seen[1], ['initial request', 'answer 1', 'only supply the missing parameter']);
+  const restored = new Agent({ model });
+  restored.restore(continued.messages);
+  assert.equal((await restored.continue('analyze the available data')).status, 'completed');
+  assert.deepEqual(seen[2], ['initial request', 'answer 1', 'only supply the missing parameter',
+    'answer 2', 'analyze the available data']);
+});
+
 test('restore preserves transcript but resets native usage', async () => {
   const agent = new Agent({ model: { async *stream() {
     yield { type: 'usage', usage: { inputTokens: 7, outputTokens: 2 } };

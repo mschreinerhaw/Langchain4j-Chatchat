@@ -27,7 +27,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
-    @Test void deliversDockerCountsAndDistinguishesVerifiedEmptySqlFromFailureInTheCatalog() throws Exception {
+    @Test void preservesCommandOutputAndDistinguishesVerifiedEmptySqlFromFailureInTheCatalog() throws Exception {
         var assets = mock(UserAssetService.class);
         var coding = mock(NativeCodingTasks.class);
         var capabilities = mock(NativeTaskCapabilities.class);
@@ -36,22 +36,17 @@ class NativeAnalysisBridgeTest {
             new CodingAnalysisProperties());
         ReflectionTestUtils.setField(bridge, "capabilities", capabilities);
         var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
-        String format = "%-16s%-16s%-16s%-24s%-10s%s%n";
-        var output = new StringBuilder(">>> [1] docker ps -a\n");
-        output.append(format.formatted("CONTAINER ID", "IMAGE", "COMMAND", "STATUS", "PORTS", "NAMES"));
-        for (int i = 0; i < 11; i++)
-            output.append(format.formatted("%012x".formatted(i), "image", "cmd",
-                i < 4 ? "Up 2 hours" : "Exited (0) 2 hours ago", "", "container-" + i));
-        var docker = Map.of("dataSchema", "ssh_steps.v1", "success", true,
-            "operation", Map.of("template", "CHECK_DOCKER_PS_ALL"),
-            "data", Map.of("exitCode", 0, "commandSuccess", true, "stdout", output.toString(),
+        String output = "name\tstate\nfirst\tready\nsecond\tstopped\n";
+        var shell = Map.of("dataSchema", "ssh_steps.v1", "success", true,
+            "operation", Map.of("template", "published_status_command"),
+            "data", Map.of("exitCode", 0, "commandSuccess", true, "stdout", output,
                 "outputLimits", Map.of("fullAggregateAvailable", true)));
         var status = Map.of("dataSchema", "sql_result.v1", "success", true, "data",
             Map.of("complete", true, "rowCount", 1, "rows", List.of(Map.of("Status", "sample"))));
         var trx = Map.of("dataSchema", "sql_result.v1", "success", true, "data",
             Map.of("complete", true, "rowCount", 0, "columns", List.of("trx_id"), "rows", List.of()));
         var receipts = new ArrayList<Map<String, Object>>();
-        for (var item : List.of(Map.entry("docker", docker), Map.entry("status", status), Map.entry("trx", trx))) {
+        for (var item : List.of(Map.entry("shell", shell), Map.entry("status", status), Map.entry("trx", trx))) {
             byte[] raw = json.writeValueAsBytes(Map.of("schemaVersion", "mcp_analysis_payload.v1",
                 "data", Map.of("success", true, "data", item.getValue())));
             when(assets.readTask(scope, "planning", item.getKey())).thenReturn(raw);
@@ -64,7 +59,7 @@ class NativeAnalysisBridgeTest {
         var execution = json.valueToTree(Map.of("businessTaskId", "business-task", "receipts", receipts));
         var checkpoint = json.createObjectNode().put("data", java.util.Base64.getEncoder().encodeToString(
             json.writeValueAsBytes(Map.of("user_intent", "Analyze snapshots", "analysis_requirement", "Compare status",
-                "required_data", List.of("container_id", "status", "trx_id")))));
+                "required_data", List.of("stdout", "status", "trx_id")))));
         var transferred = new LinkedHashMap<String, byte[]>();
         when(assets.storeSnapshot(any(), anyString(), anyString(), anyString(), anyString(), any(Path.class), anyLong(), anyString()))
             .thenAnswer(call -> {
@@ -81,19 +76,19 @@ class NativeAnalysisBridgeTest {
                 return file(name, content);
             });
         when(coding.taskIdentity(scope, "java-template-analysis-v1")).thenReturn("analysis");
-        when(capabilities.capture(eq(scope), eq("test-model"), anyMap(), anyMap(), eq(4), eq(12L))).thenReturn(Map.of());
+        when(capabilities.capture(eq(scope), eq("test-model"), anyMap(), anyMap(), eq(4), eq(2L))).thenReturn(Map.of());
         when(coding.submit(eq(scope), eq("java-template-analysis-v1"), anyList(), anyString(), eq("test-model"),
             eq(List.of("REPORT")), eq(Map.of()), anyMap())).thenReturn(new NativeCodingTasks.Submitted("analysis", "run", null));
         when(coding.awaitWithBasicReport(eq(scope), eq("analysis"), any(), any())).thenReturn(
             new LinkedHashMap<>(Map.of("status", "COMPLETED", "results",
-                List.of(Map.of("reportMarkdown", "Snapshot report\n\nSource: runtime-template:docker")))));
+                List.of(Map.of("reportMarkdown", "Snapshot report\n\nSource: runtime-template:shell")))));
         var metadata = new LinkedHashMap<String, Object>(Map.of("modelName", "test-model"));
 
         var report = bridge.analyzeJavaExecution(scope, "planning", "Analyze", Map.of(), metadata, () -> false,
             ignored -> {}, execution, checkpoint);
         var catalog = json.readTree(transferred.get("data-supply-manifest.json")).path("analysisCatalog");
-        assertThat(catalog.path("computed_metrics").path("runtime-template:docker"))
-            .isEqualTo(json.valueToTree(Map.of("total", 11, "running", 4, "exited", 7)));
+        assertThat(json.readTree(transferred.get("source-1.jsonl")).path("stdout").asText()).isEqualTo(output);
+        assertThat(catalog.path("execution_receipts").get(0).path("rowCount").asInt()).isEqualTo(1);
         assertThat(catalog.path("execution_receipts").get(1).path("rowCount").asInt()).isEqualTo(1);
         var empty = catalog.path("execution_receipts").get(2);
         assertThat(empty.path("acquisitionStatus").asText()).isEqualTo("SUCCESS");
@@ -102,13 +97,13 @@ class NativeAnalysisBridgeTest {
         assertThat(failure.path("acquisitionStatus").asText()).isEqualTo("FAILED");
         assertThat(failure.has("rowCount")).isFalse();
         assertThat(catalog.path("required_data").path("missing").isEmpty()).isTrue();
-        assertThat(catalog.path("evidence_hashes").path("runtime-template:docker").asText())
+        assertThat(catalog.path("evidence_hashes").path("runtime-template:shell").asText())
             .isEqualTo(UserAssetService.hash(transferred.get("source-1.jsonl")));
         assertThat(metadata).containsEntry("javaTemplateDataComplete", false);
         assertThat(report).containsEntry("status", "COMPLETED");
         assertThat(json.valueToTree(report.get("results")).get(0)).isEqualTo(json.valueToTree(Map.of(
-            "reportMarkdown", "Snapshot report\n\nSource: runtime-template:docker",
-            "analysisStatus", "PARTIAL", "evidenceReferences", List.of("runtime-template:docker"))));
+            "reportMarkdown", "Snapshot report\n\nSource: runtime-template:shell",
+            "analysisStatus", "PARTIAL", "evidenceReferences", List.of("runtime-template:shell"))));
         assertThat(json.readTree(transferred.get("data-supply-manifest.json")).has("resultSchema")).isFalse();
         assertThat(json.readTree(transferred.get("report-evidence-index.json")).get(1).path("path").asText())
             .isEqualTo("input/data/2/source-2.jsonl");
@@ -129,8 +124,12 @@ class NativeAnalysisBridgeTest {
         var execution = new InterpretationPlanRuntime.ExecutionResult("COMPLETED", true, false, null, null,
             List.of(new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "query", true,
                 null, null, null, null, 0)), Map.of("runtimePlanCheckpoint", checkpoint), 0L);
+        var gap = Map.of("status", "PARAMETER_INVALID", "templateId", "holdings",
+            "code", "TEMPLATE_PARAMETERS_UNAVAILABLE", "missingParameters", List.of("account"));
         var context = new AnalysisCoverageCoordinator.Request(null, "Analyze", execution, Map.of("__agentDeadlineAt", parentDeadline),
-            Map.of("modelName", "test-model"), null, null, null, null);
+            Map.of("modelName", "test-model", "dataSupply", Map.of("status", "DATASET_READY",
+                "deliveryComplete", false, "businessDataAvailable", true, "failures", List.of(gap))),
+            null, null, null, null);
         var offsets = new ArrayList<Long>();
         var pageable = new PagedDatasetHandle(10_000, true, (offset, limit) -> {
             offsets.add(offset);
@@ -193,6 +192,7 @@ class NativeAnalysisBridgeTest {
         var manifest = json.readTree(transferred.get("data-supply-manifest.json"));
         assertThat(manifest.path("datasets").size()).isEqualTo(20);
         assertThat(manifest.path("runtimePlanCheckpoint")).isEqualTo(json.valueToTree(checkpoint));
+        assertThat(manifest.path("supplyFacts").path("failures")).isEqualTo(json.valueToTree(List.of(gap)));
         assertThat(manifest.path("datasets").get(0).path("inputStatus").asText()).isEqualTo("DELIVERED_SNAPSHOT");
         assertThat(manifest.path("datasets").get(1).path("inputStatus").asText()).isEqualTo("SOURCE_UNKNOWN");
         String digest = UserAssetService.hash(transferred.get("source-1.jsonl"));

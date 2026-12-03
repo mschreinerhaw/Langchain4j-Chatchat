@@ -7,6 +7,8 @@ import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -15,9 +17,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 @Service
@@ -28,13 +41,30 @@ public class QuestionIdeaService {
     private final ObjectProvider<CodingInvocationContext> identity;
     private final UserAssetService assets;
     private final ObjectMapper json;
+    private final ExecutorService executor;
+    private final Map<GenerationKey, CompletableFuture<List<Idea>>> inFlight = new ConcurrentHashMap<>();
 
+    @Autowired
     public QuestionIdeaService(ObjectProvider<NativeCodingTasks> nativeTasks,
             ObjectProvider<CodingInvocationContext> identity, UserAssetService assets, ObjectMapper json) {
+        this(nativeTasks, identity, assets, json, new ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(64), new CustomizableThreadFactory("question-ideas-")));
+    }
+
+    QuestionIdeaService(ObjectProvider<NativeCodingTasks> nativeTasks,
+            ObjectProvider<CodingInvocationContext> identity, UserAssetService assets, ObjectMapper json,
+            ExecutorService executor) {
         this.nativeTasks = nativeTasks;
         this.identity = identity;
         this.assets = assets;
         this.json = json;
+        this.executor = executor;
+    }
+
+    @PreDestroy
+    void shutdown() {
+        executor.shutdownNow();
+        inFlight.values().forEach(future -> future.cancel(false));
     }
 
     public List<Idea> generate(UserAssetService.Owner owner, String model, Map<String, Object> context,
@@ -47,21 +77,71 @@ public class QuestionIdeaService {
         var selected = new LinkedHashSet<>(assetIds);
         if (selected.size() > 8 || selected.contains(null)) throw new IllegalArgumentException("最多选择 8 份资料");
         long size = 0;
+        var versions = new ArrayList<AssetVersion>();
         for (var id : selected) {
             var file = assets.get(owner, id);
             if (!"AVAILABLE".equals(file.state()) || !Set.of("DOCUMENT", "DATASET", "ARTIFACT").contains(file.kind())) {
                 throw new IllegalArgumentException("请选择当前可读取的资料");
             }
+            versions.add(new AssetVersion(id, file.sha256()));
             size += file.size();
             if (size > 16L * 1024 * 1024) throw new IllegalArgumentException("资料总大小不能超过 16 MiB");
         }
+        byte[] input;
+        try {
+            input = json.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).writeValueAsBytes(context);
+        } catch (IOException invalid) {
+            throw unavailable();
+        }
+        String selectedModel = coding.resolveModel(model);
+        var key = new GenerationKey(owner, selectedModel, UserAssetService.hash(input), List.copyOf(versions));
+        var generation = new CompletableFuture<List<Idea>>();
+        var existing = inFlight.putIfAbsent(key, generation);
+        if (existing != null) return awaitGeneration(existing);
+        try {
+            // The generation belongs to its authenticated scope, independently of any HTTP waiter.
+            executor.execute(() -> {
+                List<Idea> result;
+                try {
+                    result = generateOnce(coding, invocation, owner, selectedModel, input, List.copyOf(selected));
+                } catch (RuntimeException | Error failure) {
+                    inFlight.remove(key, generation);
+                    generation.completeExceptionally(failure);
+                    return;
+                }
+                inFlight.remove(key, generation);
+                generation.complete(result);
+            });
+        } catch (RejectedExecutionException busy) {
+            inFlight.remove(key, generation);
+            generation.completeExceptionally(new ResponseStatusException(
+                HttpStatus.SERVICE_UNAVAILABLE, "提问建议服务繁忙，请稍后重试", busy));
+        }
+        return awaitGeneration(generation);
+    }
+
+    private List<Idea> awaitGeneration(CompletableFuture<List<Idea>> generation) {
+        try {
+            return generation.get();
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("Question idea request interrupted");
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof RuntimeException runtime) throw runtime;
+            if (failed.getCause() instanceof Error fatal) throw fatal;
+            throw new IllegalStateException(failed.getCause());
+        }
+    }
+
+    private List<Idea> generateOnce(NativeCodingTasks coding, CodingInvocationContext invocation,
+            UserAssetService.Owner owner, String model, byte[] context, List<String> selected) {
         String request = "question-ideas-" + UUID.randomUUID();
         var scope = new KernelDataScope(owner.tenant(), owner.user(), request, null, request, null, Map.of());
         return invocation.as(scope, Set.of(Action.READ, Action.SUBMIT, Action.STOP), () -> {
             try {
                 String task = coding.taskIdentity(scope, "ideas");
                 var input = assets.store(owner, UserAssetService.Kind.CONTEXT, task, scope.runId(), "idea-context",
-                    "idea-context.json", "application/json", json.writeValueAsBytes(context));
+                    "idea-context.json", "application/json", context);
                 var files = new ArrayList<String>();
                 files.add(input.id());
                 files.addAll(selected);
@@ -106,6 +186,11 @@ public class QuestionIdeaService {
     private static ResponseStatusException unavailable() {
         return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Cline 未交付通过校验的提问建议");
     }
+
+    private record AssetVersion(String id, String sha256) {}
+
+    private record GenerationKey(UserAssetService.Owner owner, String model, String contextHash,
+                                 List<AssetVersion> assets) {}
 
     public record Idea(String title, String prompt) {}
 

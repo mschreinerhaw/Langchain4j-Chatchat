@@ -43,7 +43,7 @@ public class WebSearchExecutionWorkflow extends AbstractStagedExecutionWorkflow<
             ? List.of("search", "discover_datasets", "read_dataset") : List.of("search"));
         manifest.put("selectionAuthority", "MODEL");
         if (financialSearch.isPresent()) manifest.put("searchContract", Map.of(
-            "datasetSelection", "Automatic relevance matching; may not cover all requested metrics",
+            "datasetSelection", "When financial_data_required is true, match registered datasets by relevance; coverage may be incomplete",
             "entityScope", "Queries every entity filter resolved within the existing per-dataset resolver limit",
             "rowScope", "Each dataset/entity read is bounded; returned observations are not the full retention history",
             "continuation", "Use discover_datasets or read_dataset with registered fields for a model-selected evidence scope"));
@@ -94,9 +94,19 @@ public class WebSearchExecutionWorkflow extends AbstractStagedExecutionWorkflow<
         List<String> steps = "CATALOG".equals(analysis.mode()) ? List.of("LOAD_REGISTERED_CATALOG", "ASSEMBLE_CAPABILITIES")
             : "DATASET_QUERY".equals(analysis.mode())
             ? List.of("VALIDATE_DATASET_SCOPE", "LOAD_GOVERNED_DATASET", "VERIFY_FACT_ROWS", "ASSEMBLE_EVIDENCE")
-            : List.of("ANALYZE_QUERY", "SEARCH_GOVERNED_FINANCIAL_DATA", "SEARCH_LOCAL_NEWS",
-                "SUPPLEMENT_EXTERNAL_WEB", "MERGE_AND_RANK", "VERIFY_EVIDENCE");
+            : searchSteps(input);
         return new Plan(analysis.mode(), steps);
+    }
+
+    private List<String> searchSteps(ToolInput input) {
+        var steps = new ArrayList<>(List.of("ANALYZE_QUERY"));
+        if (financialDataRequested(input) && financialSearch.isPresent()) steps.add("SEARCH_GOVERNED_FINANCIAL_DATA");
+        steps.addAll(List.of("SEARCH_LOCAL_NEWS", "SUPPLEMENT_EXTERNAL_WEB", "MERGE_AND_RANK", "VERIFY_EVIDENCE"));
+        return steps;
+    }
+
+    private boolean financialDataRequested(ToolInput input) {
+        return Boolean.TRUE.equals(input.getParameter("financial_data_required"));
     }
 
     @Override
@@ -175,19 +185,17 @@ public class WebSearchExecutionWorkflow extends AbstractStagedExecutionWorkflow<
         if (query.isBlank()) return ToolOutput.failure("query parameter is required when dataset is absent");
         String discoveryId = UUID.randomUUID().toString();
         int limit = bounded(input.getParameterAsNumber("num_results"), 10, 1, 50);
-        int financialDatasetLimit = bounded(
-            input.getParameterAsNumber("financial_dataset_limit"), 2, 1, 3);
-        int financialCandidateLimit = Math.min(6,
-            Math.max(financialDatasetLimit, financialDatasetLimit * 2));
+        boolean financialDataRequired = financialDataRequested(input);
+        boolean financialSearchEnabled = financialDataRequired && financialSearch.isPresent();
         List<String> warnings = new ArrayList<>();
-        // Local governed financial retrieval is authoritative and must finish before
-        // the news runtime is allowed to consider supplemental internet recall.
-        InternalFinancialDataSearchExecutor.SearchResult financialSearchResult = financialSearch
-            .map(service -> service.search(input, financialCandidateLimit))
-            .orElseGet(() -> new InternalFinancialDataSearchExecutor.SearchResult(query,
-                new FinancialEnrichmentService.EnrichmentResult(
-                    query, List.of(), List.of(), List.of(), "capability_unavailable")));
-        FinancialEnrichmentService.EnrichmentResult enrichment = financialSearchResult.enrichment();
+        FinancialEnrichmentService.EnrichmentResult enrichment;
+        if (financialSearchEnabled) {
+            int datasetLimit = bounded(input.getParameterAsNumber("financial_dataset_limit"), 2, 1, 3);
+            enrichment = financialSearch.orElseThrow().search(input, datasetLimit * 2);
+        } else {
+            enrichment = new FinancialEnrichmentService.EnrichmentResult(query, List.of(), List.of(), List.of(),
+                financialDataRequired || financialSearch.isEmpty() ? "capability_unavailable" : "not_requested");
+        }
         warnings.addAll(enrichment.warnings());
         String financialAssetQuery = enrichment.assetQuery();
         List<Map<String, Object>> assets = enrichment.assets().stream()
@@ -195,6 +203,10 @@ public class WebSearchExecutionWorkflow extends AbstractStagedExecutionWorkflow<
         List<Map<String, Object>> financialData = enrichment.financialData().stream()
             .map(this::financialFactResult).toList();
         boolean requiresSecondQuery = !assets.isEmpty() && financialData.isEmpty();
+        if (financialDataRequired && financialData.isEmpty()) {
+            warnings.add("No requested local financial observations were returned"
+                + (enrichment.skippedReason() == null ? "" : " (" + enrichment.skippedReason() + ")"));
+        }
         CancellationSupport.throwIfCancelled("unified web_search");
         int financialObservationCount = financialData.stream()
             .mapToInt(item -> ((Number) item.getOrDefault("count", 0)).intValue()).sum();
@@ -202,8 +214,8 @@ public class WebSearchExecutionWorkflow extends AbstractStagedExecutionWorkflow<
         List<Map<String, Object>> news = newsResult.results();
         if (newsResult.warning() != null) warnings.add(newsResult.warning());
         CancellationSupport.throwIfCancelled("unified web_search");
-        if (news.isEmpty() && assets.isEmpty() && warnings.size() == 2) {
-            return ToolOutput.failure("Both news and market search are unavailable: " + String.join("; ", warnings));
+        if (newsResult.warning() != null && financialData.isEmpty() && assets.isEmpty()) {
+            return ToolOutput.failure("Search evidence unavailable: " + String.join("; ", warnings));
         }
 
         List<Map<String, Object>> marketResults = new ArrayList<>(financialData);
@@ -213,11 +225,13 @@ public class WebSearchExecutionWorkflow extends AbstractStagedExecutionWorkflow<
             .map(String.class::cast).filter(value -> !value.isBlank()).distinct().toList();
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("query", query);
-        data.put("financialSearchQuery", financialSearchResult.query());
-        data.put("financialSearchQueryAligned", query.equals(financialSearchResult.query()));
-        data.put("financialSearchTool", InternalFinancialDataSearchExecutor.TOOL_NAME);
-        data.put("financialSearchToolVisibility", "internal_bridge_only");
-        data.put("financialAssetQuery", financialAssetQuery);
+        if (financialSearchEnabled) {
+            data.put("financialSearchQuery", query);
+            data.put("financialSearchQueryAligned", true);
+            data.put("financialSearchTool", InternalFinancialDataSearchExecutor.TOOL_NAME);
+            data.put("financialSearchToolVisibility", "internal_bridge_only");
+            data.put("financialAssetQuery", financialAssetQuery);
+        }
         data.put("discovery_id", discoveryId);
         data.put("result_type", "unified_search_results");
         data.put("retrieval_stage", "DISCOVERY");
@@ -225,11 +239,9 @@ public class WebSearchExecutionWorkflow extends AbstractStagedExecutionWorkflow<
         data.put("requires_second_query", requiresSecondQuery);
         data.put("provider", "chatchat-unified-search");
         data.put("mode", "unified_news_and_financial_asset_discovery");
-        data.put("retrievalOrder", List.of(
-            "financial_data_search_internal",
-            "local_news_index",
-            "external_web_search_internal"
-        ));
+        data.put("retrievalOrder", financialSearchEnabled
+            ? List.of("financial_data_search_internal", "local_news_index", "external_web_search_internal")
+            : List.of("local_news_index", "external_web_search_internal"));
         data.put("externalSearchRole", "supplementary_fallback");
         data.put("count", results.size());
         data.put("newsCount", news.size());
@@ -251,14 +263,25 @@ public class WebSearchExecutionWorkflow extends AbstractStagedExecutionWorkflow<
         data.put("structuredData", financialData);
         data.put("financialAssetCount", assets.size());
         data.put("financialAssets", assets);
-        data.put("financialIndex", financialIndexGuide(assets, discoveryId));
-        boolean financialDataRequired = input.getParameterAsBoolean("financial_data_required", false);
+        if (financialSearchEnabled) data.put("financialIndex", financialIndexGuide(assets, discoveryId));
         data.put("financialDataRequired", financialDataRequired);
-        data.put("financialDataPolicy", "local_first_auto");
+        data.put("financialDataPolicy", "explicit_request");
         data.put("financialDataAutoRetrieved", !financialData.isEmpty());
-        data.put("financialDataSatisfied", !financialData.isEmpty()
-            && financialData.stream().anyMatch(item -> ((Number) item.getOrDefault("count", 0)).intValue() > 0));
-        if (enrichment.skippedReason() != null) data.put("financialEnrichmentSkippedReason", enrichment.skippedReason());
+        boolean financialDataSatisfied = financialObservationCount > 0;
+        data.put("financialDataSatisfied", financialDataSatisfied);
+        String financialGap = enrichment.skippedReason();
+        if (financialGap == null && financialDataRequired && !financialDataSatisfied) {
+            financialGap = "no_matching_observations";
+        }
+        if (financialGap != null) data.put("financialEnrichmentSkippedReason", financialGap);
+        if (financialDataRequired) {
+            Map<String, Object> analysisContext = new LinkedHashMap<>();
+            analysisContext.put("financialDataRequired", true);
+            analysisContext.put("financialDataSatisfied", financialDataSatisfied);
+            analysisContext.put("financialObservationCount", financialObservationCount);
+            if (financialGap != null) analysisContext.put("financialEnrichmentSkippedReason", financialGap);
+            data.put("analysisContext", analysisContext);
+        }
         data.put("results", results);
         data.put("reference_urls", urls);
         if (!warnings.isEmpty()) data.put("warnings", warnings);
@@ -268,9 +291,11 @@ public class WebSearchExecutionWorkflow extends AbstractStagedExecutionWorkflow<
         result.getMetadata().put("financialCandidateDatasetCount", assets.size());
         result.getMetadata().put("financialQueriedDatasetCount", financialData.size());
         result.getMetadata().put("financialDataRequired", financialDataRequired);
-        result.getMetadata().put("financialSearchQuery", financialSearchResult.query());
-        result.getMetadata().put("financialSearchQueryAligned", query.equals(financialSearchResult.query()));
-        result.getMetadata().put("financialSearchToolVisibility", "internal_bridge_only");
+        if (financialSearchEnabled) {
+            result.getMetadata().put("financialSearchQuery", query);
+            result.getMetadata().put("financialSearchQueryAligned", true);
+            result.getMetadata().put("financialSearchToolVisibility", "internal_bridge_only");
+        }
         result.getMetadata().put("financialSecondQueryRequired", requiresSecondQuery);
         return result;
     }
@@ -371,7 +396,7 @@ public class WebSearchExecutionWorkflow extends AbstractStagedExecutionWorkflow<
             "Search governed financial datasets by business meaning, discover their fields and supported scenarios, "
                 + "then explicitly select a dataset before reading authoritative observations.");
         guide.put("searchBehavior",
-            "Every web_search call searches this governed financial index and requested financial rows first. "
+            "When financial_data_required is true, web_search searches the governed financial index and requested rows first. "
                 + "The local news index follows, and external web APIs are supplemental fallback only. "
                 + "Revise the query when evidence is incomplete; an exact dataset code is optional.");
         guide.put("supportedScenarios", List.of(

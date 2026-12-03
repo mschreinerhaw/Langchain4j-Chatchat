@@ -1,5 +1,5 @@
 <template>
-  <section class="prompt-card" :class="{'prompt-compact':compact, 'prompt-simple-tools': simpleTools}" @dragover="handleDragOver" @drop="handleDrop" @keydown.esc="invalidateIdeas">
+  <section class="prompt-card" :class="{'prompt-compact':compact, 'prompt-simple-tools': simpleTools}" @dragover="handleDragOver" @drop="handleDrop" @keydown.esc="closeIdeas">
     <div v-if="showSuggestions" class="prompt-suggestions">
       <span class="prompt-suggestions-label">快捷问题</span>
       <button
@@ -209,7 +209,7 @@
       <span class="composer-keyboard-hint">Shift + Enter 换行</span>
     </div>
     <section v-if="showIdea && ideasOpen" class="composer-ideas" aria-label="提问建议" :aria-busy="ideasLoading" :data-request-state="ideasLoading ? 'pending' : ideaError ? 'failed' : 'succeeded'">
-      <header><div><strong><Lightbulb :size="17" />提问灵感</strong><p>结合当前上下文、输入与补充资料生成，选择后可继续修改。</p></div><button type="button" aria-label="关闭提问建议" @click="invalidateIdeas"><X :size="17" /></button></header>
+      <header><div><strong><Lightbulb :size="17" />提问灵感</strong><p>结合当前上下文、输入与补充资料生成，选择后可继续修改。</p></div><button type="button" aria-label="关闭提问建议" @click="closeIdeas"><X :size="17" /></button></header>
       <p v-if="ideasLoading" role="status" aria-live="polite" class="composer-idea-status"><LoaderCircle :size="18" class="composer-idea-spinner" aria-hidden="true" /><span><strong>模型思考中</strong><br />已请求模型，正在结合当前情况生成建议，请稍候…</span></p>
       <p v-else-if="!ideaError && ideas.length" role="status" class="composer-idea-status">已生成 {{ ideas.length }} 条建议</p>
       <p v-if="ideaError" class="composer-idea-error" role="alert">{{ ideaError }}</p>

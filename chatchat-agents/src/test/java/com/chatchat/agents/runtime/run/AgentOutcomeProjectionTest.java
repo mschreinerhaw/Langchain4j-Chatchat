@@ -66,6 +66,23 @@ class AgentOutcomeProjectionTest {
     }
 
     @Test
+    void partialDataDeliveryCannotBecomeFullSuccess() {
+        var metadata = Map.<String, Object>of("dataSupply",
+            Map.of("businessDataAvailable", true, "deliveryComplete", false));
+        var result = projection.project(metadata, "Analysis of the available data.");
+        assertThat(result.publicStatus()).isEqualTo("PARTIAL_SUCCESS");
+        assertThat(result.answerStatus()).isEqualTo("PARTIAL");
+    }
+
+    @Test
+    void planningClarificationRemainsInputRequired() {
+        var result = projection.project(Map.of("planningAdmissionFailed", true,
+            "executionStatus", "INPUT_REQUIRED"), "Which source should be used?");
+        assertThat(result.publicStatus()).isEqualTo("INPUT_REQUIRED");
+        assertThat(result.workflowStatus()).isEqualTo("INPUT_REQUIRED");
+    }
+
+    @Test
     void successfulRunUsesOneConsistentProjection() {
         assertThat(projection.enrich(Map.of(), "done"))
             .containsEntry("runStatus", "COMPLETED")

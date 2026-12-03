@@ -34,10 +34,6 @@ public class NativeExecutionCatalog {
     static final String CONTEXT = com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_EXECUTION_CATALOG;
     static final String DIRECT_RESULT = "native-s3:java-execution-result";
     private static final String DIRECT = "JAVA_CHECKPOINT";
-    private static final Set<String> MYSQL_SNAPSHOT_WORKFLOW = Set.of(
-        "mcp_chatchat_mcp_server_database_capability_query",
-        "mcp_chatchat_mcp_server_mysql_db_status_template_query",
-        "mcp_chatchat_mcp_server_sql_query_execute");
     static final String PHASE = "native-s3:execution-phase";
     private static final String CATALOG_MODE = "AUTHORIZED_CATALOG";
     private static final String RECEIPT_TYPE = "CODING_NATIVE_CATALOG_RESULT";
@@ -65,7 +61,7 @@ public class NativeExecutionCatalog {
         this.businessTasks = businessTasks;
     }
 
-    Map<String, Object> freeze(KernelDataScope scope, byte[] input) {
+    Map<String, Object> freeze(KernelDataScope scope, JsonNode source) {
         var business = businessTasks.findByExecutionAttemptId(scope.runId())
             .filter(task -> scopeMatches(scope, task)).orElse(null);
         if (business == null || business.getAgentId() == null || business.getAgentId().isBlank()) {
@@ -74,12 +70,6 @@ public class NativeExecutionCatalog {
         }
         var taskId = business.getTaskId();
         var agentId = business.getAgentId();
-        JsonNode source;
-        try {
-            source = json.readTree(input);
-        } catch (java.io.IOException invalid) {
-            throw new IllegalArgumentException("Invalid frozen planning input", invalid);
-        }
         var candidates = new java.util.TreeSet<String>();
         source.path("authorizedTools").forEach(tool -> {
             var name = tool.path("name").asText();
@@ -102,26 +92,18 @@ public class NativeExecutionCatalog {
         var result = new LinkedHashMap<String, Object>(Map.of("businessTaskId", taskId, "agentId", agentId,
             "tools", tools, "version", "authorized_catalog.v1"));
         var published = tools.keySet().stream().filter(name -> publicationId(registry.getToolMetadata(name)) != null).toList();
-        var configured = new java.util.ArrayList<String>();
+        var ordered = new java.util.ArrayList<String>();
         source.path("mandatoryTools").forEach(tool -> {
             String name = tool.asText();
-            if (published.contains(name) && !configured.contains(name)) configured.add(name);
+            if (published.contains(name) && !ordered.contains(name)) ordered.add(name);
         });
-        boolean requiresPublished = source.path(com.chatchat.common.tool.TemplateToolNames.REQUIRES_PUBLISHED_EXECUTION).asBoolean();
-        var ordered = configured.isEmpty() && requiresPublished ? mappedTools(source.path("query").asText(), published)
-            : List.copyOf(configured);
-        boolean reviewedMySqlSnapshot = requiresPublished && ordered.size() == 2
-            && "MYSQL_INNODB_STATUS".equals(reviewedTemplateKey(ordered.get(0)))
-            && "MYSQL_INNODB_TRX".equals(reviewedTemplateKey(ordered.get(1)));
         var workflow = source.path("workflow");
-        boolean independentWorkflow = workflow.isArray() && !workflow.isEmpty()
-            && !(reviewedMySqlSnapshot && matchesMySqlSnapshotWorkflow(workflow));
+        boolean independentWorkflow = workflow.isArray() && !workflow.isEmpty();
         boolean requiresVerification = source.path("requiresDocumentWebVerification").asBoolean();
         boolean otherMandatory = false;
         for (var tool : source.path("mandatoryTools")) {
             String name = tool.asText();
             if (ordered.contains(name) || catalogTool(registry.getToolMetadata(name))) continue;
-            if (reviewedMySqlSnapshot && MYSQL_SNAPSHOT_WORKFLOW.contains(name)) continue;
             otherMandatory = true;
             log.info("Java template execution blocked by an independent required tool: {}", name);
         }
@@ -132,44 +114,9 @@ public class NativeExecutionCatalog {
             if (ordered.size() > Math.min(maxSteps, maxCalls)) throw new PublishedExecutionUnavailable();
             result.put("orderedTools", List.copyOf(ordered));
         }
-        log.info("Native execution catalog frozen runId={} authorizedToolCount={} reviewedReleaseCount={} mappedCallCount={} explicitWorkflow={}",
+        log.info("Native execution catalog frozen runId={} authorizedToolCount={} reviewedReleaseCount={} configuredCallCount={} explicitWorkflow={}",
             scope.runId(), tools.size(), published.size(), ordered.size(), independentWorkflow);
         return result;
-    }
-
-    private static boolean matchesMySqlSnapshotWorkflow(JsonNode workflow) {
-        var tools = new java.util.HashSet<String>();
-        for (var node : workflow) {
-            if (!MYSQL_SNAPSHOT_WORKFLOW.contains(node.path("tool").asText())) return false;
-            tools.add(node.path("tool").asText());
-            for (var predecessor : node.path("dependsOnTools"))
-                if (!MYSQL_SNAPSHOT_WORKFLOW.contains(predecessor.asText())) return false;
-        }
-        return tools.contains("mcp_chatchat_mcp_server_sql_query_execute");
-    }
-
-    private List<String> mappedTools(String query, List<String> published) {
-        String intent = query.toLowerCase(java.util.Locale.ROOT);
-        boolean docker = intent.contains("docker");
-        boolean innodb = intent.contains("innodb") || intent.contains("mysql")
-            && (intent.contains("transaction") || intent.contains("\u4e8b\u52a1"));
-        List<String> keys = docker == innodb ? List.of() : docker ? List.of("CHECK_DOCKER_PS_ALL")
-            : List.of("MYSQL_INNODB_STATUS", "MYSQL_INNODB_TRX");
-        if (keys.isEmpty()) return published.size() == 1 && !docker ? published : List.of();
-        var ordered = new java.util.ArrayList<String>();
-        for (String key : keys) {
-            var matches = published.stream().filter(tool -> key.equals(reviewedTemplateKey(tool))).toList();
-            if (matches.size() != 1) return List.of();
-            ordered.add(matches.get(0));
-        }
-        return ordered;
-    }
-
-    private String reviewedTemplateKey(String tool) {
-        String key = Objects.toString(TemplateWorkflowMetadata.publisher(registry.getToolMetadata(tool))
-            .get("reviewedTemplateKey"), "");
-        int separator = key.indexOf(':');
-        return separator < 0 ? key : key.substring(separator + 1);
     }
 
     void requirePublishedExecution(JsonNode input, Map<String, Object> catalog) {
@@ -183,7 +130,22 @@ public class NativeExecutionCatalog {
         tools.forEach((name, revision) -> {
             if (name instanceof String tool && publicationId(registry.getToolMetadata(tool)) != null) executable.add(tool);
         });
-        if (!catalog.containsKey("orderedTools") || executable.isEmpty() || !executable.containsAll(required)) throw new PublishedExecutionUnavailable();
+        String version = input.path("contractVersion").asText();
+        if (com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT.equals(version)
+                || com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.LEGACY_INTERPRETATION_CONTRACT.equals(version)) {
+            var configured = new java.util.HashSet<String>();
+            input.path("mandatoryTools").forEach(tool -> configured.add(tool.asText()));
+            input.path("workflow").forEach(node -> {
+                if (node.path("required").asBoolean(true)) {
+                    configured.add(node.path("tool").asText(node.path("toolName").asText()));
+                }
+            });
+            if (configured.stream().noneMatch(executable::contains) || !executable.containsAll(required)) {
+                throw new PublishedExecutionUnavailable();
+            }
+        } else if (!catalog.containsKey("orderedTools") || executable.isEmpty() || !executable.containsAll(required)) {
+            throw new PublishedExecutionUnavailable();
+        }
     }
 
     static final class PublishedExecutionUnavailable extends IllegalStateException { }
@@ -193,72 +155,37 @@ public class NativeExecutionCatalog {
             && catalog.get("orderedTools") instanceof List<?> ordered && !ordered.isEmpty();
     }
 
-    byte[] planningInput(JsonNode source, Map<String, Object> catalog) {
-        var result = json.createObjectNode();
-        for (String name : List.of("query", "systemPrompt", "observations"))
-            if (source.has(name)) result.set(name, source.get(name));
-        var configured = result.putArray("configured_calls");
-        json.valueToTree(catalog.get("orderedTools")).forEach(value -> {
-            String tool = value.asText();
-            var metadata = registry.getToolMetadata(tool);
-            var entry = configured.addObject().put("template_id", tool).put("description", metadata.getDescription());
-            var schema = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(metadata.getMetadata().get("inputSchema"));
-            if (schema.get("properties") instanceof com.fasterxml.jackson.databind.node.ObjectNode properties)
-                for (String reserved : List.of(EXPECTED_RELEASE, "tenantId", "userId", "agentId")) properties.remove(reserved);
-            if (schema.get("required") instanceof com.fasterxml.jackson.databind.node.ArrayNode required) {
-                for (int i = required.size() - 1; i >= 0; i--)
-                    if (List.of(EXPECTED_RELEASE, "tenantId", "userId", "agentId").contains(required.get(i).asText()))
-                        required.remove(i);
-            }
-            entry.set("parameters_schema", schema);
-        });
-        result.put("schema", "user_intent and analysis_requirement: nonempty strings. tool_calls: one object per "
-            + "configured call, in that order, with template_id and parameters. required_data: array of nonempty field names.");
-        return NativeInterpretationPlanEnhancement.readableContext(result.toString())
-            .getBytes(java.nio.charset.StandardCharsets.UTF_8);
-    }
-
     void validateExplanation(CodingTaskContract task, JsonNode plan) {
         var catalog = json.valueToTree(task.runtimeContext().get(CONTEXT));
-        if (!plan.isObject() || plan.size() != 4 || !nonblank(plan.path("user_intent"))
-                || !nonblank(plan.path("analysis_requirement")) || !plan.path("required_data").isArray()
-                || plan.path("required_data").isEmpty() || !plan.path("tool_calls").isArray())
-            throw new IllegalArgumentException("EXPLANATION_PLAN_REQUIRES_FOUR_FIELDS");
-        plan.path("required_data").forEach(field -> {
-            if (!nonblank(field)) throw new IllegalArgumentException("INVALID_REQUIRED_DATA_FIELD");
-        });
+        if (!plan.isObject() || !plan.path("tool_calls").isArray()) {
+            throw new IllegalArgumentException("DATA_REQUESTS_REQUIRED");
+        }
         var calls = plan.path("tool_calls");
         var tools = catalog.path("orderedTools");
         if (calls.size() != tools.size()) throw new IllegalArgumentException("CONFIGURED_TEMPLATE_CALLS_REQUIRED");
-        var missingParameters = new java.util.LinkedHashSet<String>();
         for (int i = 0; i < tools.size(); i++) {
             var call = calls.get(i);
             String name = tools.get(i).asText();
-            if (!call.isObject() || call.size() != (call.has("purpose") ? 3 : 2)
-                    || !tools.get(i).equals(call.path("template_id"))
-                    || !call.path("parameters").isObject() || call.has("purpose") && !nonblank(call.path("purpose")))
+            if (!call.isObject() || !tools.get(i).equals(call.path("template_id"))
+                    || !call.path("parameters").isObject())
                 throw new IllegalArgumentException("INVALID_CONFIGURED_TEMPLATE_CALL_AT_" + i);
             if (!allowedRevision(task, catalog, name) || publicationId(registry.getToolMetadata(name)) == null)
                 throw new IllegalArgumentException("TEMPLATE_NOT_AUTHORIZED_AT_" + i);
-            var values = call.path("parameters");
-            var schema = json.valueToTree(registry.getToolMetadata(name).getMetadata().get("inputSchema"));
-            var missing = new java.util.ArrayList<String>();
-            schema.path("required").forEach(field -> {
-                String parameter = field.asText();
-                if (parameter.matches("[A-Za-z0-9_.-]{1,80}") && !Set.of("tenantId", "userId", "agentId", EXPECTED_RELEASE).contains(parameter)
-                        && !values.hasNonNull(parameter) && !schema.path("properties").path(parameter).has("default"))
-                    missing.add(parameter);
-            });
-            missingParameters.addAll(missing);
-            if (missing.isEmpty() && !validParameters(task, catalog, name, values))
-                throw new IllegalArgumentException("MISSING_OR_INVALID_TEMPLATE_PARAMETERS_AT_" + i);
         }
-        if (!missingParameters.isEmpty())
-            throw new IllegalArgumentException("TEMPLATE_PARAMETERS_REQUIRED: " + String.join(", ", missingParameters));
     }
 
-    private static boolean nonblank(JsonNode value) {
-        return value.isTextual() && !value.asText().isBlank();
+    private List<String> missingParameters(String tool, JsonNode values) {
+        var schema = json.valueToTree(registry.getToolMetadata(tool).getMetadata().get("inputSchema"));
+        var missing = new java.util.ArrayList<String>();
+        schema.path("required").forEach(field -> {
+            String name = field.asText();
+            if (name.matches("[A-Za-z0-9_.-]{1,80}")
+                    && !Set.of("tenantId", "userId", "agentId", EXPECTED_RELEASE).contains(name)
+                    && !values.hasNonNull(name) && !schema.path("properties").path(name).has("default")) {
+                missing.add(name);
+            }
+        });
+        return List.copyOf(missing);
     }
 
     private JsonNode checkpointPlan(CodingTaskContract task, JsonNode checkpoint) {
@@ -304,17 +231,32 @@ public class NativeExecutionCatalog {
         requireActiveDirectTask(task, catalog);
         var plan = checkpointPlan(task, checkpoint);
         var receipts = new java.util.ArrayList<Map<String, Object>>();
+        boolean awaitingReceipt = false;
         for (int i = 0; i < plan.path("tool_calls").size(); i++) {
             var request = directRequest(task, checkpoint, plan, i);
-            var completed = temporalDispatch == null ? Optional.of(executeLocal(task, request, current))
-                : temporalDispatch.pollDirect(task, request);
-            if (completed.isEmpty()) return null;
-            var response = completed.get();
+            var input = request.at("/arguments/input");
+            String tool = input.path("tool").asText();
+            var parameters = input.path("parameters");
+            var missing = missingParameters(tool, parameters);
+            Map<String, Object> response;
+            if (!missing.isEmpty()) {
+                response = result("TEMPLATE_PARAMETERS_REQUIRED", Map.of("missingParameters", missing), true);
+            } else if (!validParameters(task, catalog, tool, parameters)) {
+                response = result("INVALID_TEMPLATE_PARAMETERS", Map.of(), true);
+            } else {
+                var completed = temporalDispatch == null ? Optional.of(executeLocal(task, request, current))
+                    : temporalDispatch.pollDirect(task, request);
+                if (completed.isEmpty()) {
+                    awaitingReceipt = true;
+                    continue;
+                }
+                response = completed.get();
+            }
             receipts.add(Map.of("invocationId", request.at("/identity/receiptId").asText(),
-                "template", request.at("/arguments/input/tool").asText(),
-                "releaseId", request.at("/arguments/input/releaseId").asText(),
+                "template", tool, "releaseId", input.path("releaseId").asText(),
                 "response", response.get("structuredContent")));
         }
+        if (awaitingReceipt) return null;
         return Map.of("businessTaskId", catalog.path("businessTaskId").asText(),
             "checkpointSha256", checkpoint.at("/receipt/sha256").asText(), "receipts", receipts);
     }

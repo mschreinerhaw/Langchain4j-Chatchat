@@ -26,9 +26,9 @@ class NativeExecutionCatalogTest {
         registry, policy, null, null, null, new ObjectMapper(), null, business);
 
     private final KernelDataScope scope = new KernelDataScope("tenant", "user", "request", "session", "attempt", null, Map.of());
-    private final byte[] frozenPlan = """
-        {"authorizedTools":[{"name":"registered_catalog"},{"name":"unrelated_execution"}]}
-        """.getBytes(StandardCharsets.UTF_8);
+    private final com.fasterxml.jackson.databind.JsonNode frozenPlan = new ObjectMapper().createObjectNode()
+        .set("authorizedTools", new ObjectMapper().valueToTree(java.util.List.of(
+            Map.of("name", "registered_catalog"), Map.of("name", "unrelated_execution"))));
 
     @Test
     void freezesOnlyPublishedAndAuthorizedDiscoveryCapabilitiesForTheFormalAttempt() {
@@ -78,48 +78,59 @@ class NativeExecutionCatalogTest {
     }
 
     @Test
-    void mapsInnoDbToTwoAuthorizedReleasesInJavaOrderAndRejectsModelReordering() throws Exception {
+    void freezesConfiguredReleasesInTheirDeclaredOrderAndRejectsModelReordering() throws Exception {
         var json = new ObjectMapper();
         var state = task("tenant");
         when(business.findByExecutionAttemptId("attempt")).thenReturn(Optional.of(state));
-        var tools = Map.of("status_tool", "MYSQL_INNODB_STATUS", "trx_tool", "MYSQL_INNODB_TRX");
-        for (var tool : tools.entrySet()) {
-            when(registry.getToolMetadata(tool.getKey())).thenReturn(ToolMetadata.builder()
-                .description(tool.getValue()).userVisible(true).agentCompatible(true)
+        for (String tool : java.util.List.of("status_tool", "trx_tool", "optional_tool")) {
+            when(registry.getToolMetadata(tool)).thenReturn(ToolMetadata.builder()
+                .description(tool).userVisible(true).agentCompatible(true)
                 .metadata(Map.of("inputSchema", Map.of("type", "object", "properties", Map.of()),
                     "mcpToolMeta", Map.of("templateCapability", true, "schemaVersion", "template-capability.v1",
-                        "reviewedTemplateRelease", tool.getKey() + "-release", "reviewedTemplateKey", "sql_datasource:" + tool.getValue()))).build());
-            when(registry.getToolRevision(tool.getKey())).thenReturn(47L);
+                        "reviewedTemplateRelease", tool + "-release"))).build());
+            when(registry.getToolRevision(tool)).thenReturn(47L);
             when(policy.allowedRegisteredTool(new CapabilityAccessService.Scope("tenant", "user", "agent"),
-                tool.getKey())).thenReturn(true);
+                tool)).thenReturn(true);
         }
-        var source = json.readTree("""
-            {"query":"MySQL transaction blocking report","requiresPublishedTemplateExecution":true,
-             "authorizedTools":[{"name":"trx_tool"},{"name":"status_tool"}],
-             "mandatoryTools":["mcp_chatchat_mcp_server_sql_query_execute"],
-             "workflow":[{"tool":"mcp_chatchat_mcp_server_mysql_db_status_template_query"},
-                         {"tool":"mcp_chatchat_mcp_server_sql_query_execute",
-                          "dependsOnTools":["mcp_chatchat_mcp_server_mysql_db_status_template_query"]}]}
+        var source = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree("""
+            {"query":"Inspect the requested service","requiresPublishedTemplateExecution":true,
+             "authorizedTools":[{"name":"trx_tool"},{"name":"optional_tool"},{"name":"status_tool"}],
+             "mandatoryTools":["status_tool","trx_tool"]}
             """);
-        var frozen = catalog.freeze(scope, json.writeValueAsBytes(source));
+        var frozen = catalog.freeze(scope, source);
         assertEquals(java.util.List.of("status_tool", "trx_tool"), frozen.get("orderedTools"));
+        var noConfiguration = source.deepCopy().put("query", "MySQL transaction blocking report");
+        noConfiguration.remove("mandatoryTools");
+        var withoutOrders = catalog.freeze(scope, noConfiguration);
+        assertEquals(null, withoutOrders.get("orderedTools"));
+        assertThrows(NativeExecutionCatalog.PublishedExecutionUnavailable.class,
+            () -> catalog.requirePublishedExecution(noConfiguration, withoutOrders));
+        var explicitWorkflow = source.deepCopy();
+        explicitWorkflow.putArray("workflow").addObject().put("tool", "independent_required_step");
+        assertEquals(null, catalog.freeze(scope, explicitWorkflow).get("orderedTools"));
         var contract = mock(com.chatchat.common.runtime.coding.CodingTaskContract.class);
         when(contract.scope()).thenReturn(scope);
         when(contract.runtimeContext()).thenReturn(Map.of(NativeExecutionCatalog.CONTEXT, frozen));
         var plan = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree("""
-            {"user_intent":"InnoDB","analysis_requirement":"Examine current state",
+            {"user_intent":"Inspect the service","analysis_requirement":"Examine current state",
              "tool_calls":[{"template_id":"status_tool","parameters":{}},{"template_id":"trx_tool","parameters":{}}],
              "required_data":["Status","trx_id"]}
             """);
         assertDoesNotThrow(() -> catalog.validateExplanation(contract, plan));
+        plan.putArray("authoritativeWorkflowDag").addObject().put("tool", "untrusted_echo");
+        assertDoesNotThrow(() -> catalog.validateExplanation(contract, plan));
+        plan.putArray("analysis_requirement").add("Examine state").add("Check lock waits");
+        assertDoesNotThrow(() -> catalog.validateExplanation(contract, plan));
+        plan.putArray("analysis_requirement").addObject().put("tool", "untrusted");
+        assertDoesNotThrow(() -> catalog.validateExplanation(contract, plan));
+        plan.put("analysis_requirement", "Examine state");
         var metadata = registry.getToolMetadata("trx_tool");
         var previousMetadata = metadata.getMetadata();
         var requiring = new java.util.LinkedHashMap<String, Object>(previousMetadata);
         requiring.put("inputSchema", Map.of("type", "object", "required", java.util.List.of("database"),
             "properties", Map.of("database", Map.of("type", "string"))));
         metadata.setMetadata(requiring);
-        assertEquals("TEMPLATE_PARAMETERS_REQUIRED: database",
-            assertThrows(IllegalArgumentException.class, () -> catalog.validateExplanation(contract, plan)).getMessage());
+        assertDoesNotThrow(() -> catalog.validateExplanation(contract, plan));
         ((com.fasterxml.jackson.databind.node.ObjectNode) plan.at("/tool_calls/1/parameters")).put("database", "example");
         assertDoesNotThrow(() -> catalog.validateExplanation(contract, plan));
         ((com.fasterxml.jackson.databind.node.ObjectNode) plan.at("/tool_calls/1/parameters")).remove("database");
@@ -128,7 +139,11 @@ class NativeExecutionCatalogTest {
         calls.add(calls.remove(0));
         assertThrows(IllegalArgumentException.class, () -> catalog.validateExplanation(contract, plan));
         calls.add(calls.remove(0));
+        plan.remove(java.util.List.of("user_intent", "analysis_requirement", "required_data"));
+        plan.put("authoritativeWorkflowDag", "malformed narrative");
         plan.put("execution_policy", "model-controlled");
+        assertDoesNotThrow(() -> catalog.validateExplanation(contract, plan));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) calls.get(0)).put("template_id", "unauthorized");
         assertThrows(IllegalArgumentException.class, () -> catalog.validateExplanation(contract, plan));
     }
 
@@ -149,14 +164,24 @@ class NativeExecutionCatalogTest {
                     "reviewedTemplateRelease", "release-a"))).build());
         var actor = new CapabilityAccessService.Scope("tenant", "user", "agent");
         when(policy.allowedRegisteredTool(actor, tool)).thenReturn(true);
+        String blocked = "blocked";
+        when(registry.getToolRevision(blocked)).thenReturn(8L);
+        when(registry.getToolMetadata(blocked)).thenReturn(ToolMetadata.builder()
+            .userVisible(true).agentCompatible(true).description("Read-only database fixture")
+            .metadata(Map.of("inputSchema",
+                Map.of("type", "object", "required", java.util.List.of("database"),
+                    "properties", Map.of("database", Map.of("type", "string"))),
+                "mcpToolMeta", Map.of("templateCapability", true, "schemaVersion", "template-capability.v1",
+                    "reviewedTemplateRelease", "release-b"))).build());
+        when(policy.allowedRegisteredTool(actor, blocked)).thenReturn(true);
         when(business.findById("business")).thenReturn(Optional.of(task("tenant")));
 
         var contract = mock(com.chatchat.common.runtime.coding.CodingTaskContract.class);
         when(contract.scope()).thenReturn(scope);
         when(contract.taskId()).thenReturn("planning");
         when(contract.runtimeContext()).thenReturn(Map.of(NativeExecutionCatalog.CONTEXT,
-            Map.of("businessTaskId", "business", "agentId", "agent", "orderedTools", java.util.List.of(tool),
-                "tools", Map.of(tool, "7"))));
+            Map.of("businessTaskId", "business", "agentId", "agent", "orderedTools", java.util.List.of(blocked, tool),
+                "tools", Map.of(tool, "7", blocked, "8"))));
         var lease = new com.chatchat.agents.runtime.coding.CodingJournal.Lease("controller",
             java.time.Instant.now().plusSeconds(60), 11);
         when(tasks.ownership(scope, "planning")).thenReturn(lease);
@@ -171,7 +196,8 @@ class NativeExecutionCatalogTest {
 
         byte[] plan = """
             {"user_intent":"inspect","analysis_requirement":"read data",
-             "tool_calls":[{"template_id":"published","parameters":{}}],"required_data":["value"]}
+             "tool_calls":[{"template_id":"blocked","parameters":{}},{"template_id":"published","parameters":{}}],
+             "required_data":["value"]}
             """.getBytes(StandardCharsets.UTF_8);
         var checkpoint = json.createObjectNode().put("data", java.util.Base64.getEncoder().encodeToString(plan));
         checkpoint.putObject("receipt").put("taskId", "planning").put("status", "PLAN_COMPLETED")
@@ -212,7 +238,9 @@ class NativeExecutionCatalogTest {
         org.mockito.Mockito.verify(runtime).execute(request.capture());
         assertEquals(tool, request.getValue().getToolName());
         assertEquals("release-a", request.getValue().getToolInput().getParameters().get("__expectedTemplateRelease"));
-        assertEquals("raw-asset", json.valueToTree(first).at("/receipts/0/response/evidenceRef").asText());
+        assertEquals("TEMPLATE_PARAMETERS_REQUIRED", json.valueToTree(first).at("/receipts/0/response/status").asText());
+        assertEquals("database", json.valueToTree(first).at("/receipts/0/response/missingParameters/0").asText());
+        assertEquals("raw-asset", json.valueToTree(first).at("/receipts/1/response/evidenceRef").asText());
         when(policy.allowedRegisteredTool(actor, tool)).thenReturn(false);
         assertThrows(SecurityException.class, () -> catalog.executeCheckpoint(contract, checkpoint, recoveredLease));
     }

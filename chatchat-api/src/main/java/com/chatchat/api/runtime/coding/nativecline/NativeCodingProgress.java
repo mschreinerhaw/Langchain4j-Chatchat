@@ -2,11 +2,31 @@ package com.chatchat.api.runtime.coding.nativecline;
 
 import com.chatchat.common.runtime.coding.CodingExecutionEvent;
 import java.util.*;
+import java.util.function.Consumer;
 
 /** Read projection of committed Native receipts for the existing parent task
  * progress stream. Never publishes grants, tool arguments, source or stdout. */
 public final class NativeCodingProgress {
+    private static final Set<String> PLANNING_MILESTONES = Set.of("MODEL_REQUEST_STARTED",
+        "MODEL_REQUEST_COMPLETED", "TOOL_STARTED", "FILE_CHANGED", "NODE_STRUCTURE_CHECK",
+        "ARTIFACT_SEALED", "ARTIFACT_UPLOADED");
+    private static final Set<String> PLANNING_READS = Set.of("read_files", "search_codebase");
     private NativeCodingProgress(){}
+
+    static Consumer<Map<String, Object>> planning(String node, Consumer<Map<String, Object>> progress) {
+        return trace -> {
+            if (!(trace.get("payload") instanceof Map<?, ?> receipt)) return;
+            String type = Objects.toString(receipt.get("normalizedType"), "");
+            String stage = Objects.toString(receipt.get("stage"), "");
+            boolean recovery = type.isEmpty() && "RECOVERY_RECONCILED".equals(trace.get("codingEventType"))
+                && Set.of("WAITING_MODEL", "RECOVERING_MODEL").contains(stage);
+            if (!recovery && (!PLANNING_MILESTONES.contains(type)
+                    || "TOOL_STARTED".equals(type) && !PLANNING_READS.contains(Objects.toString(receipt.get("tool"), "")))) return;
+            var scoped = new LinkedHashMap<>(trace);
+            scoped.put("nodeType", node);
+            progress.accept(Collections.unmodifiableMap(scoped));
+        };
+    }
     /** Same journal envelope consumed by chat and exploration, including snapshots after refresh. */
     public static Map<String,Object> eventView(CodingExecutionEvent event){
         return Map.of("eventId",event.eventId(),"sequence",event.sequence(),"type","RUNTIME_OBSERVATION",
@@ -15,7 +35,7 @@ public final class NativeCodingProgress {
     }
     public static Map<String,Object> trace(CodingExecutionEvent event){
         var payload=new LinkedHashMap<String,Object>();
-        for(String key:List.of("normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","operationId","tool","toolCallId","requestId","model","providerModel","status","startedAt","finishedAt","durationMs","exitCode","nativeOccurredAt","argumentSha256","resultSha256","resultBytes","errorCode")){
+        for(String key:List.of("stage","normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","operationId","tool","toolCallId","requestId","model","providerModel","status","startedAt","finishedAt","durationMs","exitCode","nativeOccurredAt","argumentSha256","resultSha256","resultBytes","errorCode")){
             Object value=event.payload().get(key);
             if(value instanceof Number||value instanceof Boolean||value instanceof String text&&text.length()<=512)payload.put(key,value);
         }
@@ -23,6 +43,11 @@ public final class NativeCodingProgress {
             for(String key:List.of("assetId","sha256","templateId","operationId","rowCount","complete","queryMs","evidenceRef","executionPath")){
                 Object value=event.payload().get(key);
                 if(value instanceof Number||value instanceof Boolean||value instanceof String text&&text.length()<=512)payload.put(key,value);
+            }
+        if("NODE_STRUCTURE_CHECK".equals(payload.get("normalizedType")))
+            for(String key:List.of("validationState","attempt","terminal")){
+                Object value=event.payload().get(key);
+                if(value instanceof Boolean||value instanceof Number||value instanceof String text&&text.length()<=128)payload.put(key,value);
             }
         var trace=new LinkedHashMap<String,Object>();
         trace.put("eventKind","CODING_TRACE");trace.put("eventId",event.eventId());trace.put("taskId",event.taskId());trace.put("runId",event.scope().runId());

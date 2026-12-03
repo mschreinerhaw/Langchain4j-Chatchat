@@ -7,6 +7,8 @@ public final class CodingRuntimeContext {
     private CodingRuntimeContext() { }
     public static final String INTERPRETATION_PLANNING = "INTERPRETATION_PLANNING";
     public static final String NATIVE_TASK_KIND = "nativeTaskKind";
+    public static final String NATIVE_BUSINESS_NODE = "nativeBusinessNode";
+    public static final String NODE_ARTIFACT_CONTRACT = "nodeArtifactContract";
     public static final String NATIVE_EXECUTION_CATALOG = "nativeExecutionCatalog";
     public static final String DATA_ANALYSIS = "DATA_ANALYSIS";
     public static final String DELIVERY_RULES = "nativeDeliveryRules";
@@ -15,6 +17,12 @@ public final class CodingRuntimeContext {
 
     public static boolean isInterpretationPlanning(Map<String,Object> context) {
         return context != null && INTERPRETATION_PLANNING.equals(context.get(NATIVE_TASK_KIND));
+    }
+
+    public static String businessNode(Map<String,Object> context) {
+        if (isInterpretationPlanning(context)) return "INTERPRETATION";
+        if (isNativeAnalysis(context)) return DATA_ANALYSIS;
+        return context.get(NATIVE_BUSINESS_NODE) instanceof String node ? node : null;
     }
 
     public static boolean enforcesNativeModelBudget(Map<String,Object> context) {
@@ -30,7 +38,26 @@ public final class CodingRuntimeContext {
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
+        if (value.containsKey(NODE_ARTIFACT_CONTRACT)) {
+            Object contract = value.get(NODE_ARTIFACT_CONTRACT);
+            Object node = value.get(NATIVE_BUSINESS_NODE);
+            CodingProtocol.require(!value.containsKey(NATIVE_EXECUTION_CATALOG)
+                && (isInterpretationPlanning(value) && ("interpretation.v1".equals(contract) || "interpretation.v2".equals(contract))
+                    || isNativeAnalysis(value) && "data-analysis.v1".equals(contract)
+                    || "GENERIC".equals(value.get(NATIVE_TASK_KIND)) && (
+                        "PARAMETER_BINDING".equals(node) && "parameter-binding.v1".equals(contract)
+                        || "CATALOG_SELECTION".equals(node) && contract instanceof String id
+                        && Set.of("catalog-selection.v1", "asset-selection.v1", "asset-search.v1").contains(id))),
+                "Invalid node artifact contract");
+        }
+        if (value.containsKey(NATIVE_BUSINESS_NODE)) {
+            CodingProtocol.require("GENERIC".equals(value.get(NATIVE_TASK_KIND))
+                && value.get(NATIVE_BUSINESS_NODE) instanceof String node
+                && Set.of("CATALOG_SELECTION", "PARAMETER_BINDING").contains(node)
+                && !value.containsKey("publishedTemplate") && !value.containsKey("internetSearch")
+                && !value.containsKey("documentSearch"), "Invalid Native business node");
+        }
         if (value.containsKey(NATIVE_EXECUTION_CATALOG)) {
             CodingProtocol.require(isInterpretationPlanning(value)
                 && value.get(NATIVE_EXECUTION_CATALOG) instanceof Map<?, ?> catalog

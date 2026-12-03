@@ -6,6 +6,83 @@ import {
   runtimeObservationPresentation, businessEventPresentation, businessTaskProgress, executionWorkbench, userEventTimeline, taskTimelineRows
 } from "./runtimeObservationPresentation.js";
 
+it('shows system workflow and report progress from the compacted task stream before completion', () => {
+  const event = (sequence, metadata) => ({
+    sequence, type:'RUNTIME_OBSERVATION', payload:JSON.stringify({payload:{metadata}})
+  });
+  const acquisition = event(1,{eventKind:'WORKFLOW_NODE',nodeType:'DATA_ACQUISITION',eventState:'RUNNING'});
+  const analysis = event(2,{eventKind:'CODING_TASK_SUBMITTED',nodeType:'DATA_ANALYSIS',eventState:'RUNNING'});
+  const repair = event(3,{eventKind:'CODING_TRACE',workerActivity:{normalizedType:'NODE_STRUCTURE_CHECK',validationState:'FAILED'}});
+  const upload = event(4,{eventKind:'CODING_TRACE',workerActivity:{normalizedType:'ARTIFACT_UPLOADED'}});
+  const snapshot = {canonicalState:'EXECUTING'};
+  const read = event(3,{eventKind:'CODING_TRACE',nodeType:'DATA_ANALYSIS',
+    workerActivity:{normalizedType:'TOOL_STARTED',tool:'read_files',toolCallId:'read-analysis'}});
+  expect(businessEventPresentation(acquisition)).toMatchObject({index:2,detail:'获取数据'});
+  expect(businessTaskProgress([acquisition,analysis],snapshot).steps[3].detail).toBe('分析任务已提交');
+  expect(businessEventPresentation(read)).toMatchObject({index:3,activity:{phase:3}});
+  expect(businessEventPresentation(repair)).toMatchObject({index:3,status:'retrying',terminal:false});
+  const progress = businessTaskProgress([acquisition,analysis,repair,upload],snapshot);
+  expect(progress.steps[4]).toMatchObject({status:'active',detail:'成果已上传，等待运行时验收'});
+  expect(progress.terminal).toBe(false);
+});
+
+it('shows knowledge query analysis during data exploration', () => {
+  const metadata = state => ({eventKind:'CLINE_DISCOVERY_SEARCH_TERMS',retrievalPurpose:'KNOWLEDGE',eventState:state,stepId:2});
+  const event = state => ({type:'RUNTIME_OBSERVATION',payload:{payload:{metadata:metadata(state)}}});
+  expect(businessEventPresentation(event('RUNNING'))).toMatchObject({index:2,status:'active',
+    detail:expect.any(String),activity:{kind:'KNOWLEDGE',state:'active'}});
+  expect(businessEventPresentation(event('COMPLETED'))).toMatchObject({index:2,status:'active',
+    detail:expect.any(String),activity:{kind:'KNOWLEDGE',state:'done'}});
+  expect(businessEventPresentation(event('FAILED'))).toMatchObject({index:2,status:'error',terminal:false});
+  expect(runtimeObservationIdentity({metadata:metadata('RUNNING')}))
+    .toBe(runtimeObservationIdentity({metadata:metadata('COMPLETED')}));
+});
+
+it('streams and replays planning milestones in the chat workbench without advancing to analysis', () => {
+  const nodeType = 'INTERPRETATION';
+  const event = (sequence, metadata) => ({
+    eventId: 'event-' + sequence, sequence, type:'RUNTIME_OBSERVATION', createTime:1000 * sequence,
+    payload:JSON.stringify({payload:{metadata:{nodeType,...metadata}}})
+  });
+  const node = (sequence, nodeType, eventState) => event(sequence, {eventKind:'WORKFLOW_NODE',nodeType,eventState});
+  const worker = (sequence, workerActivity) => event(sequence, {eventKind:'CODING_TRACE',
+    taskId:'native-planner', codingEventType:'RECOVERY_RECONCILED',workerActivity});
+  const events = [
+    node(1,nodeType,'RUNNING'),
+    worker(2,{normalizedType:'MODEL_REQUEST_STARTED'}),
+    worker(3,{stage:'WAITING_MODEL'}),
+    worker(4,{stage:'RECOVERING_MODEL'}),
+    worker(5,{normalizedType:'MODEL_REQUEST_COMPLETED'}),
+    worker(6,{normalizedType:'NODE_STRUCTURE_CHECK',validationState:'FAILED',terminal:false}),
+    worker(7,{normalizedType:'NODE_STRUCTURE_CHECK',validationState:'PASSED'}),
+    worker(8,{normalizedType:'ARTIFACT_UPLOADED'}),
+    node(9,nodeType,'COMPLETED'),
+    node(10,'CATALOG_SELECTION','RUNNING'),
+    node(11,'CATALOG_SELECTION','COMPLETED'),
+    node(12,'PARAMETER_BINDING','RUNNING'),
+    node(13,'PARAMETER_BINDING','PARTIAL'),
+    node(14,'WORKFLOW_ASSEMBLY','RUNNING'),
+    node(15,'WORKFLOW_ASSEMBLY','COMPLETED'),
+  ];
+  const task = {canonicalState:'RUNNING'};
+  const current = count => executionWorkbench(events.slice(0,count), task, 16000);
+  expect(current(1).currentActivity).toBe('正在理解需求并生成解释计划');
+  expect(current(3)).toMatchObject({status:'waiting',phaseTitle:'计划生成',currentActivity:'模型暂不可用，正在等待恢复'});
+  expect(current(6)).toMatchObject({status:'retrying',phaseTitle:'计划生成',currentActivity:'正在修复计划成果结构'});
+  expect(current(8)).toMatchObject({phaseTitle:'计划生成',currentActivity:'计划成果已上传，等待运行时验收',completedOperations:0});
+  expect(current(10)).toMatchObject({phaseTitle:'计划生成',currentActivity:'正在选择授权目录',completedOperations:1});
+  expect(current(15)).toMatchObject({phaseTitle:'计划生成',currentActivity:'工作流已组装',completedOperations:3});
+  const replay = events.map(({eventId,sequence,...event}) => ({
+    id:eventId,order:sequence,businessProgress:businessEventPresentation({...event,eventId,sequence})
+  }));
+  const view = executionWorkbench(replay,task,16000);
+  expect(view.visibleActivities.map(row=>row.sequence)).toEqual(events.map(event=>event.sequence));
+  expect(view.visibleActivities.map(row=>row.title)).toContain('已记录已知参数，仍有参数待补充');
+  expect(view.steps[1].status).toBe('done');
+  expect(view.steps[2].status).toBe('pending');
+  expect(view.visibleActivities.some(row=>row.state==='active')).toBe(false);
+});
+
 it('retains terminal event time when no operation is attached',()=>{
  const rows=userEventTimeline([{sequence:1,eventId:'failed',type:'ERROR',status:'FAILED',createTime:'2026-11-12T01:02:03Z'}]);
  expect(rows).toHaveLength(1);expect(rows[0].observedAt).toBe(Date.parse('2026-11-12T01:02:03Z'));
@@ -380,4 +457,15 @@ it("shows one business analysis row and counts each operation once across update
   expect(taskTimelineRows([question, start, modelStart, modelDone, heartbeat, tool, result])).toEqual([
     question, { ...initial[1], analysisStepCount: 2 }, result
   ]);
+});
+
+it("shows Java workflow assembly rejection in the planning timeline", () => {
+  expect(runtimeObservationPresentation({
+    metadata: {
+      eventKind: "DAG_VALIDATION",
+      eventState: "FAILED",
+      plannerGenerationMode: "CLINE_NATIVE",
+      plannerEnhancementStatus: "WORKFLOW_ASSEMBLY_REJECTED"
+    }
+  })).toEqual({ title: "工作流组装失败", toolName: "dag_validation", status: "warning" });
 });

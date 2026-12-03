@@ -218,6 +218,7 @@ final class InterpretationAnalysisSession {
 
     Phase initialData() {
         if (initialEvaluation.valid()) {
+            host.recordDataAcquisition(runtimeAttributes, metadata, "RUNNING", Map.of());
             host.recordInterpretationPlanExecutionStarted(
                     "initial", plan, runtimeAttributes, metadata);
             InterpretationPlanRuntime.ExecutionRequest executionRequest =
@@ -273,6 +274,16 @@ final class InterpretationAnalysisSession {
                 metadata,
                 firstResult);
         host.checkCancelledUnlessBatchEvidence(cancellationCheck, firstResult, metadata);
+
+        if (initialEvaluation.valid()) {
+            var executed = firstResult.steps().stream().filter(step -> step.toolExecution() != null).toList();
+            long succeeded = executed.stream().filter(InterpretationPlanRuntime.StepExecution::success).count();
+            String state = awaitsConfirmation(firstResult) ? "AWAITING_CONFIRMATION"
+                : firstResult.success() ? "COMPLETED" : succeeded > 0 ? "PARTIAL" : "FAILED";
+            host.recordDataAcquisition(runtimeAttributes, metadata, state, Map.of(
+                "executedSteps", executed.size(), "successfulSteps", succeeded,
+                "failedSteps", executed.size() - succeeded, "durationMs", firstResult.durationMs()));
+        }
 
         if (awaitsConfirmation(firstResult)) {
             metadata.put("stopReason", "confirmation_required");
@@ -373,11 +384,9 @@ final class InterpretationAnalysisSession {
                 host.synthesizeInterpretationPlanAnswer(
                         activeChatModel,
                         query,
-                        systemPrompt,
                         firstResult,
                         planAttemptResults,
                         runtimeAttributes,
-                        observations,
                         metadata,
                         cancellationCheck,
                         "initial",

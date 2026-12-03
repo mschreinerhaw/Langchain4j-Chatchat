@@ -72,8 +72,11 @@ class DeterministicReportTest(unittest.TestCase):
 
         output = self.workspace / "output" / "report"
         receipt = engine.build(self.workspace, self.description, output, pdf_renderer=printer)
-        html = (output / "report.html").read_text(encoding="utf-8")
-        self.assertEqual(inputs, [(output / "report.html").read_bytes()])
+        self.assertEqual(receipt["entry"], "report.html")
+        entry = output / receipt["entry"]
+        html = entry.read_text(encoding="utf-8")
+        self.assertEqual(inputs, [entry.read_bytes()])
+        self.assertEqual(receipt["files"][receipt["entry"]], sha256(entry.read_bytes()).hexdigest())
         self.assertEqual(receipt["files"]["report.pdf"], sha256((output / "report.pdf").read_bytes()).hexdigest())
         self.assertIn('data-theme="financial-research"', html)
         self.assertIn('class="kpis"', html)

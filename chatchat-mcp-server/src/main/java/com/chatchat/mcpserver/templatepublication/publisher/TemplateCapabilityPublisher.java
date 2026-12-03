@@ -27,11 +27,14 @@ public class TemplateCapabilityPublisher implements McpToolContributor {
             boolean reviewed = capabilities.reviewedRelease(row, snapshot);
             if (reviewed) schema.withObjectProperty("properties").putObject(TemplateToolNames.EXPECTED_RELEASE).put("type", "string");
             boolean studioSql=snapshot.path("binding").path("sqlRevisionId").isTextual();
-            // Only Studio snapshots admitted by the real read-only execution gate
-            // have this evidence. Keep controlled execution and fresh authorization;
-            // other template families retain their existing high-risk classification.
             boolean verifiedReadOnly=studioSql && "sql_query_execute".equals(snapshot.path("executor").asText())
                 && snapshot.path("sqlTest").path("success").asBoolean(false);
+            var binding=snapshot.path("binding");
+            // Published bindings are applied as top-level arguments by Java. This executor
+            // validates every SQL statement and opens its connection in read-only mode.
+            boolean reviewedReadOnlyTemplate=reviewed && !studioSql && "sql_query_execute".equals(snapshot.path("executor").asText())
+                && !binding.path("datasourceId").asText().isBlank() && !binding.has("sql")
+                && List.of("template", "templateId", "template_id").stream().anyMatch(field -> !binding.path(field).asText().isBlank());
             String description=row.getDescription() == null || row.getDescription().isBlank() ? row.getTitle() : row.getDescription();
             if(studioSql)description+="\nReturns the existing ToolOutput envelope: SQL rows are at $.data.data.rows and rowCount at $.data.data.rowCount. SQL column names are NOT top-level result fields. Preserve this actual envelope in downstream contracts.";
             List<String> resultColumns = new ArrayList<>();
@@ -52,7 +55,7 @@ public class TemplateCapabilityPublisher implements McpToolContributor {
                 catch(Exception invalid){throw new IllegalStateException("Invalid published SQL output contract",invalid);}
             var metadata=new LinkedHashMap<String,Object>(Map.of("templateCapability", true, "schemaVersion", "template-capability.v1", "toolVersion", row.getReleaseNumber() + ".0.0",
                 "visibleTenantIds", List.of(row.getTenantId()), "breakingChangeApproved", true,
-                "runtimeLevel", "controlled", "riskLevel", verifiedReadOnly?"low":"high", "operationType", "execute"));
+                "runtimeLevel", "controlled", "riskLevel", verifiedReadOnly||reviewedReadOnlyTemplate?"low":"high", "operationType", "execute"));
             if (reviewed) {
                 metadata.put("reviewedTemplateRelease", row.getId());
                 metadata.put("reviewedTemplateKey", snapshot.path("templateKey").asText());

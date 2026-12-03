@@ -82,6 +82,29 @@ it.each([false,true])('shows pending and completed request states with a spinner
  expect(host.querySelector('[role=status]').textContent).toContain('已生成 1 条建议');
  expect(host.querySelector('[aria-label="提问灵感"]').textContent).toContain('灵感');
 });
+it('reopens the same pending and completed suggestions and generates again only on refresh', async () => {
+ let finish;
+ const provider=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}))
+   .mockResolvedValueOnce({ideas:[{title:'新建议',prompt:'查看新结果'}]});
+ host=document.createElement('div');
+ app=createApp({render:()=>h(PromptComposer,{showIdea:true,ideaProvider:provider})});app.mount(host);
+ const toggle=host.querySelector('[aria-label="提问灵感"]');
+ toggle.click();await settleIdeas();
+ host.querySelector('[aria-label="关闭提问建议"]').click();await settleIdeas();
+ expect(host.querySelector('.composer-ideas')).toBeNull();
+ expect(provider.mock.calls[0][0].signal.aborted).toBe(false);
+ toggle.click();await settleIdeas();
+ expect(provider).toHaveBeenCalledTimes(1);
+ expect(host.querySelector('.composer-ideas').dataset.requestState).toBe('pending');
+ toggle.click();await settleIdeas();
+ finish({ideas:[{title:'初次建议',prompt:'查看初次结果'}]});await settleIdeas();
+ toggle.click();await settleIdeas();
+ expect(host.querySelector('.composer-idea-option').textContent).toContain('初次建议');
+ expect(provider).toHaveBeenCalledTimes(1);
+ host.querySelector('.composer-idea-refresh').click();await settleIdeas();
+ expect(provider).toHaveBeenCalledTimes(2);
+ expect(host.querySelector('.composer-idea-option').textContent).toContain('新建议');
+});
 it('can append a model question to long pasted chat material without discarding the original',async()=>{
  const original='补充日志\n'+('09:30 华东区登录超时\n'.repeat(700));
  host=document.createElement('div');app=createApp({render:()=>h(PromptComposer,{showIdea:true,modelValue:original,maxLength:200000,ideaProvider:async()=>({ideas:[{title:'确认范围',prompt:'请确认华东区故障的影响范围。'}]})})});app.mount(host);

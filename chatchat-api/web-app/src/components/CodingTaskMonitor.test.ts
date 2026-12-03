@@ -11,7 +11,7 @@ vi.mock('../services/codingMonitor', async importOriginal => ({
     source:'MCP_ARCHIVED_RECEIPT',startedAt:'2026-10-19T01:00:01Z',finishedAt:'2026-10-19T01:00:02Z' })),
 }));
 let app: ReturnType<typeof createApp>, host: HTMLElement;
-beforeEach(() => vi.mocked(fetchCodingInputs).mockResolvedValue({ binding: 'TASK_LATEST', snapshots: [] }));
+beforeEach(() => { vi.mocked(fetchCodingInputs).mockResolvedValue({ binding: 'TASK_LATEST', snapshots: [] }); });
 afterEach(() => { app?.unmount(); host?.remove(); vi.clearAllMocks(); });
 const task = (status = 'RUNNING') => ({ taskId: 'coding-1', attemptId: 'coding-1:fence-1', objective: 'Calculate median',
   canCancel: status === 'RUNNING', canRetry: false, allowedTools: ['python_execute'],
@@ -26,13 +26,34 @@ async function mount(expected = 'Calculate median') {
   await vi.waitFor(() => expect(host.textContent).toContain(expected));
 }
 describe('Coding task monitor page', () => {
+  it('shows workflow node progress and distinguishes a parked node from a failed task', async () => {
+    const parked = { ...task(), canResume: true, sessionId: 'old-session',
+      modelWait: { reason: 'MODEL_ACCOUNT_UNAVAILABLE', waitingSince: '2026-10-19T01:00:02Z' } };
+    vi.mocked(fetchCodingTasks).mockResolvedValue({ tasks: [parked], workflowNodes: [
+      { nodeType: 'INTERPRETATION', status: 'COMPLETED', durationMs: 43, taskIds: [] },
+      { nodeType: 'CATALOG_SELECTION', status: 'WAITING_MODEL', taskIds: ['coding-1'] },
+      { nodeType: 'DATA_ACQUISITION', status: 'NOT_STARTED', taskIds: [] },
+    ] });
+    vi.mocked(fetchCodingEvents).mockResolvedValue({ events: [], nextSequence: 0, hasMore: false });
+    await mount();
+    const workflow = host.querySelector('[data-testid="workflow-nodes"]')?.textContent;
+    expect(workflow).toContain('解释计划');
+    expect(workflow).toContain('等待模型恢复');
+    expect(workflow).toContain('old-session');
+    expect(workflow).toContain('尚未开始');
+    expect(host.textContent).toContain('MODEL_ACCOUNT_UNAVAILABLE');
+    expect(host.textContent).toContain('恢复模型任务');
+  });
   it('shows real operational tasks for restricted content without requesting private details', async () => {
     vi.mocked(fetchCodingStatus).mockResolvedValue({runId:'run',detailOwner:false,tasks:[{taskId:'actual-task',status:'PARTIAL',createdAt:'2026-10-19T01:00:00Z',updatedAt:'2026-10-19T01:00:01Z',cancellationRequested:false,lastEventSequence:43,consumed:{modelCalls:7,modelTokens:123,toolCalls:9,codeExecutions:0}}]});
     host=document.createElement('div');document.body.appendChild(host);app=createApp(CodingTaskMonitor,{runId:'run',metadataOnly:true});app.mount(host);await nextTick();
     const details=host.querySelector('details')!;details.open=true;details.dispatchEvent(new Event('toggle'));
     await vi.waitFor(()=>expect(host.textContent).toContain('actual-task'));
     expect(host.textContent).toContain('1 个委派任务');expect(host.textContent).toContain('PARTIAL');expect(host.textContent).toContain('模型调用：7');
-    expect(host.textContent).not.toContain('暂无 Coding 委派记录');expect(fetchCodingTasks).not.toHaveBeenCalled();expect(fetchCodingEvents).not.toHaveBeenCalled();expect(fetchCodingInputs).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain('暂无 Coding 委派记录');
+    expect(fetchCodingTasks).not.toHaveBeenCalled();
+    expect(fetchCodingEvents).not.toHaveBeenCalled();
+    expect(fetchCodingInputs).not.toHaveBeenCalled();
   });
   it('does not convert denied requests to zero tasks and clears previously loaded source content', async () => {
     const privateTask=task('COMPLETED');privateTask.objective='PRIVATE_SOURCE_MUST_CLEAR';

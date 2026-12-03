@@ -7,10 +7,13 @@ import com.chatchat.agents.orchestration.planning.validation.AgentPlanBudgetPoli
 import com.chatchat.agents.orchestration.planning.model.AgentDecision;
 import com.chatchat.agents.orchestration.planning.selection.AgentPlanCandidateScorer;
 import com.chatchat.agents.orchestration.planning.model.PlannerValidationContext;
+import com.chatchat.agents.orchestration.retrieval.ClineSearchInput;
+import com.chatchat.agents.runtime.context.AgentRoleAnalysisContext;
 import com.chatchat.agents.runtime.plan.AgentWorkflowApprovalPolicy;
 import com.chatchat.agents.orchestration.planning.generation.InterpretationPlanPayloadNormalizer;
 import com.chatchat.agents.orchestration.protocol.PlannerEnvelopeDto;
 import com.chatchat.agents.orchestration.protocol.PlannerEnvelopeParser;
+import com.chatchat.agents.orchestration.tool.AgentToolNameResolver;
 import com.chatchat.agents.tool.RegistryMcpCapabilityHierarchy;
 
 import com.chatchat.agents.assessment.RuntimeAnswerCandidate;
@@ -24,6 +27,7 @@ import com.chatchat.agents.runtime.plan.InterpretationExecutionProtocol;
 import com.chatchat.agents.runtime.plan.InterpretationPlanOptimizer;
 import com.chatchat.agents.runtime.plan.InterpretationPlanValidator;
 import com.chatchat.agents.tool.ToolRegistry;
+import com.chatchat.common.tool.ToolDataType;
 import com.chatchat.common.tool.ToolMetadata;
 import com.chatchat.common.tool.ToolWorkflowContract;
 import com.chatchat.common.tool.ToolWorkflowRole;
@@ -35,6 +39,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -44,6 +49,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Builds planner prompts and parses planner decisions.
@@ -65,6 +71,7 @@ public class AgentPlanner implements AgentPlanningPort {
     private final ToolRegistry toolRegistry;
     private final ObjectMapper objectMapper;
     private final McpCapabilityHierarchy capabilityHierarchy;
+    private final AgentToolNameResolver toolNames;
     private final InterpretationPlanPayloadNormalizer payloadNormalizer;
     private final AgentPlanCandidateScorer candidateScorer;
     private final PlannerEnvelopeParser envelopeParser;
@@ -76,6 +83,7 @@ public class AgentPlanner implements AgentPlanningPort {
         this.capabilityHierarchy = toolRegistry == null
             ? McpCapabilityHierarchy.empty()
             : new RegistryMcpCapabilityHierarchy(toolRegistry);
+        this.toolNames = new AgentToolNameResolver(capabilityHierarchy, toolRegistry);
         this.payloadNormalizer = new InterpretationPlanPayloadNormalizer(toolRegistry);
         this.candidateScorer = new AgentPlanCandidateScorer(toolRegistry);
         this.envelopeParser = new PlannerEnvelopeParser(objectMapper);
@@ -115,9 +123,17 @@ public class AgentPlanner implements AgentPlanningPort {
         if (!userManaged && context.remainingTimeMs().getAsLong() == 0)
             return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
         var input = objectMapper.createObjectNode();
-        input.put("contractVersion", "interpretation-plan-enhancement.v2");
+        input.put("contractVersion", InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT);
         input.put("query", request.query());
         input.put("systemPrompt", request.systemPrompt());
+        var agent = input.putObject("agent");
+        var role = AgentRoleAnalysisContext.fromRuntimeAttributes(request.runtimeAttributes());
+        for (String key : List.of("roleName", "businessDescription", "businessScenarios", "tags")) {
+            if (role.containsKey(key)) agent.set(key, objectMapper.valueToTree(role.get(key)));
+        }
+        if (request.runtimeAttributes().get("authorizationAgentId") instanceof String agentId) {
+            agent.put("agentId", agentId);
+        }
         input.set("observations", objectMapper.valueToTree(request.observations()));
         input.set("boundDocumentTags", objectMapper.valueToTree(request.boundDocumentTags()));
         input.set("mandatoryTools", objectMapper.valueToTree(validation.mandatoryTools()));
@@ -141,8 +157,14 @@ public class AgentPlanner implements AgentPlanningPort {
             var tool = toolRegistry == null ? null : toolRegistry.getToolMetadata(name);
             if (tool == null) continue;
             entry.put("description", tool.getDescription());
-            if (tool.getMetadata() != null && tool.getMetadata().get("inputSchema") instanceof Map<?, ?> schema) {
-                entry.set("inputSchema", objectMapper.valueToTree(schema));
+            entry.put("role", workflowRole(name).name());
+            var purpose = publishedToolPurpose(tool);
+            if (purpose != null) entry.put(ToolDataType.METADATA_KEY, purpose);
+            var assetType = com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata.assetType(tool);
+            if (assetType != null) entry.put("assetType", assetType);
+            ToolWorkflowContract.declaredProtocolFamily(tool).ifPresent(family -> entry.put("protocolFamily", family));
+            if (tool.getMetadata() != null && tool.getMetadata().get("serviceId") instanceof String service) {
+                entry.put("serviceId", service);
             }
         }
         long cap = userManaged ? -1 : budget.reserve(limits.tokens());
@@ -150,10 +172,13 @@ public class AgentPlanner implements AgentPlanningPort {
         long startedAt = System.currentTimeMillis();
         InterpretationPlanEnhancementPort.Result result = null;
         try {
-            context.progress().accept(Map.of("plannerGenerationMode", "CLINE_NATIVE"));
+            context.progress().accept(Map.of("plannerGenerationMode", "CLINE_NATIVE", "nodeType", "INTERPRETATION",
+                "eventKind", "WORKFLOW_NODE", "eventState", "RUNNING"));
             long remainingMs = userManaged ? -1 : context.remainingTimeMs().getAsLong();
-            if (remainingMs == 0)
+            if (remainingMs == 0) {
+                reportNode(context, "INTERPRETATION", "TIMED_OUT");
                 return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
+            }
             java.time.Instant deadline;
             if (userManaged) {
                 deadline = com.chatchat.common.runtime.coding.CodingTaskContract.Budget.USER_MANAGED_DEADLINE;
@@ -162,9 +187,11 @@ public class AgentPlanner implements AgentPlanningPort {
                 deadline = java.time.Instant.ofEpochMilli(startedAt).plusMillis(duration);
             }
             result = port.enhance(new InterpretationPlanEnhancementPort.Request(context.scope(), context.model(), input,
-                deadline, cap, limits, context.cancelled()));
+                deadline, cap, limits, context.cancelled(), context.progress()));
         } catch (java.util.concurrent.CancellationException stopped) {
             throw stopped;
+        } catch (SecurityException | com.chatchat.common.runtime.coding.CodingContractException denied) {
+            throw denied;
         } catch (RuntimeException unavailable) {
             log.warn("planEnhancementUnavailable runId={} errorType={}", context.scope().runId(), unavailable.getClass().getSimpleName());
         } finally {
@@ -173,18 +200,143 @@ public class AgentPlanner implements AgentPlanningPort {
         }
         if (context.cancelled().getAsBoolean()) throw new java.util.concurrent.CancellationException("Planning cancelled");
         long elapsedMs = System.currentTimeMillis() - startedAt;
-        if (result == null) return planningFailure(validation, "NATIVE_UNAVAILABLE", null, elapsedMs);
-        if (result.planJson() == null) return planningFailure(validation, result.status(), result, elapsedMs);
-        if (InterpretationPlanEnhancementPort.JAVA_EXECUTION_COMPLETED.equals(result.status())) {
+        if (result != null && result.planJson() != null
+                && InterpretationPlanEnhancementPort.JAVA_EXECUTION_COMPLETED.equals(result.status())) {
+            com.fasterxml.jackson.databind.JsonNode explanation;
+            try {
+                explanation = envelopeParser.parse(result.planJson()).planningPayload();
+            } catch (java.io.IOException invalid) {
+                throw new IllegalStateException("Unreadable verified explanation", invalid);
+            }
+            reportNode(context, "INTERPRETATION", "COMPLETED");
             var completed = new AgentDecision("analyze", null, Map.of(), null, "java_template_execution",
                 Map.of("interpretationPlanValid", true, "interpretationPlanExecutable", true,
-                    "plannerEnhancementExecutionOwner", "JAVA"), false, null);
+                    "plannerEnhancementExecutionOwner", "JAVA",
+                    "plannerEnhancementPlannedMcpCalls", (long) explanation.path("tool_calls").size(),
+                    "plannerEnhancementUserIntent", firstNonBlank(explanation.path("user_intent").textValue(), validation.query()),
+                    "plannerEnhancementAssetSearchKeywords", assetKeywords(explanation, validation.query())), false, null);
             return withEnhancementAudit(completed, "PLAN_ACCEPTED", result, elapsedMs);
         }
-        var decision = parseDecision(result.planJson(), validation, result.retainsExecutionSession());
-        if (decision == null) return planningFailure(validation, "PLAN_REJECTED", result, elapsedMs);
-        return withEnhancementAudit(decision, plannerPlanInvalid(decision) ? "PLAN_REJECTED" : "PLAN_ACCEPTED",
+        com.fasterxml.jackson.databind.JsonNode interpretation = null;
+        String interpretationFailure = result == null ? "NATIVE_UNAVAILABLE" : result.status();
+        if (result != null && result.planJson() != null) {
+            try {
+                interpretation = readInterpretation(result.planJson(), result.legacyInterpretation());
+            } catch (java.io.IOException | IllegalArgumentException invalid) {
+                interpretationFailure = "INVALID_INTERPRETATION";
+            }
+        }
+        boolean recovered = interpretation == null;
+        if (recovered) {
+            reportNode(context, "INTERPRETATION", "FAILED");
+            if (!Set.of("INVALID_INTERPRETATION", "OUTPUT_CONTRACT_VIOLATION", "CONTEXT_TOO_LARGE")
+                    .contains(Objects.toString(interpretationFailure, ""))) {
+                return planningFailure(validation, interpretationFailure, result, elapsedMs);
+            }
+            var fromQuestion = objectMapper.createObjectNode().put("user_intent", validation.query());
+            fromQuestion.putArray("required_data");
+            interpretation = fromQuestion;
+        } else {
+            context.progress().accept(Map.of("nodeType", "INTERPRETATION", "eventKind", "WORKFLOW_NODE",
+                "eventState", "COMPLETED", "taskId", Objects.toString(result.taskId(), ""),
+                "modelRequests", result.modelCalls(), "modelTokens", result.modelTokens()));
+        }
+
+        AgentDecision decision;
+        String activeNode = "WORKFLOW_ASSEMBLY";
+        try {
+            var configured = configuredCatalogTools(validation);
+            boolean configuredTemplates = configured.stream().anyMatch(this::configuredTemplateCapability);
+            boolean select = recovered ? configured.isEmpty() : !interpretation.path("required_data").isEmpty() && !configuredTemplates;
+            var candidates = !select ? List.<Map<String, Object>>of()
+                : validation.availableTools().stream().distinct().filter(name -> !configured.contains(name))
+                    .map(this::catalogTool).toList();
+            List<String> chosen = List.of();
+            if (!candidates.isEmpty()) {
+                activeNode = "CATALOG_SELECTION";
+                reportNode(context, activeNode, "RUNNING");
+                chosen = port.selectCatalogTools(context.scope(), context.model(), validation.query(), interpretation,
+                    candidates, authorizedWorkflowCatalog(validation), context.cancelled(), context.progress());
+            }
+            if (!candidates.stream().map(entry -> entry.get("templateId")).toList().containsAll(chosen)) {
+                reportNode(context, activeNode, "FAILED");
+                return planningFailure(validation, "CATALOG_SELECTION_UNAUTHORIZED", result, elapsedMs);
+            }
+            if (!candidates.isEmpty()) reportNode(context, activeNode, "COMPLETED");
+            var runtimeTools = catalogExecutionTools(validation, chosen);
+            var bindable = runtimeTools.stream().filter(tool -> workflowRole(tool) == ToolWorkflowRole.DIRECT)
+                .filter(tool -> !configuredTemplates || !configuredTemplateCapability(tool))
+                .map(this::catalogParameterDescriptor).filter(entry -> !entry.isEmpty()).toList();
+            Map<String, Map<String, Object>> parameters = Map.of();
+            if (!bindable.isEmpty()) {
+                activeNode = "PARAMETER_BINDING";
+                reportNode(context, activeNode, "RUNNING");
+                parameters = bindCatalogParameters(validation.query(), bindable, port.bindCatalogTools(context.scope(),
+                    context.model(), validation.query(), interpretation, bindable, context.cancelled(), context.progress()));
+                reportNode(context, "PARAMETER_BINDING", parameters.size() == bindable.size() ? "COMPLETED" : "PARTIAL");
+            }
+            activeNode = "WORKFLOW_ASSEMBLY";
+            reportNode(context, activeNode, "RUNNING");
+            boolean contextOnly = runtimeTools.isEmpty() && interpretation.path("required_data").isEmpty();
+            if (contextOnly && !canAnswerFromContext(request, validation, recovered)) {
+                String reason = recovered ? "INTERPRETATION_INPUT_REQUIRED" : "NO_MATCHING_AUTHORIZED_CAPABILITY";
+                decision = invalidPlannerDecision(null, reason,
+                    "No authorized Catalog capability matched the required data.", validation);
+            } else {
+                decision = assembleInterpretation(interpretation, validation, chosen, parameters);
+                if (contextOnly && !plannerPlanInvalid(decision)) {
+                    var audit = new LinkedHashMap<>(decision.executionPlan());
+                    audit.put("plannerEnhancementContextAnswer", true);
+                    decision = planWithAudit(decision, audit);
+                }
+            }
+            reportNode(context, activeNode, decision == null || plannerPlanInvalid(decision) ? "FAILED" : "COMPLETED");
+        } catch (java.util.concurrent.CancellationException stopped) {
+            throw stopped;
+        } catch (IllegalArgumentException invalid) {
+            reportNode(context, activeNode, "FAILED");
+            return planningFailure(validation, "WORKFLOW_ASSEMBLY".equals(activeNode)
+                ? "WORKFLOW_ASSEMBLY_REJECTED" : "INVALID_INTERPRETATION_OR_CATALOG", result, elapsedMs);
+        } catch (IllegalStateException unavailable) {
+            reportNode(context, activeNode, "FAILED");
+            return planningFailure(validation, "WORKFLOW_ASSEMBLY".equals(activeNode)
+                ? "WORKFLOW_ASSEMBLY_REJECTED" : "CATALOG_SELECTION_UNAVAILABLE", result, elapsedMs);
+        }
+        if (decision == null) return planningFailure(validation, "WORKFLOW_ASSEMBLY_REJECTED", result, elapsedMs);
+        if (recovered) {
+            var audit = new LinkedHashMap<>(decision.executionPlan());
+            audit.put("plannerEnhancementInterpretationFailure", interpretationFailure);
+            decision = planWithAudit(decision, audit);
+        }
+        String outcome = Set.of("NO_MATCHING_AUTHORIZED_CAPABILITY", "INTERPRETATION_INPUT_REQUIRED")
+            .contains(Objects.toString(decision.reason(), ""))
+            ? decision.reason() : plannerPlanInvalid(decision) ? "WORKFLOW_ASSEMBLY_REJECTED" : "PLAN_ACCEPTED";
+        return withEnhancementAudit(decision, outcome,
             result, elapsedMs);
+    }
+
+    private boolean canAnswerFromContext(AgentPlanningRequest request, PlannerValidationContext validation,
+                                         boolean recovered) {
+        if (validation.requireToolBeforeFinal() || validation.requireDocumentWebVerification()
+                || Boolean.TRUE.equals(request.runtimeAttributes().get(
+                    com.chatchat.common.tool.TemplateToolNames.REQUIRES_PUBLISHED_EXECUTION))) return false;
+        var declared = request.runtimeAttributes().get(com.chatchat.common.runtime.capability.ProblemAnalysisPlan.METADATA_KEY);
+        if (declared instanceof com.chatchat.common.runtime.capability.ProblemAnalysisPlan plan
+                && plan.tasks().stream().anyMatch(task -> !task.dataRequirements().isEmpty()
+                    || task.intent() == com.chatchat.common.runtime.capability.ProblemAnalysisPlan.Intent.ACTION_EXECUTION)) return false;
+        Object files = request.runtimeAttributes().get(
+            com.chatchat.agents.orchestration.analysis.governance.FileAnalysisDependencies.AUTHORIZED_FILES);
+        if (files instanceof com.chatchat.common.runtime.capability.ProblemAnalysisPlan.FileAnalysis filePlan) {
+            return filePlan.toolDataDependency()
+                != com.chatchat.common.runtime.capability.ProblemAnalysisPlan.ToolDataDependency.REQUIRED;
+        }
+        Object taskType = request.runtimeAttributes().get("taskType");
+        if ("DATA_ANALYSIS".equals(taskType)) return false;
+        return !recovered || "QA".equals(taskType) || validation.availableTools().isEmpty();
+    }
+
+    private void reportNode(AgentPlanningRequest.PlanEnhancementContext context, String type, String state) {
+        context.progress().accept(Map.of("nodeType", type, "eventKind", "WORKFLOW_NODE", "eventState", state));
     }
 
     private AgentDecision planningFailure(PlannerValidationContext validation, String status,
@@ -195,6 +347,18 @@ public class AgentPlanner implements AgentPlanningPort {
 
     PlanValidationFeedback reviewEnhancementCandidate(String candidate, com.fasterxml.jackson.databind.JsonNode context) {
         String version = context.path("contractVersion").asText();
+        boolean legacy = InterpretationPlanEnhancementPort.LEGACY_INTERPRETATION_CONTRACT.equals(version);
+        if (legacy || InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT.equals(version)) {
+            try {
+                readInterpretation(candidate, legacy);
+                return PlanValidationFeedback.passed();
+            } catch (java.io.IOException | IllegalArgumentException invalid) {
+                return PlanValidationFeedback.rejected(true, List.of(new PlanValidationFeedback.Issue(
+                    "INVALID_INTERPRETATION", "$", legacy
+                        ? "Supply user_intent, asset_keywords and required_data, with optional analysis_requirement."
+                        : "Supply user_intent and required_data, with optional analysis_requirement.")));
+            }
+        }
         if (!Set.of("interpretation-plan-enhancement.v1", "interpretation-plan-enhancement.v2").contains(version)) {
             throw new IllegalArgumentException("Unknown frozen planning context");
         }
@@ -211,17 +375,22 @@ public class AgentPlanner implements AgentPlanningPort {
             objectMapper.convertValue(context.path("optionalTools"), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {}));
         if ("interpretation-plan-enhancement.v2".equals(version)) {
             try {
-                if (!objectMapper.readTree(candidate).has("user_intent"))
+                if (!objectMapper.readTree(candidate).path("tool_calls").isArray())
                     return PlanValidationFeedback.rejected(true, List.of(new PlanValidationFeedback.Issue(
-                        "EXPLANATION_REQUIRED", "$", "Submit user_intent, analysis_requirement, tool_calls and required_data.")));
+                        "DATA_REQUESTS_REQUIRED", "$.tool_calls", "Supply authorized template IDs and their known parameters, or [] when no external data is needed.")));
             } catch (java.io.IOException invalid) {
                 return PlanValidationFeedback.rejected(true, List.of(new PlanValidationFeedback.Issue(
                     "INVALID_JSON", "$", "Submit a single valid explanation JSON object.")));
             }
         }
         var plan = parseDecision(candidate, validation, context.path("clineOwnsExecution").asBoolean());
-        if (plan == null) return PlanValidationFeedback.rejected(true, List.of(
-            new PlanValidationFeedback.Issue("INVALID_JSON", "$", "Expected a valid InterpretationPlan JSON object.")));
+        if (plan == null) {
+            boolean explanation = "interpretation-plan-enhancement.v2".equals(version);
+            return PlanValidationFeedback.rejected(true, List.of(new PlanValidationFeedback.Issue(
+                explanation ? "INVALID_EXPLANATION" : "INVALID_JSON", "$", explanation
+                    ? "Supply valid data requests with exact authorized template IDs and parameter objects."
+                    : "Expected a valid InterpretationPlan JSON object.")));
+        }
         if (!plannerPlanInvalid(plan)) return PlanValidationFeedback.passed();
 
         boolean authorized = !"R5".equals(plannerFailureClass(plan));
@@ -243,6 +412,231 @@ public class AgentPlanner implements AgentPlanningPort {
         return PlanValidationFeedback.rejected(authorized, diagnostics);
     }
 
+    private com.fasterxml.jackson.databind.JsonNode readInterpretation(String content, boolean legacy) throws java.io.IOException {
+        var value = ModelProtocolJson.strictTreeReader(objectMapper).readTree(content);
+        var fields = legacy ? Set.of("user_intent", "asset_keywords", "required_data", "analysis_requirement")
+            : Set.of("user_intent", "required_data", "analysis_requirement");
+        if (value == null || !value.isObject() || !value.path("user_intent").isTextual()
+                || value.path("user_intent").textValue().isBlank()) throw new IllegalArgumentException("Invalid interpretation intent");
+        var names = value.fieldNames();
+        while (names.hasNext()) if (!fields.contains(names.next())) throw new IllegalArgumentException("Unexpected interpretation field");
+        for (String name : legacy ? List.of("asset_keywords", "required_data") : List.of("required_data")) {
+            var list = value.path(name);
+            if (!list.isArray() || list.size() > 64) throw new IllegalArgumentException("Invalid interpretation list");
+            for (var item : list) if (!item.isTextual() || item.textValue().isBlank())
+                throw new IllegalArgumentException("Invalid interpretation list item");
+        }
+        if (value.has("analysis_requirement") && InterpretationPlanEnhancementPort.analysisRequirement(
+                value.path("analysis_requirement")).isBlank()) throw new IllegalArgumentException("Invalid analysis requirement");
+        return value;
+    }
+
+    private Set<String> configuredCatalogTools(PlannerValidationContext context) {
+        var configured = new LinkedHashSet<>(context.mandatoryTools());
+        for (var node : authoritativeWorkflowNodes(context.authoritativeWorkflowDag())) {
+            String tool = firstObject(node, "tool", "toolName").toString();
+            if (!Boolean.FALSE.equals(node.get("required")) || configuredTemplateCapability(tool)) configured.add(tool);
+        }
+        return configured;
+    }
+
+    private List<Map<String, Object>> authorizedWorkflowCatalog(PlannerValidationContext context) {
+        var workflow = new ArrayList<Map<String, Object>>();
+        for (var node : authoritativeWorkflowNodes(context.authoritativeWorkflowDag())) {
+            String tool = firstObject(node, "tool", "toolName").toString();
+            var dependencies = stringList(node.get("dependsOnTools"));
+            if (context.availableTools().contains(tool) && context.availableTools().containsAll(dependencies)) {
+                var details = new LinkedHashMap<>(catalogTool(tool));
+                details.remove("templateId");
+                details.put("tool", tool);
+                details.put("dependsOnTools", dependencies);
+                details.put("required", !Boolean.FALSE.equals(node.get("required")));
+                workflow.add(Map.copyOf(details));
+            }
+        }
+        return List.copyOf(workflow);
+    }
+
+    private boolean configuredTemplateCapability(String tool) {
+        var metadata = toolRegistry == null ? null : toolRegistry.getToolMetadata(tool);
+        var publication = com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata.publisher(metadata);
+        return "template-capability.v1".equals(publication.get("schemaVersion"))
+                && Boolean.TRUE.equals(publication.get("templateCapability"))
+                && publication.get("reviewedTemplateRelease") instanceof String release && !release.isBlank()
+            || com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata.fixedScope(metadata).isPresent();
+    }
+
+    private Map<String, Object> catalogTool(String name) {
+        var metadata = toolRegistry == null ? null : toolRegistry.getToolMetadata(name);
+        var descriptor = new LinkedHashMap<String, Object>();
+        descriptor.put("templateId", name);
+        descriptor.put("role", workflowRole(name).name());
+        descriptor.put("description", metadata == null ? "" : Objects.toString(metadata.getDescription(), ""));
+        var assetType = com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata.assetType(metadata);
+        if (assetType != null) descriptor.put("assetType", assetType);
+        var purpose = publishedToolPurpose(metadata);
+        if (purpose != null) descriptor.put(ToolDataType.METADATA_KEY, purpose);
+        return Map.copyOf(descriptor);
+    }
+
+    private String publishedToolPurpose(ToolMetadata metadata) {
+        return ClineSearchInput.directRetrieval(metadata)
+            ? ToolDataType.DOCUMENT_SEARCH.name() : ToolDataType.declared(metadata);
+    }
+
+    private Map<String, Object> catalogParameterDescriptor(String tool) {
+        var metadata = toolRegistry == null ? null : toolRegistry.getToolMetadata(tool);
+        if (metadata == null || metadata.getMetadata() == null || ClineSearchInput.directRetrieval(metadata)) {
+            return Map.of();
+        }
+        var schema = objectMapper.valueToTree(metadata.getMetadata().get("inputSchema"));
+        if (!(schema instanceof com.fasterxml.jackson.databind.node.ObjectNode object)
+                || !(object.path("properties") instanceof com.fasterxml.jackson.databind.node.ObjectNode properties)) return Map.of();
+        var reserved = Set.of(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE, "tenantId", "userId", "agentId");
+        properties.remove(reserved);
+        if (properties.isEmpty()) return Map.of();
+        if (object.path("required") instanceof com.fasterxml.jackson.databind.node.ArrayNode required) {
+            for (int i = required.size() - 1; i >= 0; i--) if (reserved.contains(required.get(i).asText())) required.remove(i);
+        }
+        var descriptor = new LinkedHashMap<>(catalogTool(tool));
+        descriptor.put("parameterSchema", objectMapper.convertValue(object, Map.class));
+        return descriptor;
+    }
+
+    private Map<String, Map<String, Object>> bindCatalogParameters(String query, List<Map<String, Object>> descriptors,
+            List<Map<String, Object>> proposals) {
+        var descriptorsById = new LinkedHashMap<String, Map<String, Object>>();
+        descriptors.forEach(entry -> descriptorsById.put((String) entry.get("templateId"), entry));
+        var seen = new LinkedHashSet<String>();
+        var values = new LinkedHashMap<String, Map<String, Object>>();
+        var bridge = new com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge();
+        for (var proposal : proposals) {
+            String id = Objects.toString(proposal.get("template_id"), "");
+            var descriptor = descriptorsById.get(id);
+            if (descriptor == null || !seen.add(id)) throw new IllegalArgumentException("Unauthorized or duplicate parameter proposal");
+            try {
+                var bound = bridge.prepare(new com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.BridgeRequest(
+                    id, null, id, descriptor, Map.of(), proposal, true, false,
+                    new com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.EvidenceContext(query, Map.of())));
+                values.put(id, bound.parameters());
+            } catch (com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.TemplateBridgeException invalid) {
+                log.info("Catalog parameter binding remains unresolved: tool={} reason={}", id, invalid.code());
+            }
+        }
+        return values;
+    }
+
+    AgentDecision assembleInterpretation(com.fasterxml.jackson.databind.JsonNode interpretation,
+            PlannerValidationContext context, List<String> selected) {
+        return assembleInterpretation(interpretation, context, selected, Map.of());
+    }
+
+    private Set<String> catalogExecutionTools(PlannerValidationContext context, List<String> selected) {
+        var tools = new LinkedHashSet<>(configuredCatalogTools(context));
+        tools.addAll(selected);
+        var workflow = authoritativeWorkflowNodes(context.authoritativeWorkflowDag());
+        int previousSize;
+        do {
+            previousSize = tools.size();
+            for (var node : workflow) {
+                if (tools.contains(firstObject(node, "tool", "toolName").toString())) {
+                    tools.addAll(stringList(node.get("dependsOnTools")));
+                }
+            }
+        } while (tools.size() != previousSize);
+        if (!context.availableTools().containsAll(tools)) throw new IllegalArgumentException("Unauthorized workflow tool");
+        return tools;
+    }
+
+    private AgentDecision assembleInterpretation(com.fasterxml.jackson.databind.JsonNode interpretation,
+            PlannerValidationContext context, List<String> selected, Map<String, Map<String, Object>> parameters) {
+        var tools = catalogExecutionTools(context, selected);
+        if (tools.isEmpty() && !interpretation.path("required_data").isEmpty()) {
+            return invalidPlannerDecision(null, "NO_MATCHING_AUTHORIZED_CAPABILITY",
+                "No authorized Catalog capability matched the required data.", context);
+        }
+        boolean hasWorkflow = !authoritativeWorkflowNodes(context.authoritativeWorkflowDag()).isEmpty();
+        var steps = new ArrayList<Map<String, Object>>();
+        var evidence = new ArrayList<Integer>();
+        Integer previousRequired = null;
+        for (String tool : tools) {
+            int id = steps.size() + 1;
+            var role = workflowRole(tool);
+            var arguments = new LinkedHashMap<>(parameters.getOrDefault(tool, Map.of()));
+            if (role == ToolWorkflowRole.ASSET_DISCOVERY || role == ToolWorkflowRole.TEMPLATE_DISCOVERY) {
+                arguments.put("query", context.query());
+            }
+            var metadata = toolRegistry == null ? null : toolRegistry.getToolMetadata(tool);
+            if (role == ToolWorkflowRole.DIRECT && ClineSearchInput.directRetrieval(metadata)
+                    && ClineSearchInput.declaresQuery(metadata) && context.query() != null && !context.query().isBlank()) {
+                arguments.putIfAbsent("query", context.query());
+            }
+            if (metadata != null && metadata.getMetadata() != null
+                    && metadata.getMetadata().get("mcpToolMeta") instanceof Map<?, ?> publication
+                    && Boolean.TRUE.equals(publication.get("templateCapability"))
+                    && "template-capability.v1".equals(publication.get("schemaVersion"))
+                    && publication.get("reviewedTemplateRelease") instanceof String release && !release.isBlank()) {
+                arguments.put(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE, release);
+            }
+            boolean required = context.mandatoryTools().contains(tool);
+            List<Integer> predecessors = !hasWorkflow && required && previousRequired != null
+                ? List.of(previousRequired) : List.of();
+            steps.add(Map.of("id", id, "action_type", "mcp_tool", "tool_name", tool,
+                "input", arguments, "depends_on", predecessors));
+            evidence.add(id);
+            if (required) previousRequired = id;
+        }
+        String intent = interpretation.path("user_intent").textValue();
+        String objective = firstNonBlank(InterpretationPlanEnhancementPort.analysisRequirement(
+            interpretation.path("analysis_requirement")), intent);
+        steps.add(Map.of("id", steps.size() + 1, "action_type", "final_answer", "tool_name", "",
+            "input", Map.of("answer", objective), "depends_on", evidence));
+        var data = stringList(objectMapper.convertValue(interpretation.path("required_data"), Object.class));
+        var payload = Map.<String, Object>of("version", "1.0", "intent", Map.of("type", tools.isEmpty() ? "reasoning" : "mixed", "goal", intent),
+            "context", Map.of("key_facts", List.of(), "constraints", data), "plan", Map.of("steps", steps),
+            "review", Map.of("self_check", Map.of("tool_sufficiency", tools.isEmpty(), "missing_steps", List.of())));
+        var optionalCatalogTools = new LinkedHashSet<>(selected);
+        optionalCatalogTools.removeAll(catalogExecutionTools(context, List.of()));
+        return parseInterpretationPlanDecision(payload, context, false, true, List.of(), true, optionalCatalogTools);
+    }
+
+    InterpretationPlan pruneUnusedCatalogDiscovery(InterpretationPlan plan, Set<String> optionalCatalogTools) {
+        var graph = plan.plan();
+        if (graph == null || optionalCatalogTools.isEmpty() || graph.stability() != null
+                || graph.diagnosticProfile() != null
+                || Stream.ofNullable(graph.conditionalEdges()).flatMap(List::stream).findAny().isPresent()
+                || Stream.ofNullable(graph.branchGroups()).flatMap(List::stream).findAny().isPresent()
+                || graph.steps().stream().noneMatch(step -> step.mcpToolAction()
+                    && workflowRole(step.toolName()) == ToolWorkflowRole.TEMPLATE_EXECUTION)) return plan;
+
+        var referenced = new HashSet<Integer>();
+        graph.steps().stream().filter(step -> !step.finalAnswerAction())
+            .flatMap(step -> Stream.ofNullable(step.dependsOn()).flatMap(List::stream)).forEach(referenced::add);
+        Stream.ofNullable(graph.bindings()).flatMap(List::stream)
+            .forEach(link -> { referenced.add(link.from()); referenced.add(link.to()); });
+        Stream.ofNullable(graph.edgeContracts()).flatMap(List::stream)
+            .forEach(link -> { referenced.add(link.from()); referenced.add(link.to()); });
+        Stream.ofNullable(graph.dependencyContracts()).flatMap(List::stream)
+            .forEach(link -> { referenced.add(link.from()); referenced.add(link.to()); });
+        var skipped = new HashSet<Integer>();
+        for (var step : graph.steps()) {
+            if (step.mcpToolAction() && optionalCatalogTools.contains(step.toolName()) && !referenced.contains(step.id())
+                    && workflowRole(step.toolName()) == ToolWorkflowRole.TEMPLATE_DISCOVERY) {
+                skipped.add(step.id());
+            }
+        }
+        if (skipped.isEmpty()) return plan;
+        var steps = graph.steps().stream().filter(step -> !skipped.contains(step.id())).map(step ->
+            step.finalAnswerAction() ? new InterpretationPlan.Step(step.id(), step.actionType(), step.toolName(),
+                step.input(), Stream.ofNullable(step.dependsOn()).flatMap(List::stream)
+                    .filter(id -> !skipped.contains(id)).toList(),
+                step.outputContract(), step.validation()) : step).toList();
+        return new InterpretationPlan(plan.version(), plan.intent(), plan.context(),
+            new InterpretationPlan.Plan(steps, graph.edgeContracts(), graph.dependencyContracts(), graph.bindings(),
+                graph.stability(), graph.diagnosticProfile(), graph.conditionalEdges(), graph.branchGroups()),
+            plan.executionPolicy(), plan.review());
+    }
+
     private AgentDecision withEnhancementAudit(AgentDecision decision, String status,
                                                InterpretationPlanEnhancementPort.Result result, long elapsedMs) {
         var metadata = new LinkedHashMap<>(decision.executionPlan());
@@ -255,7 +649,8 @@ public class AgentPlanner implements AgentPlanningPort {
         }
         if (result != null && result.taskId() != null) metadata.put("plannerEnhancementTaskId", result.taskId());
         if (result != null && result.sha256() != null) metadata.put("plannerEnhancementSha256", result.sha256());
-        if (result != null && result.retainsExecutionSession() && "PLAN_ACCEPTED".equals(status)) {
+        if (result != null && result.retainsExecutionSession() && "PLAN_ACCEPTED".equals(status)
+                && !metadata.containsKey("plannerEnhancementInterpretationFailure")) {
             metadata.put("plannerEnhancementExecutionOwner", "CLINE");
             metadata.put("plannerEnhancementNativeStage", result.status());
         }
@@ -383,8 +778,12 @@ public class AgentPlanner implements AgentPlanningPort {
         try {
             PlannerEnvelopeDto envelope = envelopeParser.parse(raw);
             Map<String, Object> payload = objectMapper.convertValue(envelope.planningPayload(), Map.class);
-            if (payload.containsKey("user_intent")) payload = compileExplanation(envelope.planningPayload(), validationContext);
-            AgentDecision interpretationPlanDecision = parseInterpretationPlanDecision(payload, validationContext, clineOwnsExecution);
+            boolean dataRequests = payload.containsKey("tool_calls");
+            List<String> assetKeywords = dataRequests
+                ? assetKeywords(envelope.planningPayload(), validationContext.query()) : List.of();
+            if (dataRequests) payload = compileExplanation(envelope.planningPayload(), validationContext);
+            AgentDecision interpretationPlanDecision = parseInterpretationPlanDecision(
+                payload, validationContext, clineOwnsExecution, dataRequests, assetKeywords);
             if (interpretationPlanDecision != null) {
                 return attachCandidateAnswer(interpretationPlanDecision, envelope.candidateAnswer());
             }
@@ -405,42 +804,78 @@ public class AgentPlanner implements AgentPlanningPort {
     private Map<String, Object> compileExplanation(com.fasterxml.jackson.databind.JsonNode input,
             PlannerValidationContext context) {
         var calls = input.path("tool_calls");
-        var requiredData = input.path("required_data");
-        String intent = input.path("user_intent").asText("");
-        String objective = input.path("analysis_requirement").asText("");
-        if (input.size() != 4 || !input.path("user_intent").isTextual() || intent.isBlank()
-                || !input.path("analysis_requirement").isTextual() || objective.isBlank()
-                || !calls.isArray() || !requiredData.isArray())
-            throw new IllegalArgumentException("Invalid explanation");
-        for (var field : requiredData)
-            if (!field.isTextual() || field.asText().isBlank()) throw new IllegalArgumentException("Invalid evidence field");
+        if (!calls.isArray()) throw new IllegalArgumentException("Invalid data request list");
+        var requiredData = new ArrayList<String>();
+        if (input.path("required_data").isArray()) {
+            input.path("required_data").forEach(field -> {
+                if (field.isTextual() && !field.textValue().isBlank()) requiredData.add(field.textValue());
+            });
+        }
+        String intent = firstNonBlank(input.path("user_intent").textValue(),
+            firstNonBlank(context.query(), "Answer the user's request."));
+        String objective = firstNonBlank(
+            InterpretationPlanEnhancementPort.analysisRequirement(input.path("analysis_requirement")), intent);
 
         var steps = new ArrayList<Map<String, Object>>();
         var evidenceSteps = new ArrayList<Integer>();
-        var selected = new LinkedHashMap<String, String>();
         for (var call : calls) {
             String tool = call.path("template_id").asText();
-            if (!call.isObject() || call.size() != (call.has("purpose") ? 3 : 2)
+            if (!call.isObject() || !call.path("template_id").isTextual()
                     || !context.availableTools().contains(tool) || !call.path("parameters").isObject())
                 throw new IllegalArgumentException("Invalid authorized tool call");
             int step = steps.size() + 1;
-            var predecessors = step == 1 ? List.<Integer>of() : List.of(step - 1);
+            var predecessors = List.copyOf(evidenceSteps);
             steps.add(Map.of("id", step, "action_type", "mcp_tool", "tool_name", tool,
                 "input", objectMapper.convertValue(call.path("parameters"), Map.class), "depends_on", predecessors));
             evidenceSteps.add(step);
-            selected.put(tool, call.path("purpose").asText(objective));
         }
         steps.add(Map.of("id", steps.size() + 1, "action_type", "final_answer", "tool_name", "",
             "input", Map.of("answer", objective), "depends_on", evidenceSteps));
-        var optional = normalizeList(context.optionalTools()).stream().map(tool -> selected.containsKey(tool)
-            ? Map.of("tool_name", tool, "decision", "SELECT", "reason", selected.get(tool),
-                "question_aspects", List.of(objective))
-            : Map.of("tool_name", tool, "decision", "SKIP", "reason", "No data requested from this tool.")).toList();
         return Map.of("version", "1.0", "intent", Map.of("type", calls.isEmpty() ? "reasoning" : "mixed", "goal", intent),
             "context", Map.of("key_facts", List.of(), "constraints", requiredData.isEmpty() ? List.of()
                 : List.of("Requested data fields: " + requiredData)),
-            "plan", Map.of("steps", steps), "review", Map.of("optional_tool_decisions", optional,
+            "plan", Map.of("steps", steps), "review", Map.of(
                 "self_check", Map.of("tool_sufficiency", calls.isEmpty(), "missing_steps", List.of())));
+    }
+
+    private List<String> assetKeywords(com.fasterxml.jackson.databind.JsonNode explanation, String query) {
+        var terms = explanation.path("asset_keywords");
+        if (!terms.isArray() || query == null) return List.of();
+        String original = query.toLowerCase(Locale.ROOT);
+        var keywords = new LinkedHashSet<String>();
+        for (var term : terms) {
+            if (!term.isTextual()) continue;
+            String text = term.textValue().strip();
+            if (!text.isEmpty() && text.length() <= 128 && original.contains(text.toLowerCase(Locale.ROOT))) {
+                keywords.add(text);
+                if (keywords.size() == 8) break;
+            }
+        }
+        return List.copyOf(keywords);
+    }
+
+    private InterpretationPlan bindAssetSearchKeywords(InterpretationPlan plan, List<String> keywords) {
+        var navigator = new com.chatchat.agents.runtime.plan.protocol.ToolProtocolPayloadNavigator();
+        var steps = plan.steps().stream().map(step -> {
+            if (step == null || !step.mcpToolAction()
+                || navigator.discoveryRole(step.input(), workflowRole(step.toolName())) != ToolWorkflowRole.ASSET_DISCOVERY)
+                return step;
+            var input = new LinkedHashMap<>(step.input());
+            var filters = input.get("filters") instanceof Map<?, ?> scope
+                ? asStringObjectMap(scope) : new LinkedHashMap<String, Object>();
+            if (!stringList(filters.get("queryTerms")).isEmpty() || !stringList(input.get("queryTerms")).isEmpty())
+                return step;
+            filters.put("queryTerms", keywords);
+            input.put("filters", filters);
+            input.put("query", keywords.get(0));
+            return new InterpretationPlan.Step(step.id(), step.actionType(), step.toolName(), input,
+                step.dependsOn(), step.outputContract(), step.validation());
+        }).toList();
+        var original = plan.plan();
+        var bound = new InterpretationPlan.Plan(steps, original.edgeContracts(), original.dependencyContracts(),
+            original.bindings(), original.stability(), original.diagnosticProfile(), original.conditionalEdges(),
+            original.branchGroups());
+        return new InterpretationPlan(plan.version(), plan.intent(), plan.context(), bound, plan.executionPolicy(), plan.review());
     }
 
     private AgentDecision attachCandidateAnswer(AgentDecision decision,
@@ -476,11 +911,18 @@ public class AgentPlanner implements AgentPlanningPort {
 
     AgentDecision parseInterpretationPlanDecision(Map<String, Object> payload,
                                                          PlannerValidationContext validationContext) {
-        return parseInterpretationPlanDecision(payload, validationContext, false);
+        return parseInterpretationPlanDecision(payload, validationContext, false, false, List.of());
     }
 
     private AgentDecision parseInterpretationPlanDecision(Map<String, Object> payload,
-            PlannerValidationContext validationContext, boolean clineOwnsExecution) {
+            PlannerValidationContext validationContext, boolean clineOwnsExecution, boolean dataRequests,
+            List<String> assetKeywords) {
+        return parseInterpretationPlanDecision(payload, validationContext, clineOwnsExecution, dataRequests, assetKeywords, false, Set.of());
+    }
+
+    private AgentDecision parseInterpretationPlanDecision(Map<String, Object> payload,
+            PlannerValidationContext validationContext, boolean clineOwnsExecution, boolean dataRequests,
+            List<String> assetKeywords, boolean runtimeAssembly, Set<String> optionalCatalogTools) {
         if (payload == null || !payload.containsKey("plan") || !payload.containsKey("intent")) {
             return null;
         }
@@ -497,12 +939,13 @@ public class AgentPlanner implements AgentPlanningPort {
             interpretationPlan,
             validationContext == null ? null : validationContext.agentWorkflow());
         InterpretationPlan sourcePlan = interpretationPlan;
+        var authoritativeDag = dataRequests && !runtimeAssembly || validationContext == null ? null
+            : validationContext.authoritativeWorkflowDag();
         InterpretationPlanOptimizer planOptimizer = clineOwnsExecution ? null : new InterpretationPlanOptimizer(toolRegistry);
         InterpretationPlanOptimizer.OptimizationResult optimization = planOptimizer == null
             ? new InterpretationPlanOptimizer.OptimizationResult(sourcePlan, List.of())
             : planOptimizer.optimize(
-                interpretationPlan,
-                validationContext == null ? null : validationContext.authoritativeWorkflowDag()
+                interpretationPlan, authoritativeDag
             );
         if (planOptimizer != null && optimization.plan() != null) {
             InterpretationPlan optimized = optimization.plan();
@@ -519,6 +962,10 @@ public class AgentPlanner implements AgentPlanningPort {
                 optimized.review()
             );
         }
+        int beforeCatalogPruning = interpretationPlan.steps().size();
+        interpretationPlan = pruneUnusedCatalogDiscovery(interpretationPlan, optionalCatalogTools);
+        int prunedDiscoveryCount = beforeCatalogPruning - interpretationPlan.steps().size();
+        if (!assetKeywords.isEmpty()) interpretationPlan = bindAssetSearchKeywords(interpretationPlan, assetKeywords);
         DagRepairResult dagRepair = DagRepairResult.derive(
             sourcePlan,
             interpretationPlan,
@@ -528,12 +975,19 @@ public class AgentPlanner implements AgentPlanningPort {
         LinkedHashSet<String> validationTools = new LinkedHashSet<>(
             validationContext == null ? List.of() : normalizeList(validationContext.availableTools()));
         if (planOptimizer != null) validationTools.addAll(planOptimizer.runtimeCompanionTools(interpretationPlan));
-        var authoritativeDag = validationContext == null ? null : validationContext.authoritativeWorkflowDag();
         InterpretationPlanValidator.ValidationResult validation = clineOwnsExecution
             ? interpretationPlanValidator.validateClinePlan(interpretationPlan, toolRegistry, validationTools, authoritativeDag)
             : interpretationPlanValidator.validate(interpretationPlan, toolRegistry, validationTools, authoritativeDag, null);
-        List<String> runtimeIssues = validateRuntimePlanRules(interpretationPlan, validationContext);
+        List<String> runtimeIssues = validateRuntimePlanRules(interpretationPlan, validationContext, dataRequests);
         Map<String, Object> validationMetadata = new LinkedHashMap<>(validationMetadata(validation, runtimeIssues));
+        if (prunedDiscoveryCount > 0) validationMetadata.put("unusedCatalogDiscoveryCount", prunedDiscoveryCount);
+        if (dataRequests) {
+            validationMetadata.put(runtimeAssembly ? "runtimeAssembledWorkflow" : "lightweightDataRequests", true);
+            if (!runtimeAssembly) validationMetadata.put("plannerEnhancementAssetSearchKeywords", assetKeywords);
+            validationMetadata.put("plannerEnhancementPlannedMcpCalls",
+                interpretationPlan.steps().stream().filter(InterpretationPlan.Step::mcpToolAction).count());
+            validationMetadata.put("plannerEnhancementUserIntent", interpretationPlan.intent().goal());
+        }
         validationMetadata.put("structuredContractVersion", InterpretationPlanPayloadNormalizer.CONTRACT_VERSION);
         validationMetadata.put("structuredNormalizationApplied", normalized);
         validationMetadata.put("structuredNormalizedSha256", ModelProtocolJson.sha256Hex(payload));
@@ -680,7 +1134,8 @@ public class AgentPlanner implements AgentPlanningPort {
         return metadata;
     }
 
-    private List<String> validateRuntimePlanRules(InterpretationPlan plan, PlannerValidationContext context) {
+    private List<String> validateRuntimePlanRules(InterpretationPlan plan, PlannerValidationContext context,
+                                                  boolean dataRequests) {
         if (context == null || plan == null) {
             return List.of();
         }
@@ -709,16 +1164,23 @@ public class AgentPlanner implements AgentPlanningPort {
         for (String mandatoryTool : mandatoryTools) {
             Integer mandatoryStepId = firstToolStepId(toolStepIds, mandatoryTool);
             if (mandatoryStepId == null) {
+                mandatoryStepId = toolStepIds.entrySet().stream()
+                    .filter(entry -> toolNames.satisfiesCapability(entry.getKey(), mandatoryTool))
+                    .map(entry -> entry.getValue().get(0))
+                    .findFirst().orElse(null);
+            }
+            if (mandatoryStepId == null) {
                 issues.add("Mandatory tool is missing from InterpretationPlan: " + mandatoryTool);
                 continue;
             }
-            if (!authoritativeDagConfigured
-                && previousMandatoryStepId != null && mandatoryStepId <= previousMandatoryStepId) {
-                issues.add("Mandatory tools must appear in configured order: " + mandatoryTool);
-            }
             if (!authoritativeDagConfigured && previousMandatoryStepId != null
-                && !dependsOnStep(mandatoryStepId, previousMandatoryStepId, stepsById, new LinkedHashSet<>())) {
-                issues.add("Mandatory tool must depend on previous configured workflow step: " + mandatoryTool);
+                && !mandatoryStepId.equals(previousMandatoryStepId)) {
+                if (mandatoryStepId < previousMandatoryStepId) {
+                    issues.add("Mandatory tools must appear in configured order: " + mandatoryTool);
+                }
+                if (!dependsOnStep(mandatoryStepId, previousMandatoryStepId, stepsById, new LinkedHashSet<>())) {
+                    issues.add("Mandatory tool must depend on previous configured workflow step: " + mandatoryTool);
+                }
             }
             if (finalStep == null || !dependsOnStep(finalStep.id(), mandatoryStepId, stepsById, new LinkedHashSet<>())) {
                 issues.add("final_answer must depend on mandatory tool before answering: " + mandatoryTool);
@@ -726,7 +1188,7 @@ public class AgentPlanner implements AgentPlanningPort {
             previousMandatoryStepId = mandatoryStepId;
         }
         // Authoritative capability coverage and edges have one owner: InterpretationPlanValidator.
-        validateOptionalToolDecisions(plan, context, stepsById, toolStepIds, finalStep, issues);
+        if (!dataRequests) validateOptionalToolDecisions(plan, context, stepsById, toolStepIds, finalStep, issues);
         if (context.requireDocumentWebVerification()) {
             Integer documentStepId = firstToolStepId(toolStepIds, context.documentSearchTool());
             Integer webStepId = firstToolStepId(toolStepIds, context.verificationWebSearchTool());

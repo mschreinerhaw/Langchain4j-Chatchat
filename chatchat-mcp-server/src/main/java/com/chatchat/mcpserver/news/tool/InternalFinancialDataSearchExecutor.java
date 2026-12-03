@@ -12,9 +12,8 @@ import java.util.Map;
 /**
  * Internal financial-data stage used by the web-search bridge.
  *
- * <p>The executor deliberately derives its query from the original web_search input. This keeps
- * financial asset discovery, table mapping, and news retrieval on one query context instead of
- * allowing a second agent-planned tool call to rewrite or narrow the keywords.</p>
+ * <p>The executor forwards the analyzed retrieval query and search terms to financial enrichment
+ * with the web-search context for constraints such as the requested observation dates.</p>
  */
 final class InternalFinancialDataSearchExecutor {
     private static final Logger log = LoggerFactory.getLogger(InternalFinancialDataSearchExecutor.class);
@@ -27,7 +26,7 @@ final class InternalFinancialDataSearchExecutor {
         this.financialData = financialData;
     }
 
-    SearchResult search(ToolInput source, int candidateLimit) {
+    FinancialEnrichmentService.EnrichmentResult search(ToolInput source, int candidateLimit) {
         ToolInput input = source == null ? ToolInput.builder().build() : source;
         String query = input.getParameterAsString("query", "").trim();
         ToolInput bridgeInput = bridgeInput(input);
@@ -39,7 +38,7 @@ final class InternalFinancialDataSearchExecutor {
                 + "assetQuery=\"{}\" assetCount={} datasetCount={} skippedReason={}",
             enrichment.assetQuery(), enrichment.assets().size(), enrichment.financialData().size(),
             enrichment.skippedReason());
-        return new SearchResult(query, enrichment);
+        return enrichment;
     }
 
     Map<String, Object> queryDataset(String dataset, ToolInput input) {
@@ -56,10 +55,6 @@ final class InternalFinancialDataSearchExecutor {
         Map<String, Object> context = new LinkedHashMap<>(source.getContext() == null
             ? Map.of() : source.getContext());
         context.putIfAbsent("internalPurpose", PURPOSE);
-        if (!FinancialEnrichmentService.FINAL_SUMMARY_PURPOSE.equals(
-            String.valueOf(context.get("internalPurpose")))) {
-            parameters.put("financial_data_required", true);
-        }
         context.put("bridgeParentTool", "web_search");
         context.put("userFacingTool", false);
         return ToolInput.builder()
@@ -72,6 +67,4 @@ final class InternalFinancialDataSearchExecutor {
             .build();
     }
 
-    record SearchResult(String query, FinancialEnrichmentService.EnrichmentResult enrichment) {
-    }
 }

@@ -75,6 +75,24 @@ test('planning advertises only signed tool capabilities in both model protocols'
  assert.deepEqual(generic.tool_choice,chat('run_commands'));
 });
 
+test('parameter binding writes its workspace artifact and uses trusted submission in both model protocols',()=>{
+ const contract={nativeTaskKind:'GENERIC',nodeArtifactContract:'parameter-binding.v1',
+  toolPermissions:['read_files','editor','run_commands','submit_and_exit']};
+ for(const definition of [name=>({type:'function',function:{name}}),name=>({type:'function',name})]){
+  const request={tools:['read_files','editor','run_commands','submit_and_exit'].map(definition),
+   tool_choice:definition('run_commands')};
+  restrictPlanningModelTools(contract,request);
+  const tools=request.tools.map(tool=>tool.function??tool);
+  assert.deepEqual(tools.map(tool=>tool.name),['read_files','editor','submit_and_exit']);
+  assert.equal(request.tool_choice,'auto');
+  for(const tool of tools.slice(1)){
+   assert.match(tool.description,/output\/template-parameters\.json/);
+   assert.match(tool.description,/relative to \/workspace/);
+   assert.doesNotMatch(tool.description,/interpretation_plan\.json/);
+  }
+ }
+});
+
 test('the Agent declares dynamic deliverables; Markdown repair notes are auxiliary',async()=>{
  const root=await mkdtemp(join(tmpdir(),'cline-selection-'));
  try{
@@ -183,6 +201,10 @@ test('signed analysis kind controls admission even without a metadata path',()=>
  const planning={...grant,nativeTaskKind:'INTERPRETATION_PLANNING',analysisModelBudget:true,
   toolPermissions:['read_files','skills','editor','submit_and_exit']};
  assert.equal(verifyContract(signContract(planning,key),key).nativeTaskKind,'INTERPRETATION_PLANNING');
+ for(const nodeArtifactContract of ['interpretation.v1','interpretation.v2']){
+  const signed=signContract({...planning,nodeArtifactContract},key);
+  assert.equal(verifyContract(signed,key).nodeArtifactContract,nodeArtifactContract);
+ }
  const userManaged={userManagedDeadline:true,expiresAt:Date.parse('9999-12-31T23:59:59.999Z')};
  for(const contract of [planning,analysis]){
   assert.equal(verifyContract(signContract({...contract,...userManaged},key),key).userManagedDeadline,true);

@@ -139,12 +139,6 @@ public class AgentOrchestrator extends AgentOrchestrationEngine {
         return super.authoritativeWorkflowDagForContinuation(rawDag, rewrittenPlan, completedTools);
     }
 
-    @Override
-    protected String buildToolResultReviewPrompt(
-        String query, String systemPrompt, InterpretationPlanRuntime.StepReviewRequest request) {
-        return super.buildToolResultReviewPrompt(query, systemPrompt, request);
-    }
-
     public record ToolCallExecution(
         InteractionToolTrace trace,
         String observation,

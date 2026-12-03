@@ -53,6 +53,22 @@ class NativeSiloTaskServiceTest {
             var state=fixture.service.get(fixture.scope,contract.taskId());
             assertThat(fixture.assets.readTask(fixture.scope,contract.taskId(),state.inputs().get(0).assetId())).isEqualTo("value\n42\n".getBytes(StandardCharsets.UTF_8));
             assertThat(service.requireAuthorized(contract)).containsEntry("selectedModel","fixed-model").doesNotContainKey("authorizedCustomer");
+            assertThat(service.describeInputs(contract)).singleElement().satisfies(input -> assertThat(input)
+                .containsEntry("reference",contract.inputSnapshotRef()).containsEntry("sha256",state.inputs().get(0).sha256())
+                .containsEntry("snapshotVersion",state.snapshotVersion()).containsEntry("format","NATIVE_SILO")
+                .doesNotContainKeys("signedUrl","objectVersion","content"));
+            return null;
+        });
+    }
+    @Test void parameterBindingGrantsEditorAndTrustedSubmissionWithoutShellExecution(){
+        authorized(()->{
+            var contract=service.capture(fixture.scope,"parameter-binding",List.of(original),objective,"fixed-model",budget(-1),
+                Map.of("profile","artifact-integrity-v1"),List.of("RESULT"),Map.of(),
+                Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC", CodingRuntimeContext.NATIVE_BUSINESS_NODE,"PARAMETER_BINDING",
+                    CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"parameter-binding.v1"));
+            assertThat(contract.authorization().allowedTools()).contains("read_files","editor","submit_and_exit")
+                .doesNotContain("run_commands");
+            assertThat(contract.authorization().allowedSideEffects()).containsExactly(CodingTaskContract.SideEffect.WORKSPACE_WRITE);
             return null;
         });
     }

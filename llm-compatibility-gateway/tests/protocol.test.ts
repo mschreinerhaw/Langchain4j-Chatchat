@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyRules, ruleSchema } from '../protocol/rules.js';
 import { eventText, readEvents } from '../protocol/sse.js';
-import { Store } from '../server/config.js';
+import { GatewayError, modelSchema, serviceSchema, Store } from '../server/config.js';
+import { ModelFailover, modelRoutes } from '../server/model-failover.js';
 import { classifyModelFailure } from '../server/upstream-error-log.js';
 import { normalizeUpstreamUrl, upstreamEndpoint } from '../protocol/origin.js';
 import { integrationBase, integrationCurl } from '../protocol/integration.js';
@@ -12,6 +13,7 @@ it.each([
   [400, 'unrecognized_provider_error', 'request_rejected', false],
   [413, undefined, 'request_size_or_context', false],
   [429, 'insufficient_quota', 'account_unavailable', false],
+  [429, 'Arrearage', 'account_unavailable', false],
   [429, 'rate_limit_exceeded', 'rate_limited', true],
   [500, undefined, 'upstream_unavailable', true],
 ])('classifies upstream HTTP %s code %s', (status, code, category, retryable) => {
@@ -136,4 +138,22 @@ describe('SSE framing', () => {
     async function* input() { yield Buffer.from('data: {"truncated":'); }
     await expect(Array.fromAsync(readEvents(input()))).rejects.toThrow('SSE Event');
   });
+});
+it('fails over before delivery, opens a circuit, and skips unauthorized aliases', async () => {
+  const primary = modelSchema.parse({alias:'primary',upstream:'m1',service:'a',fallbackAliases:['private','backup']});
+  const backup = modelSchema.parse({alias:'backup',upstream:'m2',service:'b'});
+  const services = ['a','b'].map(id=>serviceSchema.parse({id,name:id,origin:'https://example.test'}));
+  const routes = modelRoutes({model:primary,service:services[0]},[primary,backup],services);
+  const controller = new ModelFailover();
+  const invoke = vi.fn(async route => {
+    if(route.service.id==='a') throw new GatewayError(429,'upstream_http_error','quota',
+      classifyModelFailure(429,'insufficient_quota','upstream_http_error'));
+    return route.model.alias;
+  });
+  const signal = new AbortController().signal;
+  await expect(controller.run(1,routes,signal,()=>false,invoke)).resolves.toBe('backup');
+  await expect(controller.run(1,routes,signal,()=>false,invoke)).resolves.toBe('backup');
+  expect(invoke.mock.calls.map(([route])=>route.service.id)).toEqual(['a','b','b']);
+  await expect(controller.run(2,routes,signal,()=>true,invoke)).rejects.toThrow('quota');
+  expect(invoke.mock.calls.at(-1)?.[0].service.id).toBe('a');
 });

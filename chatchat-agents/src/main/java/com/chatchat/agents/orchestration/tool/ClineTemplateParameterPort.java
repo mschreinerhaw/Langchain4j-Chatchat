@@ -15,14 +15,15 @@ public interface ClineTemplateParameterPort {
         }
     }
 
-    final class ContinuationRequiredException extends RuntimeException {
-        public ContinuationRequiredException() {
-            super("The active Cline planning session must receive the Runtime tool receipt");
-        }
-    }
 
     boolean enabledFor(String agentId);
 
     List<Map<String, Object>> propose(KernelDataScope scope, String modelName, int discoveryStepId,
         String query, List<Map<String, Object>> templates, Selection selection, BooleanSupplier cancelled);
+
+    default List<Map<String, Object>> proposeFromCatalog(KernelDataScope scope, String modelName, int discoveryStepId,
+            String query, List<Map<String, Object>> templates, Map<String, Object> context,
+            Selection selection, BooleanSupplier cancelled) {
+        return propose(scope, modelName, discoveryStepId, query, templates, selection, cancelled);
+    }
 }

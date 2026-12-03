@@ -183,6 +183,60 @@ class NativeS3CodingAdapterTest {
         assertThat(allocations).hasValue(1);
         assertThat(messageCalls).hasValue(1);
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void modelAccountFailureParksTheNodeAndResumesItsFrozenTask(boolean restartController) throws Exception {
+        dispatchedAnalysisFailure="STOPPED_DIRECT";
+        String task="temporal-native-model-wait";
+        String file=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes()).id();
+        adapter.setDispatch(mock(NativeTaskDispatch.class));
+        var waiting=new java.util.concurrent.CountDownLatch(1);
+        var resumedWait=new java.util.concurrent.CountDownLatch(1);
+        var attempt=new AtomicInteger(1);
+        var control=new NativeExecutionControl(){
+            public String owner(){return "managed-model-wait";}
+            public int attempt(){return attempt.get();}
+            public String workflowId(){return "model-wait-workflow";}
+            public void heartbeat(String phase,String node,String session,String epoch){
+                if("WAITING_MODEL".equals(phase)){
+                    if(attempt.get()==1)waiting.countDown();else resumedWait.countDown();
+                }
+            }
+        };
+        authorized(()->capture.capture(fixture.scope,task,List.of(file),"Select from the frozen Catalog","published-model",
+            new CodingTaskContract.Budget("model-wait",CodingTaskContract.Budget.USER_MANAGED_DEADLINE,
+                -1,-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024),
+            Map.of("profile","artifact-integrity-v1"),List.of("RESULT"),Map.of(),
+            Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC",CodingRuntimeContext.NATIVE_BUSINESS_NODE,"CATALOG_SELECTION")));
+        var worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+        try{
+            var future=worker.submit(()->authorized(()->adapter.runManaged(fixture.scope,task,control)));
+            assertThat(waiting.await(15,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var wait=authorized(()->tasks.privateState(fixture.scope,task,DurableCodingTaskService.NATIVE_MODEL_WAIT));
+            assertThat(wait.path("reason").asText()).isEqualTo("MODEL_ACCOUNT_UNAVAILABLE");
+            assertThat(wait.path("stoppedWorkerReceipt").asText()).isNotBlank();
+            assertThat(authorized(()->tasks.get(fixture.scope,task)).status()).isEqualTo(CodingTaskOutcome.Status.RUNNING);
+            assertThat(allocations).hasValue(1);
+            assertThat(messageCalls).hasValue(1);
+            if(restartController){
+                future.cancel(true);
+                attempt.incrementAndGet();
+                future=worker.submit(()->authorized(()->adapter.runManaged(fixture.scope,task,control)));
+                assertThat(resumedWait.await(10,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(allocations).hasValue(1);
+                assertThat(messageCalls).hasValue(1);
+            }
+            authorized(()->adapter.resume(fixture.scope,task));
+            var result=future.get(15,java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+            assertThat(allocations).hasValue(2);
+            assertThat(messageCalls).hasValue(2);
+            assertThat(grant.path("sessionId").asText()).isNotEqualTo(wait.path("sessionId").asText());
+            assertThat(result.usage().consumed().modelCalls()).isEqualTo(1);
+            assertThat(authorized(()->tasks.privateState(fixture.scope,task,DurableCodingTaskService.NATIVE_MODEL_WAIT))).isNull();
+        }finally{worker.shutdownNow();}
+    }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"STOPPED_DIRECT","STOPPED","404","UNFENCED","MODEL_REJECTED"})
     void dispatchedTaskWithoutReplayClosesAfterVerifiedStop(String failure){
@@ -713,6 +767,13 @@ class NativeS3CodingAdapterTest {
                     reply(exchange,200,Map.of("events",events,"nextEventId",2,"hasMore",false));return;
                 }
                 if(sealed&&missingStoppedTelemetry){reply(exchange,410,Map.of("code","HISTORICAL_TELEMETRY_UNAVAILABLE"));return;}
+                if(path.endsWith("/receipts")&&"temporal-native-model-wait".equals(grant.path("taskId").asText())
+                        &&messaged&&allocations.get()==1&&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
+                    String at="2026-11-25T09:12:15Z";
+                    var row=Map.of("eventId",1,"eventType","model.request.completed","requestId","quota-request",
+                        "model","published-model","status","FAILED","finishedAt",at,"httpStatus",429,"providerErrorCode","insufficient_quota");
+                    reply(exchange,200,Map.of("events",List.of(row),"nextEventId",1,"hasMore",false));return;
+                }
                 if(path.endsWith("/receipts")&&grant.path("taskId").asText().equals("native-stopped-without-replay")&&recoveryStops.get()>0
                         &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
                     String at="2026-11-25T09:12:15Z";

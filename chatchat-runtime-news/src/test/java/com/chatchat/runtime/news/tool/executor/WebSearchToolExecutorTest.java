@@ -48,13 +48,14 @@ class WebSearchToolExecutorTest {
         when(external.enabled()).thenReturn(true);
         when(external.search("margin balance", 10)).thenReturn(response("requested-external"));
         var output = new WebSearchToolExecutor(store, properties, external).execute(ToolInput.builder()
-            .parameters(Map.of("query", "Original question", "queryTerms", List.of("margin balance"),
+            .parameters(Map.of("query", "margin balance", "queryTerms", List.of("margin balance"),
                 "external_search_required", true))
             .context(Map.of("upstreamLocalEvidenceCount", 30)).build());
         assertThat(output.isSuccess()).isTrue();
         assertThat((Map<String,Object>)output.getData()).containsEntry("localEvidenceSufficient", true)
             .containsEntry("externalSearchRequested", true).containsEntry("externalSearchSucceeded", true);
         verify(external).search("margin balance", 10);
+        verify(store, times(1)).search(org.mockito.ArgumentMatchers.argThat(query -> "margin balance".equals(query.query())));
     }
 
     @Test

@@ -30,12 +30,16 @@ public final class NewsLocalQueryPlanner {
         int limit = Math.max(1, Math.min(maximumTerms, 16));
         LinkedHashSet<String> keywords = new LinkedHashSet<>();
         addExplicit(keywords, explicitTerms, limit);
-        if (keywords.isEmpty()) addAutomatic(keywords, original, limit);
-        keywords.removeIf(term -> term.equalsIgnoreCase(original));
+        if (keywords.size() > 1) keywords.removeIf(term -> term.equalsIgnoreCase(original));
+        boolean hasAnalyzedTerms = !keywords.isEmpty();
+        if (!hasAnalyzedTerms) {
+            addAutomatic(keywords, original, limit);
+            keywords.removeIf(term -> term.equalsIgnoreCase(original));
+        }
 
         List<String> boundedKeywords = keywords.stream().limit(limit).toList();
         List<String> queries = new ArrayList<>();
-        if (!original.isBlank()) queries.add(original);
+        if (!hasAnalyzedTerms && !original.isBlank()) queries.add(original);
         queries.addAll(boundedKeywords);
         return new QueryPlan(original, boundedKeywords, List.copyOf(new LinkedHashSet<>(queries)));
     }
@@ -43,17 +47,23 @@ public final class NewsLocalQueryPlanner {
     private static void addExplicit(Set<String> target, Object raw, int limit) {
         if (raw instanceof Iterable<?> values) {
             for (Object value : values) {
-                addKeyword(target, value, limit);
+                addExplicitPhrase(target, value);
                 if (target.size() >= limit) break;
             }
             return;
         }
         if (raw != null) {
             for (String value : String.valueOf(raw).split("[,，、;；|\\n]+")) {
-                addKeyword(target, value, limit);
+                addExplicitPhrase(target, value);
                 if (target.size() >= limit) break;
             }
         }
+    }
+
+    private static void addExplicitPhrase(Set<String> target, Object raw) {
+        if (!(raw instanceof String text)) return;
+        String phrase = normalize(text);
+        if (!phrase.isBlank() && phrase.length() <= 160) target.add(phrase);
     }
 
     private static void addAutomatic(Set<String> target, String query, int limit) {

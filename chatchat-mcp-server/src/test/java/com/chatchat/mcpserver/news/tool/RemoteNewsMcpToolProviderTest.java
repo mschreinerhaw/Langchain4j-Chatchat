@@ -120,12 +120,61 @@ class RemoteNewsMcpToolProviderTest {
             .containsEntry("workflowMode", "DISCOVERY")
             .containsEntry("workflowVerified", true);
         assertThat((List<String>) output.getMetadata().get("workflowSteps"))
-            .containsExactly("ANALYZE_QUERY", "SEARCH_GOVERNED_FINANCIAL_DATA", "SEARCH_LOCAL_NEWS",
+            .containsExactly("ANALYZE_QUERY", "SEARCH_LOCAL_NEWS",
                 "SUPPLEMENT_EXTERNAL_WEB", "MERGE_AND_RANK", "VERIFY_EVIDENCE");
         assertThat((Map<String, Object>) output.getData())
             .containsEntry("newsCount", 1)
             .containsEntry("financialAssetCount", 0)
             .containsEntry("financialEnrichmentSkippedReason", "capability_unavailable");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void skipsFinancialCatalogAndObservationReadsWhenDecisionIsFalseOrAbsent() {
+        NewsRuntimeClient news = mock(NewsRuntimeClient.class);
+        FinancialAssetCatalogService market = mock(FinancialAssetCatalogService.class);
+        FinancialDataStore store = mock(FinancialDataStore.class);
+        when(news.invoke(eq("web_search"), any())).thenReturn(ToolOutput.success(Map.of(
+            "results", List.of(Map.of("resultType", "news", "title", "announcement")))));
+        var executor = provider(news, market, store).findExecutor("web_search").orElseThrow();
+
+        for (var parameters : List.of(Map.<String, Object>of("query", "company announcements"),
+                Map.<String, Object>of("query", "company announcements", "financial_data_required", false))) {
+            var result = executor.execute(ToolInput.builder().parameters(parameters).build());
+            assertThat(result.isSuccess()).isTrue();
+            assertThat((Map<String, Object>) result.getData())
+                .containsEntry("financialDataRequired", false)
+                .containsEntry("financialEnrichmentSkippedReason", "not_requested")
+                .containsEntry("financialObservationCount", 0)
+                .containsEntry("records", List.of(Map.of("resultType", "news", "title", "announcement")));
+            assertThat((List<String>) result.getMetadata().get("workflowSteps")).doesNotContain("SEARCH_GOVERNED_FINANCIAL_DATA");
+        }
+        org.mockito.Mockito.verifyNoInteractions(market, store);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void reportsRequestedFinancialDataGapWhileDeliveringNewsEvidence() {
+        NewsRuntimeClient news = mock(NewsRuntimeClient.class);
+        FinancialAssetCatalogService market = mock(FinancialAssetCatalogService.class);
+        FinancialDataStore store = mock(FinancialDataStore.class);
+        when(news.invoke(eq("web_search"), any())).thenReturn(ToolOutput.success(Map.of(
+            "results", List.of(Map.of("resultType", "news", "title", "announcement")))));
+        var executor = provider(news, market, store).findExecutor("web_search").orElseThrow();
+
+        var result = executor.execute(ToolInput.builder().parameters(Map.of("query", "company price history",
+            "financial_data_required", true)).build());
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat((Map<String, Object>) result.getData()).containsEntry("financialDataRequired", true)
+            .containsEntry("financialDataSatisfied", false)
+            .containsEntry("financialEnrichmentSkippedReason", "no_matching_observations")
+            .containsEntry("analysisContext", Map.of("financialDataRequired", true, "financialDataSatisfied", false,
+                "financialObservationCount", 0, "financialEnrichmentSkippedReason", "no_matching_observations"))
+            .containsEntry("recordCount", 1);
+        assertThat((List<String>) ((Map<?, ?>) result.getData()).get("warnings"))
+            .anyMatch(message -> message.contains("No requested local financial observations were returned"));
+        verify(market).search("company price history", 4);
     }
 
     @Test
@@ -218,7 +267,8 @@ class RemoteNewsMcpToolProviderTest {
         RemoteNewsMcpToolProvider provider = provider(news, market, store);
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> provider.findExecutor("web_search")
-                .orElseThrow().execute(ToolInput.builder().parameters(Map.of("query", "latest announcements")).build()))
+                .orElseThrow().execute(ToolInput.builder().parameters(Map.of("query", "latest announcements",
+                    "financial_data_required", true)).build()))
             .isInstanceOf(CancellationException.class);
 
         var ordered = inOrder(market, news);
@@ -249,7 +299,7 @@ class RemoteNewsMcpToolProviderTest {
         RemoteNewsMcpToolProvider provider = provider(news, market, store);
 
         ToolOutput output = provider.findExecutor("web_search").orElseThrow().execute(ToolInput.builder()
-            .parameters(Map.of("query", query)).build());
+            .parameters(Map.of("query", query, "financial_data_required", true)).build());
 
         assertThat(output.isSuccess()).isTrue();
         Map<String, Object> data = (Map<String, Object>) output.getData();
@@ -264,7 +314,7 @@ class RemoteNewsMcpToolProviderTest {
             .containsEntry("requires_second_query", false)
             .containsEntry("financialDatasetCount", 1)
             .containsEntry("financialObservationCount", 1)
-            .containsEntry("financialDataPolicy", "local_first_auto")
+            .containsEntry("financialDataPolicy", "explicit_request")
             .containsEntry("financialDataAutoRetrieved", true);
         assertThat((List<Map<String, Object>>) data.get("financialData")).singleElement()
             .satisfies(dataset -> assertThat((List<Map<String, Object>>) dataset.get("rows"))
@@ -307,7 +357,7 @@ class RemoteNewsMcpToolProviderTest {
         RemoteNewsMcpToolProvider provider = provider(news, market, store);
 
         ToolOutput output = provider.findExecutor("web_search").orElseThrow().execute(ToolInput.builder()
-            .parameters(Map.of("query", query)).build());
+            .parameters(Map.of("query", query, "financial_data_required", true)).build());
 
         assertThat(output.isSuccess()).isTrue();
         Map<String, Object> data = (Map<String, Object>) output.getData();
@@ -343,7 +393,7 @@ class RemoteNewsMcpToolProviderTest {
         RemoteNewsMcpToolProvider provider = provider(news, market, store);
 
         ToolOutput output = provider.findExecutor("web_search").orElseThrow().execute(ToolInput.builder()
-            .parameters(Map.of("query", query)).build());
+            .parameters(Map.of("query", query, "financial_data_required", true)).build());
 
         assertThat(output.isSuccess()).isTrue();
         Map<String, Object> data = (Map<String, Object>) output.getData();
@@ -393,7 +443,7 @@ class RemoteNewsMcpToolProviderTest {
         RemoteNewsMcpToolProvider provider = provider(news, market, store);
 
         ToolOutput output = provider.findExecutor("web_search").orElseThrow().execute(ToolInput.builder()
-            .parameters(Map.of("query", "ETF规模")).build());
+            .parameters(Map.of("query", "ETF规模", "financial_data_required", true)).build());
 
         assertThat(output.isSuccess()).isTrue();
         Map<String, Object> data = (Map<String, Object>) output.getData();
@@ -454,7 +504,7 @@ class RemoteNewsMcpToolProviderTest {
         RemoteNewsMcpToolProvider provider = provider(news, market, store);
 
         ToolOutput output = provider.findExecutor("web_search").orElseThrow().execute(ToolInput.builder()
-            .parameters(Map.of("query", "上证指数和沪深300走势")).build());
+            .parameters(Map.of("query", "上证指数和沪深300走势", "financial_data_required", true)).build());
 
         assertThat(output.isSuccess()).isTrue();
         Map<String, Object> data = (Map<String, Object>) output.getData();
@@ -486,7 +536,7 @@ class RemoteNewsMcpToolProviderTest {
         RemoteNewsMcpToolProvider provider = provider(news, market, store);
 
         ToolOutput output = provider.findExecutor("web_search").orElseThrow().execute(ToolInput.builder()
-            .parameters(Map.of("query", query)).build());
+            .parameters(Map.of("query", query, "financial_data_required", true)).build());
 
         assertThat(output.isSuccess()).isTrue();
         assertThat((Map<String, Object>) output.getData())

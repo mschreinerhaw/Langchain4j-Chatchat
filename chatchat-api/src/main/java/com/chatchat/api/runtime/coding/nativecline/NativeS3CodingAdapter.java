@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.*;
+import static com.chatchat.agents.runtime.coding.DurableCodingTaskService.NATIVE_MODEL_WAIT;
 
 /** Native execution adapter over the existing Runtime journal, lease and Silo.
  * Cline alone owns planning, edits and error repair. Java checks only the frozen
@@ -60,6 +61,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private final String owner="native-s3-java-"+UUID.randomUUID();
     // HttpClient wraps interrupted IO; Java shutdown must not cancel a live Native session.
     private volatile boolean shuttingDown;
+    private String recoveryCursor="";
     private final ConcurrentMap<String,Boolean> active=new ConcurrentHashMap<>();
     private final Set<String> stopWakeups=ConcurrentHashMap.newKeySet();
     private final Set<String> stopsActive=ConcurrentHashMap.newKeySet();
@@ -103,10 +105,22 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     @Scheduled(initialDelay=15000,fixedDelay=15000) public void recover(){
         recoverStops();
         if(dispatch!=null)return;
-        try{for(var row:jdbc.queryForList("select tenant_id,user_id,run_id,task_id from runtime_coding_task_view where status in ('CREATED','RUNNING') and task_id like 'native-%' order by updated_at limit 64")){
+        try{var page=jdbc.queryForList("select id,tenant_id,user_id,run_id,task_id from runtime_coding_task_view where id>? and status in ('CREATED','RUNNING') and task_id like 'native-%' order by id limit 64",recoveryCursor);
+            for(var row:page){
+            recoveryCursor=row.get("id").toString();
             var scope=new KernelDataScope(row.get("tenant_id").toString(),row.get("user_id").toString(),null,null,row.get("run_id").toString(),null,Map.of());
-            try{worker(scope,()->{var c=tasks.contract(scope,row.get("task_id").toString());if(NativeSiloTaskService.supports(c)&&!tasks.get(scope,c.taskId()).status().terminal()){inputs.requireAuthorized(c);schedule(c);}return null;});}catch(RuntimeException unavailable){log.debug("Native recovery candidate unavailable: {}",row.get("task_id"));}
-        }}catch(RuntimeException unavailable){/* Existing SQL/source recovery will retry; no execution is invented. */}
+            try{worker(scope,()->{
+                var c=tasks.contract(scope,row.get("task_id").toString());var current=tasks.get(scope,c.taskId());
+                var wait=tasks.privateState(scope,c.taskId(),NATIVE_MODEL_WAIT);
+                boolean parked=wait!=null&&wait.isObject()&&!wait.hasNonNull("resumeRequestedAt")&&!modelResumeDue(wait)
+                    &&current.executionControl().stopReason()==null
+                    &&(!c.budget().hasDeadline()||c.budget().deadlineAt().isAfter(Instant.now()));
+                if(NativeSiloTaskService.supports(c)&&!current.status().terminal()&&!parked){inputs.requireAuthorized(c);schedule(c);}
+                return null;
+            });}catch(RuntimeException unavailable){log.debug("Native recovery candidate unavailable: {}",row.get("task_id"));}
+        }
+            if(page.size()<64)recoveryCursor="";
+        }catch(RuntimeException unavailable){/* Existing SQL/source recovery will retry; no execution is invented. */}
     }
     private void recoverStops(){
         try{for(var row:jdbc.queryForList("select tenant_id,user_id,run_id,task_id from runtime_coding_task_view "
@@ -139,6 +153,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         else {
             if(current.executionControl().stopReason()==null&&!activeIdentity(scope))
                 throw new SecurityException("Runtime identity is unavailable or expired");
+            tasks.requestNativeModelResume(scope,task);
             schedule(c);
         }
         return tasks.get(scope,task);
@@ -179,7 +194,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         r.renewAt=renewed.leaseUntil().minus(LEASE_DURATION).plus(LEASE_RENEW_INTERVAL);
         if(r.control!=null){
             var binding=state(r,BINDING);
-            if(binding!=null)r.control.heartbeat("RUNNING",binding.path("nodeId").asText("default"),
+            if(binding!=null)r.control.heartbeat(state(r,NATIVE_MODEL_WAIT)==null?"RUNNING":"WAITING_MODEL",binding.path("nodeId").asText("default"),
                 binding.path("sessionId").asText(),binding.path("executionEpoch").asText());
         }
     }
@@ -257,6 +272,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(!license.codingDispatchEntitlement().licenseValid())throw new SecurityException("Coding dispatch entitlement required");
             var binding=state(run,BINDING);
             if(binding==null){binding=binding(run);save(run,BINDING,binding);}
+            else if(state(run,NATIVE_MODEL_WAIT)!=null){if(!awaitModelResume(run))return;}
             else if(control!=null&&control.attempt()>1&&!recoverBinding(run))return;
             if (!ensureSession(run)) return;
             for(;;){
@@ -269,7 +285,15 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 if(!Instant.now().isBefore(run.renewAt)&&stopForInactiveIdentity(run))return;
                 maintainLease(run);
                 var remote=client(run).status(grant,session);
+                if(remote.hasNonNull("nodeValidationTerminal"))throw new DeliveryRejected(remote.path("nodeValidationTerminal").asText());
                 boolean sealing=remote.path("deliveryInProgress").asBoolean()||state(run,SEAL_INTENT)!=null;
+                if(!sealing&&!remote.hasNonNull("delivery")&&modelWaitEligible(run)
+                        &&("STOPPED".equals(remote.path("workerState").asText())
+                            ||"RECOVERABLE".equals(remote.path("workerState").asText())&&!remote.hasNonNull("startFailure"))
+                        && parkForModelFailure(run,activeBinding)){
+                    if(!awaitModelResume(run)||!ensureSession(run))return;
+                    continue;
+                }
                 if(!sealing&&!remote.hasNonNull("delivery")&&(workerNeedsRecovery(remote)||"STOPPED".equals(remote.path("workerState").asText()))
                         &&canReplayAnalysis(run)){
                     if(stopForInactiveIdentity(run))return;
@@ -325,6 +349,83 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             else
                 stop(run,true,failed.getMessage()==null?failed.getClass().getSimpleName():failed.getMessage());
         }catch(RuntimeException unknown){recordControlFailure(run,unknown);}}
+    }
+
+    private boolean modelWaitEligible(Run r){
+        var context=r.c.runtimeContext();
+        return (CodingRuntimeContext.isInterpretationPlanning(context)&&!NativeExecutionCatalog.isDirect(r.c)
+                ||CodingRuntimeContext.isNativeAnalysis(context)||context.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE))
+            &&!context.containsKey("publishedTemplate")&&!context.containsKey("internetSearch")&&!context.containsKey("documentSearch")
+            &&r.c.authorization().networkPolicy()==CodingTaskContract.NetworkPolicy.NONE
+            &&state(r,"native-s3:analysis-completion")==null&&state(r,PLAN_CHECKPOINT)==null
+            &&state(r,"native-s3:message-intent")!=null
+            &&"RUNNING".equals(workspace.get(r.c.scope(),r.c.taskId()).status());
+    }
+
+    private boolean parkForModelFailure(Run r,JsonNode binding){
+        try{if(!pollWhileActive(r))return false;}
+        catch(NativeS3NodeClient.NodeException absent){if(absent.status()!=404)throw absent;}
+        var scope=r.c.scope();String task=r.c.taskId(),session=binding.path("sessionId").asText();
+        var last=tasks.nativeTelemetry(scope,task,"model").stream().filter(row->session.equals(row.path("nativeSessionId").asText()))
+            .filter(row->row.hasNonNull("finishedAt")).max(Comparator.comparing(row->row.path("finishedAt").asText()));
+        var rejection=tasks.nativeTelemetry(scope,task,"model-admission").stream()
+            .filter(row->session.equals(row.path("nativeSessionId").asText())&&row.path("timestamp").asText()
+                .compareTo(last.map(value->value.path("finishedAt").asText()).orElse(""))>=0)
+            .max(Comparator.comparing(row->row.path("timestamp").asText()));
+        String reason=rejection.map(NativeS3CodingAdapter::modelWaitReason)
+            .orElseGet(()->last.filter(row->"FAILED".equals(row.path("status").asText()))
+                .map(NativeS3CodingAdapter::modelWaitReason).orElse(null));
+        if(reason==null||stopRequested(r))return false;
+        var stopped=recoveryStop(r,binding,binding.path("nodeId").asText("default"));
+        var proof=stopReference(r,stopped);reconcile(r,proof);
+        tasks.waitForNativeModel(scope,task,r.lease,session,reason,proof);
+        return true;
+    }
+
+    static String modelWaitReason(JsonNode receipt){
+        String code=receipt.path("code").asText(receipt.path("errorCode").asText());
+        if(Set.of("MODEL_ACCOUNT_UNAVAILABLE","MODEL_CREDENTIAL_OR_PERMISSION").contains(code))return code;
+        // A local admission or budget rejection is distinct from an unavailable provider.
+        if(receipt.hasNonNull("code"))return null;
+        var category=receipt.path("modelFailureCategory").asText();
+        var accountErrors=Set.of("insufficient_quota","insufficient_user_quota","arrearage","account_arrearage",
+            "account_deactivated","billing_hard_limit_reached","balance_insufficient");
+        int status=receipt.path("httpStatus").asInt();
+        if(status==402||"account_unavailable".equals(category)
+                ||accountErrors.contains(receipt.path("providerErrorCode").asText().toLowerCase(Locale.ROOT))
+                ||accountErrors.contains(receipt.path("providerErrorType").asText().toLowerCase(Locale.ROOT)))return "MODEL_ACCOUNT_UNAVAILABLE";
+        if(status==401||status==403||"credential_or_permission".equals(category))return "MODEL_CREDENTIAL_OR_PERMISSION";
+        if(status==429)return "MODEL_RATE_LIMITED";
+        if(status==503||status==504||Set.of("UPSTREAM_TIMEOUT","GATEWAY_UPSTREAM_TIMEOUT","GATEWAY_FIRST_PACKET_TIMEOUT",
+                "UPSTREAM_CONNECTION_FAILURE","UPSTREAM_DNS_FAILURE").contains(code))return "MODEL_TEMPORARILY_UNAVAILABLE";
+        return null;
+    }
+
+    private boolean awaitModelResume(Run r)throws InterruptedException{
+        for(;;){
+            enforceDeadline(r);
+            if(stopRequested(r)){stop(r,false,"Task stopped while waiting for model recovery");return false;}
+            var wait=state(r,NATIVE_MODEL_WAIT);if(wait==null)return true;
+            if(!wait.hasNonNull("resumeRequestedAt")&&modelResumeDue(wait)){
+                tasks.requestAutomaticNativeModelResume(r.c.scope(),r.c.taskId());
+                wait=state(r,NATIVE_MODEL_WAIT);
+            }
+            var binding=state(r,BINDING);
+            if(wait.hasNonNull("resumeRequestedAt")){
+                if(stopForInactiveIdentity(r))return false;
+                replaceStoppedBinding(r,binding,false);
+                return true;
+            }
+            if(r.control==null)return false;
+            if(!Instant.now().isBefore(r.renewAt)&&stopForInactiveIdentity(r))return false;
+            maintainLease(r);
+            r.control.heartbeat("WAITING_MODEL",binding.path("nodeId").asText("default"),
+                binding.path("sessionId").asText(),binding.path("executionEpoch").asText());
+            Thread.sleep(1000);
+        }
+    }
+    private static boolean modelResumeDue(JsonNode wait){
+        return wait.hasNonNull("automaticResumeAt")&&!Instant.now().isBefore(Instant.parse(wait.path("automaticResumeAt").asText()));
     }
     private boolean ensureSession(Run r) throws InterruptedException {
         var binding=state(r,BINDING);
@@ -475,7 +576,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         save(r,"native-s3:repair-intent",null);
         return false; // The remote status predates repair dispatch; refresh it.
     }
-    private JsonNode binding(Run r){
+    private JsonNode binding(Run r){return binding(r,null);}
+    private JsonNode binding(Run r,String previousSession){
         var c=r.c;var frozen=inputs.requireAuthorized(c);var ws=workspace.get(c.scope(),c.taskId());var policy=workspace.transferPolicy(c.scope(),c.taskId(),ws.epoch());
         var files=inputCapabilities(c);
         String session="native-"+UUID.randomUUID();var grant=new LinkedHashMap<String,Object>();
@@ -502,6 +604,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             grant.put("analysisMetadataPath",path);
         }
         var kind=c.runtimeContext().get(CodingRuntimeContext.NATIVE_TASK_KIND);
+        var nodeArtifactContract=c.runtimeContext().get(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT);
+        if(nodeArtifactContract!=null){
+            grant.put("nodeArtifactContract",nodeArtifactContract);
+            if(previousSession!=null)grant.put("resumeArtifactSession",previousSession);
+        }
         if(kind!=null)grant.put("nativeTaskKind",kind);
         if(com.chatchat.common.runtime.coding.ReportPresentation.composable(c.runtimeContext()))
             grant.put("composableReport",true);
@@ -525,13 +632,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 input.objectVersion(), capability.url());
         }).toList();
     }
-    private boolean recoverBinding(Run r){
+    private boolean recoverBinding(Run r)throws InterruptedException{
         if(state(r,SEAL_INTENT)!=null)return true;
         var prior=state(r,BINDING);boolean restart;
         try{var remote=client(r).status(prior.path("grant").asText(),prior.path("sessionId").asText());restart="STOPPED".equals(remote.path("workerState").asText())&&!remote.hasNonNull("delivery");}
         catch(NativeS3NodeClient.NodeException error){if(error.status()!=404&&error.status()<500)throw error;restart=true;}
         catch(IllegalStateException unavailable){if(unavailable.getCause()==null)throw unavailable;restart=true;}
         if(!restart)return true; // Observe the original live Session.
+        if(modelWaitEligible(r)&&parkForModelFailure(r,prior))return awaitModelResume(r);
         if(state(r,STARTUP_RETRY)!=null&&state(r,"native-s3:message-intent")==null)return true;
         if(state(r,"native-s3:message-intent")!=null&&!canReplayAnalysis(r)){
             stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,recoveryStop(r,prior,prior.path("nodeId").asText("default")));
@@ -554,7 +662,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
     private void replaceStoppedBinding(Run r,JsonNode prior,boolean startupRetry){
         boolean dispatched=state(r,"native-s3:message-intent")!=null;
-        if(dispatched&&!canReplayAnalysis(r))
+        var awaitingModel=state(r,NATIVE_MODEL_WAIT);
+        boolean resumedModel=awaitingModel!=null&&awaitingModel.hasNonNull("resumeRequestedAt")
+            &&prior.path("sessionId").asText().equals(awaitingModel.path("sessionId").asText());
+        if(dispatched&&!resumedModel&&!canReplayAnalysis(r))
             throw new IllegalStateException("NATIVE_DISPATCH_REQUIRES_STOP_RECONCILIATION");
         String node=prior.path("nodeId").asText("default");
         if(r.control!=null)r.control.heartbeat("RECOVERING",node,prior.path("sessionId").asText(),prior.path("executionEpoch").asText());
@@ -576,9 +687,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     "native-s3:delivery-version","native-s3:repair-intent"))save(r,key,null);
             if(dispatched)save(r,ANALYSIS_REPLAY,prior.path("sessionId").asText());
             if(startupRetry)save(r,STARTUP_RETRY,true);
-            save(r,BINDING,binding(r));return null;
+            save(r,BINDING,binding(r,dispatched?prior.path("sessionId").asText():null));
+            if(resumedModel)tasks.completeNativeModelResume(r.c.scope(),r.c.taskId(),r.lease,prior.path("sessionId").asText());
+            return null;
         });
-        if(dispatched)log.info("Native analysis replay scheduled taskId={} retiredSessionId={}",
+        if(dispatched)log.info("Native node replay scheduled taskId={} retiredSessionId={}",
             r.c.taskId(),prior.path("sessionId").asText());
     }
     private boolean hostSelectsAnalysisFiles(Run r){
@@ -586,7 +699,12 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
     private String instruction(Run r){
         if(CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext()))
-            return r.c.objective().instruction();
+            return r.c.objective().instruction()+draftRecoveryInstruction(r);
+        if(r.c.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+                &&!CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext()))
+            return r.c.objective().instruction()+"\nCall submit_and_exit to run the trusted Python structure check. "
+                +"On NODE_STRUCTURE_INVALID, repair only the reported fields and submit again. Keep the host delivery manifest intact."
+                +draftRecoveryInstruction(r);
         if(NativeSiloTaskService.studio(r.c))return r.c.objective().instruction()
             +"\nKeep input/ read-only. Create delivery_manifest.json with schemaVersion coding_node_delivery_selection.v1 "
             +"and artifacts [{path:\"output/studio-proposal.json\",type:\"RESULT\"}]. Runtime validates proposed files before review. "
@@ -597,7 +715,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 +"in artifacts with its relative path and type RESULT. Finish using the native completion action.";
         var frozen=inputs.requireAuthorized(r.c);var ws=workspace.get(r.c.scope(),r.c.taskId());
         boolean hostSelection=hostSelectsAnalysisFiles(r);
-        if(hostSelection)return analysisInstruction(r.c,frozen);
+        if(hostSelection)return analysisInstruction(r.c,frozen)+draftRecoveryInstruction(r);
         return r.c.objective().instruction()+"\n\nRuntime delivery contract (not analysis instructions): Read the authorized original files at these real workspace paths: "+ws.inputs().stream().map(SiloCodingWorkspaceService.Input::path).toList()
             +". Runtime Internet admission: "+r.c.runtimeContext().getOrDefault("internetAvailability",Map.of("status","NOT_ADMITTED"))+"; authorized optional Runtime MCP tools: "+r.c.authorization().allowedTools().stream().filter(t->t.equals("agent_skill_read")||com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS.contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.NATIVE_TOOLS.contains(t)).map(t->"runtime__"+t).toList()+". An unavailable capability is an evidence gap, not an empty public dataset; direct worker networking is not granted. input/ is read-only. Choose meaningful source names and any project structure. Use native tools and local Python when computation is needed; no remote Sandbox. Process the full authorized files locally. Keep large input and intermediate tables on disk and use bounded excerpts and computed summaries when inspecting them. Inspect real execution errors and repair your own code. Do not invent data or evidence. "
             +NativeVisualReport.instruction(r.c.runtimeContext())
@@ -607,6 +725,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             +"Deliver the requested artifact types: "+frozen.get("artifactTypes")+". Create delivery_manifest.json with schemaVersion coding_node_delivery_selection.v1 and artifacts [{path,type}]. Each path is relative to /workspace and identifies an existing file you choose. Allowed types: SOURCE, REPORT, RESULT, CHART, TEST, AUXILIARY. Do not include input/, logs/, evidence/, .git/ or the selection manifest itself. "
             +(frozen.get("resultSchema") instanceof Map<?,?> schema&&!schema.isEmpty()?"The declared RESULT JSON must match this structural schema (an object or an array of matching objects): "+new String(evidence.bytes(schema),StandardCharsets.UTF_8)+". ":"")
             +"Run and inspect your project and actual deliverables before ending the turn. Runtime, not the Agent, verifies hashes, object versions and acceptance.";
+    }
+    private String draftRecoveryInstruction(Run r){
+        return r.c.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)&&state(r,ANALYSIS_REPLAY)!=null
+            ?"\nCheck the output directory for the recovered candidate before doing any new work. If present, repair or revalidate those files using the same frozen input."
+            :"";
     }
     private String analysisInstruction(CodingTaskContract task,Map<String,Object> frozen){
         var context=task.runtimeContext();
@@ -631,7 +754,12 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             +"Report language: "+NativeReportLanguage.instruction(language)
             +". Follow any explicit language request in the task objective. "+schema+"\n"
             +(task.objective().deliverables().contains("REPORT")?NativeVisualReport.instruction(context,true):"")
-            +"When the analysis and required deliverables are ready, invoke native completion. Runtime discovers files, validates the result, seals the inventory and verifies uploaded objects.";
+            +(task.objective().deliverables().contains("REPORT")
+                ?"Generate the report before validation. Pass the same generated entry path to every subsequent check, or use the renderer's build receipt. Check that it exists and is nonempty. If generation fails or omits the entry, stop validation and fix generation first. Stage rebuilds separately and keep the existing deliverables until the replacement passes its checks.\n":"")
+            +(context.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+                ?"Call submit_and_exit to run the trusted Python structure check on the actual inventory. On NODE_STRUCTURE_INVALID, repair only the cited output or attachment and submit again. "
+                :"When the analysis and required deliverables are ready, invoke native completion. ")
+            +"Runtime discovers and seals the inventory and verifies uploaded objects.";
     }
     private long cursor(Run r,String channel){var n=state(r,"native-s3:read:"+channel);return n==null?0:n.path("sequence").asLong();}
     private boolean pollWhileActive(Run r){
@@ -692,6 +820,15 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 for(String field:List.of("templateId","operationId","rowCount","complete","queryMs","sourceEvidenceId","evidenceRef","executionPath"))
                     if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
             }
+            if(type.equals("native.node.validation")){
+                summary="Node structure validation: "+p.path("status").asText();
+                normalized="NODE_STRUCTURE_CHECK";
+                projected.put("validationState",p.path("status").asText());
+                for(String field:List.of("attempt","contractVersion","validatorVersion","sha256","previousSha256","inventorySha256","codes","terminal","code"))
+                    if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
+            }
+            if(type.equals("delivery.sealed"))normalized="ARTIFACT_SEALED";
+            if(type.equals("s3.delivery.uploaded"))normalized="ARTIFACT_UPLOADED";
         }else if(type.startsWith("tool.")){
             String tool=p.path("toolName").asText();operation="tool-"+evidence.hash(p.path("toolCallId")).substring(0,32);kind=CodingJournal.OperationKind.TOOL;
             complete=Set.of("tool.completed","tool.failed").contains(type);
@@ -723,6 +860,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         for(String field:List.of("status","startedAt","finishedAt","durationMs"))if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
         if(event.hasNonNull("timestamp"))projected.put("nativeOccurredAt",event.path("timestamp").asText());
         JsonNode telemetry=group==null?null:p.deepCopy();
+        if(("model".equals(group)||"model-admission".equals(group))&&telemetry instanceof ObjectNode receipt)
+            receipt.put("nativeSessionId",execution.path("sessionId").asText());
         if("execution".equals(group)){
             var commandRecord=(ObjectNode)telemetry;commandRecord.put("command",summary);commandRecord.put("detailAssetId",rawAsset);commandRecord.put("nativeEventId",event.path("eventId").asText());
             if(complete){enrichExecution(r,commandRecord);if(commandRecord.hasNonNull("exceptionSummary")){normalized="ERROR_OCCURRED";summary=commandRecord.path("exceptionSummary").asText();}}
@@ -796,7 +935,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 if (direct && checkpoint != null) {
                     if (state(r, NativeExecutionCatalog.DIRECT_RESULT) == null) {
                         var usage = outcome(r).usage();
-                        if (!usage.meteringComplete() || usage.consumed().modelCalls() < 1
+                        if (!usage.meteringComplete() && !CodingLimit.unlimited(r.c.budget().maxModelTokens()) || usage.consumed().modelCalls() < 1
                                 || !CodingLimit.permits(r.c.budget().maxModelCalls(), usage.consumed().modelCalls())
                                 || !CodingLimit.permits(r.c.budget().maxModelTokens(), usage.consumed().modelTokens()))
                             throw new DeliveryRejected("NATIVE_PLAN_METERING_UNVERIFIED");
@@ -806,10 +945,12 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     }
                 } else {
                     JsonNode preview;
-                    try{preview=client(r).preview(grant,session,version);}catch(NativeS3NodeClient.NodeException invalid){if(invalid.validationFeedback()==null)throw invalid;if(direct)throw new DeliveryRejected("INVALID_EXPLANATION_PLAN_ARTIFACT");feedback(r,version,invalid.validationFeedback(),invalid.candidateSha256(),remote.path("native"));return false;}
-                    String rejection=validateCandidate(r,preview);
+                    boolean nodeProtocol=r.c.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT);
+                    try{preview=client(r).preview(grant,session,version);}catch(NativeS3NodeClient.NodeException invalid){if(invalid.validationFeedback()==null)throw invalid;if(direct||nodeProtocol)throw new DeliveryRejected("INVALID_EXPLANATION_PLAN_ARTIFACT");feedback(r,version,invalid.validationFeedback(),invalid.candidateSha256(),remote.path("native"));return false;}
+                    if(nodeProtocol)requireNodeValidation(r,remote,preview);
+                    String rejection=nodeProtocol&&!CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext())?null:validateCandidate(r,preview);
                     if(rejection!=null){
-                        if (direct && !(version.equals("v1") && rejection.startsWith("TEMPLATE_PARAMETERS_REQUIRED: ")))
+                        if (direct||nodeProtocol)
                             throw new DeliveryRejected(rejection);
                         feedback(r,version,rejection,evidence.hash(repairCandidate(preview.path("artifacts"),rejection)),remote.path("native"));return false;
                     }
@@ -831,6 +972,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             return true;
         }
         remote=client(r).status(grant,session);
+        if(r.c.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)){
+            var receipt=requireNodeValidation(r,remote,manifest);
+            evidence.archive(r.c,"node-validation","node-validation-receipt.json",evidence.bytes(receipt));
+        }
         if(!remote.path("stopProof").path("running").isBoolean()||remote.path("stopProof").path("running").asBoolean(true))throw new IllegalStateException("Native Executor stop not confirmed");
         String stopRef=stopReference(r,remote);reconcile(r,stopRef);
         ws=workspace.get(r.c.scope(),r.c.taskId());JsonNode upload=remote.path("uploadReceipt");
@@ -851,6 +996,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         var meta=upload.path("evidence");byte[] journal=workspace.transferEvidence(r.c.scope(),r.c.taskId(),ws.epoch(),"evidence",meta.path("objectVersion").asText(),meta.path("size").asLong());
         if(!UserAssetService.hash(journal).equals(meta.path("sha256").asText()))throw new IllegalStateException("Native Silo journal hash differs");
+        if(!poll(r,"provider",true)){
+            if(!outcome(r).status().terminal())stop(r,false,"Task stopped during delivery");
+            return true;
+        }
         archiveExecutions(r);
         var finalRemote=remote;var stateBeforeCommit=ws;
         guarded(r,()->{
@@ -859,6 +1008,26 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             commit(r,stopRef);if(outcome(r).status()!=Status.COMPLETED)throw new IllegalStateException("Runtime stop/deadline prevents delivery completion");return null;
         });
         try{client(r).accept(grant,session,evidence.hash(manifest),true,outcome(r).validationRecordRef());}catch(RuntimeException ackUnknown){evidence.archive(r.c,"node-acceptance-ack","node-acceptance-ack.json",evidence.bytes(Map.of("acknowledgement","UNKNOWN","runtimeAcceptanceCommitted",true)));}return true;
+    }
+    private JsonNode requireNodeValidation(Run r,JsonNode remote,JsonNode manifest){
+        var receipt=remote.path("nodeValidation");var binding=state(r,BINDING);
+        var expected=receipt.path("artifacts");var actual=manifest.path("artifacts");
+        if(!"native_node_validation.v1".equals(receipt.path("schemaVersion").asText())||!receipt.path("valid").asBoolean()
+                ||!r.c.taskId().equals(receipt.path("taskId").asText())||!binding.path("sessionId").equals(receipt.path("sessionId"))
+                ||!Objects.equals(r.c.runtimeContext().get(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT),receipt.path("contractVersion").asText())
+                ||!workspace.get(r.c.scope(),r.c.taskId()).snapshotVersion().equals(receipt.path("inputSnapshotVersion").asText())
+                ||!manifest.path("sessionId").equals(receipt.path("nativeSessionId"))||!manifest.path("epoch").equals(receipt.path("epoch"))
+                ||!expected.isArray()||!actual.isArray()||expected.isEmpty()||expected.size()!=actual.size()){
+            throw new DeliveryRejected("NODE_VALIDATION_RECEIPT_MISMATCH");
+        }
+        for(int index=0;index<expected.size();index++){
+            var validated=expected.get(index);var delivered=actual.get(index);
+            if(validated.path("size").asLong(0)<1||validated.path("size").asLong()>r.c.outputContract().maxResultBytes()
+                    ||!validated.path("sha256").asText().matches("[a-f0-9]{64}")
+                    ||List.of("path","type","size","sha256").stream().anyMatch(field->!validated.path(field).equals(delivered.path(field))))
+                throw new DeliveryRejected("NODE_VALIDATION_RECEIPT_MISMATCH");
+        }
+        return receipt;
     }
     private static boolean matches(Map<String,Object> schema,Map<String,Object> row){
         try{
@@ -1029,7 +1198,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             try {
                 executionCatalog.validateExplanation(run.c, plan);
             } catch (IllegalArgumentException invalid) {
-                if (invalid.getMessage().startsWith("TEMPLATE_PARAMETERS_REQUIRED: ")) return invalid.getMessage();
                 throw new DeliveryRejected(invalid.getMessage());
             }
             return null;
@@ -1137,10 +1305,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             throw new DeliveryRejected();
         String nextStep;
         if(CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext()))
-            nextStep = rejection.startsWith("TEMPLATE_PARAMETERS_REQUIRED: ")
-                ? " Extract only those missing values from the original question or trusted context. Leave values absent if "
-                    + "they cannot be determined. Submit once more without changing templates or calling any business tool."
-                : " Correct the explanation in this same session and call submit_and_exit again. Leave the host-managed manifest alone.";
+            nextStep = "Correct the explanation in this same session and call submit_and_exit again. Leave the host-managed manifest alone.";
         else
             nextStep=" Correct the deliverable and its selection manifest in this same session, then finish again.";
         var intent=json.createObjectNode().put("version",version).put("fingerprint",fingerprint).put("repeats",repeats)
@@ -1328,7 +1493,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             failureSummary=rejection.map(NativeS3CodingAdapter::modelAdmissionFailureSummary).orElse(failureSummary);
         }
         var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);var proposal=new CodingTaskOutcome(prior.schemaVersion(),prior.taskId(),prior.scope(),prior.contractSha256(),Status.FAILED,prior.revision()+1,prior.lastEventSequence()+1,prior.createdAt(),at,prior.startedAt(),at,false,
-            reason.startsWith("OUTPUT_CONTRACT_VIOLATION")?CodingErrorCode.OUTPUT_CONTRACT_VIOLATION:
+            reason.startsWith("OUTPUT_CONTRACT_VIOLATION")||reason.startsWith("STRUCTURE_REPAIR_")||"NODE_VALIDATION_RECEIPT_MISMATCH".equals(reason)?CodingErrorCode.OUTPUT_CONTRACT_VIOLATION:
+                "NODE_VALIDATOR_FAILED".equals(reason)?CodingErrorCode.ADAPTER_UNAVAILABLE:
                 reason.startsWith("EVIDENCE_COMMIT_FAILED:")?CodingErrorCode.EVIDENCE_COMMIT_FAILED:CodingErrorCode.EXECUTION_FAILED,
             failureSummary.substring(0,Math.min(2048,failureSummary.length())),List.of("Native execution failed; original receipts and partial artifacts are retained"),prior.inputSnapshotRef(),null,proof,null,null,null,ValidationStatus.NOT_RUN,prior.reproducibility(),prior.usage(),new ExecutionControl(null,null,true,false),null,null,Map.of());
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposal);

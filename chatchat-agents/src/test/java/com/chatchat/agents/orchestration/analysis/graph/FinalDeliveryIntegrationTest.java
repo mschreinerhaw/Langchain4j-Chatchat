@@ -37,8 +37,8 @@ public class FinalDeliveryIntegrationTest {
     private FinalSynthesisNode.FinalSynthesisResult deliver(Accepted accepted) {
         var adapter=mock(AgentRunResultAdapter.class);
         var node=new FinalSynthesisNode(adapter,"agentRunId",new AnalysisSummaryGovernanceCoordinator(adapter,"agentRunId"),new AnswerCandidateCollector());
-        return node.synthesizeFinal(new FinalSynthesisNode.FinalModelSynthesisRequest(accepted.model(),"unused","completed",
-            "run",1,1,0,0,0,true,true,true,0,0,List.of(),List.of(),Map.of("agentRunId","run"),accepted.metadata()));
+        return node.synthesizeFinal(new FinalSynthesisNode.FinalModelSynthesisRequest("completed",
+            "run",0,0,true,true,true,0,0,List.of(),List.of(),Map.of("agentRunId","run"),accepted.metadata()));
     }
     @Test void updatedFinalDeliversWithStaleOmittedOrMalformedLegacyReferences() {
         for(Object legacy:Arrays.asList(null,Map.of("reportSha256",ModelProtocolJson.sha256Hex("Previous draft"),

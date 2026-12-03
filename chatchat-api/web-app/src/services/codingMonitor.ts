@@ -10,12 +10,23 @@ export interface CodingTask {
   executions?: ExecutionFeedback[];
   modelReceipts?: CodingModelCallTelemetry[];
   taskId: string; attemptId: string; objective: string; canCancel: boolean; canRetry: boolean; canResume?: boolean;
+  nodeType?: string; sessionId?: string; inputTokens?: number; outputTokens?: number;
+  modelWait?: { reason: string; waitingSince: string; resumeRequestedAt?: string };
   configuration: { model?: Record<string, any>; skills?: Record<string, any>; configuredSkillIds?: string[] };
   allowedTools: string[];
   outcome: { status: string; createdAt: string; updatedAt: string; endedAt?: string;
     cancellationRequested: boolean; reasonCode?: string; summary?: string; lastEventSequence: number; validationStatus?: string;
+    usage?: { consumed?: { modelCalls?: number } };
     executionControl?: { reconciliationRequired?: boolean; stopReason?: string } };
 }
+export interface WorkflowNode {
+  nodeType: string; status: string; durationMs?: number; taskIds: string[];
+  executedSteps?: number; successfulSteps?: number; failedSteps?: number;
+}
+export const workflowNodeLabels: Record<string,string> = {
+  INTERPRETATION: '解释计划', CATALOG_SELECTION: 'Catalog 选择', PARAMETER_BINDING: '参数绑定',
+  WORKFLOW_ASSEMBLY: '工作流组装', DATA_ACQUISITION: '数据获取', DATA_ANALYSIS: '数据分析与报告',
+};
 export const stageLabels: Record<string, string> = {
   QUEUED: '排队', CONTEXT_READY: '上下文已就绪', CODING: 'Cline 生成 / 修正代码',
   CODE_READY: '代码已返回', CODE_ARCHIVED: '代码已归档，等待执行',
@@ -25,6 +36,8 @@ export const stageLabels: Record<string, string> = {
   DISPATCHED: '已请求执行，等待执行器回执',
   CANCELLED: '已取消', TIMED_OUT: '已超时', CANCELLING: '正在取消', RECONCILING: '等待异常恢复核对',
   WAITING_CONTEXT: '等待 Java 补充上下文', BUDGET_EXCEEDED: '预算耗尽', PARTIAL: '部分完成',
+  NOT_STARTED: '尚未开始', RUNNING: '运行中', CREATED: '已创建', AWAITING_CONFIRMATION: '等待确认',
+  WAITING_MODEL: '等待模型恢复', RECOVERING_MODEL: '正在恢复模型任务',
 };
 export function mergeCodingEvents(previous: CodingEvent[], incoming: CodingEvent[]): CodingEvent[] {
   const events = new Map(previous.map(event => [event.eventId, event]));
@@ -37,6 +50,7 @@ export function codingStage(task: CodingTask, events: CodingEvent[]): string {
   if (outcome.reasonCode === 'DEADLINE_EXCEEDED' || outcome.executionControl?.stopReason === 'DEADLINE_EXCEEDED') return 'TIMED_OUT';
   if (!['CREATED', 'RUNNING'].includes(outcome.status)) return outcome.status;
   if (outcome.cancellationRequested) return 'CANCELLING';
+  if (task.modelWait) return task.modelWait.resumeRequestedAt ? 'RECOVERING_MODEL' : 'WAITING_MODEL';
   if (outcome.executionControl?.reconciliationRequired) return 'RECONCILING';
   for (const event of [...events].reverse()) {
     const payload = event.payload ?? {};
@@ -205,14 +219,14 @@ export function modelCalls(events: CodingEvent[], receipts: CodingModelCallTelem
 }
 const root = (run: string) => `/agent/runtime/runs/${encodeURIComponent(run)}/coding`;
 export interface CodingInputVersion {
-  reference: string; fileId: string; fileName: string; sha256: string; rowCount: number; size: number; format: string;
+  reference: string; fileId: string; fileName: string; sha256: string; rowCount?: number; size: number; format: string;
   chunks?: { fileId: string; fileName: string; sha256: string; rowCount: number; size: number }[];
   schemaJson?: string; qualitySummary?: Record<string, unknown>;
   inputManifest?: { schemaVersion: string; schemaFileId: string; columns: Record<string, unknown>[] };
 }
 export const fetchCodingInputs = (run: string, task: string, operation?: string): Promise<{ binding: string; snapshots: CodingInputVersion[] }> =>
   apiRequest(`${root(run)}/${encodeURIComponent(task)}/inputs${operation ? `?operationId=${encodeURIComponent(operation)}` : ''}`);
-export const fetchCodingTasks = (run: string): Promise<{ tasks: CodingTask[] }> => apiRequest(root(run));
+export const fetchCodingTasks = (run: string): Promise<{ tasks: CodingTask[]; workflowNodes?: WorkflowNode[] }> => apiRequest(root(run));
 export interface CodingOperationalTask {
   taskId: string; status: string; validationStatus?: string; reasonCode?: string;
   createdAt: string; updatedAt: string; startedAt?: string; endedAt?: string;

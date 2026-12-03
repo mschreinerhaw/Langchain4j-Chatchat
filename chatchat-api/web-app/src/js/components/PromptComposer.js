@@ -264,9 +264,20 @@ export default {
       this.$refs.referencePicker?.move(delta);
     },
     invalidateIdeas(){this.ideaSerial++;this.ideaController?.abort();this.ideaController=null;this.ideasOpen=false;this.ideasLoading=false;this.ideas=[];this.ideaError='';},
-    toggleIdeas(){if(this.ideasOpen){this.invalidateIdeas();return;}return this.generateIdeas();},
+    closeIdeas() {
+      this.ideasOpen = false;
+    },
+    toggleIdeas() {
+      if (this.ideasOpen) {
+        this.closeIdeas();
+      } else if (this.ideasLoading || this.ideas.length > 0) {
+        this.ideasOpen = true;
+      } else {
+        return this.generateIdeas();
+      }
+    },
     async generateIdeas(){
-      this.ideaController?.abort();
+      if (this.ideasLoading) return;
       const controller=new AbortController();this.ideaController=controller;
       const serial=++this.ideaSerial;this.ideasOpen=true;this.ideasLoading=true;this.ideaError='';this.ideas=[];
       let timer,onAbort;

@@ -1,7 +1,7 @@
 // Observation of real provider bytes only. No model policy, retries or estimates.
 import {createHash,randomUUID} from 'node:crypto';
 const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
-const unavailableAccounts = new Set(['insufficient_quota','insufficient_user_quota','account_arrearage',
+const unavailableAccounts = new Set(['insufficient_quota','insufficient_user_quota','arrearage','account_arrearage',
  'account_deactivated','billing_hard_limit_reached','balance_insufficient']);
 export function permanentModelFailure(receipt) {
  const {httpStatus,providerErrorCode,providerErrorType,modelFailureCategory}=receipt;

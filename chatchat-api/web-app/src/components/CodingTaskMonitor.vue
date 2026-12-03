@@ -45,6 +45,24 @@
         </article>
       </section>
       <p v-if="loaded && !loading && !error && !operationalOnly && !tasks.length">该运行暂无 Coding 委派记录。</p>
+      <section v-if="workflowNodes.length" data-testid="workflow-nodes">
+        <h3>业务工作流</h3>
+        <details v-for="node in workflowNodes" :key="node.nodeType">
+          <summary>
+            {{ workflowNodeLabels[node.nodeType] || node.nodeType }} · {{ stageLabels[node.status] || node.status }}
+            <span v-if="node.durationMs != null"> · {{ node.durationMs }} ms</span>
+          </summary>
+          <p v-if="node.executedSteps != null">执行步骤 {{ node.executedSteps }} · 成功 {{ node.successfulSteps }} · 失败 {{ node.failedSteps }}</p>
+          <article v-for="taskId in node.taskIds" :key="taskId">
+            <button type="button" @click="selectedId = taskId">查看节点任务 {{ taskId }}</button>
+            <p v-if="tasksById[taskId]?.sessionId">Cline Session {{ tasksById[taskId].sessionId }}</p>
+            <p v-if="tasksById[taskId]?.outcome.usage">
+              模型调用 {{ tasksById[taskId].outcome.usage?.consumed?.modelCalls ?? '未知' }} ·
+              输入 Token {{ tasksById[taskId].inputTokens ?? '未知' }} · 输出 Token {{ tasksById[taskId].outputTokens ?? '未知' }}
+            </p>
+          </article>
+        </details>
+      </section>
       <label v-if="tasks.length"
         >任务
         <select v-model="selectedId"
@@ -64,14 +82,14 @@
           <div><dt>结果校验</dt><dd>{{ selected.outcome.validationStatus || '未记录' }}</dd></div>
           <div><dt>创建时间</dt><dd>{{ time(selected.outcome.createdAt) }}</dd></div>
           <div><dt>运行时长</dt><dd>{{ elapsed }} 秒</dd></div>
-          <div><dt>失败 / 停止原因</dt><dd>{{ selected.outcome.reasonCode || selected.outcome.executionControl?.stopReason || '无' }}</dd></div>
+          <div><dt>异常 / 停止原因</dt><dd>{{ selected.modelWait?.reason || selected.outcome.reasonCode || selected.outcome.executionControl?.stopReason || '无' }}</dd></div>
           <div><dt>代码版本变化</dt><dd>{{ Math.max(0, versions.length - 1) }}</dd></div>
         </dl>
         <button v-if="selected.canCancel" @click="cancel" :disabled="cancelling">{{
           cancelling ? "取消请求中" : "取消任务"
         }}</button>
-        <button v-if="selected.canResume" @click="resume" :disabled="resuming">{{
-          resuming ? "核对中" : "核对并恢复"
+        <button v-if="selected.canResume" @click="resume" :disabled="resuming || !!selected.modelWait?.resumeRequestedAt">{{
+          resuming || selected.modelWait?.resumeRequestedAt ? "恢复请求处理中" : selected.modelWait ? "恢复模型任务" : "核对并恢复"
         }}</button>
         <p v-if="selected.outcome.summary">{{ selected.outcome.summary }}</p>
         <h4>Python 执行与修复反馈</h4>
@@ -184,10 +202,12 @@
             ? "正在读取所选操作的输入绑定"
             : inputBinding === "OPERATION_FROZEN"
               ? "当前代码操作已冻结的输入版本"
-              : "任务当前输入版本；尚未绑定到所选代码操作"
+              : inputBinding === "TASK_FROZEN"
+                ? "当前任务已冻结的输入版本"
+                : "任务当前输入版本；尚未绑定到所选代码操作"
         }}</p>
-        <article v-for="input in inputVersions" :key="input.reference">
-          <p>{{ input.reference }} · {{ input.format }} · {{ input.rowCount }} 行</p>
+        <article v-for="input in inputVersions" :key="`${input.reference}:${input.fileId}`">
+          <p>{{ input.reference }} · {{ input.format }}<template v-if="input.rowCount != null"> · {{ input.rowCount }} 行</template></p>
           <p>清单 SHA-256：{{ input.sha256 }}</p>
           <div class="table-scroll"
             ><table

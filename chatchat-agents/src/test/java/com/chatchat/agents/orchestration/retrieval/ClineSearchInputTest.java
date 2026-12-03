@@ -19,6 +19,18 @@ class ClineSearchInputTest {
     }
 
     @Test
+    void aQueryFieldDoesNotTurnDeclaredDataFetchOrUnclassifiedToolsIntoRetrieval() {
+        var schema = Map.of("type", "object", "properties", Map.of("query", Map.of("type", "string")));
+        var manifest = Map.of("version", "capability_manifest.v1", "operations", List.of("search"));
+        var unclassified = ToolMetadata.builder().metadata(Map.of("inputSchema", schema)).build();
+        var dataFetch = ToolMetadata.builder().dataType("DATA_FETCH")
+            .metadata(Map.of("inputSchema", schema, "capabilityManifest", manifest)).build();
+
+        assertThat(ClineSearchInput.directRetrieval(unclassified)).isFalse();
+        assertThat(ClineSearchInput.directRetrieval(dataFetch)).isFalse();
+    }
+
+    @Test
     void appliesThePublishedBudgetBeforeCallingTheTool() {
         var tool = ToolMetadata.builder().metadata(Map.of("mcpToolMeta", Map.of(
             "modelInputBridgeContract", Map.of("maximumQueryTerms", 1)))).build();

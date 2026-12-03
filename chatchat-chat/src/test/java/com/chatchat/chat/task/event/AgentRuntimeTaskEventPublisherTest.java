@@ -39,6 +39,22 @@ import static org.mockito.Mockito.when;
 class AgentRuntimeTaskEventPublisherTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    @Test void onlyAcquisitionAndAnalysisTransitionsAdvanceTheParentExecution() {
+        var repository = mock(AgentTaskLatestRepository.class);
+        var task = task("task-id");
+        task.setExecutionAttemptId("active-attempt");
+        when(repository.findByExecutionAttemptId("active-attempt")).thenReturn(Optional.of(task));
+        var publisher = new AgentRuntimeTaskEventPublisher(repository, new InMemoryAgentEventStore(),
+            mock(AgentEventBus.class), objectMapper);
+        for (var node : List.of("PARAMETER_BINDING", "DATA_ACQUISITION")) {
+            publisher.publish(AgentRunEvent.of("active-attempt", AgentRunEventType.OBSERVATION_RECORDED,
+                "Node reported progress", Map.of("metadata",
+                    Map.of("eventKind", "WORKFLOW_NODE", "eventState", "RUNNING", "nodeType", node))));
+        }
+        verify(repository).markRuntimeExecuting(org.mockito.ArgumentMatchers.eq("task-id"),
+            org.mockito.ArgumentMatchers.eq("active-attempt"), org.mockito.ArgumentMatchers.any(Instant.class));
+    }
+
     @Test void toolFailureWithoutLifecycleMetadataRemainsFailed() {
         var repository = mock(AgentTaskLatestRepository.class);
         var store = new InMemoryAgentEventStore();
@@ -394,7 +410,9 @@ class AgentRuntimeTaskEventPublisherTest {
                 "type", "tool",
                 "source", "enterprise_metadata_search",
                 "contentPreview", "68 fields matched",
-                "metadata", Map.of("evidence", "x".repeat(300_000))
+                "metadata", Map.of("evidence", "x".repeat(300_000), "nodeType", "DATA_ANALYSIS",
+                    "eventKind", "CODING_TRACE", "payload", Map.of("normalizedType", "NODE_STRUCTURE_CHECK",
+                        "validationState", "FAILED", "attempt", 1, "stdout", "private command output"))
             )
         ));
 
@@ -408,6 +426,11 @@ class AgentRuntimeTaskEventPublisherTest {
             .containsEntry("source", "enterprise_metadata_search")
             .containsEntry("contentPreview", "68 fields matched")
             .containsEntry("eventPayloadCompacted", true);
+        var metadata = objectMapper.readTree(event.getPayload()).path("payload").path("metadata");
+        assertThat(metadata.path("nodeType").asText()).isEqualTo("DATA_ANALYSIS");
+        assertThat(metadata.path("workerActivity").path("normalizedType").asText()).isEqualTo("NODE_STRUCTURE_CHECK");
+        assertThat(metadata.path("workerActivity").path("validationState").asText()).isEqualTo("FAILED");
+        assertThat(metadata.path("workerActivity").has("stdout")).isFalse();
     }
 
     @Test

@@ -14,6 +14,7 @@ import com.chatchat.agents.runtime.plan.selection.RetrievalQualityGate;
 import com.chatchat.agents.runtime.event.AgentRunEvent;
 import com.chatchat.agents.runtime.event.AgentRunEventType;
 import com.chatchat.agents.runtime.observation.AgentObservation;
+import com.chatchat.agents.runtime.store.AgentRunStore;
 import com.chatchat.agents.runtime.store.InMemoryAgentRunStore;
 import com.chatchat.agents.runtime.tool.ToolRuntimeExecution;
 import com.chatchat.agents.runtime.tool.ToolRuntimeRequest;
@@ -396,6 +397,211 @@ class InterpretationPlanRuntimeTest {
             Map.of("semanticCandidateReviewSatisfied", true)));
         assertThatThrownBy(() -> guard.invoke(runtime, execution, plan, completed))
             .hasRootCauseMessage("TEMPLATE_SELECTION_EMPTY: reviewed discovery step 2 authorized no template for execution step 3");
+    }
+
+    @Test
+    void publishedBatchRequestsOnlyMissingParametersAndLeavesOtherCallsExecutable() throws Exception {
+        var required = Map.of("type", "object", "properties", Map.of("account", Map.of("type", "string")),
+            "required", List.of("account"));
+        var noParameters = Map.of("type", "object", "properties", Map.of(), "required", List.of());
+        var supplied = new ArrayList<List<Map<String, Object>>>();
+        var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
+            (AgentRunStore) null, null, null, request -> {
+                supplied.add(request.templatesNeedingParameters());
+                return Map.of();
+            });
+        var selection = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "bound_query", true,
+            Map.of("stage", "template", "templates", List.of(
+                Map.of("templateId", "ready", "parameterSchema", noParameters),
+                Map.of("templateId", "needs-input", "parameterSchema", required),
+                Map.of("templateId", "already-bound", "parameterSchema", required))),
+            null, null, null, 1L, Map.of("publishedDataSupply", true));
+        var step = new InterpretationPlan.Step(2, "mcp_tool", "executor", Map.of(), List.of(1), null, null);
+        var args = new LinkedHashMap<String, Object>(Map.of("calls", List.of(
+            Map.of("arguments", Map.of("templateId", "ready")),
+            Map.of("arguments", Map.of("templateId", "needs-input")),
+            Map.of("arguments", Map.of("templateId", "already-bound", "parameters", Map.of("account", "A"))))));
+        var method = InterpretationPlanRuntime.class.getDeclaredMethod("resolvePublishedBatchParameters",
+            InterpretationPlan.Step.class, InterpretationPlanRuntime.ExecutionRequest.class, Map.class,
+            InterpretationPlanRuntime.StepExecution.class, Map.class);
+        method.setAccessible(true);
+        method.invoke(runtime, step, null, Map.of(1, selection), selection, args);
+
+        assertThat(supplied).containsExactly(List.of(Map.of("templateId", "needs-input", "parameterSchema", required)));
+        assertThat(args.get("calls")).isEqualTo(List.of(
+            Map.of("arguments", Map.of("templateId", "ready")),
+            Map.of("arguments", Map.of("templateId", "needs-input"), "preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE",
+                "preflightMessage", "Required parameters were unavailable for the published template"),
+            Map.of("arguments", Map.of("templateId", "already-bound", "parameters", Map.of("account", "A")))));
+    }
+
+    @Test
+    void selectedPublishedTemplateUsesExecutionTimeExtractionWithoutDagArbitration() throws Exception {
+        String discoveryTool = "published_discovery";
+        String executionTool = "published_executor";
+        var registry = mock(ToolRegistry.class);
+        when(registry.getAllToolNames()).thenReturn(new java.util.LinkedHashSet<>(List.of(discoveryTool, executionTool)));
+        when(registry.getWorkflowRole(discoveryTool)).thenReturn(ToolWorkflowRole.TEMPLATE_DISCOVERY);
+        when(registry.getWorkflowRole(executionTool)).thenReturn(ToolWorkflowRole.TEMPLATE_EXECUTION);
+        var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
+            new InterpretationPlanOptimizer(registry), null, null, null, request -> Map.of());
+        var template = Map.of("templateId", "observations", "parameterSchema",
+            Map.of("type", "object", "properties", Map.of("period", Map.of("type", "string")),
+                "required", List.of("period")));
+        var step = new InterpretationPlan.Step(2, "mcp_tool", executionTool, Map.of("templateId", "observations"),
+            List.of(1), null, null);
+        var plan = mock(InterpretationPlan.class);
+        var body = mock(InterpretationPlan.Plan.class);
+        when(plan.plan()).thenReturn(body);
+        when(body.bindings()).thenReturn(List.of(new InterpretationPlan.Binding(1, "$.templates[0].templateId", 2,
+            "$.templateId", "jsonpath", true)));
+        var legacy = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", discoveryTool, true,
+            Map.of("templates", List.of(template)), null, null, null, 1L);
+        var published = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", discoveryTool, true,
+            legacy.output(), null, null, null, 1L, Map.of("publishedDataSupply", true));
+        var arbitration = InterpretationPlanRuntime.class.getDeclaredMethod("requiresModelTemplateParameterProtocol",
+            InterpretationPlan.Step.class, InterpretationPlan.class, Map.class);
+        arbitration.setAccessible(true);
+
+        assertThat(arbitration.invoke(runtime, step, plan, Map.of(1, legacy))).isEqualTo(true);
+        assertThat(arbitration.invoke(runtime, step, plan, Map.of(1, published))).isEqualTo(false);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"api_service,true", "api_service,false",
+        "sql_datasource,true", "sql_datasource,false", "ssh_host,false"})
+    void publishedBatchResolvesDefaultedAndOptionalParametersBeforeDispatch(String assetType, boolean defaulted) throws Exception {
+        var schema = Map.of("type", "object", "properties", Map.of("account", defaulted
+            ? Map.of("type", "string", "default", "sample-account") : Map.of("type", "string")),
+            "required", defaulted ? List.of("account") : List.of());
+        var template = Map.<String, Object>of("templateId", "account-summary", "parameterSchema", schema,
+            "assetType", assetType);
+        var offered = new ArrayList<List<Map<String, Object>>>();
+        var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
+            (AgentRunStore) null, null, null, request -> {
+                offered.add(request.templatesNeedingParameters());
+                return Map.of("account-summary", Map.of("protocol_version", "template_parameter_protocol_v2",
+                    "template_id", "account-summary", "arguments", Map.of("account", Map.of("value", "0042",
+                        "source", "user_query", "evidence", Map.of("quote", "0042"))), "unresolved_parameters", List.of()));
+            });
+        var selection = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "query", true,
+            Map.of("templates", List.of(template)), null, null, null, 1L, Map.of("publishedDataSupply", true));
+        var step = new InterpretationPlan.Step(2, "mcp_tool", "executor", Map.of(), List.of(1), null, null);
+        var input = new LinkedHashMap<String, Object>(Map.of("calls", List.of(Map.of("arguments",
+            Map.of("templateId", "account-summary", "parameters", defaulted ? Map.of("account", "sample-account") : Map.of())))));
+        var method = InterpretationPlanRuntime.class.getDeclaredMethod("resolvePublishedBatchParameters",
+            InterpretationPlan.Step.class, InterpretationPlanRuntime.ExecutionRequest.class, Map.class,
+            InterpretationPlanRuntime.StepExecution.class, Map.class);
+        method.setAccessible(true);
+        method.invoke(runtime, step, null, Map.of(1, selection), selection, input);
+
+        assertThat(offered).containsExactly(List.of(Map.of("templateId", "account-summary", "parameterSchema", schema)));
+        var call = (Map<?, ?>) ((List<?>) input.get("calls")).get(0);
+        @SuppressWarnings("unchecked")
+        var arguments = (Map<String, Object>) call.get("arguments");
+        @SuppressWarnings("unchecked")
+        var protocol = (Map<String, Object>) arguments.get("parameterProtocol");
+        var bridge = new com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge();
+        var result = bridge.prepare(new com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.BridgeRequest(
+            "executor", 2, "account-summary", template, arguments, protocol, false, true,
+            new com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.EvidenceContext("Show account 0042", Map.of())));
+        assertThat(result.parameters()).containsEntry("account", "0042");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"override", "default", "unavailable", "unverified"})
+    void directPublishedDefaultsFollowParameterResolution(String scenario) {
+        String tool = "configured_publication";
+        String releaseKey = com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE;
+        var registry = mock(ToolRegistry.class);
+        when(registry.hasTool(tool)).thenReturn(true);
+        when(registry.getToolMetadata(tool)).thenReturn(ToolMetadata.builder().id(tool).riskLevel("low")
+            .metadata(Map.of("inputSchema", Map.of("type", "object", "properties",
+                Map.of("account", Map.of("type", "string", "default", "sample-account"), releaseKey, Map.of("type", "string")),
+                "required", List.of("account")), "mcpToolMeta", Map.of("schemaVersion", "template-capability.v1",
+                    "templateCapability", true, "reviewedTemplateKey", "account-status", "reviewedTemplateRelease", "release")))
+            .build());
+        var source = simpleMcpPlan(tool);
+        var plan = new InterpretationPlan(source.version(), source.intent(), source.context(),
+            new InterpretationPlan.Plan(List.of(new InterpretationPlan.Step(1, "mcp_tool", tool,
+                Map.of(releaseKey, "release"), List.of(), null, null), source.steps().get(1))),
+            source.executionPolicy(), source.review());
+        boolean override = "override".equals(scenario);
+        boolean unverified = "unverified".equals(scenario);
+        boolean unavailable = "unavailable".equals(scenario);
+        var extractions = new AtomicInteger();
+        var calls = new AtomicInteger();
+        var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
+            new InterpretationPlanOptimizer(), null, null, scriptedController(List.of(List.of(1), List.of(2))),
+            request -> {
+                if (request.templatesNeedingParameters().isEmpty()) return new LinkedHashMap<>(request.input());
+                extractions.incrementAndGet();
+                assertThat(request.templatesNeedingParameters()).singleElement().satisfies(descriptor ->
+                    assertThat(descriptor.get("parameterSchema").toString()).contains("sample-account").doesNotContain(releaseKey));
+                if (unavailable) return Map.of();
+                return Map.of("account-status", Map.of("template_id", "account-status",
+                    "protocol_version", "template_parameter_protocol_v2", "arguments", override || unverified
+                        ? Map.of("account", Map.of("source", "user_query", "value", "0042", "evidence", Map.of("quote", "0042")))
+                        : Map.of(), "unresolved_parameters", override || unverified ? List.of() : List.of("account")));
+            }, command -> {
+                calls.incrementAndGet();
+                assertThat(command.request().getToolInput().getParameters()).containsEntry("account", override ? "0042" : "sample-account");
+                return new ToolRuntimeExecution(ToolOutput.success(Map.of("balance", 10)),
+                    registry.getToolMetadata(tool), null, "success", Map.of());
+            });
+        var result = runtime.execute(new InterpretationPlanRuntime.ExecutionRequest(plan, registry, List.of(tool),
+            "tenant", "default-parameters", "conversation", "user",
+            Map.of("originalUserQuery", override ? "Show account 0042" : "Show the account summary")));
+
+        assertThat(extractions.get()).isEqualTo(1);
+        assertThat(calls.get()).isEqualTo(unavailable || unverified ? 0 : 1);
+        assertThat(result.status()).isEqualTo(unavailable || unverified ? "completed_with_partial_evidence" : "completed");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void directPublishedTemplatesExecuteWithGroundedParametersOrContinueWithAGap(boolean resolved) {
+        String tool = "configured_publication";
+        String releaseKey = com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE;
+        var registry = mock(ToolRegistry.class);
+        when(registry.hasTool(tool)).thenReturn(true);
+        when(registry.getToolMetadata(tool)).thenReturn(ToolMetadata.builder().id(tool).riskLevel("low")
+            .metadata(Map.of("inputSchema", Map.of("type", "object", "properties",
+                Map.of("account", Map.of("type", "string"), releaseKey, Map.of("type", "string")),
+                "required", List.of("account")), "mcpToolMeta", Map.of("schemaVersion", "template-capability.v1",
+                    "templateCapability", true, "reviewedTemplateKey", "account-status", "reviewedTemplateRelease", "release")))
+            .build());
+        var source = simpleMcpPlan(tool);
+        var plan = new InterpretationPlan(source.version(), source.intent(), source.context(),
+            new InterpretationPlan.Plan(List.of(new InterpretationPlan.Step(1, "mcp_tool", tool,
+                Map.of(releaseKey, "release"), List.of(), null, null), source.steps().get(1))),
+            source.executionPolicy(), source.review());
+        var calls = new AtomicInteger();
+        var extractions = new AtomicInteger();
+        var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
+            new InterpretationPlanOptimizer(), null, null, scriptedController(List.of(List.of(1), List.of(2))),
+            request -> {
+                if (request.templatesNeedingParameters().isEmpty()) return new LinkedHashMap<>(request.input());
+                extractions.incrementAndGet();
+                return resolved ? Map.of("account-status", Map.of("template_id", "account-status",
+                    "protocol_version", "template_parameter_protocol_v2", "arguments", Map.of("account", Map.of(
+                        "source", "user_query", "value", "0042", "evidence", Map.of("quote", "0042"))),
+                    "unresolved_parameters", List.of())) : Map.of();
+            }, command -> {
+                calls.incrementAndGet();
+                assertThat(command.request().getToolInput().getParameters()).containsEntry("account", "0042");
+                return new ToolRuntimeExecution(ToolOutput.success(Map.of("balance", 10)),
+                    registry.getToolMetadata(tool), null, "success", Map.of());
+            });
+        var result = runtime.execute(new InterpretationPlanRuntime.ExecutionRequest(plan, registry, List.of(tool),
+            "tenant", "late-parameters", "conversation", "user",
+            Map.of("originalUserQuery", resolved ? "Show account 0042" : "Show account")));
+
+        assertThat(extractions.get()).isEqualTo(1);
+        assertThat(calls.get()).isEqualTo(resolved ? 1 : 0);
+        assertThat(result.status()).isEqualTo(resolved ? "completed" : "completed_with_partial_evidence");
+        assertThat(result.metadata()).containsEntry("missingTemplateData", resolved ? List.of() : List.of(Map.of(
+            "templateId", "account-status", "reasonCode", "TEMPLATE_PARAMETERS_UNAVAILABLE", "missingParameters", List.of("account"))));
     }
 
     @Test

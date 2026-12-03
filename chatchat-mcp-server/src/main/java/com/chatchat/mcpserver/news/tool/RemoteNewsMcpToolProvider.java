@@ -26,32 +26,23 @@ public class RemoteNewsMcpToolProvider implements McpToolProvider {
     public RemoteNewsMcpToolProvider(WebSearchExecutionWorkflow workflow) {
         this.workflow = workflow;
         McpToolDefinition webSearch = definition("web_search", "Unified Web Search",
-            "Retrieve news/web content AND registered financial observations, including market-price datasets when available. "
-                + "Inspect the publisher capabilityManifest for actual dataset codes. You choose the dataset supporting your analysis; "
-                + "operation=discover_datasets returns registered fields and descriptions without reading data. "
-                + "operation=read_dataset with dataset, filters, startDate/endDate reads stored observations directly. "
-                + "Search auto-matches are candidates, not proof of coverage. Refine or explicitly read when they do not support your conclusion. "
-                + "Unified one-call retrieval for current hotspots, place names, knowledge beyond the local corpus, "
-                + "news, and governed financial data. Governed financial data and local news are searched first; "
-                + "external search is a supplemental fallback and is not "
-                + "a separate user-facing tool. The tool dynamically matches the governed financial-data-asset "
-                + "index and reads bounded observations from relevant collected datasets before considering the "
-                + "external API. Financial asset mapping is an internal stage of this tool and always receives the "
-                + "same query. For an exact dataset follow-up, call web_search again with dataset. "
-                + "Local result counts are routing facts, not evidence sufficiency for your question. "
-                + "Set external_search_required=true when you choose external supplementation even if local results exist.",
+            "Retrieve local news and supplement it with external web evidence when needed. "
+                + "Set financial_data_required=true when the analysis needs locally collected financial observations. "
+                + "The search then matches registered datasets and returns bounded observation rows with the news evidence. "
+                + "Matching does not guarantee coverage. Use discover_datasets for registered fields or read_dataset "
+                + "with an exact registered dataset and filters for an explicit follow-up. "
+                + "Set external_search_required=true when external supplementation is needed even if local evidence exists.",
             List.of(ToolParameter.builder().name("operation").type("string").required(false)
                     .description("search (default): unified retrieval; discover_datasets: full registered dataset/field directory; read_dataset: explicit governed observation read, requires dataset")
                     .metadata(Map.of("enum", List.of("search", "discover_datasets", "read_dataset"))).build(),
-                text("query", "Original user question retained for local routing and audit; it is never sent directly to the external search provider", false),
-                stringArray("queryTerms", "Analyzed, independent search keywords or short phrases. Local retrieval searches each item; external retrieval combines them and excludes the original question.", 8),
+                text("query", "Analyzed retrieval query with the entities, evidence scope and any explicit time constraints", false),
+                stringArray("queryTerms", "Analyzed, independent search keywords or short phrases. Local retrieval searches each item; external retrieval combines them.", 8),
                 stringArray("keywords", "Alias of queryTerms for analyzed search keywords", 8),
                 text("intent", "Analyzed search intent used by external retrieval when analyzed keywords are unavailable", false),
                 number("num_results", "Maximum number of unified search results to return", 10, 1, 50),
                 bool("external_search_required", "Explicitly request external web supplementation even when local evidence exists. Uses analyzed queryTerms/keywords/intent; existing provider permissions and cache still apply.", false),
-                bool("financial_data_required", "Compatibility marker for callers that explicitly require financial "
-                    + "observations. Normal web_search calls already retrieve dynamically matched local financial data; "
-                    + "callers never need to guess a dataset code.", false),
+                bool("financial_data_required", "Opt in to retrieval of bounded observations from locally collected financial datasets. "
+                    + "Select true only when those observations are needed for the analysis.", false),
                 number("financial_dataset_limit", "Maximum dynamically matched datasets when financial_data_required is true", 2, 1, 3),
                 number("financial_row_limit", "Maximum rows per dynamically matched financial dataset", 20, 1, 50),
                 text("dataset", "Optional dataset code returned by a financial_data_asset result", false),

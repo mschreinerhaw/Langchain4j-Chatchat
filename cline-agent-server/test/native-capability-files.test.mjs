@@ -30,17 +30,18 @@ test('HTML image guidance is staged as an on-demand native Skill',async t=>{
  assert(discovery.includes(skill.path));
  assert(!discovery.includes('./assets/images/monthly-balance.png'));
 });
-test('interpretation planning stages the pinned Python reviewer helper with the Skill',async t=>{
+test('interpretation planning stages the lightweight Skill without archived-plan tooling',async t=>{
  const workspace=await root(t),events=[];
  const index=await stageNativeSkills(workspace,[],(type,data)=>events.push({type,...data}),
   {nativeTaskKind:'INTERPRETATION_PLANNING'});
  const skill=index.find(entry=>entry.id==='builtin:interpretation-plan-builder');
  assert.ok(skill);
- const resource=events.find(e=>e.skillId===skill.id)?.files.find(f=>f.path==='scripts/check_plan.py');
- assert.ok(resource);
- const bytes=await readFile(join(workspace,dirname(skill.path),resource.path));
- assert.equal(sha(bytes),resource.sourceSha256);
- assert.match(await readFile(join(workspace,skill.path),'utf8'),/scripts\/check_plan\.py/);
+ assert.deepEqual(events.find(e=>e.skillId===skill.id)?.files.map(f=>f.path),['SKILL.md']);
+ const instructions=await readFile(join(workspace,skill.path),'utf8');
+ assert.match(instructions,/submit_and_exit/);
+ assert.doesNotMatch(instructions,/tool_calls|template_id|planned_mcp_call_count/);
+ assert.match(instructions,/required_data/);
+ assert.doesNotMatch(instructions,/check_plan\.py|JSON Schema/);
 });
 test('data acquisition stages the verified snapshot helper for Native analysis',async t=>{
  const workspace=await root(t),events=[];

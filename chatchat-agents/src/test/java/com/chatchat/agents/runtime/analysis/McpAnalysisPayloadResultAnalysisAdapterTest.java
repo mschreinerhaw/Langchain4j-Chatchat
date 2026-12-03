@@ -214,16 +214,22 @@ class McpAnalysisPayloadResultAnalysisAdapterTest {
             "data", Map.of(
                 "schemaVersion", "unified_search_fact_result.v1",
                 "records", List.of(Map.of("dataset", "market_quote_daily", "quote_code", "000001",
-                    "close", 3507.84)),
+                    "close", 3507.84), Map.of("resultType", "news", "title", "market commentary")),
+                "analysisContext", Map.of("financialDataRequired", true, "financialDataSatisfied", true,
+                    "financialObservationCount", 1),
                 "results", List.of(Map.of("resultType", "financial_data_asset",
                     "dataset", "market_quote_daily", "title", "行情目录"))));
 
         var result = new McpAnalysisPayloadResultAnalysisAdapter().adapt(
             new AnalysisRequest("web_search", payload, 10_000));
 
-        assertThat(result.datasets()).singleElement().satisfies(dataset ->
+        assertThat(result.datasets()).singleElement().satisfies(dataset -> {
             assertThat(dataset.records()).containsExactly(Map.of(
-                "dataset", "market_quote_daily", "quote_code", "000001", "close", 3507.84)));
+                "dataset", "market_quote_daily", "quote_code", "000001", "close", 3507.84),
+                Map.of("resultType", "news", "title", "market commentary"));
+            assertThat(dataset.analysisContext()).containsEntry("financialDataRequired", true)
+                .containsEntry("financialObservationCount", 1);
+        });
     }
 
     @Test

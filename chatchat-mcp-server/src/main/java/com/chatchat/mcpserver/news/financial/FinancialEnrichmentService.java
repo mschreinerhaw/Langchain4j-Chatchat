@@ -44,7 +44,8 @@ public class FinancialEnrichmentService {
             return new EnrichmentResult(query, List.of(), List.of(), List.of(), "runtime_context_disabled");
         }
         List<String> warnings = new ArrayList<>();
-        String retrievalIntent = financialIntentQuery(query, input);
+        String analyzedQuery = analyzedRetrievalQuery(query, input);
+        String retrievalIntent = analyzedQuery == null ? financialIntentQuery(query, input) : analyzedQuery;
         String assetQuery = retrievalIntent;
         try {
             assetQuery = store.assetSearchQuery(retrievalIntent, 10);
@@ -83,7 +84,7 @@ public class FinancialEnrichmentService {
             if (dataset.isBlank()) continue;
             attempted++;
             try {
-                List<Map<String, Object>> resolved = store.resolveEntityFilters(dataset, query, 5);
+                List<Map<String, Object>> resolved = store.resolveEntityFilters(dataset, analyzedQuery == null ? query : analyzedQuery, 5);
                 List<Map<String, Object>> bindings = resolved.isEmpty() ? List.of(Map.of()) : resolved;
                 boolean hasDatasetRows = false;
                 for (Map<String, Object> filters : bindings) {
@@ -281,6 +282,17 @@ public class FinancialEnrichmentService {
             ? null : input.getContext().get("internalPurpose");
         return !FINAL_SUMMARY_PURPOSE.equals(String.valueOf(purpose))
             || input.getParameterAsBoolean("financial_data_required", false);
+    }
+
+    private String analyzedRetrievalQuery(String query, ToolInput input) {
+        if (input.getParameters() == null || !(input.getParameters().get("queryTerms") instanceof List<?> terms)) {
+            return null;
+        }
+        var phrases = terms.stream().filter(String.class::isInstance).map(String.class::cast).map(String::strip)
+            .filter(phrase -> !phrase.isBlank() && phrase.length() <= 160)
+            .distinct().limit(8).toList();
+        if (phrases.size() > 1) phrases = phrases.stream().filter(phrase -> !phrase.equalsIgnoreCase(query)).toList();
+        return phrases.isEmpty() ? null : String.join(" ", phrases);
     }
 
     private String financialIntentQuery(String stepQuery, ToolInput input) {

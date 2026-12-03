@@ -43,6 +43,7 @@ export const modelSchema = z.object({
   sseEnd: z.enum(['require_done', 'done_on_finished_eof']).default('require_done'),
   protocol: protocolSchema.optional(),
   processingMode: processingModeSchema.optional(),
+  fallbackAliases: z.array(identifier).max(3).optional(),
   capabilities: z.object({ tools: capability.default('unverified'), reasoning: capability.default('unverified'),
     vision: capability.default('unverified'), streaming: capability.default('unverified'),
     parallelTools: capability.optional(), streamUsage: capability.optional() }).default({

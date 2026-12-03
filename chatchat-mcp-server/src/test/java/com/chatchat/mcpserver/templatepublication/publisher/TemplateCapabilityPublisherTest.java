@@ -26,7 +26,7 @@ class TemplateCapabilityPublisherTest {
             .containsEntry("confirmation", Map.of("default", "auto_execute"));
         assertThat(specs.get(1).specification().tool().meta()).doesNotContainKeys("reviewedTemplateRelease", "confirmation");
     }
-    @Test void onlySuccessfullyTestedStudioReadQueriesReceiveLowRiskWhileControlledPolicyRemains() throws Exception {
+    @Test void successfullyTestedStudioReadQueriesReceiveLowRiskWhileControlledPolicyRemains() throws Exception {
         var capabilities=mock(TemplateCapabilityService.class);var json=new ObjectMapper();
         ToolRelease verified=row("verified"),unverified=row("unverified"),other=row("other");
         when(capabilities.running()).thenReturn(List.of(verified,unverified,other));
@@ -36,6 +36,26 @@ class TemplateCapabilityPublisherTest {
         @SuppressWarnings("unchecked") ObjectProvider<McpSyncServer> server=mock(ObjectProvider.class);
         var published=new TemplateCapabilityPublisher(capabilities,server,json).contribute();
         assertThat(published.get(0).specification().tool().meta()).containsEntry("riskLevel","low").containsEntry("runtimeLevel","controlled").containsEntry("operationType","execute");
+        assertThat(published.get(1).specification().tool().meta()).containsEntry("riskLevel","high");
+        assertThat(published.get(2).specification().tool().meta()).containsEntry("riskLevel","high");
+    }
+    @Test void legacySqlTemplatesRequireReviewAndFixedBindingsForLowRisk() throws Exception {
+        var capabilities=mock(TemplateCapabilityService.class);
+        var json=new ObjectMapper();
+        var reviewed=row("reviewed");
+        var unreviewed=row("unreviewed");
+        var arbitrarySql=row("sql");
+        var fixed=json.readTree("{\"executor\":\"sql_query_execute\",\"binding\":{\"datasourceId\":\"asset\",\"templateId\":\"MYSQL_INNODB_TRX\"},\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}");
+        var sql=json.readTree("{\"executor\":\"sql_query_execute\",\"binding\":{\"datasourceId\":\"asset\",\"sql\":\"SELECT 1\"},\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}");
+        when(capabilities.running()).thenReturn(List.of(reviewed,unreviewed,arbitrarySql));
+        when(capabilities.definition(reviewed)).thenReturn(fixed);
+        when(capabilities.definition(unreviewed)).thenReturn(fixed);
+        when(capabilities.definition(arbitrarySql)).thenReturn(sql);
+        when(capabilities.reviewedRelease(reviewed,fixed)).thenReturn(true);
+        when(capabilities.reviewedRelease(arbitrarySql,sql)).thenReturn(true);
+        @SuppressWarnings("unchecked") ObjectProvider<McpSyncServer> server=mock(ObjectProvider.class);
+        var published=new TemplateCapabilityPublisher(capabilities,server,json).contribute();
+        assertThat(published.get(0).specification().tool().meta()).containsEntry("riskLevel","low").containsEntry("runtimeLevel","controlled");
         assertThat(published.get(1).specification().tool().meta()).containsEntry("riskLevel","high");
         assertThat(published.get(2).specification().tool().meta()).containsEntry("riskLevel","high");
     }

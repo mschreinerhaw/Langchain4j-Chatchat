@@ -85,6 +85,9 @@ public final class ToolLogSummarizer {
             copyIfPresent(audit, runtimeReference, "newsCount");
             copyIfPresent(audit, runtimeReference, "financialDatasetCount");
             copyIfPresent(audit, runtimeReference, "financialObservationCount");
+            copyIfPresent(audit, runtimeReference, "financialDataRequired");
+            copyIfPresent(audit, runtimeReference, "financialDataSatisfied");
+            copyIfPresent(audit, runtimeReference, "financialEnrichmentSkippedReason");
             copyIfPresent(audit, runtimeReference, "recordCount");
             Object financialFacts = runtimeReference.containsKey("financialFacts")
                 ? runtimeReference.get("financialFacts") : runtimeReference.get("financialEvidenceRows");

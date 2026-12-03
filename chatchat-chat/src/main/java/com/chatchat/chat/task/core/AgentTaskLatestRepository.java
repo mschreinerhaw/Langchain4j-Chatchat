@@ -80,6 +80,17 @@ public interface AgentTaskLatestRepository extends JpaRepository<AgentTaskLatest
                        @Param("now") Instant now,
                        @Param("leaseExpiresAt") Instant leaseExpiresAt);
 
+    @Modifying
+    @Transactional
+    @Query("""
+        update AgentTaskLatestEntity t
+        set t.status = 'RUNNING', t.canonicalState = 'EXECUTING',
+            t.updateTime = :now, t.revision = t.revision + 1
+        where t.taskId = :taskId and t.executionAttemptId = :attemptId and t.status = 'WAIT_MODEL'
+        """)
+    int markRuntimeExecuting(@Param("taskId") String taskId, @Param("attemptId") String attemptId,
+                             @Param("now") Instant now);
+
     @Query("""
         select count(t) from AgentTaskLatestEntity t
         where t.tenantId = :tenantId

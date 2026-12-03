@@ -11,6 +11,78 @@ function eventMetadata(event){let p=event.payload||{};try{if(typeof p==='string'
 
 const BUSINESS_STEPS = ['需求理解', '计划生成', '数据探索', '分析中', '结果交付'];
 const STOPPED = new Set(['error', 'cancelled', 'timeout', 'empty']);
+const WORKFLOW_NODES = {
+  INTERPRETATION: [1, '解释计划'], CATALOG_SELECTION: [2, '选择授权目录'],
+  PARAMETER_BINDING: [2, '绑定模板参数'], WORKFLOW_ASSEMBLY: [2, '组装工作流'],
+  DATA_ACQUISITION: [2, '获取数据'], DATA_ANALYSIS: [3, '分析数据']
+};
+const PLANNING_NODES = {
+  INTERPRETATION: ['正在理解需求并生成解释计划', '解释计划已生成', '解释计划未完成'],
+  CATALOG_SELECTION: ['正在选择授权目录', '授权目录已选定', '授权目录选择未完成'],
+  PARAMETER_BINDING: ['正在绑定模板参数', '模板参数已绑定', '模板参数绑定未完成'],
+  WORKFLOW_ASSEMBLY: ['正在组装工作流', '工作流已组装', '工作流组装未完成'],
+};
+const PLANNING_MILESTONES = {
+  MODEL_REQUEST_STARTED: '已发起模型请求，等待响应',
+  MODEL_REQUEST_COMPLETED: '已收到模型响应，继续整理计划',
+  TOOL_STARTED: '正在读取计划所需资料',
+  FILE_CHANGED: '已更新计划草稿',
+  ARTIFACT_SEALED: '计划成果已封存，等待上传',
+  ARTIFACT_UPLOADED: '计划成果已上传，等待运行时验收',
+};
+function planningProgress(metadata, worker) {
+  const node = metadata.nodeType;
+  if (!Object.hasOwn(PLANNING_NODES,node)) return null;
+  if (metadata.eventKind === 'WORKFLOW_NODE') {
+    const status = businessState(metadata.eventState);
+    const labels = PLANNING_NODES[node];
+    const title = status === 'partial' ? '已记录已知参数，仍有参数待补充'
+      : labels[status === 'done' ? 1 : STOPPED.has(status) ? 2 : 0];
+    return {title, status};
+  }
+  if (metadata.eventKind !== 'CODING_TRACE') return null;
+  const type = worker.normalizedType;
+  if (Object.hasOwn(PLANNING_MILESTONES,type)) {
+    return {title:PLANNING_MILESTONES[type],status:'active',checkpoint:true};
+  }
+  if (type === 'NODE_STRUCTURE_CHECK') {
+    const validation = upper(worker.validationState);
+    if (validation === 'PASSED') return {title:'计划成果结构校验通过',status:'active',checkpoint:true};
+    if (validation === 'FAILED' && worker.terminal !== true)
+      return {title:'正在修复计划成果结构',status:'retrying',checkpoint:true};
+    return {title:'计划成果结构校验未通过',status:'active',checkpoint:true};
+  }
+  if (worker.stage === 'WAITING_MODEL') return {title:'模型暂不可用，正在等待恢复',status:'waiting',checkpoint:true};
+  if (worker.stage === 'RECOVERING_MODEL') return {title:'正在恢复模型请求',status:'active',checkpoint:true};
+  return null;
+}
+function systemProgress(metadata) {
+  const kind=upper(metadata.eventKind), worker=workerReceipt(metadata);
+  const planning=planningProgress(metadata,worker);
+  if (planning) return {phase:1,...planning};
+  const node=Object.hasOwn(WORKFLOW_NODES,metadata.nodeType)?WORKFLOW_NODES[metadata.nodeType]:null;
+  if (kind==='WORKFLOW_NODE' && node) {
+    return { phase:node[0], title:node[1], status:businessState(metadata.eventState) };
+  }
+  if (kind==='CLINE_DISCOVERY_SEARCH_TERMS' && metadata.retrievalPurpose==='KNOWLEDGE') {
+    const status=businessState(metadata.eventState);
+    const title=status==='done' ? '???????????????'
+      : STOPPED.has(status) ? '??????????' : '??????????????';
+    return {phase:2,title,status};
+  }
+  if (kind==='CODING_INPUT_PREPARING') return { phase:2, title:'正在准备分析快照', status:'active' };
+  if (kind==='CODING_TASK_SUBMITTED') return { phase:3, title:'分析任务已提交', status:'active' };
+  if (kind!=='CODING_TRACE') return null;
+  if (worker.normalizedType==='NODE_STRUCTURE_CHECK') {
+    const state=upper(worker.validationState || worker.status);
+    if (state==='FAILED' && !worker.terminal) return { phase:3, title:'正在修复成果结构', status:'retrying' };
+    if (state==='FAILED' || state==='PLATFORM_ERROR') return { phase:3, title:'成果结构校验失败', status:'error' };
+    if (state==='PASSED') return { phase:4, title:'成果结构校验通过，等待归档', status:'active' };
+  }
+  if (worker.normalizedType==='ARTIFACT_SEALED') return { phase:4, title:'成果已封存，等待上传', status:'active' };
+  if (worker.normalizedType==='ARTIFACT_UPLOADED') return { phase:4, title:'成果已上传，等待运行时验收', status:'active' };
+  return null;
+}
 function businessState(state) {
   const value = upper(state);
   if (['TIMEOUT', 'TIMED_OUT', 'TIMEOUT_CANCELLED', 'TIME_BUDGET_EXHAUSTED', 'DEADLINE_EXCEEDED'].includes(value)) return 'timeout';
@@ -59,10 +131,16 @@ function executionActivity(event, runtime, metadata) {
   let category, state, identity, phase;
   const status = metadata.eventState || runtime.status || event.status;
   const observedAt = moment(metadata.observedAt || worker.nativeOccurredAt || worker.timestamp || metadata.occurredAt || event.createTime || event.timestamp);
-  const owner = metadata.taskId || event.runId || event.attemptId || 'task';
+  const planning = planningProgress(metadata,worker);
+  const owner = planning ? event.attemptId || metadata.attemptId || 'planning'
+    : metadata.taskId || event.runId || event.attemptId || 'task';
   const operation = metadata.operationId || worker.operationId;
   const nativeType=upper(worker.normalizedType);
-  if(kind==='CODING_TRACE' && nativeType){
+  if (planning) {
+    category='PLAN'; phase=1; identity=metadata.nodeType; state=planning.status;
+  } else if (kind==='CLINE_DISCOVERY_SEARCH_TERMS' && metadata.retrievalPurpose==='KNOWLEDGE') {
+    category='KNOWLEDGE'; phase=2; identity='search-terms:'+metadata.stepId; state=businessState(status);
+  } else if(kind==='CODING_TRACE' && nativeType){
     const failed=nativeType==='ERROR_OCCURRED'||['FAILED','ERROR','REJECTED'].includes(upper(worker.status));
     if(nativeType.startsWith('MODEL_REQUEST_') || nativeType==='ERROR_OCCURRED' && worker.requestId && !worker.toolCallId){
       category='MODEL';phase=3;identity=worker.requestId||operation;
@@ -70,7 +148,7 @@ function executionActivity(event, runtime, metadata) {
     }else if(worker.toolCallId){
       const tool=worker.tool;
       category=['read_files','search_codebase'].includes(tool)?'DATA':['editor','apply_patch'].includes(tool)?'PROGRAM':'TOOL';
-      phase=category==='DATA'?2:3;identity=worker.toolCallId;
+      phase=category==='DATA'&&metadata.nodeType!=='DATA_ANALYSIS'?2:3;identity=worker.toolCallId;
       state=failed?'error':nativeType==='TOOL_STARTED'?'active':'done';
     }else if(operation && (nativeType.startsWith('COMMAND_')||nativeType==='ERROR_OCCURRED')){
       category='EXECUTION';phase=3;identity=operation;state=failed?'error':nativeType==='COMMAND_COMPLETED'?'done':'active';
@@ -121,8 +199,9 @@ function executionActivity(event, runtime, metadata) {
   } else return null;
   if (!identity) return null;
   return { id: `${owner}:${category}:${identity}`, operationId: operation || String(identity), kind: category, phase, state,
-    observedAt, startedAt: moment(worker.startedAt), finishedAt: moment(worker.finishedAt),
-    durationMs: typeof worker.durationMs === 'number' ? worker.durationMs : null,
+    observedAt, startedAt: planning ? 0 : moment(worker.startedAt), finishedAt: planning ? 0 : moment(worker.finishedAt),
+    durationMs: !planning && typeof worker.durationMs === 'number' ? worker.durationMs : null,
+    ...(planning ? {planning} : {}),
     sequence: Number(event.sequence || event.order || metadata.sequence || 0),
     sourceEventId: event.eventId || metadata.eventId || '', timeBasis: metadata.timeBasis || 'EVENT_TIME',
     ...(workerType==='PLAN_READY' && typeof worker.planText==='string'?{summary:worker.planText.slice(0,512)}:{}),
@@ -154,6 +233,13 @@ export function businessEventPresentation(event = {}) {
     ...(activity ? {activity} : {}),
     ...(metadata.planningOwner ? {planningOwner:metadata.planningOwner} : {}),
     reason: STOPPED.has(status) ? businessReason(reason, status) : '' });
+  const system=systemProgress(metadata);
+  if(system){
+    const intermediate = system.status==='done' && (kind==='CLINE_DISCOVERY_SEARCH_TERMS' && metadata.retrievalPurpose==='KNOWLEDGE'
+      || kind==='WORKFLOW_NODE' && ['CATALOG_SELECTION','PARAMETER_BINDING'].includes(metadata.nodeType));
+    return {...result(system.phase,intermediate?'active':system.status),detail:system.title};
+  }
+  if(kind==='CODING_TRACE' && Object.hasOwn(PLANNING_NODES,metadata.nodeType)) return null;
   if(kind==='CODING_TRACE'&&workerReceipt(metadata).normalizedType&&activity)
     return result(activity.phase,activity.state);
   if (['RECOVERY_RECONCILED', 'BUDGET_UPDATED'].includes(codingType || type)) {
@@ -231,7 +317,7 @@ export function executionDuration(milliseconds) {
   return `${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;
 }
 export function executionStatusLabel(status) {
-  return {active:'进行中',waiting:'等待中',retrying:'重试中',done:'已完成',error:'执行失败',timeout:'已超时',
+  return {observed:'已记录',active:'进行中',waiting:'等待中',retrying:'重试中',done:'已完成',error:'执行失败',timeout:'已超时',
     cancelled:'已取消',partial:'部分完成',empty:'需要补充输入',pending:'未开始',unrecorded:'未单独记录',
     integrated:'并入分析',stopped:'已终止',unconfirmed:'状态待确认',long_running:'执行时间较长',incomplete:'本步未完成'}[status] || '等待状态';
 }
@@ -251,24 +337,26 @@ export function userEventTimeline(events = []) {
     // Accounting and timing receipts stay in diagnostics, never masquerade as a new business action.
     if(['MODEL_USAGE','MODEL_TIMING','TOOL_TIMING','SESSION_TIMING'].includes(upper(worker.type))) continue;
     if(!activity&&!denied&&!confirmation&&!projection?.terminal) continue;
-    const state=denied?'error':confirmation?'waiting':activity?.state||projection?.status||'active';
+    const planning=activity?.planning;
+    const state=denied?'error':confirmation?'waiting':planning && (planning.checkpoint || planning.status==='active')?'observed':activity?.state||projection?.status||'active';
     const critical=denied||confirmation||STOPPED.has(state);
     const key=critical?null:JSON.stringify([event.attemptId||metadata.attemptId,upper(worker.type)||type,
-      metadata.eventKind,worker.tool,activity?.kind,projection?.index,state]);
+      metadata.eventKind,worker.tool,activity?.kind,projection?.index,state,planning?.title]);
     const labels=OPERATION_LABELS[activity?.kind];
-    const row={id:`display-${event.eventId||rows.length}-${event.sequence||0}`,count:1,sourceEvents:[event],
+    const sequence=Number(event.sequence||event.order||0);
+    const row={id:`display-${event.eventId||event.id||rows.length}-${sequence}`,count:1,sourceEvents:[event],
       groupKey:key,observedAt:activity?.observedAt||moment(event.createTime||event.timestamp),
-      sequence:Number(event.sequence||0),state,critical,permissionDenied:denied,
-      title:denied?'权限请求被拒绝':confirmation?'需要用户确认':labels?(state==='done'?labels[1]:labels[0]):'任务状态更新',
-      detail:activity?.summary || (critical?businessReason(metadata.publicReason||runtime.errorMessage||payload.errorMessage,state)||
+      sequence,state,critical,permissionDenied:denied,
+      title:denied?'权限请求被拒绝':confirmation?'需要用户确认':planning?.title || (labels?(state==='done'?labels[1]:labels[0]):'任务状态更新'),
+      detail:activity?.summary || (planning && !critical ? '' : critical?businessReason(metadata.publicReason||runtime.errorMessage||payload.errorMessage,state)||
         (confirmation?'请核对请求并确认后继续。':denied?'该操作未获授权，未扩大访问范围。':'执行已停止，请展开技术日志核对。'):
         state==='done'?'已收到操作完成记录。':'等待真实执行回执。'),
       timeLabel:(activity?.observedAt||moment(event.createTime||event.timestamp))?new Date(activity?.observedAt||moment(event.createTime||event.timestamp)).toLocaleTimeString('zh-CN',{hour12:false}):'时间未记录',
       statusLabel:executionStatusLabel(state),durationLabel:executionDuration(activity?.durationMs)};
     const lifecycleIdentity=activity&&(['KNOWLEDGE','NEWS','MARKET'].includes(activity.kind)
       ?worker.toolCallId||worker.operationId||metadata.operationId||activity.id:activity.id);
-    const lifecycleKey=activity&&[event.attemptId||metadata.attemptId||'',metadata.taskId||event.runId||'',activity.kind,lifecycleIdentity].join(':');
-    const previous=activity&&operations.get(lifecycleKey);
+    const lifecycleKey=activity&&!planning&&[event.attemptId||metadata.attemptId||'',metadata.taskId||event.runId||'',activity.kind,lifecycleIdentity].join(':');
+    const previous=lifecycleKey&&operations.get(lifecycleKey);
     if(previous && ['active','waiting'].includes(previous.state)) {
       // Replace the start state for THIS operation, retaining both raw receipts.
       // An old start row must not keep spinning after its completion is observed.
@@ -281,7 +369,7 @@ export function userEventTimeline(events = []) {
       // A late heartbeat for a settled identity is evidence, not a new execution.
       previous.sourceEvents.push(event);previous.sequence=row.sequence;
     } else {
-      rows.push(row);if(activity)operations.set(lifecycleKey,row);
+      rows.push(row);if(lifecycleKey)operations.set(lifecycleKey,row);
     }
   }
   const grouped=[];
@@ -315,9 +403,9 @@ export function executionWorkbench(events = [], task = {}, now = Date.now(), pol
     const state = previous && !explicitRetry && (STOPPED.has(previous.state)
       || !['KNOWLEDGE','NEWS','MARKET'].includes(next.kind) && previous.state === 'done' && ['active','waiting',null].includes(next.state))
       ? previous.state : next.state || previous?.state || 'waiting';
-    const changed = !previous || state!==previous.state;
+    const changed = !previous || state!==previous.state || !!next.planning?.checkpoint;
     operations.set(next.id,{...previous,...next,state,
-      startedAt: (explicitRetry ? 0 : previous?.startedAt) || next.startedAt || (['active','waiting'].includes(state)?next.observedAt:0),
+      startedAt: (explicitRetry ? 0 : previous?.startedAt) || next.startedAt || (['active','waiting','retrying'].includes(state)?next.observedAt:0),
       finishedAt: ['KNOWLEDGE','NEWS','MARKET'].includes(next.kind) && state === 'active' ? 0 : next.finishedAt || (explicitRetry ? 0 : previous?.finishedAt) || (['done','partial',...STOPPED].includes(state)?next.observedAt:0),
       durationMs: next.durationMs ?? (explicitRetry ? null : previous?.durationMs) ?? null,
       changedAt: changed ? next.observedAt : previous.changedAt,
@@ -326,7 +414,8 @@ export function executionWorkbench(events = [], task = {}, now = Date.now(), pol
   }
   const values=[...operations.values()];
   const nativeDispatch=events.some(event=>eventMetadata(event).eventKind==='CODING_TASK_SUBMITTED');
-  const nativeReceipts=events.some(event=>Boolean(workerReceipt(eventMetadata(event)).normalizedType));
+  const nativeReceipts=events.some(event=>Boolean(workerReceipt(eventMetadata(event)).normalizedType)
+    && !Object.hasOwn(PLANNING_NODES,eventMetadata(event).nodeType));
   const nativeHistoryMissing=nativeDispatch&&!nativeReceipts;
   // A local operation failure may recover; only an explicit repair receipt for
   // that same operation can clear it. Parent terminal failures remain authoritative.
@@ -383,11 +472,12 @@ export function executionWorkbench(events = [], task = {}, now = Date.now(), pol
   if(repeatedResponses)alerts.push(`已收到 ${modelRounds} 轮分析响应，尚未收到计算完成结果。`);
   const latest=[...values].sort((a,b)=>(b.changedAt-a.changedAt)||(b.sequence-a.sequence));
   const latestAt=latest[0]?.changedAt||0;
+  const lastPlanUpdate=progress.current===2 && latest[0]?.planning ? latest[0].planning.title : '';
   const rows=latest.map(operation=>{
     const label=OPERATION_LABELS[operation.kind];
     const state=progress.terminal&&['active','waiting'].includes(operation.state)?'unrecorded':operation.state;
-    const title=state==='done'?label[1]:STOPPED.has(state)?`${label[0].replace(/正在|正在执行/g,'')}未完成`
-      :operation.kind==='EXECUTION'&&state==='waiting'?'计算请求已提交，等待执行确认':label[0];
+    const title=operation.planning?.title || (state==='done'?label[1]:STOPPED.has(state)?`${label[0].replace(/正在|正在执行/g,'')}未完成`
+      :operation.kind==='EXECUTION'&&state==='waiting'?'计算请求已提交，等待执行确认':label[0]);
     const duration=operation.durationMs??(operation.startedAt ? Math.max(0,(operation.finishedAt||(!progress.terminal?now:operation.lastSeenAt))-operation.startedAt) : null);
     return {...operation,state,title,statusLabel:executionStatusLabel(state),durationLabel:executionDuration(duration),
       timeLabel:operation.changedAt?new Date(operation.changedAt).toLocaleTimeString('zh-CN',{hour12:false}):'时间未记录',
@@ -428,7 +518,7 @@ export function executionWorkbench(events = [], task = {}, now = Date.now(), pol
     phaseTitle:phases[phase-1].title,completedLabel:`${String(phases.filter(step=>step.status==='done').length).padStart(2,'0')} / ${String(progress.total).padStart(2,'0')}`,
     completedOperations:nativeHistoryMissing?null:values.filter(operation=>operation.state==='done').length,
     elapsedLabel:executionDuration(elapsedMs),activities:rows.slice(0,6),allActivities:rows,timings,alerts,
-    currentActivity:rows.find(operation=>operation.id===currentOperation?.id)?.title|| (progress.terminal?'本次任务已结束':'等待新的执行状态'),
+    currentActivity:rows.find(operation=>operation.id===currentOperation?.id)?.title|| (progress.terminal?'本次任务已结束':lastPlanUpdate || '等待新的执行状态'),
     currentEvidenceLabel:currentOperation?.timeBasis==='OBSERVED_STATE'?`最近执行确认：${executionDuration(now-currentOperation.lastSeenAt)} 前`
       :currentOperation?'依据最近收到的操作事件':'尚无独立操作确认',
     latestActivityLabel:latestAt?`${executionDuration(now-latestAt)} 前`:'尚无操作记录',
@@ -455,7 +545,7 @@ export function businessTaskProgress(events = [], task = {}) {
     const step = steps[index];
     if ((activeParent || !STOPPED.has(step.status)) && !(terminal && !value.terminal)) {
       step.status = value.status;
-      step.detail = value.reason || '';
+      step.detail = value.reason || value.detail || '';
     }
     if (!(terminal && !value.terminal)) current = index;
     terminal ||= !activeParent && value.terminal;
@@ -510,6 +600,8 @@ export function runtimeObservationPresentation(runtimePayload = {}) {
   const eventState = upper(metadata.eventState);
   const type = upper(metadata.type);
   const stage = upper(metadata.stage);
+  const system = systemProgress(metadata);
+  if (system) return { title:system.title, toolName:'runtime', status:system.status==='retrying'?'active':system.status };
   if (eventKind === 'FILE_ANALYSIS') {
     const titles = { FILE_REFERENCES_PREPARING: '正在准备分析数据', CLINE_SUBMITTING: '正在分析',
       RESULT_VALIDATING: '正在生成结果' };
@@ -603,6 +695,9 @@ export function runtimeObservationPresentation(runtimePayload = {}) {
     }
     return { title: "DAG 修复未通过", toolName: "dag_repair", status: "warning" };
   }
+  if (eventKind === "DAG_VALIDATION" && metadata.plannerEnhancementStatus === "WORKFLOW_ASSEMBLY_REJECTED") {
+    return { title: "工作流组装失败", toolName: "dag_validation", status: "warning" };
+  }
   if (metadata.plannerGenerationMode === "CLINE_NATIVE") {
     const result = metadata.plannerEnhancementStatus;
     if (!result) return { title: "Cline ????????", toolName: "plan_enhancement", status: "active" };
@@ -655,6 +750,12 @@ export function runtimeObservationPresentation(runtimePayload = {}) {
 
 export function runtimeObservationIdentity(runtimePayload = {}) {
   const metadata = objectValue(runtimePayload.metadata);
+  if (upper(metadata.eventKind)==='WORKFLOW_NODE' && Object.hasOwn(WORKFLOW_NODES,metadata.nodeType)) {
+    return `workflow-node:${metadata.nodeType}`;
+  }
+  if (upper(metadata.eventKind)==='CLINE_DISCOVERY_SEARCH_TERMS' && metadata.retrievalPurpose==='KNOWLEDGE') {
+    return `knowledge-search-terms:${metadata.stepId ?? 'run'}`;
+  }
   if (upper(metadata.eventKind) === 'CODING_TRACE') {
     return `coding:${metadata.taskId}:${metadata.eventId || metadata.sequence}`;
   }

@@ -22,6 +22,8 @@ import org.springframework.web.server.ResponseStatusException;
 @ConditionalOnProperty(prefix="chatchat.coding",name="enabled",havingValue="true")
 @RequestMapping("/api/v1/agent/runtime/runs/{runId}/coding")
 public class CodingTaskMonitorController {
+    private static final List<String> WORKFLOW_NODES = List.of("INTERPRETATION", "CATALOG_SELECTION", "PARAMETER_BINDING",
+        "WORKFLOW_ASSEMBLY", "DATA_ACQUISITION", "DATA_ANALYSIS");
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.chatchat.enterprise.service.EnterpriseAdminService enterpriseAdmin;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
@@ -34,6 +36,8 @@ public class CodingTaskMonitorController {
     private com.chatchat.api.runtime.coding.data.CodingInputSnapshotService inputs;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.chatchat.api.runtime.coding.data.CodingDataSupplyService dataSupply;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService nativeInputs;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.chatchat.api.runtime.coding.cline.ClineModelReceiptStore modelReceipts;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
@@ -86,8 +90,12 @@ public class CodingTaskMonitorController {
             @RequestParam(name="operationId",required=false) String operation,HttpServletRequest request) {
         return authorizedTask(runId,taskId,request,scope->{
             var contract=tasks.contract(scope,taskId);
-            if(inputs==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             if(operation!=null && !operation.matches("cline-[0-9a-f]{64}"))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            if(com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.supports(contract)) {
+                if(nativeInputs==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+                return ApiResponse.success(Map.of("binding","TASK_FROZEN","snapshots",nativeInputs.describeInputs(contract)));
+            }
+            if(inputs==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             boolean frozen=operation!=null && tasks.privateState(scope,taskId,"inputs:"+operation)!=null;
             var snapshots=dataSupply!=null?dataSupply.snapshots(contract,frozen?operation:null):List.of(inputs.requireAuthorized(contract));
             return ApiResponse.success(Map.of("binding",frozen?"OPERATION_FROZEN":"TASK_LATEST","snapshots",
@@ -99,21 +107,61 @@ public class CodingTaskMonitorController {
     @GetMapping
     public ApiResponse<?> list(@PathVariable("runId") String runId, HttpServletRequest request) {
         return authorized(runId,request,scope -> {
-            var ids = new LinkedHashSet<String>();
-            for (var observation : runtime.observations(runId)) {
-                var meta = observation.metadata();
-                if (String.valueOf(meta.get("eventKind")).startsWith("CODING_") && meta.get("taskId") instanceof String id) ids.add(id);
-            }
             var result = new ArrayList<Map<String,Object>>();
-            for (String id : ids) {
+            for (String id : tasks.taskIds(scope)) {
                 try {
                     result.add(taskDetail(scope,id));
                 } catch (CodingContractException unavailable) {
                     if (unavailable.error().code() != CodingErrorCode.NOT_FOUND) throw unavailable;
                 }
             }
-            return ApiResponse.success(Map.of("tasks",result,"source","DURABLE_CODING_JOURNAL"));
+            var progress = runtime.observations(runId).stream().map(observation -> observation.metadata())
+                .filter(meta -> "WORKFLOW_NODE".equals(meta.get("eventKind"))).toList();
+            return ApiResponse.success(Map.of("tasks",result,"source","DURABLE_CODING_JOURNAL",
+                "workflowNodes",workflowNodes(progress,result)));
         });
+    }
+
+    static List<Map<String,Object>> workflowNodes(List<Map<String,Object>> progress,List<Map<String,Object>> tasks) {
+        if (progress.isEmpty() && tasks.stream().noneMatch(task -> task.containsKey("nodeType"))) return List.of();
+        var nodes = new ArrayList<Map<String,Object>>();
+        for (String type : WORKFLOW_NODES) {
+            var events = progress.stream().filter(event -> type.equals(event.get("nodeType"))).toList();
+            var children = tasks.stream().filter(task -> type.equals(task.get("nodeType"))).toList();
+            var summary = new LinkedHashMap<String,Object>();
+            summary.put("nodeType",type);
+            var latest = events.isEmpty() ? Map.<String,Object>of() : events.get(events.size()-1);
+            String state = Objects.toString(latest.get("eventState"),"NOT_STARTED");
+            if (!children.isEmpty()) {
+                if (children.stream().anyMatch(task -> task.get("modelWait") instanceof com.fasterxml.jackson.databind.JsonNode wait
+                        && !wait.hasNonNull("resumeRequestedAt"))) state = "WAITING_MODEL";
+                else if (children.stream().anyMatch(task -> task.containsKey("modelWait"))) state = "RECOVERING_MODEL";
+                else if (children.stream().anyMatch(task -> !((CodingTaskOutcome)task.get("outcome")).status().terminal())) state = "RUNNING";
+                else if (events.isEmpty() || "RUNNING".equals(state)) {
+                    var outcome = (CodingTaskOutcome)children.get(children.size()-1).get("outcome");
+                    state = outcome.status().name();
+                }
+            }
+            summary.put("status",state);
+            var elapsed = latest.get("durationMs");
+            if (elapsed == null && events.size()>1 && events.get(0).get("createdAt") instanceof Number started
+                    && latest.get("createdAt") instanceof Number ended && !"RUNNING".equals(state))
+                elapsed = Math.max(0,ended.longValue()-started.longValue());
+            if (elapsed == null && !children.isEmpty()) {
+                var outcomes = children.stream().map(task -> (CodingTaskOutcome)task.get("outcome")).toList();
+                if (outcomes.stream().allMatch(outcome -> outcome.startedAt()!=null && outcome.endedAt()!=null)) {
+                    var started = outcomes.stream().map(CodingTaskOutcome::startedAt).min(Comparator.naturalOrder()).orElseThrow();
+                    var ended = outcomes.stream().map(CodingTaskOutcome::endedAt).max(Comparator.naturalOrder()).orElseThrow();
+                    elapsed = java.time.Duration.between(started,ended).toMillis();
+                }
+            }
+            if (elapsed!=null)summary.put("durationMs",elapsed);
+            for(String count:List.of("executedSteps","successfulSteps","failedSteps"))
+                if(latest.containsKey(count))summary.put(count,latest.get(count));
+            summary.put("taskIds",children.stream().map(task -> task.get("taskId")).toList());
+            nodes.add(summary);
+        }
+        return List.copyOf(nodes);
     }
 
     @GetMapping("/{taskId}/events")
@@ -152,6 +200,23 @@ public class CodingTaskMonitorController {
         item.put("taskId",id); item.put("outcome",outcome);
         item.put("objective",contract.objective().instruction().split("\n",2)[0]);
         item.put("configuration",contract.runtimeContext());
+        String node=CodingRuntimeContext.businessNode(contract.runtimeContext());
+        if(node!=null)item.put("nodeType",node);
+        var binding=tasks.privateState(scope,id,"native-s3:binding");
+        if(binding!=null&&binding.hasNonNull("sessionId"))item.put("sessionId",binding.path("sessionId").asText());
+        if(!outcome.status().terminal()&&outcome.executionControl().stopReason()==null){
+            var wait=tasks.privateState(scope,id,DurableCodingTaskService.NATIVE_MODEL_WAIT);
+            if(wait!=null&&wait.isObject())item.put("modelWait",wait);
+        }
+        if(node!=null&&outcome.usage().consumed().modelCalls()>0){
+            var metered=tasks.nativeTelemetry(scope,id,"model").stream()
+                .filter(row -> row.path("usage").path("inputTokens").isIntegralNumber()
+                    && row.path("usage").path("outputTokens").isIntegralNumber()).toList();
+            if(metered.size()==outcome.usage().consumed().modelCalls()){
+                item.put("inputTokens",metered.stream().mapToLong(row -> row.path("usage").path("inputTokens").asLong()).sum());
+                item.put("outputTokens",metered.stream().mapToLong(row -> row.path("usage").path("outputTokens").asLong()).sum());
+            }
+        }
         if(feedback!=null)item.put("executions",feedback.timeline(scope,id));
         if(modelReceipts!=null) {
             var calls=new ArrayList<CodingModelCallTelemetry>();

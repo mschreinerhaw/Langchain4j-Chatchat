@@ -133,8 +133,9 @@ class InterpretationPlanOptimizerTest {
             .containsExactly(stepByTool(executable, child).id());
     }
 
-    @Test
-    void fixedTemplateGroupPreservesExplicitAssetLookupAndItsExecutionDependency() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void fixedTemplateGroupPreservesAssetLookupAndItsExecutionDependency(boolean explicitTarget) {
         String staged = "mcp_chatchat_mcp_server_server_capability_query";
         String fixed = "mcp_chatchat_mcp_server_host_health_template_query";
         String execute = "mcp_chatchat_mcp_server_linux_command_execute";
@@ -152,7 +153,8 @@ class InterpretationPlanOptimizerTest {
             new InterpretationPlan.Context(List.of(), List.of(), List.of(), List.of()),
             new InterpretationPlan.Plan(List.of(
                 new InterpretationPlan.Step(1, "mcp_tool", staged,
-                    Map.of("stage", "asset", "filters", Map.of("assetName", "host-alpha", "env", "DEV")),
+                    Map.of("stage", "asset", "filters", explicitTarget
+                        ? Map.of("assetName", "host-alpha", "env", "DEV") : Map.of("env", "DEV")),
                     List.of(), null, null),
                 new InterpretationPlan.Step(2, "mcp_tool", fixed, Map.of(), List.of(), null, null),
                 new InterpretationPlan.Step(3, "mcp_tool", staged,
@@ -169,7 +171,9 @@ class InterpretationPlanOptimizerTest {
         assertThat(executable.steps()).filteredOn(step -> staged.equals(step.toolName()))
             .singleElement().satisfies(asset -> {
                 assertThat(asset.input()).containsEntry("stage", "asset")
-                    .containsEntry("filters", Map.of("assetName", "host-alpha", "env", "DEV"));
+                    .containsEntry("filters", explicitTarget
+                        ? Map.of("assetName", "host-alpha", "env", "DEV") : Map.of("env", "DEV"));
+                assertThat(stepByTool(executable, fixed).dependsOn()).contains(asset.id());
                 assertThat(stepByTool(executable, execute).dependsOn())
                     .contains(asset.id(), stepByTool(executable, fixed).id());
             });

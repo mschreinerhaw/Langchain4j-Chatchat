@@ -129,6 +129,14 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
 
     private void publishPersisted(AgentEvent taskEvent, AgentTaskLatestEntity latest,
                                   AgentRunEvent event) {
+        if (latest.getExecutionAttemptId() != null && beginsAcquisitionOrAnalysis(event)) {
+            try {
+                latestRepository.markRuntimeExecuting(latest.getTaskId(), latest.getExecutionAttemptId(), java.time.Instant.now());
+            } catch (org.springframework.dao.DataAccessException projectionUnavailable) {
+                log.warn("Runtime phase projection deferred for task {} ({}); publishing the journal event",
+                    latest.getTaskId(), projectionUnavailable.getClass().getSimpleName());
+            }
+        }
         eventBus.publishResult(taskEvent);
         if (event.type() == AgentRunEventType.BUSINESS_TEMPLATE_REQUIREMENT_MATCHING) {
             log.info("Business template selection bridged to task flow. taskId={} candidateCount={} "
@@ -147,6 +155,15 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
             taskEvent.getType(),
             taskEvent.getStatus(),
             event.message());
+    }
+
+    private static boolean beginsAcquisitionOrAnalysis(AgentRunEvent event) {
+        if (event.type() != AgentRunEventType.OBSERVATION_RECORDED || event.payload() == null
+                || !(event.payload().get("metadata") instanceof Map<?, ?> metadata)) return false;
+        Object kind = metadata.get("eventKind");
+        return "RUNNING".equals(metadata.get("eventState"))
+            && ("WORKFLOW_NODE".equals(kind) && "DATA_ACQUISITION".equals(metadata.get("nodeType"))
+                || "CODING_TASK_SUBMITTED".equals(kind) && "DATA_ANALYSIS".equals(metadata.get("nodeType")));
     }
 
     private CompletableFuture<Void> enqueueBatch(String runId, List<PendingEvent> batch) {
@@ -372,18 +389,14 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
             runtimePayload,
             MAX_PERSISTED_RUNTIME_PAYLOAD_CHARS
         );
-        if (!(summarized instanceof Map<?, ?> summarizedMap)) {
-            return Map.of(
-                "contentPreview", String.valueOf(summarized),
-                "eventPayloadCompacted", true
-            );
-        }
         Map<String, Object> compacted = new LinkedHashMap<>();
-        summarizedMap.forEach((key, value) -> {
-            if (key != null) {
-                compacted.put(String.valueOf(key), value);
-            }
-        });
+        if (summarized instanceof Map<?, ?> summarizedMap) {
+            summarizedMap.forEach((key, value) -> {
+                if (key != null) compacted.put(String.valueOf(key), value);
+            });
+        } else {
+            copyExecutionFacts(compacted, runtimePayload, List.of("type", "source", "contentPreview"));
+        }
         compacted.put("eventPayloadCompacted", true);
         // Execution facts are bounded protocol metadata, never prompts, SQL, source code or tool output.
         // Preserve them after generic tool summarization so SSE/replay describe the same actual operations.
@@ -396,13 +409,15 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                 "operationAttempt", "reasonCode", "planningOwner", "requestId", "operationKind", "executorConfirmed",
                 "executorStopped", "observedAt", "timeBasis", "modelSource", "providerModel",
                 "durationMs", "firstTokenMs", "messageCount", "toolCount", "finishReason",
-                "usageSource", "inputTokens", "outputTokens", "totalTokens"));
+                "usageSource", "inputTokens", "outputTokens", "totalTokens", "nodeType", "executedSteps", "successfulSteps", "failedSteps"));
             if (metadata.get("payload") instanceof Map<?,?> worker) {
                 Map<String,Object> receipt = new LinkedHashMap<>();
                 copyExecutionFacts(receipt, worker, List.of("type", "timestamp", "stage", "tool", "modelCall",
                     "startedAt", "finishedAt", "durationMs", "repairAttempt", "repairAttempts", "scriptVersion",
                     "admissionPending", "operationId", "toolCallId", "codeSha256", "status", "validationStatus", "reasonCode",
-                    "resultAvailable", "resultDatasetRef", "validationRecordRef", "evidenceBundleRef"));
+                    "resultAvailable", "resultDatasetRef", "validationRecordRef", "evidenceBundleRef",
+                    "normalizedType", "nativeEventType", "nativeEventId", "nativeOccurredAt", "requestId", "exitCode",
+                    "validationState", "attempt", "terminal"));
                 if (!receipt.isEmpty()) facts.put("workerActivity", receipt);
             }
             compacted.put("metadata", facts);

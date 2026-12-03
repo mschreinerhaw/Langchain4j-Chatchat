@@ -26,6 +26,14 @@ it('replays streamed phase output and waits for the stage decision without openi
   ]);
 });
 
+it('orders visible stage results by their receipts, including recovered events', () => {
+  const receipt = (order, stage, attemptId = 'current') => ({
+    order, timestamp: order * 1000, stageReview: {stage, attemptId, index: 0, text: stage}
+  });
+  const cards = stageReviewCards([receipt(9, 'PLAN'), receipt(7, 'EXPLORE'), receipt(1, 'UNDERSTAND', 'previous')], 'current');
+  expect(cards.map(({stage, occurredAt}) => [stage, occurredAt])).toEqual([['EXPLORE', 7000], ['PLAN', 9000]]);
+});
+
 it('shows system workflow and report progress from the compacted task stream before completion', () => {
   const event = (sequence, metadata) => ({
     sequence, type:'RUNTIME_OBSERVATION', payload:JSON.stringify({payload:{metadata}})

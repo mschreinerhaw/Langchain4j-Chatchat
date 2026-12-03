@@ -14,12 +14,15 @@ export const REVIEW_STAGES = ['UNDERSTAND', 'PLAN', 'EXPLORE', 'ANALYZE', 'DELIV
 
 export function stageReviewCards(steps = [], attemptId = '', question = '') {
   const cards = new Map();
-  for (const step of steps) {
+  const receipts = steps.filter(step => step.stageReview)
+    .sort((left, right) => (left.order ?? left.sequence ?? 0) - (right.order ?? right.sequence ?? 0));
+  for (const step of receipts) {
     const review = step.stageReview;
     if (!review || !REVIEW_STAGES.includes(review.stage) || (attemptId && review.attemptId !== attemptId)) continue;
     if (!cards.has(review.stage)) {
       cards.set(review.stage, {stage: review.stage, title: BUSINESS_STEPS[REVIEW_STAGES.indexOf(review.stage)],
-        fragments: new Map(), queryResults: new Map(), state: '', attemptId: review.attemptId});
+        fragments: new Map(), queryResults: new Map(), state: '', attemptId: review.attemptId,
+        occurredAt: step.timestamp || step.createTime});
     }
     const card = cards.get(review.stage);
     if (review.queryResult) {
@@ -33,14 +36,13 @@ export function stageReviewCards(steps = [], attemptId = '', question = '') {
     }
     if (review.state) card.state = review.state;
   }
-  return REVIEW_STAGES.filter(stage => cards.has(stage)).map(stage => {
-    const {fragments, queryResults, ...card} = cards.get(stage);
+  return [...cards.values()].map(({fragments, queryResults, ...card}) => {
     const sections = [...fragments].map(([key, fragment]) => ({
       key,
       text: [...fragment].sort((a, b) => a[0] - b[0]).map(([, text]) => text).join(''),
       queryResult: queryResults.get(key)
     }));
-    if (stage === 'UNDERSTAND' && sections[0]?.text.startsWith('**理解的目标**')) {
+    if (card.stage === 'UNDERSTAND' && sections[0]?.text.startsWith('**理解的目标**')) {
       sections[0].text = question ? '本轮要处理的问题\n' + question : '本轮问题已记录。';
     }
     return {...card, sections, text: sections.map(section => section.text).join('\n\n')};

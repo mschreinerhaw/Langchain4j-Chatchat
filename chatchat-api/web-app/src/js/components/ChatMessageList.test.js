@@ -11,6 +11,17 @@ import { renderArtifactHtml, renderArtifactMarkdownHtml } from "../ui-artifact/r
 const markdown = new MarkdownIt({ breaks: true });
 const methods = ChatMessageList.methods;
 
+it("copies readable document and web citations with their source details", () => {
+  const page = { title: "Source title", url: "https://example.com/source", snippet: "Source excerpt" };
+
+  expect(methods.copyDocumentPageLines.call(methods, [{ ...page, rank: 3 }])).toEqual([
+    "文档 3: Source title - https://example.com/source - Source excerpt"
+  ]);
+  expect(methods.copyWebPageLines([page])).toEqual([
+    "引用 1: Source title - https://example.com/source - Source excerpt"
+  ]);
+});
+
 it('renders query tables and source excerpts as they arrive and keeps them after a later failure', async () => {
   const attemptId = 'query-attempt';
   const message = reactive({id: 'query', role: 'assistant', streaming: true, status: 'running',
@@ -66,7 +77,7 @@ it('renders the delivered answer as fragments arrive before the completion choic
     await nextTick();
     expect(host.querySelector('.chat-stage-markdown').textContent).toContain('已找到两条记录。');
     const confirm = host.querySelector('.chat-stage-confirmation');
-    const [yes, no] = confirm.querySelectorAll('button');
+    const [yes, no] = confirm.querySelectorAll('.chat-stage-choices button');
     expect(confirm.textContent).toContain('我将根据对需求的理解进行下一步操作');
     expect(confirm.textContent).toContain('回车或空格确认');
     expect(yes.textContent).toBe('是');
@@ -125,25 +136,35 @@ it('lets the user edit the current requirement within the confirmation card', as
     ])});
   const choices = [];
   const host = document.createElement('div');
+  document.body.append(host);
   const app = createApp({render: () => h(ChatMessageListVue, {messages: [question, message],
     onStageReview: decision => choices.push(decision)})});
   try {
     app.mount(host);
     await nextTick();
     const input = host.querySelector('.chat-stage-correction textarea');
-    const [yes, no] = host.querySelectorAll('.chat-stage-choices button');
+    const [yes] = host.querySelectorAll('.chat-stage-choices button');
+    const submit = host.querySelector('.chat-stage-correction-submit');
     expect(input.value).toBe(question.content);
     expect(yes.disabled).toBe(false);
+    expect(submit.disabled).toBe(true);
 
     input.value = '汇总上月状态\n附变更列表';
     input.dispatchEvent(new Event('input', {bubbles: true}));
     await nextTick();
     expect(yes.disabled).toBe(true);
-    no.click();
+    expect(submit.disabled).toBe(false);
+    input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', isComposing: true, bubbles: true}));
+    input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', shiftKey: true, bubbles: true}));
+    expect(choices).toHaveLength(0);
+    input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
     expect(choices).toHaveLength(1);
     expect(choices[0]).toMatchObject({choice: 'REVISE', correctedQuestion: input.value});
+    submit.click();
+    expect(choices[1]).toMatchObject(choices[0]);
   } finally {
     app.unmount();
+    host.remove();
   }
 });
 

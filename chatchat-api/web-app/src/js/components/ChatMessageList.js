@@ -1,6 +1,6 @@
 import MarkdownIt from "markdown-it";
 import { linkKnowledgeCitations, knowledgeCitationId } from "../utils/knowledgeCitations.js";
-import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, FileDown, Trash2 } from "@lucide/vue";
+import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, CornerDownLeft, FileDown, Trash2 } from "@lucide/vue";
 import ResponseReferences from "../../components/ResponseReferences.vue";
 import ReportMarkdown from "../../components/ReportMarkdown.vue";
 import ExplorationDataTable from "../../components/ExplorationDataTable.vue";
@@ -155,6 +155,7 @@ export default {
     CircleCheck,
     CircleX,
     Copy,
+    CornerDownLeft,
     FileDown,
     Trash2,
     ResponseReferences,
@@ -399,6 +400,13 @@ export default {
       this.$emit('stage-review', correctedQuestion
         ? {message, stage, choice: 'REVISE', correctedQuestion}
         : {message, stage, choice: 'STOP'});
+    },
+    submitStageCorrection(message, stage, event) {
+      if (event?.isComposing || event?.keyCode === 229) return;
+      if (event?.key === 'Enter') event.preventDefault();
+      if (event?.repeat || message.stageReviewSubmitting === stage.stage) return;
+      const correctedQuestion = this.changedStageQuestion(message, stage);
+      if (correctedQuestion) this.$emit('stage-review', {message, stage, choice: 'REVISE', correctedQuestion});
     },
     advanceStageReplay() {
       if (this.stageReplayTimer !== null) return;
@@ -2999,7 +3007,7 @@ export default {
           const title = this.cleanUiCitationTitle(page?.title || page?.docId || "", index);
           const url = page?.url || "";
           const snippet = this.cleanUiProtocolText(page?.snippet || "");
-          return [`闂傚倸鍊搁崐鎼佸磹閹间礁纾归柟闂寸绾惧綊鏌熼梻瀵割槮缁惧墽鎳撻—鍐偓锝庝簼閹癸綁鏌ｉ鐐搭棞闁靛棙甯掗～婵嬫晲閸涱剙顥氬┑掳鍊楁慨鐑藉磻閻愮儤鍋嬮柣妯荤湽閳ь兛绶氬鎾閳╁啯鐝栭梻渚€鈧偛鑻晶鏉款熆鐟欏嫭绀嬬€规洜鍏橀、姗€鎮╃喊澶屽簥闂備浇顕ч崙鐣岀礊閸℃稑纾婚柟鎹愬煐椤洟鏌嶉崫鍕偓鑽ょ不閸撗€鍋撻悷鏉款棌闁哥姵娲滈懞杈ㄧ附閸涘﹦鍘搁梺鍛婁緱閸犳氨绮婚悙鐑樼厸閻忕偛澧介妴鎺懨归悪鍛洭缂佽鲸甯℃慨鈧柣妯诲墯閸?${rank}: ${title}`, url, snippet].filter(Boolean).join(" - ");
+          return [`文档 ${rank}: ${title}`, url, snippet].filter(Boolean).join(" - ");
         })
         .filter(Boolean);
     },
@@ -3010,7 +3018,7 @@ export default {
           const title = page?.title || page?.url || "Untitled source";
           const url = page?.url || "";
           const snippet = page?.snippet || "";
-          return [`闂傚倸鍊搁崐鎼佸磹閹间礁纾圭€瑰嫭鍣磋ぐ鎺戠倞妞ゆ帒顦伴弲顏堟偡濠婂啰绠婚柛鈹惧亾濡炪倖甯婇懗鍫曞煝閹剧粯鐓涢柛娑卞灠閳诲牓鏌曢崱鏇狀槮闁宠閰ｉ獮姗€宕橀幓鎺撴殢濠碉紕鍋戦崐鏍箰妤ｅ啫纾婚柣鏂垮悑閸嬫﹢鏌曟径鍫濆姉闁衡偓娴犲绠抽柟鎯版绾惧綊鏌熼悧鍫熺凡缁炬儳顭烽弻鐔煎礈瑜忕敮娑㈡煕鐎ｎ亜鈧潡寮婚弴銏犻唶婵犻潧娴傚Λ銈囩磽娴ｅ弶顎嗛柛瀣尭閳规垿鎮╅崹顐ｆ瘎婵犳鍠楅幐鍐茬暦閹邦喚纾兼俊顖滅帛閻濈兘姊洪崫鍕偍闁搞劍妞介幃?${rank}: ${title}`, url, snippet].filter(Boolean).join(" - ");
+          return [`引用 ${rank}: ${title}`, url, snippet].filter(Boolean).join(" - ");
         })
         .filter(Boolean);
     },

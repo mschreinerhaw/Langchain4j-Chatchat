@@ -6652,14 +6652,32 @@
 }
 .chat-stage-results {
   display: grid;
-  gap: 0.75rem;
+  gap: 1.2rem;
   margin: 0.85rem 0;
 }
 
 .chat-stage-result {
-  border: 1px solid var(--border-color, #dbe3ee);
-  border-radius: 0.75rem;
-  padding: 0.875rem 1rem;
+  min-width: 0;
+  padding: 0 0 0 0.9rem;
+  border-inline-start: 2px solid #dce5ef;
+}
+
+.chat-stage-event {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65rem;
+}
+
+.chat-stage-event time,
+.chat-stage-technical > summary {
+  color: #52657c;
+  font-size: 0.8125rem;
+}
+
+.chat-stage-technical > summary {
+  width: fit-content;
+  margin: 0.65rem 0;
+  cursor: pointer;
 }
 
 .chat-stage-result h4,
@@ -6708,7 +6726,7 @@
   padding: 0.8rem 1rem 0.9rem;
   border: 1px solid #cadcf8;
   border-radius: 0.35rem 0.875rem 0.875rem;
-  background: #f2f7ff;
+  background: #f8fafd;
   color: #182b4e;
 }
 
@@ -6719,8 +6737,7 @@
 }
 
 .chat-stage-correction {
-  display: grid;
-  gap: 0.4rem;
+  position: relative;
   margin-top: 0.75rem;
   color: #304667;
   font-size: 0.875rem;
@@ -6730,8 +6747,9 @@
 .chat-stage-correction textarea {
   box-sizing: border-box;
   width: 100%;
-  min-height: 4.75rem;
-  padding: 0.65rem 0.75rem;
+  display: block;
+  min-height: 3.5rem;
+  padding: 0.55rem 2.7rem 0.55rem 0.7rem;
   resize: vertical;
   border: 1px solid #aebed5;
   border-radius: 0.5rem;
@@ -6740,6 +6758,31 @@
   font: inherit;
   font-weight: 400;
   line-height: 1.5;
+}
+
+.chat-stage-correction-submit {
+  position: absolute;
+  inset-inline-end: 0.35rem;
+  inset-block-end: 0.35rem;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: #e9f0fb;
+  color: #164794;
+  cursor: pointer;
+}
+
+.chat-stage-correction-submit:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chat-stage-correction-submit:focus-visible {
+  outline: 2px solid #164794;
+  outline-offset: 2px;
 }
 
 .chat-stage-correction textarea:focus-visible {

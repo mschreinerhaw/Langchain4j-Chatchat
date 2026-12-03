@@ -51,17 +51,28 @@
           </div>
         </div>
         <div class="message-delivery">
-        <section v-if="message.role === 'assistant' && stageReviewCards(message).length"
-          class="chat-stage-results" aria-label="阶段成果">
-          <article v-for="stage in stageReviewCards(message)" :key="stage.stage" class="chat-stage-result">
+        <section v-if="message.role === 'assistant' && (stageActivityTargets.has(message.id) || stageReplayTargets.has(message.id))"
+          class="chat-stage-results" aria-label="执行动态与阶段成果">
+          <article v-for="stage in conversationStages(message)" :key="`${stage.attemptId}:${stage.stage}`" class="chat-stage-result">
             <header class="chat-stage-event">
               <h4>{{ stage.title }}</h4>
               <time v-if="stage.occurredAt">{{ formatTime(stage.occurredAt) }}</time>
             </header>
-            <div role="log" aria-live="polite" aria-atomic="false" :aria-label="`${stage.title}成果`">
+            <div role="log" aria-live="polite" aria-relevant="additions text" :aria-label="`${stage.title}动态与成果`">
               <div class="chat-stage-markdown">
-                <template v-for="section in stage.sections" :key="section.key">
-                  <section v-if="section.queryResult" class="chat-stage-query">
+                <template v-for="{activity, section, key} in stage.items" :key="key">
+                  <div v-if="activity" class="chat-stage-activity" :class="activity.state" :role="activity.critical ? 'alert' : undefined">
+                    <span :class="!stage.state && isExecutionRunning(message) && ['active', 'waiting', 'retrying'].includes(activity.state)
+                      ? 'workbench-spinner' : 'chat-stage-activity-dot'" aria-hidden="true"></span>
+                    <div>
+                      <strong>{{ activity.title }}<span v-if="activity.count > 1"> × {{ activity.count }}</span></strong>
+                      <span v-if="['incomplete', 'unrecorded', 'error', 'timeout'].includes(activity.state) && !activity.title.includes(activity.statusLabel)"
+                        class="chat-stage-activity-status">{{ activity.statusLabel }}</span>
+                      <p v-if="activity.critical || activity.summary">{{ activity.detail }}</p>
+                    </div>
+                    <time v-if="activity.observedAt">{{ activity.timeLabel }}</time>
+                  </div>
+                  <section v-else-if="section.queryResult" class="chat-stage-query">
                     <h5>{{ section.queryResult.title }}</h5>
                     <p v-if="section.queryResult.count === 0">查询成功，返回 0 条记录。</p>
                     <template v-else>
@@ -131,8 +142,8 @@
           </article>
         </section>
         <template v-if="shouldShowSteps(message) || (!businessCanvas && message.role === 'assistant' && message.streaming)">
-          <component :is="stageReviewCards(message).length ? 'details' : 'div'" class="chat-stage-technical">
-            <summary v-if="stageReviewCards(message).length">技术详情</summary>
+          <component :is="stageActivityTargets.has(message.id) || stageReplayTargets.has(message.id) ? 'details' : 'div'" class="chat-stage-technical">
+            <summary v-if="stageActivityTargets.has(message.id) || stageReplayTargets.has(message.id)">技术详情</summary>
           <section v-for="workbench in [executionWorkbench(message)]" :key="`workbench-${message.id}`"
             class="runtime-execution-panel task-workbench" :class="[workbench.status, {collapsed: !executionStepsExpanded(message)}]"
             aria-label="任务执行工作台">
@@ -158,7 +169,7 @@
               <div v-if="workbench.alerts.length || workbench.reason" class="workbench-alerts" role="alert">
                 <p v-if="workbench.reason">{{ workbench.reason }}</p><p v-for="alert in workbench.alerts" :key="alert">{{ alert }}</p>
               </div>
-              <section class="workbench-activity" aria-label="实时执行动态">
+              <section v-if="!stageActivityTargets.has(message.id)" class="workbench-activity" aria-label="实时执行动态">
                 <header><h4><span :class="workbenchIsRunning(workbench) ? 'workbench-spinner' : ['workbench-live-dot', workbench.status]" aria-hidden="true"></span>实时执行动态</h4><small>最新活动：{{ workbench.latestActivityLabel }}</small></header>
                 <p class="workbench-current"><strong>{{ workbench.status === 'unconfirmed' ? '最后已知活动：' : '' }}{{ workbench.currentActivity }}</strong><small>{{ workbench.transportLabel }} · {{ workbench.currentEvidenceLabel }}</small></p>
                 <div v-if="workbench.visibleActivities.length" v-follow-activity="activityRevision(workbench)"

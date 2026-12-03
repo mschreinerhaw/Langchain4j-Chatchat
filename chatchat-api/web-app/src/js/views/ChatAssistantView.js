@@ -2665,7 +2665,7 @@ export default {
             assistantMessage.steps = mergeExecutionSteps(assistantMessage.steps || [], [event], assistantMessage.executionSnapshot || {});
             if (this.isActiveRun(runContext)) {
               this.messages = [...runContext.messages];
-              this.scrollMessages();
+              this.scrollMessages({follow: true});
             }
             if (!isTerminalAgentEvent(event)) {
               if (normalizeEventType(event) === 'STAGE_REVIEW' && parseJsonPayload(event.payload).state === 'REVISED') {
@@ -2757,7 +2757,7 @@ export default {
         }
         if (this.isActiveRun(runContext)) {
           this.messages = [...runContext.messages];
-          this.scrollMessages();
+          this.scrollMessages({follow: true});
         }
         if (!terminalEvent && !runContext?.historyReplayOnly) {
           this.emitActiveConversationSnapshot(runContext?.question || query || "", "running", runContext);
@@ -4031,7 +4031,9 @@ export default {
       }
       return finalStatus;
     },
-    scrollMessages() {
+    scrollMessages({follow = false} = {}) {
+      const currentPanel = this.$refs?.messageList?.$el;
+      if (follow && currentPanel && currentPanel.scrollHeight - currentPanel.scrollTop - currentPanel.clientHeight >= 48) return;
       this.$nextTick(() => {
         const panel = this.$refs.messageList?.$el;
         if (panel) {

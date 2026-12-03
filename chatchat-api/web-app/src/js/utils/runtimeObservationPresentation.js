@@ -21,24 +21,29 @@ export function stageReviewCards(steps = [], attemptId = '', question = '') {
     if (!review || !REVIEW_STAGES.includes(review.stage) || (attemptId && review.attemptId !== attemptId)) continue;
     if (!cards.has(review.stage)) {
       cards.set(review.stage, {stage: review.stage, title: BUSINESS_STEPS[REVIEW_STAGES.indexOf(review.stage)],
-        fragments: new Map(), queryResults: new Map(), state: '', attemptId: review.attemptId,
+        fragments: new Map(), queryResults: new Map(), sectionOrders: new Map(), state: '', attemptId: review.attemptId,
+        order: step.order ?? step.sequence ?? 0,
         occurredAt: step.timestamp || step.createTime});
     }
     const card = cards.get(review.stage);
+    const section = review.section ?? '';
+    if ((review.queryResult || review.text != null) && !card.sectionOrders.has(section)) {
+      card.sectionOrders.set(section, step.order ?? step.sequence ?? 0);
+    }
     if (review.queryResult) {
-      if (!card.fragments.has(review.section)) card.fragments.set(review.section, new Map());
-      card.queryResults.set(review.section, review.queryResult);
+      if (!card.fragments.has(section)) card.fragments.set(section, new Map());
+      card.queryResults.set(section, review.queryResult);
     }
     if (review.text != null) {
-      const section = review.section ?? '';
       if (!card.fragments.has(section)) card.fragments.set(section, new Map());
       card.fragments.get(section).set(review.index, review.text);
     }
     if (review.state) card.state = review.state;
   }
-  return [...cards.values()].map(({fragments, queryResults, ...card}) => {
+  return [...cards.values()].map(({fragments, queryResults, sectionOrders, ...card}) => {
     const sections = [...fragments].map(([key, fragment]) => ({
       key,
+      order: sectionOrders.get(key),
       text: [...fragment].sort((a, b) => a[0] - b[0]).map(([, text]) => text).join(''),
       queryResult: queryResults.get(key)
     }));
@@ -104,8 +109,8 @@ function systemProgress(metadata) {
   }
   if (kind==='CLINE_DISCOVERY_SEARCH_TERMS' && metadata.retrievalPurpose==='KNOWLEDGE') {
     const status=businessState(metadata.eventState);
-    const title=status==='done' ? '???????????????'
-      : STOPPED.has(status) ? '??????????' : '??????????????';
+    const title=status==='done' ? '已提炼知识检索词'
+      : STOPPED.has(status) ? '知识检索词提炼未完成' : '正在提炼知识检索词';
     return {phase:2,title,status};
   }
   if (kind==='CODING_INPUT_PREPARING') return { phase:2, title:'正在准备分析快照', status:'active' };
@@ -368,40 +373,55 @@ export function executionStatusLabel(status) {
     integrated:'并入分析',stopped:'已终止',unconfirmed:'状态待确认',long_running:'执行时间较长',incomplete:'本步未完成'}[status] || '等待状态';
 }
 
+const PHASE_EVENT_TITLES = {
+  TASK_STARTED: '已开始处理本轮需求',
+  PLAN: '已收到执行计划',
+  MODEL_REQUEST_STARTED: '已发起模型请求，等待响应',
+  MODEL_RESPONSE_RECEIVED: '已收到模型响应'
+};
+
 /** Consecutive display aggregation only; retain every original event and operation identity. */
-export function userEventTimeline(events = []) {
+export function userEventTimeline(events = [], { includePhaseEvents = false } = {}) {
   const rows=[],operations=new Map();
+  let lastPhase = 0;
   for (const event of [...events].sort((a,b)=>Number(a.sequence||a.order||0)-Number(b.sequence||b.order||0))) {
     let payload=event.payload||{};
     try { if(typeof payload==='string')payload=JSON.parse(payload); } catch { payload={}; }
     const runtime=objectValue(payload.payload||payload),metadata=objectValue(runtime.metadata);
     const worker=workerReceipt(metadata),type=upper(event.type);
     const projection=businessEventPresentation(event),activity=projection?.activity;
+    const phase = projection?.index ?? activity?.phase ?? lastPhase;
+    lastPhase = phase;
+    const phaseTitle = includePhaseEvents && !['STAGE_OUTPUT', 'STAGE_REVIEW'].includes(type)
+      ? projection?.detail || PHASE_EVENT_TITLES[type] : '';
     const denied=['AUTHORIZATION_DENIED','PERMISSION_DENIED'].includes(type)
       || ['AUTHORIZATION_DENIED','PERMISSION_DENIED'].includes(upper(metadata.reasonCode||event.errorCode));
     const confirmation=['NEEDS_CONFIRMATION','RUNTIME_CONFIRMATION'].includes(type);
     // Accounting and timing receipts stay in diagnostics, never masquerade as a new business action.
-    if(['MODEL_USAGE','MODEL_TIMING','TOOL_TIMING','SESSION_TIMING'].includes(upper(worker.type))) continue;
-    if(!activity&&!denied&&!confirmation&&!projection?.terminal) continue;
+    if(['MODEL_USAGE','MODEL_TIMING','TOOL_TIMING','SESSION_TIMING'].includes(upper(worker.type)) || activity?.state === null) continue;
+    if(!activity&&!denied&&!confirmation&&!projection?.terminal&&!phaseTitle) continue;
     const planning=activity?.planning;
     const state=denied?'error':confirmation?'waiting':planning && (planning.checkpoint || planning.status==='active')?'observed':activity?.state||projection?.status||'active';
     const critical=denied||confirmation||STOPPED.has(state);
-    const key=critical?null:JSON.stringify([event.attemptId||metadata.attemptId,upper(worker.type)||type,
-      metadata.eventKind,worker.tool,activity?.kind,projection?.index,state,planning?.title]);
+    const attemptId=projection?.attemptId||event.attemptId||metadata.attemptId;
+    const key=critical?null:JSON.stringify([attemptId,upper(worker.type)||type,
+      metadata.eventKind,worker.tool,activity?.kind,phase,state,planning?.title||phaseTitle]);
     const labels=OPERATION_LABELS[activity?.kind];
     const sequence=Number(event.sequence||event.order||0);
+    const observedAt=activity?.observedAt||projection?.occurredAt||moment(event.createTime||event.timestamp);
     const row={id:`display-${event.eventId||event.id||rows.length}-${sequence}`,count:1,sourceEvents:[event],
-      groupKey:key,observedAt:activity?.observedAt||moment(event.createTime||event.timestamp),
+      groupKey:key,observedAt,phase,order:sequence,summary:activity?.summary,
       sequence,state,critical,permissionDenied:denied,
-      title:denied?'权限请求被拒绝':confirmation?'需要用户确认':planning?.title || (labels?(state==='done'?labels[1]:labels[0]):'任务状态更新'),
-      detail:activity?.summary || (planning && !critical ? '' : critical?businessReason(metadata.publicReason||runtime.errorMessage||payload.errorMessage,state)||
+      title:denied?'权限请求被拒绝':confirmation?'需要用户确认':planning?.title || phaseTitle || (labels?(state==='done'?labels[1]:labels[0])
+        : projection?.terminal ? ({done:'任务已完成',partial:'已交付部分结果',cancelled:'任务已结束',error:'任务执行失败',timeout:'任务执行超时'})[state] || '任务状态更新' : '任务状态更新'),
+      detail:activity?.summary || (planning && !critical ? '' : critical?projection?.reason||businessReason(metadata.publicReason||runtime.errorMessage||payload.errorMessage,state)||
         (confirmation?'请核对请求并确认后继续。':denied?'该操作未获授权，未扩大访问范围。':'执行已停止，请展开技术日志核对。'):
         state==='done'?'已收到操作完成记录。':'等待真实执行回执。'),
-      timeLabel:(activity?.observedAt||moment(event.createTime||event.timestamp))?new Date(activity?.observedAt||moment(event.createTime||event.timestamp)).toLocaleTimeString('zh-CN',{hour12:false}):'时间未记录',
+      timeLabel:observedAt?new Date(observedAt).toLocaleTimeString('zh-CN',{hour12:false}):'时间未记录',
       statusLabel:executionStatusLabel(state),durationLabel:executionDuration(activity?.durationMs)};
     const lifecycleIdentity=activity&&(['KNOWLEDGE','NEWS','MARKET'].includes(activity.kind)
       ?worker.toolCallId||worker.operationId||metadata.operationId||activity.id:activity.id);
-    const lifecycleKey=activity&&!planning&&[event.attemptId||metadata.attemptId||'',metadata.taskId||event.runId||'',activity.kind,lifecycleIdentity].join(':');
+    const lifecycleKey=activity&&!planning&&[attemptId||'',metadata.taskId||event.runId||'',activity.kind,lifecycleIdentity].join(':');
     const previous=lifecycleKey&&operations.get(lifecycleKey);
     if(previous && ['active','waiting'].includes(previous.state)) {
       // Replace the start state for THIS operation, retaining both raw receipts.
@@ -409,7 +429,7 @@ export function userEventTimeline(events = []) {
       const originalId=previous.id,sourceEvents=[...previous.sourceEvents,event];
       const ongoing=['active','waiting'].includes(state);
       const duration=activity.durationMs??(!ongoing&&activity.observedAt&&previous.observedAt?activity.observedAt-previous.observedAt:null);
-      Object.assign(previous,row,{id:originalId,sourceEvents,observedAt:ongoing?previous.observedAt:row.observedAt,
+      Object.assign(previous,row,{id:originalId,order:previous.order,sourceEvents,observedAt:ongoing?previous.observedAt:row.observedAt,
         durationLabel:executionDuration(duration)});
     } else if(previous && ['done','partial',...STOPPED].includes(previous.state) && ['active','waiting'].includes(state)) {
       // A late heartbeat for a settled identity is evidence, not a new execution.
@@ -426,6 +446,18 @@ export function userEventTimeline(events = []) {
     }else grouped.push({...row,sourceEvents:[...row.sourceEvents]});
   }
   return grouped;
+}
+
+export function userFacingTimelineActivity(row, terminal) {
+  if (terminal && ['active', 'waiting', 'retrying'].includes(row.state)) {
+    return {...row, state:'unrecorded', statusLabel:executionStatusLabel('unrecorded'), detail:'本次任务已结束，该操作未收到独立结束事件。'};
+  }
+  if (!terminal && STOPPED.has(row.state) && !row.sourceEvents.some(event => businessEventPresentation(event)?.terminal)) {
+    return {...row, state:'incomplete', statusLabel:executionStatusLabel('incomplete'),
+      critical:row.permissionDenied, title:row.permissionDenied ? row.title : '已收到步骤回执',
+      detail:row.permissionDenied ? '该步骤未获授权。' : ''};
+  }
+  return row;
 }
 
 /** Read model only: phases and operations derive from persisted receipts; clocks never advance progress. */
@@ -548,17 +580,7 @@ export function executionWorkbench(events = [], task = {}, now = Date.now(), pol
     lastPhase=observation.index;phaseStartedAt=observation.occurredAt||observation.activity?.observedAt||0;
   }
   return {...progress,steps:phases,status,statusLabel:executionStatusLabel(status),
-    visibleActivities:userEventTimeline(events).map(row=>{
-      if (progress.terminal && ['active','waiting'].includes(row.state)) {
-        return {...row,state:'unrecorded',statusLabel:executionStatusLabel('unrecorded'),detail:'本次任务已结束，该操作未收到独立结束事件。'};
-      }
-      if (!progress.terminal && STOPPED.has(row.state)) {
-        return {...row,state:'incomplete',statusLabel:executionStatusLabel('incomplete'),
-          critical:row.permissionDenied,title:row.permissionDenied ? row.title : '已收到步骤回执',
-          detail:row.permissionDenied ? '该步骤未获授权。' : ''};
-      }
-      return row;
-    }),
+    visibleActivities:userEventTimeline(events).map(row=>userFacingTimelineActivity(row, progress.terminal)),
     phaseElapsedLabel:phaseStartedAt?executionDuration((progress.terminal?finishedAt||phaseStartedAt:now)-phaseStartedAt):'未单独记录',
     completed:phases.filter(step=>step.status==='done').length,
     phaseTitle:phases[phase-1].title,completedLabel:`${String(phases.filter(step=>step.status==='done').length).padStart(2,'0')} / ${String(progress.total).padStart(2,'0')}`,

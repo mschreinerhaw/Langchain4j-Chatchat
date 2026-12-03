@@ -11,6 +11,53 @@ import { renderArtifactHtml, renderArtifactMarkdownHtml } from "../ui-artifact/r
 const markdown = new MarkdownIt({ breaks: true });
 const methods = ChatMessageList.methods;
 
+it('shows live activity inline before any output, updates the same operation and keeps the timeline after failure', async () => {
+  const attemptId = 'live-attempt';
+  const message = reactive({id: 'live', role: 'assistant', taskId: 'task', status: 'running',
+    streaming: true, executionSnapshot: {attemptId}, steps: []});
+  const event = (sequence, type, payload, extras = {}) => ({
+    eventId: `live-${sequence}`, sequence, attemptId, type, payload, ...extras
+  });
+  const node = (sequence, nodeType, eventState) => event(sequence, 'RUNTIME_OBSERVATION', {
+    metadata: {eventKind: 'WORKFLOW_NODE', nodeType, eventState}
+  });
+  const applyEvents = (...events) => {
+    message.steps = mergeExecutionSteps(message.steps, events, message.executionSnapshot);
+    return nextTick();
+  };
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(ChatMessageListVue, {messages: [message]})});
+  try {
+    app.mount(host);
+    await applyEvents(node(1, 'INTERPRETATION', 'RUNNING'));
+    const plan = host.querySelector('.chat-stage-result');
+    expect(plan.querySelector('h4').textContent).toBe('计划生成');
+    expect(plan.textContent).toContain('正在理解需求并生成解释计划');
+    expect(plan.closest('details')).toBeNull();
+    expect(host.querySelector('.chat-stage-technical').open).toBe(false);
+
+    await applyEvents(event(2, 'STAGE_OUTPUT', {stage: 'PLAN', text: '已确认检索范围。'}),
+      event(3, 'STAGE_REVIEW', {stage: 'PLAN', state: 'APPROVED'}),
+      event(4, 'TOOL_CALL', {}, {toolName: 'document_search'}));
+    const exploration = host.querySelectorAll('.chat-stage-result')[1];
+    const operation = exploration.querySelector('.chat-stage-activity');
+    expect(operation.querySelector('.workbench-spinner')).not.toBeNull();
+    await applyEvents(event(5, 'TOOL_RESULT', {}, {parentEventId: 'live-4', toolName: 'document_search'}),
+      event(6, 'STAGE_OUTPUT', {stage: 'EXPLORE', text: '检索结果已保存。'}),
+      event(7, 'RUNTIME_FAILED', {message: '后续处理失败'}));
+    Object.assign(message, finalizeExecutionUi(message, 'failed'));
+    await nextTick();
+
+    expect(exploration.querySelector('.chat-stage-activity')).toBe(operation);
+    expect(operation.classList.contains('done')).toBe(true);
+    expect(exploration.textContent.indexOf('任务执行失败')).toBeGreaterThan(exploration.textContent.indexOf('检索结果已保存。'));
+    expect(plan.textContent).toContain('已确认检索范围。');
+    expect(host.querySelector('.chat-stage-results .workbench-spinner')).toBeNull();
+  } finally {
+    app.unmount();
+  }
+});
+
 it("copies readable document and web citations with their source details", () => {
   const page = { title: "Source title", url: "https://example.com/source", snippet: "Source excerpt" };
 
@@ -284,16 +331,16 @@ it('renders five numbered business steps and keeps technical recovery receipts o
     await nextTick();
     expect(host.querySelector('.workbench-status').textContent).toBe('进行中');
     expect(host.querySelector('.workbench-alerts')).toBeNull();
-    const timeline=host.querySelector('[aria-label="实时执行动态"]');
+    const timeline=host.querySelector('.chat-stage-results');
     expect(timeline.textContent).toContain('本步未完成');
     expect(timeline.textContent).not.toMatch(/执行失败|输入文件不可读/);
-    expect(timeline.querySelector('li[role="alert"]')).toBeNull();
+    expect(timeline.querySelector('[role="alert"]')).toBeNull();
     message.status='failed';await nextTick();
     expect(host.textContent).toContain('执行失败');expect(host.textContent).toContain('输入文件不可读');
     expect(host.querySelector('.thinking-message')).toBeNull();
     expect(host.querySelectorAll('.workbench-phase-strip > li')[3].className).toContain('error');
-    expect(host.querySelector('[aria-label="实时执行动态"]')).not.toBeNull();
-    expect(host.querySelector('[aria-label="阶段成果"]')).toBeNull();
+    expect(host.querySelector('.chat-stage-results')).toBe(timeline);
+    expect(host.querySelector('[aria-label="实时执行动态"]')).toBeNull();
     expect(host.querySelector('.runtime-progress-track')).toBeNull();
   } finally {app.unmount();host.remove();}
 });

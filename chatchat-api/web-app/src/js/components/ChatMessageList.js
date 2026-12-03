@@ -21,7 +21,9 @@ import { stripInternalDocumentRefs as stripInternalDisplayMetadata } from "../ut
 import { normalizeMarkdownTables } from "../utils/markdownTableNormalizer.js";
 import { unwrapMarkdownDocument } from "../utils/markdownDocument.js";
 import { collapseRecordCoverageEvidenceHtml } from "../utils/recordCoverageEvidence.js";
-import { businessTaskProgress, executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards } from "../utils/runtimeObservationPresentation.js";
+import { BUSINESS_STEPS, REVIEW_STAGES, businessEventPresentation, businessTaskProgress,
+  executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards, userEventTimeline,
+  userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
 
 const markdown = new MarkdownIt({
   html: false,
@@ -230,6 +232,33 @@ export default {
     hasTaskProgressMessage() {
       const message = this.messages.at(-1);
       return message?.role === 'assistant' && Boolean(message.taskId || message.steps?.length);
+    },
+    stageActivityTargets() {
+      const targets = new Map();
+      for (const message of this.messages) {
+        if (message.role !== 'assistant' || !message.steps?.length) continue;
+        const receipts = message.steps.map(step => ({step, attemptId: step.attemptId
+          || step.stageReview?.attemptId || businessEventPresentation(step)?.attemptId}));
+        const latestAttemptId = receipts.findLast(receipt => receipt.attemptId)?.attemptId;
+        const attemptId = message.executionSnapshot?.attemptId || message.attemptId
+          || latestAttemptId;
+        const events = receipts.filter(receipt => !latestAttemptId || receipt.attemptId === attemptId)
+          .map(receipt => receipt.step);
+        const rows = userEventTimeline(events, {includePhaseEvents: true});
+        if (!rows.length) continue;
+        const terminal = message.executionTerminal || this.businessProgress(message).terminal;
+        const stages = new Map();
+        for (const row of rows) {
+          const stage = REVIEW_STAGES[row.phase];
+          if (!stages.has(stage)) {
+            stages.set(stage, {stage, attemptId, title: BUSINESS_STEPS[row.phase], order: row.order,
+              occurredAt: row.observedAt, rows: [], sections: []});
+          }
+          stages.get(stage).rows.push(userFacingTimelineActivity(row, terminal));
+        }
+        targets.set(message.id, stages);
+      }
+      return targets;
     },
     stageReplayTargets() {
       const targets = new Map();
@@ -458,6 +487,20 @@ export default {
         }
         return {...stage, sections, replayComplete};
       });
+    },
+    conversationStages(message) {
+      const stages = new Map(this.stageActivityTargets.get(message.id));
+      for (const card of this.stageReviewCards(message)) {
+        const activity = stages.get(card.stage);
+        stages.set(card.stage, {...activity, ...card, order: Math.min(activity?.order ?? card.order, card.order),
+          occurredAt: activity && activity.order < card.order ? activity.occurredAt : card.occurredAt});
+      }
+      return [...stages.values()].sort((left, right) => left.order - right.order).map(stage => ({...stage,
+        items: [
+          ...(stage.rows || []).map(activity => ({key: `activity-${activity.id}`, order: activity.order, activity})),
+          ...stage.sections.map(section => ({key: `output-${section.key}`, order: section.order, section}))
+        ].sort((left, right) => left.order - right.order)
+      }));
     },
     executionMessageKey(message = {}) {
       return String(message.id || message.taskId || message.runId || "");

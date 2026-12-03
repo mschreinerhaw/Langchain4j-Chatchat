@@ -6695,6 +6695,57 @@
   margin-top: 0.75rem;
 }
 
+.chat-stage-activity {
+  display: grid;
+  grid-template-columns: 0.75rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.5rem;
+  color: #52657c;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.chat-stage-activity + .chat-stage-activity {
+  margin-top: 0.35rem;
+}
+
+.chat-stage-activity strong {
+  font-weight: 550;
+}
+
+.chat-stage-activity-status {
+  margin-inline-start: 0.5rem;
+  font-size: 0.75rem;
+}
+
+.chat-stage-activity time {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-stage-activity > span {
+  align-self: start;
+  justify-self: center;
+  margin-top: 0.3rem;
+}
+
+.chat-stage-activity-dot {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.chat-stage-activity.done .chat-stage-activity-dot {
+  color: #168971;
+}
+
+.chat-stage-activity.error,
+.chat-stage-activity.timeout {
+  color: #9b493b;
+}
+
 .chat-stage-query {
   padding: 0.75rem 1rem;
   border: 1px solid #dbe5f2;

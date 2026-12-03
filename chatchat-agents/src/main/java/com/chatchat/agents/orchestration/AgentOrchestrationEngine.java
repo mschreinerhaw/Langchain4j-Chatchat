@@ -1703,6 +1703,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                                                                             Map<String, Object> runtimeAttributes) {
         Map<String, Object> executionAttributes = new LinkedHashMap<>(runtimeAttributes == null ? Map.of() : runtimeAttributes);
         executionAttributes.put("requireTemplateParameterProtocol", true);
+        executionAttributes.put(InterpretationPlanRuntime.ACQUIRE_BEFORE_PARAMETER_REUSE, true);
         executionAttributes.put("toolRegistryRevision", toolRegistry == null ? 0L : toolRegistry.getRevision());
         Map<String, Long> toolRegistryRevisions = new LinkedHashMap<>();
         if (toolRegistry != null && tools != null) {
@@ -2711,7 +2712,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 }
                 if (clineTemplateParameters == null) return InterpretationPlanRuntime.requireClineToolResultSelection(request);
                 var context = discoveryCatalogContext(request, catalog);
-                var review = reviewClineTemplateParameters(execution, query, attributes, scope, modelName,
+                var review = selectClineTemplates(execution, query, scope, modelName,
                     cancelled, candidates, context);
                 return attachPublishedSupplyScope(execution.toolName(), catalog, candidates, review);
             }
@@ -2775,8 +2776,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         return Map.copyOf(context);
     }
 
-    private InterpretationPlanRuntime.StepReview reviewClineTemplateParameters(
-            InterpretationPlanRuntime.StepExecution execution, String query, Map<String, Object> attributes,
+    private InterpretationPlanRuntime.StepReview selectClineTemplates(
+            InterpretationPlanRuntime.StepExecution execution, String query,
             KernelDataScope scope, String modelName, BooleanSupplier cancelled,
             List<Map<String, Object>> candidates, Map<String, Object> catalogContext) {
         try {
@@ -2793,37 +2794,23 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 if (previous != null && !previous.equals(descriptor))
                     throw new IllegalArgumentException("Ambiguous template descriptor");
             }
-            var proposals = clineTemplateParameters.proposeFromCatalog(scope, modelName, execution.stepId(),
-                query, List.copyOf(descriptors.values()), catalogContext,
-                ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES, cancelled);
-            List<String> selected = proposals.stream()
-                .map(protocol -> Objects.toString(protocol.get("template_id"), "")).toList();
+            var selected = clineTemplateParameters.selectTemplates(scope, modelName, execution.stepId(),
+                    query, List.copyOf(descriptors.values()), catalogContext, cancelled).stream()
+                .map(template -> Objects.toString(template.get("templateId"), "")).toList();
             if (selected.isEmpty()) {
                 return InterpretationPlanRuntime.StepReview.accepted("No authorized template matched the request.", Map.of(
                     "candidateSelectionErrorCode", "NO_MATCHING_AUTHORIZED_TEMPLATE",
                     "selectedTemplateIds", List.of(), "mcpDiscoverySucceeded", true));
             }
-            var distinct = new LinkedHashSet<>(selected);
             if (selected.size() > ToolCallBatchSchema.DEFAULT_MAX_CALLS
-                || distinct.size() != selected.size() || !descriptors.keySet().containsAll(distinct))
-                throw new IllegalArgumentException("Cline proposals do not match authorized template candidates");
-            var protocols = new ArrayList<Map<String, Object>>();
-            proposals.forEach(proposal -> {
-                var reviewed = new LinkedHashMap<>(proposal);
-                reviewed.put("binding_status", "READY");
-                protocols.add(Map.copyOf(reviewed));
-            });
-            recordLifecyclePhase(attributes, null, "template_parameters",
-                "Native Cline returned template parameter proposals before data execution.",
-                Map.of("eventKind", "CLINE_TEMPLATE_PARAMETERS", "eventState", "COMPLETED",
-                    "stepId", execution.stepId(), "templateCount", selected.size()));
-            return InterpretationPlanRuntime.StepReview.accepted("Cline selected authorized templates and supplied parameters.",
+                    || new LinkedHashSet<>(selected).size() != selected.size() || !descriptors.keySet().containsAll(selected)) {
+                throw new IllegalArgumentException("Cline selection does not match authorized template candidates");
+            }
+            return InterpretationPlanRuntime.StepReview.accepted("Cline selected authorized templates.",
                 Map.of("candidateDecisionOwner", "CLINE",
                     "candidateSelectionStatus", "SELECTED",
-                    "publishedDataSupply", false,
                     "selectedTemplateIds", selected,
-                    "parameterProtocols", List.copyOf(protocols),
-                    "toolResultReviewMode", "CLINE_TEMPLATE_PARAMETERS",
+                    "toolResultReviewMode", "CLINE_TEMPLATE_SELECTION",
                     "toolResultReviewModelCalls", 0,
                     "mcpDiscoverySucceeded", true));
         } catch (java.util.concurrent.CancellationException cancelledTask) {
@@ -2835,11 +2822,11 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 "candidateSelectionError", "The proposal could not be published in artifact storage.",
                 "selectedTemplateIds", List.of(), "mcpDiscoverySucceeded", true));
         } catch (RuntimeException unavailable) {
-            log.warn("Cline template parameter task failed: stepId={}, errorType={}",
+            log.warn("Cline template selection failed: stepId={}, errorType={}",
                 execution.stepId(), unavailable.getClass().getSimpleName());
-            return InterpretationPlanRuntime.StepReview.accepted("Cline parameter proposals unavailable.", Map.of(
-                "candidateSelectionErrorCode", "CLINE_TEMPLATE_PARAMETERS_UNAVAILABLE",
-                "candidateSelectionError", "Cline did not return a complete parameter proposal.",
+            return InterpretationPlanRuntime.StepReview.accepted("Cline template selection unavailable.", Map.of(
+                "candidateSelectionErrorCode", "CLINE_TEMPLATE_SELECTION_UNAVAILABLE",
+                "candidateSelectionError", "Cline did not return a valid selection from the authorized Catalog.",
                 "selectedTemplateIds", List.of(), "mcpDiscoverySucceeded", true));
         }
     }

@@ -42,6 +42,14 @@ public final class TemplateInvocationBridge {
     }
 
     public BridgeResult prepare(BridgeRequest request) {
+        return prepare(request, false);
+    }
+
+    public BridgeResult prepareSupplemented(BridgeRequest request) {
+        return prepare(request, true);
+    }
+
+    private BridgeResult prepare(BridgeRequest request, boolean supplementary) {
         if (request == null) {
             throw failure("TEMPLATE_ARGUMENT_CONTRACT_FAILED", "bridge request is required");
         }
@@ -78,37 +86,19 @@ public final class TemplateInvocationBridge {
         boolean protocolApplied = false;
         boolean runtimeEvidenceRecovered = false;
         ParameterAudit parameterAudit = ParameterAudit.empty();
-        if (request.parameterProtocol() != null) {
-            parameterAudit = auditModelProtocol(
-                request.parameterProtocol(),
-                request.stepId(),
-                runtimeTemplateId,
-                request.runtimeTemplateAuthoritative(),
-                schema,
-                request.evidenceContext());
-            // The audited protocol is authoritative. Never merge unreviewed model fields from
-            // input.parameters with evidence-backed values.
-            parameters.clear();
-            parameters.putAll(parameterAudit.parameters());
-            protocolApplied = true;
-        } else {
-            ParameterAudit recoveredInput = parameters.isEmpty()
-                ? ParameterAudit.empty()
-                : auditRuntimeRecoverableParameters(
-                runtimeTemplateId, parameters, schema, request.evidenceContext());
-            ParameterAudit discoveredBinding = auditRuntimeDiscoveredParameters(
-                template, schema, runtimeTemplateId);
-            parameters.clear();
-            parameters.putAll(recoveredInput.parameters());
-            parameters.putAll(discoveredBinding.parameters());
-            Map<String, ParameterEvidence> combinedEvidence = new LinkedHashMap<>(recoveredInput.evidence());
-            combinedEvidence.putAll(discoveredBinding.evidence());
-            List<String> combinedUnresolved = new ArrayList<>(recoveredInput.unresolved());
-            combinedUnresolved.removeAll(discoveredBinding.parameters().keySet());
-            parameterAudit = new ParameterAudit(
-                Map.copyOf(parameters), Map.copyOf(combinedEvidence), List.copyOf(combinedUnresolved));
+        ParameterAudit proposal = ParameterAudit.empty();
+        if (request.parameterProtocol() == null || supplementary) {
+            parameterAudit = auditExistingParameters(runtimeTemplateId, template, parameters, schema, request.evidenceContext());
             runtimeEvidenceRecovered = !parameterAudit.evidence().isEmpty();
         }
+        if (request.parameterProtocol() != null) {
+            proposal = auditModelProtocol(request.parameterProtocol(), request.stepId(), runtimeTemplateId,
+                request.runtimeTemplateAuthoritative(), schema, request.evidenceContext());
+            parameterAudit = mergeParameterAudit(parameterAudit, proposal);
+            protocolApplied = true;
+        }
+        parameters.clear();
+        parameters.putAll(parameterAudit.parameters());
 
         List<String> required = requiredParameters(template, schema);
 
@@ -198,7 +188,7 @@ public final class TemplateInvocationBridge {
             submitted.keySet().stream().map(name -> argumentCompiler.declaredTemplateParameter(name, schema))
                 .filter(Objects::nonNull).forEach(submittedFields::add);
             protocolTrace.put("unverifiedSubmittedFields",
-                parameterAudit.unresolved().stream().filter(submittedFields::contains).toList());
+                proposal.unresolved().stream().filter(submittedFields::contains).toList());
         }
         protocolTrace.put("templateDefaultParameterCount",
             (int)compiledEvidence.values().stream().filter(item->TEMPLATE_DEFAULT_SOURCE.equals(item.source())).count());
@@ -242,6 +232,32 @@ public final class TemplateInvocationBridge {
             Map.copyOf(compiledEvidence),
             Map.copyOf(protocolTrace)
         );
+    }
+
+    public Map<String, Object> groundedTemplateParameters(String templateId, Map<String, Object> template,
+            Map<String, Object> parameters, EvidenceContext context) {
+        var schema = objectMap(firstPresent(template, "parameterSchema", "parameter_schema", "inputSchema", "schema"));
+        var values = new LinkedHashMap<String, Object>();
+        auditExistingParameters(templateId, template, parameters, schema, context).evidence()
+            .forEach((name, evidence) -> values.put(name, evidence.verifiedValue()));
+        return values;
+    }
+
+    private ParameterAudit auditExistingParameters(String templateId, Map<String, Object> template,
+            Map<String, Object> parameters, Map<String, Object> schema, EvidenceContext context) {
+        var proposed = auditRuntimeRecoverableParameters(templateId, parameters, schema, context);
+        return mergeParameterAudit(proposed, auditRuntimeDiscoveredParameters(template, schema, templateId));
+    }
+
+    private ParameterAudit mergeParameterAudit(ParameterAudit previous, ParameterAudit next) {
+        var values = new LinkedHashMap<>(previous.parameters());
+        values.putAll(next.parameters());
+        var evidence = new LinkedHashMap<>(previous.evidence());
+        evidence.putAll(next.evidence());
+        var unresolved = new LinkedHashSet<>(previous.unresolved());
+        unresolved.addAll(next.unresolved());
+        unresolved.removeAll(values.keySet());
+        return new ParameterAudit(Map.copyOf(values), Map.copyOf(evidence), List.copyOf(unresolved));
     }
 
     /**

@@ -27,6 +27,12 @@ public record ToolCallResult(
     ToolEvidencePolicy evidencePolicy,
     DiagnosticEvidenceQuality evidenceQuality
 ) {
+    public ToolCallResult withSequence(int sequence) {
+        return new ToolCallResult(diagnosticRunId, batchId, callId, checkId, toolName, normalizedToolName,
+            templateId, templateCode, assetId, assetDisplayName, assetToolName, sequence, evidenceUsable,
+            status, invoked, durationMs, evidenceId, output, error, evidencePolicy, evidenceQuality);
+    }
+
     public ToolCallResult(
         String diagnosticRunId,
         String batchId,

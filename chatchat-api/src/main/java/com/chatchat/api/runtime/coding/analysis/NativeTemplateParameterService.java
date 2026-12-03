@@ -89,7 +89,6 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
             : templates;
         if (selected.isEmpty()) return List.of();
         var ready = new LinkedHashMap<String, Map<String, Object>>();
-        var needsBinding = new ArrayList<Map<String, Object>>();
         for (var template : selected) {
             String id = (String) template.get("templateId");
             if (template.get("parameterSchema") instanceof Map<?, ?> schema
@@ -102,28 +101,23 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                         .containsAll(schema.keySet())) {
                 ready.put(id, Map.of("protocol_version", TemplateInvocationBridge.PROTOCOL_VERSION, "template_id", id,
                     "arguments", Map.of(), "unresolved_parameters", List.of()));
-            } else {
-                needsBinding.add(template);
+                continue;
             }
+            var input = new LinkedHashMap<>(Map.<String, Object>of("question", query, "templates",
+                List.of(Map.of("templateId", id, "parameterSchema", template.getOrDefault("parameterSchema", Map.of())))));
+            if (template.get("parameterFeedback") instanceof String code) input.put("parameterFeedback", code);
+            var result = runProposal(scope, modelName, discoveryStepId, PARAMETER_SKILL,
+                PARAMETER_INPUT, PARAMETER_RESULT, input, cancelled, progress);
+            var bound = protocols(result, List.of(template), Selection.ALL_PUBLISHED);
+            if (selectFromCatalog && bound.isEmpty()) {
+                throw new IllegalArgumentException("No parameter proposal for a selected template");
+            }
+            bound.forEach(proposal -> ready.put((String) proposal.get("template_id"), proposal));
         }
-        if (needsBinding.isEmpty()) return List.copyOf(ready.values());
-        var input = new LinkedHashMap<String, Object>();
-        input.put("question", query);
-        input.put("selection", Selection.ALL_PUBLISHED.name());
-        input.put("templates", needsBinding);
-        if (!context.isEmpty()) input.put("catalogContext", context);
-        if (selectFromCatalog) input.put("selectionSource", SELECTION_SKILL);
-        var result = runProposal(scope, modelName, discoveryStepId, PARAMETER_SKILL,
-            PARAMETER_INPUT, PARAMETER_RESULT, input, cancelled, progress);
-        var bound = protocols(result, needsBinding, Selection.ALL_PUBLISHED);
-        if (selectFromCatalog && bound.size() != needsBinding.size()) {
-            throw new IllegalArgumentException("Parameter proposals must cover each selected template");
-        }
-        bound.forEach(proposal -> ready.put((String) proposal.get("template_id"), proposal));
-        return selected.stream().map(template -> ready.get(template.get("templateId")))
-            .filter(java.util.Objects::nonNull).toList();
+        return List.copyOf(ready.values());
     }
 
+    @Override
     public List<Map<String, Object>> selectTemplates(KernelDataScope scope, String modelName, int stepId,
             String question, List<Map<String, Object>> templates, Map<String, Object> context, BooleanSupplier cancelled) {
         return selectTemplates(scope, modelName, stepId, question, templates, context, cancelled, null);
@@ -186,7 +180,7 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                 boolean parameters = PARAMETER_SKILL.equals(skillName);
                 boolean templateCatalog = SELECTION_SKILL.equals(skillName);
                 ObjectWriter writer = json.writer();
-                if (templateCatalog || inputData.containsKey("selectionSource")) {
+                if (templateCatalog || parameters) {
                     writer = writer.with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
                 }
                 byte[] descriptors = writer.writeValueAsBytes(inputData);
@@ -194,7 +188,7 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                     && inputData.get("catalogVersion") instanceof String;
                 if (catalog && descriptors.length > 4 * 1024 * 1024) throw new ClineDiscoveryPort.CatalogLimitException();
                 if (!catalog && descriptors.length > MAX_BYTES) throw new IllegalArgumentException("Parameter task input too large");
-                String requestId = skillName + (parameters ? "-question-file-v1-" : "-")
+                String requestId = skillName + (parameters ? "-question-file-v2-" : "-")
                     + stepId + "-" + UserAssetService.hash(descriptors);
                 var existing = coding.snapshot(ownerScope, requestId);
                 String task = coding.taskIdentity(ownerScope, requestId);
@@ -212,32 +206,18 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                     if (parameters) {
                         var templateInput = new LinkedHashMap<>(inputData);
                         var question = templateInput.remove("question");
-                        byte[] frozenCatalog = null;
-                        if (templateInput.containsKey("catalogContext")) {
-                            frozenCatalog = writer.writeValueAsBytes(Map.of(
-                                "templates", templateInput.remove("templates"),
-                                "context", templateInput.remove("catalogContext")));
-                            templateInput.put("catalog", Map.of("path", "input/data/3/template-catalog.json",
-                                "sha256", UserAssetService.hash(frozenCatalog)));
-                        }
                         var questionFile = assets.store(owner, UserAssetService.Kind.CONTEXT, task, scope.runId(),
                             requestId + ":question", PARAMETER_QUESTION, "application/json",
                             json.writeValueAsBytes(Map.of("question", question)));
                         files.add(questionFile.id());
                         descriptors = writer.writeValueAsBytes(templateInput);
                         instruction = "Read the original user question first from input/data/0/" + PARAMETER_QUESTION
-                            + ". Then follow input/data/2/SKILL.md and use the descriptors in input/data/1/" + inputName
-                            + (frozenCatalog == null ? "" : ". Read the frozen Catalog at input/data/3/template-catalog.json")
+                            + ". Follow input/data/2/SKILL.md and use the single template in input/data/1/" + inputName
                             + ". If a preview is truncated, read the missing text from the relevant file before deciding"
                             + " which parameters are unresolved."
                             + temporalReference(skillName, question)
                             + " Write output/" + PARAMETER_RESULT + " with the Native editor, relative to /workspace."
                             + " Use submit_and_exit to validate the saved JSON.";
-                        if (frozenCatalog != null) {
-                            var frozen = assets.store(owner, UserAssetService.Kind.CONTEXT, task, scope.runId(),
-                                requestId + ":catalog", "template-catalog.json", "application/json", frozenCatalog);
-                            files.add(frozen.id());
-                        }
                     } else {
                         instruction = templateCatalog
                             ? "Read input/data/" + (files.size() + 1) + "/SKILL.md and input/data/" + files.size()

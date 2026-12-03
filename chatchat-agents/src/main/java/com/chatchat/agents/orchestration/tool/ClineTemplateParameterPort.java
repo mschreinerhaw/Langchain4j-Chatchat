@@ -18,6 +18,9 @@ public interface ClineTemplateParameterPort {
 
     boolean enabledFor(String agentId);
 
+    List<Map<String, Object>> selectTemplates(KernelDataScope scope, String modelName, int discoveryStepId,
+        String query, List<Map<String, Object>> templates, Map<String, Object> context, BooleanSupplier cancelled);
+
     List<Map<String, Object>> propose(KernelDataScope scope, String modelName, int discoveryStepId,
         String query, List<Map<String, Object>> templates, Selection selection, BooleanSupplier cancelled);
 

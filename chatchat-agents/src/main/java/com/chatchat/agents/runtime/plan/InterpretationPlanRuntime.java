@@ -105,6 +105,8 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         return "interpretation-plan-runtime";
     }
 
+    public static final String ACQUIRE_BEFORE_PARAMETER_REUSE = "acquireBeforeParameterReuse";
+
     private static final String AGENT_RUN_ID_ATTRIBUTE = "__agentRunId";
     private static final String ORIGINAL_USER_QUERY_ATTRIBUTE = "originalUserQuery";
     private static final String AGENT_RUNTIME_ENVIRONMENT_ATTRIBUTE = "agentRuntimeEnvironment";
@@ -2029,6 +2031,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 Map<String, Object> contextParameterRecovery = new LinkedHashMap<>(
                     asStringMap(resolvedInput.remove(CONTEXT_PARAMETER_RECOVERY_KEY)));
                 boolean templateCompletenessRepairApplied = false;
+                boolean acquireBeforeReuse = false;
                 List<String> templateCompletenessRepairIds = List.of();
                 List<Map<String, Object>> templatePreflightTerminalRepairs = List.of();
                 Map<String, Object> retrievalGate = new LinkedHashMap<>(
@@ -2075,27 +2078,10 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                             reviewedTemplateSelectionExecution(step, request.plan(), completed));
                         templateCompletenessRepairApplied = templateCompletenessRepairIds.size() >= 2
                             && !declaresBatchTransport(step.input());
-                        StepExecution selection = reviewedTemplateSelectionExecution(step, request.plan(), completed);
-                        if (publishedSupply(selection)) {
-                            resolvePublishedBatchParameters(step, request, completed, selection, resolvedInput);
-                        }
-                        bridgeBatchTemplateInvocations(step, request, completed, resolvedInput);
-                        Object rawBatchCalls = resolvedInput.get("calls");
-                        if (rawBatchCalls instanceof List<?> batchCalls) {
-                            templatePreflightTerminalRepairs = batchCalls.stream()
-                                .filter(Map.class::isInstance)
-                                .map(Map.class::cast)
-                                .filter(call -> call.get("preflightErrorCode") != null)
-                                .map(call -> Map.<String, Object>of(
-                                    "templateId", firstText(
-                                        stringValue(asStringMap(call.get("arguments")).get("templateId")), stringValue(call.get("callId"))),
-                                    "terminalStatus", "BLOCKED",
-                                    "errorCode", String.valueOf(call.get("preflightErrorCode")),
-                                    "reason", firstText(
-                                        stringValue(call.get("preflightMessage")),
-                                        "Runtime preflight blocked unsafe invocation")
-                                ))
-                                .toList();
+                        acquireBeforeReuse = canAcquireBeforeReuse(step, request, completed, executionToolName, resolvedInput);
+                        if (!acquireBeforeReuse) {
+                            bridgeBatchTemplateInvocations(step, request, completed, resolvedInput);
+                            templatePreflightTerminalRepairs = templatePreflightRepairs(resolvedInput);
                         }
                     }
                 }
@@ -2127,8 +2113,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 if (!templatePreflightTerminalRepairs.isEmpty()) {
                     stepAttributes.put("runtimeOwnedTemplatePreflight", true);
                 }
-                ToolRuntimeExecution execution = executePlanTool(step, request, "PRIMARY",
-                    ToolRuntimeRequest.builder()
+                var toolRequest = ToolRuntimeRequest.builder()
                     .toolName(executionToolName)
                     .runtimeMode("interpretation_plan")
                     .requestId(request.requestId())
@@ -2143,7 +2128,14 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                         .parameters(resolvedInput)
                         .build())
                     .attributes(stepAttributes)
-                    .build());
+                    .build();
+                ToolRuntimeExecution execution;
+                if (acquireBeforeReuse) {
+                    execution = acquireTemplateBatchInOrder(step, request, completed, toolRequest);
+                    templatePreflightTerminalRepairs = templatePreflightRepairs(resolvedInput);
+                } else {
+                    execution = executePlanTool(step, request, "PRIMARY", toolRequest);
+                }
                 RetrievalQualityGate.Evaluation enhancedQuality = retrievalGate.isEmpty()
                     ? null
                     : RetrievalQualityGate.evaluate(
@@ -3541,7 +3533,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         }
         if (stepInputEnricher != null) {
             var selection = reviewedTemplateSelectionExecution(step, plan, completed);
-            if (publishedSupply(selection) && !reviewedSelectedTemplateIds(selection).isEmpty()) return false;
+            if (executionTimeParameterBinding(selection) && !reviewedSelectedTemplateIds(selection).isEmpty()) return false;
         }
         String templateId = canonicalTemplateId(firstValueAtAnyPath(step.input(),
             "$.templateId", "$.template", "$.template_id"));
@@ -4610,6 +4602,273 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         current.remove(segments[segments.length - 1]);
     }
 
+    private boolean canAcquireBeforeReuse(InterpretationPlan.Step step, ExecutionRequest request,
+            Map<Integer, StepExecution> completed, String tool, Map<String, Object> input) {
+        if (!Boolean.TRUE.equals(request.attributes().get(ACQUIRE_BEFORE_PARAMETER_REUSE))
+                || request.attributes().containsKey("harnessToolRequestId")
+                || !(input.get("calls") instanceof List<?> calls) || calls.size() < 2
+                || runtimeOwnedDiagnosticBatch(step, request.plan())
+                || request.toolRegistry() == null || !readOnlyTemplateExecutor(request, tool)) return false;
+        var selection = reviewedTemplateSelectionExecution(step, request.plan(), completed);
+        if (!executionTimeParameterBinding(selection)) return false;
+        var runnable = calls.stream().map(this::asStringMap)
+            .filter(call -> !call.containsKey("preflightErrorCode")).toList();
+        if (!runnable.stream().allMatch(call ->
+                readOnlyTemplateExecutor(request, firstText(stringValue(call.get("toolName")), tool)))) return false;
+        var context = templateParameterEvidenceContext(request, completed);
+        return runnable.stream().anyMatch(call -> {
+            var arguments = asStringMap(call.get("arguments"));
+            String templateId = canonicalTemplateId(arguments.get("templateId"));
+            return templateId != null && firstMapValue(arguments, "parameterProtocol", "parameter_protocol") == null
+                && !pendingTemplateParameters(templateId, templateMetadataById(selection.output(), templateId),
+                    arguments, context).isEmpty();
+        });
+    }
+
+    private boolean readOnlyTemplateExecutor(ExecutionRequest request, String tool) {
+        ToolMetadata metadata = request.toolRegistry().getToolMetadata(tool);
+        return metadata != null && Set.of("read", "read_sql").contains(
+            Objects.toString(metadata.getOperationType(), "").toLowerCase(Locale.ROOT));
+    }
+
+    private List<Map<String, Object>> templatePreflightRepairs(Map<String, Object> input) {
+        if (!(input.get("calls") instanceof List<?> calls)) return List.of();
+        return calls.stream().map(this::asStringMap).filter(call -> call.get("preflightErrorCode") != null)
+            .map(call -> Map.<String, Object>of(
+                "templateId", firstText(stringValue(asStringMap(call.get("arguments")).get("templateId")), stringValue(call.get("callId"))),
+                "terminalStatus", "BLOCKED", "errorCode", String.valueOf(call.get("preflightErrorCode")),
+                "reason", firstText(stringValue(call.get("preflightMessage")), "Runtime preflight blocked unsafe invocation")))
+            .toList();
+    }
+
+    private ToolRuntimeExecution acquireTemplateBatchInOrder(InterpretationPlan.Step step, ExecutionRequest request,
+            Map<Integer, StepExecution> completed, ToolRuntimeRequest batchRequest) {
+        var input = batchRequest.getToolInput().getParameters();
+        var calls = (List<?>) input.get("calls");
+        var effective = new ArrayList<Map<String, Object>>();
+        var receipts = new ArrayList<ToolCallResult>();
+        var reuse = new TemplateParameterReuse();
+        ToolRuntimeExecution last = null;
+        String startedAt = null;
+        String completedAt = null;
+        int invocations = 0;
+        for (int index = 0; index < calls.size(); index++) {
+            var call = asStringMap(calls.get(index));
+            reuse.begin();
+            var prepared = prepareTemplateAcquisition(step, request, completed, input, call, reuse);
+            String role = "TEMPLATE_ACQUISITION_" + (index + 1);
+            last = executePlanTool(step, request, role, templateAcquisitionRequest(batchRequest, prepared));
+            var result = templateAcquisitionReceipt(last);
+            if (result == null || result.results().size() != 1) {
+                return last; // Surface an outer policy decision or malformed receipt immediately.
+            }
+            invocations += result.summary().remoteToolInvocations();
+            if (startedAt == null) startedAt = result.startedAt();
+            var child = result.results().get(0);
+            String parameterError = templateAcquisitionParameterError(child);
+            if (parameterError != null) {
+                var preparedCalls = (List<?>) prepared.get("calls");
+                reuse.retry(parameterError);
+                var corrected = prepareTemplateAcquisition(step, request, completed, input, call, reuse);
+                var originalArguments = asStringMap(asStringMap(preparedCalls.get(0)).get("arguments")).get("parameters");
+                var correctedCall = asStringMap(((List<?>) corrected.get("calls")).get(0));
+                Object correctedArguments = asStringMap(correctedCall.get("arguments")).get("parameters");
+                if (reuse.requestedThisCall && (correctedCall.containsKey("preflightErrorCode")
+                        || !Objects.equals(originalArguments, correctedArguments))) {
+                    var retried = executePlanTool(step, request, role + "_PARAMETER_RETRY",
+                        templateAcquisitionRequest(batchRequest, corrected));
+                    var retry = templateAcquisitionReceipt(retried);
+                    if (retry == null || retry.results().size() != 1) {
+                        return retried;
+                    }
+                    invocations += retry.summary().remoteToolInvocations();
+                    prepared = corrected;
+                    result = retry;
+                    child = retry.results().get(0);
+                    last = retried;
+                } else {
+                    reuse.clearCapture();
+                }
+            }
+            if (child.evidenceUsable() && "SUCCESS".equalsIgnoreCase(child.status())) reuse.accept();
+            completedAt = result.completedAt();
+            effective.add(asStringMap(((List<?>) prepared.get("calls")).get(0)));
+            receipts.add(child.withSequence(receipts.size() + 1));
+        }
+        input.put("calls", effective);
+        return combineTemplateAcquisitions(last, batchRequest, receipts, startedAt, completedAt, invocations);
+    }
+
+    private Map<String, Object> prepareTemplateAcquisition(InterpretationPlan.Step step, ExecutionRequest request,
+            Map<Integer, StepExecution> completed, Map<String, Object> input, Map<String, Object> call,
+            TemplateParameterReuse reuse) {
+        var prepared = new LinkedHashMap<>(input);
+        prepared.put("calls", List.of(call));
+        prepared.put("executionMode", "SEQUENTIAL");
+        bridgeBatchTemplateInvocations(step, request, completed, prepared, reuse);
+        return prepared;
+    }
+
+    private ToolRuntimeRequest templateAcquisitionRequest(ToolRuntimeRequest source, Map<String, Object> parameters) {
+        var attributes = new LinkedHashMap<>(source.getAttributes());
+        attributes.put("runtimeOwnedTemplatePreflight", true);
+        var input = source.getToolInput();
+        return ToolRuntimeRequest.builder().toolName(source.getToolName()).runtimeMode(source.getRuntimeMode())
+            .requestId(source.getRequestId()).conversationId(source.getConversationId()).tenantId(source.getTenantId())
+            .userId(source.getUserId()).allowedTools(source.getAllowedTools()).attributes(attributes)
+            .toolInput(ToolInput.builder().requestId(input.getRequestId()).conversationId(input.getConversationId())
+                .userId(input.getUserId()).context(input.getContext()).parameters(parameters).build()).build();
+    }
+
+    private ToolCallBatchResult templateAcquisitionReceipt(ToolRuntimeExecution execution) {
+        Object data = execution == null || execution.output() == null ? null : execution.output().getData();
+        if (data instanceof ToolCallBatchResult batch) return batch;
+        // Temporal transports ToolOutput.data as a generic object.
+        if (data instanceof Map<?, ?> payload && payload.get("batchId") instanceof String
+                && payload.get("summary") instanceof Map<?, ?> && payload.get("results") instanceof List<?>) {
+            return RESULT_OBJECT_MAPPER.convertValue(payload, ToolCallBatchResult.class);
+        }
+        return null;
+    }
+
+    private String templateAcquisitionParameterError(ToolCallResult child) {
+        var error = child.error();
+        if (error == null || "SUCCESS".equalsIgnoreCase(child.status())) return null;
+        String code = stringValue(error.get("code"));
+        var parameterErrors = Set.of("INVALID_TOOL_ARGUMENTS", "REQUIRED_PARAMETER_MISSING", "PARAMETER_REQUIRED",
+            "TEMPLATE_PARAMETER_PROTOCOL_REQUIRED", "TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE");
+        if (code != null && parameterErrors.contains(code)) return code;
+        // Some MCP publishers wrap a structured argument error in a generic exception.
+        if (!Set.of("IllegalArgumentException", "TOOL_FAILED").contains(Objects.toString(code, ""))) return null;
+        String message = stringValue(error.get("message"));
+        int separator = message == null ? -1 : message.indexOf(':');
+        if (separator <= 0) return null;
+        String prefix = message.substring(0, separator).strip();
+        return parameterErrors.contains(prefix) ? prefix : null;
+    }
+
+    private ToolRuntimeExecution combineTemplateAcquisitions(ToolRuntimeExecution last, ToolRuntimeRequest request,
+            List<ToolCallResult> results, String startedAt, String completedAt, int invocations) {
+        int success = 0;
+        int blocked = 0;
+        int skipped = 0;
+        for (var result : results) {
+            switch (Objects.toString(result.status(), "")) {
+                case "SUCCESS" -> success++;
+                case "BLOCKED" -> blocked++;
+                case "NOT_EXECUTED" -> skipped++;
+                default -> { }
+            }
+        }
+        int failed = results.size() - success - blocked - skipped;
+        String status = success == results.size() ? "SUCCESS" : success > 0 ? "PARTIAL_SUCCESS" : "FAILED";
+        var policy = asStringMap(request.getAttributes().get("resultHandlingPolicy"));
+        boolean summarize = !Boolean.TRUE.equals(firstMapValue(policy, "failRunWhenAnyChildFails", "fail_run_when_any_child_fails"))
+            && !Boolean.FALSE.equals(firstMapValue(policy, "continueOnPartialSuccess", "continue_on_partial_success"));
+        boolean successful = success == results.size() || summarize && success > 0;
+        var input = request.getToolInput().getParameters();
+        var summary = new ToolCallBatchResult.Summary(results.size(), success, failed, blocked, skipped, invocations);
+        var counts = new ToolCallBatchResult.Cardinality(results.size(), results.size(),
+            (int) results.stream().filter(ToolCallResult::invoked).count(), results.size());
+        var batch = new ToolCallBatchResult(stringValue(input.get("batchId")), "SEQUENTIAL", startedAt, completedAt,
+            status, counts, summary, results);
+        var metadata = new LinkedHashMap<>(last.output().getMetadata());
+        metadata.put("executionStatus", status);
+        metadata.put("outcome", status.toLowerCase(Locale.ROOT));
+        metadata.put("remoteToolInvocationCount", invocations);
+        metadata.put("declaredCheckCount", counts.declaredCheckCount());
+        metadata.put("compiledCallCount", counts.compiledCallCount());
+        metadata.put("executedCallCount", counts.executedCallCount());
+        metadata.put("resultCount", counts.resultCount());
+        var output = ToolOutput.builder().success(successful).data(batch).metadata(metadata)
+            .message("Tool call batch completed with status " + status)
+            .errorMessage(successful ? null : "Tool call batch completed with status " + status)
+            .exceptionType(successful ? null : status).build();
+        var trace = com.chatchat.common.interaction.InteractionToolTrace.builder().toolName(request.getToolName())
+            .success(successful).input(input).output(output.getMessage()).errorMessage(output.getErrorMessage())
+            .runtimeMetadata(metadata).build();
+        return new ToolRuntimeExecution(output, last.metadata(), trace, status.toLowerCase(Locale.ROOT), metadata);
+    }
+
+    private final class TemplateParameterReuse {
+        private final Map<Map<String, Object>, Map<String, Object>> verified = new LinkedHashMap<>();
+        private final Set<Map<String, Object>> conflicting = new LinkedHashSet<>();
+        private Map<Map<String, Object>, Map<String, Object>> captured = Map.of();
+        private boolean requested;
+        private boolean requestedThisCall;
+        private boolean retrying;
+        private String feedback;
+
+        private void begin() {
+            retrying = false;
+            feedback = null;
+            requestedThisCall = false;
+            clearCapture();
+        }
+
+        private void retry(String code) {
+            begin();
+            retrying = true;
+            feedback = code;
+        }
+
+        private boolean hasRequestedParameters() {
+            return requested || !verified.isEmpty();
+        }
+
+        private void clearCapture() {
+            captured = Map.of();
+        }
+
+        private void accept() {
+            captured.forEach((field, argument) -> {
+                if (conflicting.contains(field)) return;
+                var previous = verified.putIfAbsent(field, argument);
+                if (previous != null && !Objects.equals(previous.get("value"), argument.get("value"))) {
+                    verified.remove(field);
+                    conflicting.add(field);
+                }
+            });
+        }
+
+        private Map<String, Object> availableFor(Map<String, Object> schema) {
+            if (retrying) return Map.of();
+            var available = new LinkedHashMap<String, Object>();
+            asStringMap(schema.get("properties")).forEach((name, field) -> {
+                if (!userEditableTemplateParameter(name, asStringMap(field))) return;
+                var value = verified.get(reusableParameterContract(schema, name, field));
+                if (value != null) available.put(name, value);
+            });
+            return available;
+        }
+
+        private void capture(Map<String, Object> schema, TemplateInvocationBridge.BridgeResult result) {
+            var fields = asStringMap(schema.get("properties"));
+            var evidence = new LinkedHashMap<Map<String, Object>, Map<String, Object>>();
+            result.parameterEvidence().forEach((name, source) -> {
+                if (!TemplateInvocationBridge.USER_QUERY_SOURCE.equals(source.source())
+                        || !(source.reference().get("quote") instanceof String quote) || !fields.containsKey(name)
+                        || !userEditableTemplateParameter(name, asStringMap(fields.get(name)))) return;
+                var reference = new LinkedHashMap<String, Object>();
+                reference.put("quote", quote);
+                if ("model".equals(source.reference().get("interpretation"))) reference.put("interpretation", "model");
+                evidence.put(reusableParameterContract(schema, name, fields.get(name)),
+                    Map.of("source", source.source(), "value", source.verifiedValue(), "evidence", reference));
+            });
+            captured = evidence;
+        }
+
+        private Map<String, Object> reusableParameterContract(Map<String, Object> schema, String name, Object field) {
+            var property = new LinkedHashMap<>(asStringMap(field));
+            for (String key : List.of("default", "defaultValue", "default_value", "example", "examples")) property.remove(key);
+            var contract = new LinkedHashMap<>(Map.<String, Object>of("name", name, "property", property));
+            for (String key : List.of("$defs", "definitions")) {
+                if (schema.containsKey(key)) contract.put(key, schema.get(key));
+            }
+            return contract;
+        }
+    }
+
     private boolean batchToolInput(Map<String, Object> input) {
         if (input == null) {
             return false;
@@ -4642,6 +4901,11 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
 
     private boolean publishedSupply(StepExecution selection) {
         return selection != null && Boolean.TRUE.equals(selection.metadata().get("publishedDataSupply"));
+    }
+
+    private boolean executionTimeParameterBinding(StepExecution selection) {
+        return publishedSupply(selection) || selection != null
+            && "CLINE_TEMPLATE_SELECTION".equals(selection.metadata().get("toolResultReviewMode"));
     }
 
     private boolean runtimeOwnedReviewedTemplateBatch(InterpretationPlan.Step step,
@@ -4736,6 +5000,12 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                                                 ExecutionRequest request,
                                                 Map<Integer, StepExecution> completed,
                                                 Map<String, Object> input) {
+        bridgeBatchTemplateInvocations(step, request, completed, input, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void bridgeBatchTemplateInvocations(InterpretationPlan.Step step, ExecutionRequest request,
+            Map<Integer, StepExecution> completed, Map<String, Object> input, TemplateParameterReuse reuse) {
         boolean governedDiscoveryAvailable = completed != null && completed.values().stream()
             .anyMatch(execution -> execution != null && execution.success()
                 && isTemplateDiscoveryExecution(execution));
@@ -4748,6 +5018,8 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         }
         StepExecution selection = reviewedTemplateSelectionExecution(step, request == null ? null : request.plan(), completed);
         List<Map<String, Object>> bridgedCalls = new ArrayList<>();
+        var proposals = new LinkedHashMap<Map<String, Object>, Map<String, Object>>();
+        var evidenceContext = templateParameterEvidenceContext(request, completed);
         for (int index = 0; index < calls.size(); index++) {
             if (!(calls.get(index) instanceof Map<?, ?> rawCall)) {
                 throw new IllegalStateException("TEMPLATE_BATCH_CONTRACT_FAILED: call " + index
@@ -4792,19 +5064,64 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 : null;
             TemplateInvocationBridge.BridgeResult bridged;
             try {
-                bridged = TEMPLATE_INVOCATION_BRIDGE.prepare(
-                    new TemplateInvocationBridge.BridgeRequest(
-                        childTool,
-                        step == null ? null : step.id(),
-                        templateId,
-                        templateMetadata,
-                        arguments,
-                        protocol,
-                        requiresTemplateParameterProtocol(request),
-                        true,
-                        templateParameterEvidenceContext(request, completed)
-                    )
-                );
+                boolean supplementary = false;
+                if (protocol == null && executionTimeParameterBinding(selection)) {
+                    var schema = templateParameterSchema(templateMetadata);
+                    var reused = reuse == null ? Map.<String, Object>of() : reuse.availableFor(schema);
+                    var known = TEMPLATE_INVOCATION_BRIDGE.groundedTemplateParameters(templateId, templateMetadata,
+                        asStringMap(arguments.get("parameters")), evidenceContext);
+                    var reusedArguments = new LinkedHashMap<>(reused);
+                    reusedArguments.keySet().removeAll(known.keySet());
+                    var covered = new LinkedHashSet<>(known.keySet());
+                    covered.addAll(reusedArguments.keySet());
+                    var needed = new LinkedHashSet<String>();
+                    if (reuse == null || !reuse.hasRequestedParameters() || reuse.retrying) {
+                        needed.addAll(unboundTemplateParameterCandidates(schema,
+                            reuse != null && reuse.retrying ? Map.of() : known));
+                    }
+                    needed.addAll(missingRequiredTemplateParameters(templateMetadata, Map.of("parameters", known)));
+                    needed.removeAll(covered);
+                    if (reuse != null && reuse.retrying) {
+                        needed.addAll(unboundTemplateParameterCandidates(schema, Map.of()));
+                    }
+                    if (!needed.isEmpty()) {
+                        var descriptor = parameterDescriptor(templateId, schema, needed);
+                        if (reuse != null) {
+                            reuse.requested = true;
+                            reuse.requestedThisCall = true;
+                            if (reuse.retrying) {
+                                var retryDescriptor = new LinkedHashMap<>(descriptor);
+                                retryDescriptor.put("parameterFeedback", reuse.feedback);
+                                descriptor = retryDescriptor;
+                            }
+                        }
+                        protocol = proposals.computeIfAbsent(descriptor, candidate -> scopedParameterProtocol(
+                            requestTemplateParameters(step, request, completed, candidate), templateId, step.id()));
+                        if (protocol.isEmpty()) {
+                            call.put("preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE");
+                            call.put("preflightMessage", "Required parameters were unavailable for the published template");
+                            bridgedCalls.add(call);
+                            continue;
+                        }
+                    }
+                    if (!reusedArguments.isEmpty()) {
+                        var combined = new LinkedHashMap<>(reusedArguments);
+                        List<String> unresolved = List.of();
+                        if (protocol != null) {
+                            combined.putAll(asStringMap(protocol.get("arguments")));
+                            unresolved = stringValues(protocol.get("unresolved_parameters"));
+                        }
+                        protocol = Map.of("protocol_version", TemplateInvocationBridge.PROTOCOL_VERSION,
+                            "template_id", templateId, "step_id", step.id(), "arguments", combined,
+                            "unresolved_parameters", unresolved);
+                    }
+                    supplementary = protocol != null;
+                }
+                var bridgeRequest = new TemplateInvocationBridge.BridgeRequest(
+                    childTool, step == null ? null : step.id(), templateId, templateMetadata, arguments, protocol,
+                    requiresTemplateParameterProtocol(request), true, evidenceContext);
+                bridged = supplementary ? TEMPLATE_INVOCATION_BRIDGE.prepareSupplemented(bridgeRequest)
+                    : TEMPLATE_INVOCATION_BRIDGE.prepare(bridgeRequest);
             } catch (TemplateInvocationBridge.TemplateBridgeException ex) {
                 if (!runtimeOwnedTemplateBatch(step, request == null ? null : request.plan(), completed)) {
                     throw ex;
@@ -4814,12 +5131,13 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 bridgedCalls.add(call);
                 continue;
             }
-            if (publishedSupply(selection) && !rejectedTemplateOverrides(bridged).isEmpty()) {
+            if (executionTimeParameterBinding(selection) && !rejectedTemplateOverrides(bridged).isEmpty()) {
                 call.put("preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE");
                 call.put("preflightMessage", "A supplied template override did not pass evidence or type validation");
                 bridgedCalls.add(call);
                 continue;
             }
+            if (reuse != null) reuse.capture(templateParameterSchema(templateMetadata), bridged);
             Map<String, Object> childInput = new LinkedHashMap<>(bridged.executorInput());
             childInput.remove(TemplateInvocationBridge.APPLIED_MARKER);
             if ("ssh_host".equals(templateMetadata.get("assetType"))) {
@@ -5047,12 +5365,25 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         }
         Map<String, Object> templateMetadata = templateId == null
             ? Map.of() : completedTemplateMetadata(completed, templateId);
+        boolean supplementary = false;
+        var evidenceContext = templateParameterEvidenceContext(request, completed);
         if (runtimeTemplateAuthoritative && request != null) {
             StepExecution reviewed = reviewedTemplateSelectionExecution(step, request.plan(), completed);
             if (reviewedSelectedTemplateIds(reviewed).contains(templateId)) {
                 Map<String, Object> verifiedProtocol = ReviewedTemplateParameterProtocol.bind(reviewed, templateId, step.id());
                 if (!verifiedProtocol.isEmpty()) {
                     input.put("parameterProtocol", verifiedProtocol);
+                } else if (executionTimeParameterBinding(reviewed)) {
+                    templateMetadata = templateMetadataById(reviewed.output(), templateId);
+                    var descriptor = pendingTemplateParameters(templateId, templateMetadata, input, evidenceContext);
+                    if (!descriptor.isEmpty()) {
+                        var proposal = scopedParameterProtocol(requestTemplateParameters(step, request, completed,
+                            descriptor), templateId, step.id());
+                        var fields = asStringMap(asStringMap(descriptor.get("parameterSchema")).get("properties"));
+                        if (proposal.isEmpty()) throw new MissingPublishedTemplateParameters(templateId, List.copyOf(fields.keySet()));
+                        input.put("parameterProtocol", proposal);
+                        supplementary = true;
+                    }
                 } else if ("CLINE_TEMPLATE_PARAMETERS".equals(reviewed.metadata().get("toolResultReviewMode"))) {
                     throw new IllegalStateException("TEMPLATE_PARAMETER_PROTOCOL_REQUIRED: Cline proposal is missing for the selected template");
                 }
@@ -5062,19 +5393,22 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         Map<String, Object> protocol = rawProtocol instanceof Map<?, ?> map
             ? new LinkedHashMap<>((Map<String, Object>) map)
             : null;
-        TemplateInvocationBridge.BridgeResult bridged = TEMPLATE_INVOCATION_BRIDGE.prepare(
-            new TemplateInvocationBridge.BridgeRequest(
-                step.toolName(),
-                step.id(),
-                templateId,
-                templateMetadata,
-                input,
-                protocol,
-                requiresTemplateParameterProtocol(request),
-                runtimeTemplateAuthoritative,
-                templateParameterEvidenceContext(request, completed)
-            )
-        );
+        var bridgeRequest = new TemplateInvocationBridge.BridgeRequest(step.toolName(), step.id(), templateId,
+            templateMetadata, input, protocol, requiresTemplateParameterProtocol(request), runtimeTemplateAuthoritative,
+            evidenceContext);
+        TemplateInvocationBridge.BridgeResult bridged;
+        try {
+            bridged = supplementary ? TEMPLATE_INVOCATION_BRIDGE.prepareSupplemented(bridgeRequest)
+                : TEMPLATE_INVOCATION_BRIDGE.prepare(bridgeRequest);
+        } catch (TemplateInvocationBridge.TemplateBridgeException failure) {
+            if (!supplementary) throw failure;
+            throw new MissingPublishedTemplateParameters(templateId,
+                failure.validationErrors().stream().map(ToolArgumentCompiler.ValidationError::field).toList());
+        }
+        if (supplementary) {
+            var rejected = rejectedTemplateOverrides(bridged);
+            if (!rejected.isEmpty()) throw new MissingPublishedTemplateParameters(templateId, rejected);
+        }
         input.clear();
         input.putAll(bridged.executorInput());
         boolean diagnosticBatchPending = diagnosticBatchPending(step, request == null ? null : request.plan());
@@ -5986,7 +6320,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 call.put("preflightMessage", "Controlled parameter binding did not authorize this invocation");
             } else {
                 List<String> missingParameters = missingRequiredTemplateParameters(template, arguments);
-                if (!publishedSupply(reviewedSelection) && !arguments.containsKey("parameterProtocol") && !missingParameters.isEmpty()) {
+                if (!executionTimeParameterBinding(reviewedSelection) && !arguments.containsKey("parameterProtocol") && !missingParameters.isEmpty()) {
                     call.put("preflightErrorCode", "TEMPLATE_REQUIRED_PARAMETERS_MISSING");
                     call.put("preflightMessage", "Required template parameters are unavailable: "
                         + missingParameters);
@@ -6033,15 +6367,8 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         var declared = new LinkedHashMap<>(asStringMap(schema.get("properties")));
         declared.keySet().retainAll(fields);
         if (declared.size() != fields.size()) throw new MissingPublishedTemplateParameters(templateId, fields);
-        var extractionSchema = new LinkedHashMap<String, Object>();
-        extractionSchema.put("type", "object");
-        extractionSchema.put("properties", declared);
-        extractionSchema.put("required", stringValues(schema.get("required")).stream().filter(fields::contains).toList());
-        for (String key : List.of("$defs", "definitions")) {
-            if (schema.containsKey(key)) extractionSchema.put(key, schema.get(key));
-        }
-        var descriptor = Map.<String, Object>of("templateId", templateId, "parameterSchema", extractionSchema);
-        var proposal = requestTemplateParameters(step, request, completed, List.of(descriptor));
+        var descriptor = parameterDescriptor(templateId, schema, declared);
+        var proposal = requestTemplateParameters(step, request, completed, descriptor);
         var protocol = scopedParameterProtocol(proposal, templateId, step.id());
         if (protocol.isEmpty()) throw new MissingPublishedTemplateParameters(templateId, fields);
         try {
@@ -6065,16 +6392,19 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
 
     private List<String> unboundTemplateParameterCandidates(Map<String, Object> schema, Map<String, Object> parameters) {
         return asStringMap(schema.get("properties")).entrySet().stream()
-            .filter(entry -> !Set.of(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE, "tenantId", "userId", "agentId")
-                .contains(entry.getKey()))
+            .filter(entry -> userEditableTemplateParameter(entry.getKey(), asStringMap(entry.getValue())))
             .filter(entry -> {
                 var property = asStringMap(entry.getValue());
                 Object fallback = firstMapValue(property, "default", "defaultValue", "default_value");
                 Object bound = parameters.get(entry.getKey());
-                return !Boolean.TRUE.equals(property.get("readOnly"))
-                    && (bound == null || String.valueOf(bound).isBlank() || Objects.equals(bound, fallback));
+                return bound == null || String.valueOf(bound).isBlank() || Objects.equals(bound, fallback);
             })
             .map(Map.Entry::getKey).toList();
+    }
+
+    private boolean userEditableTemplateParameter(String name, Map<String, Object> property) {
+        return !Set.of(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE, "tenantId", "userId", "agentId")
+            .contains(name) && !Boolean.TRUE.equals(property.get("readOnly"));
     }
 
     private Map<String, Object> scopedParameterProtocol(Map<String, Object> proposals, String templateId, Integer stepId) {
@@ -6084,53 +6414,56 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         return Map.copyOf(protocol);
     }
 
-    private void resolvePublishedBatchParameters(InterpretationPlan.Step step, ExecutionRequest request,
-            Map<Integer, StepExecution> completed, StepExecution selection, Map<String, Object> input) {
-        if (!(input.get("calls") instanceof List<?> calls)) return;
-        var candidates = new LinkedHashMap<String, Map<String, Object>>();
-        var bindingIndexes = new LinkedHashSet<Integer>();
-        for (int index = 0; index < calls.size(); index++) {
-            Map<String, Object> call = asStringMap(calls.get(index));
-            if (call.containsKey("preflightErrorCode")) continue;
-            Map<String, Object> arguments = asStringMap(call.get("arguments"));
-            String id = canonicalTemplateId(arguments.get("templateId"));
-            if (id == null || firstMapValue(arguments, "parameterProtocol", "parameter_protocol") != null) continue;
-            var template = templateMetadataById(selection.output(), id);
-            var schema = asStringMap(firstMapValue(template, "parameterSchema", "parameter_schema", "inputSchema", "schema"));
-            if (!missingRequiredTemplateParameters(template, arguments).isEmpty()
-                    || !unboundTemplateParameterCandidates(schema, asStringMap(arguments.get("parameters"))).isEmpty()) {
-                candidates.putIfAbsent(id, Map.of("templateId", id, "parameterSchema", schema));
-                bindingIndexes.add(index);
-            }
+    private Map<String, Object> templateParameterSchema(Map<String, Object> template) {
+        return asStringMap(firstMapValue(template, "parameterSchema", "parameter_schema", "inputSchema", "schema"));
+    }
+
+    private Map<String, Object> parameterDescriptor(String templateId, Map<String, Object> schema,
+            Set<String> fields) {
+        var properties = new LinkedHashMap<>(asStringMap(schema.get("properties")));
+        properties.keySet().retainAll(fields);
+        return parameterDescriptor(templateId, schema, properties);
+    }
+
+    private Map<String, Object> pendingTemplateParameters(String templateId, Map<String, Object> template,
+            Map<String, Object> arguments, TemplateInvocationBridge.EvidenceContext evidenceContext) {
+        var schema = asStringMap(firstMapValue(template, "parameterSchema", "parameter_schema", "inputSchema", "schema"));
+        var grounded = TEMPLATE_INVOCATION_BRIDGE.groundedTemplateParameters(templateId, template,
+            asStringMap(arguments.get("parameters")), evidenceContext);
+        var fields = new LinkedHashSet<>(unboundTemplateParameterCandidates(schema, grounded));
+        fields.addAll(missingRequiredTemplateParameters(template, Map.of("parameters", grounded)));
+        if (fields.isEmpty()) return Map.of();
+        var declared = new LinkedHashMap<>(asStringMap(schema.get("properties")));
+        declared.keySet().retainAll(fields);
+        return parameterDescriptor(templateId, schema, declared);
+    }
+
+    private Map<String, Object> parameterDescriptor(String templateId, Map<String, Object> schema,
+            Map<String, Object> properties) {
+        var extractionSchema = new LinkedHashMap<String, Object>();
+        extractionSchema.put("type", "object");
+        extractionSchema.put("properties", properties);
+        extractionSchema.put("required", stringValues(schema.get("required")).stream()
+            .filter(properties::containsKey).toList());
+        for (String key : List.of("$defs", "definitions")) {
+            if (schema.containsKey(key)) extractionSchema.put(key, schema.get(key));
         }
-        if (candidates.isEmpty()) return;
-        var proposals = requestTemplateParameters(step, request, completed, List.copyOf(candidates.values()));
-        var prepared = new ArrayList<Map<String, Object>>();
-        for (int index = 0; index < calls.size(); index++) {
-            var call = new LinkedHashMap<>(asStringMap(calls.get(index)));
-            if (bindingIndexes.contains(index)) {
-                var arguments = new LinkedHashMap<>(asStringMap(call.get("arguments")));
-                String id = canonicalTemplateId(arguments.get("templateId"));
-                var protocol = scopedParameterProtocol(proposals, id, step.id());
-                if (protocol.isEmpty()) {
-                    call.put("preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE");
-                    call.put("preflightMessage", "Required parameters were unavailable for the published template");
-                } else {
-                    arguments.put("parameterProtocol", protocol);
-                    call.put("arguments", arguments);
-                }
-            }
-            prepared.add(call);
-        }
-        input.put("calls", prepared);
+        return Map.of("templateId", templateId, "parameterSchema", extractionSchema);
     }
 
     private Map<String, Object> requestTemplateParameters(InterpretationPlan.Step step, ExecutionRequest request,
-            Map<Integer, StepExecution> completed, List<Map<String, Object>> templates) {
+            Map<Integer, StepExecution> completed, Map<String, Object> template) {
         if (stepInputEnricher == null) return Map.of();
         var proposals = stepInputEnricher.enrich(new StepInputEnrichmentRequest(step, Map.of(),
-            completed == null ? Map.of() : completed, request, templates));
-        return proposals == null ? Map.of() : proposals;
+            completed == null ? Map.of() : completed, request, List.of(template)));
+        if (proposals == null) return Map.of();
+        String templateId = stringValue(template.get("templateId"));
+        var proposal = asStringMap(proposals.get(templateId));
+        var schema = asStringMap(template.get("parameterSchema"));
+        var fields = asStringMap(schema.get("properties")).keySet();
+        if (proposal.isEmpty() || !fields.containsAll(asStringMap(proposal.get("arguments")).keySet())
+                || !fields.containsAll(stringValues(proposal.get("unresolved_parameters")))) return Map.of();
+        return Map.of(templateId, proposal);
     }
 
     private void applyBoundDocumentScope(InterpretationPlan.Step step,

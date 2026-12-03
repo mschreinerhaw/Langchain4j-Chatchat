@@ -265,7 +265,7 @@ public class AgentPlanner implements AgentPlanningPort {
             if (!candidates.isEmpty()) reportNode(context, activeNode, "COMPLETED");
             var runtimeTools = catalogExecutionTools(validation, chosen);
             var bindable = runtimeTools.stream().filter(tool -> workflowRole(tool) == ToolWorkflowRole.DIRECT)
-                .filter(tool -> !configuredTemplates || !configuredTemplateCapability(tool))
+                .filter(tool -> !configuredTemplateCapability(tool))
                 .map(this::catalogParameterDescriptor).filter(entry -> !entry.isEmpty()).toList();
             Map<String, Map<String, Object>> parameters = Map.of();
             if (!bindable.isEmpty()) {

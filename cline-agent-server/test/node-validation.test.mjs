@@ -53,6 +53,15 @@ test('interpretation flags missing fields and rejects execution fields',async()=
  assert.equal((await validateSnapshot('interpretation.v1',Buffer.from('{"a":1,"a":2}'),{python})).errors[0].code,'INVALID_JSON');
 });
 
+test('current interpretation leaves identifiers in the intent and excludes tool inputs',async()=>{
+ const explanation={user_intent:'Review account 0001',required_data:['Account positions']};
+ assert.equal((await run('interpretation.v2',explanation)).valid,true);
+ for(const field of ['asset_keywords','tool_calls','parameters']){
+  const invalid=await run('interpretation.v2',{...explanation,[field]:[]});
+  assert.equal(invalid.errors[0].code,'UNEXPECTED_FIELD');
+ }
+});
+
 test('Catalog selection can only reference frozen IDs',async()=>{
  const path='input/data/0/template-catalog-1.json';
  const inputs={[path]:encode([{templateId:'status'}]),'input/data/1/catalog-manifest.json':encode({catalogVersion:'v1',catalogFiles:[{path,catalogType:'template'}]})};
@@ -60,6 +69,19 @@ test('Catalog selection can only reference frozen IDs',async()=>{
  const valid=await run('catalog-selection.v1',{selectedTemplateIds:['status']},inputs);
  assert.equal(valid.valid,true);
  assert.equal(valid.catalogVersion,'v1');
+});
+
+test('knowledge search requires a boolean financial decision only when declared in its frozen input',async()=>{
+ const terms={queryTerms:['market development']};
+ const inputs={'input/data/0/discovery-input.json':encode({includeFinancialDataDecision:true})};
+ for(const decision of [true,false]){
+  assert.equal((await run('asset-search.v1',{...terms,financial_data_required:decision},inputs)).valid,true);
+ }
+ for(const value of [terms,{...terms,financial_data_required:'false'}]){
+  assert.equal((await run('asset-search.v1',value,inputs)).errors[0].code,'FINANCIAL_DATA_DECISION_REQUIRED');
+ }
+ assert.equal((await run('asset-search.v1',terms)).valid,true);
+ assert.equal((await run('asset-search.v1',{...terms,financial_data_required:true})).valid,false);
 });
 
 test('asset selection rejects IDs outside the supplied catalog',async()=>{

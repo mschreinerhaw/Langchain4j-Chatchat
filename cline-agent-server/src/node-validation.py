@@ -156,6 +156,14 @@ def validate(request):
                 issue("INVALID_SELECTION_STATUS", "$.selectionStatus", "Unknown selection status", "Use a status declared in the Skill")
             if "selectionStatus" in value and (value["selectionStatus"] == "MATCHED") != bool(value.get(key)):
                 issue("INVALID_SELECTION_STATUS", "$.selectionStatus", "Status differs from the selection", "Align the status with the selected IDs")
+        if contract == "asset-search.v1":
+            frozen = next((raw for path, raw in request.get("inputs", {}).items()
+                           if path.endswith("/discovery-input.json")), None)
+            if frozen and decode(frozen).get("includeFinancialDataDecision") is True:
+                fields.add("financial_data_required")
+                if type(value.get("financial_data_required")) is not bool:
+                    issue("FINANCIAL_DATA_DECISION_REQUIRED", "$.financial_data_required",
+                          "Expected a boolean evidence decision", "Use true or false according to the retrieval Skill")
         if value.keys() - fields or not text_list(value.get(key)):
             issue("INVALID_SELECTION", "$." + key, "Expected a list of bounded nonempty strings", "Use only the selection fields declared in the Skill")
         else:
@@ -200,7 +208,9 @@ def validate(request):
         if seen != templates.keys():
             issue("REQUIRED_PROPOSAL", "$.parameterProtocols", "Every selected template requires a proposal", "Add missing template proposals, keeping unknown parameters unresolved")
         return errors[:32]
-    checks = {"user_intent": text, "asset_keywords": text_list, "required_data": text_list}
+    checks = {"user_intent": text, "required_data": text_list}
+    if request["contractVersion"] == "interpretation.v1":
+        checks["asset_keywords"] = text_list
     for name, check in checks.items():
         if name not in value:
             issue("REQUIRED_FIELD", "$." + name, "Required field is absent", "Add this field from the current task inputs")
@@ -218,7 +228,7 @@ def validate(request):
 
 def main():
     request = json.load(sys.stdin)
-    nodes = {"interpretation.v1": "INTERPRETATION", "catalog-selection.v1": "CATALOG_SELECTION",
+    nodes = {"interpretation.v1": "INTERPRETATION", "interpretation.v2": "INTERPRETATION", "catalog-selection.v1": "CATALOG_SELECTION",
              "asset-selection.v1": "CATALOG_SELECTION", "asset-search.v1": "CATALOG_SELECTION",
              "parameter-binding.v1": "PARAMETER_BINDING", "data-analysis.v1": "DATA_ANALYSIS"}
     if request["contractVersion"] not in nodes:

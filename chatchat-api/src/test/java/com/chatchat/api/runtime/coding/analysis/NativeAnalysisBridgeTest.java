@@ -124,8 +124,12 @@ class NativeAnalysisBridgeTest {
         var execution = new InterpretationPlanRuntime.ExecutionResult("COMPLETED", true, false, null, null,
             List.of(new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "query", true,
                 null, null, null, null, 0)), Map.of("runtimePlanCheckpoint", checkpoint), 0L);
+        var gap = Map.of("status", "PARAMETER_INVALID", "templateId", "holdings",
+            "code", "TEMPLATE_PARAMETERS_UNAVAILABLE", "missingParameters", List.of("account"));
         var context = new AnalysisCoverageCoordinator.Request(null, "Analyze", execution, Map.of("__agentDeadlineAt", parentDeadline),
-            Map.of("modelName", "test-model"), null, null, null, null);
+            Map.of("modelName", "test-model", "dataSupply", Map.of("status", "DATASET_READY",
+                "deliveryComplete", false, "businessDataAvailable", true, "failures", List.of(gap))),
+            null, null, null, null);
         var offsets = new ArrayList<Long>();
         var pageable = new PagedDatasetHandle(10_000, true, (offset, limit) -> {
             offsets.add(offset);
@@ -188,6 +192,7 @@ class NativeAnalysisBridgeTest {
         var manifest = json.readTree(transferred.get("data-supply-manifest.json"));
         assertThat(manifest.path("datasets").size()).isEqualTo(20);
         assertThat(manifest.path("runtimePlanCheckpoint")).isEqualTo(json.valueToTree(checkpoint));
+        assertThat(manifest.path("supplyFacts").path("failures")).isEqualTo(json.valueToTree(List.of(gap)));
         assertThat(manifest.path("datasets").get(0).path("inputStatus").asText()).isEqualTo("DELIVERED_SNAPSHOT");
         assertThat(manifest.path("datasets").get(1).path("inputStatus").asText()).isEqualTo("SOURCE_UNKNOWN");
         String digest = UserAssetService.hash(transferred.get("source-1.jsonl"));

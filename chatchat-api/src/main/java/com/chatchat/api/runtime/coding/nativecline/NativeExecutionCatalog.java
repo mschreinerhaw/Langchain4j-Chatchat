@@ -130,8 +130,9 @@ public class NativeExecutionCatalog {
         tools.forEach((name, revision) -> {
             if (name instanceof String tool && publicationId(registry.getToolMetadata(tool)) != null) executable.add(tool);
         });
-        if (com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT
-                .equals(input.path("contractVersion").asText())) {
+        String version = input.path("contractVersion").asText();
+        if (com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT.equals(version)
+                || com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.LEGACY_INTERPRETATION_CONTRACT.equals(version)) {
             var configured = new java.util.HashSet<String>();
             input.path("mandatoryTools").forEach(tool -> configured.add(tool.asText()));
             input.path("workflow").forEach(node -> {

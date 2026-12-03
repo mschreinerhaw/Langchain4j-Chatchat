@@ -64,7 +64,26 @@ public enum DataSupplyStatus {
                 code=Boolean.TRUE.equals(metadata.get("toolResultReviewUnavailable"))?"MODEL_UNAVAILABLE":"MODEL_SELECTION_INCOMPLETE";
             DataSupplyStatus failure = code != null && PARAMETER_ERRORS.contains(code) ? PARAMETER_INVALID
                 : code != null && SELECTION_ERRORS.contains(code) ? SELECTION_FAILED : null;
-            if (failure == null && !step.success()) failure = EXECUTION_FAILED;
+            var parameterGaps = metadata.get("missingTemplateData") instanceof List<?> gaps ? gaps : List.of();
+            for (Object rawGap : parameterGaps) {
+                if (!(rawGap instanceof Map<?, ?> gap)) continue;
+                var item = new LinkedHashMap<String, Object>();
+                item.put("status", PARAMETER_INVALID.name());
+                item.put("toolName", step.toolName());
+                item.put("stepId", step.stepId());
+                item.put("stage", "PARAMETERS");
+                String reason = text(gap.get("reasonCode"));
+                if (reason == null) reason = text(gap.get("errorCode"));
+                if (reason != null) item.put("code", reason);
+                String template = text(gap.get("templateId"));
+                if (template != null) item.put("templateId", template);
+                if (gap.get("missingParameters") instanceof List<?> fields) {
+                    item.put("missingParameters", fields.stream().filter(String.class::isInstance).toList());
+                }
+                item.put("mcpDiscoverySucceeded", retrieved);
+                failures.add(java.util.Collections.unmodifiableMap(item));
+            }
+            if (failure == null && !step.success() && parameterGaps.isEmpty()) failure = EXECUTION_FAILED;
             if (failure == null) continue;
             var item = new LinkedHashMap<String,Object>();
             item.put("status", failure.name()); item.put("toolName", step.toolName());
@@ -88,8 +107,8 @@ public enum DataSupplyStatus {
             || !incompleteSources.isEmpty() || !failures.isEmpty() || !exclusions.isEmpty();
         long rows = sources.stream().mapToLong(AnalysisEvidenceCoordinator.Dataset::recordCount).sum();
         DataSupplyStatus status = rows > 0 ? DATASET_READY
-            : !sources.isEmpty() && sources.stream().allMatch(dataset -> dataset.handle().recordCountExact()
-                && !sourceIncomplete(dataset) && Boolean.TRUE.equals(dataset.analysisContext().get("sourceVerifiedEmpty"))) ? EMPTY_RESULT
+            : !incomplete && !sources.isEmpty() && sources.stream().allMatch(dataset -> dataset.handle().recordCountExact()
+                && Boolean.TRUE.equals(dataset.analysisContext().get("sourceVerifiedEmpty"))) ? EMPTY_RESULT
             : !failures.isEmpty() ? valueOf(failures.get(0).get("status").toString())
             : sources.isEmpty() && exclusions.isEmpty() && noAcquisition(execution) ? NOT_REQUESTED : EXECUTION_FAILED;
         var result = new LinkedHashMap<String,Object>();

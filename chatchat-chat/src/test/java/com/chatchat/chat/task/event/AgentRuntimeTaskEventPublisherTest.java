@@ -39,6 +39,22 @@ import static org.mockito.Mockito.when;
 class AgentRuntimeTaskEventPublisherTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    @Test void onlyAcquisitionAndAnalysisTransitionsAdvanceTheParentExecution() {
+        var repository = mock(AgentTaskLatestRepository.class);
+        var task = task("task-id");
+        task.setExecutionAttemptId("active-attempt");
+        when(repository.findByExecutionAttemptId("active-attempt")).thenReturn(Optional.of(task));
+        var publisher = new AgentRuntimeTaskEventPublisher(repository, new InMemoryAgentEventStore(),
+            mock(AgentEventBus.class), objectMapper);
+        for (var node : List.of("PARAMETER_BINDING", "DATA_ACQUISITION")) {
+            publisher.publish(AgentRunEvent.of("active-attempt", AgentRunEventType.OBSERVATION_RECORDED,
+                "Node reported progress", Map.of("metadata",
+                    Map.of("eventKind", "WORKFLOW_NODE", "eventState", "RUNNING", "nodeType", node))));
+        }
+        verify(repository).markRuntimeExecuting(org.mockito.ArgumentMatchers.eq("task-id"),
+            org.mockito.ArgumentMatchers.eq("active-attempt"), org.mockito.ArgumentMatchers.any(Instant.class));
+    }
+
     @Test void toolFailureWithoutLifecycleMetadataRemainsFailed() {
         var repository = mock(AgentTaskLatestRepository.class);
         var store = new InMemoryAgentEventStore();

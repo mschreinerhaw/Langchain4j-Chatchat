@@ -102,7 +102,7 @@ public class FinancialDataMcpToolProvider implements McpToolProvider {
 
     private Map<String, Object> discoverAndQuery(String query, ToolInput input) {
         int requested = bounded(input.getParameterAsNumber("financial_dataset_limit"), 3, 1, 3);
-        FinancialEnrichmentService.EnrichmentResult result = financialData.search(input, requested).enrichment();
+        FinancialEnrichmentService.EnrichmentResult result = financialData.search(input, requested);
         List<Map<String, Object>> observations = result.financialData().stream()
             .map(item -> compactResult(item, input, "financial_row_limit", 20, 50)).toList();
         Map<String, Object> response = base(query);

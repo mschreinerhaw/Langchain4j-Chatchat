@@ -1,6 +1,8 @@
 package com.chatchat.agents.orchestration;
 
+import com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort;
 import com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort;
+import com.chatchat.agents.runtime.plan.InterpretationPlan;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import com.chatchat.agents.runtime.tool.ToolRuntimeProperties;
 import com.chatchat.agents.runtime.tool.ToolRuntimeService;
@@ -15,13 +17,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -99,30 +101,97 @@ class NativeDiscoveryReviewTest {
         verifyNoInteractions(cline, legacyModel);
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void checksRequiredPublicationsBeforeOfferingOptionalData(boolean includesRequired) {
+    @Test
+    void usesTheCompletePublishedTemplateSetWithoutAskingClineToSelectOrBind() {
         var tool = mock(ToolMetadata.class);
         when(tool.getMetadata()).thenReturn(Map.of(McpTemplateSelectionScope.METADATA_KEY,
             McpTemplateSelectionScope.fixedBinding("sql_datasource").toMetadata()));
         when(registry.getToolMetadata("authorized_template_search")).thenReturn(tool);
-        when(cline.proposeFromCatalog(eq(scope), eq("model"), eq(2), eq("Show capacity"),
-            any(), any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
-            eq(cancelled))).thenReturn(includesRequired
-                ? List.of(Map.of("template_id", "approved"), Map.of("template_id", "required"))
-                : List.of(Map.of("template_id", "approved")));
         var candidates = List.of(TEMPLATE, Map.<String, Object>of("templateId", "extra", "supplyMode", "OPTIONAL"),
             Map.<String, Object>of("templateId", "required", "supplyMode", "REQUIRED"));
 
-        var review = review(false, candidates, true);
+        assertThat(review(false, candidates, true).metadata())
+            .containsEntry("selectedTemplateIds", List.of("approved", "extra", "required"))
+            .containsEntry("candidateDecisionOwner", "PUBLISHER")
+            .containsEntry("publishedDataSupply", true).doesNotContainKey("parameterProtocols");
+        verifyNoInteractions(cline, legacyModel);
+    }
 
-        if (includesRequired) {
-            assertThat(review.metadata()).containsEntry("publishedOptionalTemplateIds", List.of("extra"));
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"terms,true", "query,true", "terms,false", "query,false",
+        "empty,false", "echo,false"})
+    void analyzesDirectKnowledgeRetrievalBeforeMcpDispatch(String channel, boolean valid) {
+        String tool = "opaque_search";
+        String question = "Compare evidence on the two approaches";
+        var inputProperties = new java.util.LinkedHashMap<String, Object>();
+        inputProperties.put("query", Map.of("type", "string"));
+        if (!"query".equals(channel)) inputProperties.put("queryTerms", Map.of("type", "array"));
+        when(registry.getToolMetadata(tool)).thenReturn(ToolMetadata.builder().id(tool).metadata(Map.of(
+            "inputSchema", Map.of("type", "object", "properties", inputProperties),
+            "mcpToolMeta", Map.of("capabilityManifest", Map.of(
+                "version", "capability_manifest.v1", "operations", List.of("search"))))).build());
+        var discovery = mock(ClineDiscoveryPort.class);
+        when(discovery.propose(eq(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS),
+            any(), eq(cancelled))).thenAnswer(call -> {
+                assertThat(call.<Map<String, Object>>getArgument(4)).containsEntry("retrievalPurpose", "KNOWLEDGE");
+                if ("echo".equals(channel)) return Map.of("queryTerms", List.of(question + "?"));
+                if ("empty".equals(channel)) return Map.of("queryTerms", List.of());
+                if (!valid) throw new IllegalStateException("Expansion unavailable");
+                return Map.of("queryTerms", List.of("comparative evidence"));
+            });
+        var json = new ObjectMapper();
+        var tools = new ToolRuntimeService(registry, json, new ToolRuntimeProperties(), List.of(), List.of());
+        var engine = new AgentOrchestrationEngine(legacyModel, registry, tools, json, new ModelsConfig());
+        engine.setClineDiscoveryPort(discovery);
+        engine.setClineTemplateParameterPort(cline);
+        var step = new InterpretationPlan.Step(1, "mcp_tool", tool, Map.of(), List.of(), null, null);
+        var request = new InterpretationPlanRuntime.StepInputEnrichmentRequest(step, Map.of("query", question),
+            Map.of(), null);
+
+        if (valid) {
+            var actual = engine.enrichPlanSearchInput(question, request, scope, "model", cancelled);
+            assertThat(actual).isEqualTo("terms".equals(channel)
+                ? Map.of("query", "comparative evidence", "queryTerms", List.of("comparative evidence"))
+                : Map.of("query", "comparative evidence"));
         } else {
-            assertThat(review.metadata()).containsEntry("candidateSelectionErrorCode", "CLINE_REQUIRED_TEMPLATE_SELECTION_INCOMPLETE")
-                .doesNotContainKey("publishedOptionalTemplateIds");
+            assertThatThrownBy(() -> engine.enrichPlanSearchInput(question, request, scope, "model", cancelled))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("CLINE_SEARCH_TERMS_UNAVAILABLE");
         }
-        verifyNoInteractions(legacyModel);
+        verify(discovery).propose(eq(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), eq(cancelled));
+        verifyNoInteractions(cline, legacyModel);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void clineChoosesWhetherSearchIncludesCollectedFinancialObservations(boolean required) {
+        String tool = "published_search";
+        String question = "Explain the development and look for evidence";
+        when(registry.getToolMetadata(tool)).thenReturn(ToolMetadata.builder().id(tool).metadata(Map.of(
+            "inputSchema", Map.of("type", "object", "properties", Map.of(
+                "query", Map.of("type", "string"), "queryTerms", Map.of("type", "array"),
+                "financial_data_required", Map.of("type", "boolean"))),
+            "mcpToolMeta", Map.of("capabilityManifest", Map.of("version", "capability_manifest.v1",
+                "operations", List.of("search", "read_dataset"))))).build());
+        var discovery = mock(ClineDiscoveryPort.class);
+        when(discovery.propose(eq(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS),
+            any(), eq(cancelled))).thenAnswer(call -> {
+                assertThat(call.<Map<String, Object>>getArgument(4)).containsEntry("includeFinancialDataDecision", true)
+                    .containsEntry("question", question);
+                return Map.of("queryTerms", List.of("relevant evidence"), "financial_data_required", required);
+            });
+        var json = new ObjectMapper();
+        var tools = new ToolRuntimeService(registry, json, new ToolRuntimeProperties(), List.of(), List.of());
+        var engine = new AgentOrchestrationEngine(legacyModel, registry, tools, json, new ModelsConfig());
+        engine.setClineDiscoveryPort(discovery);
+        var step = new InterpretationPlan.Step(1, "mcp_tool", tool, Map.of(), List.of(), null, null);
+        var input = new InterpretationPlanRuntime.StepInputEnrichmentRequest(step,
+            Map.of("query", question, "financial_data_required", !required), Map.of(), null);
+
+        assertThat(engine.enrichPlanSearchInput(question, input, scope, "model", cancelled))
+            .containsEntry("query", "relevant evidence")
+            .containsEntry("financial_data_required", required);
+        verify(discovery).propose(eq(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), eq(cancelled));
+        verifyNoInteractions(cline, legacyModel);
     }
 
     private InterpretationPlanRuntime.StepReview review(boolean hasMore) {

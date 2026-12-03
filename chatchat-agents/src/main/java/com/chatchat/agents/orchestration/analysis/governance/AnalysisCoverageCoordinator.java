@@ -133,12 +133,6 @@ public final class AnalysisCoverageCoordinator {
         }
         throw new IllegalStateException("CLINE_EVIDENCE_ANALYSIS_REQUIRED");
     }
-    private boolean hasUnavailableRequiredTemplates(Map<String, Object> metadata) {
-        return metadata.get("dataSupply") instanceof Map<?, ?> status
-            && status.get("supplyMetrics") instanceof Map<?, ?> metrics
-            && metrics.get("unavailableRequiredTemplateCount") instanceof Number blocked && blocked.longValue() > 0;
-    }
-
     private boolean supplyStatus(AnalysisEvidenceCoordinator.Dataset dataset) {
         return "DATA_SUPPLY_STATUS".equals(dataset.analysisContext().get("recordType"));
     }
@@ -372,8 +366,9 @@ public final class AnalysisCoverageCoordinator {
             sourceCompleteness[0] &= sourcePage.rows().stream()
                 .noneMatch(record -> Boolean.FALSE.equals(record.get("sourceComplete")));
         }));
+        var supply = (Map<?, ?>) request.metadata().get("dataSupply");
         boolean availableComplete = failures.isEmpty() && sourceCompleteness[0]
-            && !hasUnavailableRequiredTemplates(request.metadata())
+            && supply != null && Boolean.TRUE.equals(supply.get("deliveryComplete"))
             && datasets.stream().noneMatch(this::supplyStatus);
         request.metadata().put("recordAnalysisDatasetCount", Math.toIntExact(datasets.stream().filter(dataset -> !supplyStatus(dataset)).count()));
         request.metadata().put("recordAnalysisSuccessfulDatasetCount", Math.toIntExact(datasets.stream().filter(dataset -> !supplyStatus(dataset)).count()));

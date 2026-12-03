@@ -74,29 +74,64 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
     public List<Map<String, Object>> proposeFromCatalog(KernelDataScope scope, String modelName, int discoveryStepId,
             String query, List<Map<String, Object>> templates, Map<String, Object> context,
             Selection selection, BooleanSupplier cancelled) {
+        return proposeFromCatalog(scope, modelName, discoveryStepId, query, templates, context, selection, cancelled, null);
+    }
+
+    public List<Map<String, Object>> proposeFromCatalog(KernelDataScope scope, String modelName, int discoveryStepId,
+            String query, List<Map<String, Object>> templates, Map<String, Object> context,
+            Selection selection, BooleanSupplier cancelled, java.util.function.Consumer<Map<String, Object>> progress) {
         if (templates.isEmpty()) return List.of();
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
+            throw new java.util.concurrent.CancellationException("Native proposal cancelled");
         boolean selectFromCatalog = selection == Selection.MATCHING_CANDIDATES;
         var selected = selectFromCatalog
-            ? selectTemplates(scope, modelName, discoveryStepId, query, templates, context, cancelled)
+            ? selectTemplates(scope, modelName, discoveryStepId, query, templates, context, cancelled, progress)
             : templates;
         if (selected.isEmpty()) return List.of();
+        var ready = new LinkedHashMap<String, Map<String, Object>>();
+        var needsBinding = new ArrayList<Map<String, Object>>();
+        for (var template : selected) {
+            String id = (String) template.get("templateId");
+            if (template.get("parameterSchema") instanceof Map<?, ?> schema
+                    && "object".equals(schema.get("type"))
+                    && schema.get("properties") instanceof Map<?, ?> properties && properties.isEmpty()
+                    && (!schema.containsKey("required") || List.of().equals(schema.get("required")))
+                    // The parameter protocol only permits explicitly declared properties.
+                    && (!schema.containsKey("additionalProperties") || Boolean.FALSE.equals(schema.get("additionalProperties")))
+                    && Set.of("$schema", "type", "properties", "required", "additionalProperties", "description", "title")
+                        .containsAll(schema.keySet())) {
+                ready.put(id, Map.of("protocol_version", TemplateInvocationBridge.PROTOCOL_VERSION, "template_id", id,
+                    "arguments", Map.of(), "unresolved_parameters", List.of()));
+            } else {
+                needsBinding.add(template);
+            }
+        }
+        if (needsBinding.isEmpty()) return List.copyOf(ready.values());
         var input = new LinkedHashMap<String, Object>();
         input.put("question", query);
         input.put("selection", Selection.ALL_PUBLISHED.name());
-        input.put("templates", selected);
+        input.put("templates", needsBinding);
         if (!context.isEmpty()) input.put("catalogContext", context);
         if (selectFromCatalog) input.put("selectionSource", SELECTION_SKILL);
         var result = runProposal(scope, modelName, discoveryStepId, PARAMETER_SKILL,
-            PARAMETER_INPUT, PARAMETER_RESULT, input, cancelled);
-        var bound = protocols(result, selected, Selection.ALL_PUBLISHED);
-        if (selectFromCatalog && bound.size() != selected.size()) {
+            PARAMETER_INPUT, PARAMETER_RESULT, input, cancelled, progress);
+        var bound = protocols(result, needsBinding, Selection.ALL_PUBLISHED);
+        if (selectFromCatalog && bound.size() != needsBinding.size()) {
             throw new IllegalArgumentException("Parameter proposals must cover each selected template");
         }
-        return bound;
+        bound.forEach(proposal -> ready.put((String) proposal.get("template_id"), proposal));
+        return selected.stream().map(template -> ready.get(template.get("templateId")))
+            .filter(java.util.Objects::nonNull).toList();
     }
 
     public List<Map<String, Object>> selectTemplates(KernelDataScope scope, String modelName, int stepId,
             String question, List<Map<String, Object>> templates, Map<String, Object> context, BooleanSupplier cancelled) {
+        return selectTemplates(scope, modelName, stepId, question, templates, context, cancelled, null);
+    }
+
+    public List<Map<String, Object>> selectTemplates(KernelDataScope scope, String modelName, int stepId,
+            String question, List<Map<String, Object>> templates, Map<String, Object> context, BooleanSupplier cancelled,
+            java.util.function.Consumer<Map<String, Object>> progress) {
         var available = new LinkedHashMap<String, Map<String, Object>>();
         for (var template : templates) {
             if (!(template.get("templateId") instanceof String id) || id.isBlank()
@@ -106,7 +141,7 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
         }
         var result = runProposal(scope, modelName, stepId, SELECTION_SKILL,
             "catalog-manifest.json", "catalog-selection.json",
-            Map.of("question", question, "candidates", templates, "context", context), cancelled);
+            Map.of("question", question, "candidates", templates, "context", context), cancelled, progress);
         if (!result.isObject() || result.size() != 1 || !result.path("selectedTemplateIds").isArray()) {
             throw new IllegalArgumentException("Invalid template Catalog selection");
         }
@@ -131,13 +166,14 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
         var taskInput = new java.util.LinkedHashMap<String, Object>(input);
         taskInput.put("stage", stage.name());
         var result = runProposal(scope, modelName, stepId, "opensearch-asset-discovery",
-            "discovery-input.json", "asset-discovery.json", taskInput, cancelled);
+            "discovery-input.json", "asset-discovery.json", taskInput, cancelled, null);
         if (result == null || !result.isObject()) throw new IllegalStateException("Invalid discovery proposal");
         return json.convertValue(result, new TypeReference<Map<String, Object>>() {});
     }
 
     private JsonNode runProposal(KernelDataScope scope, String modelName, int stepId, String skillName,
-            String inputName, String outputName, Map<String, Object> inputData, BooleanSupplier cancelled) {
+            String inputName, String outputName, Map<String, Object> inputData, BooleanSupplier cancelled,
+            java.util.function.Consumer<Map<String, Object>> progress) {
         if (scope == null || scope.tenantId() == null || scope.userId() == null || scope.runId() == null)
             throw new SecurityException("Authenticated parent task required");
         var ownerScope = new KernelDataScope(scope.tenantId(), scope.userId(), scope.requestId(),
@@ -195,7 +231,8 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                             + ". If a preview is truncated, read the missing text from the relevant file before deciding"
                             + " which parameters are unresolved."
                             + temporalReference(skillName, question)
-                            + " Deliver only the skill's RESULT.";
+                            + " Write output/" + PARAMETER_RESULT + " with the Native editor, relative to /workspace."
+                            + " Use submit_and_exit to validate the saved JSON.";
                         if (frozenCatalog != null) {
                             var frozen = assets.store(owner, UserAssetService.Kind.CONTEXT, task, scope.runId(),
                                 requestId + ":catalog", "template-catalog.json", "application/json", frozenCatalog);
@@ -234,7 +271,8 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                         Map.of(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_BUSINESS_NODE, node,
                             com.chatchat.common.runtime.coding.CodingRuntimeContext.NODE_ARTIFACT_CONTRACT, contract)).taskId();
                 }
-                var result = coding.await(ownerScope, task, cancelled);
+                var result = progress == null ? coding.await(ownerScope, task, cancelled)
+                    : coding.await(ownerScope, task, cancelled, progress);
                 if ("EVIDENCE_COMMIT_FAILED".equals(result.get("reasonCode"))) {
                     throw new EvidencePublicationException();
                 }

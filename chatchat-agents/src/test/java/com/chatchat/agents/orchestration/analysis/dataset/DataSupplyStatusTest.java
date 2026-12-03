@@ -71,6 +71,34 @@ class DataSupplyStatusTest {
             .containsEntry("businessDataAvailable",true).containsEntry("datasetReferences",List.of("real"));
     }
 
+    @Test void missingPublishedTemplateParametersDoNotDiscardDirectDataOrProveEmptyResults() {
+        var direct = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "direct_query", true,
+            Map.of(), null, null, null, 1);
+        var dataset = new AnalysisEvidenceCoordinator.Dataset("direct", Map.of(), List.of(Map.of("value", 1)));
+        var directOnly = new InterpretationPlanRuntime.ExecutionResult("completed", true, false, null,
+            "", List.of(direct), Map.of(), 1);
+        assertThat(DataSupplyStatus.describe(directOnly, List.of(dataset), List.of()))
+            .containsEntry("status", "DATASET_READY").containsEntry("deliveryComplete", true);
+
+        var missing = new InterpretationPlanRuntime.StepExecution(2, "mcp_tool", "published_template", true,
+            null, null, null, null, 1, Map.of("missingTemplateData", List.of(Map.of(
+                "templateId", "holdings", "reasonCode", "TEMPLATE_PARAMETERS_UNAVAILABLE",
+                "missingParameters", List.of("account")))));
+        var mixed = new InterpretationPlanRuntime.ExecutionResult("completed_with_partial_evidence", true, false,
+            null, "", List.of(direct, missing), Map.of(), 1);
+        var partial = DataSupplyStatus.describe(mixed, List.of(dataset), List.of());
+        assertThat(partial).containsEntry("status", "DATASET_READY").containsEntry("deliveryComplete", false)
+            .containsEntry("datasetReferences", List.of("direct"));
+        assertThat(partial.get("failures").toString()).contains(
+            "code=TEMPLATE_PARAMETERS_UNAVAILABLE", "templateId=holdings", "missingParameters=[account]");
+
+        var verifiedEmpty = new AnalysisEvidenceCoordinator.Dataset("direct", Map.of("sourceVerifiedEmpty", true),
+            List.of());
+        var unavailable = DataSupplyStatus.describe(mixed, List.of(verifiedEmpty), List.of());
+        assertThat(unavailable).containsEntry("status", "PARAMETER_INVALID").containsEntry("deliveryComplete", false);
+        assertThat(unavailable.get("dataObservation").toString()).contains("status=UNKNOWN", "returnedRowCount=null");
+    }
+
     private InterpretationPlanRuntime.ExecutionResult failed(String code) {
         var metadata=code==null?Map.<String,Object>of():Map.<String,Object>of(
             "candidateSelectionErrorCode",code,"mcpDiscoverySucceeded",true);

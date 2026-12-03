@@ -155,6 +155,25 @@ class FinancialEnrichmentServiceTest {
     }
 
     @Test
+    void governedRetrievalUsesAnalyzedPhrasesForAssetAndEntityLookup() {
+        FinancialAssetCatalogService catalog = mock(FinancialAssetCatalogService.class);
+        FinancialDataStore store = mock(FinancialDataStore.class);
+        String question = "Compare two companies and explain their recent performance";
+        String search = "company A earnings company B profitability";
+        when(catalog.search(search, 6)).thenReturn(List.of(Map.of("dataset_code", "observations")));
+        when(store.resolveEntityFilters("observations", search, 5)).thenReturn(List.of());
+
+        var result = new FinancialEnrichmentService(catalog, store).enrich(question,
+            ToolInput.builder().parameters(Map.of("queryTerms", List.of("company A earnings", "company B profitability"),
+                "financial_data_required", true)).context(Map.of("financialIntentQuery", question)).build(), 6);
+
+        assertThat(result.assetQuery()).isEqualTo(search);
+        verify(store).assetSearchQuery(search, 10);
+        verify(store).resolveEntityFilters("observations", search, 5);
+        verify(store, never()).assetSearchQuery(question, 10);
+    }
+
+    @Test
     void forcedRetrievalUsesFullUserIntentAndSkipsEmptyCandidatesWithinBoundedPool() {
         FinancialAssetCatalogService catalog = mock(FinancialAssetCatalogService.class);
         FinancialDataStore store = mock(FinancialDataStore.class);

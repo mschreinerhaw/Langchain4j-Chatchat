@@ -60,6 +60,18 @@ class NativeSiloTaskServiceTest {
             return null;
         });
     }
+    @Test void parameterBindingGrantsEditorAndTrustedSubmissionWithoutShellExecution(){
+        authorized(()->{
+            var contract=service.capture(fixture.scope,"parameter-binding",List.of(original),objective,"fixed-model",budget(-1),
+                Map.of("profile","artifact-integrity-v1"),List.of("RESULT"),Map.of(),
+                Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC", CodingRuntimeContext.NATIVE_BUSINESS_NODE,"PARAMETER_BINDING",
+                    CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"parameter-binding.v1"));
+            assertThat(contract.authorization().allowedTools()).contains("read_files","editor","submit_and_exit")
+                .doesNotContain("run_commands");
+            assertThat(contract.authorization().allowedSideEffects()).containsExactly(CodingTaskContract.SideEffect.WORKSPACE_WRITE);
+            return null;
+        });
+    }
     @Test void domainReportProfilesAreNotBuiltIntoTheGenericRuntime(){
         authorized(()->{
             assertThatThrownBy(()->service.capture(fixture.scope,"native-task",List.of(original),objective,"fixed-model",budget(-1),

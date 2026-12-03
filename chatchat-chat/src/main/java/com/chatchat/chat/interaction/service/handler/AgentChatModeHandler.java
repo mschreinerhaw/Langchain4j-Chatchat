@@ -306,6 +306,17 @@ public class AgentChatModeHandler implements InteractionModeHandler {
             runtimeAttributes,
             effectiveScope
         );
+        if (Boolean.TRUE.equals(result.metadata().get("contextAnswerHandoff"))
+                && toolPolicy.requiredTools().isEmpty()
+                && (result.toolTraces() == null || result.toolTraces().isEmpty())) {
+            var answer = directAnswerWorkflow.execute(request, context, skill);
+            var audit = new LinkedHashMap<>(answer.getMetadata() == null ? Map.of() : answer.getMetadata());
+            result.metadata().forEach((key, value) -> {
+                if (key.startsWith("plannerEnhancement")) audit.putIfAbsent(key, value);
+            });
+            answer.setMetadata(audit);
+            return answer;
+        }
         logAgentRunOutput(context, result, modelName);
 
         Map<String, Object> metadata = new LinkedHashMap<>();

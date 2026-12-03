@@ -349,7 +349,7 @@ public final class NativeAnalysisBridge {
                 inventoryDocument.put("deliveredSnapshotBytes",bytes);
                 if(context.metadata().get("dataSupply") instanceof Map<?,?> supply){
                     var facts=inventoryDocument.putObject("supplyFacts");
-                    for(String field:List.of("status","businessDataAvailable","deliveryComplete","supplyMetrics","excludedSourceCount"))
+                    for(String field:List.of("status","businessDataAvailable","deliveryComplete","supplyMetrics","excludedSourceCount","failures"))
                         if(supply.containsKey(field))facts.set(field,json.valueToTree(supply.get(field)));
                 }
                 if (context.result() != null && context.result().metadata() != null

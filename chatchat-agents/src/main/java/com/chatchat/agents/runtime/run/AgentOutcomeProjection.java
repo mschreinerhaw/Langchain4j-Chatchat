@@ -25,6 +25,9 @@ public final class AgentOutcomeProjection {
                 "WAITING_CONFIRMATION", CONTRACT_VERSION);
         }
         if (booleanValue(values.get("planningAdmissionFailed"))) {
+            if ("INPUT_REQUIRED".equals(values.get("executionStatus"))) {
+                return new Outcome("COMPLETED", "PENDING", "INPUT_REQUIRED", "INPUT_REQUIRED", CONTRACT_VERSION);
+            }
             return new Outcome("FAILED", "FAILED", "PLANNING_FAILED", "FAILED", CONTRACT_VERSION);
         }
         if (stopReason.contains("CANCEL")) {
@@ -78,6 +81,12 @@ public final class AgentOutcomeProjection {
             return new Outcome("COMPLETED", hasAnswer ? "PARTIAL" : "EMPTY",
                 "ANSWER_EVIDENCE_AUDIT_FAILED",
                 hasAnswer ? "PARTIAL_SUCCESS" : "NO_PRESENTABLE_RESULT", CONTRACT_VERSION);
+        }
+        if (hasAnswer && values.get("dataSupply") instanceof Map<?, ?> supply
+                && Boolean.TRUE.equals(supply.get("businessDataAvailable"))
+                && Boolean.FALSE.equals(supply.get("deliveryComplete"))) {
+            return new Outcome("COMPLETED", "PARTIAL", "PARTIAL_COMPLETE",
+                "PARTIAL_SUCCESS", CONTRACT_VERSION);
         }
         return new Outcome("COMPLETED", hasAnswer ? "SUCCESS" : "EMPTY", "COMPLETED",
             hasAnswer ? "SUCCESS" : "NO_PRESENTABLE_RESULT", CONTRACT_VERSION);

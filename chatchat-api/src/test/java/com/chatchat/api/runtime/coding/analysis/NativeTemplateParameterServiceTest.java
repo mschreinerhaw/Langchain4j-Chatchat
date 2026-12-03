@@ -21,6 +21,21 @@ import static org.mockito.Mockito.*;
 
 class NativeTemplateParameterServiceTest {
 
+    @Test void doesNotStartClineWhenPublishedTemplatesAcceptNoParameters() {
+        var coding = mock(NativeCodingTasks.class);
+        var assets = mock(UserAssetService.class);
+        var service = new NativeTemplateParameterService(coding, assets, new CodingInvocationContext(), new ObjectMapper(), "");
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        var noParameters = Map.of("type", "object", "properties", Map.of(), "required", List.of());
+
+        assertThat(service.proposeFromCatalog(scope, "model", 7, "Show status",
+            List.of(Map.of("templateId", "status", "parameterSchema", noParameters)), Map.of(),
+            Selection.ALL_PUBLISHED, () -> false)).containsExactly(
+                Map.of("protocol_version", "template_parameter_protocol_v2", "template_id", "status",
+                    "arguments", Map.of(), "unresolved_parameters", List.of()));
+        verifyNoInteractions(coding, assets);
+    }
+
     @Test void bindsOnlySelectedTemplatesInAnIndependentNativeTask() throws Exception {
         var coding = mock(NativeCodingTasks.class);
         var assets = mock(UserAssetService.class);
@@ -42,7 +57,7 @@ class NativeTemplateParameterServiceTest {
             .thenReturn(new NativeCodingTasks.Submitted("selection-task", "run", null));
         when(coding.submit(eq(scope), startsWith("template-parameter-extraction-"), anyList(), anyString(), eq("model"), anyList(), anyMap(), anyMap()))
             .thenReturn(new NativeCodingTasks.Submitted("binding-task", "run", null));
-        byte[] selection = json.writeValueAsBytes(Map.of("selectedTemplateIds", List.of("position-template")));
+        byte[] selection = json.writeValueAsBytes(Map.of("selectedTemplateIds", List.of("position-template", "parameterless-template")));
         when(coding.await(eq(scope), eq("selection-task"), any())).thenReturn(Map.of(
             "status", "COMPLETED", "artifacts", List.of(file("catalog-selection.json", selection))));
         when(assets.readTask(scope, "selection-task", "catalog-selection.json")).thenReturn(selection);
@@ -53,7 +68,9 @@ class NativeTemplateParameterServiceTest {
             "status", "COMPLETED", "artifacts", List.of(file("template-parameters.json", parameters))));
         when(assets.readTask(scope, "binding-task", "template-parameters.json")).thenReturn(parameters);
         var templates = new java.util.ArrayList<>(List.of(Map.<String, Object>of("templateId", "position-template"),
-            Map.<String, Object>of("templateId", "activity-template")));
+            Map.<String, Object>of("templateId", "activity-template"),
+            Map.<String, Object>of("templateId", "parameterless-template", "parameterSchema",
+                Map.of("type", "object", "properties", Map.of(), "required", List.of()))));
         for (int i = 0; i < 24; i++) {
             templates.add(Map.of("templateId", "other-template-" + i, "description", "Catalog description. ".repeat(250)));
         }
@@ -61,7 +78,9 @@ class NativeTemplateParameterServiceTest {
         var context = Map.<String, Object>of("selectedAssets", List.of(Map.of("assetId", "target")), "workflow", workflow);
 
         assertThat(service.proposeFromCatalog(scope, "model", 7, "Show positions", templates, context,
-            Selection.MATCHING_CANDIDATES, () -> false)).containsExactly(proposal);
+            Selection.MATCHING_CANDIDATES, () -> false)).containsExactly(proposal,
+                Map.of("protocol_version", "template_parameter_protocol_v2", "template_id", "parameterless-template",
+                    "arguments", Map.of(), "unresolved_parameters", List.of()));
         var manifest = json.readTree(captured.get("selection-task/catalog-manifest.json"));
         assertThat(manifest.path("authorizedTemplateCount").asInt()).isEqualTo(templates.size());
         assertThat(manifest.path("catalogFiles").size()).isGreaterThan(1);
@@ -159,6 +178,8 @@ class NativeTemplateParameterServiceTest {
                 && instruction.contains("input/data/1/template-input.json")
                 && instruction.contains("input/data/2/SKILL.md")
                 && instruction.contains("input/data/3/template-catalog.json")
+                && instruction.contains("output/template-parameters.json with the Native editor, relative to /workspace")
+                && instruction.contains("submit_and_exit to validate the saved JSON")
                 && !instruction.contains(question)),
             eq("model"), eq(List.of("RESULT")), anyMap(), anyMap());
     }

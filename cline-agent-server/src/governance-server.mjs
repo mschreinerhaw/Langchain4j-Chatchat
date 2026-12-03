@@ -233,8 +233,10 @@ async function broker(r,path){
        if(!['ENOENT','ELOOP','ENOTDIR','INVALID_ARTIFACT_FILE','ARTIFACT_REQUIRED'].includes(e.code))throw e;
        validation={valid:false,contractVersion:r.contract.nodeArtifactContract,validatorVersion:'1.0.0',
         errors:[{code:'ARTIFACT_REQUIRED',path:file??e.artifactPath??'output',
-         message:e.code==='ARTIFACT_REQUIRED'?e.message:'A permitted inventory of bounded regular artifacts is required',
-         repairHint:'Use the generated file path for verification and submission. Reuse existing analysis and snapshots.'}],warnings:[]};
+         message:file?'Expected a bounded regular file at /workspace/'+file
+          :e.code==='ARTIFACT_REQUIRED'?e.message:'A permitted inventory of bounded regular artifacts is required',
+         repairHint:file?'Save '+file+' with the Native editor and call submit_and_exit to validate it.'
+          :'Use the generated file path for verification and submission. Reuse existing analysis and snapshots.'}],warnings:[]};
       }
       if(snapshot){
        artifact=snapshot.artifact;artifacts=snapshot.artifacts;candidateBase64=snapshot.bytes?.toString('base64');

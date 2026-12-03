@@ -129,6 +129,14 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
 
     private void publishPersisted(AgentEvent taskEvent, AgentTaskLatestEntity latest,
                                   AgentRunEvent event) {
+        if (latest.getExecutionAttemptId() != null && beginsAcquisitionOrAnalysis(event)) {
+            try {
+                latestRepository.markRuntimeExecuting(latest.getTaskId(), latest.getExecutionAttemptId(), java.time.Instant.now());
+            } catch (org.springframework.dao.DataAccessException projectionUnavailable) {
+                log.warn("Runtime phase projection deferred for task {} ({}); publishing the journal event",
+                    latest.getTaskId(), projectionUnavailable.getClass().getSimpleName());
+            }
+        }
         eventBus.publishResult(taskEvent);
         if (event.type() == AgentRunEventType.BUSINESS_TEMPLATE_REQUIREMENT_MATCHING) {
             log.info("Business template selection bridged to task flow. taskId={} candidateCount={} "
@@ -147,6 +155,15 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
             taskEvent.getType(),
             taskEvent.getStatus(),
             event.message());
+    }
+
+    private static boolean beginsAcquisitionOrAnalysis(AgentRunEvent event) {
+        if (event.type() != AgentRunEventType.OBSERVATION_RECORDED || event.payload() == null
+                || !(event.payload().get("metadata") instanceof Map<?, ?> metadata)) return false;
+        Object kind = metadata.get("eventKind");
+        return "RUNNING".equals(metadata.get("eventState"))
+            && ("WORKFLOW_NODE".equals(kind) && "DATA_ACQUISITION".equals(metadata.get("nodeType"))
+                || "CODING_TASK_SUBMITTED".equals(kind) && "DATA_ANALYSIS".equals(metadata.get("nodeType")));
     }
 
     private CompletableFuture<Void> enqueueBatch(String runId, List<PendingEvent> batch) {

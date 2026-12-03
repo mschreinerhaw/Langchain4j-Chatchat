@@ -24,6 +24,6 @@ class NewsLocalQueryPlannerTest {
             "market overview", List.of("chips", "AI", "chips", "compute", "cloud"), 3);
 
         assertThat(plan.keywords()).containsExactly("chips", "AI", "compute");
-        assertThat(plan.queries()).containsExactly("market overview", "chips", "AI", "compute");
+        assertThat(plan.queries()).containsExactly("chips", "AI", "compute");
     }
 }

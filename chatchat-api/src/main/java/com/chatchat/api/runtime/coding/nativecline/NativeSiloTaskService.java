@@ -170,11 +170,10 @@ public final class NativeSiloTaskService {
         var runtime=new LinkedHashMap<String,Object>(capabilities);runtime.put("schemaVersion","runtime_os.coding.context.v1");runtime.put("consistency","TASK_SNAPSHOT");var effectiveModel=new LinkedHashMap<String,Object>();if(runtime.get("model") instanceof Map<?,?> captured)captured.forEach((k,v)->effectiveModel.put(k.toString(),v));effectiveModel.put("selectedModel",selectedModel);runtime.put("model",effectiveModel);CodingRuntimeContext.validate(runtime);
         var tools=new ArrayList<String>(TOOLS);
         var profiles=new ArrayList<>(List.of(PROFILE));
-        if(sourceOnly) tools.remove("run_commands");
-        if(planning) {
-            tools.remove("run_commands");
-        }
-        if(planning||runtime.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT))tools.add("submit_and_exit");
+        Object nodeContract = runtime.get(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT);
+        boolean parameterBinding = "parameter-binding.v1".equals(nodeContract);
+        if(sourceOnly || planning || parameterBinding) tools.remove("run_commands");
+        if(planning || nodeContract != null) tools.add("submit_and_exit");
         if(workspaceReview){
             profiles.add(STUDIO_PROFILE);
             tools.remove("run_commands");
@@ -200,7 +199,7 @@ public final class NativeSiloTaskService {
             "runtime-evidence:"+inputId(task),List.copyOf(profiles),work,
             new CodingTaskContract.Authorization(decision,tools,state.inputs().stream().map(SiloCodingWorkspaceService.Input::assetId).toList(),
                 List.of("native-task-input"),List.of("native-task-workspace"),CodingTaskContract.NetworkPolicy.NONE,List.of(),
-                workspaceOnly?List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE):List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE,CodingTaskContract.SideEffect.CODE_EXECUTION)),
+                (workspaceOnly || parameterBinding)?List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE):List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE,CodingTaskContract.SideEffect.CODE_EXECUTION)),
             budget,"native-runtime:cline4.1.28-python3.11",profile,
             new CodingTaskContract.OutputContract(CodingTaskContract.ResultFormat.WORKSPACE_FILES,"native-delivery-result.v1","native-delivery-validation.v1",
                 List.of("delivery_manifest.json"),List.of("application/json","text/markdown","image/png","text/x-python"),

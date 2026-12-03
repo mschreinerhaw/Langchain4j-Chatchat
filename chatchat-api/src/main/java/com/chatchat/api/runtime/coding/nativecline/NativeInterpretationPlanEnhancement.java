@@ -11,6 +11,8 @@ import com.chatchat.common.runtime.coding.CodingLimit;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.Map;
+import java.util.function.Consumer;
 import java.util.concurrent.CancellationException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
@@ -50,19 +52,21 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
             String query, com.fasterxml.jackson.databind.JsonNode interpretation,
             java.util.List<java.util.Map<String, Object>> candidates,
             java.util.List<java.util.Map<String, Object>> workflow,
-            java.util.function.BooleanSupplier cancelled) {
+            java.util.function.BooleanSupplier cancelled, Consumer<Map<String, Object>> progress) {
         return catalogSelection.selectTemplates(scope, model, 0, query, candidates,
-            java.util.Map.of("interpretation", interpretation, "scope", "runtime-capabilities", "workflow", workflow), cancelled)
+            java.util.Map.of("interpretation", interpretation, "scope", "runtime-capabilities", "workflow", workflow), cancelled, NativeCodingProgress.planning("CATALOG_SELECTION", progress))
             .stream().map(template -> (String) template.get("templateId")).toList();
     }
 
     @Override
     public java.util.List<java.util.Map<String, Object>> bindCatalogTools(com.chatchat.common.kernel.KernelDataScope scope,
             String model, String query, com.fasterxml.jackson.databind.JsonNode interpretation,
-            java.util.List<java.util.Map<String, Object>> selected, java.util.function.BooleanSupplier cancelled) {
+            java.util.List<java.util.Map<String, Object>> selected, java.util.function.BooleanSupplier cancelled,
+            Consumer<Map<String, Object>> progress) {
         return catalogSelection.proposeFromCatalog(scope, model, 0, query, selected,
             java.util.Map.of("interpretation", interpretation),
-            com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.Selection.ALL_PUBLISHED, cancelled);
+            com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.Selection.ALL_PUBLISHED, cancelled,
+            NativeCodingProgress.planning("PARAMETER_BINDING", progress));
     }
 
     @Override public void run(ApplicationArguments args) {
@@ -75,13 +79,19 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
                 || request.model() == null || request.model().isBlank()) {
             return new Result("AUTHENTICATED_SCOPE_REQUIRED", null, null, null, 0, 0);
         }
-        var frozen = (com.fasterxml.jackson.databind.node.ObjectNode)request.context().deepCopy();
-        frozen.retain("contractVersion", "query", "systemPrompt", "observations", "boundDocumentTags");
-        byte[] input = readableContext(frozen.toString()).getBytes(StandardCharsets.UTF_8);
-        if (input.length > 256 * 1024) return new Result("CONTEXT_TOO_LARGE", null, null, null, 0, 0);
         if (!request.deadline().isAfter(Instant.now())) return new Result("DEADLINE_EXCEEDED", null, null, null, 0, 0);
         return identity.as(scope, EnumSet.of(CodingTaskAccess.Action.READ, CodingTaskAccess.Action.SUBMIT,
-            CodingTaskAccess.Action.STOP), () -> execute(request, input));
+            CodingTaskAccess.Action.STOP), () -> execute(request));
+    }
+
+    static com.fasterxml.jackson.databind.node.ObjectNode interpretationContext(
+            com.fasterxml.jackson.databind.JsonNode context) {
+        var frozen = (com.fasterxml.jackson.databind.node.ObjectNode) context.deepCopy();
+        if (LEGACY_INTERPRETATION_CONTRACT.equals(frozen.path("contractVersion").asText())) {
+            return frozen.retain("contractVersion", "query", "systemPrompt", "observations", "boundDocumentTags");
+        }
+        return frozen.retain("contractVersion", "query", "systemPrompt", "observations", "boundDocumentTags",
+            "agent", "authorizedTools", "mandatoryTools");
     }
 
     // Native read_files truncates long lines and adds line metadata to every
@@ -113,12 +123,18 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         return output.append(json, start, json.length()).toString();
     }
 
-    private Result execute(Request request, byte[] input) {
+    private Result execute(Request request) {
         var scope = request.scope();
         if (request.cancelled().getAsBoolean()) throw new CancellationException("Planning cancelled");
+        String version = request.context().path("contractVersion").asText();
+        boolean legacy = LEGACY_INTERPRETATION_CONTRACT.equals(version) || tasks.usesLegacyInterpretationContract(scope);
+        var context = (com.fasterxml.jackson.databind.node.ObjectNode) request.context().deepCopy();
+        if (legacy) context.put("contractVersion", LEGACY_INTERPRETATION_CONTRACT);
+        byte[] input = readableContext(interpretationContext(context).toString()).getBytes(StandardCharsets.UTF_8);
+        if (input.length > 256 * 1024) return new Result("CONTEXT_TOO_LARGE", null, null, null, 0, 0);
         NativeCodingTasks.Submitted submitted;
         try {
-            submitted = tasks.submitInterpretationPlan(scope, request.model(), request.context(), input, request.deadline(),
+            submitted = tasks.submitInterpretationPlan(scope, request.model(), context, input, request.deadline(),
                 request.maxTokens(), request.limits());
         } catch (NativeExecutionCatalog.PublishedExecutionUnavailable unavailable) {
             return new Result("AUTHORIZED_TEMPLATE_RELEASE_UNAVAILABLE", null, null, null, 0, 0);
@@ -126,7 +142,7 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         String taskId = submitted.taskId();
         CodingTaskOutcome outcome;
         try {
-            tasks.await(scope, taskId, request.cancelled());
+            tasks.await(scope, taskId, request.cancelled(), NativeCodingProgress.planning("INTERPRETATION", request.progress()));
             outcome = tasks.get(scope, taskId);
             if (request.cancelled().getAsBoolean()) throw new CancellationException("Planning cancelled");
         } catch (RuntimeException stopped) {
@@ -140,13 +156,27 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         }
         long calls = outcome.usage().consumed().modelCalls();
         long tokens = outcome.usage().meteringComplete() ? outcome.usage().consumed().modelTokens() : -1;
+        boolean meteringAccepted = CodingLimit.permits(request.limits().modelCalls(), calls)
+            && (tokens < 0 ? CodingLimit.unlimited(request.maxTokens()) : CodingLimit.permits(request.maxTokens(), tokens));
         if (outcome.status() != CodingTaskOutcome.Status.COMPLETED || outcome.cancellationRequested()
                 || outcome.executionControl().reconciliationRequired() || outcome.evidenceBundleRef() == null
-                || tokens < 0 && !CodingLimit.unlimited(request.maxTokens())
-                || tokens >= 0 && !CodingLimit.permits(request.maxTokens(), tokens)
-                || calls < 1 || !CodingLimit.permits(request.limits().modelCalls(), calls)) {
+                || calls < 1 || !meteringAccepted) {
+            if (outcome.cancellationRequested() || outcome.status() == CodingTaskOutcome.Status.CANCELLED) {
+                return new Result("CANCELLED", taskId, null, null, calls, tokens);
+            }
+            if (outcome.executionControl().reconciliationRequired()) {
+                return new Result("RECONCILIATION_REQUIRED", taskId, null, null, calls, tokens);
+            }
+            if (!meteringAccepted) {
+                return new Result("NATIVE_DELIVERY_UNVERIFIED", taskId, null, null, calls, tokens);
+            }
             var reason = outcome.reasonCode();
             String status = reason == null ? "NATIVE_DELIVERY_UNVERIFIED" : reason.name();
+            String summary = java.util.Objects.toString(outcome.summary(), "");
+            if (summary.contains("NODE_VALIDATION_RECEIPT_MISMATCH")
+                    || summary.contains("NATIVE_PLAN_METERING_UNVERIFIED")) {
+                return new Result("NATIVE_DELIVERY_UNVERIFIED", taskId, null, null, calls, tokens);
+            }
             String prefix = "OUTPUT_CONTRACT_VIOLATION: TEMPLATE_PARAMETERS_REQUIRED: ";
             if (outcome.summary() != null && outcome.summary().startsWith(prefix)) {
                 String fields = outcome.summary().substring(prefix.length());
@@ -169,7 +199,7 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
             throw new SecurityException("Native plan delivery integrity check failed");
         }
         String status = tasks.directExecution(scope, taskId) == null ? "DELIVERED" : JAVA_EXECUTION_COMPLETED;
-        return new Result(status, taskId, artifact.sha256(), new String(content, StandardCharsets.UTF_8), calls, tokens);
+        return new Result(status, taskId, artifact.sha256(), new String(content, StandardCharsets.UTF_8), calls, tokens, legacy);
     }
     @Override
     public java.util.Map<String, Object> analyzeJavaExecution(com.chatchat.common.kernel.KernelDataScope scope,

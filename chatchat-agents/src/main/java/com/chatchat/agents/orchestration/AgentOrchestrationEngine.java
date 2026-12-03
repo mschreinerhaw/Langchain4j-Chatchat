@@ -1002,8 +1002,15 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                     stringValue(requestRuntimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE)), null, Map.of()),
                 stringValue(modelConfiguration.get("selectedModel")),
                 () -> runtimeGuard.remainingTimeMs(requestRuntimeAttributes), cancellationCheck,
-                progress -> recordLifecyclePhase(requestRuntimeAttributes, metadata, "plan_enhancement",
-                    "Cline ????????", progress))));
+                progress -> {
+                    if ("CODING_TRACE".equals(progress.get("eventKind"))) {
+                        runResultAdapter.recordRuntimeObservation(requestRuntimeAttributes, AGENT_RUN_ID_ATTRIBUTE,
+                            "Native planning progress", "agent_lifecycle", progress);
+                    } else {
+                        recordLifecyclePhase(requestRuntimeAttributes, metadata, "plan_enhancement",
+                            "Planning node status", progress);
+                    }
+                })));
         metadata.put("analysisPlanningNodes", plannerResult.graphNodes());
         AgentDecision decision = plannerResult.decision();
         Map<String, Object> planningAudit = new LinkedHashMap<>();
@@ -1071,6 +1078,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 "eventState", Boolean.TRUE.equals(decision.executionPlan().get("interpretationPlanValid")) ? "PASSED" : "FAILED"
         );
         planningEvent.putAll(planningAudit);
+        if ("FAILED".equals(planningEvent.get("eventState"))) {
+            for (String key : List.of("interpretationPlanIssues", "interpretationPlanRuntimeIssues")) {
+                Object issues = decision.executionPlan().get(key);
+                if (issues instanceof List<?> list && !list.isEmpty()) planningEvent.put(key, list);
+            }
+        }
         recordLifecyclePhase(requestRuntimeAttributes, metadata, "plan_generation",
             AgentLifecyclePresentationPolicy.planGenerationContent(decision), planningEvent);
 
@@ -1132,6 +1145,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             return answerFinalizer.finishExecution(failure.message(), traces, metadata, observations);
         }
         requireRuntimePlanExecutionAuthority(planningAudit);
+        if (Boolean.TRUE.equals(planningAudit.get("plannerEnhancementContextAnswer"))
+                && plannerCompletedTools.isEmpty() && traces.isEmpty()) {
+            metadata.put("contextAnswerHandoff", true);
+            metadata.put("stopReason", "context_answer_handoff");
+            return answerFinalizer.finishExecution("", traces, metadata, observations);
+        }
         if (Boolean.TRUE.equals(decision.executionPlan().get("runtimeAssembledWorkflow"))) {
             requestRuntimeAttributes.put("runtimeAssembledWorkflow", true);
         }
@@ -1544,7 +1563,14 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     Map<String, Object> enrichPlanSearchInput(String query,
             InterpretationPlanRuntime.StepInputEnrichmentRequest request, KernelDataScope scope,
             String modelName, BooleanSupplier cancelled) {
+        if (!request.templatesNeedingParameters().isEmpty()) {
+            return extractTemplateParameters(query, request, scope, modelName, cancelled);
+        }
         String tool = request.step() == null ? null : request.step().toolName();
+        if (TemplateWorkflowMetadata.fixedScope(toolMetadataOrNull(tool)).isPresent()
+                && !"asset".equals(request.input().get("stage"))) {
+            return new LinkedHashMap<>(request.input());
+        }
         if ("AUTHORIZED_CATALOG".equals(request.input().get("catalogMode"))) {
             var filters = asMap(request.input().get("filters"));
             boolean identityBound = !stringList(filters.get("assetIds")).isEmpty();
@@ -1553,18 +1579,49 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 return new LinkedHashMap<>(request.input());
             }
         }
-        if (ClineSearchInput.applies(tool, toolMetadataOrNull(tool), request.input())) {
-            return searchInput(tool, request.input(), query, scope, modelName,
-                request.step() == null ? 0 : request.step().id(), cancelled);
+        return searchInput(tool, request.input(), query, scope, modelName,
+            request.step() == null ? 0 : request.step().id(), cancelled);
+    }
+
+    private Map<String, Object> extractTemplateParameters(String query,
+            InterpretationPlanRuntime.StepInputEnrichmentRequest request, KernelDataScope scope,
+            String modelName, BooleanSupplier cancelled) {
+        runtimeGuard.checkCancelled(cancelled);
+        if (clineTemplateParameters == null) return Map.of();
+        var execution = request.executionRequest();
+        Object original = execution == null || execution.attributes() == null
+            ? null : execution.attributes().get("originalUserQuery");
+        String question = original instanceof String text && !text.isBlank() ? text : query;
+        try {
+            var proposals = clineTemplateParameters.propose(scope, modelName, request.step().id(), question,
+                request.templatesNeedingParameters(), ClineTemplateParameterPort.Selection.ALL_PUBLISHED, cancelled);
+            var result = new LinkedHashMap<String, Object>();
+            var templateIds = request.templatesNeedingParameters().stream().map(template -> template.get("templateId")).toList();
+            for (var proposal : proposals) {
+                String id = stringValue(proposal.get("template_id"));
+                if (id == null || !templateIds.contains(id) || result.putIfAbsent(id, proposal) != null)
+                    return Map.of();
+            }
+            return Map.copyOf(result);
+        } catch (java.util.concurrent.CancellationException stopped) {
+            throw stopped;
+        } catch (RuntimeException unavailable) {
+            log.info("Template parameter extraction unavailable for step {} ({})",
+                request.step().id(), unavailable.getClass().getSimpleName());
+            return Map.of();
         }
-        return new LinkedHashMap<>(request.input());
     }
 
     private Map<String, Object> searchInput(String tool, Map<String, Object> input, String query,
             KernelDataScope scope, String modelName, int stepId, BooleanSupplier cancelled) {
         var toolMetadata = toolMetadataOrNull(tool);
-        if (!ClineSearchInput.applies(tool, toolMetadata, input)
-            || input.get("cursor") instanceof String cursor && !cursor.isBlank()) return new LinkedHashMap<>(input);
+        boolean assetSearch = ClineSearchInput.assetSearch(tool, toolMetadata, input);
+        boolean knowledgeSearch = !assetSearch && ClineSearchInput.directRetrieval(toolMetadata);
+        if ((!ClineSearchInput.applies(tool, toolMetadata, input) && !knowledgeSearch)
+                || input.get("cursor") instanceof String cursor && !cursor.isBlank()
+                || knowledgeSearch && input.containsKey("operation") && !"search".equals(input.get("operation"))) {
+            return new LinkedHashMap<>(input);
+        }
         var filters = asMap(input.get("filters"));
         if (Boolean.TRUE.equals(scope.attributes().get("runtimeAssembledWorkflow"))
                 && ClineSearchInput.assetSearch(tool, toolMetadata, input)) {
@@ -1574,8 +1631,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                     terms.stream().limit(ClineSearchInput.maximumTerms(toolMetadata)).toList()));
             }
         }
-        if (clineDiscovery == null)
-            throw new IllegalStateException("CLINE_SEARCH_TERMS_UNAVAILABLE: Cline discovery is not available.");
         var constraints = new LinkedHashMap<String, Object>();
         for (String name : List.of("assetId", "assetName", "assetType", "database", "schema",
             "tableName", "fieldName", "environment")) {
@@ -1583,27 +1638,51 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             if (value == null) value = input.get(name);
             if (value instanceof String text && text.length() <= 256) constraints.put(name, text);
         }
-        var discovery = Map.<String, Object>of("question", query, "tool", tool,
+        var discovery = new LinkedHashMap<>(Map.<String, Object>of("question", Objects.toString(query, ""), "tool", tool,
             "maximumTerms", ClineSearchInput.maximumTerms(toolMetadata),
-            "discoveryStage", Objects.toString(input.get("stage"), ""), "requestConstraints", constraints);
-        var proposal = clineDiscovery.propose(scope, modelName, stepId, ClineDiscoveryPort.Stage.SEARCH_TERMS,
-            discovery, cancelled);
-        if (ClineSearchInput.assetSearch(tool, toolMetadata, input)
-            && ClineSearchInput.hasOnlyUnboundNumericTerms(proposal, constraints)) {
-            var correction = new LinkedHashMap<>(discovery);
-            correction.put("proposalFeedback", "The previous search terms were only numeric values without a bound "
-                + "asset identity. Propose the registered asset or capability to discover, leaving record values "
-                + "for the parameter stage. Represent each independently requested capability.");
-            proposal = clineDiscovery.propose(scope, modelName, stepId, ClineDiscoveryPort.Stage.SEARCH_TERMS,
-                correction, cancelled);
-            if (ClineSearchInput.hasOnlyUnboundNumericTerms(proposal, constraints)) {
-                throw new IllegalStateException("CLINE_SEARCH_TERMS_UNAVAILABLE: No catalog capability identified.");
+            "discoveryStage", Objects.toString(input.get("stage"), ""), "requestConstraints", constraints));
+        if (knowledgeSearch) {
+            discovery.put("retrievalPurpose", "KNOWLEDGE");
+            if (ClineSearchInput.supportsFinancialDataDecision(toolMetadata)) {
+                discovery.put("includeFinancialDataDecision", true);
             }
+            recordLifecyclePhase(scope.attributes(), null, "discovery_search_terms",
+                "Cline is preparing knowledge retrieval terms.",
+                Map.of("eventKind", "CLINE_DISCOVERY_SEARCH_TERMS", "eventState", "RUNNING",
+                    "retrievalPurpose", "KNOWLEDGE", "stepId", stepId));
         }
-        var resolved = ClineSearchInput.apply(tool, toolMetadata, input, proposal);
+        Map<String, Object> resolved;
+        try {
+            if (clineDiscovery == null) throw new IllegalStateException("Cline discovery is not available.");
+            var proposal = clineDiscovery.propose(scope, modelName, stepId, ClineDiscoveryPort.Stage.SEARCH_TERMS,
+                discovery, cancelled);
+            if (assetSearch && ClineSearchInput.hasOnlyUnboundNumericTerms(proposal, constraints)) {
+                var correction = new LinkedHashMap<>(discovery);
+                correction.put("proposalFeedback", "The previous search terms were only numeric values without a bound "
+                    + "asset identity. Propose the registered asset or capability to discover, leaving record values "
+                    + "for the parameter stage. Represent each independently requested capability.");
+                proposal = clineDiscovery.propose(scope, modelName, stepId, ClineDiscoveryPort.Stage.SEARCH_TERMS,
+                    correction, cancelled);
+                if (ClineSearchInput.hasOnlyUnboundNumericTerms(proposal, constraints)) {
+                    throw new IllegalStateException("CLINE_SEARCH_TERMS_UNAVAILABLE: No catalog capability identified.");
+                }
+            }
+            resolved = ClineSearchInput.apply(tool, toolMetadata, input, proposal, query);
+        } catch (java.util.concurrent.CancellationException | SecurityException stopped) {
+            throw stopped;
+        } catch (IllegalArgumentException | IllegalStateException unavailable) {
+            if (!knowledgeSearch) throw unavailable;
+            runtimeGuard.checkCancelled(cancelled);
+            recordLifecyclePhase(scope.attributes(), null, "discovery_search_terms",
+                "Cline could not supply usable knowledge retrieval terms.",
+                Map.of("eventKind", "CLINE_DISCOVERY_SEARCH_TERMS", "eventState", "FAILED",
+                    "retrievalPurpose", "KNOWLEDGE", "stepId", stepId));
+            throw new IllegalStateException("CLINE_SEARCH_TERMS_UNAVAILABLE: " + unavailable.getMessage(), unavailable);
+        }
         recordLifecyclePhase(scope.attributes(), null, "discovery_search_terms",
             "Cline supplied search terms for Runtime discovery.",
-            Map.of("eventKind", "CLINE_DISCOVERY_SEARCH_TERMS", "eventState", "COMPLETED", "stepId", stepId));
+            Map.of("eventKind", "CLINE_DISCOVERY_SEARCH_TERMS", "eventState", "COMPLETED",
+                "retrievalPurpose", knowledgeSearch ? "KNOWLEDGE" : "CATALOG", "stepId", stepId));
         return resolved;
     }
 
@@ -2608,8 +2687,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         Object output = execution.output() instanceof String ? asMap(execution.output()) : execution.output();
         var canonical = com.chatchat.common.mcp.runtime.McpAnalysisPayload.canonicalData(output);
         var evidenceType = execution.metadata().get("localFactCheckEvidenceType");
-        if (execution.success() && "template_discovery".equals(evidenceType)
-                && clineTemplateParameters != null && scope != null) {
+        if (execution.success() && "template_discovery".equals(evidenceType) && scope != null) {
             var candidates = findCandidateMaps(output, "templates", 0);
             if (!candidates.isEmpty()) {
                 var catalog = asMap(canonical);
@@ -2621,6 +2699,17 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                         "selectedTemplateIds", List.of()));
                 }
                 runtimeGuard.checkCancelled(cancelled);
+                if (TemplateWorkflowMetadata.fixedScope(toolMetadataOrNull(execution.toolName())).isPresent()
+                        && Boolean.TRUE.equals(asMap(catalog.get("publicationScope")).get("completeSupply"))) {
+                    List<String> chosen = candidates.stream()
+                        .map(candidate -> stringValue(firstObject(candidate, "templateId", "template_id", "id")))
+                        .filter(Objects::nonNull).distinct().toList();
+                    var publication = InterpretationPlanRuntime.StepReview.accepted("Using the authorized published template set.",
+                        Map.of("candidateDecisionOwner", "PUBLISHER", "candidateSelectionStatus", "SELECTED",
+                            "publishedDataSupply", true, "selectedTemplateIds", chosen, "mcpDiscoverySucceeded", true));
+                    return attachPublishedSupplyScope(execution.toolName(), catalog, candidates, publication);
+                }
+                if (clineTemplateParameters == null) return InterpretationPlanRuntime.requireClineToolResultSelection(request);
                 var context = discoveryCatalogContext(request, catalog);
                 var review = reviewClineTemplateParameters(execution, query, attributes, scope, modelName,
                     cancelled, candidates, context);
@@ -2670,6 +2759,14 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             for (String id : selected) selectedAssets.putIfAbsent(id, Map.of("assetId", id));
         }
         if (!selectedAssets.isEmpty()) context.put("selectedAssets", List.copyOf(selectedAssets.values()));
+        var collected = request.completed().values().stream()
+            .filter(step -> step != null && step.success() && step.output() instanceof ToolCallBatchResult)
+            .flatMap(step -> ((ToolCallBatchResult) step.output()).results().stream())
+            .filter(result -> result.evidenceUsable() && "SUCCESS".equalsIgnoreCase(result.status()))
+            .filter(result -> result.templateId() != null && result.assetId() != null)
+            .map(result -> Map.of("templateId", result.templateId(), "assetId", result.assetId()))
+            .distinct().limit(ToolCallBatchSchema.DEFAULT_MAX_CALLS).toList();
+        if (!collected.isEmpty()) context.put("collectedEvidence", collected);
         var publication = asMap(catalog.get("publicationScope"));
         if (!publication.isEmpty()) context.put("publicationScope", publication);
         var tool = toolMetadataOrNull(request.execution().toolName());

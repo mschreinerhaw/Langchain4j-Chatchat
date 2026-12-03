@@ -1,11 +1,64 @@
 package com.chatchat.api.runtime.coding.nativecline;
 
+import com.chatchat.common.kernel.KernelDataScope;
+import com.chatchat.common.runtime.coding.CodingExecutionEvent;
+import com.chatchat.common.runtime.coding.CodingProtocol;
+import com.chatchat.common.runtime.coding.CodingTaskOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class NativeInterpretationPlanEnhancementTest {
+    @Test
+    void forwardsPlanningMilestonesFromDurableReceiptsWithTheNodeIdentity() {
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        var zero = new CodingTaskOutcome.Counters(0, 0, 0, 0, 0, 0, 0, "0");
+        var usage = new CodingTaskOutcome.Usage("budget", "USD", zero, zero, true);
+        var wait = new CodingExecutionEvent(CodingProtocol.VERSION, "event-1", "coding-task", scope, 1, 1,
+            Instant.parse("2026-12-03T01:00:00Z"), CodingExecutionEvent.Type.RECOVERY_RECONCILED, null, null,
+            CodingTaskOutcome.Status.RUNNING, null, List.of(), usage, "Waiting");
+        var received = new ArrayList<Map<String, Object>>();
+        var observer = NativeCodingProgress.planning("CATALOG_SELECTION", received::add);
+
+        observer.accept(NativeCodingProgress.trace(wait.withPayload(Map.of("stage", "WAITING_MODEL"))));
+        observer.accept(NativeCodingProgress.trace(wait.withPayload(Map.of("normalizedType", "NODE_STRUCTURE_CHECK",
+            "validationState", "FAILED", "terminal", true, "stdout", "private output"))));
+        observer.accept(NativeCodingProgress.trace(wait.withPayload(Map.of("normalizedType", "TOOL_STARTED", "tool", "editor"))));
+
+        assertThat(received).hasSize(2).allSatisfy(trace ->
+            assertThat(trace).containsEntry("nodeType", "CATALOG_SELECTION"));
+        assertThat(received.get(0)).containsEntry("payload", Map.of("stage", "WAITING_MODEL"));
+        assertThat(received.get(1)).containsEntry("payload", Map.of("normalizedType", "NODE_STRUCTURE_CHECK",
+            "validationState", "FAILED", "terminal", true));
+    }
+
+    @Test
+    void interpretationArtifactPreservesRoleAndAuthorizedToolContext() throws Exception {
+        var context = (com.fasterxml.jackson.databind.node.ObjectNode) new ObjectMapper().readTree("""
+            {"contractVersion":"interpretation-plan-enhancement.v4","query":"Review account balances",
+             "agent":{"agentId":"finance","roleName":"Financial analyst"},
+             "authorizedTools":[{"name":"account_summary","role":"DIRECT","serviceId":"financial-api"}],
+             "mandatoryTools":["account_summary"],"workflow":[{"tool":"account_summary"}],"planBudget":{}}
+            """);
+        var frozen = NativeInterpretationPlanEnhancement.interpretationContext(context);
+
+        assertThat(frozen.path("agent")).isEqualTo(context.path("agent"));
+        assertThat(frozen.path("authorizedTools")).isEqualTo(context.path("authorizedTools"));
+        assertThat(frozen.path("mandatoryTools")).isEqualTo(context.path("mandatoryTools"));
+        assertThat(frozen.has("workflow")).isFalse();
+        assertThat(context.has("workflow")).isTrue();
+
+        context.put("contractVersion", "interpretation-plan-enhancement.v3");
+        var legacy = NativeInterpretationPlanEnhancement.interpretationContext(context);
+        assertThat(legacy.toString()).isEqualTo(
+            "{\"contractVersion\":\"interpretation-plan-enhancement.v3\",\"query\":\"Review account balances\"}");
+    }
+
     @Test
     void wrapsFrozenJsonOnlyAtStructuralBoundaries() throws Exception {
         var mapper = new ObjectMapper();

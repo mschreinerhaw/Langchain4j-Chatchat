@@ -9,6 +9,7 @@ import {discoverContractDelivery} from './delivery-manifest.mjs';
 const script=fileURLToPath(new URL('./node-validation.py',import.meta.url));
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 export const nodeArtifactPaths=Object.freeze({'interpretation.v1':'output/interpretation_plan.json',
+ 'interpretation.v2':'output/interpretation_plan.json',
  'catalog-selection.v1':'output/catalog-selection.json','asset-selection.v1':'output/asset-discovery.json',
  'asset-search.v1':'output/asset-discovery.json','parameter-binding.v1':'output/template-parameters.json'});
 
@@ -63,8 +64,9 @@ export async function validateSnapshot(contractVersion,bytes,{python='python3',i
 }
 
 export async function frozenValidationInputs(workspace,files,contractVersion){
- if(['interpretation.v1','asset-search.v1'].includes(contractVersion))return {};
+ if(['interpretation.v1','interpretation.v2'].includes(contractVersion))return {};
  const wanted=contractVersion==='data-analysis.v1'?/^(?:data-supply-manifest|result-schema)\.json$/
+  :contractVersion==='asset-search.v1'?/^discovery-input\.json$/
   :/^(?:catalog-manifest|discovery-input|template-input|template-catalog(?:-\d+)?|asset-catalog-\d+)\.json$/;
  const result={};let total=0;
  for(const file of files??[]){

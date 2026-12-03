@@ -11,6 +11,30 @@ function eventMetadata(event){let p=event.payload||{};try{if(typeof p==='string'
 
 const BUSINESS_STEPS = ['需求理解', '计划生成', '数据探索', '分析中', '结果交付'];
 const STOPPED = new Set(['error', 'cancelled', 'timeout', 'empty']);
+const WORKFLOW_NODES = {
+  INTERPRETATION: [1, '解释计划'], CATALOG_SELECTION: [2, '选择授权目录'],
+  PARAMETER_BINDING: [2, '绑定模板参数'], WORKFLOW_ASSEMBLY: [2, '组装工作流'],
+  DATA_ACQUISITION: [2, '获取数据'], DATA_ANALYSIS: [3, '分析数据']
+};
+function systemProgress(metadata) {
+  const kind=upper(metadata.eventKind), worker=workerReceipt(metadata);
+  const node=Object.hasOwn(WORKFLOW_NODES,metadata.nodeType)?WORKFLOW_NODES[metadata.nodeType]:null;
+  if (kind==='WORKFLOW_NODE' && node) {
+    return { phase:node[0], title:node[1], status:businessState(metadata.eventState) };
+  }
+  if (kind==='CODING_INPUT_PREPARING') return { phase:2, title:'正在准备分析快照', status:'active' };
+  if (kind==='CODING_TASK_SUBMITTED') return { phase:3, title:'分析任务已提交', status:'active' };
+  if (kind!=='CODING_TRACE') return null;
+  if (worker.normalizedType==='NODE_STRUCTURE_CHECK') {
+    const state=upper(worker.validationState || worker.status);
+    if (state==='FAILED' && !worker.terminal) return { phase:3, title:'正在修复成果结构', status:'retrying' };
+    if (state==='FAILED' || state==='PLATFORM_ERROR') return { phase:3, title:'成果结构校验失败', status:'error' };
+    if (state==='PASSED') return { phase:4, title:'成果结构校验通过，等待归档', status:'active' };
+  }
+  if (worker.normalizedType==='ARTIFACT_SEALED') return { phase:4, title:'成果已封存，等待上传', status:'active' };
+  if (worker.normalizedType==='ARTIFACT_UPLOADED') return { phase:4, title:'成果已上传，等待运行时验收', status:'active' };
+  return null;
+}
 function businessState(state) {
   const value = upper(state);
   if (['TIMEOUT', 'TIMED_OUT', 'TIMEOUT_CANCELLED', 'TIME_BUDGET_EXHAUSTED', 'DEADLINE_EXCEEDED'].includes(value)) return 'timeout';
@@ -70,7 +94,7 @@ function executionActivity(event, runtime, metadata) {
     }else if(worker.toolCallId){
       const tool=worker.tool;
       category=['read_files','search_codebase'].includes(tool)?'DATA':['editor','apply_patch'].includes(tool)?'PROGRAM':'TOOL';
-      phase=category==='DATA'?2:3;identity=worker.toolCallId;
+      phase=category==='DATA'&&metadata.nodeType!=='DATA_ANALYSIS'?2:3;identity=worker.toolCallId;
       state=failed?'error':nativeType==='TOOL_STARTED'?'active':'done';
     }else if(operation && (nativeType.startsWith('COMMAND_')||nativeType==='ERROR_OCCURRED')){
       category='EXECUTION';phase=3;identity=operation;state=failed?'error':nativeType==='COMMAND_COMPLETED'?'done':'active';
@@ -154,6 +178,12 @@ export function businessEventPresentation(event = {}) {
     ...(activity ? {activity} : {}),
     ...(metadata.planningOwner ? {planningOwner:metadata.planningOwner} : {}),
     reason: STOPPED.has(status) ? businessReason(reason, status) : '' });
+  const system=systemProgress(metadata);
+  if(system){
+    const intermediate = system.status==='done' && kind==='WORKFLOW_NODE'
+      && ['CATALOG_SELECTION','PARAMETER_BINDING','WORKFLOW_ASSEMBLY'].includes(metadata.nodeType);
+    return {...result(system.phase,intermediate?'active':system.status),detail:system.title};
+  }
   if(kind==='CODING_TRACE'&&workerReceipt(metadata).normalizedType&&activity)
     return result(activity.phase,activity.state);
   if (['RECOVERY_RECONCILED', 'BUDGET_UPDATED'].includes(codingType || type)) {
@@ -455,7 +485,7 @@ export function businessTaskProgress(events = [], task = {}) {
     const step = steps[index];
     if ((activeParent || !STOPPED.has(step.status)) && !(terminal && !value.terminal)) {
       step.status = value.status;
-      step.detail = value.reason || '';
+      step.detail = value.reason || value.detail || '';
     }
     if (!(terminal && !value.terminal)) current = index;
     terminal ||= !activeParent && value.terminal;
@@ -510,6 +540,8 @@ export function runtimeObservationPresentation(runtimePayload = {}) {
   const eventState = upper(metadata.eventState);
   const type = upper(metadata.type);
   const stage = upper(metadata.stage);
+  const system = systemProgress(metadata);
+  if (system) return { title:system.title, toolName:'runtime', status:system.status==='retrying'?'active':system.status };
   if (eventKind === 'FILE_ANALYSIS') {
     const titles = { FILE_REFERENCES_PREPARING: '正在准备分析数据', CLINE_SUBMITTING: '正在分析',
       RESULT_VALIDATING: '正在生成结果' };
@@ -655,6 +687,9 @@ export function runtimeObservationPresentation(runtimePayload = {}) {
 
 export function runtimeObservationIdentity(runtimePayload = {}) {
   const metadata = objectValue(runtimePayload.metadata);
+  if (upper(metadata.eventKind)==='WORKFLOW_NODE' && Object.hasOwn(WORKFLOW_NODES,metadata.nodeType)) {
+    return `workflow-node:${metadata.nodeType}`;
+  }
   if (upper(metadata.eventKind) === 'CODING_TRACE') {
     return `coding:${metadata.taskId}:${metadata.eventId || metadata.sequence}`;
   }

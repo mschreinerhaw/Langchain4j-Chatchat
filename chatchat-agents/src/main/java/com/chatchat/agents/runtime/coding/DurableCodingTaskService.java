@@ -20,6 +20,8 @@ import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.*;
 /** Coding-specific state machine over the existing Runtime checkpoint transaction. Never executes code. */
 public final class DurableCodingTaskService implements CodingAgentSPI {
     public static final String CHECKPOINT_KEY = "coding.tasks.v1";
+    public static final String NATIVE_MODEL_WAIT = "native-s3:model-wait";
+    private static final String AUTOMATIC_MODEL_RESUMES = "native-s3:automatic-model-resumes";
     public static final String ENFORCEMENT_LIMITATION = "A2 enforces cumulative admission reservations only; "
         + "model/process hard limits, instantaneous memory and disk enforcement require execution-node adapters.";
     private static final int MAX_TASKS = 64, MAX_OPERATIONS = 256, EVENT_HISTORY = 8192;
@@ -82,6 +84,10 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
 
     @Override public CodingTaskOutcome get(KernelDataScope scope, String taskId) {
         return task(read(scope, READ), taskId).outcome;
+    }
+
+    public List<String> taskIds(KernelDataScope scope) {
+        return List.copyOf(read(scope, READ).tasks.keySet());
     }
 
     public CodingTaskContract contract(KernelDataScope scope, String taskId) {
@@ -455,6 +461,73 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
                     copy(task, task.outcome.status(), reasonAfterReconciliation(task,unknown),
                         control(task, false, unknown), null));
         }).outcome;
+    }
+
+    public void waitForNativeModel(KernelDataScope scope, String taskId, CodingJournal.Lease lease,
+            String sessionId, String reason, String stoppedWorkerReceipt) {
+        require(evidence.isCommitted(scope, stoppedWorkerReceipt), OUTPUT_CONTRACT_VIOLATION, "Committed worker stop receipt required");
+        mutateTask(scope, taskId, WORKER, task -> {
+            fence(task, lease); active(task); deadline(task);
+            var binding = task.privateState.get("native-s3:binding");
+            require(binding != null && sessionId.equals(binding.path("sessionId").asText())
+                && task.outcome.executionControl().stopReason() == null && !unresolved(task),
+                INVALID_STATE_TRANSITION, "Native session must be fenced and reconciled before waiting for a model");
+            var wait=json.createObjectNode().put("sessionId",sessionId).put("reason",reason)
+                .put("waitingSince",now().toString()).put("stoppedWorkerReceipt",stoppedWorkerReceipt);
+            int attempts=task.privateState.getOrDefault(AUTOMATIC_MODEL_RESUMES,json.getNodeFactory().numberNode(0)).asInt();
+            long seconds="MODEL_ACCOUNT_UNAVAILABLE".equals(reason)?300:
+                Set.of("MODEL_TEMPORARILY_UNAVAILABLE","MODEL_RATE_LIMITED").contains(reason)?30:0;
+            if(seconds>0&&attempts<3)wait.put("automaticResumeAt",now().plusSeconds(seconds<<attempts).toString());
+            task.privateState.put(NATIVE_MODEL_WAIT,wait);
+            advance(task, RECOVERY_RECONCILED, null, "WAITING_MODEL: " + reason, null, List.of(stoppedWorkerReceipt),
+                copy(task, task.outcome.status(), task.outcome.reasonCode(), task.outcome.executionControl(), null));
+        });
+    }
+
+    public void requestNativeModelResume(KernelDataScope scope, String taskId) {
+        requestNativeModelResume(scope,taskId,false);
+    }
+
+    public void requestAutomaticNativeModelResume(KernelDataScope scope,String taskId) {
+        requestNativeModelResume(scope,taskId,true);
+    }
+
+    private void requestNativeModelResume(KernelDataScope scope,String taskId,boolean automatic) {
+        mutateTask(scope, taskId, automatic?WORKER:RECOVER, task -> {
+            var waiting = task.privateState.get(NATIVE_MODEL_WAIT);
+            if (waiting == null || !waiting.isObject() || waiting.has("resumeRequestedAt")
+                    || task.outcome.status().terminal() || task.outcome.executionControl().stopReason() != null) return;
+            deadline(task);
+            if (task.outcome.executionControl().stopReason() != null) return;
+            if(automatic){
+                if(!waiting.hasNonNull("automaticResumeAt")||now().isBefore(Instant.parse(waiting.path("automaticResumeAt").asText())))return;
+                var count=task.privateState.getOrDefault(AUTOMATIC_MODEL_RESUMES,json.getNodeFactory().numberNode(0)).asInt();
+                if(count>=3)return;
+                task.privateState.put(AUTOMATIC_MODEL_RESUMES,json.getNodeFactory().numberNode(count+1));
+            }
+            var resumed = (com.fasterxml.jackson.databind.node.ObjectNode) waiting.deepCopy();
+            resumed.put("resumeRequestedAt", now().toString());
+            task.privateState.put(NATIVE_MODEL_WAIT, resumed);
+            advance(task, RECOVERY_RECONCILED, null, automatic?"Automatic model recovery requested":"Native model recovery requested", null, List.of(),
+                copy(task, task.outcome.status(), task.outcome.reasonCode(), task.outcome.executionControl(), null));
+        });
+    }
+
+    public void completeNativeModelResume(KernelDataScope scope, String taskId, CodingJournal.Lease lease,
+            String previousSessionId) {
+        mutateTask(scope, taskId, WORKER, task -> {
+            fence(task, lease); active(task);
+            var waiting = task.privateState.get(NATIVE_MODEL_WAIT);
+            var current = task.privateState.get("native-s3:binding");
+            require(waiting != null && waiting.hasNonNull("resumeRequestedAt") && current != null
+                && previousSessionId.equals(waiting.path("sessionId").asText())
+                && !previousSessionId.equals(current.path("sessionId").asText())
+                && task.outcome.executionControl().stopReason() == null,
+                INVALID_STATE_TRANSITION, "A new fenced Native session is required for model recovery");
+            task.privateState.remove(NATIVE_MODEL_WAIT);
+            advance(task, RECOVERY_RECONCILED, null, "Native model task resumed in a new session", null, List.of(),
+                copy(task, task.outcome.status(), task.outcome.reasonCode(), task.outcome.executionControl(), null));
+        });
     }
 
     public CodingJournal.Lease claim(KernelDataScope scope, String taskId, String owner, Duration duration, long expectedRevision) {
@@ -1081,7 +1154,12 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
         var out=task.outcome;
         String phase = task.events.isEmpty() ? "QUEUED" : String.valueOf(
             task.events.get(task.events.size()-1).payload().getOrDefault("stage","CONTEXT_READY"));
+        if (!task.privateState.containsKey(NATIVE_MODEL_WAIT) && Set.of("WAITING_MODEL","RECOVERING_MODEL").contains(phase))
+            phase="CONTEXT_READY";
         if(out.status().terminal()) phase = out.reasonCode()==CodingErrorCode.DEADLINE_EXCEEDED ? "TIMED_OUT" : out.status().name();
+        else if(out.executionControl().stopReason()==null
+                &&task.privateState.get(NATIVE_MODEL_WAIT) instanceof com.fasterxml.jackson.databind.node.ObjectNode wait)
+            phase=wait.has("resumeRequestedAt")?"RECOVERING_MODEL":"WAITING_MODEL";
         else if(type==CodingExecutionEvent.Type.TASK_STARTED) phase="CONTEXT_READY";
         else if(type==CodingExecutionEvent.Type.EXECUTION_STARTED) phase=operation!=null&&operation.startsWith("model-")?"CODING":"EXECUTING";
         else if(type==CodingExecutionEvent.Type.EXECUTION_FINISHED) phase=operation!=null&&operation.startsWith("model-")?"CODING":"RESULT_VALIDATING";

@@ -116,6 +116,41 @@ public class AgentWorkshopController {
         return ApiResponse.success(toAgentCard(agent, List.of(), Map.of()));
     }
 
+    public Map<String,Object> authorizedWorkflows(HttpServletRequest request,String keyword,int page,int size) {
+        var visibility=agentVisibility(request);
+        var workflows=new ArrayList<Map<String,Object>>();
+        var toolNames=new com.chatchat.agents.orchestration.tool.AgentToolNameResolver();
+        var topology=new com.chatchat.agents.orchestration.workflow.MandatoryWorkflowTopology(toolNames,
+            new com.chatchat.agents.orchestration.workflow.AgentWorkflowToolResolver(toolNames));
+        String query=keyword.toLowerCase(java.util.Locale.ROOT);
+        for(var agent:skillCatalogService.list()){
+            if(!"published".equalsIgnoreCase(agent.marketStatus())||!visibility.canView(agent.id(),agent.marketStatus())
+                    ||!(agent.id()+" "+agent.label()).toLowerCase(java.util.Locale.ROOT).contains(query))continue;
+            var release=agentReleaseService.publishedRelease(agent.id()).orElse(null);
+            if(release==null)continue;
+            var workflow=release.skill().workflowConfig();
+            if(workflow==null||Boolean.FALSE.equals(workflow.get("enabled")))continue;
+            Object configured=workflow.getOrDefault("mcpWorkflow",workflow);
+            Object entries=configured instanceof Map<?,?> map?map.get("steps"):configured;
+            if(!(entries instanceof List<?> steps)||steps.isEmpty())continue;
+            var descriptors=new ArrayList<Map<String,Object>>();
+            for(var item:steps){
+                if(!(item instanceof Map<?,?> step))continue;
+                Object tool=step.get("tool");
+                if(tool==null)tool=step.get("toolName");
+                if(!(tool instanceof String name)||name.isBlank())continue;
+                var dependencies=topology.configuredDependencies(configured,name);
+                descriptors.add(Map.of("tool",name,"required",!Boolean.FALSE.equals(step.get("required")),"dependsOnTools",dependencies));
+            }
+            if(descriptors.size()!=steps.size())continue;
+            workflows.add(Map.of("workflowId",release.releaseId(),"agentId",agent.id(),
+                "name",agent.label(),"steps",List.copyOf(descriptors)));
+        }
+        int bounded=Math.max(1,Math.min(size,100));
+        return Map.of("workflows",workflows.stream().skip((long)Math.max(0,page)*bounded).limit(bounded).toList(),
+            "total",workflows.size(),"page",Math.max(0,page),"pageSize",bounded);
+    }
+
     @GetMapping("/{agentId}/releases")
     @Operation(summary = "List immutable Agent releases and quality-gate reports")
     public ApiResponse<List<AgentReleaseService.AgentReleaseView>> releases(

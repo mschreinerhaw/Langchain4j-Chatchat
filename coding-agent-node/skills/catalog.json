@@ -2,23 +2,16 @@
   {
     "id": "builtin:interpretation-plan-builder",
     "name": "interpretation-plan-builder",
-    "description": "Build and repair a Runtime OS InterpretationPlan from a frozen authorized planning context.",
-    "version": "1.0.2",
+    "description": "Explain the business objective, literal asset keywords, and evidence requirements.",
+    "version": "1.0.6",
     "origin": "SYSTEM_BUILTIN",
     "category": "Runtime OS",
     "nativeTaskKind": "INTERPRETATION_PLANNING",
-    "displayName": "??????",
+    "displayName": "interpretation-plan",
     "source": "Runtime OS",
-    "sourceVersion": "1.0.2",
+    "sourceVersion": "1.0.6",
     "builtin": true,
-    "enabled": true,
-    "resources": [
-      {
-        "path": "scripts/check_plan.py",
-        "sha256": "78e6551604924ad43329c0b7e5c1c797f34922720f99dbcf675d412ec5926e79",
-        "size": 6876
-      }
-    ]
+    "enabled": true
   },
   {
     "id": "builtin:data-acquisition",
@@ -519,8 +512,8 @@
     "resources": [
       {
         "path": "scripts/build_report.py",
-        "sha256": "72a3b8f6d9ad247ef273869137552a166ca87e995997203315d46e9db29a2821",
-        "size": 18076
+        "sha256": "6a30ca8e66acd626a53b969e6ec52a8a95989fd0e55b60e3ce5752c7618b10d7",
+        "size": 18115
       },
       {
         "path": "scripts/component_registry.py",

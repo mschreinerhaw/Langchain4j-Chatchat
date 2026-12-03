@@ -48,7 +48,11 @@ public final class NativeAnalysisBridge {
         var receipts = new ArrayList<Map<String, Object>>();
         var computed = new LinkedHashMap<String, Object>();
         var required = new LinkedHashSet<String>();
-        plan.path("required_data").forEach(field -> required.add(field.asText()));
+        if (plan.path("required_data").isArray()) {
+            plan.path("required_data").forEach(field -> {
+                if (field.isTextual() && !field.textValue().isBlank()) required.add(field.textValue());
+            });
+        }
         var observed = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
         boolean complete = true;
         boolean available = false;
@@ -63,6 +67,8 @@ public final class NativeAnalysisBridge {
                     receipt.put(key, invocation.path(key).asText());
                 for (String key : List.of("status", "startedAt", "finishedAt", "evidenceRef", "sha256"))
                     if (response.hasNonNull(key)) receipt.put(key, response.get(key).asText());
+                if (response.path("missingParameters").isArray())
+                    receipt.put("missingParameters", json.convertValue(response.path("missingParameters"), List.class));
                 if (sampleTime.isEmpty()) sampleTime = response.path("startedAt").asText();
                 receipt.put("datasetReference", ref);
                 com.fasterxml.jackson.databind.JsonNode raw = null;
@@ -105,7 +111,9 @@ public final class NativeAnalysisBridge {
             var catalog = new LinkedHashMap<String, Object>();
             catalog.put("task_id", execution.path("businessTaskId").asText());
             catalog.put("user_intent", plan.path("user_intent").asText());
-            catalog.put("analysis_requirement", plan.path("analysis_requirement").asText());
+            catalog.put("analysis_requirement",
+                com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort
+                    .analysisRequirement(plan.path("analysis_requirement")));
             catalog.put("required_data", Map.of("requested", required, "missing", missing));
             catalog.put("computed_metrics", computed);
             catalog.put("execution_receipts", receipts);
@@ -164,49 +172,11 @@ public final class NativeAnalysisBridge {
             if (data.path("exitCode").asInt(-1) != 0 || !data.path("commandSuccess").asBoolean()
                     || !data.at("/outputLimits/fullAggregateAvailable").asBoolean() || !data.path("stdout").isTextual())
                 return null;
-            if ("CHECK_DOCKER_PS_ALL".equals(envelope.at("/operation/template").asText())) {
-                var rows = dockerRows(data.path("stdout").asText());
-                if (rows == null) return null;
-                observed.addAll(Set.of("container_id", "container_name", "status", "image"));
-                computed.put(ref, Map.of("total", rows.size(),
-                    "running", rows.stream().filter(row -> row.get("status").toString().startsWith("Up ")).count(),
-                    "exited", rows.stream().filter(row -> row.get("status").toString().startsWith("Exited (")).count()));
-                return rows;
-            }
             observed.addAll(Set.of("stdout", "stderr", "exitCode"));
-            return List.of(json.convertValue(data, new com.fasterxml.jackson.core.type.TypeReference<>() {}));
+            Map<String, Object> commandOutput = json.convertValue(data, new com.fasterxml.jackson.core.type.TypeReference<>() {});
+            return List.of(commandOutput);
         }
         return null;
-    }
-
-    static List<Map<String, Object>> dockerRows(String stdout) {
-        var rows = new ArrayList<Map<String, Object>>();
-        var ids = new HashSet<String>();
-        int[] offsets = null;
-        for (String line : stdout.lines().toList()) {
-            if (line.isBlank()) continue;
-            if (line.startsWith("CONTAINER ID")) {
-                offsets = java.util.stream.Stream.of("IMAGE", "COMMAND", "STATUS", "PORTS", "NAMES")
-                    .mapToInt(line::indexOf).toArray();
-                int previous = 0;
-                for (int offset : offsets) {
-                    if (offset <= previous) return null;
-                    previous = offset;
-                }
-                continue;
-            }
-            if (offsets == null && line.matches("^>>> \\[\\d+\\] .+$")) continue;
-            if (offsets == null || line.length() <= offsets[4]) return null;
-            String id = line.substring(0, offsets[0]).trim();
-            String image = line.substring(offsets[0], offsets[1]).trim();
-            String status = line.substring(offsets[2], offsets[3]).trim();
-            String name = line.substring(offsets[4]).trim();
-            if (!id.matches("[a-f0-9]{12,64}") || !ids.add(id) || image.isEmpty() || status.isEmpty() || name.isEmpty())
-                return null;
-            rows.add(Map.of("container_id", id, "container_name", name, "status", status, "image", image,
-                "raw_line", line));
-        }
-        return offsets == null ? null : rows;
     }
 
     private static Map<String, Object> constrainReportCoverage(Map<String, Object> schema,
@@ -236,6 +206,7 @@ public final class NativeAnalysisBridge {
         if (2L * sources.size() + suppliedFiles + 3 > SiloCodingWorkspaceService.MAX_INPUT_FILES)
             throw new IllegalArgumentException("DATA_SUPPLY_LIMIT: snapshot inventory exceeds Silo file capacity");
         for(String part:List.of(scope.tenantId(),scope.userId(),scope.runId()))if(part.isBlank()||Set.of("anonymous","default","unknown-request").contains(part))throw new SecurityException("Authenticated Runtime scope required");
+        observer.accept(Map.of("eventKind","CODING_INPUT_PREPARING","nodeType","DATA_ANALYSIS","eventState","RUNNING"));
         return identity.as(scope,Set.of(READ,SUBMIT,STOP),()->{
             var files=new ArrayList<String>();
             if(context.runtimeAttributes().get("nativeOriginalAssetIds") instanceof List<?> original)for(Object id:original)files.add((String)id);
@@ -475,13 +446,18 @@ public final class NativeAnalysisBridge {
                 submitted = coding.submit(scope,request,files,instruction,model,types,frozenSchema,capabilitySnapshot);
             }
             try {
-                observer.accept(Map.of("eventKind","CODING_TASK_SUBMITTED","taskId",submitted.taskId(),"source","JAVA_NATIVE_S3"));
+                observer.accept(Map.of("eventKind","CODING_TASK_SUBMITTED","taskId",submitted.taskId(),"source","JAVA_NATIVE_S3",
+                    "nodeType","DATA_ANALYSIS","eventState","RUNNING"));
             } catch (RuntimeException failure) {
                 try { coding.cancel(scope,submitted.taskId()); }
                 catch (RuntimeException unavailable) { failure.addSuppressed(unavailable); }
                 throw failure;
             }
-            var result=coding.awaitWithBasicReport(scope,submitted.taskId(),context.cancellationCheck(),observer);
+            var result=coding.awaitWithBasicReport(scope,submitted.taskId(),context.cancellationCheck(),event->{
+                var progress=new LinkedHashMap<>(event);
+                progress.put("nodeType","DATA_ANALYSIS");
+                observer.accept(progress);
+            });
             if (directAnalysis && "COMPLETED".equals(result.get("status"))
                     && result.get("results") instanceof List<?> rowsFromReport && rowsFromReport.size() == 1
                     && rowsFromReport.get(0) instanceof Map<?, ?> reportRow && !reportRow.containsKey("analysisStatus")) {

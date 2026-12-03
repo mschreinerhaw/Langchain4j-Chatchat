@@ -372,18 +372,14 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
             runtimePayload,
             MAX_PERSISTED_RUNTIME_PAYLOAD_CHARS
         );
-        if (!(summarized instanceof Map<?, ?> summarizedMap)) {
-            return Map.of(
-                "contentPreview", String.valueOf(summarized),
-                "eventPayloadCompacted", true
-            );
-        }
         Map<String, Object> compacted = new LinkedHashMap<>();
-        summarizedMap.forEach((key, value) -> {
-            if (key != null) {
-                compacted.put(String.valueOf(key), value);
-            }
-        });
+        if (summarized instanceof Map<?, ?> summarizedMap) {
+            summarizedMap.forEach((key, value) -> {
+                if (key != null) compacted.put(String.valueOf(key), value);
+            });
+        } else {
+            copyExecutionFacts(compacted, runtimePayload, List.of("type", "source", "contentPreview"));
+        }
         compacted.put("eventPayloadCompacted", true);
         // Execution facts are bounded protocol metadata, never prompts, SQL, source code or tool output.
         // Preserve them after generic tool summarization so SSE/replay describe the same actual operations.
@@ -396,13 +392,15 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                 "operationAttempt", "reasonCode", "planningOwner", "requestId", "operationKind", "executorConfirmed",
                 "executorStopped", "observedAt", "timeBasis", "modelSource", "providerModel",
                 "durationMs", "firstTokenMs", "messageCount", "toolCount", "finishReason",
-                "usageSource", "inputTokens", "outputTokens", "totalTokens"));
+                "usageSource", "inputTokens", "outputTokens", "totalTokens", "nodeType", "executedSteps", "successfulSteps", "failedSteps"));
             if (metadata.get("payload") instanceof Map<?,?> worker) {
                 Map<String,Object> receipt = new LinkedHashMap<>();
                 copyExecutionFacts(receipt, worker, List.of("type", "timestamp", "stage", "tool", "modelCall",
                     "startedAt", "finishedAt", "durationMs", "repairAttempt", "repairAttempts", "scriptVersion",
                     "admissionPending", "operationId", "toolCallId", "codeSha256", "status", "validationStatus", "reasonCode",
-                    "resultAvailable", "resultDatasetRef", "validationRecordRef", "evidenceBundleRef"));
+                    "resultAvailable", "resultDatasetRef", "validationRecordRef", "evidenceBundleRef",
+                    "normalizedType", "nativeEventType", "nativeEventId", "nativeOccurredAt", "requestId", "exitCode",
+                    "validationState", "attempt", "terminal"));
                 if (!receipt.isEmpty()) facts.put("workerActivity", receipt);
             }
             compacted.put("metadata", facts);

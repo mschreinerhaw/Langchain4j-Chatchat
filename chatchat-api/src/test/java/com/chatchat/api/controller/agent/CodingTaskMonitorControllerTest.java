@@ -14,6 +14,20 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class CodingTaskMonitorControllerTest {
+    @Test void projectsSixNodesFromBusinessProgressAndDurableTaskState() {
+        var outcome=mock(com.chatchat.common.runtime.coding.CodingTaskOutcome.class);
+        when(outcome.status()).thenReturn(com.chatchat.common.runtime.coding.CodingTaskOutcome.Status.RUNNING);
+        var waiting=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("reason","MODEL_ACCOUNT_UNAVAILABLE");
+        var progress=List.of(Map.<String,Object>of("nodeType","INTERPRETATION","eventState","RUNNING","createdAt",100L),
+            Map.<String,Object>of("nodeType","INTERPRETATION","eventState","COMPLETED","createdAt",230L));
+        var tasks=List.of(Map.<String,Object>of("nodeType","PARAMETER_BINDING","taskId","binding-task","outcome",outcome,"modelWait",waiting));
+        var result=CodingTaskMonitorController.workflowNodes(progress,tasks);
+        assertThat(result).extracting(node->node.get("nodeType")).containsExactly("INTERPRETATION","CATALOG_SELECTION",
+            "PARAMETER_BINDING","WORKFLOW_ASSEMBLY","DATA_ACQUISITION","DATA_ANALYSIS");
+        assertThat(result.get(0)).containsEntry("status","COMPLETED").containsEntry("durationMs",130L);
+        assertThat(result.get(2)).containsEntry("status","WAITING_MODEL").containsEntry("taskIds",List.of("binding-task"));
+        assertThat(result.get(4)).containsEntry("status","NOT_STARTED");
+    }
     @Test void directAssetTaskReadsItsExistingDurableContractWithoutInventingAnAgentParent(){
         var runtime=mock(AgentRuntime.class);var tasks=mock(DurableCodingTaskService.class);var coding=mock(CodingAgentSPI.class);
         var scope=new com.chatchat.common.kernel.KernelDataScope("tenant","owner",null,null,"asset-run",null,Map.of());
@@ -96,6 +110,7 @@ class CodingTaskMonitorControllerTest {
         var outcome=mock(com.chatchat.common.runtime.coding.CodingTaskOutcome.class);
         when(outcome.status()).thenReturn(com.chatchat.common.runtime.coding.CodingTaskOutcome.Status.COMPLETED);
         when(tasks.get(any(),eq("task"))).thenReturn(outcome);when(tasks.contract(any(),eq("task"))).thenReturn(contract);
+        when(tasks.taskIds(any())).thenReturn(List.of("task"));
         var lease=mock(com.chatchat.agents.runtime.coding.CodingJournal.Lease.class);when(lease.fencingToken()).thenReturn(1L);
         when(tasks.ownership(any(),eq("task"))).thenReturn(lease);
         when(tasks.startedModelOperations(any(),eq("task"))).thenReturn(List.of(new DurableCodingTaskService.StartedModelOperation("model-2",1)));
@@ -138,6 +153,7 @@ class CodingTaskMonitorControllerTest {
         var request=new MockHttpServletRequest();request.setAttribute(ApiAuthenticationFilter.CURRENT_TENANT_ID,"tenant");
         request.setAttribute(ApiAuthenticationFilter.CURRENT_USER_ID,"owner");
         var result=new CodingTaskMonitorController(runtime,tasks,coding,new CodingInvocationContext()).list("run",request);
-        assertThat(((Map<?,?>)result.getData()).get("tasks")).isEqualTo(List.of());verifyNoInteractions(tasks,coding);
+        assertThat(((Map<?,?>)result.getData()).get("tasks")).isEqualTo(List.of());
+        verify(tasks).taskIds(any());verifyNoMoreInteractions(tasks);verifyNoInteractions(coding);
     }
 }

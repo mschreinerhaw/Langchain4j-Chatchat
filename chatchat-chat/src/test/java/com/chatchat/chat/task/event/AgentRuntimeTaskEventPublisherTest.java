@@ -394,7 +394,9 @@ class AgentRuntimeTaskEventPublisherTest {
                 "type", "tool",
                 "source", "enterprise_metadata_search",
                 "contentPreview", "68 fields matched",
-                "metadata", Map.of("evidence", "x".repeat(300_000))
+                "metadata", Map.of("evidence", "x".repeat(300_000), "nodeType", "DATA_ANALYSIS",
+                    "eventKind", "CODING_TRACE", "payload", Map.of("normalizedType", "NODE_STRUCTURE_CHECK",
+                        "validationState", "FAILED", "attempt", 1, "stdout", "private command output"))
             )
         ));
 
@@ -408,6 +410,11 @@ class AgentRuntimeTaskEventPublisherTest {
             .containsEntry("source", "enterprise_metadata_search")
             .containsEntry("contentPreview", "68 fields matched")
             .containsEntry("eventPayloadCompacted", true);
+        var metadata = objectMapper.readTree(event.getPayload()).path("payload").path("metadata");
+        assertThat(metadata.path("nodeType").asText()).isEqualTo("DATA_ANALYSIS");
+        assertThat(metadata.path("workerActivity").path("normalizedType").asText()).isEqualTo("NODE_STRUCTURE_CHECK");
+        assertThat(metadata.path("workerActivity").path("validationState").asText()).isEqualTo("FAILED");
+        assertThat(metadata.path("workerActivity").has("stdout")).isFalse();
     }
 
     @Test

@@ -108,7 +108,7 @@ public final class MandatoryWorkflowTopology {
         return dependencies;
     }
 
-    private List<String> configuredDependencies(Object rawWorkflow, String toolName) {
+    public List<String> configuredDependencies(Object rawWorkflow, String toolName) {
         Map<String, Object> workflow = asMap(rawWorkflow);
         if (workflow.isEmpty() || toolName == null || toolName.isBlank()) {
             return List.of();

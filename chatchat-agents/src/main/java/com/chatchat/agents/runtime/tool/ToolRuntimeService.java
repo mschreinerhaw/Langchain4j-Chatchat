@@ -3635,9 +3635,19 @@ public class ToolRuntimeService {
             || (!operation.isBlank() && !"read".equals(operation) && !"readonly".equals(operation) && !"read_only".equals(operation));
     }
 
+    private Object executionWorkflowDag(ToolRuntimeRequest request) {
+        if (request == null || request.getAttributes() == null) return null;
+        var attributes = request.getAttributes();
+        Object configured = attributes.get("authoritativeWorkflowDag");
+        if (configured == null && "interpretation_plan".equals(request.getRuntimeMode())
+                && Boolean.TRUE.equals(attributes.get("dagDependencyIsolation"))) {
+            configured = attributes.get("mcpExecutionWorkflowDag");
+        }
+        return configured;
+    }
+
     private boolean authoritativeWorkflowHasEdges(ToolRuntimeRequest request) {
-        Object rawDag = request == null || request.getAttributes() == null
-            ? null : request.getAttributes().get("authoritativeWorkflowDag");
+        Object rawDag = executionWorkflowDag(request);
         if (!(rawDag instanceof Collection<?> nodes)) {
             return false;
         }
@@ -3667,15 +3677,13 @@ public class ToolRuntimeService {
     }
 
     private boolean authoritativeWorkflowConfigured(ToolRuntimeRequest request) {
-        Object rawDag = request == null || request.getAttributes() == null
-            ? null : request.getAttributes().get("authoritativeWorkflowDag");
+        Object rawDag = executionWorkflowDag(request);
         return rawDag instanceof Collection<?> nodes && !nodes.isEmpty();
     }
 
     /** Returns null when the current tool is not governed by the authoritative DAG. */
     private List<String> authoritativeWorkflowDependencies(ToolRuntimeRequest request, String toolName) {
-        Object rawDag = request == null || request.getAttributes() == null
-            ? null : request.getAttributes().get("authoritativeWorkflowDag");
+        Object rawDag = executionWorkflowDag(request);
         if (!(rawDag instanceof Collection<?> nodes)) {
             return null;
         }

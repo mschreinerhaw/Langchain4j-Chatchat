@@ -11,7 +11,7 @@ class FinalSynthesisNodeTest {
     private final AgentRunResultAdapter adapter=mock(AgentRunResultAdapter.class);
     private final ChatModel model=mock(ChatModel.class);
     private FinalSynthesisNode node(){return new FinalSynthesisNode(adapter,"agentRunId",new AnalysisSummaryGovernanceCoordinator(adapter,"agentRunId"),new AnswerCandidateCollector());}
-    private FinalSynthesisNode.FinalModelSynthesisRequest request(Map<String,Object> metadata){return new FinalSynthesisNode.FinalModelSynthesisRequest(model,"Answer the question", "completed","run",1,1,0,0,0,true,true,true,0,0,List.of(),List.of(),Map.of("agentRunId","run"),metadata);}
+    private FinalSynthesisNode.FinalModelSynthesisRequest request(Map<String,Object> metadata){return new FinalSynthesisNode.FinalModelSynthesisRequest("completed","run",0,0,true,true,true,0,0,List.of(),List.of(),Map.of("agentRunId","run"),metadata);}
     @Test void modelDraftPublishesUnchangedWithoutAnotherModelReviewerOrMandatoryCharts(){
         var metadata=new LinkedHashMap<String,Object>();metadata.put("modelNativeReportDraft","# Findings\nThe model chooses the analysis.");
         var result=node().synthesizeFinal(request(metadata));
@@ -20,15 +20,17 @@ class FinalSynthesisNodeTest {
         assertThat(((Map<?,?>)metadata.get("analysisReportContract")).get("reportType")).isEqualTo("MODEL_REPORT");
         verifyNoInteractions(model);
     }
-    @Test void noDatasetRequestStillHasOneModelAuthoredReportAndNoDriverFallback(){
-        when(model.chat(any(String.class))).thenReturn("Model-authored response.");
-        var metadata=new LinkedHashMap<String,Object>();var result=node().synthesizeFinal(request(metadata));
-        assertThat(result.content()).isEqualTo("Model-authored response.");assertThat(metadata).containsEntry("modelNativeHarnessActive",true);
-        verify(model,times(1)).chat(any(String.class));
+    @Test void noDatasetRequestCanPublishAnAlreadySubmittedReport(){
+        var metadata=new LinkedHashMap<String,Object>();
+        metadata.put("modelNativeReportDraft","Model-authored response.");
+        var result=node().synthesizeFinal(request(metadata));
+        assertThat(result.content()).isEqualTo("Model-authored response.");
+        assertThat(metadata).containsEntry("analysisReportBodyPreserved",true);
+        verifyNoInteractions(model);
     }
-    @Test void emptyModelResponseIsTechnicalFailureInsteadOfInventedReport(){
-        when(model.chat(any(String.class))).thenReturn("");
-        assertThatThrownBy(()->node().synthesizeFinal(request(new LinkedHashMap<>()))).isInstanceOf(IllegalStateException.class).hasMessageContaining("empty");
+    @Test void missingSubmittedReportRequiresClineSubmission(){
+        assertThatThrownBy(()->node().synthesizeFinal(request(new LinkedHashMap<>())))
+            .isInstanceOf(IllegalStateException.class).hasMessage("CLINE_REPORT_SUBMISSION_REQUIRED");
     }
     @Test void authorizationBoundaryStopsPublicationAndDoesNotInvokeModel(){
         var metadata=new LinkedHashMap<String,Object>();metadata.put("confirmationRequired",true);metadata.put("modelNativeReportDraft","Saved report");
@@ -37,7 +39,7 @@ class FinalSynthesisNodeTest {
     @Test void sourceFailureIsObservableWithoutSuppressingModelAnalysis(){
         var metadata=new LinkedHashMap<String,Object>();metadata.put("modelNativeReportDraft","Analysis of available records.");
         var original=request(metadata);
-        var partial=new FinalSynthesisNode.FinalModelSynthesisRequest(model,original.prompt(),"completed","run",1,1,0,10,10,false,false,false,1,0,List.of(),List.of(),original.runtimeAttributes(),metadata);
+        var partial=new FinalSynthesisNode.FinalModelSynthesisRequest("completed","run",10,10,false,false,false,1,0,List.of(),List.of(),original.runtimeAttributes(),metadata);
         assertThat(node().synthesizeFinal(partial).content()).isEqualTo("Analysis of available records.");
         assertThat(metadata).containsEntry("analysisGraphStatus","COMPLETED_WITH_LIMITATIONS");verifyNoInteractions(model);
     }
@@ -64,18 +66,22 @@ class FinalSynthesisNodeTest {
     @Test void v2PublishesBoundVersionDespiteGapsAndPreservesPartialScope() {
         var metadata = v2Metadata("PUBLISH");
         metadata.put("modelEvidenceAssessmentAudit", Map.of("assessment", Map.of("evidenceStatus", "PARTIAL", "missingEvidence", List.of("chunk2"))));
-        var result = node().synthesizeFinal(request(metadata));
+        var partial = new FinalSynthesisNode.FinalModelSynthesisRequest("completed","run",1,1,false,true,false,
+            1,0,List.of(),List.of(),Map.of("agentRunId","run"),metadata);
+        var result = node().synthesizeFinal(partial);
         assertThat(result.content()).isEqualTo("Chosen report");
         assertThat(metadata).containsEntry("publicationState", "DELIVERED").containsEntry("analysisExecutionStatus", "PARTIALLY_COMPLETED");
         verifyNoInteractions(model);
     }
-    @Test void v2AuthorizationAndReportVersionStillBlockPublication() {
+    @Test void v2AuthorizationStillBlocksPublication() {
         var denied = v2Metadata("PUBLISH"); denied.put("confirmationRequired", true);
         assertThat(node().synthesizeFinal(request(denied)).generated()).isFalse();
         assertThat(denied).containsEntry("publicationState", "REJECTED");
         var fatal = v2Metadata("PUBLISH"); fatal.put("fatalExecutionBlocked", true);
         assertThat(node().synthesizeFinal(request(fatal)).generated()).isFalse();
         assertThat(fatal).containsEntry("publicationState", "REJECTED");
+    }
+    @Test void v2RejectsMismatchedReportVersion() {
         var changed = v2Metadata("PUBLISH"); changed.put("modelNativeReportDraft", "Changed report");
         assertThatThrownBy(() -> node().synthesizeFinal(request(changed))).isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("version binding");

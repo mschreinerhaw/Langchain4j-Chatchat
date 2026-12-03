@@ -7,12 +7,10 @@ import com.chatchat.agents.orchestration.analysis.model.AnalysisSummaryResult;
 
 import com.chatchat.agents.orchestration.AgentOrchestrator;
 
-import com.chatchat.agents.orchestration.answer.AnswerDecisionEngine;
 import com.chatchat.agents.orchestration.evidence.EvidenceTrustEvaluator;
 import com.chatchat.agents.orchestration.evidence.RecoveredBatchEvidenceBridge;
 
 import com.chatchat.agents.runtime.config.AgentRuntimeProperties;
-import com.chatchat.agents.runtime.context.AgentRoleAnalysisContext;
 
 import com.chatchat.agents.assessment.EvidenceAugmentationPolicy;
 import com.chatchat.agents.runtime.tool.ToolRuntimeService;
@@ -40,9 +38,6 @@ import com.chatchat.agents.runtime.plan.InterpretationPlan;
 import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.agents.tool.DefaultToolRegistry;
 import com.chatchat.common.config.ModelsConfig;
-import com.chatchat.common.runtime.summary.spi.ModelSummaryDispatcher;
-import com.chatchat.common.runtime.summary.spi.ModelSummaryProgressListener;
-import com.chatchat.common.runtime.summary.spi.ModelSummaryWorker;
 import com.chatchat.common.interaction.InteractionToolTrace;
 import com.chatchat.common.tool.ToolMetadata;
 import com.chatchat.common.tool.ToolInput;
@@ -63,8 +58,6 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -242,45 +235,6 @@ class AgentOrchestratorTest {
             verify(model, org.mockito.Mockito.times(1)).chat(anyString());
             assertThat(store.find(result.runId()).orElseThrow().status()).isEqualTo(AgentRunStatus.FAILED);
         }
-    }
-
-    @Test
-    void runScopedRoleContextReachesDagControlAndTemplateSelectionPrompts() {
-        Map<String, Object> attributes = new LinkedHashMap<>(Map.of(
-            AgentRoleAnalysisContext.RUNTIME_ATTRIBUTE,
-            AgentRoleAnalysisContext.create("Operations analyst", "Prioritize service reliability",
-                List.of("Incident review"), List.of("reliability"))));
-        AgentRoleAnalysisContext.pinToRuntime(attributes, "run-role", "agent-role");
-        InterpretationPlanRuntime.DagDecisionRequest dagRequest =
-            new InterpretationPlanRuntime.DagDecisionRequest(
-                null, Set.of(1), Map.of(), List.of(), Set.of(), 1,
-                InterpretationExecutionProtocol.VERSION, "trace", "");
-        InterpretationPlanRuntime.StepExecution execution =
-            new InterpretationPlanRuntime.StepExecution(
-                1, "mcp_tool", "mcp_chatchat_mcp_server_server_capability_query", true,
-                Map.of("templates", List.of()), null, null, null, 1L);
-        InterpretationPlanRuntime.StepReviewRequest reviewRequest =
-            new InterpretationPlanRuntime.StepReviewRequest(
-                null, null, execution, Map.of(), 1, 1, "run-role");
-        AgentOrchestrator orchestrator = newTemplateDiscoveryOrchestrator(mock(ChatModel.class));
-
-        String dagPrompt = orchestrator.buildInterpretationPlanDagDecisionPrompt(
-            "review reliability", null, dagRequest, attributes);
-        String templatePrompt = orchestrator.buildToolResultReviewPrompt(
-            "review reliability", null, reviewRequest, attributes);
-
-        assertThat(dagPrompt).contains(
-            "DAG_EXECUTION_AND_SEMANTIC_ARBITRATION", "Prioritize service reliability", "run-role");
-        assertThat(templatePrompt).contains(
-            "TOOL_RESULT_REVIEW_AND_TEMPLATE_SELECTION", "Prioritize service reliability", "run-role",
-            "literal current-turn user query as the immutable coverage contract",
-            "decompose every explicit user-requested subject and analysis facet",
-            "Selection completeness is semantic coverage, not a fixed template count",
-            "Optimize for answer quality and evidence breadth, not the fewest calls",
-            "overlapping descriptions do not prove redundancy",
-            "Cross-asset relationship rule",
-            "shared canonical mapping",
-            "shared environment");
     }
 
     @Test
@@ -921,60 +875,6 @@ class AgentOrchestratorTest {
     }
 
     @Test
-    void finalSynthesisPromptSummarizesAllExecutedPlanAttempts() {
-        InterpretationPlanRuntime.ExecutionResult first = attemptResult(
-            "result_unsatisfied", false, "first evidence", "first result was incomplete");
-        InterpretationPlanRuntime.ExecutionResult second = attemptResult(
-            "result_unsatisfied", false, "second evidence", "second result was incomplete");
-        InterpretationPlanRuntime.ExecutionResult third = attemptResult(
-            "success", true, "third evidence", null);
-
-        String prompt = newOrchestrator(mock(ChatModel.class)).buildInterpretationPlanSummaryPrompt(
-            "summarize the evidence",
-            null,
-            third,
-            List.of(first, second, third),
-            List.of(),
-            List.of()
-        );
-
-        assertThat(prompt)
-            .contains("Executed plan attempts (3)")
-            .contains("Authoritative Summary Evidence Ledger (runtime-generated)")
-            .contains("EXECUTED_RESULT")
-            .contains("Attempt 1: status=result_unsatisfied, success=false")
-            .contains("Attempt 2: status=result_unsatisfied, success=false")
-            .contains("Attempt 3: status=success, success=true")
-            .contains("first evidence", "second evidence", "third evidence")
-            .contains("reconcile and summarize evidence from all attempts")
-            .contains("MUST NOT produce a refusal or an empty answer")
-            .contains("Do not present illustrative, manual, or 'typical' SQL/commands as executed, authorized, retrieved, or factual tool output")
-            .contains("If the user explicitly asks to generate a SQL/DDL/command draft")
-            .contains("clearly labeled non-executed draft for human review")
-            .contains("Distinguish BLOCKED before invocation")
-            .contains("Do not make the tool evidence list, document heading path, execution trace, or JSON field names the body of the answer")
-            .contains("Primary answer contract (outcome-first)")
-            .contains("Do not begin with asset discovery, template counts, tool calls, plan attempts, or execution chronology")
-            .contains("Data analysis is the deliverable; evidence plumbing is not")
-            .contains("HTTP success, endpoint availability, query completion, row counts, and coverage percentages are operational metadata, not analytical findings")
-            .contains("do not create sections for evidence chains, API endpoints, tool calls, execution facts")
-            .contains("If returned values exist, analyze them now")
-            .contains("Treat commandContext as the authoritative description and execution-lineage map")
-            .contains("Follow the reference to the canonical data object and summarize that object once")
-            .contains("write the user-facing answer by finding or requested dimension rather than by execution order")
-            .doesNotContain("Summarize what was done step by step, then provide the final answer")
-            .contains("deduplicate repeated headings")
-            .contains("Do not claim that enterprise standards, terms, dictionaries, or other governed metadata do not exist")
-            .contains("state its evidence-backed rejection reason")
-            .contains("Do not imply that a service was unavailable")
-            .contains("evidenceCoverage is descriptive only")
-            .contains("never pre-decides whether a table or design conforms")
-            .contains("Do not turn the final answer into a tool trace")
-            .contains("clearly labeled possible business interpretation")
-            .contains("Never present toolName as displayName");
-    }
-
-    @Test
     void evidenceChainCanExtendPositiveRewriteEstimateWithinRuntimeCeiling() {
         AgentOrchestrator orchestrator = newOrchestrator(mock(ChatModel.class));
         EvidenceAugmentationPolicy.Outcome retrieveMore = new EvidenceAugmentationPolicy.Outcome(
@@ -1206,167 +1106,6 @@ class AgentOrchestratorTest {
             .contains("required customer parameter is not declared")
             .contains("compatible-template")
             .contains("Selected from evidence-reviewed candidates");
-    }
-
-    @Test
-    void finalSynthesisKeepsLateEnterpriseMetadataObservation() {
-        InterpretationPlanRuntime.ExecutionResult failedAttempt = attemptResult(
-            "result_unsatisfied", false, "earlier SQL metadata was incomplete", "missing columns");
-        String lateEvidence = "Mandatory workflow execution "
-            + "{\"schemaVersion\":\"enterprise_metadata_model_context.v1\","
-            + "\"coverage\":{\"inputFieldCount\":12,\"processedFieldCount\":12,"
-            + "\"allFieldsProcessed\":true}}";
-
-        String prompt = newOrchestrator(mock(ChatModel.class)).buildInterpretationPlanSummaryPrompt(
-            "补全目标表字段注释",
-            null,
-            failedAttempt,
-            List.of(failedAttempt),
-            List.of(lateEvidence),
-            List.of()
-        );
-
-        assertThat(prompt)
-            .contains(lateEvidence)
-            .contains("Mandatory workflow observations are executed after the listed plan attempts")
-            .contains("resolves earlier missing_evidence claims");
-    }
-
-    @Test
-    void dagDecisionPromptSnapshotCompactsLargeEnterpriseMetadataPayload() throws Exception {
-        List<Map<String, Object>> fieldMatches = new ArrayList<>();
-        for (int index = 0; index < 86; index++) {
-            fieldMatches.add(Map.of(
-                "input", Map.of("fieldName", "field_" + index),
-                "standardFields", List.of(Map.of("raw", "raw-provider-payload-".repeat(1_000))),
-                "termRoots", List.of(),
-                "dictionaries", List.of()
-            ));
-        }
-        Map<String, Object> output = new LinkedHashMap<>();
-        output.put("schemaVersion", "enterprise_metadata_field_discovery.v1");
-        output.put("success", true);
-        output.put("sourceSchema", Map.of("fieldCount", 86, "fields", List.of()));
-        output.put("fieldMatches", fieldMatches);
-        output.put("evidenceObjects", List.of("evidence"));
-
-        Object snapshot = newOrchestrator(mock(ChatModel.class)).dagDecisionPromptOutputSnapshot(
-            "mcp_chatchat_mcp_server_enterprise_metadata_search",
-            output
-        );
-        String serialized = new ObjectMapper().writeValueAsString(snapshot);
-
-        assertThat(serialized)
-            .hasSizeLessThan(10_000)
-            .contains("\"sourceFieldCount\":86", "\"matchedFieldCount\":86")
-            .doesNotContain("raw-provider-payload");
-    }
-
-    @Test
-    void finalSynthesisDoesNotRepeatRawStepOutputFromStoredObservationMetadata() {
-        InterpretationPlanRuntime.ExecutionResult result = attemptResult(
-            "success", true, "usable projected evidence", null);
-        String rawMarker = "raw-step-output-must-not-be-repeated";
-        AgentObservation storedObservation = AgentObservation.builder()
-            .type("tool")
-            .source("enterprise_metadata_search")
-            .content("Enterprise metadata step completed.")
-            .metadata(Map.of(
-                "workflow", "interpretation_plan",
-                "toolName", "enterprise_metadata_search",
-                "stepOutput", Map.of("raw", rawMarker.repeat(20_000))
-            ))
-            .build();
-
-        String prompt = newOrchestrator(mock(ChatModel.class)).buildInterpretationPlanSummaryPrompt(
-            "设计客户信息表",
-            null,
-            result,
-            List.of(result),
-            List.of(),
-            List.of(storedObservation)
-        );
-
-        assertThat(prompt)
-            .contains("usable projected evidence")
-            .contains("stepOutputLocation")
-            .doesNotContain(rawMarker)
-            .hasSizeLessThan(100_000);
-    }
-
-    @Test
-    void compressedFinalSynthesisRetainsConcreteBusinessValuesFromEveryBatchChild() {
-        List<ToolCallResult> childResults = new ArrayList<>();
-        for (int index = 1; index <= 5; index++) {
-            childResults.add(new ToolCallResult(
-                "query-" + index,
-                "api_template_execute",
-                "customer-template-" + index,
-                "asset-1",
-                "SUCCESS",
-                20L,
-                "evidence-" + index,
-                Map.of(
-                    "schemaVersion", "tool_execution_result.v1",
-                    "target", Map.of("name", "customer-analysis-" + index),
-                    "data", Map.of(
-                        "statusCode", 200,
-                        "body", Map.of(
-                            "records", List.of(Map.of(
-                                "CUSTOMER_ID", "070200046604",
-                                "BUSINESS_MARKER", "returned-value-" + index,
-                                "AMOUNT", index * 100
-                            )),
-                            "rawBody", "unbounded-raw-body-" + "x".repeat(10_000)
-                        )
-                    )
-                ),
-                Map.of()
-            ));
-        }
-        ToolCallBatchResult batch = new ToolCallBatchResult(
-            "reviewed-template-step-3",
-            "SEQUENTIAL",
-            "start",
-            "end",
-            "SUCCESS",
-            new ToolCallBatchResult.Summary(5, 5, 0, 0, 0, 5),
-            childResults
-        );
-        InterpretationPlanRuntime.StepExecution step = new InterpretationPlanRuntime.StepExecution(
-            3,
-            "mcp_tool",
-            "mcp_chatchat_mcp_server_api_template_execute",
-            true,
-            batch,
-            null,
-            null,
-            null,
-            100L,
-            Map.of("batchExecution", true)
-        );
-        InterpretationPlanRuntime.ExecutionResult result = new InterpretationPlanRuntime.ExecutionResult(
-            "success", true, false, null, null, List.of(step), Map.of(), 100L
-        );
-
-        String prompt = newOrchestrator(mock(ChatModel.class)).buildInterpretationPlanSummaryPrompt(
-            "summarize customer transactions, assets, and profit and loss",
-            null,
-            result,
-            List.of(result),
-            List.of("force-compression-" + "z".repeat(100_000)),
-            List.of()
-        );
-
-        assertThat(prompt)
-            .contains("enabled=true")
-            .contains("batch_execution_evidence.v1")
-            .contains("commandDescription", "BATCH_MEMBER_OF")
-            .contains("070200046604")
-            .contains("returned-value-1", "returned-value-2", "returned-value-3",
-                "returned-value-4", "returned-value-5")
-            .contains("\"rows\"")
-            .doesNotContain("numericProfiles", "ToolCallBatchResult[", "unbounded-raw-body");
     }
 
     @Test
@@ -2097,8 +1836,6 @@ class AgentOrchestratorTest {
         AgentOrchestrator.RecordCoverageBundle coverage = newOrchestrator(model)
             .buildRecordCoverageBundle(model, "analyze returned process evidence", result,
                 Map.of(), metadata, () -> false);
-        String summaryPrompt = newOrchestrator(model).buildInterpretationPlanSummaryPrompt(
-            "analyze returned process evidence", null, result, List.of(result), List.of(), List.of());
         String guardedAnswer = newOrchestrator(model).ensureCompleteRecordCoveragePresented(
             "The complete list is unavailable; read the external document.", coverage, metadata);
 
@@ -2108,9 +1845,6 @@ class AgentOrchestratorTest {
         assertThat(coverage.sourceContentComplete()).isFalse();
         assertThat(coverage.promptEvidence())
             .contains("externalized-preview", "324493", "inceptor-executor");
-        assertThat(summaryPrompt)
-            .contains("PARTIAL_PREVIEW")
-            .contains("absence from a preview never proves absence in the target");
         assertThat(guardedAnswer)
             .contains("已返回数据", "324493", "inceptor-executor",
                 "仅基于已返回的预览数据")
@@ -2439,42 +2173,6 @@ class AgentOrchestratorTest {
             .contains("succeededStepIds=[3]")
             .contains("failedStepIds=[]")
             .contains("partialEvidenceStepIds=[3]");
-        assertThat(orchestrator.buildInterpretationPlanDagDecisionPrompt("query", null, request))
-            .contains("outputTruncated=true")
-            .contains("none of these means the tool call failed")
-            .contains("Never require an indexed child")
-            .contains("Never call a successful truncated result a failed step");
-    }
-
-    @Test
-    void dagDecisionUsesItsOwnBoundedEvidenceBudget() {
-        String repeatedPayload = "enterprise-evidence-".repeat(8_000);
-        String oversizedSystemPrompt = "DAG_SYSTEM_SENTINEL-".repeat(8_000);
-        InterpretationPlanRuntime.StepExecution evidenceStep =
-            new InterpretationPlanRuntime.StepExecution(
-                1, "mcp_tool", "generic_metadata_search", true,
-                Map.of(
-                    "count", 1,
-                    "results", List.of(Map.of("name", "candidate", "details", repeatedPayload))
-                ),
-                null, null, null, 5L,
-                Map.of("partialEvidence", true, "evidenceSufficiency", "INSUFFICIENT")
-            );
-        InterpretationPlanRuntime.DagDecisionRequest request =
-            new InterpretationPlanRuntime.DagDecisionRequest(
-                null, Set.of(2), Map.of(1, evidenceStep), List.of(evidenceStep), Set.of(1),
-                2, InterpretationExecutionProtocol.VERSION, "trace", ""
-            );
-
-        String prompt = newOrchestrator(mock(ChatModel.class))
-            .buildInterpretationPlanDagDecisionPrompt("review evidence", oversizedSystemPrompt, request);
-
-        assertThat(prompt)
-            .contains("context_compression: {", "enabled=true")
-            .contains("_BOUNDED")
-            .doesNotContain(repeatedPayload)
-            .doesNotContain("DAG_SYSTEM_SENTINEL")
-            .hasSizeLessThan(50_000);
     }
 
     @Test
@@ -2737,55 +2435,6 @@ class AgentOrchestratorTest {
         assertThat(result).isNotNull();
         assertThat(result.answer()).contains("Missing tools: [document_search]");
         assertThat(metadata).containsEntry("interpretationPlanWorkflowBlocked", true);
-    }
-
-    @Test
-    void finalSynthesisPromptIncludesRuntimeDiagnosticCoverageContract() {
-        DiagnosticRun diagnosticRun = new DiagnosticRun(
-            "environment_health_check",
-            "mixed",
-            List.of(
-                new DiagnosticRun.CheckResult(
-                    "database_availability", "instance_status", "availability", true, 1,
-                    List.of(1), "completed", null, List.of("iteration:1:step:1:tool:database_status_query"),
-                    100.0, 0.95
-                ),
-                new DiagnosticRun.CheckResult(
-                    "session_pressure", "session_overview", "performance", true, 2,
-                    List.of(), "missing", "execution_budget_exhausted", List.of(), null, null
-                )
-            ),
-            new DiagnosticRun.Coverage(2, 1, 0, 1, 0.5),
-            new DiagnosticRun.Assessment(
-                Map.of(
-                    "availability", new DiagnosticRun.DimensionAssessment(100.0, 0.95, 1, 1, "ASSESSED"),
-                    "performance", new DiagnosticRun.DimensionAssessment(null, null, 1, 0, "NOT_ASSESSED")
-                ),
-                null,
-                0.95,
-                "INSUFFICIENT_EVIDENCE"
-            )
-        );
-        InterpretationPlanRuntime.ExecutionResult result = new InterpretationPlanRuntime.ExecutionResult(
-            "completed",
-            true,
-            false,
-            null,
-            "partial",
-            List.of(),
-            Map.of("diagnosticRun", diagnosticRun),
-            1L
-        );
-
-        String prompt = newOrchestrator(mock(ChatModel.class)).buildInterpretationPlanSummaryPrompt(
-            "analyze environment health", null, result, List.of(), List.of()
-        );
-
-        assertThat(prompt)
-            .contains("diagnosticRun (runtime-calculated coverage")
-            .contains("database_availability", "session_pressure")
-            .contains("execution_budget_exhausted", "INSUFFICIENT_EVIDENCE")
-            .contains("Never convert tool success");
     }
 
     @Test
@@ -3258,45 +2907,6 @@ class AgentOrchestratorTest {
     }
 
     @Test
-    void finalSynthesisPromptIncludesCompleteDynamicSqlLongCell() {
-        String status = "BACKGROUND THREAD\n"
-            + "x".repeat(5_000)
-            + "\nTRANSACTIONS\ntransaction details"
-            + "\nFILE I/O\nio details"
-            + "\nBUFFER POOL AND MEMORY\nbuffer details";
-        Map<String, Object> output = new LinkedHashMap<>();
-        output.put("schemaVersion", "tool_execution_result.v1");
-        output.put("kind", "sql_query");
-        output.put("dataSchema", "sql_result.v1");
-        output.put("success", true);
-        output.put("status", "success");
-        output.put("operation", Map.of("type", "sql.query", "statement", "SHOW ENGINE INNODB STATUS"));
-        output.put("data", Map.of(
-            "rowCount", 1,
-            "possiblyTruncated", false,
-            "columns", List.of("Type", "Name", "Status"),
-            "rows", List.of(Map.of("Type", "InnoDB", "Name", "", "Status", status))
-        ));
-        InterpretationPlanRuntime.StepExecution step = new InterpretationPlanRuntime.StepExecution(
-            1, "mcp_tool", "db_query_mysql_248_test_db", true, output, null, null, null, 10L
-        );
-        InterpretationPlanRuntime.ExecutionResult result = new InterpretationPlanRuntime.ExecutionResult(
-            "success", true, false, null, null, List.of(step), Map.of(), 10L
-        );
-
-        String prompt = newOrchestrator(mock(ChatModel.class)).buildInterpretationPlanSummaryPrompt(
-            "分析数据库状态", null, result, List.of(), List.of()
-        );
-
-        assertThat(prompt)
-            .contains("authoritativeToolResultEvidence")
-            .contains("x".repeat(5_000))
-            .contains("TRANSACTIONS", "FILE I/O", "BUFFER POOL AND MEMORY")
-            .contains("promptPreviewTruncated=false")
-            .doesNotContain("SHOW ENGINE INNODB STATUS");
-    }
-
-    @Test
     void finalSynthesisRemovesExternalDocumentReferencesAbsentFromCurrentTurnEvidence() {
         AgentOrchestrator orchestrator = newOrchestrator(mock(ChatModel.class));
         String currentDocumentId = "tool-output:tenant:current-run:call-1:abc123";
@@ -3336,260 +2946,6 @@ class AgentOrchestratorTest {
         assertThat(metadata)
             .containsEntry("currentTurnDocumentReferenceGuardApplied", true)
             .containsEntry("unsupportedCurrentTurnDocumentReferencesRemoved", 1);
-    }
-
-    @Test
-    void finalSynthesisCompressesOversizedCumulativeEvidence() {
-        String repeatedPayload = "provider-noise-".repeat(12_000);
-        Map<String, Object> output = Map.of(
-            "success", true,
-            "status", "completed_with_partial_evidence",
-            "records", List.of(Map.of("payload", repeatedPayload))
-        );
-        InterpretationPlanRuntime.StepExecution step = new InterpretationPlanRuntime.StepExecution(
-            1, "mcp_tool", "future_dynamic_tool", true, output,
-            null, null, null, 10L
-        );
-        InterpretationPlanRuntime.ExecutionResult result =
-            new InterpretationPlanRuntime.ExecutionResult(
-                "completed_with_partial_evidence", true, false, null, null,
-                List.of(step), Map.of(), 10L
-            );
-
-        String prompt = newOrchestrator(mock(ChatModel.class)).buildInterpretationPlanSummaryPrompt(
-            "analyze the available evidence", null, result, List.of(), List.of()
-        );
-
-        assertThat(prompt)
-            .contains("context_compression:", "enabled=true")
-            .contains("compressedEvidence (runtime semantic projection)")
-            .contains("completed_with_partial_evidence")
-            .doesNotContain(repeatedPayload)
-            .hasSizeLessThan(100_000);
-    }
-
-    @Test
-    void answerReviewerReceivesDynamicExecutedValuesInsteadOfLedgerIndexOnly() {
-        Map<String, Object> output = Map.of(
-            "schemaVersion", "python_analysis_bridge_result.v1",
-            "success", true,
-            "status", "SUCCEEDED",
-            "stdout", """
-                {"status":"SUCCESS","result":{"total_lines":111,"total_error_count":7,
-                "statistics":{"exceptions":{"SparkCausedRetryException":1}},
-                "time_context":{"first":"2026-08-20 06:37:57.414","last":"2026-08-20 06:53:03.557"}}}
-                """
-        );
-        InterpretationPlanRuntime.StepExecution step = new InterpretationPlanRuntime.StepExecution(
-            2, "mcp_tool", "mcp_chatchat_mcp_server_python_template_execute", true,
-            output, null, null, null, 10L
-        );
-        InterpretationPlanRuntime.ExecutionResult result =
-            new InterpretationPlanRuntime.ExecutionResult(
-                "success", true, false, null, null, List.of(step), Map.of(), 10L
-            );
-        AgentOrchestrator orchestrator = newOrchestrator(mock(ChatModel.class));
-
-        String prompt = orchestrator.buildInterpretationPlanSummaryPrompt(
-            "analyze log", null, result, List.of(), List.of()
-        );
-        String reviewerEvidence = orchestrator.interpretationPlanReviewEvidenceContext(prompt);
-
-        assertThat(reviewerEvidence)
-            .contains("Authoritative Summary Evidence Ledger")
-            .contains("Executed plan attempts")
-            .contains("total_lines", "111", "total_error_count", "7")
-            .contains("SparkCausedRetryException")
-            .contains("2026-08-20 06:37:57.414", "2026-08-20 06:53:03.557")
-            .doesNotContain("Stored RunStore/RocksDB observations");
-    }
-
-    @Test
-    void answerReviewerReceivesRecordGroundedAnalysisAppendedAfterSummaryPrompt() {
-        AgentOrchestrator orchestrator = newOrchestrator(mock(ChatModel.class));
-        String prompt = """
-            Authoritative Summary Evidence Ledger (runtime-generated):
-            [{"executionState":"EXECUTED_RESULT","returnedEvidence":{"rowCount":101}}]
-
-            Executed plan attempts (1):
-            - evidenceId=iteration:1:step:2:tool:sql_query_execute
-
-            Stored RunStore/RocksDB observations:
-            - compact observation
-
-            Return only the final user-facing Markdown answer, no JSON.
-
-            Complete returned-record evidence (record_grounded_analysis.v1). Every range below is processed evidence.
-            - dataset final synthesis: financingBuyCny=104349775344, financingRepaymentCny=105570122417
-            Coverage: returnedRecordCount=101, processedRecordCount=101, complete=true.
-            """;
-
-        String reviewerEvidence = orchestrator.interpretationPlanReviewEvidenceContext(prompt);
-
-        assertThat(reviewerEvidence)
-            .contains("Authoritative Summary Evidence Ledger")
-            .contains("Executed plan attempts")
-            .contains("Reviewer returned-record evidence")
-            .contains("financingBuyCny=104349775344")
-            .contains("financingRepaymentCny=105570122417")
-            .contains("processedRecordCount=101")
-            .doesNotContain("compact observation");
-    }
-
-    @Test
-    void answerReviewerReceivesCompactGovernedTemplateEvidence() {
-        String prompt = "preamble\nGoverned dataset analysis and coverage contract:\n"
-            + "orders: returned buy, sell and cancellation records\n"
-            + "Return only the final user-facing Markdown answer, no JSON.";
-
-        String evidence = newOrchestrator(mock(ChatModel.class))
-            .interpretationPlanReviewEvidenceContext(prompt);
-
-        assertThat(evidence)
-            .startsWith("Governed dataset analysis and coverage contract:")
-            .contains("returned buy, sell and cancellation records");
-    }
-
-    @Test
-    void enterpriseMetadataReviewerUsesFormattedEvidenceForEveryFieldInsteadOfRawPreview() throws Exception {
-        List<Map<String, Object>> sourceFields = new ArrayList<>();
-        List<Map<String, Object>> fieldMatches = new ArrayList<>();
-        for (int index = 1; index <= 12; index++) {
-            Map<String, Object> source = Map.of(
-                "fieldName", "field_" + index,
-                "fieldCnName", "字段" + index,
-                "description", "字段注释" + index
-            );
-            sourceFields.add(source);
-            fieldMatches.add(Map.of(
-                "fieldRef", "field-" + index,
-                "input", source,
-                "standardFields", List.of(Map.of(
-                    "name", "标准字段" + index,
-                    "technicalName", "STD_FIELD_" + index,
-                    "metadata", Map.of(
-                        "description", "标准注释" + index,
-                        "rawInternalPayload", "x".repeat(2_000)
-                    )
-                )),
-                "termRoots", List.of(),
-                "dictionaries", List.of()
-            ));
-        }
-        Map<String, Object> output = new LinkedHashMap<>();
-        output.put("schemaVersion", "enterprise_metadata_field_discovery.v1");
-        output.put("success", true);
-        output.put("sourceSchema", Map.of(
-            "table", "gdp_ads.target_table",
-            "fieldCount", 12,
-            "fields", sourceFields
-        ));
-        output.put("fieldMatches", fieldMatches);
-        output.put("coverage", Map.of(
-            "inputFieldCount", 12,
-            "processedFieldCount", 12,
-            "allFieldsProcessed", true
-        ));
-        output.put("providerExchange", Map.of("raw", "z".repeat(30_000)));
-        InterpretationPlanRuntime.StepExecution execution =
-            new InterpretationPlanRuntime.StepExecution(
-                1,
-                "mcp_tool",
-                "mcp_chatchat_mcp_server_enterprise_metadata_search",
-                true,
-                output,
-                null,
-                null,
-                null,
-                10L
-            );
-        InterpretationPlanRuntime.StepReviewRequest request =
-            new InterpretationPlanRuntime.StepReviewRequest(
-                null, null, execution, Map.of(), 1, 1);
-        AgentOrchestrator orchestrator = newOrchestrator(mock(ChatModel.class));
-        Method method = AgentOrchestrator.class.getDeclaredMethod(
-            "buildToolResultReviewPrompt",
-            String.class,
-            String.class,
-            InterpretationPlanRuntime.StepReviewRequest.class
-        );
-        method.setAccessible(true);
-
-        String prompt = (String) method.invoke(
-            orchestrator, "补全字段注释", "REVIEW_SYSTEM_SENTINEL-".repeat(8_000), request);
-
-        assertThat(prompt)
-            .contains("Authoritative tool result evidence")
-            .contains("evidenceCoverage as a description of returned standard-reference data")
-            .contains("do not manufacture unsupported/missing claim lists")
-            .contains("A revised query cannot expand a tool's declared capability")
-            .contains("scope_basis")
-            .contains("capability_basis")
-            .contains("expected_evidence_types")
-            .contains("A broad category phrase in the user query is not permission")
-            .contains("Do not reinterpret a generic request for enterprise standards")
-            .contains("relaxes the blocking exact filter")
-            .contains("Never propose a downstream binding such as tables[0]")
-            .contains("A single generic shared token is insufficient")
-            .contains("full declared capability and dimension meaning")
-            .contains("\"englishName\":\"field_1\"")
-            .contains("\"englishName\":\"field_12\"")
-            .contains("\"englishName\":\"STD_FIELD_12\"")
-            .contains("\"inputFieldCount\":12")
-            .contains("\"processedFieldCount\":12")
-            .contains("Prompt preview truncated: false")
-            .doesNotContain("REVIEW_SYSTEM_SENTINEL")
-            .doesNotContain("Tool output preview, shortened only")
-            .doesNotContain("rawInternalPayload")
-            .doesNotContain("z".repeat(100));
-    }
-
-    @Test
-    void genericToolResultTailReachesReviewerAndFinalSynthesisWithoutRuntimeTruncation() throws Exception {
-        String longResult = "result-head\n" + "x".repeat(20_000) + "\ncritical-tail-evidence";
-        Map<String, Object> output = Map.of(
-            "success", true,
-            "records", List.of(Map.of("payload", longResult))
-        );
-        InterpretationPlanRuntime.StepExecution execution =
-            new InterpretationPlanRuntime.StepExecution(
-                1, "mcp_tool", "future_dynamic_tool", true,
-                output, null, null, null, 10L
-            );
-        InterpretationPlanRuntime.StepReviewRequest reviewRequest =
-            new InterpretationPlanRuntime.StepReviewRequest(
-                null, null, execution, Map.of(), 1, 1);
-        AgentOrchestrator orchestrator = newOrchestrator(mock(ChatModel.class));
-        Method reviewMethod = AgentOrchestrator.class.getDeclaredMethod(
-            "buildToolResultReviewPrompt",
-            String.class,
-            String.class,
-            InterpretationPlanRuntime.StepReviewRequest.class
-        );
-        reviewMethod.setAccessible(true);
-
-        String reviewPrompt = (String) reviewMethod.invoke(
-            orchestrator, "分析完整结果", null, reviewRequest);
-        String reviewWithCurrentInCompleted = (String) reviewMethod.invoke(
-            orchestrator, "分析完整结果", null,
-            new InterpretationPlanRuntime.StepReviewRequest(null, null, execution, Map.of(1, execution), 1, 1));
-        assertThat(reviewWithCurrentInCompleted).isEqualTo(reviewPrompt);
-        InterpretationPlanRuntime.ExecutionResult result =
-            new InterpretationPlanRuntime.ExecutionResult(
-                "success", true, false, null, null,
-                List.of(execution), Map.of(), 10L
-            );
-        String summaryPrompt = orchestrator.buildInterpretationPlanSummaryPrompt(
-            "分析完整结果", null, result, List.of(), List.of()
-        );
-
-        assertThat(reviewPrompt)
-            .contains("result-head", "x".repeat(20_000), "critical-tail-evidence")
-            .contains("Runtime truncation applied: false")
-            .doesNotContain("shortened only for reviewer context");
-        assertThat(summaryPrompt)
-            .contains("result-head", "x".repeat(20_000), "critical-tail-evidence")
-            .contains("toolResult (complete Runtime input)");
     }
 
     @Test
@@ -3673,64 +3029,6 @@ class AgentOrchestratorTest {
         assertThat(observations)
             .anyMatch(value -> value.contains("will synthesize a limited report")
                 && value.contains("[4]"));
-    }
-
-    @Test
-    void templateReviewPreservesEveryCandidateIdentityWithoutSendingExecutorPayloads() throws Exception {
-        List<Map<String, Object>> templates = new ArrayList<>();
-        for (int index = 1; index <= 5; index++) {
-            templates.add(Map.of(
-                "templateId", "template-" + index,
-                "name", "Candidate " + index,
-                "description", "Business capability " + index,
-                "capabilitySpec", Map.of("metrics", List.of("metric-" + index)),
-                "outputSchema", Map.of("fields", List.of("field-" + index)),
-                "templateConfig", Map.of("executorPayload", ("secret-" + index + "-").repeat(4_000)),
-                "invocationExample", Map.of("transport", "raw-transport-".repeat(4_000))
-            ));
-        }
-        InterpretationPlanRuntime.StepExecution execution =
-            new InterpretationPlanRuntime.StepExecution(
-                1, "mcp_tool", "mcp_chatchat_mcp_server_server_capability_query", true,
-                Map.of("candidateCount", 5, "templates", templates),
-                null, null, null, 10L
-            );
-        InterpretationPlanRuntime.StepReviewRequest request =
-            new InterpretationPlanRuntime.StepReviewRequest(
-                null, null, execution, Map.of(), 1, 1);
-        AgentOrchestrator orchestrator = newOrchestrator(mock(ChatModel.class));
-        Method method = AgentOrchestrator.class.getDeclaredMethod(
-            "buildToolResultReviewPrompt",
-            String.class,
-            String.class,
-            InterpretationPlanRuntime.StepReviewRequest.class
-        );
-        method.setAccessible(true);
-
-        String prompt = (String) method.invoke(orchestrator, "select business templates", null, request);
-
-        assertThat(prompt)
-            .contains("candidate_selection_projection.v1")
-            .contains("template-1", "template-2", "template-3", "template-4", "template-5")
-            .contains("allCandidateIdentitiesPreserved")
-            .doesNotContain("executorPayload", "secret-1-", "raw-transport-")
-            .hasSizeLessThan(30_000);
-    }
-
-    @Test void codingAnalysisAssetProjectionPreservesIdentityAndSemanticMetadata() throws Exception {
-        var orchestrator=newOrchestrator(mock(ChatModel.class));
-        var method=AgentOrchestrationEngine.class.getDeclaredMethod("projectCandidate",Map.class,boolean.class);
-        method.setAccessible(true);
-        var projected=(Map<?,?>)method.invoke(orchestrator,Map.of(
-            "asset",Map.of("id","canonical-id","name","opaque-name","databaseType","oracle",
-                "businessGroup",Map.of("name","risk-control"),"description","x".repeat(6000)),
-            "analysisIdentity",Map.of("toolDescription","Production risk control database")),false);
-        assertThat(projected.get("asset")).isInstanceOf(Map.class);
-        var asset=(Map<?,?>)projected.get("asset");
-        assertThat(asset.get("id")).isEqualTo("canonical-id");
-        assertThat(asset.get("databaseType")).isEqualTo("oracle");
-        assertThat(asset.get("businessGroup")).isEqualTo(Map.of("name","risk-control"));
-        assertThat(projected.get("analysisIdentity").toString()).contains("Production risk control database");
     }
 
     @Test void codingDiscoveryUsesRequestBudgetInsteadOfOptionalReviewCap() {

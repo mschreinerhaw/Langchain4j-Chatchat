@@ -119,7 +119,10 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         summary.put("validationStatus",outcome.validationStatus());summary.put("lastSequence",outcome.lastEventSequence());summary.put("sourceRevision",outcome.revision());
         summary.put("source","DURABLE_CODING_JOURNAL");summary.put("lastError",outcome.reasonCode());
         var latest=jdbc.queryForList("select event_json from runtime_coding_event_view where view_id=? order by sequence desc limit 1",id);
-        summary.put("currentAction",latest.isEmpty()?outcome.summary():decode(latest.get(0).get("event_json")).get("summary"));
+        var latestEvent=latest.isEmpty()?Map.<String,Object>of():decode(latest.get(0).get("event_json"));
+        summary.put("currentAction",latestEvent.getOrDefault("summary",outcome.summary()));
+        if(!outcome.status().terminal()&&!Boolean.TRUE.equals(summary.get("stopPending"))&&latestEvent.containsKey("modelRecoveryState"))
+            summary.put("modelRecoveryState",latestEvent.get("modelRecoveryState"));
         int changed=jdbc.update("update runtime_coding_task_view set task_name=?,status=?,updated_at=?,revision=?,summary_json=? where id=? and revision<=?",
             name,outcome.status().name(),outcome.updatedAt().toEpochMilli(),outcome.revision(),encode(summary),id,outcome.revision());
         if(changed==0&&jdbc.queryForObject("select count(*) from runtime_coding_task_view where id=?",Integer.class,id)==0)
@@ -168,6 +171,11 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             case TASK_FINISHED->event.status()==CodingTaskOutcome.Status.COMPLETED?"TASK_COMPLETED":event.status()==CodingTaskOutcome.Status.CANCELLED?"TASK_CANCELLED":"TASK_FAILED";
             default->"OBSERVATION";}));
         result.put("status",event.status());result.put("summary",Objects.toString(payload.getOrDefault("summary",event.summary()),""));result.put("evidenceRefs",event.evidenceRefs());
+        if (Set.of("WAITING_MODEL","RECOVERING_MODEL").contains(String.valueOf(payload.get("stage"))))
+            result.put("modelRecoveryState",payload.get("stage"));
+        if("native.node.validation".equals(payload.get("nativeEventType")))
+            for(String field:List.of("attempt","contractVersion","validatorVersion","sha256","previousSha256","inventorySha256","codes","terminal","code"))
+                if(payload.containsKey(field))result.put(field,payload.get(field));
         for(String key:List.of("detailAssetId","nativeEvidenceRef","requestId","model","providerModel","usage","durationMs","exitCode","command","path","fileSha256","errorSummary","repairEvidence","source"))
             if(payload.containsKey(key)){Object value=payload.get(key);result.put(key,value instanceof String text&&text.length()>4096?text.substring(0,4096):value);}
         return Collections.unmodifiableMap(result);

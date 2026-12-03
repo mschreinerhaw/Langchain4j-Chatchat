@@ -302,6 +302,7 @@ def build(workspace, description_file, output, *, pdf_renderer=None):
     receipt = {"schemaVersion": "runtime-report-build-receipt.v1",
                "inputSnapshotVersion": report["inputSnapshotVersion"],
                "descriptionSha256": sha256(description).hexdigest(),
+               "entry": "report.html",
                "files": {name: sha256(content).hexdigest() for name, content in files.items()}}
     if report["schemaVersion"] == "runtime-bound-report.v1":
         used = {part["type"] for section in report["sections"] for part in section["components"]}

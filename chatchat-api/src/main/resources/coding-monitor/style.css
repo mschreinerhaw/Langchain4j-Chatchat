@@ -36,3 +36,4 @@
   margin: 8px 0;
 }
 #nodes-panel .facts dt { margin-bottom: 2px; }
+#overview>.danger+details{margin-top:12px}

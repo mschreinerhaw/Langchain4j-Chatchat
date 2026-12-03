@@ -24,6 +24,7 @@ public record PlannerEnvelopeDto(
         if (root == null || !root.isObject()) {
             throw new IllegalArgumentException("Planner response must be a JSON object");
         }
+        if (root.has("tool_calls")) return new PlannerEnvelopeDto(null, null, root);
         PlannerEnvelopeDto decoded = objectMapper.treeToValue(root, PlannerEnvelopeDto.class);
         return new PlannerEnvelopeDto(decoded.planning(), decoded.candidateAnswer(), root);
     }

@@ -6,6 +6,26 @@ import {
   runtimeObservationPresentation, businessEventPresentation, businessTaskProgress, executionWorkbench, userEventTimeline, taskTimelineRows
 } from "./runtimeObservationPresentation.js";
 
+it('shows system workflow and report progress from the compacted task stream before completion', () => {
+  const event = (sequence, metadata) => ({
+    sequence, type:'RUNTIME_OBSERVATION', payload:JSON.stringify({payload:{metadata}})
+  });
+  const acquisition = event(1,{eventKind:'WORKFLOW_NODE',nodeType:'DATA_ACQUISITION',eventState:'RUNNING'});
+  const analysis = event(2,{eventKind:'CODING_TASK_SUBMITTED',nodeType:'DATA_ANALYSIS',eventState:'RUNNING'});
+  const repair = event(3,{eventKind:'CODING_TRACE',workerActivity:{normalizedType:'NODE_STRUCTURE_CHECK',validationState:'FAILED'}});
+  const upload = event(4,{eventKind:'CODING_TRACE',workerActivity:{normalizedType:'ARTIFACT_UPLOADED'}});
+  const snapshot = {canonicalState:'EXECUTING'};
+  const read = event(3,{eventKind:'CODING_TRACE',nodeType:'DATA_ANALYSIS',
+    workerActivity:{normalizedType:'TOOL_STARTED',tool:'read_files',toolCallId:'read-analysis'}});
+  expect(businessEventPresentation(acquisition)).toMatchObject({index:2,detail:'获取数据'});
+  expect(businessTaskProgress([acquisition,analysis],snapshot).steps[3].detail).toBe('分析任务已提交');
+  expect(businessEventPresentation(read)).toMatchObject({index:3,activity:{phase:3}});
+  expect(businessEventPresentation(repair)).toMatchObject({index:3,status:'retrying',terminal:false});
+  const progress = businessTaskProgress([acquisition,analysis,repair,upload],snapshot);
+  expect(progress.steps[4]).toMatchObject({status:'active',detail:'成果已上传，等待运行时验收'});
+  expect(progress.terminal).toBe(false);
+});
+
 it('retains terminal event time when no operation is attached',()=>{
  const rows=userEventTimeline([{sequence:1,eventId:'failed',type:'ERROR',status:'FAILED',createTime:'2026-11-12T01:02:03Z'}]);
  expect(rows).toHaveLength(1);expect(rows[0].observedAt).toBe(Date.parse('2026-11-12T01:02:03Z'));

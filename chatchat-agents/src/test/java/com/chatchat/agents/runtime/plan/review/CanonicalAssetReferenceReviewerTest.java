@@ -64,6 +64,31 @@ class CanonicalAssetReferenceReviewerTest {
         var disabled=page(Map.of("asset",Map.of("id","a","name","node-alpha","enabled",false)));
         assertThat(CanonicalAssetReferenceReviewer.review("inspect node-alpha",disabled)).isEmpty();
     }
+    @Test void resolvesLiteralNameOnlyFromACompleteAuthorizedCatalog() {
+        var catalog = page(candidate("a", "docker-database-simulator"), candidate("b", "other-server"));
+        catalog.remove("possiblyTruncated");
+        catalog.put("catalogMode", "AUTHORIZED_CATALOG");
+        catalog.put("catalogVersion", "test-version");
+        catalog.put("authorizedAssetCount", 2);
+        catalog.put("pagination", Map.of("hasMore", false));
+        String query = "Inspect docker-database-simulator";
+        assertThat(CanonicalAssetReferenceReviewer.review(query, catalog).orElseThrow().metadata())
+            .containsEntry("selectedAssetIds", List.of("a"));
+        catalog.put("pagination", Map.of("hasMore", true));
+        assertThat(CanonicalAssetReferenceReviewer.review(query, catalog)).isEmpty();
+        catalog.put("pagination", Map.of("hasMore", false));
+        catalog.put("authorizedAssetCount", 3);
+        assertThat(CanonicalAssetReferenceReviewer.review(query, catalog)).isEmpty();
+
+        catalog.remove("pagination");
+        catalog.put("authorizedAssetCount", 2);
+        catalog.put("catalogComplete", true);
+        catalog.put("possiblyTruncated", false);
+        assertThat(CanonicalAssetReferenceReviewer.review(query, catalog)).isPresent();
+        catalog.put("possiblyTruncated", true);
+        assertThat(CanonicalAssetReferenceReviewer.review(query, catalog)).isEmpty();
+    }
+
     @Test void exactAuthorizedIdentitySurvivesCompleteUnrelatedUnavailableCatalog() {
         var page=page(candidate("a","node-alpha"));
         page.put("unavailableCount",2);

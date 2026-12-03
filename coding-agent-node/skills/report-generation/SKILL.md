@@ -77,4 +77,8 @@ The description can be as small as this example. Replace `dataset-reference` wit
 
 The renderer verifies the immutable snapshot, computes selected metrics and returns a build receipt with the generated file hashes. Review the narrative and source references in the description. Use the receipt for file integrity and use any available authorized preview for presentation. The approved report can contain findings, aggregates, source identifiers and evidence references. Keep raw snapshot contents, intermediate rows and detailed diagnostics in the task's protected workspace.
 
+Resolve the HTML entry from `build_receipt.json` (`entry`, relative to `--output`). The renderer writes `report.html`. Verify that file is nonempty before opening it or validating its links. If generation or this check fails, stop the validation step and fix generation first. When rebuilding, use a fresh staging directory and retain the previous delivery until the replacement has passed its checks.
+
+When the task uses the node artifact protocol, call `submit_and_exit` to run the trusted Python check on the final report, result JSON, and referenced local attachments. Repair only the cited files and submit again. Keep source snapshots and already completed analysis intact.
+
 Place the generated `report.html` and its generated `assets/`, if present, in the task's declared report directory and finish through native completion. Retain `report.json` and `build_receipt.json` as internal build evidence. Include a companion or a selection manifest only when the task contract requests it. Runtime performs evidence validation and formal archiving.

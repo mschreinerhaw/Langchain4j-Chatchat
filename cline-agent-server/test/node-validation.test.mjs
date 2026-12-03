@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {matchesNodeValidation,nextValidationAttempt,restoreNodeDraft,snapshotAnalysis,validateSnapshot} from '../src/node-validation.mjs';
+
+const python=process.env.NODE_VALIDATION_PYTHON??'python3';
+const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64');
+const run=(contract,value,inputs={})=>validateSnapshot(contract,Buffer.from(JSON.stringify(value)),{python,inputs});
+
+test('a report output folder containing only assets identifies the missing report',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'node-report-'));
+ const report=join(root,'output','report');
+ try {
+  await mkdir(report,{recursive:true});
+  await writeFile(join(report,'layout.css'),'body { margin: 0; }');
+  const rules=[{directory:'output/report',type:'REPORT',formats:['html'],minCount:1,maxCount:1,htmlCompanions:{AUXILIARY:['css']}}];
+  await assert.rejects(()=>snapshotAnalysis(root,rules),error=>error.code==='ARTIFACT_REQUIRED'
+   &&error.artifactPath==='output/report'&&error.message.includes('REPORT file (html)'));
+ } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+test('draft recovery needs a stopped allocation, the same owner and frozen inputs, and exact bytes',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'node-draft-'));
+ const contract={tenantId:'tenant',userId:'user',taskId:'task',nodeArtifactContract:'interpretation.v1',
+  deliveryBinding:{runId:'run',inputSnapshotVersion:'snapshot'}};
+ const bytes=Buffer.from('{"user_intent":"Inspect"}');
+ const artifact={path:'output/interpretation_plan.json',size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+ const previous={contract,workerId:'old',nodeValidationCandidate:bytes.toString('base64'),
+  nodeValidationAttempt:{response:{receipt:{artifacts:[artifact]}}}};
+ const current={contract,workerId:'new'};
+ const uid=process.getuid?.()??0;
+ try {
+  assert.equal(await restoreNodeDraft(root,previous,current,uid),0);
+  previous.stopProof={allocationFenced:true,running:false};
+  assert.equal(await restoreNodeDraft(root,previous,{...current,contract:{...contract,userId:'other'}},uid),0);
+  assert.equal(await restoreNodeDraft(root,previous,{...current,contract:{...contract,deliveryBinding:{...contract.deliveryBinding,inputSnapshotVersion:'new'}}},uid),0);
+  assert.equal(await restoreNodeDraft(root,{...previous,nodeValidationCandidate:Buffer.alloc(bytes.length).toString('base64')},current,uid),0);
+  if(process.platform==='linux'){
+   assert.equal(await restoreNodeDraft(root,previous,current,uid),1);
+   assert.deepEqual(await readFile(join(root,'new','workspace',artifact.path)),bytes);
+  }
+ } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+test('interpretation flags missing fields and rejects execution fields',async()=>{
+ const invalid=await run('interpretation.v1',{user_intent:'Status',asset_keywords:[],tool_calls:[]});
+ assert.deepEqual(invalid.errors.map(e=>e.code),['REQUIRED_FIELD','UNEXPECTED_FIELD']);
+ assert.equal(invalid.errors[0].path,'$.required_data');
+ assert.equal((await run('interpretation.v1',{user_intent:'Status',asset_keywords:[],required_data:[]})).valid,true);
+ assert.equal((await validateSnapshot('interpretation.v1',Buffer.from('{"a":1,"a":2}'),{python})).errors[0].code,'INVALID_JSON');
+});
+
+test('Catalog selection can only reference frozen IDs',async()=>{
+ const path='input/data/0/template-catalog-1.json';
+ const inputs={[path]:encode([{templateId:'status'}]),'input/data/1/catalog-manifest.json':encode({catalogVersion:'v1',catalogFiles:[{path,catalogType:'template'}]})};
+ assert.equal((await run('catalog-selection.v1',{selectedTemplateIds:['unknown']},inputs)).errors[0].code,'CATALOG_REFERENCE_INVALID');
+ const valid=await run('catalog-selection.v1',{selectedTemplateIds:['status']},inputs);
+ assert.equal(valid.valid,true);
+ assert.equal(valid.catalogVersion,'v1');
+});
+
+test('asset selection rejects IDs outside the supplied catalog',async()=>{
+ const inputs={'input/data/0/discovery-input.json':encode({candidates:[{assetId:'listed'}]})};
+ assert.equal((await run('asset-selection.v1',{selectedAssetIds:['other']},inputs)).errors[0].code,'CATALOG_REFERENCE_INVALID');
+ assert.equal((await run('asset-selection.v1',{selectedAssetIds:[],selectionStatus:'TARGET_NOT_FOUND'},inputs)).valid,true);
+});
+
+test('binding preserves legal business gaps and rejects wrong parameter types',async()=>{
+ const inputs={'input/data/0/template-input.json':encode({templates:[{templateId:'status',parameterSchema:{properties:{limit:{type:'integer'}},required:['limit']}}]})};
+ const proposal={protocol_version:'template_parameter_protocol_v2',template_id:'status',arguments:{},unresolved_parameters:['limit']};
+ assert.equal((await run('parameter-binding.v1',{parameterProtocols:[proposal]},inputs)).valid,true);
+ proposal.arguments={limit:{value:'4',source:'user_query',evidence:{quote:'4'}}};
+ assert.equal((await run('parameter-binding.v1',{parameterProtocols:[proposal]},inputs)).errors[0].code,'INVALID_PARAMETER');
+});
+
+test('repeated unchanged errors terminate, and a substituted artifact cannot seal',()=>{
+ const artifact={path:'output/catalog-selection.json',type:'RESULT',size:8,sha256:'a'.repeat(64)};
+ const invalid={valid:false,errors:[{code:'INVALID_JSON'}]};
+ const first=nextValidationAttempt(null,invalid,artifact,3);
+ assert.equal(first.terminal,null);
+ assert.equal(nextValidationAttempt(first,invalid,artifact,3).terminal,'STRUCTURE_REPAIR_NO_PROGRESS');
+ assert.equal(nextValidationAttempt({...first,attempt:3},invalid,{...artifact,sha256:'c'},3).terminal,'STRUCTURE_REPAIR_LIMIT');
+ const contract={taskId:'task',sessionId:'session',nodeArtifactContract:'catalog-selection.v1',deliveryBinding:{inputSnapshotVersion:'scope'}};
+ const manifest={epoch:'epoch',sessionId:'native',artifacts:[artifact]};
+ const receipt={valid:true,schemaVersion:'native_node_validation.v1',taskId:'task',sessionId:'session',
+  contractVersion:'catalog-selection.v1',epoch:'epoch',nativeSessionId:'native',inputSnapshotVersion:'scope',artifacts:[artifact]};
+ assert.equal(matchesNodeValidation(receipt,contract,manifest),true);
+ assert.equal(matchesNodeValidation(receipt,contract,{...manifest,artifacts:[{...artifact,sha256:'b'.repeat(64)}]}),false);
+ assert.equal(matchesNodeValidation({valid:true},contract,manifest),false);
+});
+
+test('analysis validation verifies JSON and local report references in the delivery inventory',async()=>{
+ const report='output/report/report.html',result='output/result/result.json',chart='output/report/chart.png';
+ const artifacts=[{path:report,type:'REPORT'},{path:result,type:'RESULT'}];
+ const options={python,artifacts,documents:{[report]:Buffer.from('<img src="chart.png">').toString('base64'),[result]:encode({rows:1})}};
+ const invalid=await validateSnapshot('data-analysis.v1',Buffer.alloc(0),options);
+ assert.equal(invalid.errors[0].code,'REPORT_ATTACHMENT_MISSING');
+ const valid=await validateSnapshot('data-analysis.v1',Buffer.alloc(0),{...options,artifacts:[...artifacts,{path:chart,type:'CHART'}]});
+ assert.equal(valid.valid,true);
+});

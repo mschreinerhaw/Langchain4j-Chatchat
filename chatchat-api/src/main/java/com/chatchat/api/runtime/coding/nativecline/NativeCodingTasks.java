@@ -28,7 +28,7 @@ public final class NativeCodingTasks {
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.native-execution:true}")
     private boolean nativeExecution;
     @org.springframework.beans.factory.annotation.Autowired private NativeExecutionCatalog executionCatalog;
-    private static final String PLANNING_REQUEST = "interpretation-plan-enhancement-v1";
+    private static final String PLANNING_REQUEST = "interpretation-plan-enhancement-v4";
     private final NativeSiloTaskService capture;
     private final NativeS3CodingAdapter adapter;
     private final NativeS3Settings settings;
@@ -64,6 +64,7 @@ public final class NativeCodingTasks {
         runtimeContext.putIfAbsent(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
         boolean analysis=CodingRuntimeContext.isNativeAnalysis(runtimeContext);
         if(analysis){
+            runtimeContext.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"data-analysis.v1");
             runtimeContext.put(CodingRuntimeContext.DELIVERY_RULES,NativeDeliveryPolicy.freeze(deliverables,runtimeContext));
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
@@ -91,27 +92,20 @@ public final class NativeCodingTasks {
         String task = taskIdentity(scope, PLANNING_REQUEST);
         var capabilities = new LinkedHashMap<String, Object>();
         capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
+        capabilities.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"interpretation.v1");
         Map<String, Object> catalog = nativeExecution
-            ? executionCatalog.freeze(scope, context) : Map.of();
+            ? executionCatalog.freeze(scope, planningContext) : Map.of();
         executionCatalog.requirePublishedExecution(planningContext, catalog);
-        boolean direct = catalog.containsKey("orderedTools");
-        if (direct) {
-            capabilities.put(NativeExecutionCatalog.CONTEXT, catalog);
-            context = executionCatalog.planningInput(planningContext, catalog);
-        }
         var input = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CONTEXT, task, scope.runId(),
             "native-plan-context:" + task, "planning-context.json", "application/json", context);
         var budget = new CodingTaskContract.Budget("native-budget:" + task, deadline,
             limits.modelCalls(), maxTokens, -1, 0, "unlimited", "USD", -1, 3L * 1024 * 1024 * 1024, limits.planBytes());
-        String objective = "Read input/data/0/planning-context.json and submit one JSON object with "
-            + "user_intent, analysis_requirement, tool_calls, and required_data to output/interpretation_plan.json. "
-            + "Explain what the user wants to know and what evidence is needed. Each tool_calls entry contains "
-            + "template_id (the exact provided identifier) and parameters (an object). required_data is an array of field names. "
-            + "Use only the frozen tools and extract business values from the original question or trusted context. "
-            + "Leave ungrounded values absent and use {} when no arguments are needed. "
-            + (direct ? "Preserve the Java-configured template list and order. "
-                : "Include configured mandatory tools. Use an empty tool_calls array when no tools are needed. ")
-            + "Finish with submit_and_exit and leave the host-managed delivery manifest alone.";
+        String objective = "Read input/data/0/planning-context.json and write output/interpretation_plan.json. "
+            + "Use user_intent for the business objective, asset_keywords for literal terms from the question, "
+            + "and required_data for the data or evidence needed. Use empty arrays when a list has no entries. "
+            + "Optionally include analysis_requirement for analysis objectives and scope. "
+            + "Use only these fields. Call submit_and_exit to run the trusted Python structure check. "
+            + "For NODE_STRUCTURE_INVALID, edit only the reported fields and call submit_and_exit again.";
         if (!validationBaseline) {
             var reasoning = reasoningPolicy.freezePlanningDefault(model);
             if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);
@@ -261,17 +255,6 @@ public final class NativeCodingTasks {
             &&(outcome.status()==CodingTaskOutcome.Status.COMPLETED
                 ||!outcome.status().terminal()&&outcome.executionControl().stopReason()==null
                 ||NativeBasicReport.eligible(outcome));
-    }
-    public boolean hasActivePlanningCheckpoint(KernelDataScope scope) {
-        String planningId = capture.existingTaskIdentity(scope, taskId(scope, PLANNING_REQUEST));
-        if (planningId == null) return false;
-        try {
-            var outcome = adapter.get(scope, planningId);
-            return !outcome.status().terminal() && planCheckpoint(scope, planningId) != null;
-        } catch (CodingContractException absent) {
-            if (absent.error().code() == CodingErrorCode.NOT_FOUND) return false;
-            throw absent;
-        }
     }
 
     JsonNode planCheckpoint(KernelDataScope scope,String task){

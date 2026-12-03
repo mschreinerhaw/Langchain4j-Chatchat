@@ -82,6 +82,10 @@ public final class LightCodingMonitorController {
             if(binding!=null)for(String field:List.of("workflowId","nodeId","executionEpoch","fencingToken"))
                 result.put(field,binding.hasNonNull(field)?binding.path(field).asText():null);
             boolean nativeTask=com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.supports(contract);
+            if(nativeTask&&!outcome.status().terminal()&&outcome.executionControl().stopReason()==null){
+                var wait=tasks.privateState(scope,taskId,DurableCodingTaskService.NATIVE_MODEL_WAIT);
+                if(wait!=null&&wait.isObject())result.put("modelWait",wait);
+            }
             if(nativeTask&&scheduler!=null)result.put("workflow",scheduler.status(scope,taskId));
             if(nativeTask){
                 var receipts=tasks.nativeTelemetry(scope,taskId,"model");
@@ -150,6 +154,18 @@ public final class LightCodingMonitorController {
             return ApiResponse.success(Map.of("taskId",taskId,"runId",runId,"outcome",outcome,
                 "stopState",outcome.status().terminal()?"TERMINAL":"STOPPING",
                 "message",outcome.status().terminal()?"任务已结束":"停止请求已记录，等待执行节点确认；可重试停止"));
+        }));
+    }
+    @PostMapping("/tasks/{runId}/{taskId}/resume-model")
+    public ApiResponse<?> resumeModel(HttpServletRequest request,@PathVariable("runId") String runId,
+                                      @PathVariable("taskId") String taskId){
+        var scope=scope(request,runId);
+        return read(scope,taskId,()->identity.as(scope,EnumSet.of(CodingTaskAccess.Action.READ,CodingTaskAccess.Action.RECOVER),()->{
+            var wait=tasks.privateState(scope,taskId,DurableCodingTaskService.NATIVE_MODEL_WAIT);
+            var outcome=tasks.get(scope,taskId);
+            if(wait==null||!wait.isObject()||outcome.status().terminal()||outcome.executionControl().stopReason()!=null)
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"Task is no longer waiting for model recovery");
+            return ApiResponse.success(coding.resume(scope,taskId));
         }));
     }
     @GetMapping("/tasks/{runId}/{taskId}/events") public ApiResponse<?> events(HttpServletRequest request,@PathVariable("runId") String runId,@PathVariable("taskId") String taskId,

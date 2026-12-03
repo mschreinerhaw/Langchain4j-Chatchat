@@ -19,6 +19,10 @@ public final class AgentLifecyclePresentationPolicy {
         }
         Object valid = decision.executionPlan() == null
             ? null : decision.executionPlan().get("interpretationPlanValid");
+        if (decision.executionPlan() != null && Boolean.TRUE.equals(decision.executionPlan().get("runtimeAssembledWorkflow"))) {
+            return Boolean.TRUE.equals(valid) ? "Java assembled the authorized workflow."
+                : "Java could not assemble the authorized workflow.";
+        }
         return Boolean.TRUE.equals(valid)
             ? "Planner generated an executable InterpretationPlan DAG."
             : "Planner generated an InterpretationPlan DAG candidate that failed runtime validation.";
@@ -32,6 +36,8 @@ public final class AgentLifecyclePresentationPolicy {
                 "请补充取数所需参数: " + status.substring(parameterPrefix.length()));
         }
         return switch (status) {
+            case "NO_MATCHING_AUTHORIZED_CAPABILITY" -> new PlanFailure(
+                failure(WorkflowOutcome.Type.FAILED, status), "当前授权目录没有可满足此次数据需求的能力。");
             case "BUDGET_EXCEEDED", "PARENT_BUDGET_UNAVAILABLE" -> new PlanFailure(
                 failure(WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED, status), "Cline 规划达到预算上限，任务已停止。");
             case "DEADLINE_EXCEEDED", "PARENT_DEADLINE_EXCEEDED", "NATIVE_DEADLINE_EXCEEDED" -> new PlanFailure(

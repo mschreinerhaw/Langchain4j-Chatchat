@@ -74,9 +74,11 @@ export async function discoverContractDelivery(workspace,rules){
  for(const rule of rules){
   const path=rule.directory;
   const info=await lstat(join(root,path)).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
-  if(!info?.isDirectory()||info.isSymbolicLink())throw Error('Expected a delivery directory at '+path);
+  if(!info)throw missingDeliverable(rule);
+  if(!info.isDirectory()||info.isSymbolicLink())throw Error('Expected a delivery directory at '+path);
   const inventory={primary:[],companions:[]};
   await scan(path,rule,inventory,0);
+  if(inventory.primary.length===0)throw missingDeliverable(rule);
   if(inventory.primary.length<rule.minCount||inventory.primary.length>rule.maxCount)
    throw Error(rule.minCount===1&&rule.maxCount===1?'Deliver exactly one '+rule.type+' file in '+path+'/'
     :'Deliver '+rule.minCount+' to '+rule.maxCount+' '+rule.type+' files in '+path+'/');
@@ -85,6 +87,11 @@ export async function discoverContractDelivery(workspace,rules){
   files.push(...inventory.primary,...inventory.companions);
  }
  return files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+}
+function missingDeliverable(rule){
+ const required=rule.minCount===1&&rule.maxCount===1?`exactly one ${rule.type} file`:`${rule.minCount} to ${rule.maxCount} ${rule.type} files`;
+ return Object.assign(Error(`Deliver ${required} (${rule.formats.join(', ')}) in ${rule.directory}/ before validating.`),
+  {code:'ARTIFACT_REQUIRED',artifactPath:rule.directory});
 }
 export async function readDeliverySelection(workspace){
  const root=await realpath(workspace),file=join(root,'delivery_manifest.json'),limit=512*1024;

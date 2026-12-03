@@ -6,7 +6,7 @@ export function classifyModelFailure(
 ) {
   const code = String(upstreamCode ?? '').toLowerCase();
   let category = 'request_rejected';
-  if (['insufficient_quota', 'insufficient_user_quota', 'account_arrearage', 'account_deactivated',
+  if (['insufficient_quota', 'insufficient_user_quota', 'arrearage', 'account_arrearage', 'account_deactivated',
     'billing_hard_limit_reached', 'balance_insufficient'].includes(code) || status === 402) category = 'account_unavailable';
   else if (['content_filter', 'content_policy_violation', 'safety_refusal'].includes(code)) category = 'content_refusal';
   else if ([401, 403].includes(status)) category = 'credential_or_permission';

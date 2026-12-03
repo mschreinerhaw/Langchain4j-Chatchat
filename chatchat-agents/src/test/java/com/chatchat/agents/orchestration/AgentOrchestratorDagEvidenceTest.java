@@ -3,7 +3,6 @@ package com.chatchat.agents.orchestration;
 import com.chatchat.agents.orchestration.AgentOrchestrator;
 
 import com.chatchat.agents.runtime.tool.ToolRuntimeService;
-import com.chatchat.agents.runtime.plan.InterpretationPlan;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import com.chatchat.agents.runtime.batch.ToolCallBatchResult;
 import com.chatchat.agents.runtime.batch.ToolCallResult;
@@ -14,42 +13,12 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 class AgentOrchestratorDagEvidenceTest {
-
-    @Test
-    void keepsCompleteDagEvidenceWhenContextIsBelowCompressionThreshold() {
-        AgentOrchestrator orchestrator = new AgentOrchestrator(
-            null,
-            mock(ToolRegistry.class),
-            mock(ToolRuntimeService.class),
-            new ObjectMapper(),
-            new ModelsConfig()
-        );
-        Map<String, Object> output = Map.of(
-            "rows", List.of(Map.of("customerId", "C001", "customerName", "张三")),
-            "complete", true
-        );
-        InterpretationPlanRuntime.StepExecution execution =
-            new InterpretationPlanRuntime.StepExecution(
-                1, "mcp_tool", "customer_search", true, output,
-                null, null, null, 10L, Map.of("review", "accepted")
-            );
-        InterpretationPlanRuntime.DagDecisionRequest request = dagRequest(execution);
-
-        String prompt = orchestrator.buildInterpretationPlanDagDecisionPrompt("查询客户", "", request);
-
-        assertThat(prompt)
-            .contains("enabled=false")
-            .contains("\"customerId\":\"C001\"")
-            .contains("\"customerName\":\"张三\"")
-            .doesNotContain("dag_decision_tool_result_projection_v1");
-    }
 
     @Test
     @SuppressWarnings("unchecked")
@@ -123,7 +92,7 @@ class AgentOrchestratorDagEvidenceTest {
     }
 
     @Test
-    void boundsEnterpriseMetadataInDagControllerPromptWhileRetainingRuntimeResult() {
+    void boundsEnterpriseMetadataInEvidenceProjectionWhileRetainingRuntimeResult() {
         AgentOrchestrator orchestrator = new AgentOrchestrator(
             null,
             mock(ToolRegistry.class),
@@ -167,24 +136,6 @@ class AgentOrchestratorDagEvidenceTest {
                 10L,
                 Map.of("resolvedInput", output)
             );
-        InterpretationPlanRuntime.DagDecisionRequest request = dagRequest(execution);
-
-        String prompt = orchestrator.buildInterpretationPlanDagDecisionPrompt(
-            "设计客户信息表",
-            "",
-            request
-        );
-
-        assertThat(output.toString()).contains("large-evidence-marker-1999");
-        assertThat(prompt)
-            .contains("enabled=true")
-            .contains("context_compression_envelope.v1")
-            .contains("CONTEXT_TOKEN_BUDGET")
-            .contains("rawEvidenceUnchanged")
-            .contains("runtime_step_record_and_tool_trace")
-            .doesNotContain("large-evidence-marker-1999");
-        assertThat(prompt.length()).isLessThan(100_000);
-
         Map<String, Object> envelope = orchestrator.dagDecisionModelOutputSnapshot(execution);
         Map<String, Object> compression = (Map<String, Object>) envelope.get("compression");
         assertThat(compression)
@@ -195,30 +146,5 @@ class AgentOrchestratorDagEvidenceTest {
         assertThat(execution.output()).isSameAs(output);
     }
 
-    private InterpretationPlanRuntime.DagDecisionRequest dagRequest(
-        InterpretationPlanRuntime.StepExecution execution
-    ) {
-        InterpretationPlan plan = new InterpretationPlan(
-            "1.0",
-            null,
-            null,
-            new InterpretationPlan.Plan(List.of(
-                new InterpretationPlan.Step(1, "mcp_tool", execution.toolName(), Map.of(), List.of(), null, null),
-                new InterpretationPlan.Step(2, "final_answer", null, Map.of(), List.of(1), null, null)
-            )),
-            null,
-            null
-        );
-        return new InterpretationPlanRuntime.DagDecisionRequest(
-            plan,
-            new LinkedHashSet<>(List.of(2)),
-            Map.of(1, execution),
-            List.of(execution),
-            new LinkedHashSet<>(List.of(1)),
-            2,
-            "interpretation_execution_v1",
-            "trace-1",
-            null
-        );
-    }
+
 }

@@ -21,10 +21,12 @@ import {
   type PythonRepair,
   resumeCodingTask,
   stageLabels,
+  workflowNodeLabels,
   type CodingEvent,
   type CodingTask,
   type CodingInputVersion,
   type CodingExecutionTiming,
+  type WorkflowNode,
 } from "../../services/codingMonitor";
 
 export default defineComponent({
@@ -65,6 +67,8 @@ export default defineComponent({
     const showDiff = ref(false),
       eventLimit = ref(100),
       now = ref(Date.now());
+    const workflowNodes = ref<WorkflowNode[]>([]);
+    const tasksById = computed(() => Object.fromEntries(tasks.value.map(task => [task.taskId, task])));
     let timer: ReturnType<typeof setInterval> | undefined;
     let generation = 0;
     let codeGeneration = 0, diffGeneration = 0, pendingDiff = false;
@@ -120,6 +124,7 @@ export default defineComponent({
     function clearSourceContent() {
       inputGeneration++; codeGeneration++; diffGeneration++; timingGeneration++;
       tasks.value = []; events.value = {}; selectedId.value = ''; code.value = null; previousCode.value = '';
+      workflowNodes.value = [];
       inputVersions.value = []; timings.value = {}; timingErrors.value = {}; timingRequested.clear();
       codeError.value = ''; inputError.value = ''; selectedOperation.value = ''; showDiff.value = false;
     }
@@ -139,6 +144,7 @@ export default defineComponent({
         const result = await fetchCodingTasks(run);
         if (epoch !== generation) return;
         tasks.value = result.tasks;
+        workflowNodes.value = result.workflowNodes ?? [];
         loaded.value = true;
         if (!tasks.value.some((task) => task.taskId === selectedId.value))
           selectedId.value = tasks.value[0]?.taskId ?? "";
@@ -156,7 +162,9 @@ export default defineComponent({
           }
         }
         error.value = "";
-        await nextTick(); void loadTimings();
+        await nextTick();
+        if (epoch !== generation || operationalOnly.value) return;
+        void loadTimings();
         void loadInputs();
       } catch (failure: any) {
         if (epoch === generation) {
@@ -341,6 +349,7 @@ export default defineComponent({
     });
     return {
       stageLabels,
+      workflowNodeLabels, workflowNodes, tasksById,
       operationalTasks, operationalOnly, delegateCount, loaded, detailError,
       expanded,
       loading,

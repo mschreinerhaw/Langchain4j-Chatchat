@@ -142,7 +142,20 @@ public class AssetDiscoveryService {
 
     public Map<String, Object> catalog(String assetType, String executionTool, Map<String, Object> arguments,
                                        java.util.function.Predicate<String> allowed) {
-        return catalogPage(assetType, executionTool, arguments, scopedCatalog(assetType, arguments, allowed));
+        if (com.chatchat.mcpserver.mcp.McpInvocationContext.current() == null)
+            throw new SecurityException("Asset catalog requires caller identity");
+        var scoped = scopedCatalog(assetType, arguments, allowed);
+        Object terms = filters(arguments).get("queryTerms");
+        if (scoped.size() < 2 || !(terms instanceof List<?> keywords) || keywords.isEmpty())
+            return catalogPage(assetType, executionTool, arguments, scoped);
+        Map<String, Object> searchFilters = Map.of("queryTerms", keywords);
+        var search = retrievalPlan(searchFilters);
+        if (search.queries().isEmpty()) return catalogPage(assetType, executionTool, arguments, scoped);
+        var hits = matchingAssetsFromLucene(scoped, assetType, null, searchFilters, search, Math.min(64, scoped.size()));
+        var preferred = hits.stream().map(this::assetId)
+            .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+        var ordered = scoped.stream().sorted(java.util.Comparator.comparing(asset -> !preferred.contains(assetId(asset)))).toList();
+        return catalogPage(assetType, executionTool, arguments, ordered);
     }
 
     public static Map<String, Object> catalogPage(String assetType, String executionTool,

@@ -1285,8 +1285,15 @@ public class InterpretationPlanOptimizer implements BuiltInPlanPassOperations {
             && mapValue(scope, "assetName", "asset_name", "assetId", "asset_id") != null) {
             return true;
         }
-        return steps.stream().anyMatch(template -> template != null && template.dependsOn() != null
-            && template.dependsOn().contains(asset.id()) && publishedSupplyDependency(asset, template));
+        return steps.stream().filter(template -> template != null && template.dependsOn() != null
+            && template.dependsOn().contains(asset.id())).anyMatch(template ->
+                publishedSupplyDependency(asset, template)
+                || (isTemplateDiscoveryStep(template)
+                    && sameProtocolTool(asset.toolName(), template.toolName())
+                    && steps.stream().anyMatch(publication -> publishedSupplyDependency(asset, publication)
+                        && fixedTemplateSelectionScope(publication.toolName())
+                            .filter(scope -> !com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata
+                                .templateOwnsTarget(scope.assetType())).isPresent())));
     }
 
     private java.util.Optional<McpTemplateSelectionScope> fixedTemplateSelectionScope(String toolName) {

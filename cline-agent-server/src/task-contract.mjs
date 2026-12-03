@@ -22,8 +22,8 @@ export const isInterpretationPlanning=c=>c.nativeTaskKind==='INTERPRETATION_PLAN
 const PLAN_SUBMIT_DESCRIPTION='Call this after saving output/interpretation_plan.json to submit it for Runtime validation. '
  +'The host already created the delivery manifest; leave it alone. Use the successful write receipt as verification. '
  +'No shell commands, execution tests or business tool calls are required before submission.';
-const PLAN_EDITOR_GUIDANCE=' Write compact InterpretationPlan JSON directly. Each old_text or new_text field is limited to '
- +NATIVE_EDITOR_TEXT_LIMIT+' UTF-16 code units. For longer plans, use multiple bounded edits.';
+const PLAN_EDITOR_GUIDANCE=' Write the interpretation JSON directly. Each old_text or new_text field is limited to '
+ +NATIVE_EDITOR_TEXT_LIMIT+' UTF-16 code units. For longer artifacts, use multiple bounded edits.';
 export function restrictPlanningModelTools(contract,request,executionTool){
  if(!isInterpretationPlanning(contract)||!Array.isArray(request.tools))return;
  const allowed=new Set(contract.toolPermissions);
@@ -128,6 +128,13 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  if(c.analysisDelivery!==undefined&&(c.nativeTaskKind!==undefined||!c.analysisMetadataPath||!['plain','visual'].includes(c.analysisDelivery)))return fail();
  if(c.analysisModelBudget!==undefined&&(!(isNativeAnalysis(c)||isInterpretationPlanning(c))||c.analysisModelBudget!==true))return fail();
  if(c.executionPhaseSupported!==undefined&&(c.executionPhaseSupported!==true||!isInterpretationPlanning(c)))return fail();
+ if(c.nodeArtifactContract!==undefined&&(!c.s3||c.version!==2||c.executionPhaseSupported
+    ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.includes('submit_and_exit')
+    ||!(isInterpretationPlanning(c)?c.nodeArtifactContract==='interpretation.v1':c.nativeTaskKind==='DATA_ANALYSIS'
+       ?c.nodeArtifactContract==='data-analysis.v1':c.nativeTaskKind==='GENERIC'
+       &&['catalog-selection.v1','asset-selection.v1','asset-search.v1','parameter-binding.v1'].includes(c.nodeArtifactContract))))return fail();
+ if(c.resumeArtifactSession!==undefined&&(!c.nodeArtifactContract||typeof c.resumeArtifactSession!=='string'
+    ||!identifier.test(c.resumeArtifactSession)||c.resumeArtifactSession===c.sessionId))return fail();
  if(isInterpretationPlanning(c)&&(c.analysisModelBudget!==true
      ||c.analysisMetadataPath!==undefined||c.runtimeTools?.length||c.dataPermissions?.length
      ||!Array.isArray(c.toolPermissions)

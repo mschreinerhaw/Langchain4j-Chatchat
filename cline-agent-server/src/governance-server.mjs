@@ -24,8 +24,11 @@ import {matchNativeMcpInvocation,hasMatchingExecutionIntent} from './native-mcp-
 import {executionMcpTool,verifyExecutionPhase,executionToolSpecification,matchesExecutionRound} from './execution-phase.mjs';
 import {executionRecords,executionContent} from './command-evidence.mjs';
 import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
+import {frozenValidationInputs,matchesNodeValidation,nextValidationAttempt,nodeArtifactPaths,restoreNodeDraft,snapshotAnalysis,snapshotArtifact,validateSnapshot} from './node-validation.mjs';
 
 const cfg=JSON.parse(readFileSync(process.env.CLINE_GOVERNANCE_CONFIG,'utf8'));
+const maxStructureRepairs=cfg.maxStructureRepairs??3;
+if(!Number.isInteger(maxStructureRepairs)||maxStructureRepairs<0||maxStructureRepairs>10)throw Error('Invalid maxStructureRepairs');
 if(!cfg.signingKey||cfg.signingKey.length<32||!cfg.workerImage?.startsWith('sha256:'))throw Error('Pinned image and private task issuer key required');
 if(cfg.executor&&cfg.dockerSocket)throw Error('Executor Gateway must not configure a Docker Socket');
 const executor=cfg.executor?new WorkerExecutorClient(cfg.executor):null;
@@ -74,6 +77,7 @@ function matchesSubmittedTurn(submission,native){
   .every(key=>typeof submission[key]==='string'&&submission[key]&&submission[key]===native[key]);
 }
 function matchesSubmittedPlan(r,manifest){
+ if(r.contract.nodeArtifactContract)return matchesNodeValidation(r.nodeValidation,r.contract,manifest);
  const artifact=manifest.artifacts?.[0];
  return manifest.artifacts?.length===1&&artifact?.path===interpretationPlanArtifact.path
   &&artifact?.type===interpretationPlanArtifact.type&&artifact?.sha256===r.planSubmissionHash;
@@ -102,7 +106,7 @@ function rejectPlanPreview(res,message){
 }
 function event(r,type,detail={}){
  const recorded=audit.append({type,sessionId:r?.contract.sessionId,tenantId:r?.contract.tenantId,workerId:r?.workerId,...detail});
- if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type.startsWith('native.execution.')))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
+ if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type.startsWith('native.execution.')||['native.node.validation','delivery.sealed','s3.delivery.uploaded'].includes(type)))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
   sessionId:r.contract.sessionId,tenantId:r.contract.tenantId,sourceEventId:recorded.eventId,...detail});
 }
 const settlementDir=r=>join(cfg.stateRoot,'workers',r.workerId,'model-settlement');
@@ -156,7 +160,7 @@ function workerRequest(r,path,method='GET',value,headers={}){return new Promise(
  req.setTimeout(95000,()=>req.destroy(error('Native control timeout',504)));req.on('error',reject);req.end(value===undefined?undefined:JSON.stringify(value));
 });}
 async function workerJSON(r,path,method,value,headers){const response=await workerRequest(r,path,method,value,headers);const chunks=[];for await(const b of response)chunks.push(b);const data=JSON.parse(Buffer.concat(chunks));if(response.statusCode>=400)throw error(data.code??'Native request rejected',response.statusCode);return {code:response.statusCode,data};}
-function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,...(r.planCheckpoint?{planCheckpoint:r.planCheckpoint.receipt}:{}),uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false}:{})};}
+function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.nodeValidation?{nodeValidation:r.nodeValidation}:{}),...(r.nodeValidationTerminal?{nodeValidationTerminal:r.nodeValidationTerminal}:{}),...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,...(r.planCheckpoint?{planCheckpoint:r.planCheckpoint.receipt}:{}),uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false}:{})};}
 async function operation(r,path,value={}){
  if(!cfg.operations)throw error('Operation authority unavailable',503);
  const response=await fetch(cfg.operations.url+path,{method:'POST',headers:{authorization:'Bearer '+cfg.operations.secret,'content-type':'application/json'},body:JSON.stringify({identity:r.contract,...value})});
@@ -184,10 +188,11 @@ async function stop(r,reason){
  brokers.get(r.workerId)?.close();save(r);event(r,'worker.stopped',{workerState:r.workerState,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true});
 }
 async function broker(r,path){
+ let validatingNode=false;
  const server=http.createServer(async(req,res)=>{
-  let observation,requestBody,upstreamSignal;
+  let observation,requestBody,upstreamSignal,ownsValidation;
   const planning=isInterpretationPlanning(r.contract);
-  const planSubmission=planning&&!r.execution&&req.method==='POST'&&req.url==='/native/submit';
+  const planSubmission=(planning||r.contract.nodeArtifactContract)&&!r.execution&&req.method==='POST'&&req.url==='/native/submit';
   const phaseMcp=planning&&r.contract.executionPhaseSupported===true&&req.url==='/mcp';
   const mcpPrefix=(cfg.mcpServerName??'tenant_data')+'__';
   if(planning&&!planSubmission&&!phaseMcp&&!['/model/v1/chat/completions','/model/v1/responses'].includes(req.url))
@@ -210,16 +215,67 @@ async function broker(r,path){
     const {data:history}=await workerJSON(r,session+'/events?after='+after,'GET',undefined,{accept:'application/json'});
     if(!matchesPlanningSubmission(submission,native,history.events??[]))
      return send(res,403,{code:'PLANNING_SUBMISSION_DENIED'});
-    let artifact;
-    try{[artifact]=await hashDeliveryArtifacts(join(cfg.workerRoot,r.workerId,'workspace'),[interpretationPlanArtifact]);}
-    catch{return send(res,422,{code:'PLANNING_ARTIFACT_REQUIRED',message:'Write the preselected interpretation plan before submitting.'});}
-    if(!artifact.size)return send(res,422,{code:'PLANNING_ARTIFACT_REQUIRED'});
+    let artifact,artifacts,validation,candidateBase64;
+    const validationStarted=performance.now();
+    const workspace=join(cfg.workerRoot,r.workerId,'workspace');
+    if(r.contract.nodeArtifactContract){
+     const toolCallId=submission.nativeContext.nativeToolCallId;
+     if(r.nodeValidationAttempt?.toolCallId===toolCallId&&matchesSubmittedTurn(r.nodeValidationAttempt.turn,native)){
+      return send(res,r.nodeValidationAttempt.httpStatus,r.nodeValidationAttempt.response);
+     }
+     if(validatingNode)throw error('Node validation already running',409);
+     validatingNode=true;ownsValidation=true;
+     try{
+      let snapshot;
+      const file=nodeArtifactPaths[r.contract.nodeArtifactContract];
+      try{snapshot=file?await snapshotArtifact(workspace,file):await snapshotAnalysis(workspace,r.contract.deliveryRules);}
+      catch(e){
+       if(!['ENOENT','ELOOP','ENOTDIR','INVALID_ARTIFACT_FILE','ARTIFACT_REQUIRED'].includes(e.code))throw e;
+       validation={valid:false,contractVersion:r.contract.nodeArtifactContract,validatorVersion:'1.0.0',
+        errors:[{code:'ARTIFACT_REQUIRED',path:file??e.artifactPath??'output',
+         message:e.code==='ARTIFACT_REQUIRED'?e.message:'A permitted inventory of bounded regular artifacts is required',
+         repairHint:'Use the generated file path for verification and submission. Reuse existing analysis and snapshots.'}],warnings:[]};
+      }
+      if(snapshot){
+       artifact=snapshot.artifact;artifacts=snapshot.artifacts;candidateBase64=snapshot.bytes?.toString('base64');
+       const inputs=await frozenValidationInputs(workspace,r.nodeValidationInputs,r.contract.nodeArtifactContract);
+       validation=await validateSnapshot(r.contract.nodeArtifactContract,snapshot.bytes??Buffer.alloc(0),
+        {inputs,artifacts,documents:snapshot.documents});
+      }
+     }catch{
+      checkpoint(r,{nodeValidationTerminal:'NODE_VALIDATOR_FAILED'});
+      event(r,'native.node.validation',{status:'PLATFORM_ERROR',code:'NODE_VALIDATOR_FAILED'});
+      send(res,503,{code:'NODE_VALIDATOR_FAILED'});void stop(r,'node-validator-failed');return;
+     }
+    }else{
+     try{[artifact]=await hashDeliveryArtifacts(workspace,[interpretationPlanArtifact]);}
+     catch{return send(res,422,{code:'PLANNING_ARTIFACT_REQUIRED',message:'Write the preselected interpretation plan before submitting.'});}
+     if(!artifact.size)return send(res,422,{code:'PLANNING_ARTIFACT_REQUIRED'});
+    }
     const {sessionId,nativeSessionId,epoch,taskId}=native;
     const turn={sessionId,nativeSessionId,epoch,taskId};
     const {data:current}=await workerJSON(r,session+'/status');
     if(!live(r)||r.sealProgress||!matchesSubmittedTurn(turn,current)
         ||!['running','awaiting_permission'].includes(current.status))
      return send(res,403,{code:'PLANNING_SUBMISSION_DENIED'});
+    if(validation){
+     const attempt=nextValidationAttempt(r.nodeValidationAttempt,validation,artifact,maxStructureRepairs,artifacts);
+     const receipt={...validation,schemaVersion:'native_node_validation.v1',taskId:r.contract.taskId,
+      sessionId:r.contract.sessionId,nativeSessionId:turn.sessionId,epoch:turn.epoch,
+      inputSnapshotVersion:r.contract.deliveryBinding.inputSnapshotVersion,attempt:attempt.attempt,artifacts:artifacts??(artifact?[artifact]:[])};
+     const httpStatus=validation.valid?200:422;
+     const response=validation.valid?{status:'NODE_ARTIFACT_VALIDATED',receipt}:{code:attempt.terminal??'NODE_STRUCTURE_INVALID',receipt};
+     checkpoint(r,{nodeValidationAttempt:{...attempt,turn,toolCallId:submission.nativeContext.nativeToolCallId,httpStatus,response},
+      nodeValidation:validation.valid?receipt:null,nodeValidationTerminal:attempt.terminal,nodeValidationCandidate:candidateBase64??null,
+      ...(validation.valid?{planSubmissionHash:jsonHash(receipt.artifacts),planSubmissionTurn:turn}:{planSubmissionHash:null,planSubmissionTurn:null})});
+     event(r,'native.node.validation',{status:validation.valid?'PASSED':'FAILED',attempt:attempt.attempt,
+      contractVersion:receipt.contractVersion,validatorVersion:receipt.validatorVersion,sha256:artifact?.sha256??null,
+      inventorySha256:jsonHash(receipt.artifacts),durationMs:Math.round(performance.now()-validationStarted),
+      previousSha256:attempt.previousSha256,codes:validation.errors.map(issue=>issue.code),terminal:attempt.terminal});
+     send(res,httpStatus,response);
+     if(attempt.terminal)void stop(r,'node-structure-repair-ended');
+     return;
+    }
     if(matchesSubmittedTurn(r.planSubmissionTurn,current)){
      if(r.planSubmissionHash!==artifact.sha256)return send(res,409,{code:'PLANNING_SUBMISSION_CHANGED'});
      return send(res,200,{status:'SUBMITTED_FOR_RUNTIME_VALIDATION',sha256:artifact.sha256});
@@ -414,7 +470,8 @@ async function broker(r,path){
       reasoning:{...r.analysisTurn,requestedReasoningEffort:modelProfile.requestedReasoningEffort,reasoningEffort:modelProfile.requestedReasoningEffort===undefined?modelProfile.reasoningEffort:modelProfile.reasoningEffort??'off',
        modelAttemptId:r.contract.modelAttemptId,
        ...(planning?{executionStage:r.execution?.roundId?'EXECUTION':'PLANNING',
-        ...(r.execution?.roundId?{roundId:r.execution.roundId,catalogVersion:r.execution.phase.catalogVersion}:{})}:{})},
+        ...(r.execution?.roundId?{roundId:r.execution.roundId,catalogVersion:r.execution.phase.catalogVersion}:{})}:{}),
+       ...(r.nodeValidationAttempt?.response?.receipt?.valid===false?{executionStage:'NODE_STRUCTURE_REPAIR'}:{})},
       emit:(type,payload)=>{
        if(type==='model.request.completed'){
         r.permanentModelFailure??=permanentModelFailure(payload);
@@ -481,7 +538,7 @@ async function broker(r,path){
     event(r,'runtime.tool.failed',{tool:requestBody.params?.name,requestId:requestBody.id,code});
     send(res,e.status??200,{jsonrpc:'2.0',id:requestBody.id,result:{isError:true,content:[{type:'text',text:JSON.stringify({status:'ERROR',errorCode:code,guidance:'No verified file was delivered by this call. Inspect authorization or resource limits and choose a currently authorized alternative.'})}]}});
    }else if(!res.headersSent)send(res,e.status??502,{code:e.status?'BROKER_DENIED':'UPSTREAM_UNAVAILABLE'});else res.destroy();
-  }
+  }finally{if(ownsValidation)validatingNode=false;}
  });
  if(existsSync(path))unlinkSync(path);await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(path,resolve);});const runtime=workerRuntime(cfg),uid=runtime.supervisorUid??runtime.uid;chownSync(path,uid,uid);chmodSync(path,0o600);brokers.set(r.workerId,server);
 }
@@ -508,6 +565,7 @@ async function allocate(r){
     const controller=new AbortController();if(!calls.has(r.workerId))calls.set(r.workerId,new Set());calls.get(r.workerId).add(controller);
     try{
      const files=await prepareS3Inputs(join(cfg.workerRoot,r.workerId,'workspace'),r.contract,r.s3Inputs,cfg.s3,{signal:taskSignal(r.contract,controller),uid:workerRuntime(cfg).uid});
+     if(r.contract.nodeArtifactContract)r.nodeValidationInputs=files.map(({path,sha256,size})=>({path,sha256,size}));
      if(composableReport&&files.filter(file=>/^input\/data\/\d+\/data-supply-manifest\.json$/.test(file.path)).length!==1)
       throw Error('Composable report requires exactly one frozen data supply Catalog');
     }
@@ -516,6 +574,12 @@ async function allocate(r){
    }
    if(workerRuntime(cfg).python){
     stage='skills_and_assets';
+    if(r.contract.resumeArtifactSession){
+     const previous=records.get(r.contract.resumeArtifactSession);
+     if(previous)refreshRevocation(previous);
+     const count=await restoreNodeDraft(cfg.workerRoot,previous,r,workerRuntime(cfg).uid);
+     event(r,'native.node.validation',{status:count?'DRAFT_RESTORED':'DRAFT_UNAVAILABLE',restoredFiles:count});
+    }
     let packages=[];
     if(!isInterpretationPlanning(r.contract)&&tenant.mcp?.authMode==='native-runtime'){
      const response=await fetch(tenant.mcp.url.replace(/\/mcp$/,'/skills'),{method:'POST',headers:{Authorization:'Bearer '+runtimeGrant(r)},signal:AbortSignal.timeout(60000),redirect:'error'});
@@ -663,7 +727,7 @@ const server=http.createServer(async(req,res)=>{
    return send(res,200,r.planCheckpoint);
   }
   if(['cancel','revoke'].includes(parts[3])&&req.method==='POST'){if(r.acceptance)throw error('Runtime validation is already final',409);send(res,202,{workerState:'STOPPING',remoteStopConfirmed:false});void stop(r,parts[3]);return;}
-  const planningPreview=r.contract.s3&&isInterpretationPlanning(r.contract)&&parts[3]==='delivery-preview';
+  const planningPreview=r.contract.s3&&(isInterpretationPlanning(r.contract)||r.contract.nodeArtifactContract)&&parts[3]==='delivery-preview';
   const planningCheckpoint=r.contract.s3&&isInterpretationPlanning(r.contract)
    &&parts[1]==='sessions'&&parts.length===4&&parts[3]==='plan-checkpoint';
   if(r.contract.s3&&(planningPreview||planningCheckpoint||['delivery','upload','acceptance'].includes(parts[3]))&&req.method==='POST'){
@@ -734,7 +798,7 @@ const server=http.createServer(async(req,res)=>{
     if(parts[3]==='delivery'){
      if(r.delivery){if(b.deliveryVersion!==r.delivery.deliveryVersion)throw error('Delivery version immutable',409);return send(res,200,r.delivery);}
      if(Object.keys(b).some(k=>k!=='deliveryVersion')||!r.nativeSessionId||typeof b.deliveryVersion!=='string'||!(/^[A-Za-z0-9_-]{1,96}$/).test(b.deliveryVersion))throw error('Invalid delivery request');
-     const planning=isInterpretationPlanning(r.contract);
+     const planning=isInterpretationPlanning(r.contract)||!!r.contract.nodeArtifactContract;
      if(planning&&!r.planSubmissionHash)throw error('Native interpretation plan submission required',409);
      const root=join(cfg.workerRoot,r.workerId),session='/v1/sessions/'+r.nativeSessionId;
      const manifest=await sealDelivery(r,b.deliveryVersion,{
@@ -750,6 +814,8 @@ const server=http.createServer(async(req,res)=>{
        const {data}=await workerJSON(r,session+'/delivery','POST',{deliveryVersion});
        if(planning&&!matchesSubmittedPlan(r,data))
         throw error('Sealed plan differs from the Native submission',409);
+        if(r.contract.nodeArtifactContract&&!matchesNodeValidation(r.nodeValidation,r.contract,data))
+         throw error('Sealed artifacts differ from the trusted node validation receipt',409);
        return data;
       },
       workerStop:()=>stopWorker(r),

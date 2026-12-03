@@ -59,6 +59,35 @@ class AssetDiscoveryServiceTest {
     }
 
     @Test
+    void catalogSearchUsesExplicitKeywordsAndRanksOnlyAuthorizedRegistryAssets() {
+        var hosts = mock(SshHostConfigService.class);
+        var datasources = mock(SqlDatasourceConfigService.class);
+        var http = mock(HttpEndpointConfigService.class);
+        var search = mock(LuceneMcpSearchService.class);
+        when(datasources.listEnabled()).thenReturn(List.of(
+            datasource("a", "archive", "DEV", null),
+            datasource("b", "node alpha", "DEV", null),
+            datasource("c", "node alpha", "DEV", null)));
+        when(search.enabled()).thenReturn(true);
+        when(search.searchAssets(org.mockito.ArgumentMatchers.any())).thenReturn(List.of(
+            searchHit("c", "node alpha", 5F, ""), searchHit("b", "node alpha", 2F, "")));
+        var service = new AssetDiscoveryService(hosts, datasources, http,
+            new AssetMetadataFactory(new ObjectMapper()), search, new TargetKindRegistry());
+        var caller = new com.chatchat.mcpserver.mcp.McpInvocationContext.Context("u", null, null, "req",
+            "client", "u", "user", "tenant", "reader", null, null, null, null, null, null, null);
+        try (var ignored = com.chatchat.mcpserver.mcp.McpInvocationContext.open(caller)) {
+            var page = service.catalog("sql_datasource", "sql_query_execute",
+                Map.of("filters", Map.of("queryTerms", List.of("node alpha"))), id -> !"c".equals(id));
+            assertThat(page).containsEntry("authorizedAssetCount", 2).containsEntry("returnedCount", 2);
+            var assets = (List<?>) page.get("assets");
+            assertThat(((Map<?, ?>) ((Map<?, ?>) assets.get(0)).get("asset")).get("id")).isEqualTo("b");
+            assertThat(((Map<?, ?>) ((Map<?, ?>) assets.get(1)).get("asset")).get("id")).isEqualTo("a");
+            org.mockito.Mockito.verify(search).searchAssets(org.mockito.ArgumentMatchers.argThat(
+                request -> "node alpha".equals(request.queryText())));
+        }
+    }
+
+    @Test
     void retrievesRegistryAssetFromNestedIntentCandidateQueryWithoutNoiseDilution() {
         SshHostConfigService hostService = mock(SshHostConfigService.class);
         SqlDatasourceConfigService datasourceService = mock(SqlDatasourceConfigService.class);

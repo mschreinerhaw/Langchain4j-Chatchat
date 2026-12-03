@@ -23,6 +23,7 @@ import { runtimeRequest } from '../protocol/runtime.js';
 import { litellmRequest } from '../protocol/litellm.js';
 import { RequestCapture } from './request-capture.js';
 import { UpstreamErrorLog } from './upstream-error-log.js';
+import { ModelFailover, modelRoutes } from './model-failover.js';
 
 const settingsValue = settings();
 const version = '1.2.0-rc.1';
@@ -160,6 +161,7 @@ function downstream(reply: FastifyReply) {
   return { abort, start, write, get started() { return started; }, end: () => raw.end() };
 }
 
+const modelFailover = new ModelFailover();
 api.post('/v1/chat/completions', async (req, reply) => {
   if (draining) throw new GatewayError(503, 'gateway_draining', 'Gateway is draining');
   if (!isObject(req.body) || typeof req.body.model !== 'string') throw invalid('model 必须是字符串');
@@ -198,13 +200,21 @@ api.post('/v1/chat/completions', async (req, reply) => {
       await lab.trace('transport', { protocol: socket instanceof TLSSocket ? socket.getProtocol() : 'HTTP',
         verified: socket instanceof TLSSocket, authenticated: true, profile });
     }
-    const result = await proxy({ body, model: withProfile(model, profile), service,
+    const invoke = (route: {model: typeof model; service: typeof service}) => {
+      metrics.routedModel = route.model.alias;
+      metrics.upstreamModel = route.model.upstream;
+      metrics.upstreamOrigin = route.service.origin;
+      return proxy({ body, model: withProfile({...route.model, alias:model.alias}, profile), service:route.service,
       signal, mode, metrics, probe: lab?.probe,
       onForward: capture?.forwarded,
       onUpstreamError: details => upstreamErrorLog.write({ gatewayRequestId: req.id, ...details }),
       trace: lab ? async (stage, value) => { if (stage !== 'client') await lab.trace(stage, value); } : undefined,
       headers: lab?.headers, secrets: suppliedSecrets,
       writer: { start: status => client.start('text/event-stream; charset=utf-8', status), write: client.write } });
+    };
+    const primary = {model,service};
+    const result = lab ? await invoke(primary) : await modelFailover.run(snapshot.version,
+      modelRoutes(primary,visible(snapshot.config,req),snapshot.config.services),signal,()=>client.started,invoke);
     metrics.status = result.status;
     await lab?.trace('compatibility', { status: 'PASS', profile, format: body.stream ? 'SSE' : 'JSON',
       nativeToolRequest: Array.isArray(body.tools) && body.tools.length > 0 });

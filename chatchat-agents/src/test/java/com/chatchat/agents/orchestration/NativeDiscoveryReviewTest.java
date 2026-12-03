@@ -38,8 +38,8 @@ class NativeDiscoveryReviewTest {
 
     @Test
     void asksClineToSelectAndBindTheAuthorizedCandidates() {
-        when(cline.propose(eq(scope), eq("model"), eq(2), eq("Show capacity"),
-            eq(List.of(TEMPLATE)), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
+        when(cline.proposeFromCatalog(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+            eq(List.of(TEMPLATE)), any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
             eq(cancelled))).thenReturn(List.of(Map.of("template_id", "approved", "parameters", Map.of())));
 
         var review = review(false);
@@ -53,8 +53,8 @@ class NativeDiscoveryReviewTest {
 
     @Test
     void rejectsAChoiceOutsideTheAuthorizedCatalog() {
-        when(cline.propose(eq(scope), eq("model"), eq(2), eq("Show capacity"),
-            any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
+        when(cline.proposeFromCatalog(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+            any(), any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
             eq(cancelled))).thenReturn(List.of(Map.of("template_id", "unknown")));
 
         assertThat(review(false).metadata())
@@ -64,13 +64,13 @@ class NativeDiscoveryReviewTest {
     }
 
     @Test
-    void surfacesMissingReceiptContinuationWithoutAdmittingTemplates() {
-        when(cline.propose(eq(scope), eq("model"), eq(2), eq("Show capacity"),
-            any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
-            eq(cancelled))).thenThrow(new ClineTemplateParameterPort.ContinuationRequiredException());
+    void surfacesEvidencePublicationFailureWithoutAdmittingTemplates() {
+        when(cline.proposeFromCatalog(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+            any(), any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
+            eq(cancelled))).thenThrow(new ClineTemplateParameterPort.EvidencePublicationException());
 
         assertThat(review(false).metadata())
-            .containsEntry("candidateSelectionErrorCode", "CLINE_TOOL_RECEIPT_CONTINUATION_REQUIRED")
+            .containsEntry("candidateSelectionErrorCode", "EVIDENCE_COMMIT_FAILED")
             .containsEntry("selectedTemplateIds", List.of())
             .containsEntry("mcpDiscoverySucceeded", true)
             .doesNotContainKey("parameterProtocols");
@@ -78,8 +78,24 @@ class NativeDiscoveryReviewTest {
     }
 
     @Test
-    void doesNotSendAnIncompleteCatalogToCline() {
-        assertThat(review(true).satisfied()).isFalse();
+    void sendsTheCurrentAuthorizedCatalogPageToCline() {
+        when(cline.proposeFromCatalog(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+            eq(List.of(TEMPLATE)), eq(Map.of("publicationScope", Map.of("completeSupply", false),
+                "hasMoreTemplates", true)), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
+            eq(cancelled))).thenReturn(List.of(Map.of("template_id", "approved")));
+
+        assertThat(review(true).metadata()).containsEntry("selectedTemplateIds", List.of("approved"));
+        verifyNoInteractions(legacyModel);
+    }
+
+    @Test
+    void preservesCompletenessForAFixedRequiredPublication() {
+        var tool = mock(ToolMetadata.class);
+        when(tool.getMetadata()).thenReturn(Map.of(McpTemplateSelectionScope.METADATA_KEY,
+            McpTemplateSelectionScope.fixedBinding("sql_datasource").toMetadata()));
+        when(registry.getToolMetadata("authorized_template_search")).thenReturn(tool);
+
+        assertThat(review(true).metadata()).containsEntry("candidateSelectionErrorCode", "INCOMPLETE_TEMPLATE_PUBLICATION");
         verifyNoInteractions(cline, legacyModel);
     }
 
@@ -90,8 +106,8 @@ class NativeDiscoveryReviewTest {
         when(tool.getMetadata()).thenReturn(Map.of(McpTemplateSelectionScope.METADATA_KEY,
             McpTemplateSelectionScope.fixedBinding("sql_datasource").toMetadata()));
         when(registry.getToolMetadata("authorized_template_search")).thenReturn(tool);
-        when(cline.propose(eq(scope), eq("model"), eq(2), eq("Show capacity"),
-            any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
+        when(cline.proposeFromCatalog(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+            any(), any(), eq(ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
             eq(cancelled))).thenReturn(includesRequired
                 ? List.of(Map.of("template_id", "approved"), Map.of("template_id", "required"))
                 : List.of(Map.of("template_id", "approved")));

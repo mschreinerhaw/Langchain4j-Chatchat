@@ -30,6 +30,8 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
     private final Limits limits;
     @org.springframework.beans.factory.annotation.Autowired
     private com.chatchat.api.runtime.coding.analysis.NativeAnalysisBridge analysis;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.api.runtime.coding.analysis.NativeTemplateParameterService catalogSelection;
     NativeInterpretationPlanEnhancement(AgentOrchestrator orchestrator, NativeCodingTasks tasks,
             CodingInvocationContext identity, SiloCodingWorkspaceService workspace, UserAssetService assets,
             @Value("${chatchat.runtime.interpretation-plan-enhancement.max-plan-bytes:131072}") int planBytes) {
@@ -43,6 +45,26 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
 
     @Override public Limits limits() { return limits; }
 
+    @Override
+    public java.util.List<String> selectCatalogTools(com.chatchat.common.kernel.KernelDataScope scope, String model,
+            String query, com.fasterxml.jackson.databind.JsonNode interpretation,
+            java.util.List<java.util.Map<String, Object>> candidates,
+            java.util.List<java.util.Map<String, Object>> workflow,
+            java.util.function.BooleanSupplier cancelled) {
+        return catalogSelection.selectTemplates(scope, model, 0, query, candidates,
+            java.util.Map.of("interpretation", interpretation, "scope", "runtime-capabilities", "workflow", workflow), cancelled)
+            .stream().map(template -> (String) template.get("templateId")).toList();
+    }
+
+    @Override
+    public java.util.List<java.util.Map<String, Object>> bindCatalogTools(com.chatchat.common.kernel.KernelDataScope scope,
+            String model, String query, com.fasterxml.jackson.databind.JsonNode interpretation,
+            java.util.List<java.util.Map<String, Object>> selected, java.util.function.BooleanSupplier cancelled) {
+        return catalogSelection.proposeFromCatalog(scope, model, 0, query, selected,
+            java.util.Map.of("interpretation", interpretation),
+            com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.Selection.ALL_PUBLISHED, cancelled);
+    }
+
     @Override public void run(ApplicationArguments args) {
         orchestrator.setInterpretationPlanEnhancementPort(this);
     }
@@ -54,6 +76,7 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
             return new Result("AUTHENTICATED_SCOPE_REQUIRED", null, null, null, 0, 0);
         }
         var frozen = (com.fasterxml.jackson.databind.node.ObjectNode)request.context().deepCopy();
+        frozen.retain("contractVersion", "query", "systemPrompt", "observations", "boundDocumentTags");
         byte[] input = readableContext(frozen.toString()).getBytes(StandardCharsets.UTF_8);
         if (input.length > 256 * 1024) return new Result("CONTEXT_TOO_LARGE", null, null, null, 0, 0);
         if (!request.deadline().isAfter(Instant.now())) return new Result("DEADLINE_EXCEEDED", null, null, null, 0, 0);
@@ -119,7 +142,8 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         long tokens = outcome.usage().meteringComplete() ? outcome.usage().consumed().modelTokens() : -1;
         if (outcome.status() != CodingTaskOutcome.Status.COMPLETED || outcome.cancellationRequested()
                 || outcome.executionControl().reconciliationRequired() || outcome.evidenceBundleRef() == null
-                || tokens < 0 || !CodingLimit.permits(request.maxTokens(), tokens)
+                || tokens < 0 && !CodingLimit.unlimited(request.maxTokens())
+                || tokens >= 0 && !CodingLimit.permits(request.maxTokens(), tokens)
                 || calls < 1 || !CodingLimit.permits(request.limits().modelCalls(), calls)) {
             var reason = outcome.reasonCode();
             String status = reason == null ? "NATIVE_DELIVERY_UNVERIFIED" : reason.name();

@@ -78,7 +78,7 @@ public final class NativeSiloTaskService {
         boolean planning=CodingRuntimeContext.isInterpretationPlanning(capabilities);
         boolean sourceOnly=Boolean.TRUE.equals(capabilities.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE));
         boolean composable=ReportPresentation.composable(capabilities);
-        if (planning && (workspaceReview || !Set.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingReasoning.CONTEXT_KEY, NativeExecutionCatalog.CONTEXT)
+        if (planning && (workspaceReview || !Set.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingReasoning.CONTEXT_KEY, NativeExecutionCatalog.CONTEXT, CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
                     .containsAll(capabilities.keySet()) || originalFileIds.size()!=1
                 || !List.of("RESULT").equals(artifactTypes) || !resultSchema.isEmpty()
                 || budget==null || (budget.hasDeadline()
@@ -128,6 +128,10 @@ public final class NativeSiloTaskService {
                     ||composable!=ReportPresentation.composable(contract.runtimeContext())
                     ||!Objects.equals(capabilities.get("publishedTemplate"),contract.runtimeContext().get("publishedTemplate"))
                     ||!Objects.equals(capabilities.get(NativeExecutionCatalog.CONTEXT),contract.runtimeContext().get(NativeExecutionCatalog.CONTEXT))
+                    ||!Objects.equals(capabilities.get(CodingRuntimeContext.NATIVE_BUSINESS_NODE),
+                        contract.runtimeContext().get(CodingRuntimeContext.NATIVE_BUSINESS_NODE))
+                    ||!Objects.equals(capabilities.get(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT),
+                        contract.runtimeContext().get(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT))
                     ||contract.runtimeContext().containsKey(CodingRuntimeContext.NATIVE_TASK_KIND)
                         &&(!Objects.equals(contract.runtimeContext().get(CodingRuntimeContext.NATIVE_TASK_KIND),capabilities.get(CodingRuntimeContext.NATIVE_TASK_KIND))
                         ||!Objects.equals(contract.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES),capabilities.get(CodingRuntimeContext.DELIVERY_RULES)))
@@ -169,8 +173,8 @@ public final class NativeSiloTaskService {
         if(sourceOnly) tools.remove("run_commands");
         if(planning) {
             tools.remove("run_commands");
-            tools.add("submit_and_exit");
         }
+        if(planning||runtime.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT))tools.add("submit_and_exit");
         if(workspaceReview){
             profiles.add(STUDIO_PROFILE);
             tools.remove("run_commands");
@@ -240,6 +244,17 @@ public final class NativeSiloTaskService {
             throw new SecurityException("Native input versions or scope changed");
         return input;
     }
+
+    /** Owner-scoped inventory for the monitor, without source bytes or signed URLs. */
+    public List<Map<String,Object>> describeInputs(CodingTaskContract contract) {
+        requireAuthorized(contract);
+        var state=workspace.get(contract.scope(),contract.taskId());
+        return state.inputs().stream().map(file -> Map.<String,Object>of(
+            "reference",contract.inputSnapshotRef(),"fileId",file.assetId(),"fileName",file.path(),
+            "snapshotVersion",state.snapshotVersion(),"size",file.size(),"sha256",file.sha256(),"format","NATIVE_SILO"))
+            .toList();
+    }
+
     record SupplyInventory(String originalAssetId,String sha256){}
     private static String basicReportStageKey(CodingTaskContract contract) {
         return "coding:native-basic-report-stage:"+contract.taskId();

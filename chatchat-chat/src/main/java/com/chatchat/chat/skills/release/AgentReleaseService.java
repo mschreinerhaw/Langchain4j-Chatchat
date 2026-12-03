@@ -66,10 +66,17 @@ public class AgentReleaseService {
 
     @Transactional(readOnly = true)
     public Optional<SkillDefinition> resolvePublished(String agentId) {
+        return publishedRelease(agentId).map(PublishedRelease::skill);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<PublishedRelease> publishedRelease(String agentId) {
         if (agentId == null || agentId.isBlank()) return Optional.empty();
         return repository.findTopByAgentIdAndStatusOrderByReleaseVersionDesc(agentId, STATUS_PUBLISHED)
-            .map(entity -> readSkill(entity.getArtifactJson()));
+            .map(entity -> new PublishedRelease(entity.getReleaseId(), readSkill(entity.getArtifactJson())));
     }
+
+    public record PublishedRelease(String releaseId, SkillDefinition skill) {}
 
     @Transactional(readOnly = true)
     public List<AgentReleaseView> list(String agentId) {

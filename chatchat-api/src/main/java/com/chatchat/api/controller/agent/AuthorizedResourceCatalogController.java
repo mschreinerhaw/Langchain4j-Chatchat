@@ -29,6 +29,14 @@ public class AuthorizedResourceCatalogController {
         return workshop.authorizedAgent(agentId, request);
     }
 
+    @GetMapping("/workflows")
+    public ApiResponse<?> workflows(HttpServletRequest request,
+        @RequestParam(name="keyword", defaultValue="") String keyword,
+        @RequestParam(name="page", defaultValue="0") int page,
+        @RequestParam(name="size", defaultValue="20") int size) {
+        return ApiResponse.success(workshop.authorizedWorkflows(request,keyword,page,size));
+    }
+
     @GetMapping("/skills")
     public ApiResponse<?> skills(HttpServletRequest request,
         @RequestParam(value="keyword", defaultValue="") String keyword,

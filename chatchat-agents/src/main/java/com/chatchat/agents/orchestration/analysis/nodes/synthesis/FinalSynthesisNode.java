@@ -7,10 +7,7 @@ import com.chatchat.agents.orchestration.analysis.report.VerifiedReportDataCatal
 import com.chatchat.agents.orchestration.analysis.model.AnalysisSummaryResult;
 import com.chatchat.agents.orchestration.analysis.governance.AnalysisExecutionOutcomeRecorder;
 import com.chatchat.agents.orchestration.analysis.governance.AnalysisSummaryGovernanceCoordinator;
-import com.chatchat.agents.orchestration.analysis.context.ContextTokenEstimator;
-import com.chatchat.agents.orchestration.analysis.context.SynthesisContextBudget;
 import com.chatchat.agents.runtime.answer.AnswerCandidateCollector;
-import dev.langchain4j.model.chat.ChatModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -181,13 +178,8 @@ public final class FinalSynthesisNode {
         }
     }
     public record FinalModelSynthesisRequest(
-        ChatModel model,
-        String prompt,
         String stage,
         String runId,
-        int stepCount,
-        int attemptCount,
-        int storedObservationCount,
         int returnedRecordCount,
         int processedRecordCount,
         boolean coverageComplete,
@@ -201,7 +193,6 @@ public final class FinalSynthesisNode {
         Map<String, Object> metadata
     ) {
         public FinalModelSynthesisRequest {
-            prompt = prompt == null ? "" : prompt;
             stage = stage == null ? "final_synthesis" : stage;
             runId = runId == null ? "" : runId;
             summaryResults = summaryResults == null ? List.of() : List.copyOf(summaryResults);

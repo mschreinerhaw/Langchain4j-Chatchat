@@ -6,16 +6,13 @@ import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.agents.runtime.tool.ToolRuntimeService;
 import com.chatchat.agents.runtime.tool.ToolRuntimeProperties;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
-import com.chatchat.agents.runtime.plan.InterpretationPlan;
 import com.chatchat.common.config.ModelsConfig;
 import com.chatchat.common.tool.ToolMetadata;
 import com.chatchat.common.tool.ToolWorkflowContract;
 import com.chatchat.common.tool.ToolWorkflowRole;
-import com.chatchat.agents.orchestration.analysis.context.ContextTokenEstimator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.model.chat.ChatModel;
 import java.util.*;
-import java.nio.file.*;
 import org.junit.jupiter.api.Test;
 
 class ToolReviewerOptimizationTest {
@@ -31,21 +28,18 @@ class ToolReviewerOptimizationTest {
         for (boolean success : List.of(true,false)) {
             var execution=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool",TOOL,success,
                 Map.of("rows",List.of(Map.of("amount","153.17"))),null,null,null,1L);
-            var review=engine.reviewInterpretationPlanToolResult(model,"analyze",null,()->false,
-                new InterpretationPlanRuntime.StepReviewRequest(null,null,execution,Map.of(),1,1),
-                Map.of("workflowFamily","DATA_ANALYSIS"));
-            assertThat(review.metadata()).containsEntry("toolResultReviewModelCalls",0)
-                .containsEntry("analysisDecisionOwner","CLINE");
-            assertThat(review.satisfied()).isEqualTo(success && role!=ToolWorkflowRole.ASSET_DISCOVERY
-                && role!=ToolWorkflowRole.TEMPLATE_DISCOVERY);
+            var review=engine.reviewNativeDiscovery("analyze",Map.of("workflowFamily","DATA_ANALYSIS"),
+                null,null,()->false,new InterpretationPlanRuntime.StepReviewRequest(null,null,execution,Map.of(),1,1));
+            assertThat(review.metadata()).containsEntry("completionRequiresCline",true);
+            assertThat(review.satisfied()).isFalse();
         }
         verifyNoInteractions(model);
     }
-    @Test void ordinaryQaDoesNotInheritTheCodingToolAdmissionBoundary() {
+    @Test void ordinaryQaDoesNotGuessAnAuthorizedTemplate() {
         ChatModel model=mock(ChatModel.class);
-        var review=engine(model).reviewInterpretationPlanToolResult(model,"question",null,()->false,
-            fixture(),Map.of("taskType","QA"));
-        assertThat(review.metadata()).doesNotContainKey("analysisDecisionOwner");
+        var review=engine(model).reviewNativeDiscovery("question",Map.of("taskType","QA"),
+            null,null,()->false,fixture());
+        assertThat(review.metadata()).containsEntry("completionRequiresCline",true).doesNotContainKey("selectedTemplateIds");
         verifyNoInteractions(model);
     }
     @Test void stagedBridgeResolvesAnExplicitCanonicalUserReferenceWithoutModelReview() {
@@ -55,8 +49,9 @@ class ToolReviewerOptimizationTest {
         var engine=new AgentOrchestrationEngine(model,registry,new ToolRuntimeService(registry,mapper,new ToolRuntimeProperties(),List.of(),List.of()),mapper,new ModelsConfig());
         var output=Map.<String,Object>of("schemaVersion","asset_query_result.v1","stage","asset","success",true,"possiblyTruncated",false,"returnedCount",1,
             "assets",List.of(Map.of("asset",Map.of("id","canonical-target","name","node-alpha 集群","enabled",true))));
-        var execution=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool",TOOL,true,output,null,null,null,1L);
-        var review=engine.reviewInterpretationPlanToolResult(model,"分析 node-alpha 集群 的状态",null,()->false,
+        var execution=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool",TOOL,true,output,null,null,null,1L,
+            Map.of("localFactCheckEvidenceType","asset_discovery"));
+        var review=engine.reviewNativeDiscovery("分析 node-alpha 集群 的状态",Map.of(),null,null,()->false,
             new InterpretationPlanRuntime.StepReviewRequest(null,null,execution,Map.of(),1,1));
         assertThat(review.metadata()).containsEntry("toolResultReviewMode",com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer.MODE);
         assertThat(new com.chatchat.agents.runtime.plan.selection.EvidenceBasedAssetCandidateEvaluator().evaluate(output,review.metadata()).selectedIds())
@@ -67,17 +62,18 @@ class ToolReviewerOptimizationTest {
         when(registry.getToolMetadata(TOOL)).thenReturn(ToolMetadata.builder().metadata(Map.of(ToolWorkflowContract.METADATA_KEY,
             ToolWorkflowContract.declaration(ToolWorkflowRole.ASSET_DISCOVERY,"fixture","asset_query_result.v1"))).build());
         var engine=new AgentOrchestrationEngine(model,registry,new ToolRuntimeService(registry,mapper,new ToolRuntimeProperties(),List.of(),List.of()),mapper,new ModelsConfig());
-        var output=Map.<String,Object>of("assets",List.of(Map.of("assetId","canonical-target")),
-            "queryIr",Map.of("asset",Map.of("selected",Map.of("id","canonical-target"))));
-        var execution=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool",TOOL,true,output,null,null,null,1L);
-        var review=engine.reviewInterpretationPlanToolResult(model,"inspect the configured target",null,()->false,
+        var output=Map.<String,Object>of("schemaVersion","asset_query_result.v1","success",true,"possiblyTruncated",false,
+            "returnedCount",1,"assets",List.of(Map.of("asset",Map.of("id","canonical-target","name","node-alpha","enabled",true))));
+        var execution=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool",TOOL,true,output,null,null,null,1L,
+            Map.of("resolvedInput",Map.of("filters",Map.of("assetName","node-alpha"))));
+        var review=engine.reviewNativeDiscovery("inspect the configured target",Map.of(),null,null,()->false,
             new InterpretationPlanRuntime.StepReviewRequest(null,null,execution,Map.of(),1,1));
-        assertThat(review.metadata()).containsEntry("toolResultReviewMode","RUNTIME_DECLARED_ASSET_SELECTION");
+        assertThat(review.metadata()).containsEntry("toolResultReviewMode",com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer.MODE);
         var projected=new com.chatchat.agents.runtime.plan.selection.EvidenceBasedAssetCandidateEvaluator().evaluate(output,review.metadata());
         assertThat(projected.selectedIds()).containsExactly("canonical-target");verifyNoInteractions(model);
         var ambiguous=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool",TOOL,true,
             Map.of("assets",List.of(Map.of("assetId","canonical-target"))),null,null,null,1L);
-        var needsReview=engine.reviewInterpretationPlanToolResult(model,"inspect another target",null,()->false,
+        var needsReview=engine.reviewNativeDiscovery("inspect another target",Map.of(),null,null,()->false,
             new InterpretationPlanRuntime.StepReviewRequest(null,null,ambiguous,Map.of(),1,1));
         assertThat(needsReview.metadata()).containsEntry("toolResultReviewUnavailable",true);
         verifyNoInteractions(model);
@@ -98,37 +94,5 @@ class ToolReviewerOptimizationTest {
             "templateConfig",Map.of("privateExecutor","DO_NOT_SEND_EXECUTOR".repeat(500))));
         var execution=new InterpretationPlanRuntime.StepExecution(20,"mcp_tool",TOOL,true,Map.of("templates",candidates,"hasMore",false),null,null,null,1L);
         return new InterpretationPlanRuntime.StepReviewRequest(null,null,execution,Map.of(),1,1,"fixture-run");
-    }
-    @Test void repeatedCandidateBenchmark()throws Exception {
-        String prompt=engine(mock(ChatModel.class)).buildToolResultReviewPrompt("Compare the declared measures for every applicable subject.",null,fixture());
-        var size=new ContextTokenEstimator().estimate(prompt);
-        String path=System.getProperty("toolReview.benchmarkFile");
-        if(path!=null)Files.writeString(Path.of(path),mapper.writeValueAsString(Map.of("promptChars",size.chars(),"estimatedTokens",size.tokens())));
-        assertThat(prompt).contains("candidate-1","candidate-30").doesNotContain("DO_NOT_SEND_EXECUTOR");
-        System.out.println("TOOL_REVIEW_BENCHMARK chars="+size.chars()+" estimatedTokens="+size.tokens());
-    }
-    @Test void preservesEveryCurrentCandidateCapabilityAndDoesNotRepeatCatalog() {
-        String prompt=engine(mock(ChatModel.class)).buildToolResultReviewPrompt("compare all applicable measures",null,fixture());
-        for(int i=1;i<=30;i++)assertThat(prompt).contains("candidate-"+i,"distinct-measure-"+i);
-        assertThat(prompt).contains("tool_review_shared_context.v1").doesNotContain("Complete returned candidate identity catalog");
-    }
-    @Test void currentInputIsSentOnceAndRecentHistoryDoesNotDisplaceDeclaredDependency() {
-        Map<Integer,InterpretationPlanRuntime.StepExecution> prior=new LinkedHashMap<>();
-        for(int i=1;i<=40;i++)prior.put(i,new InterpretationPlanRuntime.StepExecution(i,"mcp_tool",TOOL,true,Map.of("templates",List.of(Map.of("templateId","prior-"+i,"name","previous "+i))),null,null,null,1L));
-        String input="unique_resolved_input_".repeat(180);
-        var step=new InterpretationPlan.Step(50,"mcp_tool",TOOL,Map.of("argument",input),List.of(1),null,null);
-        var request=new InterpretationPlanRuntime.StepReviewRequest(null,step,fixture().execution(),prior,1,1,"fixture");
-        String prompt=engine(mock(ChatModel.class)).buildToolResultReviewPrompt("compare",null,request);
-        assertThat(prompt).contains("prior-1\"","prior-40\"").doesNotContain("prior-2\"","currentStepInput");
-        assertThat(prompt.indexOf(input)).isGreaterThan(0).isEqualTo(prompt.lastIndexOf(input));
-    }
-    @Test void largeResolvedArgumentsUseTraceReferencesWithoutChangingExecutionInput() {
-        String resolved="large-resolved-record-".repeat(10000);
-        var step=new InterpretationPlan.Step(50,"mcp_tool",TOOL,Map.of("assetId","exact-target","records",resolved),List.of(),null,null);
-        var request=new InterpretationPlanRuntime.StepReviewRequest(null,step,fixture().execution(),Map.of(),1,1);
-        String prompt=engine(mock(ChatModel.class)).buildToolResultReviewPrompt("inspect the declared target",null,request);
-        assertThat(prompt).contains("exact-target","runtimeStepInputRef","valueSha256","inputProjectionLimited").doesNotContain("large-resolved-record-");
-        assertThat(step.input().get("records")).isEqualTo(resolved);
-        assertThat(prompt).hasSizeLessThan(20000);
     }
 }

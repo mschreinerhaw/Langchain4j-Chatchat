@@ -3321,8 +3321,8 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 evaluation.templateMatchAnalysis().get("coverageDecision"));
             String retrievalOutcome = stringValue(
                 evaluation.templateMatchAnalysis().get("retrievalOutcome"));
-            metadata.put("templateCoverageDecision", coverageDecision);
-            metadata.put("templateRetrievalOutcome", retrievalOutcome);
+            if (coverageDecision != null) metadata.put("templateCoverageDecision", coverageDecision);
+            if (retrievalOutcome != null) metadata.put("templateRetrievalOutcome", retrievalOutcome);
             Map<String, Object> pageRef = asStringMap(
                 evaluation.templateMatchAnalysis().get("pageRef"));
             String nextCursor = stringValue(pageRef.get("nextCursor"));

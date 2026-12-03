@@ -24,6 +24,11 @@ public final class NativeCodingProgress {
                 Object value=event.payload().get(key);
                 if(value instanceof Number||value instanceof Boolean||value instanceof String text&&text.length()<=512)payload.put(key,value);
             }
+        if("NODE_STRUCTURE_CHECK".equals(payload.get("normalizedType")))
+            for(String key:List.of("validationState","attempt","terminal")){
+                Object value=event.payload().get(key);
+                if(value instanceof Number||value instanceof String text&&text.length()<=128)payload.put(key,value);
+            }
         var trace=new LinkedHashMap<String,Object>();
         trace.put("eventKind","CODING_TRACE");trace.put("eventId",event.eventId());trace.put("taskId",event.taskId());trace.put("runId",event.scope().runId());
         String operation=Objects.toString(payload.get("operationId"),event.operationId());

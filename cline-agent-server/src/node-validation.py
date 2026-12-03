@@ -1,0 +1,246 @@
+"""Deterministic validation on a broker-owned snapshot, transported over stdin."""
+import base64
+import json
+import posixpath
+import sys
+from html.parser import HTMLParser
+from urllib.parse import unquote, urlsplit
+
+
+def unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON property")
+        result[key] = value
+    return result
+
+
+def reject_constant(value):
+    raise ValueError("Non-JSON number")
+
+
+def decode(value):
+    content = base64.b64decode(value, validate=True).decode("utf-8")
+    return json.loads(content, object_pairs_hook=unique, parse_constant=reject_constant)
+
+
+def catalog(request, manifest_name):
+    files = request["inputs"]
+    manifest = decode(next(raw for path, raw in files.items() if path.endswith("/" + manifest_name)))
+    cards = list(manifest.get("candidates", []))
+    for page in manifest.get("catalogFiles", []):
+        if page.get("catalogType") == "workflow":
+            continue
+        cards.extend(decode(files[page["path"]]))
+    return manifest, cards
+
+
+def parameter_matches(value, schema, depth=0):
+    if depth > 24:
+        return False
+    checks = {"boolean": lambda v: type(v) is bool, "number": lambda v: type(v) in (int, float),
+              "integer": lambda v: type(v) is int, "array": lambda v: isinstance(v, list),
+              "object": lambda v: isinstance(v, dict), "string": lambda v: isinstance(v, str),
+              "null": lambda v: v is None}
+    types = schema.get("type", [])
+    types = [types] if isinstance(types, str) else types
+    if types and not any(checks.get(kind, lambda _: True)(value) for kind in types):
+        return False
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        return all(parameter_matches(item, schema["items"], depth + 1) for item in value)
+    if isinstance(value, dict):
+        properties = schema.get("properties", {})
+        return all(parameter_matches(item, properties[key], depth + 1) if key in properties
+                   else schema.get("additionalProperties") is not False for key, item in value.items())
+    return True
+
+
+class ReportReferences(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.paths = []
+
+    def handle_starttag(self, tag, attrs):
+        key = {"img": "src", "script": "src", "link": "href", "source": "src"}.get(tag)
+        if key:
+            self.paths.extend(value for name, value in attrs if name == key and value)
+
+
+def validate_analysis(request):
+    errors = []
+    paths = {row["path"] for row in request["artifacts"]}
+    documents = request["documents"]
+
+    def issue(code, path, message, hint):
+        errors.append(dict(code=code, path=path, message=message, repairHint=hint))
+
+    schema = {}
+    for path, raw in request.get("inputs", {}).items():
+        if path.endswith("/result-schema.json"):
+            schema = decode(raw)
+        elif path.endswith("/data-supply-manifest.json") and not schema:
+            schema = decode(raw).get("resultSchema", {})
+    for row in request["artifacts"]:
+        path = row["path"]
+        if row["type"] == "RESULT":
+            try:
+                value = decode(documents[path])
+            except (ValueError, RecursionError):
+                issue("INVALID_JSON", path, "Result is not strict JSON", "Repair the existing result file")
+                continue
+            if isinstance(schema, dict) and (not parameter_matches(value, schema) or
+               isinstance(value, dict) and not set(schema.get("required", [])).issubset(value)):
+                issue("RESULT_SCHEMA_INVALID", path, "Result differs from the declared structure", "Correct the reported result without recollecting data")
+        if row["type"] != "REPORT":
+            continue
+        try:
+            report = base64.b64decode(documents[path], validate=True).decode("utf-8")
+        except ValueError:
+            report = ""
+        if not report.strip():
+            issue("REPORT_CONTENT_INVALID", path, "Expected a nonempty UTF-8 report", "Correct the report encoding or contents")
+        elif path.lower().endswith(".html"):
+            parser = ReportReferences()
+            try:
+                parser.feed(report)
+                parser.close()
+            except (AssertionError, ValueError):
+                issue("REPORT_CONTENT_INVALID", path, "Malformed HTML report", "Repair the HTML structure")
+                continue
+            for ref in parser.paths:
+                try:
+                    url = urlsplit(ref)
+                except ValueError:
+                    issue("REPORT_REFERENCE_INVALID", path, "Malformed report attachment URL", "Correct the attachment reference")
+                    continue
+                if not url.scheme and not url.netloc and url.path and not url.path.startswith("/"):
+                    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(url.path)))
+                    if target not in paths:
+                        issue("REPORT_ATTACHMENT_MISSING", path, "Local report attachment is absent from delivery", "Include the referenced file or correct its relative path")
+    return errors[:32]
+
+
+def validate(request):
+    if request["contractVersion"] == "data-analysis.v1":
+        return validate_analysis(request)
+    errors = []
+
+    def issue(code, path, message, hint):
+        errors.append(dict(code=code, path=path, message=message, repairHint=hint))
+
+    def text(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    def text_list(value):
+        return isinstance(value, list) and len(value) <= 64 and all(map(text, value))
+
+    try:
+        value = decode(request["artifactBase64"])
+    except (ValueError, RecursionError):
+        issue("INVALID_JSON", "$", "Expected one JSON object with unique keys", "Repair JSON syntax in the current artifact")
+        return errors
+    if not isinstance(value, dict):
+        issue("INVALID_TYPE", "$", "Expected an object", "Use the node contract's object structure")
+        return errors
+    contract = request["contractVersion"]
+    if contract in ("catalog-selection.v1", "asset-selection.v1", "asset-search.v1"):
+        key, fields, ids = "queryTerms", {"queryTerms"}, None
+        if contract == "catalog-selection.v1":
+            _, cards = catalog(request, "catalog-manifest.json")
+            key, fields, ids = "selectedTemplateIds", {"selectedTemplateIds"}, {card["templateId"] for card in cards}
+        elif contract == "asset-selection.v1":
+            _, cards = catalog(request, "discovery-input.json")
+            key, fields, ids = "selectedAssetIds", {"selectedAssetIds", "selectionStatus"}, {card["assetId"] for card in cards}
+            if "selectionStatus" in value and value["selectionStatus"] not in ("MATCHED", "TARGET_NOT_FOUND", "AMBIGUOUS_TARGET"):
+                issue("INVALID_SELECTION_STATUS", "$.selectionStatus", "Unknown selection status", "Use a status declared in the Skill")
+            if "selectionStatus" in value and (value["selectionStatus"] == "MATCHED") != bool(value.get(key)):
+                issue("INVALID_SELECTION_STATUS", "$.selectionStatus", "Status differs from the selection", "Align the status with the selected IDs")
+        if value.keys() - fields or not text_list(value.get(key)):
+            issue("INVALID_SELECTION", "$." + key, "Expected a list of bounded nonempty strings", "Use only the selection fields declared in the Skill")
+        else:
+            seen = set()
+            for i, entry in enumerate(value[key]):
+                if entry in seen or ids is not None and entry not in ids:
+                    issue("CATALOG_REFERENCE_INVALID", f"$.{key}[{i}]", "Duplicate or unknown Catalog ID", "Use a unique ID from the frozen Catalog")
+                seen.add(entry)
+        return errors[:32]
+    if contract == "parameter-binding.v1":
+        files = request["inputs"]
+        descriptor = decode(next(raw for path, raw in files.items() if path.endswith("/template-input.json")))
+        if "catalog" in descriptor:
+            descriptor = decode(files[descriptor["catalog"]["path"]])
+        templates = {row["templateId"]: row.get("parameterSchema", {}) for row in descriptor["templates"]}
+        if set(value) != {"parameterProtocols"} or not isinstance(value["parameterProtocols"], list) or len(value["parameterProtocols"]) > 64:
+            issue("INVALID_PARAMETER_ENVELOPE", "$.parameterProtocols", "Expected a bounded list of proposals", "Follow the parameter Skill example")
+            return errors
+        seen = set()
+        for i, row in enumerate(value["parameterProtocols"]):
+            path = f"$.parameterProtocols[{i}]"
+            if not isinstance(row, dict) or set(row) != {"protocol_version", "template_id", "arguments", "unresolved_parameters"} or row["protocol_version"] != "template_parameter_protocol_v2" or not isinstance(row["arguments"], dict) or not text_list(row["unresolved_parameters"]):
+                issue("INVALID_PARAMETER_PROPOSAL", path, "Malformed parameter proposal", "Correct the proposal fields, leaving unknown arguments unresolved")
+                continue
+            name = row["template_id"]
+            if not isinstance(name, str) or name not in templates or name in seen:
+                issue("CATALOG_REFERENCE_INVALID", path + ".template_id", "Unknown or repeated template", "Use the previously selected template ID")
+                continue
+            seen.add(name)
+            properties = templates[name].get("properties", {})
+            for field, arg in row["arguments"].items():
+                evidence = arg.get("evidence") if isinstance(arg, dict) else None
+                if (field not in properties or not isinstance(evidence, dict)
+                    or set(arg) != {"value", "source", "evidence"} or not text(evidence.get("quote"))
+                    or evidence.keys() - {"quote", "interpretation"}
+                    or ("interpretation" in evidence and evidence["interpretation"] != "model")
+                    or arg.get("source") != "user_query" or arg["value"] is None
+                    or not parameter_matches(arg["value"], properties[field])):
+                    issue("INVALID_PARAMETER", path + ".arguments[" + json.dumps(field[:96]) + "]", "Undeclared parameter, incompatible value or missing provenance", "Follow the template definition or record the field as unresolved")
+            if any(field not in properties for field in row["unresolved_parameters"]):
+                issue("INVALID_PARAMETER", path + ".unresolved_parameters", "Undeclared parameter", "Keep only declared parameter names")
+        if seen != templates.keys():
+            issue("REQUIRED_PROPOSAL", "$.parameterProtocols", "Every selected template requires a proposal", "Add missing template proposals, keeping unknown parameters unresolved")
+        return errors[:32]
+    checks = {"user_intent": text, "asset_keywords": text_list, "required_data": text_list}
+    for name, check in checks.items():
+        if name not in value:
+            issue("REQUIRED_FIELD", "$." + name, "Required field is absent", "Add this field from the current task inputs")
+        elif not check(value[name]):
+            issue("INVALID_TYPE", "$." + name, "Field does not match the contract", "Correct this field using the Skill example")
+    optional = "analysis_requirement"
+    if optional in value and not (text(value[optional]) or value[optional] and text_list(value[optional])):
+        issue("INVALID_TYPE", "$." + optional, "Expected text or a nonempty text list", "Correct or remove this optional field")
+    for name in sorted(value.keys() - checks.keys() - {optional}):
+        issue("UNEXPECTED_FIELD", "$[" + json.dumps(name[:96]) + "]", "Unsupported field", "Remove this field and preserve valid fields")
+        if len(errors) >= 32:
+            break
+    return errors
+
+
+def main():
+    request = json.load(sys.stdin)
+    nodes = {"interpretation.v1": "INTERPRETATION", "catalog-selection.v1": "CATALOG_SELECTION",
+             "asset-selection.v1": "CATALOG_SELECTION", "asset-search.v1": "CATALOG_SELECTION",
+             "parameter-binding.v1": "PARAMETER_BINDING", "data-analysis.v1": "DATA_ANALYSIS"}
+    if request["contractVersion"] not in nodes:
+        raise ValueError("Unknown contract")
+    errors = validate(request)
+    receipt = {"valid": not errors, "nodeType": nodes[request["contractVersion"]],
+               "contractVersion": request["contractVersion"], "validatorVersion": "1.0.0",
+               "errors": errors, "warnings": []}
+    if not errors and request["contractVersion"] == "parameter-binding.v1":
+        for index, row in enumerate(decode(request["artifactBase64"])["parameterProtocols"]):
+            if row["unresolved_parameters"]:
+                receipt["warnings"].append({"code": "BUSINESS_INPUT_UNRESOLVED",
+                    "path": f"$.parameterProtocols[{index}].unresolved_parameters",
+                    "message": "Business inputs remain unresolved"})
+    for path, payload in request.get("inputs", {}).items():
+        if path.endswith(("/catalog-manifest.json", "/discovery-input.json", "/template-input.json")):
+            descriptor = decode(payload)
+            version = descriptor.get("catalogVersion") or descriptor.get("catalog", {}).get("sha256")
+            if isinstance(version, str):
+                receipt["catalogVersion"] = version
+    print(json.dumps(receipt, ensure_ascii=True, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()

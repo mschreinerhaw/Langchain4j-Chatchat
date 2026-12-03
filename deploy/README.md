@@ -4,7 +4,7 @@
 - [镜像构建和发布](standalone/BUILD.md)供开发人员使用；下列文档保留给已有环境维护，不再作为新部署的操作入口。
 
 - [单容器启停与镜像升级](SINGLE-CONTAINER-OPERATIONS.zh-CN.md)覆盖已安装实例的 Coding 监控恢复、单容器重建、镜像升级及回滚。
-- [Runtime OS 1.3.4](releases/1.3.4/README.md)记录发行配置、Cline 版本和验收范围。
+- [Runtime OS 1.3.4.1](releases/1.3.4.1/README.md)记录发行配置、Cline 版本和验收范围。
 
 - [当前服务器逐容器维护命令](CONTAINER-OPERATIONS.zh-CN.md)：以 `/opt/runtime-os-docker-stage` 为标准目录，列出 Nginx、API、MCP、Redis、Coding Agent 及存储依赖的独立启动、停止、重启、验证和代理重建命令。
 

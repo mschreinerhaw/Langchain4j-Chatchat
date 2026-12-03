@@ -109,6 +109,76 @@
             </div>
           </section>
         </template>
+        <section v-if="message.role === 'assistant' && stageReviewCards(message).length"
+          class="chat-stage-results" aria-label="阶段成果">
+          <article v-for="stage in stageReviewCards(message)" :key="stage.stage" class="chat-stage-result">
+            <h4>{{ stage.title }}</h4>
+            <div role="log" aria-live="polite" aria-atomic="false" :aria-label="`${stage.title}成果`">
+              <div class="chat-stage-markdown">
+                <template v-for="section in stage.sections" :key="section.key">
+                  <section v-if="section.queryResult" class="chat-stage-query">
+                    <h5>{{ section.queryResult.title }}</h5>
+                    <p v-if="section.queryResult.count === 0">查询成功，返回 0 条记录。</p>
+                    <template v-else>
+                      <p v-if="section.queryResult.truncated">
+                        显示 {{ section.queryResult.rows.length || section.queryResult.sources.length }} 条预览，
+                        查询返回 {{ section.queryResult.count }} 条。
+                      </p>
+                      <ExplorationDataTable v-if="section.queryResult.rows.length" :table="section.queryResult" />
+                      <ul v-if="section.queryResult.sources.length" class="chat-stage-query-sources">
+                        <li v-for="(source, index) in section.queryResult.sources" :key="index">
+                          <a v-if="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.title }}</a>
+                          <strong v-else>{{ source.title }}</strong>
+                          <p v-if="source.excerpt">{{ source.excerpt }}</p>
+                        </li>
+                      </ul>
+                    </template>
+                  </section>
+                  <ReportMarkdown
+                    v-else
+                    class="message-markdown"
+                    :content="section.text"
+                    :collapse-thinking="true"
+                    :render-markdown="content => renderMarkdown(content, message, true)"
+                    @click="handleMarkdownClick($event, message)"
+                  />
+                </template>
+              </div>
+            </div>
+            <div v-if="stage.replayComplete && stage.sections.length && stage.state === 'PENDING' && !message.executionTerminal"
+              class="chat-stage-confirmation" role="group"
+              :aria-labelledby="`${message.id}-${stage.stage}-confirm-label`"
+              :aria-describedby="`${message.id}-${stage.stage}-confirm-hint`">
+              <p :id="`${message.id}-${stage.stage}-confirm-label`">我将根据对需求的理解进行下一步操作</p>
+              <label class="chat-stage-correction">
+                <span>补充或更正需求</span>
+                <textarea
+                  rows="3"
+                  maxlength="200000"
+                  :value="stageQuestionDraft(message, stage)"
+                  :disabled="message.stageReviewSubmitting === stage.stage"
+                  placeholder="输入新的要求，或修改本轮问题"
+                  @input="stageQuestionDrafts.set(stageReplayKey(message, stage), $event.target.value)"
+                />
+              </label>
+              <p v-if="changedStageQuestion(message, stage)" class="chat-stage-keyboard-hint">选择「否」会提交新版需求，从需求理解重新开始。</p>
+              <div class="chat-stage-choices">
+                <button v-focus-stage-confirm type="button"
+                  :disabled="message.stageReviewSubmitting === stage.stage || !!changedStageQuestion(message, stage)"
+                  @click="$emit('stage-review', {message, stage, choice: 'CONTINUE'})">是</button>
+                <button type="button" :disabled="message.stageReviewSubmitting === stage.stage"
+                  @click="reviewStageCorrection(message, stage)"
+                >否（您可以继续更正需求）</button>
+              </div>
+              <p :id="`${message.id}-${stage.stage}-confirm-hint`" class="chat-stage-keyboard-hint">按 Tab 选择，回车或空格确认</p>
+              <p v-if="message.stageReviewError" role="alert">{{ message.stageReviewError }}</p>
+            </div>
+            <p v-else-if="stage.state === 'APPROVED'" class="chat-stage-choice-label">
+              {{ stage.stage === 'DELIVER' ? '已确认交付' : '已选择继续' }}
+            </p>
+            <p v-else-if="stage.state === 'STOPPED'" class="chat-stage-choice-label">已选择否，可继续更正需求</p>
+          </article>
+        </section>
         <div v-if="hasDeliveryContent(message)" class="message-delivery-content">
         <EnterpriseUiArtifactRenderer
           v-if="message.role === 'assistant' && !message.streaming && messageUiArtifact(message) && !messageVisualReport(message)?.htmlReport"

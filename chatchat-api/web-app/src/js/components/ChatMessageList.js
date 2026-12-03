@@ -3,6 +3,7 @@ import { linkKnowledgeCitations, knowledgeCitationId } from "../utils/knowledgeC
 import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, FileDown, Trash2 } from "@lucide/vue";
 import ResponseReferences from "../../components/ResponseReferences.vue";
 import ReportMarkdown from "../../components/ReportMarkdown.vue";
+import ExplorationDataTable from "../../components/ExplorationDataTable.vue";
 import { computed, defineAsyncComponent } from "vue";
 import chartAnalysisMixin from "./ChatMessageListChartAnalysis.js";
 import {
@@ -20,7 +21,7 @@ import { stripInternalDocumentRefs as stripInternalDisplayMetadata } from "../ut
 import { normalizeMarkdownTables } from "../utils/markdownTableNormalizer.js";
 import { unwrapMarkdownDocument } from "../utils/markdownDocument.js";
 import { collapseRecordCoverageEvidenceHtml } from "../utils/recordCoverageEvidence.js";
-import { businessTaskProgress, executionWorkbench as projectExecutionWorkbench, executionStatusLabel } from "../utils/runtimeObservationPresentation.js";
+import { businessTaskProgress, executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards } from "../utils/runtimeObservationPresentation.js";
 
 const markdown = new MarkdownIt({
   html: false,
@@ -32,6 +33,12 @@ const PythonVisualReport=defineAsyncComponent(()=>import("../../components/Pytho
 const KnowledgeCitationDialog=defineAsyncComponent(()=>import("../../components/KnowledgeCitationDialog.vue"));
 const EnterpriseUiArtifactRenderer = defineAsyncComponent(() => import("../../components/EnterpriseUiArtifactRenderer.vue"));
 const FENCE_RE = /^(\s*)(`{3,}|~{3,})(\s*)([A-Za-z0-9_-]*)\s*$/;
+const STAGE_REPLAY_INTERVAL_MS = 32;
+const STAGE_REPLAY_MIN_CHARS = 48;
+
+function stageSectionLength(section) {
+  return section.text.length + (section.queryResult ? STAGE_REPLAY_MIN_CHARS : 0);
+}
 const SQL_START_RE = /^\s*(CREATE|WITH|SELECT|INSERT|UPDATE|DELETE|MERGE|ALTER|DROP|TRUNCATE|SET)\b/i;
 const SQL_CONTINUATION_RE = /^\s*(USING|OPTIONS\s*\(|PARTITIONED\s+BY|TBLPROPERTIES\s*\(|LOCATION\b|COMMENT\b|AS\b|FROM\b|WHERE\b|JOIN\b|LEFT\b|RIGHT\b|INNER\b|OUTER\b|ON\b|GROUP\b|ORDER\b|HAVING\b|LIMIT\b|VALUES\b|URL\b|DBTABLE\b|USER\b|PASSWORD\b|DRIVER\b|PARTITIONCOLUMN\b|LOWERBOUND\b|UPPERBOUND\b|NUMPARTITIONS\b|FETCHSIZE\b|SESSIONINITSTATEMENT\b|\)|;|,)/i;
 const SECTION_BOUNDARY_RE = /^\s*(#{1,6}\s+|[-*]\s+\d+[.)]\s+|\d+[.)]\s+|[\[(].+[\])]\s*$)/;
@@ -112,6 +119,14 @@ export default {
   },
   mixins: [chartAnalysisMixin],
   directives: {
+    focusStageConfirm: {
+      mounted(el) {
+        const doc = el.ownerDocument;
+        if (!doc.activeElement || doc.activeElement === doc.body) {
+          el.focus({ preventScroll: true });
+        }
+      }
+    },
     followActivity: {
       mounted(el) {
         el._followActivity = true;
@@ -133,6 +148,7 @@ export default {
     KnowledgeCitationDialog,
     PythonVisualReport,
     ReportMarkdown,
+    ExplorationDataTable,
     Check,
     ChevronDown,
     ChevronRight,
@@ -144,7 +160,7 @@ export default {
     ResponseReferences,
     EnterpriseUiArtifactRenderer
   },
-  emits: ["delete-message", "feedback", "visualization-drill-down", "visualization-preference"],
+  emits: ["delete-message", "feedback", "visualization-drill-down", "visualization-preference", "stage-review"],
   props: {
     businessCanvas: Boolean,
     conversationId: { type: String, default: "" },
@@ -186,6 +202,9 @@ export default {
       knowledgeCitation: '',
       runtimeClock: Date.now(),
       runtimeClockTimer: null,
+      stageReplayOffsets: new Map(),
+      stageReplayTimer: null,
+      stageQuestionDrafts: new Map(),
       feedbackOptions: [
         { value: "useful", label: "\u6709\u7528" },
         { value: "adopted", label: "\u91c7\u7eb3" },
@@ -210,6 +229,29 @@ export default {
     hasTaskProgressMessage() {
       const message = this.messages.at(-1);
       return message?.role === 'assistant' && Boolean(message.taskId || message.steps?.length);
+    },
+    stageReplayTargets() {
+      const targets = new Map();
+      let question = '';
+      for (const message of this.messages) {
+        if (message.role === 'user') {
+          question = String(message.content || '');
+          continue;
+        }
+        if (message.role !== 'assistant') continue;
+        const finalVisible = !message.streaming && this.hasDeliveryContent(message);
+        const taskQuestion = message.taskTitle || question;
+        const cards = stageReviewCards(message.steps, message.executionSnapshot?.attemptId, taskQuestion)
+          .filter(stage => stage.stage !== 'DELIVER' || !finalVisible);
+        if (cards.length) targets.set(message.id, {message, cards, question: taskQuestion});
+      }
+      return targets;
+    }
+  },
+  watch: {
+    stageReplayTargets: {
+      immediate: true,
+      handler() { this.advanceStageReplay(); }
     }
   },
   mounted() {
@@ -231,6 +273,7 @@ export default {
     if (this.runtimeClockTimer) {
       window.clearInterval(this.runtimeClockTimer);
     }
+    if (this.stageReplayTimer !== null) clearTimeout(this.stageReplayTimer);
   },
   methods: {
     workbenchIsRunning(workbench) {
@@ -339,6 +382,74 @@ export default {
       return message.role === "assistant"
         && !["completed", "success", "succeeded", "partial", "partial_success"].includes(String(message.status || "").toLowerCase())
         && (!!message.taskId || (Array.isArray(message.steps) && message.steps.length > 0));
+    },
+    stageReplayKey(message, stage) {
+      return JSON.stringify([message.id, message.taskId, stage.attemptId, stage.stage]);
+    },
+    stageQuestionDraft(message, stage) {
+      return this.stageQuestionDrafts.get(this.stageReplayKey(message, stage))
+        ?? this.stageReplayTargets.get(message.id)?.question ?? '';
+    },
+    changedStageQuestion(message, stage) {
+      const draft = this.stageQuestionDraft(message, stage).trim();
+      return draft && draft !== this.stageReplayTargets.get(message.id)?.question.trim() ? draft : '';
+    },
+    reviewStageCorrection(message, stage) {
+      const correctedQuestion = this.changedStageQuestion(message, stage);
+      this.$emit('stage-review', correctedQuestion
+        ? {message, stage, choice: 'REVISE', correctedQuestion}
+        : {message, stage, choice: 'STOP'});
+    },
+    advanceStageReplay() {
+      if (this.stageReplayTimer !== null) return;
+      const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+      const offsets = new Map();
+      let more = false;
+      let advanced = false;
+      for (const {message, cards} of this.stageReplayTargets.values()) {
+        for (const stage of cards) {
+          const key = this.stageReplayKey(message, stage);
+          const length = stage.sections.reduce((sum, section) => sum + stageSectionLength(section), 0);
+          const previous = this.stageReplayOffsets.get(key) || 0;
+          const settled = message.executionTerminal || ['APPROVED', 'STOPPED'].includes(stage.state)
+            || !(message.streaming || this.isExecutionRunning(message));
+          const visible = reducedMotion || settled ? length
+            : Math.min(length, previous + Math.max(STAGE_REPLAY_MIN_CHARS, Math.ceil(length / 40)));
+          offsets.set(key, visible);
+          more ||= visible < length;
+          advanced ||= !settled && visible > previous;
+        }
+      }
+      const panel = this.$el;
+      const follow = advanced && panel && panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
+      this.stageReplayOffsets = offsets;
+      if (follow) this.$nextTick(() => { panel.scrollTop = panel.scrollHeight; });
+      if (more) {
+        this.stageReplayTimer = setTimeout(() => {
+          this.stageReplayTimer = null;
+          this.advanceStageReplay();
+        }, STAGE_REPLAY_INTERVAL_MS);
+      }
+    },
+    stageReviewCards(message) {
+      return (this.stageReplayTargets.get(message.id)?.cards || []).map(stage => {
+        let remaining = this.stageReplayOffsets.get(this.stageReplayKey(message, stage)) || 0;
+        let replayComplete = true;
+        const sections = [];
+        for (const section of stage.sections) {
+          const length = stageSectionLength(section);
+          if (remaining >= length) {
+            if (length) sections.push(section);
+            remaining -= length;
+            continue;
+          }
+          const text = section.text.slice(0, remaining).replace(/[\uD800-\uDBFF]$/, '');
+          if (text) sections.push({...section, text, queryResult: undefined});
+          replayComplete = false;
+          break;
+        }
+        return {...stage, sections, replayComplete};
+      });
     },
     executionMessageKey(message = {}) {
       return String(message.id || message.taskId || message.runId || "");

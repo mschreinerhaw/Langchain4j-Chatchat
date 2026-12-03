@@ -84,7 +84,9 @@ public class InteractionOrchestrationService {
             throw new IllegalArgumentException("No handler configured for mode: " + mode.code());
         }
 
-        String requestId = UUID.randomUUID().toString();
+        var review = com.chatchat.agents.runtime.stage.AgentStageReview.current();
+        String requestId = review == null ? UUID.randomUUID().toString()
+            : String.valueOf(request.getToolInput().get("__executionAttemptId"));
         String agentTaskId = agentTaskId(request);
         String tenantId = normalizeTenantId(request.getTenantId());
         String conversationId = InteractionExecution.measure(request,"CONVERSATION_INITIALIZATION",()->memoryService.ensureConversationId(
@@ -118,7 +120,10 @@ public class InteractionOrchestrationService {
         if (!latestMessageIsSameUserQuestion(context.history(), originalQuery)) {
             memoryService.append(conversationId, "user", request.getQuery());
         }
-        InteractionResponse response = InteractionExecution.measure(request,"HANDLER_EXECUTION",()->handler.handle(request, context));
+        InteractionResponse response = com.chatchat.agents.runtime.stage.AgentStageReview.checkpoint(review,
+            com.chatchat.agents.runtime.stage.AgentStageReview.Stage.ANALYZE, InteractionResponse.class,
+            () -> InteractionExecution.measure(request,"HANDLER_EXECUTION",()->handler.handle(request, context)),
+            this::reviewableAnswer);
 
         if (response == null) {
             response = InteractionResponse.builder()
@@ -131,6 +136,11 @@ public class InteractionOrchestrationService {
             && response.getMetadata().get("agent") instanceof Map<?,?> agentMetadata
             && com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.VERSION.equals(agentMetadata.get("modelAnalysisProtocol"));
         if (!modelNativeV2) response.setAnswer(UserFacingAnswerSanitizer.sanitize(response.getAnswer()));
+        if (review != null && reviewableAnswer(response) != null) {
+            String answer = publicStageAnswer(response);
+            com.chatchat.agents.runtime.stage.AgentStageReview.checkpoint(review,
+                com.chatchat.agents.runtime.stage.AgentStageReview.Stage.DELIVER, String.class, () -> answer, text -> text);
+        }
 
         if (response.getAnswer() != null && !response.getAnswer().isBlank()) {
             memoryService.append(
@@ -154,6 +164,20 @@ public class InteractionOrchestrationService {
         log.info("[{}] Interaction completed. mode={}, conversationId={}",
             requestId, mode.code(), conversationId);
         return response;
+    }
+
+    private String reviewableAnswer(InteractionResponse response) {
+        if (response == null || response.getAnswer() == null || response.getAnswer().isBlank()
+            || response.getMetadata() == null) return null;
+        Object raw = response.getMetadata().get("workflowOutcome");
+        Object type = raw instanceof com.chatchat.common.runtime.capability.WorkflowOutcome outcome ? outcome.type().name()
+            : raw instanceof Map<?, ?> values ? values.get("type") : null;
+        return "READY_TO_ANSWER".equals(type) || "PARTIAL_RESULT".equals(type) ? publicStageAnswer(response) : null;
+    }
+
+    private String publicStageAnswer(InteractionResponse response) {
+        return com.chatchat.chat.presentation.UserFacingContentSanitizer.removeInternalEvidenceMarkers(
+            response.getAnswer(), response.getMetadata());
     }
 
     private String agentTaskId(InteractionRequest request) {

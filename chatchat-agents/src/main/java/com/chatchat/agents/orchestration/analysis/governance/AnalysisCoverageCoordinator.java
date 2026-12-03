@@ -255,6 +255,13 @@ public final class AnalysisCoverageCoordinator {
             if (sources.putIfAbsent(dataset.reference(), dataset) != null)
                 throw new IllegalStateException("Duplicate delivered dataset reference");
         }
+        var stageReview = com.chatchat.agents.runtime.stage.AgentStageReview.current();
+        var evidence = datasets.stream().filter(dataset -> !supplyStatus(dataset)).toList();
+        var analysisStage = com.chatchat.agents.runtime.stage.AgentStageReview.Stage.ANALYZE;
+        com.chatchat.agents.runtime.stage.AgentStageReview.publish(stageReview, analysisStage, "snapshot",
+            evidence.isEmpty() ? "已准备取数回执，当前没有可用数据集。"
+                : "已准备 " + evidence.size() + " 份授权数据快照，共 "
+                    + evidence.stream().mapToLong(AnalysisEvidenceCoordinator.Dataset::recordCount).sum() + " 条记录。");
         request.metadata().remove("modelAnalysisProtocol");
         request.metadata().remove("modelDecision");
         request.metadata().remove("modelOutput");
@@ -277,9 +284,22 @@ public final class AnalysisCoverageCoordinator {
             "datasetCount", datasets.size(),
             "inputRecordCount", datasets.stream().mapToLong(AnalysisEvidenceCoordinator.Dataset::recordCount).sum(),
             "snapshotFingerprint", request.metadata().get("analysisEvidenceSnapshotFingerprint")));
+        var modelResponded = new java.util.concurrent.atomic.AtomicBoolean();
+        var structureAccepted = new java.util.concurrent.atomic.AtomicBoolean();
         Map<String,Object> receipt = coding.executePrimaryAnalysis(request, sources, trace -> {
             String event = String.valueOf(trace.getOrDefault("codingEventType", trace.getOrDefault("eventKind", "CODING_TRACE")));
             observe(request, "Coding Agent analysis: " + event, "coding_agent", trace);
+            if (stageReview == null || !(trace.get("payload") instanceof Map<?, ?> progress)) return;
+            if ("MODEL_REQUEST_COMPLETED".equals(progress.get("normalizedType"))
+                && "SUCCEEDED".equals(progress.get("status")) && modelResponded.compareAndSet(false, true)) {
+                com.chatchat.agents.runtime.stage.AgentStageReview.publish(stageReview, analysisStage,
+                    "model-response", "已收到首轮分析响应，正在整理可交付的结果。");
+            }
+            if ("NODE_STRUCTURE_CHECK".equals(progress.get("normalizedType"))
+                && "PASSED".equals(progress.get("validationState")) && structureAccepted.compareAndSet(false, true)) {
+                com.chatchat.agents.runtime.stage.AgentStageReview.publish(stageReview, analysisStage,
+                    "structure-check", "分析成果通过结构校验，正在核对证据引用。");
+            }
         });
         long codingDurationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - codingStartedAt);
         request.metadata().put("primaryCodingDurationMs", codingDurationMs);
@@ -338,6 +358,8 @@ public final class AnalysisCoverageCoordinator {
             authorized.addAll(datasets.stream().map(AnalysisEvidenceCoordinator.Dataset::reference).toList());
         if (cited.isEmpty() || !authorized.containsAll(cited))
             throw new SecurityException("Primary Coding report cites data outside its authorized immutable inputs");
+        com.chatchat.agents.runtime.stage.AgentStageReview.publish(stageReview, analysisStage, "evidence-checked",
+            "已核对分析成果引用的 " + cited.size() + " 项证据，均来自本轮授权输入。");
         var reportDataset = com.chatchat.agents.orchestration.analysis.report.ReturnedReportDataset.capture(
             resultReference, page.rows(), resultDataset.analysisContext());
         request.metadata().put("runtimeReturnedReportDatasets", List.of(reportDataset));

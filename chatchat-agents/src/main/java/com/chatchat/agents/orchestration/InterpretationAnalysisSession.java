@@ -6,7 +6,9 @@ import static com.chatchat.agents.orchestration.support.AgentValueSupport.*;
 import com.chatchat.agents.assessment.EvidenceAugmentationPolicy;
 import com.chatchat.agents.orchestration.analysis.graph.InterpretationAnalysisGraph.Phase;
 import com.chatchat.agents.orchestration.planning.validation.AgentPlanBudgetPolicy;
+import com.chatchat.agents.orchestration.retrieval.ClineSearchInput;
 import com.chatchat.agents.orchestration.tool.ToolCallFingerprint;
+import com.chatchat.agents.runtime.batch.ToolCallBatchResult;
 import com.chatchat.agents.runtime.context.AgentRoleAnalysisContext;
 import com.chatchat.agents.runtime.plan.InterpretationPlan;
 import com.chatchat.agents.runtime.plan.DiscoveryEvidencePolicy;
@@ -14,6 +16,7 @@ import com.chatchat.agents.runtime.plan.InterpretationPlanOptimizer;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import com.chatchat.agents.runtime.plan.InterpretationPlanValidator;
 import com.chatchat.agents.runtime.plan.execution.AgentPlanPipelineContinuation;
+import com.chatchat.agents.runtime.stage.AgentStageReview;
 import com.chatchat.common.interaction.InteractionToolTrace;
 
 import dev.langchain4j.model.chat.ChatModel;
@@ -31,6 +34,7 @@ import java.util.function.BooleanSupplier;
  * operations.
  */
 final class InterpretationAnalysisSession {
+    private final AgentStageReview.Session stageReview = AgentStageReview.current();
     private final AgentOrchestrationEngine host;
     private final ChatModel activeChatModel;
     private final String query;
@@ -251,15 +255,15 @@ final class InterpretationAnalysisSession {
                         traces,
                         observations,
                         metadata);
-                firstResult =
-                        runtime.execute(
-                                executionRequest,
-                                host.planKernelScope(
-                                        tenantId,
-                                        userId,
-                                        requestId,
-                                        conversationId,
-                                        runtimeAttributes));
+                var scope = host.planKernelScope(tenantId, userId, requestId, conversationId, runtimeAttributes);
+                if (stageReview == null) {
+                    firstResult = runtime.execute(executionRequest, scope);
+                } else {
+                    var checkpoint = AgentStageReview.checkpoint(stageReview, AgentStageReview.Stage.EXPLORE,
+                        AcquisitionCheckpoint.class, () -> AcquisitionCheckpoint.capture(runtime.execute(executionRequest, scope)),
+                        result -> acquisitionReviewOutput(result.execution()));
+                    firstResult = checkpoint.restore();
+                }
             }
         } else {
             firstResult = host.planEvaluationFailure("initial", initialEvaluation);
@@ -280,9 +284,22 @@ final class InterpretationAnalysisSession {
             long succeeded = executed.stream().filter(InterpretationPlanRuntime.StepExecution::success).count();
             String state = awaitsConfirmation(firstResult) ? "AWAITING_CONFIRMATION"
                 : firstResult.success() ? "COMPLETED" : succeeded > 0 ? "PARTIAL" : "FAILED";
-            host.recordDataAcquisition(runtimeAttributes, metadata, state, Map.of(
+            var acquisition = new java.util.LinkedHashMap<String, Object>(Map.of(
                 "executedSteps", executed.size(), "successfulSteps", succeeded,
                 "failedSteps", executed.size() - succeeded, "durationMs", firstResult.durationMs()));
+            if (!firstResult.success()) acquisition.put("executionStatus", firstResult.status());
+            if (firstResult.metadata() != null
+                && firstResult.metadata().get("planResourcePreflight") instanceof Map<?, ?> preflight
+                && preflight.get("failures") instanceof List<?> failures && !failures.isEmpty()) {
+                acquisition.put("resourcePreflightFailures", failures.stream()
+                    .filter(Map.class::isInstance)
+                    .map(failure -> {
+                        var finding = (Map<?, ?>) failure;
+                        return metadataOf("stepId", finding.get("stepId"), "toolName", finding.get("toolName"),
+                            "errorCode", finding.get("errorCode"), "findingCodes", finding.get("findingCodes"));
+                    }).toList());
+            }
+            host.recordDataAcquisition(runtimeAttributes, metadata, state, acquisition);
         }
 
         if (awaitsConfirmation(firstResult)) {
@@ -290,6 +307,10 @@ final class InterpretationAnalysisSession {
             metadata.put("confirmationRequired", true);
             completion = host.answerFinalizer.finishExecution("", traces, metadata, observations);
             return END;
+        }
+        if ("RESOURCE_PREFLIGHT_FAILED".equals(firstResult.status())) {
+            return finishWithoutEvidence("resource_preflight_failed", "RESOURCE_PREFLIGHT_FAILED",
+                "数据获取前的资源契约校验失败，本次未执行查询。请检查已配置工具的输入契约和服务状态。");
         }
         firstResult =
                 host.consumePlanExecutionResult(
@@ -299,13 +320,52 @@ final class InterpretationAnalysisSession {
         return INITIAL_ANALYSIS;
     }
 
+    private String acquisitionReviewOutput(InterpretationPlanRuntime.ExecutionResult result) {
+        if (awaitsConfirmation(result)) return null;
+        var tools = result.steps().stream().filter(step -> step.toolExecution() != null).toList();
+        long successful = tools.stream().filter(InterpretationPlanRuntime.StepExecution::success).count();
+        if (successful > 0) {
+            var sources = tools.stream().filter(InterpretationPlanRuntime.StepExecution::success)
+                .map(step -> step.toolExecution().metadata())
+                .filter(java.util.Objects::nonNull).map(tool -> tool.getTitle())
+                .filter(title -> title != null && !title.isBlank()).distinct().limit(8).toList();
+            return "已取得 " + successful + " 项授权查询结果。"
+                + (sources.isEmpty() ? "" : "\n数据来源：" + String.join("、", sources))
+                + (tools.size() == successful ? "" : "\n另外 " + (tools.size() - successful) + " 项查询未成功。");
+        }
+        return result.success() && tools.isEmpty() ? "本轮计划无需执行外部查询。" : null;
+    }
+
+    private record AcquisitionCheckpoint(InterpretationPlanRuntime.ExecutionResult execution,
+                                         Map<Integer, ToolCallBatchResult> batches) {
+        static AcquisitionCheckpoint capture(InterpretationPlanRuntime.ExecutionResult execution) {
+            var batches = new java.util.LinkedHashMap<Integer, ToolCallBatchResult>();
+            for (var step : execution.steps()) {
+                if (step.output() instanceof ToolCallBatchResult batch) batches.put(step.stepId(), batch);
+            }
+            return new AcquisitionCheckpoint(execution, batches);
+        }
+
+        InterpretationPlanRuntime.ExecutionResult restore() {
+            if (batches.isEmpty()) return execution;
+            var steps = execution.steps().stream().map(step -> {
+                var batch = batches.get(step.stepId());
+                return batch == null ? step : new InterpretationPlanRuntime.StepExecution(
+                    step.stepId(), step.actionType(), step.toolName(), step.success(), batch, step.errorMessage(),
+                    step.toolExecution(), step.finalAnswer(), step.durationMs(), step.metadata());
+            }).toList();
+            return new InterpretationPlanRuntime.ExecutionResult(execution.status(), execution.success(),
+                execution.approvalRequired(), execution.errorMessage(), execution.finalAnswer(), steps,
+                execution.metadata(), execution.durationMs());
+        }
+    }
+
     Phase initialAnalysis() {
         boolean reportFromToolResult = com.chatchat.common.runtime.coding.VisualReportMode.active(runtimeAttributes)
                 && firstResult != null && firstResult.steps().stream().anyMatch(step ->
                     step.success() && step.toolName() != null && !step.toolName().isBlank());
-        if (reportFromToolResult) {
-            // A report requested for tool results uses the same frozen evidence
-            // transport as data analysis, even when the workflow starts as an action.
+        if (reportFromToolResult || directRetrievalOnly()) {
+            // Direct retrieval results use the same frozen evidence transport as data analysis.
             runtimeAttributes = new java.util.LinkedHashMap<>(runtimeAttributes);
             runtimeAttributes.put("analysisExecutionMode", "CODING_OWNED_DATA_ANALYSIS");
         }
@@ -364,11 +424,7 @@ final class InterpretationAnalysisSession {
             evidenceHistory, firstResult, false, false, metadata);
         host.recordEvidenceAugmentationDecision(
             latestAugmentationDecision, 1, runtimeAttributes, metadata);
-        if (latestAugmentationDecision.decision() == EvidenceAugmentationPolicy.Decision.COMPLETE)
-            return FINAL_INITIAL;
-        host.recordEvidenceStopState(metadata, evidenceHistory,
-            "cline_plan_refinement_unavailable", evidenceHistory.size());
-        throw new IllegalStateException("CLINE_PLAN_REFINEMENT_UNAVAILABLE");
+        return FINAL_INITIAL;
     }
 
     Phase finalSupplemental() {
@@ -378,7 +434,27 @@ final class InterpretationAnalysisSession {
     }
 
     Phase finalInitial() {
-        host.recordEvidenceStopState(metadata, evidenceHistory, "evidence_sufficient", 1);
+        host.checkCancelledUnlessBatchEvidence(cancellationCheck, firstResult, metadata);
+        String stopReason = "evidence_sufficient";
+        if (latestAugmentationDecision != null) {
+            switch (latestAugmentationDecision.decision()) {
+                case BLOCKED_AUTHORIZATION:
+                    return finishWithoutEvidence("authorization_required", "AUTHORIZATION_REQUIRED",
+                        "本次查询需要访问授权。获得授权后可重新查询。");
+                case EXACT_RESULT_UNAVAILABLE:
+                    return finishWithoutEvidence("exact_result_unavailable", "EXACT_RESULT_UNAVAILABLE",
+                        "本次查询未取得可核实的数据，无法给出所需的精确结果。");
+                case NO_EVIDENCE, RETRIEVE_MORE:
+                    return finishWithoutEvidence("no_evidence", "NO_EVIDENCE",
+                        "本次查询未取得可用证据，暂时无法核实相关结论。");
+                case ANALYZE_WITH_LIMITATIONS:
+                    stopReason = "evidence_limitations";
+                    break;
+                case COMPLETE:
+                    break;
+            }
+        }
+        host.recordEvidenceStopState(metadata, evidenceHistory, stopReason, evidenceHistory.size());
         host.recordMandatoryWorkflowCompletion(traces, metadata, runtimeAttributes);
         String synthesizedAnswer =
                 host.synthesizeInterpretationPlanAnswer(
@@ -401,8 +477,29 @@ final class InterpretationAnalysisSession {
                         observations,
                         synthesizedAnswer,
                         cancellationCheck,
-                        "evidence_sufficient");
+                        stopReason);
         return END;
+    }
+
+    private Phase finishWithoutEvidence(String stopReason, String errorCode, String message) {
+        host.recordEvidenceStopState(metadata, evidenceHistory, stopReason, evidenceHistory.size());
+        host.recordMandatoryWorkflowCompletion(traces, metadata, runtimeAttributes);
+        metadata.put("fatalExecutionBlocked", true);
+        metadata.put("analysisGraphStatus", "FAILED");
+        metadata.put("errorCode", errorCode);
+        metadata.put("errorMessage", message);
+        metadata.put("interpretationPlanFinalResultProduced", false);
+        completion = host.answerFinalizer.finishExecution(message, traces, metadata, observations);
+        return END;
+    }
+
+    private boolean directRetrievalOnly() {
+        if (plan == null) return false;
+        var steps = plan.steps().stream()
+            .filter(step -> !step.finalAnswerAction())
+            .toList();
+        return !steps.isEmpty() && steps.stream().allMatch(step -> step.mcpToolAction()
+            && ClineSearchInput.directRetrieval(host.toolRegistry.getToolMetadata(step.toolName())));
     }
 
     /**
@@ -428,13 +525,13 @@ final class InterpretationAnalysisSession {
     }
 
     Phase execute(Phase phase) {
-        return switch (phase) {
+        return AgentStageReview.withSession(stageReview, () -> switch (phase) {
             case PREPARE -> prepare();
             case INITIAL_DATA -> initialData();
             case INITIAL_ANALYSIS -> initialAnalysis();
             case FINAL_SUPPLEMENTAL -> finalSupplemental();
             case FINAL_INITIAL -> finalInitial();
             case END -> throw new IllegalStateException("END is not an executable node");
-        };
+        });
     }
 }

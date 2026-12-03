@@ -3,13 +3,187 @@
 import MarkdownIt from "markdown-it";
 import { createApp, h, nextTick, reactive } from 'vue';
 import ChatMessageListVue from '../../components/ChatMessageList.vue';
-import { mergeExecutionSteps } from '../views/ChatAssistantView';
-import { describe, expect, it } from "vitest";
+import { finalizeExecutionUi, mergeExecutionSteps } from '../views/ChatAssistantView';
+import { describe, expect, it, vi } from "vitest";
 import ChatMessageList from "./ChatMessageList.js";
 import { renderArtifactHtml, renderArtifactMarkdownHtml } from "../ui-artifact/registry.js";
 
 const markdown = new MarkdownIt({ breaks: true });
 const methods = ChatMessageList.methods;
+
+it('renders query tables and source excerpts as they arrive and keeps them after a later failure', async () => {
+  const attemptId = 'query-attempt';
+  const message = reactive({id: 'query', role: 'assistant', streaming: true, status: 'running',
+    taskId: 'task', executionSnapshot: {attemptId}, steps: []});
+  const result = (sequence, queryResult) => ({
+    eventId: `query-${sequence}`, sequence, attemptId, type: 'STAGE_OUTPUT',
+    payload: {stage: 'EXPLORE', section: `query-${sequence}`, queryResult}
+  });
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(ChatMessageListVue, {messages: [message]})});
+  try {
+    app.mount(host);
+    message.steps = mergeExecutionSteps([], [result(1, {title: '事务查询', columns: ['状态', '等待秒数'],
+      rows: [['等待', '37']], sources: [], count: 12, truncated: true})]);
+    await nextTick();
+    expect(host.querySelector('.chat-stage-query table').textContent).toContain('等待37');
+    expect(host.querySelector('.chat-stage-query').textContent).toContain('查询返回 12 条');
+    expect(host.querySelector('.chat-stage-choices')).toBeNull();
+
+    message.steps = mergeExecutionSteps(message.steps, [result(2, {title: '授权文档', columns: [], rows: [],
+      count: 1, truncated: false, sources: [{title: '运维手册', excerpt: '<img src=x onerror=alert(1)> 示例'}]})]);
+    Object.assign(message, finalizeExecutionUi(message, 'failed'));
+    await nextTick();
+    expect(host.querySelector('.chat-stage-query table').textContent).toContain('等待37');
+    expect(host.querySelector('.chat-stage-query-sources').textContent).toContain('运维手册');
+    expect(host.querySelector('.chat-stage-query-sources').textContent).toContain('<img src=x');
+    expect(host.querySelector('.chat-stage-query-sources img')).toBeNull();
+    expect(host.querySelector('.chat-stage-choices')).toBeNull();
+  } finally {
+    app.unmount();
+  }
+});
+
+it('renders the delivered answer as fragments arrive before the completion choice', async () => {
+  const attemptId = 'delivery-attempt';
+  const message = reactive({id: 'streamed-delivery', role: 'assistant', streaming: true, status: 'running',
+    taskId: 'task', executionSnapshot: {attemptId}, steps: []});
+  const event = (sequence, type, payload) => ({eventId: `delivery-${sequence}`, sequence, type,
+    attemptId, payload: JSON.stringify({stage: 'DELIVER', ...payload})});
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp({render: () => h(ChatMessageListVue, {messages: [message]})});
+  try {
+    app.mount(host);
+    message.steps = mergeExecutionSteps([], [event(1, 'STAGE_OUTPUT', {index: 0, text: '**查询结果**'})]);
+    await nextTick();
+    expect(host.querySelector('.chat-stage-markdown strong').textContent).toBe('查询结果');
+    expect(host.querySelector('.chat-stage-choices')).toBeNull();
+    message.steps = mergeExecutionSteps(message.steps, [
+      event(2, 'STAGE_OUTPUT', {index: 1, text: '\n\n已找到两条记录。'}),
+      event(3, 'STAGE_REVIEW', {state: 'PENDING'})
+    ]);
+    await nextTick();
+    expect(host.querySelector('.chat-stage-markdown').textContent).toContain('已找到两条记录。');
+    const confirm = host.querySelector('.chat-stage-confirmation');
+    const [yes, no] = confirm.querySelectorAll('button');
+    expect(confirm.textContent).toContain('我将根据对需求的理解进行下一步操作');
+    expect(confirm.textContent).toContain('回车或空格确认');
+    expect(yes.textContent).toBe('是');
+    expect(no.textContent).toBe('否（您可以继续更正需求）');
+    expect(document.activeElement).toBe(yes);
+  } finally {
+    app.unmount();
+    host.remove();
+  }
+});
+
+it('streams fragments into the phase message and asks the user before continuing', async () => {
+  const attemptId = 'interactive-attempt';
+  const message = reactive({id: 'stage-chat', role: 'assistant', taskId: 'task', status: 'running',
+    executionSnapshot: {attemptId, status: 'WAIT_STAGE_REVIEW', canonicalState: 'WAITING_APPROVAL'}, steps: []});
+  const event = (sequence, type, payload) => ({eventId: `stage-${sequence}`, sequence, type,
+    attemptId, payload: JSON.stringify({stage: 'PLAN', ...payload})});
+  const host = document.createElement('div');
+  const choices = [];
+  const app = createApp({render: () => h(ChatMessageListVue, {messages: [message],
+    onStageReview: decision => choices.push(decision)})});
+  try {
+    app.mount(host);
+    message.steps = mergeExecutionSteps([], [event(1, 'STAGE_OUTPUT', {
+      section: 'interpretation', index: 0, text: '**所需资料**\n\n- 流程说明\n- 报表样例'
+    })]);
+    await nextTick();
+    expect(host.querySelector('.chat-stage-markdown strong').textContent).toBe('所需资料');
+    expect(host.querySelector('.chat-stage-markdown').textContent).toContain('报表样例');
+    expect(host.querySelector('.chat-stage-choices')).toBeNull();
+    message.steps = mergeExecutionSteps(message.steps, [
+      event(2, 'STAGE_OUTPUT', {index: 1, text: '已生成'}),
+      event(3, 'STAGE_REVIEW', {state: 'PENDING'})
+    ]);
+    await nextTick();
+    expect(host.querySelector('.chat-stage-markdown').textContent).toContain('报表样例');
+    expect(host.querySelector('.chat-stage-markdown').textContent).toContain('已生成');
+    host.querySelector('.chat-stage-choices button').click();
+    expect(choices[0]).toMatchObject({choice: 'CONTINUE', stage: {stage: 'PLAN', attemptId}});
+    message.steps = mergeExecutionSteps(message.steps, [event(4, 'STAGE_REVIEW', {state: 'APPROVED'})]);
+    await nextTick();
+    expect(host.querySelector('.chat-stage-choices')).toBeNull();
+    expect(host.querySelector('.chat-stage-choice-label').textContent).toContain('已选择继续');
+  } finally {
+    app.unmount();
+  }
+});
+
+it('lets the user edit the current requirement within the confirmation card', async () => {
+  const attemptId = 'edit-requirement-attempt';
+  const question = {id: 'question', role: 'user', content: '汇总本月状态'};
+  const message = reactive({id: 'assistant', role: 'assistant', taskId: 'task', status: 'running',
+    executionSnapshot: {attemptId}, steps: mergeExecutionSteps([], [
+      {eventId: 'output', sequence: 1, type: 'STAGE_OUTPUT', attemptId, payload: {stage: 'PLAN', index: 0, text: '已生成计划'}},
+      {eventId: 'review', sequence: 2, type: 'STAGE_REVIEW', attemptId, payload: {stage: 'PLAN', state: 'PENDING'}}
+    ])});
+  const choices = [];
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(ChatMessageListVue, {messages: [question, message],
+    onStageReview: decision => choices.push(decision)})});
+  try {
+    app.mount(host);
+    await nextTick();
+    const input = host.querySelector('.chat-stage-correction textarea');
+    const [yes, no] = host.querySelectorAll('.chat-stage-choices button');
+    expect(input.value).toBe(question.content);
+    expect(yes.disabled).toBe(false);
+
+    input.value = '汇总上月状态\n附变更列表';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    await nextTick();
+    expect(yes.disabled).toBe(true);
+    no.click();
+    expect(choices).toHaveLength(1);
+    expect(choices[0]).toMatchObject({choice: 'REVISE', correctedQuestion: input.value});
+  } finally {
+    app.unmount();
+  }
+});
+
+it('replays a buffered plan gradually and shows the interpretation only in the plan card', async () => {
+  vi.useFakeTimers();
+  const attemptId = 'legacy-interpretation';
+  const question = {id: 'question', role: 'user', content: '原来提出的问题'};
+  const message = reactive({id: 'replay', role: 'assistant', taskId: 'task', status: 'running',
+    executionSnapshot: {attemptId, status: 'WAIT_STAGE_REVIEW'}, steps: []});
+  const event = (sequence, type, stage, payload) => ({
+    eventId: `replay-${sequence}`, sequence, type, attemptId, payload: {stage, ...payload}
+  });
+  const interpretation = '**理解的目标**\n\n' + '逐步呈现已通过校验的内容。'.repeat(30) + '最后一条分析要求。';
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(ChatMessageListVue, {messages: [question, message]})});
+  try {
+    app.mount(host);
+    message.steps = mergeExecutionSteps([], [
+      event(1, 'STAGE_OUTPUT', 'UNDERSTAND', {index: 0, text: interpretation}),
+      event(2, 'STAGE_REVIEW', 'UNDERSTAND', {state: 'APPROVED'}),
+      event(3, 'STAGE_OUTPUT', 'PLAN', {section: 'interpretation', index: 0, text: interpretation}),
+      event(4, 'STAGE_REVIEW', 'PLAN', {state: 'PENDING'})
+    ]);
+    await nextTick();
+    const [understanding, plan] = host.querySelectorAll('.chat-stage-result');
+    expect(understanding.textContent).toContain(question.content);
+    expect(understanding.textContent).not.toContain('理解的目标');
+    expect(plan.textContent).toContain('理解的目标');
+    expect(plan.textContent).not.toContain('最后一条分析要求');
+    expect(plan.querySelector('.chat-stage-choices')).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(plan.textContent).toContain('最后一条分析要求');
+    expect(plan.querySelector('.chat-stage-choices button').textContent).toBe('是');
+  } finally {
+    app.unmount();
+    vi.useRealTimers();
+  }
+});
+
 it('keeps governed knowledge locators navigable in the dynamic artifact markdown path',()=>{
   const id='a'.repeat(64),html=renderArtifactMarkdownHtml(`[Plan](runtime-evidence:knowledge:${id})`);
   expect(html).toContain(`href="#knowledge-evidence-${id}"`);

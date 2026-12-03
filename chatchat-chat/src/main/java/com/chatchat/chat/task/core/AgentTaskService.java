@@ -13,6 +13,8 @@ import com.chatchat.chat.task.event.AgentEvent;
 import com.chatchat.chat.task.queue.AgentTaskQueueCoordinator;
 
 import com.chatchat.agents.runtime.AgentRuntime;
+import com.chatchat.agents.runtime.stage.AgentStageReview;
+import com.chatchat.agents.runtime.stage.AgentStageReview.Stage;
 import com.chatchat.agents.runtime.tool.ToolRuntimeService;
 import com.chatchat.agents.runtime.plan.persistence.InterpretationPlanRecord;
 import com.chatchat.agents.runtime.plan.persistence.InterpretationPlanStore;
@@ -77,7 +79,7 @@ public class AgentTaskService {
     /** Prevents a shared database worker from claiming tasks owned by this in-process queue. */
     private static final String IN_PROCESS_WORKER_VERSION = "in-process-" + UUID.randomUUID();
 
-    private static final List<String> ACTIVE_STATUSES = List.of("PENDING", "RUNNING", "WAIT_TOOL", "WAIT_MODEL", "WAIT_CONFIRMATION", "WAITING_CONFIRM");
+    private static final List<String> ACTIVE_STATUSES = List.of("PENDING", "RUNNING", "WAIT_TOOL", "WAIT_MODEL", "WAIT_CONFIRMATION", "WAITING_CONFIRM", AgentStageReview.WAITING);
     private static final List<String> RECOVERABLE_STATUSES = List.of(
         "PENDING", "RUNNING", "WAIT_TOOL", "WAIT_MODEL", "WAIT_CONFIRMATION", "WAITING_CONFIRM");
     private static final List<String> TERMINAL_STATUSES = List.of(
@@ -111,6 +113,9 @@ public class AgentTaskService {
 
     @Autowired(required = false)
     private AgentTaskQueueCoordinator queueCoordinator;
+
+    @Autowired(required = false)
+    private AgentStageReviewService stageReviews;
 
     @Qualifier("agentTaskExecutor")
     private final ThreadPoolTaskExecutor taskExecutor;
@@ -409,7 +414,9 @@ public class AgentTaskService {
             .filter(Objects::nonNull)
             .max(Long::compareTo)
             .orElse(0L);
-        Instant finishedAt = events.stream()
+        List<AgentEvent> attemptEvents = task.getParentAttemptId() == null ? events
+            : events.stream().filter(event -> belongsToAttempt(event, task)).toList();
+        Instant finishedAt = attemptEvents.stream()
             .filter(this::isTerminalSnapshotEvent)
             .map(AgentEvent::getCreateTime)
             .filter(timestamp -> timestamp > 0)
@@ -417,7 +424,7 @@ public class AgentTaskService {
             .map(Instant::ofEpochMilli)
             .orElse(task.getUpdateTime());
         return Optional.of(AgentTaskResponse.from(task, lastEventSequence, finishedAt)
-            .withDatasets(datasetSnapshot(events)));
+            .withDatasets(datasetSnapshot(attemptEvents)));
     }
 
     private List<Map<String, Object>> datasetSnapshot(List<AgentEvent> events) {
@@ -672,7 +679,7 @@ public class AgentTaskService {
                 if (event == null) {
                     break;
                 }
-                if (isResultEvent(event)) {
+                if (isResultEvent(event) && belongsToAttempt(event, latestRepository.findById(taskId).orElse(task))) {
                     return Optional.of(event);
                 }
             } while (System.nanoTime() < deadlineNanos);
@@ -684,13 +691,15 @@ public class AgentTaskService {
         if (!TERMINAL_STATUSES.contains(latestStatus)) {
             if ("WAIT_CONFIRMATION".equals(latestStatus) || "WAITING_CONFIRM".equals(latestStatus)) {
                 return eventStore.listByTask(latestTask.getTenantId(), latestTask.getSessionId(), taskId, properties.getListLimit()).stream()
+                    .filter(event -> belongsToAttempt(event, latestTask))
                     .filter(event -> "NEEDS_CONFIRMATION".equalsIgnoreCase(event.getType())
                         || "WAIT_CONFIRMATION".equalsIgnoreCase(event.getStatus()))
                     .reduce((previous, current) -> current);
             }
             return Optional.empty();
         }
-        List<AgentEvent> events = eventStore.listByTask(latestTask.getTenantId(), latestTask.getSessionId(), taskId, properties.getListLimit());
+        List<AgentEvent> events = eventStore.listByTask(latestTask.getTenantId(), latestTask.getSessionId(), taskId,
+            properties.getListLimit()).stream().filter(event -> belongsToAttempt(event, latestTask)).toList();
         Optional<AgentEvent> resultEvent = events.stream()
             .filter(event -> "ANSWER".equalsIgnoreCase(event.getType())
                 || "RESULT".equalsIgnoreCase(event.getType())
@@ -703,6 +712,11 @@ public class AgentTaskService {
             .filter(event -> "COMPLETE".equalsIgnoreCase(event.getType())
                 || ("STATUS".equalsIgnoreCase(event.getType()) && TERMINAL_STATUSES.contains(normalizeStatus(event.getStatus()))))
             .reduce((previous, current) -> current);
+    }
+
+    private boolean belongsToAttempt(AgentEvent event, AgentTaskLatestEntity task) {
+        return event.getAttemptId() == null ? task.getParentAttemptId() == null
+            : Objects.equals(event.getAttemptId(), task.getExecutionAttemptId());
     }
 
     private boolean isResultEvent(AgentEvent event) {
@@ -1240,7 +1254,7 @@ public class AgentTaskService {
                     interactionRequest.getMode());
 
                 attachExecutionContext(interactionRequest, question.getTaskId());
-                InteractionResponse response = orchestrationService.chat(interactionRequest);
+                InteractionResponse response = runInteraction(question, interactionRequest);
                 long modelFinishedAt = System.currentTimeMillis();
                 log.info("Agent task interaction finished. taskId={} tenantId={} durationMs={} answerPresent={} toolTraceCount={} responseMode={}",
                     question.getTaskId(),
@@ -1333,6 +1347,8 @@ public class AgentTaskService {
                 return;
             }
             throw new CancellationException("Agent task stopped");
+        } catch (AgentStageReview.Pending pending) {
+            log.debug("Agent task paused for stage review. taskId={}", question.getTaskId());
         } catch (CancellationException ex) {
             if (!databaseClaimStillOwned(question.getTaskId())) {
                 return;
@@ -1403,6 +1419,35 @@ public class AgentTaskService {
                 cancellationRegistry.clear(question.getTaskId());
             }
         }
+    }
+
+    private InteractionResponse runInteraction(AgentEvent question, InteractionRequest request) {
+        var claim = activeDatabaseClaim.get();
+        if (stageReviews == null || claim == null || !"interactive_chat".equals(request.getRequestSource())) {
+            return orchestrationService.chat(request);
+        }
+        var review = stageReviews.session(question, claim.claimToken());
+        return AgentStageReview.withSession(review, () -> {
+            AgentStageReview.checkpoint(review, Stage.UNDERSTAND, String.class, request::getQuery,
+                query -> "本轮要处理的问题\n" + query);
+            return orchestrationService.chat(request);
+        });
+    }
+
+    public AgentTaskResponse decideStage(String tenantId, String userId, String taskId, String attemptId,
+                                         Stage stage, boolean proceed) {
+        if (stageReviews == null || !databaseQueueEnabled()) throw new IllegalArgumentException("Stage reviews are unavailable");
+        AgentTaskResponse response = stageReviews.decide(tenantId, userId, taskId, attemptId, stage, proceed);
+        if (!proceed) cancelRuntimeAttempt(response.taskId(), response.attemptId());
+        return response;
+    }
+
+    public AgentTaskResponse reviseStage(String tenantId, String userId, String taskId, String attemptId,
+                                         Stage stage, String correctedQuestion) {
+        if (stageReviews == null || !databaseQueueEnabled()) throw new IllegalArgumentException("Stage reviews are unavailable");
+        var revised = stageReviews.revise(tenantId, userId, taskId, attemptId, stage, correctedQuestion);
+        cancelRuntimeAttempt(taskId, attemptId);
+        return revised;
     }
 
     /**
@@ -1516,11 +1561,7 @@ public class AgentTaskService {
             return AgentTaskResponse.from(task);
         }
         cancellationRegistry.cancelTask(task.getTaskId());
-        try {
-            agentRuntime.cancel(AgentExecutionIdentity.from(task).attemptId());
-        } catch (RuntimeException ex) {
-            log.debug("Agent runtime cancel skipped for taskId={}: {}", task.getTaskId(), ex.getMessage());
-        }
+        cancelRuntimeAttempt(task.getTaskId(), AgentExecutionIdentity.from(task).attemptId());
         // Cooperative cancellation must not interrupt shared database file I/O.
         // The registry and Runtime token stop execution at guarded boundaries.
         AgentEvent stoppedEvent = saveStatusEvent(task, status, Map.of("message", eventMessage));
@@ -1528,6 +1569,14 @@ public class AgentTaskService {
         eventBus.publishResult(stoppedEvent);
         return get(task.getTenantId(), task.getTaskId())
             .orElseThrow(() -> new IllegalArgumentException("Task not found: " + task.getTaskId()));
+    }
+
+    private void cancelRuntimeAttempt(String taskId, String attemptId) {
+        try {
+            agentRuntime.cancel(attemptId);
+        } catch (RuntimeException ex) {
+            log.debug("Agent runtime cancel skipped for taskId={}: {}", taskId, ex.getMessage());
+        }
     }
 
     private String terminalConfirmStatus(String taskStatus) {
@@ -2278,6 +2327,11 @@ public class AgentTaskService {
      * @return the operation result
      */
     private AgentEvent loadQuestionEvent(AgentTaskLatestEntity task) {
+        if (task.getParentAttemptId() != null) {
+            var question = eventStore.findQuestionForAttempt(task.getTenantId(), task.getSessionId(),
+                task.getTaskId(), task.getExecutionAttemptId());
+            if (question.isPresent()) return currentQuestionEvent(task, question.get());
+        }
         return eventStore.findFirstByTaskAndType(task.getTenantId(), task.getSessionId(), task.getTaskId(), "QUESTION")
             .map(original -> currentQuestionEvent(task, original))
             .orElseGet(() -> restoreQuestionEvent(task));
@@ -2735,7 +2789,7 @@ public class AgentTaskService {
         request.setSessionId(firstText(request.getSessionId(), AgentTaskIds.sessionId(
             request.getTenantId(), request.getIdempotencyKey())));
         request.setRequestSource("AGENT_API".equalsIgnoreCase(request.getRequestSource())
-            ? "AGENT_API" : "PLATFORM_UI");
+            ? "AGENT_API" : "interactive_chat".equals(request.getRequestSource()) ? "interactive_chat" : "PLATFORM_UI");
         request.setMode(firstText(request.getMode(), "agent_chat"));
         if (request.getSkillId() == null || request.getSkillId().isBlank()) {
             request.setSkillId(request.getAgentId());
@@ -2760,11 +2814,14 @@ public class AgentTaskService {
 
     private void assertSameIdempotentRequest(AgentTaskLatestEntity existing,
                                              AgentTaskSubmitRequest request) {
+        String initialQuestion = existing.getParentAttemptId() == null ? existing.getQuestion()
+            : eventStore.findFirstByTaskAndType(existing.getTenantId(), existing.getSessionId(), existing.getTaskId(), "QUESTION")
+                .map(event -> readPayload(event).getRequest().getQuery()).orElse(existing.getQuestion());
         boolean sameRequest = Objects.equals(existing.getTenantId(), request.getTenantId())
             && Objects.equals(existing.getUserId(), request.getUserId())
             && Objects.equals(existing.getAgentId(), request.getAgentId())
             && Objects.equals(existing.getSessionId(), request.getSessionId())
-            && Objects.equals(existing.getQuestion(), request.getQuery());
+            && Objects.equals(initialQuestion, request.getQuery());
         if (!sameRequest) {
             throw new IllegalArgumentException(
                 "Idempotency key is already bound to a different Agent task request");

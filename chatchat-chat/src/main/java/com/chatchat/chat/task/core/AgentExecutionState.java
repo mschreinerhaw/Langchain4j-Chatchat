@@ -39,6 +39,7 @@ public enum AgentExecutionState {
         Map.entry("CLAIMED", AUTHORIZING),
         Map.entry("RUNNING", EXECUTING),
         Map.entry("WAIT_MODEL", PLANNING),
+        Map.entry("WAIT_STAGE_REVIEW", WAITING_APPROVAL),
         Map.entry("WAIT_TOOL", EXECUTING),
         Map.entry("WAIT_CONFIRMATION", WAITING_APPROVAL),
         Map.entry("WAITING_CONFIRM", WAITING_APPROVAL),

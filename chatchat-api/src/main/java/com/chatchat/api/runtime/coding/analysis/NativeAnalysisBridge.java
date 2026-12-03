@@ -2,6 +2,8 @@ package com.chatchat.api.runtime.coding.analysis;
 
 import com.chatchat.agents.orchestration.analysis.dataset.AnalysisEvidenceCoordinator.Dataset;
 import com.chatchat.agents.orchestration.analysis.governance.AnalysisCoverageCoordinator;
+import com.chatchat.agents.runtime.stage.AgentStageReview;
+import com.chatchat.agents.runtime.stage.StageQueryProjection;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.assets.SiloCodingWorkspaceService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
@@ -46,6 +48,7 @@ public final class NativeAnalysisBridge {
         var plan = readJson(Base64.getDecoder().decode(checkpoint.path("data").asText()));
         var sources = new LinkedHashMap<String, Dataset>();
         var receipts = new ArrayList<Map<String, Object>>();
+        var stageReview = AgentStageReview.current();
         var computed = new LinkedHashMap<String, Object>();
         var required = new LinkedHashSet<String>();
         if (plan.path("required_data").isArray()) {
@@ -104,6 +107,33 @@ public final class NativeAnalysisBridge {
                     sourceContext.put("recordType", "DATA_SUPPLY_STATUS");
                     rows = List.of();
                 }
+                if (stageReview != null) {
+                    String section = "template-supply-" + receipts.size();
+                    String title = invocation.path("template").asText("授权模板查询");
+                    var projected = raw == null ? null : templateEvidenceEnvelope(raw);
+                    boolean partialRows = !successful && "SUCCEEDED".equals(response.path("status").asText())
+                        && projected != null && "sql_result.v1".equals(projected.path("dataSchema").asText())
+                        && projected.at("/data/rows").isArray() && !projected.at("/data/rows").isEmpty();
+                    if (successful || partialRows) {
+                        var table = new LinkedHashMap<String, Object>();
+                        if (partialRows) {
+                            table.put("rows", json.convertValue(projected.at("/data/rows"), List.class));
+                            table.put("columns", json.convertValue(projected.at("/data/columns"), List.class));
+                            table.put("truncated", true);
+                        } else {
+                            table.put("rows", rows);
+                            table.put("columns", sourceContext.getOrDefault("columns", List.of()));
+                        }
+                        var previews = StageQueryProjection.project(title, table, false);
+                        for (int index = 0; index < previews.size(); index++) {
+                            stageReview.publishQueryResult(section + "-" + index, previews.get(index));
+                        }
+                    } else {
+                        stageReview.publish(AgentStageReview.Stage.EXPLORE, section + "-unavailable",
+                            response.path("missingParameters").isEmpty() ? "「" + title + "」未返回可用结果。"
+                                : "「" + title + "」缺少必要参数，已跳过。");
+                    }
+                }
                 sources.put(ref, new Dataset(ref, sourceContext, rows));
             }
             var missing = required.stream().filter(field -> !observed.contains(field)).toList();
@@ -121,6 +151,13 @@ public final class NativeAnalysisBridge {
             metadata.put("javaTemplateDataComplete", datasetComplete);
             metadata.put("javaTemplateDataAvailable", available);
             metadata.put("analysisCatalog", catalog);
+            if (available && stageReview != null) {
+                long successful = receipts.stream().filter(receipt -> "SUCCESS".equals(receipt.get("acquisitionStatus"))).count();
+                AgentStageReview.checkpoint(stageReview, AgentStageReview.Stage.EXPLORE, String.class,
+                    () -> "已按授权模板取得 " + successful + " 项查询结果。"
+                        + (datasetComplete ? "" : "\n已有结果可供分析，仍有部分数据缺失。"),
+                    text -> text);
+            }
             var context = new AnalysisCoverageCoordinator.Request(null, query, null, attributes, metadata, cancelled,
                 null, null, null);
             boolean visual = VisualReportMode.analysisRequested(attributes);
@@ -144,13 +181,9 @@ public final class NativeAnalysisBridge {
 
     private List<Map<String, Object>> acquiredRows(com.fasterxml.jackson.databind.JsonNode raw,
             Map<String, Object> computed, String ref, Set<String> observed) {
-        var envelope = raw;
-        for (int depth = 0; depth < 12 && !envelope.has("dataSchema"); depth++) {
-            if (!envelope.isObject() || envelope.has("success") && !envelope.path("success").asBoolean()) return null;
-            envelope = envelope.path("data");
-        }
+        var envelope = templateEvidenceEnvelope(raw);
+        if (envelope == null) return null;
         var data = envelope.path("data");
-        if (envelope.path("success").isBoolean() && !envelope.path("success").asBoolean()) return null;
         if ("sql_result.v1".equals(envelope.path("dataSchema").asText())) {
             var records = data.path("rows");
             if (!records.isArray() || !data.path("complete").asBoolean()
@@ -175,6 +208,16 @@ public final class NativeAnalysisBridge {
             observed.addAll(Set.of("stdout", "stderr", "exitCode"));
             Map<String, Object> commandOutput = json.convertValue(data, new com.fasterxml.jackson.core.type.TypeReference<>() {});
             return List.of(commandOutput);
+        }
+        return null;
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode templateEvidenceEnvelope(com.fasterxml.jackson.databind.JsonNode raw) {
+        var envelope = raw;
+        for (int depth = 0; depth <= 12; depth++) {
+            if (!envelope.isObject() || envelope.has("success") && !envelope.path("success").asBoolean()) return null;
+            if (envelope.has("dataSchema")) return envelope;
+            envelope = envelope.path("data");
         }
         return null;
     }

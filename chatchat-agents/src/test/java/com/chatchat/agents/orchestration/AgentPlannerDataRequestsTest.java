@@ -1,9 +1,11 @@
 package com.chatchat.agents.orchestration;
 
+import com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort;
 import com.chatchat.agents.orchestration.planning.model.PlannerValidationContext;
 import com.chatchat.agents.orchestration.presentation.AgentLifecyclePresentationPolicy;
 import com.chatchat.agents.runtime.context.AgentRoleAnalysisContext;
 import com.chatchat.agents.runtime.plan.InterpretationPlan;
+import com.chatchat.agents.runtime.stage.AgentStageReview;
 import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.common.mcp.capability.McpTemplateSelectionScope;
 import com.chatchat.common.tool.ToolMetadata;
@@ -28,6 +30,54 @@ class AgentPlannerDataRequestsTest {
     private final PlannerValidationContext context = new PlannerValidationContext(
         List.of(), false, false, null, null, List.of("approved_diagnostic"), "Check the system",
         Map.of(), null, List.of(Map.of("tool", "legacy_step", "required", true)), null, List.of("approved_diagnostic"));
+
+    @Test
+    void presentsTheValidatedInterpretationWithoutExecutionArguments() throws Exception {
+        var plan = new ObjectMapper().readTree("""
+            {"user_intent":"Explain object creation","required_data":["Object guide","Report samples"],
+             "analysis_requirement":"Cite available examples","tool_calls":[{"parameters":{"secret":"internal-value"}}]}
+            """);
+        assertThat(AgentPlanner.interpretationPresentation(plan))
+            .contains("Explain object creation", "- Object guide", "- Report samples", "Cite available examples")
+            .doesNotContain("tool_calls", "internal-value");
+    }
+
+    @Test
+    void resumesPlanningFromTheReviewedClineInterpretationWithoutCallingClineAgain() {
+        var port = mock(InterpretationPlanEnhancementPort.class);
+        when(port.limits()).thenCallRealMethod();
+        var saved = new InterpretationPlanEnhancementPort.Result("PLAN_COMPLETED", "task", null, """
+                {"user_intent":"Explain the concept","required_data":[],"analysis_requirement":"Give an example"}
+                """, 1, 20);
+        planner.setPlanEnhancement(port);
+        var scope = new com.chatchat.common.kernel.KernelDataScope("tenant", "user", "request", null, "run", null, Map.of());
+        var request = new AgentPlanningRequest(new NativePlanningBudget(new java.util.LinkedHashMap<>(), 0, 0),
+            "Explain a concept", "", List.of(), List.of(), List.of(), List.of(), List.of(),
+            false, false, null, null, Map.of("taskType", "QA"),
+            new AgentPlanningRequest.PlanEnhancementContext(scope, "model", () -> 60_000, () -> false));
+        var plans = new java.util.ArrayList<String>();
+        var review = new AgentStageReview.Session() {
+            @Override
+            public <T> T checkpoint(AgentStageReview.Stage stage, Class<T> type,
+                    java.util.function.Supplier<T> work, java.util.function.Function<T, String> presentation) {
+                assertThat(stage).isEqualTo(AgentStageReview.Stage.UNDERSTAND);
+                T receipt = type.cast(saved);
+                assertThat(presentation.apply(receipt)).isNull();
+                return receipt;
+            }
+
+            @Override
+            public void publish(AgentStageReview.Stage stage, String milestone, String text) {
+                assertThat(stage).isEqualTo(AgentStageReview.Stage.PLAN);
+                plans.add(text);
+            }
+        };
+
+        assertThat(AgentStageReview.withSession(review, () -> planner.plan(request)).decision().executionPlan())
+            .containsEntry("plannerEnhancementStatus", "PLAN_ACCEPTED");
+        assertThat(plans).singleElement().asString().contains("Explain the concept", "Give an example");
+        verify(port, org.mockito.Mockito.never()).enhance(org.mockito.ArgumentMatchers.any());
+    }
 
     @Test
     void newInterpretationContractAllowsNarrativeOnlyAndRejectsToolCalls() {

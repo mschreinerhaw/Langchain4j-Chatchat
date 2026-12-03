@@ -58,7 +58,7 @@ public final class AgentRunLifecycleCoordinator {
             return completeDeadlineExceeded(run, ex);
         } catch (CancellationException ex) {
             return cancelled(runStore.cancel(run.runId(), ex.getMessage()));
-        } catch (AgentPlanSuspendedException suspension) {
+        } catch (AgentPlanSuspendedException | com.chatchat.agents.runtime.stage.AgentStageReview.Pending suspension) {
             // Suspension is a durable control-plane handoff, not a terminal business failure.
             // The Temporal parent/child Workflow owns the continuation from this point.
             throw suspension;

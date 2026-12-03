@@ -4,6 +4,18 @@ import java.util.List;
 import java.util.Optional;
 
 public interface AgentEventStore {
+    default boolean supportsTransactionalStageReview() {
+        return false;
+    }
+
+    default void appendStageReview(List<AgentEvent> events) {
+        throw new UnsupportedOperationException("Transactional stage review requires the database event store");
+    }
+
+    /** Writes all fragments of a milestone once while the caller holds the task row lock. */
+    default void appendStageMilestone(List<AgentEvent> events) {
+        appendStageReview(events);
+    }
 
     /** Whether ordered append work may run off the Agent execution thread. */
     default boolean supportsDeferredAppend() {
@@ -77,6 +89,11 @@ public interface AgentEventStore {
         return listByTask(tenantId, sessionId, taskId, Integer.MAX_VALUE).stream()
             .filter(event -> type.equalsIgnoreCase(event.getType()))
             .findFirst();
+    }
+
+    default Optional<AgentEvent> findQuestionForAttempt(String tenantId, String sessionId, String taskId, String attemptId) {
+        return findFirstByTaskAndType(tenantId, sessionId, taskId, "QUESTION")
+            .filter(event -> java.util.Objects.equals(attemptId, event.getAttemptId()));
     }
 
     /**

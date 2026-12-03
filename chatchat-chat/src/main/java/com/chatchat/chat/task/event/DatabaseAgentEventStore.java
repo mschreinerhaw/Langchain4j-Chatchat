@@ -43,6 +43,29 @@ public class DatabaseAgentEventStore implements AgentEventStore {
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public List<String> appendAll(List<AgentEvent> events) {
+        return appendBatch(events);
+    }
+
+    @Override
+    public boolean supportsTransactionalStageReview() {
+        return true;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void appendStageReview(List<AgentEvent> events) {
+        appendBatch(events);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void appendStageMilestone(List<AgentEvent> events) {
+        if (!events.isEmpty() && !repository.existsById(events.get(0).getEventId())) {
+            appendBatch(events);
+        }
+    }
+
+    private List<String> appendBatch(List<AgentEvent> events) {
         if (events == null || events.isEmpty()) return List.of();
         List<AgentEvent> ordered = events.stream().filter(java.util.Objects::nonNull).toList();
         if (ordered.isEmpty()) return List.of();
@@ -127,6 +150,7 @@ public class DatabaseAgentEventStore implements AgentEventStore {
             if (!java.util.Objects.equals(task.getTenantId(), event.getTenantId())
                     || !java.util.Objects.equals(task.getSessionId(), event.getSessionId()))
                 throw new IllegalStateException("Terminal event owner differs from task");
+            if (event.getAttemptId() != null && !event.getAttemptId().equals(task.getExecutionAttemptId())) continue;
             if (AgentExecutionState.fromWire(task.getStatus()).terminal()
                     && !java.util.Objects.equals(task.getStatus(), event.getStatus()))
                 throw new IllegalStateException("A conflicting terminal outcome cannot replace the task");
@@ -185,6 +209,20 @@ public class DatabaseAgentEventStore implements AgentEventStore {
                 tenantId.trim(), sessionId.trim(), taskId.trim(), Math.max(0L, afterSequence),
                 PageRequest.of(0, bounded))
             .stream().map(this::toEvent).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.Optional<AgentEvent> findFirstByTaskAndType(String tenantId, String sessionId, String taskId, String type) {
+        return repository.findFirstByTenantIdAndSessionIdAndTaskIdAndTypeOrderBySequenceAsc(
+            tenantId, sessionId, taskId, type).map(this::toEvent);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.Optional<AgentEvent> findQuestionForAttempt(String tenantId, String sessionId, String taskId, String attemptId) {
+        return repository.findFirstByTenantIdAndSessionIdAndTaskIdAndAttemptIdAndTypeOrderBySequenceAsc(
+            tenantId, sessionId, taskId, attemptId, "QUESTION").map(this::toEvent);
     }
 
     private DatabaseAgentEventEntity toEntity(AgentEvent event) {

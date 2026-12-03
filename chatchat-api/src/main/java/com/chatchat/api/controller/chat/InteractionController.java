@@ -95,7 +95,8 @@ public class InteractionController {
             try {
                 AgentTaskResponse task = agentTaskService.submit(toAgentTask(request));
                 return agentTaskEventStreamService.stream(request.getTenantId(), task.taskId(),
-                    0L, 100, 250L, 1_800_000L);
+                    0L, 100, 250L, 1_800_000L,
+                    requestAttribute(servletRequest, ApiAuthenticationFilter.CURRENT_USER_ID));
             } catch (RuntimeException failure) {
                 sendErrorEvent(emitter, "Interaction task submission failed: " + failure.getMessage());
                 return emitter;

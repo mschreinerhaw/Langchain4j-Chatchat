@@ -48,6 +48,8 @@ class ApiPermissionAuthorizationFilterTest {
     @Test void chatTaskRoutesExcludeTenantWideMonitoringAndAdministrativeActions() {
         String root = "/api/v1/agent/tasks", id = "00000000-0000-0000-0000-000000000001";
         assertThat(ApiPermissionAuthorizationFilter.callerTaskRoute("POST", root)).isTrue();
+        assertThat(ApiPermissionAuthorizationFilter.callerTaskRoute("POST", root + "/" + id + "/stage-review")).isTrue();
+        assertThat(ApiPermissionAuthorizationFilter.callerTaskRoute("GET", root + "/" + id + "/stage-review")).isFalse();
         assertThat(ApiPermissionAuthorizationFilter.callerTaskRoute("GET", root + "/runtime/todos")).isTrue();
         for (String suffix : List.of("", "/events", "/events/stream", "/result", "/plan", "/plan-dag", "/plan/versions"))
             assertThat(ApiPermissionAuthorizationFilter.callerTaskRoute("GET", root + "/" + id + suffix)).isTrue();

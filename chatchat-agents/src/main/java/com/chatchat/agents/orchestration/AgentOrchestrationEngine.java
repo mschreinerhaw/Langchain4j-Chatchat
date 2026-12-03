@@ -992,7 +992,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         );
         List<String> plannerMandatoryTools = workflowTools.missingMandatoryTools(mandatoryTools, plannerCompletedTools);
         boolean plannerRequiresToolBeforeFinal = !plannerMandatoryTools.isEmpty();
-        PlannerExecutionResult plannerResult = planner.plan(new AgentPlanningRequest(
+        var stageReview = com.chatchat.agents.runtime.stage.AgentStageReview.current();
+        var stagePlanningRequest = new AgentPlanningRequest(
             planningBudget, query, systemPrompt, plannerVisibleTools, observations, documentIds,
             documentTags, plannerMandatoryTools, plannerRequiresToolBeforeFinal,
             requireDocumentWebVerification, documentSearchTool,
@@ -1010,7 +1011,22 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                         recordLifecyclePhase(requestRuntimeAttributes, metadata, "plan_enhancement",
                             "Planning node status", progress);
                     }
-                })));
+                }));
+        PlannerExecutionResult plannerResult = com.chatchat.agents.runtime.stage.AgentStageReview.checkpoint(
+            stageReview, com.chatchat.agents.runtime.stage.AgentStageReview.Stage.PLAN,
+            PlannerExecutionResult.class, () -> planner.plan(stagePlanningRequest), outcome -> {
+                    var selected = outcome.decision();
+                    if (!Boolean.TRUE.equals(selected.executionPlan().get("interpretationPlanValid"))) return null;
+                    var interpretation = selected.interpretationPlan();
+                    if (interpretation == null) return "已校验执行计划及模板执行回执。";
+                    var steps = interpretation.steps().stream().map(planStep -> {
+                        if (planStep.finalAnswerAction()) return "整理证据并交付回答";
+                        var tool = planStep.mcpToolAction() ? toolMetadataOrNull(planStep.toolName()) : null;
+                        return tool != null && tool.getTitle() != null && !tool.getTitle().isBlank()
+                            ? tool.getTitle() : "执行计划中的授权步骤";
+                    }).toList();
+                    return "**已校验的执行步骤**\n\n- " + String.join("\n- ", steps);
+                });
         metadata.put("analysisPlanningNodes", plannerResult.graphNodes());
         AgentDecision decision = plannerResult.decision();
         Map<String, Object> planningAudit = new LinkedHashMap<>();
@@ -1602,6 +1618,19 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 if (id == null || !templateIds.contains(id) || result.putIfAbsent(id, proposal) != null)
                     return Map.of();
             }
+            if (!result.isEmpty()) {
+                var lines = request.templatesNeedingParameters().stream().filter(template -> result.containsKey(template.get("templateId")))
+                    .map(template -> {
+                        String title = Objects.toString(firstObject(template, "title", "name", "templateId"), "");
+                        var proposal = asMap(result.get(template.get("templateId")));
+                        var names = asMap(proposal.get("arguments")).keySet();
+                        var missing = stringList(proposal.get("unresolved_parameters"));
+                        String fields = names.isEmpty() ? "暂无可用参数" : "已提取 " + String.join("、", names);
+                        return title + "：" + fields + (missing.isEmpty() ? "" : "，缺少 " + String.join("、", missing));
+                    }).toList();
+                publishExploration("template-parameters-" + request.step().id(), "**模板参数提取**\n\n- "
+                    + String.join("\n- ", lines));
+            }
             return Map.copyOf(result);
         } catch (java.util.concurrent.CancellationException stopped) {
             throw stopped;
@@ -1683,7 +1712,22 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             "Cline supplied search terms for Runtime discovery.",
             Map.of("eventKind", "CLINE_DISCOVERY_SEARCH_TERMS", "eventState", "COMPLETED",
                 "retrievalPurpose", knowledgeSearch ? "KNOWLEDGE" : "CATALOG", "stepId", stepId));
+        var terms = stringList(asMap(resolved.get("filters")).get("queryTerms"));
+        if (terms.isEmpty()) terms = stringList(resolved.get("queryTerms"));
+        if (terms.isEmpty() && knowledgeSearch && resolved.get("query") instanceof String searchQuery) {
+            terms = List.of(searchQuery);
+        }
+        if (!terms.isEmpty()) {
+            publishExploration("search-terms-" + stepId, (knowledgeSearch ? "**知识检索词**" : "**目录检索词**")
+                + "\n\n- " + String.join("\n- ", terms));
+        }
         return resolved;
+    }
+
+    private void publishExploration(String section, String text) {
+        com.chatchat.agents.runtime.stage.AgentStageReview.publish(
+            com.chatchat.agents.runtime.stage.AgentStageReview.current(),
+            com.chatchat.agents.runtime.stage.AgentStageReview.Stage.EXPLORE, section, text);
     }
 
     KernelDataScope planKernelScope(String tenantId, String userId, String requestId,
@@ -2625,6 +2669,13 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                         audit.put("selectedAssetCount", selected.size());
                         audit.put("selectionStatus", "MATCHED");
                     }
+                    var names = selected.stream().map(id -> {
+                        var descriptor = descriptors.get(id);
+                        return java.util.stream.Stream.of(descriptor.get("displayName"), descriptor.get("name"), id)
+                            .map(Objects::toString).filter(name -> !name.isBlank()).findFirst().orElseThrow();
+                    }).toList();
+                    publishExploration("selected-assets-" + execution.stepId(), "**选定的授权资产**\n\n- "
+                        + String.join("\n- ", names));
                     return InterpretationPlanRuntime.StepReview.accepted("Cline confirmed authorized asset candidates.", audit);
                 }
                 if (catalogMode && validFields && proposal.get("selectedAssetIds") instanceof List<?> selected
@@ -2806,6 +2857,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                     || new LinkedHashSet<>(selected).size() != selected.size() || !descriptors.keySet().containsAll(selected)) {
                 throw new IllegalArgumentException("Cline selection does not match authorized template candidates");
             }
+            var titles = selected.stream().map(id -> {
+                String title = Objects.toString(descriptors.get(id).get("title"), "");
+                return title.isBlank() ? id : title;
+            }).toList();
+            publishExploration("selected-templates-" + execution.stepId(), "**选定的授权模板**\n\n- "
+                + String.join("\n- ", titles));
             return InterpretationPlanRuntime.StepReview.accepted("Cline selected authorized templates.",
                 Map.of("candidateDecisionOwner", "CLINE",
                     "candidateSelectionStatus", "SELECTED",

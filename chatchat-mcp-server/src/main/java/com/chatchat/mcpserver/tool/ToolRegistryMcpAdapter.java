@@ -287,7 +287,7 @@ public class ToolRegistryMcpAdapter {
      * @param metadata the metadata value
      * @return the converted input schema
      */
-    private McpSchema.JsonSchema toInputSchema(String toolName, ToolMetadata metadata) {
+    public static McpSchema.JsonSchema toInputSchema(String toolName, ToolMetadata metadata) {
         if (metadata == null || metadata.getParameters() == null || metadata.getParameters().isEmpty()) {
             return new McpSchema.JsonSchema("object", Map.of(), List.of(), false, null, null);
         }
@@ -314,7 +314,7 @@ public class ToolRegistryMcpAdapter {
      * @param parameter the parameter value
      * @return the converted property schema
      */
-    private Map<String, Object> toPropertySchema(String toolName, ToolParameter parameter) {
+    private static Map<String, Object> toPropertySchema(String toolName, ToolParameter parameter) {
         Map<String, Object> property = new LinkedHashMap<>();
         property.put("type", normalizeType(parameter.getType()));
         putIfPresent(property, "description", parameterDescription(toolName, parameter));
@@ -474,7 +474,7 @@ public class ToolRegistryMcpAdapter {
         return "Use the published MCP tool " + toolName + " according to its declared parameter contract.";
     }
 
-    private String parameterDescription(String toolName, ToolParameter parameter) {
+    private static String parameterDescription(String toolName, ToolParameter parameter) {
         String baseDescription = parameter.getDescription();
         if (isDocumentSearchToolName(toolName)
             && "query".equals(parameter.getName())
@@ -487,7 +487,7 @@ public class ToolRegistryMcpAdapter {
         return baseDescription;
     }
 
-    private boolean isDocumentSearchToolName(String toolName) {
+    private static boolean isDocumentSearchToolName(String toolName) {
         if (toolName == null || toolName.isBlank()) {
             return false;
         }
@@ -495,7 +495,7 @@ public class ToolRegistryMcpAdapter {
         return DOCUMENT_SEARCH_TOOL.equals(normalized) || normalized.endsWith("_" + DOCUMENT_SEARCH_TOOL);
     }
 
-    private boolean containsEvidenceGuidance(String text) {
+    private static boolean containsEvidenceGuidance(String text) {
         return text != null && text.toLowerCase().contains("evidence");
     }
 
@@ -663,7 +663,7 @@ public class ToolRegistryMcpAdapter {
      * @param type the type value
      * @return the operation result
      */
-    private String normalizeType(String type) {
+    private static String normalizeType(String type) {
         if (type == null || type.isBlank()) {
             return "string";
         }
@@ -684,7 +684,7 @@ public class ToolRegistryMcpAdapter {
      * @param key the key value
      * @param value the value value
      */
-    private void putIfPresent(Map<String, Object> map, String key, Object value) {
+    private static void putIfPresent(Map<String, Object> map, String key, Object value) {
         if (value != null) {
             map.put(key, value);
         }

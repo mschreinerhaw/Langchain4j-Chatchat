@@ -118,6 +118,7 @@
       :user-id="userId"
       :active-agent="selectedAgent"
       @feedback="handleMessageFeedback"
+      @stage-review="handleStageReview"
       @delete-message="deleteMessage"
       @visualization-drill-down="handleVisualizationDrillDown"
       @visualization-preference="handleVisualizationPreference"

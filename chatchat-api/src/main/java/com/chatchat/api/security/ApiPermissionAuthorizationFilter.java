@@ -172,7 +172,7 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
         String id = "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}";
         if ("GET".equals(method) && (root + "/runtime/todos").equals(path)) return true;
         if ("GET".equals(method)) return path.matches(root + "/" + id + "(/events(/stream)?|/result|/plan(-dag|/versions)?)?");
-        return "POST".equals(method) && (root.equals(path) || path.matches(root + "/" + id + "/(cancel|retry|feedback)")
+        return "POST".equals(method) && (root.equals(path) || path.matches(root + "/" + id + "/(cancel|retry|feedback|stage-review)")
             || path.matches(root + "/runtime/tasks/" + id + "/(confirm|reject)"));
     }
 

@@ -8,12 +8,12 @@ import java.util.Collection;
 import java.util.Map;
 
 /** Applies bounded, model-independent budgets before persistence or runtime execution. */
-final class InteractionRequestGuard {
+public final class InteractionRequestGuard {
 
     private InteractionRequestGuard() {
     }
 
-    static void validate(InteractionRequest request, ConversationContextProperties limits) {
+    public static void validate(InteractionRequest request, ConversationContextProperties limits) {
         if (request == null) {
             throw new IllegalArgumentException("Request cannot be null");
         }

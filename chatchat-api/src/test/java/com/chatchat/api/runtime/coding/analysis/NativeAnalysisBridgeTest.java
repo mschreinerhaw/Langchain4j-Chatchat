@@ -84,8 +84,17 @@ class NativeAnalysisBridgeTest {
                 List.of(Map.of("reportMarkdown", "Snapshot report\n\nSource: runtime-template:shell")))));
         var metadata = new LinkedHashMap<String, Object>(Map.of("modelName", "test-model"));
 
-        var report = bridge.analyzeJavaExecution(scope, "planning", "Analyze", Map.of(), metadata, () -> false,
-            ignored -> {}, execution, checkpoint);
+        var stage = mock(com.chatchat.agents.runtime.stage.AgentStageReview.Session.class);
+        var report = com.chatchat.agents.runtime.stage.AgentStageReview.withSession(stage, () ->
+            bridge.analyzeJavaExecution(scope, "planning", "Analyze", Map.of(), metadata, () -> false,
+                ignored -> {}, execution, checkpoint));
+        verify(stage).publishQueryResult("template-supply-2-0",
+            new com.chatchat.agents.runtime.stage.StageQueryResult("status", List.of("Status"),
+                List.of(List.of("sample")), List.of(), 1, false));
+        verify(stage).publishQueryResult("template-supply-3-0",
+            new com.chatchat.agents.runtime.stage.StageQueryResult("trx", List.of("trx_id"), List.of(), List.of(), 0, false));
+        verify(stage).publish(com.chatchat.agents.runtime.stage.AgentStageReview.Stage.EXPLORE,
+            "template-supply-4-unavailable", "「failed」未返回可用结果。");
         var catalog = json.readTree(transferred.get("data-supply-manifest.json")).path("analysisCatalog");
         assertThat(json.readTree(transferred.get("source-1.jsonl")).path("stdout").asText()).isEqualTo(output);
         assertThat(catalog.path("execution_receipts").get(0).path("rowCount").asInt()).isEqualTo(1);

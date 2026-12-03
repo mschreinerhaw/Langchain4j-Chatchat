@@ -3,8 +3,28 @@ import retriedStockTask from './fixtures/retried-stock-task.json';
 
 import {
   runtimeObservationIdentity,
-  runtimeObservationPresentation, businessEventPresentation, businessTaskProgress, executionWorkbench, userEventTimeline, taskTimelineRows
+  runtimeObservationPresentation, businessEventPresentation, businessTaskProgress, executionWorkbench, userEventTimeline, taskTimelineRows,
+  stageReviewCards
 } from "./runtimeObservationPresentation.js";
+import { terminalEventForSnapshot } from './agentTaskTerminalEvents.js';
+
+it('replays streamed phase output and waits for the stage decision without opening MCP confirmation', () => {
+  const attemptId = 'interactive-attempt';
+  const run = {attemptId, status: 'WAIT_STAGE_REVIEW', canonicalState: 'WAITING_APPROVAL'};
+  const event = (sequence, type, payload) => ({sequence, type, attemptId, payload: JSON.stringify(payload)});
+  const receipts = [
+    event(1, 'STAGE_OUTPUT', {stage: 'PLAN', index: 0, text: '计划已'}),
+    event(2, 'STAGE_OUTPUT', {stage: 'PLAN', index: 1, text: '生成'}),
+    event(3, 'STAGE_REVIEW', {stage: 'PLAN', state: 'PENDING'})
+  ];
+  expect(businessTaskProgress(receipts, run)).toMatchObject({current: 2, status: 'waiting', terminal: false});
+  expect(terminalEventForSnapshot(receipts, run)).toBeNull();
+  const asStep = receipt => ({stageReview: {...JSON.parse(receipt.payload), attemptId}});
+  const approved = event(4, 'STAGE_REVIEW', {stage: 'PLAN', state: 'APPROVED'});
+  expect(stageReviewCards([receipts[1], receipts[0], ...receipts, approved].map(asStep))).toEqual([
+    expect.objectContaining({stage: 'PLAN', title: '计划生成', text: '计划已生成', state: 'APPROVED', attemptId})
+  ]);
+});
 
 it('shows system workflow and report progress from the compacted task stream before completion', () => {
   const event = (sequence, metadata) => ({
@@ -92,7 +112,7 @@ it('projects committed Native receipts using their real operation identity and c
   const native=(sequence,normalizedType,receipt)=>({sequence,eventId:`parent-${sequence}`,type:'RUNTIME_OBSERVATION',createTime:1000+sequence*1000,payload:{metadata:{eventKind:'CODING_TRACE',codingEventType:'RECOVERY_RECONCILED',payload:{normalizedType,...receipt}}}});
   const events=[native(1,'MODEL_REQUEST_STARTED',{requestId:'provider-a',startedAt:2000}),native(2,'MODEL_REQUEST_COMPLETED',{requestId:'provider-a',startedAt:2000,finishedAt:4000,durationMs:2000}),native(3,'TOOL_STARTED',{tool:'read_files',toolCallId:'read-a'}),native(4,'TOOL_COMPLETED',{tool:'read_files',toolCallId:'read-a'}),native(5,'COMMAND_STARTED',{operationId:'cmd-native-a',startedAt:6000})];
   const view=executionWorkbench([...events,events[1]],{canonicalState:'RUNNING',executionSnapshot:{createTime:1000}},9000);
-  expect(view.status).toBe('active');expect(view.completedOperations).toBe(2);expect(view.phaseTitle).toBe('分析中');expect(view.elapsedLabel).toBe('00:08');expect(view.phaseElapsedLabel).toBe('00:03');
+  expect(view.status).toBe('active');expect(view.completedOperations).toBe(2);expect(view.phaseTitle).toBe('数据分析');expect(view.elapsedLabel).toBe('00:08');expect(view.phaseElapsedLabel).toBe('00:03');
   expect(view.currentActivity).toBe('分析计算正在执行');expect(view.timings.find(t=>t.kind==='MODEL').durationLabel).toBe('00:02');
 });
 

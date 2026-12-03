@@ -1,5 +1,9 @@
 package com.chatchat.agents.runtime.plan;
 
+import com.chatchat.agents.runtime.stage.AgentStageReview;
+import com.chatchat.agents.runtime.stage.StageQueryProjection;
+import com.chatchat.common.tool.ToolDataType;
+
 import com.chatchat.agents.runtime.plan.persistence.NodeAttemptStore;
 import com.chatchat.agents.runtime.plan.persistence.PlanStepCheckpoint;
 import com.chatchat.agents.runtime.plan.persistence.PlanCheckpointCoordinator;
@@ -362,6 +366,11 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         CheckpointRecovery checkpointRecovery = seedPersistedStepCheckpoints(
             runId, executableRequest, stepsById, completed);
         reusedPlanStepIds.addAll(checkpointRecovery.stepIds());
+        var stageReview = AgentStageReview.current();
+        if (stageReview != null) {
+            checkpointRecovery.stepIds().stream().map(completed::get).filter(Objects::nonNull)
+                .forEach(step -> publishQueryStageResult(stageReview, executableRequest, step));
+        }
         List<StepExecution> toleratedFailures = new ArrayList<>();
         Set<Integer> failureRegionSkippedStepIds = new LinkedHashSet<>();
         Set<Integer> semanticBranchSkippedStepIds = new LinkedHashSet<>();
@@ -650,6 +659,11 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 }
             }
             persistSuccessfulStepCheckpoints(runId, executableRequest, stepsById, completed, waveResults);
+            if (stageReview != null) {
+                for (var step : waveResults) {
+                    publishQueryStageResult(stageReview, executableRequest, step);
+                }
+            }
             StepExecution continuation = templateDiscoveryContinuation(waveResults);
             if (continuation != null) {
                 Map<String, Object> continuationMetadata = new LinkedHashMap<>();
@@ -2360,6 +2374,66 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         result = validateStepOutput(request.plan(), step, result, completed, request);
         recordPlanObservation(request, result, null);
         return result;
+    }
+
+    private void publishQueryStageResult(AgentStageReview.Session review, ExecutionRequest request, StepExecution step) {
+        ToolRuntimeExecution execution = step.toolExecution();
+        if (execution != null && "confirmation_required".equals(execution.outcome())) return;
+        String section = "acquired-" + step.stepId();
+        String attempt = normalizedWorkflowExecutionAttempt(workflowExecutionAttempt(request));
+        if (!"0".equals(attempt)) section += "-attempt-" + attempt;
+        if (step.metadata().containsKey("missingTemplateData") && execution == null) {
+            review.publish(AgentStageReview.Stage.EXPLORE, section + "-missing", "此查询缺少必要参数，已跳过。");
+            return;
+        }
+        if (execution == null || !visibleQuery(execution.metadata())) return;
+        String title = firstText(execution.metadata().getTitle(), "第 " + step.stepId() + " 项查询");
+        boolean committed = step.success() && (nodeAttemptStore == null
+            || Boolean.TRUE.equals(step.metadata().get("committedEvidence")));
+        if (!committed) {
+            review.publish(AgentStageReview.Stage.EXPLORE, section + "-false", "「" + title + "」未返回可用结果。");
+            return;
+        }
+        var batch = templateAcquisitionReceipt(execution);
+        if (batch != null) {
+            for (int index = 0; index < batch.results().size(); index++) {
+                var child = batch.results().get(index);
+                if (request.toolRegistry() == null) continue;
+                String toolName = firstText(child.normalizedToolName(), child.toolName());
+                ToolMetadata tool = request.toolRegistry().getToolMetadata(toolName);
+                if (!visibleQuery(tool)) continue;
+                String childTitle = firstText(child.assetDisplayName(), firstText(tool.getTitle(), title));
+                String childSection = section + "-call-" + index;
+                if ("SUCCESS".equalsIgnoreCase(child.status()) && child.evidenceUsable()) {
+                    publishQueryPreview(review, childSection, childTitle, tool, child.output(), null);
+                } else {
+                    review.publish(AgentStageReview.Stage.EXPLORE, childSection + "-unavailable",
+                        "「" + childTitle + "」未返回可用结果。");
+                }
+            }
+        } else {
+            publishQueryPreview(review, section, title, execution.metadata(), step.output(), execution.output());
+        }
+    }
+
+    private boolean visibleQuery(ToolMetadata tool) {
+        return readOperation(tool) && tool.isUserVisible()
+            && !ToolDataType.ACTION_EXECUTION.name().equalsIgnoreCase(ToolDataType.declared(tool));
+    }
+
+    private void publishQueryPreview(AgentStageReview.Session review, String section, String title,
+                                     ToolMetadata tool, Object data, ToolOutput output) {
+        boolean documents = ToolDataType.DOCUMENT_SEARCH.name().equalsIgnoreCase(ToolDataType.declared(tool))
+            || output != null && output.getMetadata() != null && "DOCUMENT".equalsIgnoreCase(Objects.toString(
+                output.getMetadata().get(com.chatchat.common.mcp.service.McpServiceResult.RESULT_KIND_KEY), ""));
+        var results = StageQueryProjection.project(title, data, documents);
+        if (results.isEmpty()) {
+            review.publish(AgentStageReview.Stage.EXPLORE, section + "-true",
+                "「" + title + "」已返回，本次没有可预览的记录。");
+        }
+        for (int index = 0; index < results.size(); index++) {
+            review.publishQueryResult(section + "-data-" + index, results.get(index));
+        }
     }
 
     private StepExecution validateStepOutput(InterpretationPlan plan,
@@ -4626,7 +4700,10 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
     }
 
     private boolean readOnlyTemplateExecutor(ExecutionRequest request, String tool) {
-        ToolMetadata metadata = request.toolRegistry().getToolMetadata(tool);
+        return readOperation(request.toolRegistry().getToolMetadata(tool));
+    }
+
+    private boolean readOperation(ToolMetadata metadata) {
         return metadata != null && Set.of("read", "read_sql").contains(
             Objects.toString(metadata.getOperationType(), "").toLowerCase(Locale.ROOT));
     }

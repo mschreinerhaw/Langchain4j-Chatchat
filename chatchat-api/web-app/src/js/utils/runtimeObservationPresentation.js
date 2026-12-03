@@ -9,7 +9,43 @@ function objectValue(value) {
 function workerReceipt(metadata){return {...objectValue(metadata.payload),...objectValue(metadata.workerActivity)};}
 function eventMetadata(event){let p=event.payload||{};try{if(typeof p==='string')p=JSON.parse(p);}catch{return {}; }return objectValue(objectValue(p.payload||p).metadata);}
 
-const BUSINESS_STEPS = ['需求理解', '计划生成', '数据探索', '分析中', '结果交付'];
+export const BUSINESS_STEPS = ['需求理解', '计划生成', '数据探索', '数据分析', '结果交付'];
+export const REVIEW_STAGES = ['UNDERSTAND', 'PLAN', 'EXPLORE', 'ANALYZE', 'DELIVER'];
+
+export function stageReviewCards(steps = [], attemptId = '', question = '') {
+  const cards = new Map();
+  for (const step of steps) {
+    const review = step.stageReview;
+    if (!review || !REVIEW_STAGES.includes(review.stage) || (attemptId && review.attemptId !== attemptId)) continue;
+    if (!cards.has(review.stage)) {
+      cards.set(review.stage, {stage: review.stage, title: BUSINESS_STEPS[REVIEW_STAGES.indexOf(review.stage)],
+        fragments: new Map(), queryResults: new Map(), state: '', attemptId: review.attemptId});
+    }
+    const card = cards.get(review.stage);
+    if (review.queryResult) {
+      if (!card.fragments.has(review.section)) card.fragments.set(review.section, new Map());
+      card.queryResults.set(review.section, review.queryResult);
+    }
+    if (review.text != null) {
+      const section = review.section ?? '';
+      if (!card.fragments.has(section)) card.fragments.set(section, new Map());
+      card.fragments.get(section).set(review.index, review.text);
+    }
+    if (review.state) card.state = review.state;
+  }
+  return REVIEW_STAGES.filter(stage => cards.has(stage)).map(stage => {
+    const {fragments, queryResults, ...card} = cards.get(stage);
+    const sections = [...fragments].map(([key, fragment]) => ({
+      key,
+      text: [...fragment].sort((a, b) => a[0] - b[0]).map(([, text]) => text).join(''),
+      queryResult: queryResults.get(key)
+    }));
+    if (stage === 'UNDERSTAND' && sections[0]?.text.startsWith('**理解的目标**')) {
+      sections[0].text = question ? '本轮要处理的问题\n' + question : '本轮问题已记录。';
+    }
+    return {...card, sections, text: sections.map(section => section.text).join('\n\n')};
+  });
+}
 const STOPPED = new Set(['error', 'cancelled', 'timeout', 'empty']);
 const WORKFLOW_NODES = {
   INTERPRETATION: [1, '解释计划'], CATALOG_SELECTION: [2, '选择授权目录'],
@@ -59,7 +95,7 @@ function planningProgress(metadata, worker) {
 function systemProgress(metadata) {
   const kind=upper(metadata.eventKind), worker=workerReceipt(metadata);
   const planning=planningProgress(metadata,worker);
-  if (planning) return {phase:1,...planning};
+  if (planning) return {phase: metadata.reviewStage === 'UNDERSTAND' ? 0 : 1, ...planning};
   const node=Object.hasOwn(WORKFLOW_NODES,metadata.nodeType)?WORKFLOW_NODES[metadata.nodeType]:null;
   if (kind==='WORKFLOW_NODE' && node) {
     return { phase:node[0], title:node[1], status:businessState(metadata.eventState) };
@@ -137,7 +173,7 @@ function executionActivity(event, runtime, metadata) {
   const operation = metadata.operationId || worker.operationId;
   const nativeType=upper(worker.normalizedType);
   if (planning) {
-    category='PLAN'; phase=1; identity=metadata.nodeType; state=planning.status;
+    category='PLAN'; phase=metadata.reviewStage === 'UNDERSTAND' ? 0 : 1; identity=metadata.nodeType; state=planning.status;
   } else if (kind==='CLINE_DISCOVERY_SEARCH_TERMS' && metadata.retrievalPurpose==='KNOWLEDGE') {
     category='KNOWLEDGE'; phase=2; identity='search-terms:'+metadata.stepId; state=businessState(status);
   } else if(kind==='CODING_TRACE' && nativeType){
@@ -233,6 +269,14 @@ export function businessEventPresentation(event = {}) {
     ...(activity ? {activity} : {}),
     ...(metadata.planningOwner ? {planningOwner:metadata.planningOwner} : {}),
     reason: STOPPED.has(status) ? businessReason(reason, status) : '' });
+  if (type === 'STAGE_OUTPUT' || type === 'STAGE_REVIEW') {
+    const index = REVIEW_STAGES.indexOf(payload.stage);
+    if (index < 0) return null;
+    const status = type === 'STAGE_OUTPUT' ? 'active'
+      : payload.state === 'PENDING' ? 'waiting' : payload.state === 'STOPPED' ? 'cancelled' : 'done';
+    return {...result(index, status), stageReview: type === 'STAGE_REVIEW',
+      detail: payload.state === 'PENDING' ? '等待确认是否继续' : ''};
+  }
   const system=systemProgress(metadata);
   if(system){
     const intermediate = system.status==='done' && (kind==='CLINE_DISCOVERY_SEARCH_TERMS' && metadata.retrievalPurpose==='KNOWLEDGE'
@@ -537,6 +581,7 @@ export function businessTaskProgress(events = [], task = {}) {
     number: index + 1, total: BUSINESS_STEPS.length, status: 'pending', detail: '', children: [] }));
   let current = 0;
   let terminal = false;
+  let approvedStage = -1;
   const apply = (value) => {
     if (!value) return;
     const failedIndex = steps.findIndex(step => STOPPED.has(step.status));
@@ -556,7 +601,11 @@ export function businessTaskProgress(events = [], task = {}) {
   const attempt = task.attemptId || task.executionAttemptId || observations.findLast(value => value.attemptId)?.attemptId;
   const scoped = attempt && observations.some(value => value.attemptId)
     ? observations.filter(value => value.attemptId === attempt) : observations;
-  scoped.forEach(apply);
+  scoped.forEach(value => {
+    if (value.stageReview && value.status === 'done') approvedStage = Math.max(approvedStage, value.index);
+    if (!value.stageReview && !value.terminal && value.index != null && value.index <= approvedStage) return;
+    apply(value);
+  });
   if (scoped.some(value => value.planningOwner === 'ANALYSIS_WORKER') && steps[1].status === 'pending') {
     steps[1].status = 'integrated';steps[1].detail = '需求理解与分析执行合并进行，未单独计为完成阶段。';
   }

@@ -106,6 +106,8 @@ public class DefaultAgentRuntime implements AgentRuntime {
         );
         KernelResult<AgentRunResult> result = invoke(invocation);
         if (result.successful()) return result.data();
+        if (com.chatchat.agents.runtime.stage.AgentStageReview.WAITING.equals(result.errorCode()))
+            throw new com.chatchat.agents.runtime.stage.AgentStageReview.Pending();
         throw new IllegalStateException(result.errorCode() + ": " + result.errorMessage());
     }
 

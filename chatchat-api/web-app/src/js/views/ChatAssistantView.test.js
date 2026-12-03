@@ -6,6 +6,54 @@ vi.mock("../../services/api", async (importOriginal) => ({
   fetchAgentTaskEvents: vi.fn(), streamAgentTaskEvents: vi.fn()
 }));
 afterEach(() => {vi.resetAllMocks();vi.unstubAllGlobals();});
+
+it.each([
+  {draft: '', expected: '原始需求'},
+  {draft: '已有草稿', expected: '已有草稿'}
+])('returns to the composer after a negative stage decision with $expected', async ({draft, expected}) => {
+  const message = {id: 'assistant', taskId: 'task'};
+  const stage = {stage: 'PLAN', attemptId: 'attempt'};
+  const focusComposer = vi.fn();
+  const context = {question: draft, messages: [{role: 'user', content: '原始需求'}, message],
+    composerBusy: true, effectiveTenantId: () => 'tenant', $refs: {promptComposer: {focusComposer}},
+    lastUserQuestion: ChatAssistantView.methods.lastUserQuestion,
+    focusStageCorrection: ChatAssistantView.methods.focusStageCorrection};
+  apiRequest.mockResolvedValue({status: 'CANCELLED'});
+
+  await ChatAssistantView.methods.handleStageReview.call(context, {message, stage, choice: 'STOP'});
+  expect(apiRequest).toHaveBeenCalledWith('/agent/tasks/task/stage-review?tenantId=tenant', {
+    method: 'POST', body: JSON.stringify({attemptId: 'attempt', stage: 'PLAN', choice: 'STOP'})
+  });
+  expect(context.question).toBe(expected);
+  expect(focusComposer).not.toHaveBeenCalled();
+  context.composerBusy = false;
+  context.focusStageCorrection();
+  expect(focusComposer).toHaveBeenCalledOnce();
+});
+
+it('submits the corrected requirement to the backend and switches the same task to the new attempt', async () => {
+  const message = {id: 'assistant', taskId: 'task', executionSnapshot: {attemptId: 'old', attemptNumber: 1}};
+  const stage = {stage: 'UNDERSTAND', attemptId: 'old'};
+  const run = {taskId: 'task', question: '原始需求', taskEventSequence: 30};
+  const context = {runningContexts: {session: run}, effectiveTenantId: () => 'tenant'};
+  apiRequest.mockResolvedValue({taskId: 'task', parentAttemptId: 'old', attemptId: 'new',
+    attemptNumber: 2, status: 'PENDING', question: '已更正需求'});
+
+  await ChatAssistantView.methods.handleStageReview.call(context, {
+    message, stage, choice: 'REVISE', correctedQuestion: '已更正需求'
+  });
+
+  expect(apiRequest).toHaveBeenCalledWith('/agent/tasks/task/stage-review?tenantId=tenant', {
+    method: 'POST', body: JSON.stringify({attemptId: 'old', stage: 'UNDERSTAND',
+      choice: 'REVISE', correctedQuestion: '已更正需求'})
+  });
+  expect(message.executionSnapshot.attemptId).toBe('new');
+  expect(message.taskTitle).toBe('已更正需求');
+  expect(message.stageReviewSubmitting).toBe('');
+  expect(run.question).toBe('已更正需求');
+  expect(run.taskEventSequence).toBe(30);
+});
+
 describe('Zhice contextual question suggestions',()=>{
  it('uses the chat endpoint with the current owned conversation and ready attachment ids',async()=>{
   apiRequest.mockResolvedValue({ideas:[{title:'确认范围',prompt:'请确认影响范围'}]});
@@ -95,6 +143,26 @@ describe('read-only full event replay', () => {
   function context() {
     return { isActiveRun:()=>false, emitActiveConversationSnapshot:vi.fn() };
   }
+  it('drains every page of a staged result before showing its review during polling', async () => {
+    const attemptId = 'current';
+    const output = Array.from({length: 95}, (_, index) => ({
+      sequence: index + 1, eventId: `e${index}`, attemptId, type: 'STAGE_OUTPUT',
+      payload: {stage: 'ANALYZE', index, text: `片段${index}\n`}
+    }));
+    const review = {sequence: 96, eventId: 'review', attemptId, type: 'STAGE_REVIEW',
+      payload: {stage: 'ANALYZE', state: 'PENDING'}};
+    const events = [...output, review];
+    apiRequest.mockResolvedValue({attemptId, canonicalState: 'WAITING_APPROVAL', lastEventSequence: 96});
+    fetchAgentTaskEvents.mockImplementation(async (_id, limit, _tenant, cursor) =>
+      events.filter(event => event.sequence > cursor).slice(0, limit));
+    const message = {steps: []}, run = {};
+
+    await ChatAssistantView.methods.refreshAgentTaskSteps.call(context(), 'task', 'tenant', run, message);
+
+    expect(message.steps.map(step => step.stageReview)).toEqual(events.map(event => ({attemptId, ...event.payload})));
+    expect(run.taskEventSequence).toBe(96);
+    expect(fetchAgentTaskEvents.mock.calls.map(([, , , cursor]) => cursor)).toEqual([0, 80]);
+  });
   it('reads all pages before replacing trimmed persisted receipts without submitting a task', async () => {
     const events=Array.from({length:1200},(_,i)=>({sequence:i+1,eventId:`e${i}`,type:'TASK_STARTED'}));
     apiRequest.mockResolvedValue({attemptId:'new',canonicalState:'RUNNING'});

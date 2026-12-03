@@ -1159,12 +1159,18 @@ class InterpretationPlanRuntimeTest {
             scriptedController(List.of(List.of(1, 2), List.of(3))));
         runtime.setNodeAttemptStore(attempts);
 
-        InterpretationPlanRuntime.ExecutionResult result = runtime.execute(
+        var stage = mock(com.chatchat.agents.runtime.stage.AgentStageReview.Session.class);
+        InterpretationPlanRuntime.ExecutionResult result = com.chatchat.agents.runtime.stage.AgentStageReview.withSession(stage, () -> runtime.execute(
             new InterpretationPlanRuntime.ExecutionRequest(
                 plan, toolRegistry, List.of(failingTool, successfulTool),
-                "tenant-1", "request-partial-barrier", "conversation", "user", Map.of()));
+                "tenant-1", "request-partial-barrier", "conversation", "user", Map.of())));
 
         assertThat(result.success()).isTrue();
+        verify(stage).publishQueryResult("acquired-2-data-0",
+            new com.chatchat.agents.runtime.stage.StageQueryResult("第 2 项查询", List.of("symbol"),
+                List.of(List.of("600000")), List.of(), 1, false));
+        verify(stage).publish(com.chatchat.agents.runtime.stage.AgentStageReview.Stage.EXPLORE,
+            "acquired-1-false", "「第 1 项查询」未返回可用结果。");
         assertThat(result.status()).isEqualTo("completed_with_partial_evidence");
         assertThat(result.finalAnswer()).isEqualTo("partial result");
         assertThat(result.steps()).filteredOn(step -> step.stepId() == 1).singleElement()
@@ -1176,6 +1182,35 @@ class InterpretationPlanRuntimeTest {
         assertThat(checkpoints.planStepCheckpoints("request-partial-barrier"))
             .extracting(PlanStepCheckpoint::stepId)
             .containsExactlyInAnyOrder(2, 3);
+    }
+
+    @Test
+    void previewsCommittedSqlBatchReceiptThroughTheRegisteredReadOperation() throws Exception {
+        var tool = ToolMetadata.builder().id("published_query").title("SQL 查询").operationType("read_sql").build();
+        var registry = mock(ToolRegistry.class);
+        when(registry.getToolMetadata("published_query")).thenReturn(tool);
+        var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
+            scriptedController(List.of(List.of(1))));
+        var rows = Map.of("data", Map.of("data", Map.of("rows", List.of(Map.of("state", "running")))));
+        var child = new com.chatchat.agents.runtime.batch.ToolCallResult("child", "published_query", "template",
+            "asset", "SUCCESS", 1, "evidence", rows, null);
+        var receipt = new ToolCallBatchResult("batch", "SEQUENTIAL", null, null, "SUCCESS",
+            new ToolCallBatchResult.Summary(1, 1, 0, 0, 0, 1), List.of(child));
+        var step = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", tool.getId(),
+            true, new com.chatchat.agents.runtime.evidence.DiagnosticEvidenceNormalizer().normalize(receipt),
+            null, new ToolRuntimeExecution(ToolOutput.success(receipt), tool, null, "success", Map.of()),
+            null, 1, Map.of("committedEvidence", true));
+        var request = new InterpretationPlanRuntime.ExecutionRequest(simpleMcpPlan(tool.getId()), registry,
+            List.of(tool.getId()), "tenant", "request", "conversation", "user", Map.of());
+        var review = mock(com.chatchat.agents.runtime.stage.AgentStageReview.Session.class);
+        var publish = InterpretationPlanRuntime.class.getDeclaredMethod("publishQueryStageResult",
+            com.chatchat.agents.runtime.stage.AgentStageReview.Session.class,
+            InterpretationPlanRuntime.ExecutionRequest.class, InterpretationPlanRuntime.StepExecution.class);
+        publish.setAccessible(true);
+        publish.invoke(runtime, review, request, step);
+        verify(review).publishQueryResult("acquired-1-call-0-data-0",
+            new com.chatchat.agents.runtime.stage.StageQueryResult("SQL 查询", List.of("state"),
+                List.of(List.of("running")), List.of(), 1, false));
     }
 
     @Test

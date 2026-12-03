@@ -15,6 +15,7 @@ import com.chatchat.common.tool.ToolMetadata;
 import com.chatchat.common.tool.ToolOutput;
 import com.chatchat.mcpserver.tool.McpDynamicToolRegistryMirror;
 import com.chatchat.mcpserver.tool.McpToolChineseAliasResolver;
+import com.chatchat.mcpserver.tool.ToolRegistryMcpAdapter;
 import com.chatchat.mcpserver.mcp.McpInvocationContext;
 import com.chatchat.mcpserver.authorization.McpAuthorizationService;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -152,8 +153,15 @@ public final class LocalMcpRuntimeServiceProvider implements McpServiceProvider 
             source == null ? null : source.getTitle(), extra);
         if (alias != null) extra.put("chineseAlias", alias);
         extra.putIfAbsent("contractVersion", McpToolContractValidator.CONTRACT_VERSION);
-        Map<String, Object> inputSchema = canonicalObjectSchema(published == null
-            ? map(extra.get("inputSchema")) : published.inputSchema());
+        Map<String, Object> declaredInput = published == null
+            ? map(extra.get("inputSchema")) : published.inputSchema();
+        if (published == null && declaredInput.isEmpty() && source != null
+            && source.getParameters() != null && !source.getParameters().isEmpty()) {
+            var schema = ToolRegistryMcpAdapter.toInputSchema(registryName, source);
+            declaredInput = Map.of("type", schema.type(), "properties", schema.properties(),
+                "required", schema.required(), "additionalProperties", schema.additionalProperties());
+        }
+        Map<String, Object> inputSchema = canonicalObjectSchema(declaredInput);
         Map<String, Object> outputSchema = canonicalObjectSchema(published == null
             ? firstMap(extra, "outputSchema", "resultSchema", "output_schema", "result_schema")
             : firstMap(published.outputSchema(), extra, "outputSchema", "resultSchema",

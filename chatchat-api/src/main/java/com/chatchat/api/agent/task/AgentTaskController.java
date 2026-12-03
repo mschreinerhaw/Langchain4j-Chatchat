@@ -293,9 +293,11 @@ public class AgentTaskController {
                                                 HttpServletRequest servletRequest) {
         try {
             String scopedTenant = scopedTenantId(servletRequest, tenantId);
-            return ApiResponse.success(afterSequence == null
+            List<AgentEvent> events = afterSequence == null
                 ? taskService.listEvents(scopedTenant, taskId, limit)
-                : taskService.listEventsAfter(scopedTenant, taskId, Math.max(0L, afterSequence), limit));
+                : taskService.listEventsAfter(scopedTenant, taskId, Math.max(0L, afterSequence), limit);
+            String viewer = currentUserId(servletRequest);
+            return ApiResponse.success(taskEventStreamService.stageHistoryForViewer(events, viewer));
         } catch (IllegalArgumentException e) {
             return ApiResponse.badRequest(e.getMessage());
         }
@@ -312,7 +314,7 @@ public class AgentTaskController {
                                    HttpServletRequest servletRequest) {
         return taskEventStreamService.stream(scopedTenantId(servletRequest, tenantId), taskId,
             eventCursor(afterSequence, servletRequest.getHeader("Last-Event-ID")),
-            limit, pollIntervalMs, timeoutMs);
+            limit, pollIntervalMs, timeoutMs, currentUserId(servletRequest));
     }
 
     private long eventCursor(Long afterSequence, String lastEventId) {
@@ -409,6 +411,37 @@ public class AgentTaskController {
             return ApiResponse.internalError("Agent task cancellation failed: " + e.getMessage());
         }
     }
+
+    @PostMapping("/{taskId}/stage-review")
+    @Operation(summary = "Resolve a completed interactive workflow stage")
+    public ApiResponse<AgentTaskResponse> reviewStage(@RequestParam("tenantId") String tenantId,
+                                                      @PathVariable("taskId") String taskId,
+                                                      @RequestBody StageDecision decision,
+                                                      HttpServletRequest request) {
+        try {
+            if (decision == null || decision.stage() == null || decision.attemptId() == null
+                || decision.attemptId().isBlank()) {
+                throw new IllegalArgumentException("An attempt, stage and valid choice are required");
+            }
+            String tenant = scopedTenantId(request, tenantId);
+            String user = currentUserId(request);
+            if ("REVISE".equals(decision.choice())) {
+                return ApiResponse.success(taskService.reviseStage(tenant, user, taskId,
+                    decision.attemptId(), decision.stage(), decision.correctedQuestion()));
+            }
+            if (!("CONTINUE".equals(decision.choice()) || "STOP".equals(decision.choice()))
+                    || decision.correctedQuestion() != null) {
+                throw new IllegalArgumentException("An attempt, stage and valid choice are required");
+            }
+            return ApiResponse.success(taskService.decideStage(tenant, user, taskId,
+                decision.attemptId(), decision.stage(), "CONTINUE".equals(decision.choice())));
+        } catch (IllegalArgumentException | IllegalStateException failure) {
+            return ApiResponse.badRequest(failure.getMessage());
+        }
+    }
+
+    public record StageDecision(String attemptId, com.chatchat.agents.runtime.stage.AgentStageReview.Stage stage,
+                                String choice, String correctedQuestion) {}
 
     @PostMapping("/runtime/tasks/{taskId}/confirm")
     @Operation(summary = "Confirm one waiting Runtime task")

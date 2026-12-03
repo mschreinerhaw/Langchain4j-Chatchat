@@ -34,7 +34,29 @@ class AgentTaskEventStreamServiceTest {
         var event=AgentEvent.builder().taskId("task").tenantId("tenant").payload("Expired answer runtime-evidence:knowledge:"+"a".repeat(64)).build();
         doThrow(new SecurityException("revoked")).when(guard).check(eq("tenant"),eq("owner"),anyString());
         var emitter=mock(SseEmitter.class);
-        assertThatThrownBy(()->org.springframework.test.util.ReflectionTestUtils.invokeMethod(streams,"sendEvent",emitter,event)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(()->org.springframework.test.util.ReflectionTestUtils.invokeMethod(streams,"sendEvent",emitter,event,new java.util.HashSet<String>())).isInstanceOf(SecurityException.class);
+        verifyNoInteractions(emitter);
+    }
+
+    @Test void stageOutputRequiresTheTaskOwnerAndValidProducerEvidence() {
+        var event = AgentEvent.builder().type("STAGE_OUTPUT").userId("owner").tenantId("tenant")
+            .sequence(7L).runId("run").payload("{\"stage\":\"DELIVER\",\"text\":\"Answer fragment\"}").build();
+        var redacted = AgentTaskEventStreamService.stageEventForViewer(event, "another-user");
+        assertThat(redacted.getPayload()).isEqualTo("{}");
+        assertThat(redacted.getSequence()).isEqualTo(event.getSequence());
+        assertThat(AgentTaskEventStreamService.stageEventForViewer(event, "owner")).isSameAs(event);
+
+        var provider = mock(org.springframework.beans.factory.ObjectProvider.class);
+        var guard = mock(com.chatchat.api.runtime.coding.knowledge.KnowledgeDisclosureGuard.class);
+        when(provider.getIfAvailable()).thenReturn(guard);
+        org.springframework.test.util.ReflectionTestUtils.setField(streams, "knowledgeGuards", provider);
+        doThrow(new SecurityException("revoked")).when(guard).checkRun("tenant", "owner", "run");
+        assertThat(streams.stageHistoryForViewer(List.of(event), "another-user").get(0).getPayload()).isEqualTo("{}");
+        assertThatThrownBy(() -> streams.stageHistoryForViewer(List.of(event), "owner"))
+            .isInstanceOf(SecurityException.class);
+        var emitter = mock(SseEmitter.class);
+        assertThatThrownBy(() -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(streams, "sendEvent",
+            emitter, event, new java.util.HashSet<String>())).isInstanceOf(SecurityException.class);
         verifyNoInteractions(emitter);
     }
 
@@ -46,6 +68,32 @@ class AgentTaskEventStreamServiceTest {
             page(events,call.getArgument(2),call.getArgument(3)));
         String body=read(0,100,200);
         assertThat(body).contains("id:1","id:2","event:timeout").doesNotContain("event:done");
+    }
+
+    @Test void rechecksDocumentScopeOnQueryPreviewReplay() {
+        var provider = mock(org.springframework.beans.factory.ObjectProvider.class);
+        var guard = mock(com.chatchat.api.runtime.coding.knowledge.KnowledgeDisclosureGuard.class);
+        when(provider.getIfAvailable()).thenReturn(guard);
+        org.springframework.test.util.ReflectionTestUtils.setField(streams, "knowledgeGuards", provider);
+        var scopes = mock(com.chatchat.common.retrieval.SkillExecutionScopePort.class);
+        var scopeProvider = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(scopeProvider.getIfAvailable()).thenReturn(scopes);
+        org.springframework.test.util.ReflectionTestUtils.setField(streams, "documentScopes", scopeProvider);
+        var event = AgentEvent.builder().type("STAGE_OUTPUT").userId("owner").tenantId("tenant")
+            .agentId("agent").sequence(7L).runId("run").payload("""
+                {"stage":"EXPLORE","queryResult":{"sources":[{"documentId":"doc","excerpt":"document excerpt"}]}}
+                """).build();
+        var allowed = new com.chatchat.common.retrieval.SkillExecutionScopePort.EffectiveScope(
+            List.of("doc"), List.of(), List.of(), true, true);
+        when(scopes.resolve("tenant", "owner", "agent", List.of("doc"), List.of()))
+            .thenReturn(allowed, com.chatchat.common.retrieval.SkillExecutionScopePort.EffectiveScope.denied(List.of()));
+
+        assertThat(streams.stageHistoryForViewer(List.of(event), "owner")).containsExactly(event);
+        assertThat(streams.stageHistoryForViewer(List.of(event), "owner")).singleElement()
+            .satisfies(redacted -> {
+                assertThat(redacted.getPayload()).isEqualTo("{}");
+                assertThat(redacted.getSequence()).isEqualTo(7L);
+            });
     }
 
     @Test void completedTaskHistoryIsFullyDrainedAcrossPagesBeforeDone() throws Exception {

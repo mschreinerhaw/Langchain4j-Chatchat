@@ -16,4 +16,10 @@ public interface DatabaseAgentEventRepository extends JpaRepository<DatabaseAgen
 
     Optional<DatabaseAgentEventEntity> findTopByTenantIdAndSessionIdAndTaskIdOrderBySequenceDesc(
         String tenantId, String sessionId, String taskId);
+
+    Optional<DatabaseAgentEventEntity> findFirstByTenantIdAndSessionIdAndTaskIdAndTypeOrderBySequenceAsc(
+        String tenantId, String sessionId, String taskId, String type);
+
+    Optional<DatabaseAgentEventEntity> findFirstByTenantIdAndSessionIdAndTaskIdAndAttemptIdAndTypeOrderBySequenceAsc(
+        String tenantId, String sessionId, String taskId, String attemptId, String type);
 }

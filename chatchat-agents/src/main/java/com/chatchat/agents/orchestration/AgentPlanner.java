@@ -172,8 +172,6 @@ public class AgentPlanner implements AgentPlanningPort {
         long startedAt = System.currentTimeMillis();
         InterpretationPlanEnhancementPort.Result result = null;
         try {
-            context.progress().accept(Map.of("plannerGenerationMode", "CLINE_NATIVE", "nodeType", "INTERPRETATION",
-                "eventKind", "WORKFLOW_NODE", "eventState", "RUNNING"));
             long remainingMs = userManaged ? -1 : context.remainingTimeMs().getAsLong();
             if (remainingMs == 0) {
                 reportNode(context, "INTERPRETATION", "TIMED_OUT");
@@ -186,8 +184,19 @@ public class AgentPlanner implements AgentPlanningPort {
                 long duration = remainingMs < 0 ? limits.timeoutMs() : Math.min(remainingMs, limits.timeoutMs());
                 deadline = java.time.Instant.ofEpochMilli(startedAt).plusMillis(duration);
             }
-            result = port.enhance(new InterpretationPlanEnhancementPort.Request(context.scope(), context.model(), input,
-                deadline, cap, limits, context.cancelled(), context.progress()));
+            var nativeRequest = new InterpretationPlanEnhancementPort.Request(context.scope(), context.model(), input,
+                deadline, cap, limits, context.cancelled(), context.progress());
+            // Older attempts may already have the native receipt in their understanding checkpoint.
+            result = com.chatchat.agents.runtime.stage.AgentStageReview.checkpoint(
+                com.chatchat.agents.runtime.stage.AgentStageReview.current(),
+                com.chatchat.agents.runtime.stage.AgentStageReview.Stage.UNDERSTAND, InterpretationPlanEnhancementPort.Result.class,
+                () -> {
+                    context.progress().accept(Map.of("plannerGenerationMode", "CLINE_NATIVE", "nodeType", "INTERPRETATION",
+                        "eventKind", "WORKFLOW_NODE", "eventState", "RUNNING"));
+                    return port.enhance(nativeRequest);
+                }, receipt -> null);
+        } catch (com.chatchat.agents.runtime.stage.AgentStageReview.Pending pending) {
+            throw pending;
         } catch (java.util.concurrent.CancellationException stopped) {
             throw stopped;
         } catch (SecurityException | com.chatchat.common.runtime.coding.CodingContractException denied) {
@@ -209,6 +218,7 @@ public class AgentPlanner implements AgentPlanningPort {
                 throw new IllegalStateException("Unreadable verified explanation", invalid);
             }
             reportNode(context, "INTERPRETATION", "COMPLETED");
+            publishInterpretation(explanation);
             var completed = new AgentDecision("analyze", null, Map.of(), null, "java_template_execution",
                 Map.of("interpretationPlanValid", true, "interpretationPlanExecutable", true,
                     "plannerEnhancementExecutionOwner", "JAVA",
@@ -240,6 +250,7 @@ public class AgentPlanner implements AgentPlanningPort {
             context.progress().accept(Map.of("nodeType", "INTERPRETATION", "eventKind", "WORKFLOW_NODE",
                 "eventState", "COMPLETED", "taskId", Objects.toString(result.taskId(), ""),
                 "modelRequests", result.modelCalls(), "modelTokens", result.modelTokens()));
+            publishInterpretation(interpretation);
         }
 
         AgentDecision decision;
@@ -262,7 +273,13 @@ public class AgentPlanner implements AgentPlanningPort {
                 reportNode(context, activeNode, "FAILED");
                 return planningFailure(validation, "CATALOG_SELECTION_UNAUTHORIZED", result, elapsedMs);
             }
-            if (!candidates.isEmpty()) reportNode(context, activeNode, "COMPLETED");
+            if (!candidates.isEmpty()) {
+                reportNode(context, activeNode, "COMPLETED");
+                if (!chosen.isEmpty()) {
+                    publishPlanMilestone("catalog", "**选定的补充能力**\n\n- "
+                        + String.join("\n- ", chosen.stream().map(this::catalogToolTitle).toList()));
+                }
+            }
             var runtimeTools = catalogExecutionTools(validation, chosen);
             var bindable = runtimeTools.stream().filter(tool -> workflowRole(tool) == ToolWorkflowRole.DIRECT)
                 .filter(tool -> !configuredTemplateCapability(tool))
@@ -274,6 +291,13 @@ public class AgentPlanner implements AgentPlanningPort {
                 parameters = bindCatalogParameters(validation.query(), bindable, port.bindCatalogTools(context.scope(),
                     context.model(), validation.query(), interpretation, bindable, context.cancelled(), context.progress()));
                 reportNode(context, "PARAMETER_BINDING", parameters.size() == bindable.size() ? "COMPLETED" : "PARTIAL");
+                var bindings = parameters.entrySet().stream().map(entry -> catalogToolTitle(entry.getKey())
+                    + "：" + (entry.getValue().isEmpty() ? "无需参数"
+                        : String.join("、", entry.getValue().keySet()))).toList();
+                String presentation = bindings.isEmpty() ? "" : "**已整理的参数字段**\n\n- "
+                    + String.join("\n- ", bindings);
+                if (parameters.size() < bindable.size()) presentation += "\n\n仍有参数待执行时确认。";
+                publishPlanMilestone("parameters", presentation.strip());
             }
             activeNode = "WORKFLOW_ASSEMBLY";
             reportNode(context, activeNode, "RUNNING");
@@ -313,6 +337,40 @@ public class AgentPlanner implements AgentPlanningPort {
             ? decision.reason() : plannerPlanInvalid(decision) ? "WORKFLOW_ASSEMBLY_REJECTED" : "PLAN_ACCEPTED";
         return withEnhancementAudit(decision, outcome,
             result, elapsedMs);
+    }
+
+    private void publishInterpretation(com.fasterxml.jackson.databind.JsonNode interpretation) {
+        if (com.chatchat.agents.runtime.stage.AgentStageReview.current() != null) {
+            publishPlanMilestone("interpretation", interpretationPresentation(interpretation));
+        }
+    }
+
+    static String interpretationPresentation(com.fasterxml.jackson.databind.JsonNode interpretation) {
+        var output = new StringBuilder();
+        String intent = interpretation.path("user_intent").asText("");
+        if (!intent.isBlank()) output.append("**理解的目标**\n\n").append(intent);
+        var data = interpretation.path("required_data");
+        if (data.isArray() && !data.isEmpty()) {
+            output.append("\n\n**所需资料**\n");
+            data.forEach(item -> {
+                if (item.isTextual() && !item.asText().isBlank()) output.append("\n- ").append(item.asText());
+            });
+        }
+        String requirement = InterpretationPlanEnhancementPort.analysisRequirement(
+            interpretation.path("analysis_requirement"));
+        if (!requirement.isBlank()) output.append("\n\n**分析要求**\n\n").append(requirement);
+        return output.toString().strip();
+    }
+
+    private void publishPlanMilestone(String milestone, String text) {
+        com.chatchat.agents.runtime.stage.AgentStageReview.publish(
+            com.chatchat.agents.runtime.stage.AgentStageReview.current(),
+            com.chatchat.agents.runtime.stage.AgentStageReview.Stage.PLAN, milestone, text);
+    }
+
+    private String catalogToolTitle(String name) {
+        var metadata = toolRegistry == null ? null : toolRegistry.getToolMetadata(name);
+        return firstNonBlank(metadata == null ? null : metadata.getTitle(), name);
     }
 
     private boolean canAnswerFromContext(AgentPlanningRequest request, PlannerValidationContext validation,

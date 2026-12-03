@@ -927,6 +927,7 @@ function normalizeExecutionStep(step = {}, index = 0) {
   const status = String(step.status || "pending").toLowerCase();
   return {
     ...(Object.prototype.hasOwnProperty.call(step, 'businessProgress') ? { businessProgress: step.businessProgress } : {}),
+    ...(step.stageReview ? { stageReview: step.stageReview } : {}),
     id: step.id || step.eventId || `step-${index}`,
     title: step.title || step.label || "\u6267\u884c\u6b65\u9aa4",
     detail: step.detail || step.description || step.message || "",
@@ -1167,6 +1168,14 @@ function agentEventToExecutionStep(event = {}) {
     phaseOrder: eventOrderValue(event),
     latencyMs: event.latencyMs
   };
+
+  if (type === 'STAGE_OUTPUT' || type === 'STAGE_REVIEW') {
+    return {...base, title: '', status: 'done', stageReview: {
+      stage: payload.stage, section: payload.section, index: payload.index, text: payload.text,
+      ...(payload.queryResult ? {queryResult: payload.queryResult} : {}),
+      state: payload.state, attemptId: event.attemptId || event.runId
+    }};
+  }
 
   if (type === "QUESTION") {
     return {
@@ -1622,8 +1631,23 @@ function fetchAgentTaskSnapshot(taskId, tenantId = "") {
 }
 
 function taskExecutionSnapshot(task = {}) {
-  return Object.fromEntries(['attemptId','canonicalState','createTime','updateTime','finishedAt','lastEventSequence']
+  return Object.fromEntries(['attemptId','attemptNumber','status','canonicalState','createTime','updateTime','finishedAt','lastEventSequence']
     .map(key=>[key,task[key]??null]));
+}
+
+function applyTaskSnapshot(message, task, runContext) {
+  const previous = message.executionSnapshot;
+  if (task.attemptNumber && previous?.attemptNumber > task.attemptNumber) return;
+  if (previous?.attemptId && task.attemptId && previous.attemptId !== task.attemptId) {
+    message.stageReviewSubmitting = "";
+    message.stageReviewError = "";
+    message.executionTerminal = false;
+  }
+  message.executionSnapshot = taskExecutionSnapshot(task);
+  if (task.parentAttemptId && task.question) {
+    message.taskTitle = task.question;
+    if (runContext) runContext.question = task.question;
+  }
 }
 
 function cancelAgentTask(taskId, tenantId = "") {
@@ -1681,6 +1705,7 @@ export default {
   data() {
     return {
       question: "",
+      stageCorrectionMessageId: "",
       loading: false,
       composerAttachments: [],
       preparingComposer: false,
@@ -1900,6 +1925,9 @@ export default {
     });
   },
   watch: {
+    composerBusy(busy) {
+      if (!busy) this.focusStageCorrection();
+    },
     question(value) {
       if (this.slashSkillPicker && value === "/") {
         this.question = "";
@@ -2376,6 +2404,7 @@ export default {
 
       const task = await submitAgentTask({
         tenantId: this.effectiveTenantId(),
+        requestSource: "interactive_chat",
         resumeTaskId: requestPayload.resumeTaskId || "",
         userId: requestPayload.userId,
         agentId: requestPayload.skillId || "general",
@@ -2596,7 +2625,7 @@ export default {
             if (settled) return;
             const snapshot = await fetchAgentTaskSnapshot(taskId, tenantId);
             if (settled) return;
-            assistantMessage.executionSnapshot = taskExecutionSnapshot(snapshot);
+            applyTaskSnapshot(assistantMessage, snapshot, runContext);
             assistantMessage.statusReceivedAt = Date.now();
             const terminal = terminalEventForSnapshot(candidates, snapshot);
             if (terminal && cursor >= Number(snapshot?.lastEventSequence || 0)) {
@@ -2639,7 +2668,10 @@ export default {
               this.scrollMessages();
             }
             if (!isTerminalAgentEvent(event)) {
-              this.emitActiveConversationSnapshot(query || runContext.question || "", "running", runContext);
+              if (normalizeEventType(event) === 'STAGE_REVIEW' && parseJsonPayload(event.payload).state === 'REVISED') {
+                reconcile();
+              }
+              this.emitActiveConversationSnapshot(runContext.question || query || "", "running", runContext);
               return;
             }
             candidates.push(event);
@@ -2658,7 +2690,7 @@ export default {
               timestamp: Number(heartbeat?.timestamp || Date.now()),
               cursor: heartbeat?.cursor || cursor
             };
-            if (heartbeat?.snapshot) assistantMessage.executionSnapshot = taskExecutionSnapshot(heartbeat.snapshot);
+            if (heartbeat?.snapshot) applyTaskSnapshot(assistantMessage, heartbeat.snapshot, runContext);
             if (isTerminalAgentTaskSnapshot(heartbeat?.snapshot)) reconcile();
             if (this.isActiveRun(runContext)) {
               this.messages = [...runContext.messages];
@@ -2681,25 +2713,30 @@ export default {
       try {
         const replay = runContext?.replayFromStart === true;
         const afterSequence = replay ? 0 : Math.max(0, Number(runContext?.taskEventSequence || 0));
-        let events = await fetchAgentTaskEvents(taskId, AGENT_TASK_EVENT_LIMIT, tenantId, afterSequence);
+        let page = await fetchAgentTaskEvents(taskId, AGENT_TASK_EVENT_LIMIT, tenantId, afterSequence);
         const snapshot = await fetchAgentTaskSnapshot(taskId, tenantId);
-        assistantMessage.executionSnapshot = taskExecutionSnapshot(snapshot);
+        applyTaskSnapshot(assistantMessage, snapshot, runContext);
+        const events = [...(Array.isArray(page) ? page : [])];
         if (replay) {
           assistantMessage.progressHydrating = true;
-          assistantMessage.statusReceivedAt=Date.now();
-          const all=[...(Array.isArray(events)?events:[])];let page=events;
-          for(let pages=0;Array.isArray(page)&&page.length===AGENT_TASK_EVENT_LIMIT;pages++) {
-            if(pages>=200)throw new Error('Execution history exceeds the bounded replay limit');
-            const cursor=Number(page.at(-1)?.sequence||0);
-            page=await fetchAgentTaskEvents(taskId,AGENT_TASK_EVENT_LIMIT,tenantId,cursor);
-            if(page.length&&Number(page.at(-1)?.sequence||0)<=cursor)throw new Error('Execution history cursor did not advance');
-            all.push(...page);
+          assistantMessage.statusReceivedAt = Date.now();
+        }
+        for (let pages = 0; Array.isArray(page) && page.length === AGENT_TASK_EVENT_LIMIT; pages++) {
+          const cursor = Number(page.at(-1)?.sequence || 0);
+          if (!replay && cursor >= Number(snapshot?.lastEventSequence || 0)) break;
+          if (pages >= 200) throw new Error('Execution history exceeds the bounded replay limit');
+          page = await fetchAgentTaskEvents(taskId, AGENT_TASK_EVENT_LIMIT, tenantId, cursor);
+          if (page.length && Number(page.at(-1)?.sequence || 0) <= cursor) {
+            throw new Error('Execution history cursor did not advance');
           }
-          events=all;
-          assistantMessage.steps=mergeExecutionSteps([],events,snapshot);
-          assistantMessage.historyIncomplete=false;runContext.replayFromStart=false;
-        } else assistantMessage.steps = mergeExecutionSteps(assistantMessage.steps || [], Array.isArray(events) ? events : [],snapshot);
-        const latestSequence = (Array.isArray(events) ? events : []).reduce(
+          events.push(...page);
+        }
+        assistantMessage.steps = mergeExecutionSteps(replay ? [] : assistantMessage.steps || [], events, snapshot);
+        if (replay) {
+          assistantMessage.historyIncomplete = false;
+          runContext.replayFromStart = false;
+        }
+        const latestSequence = events.reduce(
           (maximum, event) => Math.max(maximum, Number(event?.sequence || 0)), afterSequence);
         if (runContext) runContext.taskEventSequence = latestSequence;
         assistantMessage.statusReceivedAt = Date.now();
@@ -2723,7 +2760,7 @@ export default {
           this.scrollMessages();
         }
         if (!terminalEvent && !runContext?.historyReplayOnly) {
-          this.emitActiveConversationSnapshot(query || runContext?.question || "", "running", runContext);
+          this.emitActiveConversationSnapshot(runContext?.question || query || "", "running", runContext);
         }
         return terminalEvent;
       } catch (error) {
@@ -2985,6 +3022,47 @@ export default {
     },
     serializeMessages(messages = []) {
       return boundMessagesForPersistence(collapseDuplicateAssistantResults(messages));
+    },
+    async handleStageReview({ message, stage, choice, correctedQuestion }) {
+      if (!message?.taskId || !stage?.attemptId || message.stageReviewSubmitting === stage.stage) return;
+      message.stageReviewError = "";
+      message.stageReviewSubmitting = stage.stage;
+      try {
+        const tenant = new URLSearchParams({tenantId: this.effectiveTenantId()});
+        const task = await apiRequest(`/agent/tasks/${encodeURIComponent(message.taskId)}/stage-review?${tenant}`, {
+          method: "POST",
+          body: JSON.stringify({attemptId: stage.attemptId, stage: stage.stage, choice,
+            ...(choice === 'REVISE' ? {correctedQuestion} : {})})
+        });
+        if (choice === 'REVISE') {
+          if (task?.parentAttemptId !== stage.attemptId || !task?.attemptId || !task?.question) {
+            throw new Error('后端没有确认接收更正后的需求。');
+          }
+          const run = Object.values(this.runningContexts || {}).find(context => context.taskId === message.taskId);
+          applyTaskSnapshot(message, task, run);
+        }
+        if (choice === "STOP") {
+          const index = this.messages.findIndex(item => item.id === message.id && item.taskId === message.taskId);
+          if (index >= 0) {
+            if (!this.question.trim()) {
+              this.question = message.taskTitle || this.lastUserQuestion(this.messages.slice(0, index));
+            }
+            this.stageCorrectionMessageId = message.id;
+            this.focusStageCorrection();
+          }
+        }
+      } catch (error) {
+        message.stageReviewError = error?.message || "阶段确认未能保存，请重试。";
+        message.stageReviewSubmitting = "";
+      }
+    },
+    focusStageCorrection() {
+      const messageId = this.stageCorrectionMessageId;
+      if (!messageId || this.composerBusy) return;
+      this.stageCorrectionMessageId = "";
+      if (this.messages.some(message => message.id === messageId)) {
+        this.$refs.promptComposer?.focusComposer?.();
+      }
     },
     handleMessageFeedback({ message, action } = {}) {
       const targetMessage = this.messages.find((item) => item.id === message?.id);
@@ -3483,6 +3561,7 @@ export default {
     },
     emitActiveConversationSnapshot(question, status = this.conversationStatus, runContext = null) {
       const context = runContext || this.createRunContext(question);
+      question = runContext?.question || question;
       this.syncAnalysisNode(context, status);
       const active = !runContext || this.isActiveRun(runContext);
       const messages = this.serializeMessages(context.messages);
@@ -3535,6 +3614,7 @@ export default {
     },
     async saveHistory(question, status = this.conversationStatus, runContext = null) {
       const context = runContext || this.createRunContext(question);
+      question = runContext?.question || question;
       if (!context.historyId || !question) {
         return;
       }
@@ -3844,8 +3924,9 @@ export default {
           await this.saveHistory(query, terminalStatus, runContext);
           return;
         }
-        runContext.taskEventSequence = Math.max(
-          Number(runContext.taskEventSequence || 0), Number(snapshot?.lastEventSequence || 0));
+        // The snapshot is a high-water mark. History and the event cursor are
+        // restored together by refreshAgentTaskSteps before the stream opens.
+        applyTaskSnapshot(assistantMessage, snapshot, runContext);
       } catch (error) {
         // Snapshot reconciliation is best-effort; the ordered event stream remains available.
       }

@@ -2,6 +2,9 @@ package com.chatchat.mcpserver.grpc;
 
 import com.chatchat.agents.tool.DefaultToolRegistry;
 import com.chatchat.agents.tool.ToolRegistry;
+import com.chatchat.common.mcp.audit.GenericMcpServiceContract;
+import com.chatchat.common.mcp.audit.McpContractAuditRequest;
+import com.chatchat.common.mcp.audit.StandardMcpContractAuditor;
 import com.chatchat.common.mcp.service.McpServiceCall;
 import com.chatchat.common.mcp.service.McpServiceResultStatus;
 import com.chatchat.common.mcp.service.McpToolDescriptor;
@@ -9,6 +12,7 @@ import com.chatchat.common.mcp.service.McpToolQuery;
 import com.chatchat.common.tool.ToolInput;
 import com.chatchat.common.tool.ToolMetadata;
 import com.chatchat.common.tool.ToolOutput;
+import com.chatchat.common.tool.ToolParameter;
 import com.chatchat.mcpserver.tool.McpDynamicToolRegistryMirror;
 import com.chatchat.mcpserver.tool.McpToolAlias;
 import com.chatchat.mcpserver.tool.McpToolAliasRepository;
@@ -17,7 +21,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,6 +31,35 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class LocalMcpRuntimeServiceProviderTest {
+
+    @Test
+    void registryParameterContractPassesPreflightWithoutAnExplicitPublication() {
+        var registry = new DefaultToolRegistry();
+        var metadata = ToolMetadata.builder().id("evidence_lookup").riskLevel("medium")
+            .parameters(List.of(
+                ToolParameter.builder().name("query").type("string").required(true).maxLength(160).build(),
+                ToolParameter.builder().name("limit").type("int").defaultValue(8).build()))
+            .build();
+        registry.registerTool("evidence_lookup", metadata, new ToolRegistry.EnhancedTool() {
+            public ToolMetadata getMetadata() { return metadata; }
+            public ToolOutput execute(ToolInput input) { throw new AssertionError("Preflight must not invoke the tool"); }
+        });
+        var provider = new LocalMcpRuntimeServiceProvider(
+            registry, new McpDynamicToolRegistryMirror(registry), allowedAuthorization());
+        String name = LocalMcpRuntimeServiceProvider.LOCAL_PREFIX + "evidence_lookup";
+        var tools = provider.tools(McpToolQuery.all());
+        assertThat(tools).singleElement().satisfies(tool -> {
+            assertThat(tool.inputSchema()).containsEntry("required", List.of("query"))
+                .containsEntry("properties", Map.of("query", Map.of("type", "string", "maxLength", 160),
+                    "limit", Map.of("type", "integer", "default", 8)))
+                .containsEntry("additionalProperties", false);
+        });
+        var audit = new StandardMcpContractAuditor().audit(
+            new McpContractAuditRequest(LocalMcpRuntimeServiceProvider.SERVICE_ID, name, null, Set.of("query"), null),
+            provider.services(), tools, List.of(new GenericMcpServiceContract()));
+        assertThat(audit.findings()).isEmpty();
+        assertThat(audit.compliant()).isTrue();
+    }
 
     @Test
     void rejectsBeforeAnyHandlerForAllRegisteredToolsAndRestoresContext() {

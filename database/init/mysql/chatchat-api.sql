@@ -44,6 +44,15 @@
         primary key (id)
     ) engine=InnoDB;
 
+    create table agent_stage_checkpoint (
+        id varchar(192) not null,
+        status varchar(40) not null,
+        result_type varchar(250),
+        result_json LONGTEXT,
+        presentation varchar(1200),
+        primary key (id)
+    );
+
     create table agent_execution_event (
         retry_count integer,
         created_at bigint not null,

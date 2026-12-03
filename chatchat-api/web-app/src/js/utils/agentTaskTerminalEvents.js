@@ -34,6 +34,7 @@ function outcome(status) {
 // Events are observations from tools, model rounds and attempts. Only a fresh
 // task snapshot can confirm completion of the task being watched.
 export function terminalEventForSnapshot(events = [], snapshot = {}) {
+  if (String(snapshot?.status || '').toUpperCase() === 'WAIT_STAGE_REVIEW') return null;
   const state = outcome(snapshot?.status) === 'INPUT_REQUIRED'
     ? snapshot.status : (snapshot?.canonicalState || snapshot?.status);
   const expected = outcome(state);

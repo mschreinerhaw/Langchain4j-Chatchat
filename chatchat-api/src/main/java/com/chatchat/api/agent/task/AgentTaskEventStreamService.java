@@ -33,15 +33,23 @@ public class AgentTaskEventStreamService {
     private final AgentTaskService taskService;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.chatchat.api.runtime.coding.knowledge.KnowledgeDisclosureGuard> knowledgeGuards;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.chatchat.common.retrieval.SkillExecutionScopePort> documentScopes;
+    private static final com.fasterxml.jackson.databind.ObjectMapper STAGE_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private final ExecutorService executor = Executors.newCachedThreadPool(new StreamThreadFactory());
 
     public SseEmitter stream(String tenantId, String taskId, long afterSequence,
                              int limit, long pollIntervalMs, long timeoutMs) {
+        return stream(tenantId, taskId, afterSequence, limit, pollIntervalMs, timeoutMs, null);
+    }
+
+    public SseEmitter stream(String tenantId, String taskId, long afterSequence,
+                             int limit, long pollIntervalMs, long timeoutMs, String viewerId) {
         long safeTimeout = timeoutMs <= 0 ? MAX_TIMEOUT_MS : Math.min(timeoutMs, MAX_TIMEOUT_MS);
         SseEmitter emitter = new SseEmitter(safeTimeout + 5_000L);
         executor.execute(() -> streamLoop(emitter, tenantId, taskId,
             Math.max(0L, afterSequence), normalizeLimit(limit),
-            normalizePollInterval(pollIntervalMs), safeTimeout));
+            normalizePollInterval(pollIntervalMs), safeTimeout, viewerId));
         return emitter;
     }
 
@@ -51,7 +59,7 @@ public class AgentTaskEventStreamService {
     }
 
     private void streamLoop(SseEmitter emitter, String tenantId, String taskId,
-                            long cursor, int limit, long pollIntervalMs, long timeoutMs) {
+                            long cursor, int limit, long pollIntervalMs, long timeoutMs, String viewerId) {
         long deadline = System.currentTimeMillis() + timeoutMs;
         long nextHeartbeat = System.currentTimeMillis();
         try {
@@ -60,8 +68,9 @@ public class AgentTaskEventStreamService {
                 "taskId", taskId, "status", initial.status(), "cursor", cursor));
             while (System.currentTimeMillis() <= deadline) {
                 List<AgentEvent> events = taskService.listEventsAfter(tenantId, taskId, cursor, limit);
+                Set<String> checkedStageRuns = new java.util.HashSet<>();
                 for (AgentEvent event : events) {
-                    sendEvent(emitter, event);
+                    sendEvent(emitter, visibleStageEvent(event, viewerId), checkedStageRuns);
                     if (event.getSequence() != null) cursor = Math.max(cursor, event.getSequence());
                 }
                 AgentTaskResponse current = taskService.get(tenantId, taskId).orElseThrow();
@@ -112,9 +121,10 @@ public class AgentTaskEventStreamService {
 
     private Map<String,Object> progressSnapshot(AgentTaskResponse task) {
         var snapshot = new java.util.LinkedHashMap<String,Object>();
-        snapshot.put("attemptId",task.attemptId());snapshot.put("canonicalState",task.canonicalState());
+        snapshot.put("attemptId",task.attemptId());snapshot.put("status",task.status());snapshot.put("canonicalState",task.canonicalState());
         snapshot.put("createTime",task.createTime());snapshot.put("updateTime",task.updateTime());
         snapshot.put("finishedAt",task.finishedAt());snapshot.put("lastEventSequence",task.lastEventSequence());
+        snapshot.put("attemptNumber", task.attemptNumber());
         return snapshot;
     }
 
@@ -143,9 +153,59 @@ public class AgentTaskEventStreamService {
         emitter.send(SseEmitter.event().name(name).data(data, MediaType.APPLICATION_JSON));
     }
 
-    private void sendEvent(SseEmitter emitter, AgentEvent event) throws IOException {
-        if(event.getPayload()!=null && event.getPayload().contains("runtime-evidence:knowledge:")
-                ||Set.of("ANSWER","RESULT","COMPLETE","FINAL").contains(java.util.Objects.toString(event.getType(),""))) {
+    static AgentEvent stageEventForViewer(AgentEvent event, String viewerId) {
+        if (!"STAGE_OUTPUT".equals(event.getType())
+            || viewerId != null && viewerId.equals(event.getUserId())) return event;
+        return event.toBuilder().payload("{}").build();
+    }
+
+    List<AgentEvent> stageHistoryForViewer(List<AgentEvent> events, String viewerId) {
+        Set<String> checkedStageRuns = new java.util.HashSet<>();
+        return events.stream().map(event -> {
+            var visible = visibleStageEvent(event, viewerId);
+            checkStageOutput(visible, checkedStageRuns);
+            return visible;
+        }).toList();
+    }
+
+    private AgentEvent visibleStageEvent(AgentEvent event, String viewerId) {
+        var visible = stageEventForViewer(event, viewerId);
+        if (!"STAGE_OUTPUT".equals(visible.getType()) || visible.getPayload() == null
+                || !visible.getPayload().contains("\"queryResult\"")) return visible;
+        try {
+            var sources = STAGE_JSON.readTree(visible.getPayload()).path("queryResult").path("sources");
+            var documentIds = new java.util.LinkedHashSet<String>();
+            for (var source : sources) {
+                if (source.path("documentId").isTextual()) documentIds.add(source.path("documentId").asText());
+            }
+            if (documentIds.isEmpty()) return visible;
+            var scope = documentScopes == null ? null : documentScopes.getIfAvailable();
+            if (scope != null && visible.getAgentId() != null) {
+                var grants = scope.resolve(visible.getTenantId(), viewerId, visible.getAgentId(), List.copyOf(documentIds), List.of());
+                if (grants.skillAllowed() && !grants.documentScopeDenied()
+                        && grants.documentIds().containsAll(documentIds)) return visible;
+            }
+        } catch (IOException | SecurityException unavailable) {
+            // The sequence remains available for replay even when the preview cannot be disclosed.
+        }
+        return visible.toBuilder().payload("{}").build();
+    }
+
+    private boolean checkStageOutput(AgentEvent event, Set<String> checkedStageRuns) {
+        if (!"STAGE_OUTPUT".equals(event.getType()) || "{}".equals(event.getPayload())) return false;
+        var guard = knowledgeGuards == null ? null : knowledgeGuards.getIfAvailable();
+        if (guard == null) throw new SecurityException("Knowledge disclosure validation unavailable");
+        if (checkedStageRuns.add(event.getRunId())) {
+            guard.checkRun(event.getTenantId(), event.getUserId(), event.getRunId());
+        }
+        guard.check(event.getTenantId(), event.getUserId(), event.getPayload());
+        return true;
+    }
+
+    private void sendEvent(SseEmitter emitter, AgentEvent event, Set<String> checkedStageRuns) throws IOException {
+        if(!checkStageOutput(event, checkedStageRuns)
+                && (event.getPayload()!=null && event.getPayload().contains("runtime-evidence:knowledge:")
+                || Set.of("ANSWER","RESULT","COMPLETE","FINAL").contains(java.util.Objects.toString(event.getType(),"")))) {
             var guard=knowledgeGuards==null?null:knowledgeGuards.getIfAvailable();
             if(guard==null) {
                 if(event.getPayload()!=null&&event.getPayload().contains("runtime-evidence:knowledge:"))throw new SecurityException("Knowledge disclosure validation unavailable");

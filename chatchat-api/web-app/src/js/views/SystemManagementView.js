@@ -147,7 +147,7 @@ export default {
   computed: {
     canManageExternalIdentities() {
       const user = getStoredAuthSession()?.user;
-      return user?.tenantNo === 100000 && user.permissionCodes?.includes("system:auth:manage");
+      return user?.permissionCodes?.includes("system:auth:manage");
     },
     canManageTokenQuotas() {
       return getStoredAuthSession()?.user?.permissionCodes?.includes("system:permission-center:manage");

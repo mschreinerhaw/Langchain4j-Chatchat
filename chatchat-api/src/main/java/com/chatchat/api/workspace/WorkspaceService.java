@@ -82,8 +82,7 @@ public class WorkspaceService {
         boolean reportManager = "permissions".equals(id) && identity.permissionCodes().contains("system:permission-center:manage");
         if (reportManager && pages.stream().noneMatch(page -> "systemReportWatermark".equals(page.id())))
             pages.add(new WorkspaceManifest.Page("systemReportWatermark", "systemReportWatermark", "systemReportWatermark", Map.of()));
-        boolean authManager = "permissions".equals(id) && identity.tenantNo() != null
-            && identity.tenantNo() == com.chatchat.common.constants.TenantConstants.PLATFORM_TENANT_NO
+        boolean authManager = "permissions".equals(id)
             && identity.permissionCodes().contains(com.chatchat.enterprise.auth.ExternalLoginService.MANAGE_PERMISSION);
         if (authManager && pages.stream().noneMatch(page -> "systemAuth".equals(page.id())))
             pages.add(new WorkspaceManifest.Page("systemAuth", "systemAuth", "systemAuth", Map.of()));

@@ -187,6 +187,16 @@ public class EnterpriseAdminService implements ApplicationRunner {
             && Objects.equals(internalCredentialProperties.resolvedUsername(), username);
     }
 
+    public boolean isPlatformSuperAdmin(UserView user) {
+        if (!Objects.equals(user.tenantNo(), PLATFORM_TENANT_NO)) {
+            return false;
+        }
+        Instant now = Instant.now();
+        return roleRepository.findByTenantIdAndRoleCode(user.tenantId(), "SUPER_ADMIN")
+            .filter(role -> user.roleIds().contains(role.getId()) && role.activeAt(now))
+            .isPresent();
+    }
+
     public boolean isActiveTenant(String tenantId) {
         Instant now = Instant.now();
         return tenantRepository.findById(tenantId).filter(tenant -> tenant.activeAt(now)).isPresent();
@@ -1481,6 +1491,10 @@ public class EnterpriseAdminService implements ApplicationRunner {
         return userRepository.findById(requireText(userId, "userId"))
             .map(this::toUserView)
             .orElseThrow(() -> new IllegalArgumentException("user not found"));
+    }
+
+    public boolean isUserInTenant(String userId, String tenantId) {
+        return userRepository.findById(userId).filter(user -> tenantId.equals(user.getTenantId())).isPresent();
     }
 
     public boolean isActiveIdentity(String tenantId, String userId) {

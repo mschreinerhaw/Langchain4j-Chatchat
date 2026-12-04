@@ -126,7 +126,7 @@ export default {
       ticketParams.value = saved?.ticket?.requestParameters ? JSON.stringify(saved.ticket.requestParameters, null, 2) : "";
       ticketHeaders.value = saved?.ticket?.requestHeaders ? JSON.stringify(saved.ticket.requestHeaders, null, 2) : "";
       savedPayload.value = draftSnapshot();
-      tenantId.value = provider.value?.tenantId || "";
+      tenantId.value = provider.value?.tenantId || tenants.value.find(tenant => tenant.current)?.id || "";
       newCode.value = "";
       credential.value = "";
       testResult.value = null;
@@ -230,7 +230,7 @@ export default {
 
     onMounted(() => run(async () => {
       await refresh();
-      policy.value = { ...settings.value.policy };
+      policy.value = settings.value.policy ? { ...settings.value.policy } : null;
       tenants.value = await apiRequest(base + "/tenants");
       const callback = takeOidcCallback(true);
       if (callback) {

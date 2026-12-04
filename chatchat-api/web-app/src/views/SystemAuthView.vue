@@ -6,16 +6,16 @@
           <span class="auth-heading-icon"><ShieldCheck :size="23" aria-hidden="true" /></span>
           <div><h1>认证管理</h1><p>管理平台登录方式、第三方认证源和本地账号绑定。</p></div>
         </div>
-        <button v-if="settings" type="button" class="auth-policy-summary" @click="selectSection('policy')">
+        <button v-if="settings?.policy" type="button" class="auth-policy-summary" @click="selectSection('policy')">
           <span>当前登录策略</span><strong>{{ policyLabels[settings.policy.mode] }}</strong>
         </button>
       </header>
 
       <nav class="auth-navigation" aria-label="认证管理">
         <button type="button" :aria-pressed="section === 'sources'" @click="selectSection('sources')"><KeyRound :size="16" aria-hidden="true" />认证源</button>
-        <button type="button" :aria-pressed="section === 'policy'" @click="selectSection('policy')"><SlidersHorizontal :size="16" aria-hidden="true" />登录策略</button>
+        <button v-if="settings?.policy" type="button" :aria-pressed="section === 'policy'" @click="selectSection('policy')"><SlidersHorizontal :size="16" aria-hidden="true" />登录策略</button>
         <button type="button" :aria-pressed="section === 'mapping'" @click="selectSection('mapping')"><UsersRound :size="16" aria-hidden="true" />外部账号映射</button>
-        <button type="button" :aria-pressed="section === 'audit'" @click="selectSection('audit')"><ClipboardList :size="16" aria-hidden="true" />认证审计</button>
+        <button v-if="settings?.policy" type="button" :aria-pressed="section === 'audit'" @click="selectSection('audit')"><ClipboardList :size="16" aria-hidden="true" />认证审计</button>
       </nav>
 
       <p v-if="error" class="auth-feedback" data-tone="danger" role="alert">{{ error }}</p>
@@ -39,7 +39,7 @@
                 <td>
                   <div class="auth-table-title">
                     <strong>{{ item.draft.name }}</strong>
-                    <span v-if="item.code === settings.policy.defaultProvider" class="auth-badge" data-tone="info">默认</span>
+                    <span v-if="item.code === settings.policy?.defaultProvider" class="auth-badge" data-tone="info">默认</span>
                   </div>
                   <span class="auth-mono auth-muted">{{ item.code }}</span>
                 </td>
@@ -85,16 +85,17 @@
             <header class="auth-card-heading">
               <div>
                 <h3>基本信息</h3>
-                <p>为对接系统命名，选择租户和认证方式。认证源编码与关联租户在创建后固定。</p>
+                <p>为对接系统命名，选择认证方式及本地账号归属的租户。认证源编码与本地租户在创建后固定。</p>
               </div>
             </header>
             <div class="auth-form-grid">
         <label class="auth-field" v-if="!sourceCode">认证源编码<input v-model.trim="newCode" pattern="[a-z][a-z0-9\-]{0,62}" required /></label>
         <label class="auth-field">认证源名称<input v-model.trim="draft.name" maxlength="120" required /></label>
-        <label class="auth-field">关联租户
-          <select v-model="tenantId" required :disabled="Boolean(sourceCode)">
-            <option value="">选择租户</option>
-            <option v-for="tenant in tenants" :key="tenant.id" :value="tenant.id">{{ tenant.tenantName }}</option>
+        <label class="auth-field">关联本地租户
+          <select v-model="tenantId" required :disabled="Boolean(sourceCode) || tenants.length === 1">
+            <option value="" disabled>选择本地租户</option>
+            <option v-if="sourceCode && !tenants.some(tenant => tenant.id === tenantId)" :value="tenantId">{{ tenantId }}（不可用）</option>
+            <option v-for="tenant in tenants" :key="tenant.id" :value="tenant.id">{{ tenant.tenantName }}{{ tenant.current ? '（当前租户）' : '' }}</option>
           </select>
         </label>
         <label class="auth-field">认证协议<select v-model="draft.protocol"><option v-for="item in settings.protocols" :key="item" :value="item">{{ protocolLabels[item] || item }}</option></select></label>
@@ -200,7 +201,7 @@
           </section>
           <div class="auth-actions auth-editor-actions">
             <button type="button" class="auth-button" :disabled="busy" @click="closeEditor">取消</button>
-            <button type="submit" class="auth-button auth-button-primary" :disabled="busy || !draftChanged">保存草稿</button>
+            <button type="submit" class="auth-button auth-button-primary" :disabled="busy || !tenantId || !draftChanged">保存草稿</button>
           </div>
         </form>
 

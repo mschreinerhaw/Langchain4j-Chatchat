@@ -58,8 +58,18 @@ public class ExternalLoginService {
         return new LoginOptions(policy.permitsLocal(), policy.defaultProvider(), policy.landingPath(), sources);
     }
 
-    public Management management() {
-        return new Management(store.policy(), store.providers(), adapters.stream().map(ExternalAuthProvider::protocol).toList());
+    public Management management(String tenantId) {
+        var providers = store.providers();
+        if (tenantId != null) {
+            providers = providers.stream().filter(provider -> tenantId.equals(provider.tenantId())).toList();
+        }
+        return new Management(tenantId == null ? store.policy() : null, providers,
+            adapters.stream().map(ExternalAuthProvider::protocol).toList());
+    }
+
+    public boolean isProviderInTenant(String code, String tenantId) {
+        Provider provider = store.provider(code, false);
+        return provider != null && tenantId.equals(provider.tenantId());
     }
 
     public List<SysAuditLog> auditEvents() {

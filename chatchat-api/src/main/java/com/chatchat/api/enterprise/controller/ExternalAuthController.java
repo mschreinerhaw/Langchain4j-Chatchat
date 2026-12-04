@@ -11,6 +11,7 @@ import com.chatchat.enterprise.auth.ExternalLoginService;
 import com.chatchat.enterprise.auth.ExternalLoginService.OidcCallback;
 import com.chatchat.enterprise.service.EnterpriseAdminService.AuthResult;
 import com.chatchat.enterprise.auth.Rejected;
+import com.chatchat.enterprise.entity.identity.SysTenant;
 import com.chatchat.enterprise.repository.identity.SysTenantRepository;
 import com.chatchat.enterprise.service.EnterpriseAdminService;
 import com.chatchat.enterprise.service.EnterpriseAdminService.UserView;
@@ -34,11 +35,11 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 import java.util.StringJoiner;
 import java.util.function.Supplier;
-
-import static com.chatchat.common.constants.TenantConstants.PLATFORM_TENANT_NO;
 
 @RestController
 @RequiredArgsConstructor
@@ -182,39 +183,45 @@ public class ExternalAuthController {
 
     @GetMapping("/auth-management/settings")
     public ApiResponse<?> settings(HttpServletRequest request) {
-        manager(request);
-        return ApiResponse.success(login.management());
+        return ApiResponse.success(login.management(tenantScope(manager(request))));
     }
 
     @GetMapping("/auth-management/tenants")
     public ApiResponse<?> tenantOptions(HttpServletRequest request) {
-        manager(request);
-        return ApiResponse.success(tenants.findAllByOrderByTenantNameAsc().stream()
-            .map(tenant -> new TenantOption(tenant.getId(), tenant.getTenantName())).toList());
+        UserView actor = manager(request);
+        String scope = tenantScope(actor);
+        List<SysTenant> candidates = scope == null ? tenants.findAllByOrderByTenantNameAsc()
+            : tenants.findById(scope).stream().toList();
+        Instant now = Instant.now();
+        return ApiResponse.success(candidates.stream()
+            .filter(tenant -> tenant.activeAt(now))
+            .map(tenant -> new TenantOption(tenant.getId(), tenant.getTenantName(), tenant.getId().equals(actor.tenantId())))
+            .toList());
     }
 
     @GetMapping("/auth-management/health")
     public ApiResponse<?> health(HttpServletRequest request) {
-        manager(request);
+        platformManager(request);
         return ApiResponse.success(login.health());
     }
 
     @GetMapping("/auth-management/audit")
     public ApiResponse<?> audit(HttpServletRequest request) {
-        manager(request);
+        platformManager(request);
         return ApiResponse.success(login.auditEvents());
     }
 
     @PutMapping("/auth-management/policy")
     public ApiResponse<?> policy(@RequestBody Policy policy, HttpServletRequest request) {
-        login.savePolicy(policy, manager(request));
+        login.savePolicy(policy, platformManager(request));
         return ApiResponse.success(null);
     }
 
     @PutMapping("/auth-management/providers/{code}/draft")
     public ApiResponse<?> draft(@PathVariable("code") String code, @RequestBody Draft input, HttpServletRequest request) {
         UserView actor = manager(request);
-        if (!users.isActiveTenant(input.tenantId())) {
+        requireTenant(actor, input.tenantId());
+        if (input.tenantId() == null || !users.isActiveTenant(input.tenantId())) {
             throw new IllegalArgumentException("认证源租户不可用");
         }
         login.saveDraft(code, input.tenantId(), input.expectedRevision(), input.config(), actor);
@@ -224,26 +231,25 @@ public class ExternalAuthController {
     @PostMapping("/auth-management/providers/{code}/connection")
     public ApiResponse<?> connection(@PathVariable("code") String code, @RequestBody Revision input,
                                      HttpServletRequest request) {
-        manager(request);
+        providerManager(request, code);
         return ApiResponse.success(login.testConnection(code, input.revision()));
     }
 
     @PostMapping("/auth-management/providers/{code}/test")
     public ApiResponse<?> test(@PathVariable("code") String code, @RequestBody Test input, HttpServletRequest request) {
-        return ApiResponse.success(login.testDraft(code, input.revision(), input.credential(), manager(request)));
+        return ApiResponse.success(login.testDraft(code, input.revision(), input.credential(), providerManager(request, code)));
     }
 
     @PostMapping("/auth-management/providers/{code}/connectivity")
     public ApiResponse<?> connectivity(@PathVariable("code") String code, @RequestBody Revision input, HttpServletRequest request) {
-        manager(request);
-        return ApiResponse.success(login.testConnection(code, input.revision()));
+        return connection(code, input, request);
     }
 
     @PostMapping("/auth-management/providers/{code}/oidc/start")
     public ApiResponse<?> oidcTestStart(@PathVariable("code") String code, @RequestBody OidcDraftStart input,
                                         HttpServletRequest request, HttpServletResponse response) {
         noStore(response);
-        UserView actor = manager(request);
+        UserView actor = providerManager(request, code);
         return ApiResponse.success(oidc(() -> login.startOidc(code, input.challenge(), input.revision(), actor)));
     }
 
@@ -251,25 +257,25 @@ public class ExternalAuthController {
     public ApiResponse<?> oidcTestFinish(@RequestBody OidcCallback input, HttpServletRequest request,
                                          HttpServletResponse response) {
         noStore(response);
-        UserView actor = manager(request);
+        UserView actor = providerManager(request, input.providerCode());
         return ApiResponse.success(oidc(() -> login.finishOidcTest(input, actor)));
     }
 
     @PostMapping("/auth-management/providers/{code}/publish")
     public ApiResponse<?> publish(@PathVariable("code") String code, @RequestBody Test input, HttpServletRequest request) {
-        login.publish(code, input.revision(), manager(request));
+        login.publish(code, input.revision(), providerManager(request, code));
         return ApiResponse.success(null);
     }
 
     @GetMapping("/auth-management/providers/{code}/history")
     public ApiResponse<?> history(@PathVariable("code") String code, HttpServletRequest request) {
-        manager(request);
+        providerManager(request, code);
         return ApiResponse.success(login.history(code));
     }
 
     @PutMapping("/auth-management/providers/{code}/active")
     public ApiResponse<?> activate(@PathVariable("code") String code, @RequestBody Active input, HttpServletRequest request) {
-        login.activate(code, input.revision(), input.enabled(), manager(request));
+        login.activate(code, input.revision(), input.enabled(), providerManager(request, code));
         return ApiResponse.success(null);
     }
 
@@ -278,41 +284,77 @@ public class ExternalAuthController {
                                   @RequestParam(value = "query", defaultValue = "") String query,
                                   @RequestParam(value = "page", defaultValue = "0") int page,
                                   HttpServletRequest request) {
-        manager(request);
+        requireTenant(manager(request), tenantId);
         return ApiResponse.success(users.searchBindableAccounts(tenantId, query, page));
     }
 
     @GetMapping("/auth-management/users/{userId}/bindings")
     public ApiResponse<?> bindings(@PathVariable("userId") String userId, HttpServletRequest request) {
-        manager(request);
+        bindingManager(request, userId);
         return ApiResponse.success(login.bindings(userId));
     }
 
     @PutMapping("/auth-management/users/{userId}/bindings")
     public ApiResponse<?> bind(@PathVariable("userId") String userId, @RequestBody Binding input, HttpServletRequest request) {
-        return ApiResponse.success(login.bind(userId, input.id(), input.code(), input.externalId(), input.enabled(), manager(request)));
+        return ApiResponse.success(login.bind(userId, input.id(), input.code(), input.externalId(), input.enabled(), bindingManager(request, userId)));
     }
 
     @DeleteMapping("/auth-management/users/{userId}/bindings/{id}")
     public ApiResponse<?> unbind(@PathVariable("userId") String userId, @PathVariable("id") String id, HttpServletRequest request) {
-        login.unbind(userId, id, manager(request));
+        login.unbind(userId, id, bindingManager(request, userId));
         return ApiResponse.success(null);
     }
 
     private static UserView manager(HttpServletRequest request) {
         if (request.getAttribute(ApiAuthenticationFilter.CURRENT_USER_VIEW) instanceof UserView user
-            && user.tenantNo() != null && user.tenantNo() == PLATFORM_TENANT_NO
-            && user.permissionCodes().contains(ExternalLoginService.MANAGE_PERMISSION)) {
+            && user.tenantId() != null && user.permissionCodes().contains(ExternalLoginService.MANAGE_PERMISSION)) {
             return user;
         }
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "缺少认证管理权限");
+    }
+
+    private UserView platformManager(HttpServletRequest request) {
+        UserView actor = manager(request);
+        if (tenantScope(actor) != null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅平台超级管理员可管理全局认证");
+        }
+        return actor;
+    }
+
+    private String tenantScope(UserView actor) {
+        return users.isPlatformSuperAdmin(actor) ? null : actor.tenantId();
+    }
+
+    private void requireTenant(UserView actor, String tenantId) {
+        String scope = tenantScope(actor);
+        if (scope != null && !scope.equals(tenantId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权管理该本地租户的认证");
+        }
+    }
+
+    private UserView providerManager(HttpServletRequest request, String code) {
+        UserView actor = manager(request);
+        String scope = tenantScope(actor);
+        if (scope != null && !login.isProviderInTenant(code, scope)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权管理该认证源");
+        }
+        return actor;
+    }
+
+    private UserView bindingManager(HttpServletRequest request, String userId) {
+        UserView actor = manager(request);
+        String scope = tenantScope(actor);
+        if (scope != null && !users.isUserInTenant(userId, scope)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权管理该本地账号的绑定");
+        }
+        return actor;
     }
 
     private static void noStore(HttpServletResponse response) {
         response.setHeader("Cache-Control", "no-store");
     }
 
-    public record TenantOption(String id, String tenantName) {}
+    public record TenantOption(String id, String tenantName, boolean current) {}
     public record Credential(String providerCode, String credential) {
         @Override
         public String toString() {

@@ -217,6 +217,73 @@ class ExternalAuthFlowTest {
         });
     }
 
+    @Test
+    void authenticationManagementUsesLocalTenantAndActivePlatformRole() throws Exception {
+        var root = users.login("admin", "fixture-bootstrap-password");
+        String tenantId = createTenant("auth-scope-local", "enabled");
+        String otherTenantId = createTenant("auth-scope-other", "enabled");
+        String disabledTenantId = createTenant("auth-scope-disabled", "disabled");
+        var delegate = createAuthManager(tenantId, "auth-scope-delegate");
+        var platformDelegate = createAuthManager(root.user().tenantId(), "auth-scope-platform-delegate");
+        String tenantsRoute = MANAGEMENT + "/tenants";
+
+        mvc.perform(prepare(get(tenantsRoute), null, root.token())).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data[?(@.id=='" + tenantId + "')]").isNotEmpty())
+            .andExpect(jsonPath("$.data[?(@.id=='" + otherTenantId + "')]").isNotEmpty())
+            .andExpect(jsonPath("$.data[?(@.id=='" + disabledTenantId + "')]").isEmpty())
+            .andExpect(jsonPath("$.data[?(@.current==true)]").isNotEmpty())
+            .andExpect(jsonPath("$.data[?(@.current==true && @.id=='" + root.user().tenantId() + "')]").isNotEmpty());
+        for (var scoped : List.of(delegate, platformDelegate)) {
+            JsonNode listed = ok(get(tenantsRoute), null, scoped.token());
+            assertThat(listed.size()).isEqualTo(1);
+            assertThat(listed.get(0).path("id").asText()).isEqualTo(scoped.user().tenantId());
+            assertThat(listed.get(0).path("current").asBoolean()).isTrue();
+        }
+
+        String localSource = MANAGEMENT + "/providers/auth-scope-local";
+        String otherSource = MANAGEMENT + "/providers/auth-scope-other";
+        KeyPair signer = keyPair();
+        ok(put(otherSource + "/draft"), draft(otherTenantId, null, signer), root.token());
+        ok(put(localSource + "/draft"), draft(tenantId, null, signer), delegate.token());
+        JsonNode settings = ok(get(MANAGEMENT + "/settings"), null, delegate.token());
+        assertThat(settings.hasNonNull("policy")).isFalse();
+        assertThat(settings.path("providers").size()).isEqualTo(1);
+        assertThat(settings.path("providers").get(0).path("tenantId").asText()).isEqualTo(tenantId);
+        ok(get(localSource + "/history"), null, delegate.token());
+        assertCode(put(otherSource + "/draft"), draft(otherTenantId, 1L, signer), delegate.token(), 403);
+        assertCode(get(otherSource + "/history"), null, delegate.token(), 403);
+        assertCode(post(otherSource + "/publish"), Map.of("revision", 1), delegate.token(), 403);
+        assertCode(get(MANAGEMENT + "/users").param("tenantId", otherTenantId), null, delegate.token(), 403);
+        assertCode(get(MANAGEMENT + "/users/" + root.user().id() + "/bindings"), null, delegate.token(), 403);
+        assertCode(get(MANAGEMENT + "/audit"), null, delegate.token(), 403);
+        assertCode(put(MANAGEMENT + "/policy"), Map.of("mode", "LOCAL", "localAllowed", true, "landingPath", "/"), delegate.token(), 403);
+    }
+
+    private String createTenant(String code, String status) {
+        var tenant = new SysTenant();
+        tenant.setTenantCode(code);
+        tenant.setTenantName(code);
+        tenant.setStatus(status);
+        return users.saveTenant(tenant).getId();
+    }
+
+    private EnterpriseAdminService.AuthResult createAuthManager(String tenantId, String username) {
+        var role = new SysRole();
+        role.setTenantId(tenantId);
+        role.setRoleCode("AUTH_SCOPE_DELEGATE");
+        role.setRoleName("Authentication manager");
+        role = users.saveRole(role);
+        var permission = permissions.findByPermissionCode("system:auth:manage").orElseThrow();
+        users.saveRoleAuthorization(role.getId(), new RoleAuthorizationRequest(List.of(permission.getId()), List.of(), null, List.of()));
+        var local = new SysUser();
+        local.setTenantId(tenantId);
+        local.setUsername(username);
+        local.setDisplayName(username);
+        local.setPasswordHash(PASSWORD);
+        users.saveUser(local, List.of(role.getId()));
+        return users.login(username, PASSWORD);
+    }
+
     private static void executeScript(DriverManagerDataSource datasource, String path) {
         new ResourceDatabasePopulator(new FileSystemResource(path)).execute(datasource);
     }

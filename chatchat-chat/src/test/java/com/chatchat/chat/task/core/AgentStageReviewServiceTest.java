@@ -212,6 +212,26 @@ class AgentStageReviewServiceTest {
     }
 
     @Test
+    void persistsAnalysisEvidenceUnderItsOwnStageAndDeduplicatesOnReplay() throws Exception {
+        var job = task();
+        var session = reviews.session(job, "claim");
+        var result = new StageQueryResult("分析所用文档证据", List.of(), List.of(),
+            List.of(new StageQueryResult.Source("Setup manual", "Verified passage", null, "manual")), 1, false);
+
+        session.publishQueryResult("documents", result);
+        session.publishQueryResult(Stage.ANALYZE, "documents", result);
+        session.publishQueryResult(Stage.ANALYZE, "documents", result);
+
+        var journal = events.listByTask("tenant", job.getSessionId(), job.getTaskId(), 10);
+        assertThat(journal).hasSize(2);
+        var json = new ObjectMapper();
+        assertThat(json.readTree(journal.get(0).getPayload()).path("stage").asText()).isEqualTo("EXPLORE");
+        var analysis = json.readTree(journal.get(1).getPayload());
+        assertThat(analysis.path("stage").asText()).isEqualTo("ANALYZE");
+        assertThat(analysis.at("/queryResult/sources/0/excerpt").asText()).isEqualTo("Verified passage");
+    }
+
+    @Test
     void persistsRevisedQuestionAndQueuesOneNewAttemptWithoutReusingEarlierStages() throws Exception {
         var job = task();
         var json = new ObjectMapper();

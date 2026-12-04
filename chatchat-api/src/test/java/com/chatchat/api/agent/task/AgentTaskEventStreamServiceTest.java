@@ -96,6 +96,36 @@ class AgentTaskEventStreamServiceTest {
             });
     }
 
+    @Test void rechecksExactDocumentGrantsForAnAuthorizedAgentWithoutAKnowledgeBinding() {
+        var guards = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(guards.getIfAvailable()).thenReturn(mock(com.chatchat.api.runtime.coding.knowledge.KnowledgeDisclosureGuard.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(streams, "knowledgeGuards", guards);
+        var scopes = mock(com.chatchat.common.retrieval.SkillExecutionScopePort.class);
+        var scopeProvider = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(scopeProvider.getIfAvailable()).thenReturn(scopes);
+        org.springframework.test.util.ReflectionTestUtils.setField(streams, "documentScopes", scopeProvider);
+        var grants = mock(com.chatchat.common.retrieval.ResourceAuthorizationPort.class);
+        var grantProvider = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(grantProvider.getIfAvailable()).thenReturn(grants);
+        org.springframework.test.util.ReflectionTestUtils.setField(streams, "resourceAuthorization", grantProvider);
+        var openScope = new com.chatchat.common.retrieval.SkillExecutionScopePort.EffectiveScope(
+            List.of(), List.of(), List.of(), true, true);
+        when(scopes.resolve(eq("tenant"), eq("owner"), eq("agent"), anyList(), anyList()))
+            .thenReturn(openScope, openScope, com.chatchat.common.retrieval.SkillExecutionScopePort.EffectiveScope.denied(List.of()));
+        var docs = java.util.Set.of("manual");
+        when(grants.allowedIdsForAgent("KNOWLEDGE", "tenant", "owner", java.util.Set.of(), docs, "agent"))
+            .thenReturn(docs, java.util.Set.of());
+        var event = AgentEvent.builder().type("STAGE_OUTPUT").userId("owner").tenantId("tenant")
+            .agentId("agent").sequence(7L).runId("run").payload("""
+                {"stage":"ANALYZE","queryResult":{"sources":[{"documentId":"manual","excerpt":"Verified passage"}]}}
+                """).build();
+
+        assertThat(streams.stageHistoryForViewer(List.of(event), "owner")).containsExactly(event);
+        assertThat(streams.stageHistoryForViewer(List.of(event), "owner").get(0).getPayload()).isEqualTo("{}");
+        assertThat(streams.stageHistoryForViewer(List.of(event), "owner").get(0).getPayload()).isEqualTo("{}");
+        verify(grants, times(2)).allowedIdsForAgent("KNOWLEDGE", "tenant", "owner", java.util.Set.of(), docs, "agent");
+    }
+
     @Test void completedTaskHistoryIsFullyDrainedAcrossPagesBeforeDone() throws Exception {
         var current=snapshot("SUCCESS",5);
         when(tasks.get("tenant","task")).thenReturn(Optional.of(current));

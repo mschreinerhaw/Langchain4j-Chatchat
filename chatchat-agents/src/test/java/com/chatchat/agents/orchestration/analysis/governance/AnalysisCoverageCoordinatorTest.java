@@ -10,6 +10,8 @@ import com.chatchat.agents.orchestration.analysis.model.AnalysisSummaryResult;
 import com.chatchat.agents.runtime.analysis.AnalysisEvidenceSpillStore;
 import com.chatchat.agents.runtime.governance.GovernanceIsolationScope;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
+import com.chatchat.agents.runtime.stage.AgentStageReview;
+import com.chatchat.agents.runtime.stage.StageQueryResult;
 import com.chatchat.common.runtime.summary.analysis.spi.DataAnalysisSummaryProtocol;
 import org.junit.jupiter.api.Test;
 
@@ -24,6 +26,38 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class AnalysisCoverageCoordinatorTest {
+    @Test
+    void publishesBoundedDocumentEvidenceDuringAnalysisEvenIfCodingLaterFails() {
+        var evidence = mock(AnalysisEvidenceCoordinator.class);
+        var records = java.util.stream.IntStream.range(0, 12)
+            .mapToObj(index -> Map.<String, Object>of("fileId", "manual", "fileName", "Setup manual",
+                "content", "Verified passage " + index, "internal", "diagnostic")).toList();
+        when(evidence.project(any(), any())).thenReturn(new AnalysisEvidenceCoordinator.Projection(List.of(
+            new AnalysisEvidenceCoordinator.Dataset("source", Map.of("projectionMode", "DOCUMENT_EVIDENCE"), records)),
+            List.of()));
+        var review = mock(AgentStageReview.Session.class);
+        var coding = mock(AnalysisCodingPort.class);
+        when(coding.executePrimaryAnalysis(any(), any(), any())).thenAnswer(call -> {
+            var preview = org.mockito.ArgumentCaptor.forClass(StageQueryResult.class);
+            org.mockito.Mockito.verify(review).publishQueryResult(org.mockito.ArgumentMatchers.eq(AgentStageReview.Stage.ANALYZE),
+                org.mockito.ArgumentMatchers.eq("analysis-documents-0"), preview.capture());
+            assertThat(preview.getValue().count()).isEqualTo(12);
+            assertThat(preview.getValue().truncated()).isTrue();
+            assertThat(preview.getValue().sources()).hasSize(10)
+                .first().isEqualTo(new StageQueryResult.Source("Setup manual", "Verified passage 0", null, "manual"));
+            return Map.of("resultAvailable", false, "status", "FAILED");
+        });
+        var coordinator = coordinator(evidence);
+        coordinator.setCodingPort(coding);
+        var base = request(new LinkedHashMap<>());
+        var request = new AnalysisCoverageCoordinator.Request(null, "Analyze", base.result(), Map.of("taskType", "DATA_ANALYSIS"),
+            base.metadata(), base.cancellationCheck(), base.cancellationGuard(), base.isolationScope(), base.summaryProtocol());
+
+        assertThatThrownBy(() -> AgentStageReview.withSession(review, () -> coordinator.analyze(request)))
+            .hasMessageContaining("PRIMARY_CODING_ANALYSIS_FAILED");
+        assertThat(base.metadata()).doesNotContainKey("modelNativeReportDraft");
+    }
+
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="CODING_REPORT_CITATION_REPLAY",matches=".+")
     void publishesTheUnmodifiedArchivedReportWithItsLiveVerifiedCitationReceipt() throws Exception {

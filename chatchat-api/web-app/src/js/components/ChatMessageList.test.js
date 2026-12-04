@@ -214,13 +214,14 @@ it("copies readable document and web citations with their source details", () =>
   ]);
 });
 
-it('renders query tables and source excerpts as they arrive and keeps them after a later failure', async () => {
+it.each([['EXPLORE', '数据探索'], ['ANALYZE', '数据分析']])(
+  'renders %s tables and source excerpts and keeps them after a later failure', async (stage, title) => {
   const attemptId = 'query-attempt';
   const message = reactive({id: 'query', role: 'assistant', streaming: true, status: 'running',
     taskId: 'task', executionSnapshot: {attemptId}, steps: []});
   const result = (sequence, queryResult) => ({
     eventId: `query-${sequence}`, sequence, attemptId, type: 'STAGE_OUTPUT',
-    payload: {stage: 'EXPLORE', section: `query-${sequence}`, queryResult}
+    payload: {stage, section: `query-${sequence}`, queryResult}
   });
   const host = document.createElement('div');
   const app = createApp({render: () => h(ChatMessageListVue, {messages: [message]})});
@@ -229,6 +230,7 @@ it('renders query tables and source excerpts as they arrive and keeps them after
     message.steps = mergeExecutionSteps([], [result(1, {title: '事务查询', columns: ['状态', '等待秒数'],
       rows: [['等待', '37']], sources: [], count: 12, truncated: true})]);
     await nextTick();
+    expect(host.querySelector('.chat-stage-result h4').textContent).toBe(title);
     expect(host.querySelector('.chat-stage-query table').textContent).toContain('等待37');
     expect(host.querySelector('.chat-stage-query').textContent).toContain('查询返回 12 条');
     expect(host.querySelector('.chat-stage-choices')).toBeNull();

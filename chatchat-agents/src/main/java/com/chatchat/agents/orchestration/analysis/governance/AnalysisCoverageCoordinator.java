@@ -6,6 +6,8 @@ import com.chatchat.agents.protocol.ModelProtocolJson;
 import com.chatchat.agents.runtime.analysis.AnalysisEvidenceSpillStore;
 import com.chatchat.agents.runtime.governance.GovernanceIsolationScope;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
+import com.chatchat.agents.runtime.stage.AgentStageReview;
+import com.chatchat.agents.runtime.stage.StageQueryProjection;
 import com.chatchat.common.runtime.summary.analysis.spi.DataAnalysisSummaryProtocol;
 import dev.langchain4j.model.chat.ChatModel;
 import java.util.*;
@@ -246,6 +248,32 @@ public final class AnalysisCoverageCoordinator {
     public record Configuration(int harnessMaxModelTurns) {
         public Configuration { harnessMaxModelTurns = Math.max(1, Math.min(64, harnessMaxModelTurns)); }
     }
+
+    private void publishDocumentEvidence(AgentStageReview.Session review,
+                                         List<AnalysisEvidenceCoordinator.Dataset> datasets) {
+        if (review == null) return;
+        var documents = datasets.stream()
+            .filter(dataset -> "DOCUMENT_EVIDENCE".equals(dataset.analysisContext().get("projectionMode")))
+            .limit(4).toList();
+        for (int index = 0; index < documents.size(); index++) {
+            var dataset = documents.get(index);
+            List<Map<String, Object>> rows;
+            try {
+                rows = dataset.handle().readPage(0, 10).rows();
+            } catch (IllegalStateException unavailable) {
+                log.debug("Analysis document preview is unavailable", unavailable);
+                continue;
+            }
+            String title = documents.size() == 1 ? "分析所用文档证据" : "分析所用文档证据 " + (index + 1);
+            for (var preview : StageQueryProjection.project(title,
+                    Map.of("results", rows, "rowCount", dataset.recordCount()), true)) {
+                if (!preview.sources().isEmpty()) {
+                    review.publishQueryResult(AgentStageReview.Stage.ANALYZE, "analysis-documents-" + index, preview);
+                }
+            }
+        }
+    }
+
     private CoverageBundle analyzeWithCoding(Request request, List<AnalysisEvidenceCoordinator.Dataset> datasets) {
         if (coding == null)
             throw new IllegalStateException("PYTHON_ANALYSIS_UNAVAILABLE: data analysis requires an enabled Coding Agent and Python Sandbox");
@@ -262,6 +290,7 @@ public final class AnalysisCoverageCoordinator {
             evidence.isEmpty() ? "已准备取数回执，当前没有可用数据集。"
                 : "已准备 " + evidence.size() + " 份授权数据快照，共 "
                     + evidence.stream().mapToLong(AnalysisEvidenceCoordinator.Dataset::recordCount).sum() + " 条记录。");
+        publishDocumentEvidence(stageReview, evidence);
         request.metadata().remove("modelAnalysisProtocol");
         request.metadata().remove("modelDecision");
         request.metadata().remove("modelOutput");

@@ -36,6 +36,8 @@ public final class AgentStageReview {
         default void applyPlanningInput() {}
 
         default void publishQueryResult(String milestone, StageQueryResult result) {}
+
+        default void publishQueryResult(Stage stage, String milestone, StageQueryResult result) {}
     }
 
     public static Session current() {

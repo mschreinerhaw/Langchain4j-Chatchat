@@ -139,10 +139,20 @@ public class AgentStageReviewService {
                     if (exploration.isPresent() && !APPROVED.equals(exploration.get().getStatus())) return;
                     var stage = exploration.isPresent() ? Stage.ANALYZE : Stage.EXPLORE;
                     if (checkpoints.existsById(key(question.getTaskId(), question.getAttemptId(), stage))) return;
-                    var event = event(question, "STAGE_OUTPUT", "RUNNING", "query-result-" + milestone,
-                        Map.of("stage", stage.name(), "section", milestone, "queryResult", result));
+                    var event = queryEvent(stage, "query-result-" + milestone, milestone, result);
                     events.appendStageMilestone(List.of(event));
                 });
+            }
+
+            @Override
+            public void publishQueryResult(Stage stage, String milestone, StageQueryResult result) {
+                publishMilestone(stage, List.of(queryEvent(stage, stage.name() + "-query-result-" + milestone,
+                    milestone, result)));
+            }
+
+            private AgentEvent queryEvent(Stage stage, String key, String milestone, StageQueryResult result) {
+                return event(question, "STAGE_OUTPUT", "RUNNING", key,
+                    Map.of("stage", stage.name(), "section", milestone, "queryResult", result));
             }
 
             private void publishMilestone(Stage stage, List<AgentEvent> fragments) {

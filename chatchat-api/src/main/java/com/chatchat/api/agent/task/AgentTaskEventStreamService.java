@@ -3,6 +3,7 @@ package com.chatchat.api.agent.task;
 import com.chatchat.chat.task.core.AgentTaskResponse;
 import com.chatchat.chat.task.core.AgentTaskService;
 import com.chatchat.chat.task.event.AgentEvent;
+import com.chatchat.common.retrieval.ResourceAuthorizationPort;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -35,6 +36,8 @@ public class AgentTaskEventStreamService {
     private org.springframework.beans.factory.ObjectProvider<com.chatchat.api.runtime.coding.knowledge.KnowledgeDisclosureGuard> knowledgeGuards;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.chatchat.common.retrieval.SkillExecutionScopePort> documentScopes;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<ResourceAuthorizationPort> resourceAuthorization;
     private static final com.fasterxml.jackson.databind.ObjectMapper STAGE_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private final ExecutorService executor = Executors.newCachedThreadPool(new StreamThreadFactory());
 
@@ -182,8 +185,17 @@ public class AgentTaskEventStreamService {
             var scope = documentScopes == null ? null : documentScopes.getIfAvailable();
             if (scope != null && visible.getAgentId() != null) {
                 var grants = scope.resolve(visible.getTenantId(), viewerId, visible.getAgentId(), List.copyOf(documentIds), List.of());
-                if (grants.skillAllowed() && !grants.documentScopeDenied()
-                        && grants.documentIds().containsAll(documentIds)) return visible;
+                if (grants.skillAllowed() && !grants.documentScopeDenied()) {
+                    if (grants.documentIds().containsAll(documentIds)) return visible;
+                    // A planned MCP query can return explicitly granted documents without an Agent
+                    // knowledge binding. Recheck those exact IDs using the retrieval permission rule.
+                    if (grants.managed() && !grants.hasKnowledgeResources() && resourceAuthorization != null) {
+                        var authorization = resourceAuthorization.getIfAvailable();
+                        if (authorization != null && authorization.allowedIdsForAgent(ResourceAuthorizationPort.KNOWLEDGE,
+                                visible.getTenantId(), viewerId, Set.of(), documentIds, visible.getAgentId())
+                                .containsAll(documentIds)) return visible;
+                    }
+                }
             }
         } catch (IOException | SecurityException unavailable) {
             // The sequence remains available for replay even when the preview cannot be disclosed.

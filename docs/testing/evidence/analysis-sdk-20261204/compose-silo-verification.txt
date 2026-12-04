@@ -1,0 +1,3 @@
+Configured Silo readiness HTTP 200
+{'status': 'success', 'versioning': {'status': 'Enabled', 'MFADelete': ''}}
+PASS: actual Silo version, exact source, published/disabled/restored, cross-user denial

@@ -1,0 +1,1 @@
+Hamilton graph construction 0.72 ms; 3 executions passed

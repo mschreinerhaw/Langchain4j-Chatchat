@@ -55,6 +55,7 @@ public class PythonCodeReuseService {
     private final CodingCodeArtifactStore code;
     private final CodingEvidenceCollector collector;
     private final ObjectMapper json;
+    private final AnalysisProgramLibrary library;
     private com.chatchat.api.runtime.coding.CodingParentModels parentModels;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     public void setParentModels(com.chatchat.api.runtime.coding.CodingParentModels value){parentModels=value;}
@@ -130,6 +131,10 @@ public class PythonCodeReuseService {
                     "python-studio-analysis:"+id+":v"+version+":"+path,path.substring(path.lastIndexOf('/')+1),"text/x-python",content.getBytes(StandardCharsets.UTF_8));
                 id=file.id();version=1;
             }
+            case "PUBLISHED_PROGRAM" -> {
+                if (version != 1) throw new IllegalArgumentException("Published reference requires format version 1");
+                content = library.publishedSource(actor, id, path);
+            }
             default -> throw new IllegalArgumentException("Unsupported Python code reference kind");
         }
         if(content==null||!PythonCodeProject.hash(content).equals(ref.sha256()))throw new ResponseStatusException(CONFLICT,"Source content digest differs from the selected version");
@@ -161,6 +166,30 @@ public class PythonCodeReuseService {
             if(!new HashSet<>(snapshot.skills()).equals(new HashSet<>(assistant.codeReuseSkills(actor.tenant(),actor.user(),snapshot.instruction(),ids))))throw new SecurityException("Selected methodology was revoked or changed; prepare a new task");
         }
         if(!snapshot.dataFiles().isEmpty()&&!data.validate(actor.owner(),snapshot.dataFiles().stream().map(UserAssetService.File::id).toList()).equals(snapshot.dataFiles()))throw new ResponseStatusException(CONFLICT,"Authorized data snapshot changed");
+    }
+
+    public AnalysisProgramLibrary.Program propose(Actor actor, String requestId, AnalysisProgramLibrary.Candidate candidate) {
+        if (candidate == null || !candidate.sourceReviewed() || candidate.metadata() == null
+            || candidate.operationId() == null || !candidate.operationId().matches("cline-[a-f0-9]{64}")
+            || candidate.codeSha256() == null || !candidate.codeSha256().matches("[a-f0-9]{64}"))
+            throw new IllegalArgumentException("Reviewed source, exact execution and program metadata are required");
+        var scope = scope(actor, requestId);
+        snapshot(actor, requestId);
+        var taskId = task(scope);
+        var artifact = code.find(scope, taskId, candidate.operationId())
+            .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Owned code submission unavailable"));
+        if (!candidate.codeSha256().equals(artifact.get("sha256")))
+            throw new ResponseStatusException(CONFLICT, "Submitted code differs from archived source");
+        var execution = tasks.executionFeedback(scope, taskId).stream().filter(feedback ->
+            candidate.operationId().equals(feedback.executionId()) && "SUCCEEDED".equals(feedback.status())
+                && candidate.codeSha256().equals(feedback.codeHash()) && feedback.resultAvailable()
+                && !"FAILED".equals(feedback.validationStatus())).findFirst()
+            .orElseThrow(() -> new ResponseStatusException(CONFLICT, "Archived result from the exact code version is required"));
+        var project = decodeProject((String) artifact.get("content"))
+            .orElseThrow(() -> new IllegalArgumentException("Reusable Python project required"));
+        return library.save(actor, candidate.metadata(), project,
+            new AnalysisProgramLibrary.Receipt(requestId, taskId, candidate.operationId(), candidate.codeSha256(),
+                execution.validationStatus()));
     }
     public Map<String,Object> status(Actor actor,String requestId,boolean cancel) {
         var scope=scope(actor,requestId);var snapshot=snapshot(actor,requestId);var result=new LinkedHashMap<String,Object>();

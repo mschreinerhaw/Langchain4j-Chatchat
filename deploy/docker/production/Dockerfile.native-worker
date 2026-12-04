@@ -26,9 +26,11 @@ COPY coding-agent-node/package.json /opt/runtime-os/coding-node/coding-agent-nod
 COPY coding-agent-node/src/ /opt/runtime-os/coding-node/coding-agent-node/src/
 COPY coding-agent-node/skills/ /opt/runtime-os/coding-node/coding-agent-node/skills/
 COPY deploy/docker/python-runtime/requirements.lock /opt/chatchat/requirements.lock
+COPY deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
 RUN node /opt/runtime-os/coding-node/service/scripts/verify-runtime.mjs /opt/runtime-os/cline/runtime \
     && node /opt/runtime-os/coding-node/service/docker/verify-native-modules.mjs /opt/runtime-os/cline/runtime \
-    && python /opt/runtime-os/coding-node/service/docker/verify-python-runtime.py
+    && python /opt/runtime-os/coding-node/service/docker/verify-python-runtime.py \
+    && python -c "import analysis_sdk; print(analysis_sdk.__version__)"
 ENV CLINE_SERVER_CONFIG=/run/runtime-os/coding-node/config.json \
     HOME=/home/runner SHELL=/bin/bash CLINE_PYTHON_RUNTIME=1 \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

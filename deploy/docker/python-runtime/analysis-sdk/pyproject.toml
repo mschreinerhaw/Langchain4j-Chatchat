@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "langchatchat-analysis-sdk"
+version = "0.1.0"
+description = "Task-local data analysis for Langchain4j-Chatchat"
+requires-python = ">=3.11"
+dependencies = ["duckdb==2.0.0", "polars==2.1.0", "pyarrow==26.0.0", "pydantic==2.14.2"]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0"]
+hamilton = ["apache-hamilton==1.90.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

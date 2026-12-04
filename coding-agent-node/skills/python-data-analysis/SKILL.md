@@ -2,7 +2,7 @@
 name: python-data-analysis
 description: Analyze delivered Python datasets, inspect quality, join sources, compute statistics and business metrics, and deliver reproducible static charts and Runtime OS reports.
 metadata:
-  version: 1.3.9
+  version: 1.4.0
 ---
 
 # Python data analysis in Runtime OS
@@ -13,7 +13,7 @@ Use this capability when the objective requires dataset exploration, calculation
 
 Read the task's input manifest and schema before interpreting storage columns. Runtime OS supplies immutable authorized files; Skills provide methodology only. Use the delivered paths, mappings, presence markers, exact decimal scales and dataset reference IDs. Do not query another database, install packages or infer authorization from examples. Use the execution capability actually advertised by the task: Native Cline tasks run Python through native Shell in their local workspace; managed tasks may advertise `python_execute` for the existing Sandbox. Public supplementary files may be obtained through an authorized `web_download` tool and its verified local path. This Skill itself grants no tool or network authority.
 
-For native JSONL snapshots start with `data-supply-manifest.json` and the source context. Use the companion `data-acquisition` Skill's Python helper to verify file integrity and produce a compact quality summary before writing analysis code. The inventory lists observed field names when available. If the field inventory is incomplete or missing, discover fields in Python. Use the snapshot file as program input. Keep full results and long diagnostic logs in files. See the JSONL example in [data methods](references/data-methods.md).
+For native JSONL snapshots start with `data-supply-manifest.json` and the source context. Use the SDK below for integrity checks and compact field profiles. The companion `data-acquisition` Skill's helper also supports older images. If the field inventory is incomplete, discover fields in Python. Keep full results and long diagnostic logs in files. See the JSONL example in [data methods](references/data-methods.md).
 
 When analyzing an InnoDB diagnostic, scheduler incident or Java stack trace, use [log-analysis guidance](references/log-analysis.md). Choose parsers and diagnostic sections to fit the available evidence. Keep the complete record available to Python and attach source positions to summaries.
 
@@ -25,7 +25,9 @@ For Runtime tabular snapshots, the delivered reader descriptor names the install
 
 ## Analysis
 
-Use pandas and NumPy for transformations, profiling and grouped statistics. Use SciPy or scikit-learn when the task calls for statistical tests or models and those packages are already installed in the selected environment. State assumptions, sample size, missing-value treatment and uncertainty. Distinguish descriptive correlation from causation and validate model results with held-out data where applicable.
+For a Native Cline workspace with `analysis_sdk` installed, start with `AnalysisContext.from_task()`. Call `list_datasets()` to find exact references and statuses, then use `load_dataset()`, `profile()` and `query()` for verified input, column inspection, joins and aggregates. Use Polars for typed transformations and lazy computation over the loaded frames. Load [SDK usage and examples](references/analysis-sdk.md) for the specific operation. On an older image or for an input supplied under another transport protocol, use the reader from that protocol.
+
+Use SciPy or scikit-learn when the task calls for statistical tests or models and those packages are already installed in the selected environment. State assumptions, sample size, missing-value treatment and uncertainty. Distinguish descriptive correlation from causation and validate model results with held-out data where applicable.
 
 Define numerator, denominator, units, population and time window before calculating metrics. Use Decimal for exact financial values; retain full precision until presentation. Sort and align periods before time-series, year-over-year or period-over-period comparisons. Distinguish a missing period from zero activity. Guard zero denominators. Check join key cardinality and reconcile row counts and totals after joins; preaggregate where necessary to prevent multiplying amounts.
 

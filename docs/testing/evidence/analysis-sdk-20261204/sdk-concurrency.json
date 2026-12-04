@@ -1,0 +1,105 @@
+{
+  "scope": "Independent SDK containers, synthetic inputs",
+  "image": "chatchat-python-runtime:analysis-sdk-20261204-q6olwp-locked",
+  "concurrency": 16,
+  "wallMs": 8266,
+  "passed": 16,
+  "results": [
+    {
+      "worker": 1,
+      "exitCode": 0,
+      "durationMs": 7562,
+      "output": "...                                                                      [100%]\n3 passed in 4.01s"
+    },
+    {
+      "worker": 2,
+      "exitCode": 0,
+      "durationMs": 8146,
+      "output": "...                                                                      [100%]\n3 passed in 4.35s"
+    },
+    {
+      "worker": 3,
+      "exitCode": 0,
+      "durationMs": 8241,
+      "output": "...                                                                      [100%]\n3 passed in 4.98s"
+    },
+    {
+      "worker": 4,
+      "exitCode": 0,
+      "durationMs": 6056,
+      "output": "...                                                                      [100%]\n3 passed in 2.85s"
+    },
+    {
+      "worker": 5,
+      "exitCode": 0,
+      "durationMs": 8113,
+      "output": "...                                                                      [100%]\n3 passed in 5.36s"
+    },
+    {
+      "worker": 6,
+      "exitCode": 0,
+      "durationMs": 6030,
+      "output": "...                                                                      [100%]\n3 passed in 2.86s"
+    },
+    {
+      "worker": 7,
+      "exitCode": 0,
+      "durationMs": 5639,
+      "output": "...                                                                      [100%]\n3 passed in 2.85s"
+    },
+    {
+      "worker": 8,
+      "exitCode": 0,
+      "durationMs": 7526,
+      "output": "...                                                                      [100%]\n3 passed in 4.01s"
+    },
+    {
+      "worker": 9,
+      "exitCode": 0,
+      "durationMs": 7902,
+      "output": "...                                                                      [100%]\n3 passed in 5.05s"
+    },
+    {
+      "worker": 10,
+      "exitCode": 0,
+      "durationMs": 6687,
+      "output": "...                                                                      [100%]\n3 passed in 3.88s"
+    },
+    {
+      "worker": 11,
+      "exitCode": 0,
+      "durationMs": 7521,
+      "output": "...                                                                      [100%]\n3 passed in 3.10s"
+    },
+    {
+      "worker": 12,
+      "exitCode": 0,
+      "durationMs": 5147,
+      "output": "...                                                                      [100%]\n3 passed in 2.65s"
+    },
+    {
+      "worker": 13,
+      "exitCode": 0,
+      "durationMs": 6891,
+      "output": "...                                                                      [100%]\n3 passed in 3.89s"
+    },
+    {
+      "worker": 14,
+      "exitCode": 0,
+      "durationMs": 6750,
+      "output": "...                                                                      [100%]\n3 passed in 2.79s"
+    },
+    {
+      "worker": 15,
+      "exitCode": 0,
+      "durationMs": 7966,
+      "output": "...                                                                      [100%]\n3 passed in 4.15s"
+    },
+    {
+      "worker": 16,
+      "exitCode": 0,
+      "durationMs": 6431,
+      "output": "...                                                                      [100%]\n3 passed in 3.70s"
+    }
+  ]
+}

@@ -59,6 +59,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -741,7 +742,7 @@ public class EnterpriseAdminService implements ApplicationRunner {
      */
     @Transactional
     public RoleAuthorizationView saveRoleAuthorization(String roleId, RoleAuthorizationRequest request) {
-        SysRole role = roleRepository.findById(requireText(roleId, "roleId"))
+        SysRole role = roleRepository.findByIdForUpdate(requireText(roleId, "roleId"))
             .orElseThrow(() -> new IllegalArgumentException("role not found"));
         String tenantId = role.getTenantId();
         List<SysUser> assignedUsers = validateUsersForTenant(
@@ -749,29 +750,10 @@ public class EnterpriseAdminService implements ApplicationRunner {
             request == null ? null : request.userIds()
         );
 
-        rolePermissionRepository.deleteByRoleId(role.getId());
-        rolePermissionRepository.flush();
         List<String> permissionIds = request == null || request.permissionIds() == null
             ? List.of()
             : request.permissionIds();
-        Set<String> normalizedPermissionIds = normalizePermissionIds(permissionIds);
-        // Entering an application requires its own account/menu/workspace directory APIs,
-        // not unrelated feature, management or resource privileges.
-        boolean workspaceAccess = permissionRepository.findAllById(normalizedPermissionIds).stream()
-            .anyMatch(permission -> "capability:data-science".equals(permission.getPermissionCode())
-                || permission.getPermissionCode().matches("workspace:(?!api:)[^:]+:access"));
-        if (workspaceAccess) permissionRepository.findAllByOrderBySortOrderAscPermissionNameAsc().stream()
-            .filter(permission -> "enabled".equalsIgnoreCase(permission.getStatus()))
-            .filter(permission -> Set.of("workspace:api:access", "account:self:read", "account:menus:read").contains(permission.getPermissionCode()))
-            .map(SysPermission::getId).forEach(normalizedPermissionIds::add);
-        normalizedPermissionIds.stream()
-            .forEach(permissionId -> {
-                SysRolePermission rolePermission = new SysRolePermission();
-                rolePermission.setTenantId(tenantId);
-                rolePermission.setRoleId(role.getId());
-                rolePermission.setPermissionId(permissionId);
-                rolePermissionRepository.save(rolePermission);
-            });
+        Set<String> normalizedPermissionIds = replaceRolePermissions(role, permissionIds);
 
         roleOrgScopeRepository.deleteByRoleId(role.getId());
         List<RoleOrgScopeInput> orgScopes = request == null || request.orgScopes() == null
@@ -823,6 +805,54 @@ public class EnterpriseAdminService implements ApplicationRunner {
                 + ", scopes=" + orgScopes.size()
                 + ", agents=" + agentIds.size());
         return getRoleAuthorization(role.getId());
+    }
+
+    @Transactional
+    public RoleAuthorizationView changeRolePermissions(String roleId, RolePermissionChanges changes) {
+        if (changes == null) throw new IllegalArgumentException("Permission changes are required");
+        SysRole role = roleRepository.findByIdForUpdate(requireText(roleId, "roleId"))
+            .orElseThrow(() -> new IllegalArgumentException("role not found"));
+        Set<String> added = normalizePermissionIds(changes.added() == null ? List.of() : changes.added());
+        Set<String> removed = normalizePermissionIds(changes.removed() == null ? List.of() : changes.removed());
+        if (!Collections.disjoint(added, removed)) {
+            throw new IllegalArgumentException("A permission cannot be added and removed together");
+        }
+        var ids = rolePermissionRepository.findByRoleId(role.getId()).stream()
+            .map(SysRolePermission::getPermissionId)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+        boolean modified = ids.removeAll(removed);
+        modified |= ids.addAll(added);
+        if (modified) {
+            var saved = replaceRolePermissions(role, List.copyOf(ids));
+            audit(role.getTenantId(), null, "system", "role", "authorize", "sys_role", role.getId(),
+                "permissions=" + saved.size());
+        }
+        return getRoleAuthorization(role.getId());
+    }
+
+    private Set<String> replaceRolePermissions(SysRole role, List<String> permissionIds) {
+        rolePermissionRepository.deleteByRoleId(role.getId());
+        rolePermissionRepository.flush();
+        Set<String> normalizedPermissionIds = normalizePermissionIds(permissionIds);
+        // Entering an application requires its own account/menu/workspace directory APIs,
+        // not unrelated feature, management or resource privileges.
+        boolean workspaceAccess = permissionRepository.findAllById(normalizedPermissionIds).stream()
+            .anyMatch(permission -> "capability:data-science".equals(permission.getPermissionCode())
+                || permission.getPermissionCode().matches("workspace:(?!api:)[^:]+:access"));
+        if (workspaceAccess) permissionRepository.findAllByOrderBySortOrderAscPermissionNameAsc().stream()
+            .filter(permission -> "enabled".equalsIgnoreCase(permission.getStatus()))
+            .filter(permission -> Set.of("workspace:api:access", "account:self:read", "account:menus:read").contains(permission.getPermissionCode()))
+            .map(SysPermission::getId).forEach(normalizedPermissionIds::add);
+        normalizedPermissionIds.stream()
+            .forEach(permissionId -> {
+                SysRolePermission rolePermission = new SysRolePermission();
+                rolePermission.setTenantId(role.getTenantId());
+                rolePermission.setRoleId(role.getId());
+                rolePermission.setPermissionId(permissionId);
+                rolePermissionRepository.save(rolePermission);
+            });
+
+        return normalizedPermissionIds;
     }
 
     private List<SysRole> validateRolesForTenant(String tenantId, List<String> roleIds) {
@@ -2508,6 +2538,8 @@ public class EnterpriseAdminService implements ApplicationRunner {
         List<String> agentIds
     ) {
     }
+
+    public record RolePermissionChanges(List<String> added, List<String> removed) {}
 
     public record RoleOrgScopeInput(String scopeType, String orgId) {
     }

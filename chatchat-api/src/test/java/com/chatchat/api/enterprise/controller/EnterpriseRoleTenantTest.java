@@ -17,6 +17,7 @@ class EnterpriseRoleTenantTest {
   var foreign=new SysRole();foreign.setId("foreign");foreign.setTenantId("tenant-b");when(admin.getRoleAuthorization("foreign")).thenReturn(new EnterpriseAdminService.RoleAuthorizationView(foreign,List.of(),List.of(),List.of(),List.of()));
   assertThatThrownBy(()->controller.getRoleAuthorization("foreign",request)).isInstanceOf(SecurityException.class);
   assertThatThrownBy(()->controller.saveRoleAuthorization("foreign",null,request)).isInstanceOf(SecurityException.class);verify(admin,never()).saveRoleAuthorization(anyString(),any());
+  assertThatThrownBy(()->controller.changeRolePermissions("foreign",null,request)).isInstanceOf(SecurityException.class);verify(admin,never()).changeRolePermissions(anyString(),any());
  }
  @Test void defaultRoleListUsesAuthenticatedTenantAndRoleTenantCannotBeMoved(){
   var admin=mock(EnterpriseAdminService.class);var roles=mock(SysRoleRepository.class);var controller=mock(EnterpriseAdminController.class,CALLS_REAL_METHODS);ReflectionTestUtils.setField(controller,"adminService",admin);ReflectionTestUtils.setField(controller,"roleRepository",roles);

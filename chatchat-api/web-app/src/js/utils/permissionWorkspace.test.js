@@ -6,7 +6,7 @@ import {
   roleResourceState,
   activeGrant,
   grantStatus,
-  mergePermissionSelection,
+  permissionSelectionChanges,
 } from "./permissionWorkspace.js";
 import { parseWorkspaceRoute } from "./workspaceContext.js";
 describe("unified permission workspace projections", () => {
@@ -121,19 +121,9 @@ describe("unified permission workspace projections", () => {
     };
     expect(roleResourceState(resource, catalog, "role").rules).toEqual([]);
   });
-  it("preserves concurrent permission additions, members, organization scopes and service bindings", () => {
-    const latest = {
-      permissionIds: ["old", "concurrent"],
-      userIds: ["user"],
-      agentIds: ["local-service"],
-      orgScopes: [{ id: "scope", scopeType: "org_and_children", orgId: "org" }],
-    };
-    const merged = mergePermissionSelection(latest, ["old"], ["new"]);
-    expect(merged).toEqual({
-      ...latest,
-      permissionIds: ["concurrent", "new"],
-      orgScopes: [{ scopeType: "org_and_children", orgId: "org" }],
-    });
+  it("sends only explicitly added or removed permissions", () => {
+    expect(permissionSelectionChanges(["old", "kept"], ["new", "kept"]))
+      .toEqual({ added: ["new"], removed: ["old"] });
   });
   it("presents existing tool and resource policy layers together without duplicating the registered tool", () => {
     const catalog = {

@@ -1811,6 +1811,13 @@ export function saveRoleAuthorization(roleId, payload) {
   });
 }
 
+export function changeRolePermissions(roleId, { added = [], removed = [] }) {
+  return apiRequest(`/enterprise/roles/${encodeURIComponent(roleId)}/authorization`, {
+    method: "POST",
+    body: JSON.stringify({ added, removed }),
+  });
+}
+
 export function syncEnterpriseOrgs(tenantId = "") {
   const params = new URLSearchParams();
   if (tenantId) {

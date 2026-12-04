@@ -12,6 +12,7 @@ vi.mock("../services/api.js", () => ({
   fetchOrgs: vi.fn(),
   fetchRoleAuthorization: vi.fn(),
   saveRoleAuthorization: vi.fn(),
+  changeRolePermissions: vi.fn(),
   createRole: vi.fn(),
   updateRole: vi.fn(),
   deleteRole: vi.fn(),
@@ -219,38 +220,38 @@ describe("permission console", () => {
     wrapper.unmount();
   });
   it("saves permission deltas without dropping hidden grants or unrelated concurrent bindings", async () => {
+    const data = catalog();
+    data.roleAuthorizations[0].orgScopes = [{scopeType: "org_and_children", orgId: null}];
+    api.apiRequest.mockResolvedValue(data);
     const wrapper = mount(PermissionConsoleView);
     await flushPromises();
     await wrapper.find('[aria-label="授权 权限管理"]').setValue(false);
-    api.fetchRoleAuthorization.mockResolvedValue({
-      ...catalog().roleAuthorizations[0],
-      permissionIds: ["p1", "hidden", "concurrent"],
+    api.changeRolePermissions.mockResolvedValue({
+      ...data.roleAuthorizations[0],
+      permissionIds: ["hidden", "concurrent"],
     });
     await wrapper
       .findAll("button")
       .find((b) => b.text() === "保存权限变更")
       .trigger("click");
     await flushPromises();
-    expect(api.saveRoleAuthorization).not.toHaveBeenCalled();
+    expect(api.changeRolePermissions).not.toHaveBeenCalled();
     expect(document.querySelector('.app-confirm-dialog').textContent).toContain('确认撤销');
     document.querySelector('.app-confirm-dialog .app-confirm-submit').click();
     await flushPromises();
-    expect(api.saveRoleAuthorization).toHaveBeenCalledWith(
+    expect(api.changeRolePermissions).toHaveBeenCalledWith(
       "role",
-      expect.objectContaining({
-        permissionIds: ["hidden", "concurrent"],
-        userIds: ["user"],
-        agentIds: ["local-service"],
-        orgScopes: [{ scopeType: "org_and_children", orgId: "org" }],
-      })
+      { added: [], removed: ["p1"] }
     );
+    expect(api.fetchRoleAuthorization).not.toHaveBeenCalled();
+    expect(api.saveRoleAuthorization).not.toHaveBeenCalled();
     wrapper.unmount();
   });
   it("keeps failed edits available for retry and reports the failure", async () => {
     const wrapper = mount(PermissionConsoleView);
     await flushPromises();
     await wrapper.find('[aria-label="授权 权限管理"]').setValue(false);
-    api.fetchRoleAuthorization.mockRejectedValue(new Error("授权保存失败"));
+    api.changeRolePermissions.mockRejectedValue(new Error("授权保存失败"));
     await wrapper
       .findAll("button")
       .find((b) => b.text() === "保存权限变更")

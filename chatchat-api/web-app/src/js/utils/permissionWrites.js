@@ -1,16 +1,11 @@
-import { apiRequest, fetchRoleAuthorization, saveRoleAuthorization } from "../../services/api.js";
+import { apiRequest, changeRolePermissions } from "../../services/api.js";
 import { resourceRules } from "./permissionWorkspace.js";
 // UI commands only: all validation, persistence and execution decisions remain in the unified backend.
 export async function saveResourceAuthorization(resource, catalog, form) {
   const rules = resourceRules(resource, catalog),
     targetId = form.targetId;
   if (resource.backend === "permission") {
-    const auth = await fetchRoleAuthorization(targetId);
-    return saveRoleAuthorization(targetId, {
-      ...auth,
-      permissionIds: [...new Set([...auth.permissionIds, resource.id])],
-      orgScopes: auth.orgScopes.map(({ scopeType, orgId }) => ({ scopeType, orgId })),
-    });
+    return changeRolePermissions(targetId, { added: [resource.id] });
   }
   if (resource.backend === "tool") {
     const existing = rules.find(

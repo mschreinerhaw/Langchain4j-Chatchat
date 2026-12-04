@@ -15,6 +15,7 @@ import {
   fetchOrgs,
   fetchRoleAuthorization,
   saveRoleAuthorization,
+  changeRolePermissions,
   createRole,
   updateRole,
   deleteRole,
@@ -24,7 +25,7 @@ import {
   resourceGroups,
   resourceCatalog,
   roleResourceState,
-  mergePermissionSelection,
+  permissionSelectionChanges,
 } from "../utils/permissionWorkspace.js";
 import "../../styles/pages/permission-workspace.css";
 import "../../styles/pages/permission-resource-catalog.css";
@@ -336,21 +337,18 @@ export default {
       }
     }
     async function savePermissions() {
-      const removed = originalPermissions.value.some((id) => !permissionDraft.value.includes(id));
-      if (removed && !await confirmAction("确认撤销已取消勾选的权限？保存后将影响角色成员的操作。", {title:'撤销角色权限',confirmLabel:'确认撤销',tone:'danger'}))
+      const target = roleId.value;
+      const changes = permissionSelectionChanges(originalPermissions.value, permissionDraft.value);
+      if (changes.removed.length && !await confirmAction("确认撤销已取消勾选的权限？保存后将影响角色成员的操作。", {title:'撤销角色权限',confirmLabel:'确认撤销',tone:'danger'}))
         return;
       busy.value = true;
       failed.value = false;
       try {
-        const latest = await fetchRoleAuthorization(roleId.value);
-        const merged = mergePermissionSelection(
-          latest,
-          originalPermissions.value,
-          permissionDraft.value
-        );
-        await saveRoleAuthorization(roleId.value, merged);
-        originalPermissions.value = [...merged.permissionIds];
-        permissionDraft.value = [...merged.permissionIds];
+        const saved = await changeRolePermissions(target, changes);
+        if (roleId.value === target) {
+          originalPermissions.value = [...saved.permissionIds];
+          permissionDraft.value = [...saved.permissionIds];
+        }
         await loadCatalog();
         notice.value = "角色权限已保存，并已记录审计";
       } catch (e) {
@@ -379,7 +377,7 @@ export default {
       memberDraft.value = [...(auth?.userIds || [])];
       serviceDraft.value = [...(auth?.agentIds || [])];
       scopeDraft.value = (auth?.orgScopes || []).map(({ scopeType, orgId }) => ({
-        scopeType,
+        scopeType: String(scopeType || "org_and_children").toLowerCase(),
         orgId,
       }));
       formError.value = "";
@@ -388,6 +386,10 @@ export default {
       if (!busy.value) roleForm.value = null;
     }
     async function saveRole() {
+      if (canAuthorizeRoles && scopeDraft.value.some(scope => scope.scopeType !== "all" && !scope.orgId?.trim())) {
+        formError.value = "请为组织范围选择组织，或移除未填写的范围。";
+        return;
+      }
       busy.value = true;
       formError.value = "";
       try {

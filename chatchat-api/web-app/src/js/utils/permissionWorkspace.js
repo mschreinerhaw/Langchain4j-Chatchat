@@ -246,15 +246,9 @@ export function roleResourceState(resource, catalog, roleId) {
           : "未直接授权",
   };
 }
-// Preserve concurrent changes and all unrelated role memberships/scopes/service bindings.
-export function mergePermissionSelection(latest, original, selected) {
-  const removed = original.filter((id) => !selected.includes(id));
-  const added = selected.filter((id) => !original.includes(id));
+export function permissionSelectionChanges(original, selected) {
   return {
-    ...latest,
-    permissionIds: [
-      ...new Set([...latest.permissionIds.filter((id) => !removed.includes(id)), ...added]),
-    ],
-    orgScopes: (latest.orgScopes || []).map(({ scopeType, orgId }) => ({ scopeType, orgId })),
+    added: selected.filter((id) => !original.includes(id)),
+    removed: original.filter((id) => !selected.includes(id)),
   };
 }

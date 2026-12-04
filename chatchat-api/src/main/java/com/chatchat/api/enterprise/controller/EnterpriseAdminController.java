@@ -319,7 +319,21 @@ public class EnterpriseAdminController {
         HttpServletRequest servletRequest
     ) {
         requireRoleTenant(servletRequest,adminService.getRoleAuthorization(id).role().getTenantId());
-        var saved=adminService.saveRoleAuthorization(id, request);
+        return recordRoleAuthorizationChange(id, adminService.saveRoleAuthorization(id, request), servletRequest);
+    }
+
+    @PostMapping("/roles/{id}/authorization")
+    @org.springframework.transaction.annotation.Transactional
+    public ApiResponse<EnterpriseAdminService.RoleAuthorizationView> changeRolePermissions(
+            @PathVariable("id") String id, @RequestBody EnterpriseAdminService.RolePermissionChanges changes,
+            HttpServletRequest request) {
+        requireRoleTenant(request, adminService.getRoleAuthorization(id).role().getTenantId());
+        return recordRoleAuthorizationChange(id, adminService.changeRolePermissions(id, changes), request);
+    }
+
+    private ApiResponse<EnterpriseAdminService.RoleAuthorizationView> recordRoleAuthorizationChange(
+        String id, EnterpriseAdminService.RoleAuthorizationView saved, HttpServletRequest servletRequest
+    ) {
         var log=new SysAuditLog();log.setTenantId(saved.role().getTenantId());
         log.setActorId(requestAttribute(servletRequest,ApiAuthenticationFilter.CURRENT_USER_ID));
         log.setModuleName("permission-center");log.setActionName("role-authorization");

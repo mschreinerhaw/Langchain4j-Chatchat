@@ -3,7 +3,7 @@ import { useAppConfirmation } from "../utils/useAppConfirmation.js";
 import { saveResourceAuthorization } from "../utils/permissionWrites.js";
 import { useTransientNotice } from "../utils/useTransientNotice.js";
 import { computed, ref, watch } from "vue";
-import { apiRequest, fetchRoleAuthorization, saveRoleAuthorization } from "../../services/api.js";
+import { apiRequest, changeRolePermissions } from "../../services/api.js";
 import { activeGrant, grantStatus, resourceRules, resourceGroups } from "../utils/permissionWorkspace.js";
 export default {
   name: "PermissionResourceEditor",
@@ -125,12 +125,7 @@ export default {
         return;
       await perform(async () => {
         if (rule.backend === "permission") {
-          const auth = await fetchRoleAuthorization(rule.targetId);
-          await saveRoleAuthorization(rule.targetId, {
-            ...auth,
-            permissionIds: auth.permissionIds.filter((id) => id !== props.resource.id),
-            orgScopes: auth.orgScopes.map(({ scopeType, orgId }) => ({ scopeType, orgId })),
-          });
+          await changeRolePermissions(rule.targetId, { removed: [props.resource.id] });
         } else
           await apiRequest(
             (rule.backend === "tool"

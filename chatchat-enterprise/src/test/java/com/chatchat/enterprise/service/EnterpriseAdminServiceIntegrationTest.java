@@ -19,6 +19,8 @@ import com.chatchat.enterprise.entity.identity.SysRole;
 import com.chatchat.enterprise.entity.identity.SysTenant;
 import com.chatchat.enterprise.entity.identity.SysUser;
 import com.chatchat.enterprise.repository.identity.SysTenantRepository;
+import com.chatchat.enterprise.repository.identity.SysRoleOrgScopeRepository;
+import com.chatchat.enterprise.entity.identity.SysRoleOrgScope;
 import com.chatchat.enterprise.repository.security.ResourceGrantRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,11 +63,42 @@ class EnterpriseAdminServiceIntegrationTest {
     private SysUserRepository userRepository;
 
     @Autowired
+    private SysRoleOrgScopeRepository roleOrgScopes;
+
+    @Autowired
     private ExternalUserRepository externalUserRepository;
 
     @BeforeEach
     void initializeEnterpriseDomain() {
         service.run(null);
+    }
+
+    @Test
+    void permissionChangesKeepLegacyOrganizationScopesAndOtherRoleBindings() {
+        var tenant = service.saveTenant(tenant("permission-delta"));
+        var role = service.saveRole(role(tenant.getId(), "PERMISSION-DELTA"));
+        var member = service.saveUser(user(tenant.getId(), null, "permission-delta-member"), List.of());
+        var permissions = service.listPermissions().stream().filter(p -> p.getPermissionCode().startsWith("system:"))
+            .limit(3).map(SysPermission::getId).toList();
+        service.saveRoleAuthorization(role.getId(), new EnterpriseAdminService.RoleAuthorizationRequest(
+            permissions.subList(0, 2), List.of(), List.of(member.id()), List.of("existing-agent")));
+        var legacy = new SysRoleOrgScope();
+        legacy.setTenantId(tenant.getId());
+        legacy.setRoleId(role.getId());
+        legacy.setScopeType("org_and_children");
+        roleOrgScopes.saveAndFlush(legacy);
+
+        var delta = new EnterpriseAdminService.RolePermissionChanges(List.of(permissions.get(2)), List.of(permissions.get(0)));
+        var saved = service.changeRolePermissions(role.getId(), delta);
+        assertThat(saved.permissionIds()).containsExactlyInAnyOrder(permissions.get(1), permissions.get(2));
+        assertThat(saved.userIds()).containsExactly(member.id());
+        assertThat(saved.agentIds()).containsExactly("existing-agent");
+        assertThat(saved.orgScopes()).singleElement().satisfies(scope -> {
+            assertThat(scope.getId()).isEqualTo(legacy.getId());
+            assertThat(scope.getOrgId()).isNull();
+        });
+        assertThat(service.changeRolePermissions(role.getId(), delta).permissionIds())
+            .containsExactlyInAnyOrder(permissions.get(1), permissions.get(2));
     }
 
     @Test

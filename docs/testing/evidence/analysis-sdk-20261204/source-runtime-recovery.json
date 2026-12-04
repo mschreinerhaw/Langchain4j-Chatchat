@@ -1,0 +1,107 @@
+[
+  {
+    "name": "runtime-os-app-stage-api-1",
+    "image": "runtime-os-api:analysis-sdk-source-20261204",
+    "imageId": "sha256:3dfc5d4ea8a156ac9bf49723d45daf90170536f9c9a058acfd65446add97f050",
+    "running": true,
+    "health": null
+  },
+  {
+    "name": "runtime-os-app-stage-mcp-1",
+    "image": "runtime-os-mcp:analysis-sdk-source-20261204",
+    "imageId": "sha256:27ac58aa55c79551e519f3999ec25baf0daee70f04251f1c39c55f1e6af87368",
+    "running": true,
+    "health": null
+  },
+  {
+    "name": "runtime-os-app-stage-news-1",
+    "image": "runtime-os-news:analysis-sdk-source-20261204",
+    "imageId": "sha256:1c529a12a508ca2b52bac5385e1684d8385ec834a11d3c87cfcad34fb8e7de7e",
+    "running": true,
+    "health": null
+  },
+  {
+    "name": "runtime-os-source-production-gateway-1",
+    "image": "nginx:1.28-alpine",
+    "imageId": "sha256:dc73b49f5124cf2ee538dfbdfbd121f0b4ccdcb20fea30f3a81bd477c02e2bb5",
+    "running": true,
+    "health": null
+  },
+  {
+    "name": "runtime-coding-integrated-node",
+    "image": "runtime-os-native-worker:analysis-sdk-source-20261204",
+    "imageId": "sha256:06e2831bef1af2c55a2b38967100e7f27164b31e29a698c035e1b79c55c359e9",
+    "running": true,
+    "health": "healthy"
+  },
+  {
+    "name": "runtime-coding-integrated-executor",
+    "image": "runtime-os-native-worker:analysis-sdk-source-20261204",
+    "imageId": "sha256:06e2831bef1af2c55a2b38967100e7f27164b31e29a698c035e1b79c55c359e9",
+    "running": true,
+    "health": null
+  },
+  {
+    "name": "runtime-os-source-production-native-recovery-1",
+    "image": "runtime-os-native-worker:analysis-sdk-source-20261204",
+    "imageId": "sha256:06e2831bef1af2c55a2b38967100e7f27164b31e29a698c035e1b79c55c359e9",
+    "running": true,
+    "health": null
+  },
+  {
+    "name": "runtime-os-source-production-native-daemon-1",
+    "image": "runtime-os-native-daemon:source-recovery-20261204",
+    "imageId": "sha256:49954a9a6d3d6b5b178c44cce8c40d578a293c5b8b0ff0f1b454c60dd2d9a0b9",
+    "running": true,
+    "health": "healthy"
+  },
+  {
+    "name": "runtime-os-source-production-frontend-resource-hub-1",
+    "image": "runtime-os-frontend:analysis-sdk-source-node-20261204",
+    "imageId": "sha256:26ac368b651ced49ea84ba38990afdce7d50ed6d247388ceb1090246feb7fa81",
+    "running": true,
+    "health": "healthy"
+  },
+  {
+    "name": "runtime-os-source-production-frontend-preview-worker-1",
+    "image": "runtime-os-frontend:analysis-sdk-source-chromium-cache-20261204",
+    "imageId": "sha256:3a7f1ac3360d0e67da90dfcd13932c8b08db3bb3476bd9a486f6096e7078cb5e",
+    "running": true,
+    "health": "healthy"
+  },
+  {
+    "name": "runtime-os-source-production-redis-1",
+    "image": "redis:7.4-alpine",
+    "imageId": "sha256:bb8953020f6597e47d5d699a9910a25d77a69608dbd58e0f722940598ed85fc0",
+    "running": true,
+    "health": "healthy"
+  },
+  {
+    "name": "postgresql18",
+    "image": "postgres:18",
+    "imageId": "sha256:662db3da228c2ea2649b3ae04db4b4479e85fea5979f6a917a7f6d5cb1e7ec39",
+    "running": true,
+    "health": "healthy"
+  },
+  {
+    "name": "silo",
+    "image": "pgsty/silo:latest",
+    "imageId": "sha256:be37cae6c0545e6d3910e5b5578df376b9069c7f9cfe05d521cd91cabfa6cc38",
+    "running": true,
+    "health": null
+  },
+  {
+    "name": "opensearch-node",
+    "image": "opensearchproject/opensearch:2.19.1",
+    "imageId": "sha256:731779f1c50424e38335b0af191058642a4964a2b2c62175ebcc8d5734fee13a",
+    "running": true,
+    "health": null
+  },
+  {
+    "name": "runtime-os-source-production-temporal-1",
+    "image": "temporalio/server:1.29.7",
+    "imageId": "sha256:1552391639f89ef91dc335ea10b74be712b6d4e461cbe0f84eff9d5f11cbe8b3",
+    "running": true,
+    "health": "healthy"
+  }
+]

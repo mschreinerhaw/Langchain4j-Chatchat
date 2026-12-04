@@ -21,4 +21,18 @@
 
 服务器 Maven 源码编译的 17 个模块全部成功。首次源文件打包漏掉了名为 `target` 的 Java 路由源码包，补齐后重新编译成功。该验证编译任务跳过了前端打包和全量测试。
 
-现场的 `18100` 仍拒绝连接。安装脚本因缺少原 Native Worker 镜像停止，API 和 MCP 的配置镜像也无法在现有仓库拉取。当前 PostgreSQL 镜像 ID 与安装记录不一致，OpenSearch 就绪探针仍未通过。应用登录、四轮真实 Cline 复用、真实业务场景、16 路 Agent 并发，以及改造前后 Token、模型调用次数和任务耗时仍待验证。
+首次恢复时，现场的 `18100` 拒绝连接。安装脚本因缺少原 Native Worker 镜像停止，API 和 MCP 的配置镜像也无法在现有仓库拉取。现场 PostgreSQL 镜像 ID 与安装记录不一致，OpenSearch 就绪探针尚未通过。
+
+## 从源码恢复运行
+
+服务器从当前源码重新打包了 API、MCP、News 及两个 Web 前端。原基础 JDK 镜像拉取时 Docker 无法注册层，因此使用服务器 JDK 17.0.5 构建了 JVM 基础镜像。Compose 覆盖文件指定了其 Java 路径。
+
+恢复后的 PostgreSQL 使用 18.6 和现场原数据目录。目录已通过既有符号链接迁移至 `/mnt/disk01`，启动前通过 `pg_controldata` 确认集群已干净关闭。Temporal 返回 `SERVING`，精确镜像的 OpenSearch 通过原有就绪探针。Native daemon 和 Worker 控制端使用当前仓库源码重建。启动初期使用了核对过清单的 Cline Standalone 产物，随后完成固定提交 `cbc7d1419a74464c622117a740fdfe87a5e0a7b2` 的全量源码编译，并在执行器空闲时切换到新 Worker 镜像。
+
+工作站访问 `http://192.168.195.221:18100/index.html` 返回 HTTP 200。管理员登录、身份接口、资产空间及分析程序库列表均通过。MCP 就绪及前端资源服务返回 HTTP 200。部署到受限 daemon 的 Worker 镜像在只读、禁网环境下执行 SDK 0.1.0，DuckDB 定点求和得到合成样本的预期值 `44.50`。
+
+预览 Worker 从资源服务源码和 Debian Chromium 构建。恢复缺失的 seccomp 文件路径时，验证了新路径上的 JSON 策略与发布归档一致。配置可写的 `HOME=/tmp` 后，保留 Chromium sandbox 的 PDF 生成检查通过。现场 15 个常驻服务均已启动。
+
+部署记录及 Compose 覆盖在服务器 `/opt/analysis-sdk-source-20261204.Q6oLwp/source-deploy`。在原 `/opt/ros21/compose.json` 上依次叠加 `source-recovery.override.json` 和 `preview-seccomp.override.yaml` 可使用本次构建。OpenSearch 和 PostgreSQL 原有挂载路径继续使用，Redis、Silo 和 Temporal 保留原有数据。[运行镜像及容器证据](testing/evidence/analysis-sdk-20261204/source-runtime-recovery.json)
+
+自动审批拦截了合成数据的真实 Cline 验收提交。真实模型复用、业务任务、Agent 并发以及改造前后的成本基准仍待验证。

@@ -7,7 +7,7 @@
 | Python Runtime 源码镜像 | `chatchat-python-runtime:analysis-sdk-20261204-q6olwp-locked`，镜像 ID `sha256:e352944ddc87deb473a0d14cf174dd30584b229e007579690d3d4543efb4e08b`。完整运行时依赖使用代理下载并校验 SHA-256，再从本地 wheelhouse 构建。镜像通过依赖和中文字体检查。 |
 | SDK 容器测试 | 3 项通过，覆盖 JSONL、Parquet、CSV、JSON、Arrow IPC、Decimal、数据覆盖状态、完整性核验，以及符合交付目录的确定性 Markdown 和 HTML |
 | 隔离并发 | 16 个独立容器全部通过，每个限制为 1 CPU、256 MB、128 PID，使用非 root、禁网及只读根文件系统。总墙钟时间 8.266 秒 |
-| Java 定向回归 | 14 项通过，覆盖 Native 交接、Studio 复用和按租户及用户隔离的程序索引。程序库测试使用 H2 与模拟资产存储。 |
+| Java 定向回归 | 本地及服务器各 14 项通过，覆盖 Native 交接、Studio 复用、版本回退和租户及用户隔离。服务器使用现场基线发布包作为依赖，重新编译了当前 API 改动。程序库测试使用 H2 与模拟资产存储。 |
 | Cline Skill 与分析工具回归 | 12 项通过，依赖完整 Standalone 的 1 项跳过 |
 | Hamilton | 独立镜像内 3 次执行通过 |
 

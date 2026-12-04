@@ -67,6 +67,8 @@ public interface InterpretationPlanEnhancementPort {
 
     Result enhance(Request request);
 
+    default boolean supportsPlanningInput() { return false; }
+
     default java.util.List<String> selectCatalogTools(KernelDataScope scope, String model, String query,
             JsonNode interpretation, java.util.List<java.util.Map<String, Object>> candidates,
             java.util.List<java.util.Map<String, Object>> workflow,

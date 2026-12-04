@@ -35,6 +35,12 @@ public class UserAssetController {
         return ApiResponse.success(assets.upload(owner,file.getOriginalFilename(),data));
     }
     @GetMapping("/{id}") public ApiResponse<?> info(HttpServletRequest request,@PathVariable("id") String id){return ApiResponse.success(assets.get(owner(request),id));}
+    @GetMapping("/{id}/rows")
+    public ResponseEntity<?> rows(HttpServletRequest request, @PathVariable("id") String id,
+            @RequestParam(defaultValue="0") long cursor, @RequestParam(defaultValue="10") int limit) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(ApiResponse.success(assets.readJsonlPage(owner(request), id, cursor, limit)));
+    }
     @GetMapping("/{id}/content") public ResponseEntity<byte[]> download(HttpServletRequest request,@PathVariable("id") String id){
         var owner=owner(request);var file=assets.get(owner,id);
         if(file.hasHtmlContent())

@@ -80,6 +80,32 @@ class AgentPlannerDataRequestsTest {
     }
 
     @Test
+    void appliesThePersistedBusinessResponseWithoutRegeneratingInterpretation() {
+        var port = mock(InterpretationPlanEnhancementPort.class);
+        when(port.limits()).thenCallRealMethod();
+        when(port.supportsPlanningInput()).thenReturn(true);
+        planner.setPlanEnhancement(port);
+        var stored = new AgentStageReview.PlanningInput("""
+            {"user_intent":"Explain the findings","required_data":[],
+             "interaction":{"schemaVersion":"1.0","type":"TEXT_INPUT","title":"Which time range?"}}
+            """, "native-task", null, "Previous business day");
+        var session = mock(AgentStageReview.Session.class);
+        when(session.supportsPlanningInput()).thenReturn(true);
+        when(session.planningInput()).thenReturn(stored);
+        var scope = new com.chatchat.common.kernel.KernelDataScope("tenant", "user", "request", null, "run", null, Map.of());
+        var request = new AgentPlanningRequest(new NativePlanningBudget(new java.util.LinkedHashMap<>(), 0, 0),
+            "Explain the findings", "", List.of(), List.of(), List.of(), List.of(), List.of(),
+            false, false, null, null, Map.of("taskType", "QA"),
+            new AgentPlanningRequest.PlanEnhancementContext(scope, "model", () -> 60_000, () -> false));
+
+        var result = AgentStageReview.withSession(session, () -> planner.plan(request)).decision().executionPlan();
+        assertThat(result).containsEntry("plannerEnhancementStatus", "PLAN_ACCEPTED");
+        assertThat(result.get("plannerEnhancementUserIntent").toString()).contains("Previous business day");
+        verify(session).applyPlanningInput();
+        verify(port, org.mockito.Mockito.never()).enhance(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     void newInterpretationContractAllowsNarrativeOnlyAndRejectsToolCalls() {
         var frozen = new ObjectMapper().createObjectNode().put("contractVersion", "interpretation-plan-enhancement.v4");
         String explanation = """

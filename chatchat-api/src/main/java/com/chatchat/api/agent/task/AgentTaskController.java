@@ -443,6 +443,23 @@ public class AgentTaskController {
     public record StageDecision(String attemptId, com.chatchat.agents.runtime.stage.AgentStageReview.Stage stage,
                                 String choice, String correctedQuestion) {}
 
+    @PostMapping("/{taskId}/interactions/{interactionId}/response")
+    @Operation(summary = "Answer a pending planning interaction")
+    public ApiResponse<AgentTaskResponse> answerInteraction(@RequestParam("tenantId") String tenantId,
+            @PathVariable("taskId") String taskId, @PathVariable("interactionId") String interactionId,
+            @RequestBody InteractionResponseBody response, HttpServletRequest request) {
+        try {
+            if (response == null) throw new IllegalArgumentException("A planning interaction response is required");
+            return ApiResponse.success(taskService.answerPlanningInput(scopedTenantId(request, tenantId),
+                currentUserId(request), taskId, response.attemptId(), interactionId,
+                response.revision(), response.requestId(), response.value()));
+        } catch (IllegalArgumentException | IllegalStateException failure) {
+            return ApiResponse.badRequest(failure.getMessage());
+        }
+    }
+
+    public record InteractionResponseBody(String attemptId, int revision, String requestId, String value) {}
+
     @PostMapping("/runtime/tasks/{taskId}/confirm")
     @Operation(summary = "Confirm one waiting Runtime task")
     public ApiResponse<AgentTaskResponse> confirm(@RequestParam("tenantId") String tenantId,

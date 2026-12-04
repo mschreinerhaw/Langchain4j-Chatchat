@@ -17,6 +17,10 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 @ConditionalOnProperty(prefix="chatchat.assets", name="enabled", havingValue="true")
 public class UserAssetService {
+    private static final com.fasterxml.jackson.databind.ObjectReader JSONL_READER =
+        new com.fasterxml.jackson.databind.ObjectMapper().readerFor(Object.class)
+            .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.chatchat.api.runtime.coding.knowledge.KnowledgeDisclosureGuard> knowledgeGuards;
     public enum Kind { DOCUMENT, DATASET, CODE, LOG, ARTIFACT, CONTEXT }
@@ -236,12 +240,61 @@ public class UserAssetService {
         if(!"AVAILABLE".equals(row.get("state"))) throw new ResponseStatusException(HttpStatus.CONFLICT,"Asset is not available");
         byte[] data=blobs.get((String)row.get("object_key"),(String)row.get("object_version"),((Number)row.get("size_bytes")).longValue());
         verify(data,(String)row.get("sha256"),((Number)row.get("size_bytes")).longValue());
-        var guard=knowledgeGuards==null?null:knowledgeGuards.getIfAvailable();
-        if(guard!=null && Set.of("ARTIFACT","CONTEXT").contains(row.get("kind"))) {
-            guard.checkRun(owner.tenant(),owner.user(),Objects.toString(row.get("run_id"),""));
-            guard.checkBytes(owner.tenant(),owner.user(),data);
+        if (Set.of("ARTIFACT", "CONTEXT").contains(row.get("kind"))) {
+            checkDisclosure(owner, Objects.toString(row.get("run_id"), ""), data);
         }
         return data;
+    }
+
+    public record JsonlPage(com.chatchat.agents.runtime.stage.StageQueryResult table, Long nextCursor) {}
+
+    public JsonlPage readJsonlPage(Owner owner, String id, long cursor, int limit) {
+        var row = requireRow(owner, id);
+        String title = (String) row.get("file_name");
+        long size = ((Number) row.get("size_bytes")).longValue();
+        if (!"AVAILABLE".equals(row.get("state")) || !title.toLowerCase(java.util.Locale.ROOT).endsWith(".jsonl")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only available JSONL assets can be paged");
+        }
+        if (cursor < 0 || cursor > size || limit < 1 || limit > 10) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid JSONL cursor or page size");
+        }
+        if (cursor == size) return new JsonlPage(null, null);
+        long start = cursor == 0 ? 0 : cursor - 1;
+        int length = (int) Math.min(size - start, 512 * 1024);
+        byte[] block = blobs.getRange((String) row.get("object_key"), (String) row.get("object_version"), start, length);
+        int begin = cursor == 0 ? 0 : 1;
+        if (begin > 0 && block[0] != '\n') throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cursor is not a row boundary");
+        var records = new java.util.ArrayList<Object>(limit);
+        int consumed = begin;
+        try {
+            for (int end = begin; end < block.length && records.size() < limit; end++) {
+                if (block[end] != '\n' && !(end == block.length - 1 && start + block.length == size)) continue;
+                int lineLength = end - consumed + (block[end] == '\n' ? 0 : 1);
+                if (lineLength > 0) {
+                    Object record = JSONL_READER.readValue(block, consumed, lineLength);
+                    if (!(record instanceof Map<?, ?>)) throw new java.io.IOException("Expected a JSON object per row");
+                    records.add(record);
+                }
+                consumed = end + 1;
+            }
+        } catch (java.io.IOException failure) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Invalid JSONL row", failure);
+        }
+        if (consumed == begin && start + block.length < size) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "A row exceeds the preview byte limit");
+        }
+        checkDisclosure(owner, Objects.toString(row.get("run_id"), ""), java.util.Arrays.copyOfRange(block, begin, consumed));
+        var table = com.chatchat.agents.runtime.stage.StageQueryProjection.projectTablePage(title, records);
+        long next = start + consumed;
+        return new JsonlPage(table, next < size ? next : null);
+    }
+
+    void checkDisclosure(Owner owner, String runId, byte[] data) {
+        var guard = knowledgeGuards == null ? null : knowledgeGuards.getIfAvailable();
+        if (guard != null) {
+            guard.checkRun(owner.tenant(), owner.user(), runId);
+            guard.checkBytes(owner.tenant(), owner.user(), data);
+        }
     }
     /** The worker's trusted contract is the authority; user-wide listing cannot authorize a task input. */
     public byte[] readTask(KernelDataScope scope,String task,String id) {

@@ -53,6 +53,62 @@ class AgentStageReviewServiceTest {
     }
 
     @Test
+    void smartCollaborationPublishesAndRestoresWithoutWaiting() throws Exception {
+        var job = task();
+        var mode = AgentStageReview.CollaborationMode.SMART;
+        var session = reviews.session(job, "claim", mode);
+        var interaction = new ObjectMapper().readTree("""
+            {"schemaVersion":"1.0","type":"INFORMATION","title":"Analysis directions"}
+            """);
+        session.publishInteraction(Stage.PLAN, "interpretation-interaction", interaction);
+        session.publishInteraction(Stage.PLAN, "interpretation-interaction", interaction);
+        assertThat(session.checkpoint(Stage.PLAN, String.class, () -> "plan", text -> text)).isEqualTo("plan");
+        assertThat(reviews.session(job, "claim", mode)
+            .checkpoint(Stage.PLAN, String.class, () -> "discarded", text -> text)).isEqualTo("plan");
+        assertThat(tasks.findById(job.getTaskId()).orElseThrow().getStatus()).isEqualTo("RUNNING");
+        var journal = events.listByTask(job.getTenantId(), job.getSessionId(), job.getTaskId(), 10);
+        assertThat(journal).extracting(AgentEvent::getType).containsExactly("STAGE_OUTPUT", "STAGE_OUTPUT");
+        assertThat(new ObjectMapper().readTree(journal.get(0).getPayload()).path("interaction")).isEqualTo(interaction);
+    }
+
+    @Test
+    void blocksForRequiredInputAndResumesSameAttemptFromPersistedPlan() throws Exception {
+        var job = task();
+        var mode = AgentStageReview.CollaborationMode.SMART;
+        var session = reviews.session(job, "claim", mode);
+        var mapper = new ObjectMapper();
+        var card = mapper.readTree("""
+            {"schemaVersion":"1.0","type":"TEXT_INPUT","title":"Which time range?"}
+            """);
+        var planning = new AgentStageReview.PlanningInput("frozen-plan", "native", "sha", null);
+        assertThatThrownBy(() -> session.requestPlanningInput(card, planning)).isInstanceOf(AgentStageReview.Pending.class);
+        assertThatThrownBy(session::planningInput).isInstanceOf(AgentStageReview.Pending.class);
+        assertThat(tasks.findById(job.getTaskId()).orElseThrow().getStatus()).isEqualTo(AgentStageReview.WAITING);
+        var opened = events.listByTask(job.getTenantId(), job.getSessionId(), job.getTaskId(), 10).get(0);
+        String id = mapper.readTree(opened.getPayload()).path("interaction").path("interactionId").asText();
+        String requestId = "0123456789abcdef0123456789abcdef";
+        assertThatThrownBy(() -> reviews.answerPlanningInput("tenant", "other", job.getTaskId(), job.getAttemptId(),
+            id, 1, requestId, "This month")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> reviews.answerPlanningInput("tenant", "owner", job.getTaskId(), job.getAttemptId(),
+            id, 2, requestId, "This month")).isInstanceOf(IllegalArgumentException.class);
+        var resumed = reviews.answerPlanningInput("tenant", "owner", job.getTaskId(), job.getAttemptId(),
+            id, 1, requestId, "This month");
+        assertThat(resumed.attemptId()).isEqualTo(job.getAttemptId());
+        assertThat(resumed.status()).isEqualTo("PENDING");
+        assertThat(reviews.answerPlanningInput("tenant", "owner", job.getTaskId(), job.getAttemptId(),
+            id, 1, requestId, "This month").attemptId()).isEqualTo(job.getAttemptId());
+        assertThatThrownBy(() -> reviews.answerPlanningInput("tenant", "owner", job.getTaskId(), job.getAttemptId(),
+            id, 1, requestId, "Another value")).isInstanceOf(IllegalArgumentException.class);
+        var restored = reviews.session(job, "claim", mode);
+        assertThat(restored.planningInput()).isEqualTo(new AgentStageReview.PlanningInput("frozen-plan", "native", "sha", "This month"));
+        restored.applyPlanningInput();
+        restored.applyPlanningInput();
+        var journal = events.listByTask(job.getTenantId(), job.getSessionId(), job.getTaskId(), 10);
+        assertThat(journal).hasSize(3);
+        assertThat(journal.get(2).getPayload()).contains("APPLIED");
+    }
+
+    @Test
     void streamsTheDeliveryBodyBeforeItsReviewEvent() throws Exception {
         var job = task();
         String answer = "结果内容\n".repeat(400);

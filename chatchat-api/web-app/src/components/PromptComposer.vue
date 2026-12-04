@@ -97,6 +97,7 @@
         <div v-show="!simpleTools || toolsOpen" class="composer-extra-tools">
         <CodingReasoningSelect toolbar class="composer-option-control" :efforts="reasoningEfforts" :value="selectedReasoning"
           :disabled="loading || inputDisabled" :unavailable-label="reasoningUnavailableLabel" @change="changeReasoning" />
+        <slot name="collaboration-mode" />
         <button
           v-if="!compact"
           type="button"
@@ -177,6 +178,7 @@
       <div v-if="compact || allowFilePicker" class="composer-idea-control">
         <CodingReasoningSelect v-if="compact" toolbar class="composer-option-control" :efforts="reasoningEfforts" :value="selectedReasoning"
           :disabled="loading || inputDisabled" :unavailable-label="reasoningUnavailableLabel" @change="changeReasoning" />
+        <slot v-if="compact" name="collaboration-mode" />
         <ToolbarOptionPicker v-if="compact" class="composer-option-control" label="图形场景"
           :options="chartScenarios" :value="activeChartScenario" :min-width="218" :disabled="loading || inputDisabled"
           hint="用于后续生成的分析。金额和类别比较不按涨跌着色。" @change="changeChartScenario">

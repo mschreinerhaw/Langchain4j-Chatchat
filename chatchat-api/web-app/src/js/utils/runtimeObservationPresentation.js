@@ -12,6 +12,24 @@ function eventMetadata(event){let p=event.payload||{};try{if(typeof p==='string'
 export const BUSINESS_STEPS = ['需求理解', '计划生成', '数据探索', '数据分析', '结果交付'];
 export const REVIEW_STAGES = ['UNDERSTAND', 'PLAN', 'EXPLORE', 'ANALYZE', 'DELIVER'];
 
+const INTERACTION_READERS = {
+  INFORMATION: card => ({
+    type: 'INFORMATION',
+    title: card.title,
+    description: typeof card.description === 'string' ? card.description : '',
+    items: (Array.isArray(card.items) ? card.items : []).slice(0, 12)
+      .filter(item => typeof item?.label === 'string')
+      .map(item => ({label: item.label, description: typeof item.description === 'string' ? item.description : ''})),
+    expectedDeliverables: (Array.isArray(card.expectedDeliverables) ? card.expectedDeliverables : [])
+      .slice(0, 12).filter(item => typeof item === 'string')
+  }),
+  TEXT_INPUT: card => typeof card.interactionId === 'string' && card.revision === 1
+    && ['OPEN', 'RESPONDED', 'APPLIED'].includes(card.state) ? {
+      type: 'TEXT_INPUT', title: card.title, description: typeof card.description === 'string' ? card.description : '',
+      interactionId: card.interactionId, revision: card.revision, state: card.state
+    } : null
+};
+
 export function stageReviewCards(steps = [], attemptId = '', question = '') {
   const cards = new Map();
   const receipts = steps.filter(step => step.stageReview)
@@ -21,14 +39,20 @@ export function stageReviewCards(steps = [], attemptId = '', question = '') {
     if (!review || !REVIEW_STAGES.includes(review.stage) || (attemptId && review.attemptId !== attemptId)) continue;
     if (!cards.has(review.stage)) {
       cards.set(review.stage, {stage: review.stage, title: BUSINESS_STEPS[REVIEW_STAGES.indexOf(review.stage)],
-        fragments: new Map(), queryResults: new Map(), sectionOrders: new Map(), state: '', attemptId: review.attemptId,
+        fragments: new Map(), queryResults: new Map(), interactions: new Map(), state: '', attemptId: review.attemptId,
         order: step.order ?? step.sequence ?? 0,
         occurredAt: step.timestamp || step.createTime});
     }
     const card = cards.get(review.stage);
     const section = review.section ?? '';
-    if ((review.queryResult || review.text != null) && !card.sectionOrders.has(section)) {
-      card.sectionOrders.set(section, step.order ?? step.sequence ?? 0);
+    const interaction = review.interaction;
+    if (interaction?.schemaVersion === '1.0' && typeof interaction.title === 'string'
+        && Object.hasOwn(INTERACTION_READERS, interaction.type)) {
+      const rendered = INTERACTION_READERS[interaction.type](interaction);
+      if (rendered) {
+        if (!card.fragments.has(section)) card.fragments.set(section, new Map());
+        card.interactions.set(section, rendered);
+      }
     }
     if (review.queryResult) {
       if (!card.fragments.has(section)) card.fragments.set(section, new Map());
@@ -40,12 +64,12 @@ export function stageReviewCards(steps = [], attemptId = '', question = '') {
     }
     if (review.state) card.state = review.state;
   }
-  return [...cards.values()].map(({fragments, queryResults, sectionOrders, ...card}) => {
+  return [...cards.values()].map(({fragments, queryResults, interactions, ...card}) => {
     const sections = [...fragments].map(([key, fragment]) => ({
       key,
-      order: sectionOrders.get(key),
       text: [...fragment].sort((a, b) => a[0] - b[0]).map(([, text]) => text).join(''),
-      queryResult: queryResults.get(key)
+      queryResult: queryResults.get(key),
+      interaction: interactions.get(key)
     }));
     if (card.stage === 'UNDERSTAND' && sections[0]?.text.startsWith('**理解的目标**')) {
       sections[0].text = question ? '本轮要处理的问题\n' + question : '本轮问题已记录。';
@@ -69,6 +93,7 @@ const PLANNING_MILESTONES = {
   MODEL_REQUEST_STARTED: '已发起模型请求，等待响应',
   MODEL_REQUEST_COMPLETED: '已收到模型响应，继续整理计划',
   TOOL_STARTED: '正在读取计划所需资料',
+  TOOL_COMPLETED: '已读取计划所需资料',
   FILE_CHANGED: '已更新计划草稿',
   ARTIFACT_SEALED: '计划成果已封存，等待上传',
   ARTIFACT_UPLOADED: '计划成果已上传，等待运行时验收',
@@ -81,16 +106,23 @@ function planningProgress(metadata, worker) {
     const labels = PLANNING_NODES[node];
     const title = status === 'partial' ? '已记录已知参数，仍有参数待补充'
       : labels[status === 'done' ? 1 : STOPPED.has(status) ? 2 : 0];
-    return {title, status};
+    return {title, status, timelineState:status, timelineId:`node:${node}`};
   }
   if (metadata.eventKind !== 'CODING_TRACE') return null;
-  const type = worker.normalizedType;
+  const failedRead = worker.normalizedType === 'ERROR_OCCURRED' && ['read_files', 'search_codebase'].includes(worker.tool);
+  const type = failedRead ? 'TOOL_COMPLETED' : worker.normalizedType;
   if (Object.hasOwn(PLANNING_MILESTONES,type)) {
-    return {title:PLANNING_MILESTONES[type],status:'active',checkpoint:true};
+    const started = ['MODEL_REQUEST_STARTED', 'TOOL_STARTED'].includes(type);
+    const operation = type.startsWith('MODEL_') ? worker.requestId || worker.operationId
+      : type.startsWith('TOOL_') ? worker.toolCallId || worker.operationId : '';
+    const failed = failedRead || (!started && (worker.errorCode || STOPPED.has(businessState(worker.status))));
+    return {title:failed ? (type.startsWith('MODEL_') ? '模型请求未完成' : '计划资料读取未完成') : PLANNING_MILESTONES[type],
+      status:'active',checkpoint:true,timelineState:failed?'error':started?'active':'done',
+      timelineId:operation ? `${node}:${metadata.taskId || worker.sessionId || ''}:${type.startsWith('MODEL_')?'model':'tool'}:${operation}` : ''};
   }
   if (type === 'NODE_STRUCTURE_CHECK') {
     const validation = upper(worker.validationState);
-    if (validation === 'PASSED') return {title:'计划成果结构校验通过',status:'active',checkpoint:true};
+    if (validation === 'PASSED') return {title:'计划成果结构校验通过',status:'active',checkpoint:true,timelineState:'done'};
     if (validation === 'FAILED' && worker.terminal !== true)
       return {title:'正在修复计划成果结构',status:'retrying',checkpoint:true};
     return {title:'计划成果结构校验未通过',status:'active',checkpoint:true};
@@ -279,7 +311,7 @@ export function businessEventPresentation(event = {}) {
   if (type === 'STAGE_OUTPUT' || type === 'STAGE_REVIEW') {
     const index = REVIEW_STAGES.indexOf(payload.stage);
     if (index < 0) return null;
-    const status = type === 'STAGE_OUTPUT' ? 'active'
+    const status = type === 'STAGE_OUTPUT' ? (payload.interaction?.state === 'OPEN' ? 'waiting' : 'active')
       : payload.state === 'PENDING' ? 'waiting' : payload.state === 'STOPPED' ? 'cancelled' : 'done';
     return {...result(index, status), stageReview: type === 'STAGE_REVIEW',
       detail: payload.state === 'PENDING' ? '等待确认是否继续' : ''};
@@ -401,11 +433,13 @@ export function userEventTimeline(events = [], { includePhaseEvents = false } = 
     if(['MODEL_USAGE','MODEL_TIMING','TOOL_TIMING','SESSION_TIMING'].includes(upper(worker.type)) || activity?.state === null) continue;
     if(!activity&&!denied&&!confirmation&&!projection?.terminal&&!phaseTitle) continue;
     const planning=activity?.planning;
-    const state=denied?'error':confirmation?'waiting':planning && (planning.checkpoint || planning.status==='active')?'observed':activity?.state||projection?.status||'active';
+    const state=denied?'error':confirmation?'waiting':(includePhaseEvents && planning?.timelineState)
+      || (planning && (planning.checkpoint || planning.status==='active')?'observed':activity?.state||projection?.status||'active');
     const critical=denied||confirmation||STOPPED.has(state);
     const attemptId=projection?.attemptId||event.attemptId||metadata.attemptId;
     const key=critical?null:JSON.stringify([attemptId,upper(worker.type)||type,
-      metadata.eventKind,worker.tool,activity?.kind,phase,state,planning?.title||phaseTitle]);
+      metadata.eventKind,worker.tool,activity?.kind,phase,state,planning?.title||phaseTitle,
+      includePhaseEvents ? planning?.timelineId : undefined]);
     const labels=OPERATION_LABELS[activity?.kind];
     const sequence=Number(event.sequence||event.order||0);
     const observedAt=activity?.observedAt||projection?.occurredAt||moment(event.createTime||event.timestamp);
@@ -421,7 +455,9 @@ export function userEventTimeline(events = [], { includePhaseEvents = false } = 
       statusLabel:executionStatusLabel(state),durationLabel:executionDuration(activity?.durationMs)};
     const lifecycleIdentity=activity&&(['KNOWLEDGE','NEWS','MARKET'].includes(activity.kind)
       ?worker.toolCallId||worker.operationId||metadata.operationId||activity.id:activity.id);
-    const lifecycleKey=activity&&!planning&&[attemptId||'',metadata.taskId||event.runId||'',activity.kind,lifecycleIdentity].join(':');
+    const lifecycleKey = planning
+      ? includePhaseEvents && planning.timelineId && JSON.stringify([attemptId, phase, planning.timelineId])
+      : activity && [attemptId||'',metadata.taskId||event.runId||'',activity.kind,lifecycleIdentity].join(':');
     const previous=lifecycleKey&&operations.get(lifecycleKey);
     if(previous && ['active','waiting'].includes(previous.state)) {
       // Replace the start state for THIS operation, retaining both raw receipts.

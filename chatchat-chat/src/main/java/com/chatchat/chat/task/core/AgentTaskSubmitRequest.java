@@ -21,6 +21,7 @@ public class AgentTaskSubmitRequest {
     private String agentId;
     private String sessionId;
     private String requestSource;
+    private com.chatchat.agents.runtime.stage.AgentStageReview.CollaborationMode collaborationMode;
     private String query;
     private String mode;
     private String systemPrompt;

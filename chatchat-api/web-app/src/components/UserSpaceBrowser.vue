@@ -368,7 +368,9 @@
               ><dt v-if="preview.file.taskId">所属任务</dt
               ><dd v-if="preview.file.taskId">{{ preview.file.taskId }}</dd></dl
             ><p v-if="preview.file.taskId">此文件属于任务归档，原件保留用于追溯。</p
-            ><pre v-if="preview.text !== null">{{ preview.text }}</pre
+            ><AssetDataPreview v-if="preview.mode" :key="preview.file.sourceId" :asset-id="preview.file.sourceId"
+              :mode="preview.mode" :request-options="previewRequestOptions()" />
+            <pre v-else-if="preview.text !== null">{{ preview.text }}</pre
             ><img v-else-if="preview.url" :src="preview.url" :alt="preview.file.name" /><p v-else
               >此格式可下载后查看。</p
             ><footer

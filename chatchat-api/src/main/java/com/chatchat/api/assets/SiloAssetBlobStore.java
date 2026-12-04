@@ -72,6 +72,19 @@ public final class SiloAssetBlobStore implements AssetBlobStore, AutoCloseable {
         try { client.removeObject(RemoveObjectArgs.builder().bucket(bucket).object(key).versionId(version).build()); }
         catch (Exception e) { throw new IllegalStateException("Asset object deletion failed", e); }
     }
+    @Override public byte[] getRange(String key, String version, long offset, int length) {
+        if (version == null || version.isBlank() || "null".equals(version) || offset < 0 || length <= 0) {
+            throw new IllegalArgumentException("Invalid immutable object range");
+        }
+        try (var input = client.getObject(GetObjectArgs.builder().bucket(bucket).object(key).versionId(version)
+                .offset(offset).length((long) length).build())) {
+            byte[] bytes = input.readNBytes(length + 1);
+            if (bytes.length != length) throw new IOException("Asset range differs from registered length");
+            return bytes;
+        } catch (Exception failure) {
+            throw new IllegalStateException("Asset range read failed", failure);
+        }
+    }
     private static int expiry(int seconds){if(seconds<1||seconds>900)throw new IllegalArgumentException("Task capability expiry must be 1..900 seconds");return seconds;}
     @Override public String presignRead(String key,String version,int seconds){
         if(version==null||version.isBlank()||"null".equals(version))throw new IllegalArgumentException("Immutable object version required");

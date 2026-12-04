@@ -23,9 +23,29 @@ class UserAssetServiceTest {
     JdbcTemplate jdbc;DataSourceTransactionManager tx;AssetStorageProperties config;MemoryBlobs blobs;UserAssetService assets;
     static class MemoryBlobs implements AssetBlobStore {
         Map<String,byte[]> bytes=new ConcurrentHashMap<>();boolean fail;boolean corrupt;
+        int fullReads;
         public Stored put(String key,byte[] data,String type,String hash){if(fail)throw new IllegalStateException("injected outage");bytes.put(key,data.clone());return new Stored("v1");}
-        public byte[] get(String key,String version,long limit){return corrupt?new byte[]{1}:bytes.get(key).clone();}
+        public byte[] get(String key,String version,long limit){fullReads++;return corrupt?new byte[]{1}:bytes.get(key).clone();}
+        public byte[] getRange(String key,String version,long offset,int length){
+            assertThat(version).isEqualTo("v1");
+            return Arrays.copyOfRange(bytes.get(key), Math.toIntExact(offset), Math.toIntExact(offset + length));
+        }
         public void delete(String key,String version){bytes.remove(key);}
+    }
+    @Test void pagesJsonlFromVersionedRangesWithoutReadingTheWholeObject() {
+        byte[] rows = "{\"city\":\"上海\"}\n{\"city\":\"北京\"}\r\n{\"city\":\"广州\"}".getBytes(StandardCharsets.UTF_8);
+        var file = assets.store(alice, UserAssetService.Kind.DATASET, "task", "run", "preview", "rows.jsonl", "application/json", rows);
+        int fullReads = blobs.fullReads;
+        var first = assets.readJsonlPage(alice, file.id(), 0, 2);
+        assertThat(first.table().rows()).containsExactly(List.of("上海"), List.of("北京"));
+        assertThat(first.nextCursor()).isNotNull();
+        var last = assets.readJsonlPage(alice, file.id(), first.nextCursor(), 2);
+        assertThat(last.table().rows()).containsExactly(List.of("广州"));
+        assertThat(last.nextCursor()).isNull();
+        assertThatThrownBy(() -> assets.readJsonlPage(alice, file.id(), 3, 2)).hasMessageContaining("row boundary");
+        assertThatThrownBy(() -> assets.readJsonlPage(alice, file.id(), 0, 11)).hasMessageContaining("page size");
+        assertThatThrownBy(() -> assets.readJsonlPage(bob, file.id(), 0, 2)).hasMessageContaining("404");
+        assertThat(blobs.fullReads).isEqualTo(fullReads);
     }
     @BeforeEach void setup(){
         var db=new DriverManagerDataSource("jdbc:h2:mem:assets-"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE","sa","");

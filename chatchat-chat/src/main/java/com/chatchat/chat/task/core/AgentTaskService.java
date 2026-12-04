@@ -1426,7 +1426,7 @@ public class AgentTaskService {
         if (stageReviews == null || claim == null || !"interactive_chat".equals(request.getRequestSource())) {
             return orchestrationService.chat(request);
         }
-        var review = stageReviews.session(question, claim.claimToken());
+        var review = stageReviews.session(question, claim.claimToken(), request.getCollaborationMode());
         return AgentStageReview.withSession(review, () -> {
             AgentStageReview.checkpoint(review, Stage.UNDERSTAND, String.class, request::getQuery,
                 query -> "本轮要处理的问题\n" + query);
@@ -1440,6 +1440,12 @@ public class AgentTaskService {
         AgentTaskResponse response = stageReviews.decide(tenantId, userId, taskId, attemptId, stage, proceed);
         if (!proceed) cancelRuntimeAttempt(response.taskId(), response.attemptId());
         return response;
+    }
+
+    public AgentTaskResponse answerPlanningInput(String tenantId, String userId, String taskId, String attemptId,
+            String interactionId, int revision, String requestId, String answer) {
+        if (stageReviews == null || !databaseQueueEnabled()) throw new IllegalArgumentException("Planning interactions are unavailable");
+        return stageReviews.answerPlanningInput(tenantId, userId, taskId, attemptId, interactionId, revision, requestId, answer);
     }
 
     public AgentTaskResponse reviseStage(String tenantId, String userId, String taskId, String attemptId,

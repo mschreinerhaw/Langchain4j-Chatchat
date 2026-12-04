@@ -8,9 +8,10 @@ import java.util.function.Consumer;
  * progress stream. Never publishes grants, tool arguments, source or stdout. */
 public final class NativeCodingProgress {
     private static final Set<String> PLANNING_MILESTONES = Set.of("MODEL_REQUEST_STARTED",
-        "MODEL_REQUEST_COMPLETED", "TOOL_STARTED", "FILE_CHANGED", "NODE_STRUCTURE_CHECK",
+        "MODEL_REQUEST_COMPLETED", "FILE_CHANGED", "NODE_STRUCTURE_CHECK",
         "ARTIFACT_SEALED", "ARTIFACT_UPLOADED");
     private static final Set<String> PLANNING_READS = Set.of("read_files", "search_codebase");
+    private static final Set<String> TOOL_RECEIPTS = Set.of("TOOL_STARTED", "TOOL_COMPLETED", "ERROR_OCCURRED");
     private NativeCodingProgress(){}
 
     static Consumer<Map<String, Object>> planning(String node, Consumer<Map<String, Object>> progress) {
@@ -20,8 +21,9 @@ public final class NativeCodingProgress {
             String stage = Objects.toString(receipt.get("stage"), "");
             boolean recovery = type.isEmpty() && "RECOVERY_RECONCILED".equals(trace.get("codingEventType"))
                 && Set.of("WAITING_MODEL", "RECOVERING_MODEL").contains(stage);
-            if (!recovery && (!PLANNING_MILESTONES.contains(type)
-                    || "TOOL_STARTED".equals(type) && !PLANNING_READS.contains(Objects.toString(receipt.get("tool"), "")))) return;
+            boolean planningRead = TOOL_RECEIPTS.contains(type)
+                && PLANNING_READS.contains(Objects.toString(receipt.get("tool"), ""));
+            if (!recovery && !planningRead && !PLANNING_MILESTONES.contains(type)) return;
             var scoped = new LinkedHashMap<>(trace);
             scoped.put("nodeType", node);
             progress.accept(Collections.unmodifiableMap(scoped));

@@ -29,6 +29,10 @@ public final class NativeCodingTasks {
     private boolean nativeExecution;
     @org.springframework.beans.factory.annotation.Autowired private NativeExecutionCatalog executionCatalog;
     private static final String PLANNING_REQUEST = "interpretation-plan-enhancement-v4";
+
+    boolean supportsPlanningInput() {
+        return !nativeExecution;
+    }
     private final NativeSiloTaskService capture;
     private final NativeS3CodingAdapter adapter;
     private final NativeS3Settings settings;
@@ -118,9 +122,16 @@ public final class NativeCodingTasks {
                     + "Use agent and authorizedTools to understand the domain and available data. "
                     + "Describe data needs without binding tool inputs. Record identifiers such as customer numbers "
                     + "only as part of the business intent when relevant. Parameter binding runs independently. "
-                    + "Use empty arrays when a list has no entries. "
+                    + "Use empty arrays when a list has no entries. For multi-part work you may include one optional "
+                    + "interaction object: schemaVersion '1.0', type 'INFORMATION', title, optional description, "
+                    + "items of objects with label and optional description, and expectedDeliverables of plain text. "
+                    + "Use it for recommended directions and anticipated deliverables only. Omit it for simple questions. "
                 : "Use user_intent for the business objective, asset_keywords for literal terms from the question, "
                     + "and required_data for the data or evidence needed. Use empty arrays when a list has no entries. ")
+            + (planningContext.path("planningInputAvailable").asBoolean()
+                ? "If an indispensable business detail is missing, interaction may instead be TEXT_INPUT, with schemaVersion '1.0' "
+                    + "and a title asking one concise question. Never ask for credentials or authorization. "
+                : "")
             + "Optionally include analysis_requirement for analysis objectives and scope. "
             + "Use only these fields. Call submit_and_exit to run the trusted Python structure check. "
             + "For NODE_STRUCTURE_INVALID, edit only the reported fields and call submit_and_exit again.";

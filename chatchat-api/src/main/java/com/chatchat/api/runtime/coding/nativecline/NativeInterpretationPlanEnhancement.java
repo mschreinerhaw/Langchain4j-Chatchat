@@ -91,7 +91,12 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
             return frozen.retain("contractVersion", "query", "systemPrompt", "observations", "boundDocumentTags");
         }
         return frozen.retain("contractVersion", "query", "systemPrompt", "observations", "boundDocumentTags",
-            "agent", "authorizedTools", "mandatoryTools");
+            "agent", "authorizedTools", "mandatoryTools", "planningInputAvailable");
+    }
+
+    @Override
+    public boolean supportsPlanningInput() {
+        return tasks.supportsPlanningInput();
     }
 
     // Native read_files truncates long lines and adds line metadata to every

@@ -58,12 +58,25 @@
               <h4>{{ stage.title }}</h4>
               <time v-if="stage.occurredAt">{{ formatTime(stage.occurredAt) }}</time>
             </header>
-            <div role="log" aria-live="polite" aria-relevant="additions text" :aria-label="`${stage.title}动态与成果`">
-              <div class="chat-stage-markdown">
-                <template v-for="{activity, section, key} in stage.items" :key="key">
-                  <div v-if="activity" class="chat-stage-activity" :class="activity.state" :role="activity.critical ? 'alert' : undefined">
-                    <span :class="!stage.state && isExecutionRunning(message) && ['active', 'waiting', 'retrying'].includes(activity.state)
-                      ? 'workbench-spinner' : 'chat-stage-activity-dot'" aria-hidden="true"></span>
+            <details v-if="stage.latestActivity" class="chat-stage-activity-details">
+              <summary :aria-label="`${stage.title}执行动态：${stage.latestActivity.title}`">
+                <span class="chat-stage-activity-icon" role="img" :aria-label="stage.activityRunning ? '进行中' : stage.latestActivity.statusLabel">
+                  <span v-if="stage.activityRunning" class="workbench-spinner" aria-hidden="true"></span>
+                  <Check v-else-if="stage.latestActivity.state === 'done'" :size="14" :stroke-width="2.5" class="chat-stage-activity-check" aria-hidden="true" />
+                  <span v-else class="chat-stage-activity-dot" aria-hidden="true"></span>
+                </span>
+                <span class="chat-stage-activity-latest" aria-live="polite" :title="stage.latestActivity.title">{{ stage.latestActivity.title }}</span>
+                <ChevronRight :size="14" class="chat-stage-activity-chevron" aria-hidden="true" />
+              </summary>
+              <div class="chat-stage-activity-history" role="log" :aria-label="`${stage.title}事件记录`">
+                  <div v-for="activity in stage.rows" :key="activity.id" class="chat-stage-activity"
+                    :class="activity.state" :role="activity.critical ? 'alert' : undefined">
+                    <span class="chat-stage-activity-icon" role="img" :aria-label="activity.statusLabel">
+                      <Check v-if="activity.state === 'done'" :size="14" :stroke-width="2.5" class="chat-stage-activity-check" aria-hidden="true" />
+                      <span v-else-if="stage.activityRunning && !stage.state && ['active', 'waiting', 'retrying'].includes(activity.state)"
+                        class="workbench-spinner" aria-hidden="true"></span>
+                      <span v-else class="chat-stage-activity-dot" aria-hidden="true"></span>
+                    </span>
                     <div>
                       <strong>{{ activity.title }}<span v-if="activity.count > 1"> × {{ activity.count }}</span></strong>
                       <span v-if="['incomplete', 'unrecorded', 'error', 'timeout'].includes(activity.state) && !activity.title.includes(activity.statusLabel)"
@@ -72,9 +85,51 @@
                     </div>
                     <time v-if="activity.observedAt">{{ activity.timeLabel }}</time>
                   </div>
+              </div>
+            </details>
+            <div v-if="stage.sections.length" role="log" aria-live="polite" aria-relevant="additions text" :aria-label="`${stage.title}成果`">
+              <div class="chat-stage-markdown">
+                <template v-for="section in stage.sections" :key="section.key">
+                  <section v-if="section.interaction?.type === 'TEXT_INPUT'" class="chat-stage-query">
+                    <h5>{{ section.interaction.title }}</h5>
+                    <p v-if="section.interaction.description">{{ section.interaction.description }}</p>
+                    <form v-if="section.interaction.state === 'OPEN' && !message.executionTerminal"
+                      class="chat-stage-input-form"
+                      @submit.prevent="submitInteraction(message, stage, section.interaction, $event.currentTarget)">
+                      <textarea name="value" :aria-label="section.interaction.title" required rows="2" maxlength="2000"
+                        :disabled="message.interactionSubmitting" @input="$event.target.form.removeAttribute('data-request-id')" />
+                      <button type="submit" :disabled="message.interactionSubmitting">提交并继续</button>
+                      <p v-if="message.interactionError" role="alert">{{ message.interactionError }}</p>
+                    </form>
+                    <p v-else role="status">{{ section.interaction.state === 'APPLIED' ? '补充要求已应用'
+                      : section.interaction.state === 'RESPONDED' ? '已接收，等待应用' : '此问题已停止接收响应' }}</p>
+                  </section>
+                  <section v-else-if="section.interaction?.type === 'INFORMATION'" class="chat-stage-query chat-stage-information">
+                    <h5>{{ section.interaction.title }}</h5>
+                    <p v-if="section.interaction.description">{{ section.interaction.description }}</p>
+                    <ul v-if="section.interaction.items.length">
+                      <li v-for="(item, index) in section.interaction.items" :key="index">
+                        <strong>{{ item.label }}</strong>
+                        <p v-if="item.description">{{ item.description }}</p>
+                      </li>
+                    </ul>
+                    <template v-if="section.interaction.expectedDeliverables.length">
+                      <h5>预期交付成果</h5>
+                      <ul>
+                        <li v-for="(item, index) in section.interaction.expectedDeliverables" :key="index">{{ item }}</li>
+                      </ul>
+                    </template>
+                  </section>
                   <section v-else-if="section.queryResult" class="chat-stage-query">
                     <h5>{{ section.queryResult.title }}</h5>
-                    <p v-if="section.queryResult.count === 0">查询成功，返回 0 条记录。</p>
+                    <details v-if="section.queryResult.assetId" class="chat-stage-snapshot"
+                      @toggle.self="$event.currentTarget.open && openedSnapshots.add(section.queryResult.assetId)">
+                      <summary>分页查看已保存的 {{ section.queryResult.count }} 条记录</summary>
+                      <AssetDataPreview v-if="openedSnapshots.has(section.queryResult.assetId)"
+                        :key="section.queryResult.assetId" :asset-id="section.queryResult.assetId" mode="rows"
+                        :request-options="{workspaceContext}" />
+                    </details>
+                    <p v-else-if="section.queryResult.count === 0">查询成功，返回 0 条记录。</p>
                     <template v-else>
                       <p v-if="section.queryResult.truncated">
                         显示 {{ section.queryResult.rows.length || section.queryResult.sources.length }} 条预览，

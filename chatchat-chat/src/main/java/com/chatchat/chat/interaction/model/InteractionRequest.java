@@ -21,6 +21,7 @@ public class InteractionRequest {
 
     private String conversationId;
     private String requestSource;
+    private com.chatchat.agents.runtime.stage.AgentStageReview.CollaborationMode collaborationMode;
     private String tenantId;
     private String userId;
     private String mode;

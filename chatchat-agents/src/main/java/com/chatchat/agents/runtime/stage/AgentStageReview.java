@@ -1,6 +1,7 @@
 package com.chatchat.agents.runtime.stage;
 
 import com.chatchat.common.kernel.KernelViolationException;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -13,10 +14,26 @@ public final class AgentStageReview {
 
     public enum Stage { UNDERSTAND, PLAN, EXPLORE, ANALYZE, DELIVER }
 
+    public enum CollaborationMode { AUTOMATIC, SMART, STEP_BY_STEP }
+
+    public record PlanningInput(String planJson, String taskId, String sha256, String answer) {}
+
     public interface Session {
         <T> T checkpoint(Stage stage, Class<T> type, Supplier<T> work, Function<T, String> presentation);
 
         default void publish(Stage stage, String milestone, String text) {}
+
+        default void publishInteraction(Stage stage, String milestone, com.fasterxml.jackson.databind.JsonNode content) {}
+
+        default boolean supportsPlanningInput() { return false; }
+
+        default PlanningInput planningInput() { return null; }
+
+        default void requestPlanningInput(JsonNode card, PlanningInput planning) {
+            throw new IllegalStateException("Planning input is unavailable");
+        }
+
+        default void applyPlanningInput() {}
 
         default void publishQueryResult(String milestone, StageQueryResult result) {}
     }

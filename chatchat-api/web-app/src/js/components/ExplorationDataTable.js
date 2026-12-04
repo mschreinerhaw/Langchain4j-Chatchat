@@ -1,7 +1,7 @@
 import {ref,computed,watch} from 'vue';
 import {sortedTableRows} from '../utils/explorationWorkspace';
 export default {
-  name:'ExplorationDataTable',props:{table:{type:Object,required:true}},
+  name:'ExplorationDataTable',props:{table:{type:Object,required:true}, paginate:{type:Boolean,default:true}},
   setup(props){
     const page=ref(1),pageSize=ref(10),sortColumn=ref(null),sortDirection=ref('asc');
     const sorted=computed(()=>sortedTableRows(props.table.rows,sortColumn.value,sortDirection.value));

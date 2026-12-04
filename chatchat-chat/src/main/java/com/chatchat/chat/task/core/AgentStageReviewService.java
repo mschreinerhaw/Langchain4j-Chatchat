@@ -2,6 +2,9 @@ package com.chatchat.chat.task.core;
 
 import com.chatchat.agents.runtime.stage.AgentStageReview;
 import com.chatchat.agents.runtime.stage.AgentStageReview.Stage;
+import com.chatchat.agents.runtime.stage.AgentStageReview.CollaborationMode;
+import com.chatchat.agents.runtime.stage.AgentStageReview.PlanningInput;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.chatchat.agents.runtime.stage.StageQueryResult;
 import com.chatchat.agents.orchestration.model.ModelBillingRoleBinding;
 import com.chatchat.chat.interaction.service.ConversationContextProperties;
@@ -32,6 +35,10 @@ public class AgentStageReviewService {
     private static final String APPROVED = "APPROVED";
     private static final String STOPPED = "STOPPED";
     private static final String REVISED = "REVISED";
+    private static final String INPUT_SECTION = "interpretation-interaction";
+    private static final int INPUT_REVISION = 1;
+    private static final int INPUT_LIMIT = 2000;
+    private record InputCheckpoint(JsonNode card, PlanningInput planning, String requestId) {}
     private static final String KNOWLEDGE_REFERENCE_PREFIX = "runtime-evidence:knowledge:";
     private static final int KNOWLEDGE_REFERENCE_LENGTH = KNOWLEDGE_REFERENCE_PREFIX.length() + 64;
 
@@ -56,11 +63,72 @@ public class AgentStageReviewService {
     }
 
     AgentStageReview.Session session(AgentEvent question, String claimToken) {
+        return session(question, claimToken, CollaborationMode.STEP_BY_STEP);
+    }
+
+    AgentStageReview.Session session(AgentEvent question, String claimToken, CollaborationMode mode) {
         if (!events.supportsTransactionalStageReview()) return null;
+        boolean pauseForReview = mode == null || mode == CollaborationMode.STEP_BY_STEP;
         return new AgentStageReview.Session() {
+            @Override
+            public boolean supportsPlanningInput() {
+                return true;
+            }
+
+            @Override
+            public PlanningInput planningInput() {
+                var checkpoint = checkpoints.findById(inputId(question.getTaskId(), question.getAttemptId())).orElse(null);
+                if (checkpoint == null) return null;
+                if (PENDING.equals(checkpoint.getStatus())) throw new AgentStageReview.Pending();
+                return read(checkpoint.getResultJson(), InputCheckpoint.class).planning();
+            }
+
+            @Override
+            public void requestPlanningInput(JsonNode card, PlanningInput planning) {
+                transaction.executeWithoutResult(status -> {
+                    var task = lockedTask(question.getTaskId());
+                    if (!ownsActiveAttempt(task)) throw new java.util.concurrent.CancellationException("Planning claim was lost");
+                    String id = inputId(question.getTaskId(), question.getAttemptId());
+                    if (checkpoints.existsById(id)) return;
+                    var checkpoint = new AgentStageCheckpointEntity();
+                    checkpoint.setId(id);
+                    checkpoint.setStatus(PENDING);
+                    checkpoint.setResultType(InputCheckpoint.class.getName());
+                    checkpoint.setResultJson(write(new InputCheckpoint(card, planning, null)));
+                    checkpoints.save(checkpoint);
+                    waitForReview(task);
+                    events.appendStageReview(List.of(inputEvent(question, id, card, "OPEN")));
+                });
+                throw new AgentStageReview.Pending();
+            }
+
+            @Override
+            public void applyPlanningInput() {
+                transaction.executeWithoutResult(status -> {
+                    if (!ownsActiveAttempt(lockedTask(question.getTaskId()))) {
+                        throw new java.util.concurrent.CancellationException("Planning claim was lost");
+                    }
+                    String id = inputId(question.getTaskId(), question.getAttemptId());
+                    var checkpoint = checkpoints.findById(id).orElseThrow();
+                    if (!APPROVED.equals(checkpoint.getStatus())) return;
+                    checkpoint.setStatus("APPLIED");
+                    checkpoints.save(checkpoint);
+                    events.appendStageMilestone(List.of(inputEvent(question, id,
+                        read(checkpoint.getResultJson(), InputCheckpoint.class).card(), "APPLIED")));
+                });
+            }
+
             @Override
             public void publish(Stage stage, String milestone, String text) {
                 publishMilestone(stage, outputEvents(question, stage, milestone, text));
+            }
+
+            @Override
+            public void publishInteraction(Stage stage, String milestone, com.fasterxml.jackson.databind.JsonNode content) {
+                if (mode == CollaborationMode.AUTOMATIC) return;
+                var output = event(question, "STAGE_OUTPUT", "RUNNING", stage.name() + "-" + milestone,
+                    Map.of("stage", stage.name(), "section", milestone, "interaction", content));
+                publishMilestone(stage, List.of(output));
             }
 
             @Override
@@ -111,21 +179,84 @@ public class AgentStageReviewService {
                         }
                         var saved = new AgentStageCheckpointEntity();
                         saved.setId(id);
-                        saved.setStatus(PENDING);
+                        saved.setStatus(pauseForReview ? PENDING : APPROVED);
                         saved.setResultType(type.getName());
                         saved.setPresentation(bound(output, 1200));
                         saved.setResultJson(write(result));
                         checkpoints.save(saved);
-                        task.setStatus(AgentStageReview.WAITING);
-                        task.setCanonicalState(AgentExecutionState.WAITING_APPROVAL.name());
-                        task.setUpdateTime(Instant.now());
-                        tasks.save(task);
+                        if (!pauseForReview) {
+                            events.appendStageMilestone(outputEvents(question, stage, "", output));
+                            return;
+                        }
+                        waitForReview(task);
                         events.appendStageReview(stageEvents(question, stage, output, PENDING));
                     });
+                    if (!pauseForReview) return result;
                 }
                 throw new AgentStageReview.Pending();
             }
         };
+    }
+
+    public AgentTaskResponse answerPlanningInput(String tenantId, String userId, String taskId, String attemptId,
+            String interactionId, int revision, String requestId, String answer) {
+        if (attemptId == null || !inputId(taskId, attemptId).equals(interactionId) || revision != INPUT_REVISION
+                || requestId == null || !requestId.matches("[a-f0-9]{32}")
+                || answer == null || answer.isBlank() || answer.length() > INPUT_LIMIT) {
+            throw new IllegalArgumentException("Invalid planning interaction response");
+        }
+        String value = answer.strip();
+        return transaction.execute(status -> {
+            var task = lockedTask(taskId);
+            if (userId == null || !userId.equals(task.getUserId()) || !tenantId.equals(task.getTenantId())
+                    || !attemptId.equals(task.getExecutionAttemptId())) {
+                throw new IllegalArgumentException("Planning interaction is unavailable for this task");
+            }
+            var checkpoint = checkpoints.findById(interactionId)
+                .orElseThrow(() -> new IllegalArgumentException("Planning interaction is unavailable for this task"));
+            var stored = read(checkpoint.getResultJson(), InputCheckpoint.class);
+            if (requestId.equals(stored.requestId()) && value.equals(stored.planning().answer())) {
+                return AgentTaskResponse.from(task);
+            }
+            if (!PENDING.equals(checkpoint.getStatus()) || !AgentStageReview.WAITING.equals(task.getStatus())) {
+                throw new IllegalArgumentException("Planning interaction is no longer accepting responses");
+            }
+            var planning = stored.planning();
+            checkpoint.setResultJson(write(new InputCheckpoint(stored.card(),
+                new PlanningInput(planning.planJson(), planning.taskId(), planning.sha256(), value), requestId)));
+            checkpoint.setStatus(APPROVED);
+            checkpoints.save(checkpoint);
+            task.setStatus("PENDING");
+            task.setCanonicalState(AgentExecutionState.SUBMITTED.name());
+            Instant now = Instant.now();
+            task.setAvailableAt(now);
+            task.setUpdateTime(now);
+            task.setAttemptCount(Math.max(0, Objects.requireNonNullElse(task.getAttemptCount(), 0) - 1));
+            tasks.save(task);
+            events.appendStageReview(List.of(inputEvent(taskEnvelope(task, attemptId), interactionId, stored.card(), "RESPONDED")));
+            return AgentTaskResponse.from(task);
+        });
+    }
+
+    private void waitForReview(AgentTaskLatestEntity task) {
+        task.setStatus(AgentStageReview.WAITING);
+        task.setCanonicalState(AgentExecutionState.WAITING_APPROVAL.name());
+        task.setUpdateTime(Instant.now());
+        tasks.save(task);
+    }
+
+    private String inputId(String taskId, String attemptId) {
+        return UUID.nameUUIDFromBytes((taskId + ":" + attemptId + ":planning-input").getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    private AgentEvent inputEvent(AgentEvent question, String id, JsonNode card, String state) {
+        var interaction = json.createObjectNode();
+        interaction.setAll((com.fasterxml.jackson.databind.node.ObjectNode) card);
+        interaction.put("interactionId", id);
+        interaction.put("revision", INPUT_REVISION);
+        interaction.put("state", state);
+        return event(question, "STAGE_OUTPUT", "RUNNING", id + "-" + state,
+            Map.of("stage", Stage.PLAN.name(), "section", INPUT_SECTION, "interaction", interaction));
     }
 
     public AgentTaskResponse decide(String tenantId, String userId, String taskId, String attemptId,

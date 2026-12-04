@@ -27,6 +27,12 @@ public final class StageQueryProjection {
 
     private StageQueryProjection() {}
 
+    public static StageQueryResult projectTablePage(String title, List<?> records) {
+        var sections = new ArrayList<StageQueryResult>(1);
+        addRows(clip(title, 180), records, Map.of(), false, false, sections);
+        return sections.isEmpty() ? null : sections.get(0);
+    }
+
     public static List<StageQueryResult> project(String title, Object output, boolean documents) {
         var sections = new ArrayList<StageQueryResult>();
         collect(clip(title, 180), decode(output), documents, sections, 0);
@@ -83,12 +89,17 @@ public final class StageQueryProjection {
 
     private static void addRows(String title, List<?> records, Map<?, ?> envelope, boolean documents,
                                 List<StageQueryResult> sections) {
+        addRows(title, records, envelope, documents, true, sections);
+    }
+
+    private static void addRows(String title, List<?> records, Map<?, ?> envelope, boolean documents,
+                                boolean inferSources, List<StageQueryResult> sections) {
         long count = envelope.get("rowCount") instanceof Number n ? Math.max(n.longValue(), records.size()) : records.size();
         if (documents && records.isEmpty()) {
             sections.add(new StageQueryResult(title, List.of(), List.of(), List.of(), count, count > 0));
             return;
         }
-        if (documents || looksLikeSources(records)) {
+        if (documents || inferSources && looksLikeSources(records)) {
             var sources = records.stream().limit(ROW_LIMIT).map(StageQueryProjection::source)
                 .filter(source -> source != null && (!documents || source.documentId() != null)).toList();
             if (!sources.isEmpty()) sections.add(new StageQueryResult(title, List.of(), List.of(), sources,

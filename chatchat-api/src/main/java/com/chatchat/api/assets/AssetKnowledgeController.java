@@ -23,6 +23,12 @@ public class AssetKnowledgeController {
         return ApiResponse.success(knowledge.search(owner(request),query,limit,historyOnly,personalOnly));
     }
     @GetMapping("/{id}/status") public ApiResponse<?> status(HttpServletRequest request,@PathVariable("id") String id){return ApiResponse.success(knowledge.status(owner(request),id));}
+    @GetMapping("/{id}/text")
+    public org.springframework.http.ResponseEntity<?> text(HttpServletRequest request, @PathVariable("id") String id,
+            @RequestParam(defaultValue = "0") int cursor) {
+        return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+            .body(ApiResponse.success(knowledge.readText(owner(request), id, cursor)));
+    }
     @PostMapping("/{id}/retry") public ApiResponse<?> retry(HttpServletRequest request,@PathVariable("id") String id){return ApiResponse.success(knowledge.retry(owner(request),id));}
     @PostMapping("/rebuild") public ApiResponse<?> rebuild(HttpServletRequest request){return ApiResponse.success(knowledge.rebuild(owner(request)));}
 }

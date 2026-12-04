@@ -29,12 +29,19 @@ class NativeInterpretationPlanEnhancementTest {
         observer.accept(NativeCodingProgress.trace(wait.withPayload(Map.of("normalizedType", "NODE_STRUCTURE_CHECK",
             "validationState", "FAILED", "terminal", true, "stdout", "private output"))));
         observer.accept(NativeCodingProgress.trace(wait.withPayload(Map.of("normalizedType", "TOOL_STARTED", "tool", "editor"))));
+        var read = Map.<String, Object>of("normalizedType", "TOOL_COMPLETED", "tool", "read_files", "toolCallId", "read-1");
+        var failedRead = Map.<String, Object>of("normalizedType", "ERROR_OCCURRED", "tool", "search_codebase", "toolCallId", "read-2");
+        observer.accept(NativeCodingProgress.trace(wait.withPayload(read)));
+        observer.accept(NativeCodingProgress.trace(wait.withPayload(failedRead)));
+        observer.accept(NativeCodingProgress.trace(wait.withPayload(Map.of("normalizedType", "TOOL_COMPLETED", "tool", "editor"))));
 
-        assertThat(received).hasSize(2).allSatisfy(trace ->
+        assertThat(received).hasSize(4).allSatisfy(trace ->
             assertThat(trace).containsEntry("nodeType", "CATALOG_SELECTION"));
         assertThat(received.get(0)).containsEntry("payload", Map.of("stage", "WAITING_MODEL"));
         assertThat(received.get(1)).containsEntry("payload", Map.of("normalizedType", "NODE_STRUCTURE_CHECK",
             "validationState", "FAILED", "terminal", true));
+        assertThat(received.get(2)).containsEntry("payload", read);
+        assertThat(received.get(3)).containsEntry("payload", failedRead);
     }
 
     @Test

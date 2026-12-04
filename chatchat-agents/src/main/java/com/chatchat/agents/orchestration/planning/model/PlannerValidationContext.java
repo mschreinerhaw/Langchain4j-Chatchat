@@ -27,6 +27,12 @@ public record PlannerValidationContext(
         experiencePrior = experiencePrior == null ? Map.of() : Map.copyOf(experiencePrior);
     }
 
+    public PlannerValidationContext withQuery(String effectiveQuery) {
+        return new PlannerValidationContext(mandatoryTools, requireToolBeforeFinal, requireDocumentWebVerification,
+            documentSearchTool, verificationWebSearchTool, availableTools, effectiveQuery, experiencePrior, budgetCaps,
+            authoritativeWorkflowDag, agentWorkflow, optionalTools);
+    }
+
     public PlannerValidationContext(List<String> mandatoryTools,
                                     boolean requireToolBeforeFinal,
                                     boolean requireDocumentWebVerification,

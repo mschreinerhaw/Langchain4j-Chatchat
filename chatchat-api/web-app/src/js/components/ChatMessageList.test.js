@@ -11,7 +11,62 @@ import { renderArtifactHtml, renderArtifactMarkdownHtml } from "../ui-artifact/r
 const markdown = new MarkdownIt({ breaks: true });
 const methods = ChatMessageList.methods;
 
-it('shows live activity inline before any output, updates the same operation and keeps the timeline after failure', async () => {
+it('submits a required clarification and renders the server state after replay', async () => {
+  const base = {id:'input-answer', taskId:'task', role:'assistant', status:'running'};
+  const interaction = { schemaVersion:'1.0', type:'TEXT_INPUT', title:'请选择要检查的时间范围',
+    interactionId:'interaction-id', revision:1 };
+  const receipt = (sequence, state) => ({
+    eventId:`form-${sequence}`, sequence, type:'STAGE_OUTPUT', attemptId:'attempt',
+    payload:{stage:'PLAN', section:'interpretation-interaction', interaction:{...interaction,state}}
+  });
+  const message = reactive({...base, executionSnapshot:{attemptId:'attempt'}, steps:mergeExecutionSteps([], [receipt(1,'OPEN')])});
+  const emitted = vi.fn();
+  const host = document.createElement('div');
+  const app = createApp({render:() => h(ChatMessageListVue, {messages:[message],onInteractionResponse:emitted})});
+  try {
+    app.mount(host);
+    await nextTick();
+    const form = host.querySelector('.chat-stage-input-form');
+    form.elements.value.value = '本月';
+    form.dispatchEvent(new Event('submit',{cancelable:true}));
+    expect(emitted).toHaveBeenCalledWith(expect.objectContaining({value:'本月',requestId:expect.stringMatching(/^[a-f0-9]{32}$/)}));
+    message.steps = mergeExecutionSteps(message.steps, [receipt(2,'RESPONDED')]);
+    await nextTick();
+    expect(host.querySelector('.chat-stage-input-form')).toBeNull();
+    expect(host.textContent).toContain('已接收，等待应用');
+    message.steps = mergeExecutionSteps(message.steps, [receipt(3,'APPLIED')]);
+    await nextTick();
+    expect(host.textContent).toContain('补充要求已应用');
+  } finally {
+    app.unmount();
+  }
+});
+
+it('renders a persisted informational interaction as inert text without opening confirmation', async () => {
+  const interaction = {schemaVersion:'1.0', type:'INFORMATION', title:'建议分析方向',
+    items:[{label:'比较方案', description:'<img src=x onerror=alert(1)>'}],
+    expectedDeliverables:['决策摘要']};
+  const steps = mergeExecutionSteps([], [{eventId:'card', sequence:1, type:'STAGE_OUTPUT', attemptId:'attempt',
+    payload:{stage:'PLAN', section:'interpretation-interaction', interaction}}]);
+  const message = {id:'answer', role:'assistant', status:'completed', executionTerminal:true,
+    executionSnapshot:{attemptId:'attempt'}, steps};
+  const host = document.createElement('div');
+  const app = createApp({render:() => h(ChatMessageListVue, {messages:[message]})});
+  try {
+    app.mount(host);
+    await nextTick();
+    const card = host.querySelector('.chat-stage-information');
+    expect(card.textContent).toContain('比较方案');
+    expect(card.textContent).toContain('决策摘要');
+    expect(card.textContent).toContain('<img src=x');
+    expect(card.querySelector('img')).toBeNull();
+    expect(host.querySelector('.chat-stage-confirmation')).toBeNull();
+  } finally {
+    app.unmount();
+  }
+});
+
+it('keeps a live summary while phase events are collapsed and preserves the event history after failure', async () => {
   const attemptId = 'live-attempt';
   const message = reactive({id: 'live', role: 'assistant', taskId: 'task', status: 'running',
     streaming: true, executionSnapshot: {attemptId}, steps: []});
@@ -20,6 +75,10 @@ it('shows live activity inline before any output, updates the same operation and
   });
   const node = (sequence, nodeType, eventState) => event(sequence, 'RUNTIME_OBSERVATION', {
     metadata: {eventKind: 'WORKFLOW_NODE', nodeType, eventState}
+  });
+  const planningReceipt = (sequence, normalizedType, identity) => event(sequence, 'RUNTIME_OBSERVATION', {
+    metadata: {eventKind: 'CODING_TRACE', taskId: 'planner', nodeType: 'INTERPRETATION',
+      workerActivity: {normalizedType, ...identity}}
   });
   const applyEvents = (...events) => {
     message.steps = mergeExecutionSteps(message.steps, events, message.executionSnapshot);
@@ -35,22 +94,57 @@ it('shows live activity inline before any output, updates the same operation and
     expect(plan.textContent).toContain('正在理解需求并生成解释计划');
     expect(plan.closest('details')).toBeNull();
     expect(host.querySelector('.chat-stage-technical').open).toBe(false);
+    const planDetails = plan.querySelector('.chat-stage-activity-details');
+    const planSummary = planDetails.querySelector('summary');
+    expect(planDetails.open).toBe(false);
+    expect(planSummary.querySelector('.workbench-spinner')).not.toBeNull();
+    expect(planSummary.textContent).toContain('正在理解需求并生成解释计划');
+    const nodeActivity = plan.querySelector('.chat-stage-activity');
+    expect(nodeActivity.querySelector('.workbench-spinner')).not.toBeNull();
+    await applyEvents(planningReceipt(2, 'MODEL_REQUEST_STARTED', {requestId: 'model-1'}),
+      planningReceipt(3, 'TOOL_STARTED', {toolCallId: 'read-1'}));
+    const [, modelActivity, readActivity] = plan.querySelectorAll('.chat-stage-activity');
+    expect(modelActivity.querySelector('.workbench-spinner')).not.toBeNull();
+    expect(readActivity.querySelector('.workbench-spinner')).not.toBeNull();
+    expect(planSummary.textContent).toContain('正在读取计划所需资料');
+    expect(planDetails.open).toBe(false);
+    planDetails.open = true;
+    await applyEvents(planningReceipt(4, 'TOOL_COMPLETED', {toolCallId: 'read-1'}),
+      planningReceipt(5, 'MODEL_REQUEST_COMPLETED', {requestId: 'model-1', status: 'SUCCEEDED'}));
+    expect(planDetails.open).toBe(true);
+    expect(planSummary.textContent).toContain('已收到模型响应');
+    expect(planSummary.querySelector('.workbench-spinner')).not.toBeNull();
+    planDetails.open = false;
+    for (const activity of [modelActivity, readActivity]) {
+      expect(activity.querySelector('.chat-stage-activity-check')).not.toBeNull();
+      expect(activity.querySelector('.workbench-spinner')).toBeNull();
+    }
+    await applyEvents(planningReceipt(6, 'MODEL_REQUEST_STARTED', {requestId: 'model-2'}));
+    const failedModel = [...plan.querySelectorAll('.chat-stage-activity')].at(-1);
+    expect(failedModel.querySelector('.workbench-spinner')).not.toBeNull();
+    await applyEvents(planningReceipt(7, 'MODEL_REQUEST_COMPLETED', {requestId: 'model-2', status: 'FAILED'}),
+      node(8, 'INTERPRETATION', 'COMPLETED'));
+    expect(failedModel.querySelector('.workbench-spinner, .chat-stage-activity-check')).toBeNull();
+    expect(nodeActivity.querySelector('.chat-stage-activity-check')).not.toBeNull();
 
-    await applyEvents(event(2, 'STAGE_OUTPUT', {stage: 'PLAN', text: '已确认检索范围。'}),
-      event(3, 'STAGE_REVIEW', {stage: 'PLAN', state: 'APPROVED'}),
-      event(4, 'TOOL_CALL', {}, {toolName: 'document_search'}));
+    await applyEvents(event(9, 'STAGE_OUTPUT', {stage: 'PLAN', text: '已确认检索范围。'}),
+      event(10, 'STAGE_REVIEW', {stage: 'PLAN', state: 'APPROVED'}),
+      event(11, 'TOOL_CALL', {}, {toolName: 'document_search'}));
     const exploration = host.querySelectorAll('.chat-stage-result')[1];
     const operation = exploration.querySelector('.chat-stage-activity');
     expect(operation.querySelector('.workbench-spinner')).not.toBeNull();
-    await applyEvents(event(5, 'TOOL_RESULT', {}, {parentEventId: 'live-4', toolName: 'document_search'}),
-      event(6, 'STAGE_OUTPUT', {stage: 'EXPLORE', text: '检索结果已保存。'}),
-      event(7, 'RUNTIME_FAILED', {message: '后续处理失败'}));
+    await applyEvents(event(12, 'TOOL_RESULT', {}, {parentEventId: 'live-11', toolName: 'document_search'}),
+      event(13, 'STAGE_OUTPUT', {stage: 'EXPLORE', text: '检索结果已保存。'}),
+      event(14, 'RUNTIME_FAILED', {message: '后续处理失败'}));
     Object.assign(message, finalizeExecutionUi(message, 'failed'));
     await nextTick();
 
     expect(exploration.querySelector('.chat-stage-activity')).toBe(operation);
     expect(operation.classList.contains('done')).toBe(true);
-    expect(exploration.textContent.indexOf('任务执行失败')).toBeGreaterThan(exploration.textContent.indexOf('检索结果已保存。'));
+    expect(operation.querySelector('.chat-stage-activity-check')).not.toBeNull();
+    expect(exploration.querySelector('summary').textContent).toContain('任务执行失败');
+    expect(exploration.querySelector('.chat-stage-activity-details').open).toBe(false);
+    expect(exploration.querySelector('.chat-stage-markdown').textContent).toContain('检索结果已保存。');
     expect(plan.textContent).toContain('已确认检索范围。');
     expect(host.querySelector('.chat-stage-results .workbench-spinner')).toBeNull();
   } finally {

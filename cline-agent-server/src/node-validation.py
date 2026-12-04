@@ -219,11 +219,50 @@ def validate(request):
     optional = "analysis_requirement"
     if optional in value and not (text(value[optional]) or value[optional] and text_list(value[optional])):
         issue("INVALID_TYPE", "$." + optional, "Expected text or a nonempty text list", "Correct or remove this optional field")
-    for name in sorted(value.keys() - checks.keys() - {optional}):
+    optional_fields = {optional}
+    if contract == "interpretation.v2":
+        optional_fields.add("interaction")
+        if "interaction" in value:
+            card = value["interaction"]
+            allowed = {"schemaVersion", "type", "title", "description", "items", "expectedDeliverables"}
+            if isinstance(card, dict) and card.get("type") == "TEXT_INPUT":
+                allowed -= {"items", "expectedDeliverables"}
+            if not isinstance(card, dict) or card.keys() - allowed:
+                issue("INVALID_INTERACTION", "$.interaction", "Expected a card with supported fields",
+                      "Use the declared fields for this interaction type")
+            else:
+                def bounded(item, size):
+                    return text(item) and len(item) <= size
+
+                for key, valid in (
+                    ("schemaVersion", card.get("schemaVersion") == "1.0"),
+                    ("type", card.get("type") in ("INFORMATION", "TEXT_INPUT")),
+                    ("title", bounded(card.get("title"), 160)),
+                    ("description", "description" not in card or bounded(card["description"], 1000)),
+                ):
+                    if not valid:
+                        issue("INVALID_INTERACTION", f"$.interaction.{key}", "Invalid interaction field",
+                              "Use the informational interaction contract")
+                for key in ("items", "expectedDeliverables"):
+                    if key not in card:
+                        continue
+                    rows = card[key]
+                    if not isinstance(rows, list) or not 1 <= len(rows) <= 12:
+                        issue("INVALID_INTERACTION", f"$.interaction.{key}", "Expected 1 to 12 entries", "Supply a bounded list or omit it")
+                        continue
+                    for index, row in enumerate(rows):
+                        valid = bounded(row, 240) if key == "expectedDeliverables" else (
+                            isinstance(row, dict) and not row.keys() - {"label", "description"}
+                            and bounded(row.get("label"), 160)
+                            and ("description" not in row or bounded(row["description"], 400)))
+                        if not valid:
+                            issue("INVALID_INTERACTION", f"$.interaction.{key}[{index}]", "Invalid display entry",
+                                  "Use plain text and the allowed display fields")
+    for name in sorted(value.keys() - checks.keys() - optional_fields):
         issue("UNEXPECTED_FIELD", "$[" + json.dumps(name[:96]) + "]", "Unsupported field", "Remove this field and preserve valid fields")
         if len(errors) >= 32:
             break
-    return errors
+    return errors[:32]
 
 
 def main():

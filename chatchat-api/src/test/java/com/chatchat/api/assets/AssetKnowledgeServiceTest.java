@@ -30,6 +30,17 @@ class AssetKnowledgeServiceTest {
     }
     AssetKnowledgeService service(){return new AssetKnowledgeService(jdbc,tx,assets,new DocumentTextExtractor(),index,new ObjectMapper());}
     UserAssetService.File upload(UserAssetService.Owner owner){return assets.upload(owner,"sales.csv","name,amount\nalpha,12.50".getBytes(StandardCharsets.UTF_8));}
+    @Test void pagesTheCurrentPrivateTextVersionWithoutReadingTheOriginal() {
+        var file = upload(alice);
+        knowledge.drain();
+        int fullReads = blobs.fullReads;
+        var page = new OpenSearchDocumentIndexService.IndexedTextPage(List.of("indexed text"), 9);
+        when(index.readPrivateAssetText("tenant", "alice", file.id(), file.sha256(), 5, 3)).thenReturn(page);
+        assertThat(knowledge.readText(alice, file.id(), 5)).isEqualTo(page);
+        assertThatThrownBy(() -> knowledge.readText(bob, file.id(), 5)).hasMessageContaining("404");
+        assertThat(blobs.fullReads).isEqualTo(fullReads);
+        verify(index, times(1)).readPrivateAssetText(anyString(), anyString(), anyString(), anyString(), anyInt(), anyInt());
+    }
     @Test void personalSearchExcludesRuntimeHistoryEvenWhenIndexReturnsIt(){
         var file=upload(alice);
         var history=assets.store(alice,UserAssetService.Kind.CONTEXT,"task","run","user-analysis-result","history.json","application/json","{}".getBytes(StandardCharsets.UTF_8));

@@ -1173,6 +1173,7 @@ function agentEventToExecutionStep(event = {}) {
     return {...base, title: '', status: 'done', stageReview: {
       stage: payload.stage, section: payload.section, index: payload.index, text: payload.text,
       ...(payload.queryResult ? {queryResult: payload.queryResult} : {}),
+      ...(payload.interaction ? {interaction: payload.interaction} : {}),
       state: payload.state, attemptId: event.attemptId || event.runId
     }};
   }
@@ -1641,6 +1642,8 @@ function applyTaskSnapshot(message, task, runContext) {
   if (previous?.attemptId && task.attemptId && previous.attemptId !== task.attemptId) {
     message.stageReviewSubmitting = "";
     message.stageReviewError = "";
+    message.interactionSubmitting = false;
+    message.interactionError = "";
     message.executionTerminal = false;
   }
   message.executionSnapshot = taskExecutionSnapshot(task);
@@ -1705,6 +1708,7 @@ export default {
   data() {
     return {
       question: "",
+      collaborationMode: "SMART",
       stageCorrectionMessageId: "",
       loading: false,
       composerAttachments: [],
@@ -2405,6 +2409,7 @@ export default {
       const task = await submitAgentTask({
         tenantId: this.effectiveTenantId(),
         requestSource: "interactive_chat",
+        collaborationMode: this.collaborationMode,
         resumeTaskId: requestPayload.resumeTaskId || "",
         userId: requestPayload.userId,
         agentId: requestPayload.skillId || "general",
@@ -3022,6 +3027,22 @@ export default {
     },
     serializeMessages(messages = []) {
       return boundMessagesForPersistence(collapseDuplicateAssistantResults(messages));
+    },
+    async handleInteractionResponse({message, stage, interaction, value, requestId}) {
+      if (!message?.taskId || !stage?.attemptId || message.interactionSubmitting) return;
+      message.interactionError = "";
+      message.interactionSubmitting = true;
+      try {
+        const tenant = new URLSearchParams({tenantId: this.effectiveTenantId()});
+        const path = `/agent/tasks/${encodeURIComponent(message.taskId)}/interactions/${encodeURIComponent(interaction.interactionId)}/response?${tenant}`;
+        const task = await apiRequest(path, {method: "POST", body: JSON.stringify({
+          attemptId: stage.attemptId, revision: interaction.revision, requestId, value
+        })});
+        if (task?.attemptId !== stage.attemptId) throw new Error("后端未确认接收本次补充要求。");
+      } catch (error) {
+        message.interactionError = error?.message || "补充要求未能保存，请重试。";
+        message.interactionSubmitting = false;
+      }
     },
     async handleStageReview({ message, stage, choice, correctedQuestion }) {
       if (!message?.taskId || !stage?.attemptId || message.stageReviewSubmitting === stage.stage) return;

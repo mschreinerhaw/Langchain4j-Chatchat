@@ -62,6 +62,29 @@ test('current interpretation leaves identifiers in the intent and excludes tool 
  }
 });
 
+test('validates optional informational interactions and rejects model-supplied authority',async()=>{
+ const interaction={schemaVersion:'1.0',type:'INFORMATION',title:'Study scope',
+  items:[{label:'Compare approaches'}],expectedDeliverables:['Summary']};
+ const value={user_intent:'Compare options',required_data:[],interaction};
+ assert.equal((await run('interpretation.v2',value)).valid,true);
+ const badItem={...interaction,items:[{label:'Scope',assetId:'arbitrary'}]};
+ for (const invalid of [{...interaction,blocking:true},{...interaction,type:'RISK_CONFIRM'},badItem]) {
+  const report=await run('interpretation.v2',{...value,interaction:invalid});
+  assert.equal(report.valid,false);
+  assert.match(report.errors[0].path,/^\$\.interaction/);
+ }
+});
+
+test('required business text permits a prompt, never model-supplied response or identity',async()=>{
+ const value={user_intent:'Review usage',required_data:['Usage data']};
+ const interaction={schemaVersion:'1.0',type:'TEXT_INPUT',title:'Which time range?'};
+ assert.equal((await run('interpretation.v2',{...value,interaction})).valid,true);
+ for (const field of ['interactionId','value','items']) {
+  const invalid=await run('interpretation.v2',{...value,interaction:{...interaction,[field]:'untrusted'}});
+  assert.equal(invalid.valid,false);
+ }
+});
+
 test('Catalog selection can only reference frozen IDs',async()=>{
  const path='input/data/0/template-catalog-1.json';
  const inputs={[path]:encode([{templateId:'status'}]),'input/data/1/catalog-manifest.json':encode({catalogVersion:'v1',catalogFiles:[{path,catalogType:'template'}]})};

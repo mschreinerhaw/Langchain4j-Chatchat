@@ -61,6 +61,33 @@ import javax.net.ssl.SSLContext;
 @Component
 @RequiredArgsConstructor
 public class OpenSearchDocumentIndexService implements DocumentSearchIndex {
+    public record IndexedTextPage(List<String> segments, Integer nextCursor) {}
+
+    /** The caller verifies the exact accessible asset version before and after this lookup. */
+    public IndexedTextPage readPrivateAssetText(String tenant, String user, String assetId, String sha256,
+                                               int cursor, int limit) {
+        if (!isAvailable()) throw new IllegalStateException("Document index is unavailable");
+        if (cursor < 0 || limit < 1 || limit > 5) throw new IllegalArgumentException("Invalid text page");
+        var filters = List.of(Map.of("term", Map.of(FILE_ID, assetId)),
+            Map.of("term", Map.of(TENANT_ID, normalizeTenant(tenant))),
+            Map.of("term", Map.of(USER_ID, normalizeUser(user))),
+            Map.of("term", Map.of(VISIBILITY, "private")),
+            Map.of("term", Map.of(SOURCE + ".keyword", "user-asset:" + assetId + ":" + sha256)),
+            Map.of("range", Map.of(CHUNK_INDEX, Map.of("gte", cursor))));
+        var body = Map.of("query", Map.of("bool", Map.of("filter", filters)), "size", limit + 1,
+            "_source", List.of(CHUNK_INDEX, CHUNK_TEXT), "sort", List.of(Map.of(CHUNK_INDEX, "asc")));
+        var hits = request("POST", "/" + indexName() + "/_search", body, false).path("hits").path("hits");
+        var segments = new ArrayList<String>(limit);
+        for (int i = 0; i < Math.min(limit, hits.size()); i++) {
+            String text = hits.get(i).path("_source").path(CHUNK_TEXT).asText();
+            if (text.codePointCount(0, text.length()) > 4000) {
+                text = text.substring(0, text.offsetByCodePoints(0, 4000)) + "…";
+            }
+            segments.add(text);
+        }
+        Integer next = hits.size() > limit ? hits.get(limit).path("_source").path(CHUNK_INDEX).intValue() : null;
+        return new IndexedTextPage(List.copyOf(segments), next);
+    }
     private SearchQueryOptimizer queryOptimizer = new SearchQueryOptimizer();
     @org.springframework.beans.factory.annotation.Autowired
     public void setQueryOptimizer(SearchQueryOptimizer optimizer) { queryOptimizer.close(); queryOptimizer = optimizer; }

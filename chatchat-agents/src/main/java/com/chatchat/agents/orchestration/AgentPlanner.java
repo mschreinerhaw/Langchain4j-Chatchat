@@ -123,6 +123,10 @@ public class AgentPlanner implements AgentPlanningPort {
         if (!userManaged && context.remainingTimeMs().getAsLong() == 0)
             return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
         var input = objectMapper.createObjectNode();
+        var review = com.chatchat.agents.runtime.stage.AgentStageReview.current();
+        boolean inputAvailable = review != null && review.supportsPlanningInput() && port.supportsPlanningInput();
+        var supplied = inputAvailable ? review.planningInput() : null;
+        if (inputAvailable) input.put("planningInputAvailable", true);
         input.put("contractVersion", InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT);
         input.put("query", request.query());
         input.put("systemPrompt", request.systemPrompt());
@@ -167,45 +171,50 @@ public class AgentPlanner implements AgentPlanningPort {
                 entry.put("serviceId", service);
             }
         }
-        long cap = userManaged ? -1 : budget.reserve(limits.tokens());
+        long cap = supplied != null || userManaged ? -1 : budget.reserve(limits.tokens());
         if (cap == 0) return planningFailure(validation, "PARENT_BUDGET_UNAVAILABLE", null, 0);
         long startedAt = System.currentTimeMillis();
         InterpretationPlanEnhancementPort.Result result = null;
-        try {
-            long remainingMs = userManaged ? -1 : context.remainingTimeMs().getAsLong();
-            if (remainingMs == 0) {
-                reportNode(context, "INTERPRETATION", "TIMED_OUT");
-                return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
+        if (supplied != null) {
+            result = new InterpretationPlanEnhancementPort.Result("DELIVERED", supplied.taskId(), supplied.sha256(),
+                supplied.planJson(), 0, 0);
+        } else {
+            try {
+                long remainingMs = userManaged ? -1 : context.remainingTimeMs().getAsLong();
+                if (remainingMs == 0) {
+                    reportNode(context, "INTERPRETATION", "TIMED_OUT");
+                    return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
+                }
+                java.time.Instant deadline;
+                if (userManaged) {
+                    deadline = com.chatchat.common.runtime.coding.CodingTaskContract.Budget.USER_MANAGED_DEADLINE;
+                } else {
+                    long duration = remainingMs < 0 ? limits.timeoutMs() : Math.min(remainingMs, limits.timeoutMs());
+                    deadline = java.time.Instant.ofEpochMilli(startedAt).plusMillis(duration);
+                }
+                var nativeRequest = new InterpretationPlanEnhancementPort.Request(context.scope(), context.model(), input,
+                    deadline, cap, limits, context.cancelled(), context.progress());
+                // Older attempts may already have the native receipt in their understanding checkpoint.
+                result = com.chatchat.agents.runtime.stage.AgentStageReview.checkpoint(
+                    com.chatchat.agents.runtime.stage.AgentStageReview.current(),
+                    com.chatchat.agents.runtime.stage.AgentStageReview.Stage.UNDERSTAND, InterpretationPlanEnhancementPort.Result.class,
+                    () -> {
+                        context.progress().accept(Map.of("plannerGenerationMode", "CLINE_NATIVE", "nodeType", "INTERPRETATION",
+                            "eventKind", "WORKFLOW_NODE", "eventState", "RUNNING"));
+                        return port.enhance(nativeRequest);
+                    }, receipt -> null);
+            } catch (com.chatchat.agents.runtime.stage.AgentStageReview.Pending pending) {
+                throw pending;
+            } catch (java.util.concurrent.CancellationException stopped) {
+                throw stopped;
+            } catch (SecurityException | com.chatchat.common.runtime.coding.CodingContractException denied) {
+                throw denied;
+            } catch (RuntimeException unavailable) {
+                log.warn("planEnhancementUnavailable runId={} errorType={}", context.scope().runId(), unavailable.getClass().getSimpleName());
+            } finally {
+                budget.settle(Math.max(0, cap), result == null ? -1 : result.modelTokens(),
+                    result == null ? 0 : result.modelCalls());
             }
-            java.time.Instant deadline;
-            if (userManaged) {
-                deadline = com.chatchat.common.runtime.coding.CodingTaskContract.Budget.USER_MANAGED_DEADLINE;
-            } else {
-                long duration = remainingMs < 0 ? limits.timeoutMs() : Math.min(remainingMs, limits.timeoutMs());
-                deadline = java.time.Instant.ofEpochMilli(startedAt).plusMillis(duration);
-            }
-            var nativeRequest = new InterpretationPlanEnhancementPort.Request(context.scope(), context.model(), input,
-                deadline, cap, limits, context.cancelled(), context.progress());
-            // Older attempts may already have the native receipt in their understanding checkpoint.
-            result = com.chatchat.agents.runtime.stage.AgentStageReview.checkpoint(
-                com.chatchat.agents.runtime.stage.AgentStageReview.current(),
-                com.chatchat.agents.runtime.stage.AgentStageReview.Stage.UNDERSTAND, InterpretationPlanEnhancementPort.Result.class,
-                () -> {
-                    context.progress().accept(Map.of("plannerGenerationMode", "CLINE_NATIVE", "nodeType", "INTERPRETATION",
-                        "eventKind", "WORKFLOW_NODE", "eventState", "RUNNING"));
-                    return port.enhance(nativeRequest);
-                }, receipt -> null);
-        } catch (com.chatchat.agents.runtime.stage.AgentStageReview.Pending pending) {
-            throw pending;
-        } catch (java.util.concurrent.CancellationException stopped) {
-            throw stopped;
-        } catch (SecurityException | com.chatchat.common.runtime.coding.CodingContractException denied) {
-            throw denied;
-        } catch (RuntimeException unavailable) {
-            log.warn("planEnhancementUnavailable runId={} errorType={}", context.scope().runId(), unavailable.getClass().getSimpleName());
-        } finally {
-            budget.settle(Math.max(0, cap), result == null ? -1 : result.modelTokens(),
-                result == null ? 0 : result.modelCalls());
         }
         if (context.cancelled().getAsBoolean()) throw new java.util.concurrent.CancellationException("Planning cancelled");
         long elapsedMs = System.currentTimeMillis() - startedAt;
@@ -251,6 +260,27 @@ public class AgentPlanner implements AgentPlanningPort {
                 "eventState", "COMPLETED", "taskId", Objects.toString(result.taskId(), ""),
                 "modelRequests", result.modelCalls(), "modelTokens", result.modelTokens()));
             publishInterpretation(interpretation);
+            if ("TEXT_INPUT".equals(interpretation.path("interaction").path("type").textValue())) {
+                if (!inputAvailable) return planningFailure(validation, "INTERPRETATION_INPUT_REQUIRED", result, elapsedMs);
+                if (supplied == null) {
+                    review.requestPlanningInput(interpretation.path("interaction"),
+                        new com.chatchat.agents.runtime.stage.AgentStageReview.PlanningInput(
+                            result.planJson(), result.taskId(), result.sha256(), null));
+                    throw new IllegalStateException("Expected planning to suspend");
+                }
+                String supplement = "用户补充的业务要求：\n" + supplied.answer();
+                validation = validation.withQuery(validation.query() + "\n\n" + supplement);
+                var clarified = (com.fasterxml.jackson.databind.node.ObjectNode) interpretation.deepCopy();
+                clarified.remove("interaction");
+                clarified.put("user_intent", interpretation.path("user_intent").textValue() + "\n\n" + supplement);
+                String objective = InterpretationPlanEnhancementPort.analysisRequirement(interpretation.path("analysis_requirement"));
+                clarified.put("analysis_requirement", objective.isBlank() ? clarified.path("user_intent").textValue()
+                    : objective + "\n\n" + supplement);
+                interpretation = clarified;
+                review.applyPlanningInput();
+            } else {
+                publishInterpretationInteraction(interpretation);
+            }
         }
 
         AgentDecision decision;
@@ -342,6 +372,15 @@ public class AgentPlanner implements AgentPlanningPort {
     private void publishInterpretation(com.fasterxml.jackson.databind.JsonNode interpretation) {
         if (com.chatchat.agents.runtime.stage.AgentStageReview.current() != null) {
             publishPlanMilestone("interpretation", interpretationPresentation(interpretation));
+        }
+    }
+
+    private void publishInterpretationInteraction(com.fasterxml.jackson.databind.JsonNode interpretation) {
+        var session = com.chatchat.agents.runtime.stage.AgentStageReview.current();
+        var card = interpretation.path("interaction");
+        if (session != null && card.isObject()) {
+            session.publishInteraction(com.chatchat.agents.runtime.stage.AgentStageReview.Stage.PLAN,
+                "interpretation-interaction", card);
         }
     }
 
@@ -473,7 +512,7 @@ public class AgentPlanner implements AgentPlanningPort {
     private com.fasterxml.jackson.databind.JsonNode readInterpretation(String content, boolean legacy) throws java.io.IOException {
         var value = ModelProtocolJson.strictTreeReader(objectMapper).readTree(content);
         var fields = legacy ? Set.of("user_intent", "asset_keywords", "required_data", "analysis_requirement")
-            : Set.of("user_intent", "required_data", "analysis_requirement");
+            : Set.of("user_intent", "required_data", "analysis_requirement", "interaction");
         if (value == null || !value.isObject() || !value.path("user_intent").isTextual()
                 || value.path("user_intent").textValue().isBlank()) throw new IllegalArgumentException("Invalid interpretation intent");
         var names = value.fieldNames();
@@ -486,6 +525,13 @@ public class AgentPlanner implements AgentPlanningPort {
         }
         if (value.has("analysis_requirement") && InterpretationPlanEnhancementPort.analysisRequirement(
                 value.path("analysis_requirement")).isBlank()) throw new IllegalArgumentException("Invalid analysis requirement");
+        if (value.has("interaction")) {
+            var card = value.path("interaction");
+            if (!card.isObject() || !"1.0".equals(card.path("schemaVersion").textValue())
+                    || !Set.of("INFORMATION", "TEXT_INPUT").contains(card.path("type").asText())) {
+                throw new IllegalArgumentException("Unsupported interpretation interaction");
+            }
+        }
         return value;
     }
 

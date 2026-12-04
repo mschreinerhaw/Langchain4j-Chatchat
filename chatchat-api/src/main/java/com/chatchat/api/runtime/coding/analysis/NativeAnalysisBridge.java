@@ -334,6 +334,13 @@ public final class NativeAnalysisBridge {
                 description.put("snapshotPersistedAt",java.time.Instant.ofEpochMilli(file.createdAt()).toString());
                 description.put("sourceContext",contextFields);
                 description.put("countAssurance", expectedRows >= 0 ? "VERIFIED_TOTAL" : "OBSERVED_PAGINATION_END");
+                var stageReview = AgentStageReview.current();
+                if (stageReview != null && offset > 0 && complete && contextFields.containsKey("executionReceipt")
+                        && contextFields.get("sourceTemplateId") instanceof String template && !template.isBlank()) {
+                    stageReview.publishQueryResult("dataset-snapshot-" + fileIndex,
+                        new com.chatchat.agents.runtime.stage.StageQueryResult(template, List.of(), List.of(),
+                            List.of(), offset, false, file.id()));
+                }
                 try {
                     var meta = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.DATASET, snapshotTask,
                         scope.runId(), "native-runtime-context:" + file.id(), name + "-context.json", "application/json",

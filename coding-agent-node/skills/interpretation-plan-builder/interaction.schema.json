@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Runtime interaction 1.0 planning card",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "type", "title"],
+  "properties": {
+    "schemaVersion": {"const": "1.0"},
+    "type": {"enum": ["INFORMATION", "TEXT_INPUT"]},
+    "title": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S"},
+    "description": {"type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S"},
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "required": ["label"],
+        "additionalProperties": false,
+        "properties": {
+          "label": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S"},
+          "description": {"type": "string", "minLength": 1, "maxLength": 400, "pattern": "\\S"}
+        }
+      }
+    },
+    "expectedDeliverables": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {"type": "string", "minLength": 1, "maxLength": 240, "pattern": "\\S"}
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"type": {"const": "TEXT_INPUT"}}},
+      "then": {"not": {"anyOf": [{"required": ["items"]}, {"required": ["expectedDeliverables"]}]}}
+    }
+  ]
+}

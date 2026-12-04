@@ -13,6 +13,9 @@ public interface AssetBlobStore {
         return put(key, bytes, contentType, sha256);
     }
     byte[] get(String key, String versionId, long maxBytes);
+    default byte[] getRange(String key, String versionId, long offset, int length) {
+        throw new UnsupportedOperationException("Bounded object reads are unavailable");
+    }
     default void copy(String key,String versionId,long maxBytes,java.io.OutputStream output)throws java.io.IOException {
         output.write(get(key,versionId,maxBytes));
     }

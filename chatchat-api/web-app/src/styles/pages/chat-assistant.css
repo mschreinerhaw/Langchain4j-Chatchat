@@ -6695,6 +6695,53 @@
   margin-top: 0.75rem;
 }
 
+.chat-stage-activity-details {
+  margin: 0.2rem 0 0.35rem;
+  color: #687386;
+}
+
+.chat-stage-activity-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.125rem 0.25rem 0.125rem 0;
+  border-radius: 0.25rem;
+  list-style: none;
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+
+.chat-stage-activity-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-stage-activity-details > summary:focus-visible {
+  outline: 2px solid #4a85ef;
+  outline-offset: 2px;
+}
+
+.chat-stage-activity-details > summary > :is(.chat-stage-activity-icon, .chat-stage-activity-chevron) {
+  flex-shrink: 0;
+}
+
+.chat-stage-activity-latest {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-stage-activity-details[open] > summary > .chat-stage-activity-chevron {
+  transform: rotate(90deg);
+}
+
+.chat-stage-activity-history {
+  margin: 0.3rem 0 0.75rem 0.4rem;
+  padding-inline-start: 0.65rem;
+  border-inline-start: 1px solid #dce5ef;
+}
+
 .chat-stage-activity {
   display: grid;
   grid-template-columns: 0.75rem minmax(0, 1fr) auto;
@@ -6724,10 +6771,13 @@
   white-space: nowrap;
 }
 
-.chat-stage-activity > span {
+.chat-stage-activity-icon {
   align-self: start;
   justify-self: center;
-  margin-top: 0.3rem;
+  display: grid;
+  place-items: center;
+  width: 0.875rem;
+  height: 1.3125rem;
 }
 
 .chat-stage-activity-dot {
@@ -6737,7 +6787,7 @@
   background: currentColor;
 }
 
-.chat-stage-activity.done .chat-stage-activity-dot {
+.chat-stage-activity-check {
   color: #168971;
 }
 
@@ -6756,6 +6806,49 @@
 .chat-stage-query h5 {
   margin: 0 0 0.5rem;
   font-size: 0.9375rem;
+}
+
+.chat-stage-information ul {
+  margin: 0.5rem 0;
+  padding-inline-start: 1.25rem;
+}
+
+.chat-stage-information li + li {
+  margin-top: 0.35rem;
+}
+
+.chat-stage-input-form {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.chat-stage-input-form textarea {
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid #ccd8e7;
+  border-radius: 0.5rem;
+  font: inherit;
+  resize: vertical;
+}
+
+.chat-stage-input-form button {
+  justify-self: end;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid #ccd8e7;
+  border-radius: 0.5rem;
+  background: #f0f5fe;
+  color: #245ab0;
+}
+
+.chat-collaboration-mode {
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #ccd8e7;
+  border-radius: 0.5rem;
+  background: #fff;
+  color: #334663;
+  font: inherit;
+  font-size: 0.8125rem;
 }
 
 .chat-stage-query-sources {

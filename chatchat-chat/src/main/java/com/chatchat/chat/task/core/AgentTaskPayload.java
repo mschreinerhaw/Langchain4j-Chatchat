@@ -24,6 +24,7 @@ public class AgentTaskPayload {
         return InteractionRequest.builder()
             .conversationId(request.getSessionId())
             .requestSource(request.getRequestSource())
+            .collaborationMode(request.getCollaborationMode())
             .tenantId(request.getTenantId())
             .userId(firstText(request.getUserId(), "anonymous"))
             .mode(firstText(request.getMode(), "agent_chat"))

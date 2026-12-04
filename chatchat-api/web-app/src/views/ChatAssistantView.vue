@@ -113,12 +113,14 @@
       ref="messageList"
       :messages="messages"
       :conversation-id="conversationId"
+      :workspace-context="workspaceContext"
       :loading="loading"
       :allow-message-delete="!!conversationId && !loading"
       :user-id="userId"
       :active-agent="selectedAgent"
       @feedback="handleMessageFeedback"
       @stage-review="handleStageReview"
+      @interaction-response="handleInteractionResponse"
       @delete-message="deleteMessage"
       @visualization-drill-down="handleVisualizationDrillDown"
       @visualization-preference="handleVisualizationPreference"
@@ -239,7 +241,15 @@
         @files="handleComposerFiles"
         @retry-file="retryComposerFile"
         @remove-file="removeComposerFile"
-      />
+      >
+        <template #collaboration-mode>
+          <select v-model="collaborationMode" class="chat-collaboration-mode" aria-label="协作模式" :disabled="composerBusy">
+            <option value="AUTOMATIC">自动执行</option>
+            <option value="SMART">智能协作</option>
+            <option value="STEP_BY_STEP">逐步确认</option>
+          </select>
+        </template>
+      </PromptComposer>
 
       <div v-if="contextImageAnalyses.length" class="image-context-bar">
         <span>图片上下文</span>

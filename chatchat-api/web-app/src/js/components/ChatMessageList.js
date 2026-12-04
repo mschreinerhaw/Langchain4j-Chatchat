@@ -16,6 +16,7 @@ import {
 import { selectCompleteMessageContent } from "../utils/messageContentSelection.js";
 import { answerPdfFileName, exportRenderedAnswerToPdf } from "../utils/answerPdfExport.js";
 import { apiRequest } from "../../services/api.js";
+import AssetDataPreview from "../../components/AssetDataPreview.vue";
 import { enhanceResultTables as enhanceSharedResultTables } from "../utils/resultTableEnhancer.js";
 import { stripInternalDocumentRefs as stripInternalDisplayMetadata } from "../utils/internalDocumentRefs.js";
 import { normalizeMarkdownTables } from "../utils/markdownTableNormalizer.js";
@@ -39,7 +40,7 @@ const STAGE_REPLAY_INTERVAL_MS = 32;
 const STAGE_REPLAY_MIN_CHARS = 48;
 
 function stageSectionLength(section) {
-  return section.text.length + (section.queryResult ? STAGE_REPLAY_MIN_CHARS : 0);
+  return section.text.length + (section.queryResult || section.interaction ? STAGE_REPLAY_MIN_CHARS : 0);
 }
 const SQL_START_RE = /^\s*(CREATE|WITH|SELECT|INSERT|UPDATE|DELETE|MERGE|ALTER|DROP|TRUNCATE|SET)\b/i;
 const SQL_CONTINUATION_RE = /^\s*(USING|OPTIONS\s*\(|PARTITIONED\s+BY|TBLPROPERTIES\s*\(|LOCATION\b|COMMENT\b|AS\b|FROM\b|WHERE\b|JOIN\b|LEFT\b|RIGHT\b|INNER\b|OUTER\b|ON\b|GROUP\b|ORDER\b|HAVING\b|LIMIT\b|VALUES\b|URL\b|DBTABLE\b|USER\b|PASSWORD\b|DRIVER\b|PARTITIONCOLUMN\b|LOWERBOUND\b|UPPERBOUND\b|NUMPARTITIONS\b|FETCHSIZE\b|SESSIONINITSTATEMENT\b|\)|;|,)/i;
@@ -147,6 +148,7 @@ export default {
     }
   },
   components: {
+    AssetDataPreview,
     KnowledgeCitationDialog,
     PythonVisualReport,
     ReportMarkdown,
@@ -163,8 +165,9 @@ export default {
     ResponseReferences,
     EnterpriseUiArtifactRenderer
   },
-  emits: ["delete-message", "feedback", "visualization-drill-down", "visualization-preference", "stage-review"],
+  emits: ["delete-message", "feedback", "visualization-drill-down", "visualization-preference", "stage-review", "interaction-response"],
   props: {
+    workspaceContext: { type: Object, default: null },
     businessCanvas: Boolean,
     conversationId: { type: String, default: "" },
     messages: {
@@ -208,6 +211,7 @@ export default {
       stageReplayOffsets: new Map(),
       stageReplayTimer: null,
       stageQuestionDrafts: new Map(),
+      openedSnapshots: new Set(),
       feedbackOptions: [
         { value: "useful", label: "\u6709\u7528" },
         { value: "adopted", label: "\u91c7\u7eb3" },
@@ -246,15 +250,19 @@ export default {
           .map(receipt => receipt.step);
         const rows = userEventTimeline(events, {includePhaseEvents: true});
         if (!rows.length) continue;
-        const terminal = message.executionTerminal || this.businessProgress(message).terminal;
+        const progress = this.businessProgress(message);
+        const terminal = message.executionTerminal || progress.terminal;
         const stages = new Map();
         for (const row of rows) {
           const stage = REVIEW_STAGES[row.phase];
           if (!stages.has(stage)) {
             stages.set(stage, {stage, attemptId, title: BUSINESS_STEPS[row.phase], order: row.order,
-              occurredAt: row.observedAt, rows: [], sections: []});
+              occurredAt: row.observedAt, rows: [], sections: [], current: !terminal && progress.current === row.phase + 1});
           }
-          stages.get(stage).rows.push(userFacingTimelineActivity(row, terminal));
+          const group = stages.get(stage);
+          const activity = userFacingTimelineActivity(row, terminal);
+          group.rows.push(activity);
+          if (!group.latestActivity || activity.sequence >= group.latestActivity.sequence) group.latestActivity = activity;
         }
         targets.set(message.id, stages);
       }
@@ -306,6 +314,13 @@ export default {
     if (this.stageReplayTimer !== null) clearTimeout(this.stageReplayTimer);
   },
   methods: {
+    submitInteraction(message, stage, interaction, form) {
+      const value = String(new FormData(form).get('value') || '').trim();
+      if (!value || message.executionTerminal || message.interactionSubmitting) return;
+      form.dataset.requestId ||= Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),
+        byte => byte.toString(16).padStart(2, '0')).join('');
+      this.$emit('interaction-response', {message, stage, interaction, value, requestId: form.dataset.requestId});
+    },
     workbenchIsRunning(workbench) {
       return !workbench.terminal && ['active', 'waiting', 'retrying', 'long_running', 'unconfirmed'].includes(workbench.status);
     },
@@ -481,7 +496,7 @@ export default {
             continue;
           }
           const text = section.text.slice(0, remaining).replace(/[\uD800-\uDBFF]$/, '');
-          if (text) sections.push({...section, text, queryResult: undefined});
+          if (text) sections.push({...section, text, queryResult: undefined, interaction: undefined});
           replayComplete = false;
           break;
         }
@@ -495,11 +510,10 @@ export default {
         stages.set(card.stage, {...activity, ...card, order: Math.min(activity?.order ?? card.order, card.order),
           occurredAt: activity && activity.order < card.order ? activity.occurredAt : card.occurredAt});
       }
+      const running = this.isExecutionRunning(message);
       return [...stages.values()].sort((left, right) => left.order - right.order).map(stage => ({...stage,
-        items: [
-          ...(stage.rows || []).map(activity => ({key: `activity-${activity.id}`, order: activity.order, activity})),
-          ...stage.sections.map(section => ({key: `output-${section.key}`, order: section.order, section}))
-        ].sort((left, right) => left.order - right.order)
+        activityRunning: running && stage.current && !['PENDING', 'STOPPED'].includes(stage.state)
+          && !stage.sections.some(section => section.interaction?.state === 'OPEN')
       }));
     },
     executionMessageKey(message = {}) {

@@ -23,6 +23,7 @@ import {
   X,
 } from "@lucide/vue";
 import AppNotice from "../../components/AppNotice.vue";
+import AssetDataPreview from "../../components/AssetDataPreview.vue";
 import AppConfirmDialog from "../../components/AppConfirmDialog.vue";
 import ReportMarkdown from "../../components/ReportMarkdown.vue";
 import { apiRequest, getStoredAuthSession, fetchPythonCodeModels } from "../../services/api";
@@ -38,6 +39,7 @@ import {
 export default defineComponent({
   name: "UserSpaceBrowser",
   components: {
+    AssetDataPreview,
     FolderPlus,
     FileCode2,
     Upload,
@@ -525,10 +527,16 @@ export default defineComponent({
       error.value = "";
       try {
         const value = { file, text: null, url: null };
-        if (
+        if (file.state === "AVAILABLE" && /\.jsonl$/i.test(file.name)) {
+          value.mode = "rows";
+        } else if (file.state === "AVAILABLE" && knowledgeEnabled.value && file.kind === "DOCUMENT") {
+          const index = await apiRequest(`/data-science/user-assets/knowledge/${encodeURIComponent(file.sourceId)}/status`, options());
+          if (index?.state === "INDEXED") value.mode = "text";
+        }
+        if (!value.mode &&
           file.state === "AVAILABLE" &&
-          file.size <= 2 * 1024 * 1024 &&
-          /\.(py|sql|txt|md|json|jsonl|csv|log)$/i.test(file.name)
+          file.size <= 12000 &&
+          /\.(py|sql|txt|md|json|csv|log)$/i.test(file.name)
         )
           value.text = await (await content(file)).text();
         else if (
@@ -654,6 +662,7 @@ export default defineComponent({
       moveDialog,
       moveTarget,
       preview,
+      previewRequestOptions: options,
       confirmation,
       analysisOpen,
       instruction,

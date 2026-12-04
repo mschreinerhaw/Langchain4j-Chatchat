@@ -153,6 +153,25 @@ public class AssetKnowledgeService {
         }catch(java.io.IOException error){throw new IllegalStateException("Invalid history document",error);}
     }
 
+    public OpenSearchDocumentIndexService.IndexedTextPage readText(UserAssetService.Owner owner, String id, int cursor) {
+        if (cursor < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid text cursor");
+        var ready = status(owner, id);
+        var file = assets.get(owner, id);
+        if (!"AVAILABLE".equals(file.state()) || !"INDEXED".equals(ready.state()) || !file.sha256().equals(ready.indexedSha256())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The current asset version has no readable text index");
+        }
+        if (!index.isAvailable()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Knowledge search is unavailable");
+        var page = index.readPrivateAssetText(owner.tenant(), owner.user(), id, file.sha256(), cursor, 3);
+        if (!ready.equals(status(owner, id))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The indexed asset changed during preview");
+        }
+        if ("CONTEXT".equals(file.kind())) {
+            assets.checkDisclosure(owner, Objects.toString(file.runId(), ""),
+                String.join("\n", page.segments()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return page;
+    }
+
     public List<Hit> search(UserAssetService.Owner owner,String query,int limit,boolean historyOnly) {
         return search(owner,query,limit,historyOnly,false);
     }

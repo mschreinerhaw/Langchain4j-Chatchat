@@ -152,6 +152,57 @@ it('keeps a live summary while phase events are collapsed and preserves the even
   }
 });
 
+it('updates the folded stage timer once per second and freezes it at review or termination', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-04T12:00:00+08:00'));
+  const attemptId = 'timer-attempt';
+  const message = reactive({id: 'timed', role: 'assistant', taskId: 'task', status: 'running',
+    streaming: true, executionSnapshot: {attemptId}, steps: []});
+  let sequence = 0;
+  async function append(type, payload) {
+    sequence++;
+    message.steps = mergeExecutionSteps(message.steps, [{
+      eventId: `timer-${sequence}`, sequence, attemptId, type, payload, timestamp: Date.now(),
+    }], message.executionSnapshot);
+    await nextTick();
+  }
+  const node = (nodeType, eventState) => append('RUNTIME_OBSERVATION',
+    {metadata: {eventKind: 'WORKFLOW_NODE', nodeType, eventState}});
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(ChatMessageListVue, {messages: [message]})});
+  try {
+    app.mount(host);
+    await node('INTERPRETATION', 'RUNNING');
+    const plan = host.querySelector('.chat-stage-result');
+    const timer = plan.querySelector('summary [role="timer"]');
+    expect(plan.querySelector('details').open).toBe(false);
+    expect(timer.textContent).toBe('0 秒');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(timer.textContent).toBe('2 秒');
+    await node('INTERPRETATION', 'COMPLETED');
+    await vi.advanceTimersByTimeAsync(1000);
+    await append('STAGE_REVIEW', {stage: 'PLAN', state: 'PENDING'});
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(timer.textContent).toBe('3 秒');
+
+    await append('STAGE_REVIEW', {stage: 'PLAN', state: 'APPROVED'});
+    await node('DATA_ACQUISITION', 'RUNNING');
+    const exploration = host.querySelectorAll('.chat-stage-result')[1];
+    const explorationTimer = exploration.querySelector('summary [role="timer"]');
+    expect(explorationTimer.textContent).toBe('0 秒');
+    await vi.advanceTimersByTimeAsync(62_000);
+    expect(explorationTimer.textContent).toBe('1 分 02 秒');
+    await append('RUNTIME_FAILED', {message: '已停止'});
+    Object.assign(message, finalizeExecutionUi(message, 'failed'));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(explorationTimer.textContent).toBe('1 分 02 秒');
+    expect(timer.textContent).toBe('3 秒');
+  } finally {
+    app.unmount();
+    vi.useRealTimers();
+  }
+});
+
 it("copies readable document and web citations with their source details", () => {
   const page = { title: "Source title", url: "https://example.com/source", snippet: "Source excerpt" };
 
@@ -222,7 +273,12 @@ it('renders the delivered answer as fragments arrive before the completion choic
     expect(confirm.textContent).toContain('我将根据对需求的理解进行下一步操作');
     expect(confirm.textContent).toContain('回车或空格确认');
     expect(yes.textContent).toBe('是');
-    expect(no.textContent).toBe('否（您可以继续更正需求）');
+    expect(no.classList.contains('chat-stage-decline')).toBe(true);
+    expect(no.getAttribute('aria-label')).toBe('否');
+    expect(document.getElementById(no.getAttribute('aria-describedby')).textContent.trim())
+      .toBe('你可以继续描述需求和需要修正的地方');
+    expect(confirm.querySelector('.chat-stage-choices').nextElementSibling)
+      .toBe(confirm.querySelector('.chat-stage-correction'));
     expect(document.activeElement).toBe(yes);
   } finally {
     app.unmount();
@@ -289,12 +345,16 @@ it('lets the user edit the current requirement within the confirmation card', as
     expect(input.value).toBe(question.content);
     expect(yes.disabled).toBe(false);
     expect(submit.disabled).toBe(true);
+    expect(submit.classList.contains('has-correction')).toBe(false);
+    expect(submit.querySelector('.lucide-check')).toBeNull();
 
     input.value = '汇总上月状态\n附变更列表';
     input.dispatchEvent(new Event('input', {bubbles: true}));
     await nextTick();
     expect(yes.disabled).toBe(true);
     expect(submit.disabled).toBe(false);
+    expect(submit.classList.contains('has-correction')).toBe(true);
+    expect(submit.querySelector('.lucide-check')).not.toBeNull();
     input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', isComposing: true, bubbles: true}));
     input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', shiftKey: true, bubbles: true}));
     expect(choices).toHaveLength(0);

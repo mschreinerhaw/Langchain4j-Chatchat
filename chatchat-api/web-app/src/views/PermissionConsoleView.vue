@@ -124,6 +124,7 @@
                 v-for="group in resourceGroups"
                 :key="group.id"
                 :class="{ active: roleGroup === group.id }"
+                :disabled="busy"
                 @click="roleGroup = group.id"
                 >{{ group.label }}</button
               ></nav
@@ -141,39 +142,29 @@
               ><span>{{ roleRows.length }} 项</span></div
             >
             <div
-              v-if="['workspace', 'function'].includes(roleGroup) && canEdit"
+              v-if="!isRolePermissionGroup || canEdit"
               class="permission-batch"
               ><label
                 ><input
                   type="checkbox"
-                  :checked="allVisibleSelected"
-                  :disabled="!roleRows.length"
-                  @change="selectVisible($event.target.checked)"
+                  :checked="isRolePermissionGroup ? allVisibleSelected : allResourceRowsSelected"
+                  :disabled="busy || !(isRolePermissionGroup ? roleRows.length : selectableResourceRows.length)"
+                  @change="isRolePermissionGroup
+                    ? selectVisible($event.target.checked)
+                    : selectResourceRows($event.target.checked)"
                 />
                 选择当前筛选结果（{{ roleRows.length }} 项）</label
-              ><button
-                class="permission-primary"
-                :disabled="busy || !permissionDirty"
-                @click="savePermissions"
-                >{{ busy ? "保存中…" : "保存权限变更" }}</button
-              ></div
-            >
-            <div v-if="!['workspace', 'function'].includes(roleGroup)" class="permission-batch"
-              ><label
-                ><input
-                  type="checkbox"
-                  :checked="allResourceRowsSelected"
-                  @change="selectResourceRows($event.target.checked)"
-                />选择当前筛选结果</label
               ><div class="permission-heading-actions"
-                ><span>已选 {{ bulkSelected.length }} 项</span
-                ><button :disabled="!bulkSelected.length || busy" @click="bulkSelected = []"
-                  >清除选择</button
+                ><template v-if="!isRolePermissionGroup"
+                  ><span>已选 {{ bulkSelected.length }} 项</span
+                  ><button :disabled="!bulkSelected.length || busy" @click="bulkSelected = []"
+                    >清除选择</button
+                  ></template
                 ><button
                   class="permission-primary"
-                  :disabled="!bulkSelected.length || busy"
-                  @click="allowSelectedResources"
-                  >批量添加允许规则</button
+                  :disabled="busy || (isRolePermissionGroup ? !permissionDirty : !bulkSelected.length)"
+                  @click="isRolePermissionGroup ? savePermissions() : allowSelectedResources()"
+                  >{{ busy ? "保存中…" : "批量保存授权" }}</button
                 ></div
               ></div
             >

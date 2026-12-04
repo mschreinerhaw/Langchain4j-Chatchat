@@ -33,6 +33,12 @@ public record DocumentSearchRequest(
         return new DocumentSearchRequest(query, topK, fileIds, selectedFileIds, selectedDocumentIds,
             documentVisibilityEnforced, filters, tenantId, userId, roles, debug, id);
     }
+
+    public DocumentSearchRequest withQuery(String value) {
+        return new DocumentSearchRequest(value, topK, fileIds, selectedFileIds, selectedDocumentIds,
+            documentVisibilityEnforced, filters, tenantId, userId, roles, debug, agentId);
+    }
+
     public DocumentSearchRequest(String query,
                                  Integer topK,
                                  List<String> fileIds,

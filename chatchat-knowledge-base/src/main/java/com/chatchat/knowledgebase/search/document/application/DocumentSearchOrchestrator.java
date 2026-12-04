@@ -37,7 +37,7 @@ public class DocumentSearchOrchestrator {
         this(new DocumentRetrievalWorkflow(List.of(
             new OriginalQueryStage(),
             new SkillRoleContextStage(),
-            new AuthorizedDocumentScopeStage(irRecall, properties),
+            new AuthorizedDocumentScopeStage(irRecall, properties, documents, versions),
             new HybridIndexRecallStage(documents, chunks, properties),
             new ReciprocalRankFusionStage(properties, versions),
             new CandidateLimitStage(properties)

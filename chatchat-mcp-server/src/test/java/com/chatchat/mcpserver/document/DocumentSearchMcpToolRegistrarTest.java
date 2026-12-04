@@ -29,6 +29,62 @@ import static org.mockito.Mockito.times;
 class DocumentSearchMcpToolRegistrarTest {
 
     @Test
+    void retriesIndependentPhrasesInTheSameAuthorizedScopeAndStopsAtTheFirstPassage() {
+        String primary = "product setup guide";
+        String fallback = "product reporting examples";
+        DocumentSearchEvidenceService evidenceService = mock(DocumentSearchEvidenceService.class);
+        DocumentSearchResult empty = new DocumentSearchResult("document_evidence_v1", primary, "",
+            0, List.of(), "", List.of());
+        DocumentEvidenceChunk chunk = new DocumentEvidenceChunk("doc-1:1", "1", "doc-1", "guide.md",
+            "Reports", 1, "TEXT", 90D, "A worked reporting example.", List.of(), null,
+            null, "tenant-a", "user-a", "tenant", List.of());
+        DocumentSearchResult found = new DocumentSearchResult("document_evidence_v1", fallback, "",
+            1, List.of(chunk), chunk.content(), List.of());
+        when(evidenceService.search(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+            DocumentSearchRequest request = invocation.getArgument(0);
+            return fallback.equals(request.query()) ? found : empty;
+        });
+        McpAuthorizationService authorization = mock(McpAuthorizationService.class);
+        when(authorization.currentCallerContext(org.mockito.ArgumentMatchers.anyMap())).thenReturn(
+            new McpAuthorizationService.CallerAuthorizationContext("tenant-a", "user-a", "caller", List.of("reader")));
+        DocumentEvidenceAuthorizationFilter filter = mock(DocumentEvidenceAuthorizationFilter.class);
+        when(filter.filter(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+            .thenAnswer(invocation -> invocation.getArgument(1));
+        var tokenizer = new com.chatchat.knowledgebase.search.query.application.SearchTokenizer();
+        var expander = mock(com.chatchat.knowledgebase.search.query.application.QueryExpander.class);
+        DefaultToolRegistry registry = new DefaultToolRegistry();
+        new DocumentSearchMcpToolRegistrar(evidenceService, new DocumentSearchRequestMapper(),
+            new MockEnvironment(), mock(ApiDocumentEvidenceClient.class),
+            new FederatedDocumentEvidenceSelector(tokenizer,
+                new com.chatchat.knowledgebase.search.evidence.application.EvidenceContextFormatter()),
+            filter, authorization, expander, tokenizer).registerTools(registry);
+
+        ToolOutput output = registry.getEnhancedTool(DocumentSearchMcpToolRegistrar.TOOL_NAME)
+            .execute(ToolInput.builder().parameters(Map.of(
+                "query", primary, "queryTerms", List.of(primary, fallback, "product reference"),
+                "fileIds", List.of("doc-1"), "selectedDocumentIds", List.of("doc-1"),
+                "documentVisibilityEnforced", true, "filters", Map.of("fileType", "markdown"),
+                "tenantId", "ignored-tenant", "topK", 3
+            )).context(Map.of("authorizationAgentId", "agent-a")).build());
+
+        assertThat(output.isSuccess()).isTrue();
+        assertThat(output.getData()).isSameAs(found);
+        ArgumentCaptor<DocumentSearchRequest> requests = ArgumentCaptor.forClass(DocumentSearchRequest.class);
+        verify(evidenceService, times(2)).search(requests.capture());
+        DocumentSearchRequest original = requests.getAllValues().get(0);
+        DocumentSearchRequest retry = requests.getAllValues().get(1);
+        assertThat(original.query()).isEqualTo(primary);
+        assertThat(retry.query()).isEqualTo(fallback);
+        assertThat(retry).usingRecursiveComparison().ignoringFields("query").isEqualTo(original);
+        assertThat(retry.agentId()).isEqualTo("agent-a");
+        assertThat(retry.tenantId()).isEqualTo("tenant-a");
+        assertThat(retry.selectedDocumentIds()).containsExactly("doc-1");
+        assertThat(retry.documentVisibilityEnforced()).isTrue();
+        verify(filter).filter(retry, found);
+        org.mockito.Mockito.verifyNoInteractions(expander);
+    }
+
+    @Test
     void retriesWithOnlyOneExpansionTermAfterEmptyOriginalQuery() {
         DocumentSearchEvidenceService evidenceService = mock(DocumentSearchEvidenceService.class);
         DocumentSearchResult empty = new DocumentSearchResult("document_evidence_v1", "服务器安装", "how_to",

@@ -20,10 +20,11 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verify;
 
 class DocumentSearchOrchestratorIrTest {
     @Test
-    void documentFirstStopsWhenPostgresFindsNoDocument() {
+    void documentFirstStopsWhenBothIrAndAuthorizedKeywordSearchFindNothing() {
         GlobalDocumentIndexService documents = mock(GlobalDocumentIndexService.class);
         GlobalChunkIndexService chunks = mock(GlobalChunkIndexService.class);
         KnowledgeIrDocumentRecall ir = mock(KnowledgeIrDocumentRecall.class);
@@ -38,7 +39,36 @@ class DocumentSearchOrchestratorIrTest {
 
         assertThat(result.candidates()).isEmpty();
         assertThat(result.irDocumentIds()).isEmpty();
-        verifyNoInteractions(documents, chunks);
+        verify(documents).recall(plan(), 8);
+        verifyNoInteractions(chunks);
+    }
+
+    @Test
+    void emptyIrUsesKeywordCandidatesAndKeepsTheAgentAndExplicitDocumentScope() {
+        GlobalDocumentIndexService documents = mock(GlobalDocumentIndexService.class);
+        GlobalChunkIndexService chunks = mock(GlobalChunkIndexService.class);
+        KnowledgeIrDocumentRecall ir = mock(KnowledgeIrDocumentRecall.class);
+        var permission = SearchPermissionContext.of("tenant-1", "user-1", List.of("role")).withAgentId("agent-1");
+        var allowed = List.of("manual");
+        var scoped = new DocumentSearchPlan("Product setup", 8, null, allowed, allowed, allowed, "manual",
+            "how_to", List.of("product", "setup"), false, permission, DocumentVisibilityContext.of(allowed, true), null);
+        when(ir.recall(scoped, 8)).thenReturn(new KnowledgeIrDocumentRecall.Recall(List.of(), "product"));
+        when(documents.recall(scoped, 8)).thenReturn(page(List.of(
+            result("another-manual", "Product setup"), result("manual", "Product setup"))));
+        when(chunks.recall(any(DocumentSearchPlan.class))).thenAnswer(invocation -> {
+            DocumentSearchPlan plan = invocation.getArgument(0);
+            assertThat(plan.permissionContext()).isEqualTo(permission);
+            assertThat(plan.visibilityScopeIds()).containsExactly("manual");
+            return page(List.of(result("another-manual", "Product setup"), result("manual", "Product setup")));
+        });
+        SearchProperties properties = new SearchProperties();
+        properties.setDocumentFirstEnabled(true);
+        var orchestrator = new DocumentSearchOrchestrator(documents, chunks, properties, new IndexVersionManager(), ir);
+
+        DocumentRecallResult result = orchestrator.recall(scoped, 8);
+
+        assertThat(result.irDocumentIds()).containsExactly("manual");
+        assertThat(result.candidates()).extracting(candidate -> candidate.result().docId()).containsExactly("manual");
     }
 
     @Test

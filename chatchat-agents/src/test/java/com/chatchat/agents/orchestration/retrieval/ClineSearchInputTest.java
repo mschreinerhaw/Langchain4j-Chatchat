@@ -10,6 +10,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ClineSearchInputTest {
     @Test
+    void preservesIndependentDocumentSearchPhrasesAndExistingScope() {
+        var schema = Map.of("type", "object", "properties", Map.of(
+            "query", Map.of("type", "string"), "queryTerms", Map.of("type", "array")));
+        var tool = ToolMetadata.builder().dataType("DOCUMENT_SEARCH").metadata(Map.of("inputSchema", schema)).build();
+        var terms = List.of("Product setup guide", "Product reporting examples");
+        var input = Map.<String, Object>of("query", "Show me how to set up the product",
+            "fileIds", List.of("doc-1"), "filters", Map.of("fileType", "markdown"));
+
+        assertThat(ClineSearchInput.apply("document_search", tool, input, Map.of("queryTerms", terms)))
+            .containsEntry("query", terms.get(0)).containsEntry("queryTerms", terms)
+            .containsEntry("fileIds", input.get("fileIds")).containsEntry("filters", input.get("filters"));
+    }
+
+    @Test
     void distinguishesUnboundNumericInputsFromAssetIdentityAndCapabilityTerms() {
         var numeric = Map.<String, Object>of("queryTerms", List.of("123456"));
         assertThat(ClineSearchInput.hasOnlyUnboundNumericTerms(numeric, Map.of())).isTrue();

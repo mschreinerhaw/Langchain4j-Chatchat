@@ -17,7 +17,11 @@ import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import com.chatchat.agents.runtime.plan.InterpretationPlanValidator;
 import com.chatchat.agents.runtime.plan.execution.AgentPlanPipelineContinuation;
 import com.chatchat.agents.runtime.stage.AgentStageReview;
+import com.chatchat.agents.runtime.stage.StageQueryProjection;
 import com.chatchat.common.interaction.InteractionToolTrace;
+import com.chatchat.common.mcp.service.McpResultKind;
+import com.chatchat.common.mcp.service.McpServiceResult;
+import com.chatchat.common.tool.ToolDataType;
 
 import dev.langchain4j.model.chat.ChatModel;
 
@@ -323,17 +327,38 @@ final class InterpretationAnalysisSession {
     private String acquisitionReviewOutput(InterpretationPlanRuntime.ExecutionResult result) {
         if (awaitsConfirmation(result)) return null;
         var tools = result.steps().stream().filter(step -> step.toolExecution() != null).toList();
-        long successful = tools.stream().filter(InterpretationPlanRuntime.StepExecution::success).count();
-        if (successful > 0) {
-            var sources = tools.stream().filter(InterpretationPlanRuntime.StepExecution::success)
+        var successful = tools.stream().filter(InterpretationPlanRuntime.StepExecution::success).toList();
+        if (!successful.isEmpty()) {
+            var delivered = successful.stream().filter(step -> !emptyDocumentSearch(step)).toList();
+            long noMatch = successful.size() - delivered.size();
+            var sources = delivered.stream()
                 .map(step -> step.toolExecution().metadata())
                 .filter(java.util.Objects::nonNull).map(tool -> tool.getTitle())
                 .filter(title -> title != null && !title.isBlank()).distinct().limit(8).toList();
-            return "已取得 " + successful + " 项授权查询结果。"
-                + (sources.isEmpty() ? "" : "\n数据来源：" + String.join("、", sources))
-                + (tools.size() == successful ? "" : "\n另外 " + (tools.size() - successful) + " 项查询未成功。");
+            var sections = new ArrayList<String>();
+            if (!delivered.isEmpty()) {
+                sections.add("已取得 " + delivered.size() + " 项授权查询结果。"
+                    + (sources.isEmpty() ? "" : "\n数据来源：" + String.join("、", sources)));
+            }
+            if (noMatch > 0) sections.add(noMatch + " 项授权检索未匹配到文档。");
+            if (tools.size() > successful.size()) {
+                sections.add("另外 " + (tools.size() - successful.size()) + " 项查询未成功。");
+            }
+            return String.join("\n", sections);
         }
         return result.success() && tools.isEmpty() ? "本轮计划无需执行外部查询。" : null;
+    }
+
+    private boolean emptyDocumentSearch(InterpretationPlanRuntime.StepExecution step) {
+        var execution = step.toolExecution();
+        var output = execution.output();
+        boolean documents = ToolDataType.DOCUMENT_SEARCH.name().equalsIgnoreCase(ToolDataType.declared(execution.metadata()))
+            || output != null && output.getMetadata() != null
+                && McpResultKind.DOCUMENT.name().equalsIgnoreCase(
+                    String.valueOf(output.getMetadata().get(McpServiceResult.RESULT_KIND_KEY)));
+        if (!documents) return false;
+        var previews = StageQueryProjection.project("", step.output(), true);
+        return !previews.isEmpty() && previews.stream().allMatch(preview -> preview.count() == 0);
     }
 
     private record AcquisitionCheckpoint(InterpretationPlanRuntime.ExecutionResult execution,

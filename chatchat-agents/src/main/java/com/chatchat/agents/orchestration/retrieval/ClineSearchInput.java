@@ -108,7 +108,9 @@ public final class ClineSearchInput {
         SEARCH_FIELDS.forEach(result::remove);
         if (financialDecision) result.put(FINANCIAL_DATA_REQUIRED, proposal.get(FINANCIAL_DATA_REQUIRED));
         if (knowledge && queryField) {
-            result.put("query", String.join(" ", keywords));
+            boolean independentDocumentTerms = explicitTerms
+                && ToolDataType.DOCUMENT_SEARCH.name().equalsIgnoreCase(ToolDataType.declared(metadata));
+            result.put("query", independentDocumentTerms ? keywords.get(0) : String.join(" ", keywords));
         }
         result.remove("__modelRetrievalQualityGate");
         var filters = new LinkedHashMap<String, Object>();

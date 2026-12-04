@@ -41,7 +41,7 @@ export function stageReviewCards(steps = [], attemptId = '', question = '') {
       cards.set(review.stage, {stage: review.stage, title: BUSINESS_STEPS[REVIEW_STAGES.indexOf(review.stage)],
         fragments: new Map(), queryResults: new Map(), interactions: new Map(), state: '', attemptId: review.attemptId,
         order: step.order ?? step.sequence ?? 0,
-        occurredAt: step.timestamp || step.createTime});
+        occurredAt: step.timestamp || step.createTime, reviewAt: 0});
     }
     const card = cards.get(review.stage);
     const section = review.section ?? '';
@@ -51,7 +51,7 @@ export function stageReviewCards(steps = [], attemptId = '', question = '') {
       const rendered = INTERACTION_READERS[interaction.type](interaction);
       if (rendered) {
         if (!card.fragments.has(section)) card.fragments.set(section, new Map());
-        card.interactions.set(section, rendered);
+        card.interactions.set(section, {card: rendered, occurredAt: moment(step.timestamp || step.createTime)});
       }
     }
     if (review.queryResult) {
@@ -62,19 +62,25 @@ export function stageReviewCards(steps = [], attemptId = '', question = '') {
       if (!card.fragments.has(section)) card.fragments.set(section, new Map());
       card.fragments.get(section).set(review.index, review.text);
     }
-    if (review.state) card.state = review.state;
+    if (review.state) {
+      card.state = review.state;
+      card.reviewAt ||= moment(step.timestamp || step.createTime);
+    }
   }
   return [...cards.values()].map(({fragments, queryResults, interactions, ...card}) => {
     const sections = [...fragments].map(([key, fragment]) => ({
       key,
       text: [...fragment].sort((a, b) => a[0] - b[0]).map(([, text]) => text).join(''),
       queryResult: queryResults.get(key),
-      interaction: interactions.get(key)
+      interaction: interactions.get(key)?.card
     }));
     if (card.stage === 'UNDERSTAND' && sections[0]?.text.startsWith('**理解的目标**')) {
       sections[0].text = question ? '本轮要处理的问题\n' + question : '本轮问题已记录。';
     }
-    return {...card, sections, text: sections.map(section => section.text).join('\n\n')};
+    const openInteractions = [...interactions.values()].filter(interaction => interaction.card.state === 'OPEN');
+    return {...card, sections, interactionOpen: openInteractions.length > 0,
+      interactionOpenedAt: openInteractions.find(interaction => interaction.occurredAt)?.occurredAt || 0,
+      text: sections.map(section => section.text).join('\n\n')};
   });
 }
 const STOPPED = new Set(['error', 'cancelled', 'timeout', 'empty']);
@@ -444,7 +450,8 @@ export function userEventTimeline(events = [], { includePhaseEvents = false } = 
     const sequence=Number(event.sequence||event.order||0);
     const observedAt=activity?.observedAt||projection?.occurredAt||moment(event.createTime||event.timestamp);
     const row={id:`display-${event.eventId||event.id||rows.length}-${sequence}`,count:1,sourceEvents:[event],
-      groupKey:key,observedAt,phase,order:sequence,summary:activity?.summary,
+      groupKey:key,observedAt,startedAt:activity?.startedAt||observedAt,lastObservedAt:observedAt,
+      phase,order:sequence,summary:activity?.summary,
       sequence,state,critical,permissionDenied:denied,
       title:denied?'权限请求被拒绝':confirmation?'需要用户确认':planning?.title || phaseTitle || (labels?(state==='done'?labels[1]:labels[0])
         : projection?.terminal ? ({done:'任务已完成',partial:'已交付部分结果',cancelled:'任务已结束',error:'任务执行失败',timeout:'任务执行超时'})[state] || '任务状态更新' : '任务状态更新'),
@@ -465,7 +472,9 @@ export function userEventTimeline(events = [], { includePhaseEvents = false } = 
       const originalId=previous.id,sourceEvents=[...previous.sourceEvents,event];
       const ongoing=['active','waiting'].includes(state);
       const duration=activity.durationMs??(!ongoing&&activity.observedAt&&previous.observedAt?activity.observedAt-previous.observedAt:null);
-      Object.assign(previous,row,{id:originalId,order:previous.order,sourceEvents,observedAt:ongoing?previous.observedAt:row.observedAt,
+      Object.assign(previous,row,{id:originalId,order:previous.order,sourceEvents,
+        startedAt:previous.startedAt||row.startedAt,lastObservedAt:Math.max(previous.lastObservedAt,row.lastObservedAt),
+        observedAt:ongoing?previous.observedAt:row.observedAt,
         durationLabel:executionDuration(duration)});
     } else if(previous && ['done','partial',...STOPPED].includes(previous.state) && ['active','waiting'].includes(state)) {
       // A late heartbeat for a settled identity is evidence, not a new execution.
@@ -479,6 +488,7 @@ export function userEventTimeline(events = [], { includePhaseEvents = false } = 
     const last=grouped.at(-1);
     if(row.groupKey && row.groupKey===last?.groupKey) {
       last.count++;last.sourceEvents.push(...row.sourceEvents);last.sequence=row.sequence;
+      last.lastObservedAt=Math.max(last.lastObservedAt,row.lastObservedAt);
     }else grouped.push({...row,sourceEvents:[...row.sourceEvents]});
   }
   return grouped;

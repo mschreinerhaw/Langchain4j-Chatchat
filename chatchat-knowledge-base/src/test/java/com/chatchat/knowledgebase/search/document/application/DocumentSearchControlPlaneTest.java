@@ -151,6 +151,31 @@ class DocumentSearchControlPlaneTest {
     }
 
     @Test
+    void indexedKeywordMatchReturnsSourceEvidenceWithoutIrOrVectorRecall() {
+        String query = "ACME 2025 revenue policy";
+        SearchService searchService = mock(SearchService.class);
+        var permission = SearchPermissionContext.of("tenant-1", "user-1", List.of("reader")).withAgentId("agent-1");
+        when(searchService.frontendQuickSearch(eq(query), any(), any(), any(), eq(""), eq(1), eq(8), eq(permission)))
+            .thenReturn(new SearchPage(query, List.of(), List.of(searchResult()), 1, 8, 1, 8, 1, false, 1L, 1, null));
+        KnowledgeIrDocumentRecall irRecall = mock(KnowledgeIrDocumentRecall.class);
+        when(irRecall.recall(any(DocumentSearchPlan.class), eq(8)))
+            .thenReturn(new KnowledgeIrDocumentRecall.Recall(List.of(), "acme"));
+        DocumentSearchEvidenceService service = newEvidenceService(searchService, properties -> {
+            properties.setDocumentFirstEnabled(true);
+            properties.getHybridRetrieval().setEnabled(false);
+            properties.getOpenSearch().getEmbedding().setEnabled(false);
+        }, irRecall);
+
+        DocumentSearchResult result = service.search(new DocumentSearchRequest(
+            query, 8, null, null, "tenant-1", "user-1", List.of("reader"), false).withAgentId("agent-1"));
+
+        assertThat(result.matchType()).isEqualTo(DocumentSearchMatchType.CONTENT_HIT);
+        assertThat(result.results()).extracting(DocumentEvidenceChunk::fileId).containsExactly("doc-1");
+        assertThat(result.results().get(0).content()).contains("quarterly review");
+        org.mockito.Mockito.verify(searchService, org.mockito.Mockito.atLeastOnce()).get("doc-1", permission);
+    }
+
+    @Test
     void excludesIndexedSnippetMissingFromCurrentRocksDbDocument() {
         SearchService searchService = mock(SearchService.class);
         when(searchService.frontendQuickSearch(any(), any(), any(), any(), any(), any(), any(),

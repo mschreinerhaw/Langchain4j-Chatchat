@@ -35,10 +35,12 @@ public class DocumentSearchMcpToolRegistrar implements McpServerToolRegistrar {
 
     public static final String TOOL_NAME = "document_search";
     private static final String RESULT_SCHEMA = "document_evidence_v1";
+    private static final int MAX_QUERY_TERMS = 4;
+    private static final int MAX_TERM_LENGTH = 160;
     private static final String GUIDANCE = String.join(" ",
         "Retrieves bounded document evidence chunks for grounded answers.",
         "Use a concise query containing exact titles, entities, codes, versions, dates or domain terms.",
-        "Empty results are valid evidence outcomes; refine at most once and never perform an exhaustive scan.",
+        "Supply independent fallback phrases in queryTerms when available. Never perform an exhaustive scan.",
         "Use returned citations and snippets as the sole grounding source."
     );
 
@@ -84,6 +86,10 @@ public class DocumentSearchMcpToolRegistrar implements McpServerToolRegistrar {
             .parameters(List.of(
                 ToolParameter.builder().name("query").type("string").description(GUIDANCE)
                     .required(true).minLength(1).maxLength(1000).build(),
+                ToolParameter.builder().name("queryTerms").type("array")
+                    .description("Independent short fallback phrases to try when the primary query has no passages.")
+                    .required(false).metadata(Map.of("maxItems", MAX_QUERY_TERMS,
+                        "items", Map.of("type", "string", "minLength", 1, "maxLength", MAX_TERM_LENGTH))).build(),
                 ToolParameter.builder().name("topK").type("integer").description("Maximum evidence chunks to return.")
                     .required(false).defaultValue(defaultTopK).minimum(1).maximum(maxTopK).build(),
                 ToolParameter.builder().name("fileIds").type("array").description("Optional allowed document IDs.")
@@ -146,15 +152,8 @@ public class DocumentSearchMcpToolRegistrar implements McpServerToolRegistrar {
                 DocumentSearchRequest request = requestMapper.map(parameters, defaultTopK)
                     .withAgentId(agentScope == null || String.valueOf(agentScope).isBlank()
                         ? null : String.valueOf(agentScope));
-                DocumentSearchResult localResult = evidenceService.search(request);
-                DocumentSearchResult apiResult = null;
-                try {
-                    apiResult = apiClient.search(request).orElse(null);
-                } catch (RuntimeException ex) {
-                    log.warn("API document evidence search unavailable; using MCP corpus: {}", ex.getMessage());
-                }
-                DocumentSearchResult result = authorizationFilter.filter(request,
-                    selector.select(request.query(), request.topK(), localResult, apiResult));
+                SearchAttempt selected = search(request);
+                DocumentSearchResult result = selected.result();
                 // A title hit is a useful candidate, but it is not quoted evidence.
                 // Revisit at most two authorized documents with the original query and
                 // an exact document scope before returning a metadata-only result.
@@ -166,56 +165,44 @@ public class DocumentSearchMcpToolRegistrar implements McpServerToolRegistrar {
                             List.of(hit.docId()), request.selectedFileIds(), request.selectedDocumentIds(),
                             request.documentVisibilityEnforced(), request.filters(), request.tenantId(),
                             request.userId(), request.roles(), request.debug()).withAgentId(request.agentId());
-                        DocumentSearchResult scopedLocal = evidenceService.search(scoped);
-                        DocumentSearchResult scopedApi = null;
-                        try {
-                            scopedApi = apiClient.search(scoped).orElse(null);
-                        } catch (RuntimeException ex) {
-                            log.warn("API scoped document evidence search unavailable: {}", ex.getMessage());
-                        }
-                        DocumentSearchResult scopedResult = authorizationFilter.filter(scoped,
-                            selector.select(request.query(), request.topK(), scopedLocal, scopedApi));
-                        if (scopedResult != null && scopedResult.results() != null
-                            && !scopedResult.results().isEmpty()) {
-                            result = selector.select(request.query(), request.topK(), scopedResult, result);
+                        SearchAttempt attempt = search(scoped);
+                        if (hasPassages(attempt.result())) {
+                            result = selector.select(request.query(), request.topK(), attempt.result(), result);
+                            selected = new SearchAttempt(request, result, selected.usedApi() || attempt.usedApi());
                             break;
                         }
                     }
                 }
-                // The optional synonym retry runs only after the original query
-                // found neither a body nor a document candidate. Add one term.
-                if ((request.fileIds() == null || request.fileIds().isEmpty())
-                    && result != null && result.results() != null && result.results().isEmpty()
-                    && result.documents() != null && result.documents().isEmpty()) {
-                    String term = firstSafeExpansion(request.query());
-                    if (term != null) {
-                        DocumentSearchRequest retry = new DocumentSearchRequest(
-                            request.query() + " " + term, request.topK(), request.fileIds(),
-                            request.selectedFileIds(), request.selectedDocumentIds(),
-                            request.documentVisibilityEnforced(), request.filters(), request.tenantId(),
-                            request.userId(), request.roles(), request.debug()).withAgentId(request.agentId());
-                        DocumentSearchResult retryLocal = evidenceService.search(retry);
-                        DocumentSearchResult retryApi = null;
-                        try {
-                            retryApi = apiClient.search(retry).orElse(null);
-                        } catch (RuntimeException ex) {
-                            log.warn("API document evidence retry unavailable: {}", ex.getMessage());
-                        }
-                        result = authorizationFilter.filter(retry,
-                            selector.select(retry.query(), retry.topK(), retryLocal, retryApi));
+                List<String> alternatives = fallbackTerms(parameters.get("queryTerms"), request.query());
+                for (String term : alternatives) {
+                    if (hasPassages(selected.result())) break;
+                    SearchAttempt attempt = search(request.withQuery(term));
+                    if (hasPassages(attempt.result())
+                        || !hasDocuments(selected.result()) && hasDocuments(attempt.result())) {
+                        selected = attempt;
                     }
                 }
+                // The optional synonym retry runs only after the original query
+                // found neither passages nor a title and no fallback phrases were supplied.
+                if (alternatives.isEmpty() && (request.fileIds() == null || request.fileIds().isEmpty())
+                    && !hasPassages(selected.result()) && !hasDocuments(selected.result())) {
+                    String term = firstSafeExpansion(request.query());
+                    if (term != null) {
+                        selected = search(request.withQuery(request.query() + " " + term));
+                    }
+                }
+                result = selected.result();
                 Map<String, Object> metadata = new LinkedHashMap<>();
                 metadata.put(McpServiceResult.RESULT_KIND_KEY, McpResultKind.DOCUMENT.name());
                 metadata.put(McpServiceResult.RESULT_SCHEMA_REF_KEY,
                     result.contractVersion() == null || result.contractVersion().isBlank()
                         ? RESULT_SCHEMA : result.contractVersion());
                 metadata.put(McpServiceResult.PROVENANCE_KEY, new McpResultProvenance(
-                    apiResult != null
+                    selected.usedApi()
                         ? "knowledge-base://api-and-mcp-document-index" : "knowledge-base://mcp-document-index",
                     null,
                     Instant.now().toString(),
-                    "sha256:" + ModelProtocolJson.sha256Hex(request),
+                    "sha256:" + ModelProtocolJson.sha256Hex(selected.request()),
                     Map.of("offset", 0, "returnedCount", Math.max(0, result.total())),
                     filterSummary(request)
                 ));
@@ -244,6 +231,36 @@ public class DocumentSearchMcpToolRegistrar implements McpServerToolRegistrar {
             return summary;
         }
     }
+
+    private SearchAttempt search(DocumentSearchRequest request) {
+        DocumentSearchResult local = evidenceService.search(request);
+        DocumentSearchResult api = null;
+        try {
+            api = apiClient.search(request).orElse(null);
+        } catch (RuntimeException ex) {
+            log.warn("API document evidence search unavailable; using MCP corpus: {}", ex.getMessage());
+        }
+        DocumentSearchResult result = authorizationFilter.filter(request,
+            selector.select(request.query(), request.topK(), local, api));
+        return new SearchAttempt(request, result, api != null);
+    }
+
+    private static List<String> fallbackTerms(Object raw, String primary) {
+        if (!(raw instanceof List<?> terms)) return List.of();
+        return terms.stream().limit(MAX_QUERY_TERMS).filter(String.class::isInstance).map(String.class::cast)
+            .map(String::strip).filter(term -> !term.isEmpty() && term.length() <= MAX_TERM_LENGTH)
+            .filter(term -> !term.equalsIgnoreCase(primary)).distinct().toList();
+    }
+
+    private static boolean hasPassages(DocumentSearchResult result) {
+        return result != null && result.results() != null && !result.results().isEmpty();
+    }
+
+    private static boolean hasDocuments(DocumentSearchResult result) {
+        return result != null && result.documents() != null && !result.documents().isEmpty();
+    }
+
+    private record SearchAttempt(DocumentSearchRequest request, DocumentSearchResult result, boolean usedApi) {}
 
     private String firstSafeExpansion(String query) {
         List<String> original = tokenizer.searchTokens(query);

@@ -1,6 +1,6 @@
 import MarkdownIt from "markdown-it";
 import { linkKnowledgeCitations, knowledgeCitationId } from "../utils/knowledgeCitations.js";
-import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, CornerDownLeft, FileDown, Trash2 } from "@lucide/vue";
+import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, CornerDownLeft, FileDown, Trash2, X } from "@lucide/vue";
 import ResponseReferences from "../../components/ResponseReferences.vue";
 import ReportMarkdown from "../../components/ReportMarkdown.vue";
 import ExplorationDataTable from "../../components/ExplorationDataTable.vue";
@@ -160,6 +160,7 @@ export default {
     CircleX,
     Copy,
     CornerDownLeft,
+    X,
     FileDown,
     Trash2,
     ResponseReferences,
@@ -257,11 +258,13 @@ export default {
           const stage = REVIEW_STAGES[row.phase];
           if (!stages.has(stage)) {
             stages.set(stage, {stage, attemptId, title: BUSINESS_STEPS[row.phase], order: row.order,
-              occurredAt: row.observedAt, rows: [], sections: [], current: !terminal && progress.current === row.phase + 1});
+              occurredAt: row.startedAt, rows: [], sections: [], current: !terminal && progress.current === row.phase + 1});
           }
           const group = stages.get(stage);
           const activity = userFacingTimelineActivity(row, terminal);
           group.rows.push(activity);
+          if (row.startedAt && (!group.startedAt || row.startedAt < group.startedAt)) group.startedAt = row.startedAt;
+          group.lastActivityAt = Math.max(group.lastActivityAt || 0, row.lastObservedAt);
           if (!group.latestActivity || activity.sequence >= group.latestActivity.sequence) group.latestActivity = activity;
         }
         targets.set(message.id, stages);
@@ -281,7 +284,8 @@ export default {
         const taskQuestion = message.taskTitle || question;
         const cards = stageReviewCards(message.steps, message.executionSnapshot?.attemptId, taskQuestion)
           .filter(stage => stage.stage !== 'DELIVER' || !finalVisible);
-        if (cards.length) targets.set(message.id, {message, cards, question: taskQuestion});
+        if (cards.length) targets.set(message.id, {message, cards, question: taskQuestion,
+          current: this.businessProgress(message).current});
       }
       return targets;
     }
@@ -505,16 +509,33 @@ export default {
     },
     conversationStages(message) {
       const stages = new Map(this.stageActivityTargets.get(message.id));
+      const current = this.stageReplayTargets.get(message.id)?.current;
       for (const card of this.stageReviewCards(message)) {
         const activity = stages.get(card.stage);
         stages.set(card.stage, {...activity, ...card, order: Math.min(activity?.order ?? card.order, card.order),
-          occurredAt: activity && activity.order < card.order ? activity.occurredAt : card.occurredAt});
+          occurredAt: activity?.startedAt || card.occurredAt,
+          current: activity?.current ?? (current === REVIEW_STAGES.indexOf(card.stage) + 1)});
       }
       const running = this.isExecutionRunning(message);
-      return [...stages.values()].sort((left, right) => left.order - right.order).map(stage => ({...stage,
-        activityRunning: running && stage.current && !['PENDING', 'STOPPED'].includes(stage.state)
-          && !stage.sections.some(section => section.interaction?.state === 'OPEN')
-      }));
+      const ordered = [...stages.values()].sort((left, right) => left.order - right.order);
+      const finishedAt = new Date(message.executionSnapshot?.finishedAt || message.finishedAt || 0).getTime();
+      return ordered.map((stage, index) => {
+        const activityRunning = running && stage.current && !stage.state && !stage.interactionOpen;
+        const startedAt = stage.startedAt || new Date(stage.occurredAt || 0).getTime();
+        const next = ordered[index + 1];
+        const nextStartedAt = next?.startedAt || new Date(next?.occurredAt || 0).getTime();
+        const stoppedAt = stage.reviewAt || stage.interactionOpenedAt || nextStartedAt
+          || (!running && finishedAt) || stage.lastActivityAt;
+        const end = activityRunning ? this.runtimeClock : stoppedAt;
+        return {...stage, activityRunning,
+          elapsed: startedAt > 0 && (activityRunning || end > startedAt)
+            ? this.stageElapsedLabel(Math.max(0, end - startedAt)) : ''};
+      });
+    },
+    stageElapsedLabel(milliseconds) {
+      const seconds = Math.floor(milliseconds / 1000);
+      if (seconds < 60) return `${seconds} 秒`;
+      return `${Math.floor(seconds / 60)} 分 ${String(seconds % 60).padStart(2, '0')} 秒`;
     },
     executionMessageKey(message = {}) {
       return String(message.id || message.taskId || message.runId || "");

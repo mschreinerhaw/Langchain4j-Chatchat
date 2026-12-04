@@ -57,6 +57,8 @@
             <header class="chat-stage-event">
               <h4>{{ stage.title }}</h4>
               <time v-if="stage.occurredAt">{{ formatTime(stage.occurredAt) }}</time>
+              <span v-if="stage.elapsed && !stage.latestActivity" class="chat-stage-elapsed" role="timer"
+                aria-label="步骤耗时">{{ stage.elapsed }}</span>
             </header>
             <details v-if="stage.latestActivity" class="chat-stage-activity-details">
               <summary :aria-label="`${stage.title}执行动态：${stage.latestActivity.title}`">
@@ -67,6 +69,8 @@
                 </span>
                 <span class="chat-stage-activity-latest" aria-live="polite" :title="stage.latestActivity.title">{{ stage.latestActivity.title }}</span>
                 <ChevronRight :size="14" class="chat-stage-activity-chevron" aria-hidden="true" />
+                <span v-if="stage.elapsed" class="chat-stage-elapsed" role="timer"
+                  aria-label="步骤耗时">{{ stage.elapsed }}</span>
               </summary>
               <div class="chat-stage-activity-history" role="log" :aria-label="`${stage.title}事件记录`">
                   <div v-for="activity in stage.rows" :key="activity.id" class="chat-stage-activity"
@@ -129,7 +133,7 @@
                         :key="section.queryResult.assetId" :asset-id="section.queryResult.assetId" mode="rows"
                         :request-options="{workspaceContext}" />
                     </details>
-                    <p v-else-if="section.queryResult.count === 0">查询成功，返回 0 条记录。</p>
+                    <p v-else-if="section.queryResult.count === 0">查询已完成，未匹配到记录。</p>
                     <template v-else>
                       <p v-if="section.queryResult.truncated">
                         显示 {{ section.queryResult.rows.length || section.queryResult.sources.length }} 条预览，
@@ -162,6 +166,20 @@
               :aria-describedby="`${message.id}-${stage.stage}-confirm-hint`"
               @submit.prevent="submitStageCorrection(message, stage)">
               <p :id="`${message.id}-${stage.stage}-confirm-label`">我将根据对需求的理解进行下一步操作</p>
+              <div class="chat-stage-choices">
+                <button v-focus-stage-confirm type="button"
+                  :disabled="message.stageReviewSubmitting === stage.stage || !!changedStageQuestion(message, stage)"
+                  @click="$emit('stage-review', {message, stage, choice: 'CONTINUE'})">是</button>
+                <button type="button" class="chat-stage-decline"
+                  :disabled="message.stageReviewSubmitting === stage.stage"
+                  aria-label="否" :aria-describedby="`${message.id}-${stage.stage}-decline-hint`"
+                  @click="reviewStageCorrection(message, stage)">
+                  <X :size="22" :stroke-width="2.5" aria-hidden="true" />
+                </button>
+                <span :id="`${message.id}-${stage.stage}-decline-hint`" class="chat-stage-decline-hint">
+                  你可以继续描述需求和需要修正的地方
+                </span>
+              </div>
               <div class="chat-stage-correction">
                 <textarea
                   rows="2"
@@ -174,16 +192,12 @@
                   @keydown.enter.exact="submitStageCorrection(message, stage, $event)"
                 />
                 <button type="submit" class="chat-stage-correction-submit"
+                  :class="{ 'has-correction': changedStageQuestion(message, stage) }"
                   :disabled="message.stageReviewSubmitting === stage.stage || !changedStageQuestion(message, stage)"
-                  aria-label="提交更正" title="提交更正（Enter）"><CornerDownLeft :size="15" aria-hidden="true" /></button>
-              </div>
-              <div class="chat-stage-choices">
-                <button v-focus-stage-confirm type="button"
-                  :disabled="message.stageReviewSubmitting === stage.stage || !!changedStageQuestion(message, stage)"
-                  @click="$emit('stage-review', {message, stage, choice: 'CONTINUE'})">是</button>
-                <button type="button" :disabled="message.stageReviewSubmitting === stage.stage"
-                  @click="reviewStageCorrection(message, stage)"
-                >否（您可以继续更正需求）</button>
+                  aria-label="提交更正" title="提交更正（Enter）">
+                  <Check v-if="changedStageQuestion(message, stage)" :size="18" :stroke-width="2.5" aria-hidden="true" />
+                  <CornerDownLeft v-else :size="15" aria-hidden="true" />
+                </button>
               </div>
               <p :id="`${message.id}-${stage.stage}-confirm-hint`" class="chat-stage-keyboard-hint">
                 {{ changedStageQuestion(message, stage) ? '回车提交更正，Shift + Enter 换行' : '按 Tab 选择，回车或空格确认' }}

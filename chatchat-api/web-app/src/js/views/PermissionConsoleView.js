@@ -61,6 +61,7 @@ export default {
       masterPageNumber = ref(1),
       rowPage = ref(1),
       pageSize = ref(20);
+    const isRolePermissionGroup = computed(() => ["workspace", "function"].includes(roleGroup.value));
     const originalPermissions = ref([]),
       permissionDraft = ref([]),
       roleForm = ref(null),
@@ -73,6 +74,7 @@ export default {
     const has = (code) => codes.includes(code);
     const canManageRoles = has("system:role");
     const bulkSelected = ref([]);
+    watch([roleId, roleGroup], () => { bulkSelected.value = []; }, { flush: "sync" });
     const canEditResource = (row) =>
       row.backend === "tool"
         ? has("system:permission-center:manage")
@@ -176,23 +178,26 @@ export default {
         roleRows.value.length > 0 &&
         roleRows.value.every((r) => permissionDraft.value.includes(r.id))
     );
+    const selectableResourceRows = computed(() =>
+      roleRows.value.filter((row) => row.backend !== "permission" && canEditResource(row))
+    );
     const allResourceRowsSelected = computed(
       () =>
-        roleRows.value.length > 0 &&
-        roleRows.value.every((row) => bulkSelected.value.includes(row.key))
+        selectableResourceRows.value.length > 0 &&
+        selectableResourceRows.value.every((row) => bulkSelected.value.includes(row.key))
     );
     function selectResourceRows(selected) {
+      const keys = new Set(selectableResourceRows.value.map((row) => row.key));
       bulkSelected.value = selected
-        ? [
-            ...new Set([
-              ...bulkSelected.value,
-              ...roleRows.value.filter(canEditResource).map((r) => r.key),
-            ]),
-          ]
-        : bulkSelected.value.filter((key) => !roleRows.value.some((r) => r.key === key));
+        ? [...new Set([...bulkSelected.value, ...keys])]
+        : bulkSelected.value.filter((key) => !keys.has(key));
     }
     async function allowSelectedResources() {
-      const rows = resources.value.filter((r) => bulkSelected.value.includes(r.key));
+      const role = selectedRole.value;
+      if (!role || busy.value || confirmation.value) return;
+      const rows = resources.value.filter((row) =>
+        row.backend !== "permission" && canEditResource(row) && bulkSelected.value.includes(row.key)
+      );
       if (!rows.length) return;
       if (rows.some((row) => stateFor(row).direct.some((g) => g.scopeExpression || g.agentId))) {
         notice.value =
@@ -202,8 +207,9 @@ export default {
       }
       if (
         !await confirmAction(
-          `为“${selectedRole.value.roleName}”添加 ${rows.length} 项资源的允许规则？现有拒绝、继承及资源原有约束仍生效。`
-        )
+          `为“${role.roleName}”保存 ${rows.length} 项资源的允许授权？现有拒绝、继承及资源原有约束仍生效。`,
+          { title: "批量保存授权", confirmLabel: "确认保存" }
+        ) || roleId.value !== role.id
       )
         return;
       busy.value = true;
@@ -213,7 +219,7 @@ export default {
         for (const row of rows) {
           await saveResourceAuthorization(row, catalog.value, {
             targetType: "ROLE",
-            targetId: roleId.value,
+            targetId: role.id,
             effect: "allow",
             scopeExpression: "",
           });
@@ -224,8 +230,12 @@ export default {
         notice.value = `已保存 ${saved} 项允许规则，并已记录审计`;
       } catch (e) {
         failed.value = true;
-        notice.value = `已保存 ${saved}/${rows.length} 项，其余保留选中。保存失败：${e.message}`;
-        if (saved) await loadCatalog();
+        if (saved === rows.length) {
+          notice.value = "授权已保存，目录刷新失败：" + e.message;
+        } else {
+          notice.value = `已保存 ${saved}/${rows.length} 项，其余保留选中。保存失败：${e.message}`;
+          if (saved) await loadCatalog().catch(() => { notice.value += "。授权目录刷新失败。"; });
+        }
       } finally {
         busy.value = false;
       }
@@ -238,7 +248,7 @@ export default {
       return !permissionDirty.value || await confirmAction("有尚未保存的权限变更，确认放弃？");
     }
     async function chooseMaster(item) {
-      if (!(await discard())) return;
+      if (busy.value || confirmation.value || !(await discard())) return;
       resourceKey.value = props.mode === "resources" ? item.key : "";
       if (props.mode === "roles") {
         roleId.value = item.id;
@@ -489,6 +499,7 @@ export default {
       rowQuery,
       resourceGroup,
       roleGroup,
+      isRolePermissionGroup,
       stateFilter,
       masterPageNumber,
       rowPage,
@@ -505,6 +516,7 @@ export default {
       canManageTokenQuotas: has("system:permission-center:manage"),
       bulkSelected,
       canEditResource,
+      selectableResourceRows,
       allResourceRowsSelected,
       selectResourceRows,
       allowSelectedResources,

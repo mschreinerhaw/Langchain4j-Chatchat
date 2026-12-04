@@ -210,6 +210,112 @@ describe("permission console", () => {
     expect(api.apiRequest.mock.calls.some((call) => call[1]?.method === "POST")).toBe(false);
     wrapper.unmount();
   });
+  it("saves all selected Agent grants across pages for the current role after confirmation", async () => {
+    const data = catalog();
+    const agents = Array.from({ length: 21 }, (_, i) => ({ id: `agent-${i}`, name: `匹配助手 ${i}` }));
+    api.fetchAgentOptions.mockResolvedValue([...agents, { id: "unselected", name: "其他助手" }]);
+    api.apiRequest.mockImplementation(async (path, options) => {
+      if (options?.method === "POST") {
+        const grant = { ...JSON.parse(options.body), id: `grant-${data.resourceGrants.length}` };
+        data.resourceGrants.push(grant);
+        return grant;
+      }
+      return path === "/permission-center" ? structuredClone(data) : [];
+    });
+    const wrapper = mount(PermissionConsoleView);
+    await flushPromises();
+    await wrapper.findAll(".permission-category-tabs button").find((b) => b.text() === "Agent").trigger("click");
+    wrapper.vm.rowQuery = "匹配助手";
+    await nextTick();
+    await wrapper.find(".permission-batch input[type=checkbox]").setValue(true);
+    expect(wrapper.text()).toContain("已选 21 项");
+    const save = wrapper.findAll(".permission-batch button").find((b) => b.text() === "批量保存授权");
+    expect(save.element.disabled).toBe(false);
+    await save.trigger("click");
+    expect(data.resourceGrants).toHaveLength(0);
+    expect(document.querySelector(".app-confirm-dialog").textContent).toContain("业务分析员");
+    document.querySelector(".app-confirm-dialog .app-confirm-submit").click();
+    await flushPromises();
+
+    expect(data.resourceGrants).toHaveLength(21);
+    expect(data.resourceGrants.map((grant) => grant.resourceId).sort())
+      .toEqual(agents.map((agent) => agent.id).sort());
+    for (const grant of data.resourceGrants) {
+      expect(grant).toMatchObject({
+        tenantId: "tenant", resourceType: "AGENT_SKILL", principalType: "ROLE", principalId: "role",
+        effect: "ALLOW", enabled: true,
+      });
+    }
+    expect(wrapper.text()).toContain("已保存 21 项允许规则");
+    expect(wrapper.find(".permission-table").text()).toContain("已授权");
+    expect(wrapper.vm.bulkSelected).toEqual([]);
+    wrapper.unmount();
+  });
+  it("clears pending Agent selections when changing roles", async () => {
+    const data = catalog();
+    data.roles.push({ ...role, id: "other-role", roleName: "其他角色" });
+    api.apiRequest.mockResolvedValue(data);
+    api.fetchAgentOptions.mockResolvedValue([{ id: "agent-a", name: "日志分析助手" }]);
+    const wrapper = mount(PermissionConsoleView);
+    await flushPromises();
+    await wrapper.findAll(".permission-category-tabs button").find((b) => b.text() === "Agent").trigger("click");
+    await wrapper.find('[aria-label="选择 日志分析助手"]').setValue(true);
+    await wrapper.findAll(".permission-master-item").find((b) => b.text().includes("其他角色")).trigger("click");
+    await flushPromises();
+
+    expect(wrapper.vm.roleId).toBe("other-role");
+    expect(wrapper.find('[aria-label="选择 日志分析助手"]').element.checked).toBe(false);
+    expect(wrapper.findAll(".permission-batch button").find((b) => b.text() === "批量保存授权").element.disabled).toBe(true);
+    wrapper.unmount();
+  });
+  it.each([
+    ["MCP 工具", "tool-a", "MCP_TOOL"],
+    ["数据源", "financial_news", "DATA_RESOURCE"],
+    ["知识库", "doc-a", "KNOWLEDGE"],
+    ["领域技能", "skill-a", "SKILL"],
+    ["业务模板", "template-a", "TEMPLATE"],
+  ])("uses the same selection and save flow for %s", async (tab, id, type) => {
+    const data = { ...catalog(), tools: [{ localToolName: "tool-a" }] };
+    api.fetchMcpRegisteredTools.mockResolvedValue([{ localToolName: "tool-a", displayName: "测试工具" }]);
+    api.fetchResearchLibrary.mockResolvedValue({ documents: [{ docId: "doc-a", title: "测试文档" }], totalPages: 1 });
+    api.fetchDomainSkills.mockResolvedValue({ skills: [{ id: "skill-a", name: "测试技能" }], totalPages: 1 });
+    api.apiRequest.mockImplementation(async (path) =>
+      path.endsWith("/permission-catalog") ? [{ templateKey: "template-a", title: "测试模板" }] : data
+    );
+    const wrapper = mount(PermissionConsoleView);
+    await flushPromises();
+    await wrapper.findAll(".permission-category-tabs button").find((b) => b.text() === tab).trigger("click");
+    await wrapper.find(".permission-table tbody input[type=checkbox]").setValue(true);
+    await wrapper.findAll(".permission-batch button").find((b) => b.text() === "批量保存授权").trigger("click");
+    document.querySelector(".app-confirm-dialog .app-confirm-submit").click();
+    await flushPromises();
+
+    const writes = api.apiRequest.mock.calls.filter(([, options]) => options?.method === "POST");
+    expect(writes).toHaveLength(1);
+    const [[path, { body }]] = writes;
+    if (type === "MCP_TOOL") {
+      expect(path).toBe("/permission-center/tool-grants");
+      expect(JSON.parse(body)).toMatchObject({ localToolName: id, targetId: "role", effect: "allow" });
+    } else {
+      expect(path).toBe("/enterprise/resource-grants");
+      expect(JSON.parse(body)).toMatchObject({ resourceId: id, resourceType: type, principalId: "role", effect: "ALLOW" });
+    }
+    wrapper.unmount();
+  });
+  it("uses the same selection and save flow for function permissions", async () => {
+    const data = catalog();
+    data.permissions.push({ id: "edit", permissionName: "编辑业务配置", permissionCode: "app:edit", status: "enabled" });
+    api.apiRequest.mockResolvedValue(data);
+    api.changeRolePermissions.mockResolvedValue({ permissionIds: ["p1", "hidden", "edit"] });
+    const wrapper = mount(PermissionConsoleView);
+    await flushPromises();
+    await wrapper.findAll(".permission-category-tabs button").find((b) => b.text() === "功能模块").trigger("click");
+    await wrapper.find(".permission-batch input[type=checkbox]").setValue(true);
+    await wrapper.findAll(".permission-batch button").find((b) => b.text() === "批量保存授权").trigger("click");
+    await flushPromises();
+    expect(api.changeRolePermissions).toHaveBeenCalledWith("role", { added: ["edit"], removed: [] });
+    wrapper.unmount();
+  });
   it("loads roles from the authenticated tenant catalog and exposes a real master-detail editor", async () => {
     const wrapper = mount(PermissionConsoleView);
     await flushPromises();
@@ -232,7 +338,7 @@ describe("permission console", () => {
     });
     await wrapper
       .findAll("button")
-      .find((b) => b.text() === "保存权限变更")
+      .find((b) => b.text() === "批量保存授权")
       .trigger("click");
     await flushPromises();
     expect(api.changeRolePermissions).not.toHaveBeenCalled();
@@ -254,7 +360,7 @@ describe("permission console", () => {
     api.changeRolePermissions.mockRejectedValue(new Error("授权保存失败"));
     await wrapper
       .findAll("button")
-      .find((b) => b.text() === "保存权限变更")
+      .find((b) => b.text() === "批量保存授权")
       .trigger("click");
     await flushPromises();
     document.querySelector('.app-confirm-dialog .app-confirm-submit').click();

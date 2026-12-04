@@ -56,7 +56,17 @@ export function stageReviewCards(steps = [], attemptId = '', question = '') {
     }
     if (review.queryResult) {
       if (!card.fragments.has(section)) card.fragments.set(section, new Map());
-      card.queryResults.set(section, review.queryResult);
+      const result = review.queryResult;
+      card.queryResults.set(section, {
+        ...result,
+        sources: (result.sources || []).map(source => ({
+          ...source,
+          excerpt: (typeof source.excerpt === 'string' ? source.excerpt : '').split(/\r\n|[\r\n\f\u2028\u2029]/)
+            .map(line => line.trim())
+            .filter(line => /[^\s\u200B\uFEFF]/.test(line))
+            .join('\n')
+        }))
+      });
     }
     if (review.text != null) {
       if (!card.fragments.has(section)) card.fragments.set(section, new Map());

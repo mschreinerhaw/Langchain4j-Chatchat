@@ -236,12 +236,18 @@ it.each([['EXPLORE', '数据探索'], ['ANALYZE', '数据分析']])(
     expect(host.querySelector('.chat-stage-choices')).toBeNull();
 
     message.steps = mergeExecutionSteps(message.steps, [result(2, {title: '授权文档', columns: [], rows: [],
-      count: 1, truncated: false, sources: [{title: '运维手册', excerpt: '<img src=x onerror=alert(1)> 示例'}]})]);
+      count: 2, truncated: false, sources: [
+        {title: '运维手册', excerpt: '\r\n  <img src=x onerror=alert(1)> 示例\n\n \t\r\n\f\u200B\n 正文第二行  \r\n'},
+        {title: '仅有标题的文档', excerpt: '\n \t\f\u200B\n'}
+      ]})]);
     Object.assign(message, finalizeExecutionUi(message, 'failed'));
     await nextTick();
     expect(host.querySelector('.chat-stage-query table').textContent).toContain('等待37');
     expect(host.querySelector('.chat-stage-query-sources').textContent).toContain('运维手册');
     expect(host.querySelector('.chat-stage-query-sources').textContent).toContain('<img src=x');
+    expect([...host.querySelectorAll('.chat-stage-query-sources p')].map(p => p.textContent))
+      .toEqual(['<img src=x onerror=alert(1)> 示例\n正文第二行']);
+    expect(host.querySelector('.chat-stage-query-sources').textContent).toContain('仅有标题的文档');
     expect(host.querySelector('.chat-stage-query-sources img')).toBeNull();
     expect(host.querySelector('.chat-stage-choices')).toBeNull();
   } finally {

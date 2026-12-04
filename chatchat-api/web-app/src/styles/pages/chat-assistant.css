@@ -6859,14 +6859,27 @@
   font-size: 0.8125rem;
 }
 
-.chat-stage-query-sources {
+.chat-stage-query .chat-stage-query-sources {
   display: grid;
-  gap: 0.6rem;
   margin: 0;
-  padding-left: 1.25rem;
+  padding: 0;
+  list-style: none;
 }
 
-.chat-stage-query-sources p {
+.chat-stage-query-sources > li {
+  min-width: 0;
+  padding-block: 0.6rem;
+  overflow-wrap: anywhere;
+}
+
+.chat-stage-query-sources > li + li {
+  border-top: 1px solid #e4ebf4;
+}
+
+.chat-stage-query .chat-stage-query-sources p {
+  margin: 0.25rem 0 0;
+  line-height: 1.55;
+  color: #42546e;
   white-space: pre-wrap;
 }
 

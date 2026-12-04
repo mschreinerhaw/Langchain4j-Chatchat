@@ -211,14 +211,28 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
     }
 
     List<Map<String, Object>> protocols(JsonNode result, List<Map<String, Object>> templates, Selection selection) {
-        if (result == null || !result.isObject() || result.size() != 1 || !result.path("parameterProtocols").isArray())
+        if (result == null || !result.isObject() || !result.path("parameterProtocols").isArray())
             throw new IllegalArgumentException("Invalid parameter proposals");
+        boolean versionedEnvelope = result.has("protocol_version");
+        if (versionedEnvelope) {
+            if (!TemplateInvocationBridge.PROTOCOL_VERSION.equals(result.path("protocol_version").asText())
+                    || result.has("metadata") && !result.path("metadata").isObject()
+                    || result.size() != (result.has("metadata") ? 3 : 2))
+                throw new IllegalArgumentException("Invalid parameter proposal envelope");
+        } else if (result.size() != 1) {
+            throw new IllegalArgumentException("Invalid parameter proposals");
+        }
         Set<String> remaining = new HashSet<>();
         templates.forEach(template -> remaining.add(template.get("templateId").toString()));
         List<Map<String, Object>> proposals = new ArrayList<>();
         for (var raw : result.path("parameterProtocols")) {
             JsonNode proposal = raw;
-            if (raw instanceof ObjectNode object && object.size() == 5
+            if (versionedEnvelope && raw instanceof ObjectNode object && !object.has("protocol_version")) {
+                ObjectNode canonical = object.deepCopy();
+                canonical.set("protocol_version", result.get("protocol_version"));
+                proposal = canonical;
+            }
+            if (proposal instanceof ObjectNode object && object.size() == 5
                     && object.path("evidence").isObject() && object.path("arguments").isObject()
                     && object.path("arguments").isEmpty()) {
                 // Parameterless proposals cannot bind provenance at the proposal level.

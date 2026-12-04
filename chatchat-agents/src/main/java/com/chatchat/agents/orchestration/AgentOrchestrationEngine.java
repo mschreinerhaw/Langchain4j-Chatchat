@@ -89,7 +89,6 @@ import com.chatchat.agents.orchestration.protocol.RuntimeProtocolDefaults;
 import com.chatchat.agents.runtime.batch.ToolCallBatchResult;
 import com.chatchat.agents.runtime.batch.ToolCallResult;
 import com.chatchat.agents.runtime.plan.InterpretationPlan;
-import com.chatchat.agents.runtime.plan.InterpretationExecutionProtocol;
 import com.chatchat.agents.runtime.plan.diagnostic.DiagnosticRunStateMachine;
 import com.chatchat.agents.runtime.plan.DagGovernanceContractProvider;
 import com.chatchat.agents.runtime.plan.RequiredToolExecution;
@@ -158,8 +157,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     static final int MAX_INTERPRETATION_PLAN_ATTEMPTS =
         com.chatchat.common.runtime.analysis.execution.AdaptiveAnalysisController.MAX_ANALYSIS_ROUNDS;
     private static final int WEB_SEARCH_REFERENCE_LIMIT = 10;
-    private static final int DAG_DECISION_OUTPUT_SUMMARY_CHARS = 64_000;
-    private static final int DAG_DECISION_EVIDENCE_TOKEN_BUDGET = 12_000;
     private static final int SUMMARY_OBSERVATION_METADATA_CHARS = 16_000;
     private static final int SUMMARY_EVIDENCE_TOKEN_BUDGET = 24_000;
     private static final int SUMMARY_COMPRESSED_OBSERVATION_CHARS = 4_000;
@@ -1710,156 +1707,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
 
 
 
-    String buildInterpretationPlanDagDecisionPrompt(String query,
-                                                    String systemPrompt,
-                                                    InterpretationPlanRuntime.DagDecisionRequest request) {
-        return buildInterpretationPlanDagDecisionPrompt(query, systemPrompt, request, Map.of());
-    }
-
-    String buildInterpretationPlanDagDecisionPrompt(String query,
-                                                    String systemPrompt,
-                                                    InterpretationPlanRuntime.DagDecisionRequest request,
-                                                    Map<String, Object> runtimeAttributes) {
-        ContextTokenEstimator.Size evidenceSize = estimateDagDecisionEvidenceSize(request);
-        int dagEvidenceTokenBudget = dagDecisionEvidenceTokenBudget();
-        boolean compressionEnabled = evidenceSize.tokens() > dagEvidenceTokenBudget;
-        String prompt = renderInterpretationPlanDagDecisionPrompt(
-            query,
-            systemPrompt,
-            request,
-            compressionEnabled,
-            evidenceSize,
-            runtimeAttributes
-        );
-        if (compressionEnabled) {
-            ContextTokenEstimator.Size compressedSize = contextTokenEstimator.estimate(prompt);
-            log.warn("agentContextCompression phase=interpretation_plan_dag_decision enabled=true evidenceBudgetTokens={} originalEvidenceTokens={} originalEvidenceChars={} compressedContextTokens={} compressedContextChars={} executionCount={}",
-                dagEvidenceTokenBudget,
-                evidenceSize.tokens(),
-                evidenceSize.chars(),
-                compressedSize.tokens(),
-                prompt.length(),
-                request == null || request.executions() == null ? 0 : request.executions().size());
-        }
-        return prompt;
-    }
-
-    private String renderInterpretationPlanDagDecisionPrompt(
-        String query,
-        String systemPrompt,
-        InterpretationPlanRuntime.DagDecisionRequest request,
-        boolean compressionEnabled,
-        ContextTokenEstimator.Size evidenceSize,
-        Map<String, Object> runtimeAttributes
-    ) {
-        StringBuilder prompt = new StringBuilder();
-        prompt.append("System policy inheritance: the validated plan already carries the user intent, scope, "
-            + "constraints, and approved tools. This controller may narrow execution but must not expand that scope.\n\n");
-        prompt.append("You are the responsible Agent Runtime DAG execution controller.\n");
-        prompt.append(com.chatchat.agents.runtime.context.SkillAnalysisContext.prompt(
-            com.chatchat.agents.runtime.context.SkillAnalysisContext.from(runtimeAttributes), "ACQUISITION"));
-        String roleContext = AgentRoleAnalysisContext.promptSectionFromRuntime(
-            runtimeAttributes, "DAG_EXECUTION_AND_SEMANTIC_ARBITRATION");
-        if (!roleContext.isEmpty()) prompt.append(roleContext).append('\n');
-        prompt.append("Java Runtime has already computed the authoritative Ready node set. ")
-            .append("Your role is limited to semantic arbitration among those legal candidates; Java owns ordinary scheduling.\n");
-        prompt.append("Decision protocol:\n")
-            .append(InterpretationExecutionProtocol.DECISION_SCHEMA)
-            .append("\n");
-        prompt.append("Runtime guard result contract for your decision:\n")
-            .append(InterpretationExecutionProtocol.GUARD_RESULT_SCHEMA)
-            .append("\n");
-        prompt.append("Observation contract used for replay/debug:\n")
-            .append(InterpretationExecutionProtocol.OBSERVATION_SCHEMA)
-            .append("\n");
-        prompt.append("For template discovery, the same JSON object must additionally contain "
-            + "\"analysis_intent\":{\"business_goal\":\"...\",\"analysis_subject\":\"...\","
-            + "\"core_entities\":[],\"metrics\":[],\"dimensions\":[],\"analysis_focus\":[],"
-            + "\"time_scope\":\"...\",\"expected_relationships\":[]}, and "
-            + "\"template_relationships\":[{\"from_template_id\":\"...\",\"to_template_id\":\"...\","
-            + "\"relation_type\":\"...\",\"description\":\"...\"}]. Every template_evaluations item "
-            + "must also contain analysis_role and relevance_level.\n");
-        prompt.append("Rules:\n");
-        prompt.append("- Select only step ids from ready_step_ids. remaining_step_ids is context, not an executable candidate set.\n");
-        prompt.append("- Never select, suggest, or substitute a node outside ready_step_ids. Runtime will reject it even when its dependencies appear satisfiable to you.\n");
-        prompt.append("- When decision_purpose is SEMANTIC_BRANCH_ARBITRATION, select exactly one Ready candidate. Unselected alternatives are recorded as skipped semantic branches.\n");
-        prompt.append("- Keep decisions within the current user query. Capability exclusions, notAssessedClaims, unsupportedClaims, and other tool contract boundaries are not pending work unless they block an explicitly requested deliverable.\n");
-        prompt.append("- completed_step_ids and executionLock are authoritative runtime state. Never re-run or override a completed/locked step, even if you think the state is contradictory.\n");
-        prompt.append("- A completed step record with success=true means the tool execution succeeded. This status is authoritative and may not be rewritten as failed by reason or review_answer.\n");
-        prompt.append("- Keep execution status, result completeness, and evidence sufficiency separate. outputTruncated=true, partialEvidence=true, or evidenceSufficiency=INSUFFICIENT describes incomplete evidence; none of these means the tool call failed.\n");
-        prompt.append("- A successful empty collection does not satisfy a required discovery goal. When a materially revised retrieval path remains within the plan rewrite and tool budgets, request rewrite_plan; otherwise select final_answer with a bounded partial-evidence instruction. Never require an indexed child such as items[0] from an empty collection.\n");
-        prompt.append("- Describe a step as failed only when its executed record has success=false or a non-empty execution error. Never call a successful truncated result a failed step.\n");
-        prompt.append("- Do not select a step until all of its depends_on steps are in completed_step_ids.\n");
-        prompt.append("- Use execute_parallel_steps only when execution_policy.allow_parallel is true and every selected step is independently ready.\n");
-        prompt.append("- Select the final_answer step only when it is the last remaining executable step and evidence is sufficient.\n");
-        prompt.append("- Do not emit final_answer in your JSON. If you need to leave a diagnostic, write review_answer; Java will produce final_answer only from the final plan step.\n");
-        prompt.append("- If a required dependency failed, request rewrite_plan or abort instead of forcing a dependent step.\n");
-        prompt.append("- After template discovery, inspect the selected template's parameterSchema/requiredParameters before selecting its execution step.\n");
-        prompt.append("- Runtime owns asset scope, template binding, parameter generation, defaults and execution. Return scheduling decisions only; the controlled schema binding stage supplies executor arguments.\n");
-        if (compressionEnabled) {
-            prompt.append("- Context compression is active because the complete DAG evidence exceeded its token budget.\n");
-            prompt.append("- Compressed tool outputs below are semantic scheduling projections. Full results remain authoritative in Runtime step records and tool traces.\n");
-            prompt.append("- Use outputFacts, review metadata, counts, status, and completeness markers to schedule the next node. Never infer that omitted compressed details were absent from the tool result.\n");
-        } else {
-            prompt.append("- Context compression is inactive. Executed tool outputs below are complete Runtime inputs.\n");
-        }
-        prompt.append("- Do not call tools directly; Java will only execute the step ids you choose after safety validation.\n\n");
-        prompt.append("User query:\n").append(ModelProtocolJson.compact(ModelProtocolJson.userInputView(query,6000))).append("\n\n");
-        prompt.append("decision_count: ").append(request.decisionCount()).append("\n");
-        prompt.append("decision_purpose: ").append(request.decisionPurpose()).append("\n");
-        prompt.append("ready_step_ids: ").append(request.readyStepIds() == null ? List.of() : request.readyStepIds()).append("\n");
-        prompt.append("remaining_step_ids: ").append(request.remainingStepIds() == null ? List.of() : request.remainingStepIds()).append("\n");
-        prompt.append("completed_step_ids: ").append(request.completedStepIds() == null ? List.of() : request.completedStepIds()).append("\n");
-        prompt.append("context_compression: ")
-            .append(Map.of(
-                "enabled", compressionEnabled,
-                "maxTokens", contextBudget.maxTokens(),
-                "reservedSystemTokens", contextBudget.reservedSystemTokens(),
-                "reservedHistoryTokens", contextBudget.reservedHistoryTokens(),
-                "reservedOutputTokens", contextBudget.reservedOutputTokens(),
-                "availableEvidenceTokens", dagDecisionEvidenceTokenBudget(),
-                "evidenceTokens", evidenceSize.tokens(),
-                "evidenceChars", evidenceSize.chars()
-            ))
-            .append("\n");
-        prompt.append("current_review_answer_hint: ").append(firstNonBlank(request.finalAnswer(), "")).append("\n\n");
-        prompt.append("Full InterpretationPlan:\n")
-            .append(stringify(request.plan()))
-            .append("\n\n");
-        prompt.append("Executed step records:\n");
-        if (request.executions() == null || request.executions().isEmpty()) {
-            prompt.append("- (none)\n");
-        } else {
-            for (InterpretationPlanRuntime.StepExecution execution : request.executions()) {
-                prompt.append("- step=").append(execution.stepId())
-                    .append(", action=").append(execution.actionType())
-                    .append(", tool=").append(firstNonBlank(execution.toolName(), ""))
-                    .append(", success=").append(execution.success())
-                    .append(", error=").append(firstNonBlank(execution.errorMessage(), ""))
-                    .append("\n");
-                prompt.append("  output: ")
-                    .append(stringify(compressionEnabled
-                        ? dagDecisionModelOutputSnapshot(
-                            execution,
-                            Math.max(1, request.executions().size()),
-                            dagDecisionEvidenceTokenBudget()
-                        )
-                        : execution.output()))
-                    .append("\n");
-                if (!compressionEnabled
-                    && execution.metadata() != null
-                    && !execution.metadata().isEmpty()) {
-                    prompt.append("  metadata: ")
-                        .append(stringify(ToolLogSummarizer.summarize(
-                            execution.metadata(), DAG_DECISION_OUTPUT_SUMMARY_CHARS)))
-                        .append("\n");
-                }
-            }
-        }
-        prompt.append("\nReturn only the decision JSON.");
-        return prompt.toString();
-    }
-
     String runtimeDagExecutionStatus(InterpretationPlanRuntime.DagDecisionRequest request) {
         List<Integer> succeeded = new ArrayList<>();
         List<Integer> failed = new ArrayList<>();
@@ -3164,27 +3011,6 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         );
     }
 
-    private ContextTokenEstimator.Size estimateDagDecisionEvidenceSize(
-        InterpretationPlanRuntime.DagDecisionRequest request
-    ) {
-        ContextTokenEstimator.Size size = new ContextTokenEstimator.Size(0, 0);
-        if (request == null || request.executions() == null) {
-            return size;
-        }
-        for (InterpretationPlanRuntime.StepExecution execution : request.executions()) {
-            if (execution == null) {
-                continue;
-            }
-            size = size.plus(contextTokenEstimator.estimate(execution.output()))
-                .plus(contextTokenEstimator.estimate(execution.metadata()));
-        }
-        return size;
-    }
-
-    private int dagDecisionEvidenceTokenBudget() {
-        return Math.min(contextBudget.availableEvidenceTokens(), DAG_DECISION_EVIDENCE_TOKEN_BUDGET);
-    }
-
     Map<String, Object> dagDecisionModelOutputSnapshot(InterpretationPlanRuntime.StepExecution execution) {
         return dagDecisionModelOutputSnapshot(execution, 1);
     }
@@ -3512,6 +3338,18 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             InterpretationPlanRuntime.StepReviewRequest request) {
         var fallback = InterpretationPlanRuntime.requireClineToolResultSelection(request);
         var execution = request.execution();
+        if (!fallback.satisfied() && execution.success()
+                && "asset_discovery".equals(execution.metadata().get("localFactCheckEvidenceType"))) {
+            var input = asMap(execution.metadata().get("resolvedInput"));
+            var filters = asMap(input.get("filters"));
+            if (firstObject(filters, "assetId", "asset_id", "assetIds", "asset_ids",
+                    "assetName", "asset_name", "name") == null) {
+                var catalog = com.chatchat.common.mcp.runtime.McpAnalysisPayload.canonicalData(
+                    execution.output() instanceof String ? asMap(execution.output()) : execution.output());
+                return com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer
+                    .review(query, catalog).orElse(fallback);
+            }
+        }
         if (fallback.satisfied() || clineTemplateParameters == null || scope == null || !execution.success()
                 || !"template_discovery".equals(execution.metadata().get("localFactCheckEvidenceType")))
             return fallback;

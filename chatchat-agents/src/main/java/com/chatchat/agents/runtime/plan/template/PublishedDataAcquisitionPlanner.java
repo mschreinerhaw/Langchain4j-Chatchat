@@ -11,6 +11,49 @@ public final class PublishedDataAcquisitionPlanner {
     private final ToolRegistry registry;
     public PublishedDataAcquisitionPlanner(ToolRegistry registry) { this.registry=registry; }
 
+    public InterpretationPlan bindDockerInspection(InterpretationPlan proposed, String query, List<String> authorized) {
+        if (proposed == null || query == null || authorized == null || registry == null) return proposed;
+        String words = query.toLowerCase(Locale.ROOT);
+        if (!words.matches("(?s).*\\bdocker\\b.*")
+                || !(words.contains("\u5bb9\u5668") || words.contains("\u955c\u50cf")
+                    || words.matches("(?s).*\\b(?:containers?|images?)\\b.*"))) return proposed;
+
+        List<String> publications = authorized.stream().distinct()
+            .filter(name -> named(name, "container_runtime_supply_template_query")).toList();
+        if (publications.size() != 1) return proposed;
+        String publication = publications.get(0);
+        if (proposed.steps().stream().filter(InterpretationPlan.Step::mcpToolAction)
+                .anyMatch(step -> !(named(step.toolName(), "server_capability_query")
+                    || named(step.toolName(), "linux_command_execute") || publication.equals(step.toolName())))) {
+            return proposed;
+        }
+        if (proposed.steps().stream().noneMatch(step -> step.mcpToolAction()
+                && named(step.toolName(), "linux_command_execute"))) return proposed;
+
+        InterpretationPlan compiled = compile(query, authorized, List.of(publication));
+        if (compiled == null || compiled.steps().stream().noneMatch(step ->
+                "asset".equals(step.input().get("stage")) && named(step.toolName(), "server_capability_query"))) {
+            return proposed;
+        }
+        InterpretationPlan.ExecutionPolicy policy = proposed.executionPolicy();
+        if (policy != null && policy.denyTool() != null
+                && compiled.executionPolicy().allowTool().stream().anyMatch(policy.denyTool()::contains)) return proposed;
+        if (policy != null) {
+            var allow = new LinkedHashSet<>(policy.allowTool() == null ? List.of() : policy.allowTool());
+            allow.addAll(compiled.executionPolicy().allowTool());
+            int maxSteps = Math.max(policy.maxSteps() == null ? 0 : policy.maxSteps(), compiled.steps().size());
+            policy = new InterpretationPlan.ExecutionPolicy(maxSteps, policy.allowParallel(),
+                List.copyOf(allow), policy.denyTool(), policy.timeoutMs(), policy.maxRewriteTimes(), policy.fallbackMode(),
+                policy.toolPriority(), policy.costBudget(), policy.latencyBudgetMs(), policy.accuracyVsSpeed());
+        }
+        return new InterpretationPlan(proposed.version(), proposed.intent(), proposed.context(),
+            compiled.plan(), policy, proposed.review());
+    }
+
+    private boolean named(String name, String publisherName) {
+        return name != null && (name.equals(publisherName) || name.endsWith("_" + publisherName));
+    }
+
     public InterpretationPlan compile(String query,List<String> authorized,List<String> required) {
         if(registry==null || query==null || query.isBlank() || authorized==null) return unavailable("MISSING_COMPILATION_CONTEXT");
         boolean configured=required!=null && !required.isEmpty();

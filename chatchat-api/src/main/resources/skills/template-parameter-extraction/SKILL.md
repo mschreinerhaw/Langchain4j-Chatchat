@@ -11,4 +11,8 @@ Read user-question.json first. Then read the published templates and selection p
 - Use source user_query and evidence.quote with the exact user words. For normalized values also set evidence.interpretation to model. Never use schema defaults or examples as evidence.
 - Supply dates only when the question establishes them. A request for current information alone supplies no date. Use the temporal reference only for explicit relative dates.
 - For ALL_PUBLISHED, propose for every template. For MATCHING_CANDIDATES, cover each explicit data requirement from the question using the templates' declared capabilities. Include every publisher-designated REQUIRED template. Use complementary templates when a single result cannot support all requested checks. An OPTIONAL template can be selected when it addresses a requested data requirement. Return an empty array if there are no required templates and none match. Keep published IDs and field names.
-- Deliver one RESULT at output/template-parameters.json. The object contains a parameterProtocols array. Each entry contains protocol_version (template_parameter_protocol_v2), template_id, arguments, and unresolved_parameters. Each argument contains value, source, and evidence. Use an empty arguments object only when no supported value can be found.
+- Deliver one RESULT at output/template-parameters.json. Use only the parameterProtocols key at the top level. Put protocol_version on each entry. Each argument contains value, source, and evidence. Leave arguments empty for a template with no supported values.
+
+```json
+{"parameterProtocols":[{"protocol_version":"template_parameter_protocol_v2","template_id":"published-template-id","arguments":{},"unresolved_parameters":[]}]}
+```

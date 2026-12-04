@@ -63,7 +63,7 @@ public final class CanonicalAssetReferenceReviewer {
         if (!(output instanceof Map<?,?> page)
             || !"asset_query_result.v1".equals(page.get("schemaVersion"))
             || !Boolean.TRUE.equals(page.get("success"))
-            || !Boolean.FALSE.equals(page.get("possiblyTruncated"))
+            || !completePage(page)
             || !(page.get("assets") instanceof List<?> candidates) || candidates.isEmpty()
             || !(page.get("returnedCount") instanceof Number count) || count.doubleValue()!=candidates.size())
             return Optional.empty();
@@ -86,6 +86,20 @@ public final class CanonicalAssetReferenceReviewer {
             reason,
             Map.of("toolResultReviewSkipped",true,"toolResultReviewMode",MODE,
                 "selectedAssetIds",List.of(selected.getKey()),"assetReferenceMatchedField",selected.getValue())));
+    }
+
+    private static boolean completePage(Map<?, ?> page) {
+        if (!"AUTHORIZED_CATALOG".equals(page.get("catalogMode"))) {
+            return Boolean.FALSE.equals(page.get("possiblyTruncated"));
+        }
+        boolean complete = page.get("pagination") instanceof Map<?, ?> pagination
+            ? Boolean.FALSE.equals(pagination.get("hasMore"))
+            : Boolean.TRUE.equals(page.get("catalogComplete"))
+                && Boolean.FALSE.equals(page.get("possiblyTruncated"));
+        return complete && page.get("catalogVersion") instanceof String version && !version.isBlank()
+            && page.get("authorizedAssetCount") instanceof Number total
+            && page.get("returnedCount") instanceof Number returned
+            && total.doubleValue() == returned.doubleValue();
     }
 
     /** Unrelated unavailable assets do not invalidate an exact authorized identity.

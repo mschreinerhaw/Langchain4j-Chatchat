@@ -455,6 +455,10 @@ public class AgentPlanner implements AgentPlanningPort {
         boolean normalized = !normalizedPayload.equals(payload);
         payload = normalizedPayload;
         InterpretationPlan interpretationPlan = objectMapper.convertValue(payload, InterpretationPlan.class);
+        if (validationContext != null) {
+            interpretationPlan = new com.chatchat.agents.runtime.plan.template.PublishedDataAcquisitionPlanner(toolRegistry)
+                .bindDockerInspection(interpretationPlan, validationContext.query(), validationContext.availableTools());
+        }
         AgentPlanBudgetPolicy.ApplyResult budgetResult = AgentPlanBudgetPolicy.apply(
             interpretationPlan,
             validationContext == null ? null : validationContext.budgetCaps()

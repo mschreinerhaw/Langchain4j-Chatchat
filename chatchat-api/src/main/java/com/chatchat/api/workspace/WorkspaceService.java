@@ -82,11 +82,19 @@ public class WorkspaceService {
         boolean reportManager = "permissions".equals(id) && identity.permissionCodes().contains("system:permission-center:manage");
         if (reportManager && pages.stream().noneMatch(page -> "systemReportWatermark".equals(page.id())))
             pages.add(new WorkspaceManifest.Page("systemReportWatermark", "systemReportWatermark", "systemReportWatermark", Map.of()));
+        boolean authManager = "permissions".equals(id) && identity.tenantNo() != null
+            && identity.tenantNo() == com.chatchat.common.constants.TenantConstants.PLATFORM_TENANT_NO
+            && identity.permissionCodes().contains(com.chatchat.enterprise.auth.ExternalLoginService.MANAGE_PERMISSION);
+        if (authManager && pages.stream().noneMatch(page -> "systemAuth".equals(page.id())))
+            pages.add(new WorkspaceManifest.Page("systemAuth", "systemAuth", "systemAuth", Map.of()));
         Set<String> pageMenus = new HashSet<>(); pages.forEach(page -> pageMenus.add(page.menuCode()));
         var menus = new ArrayList<>(project(authorized, pageMenus));
         if (reportManager)
             menus.add(new EnterpriseAdminService.MenuNode("systemReportWatermark", "报告水印",
                 "/index.html#/w/permissions/systemReportWatermark", "shield", "menu", List.of()));
+        if (authManager)
+            menus.add(new EnterpriseAdminService.MenuNode("systemAuth", "认证管理",
+                "/index.html#/w/permissions/systemAuth", "shield", "menu", List.of()));
         var permittedSkills = declared.defaultSkillIds().isEmpty() ? List.<String>of() :
             skills.retrievePublished(access.tenant(request), access.user(request), List.of(), "",
                 declared.defaultSkillIds()).stream().map(DomainSkillRuntimePort.DomainSkillContent::id).toList();

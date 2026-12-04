@@ -4,6 +4,7 @@ import com.chatchat.enterprise.entity.audit.SysAuditLog;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 
@@ -39,6 +40,11 @@ public interface SysAuditLogRepository extends JpaRepository<SysAuditLog, String
      * @return the matching top100 by tenant id and module name order by created at desc
      */
     List<SysAuditLog> findTop100ByTenantIdAndModuleNameOrderByCreatedAtDesc(String tenantId, String moduleName);
+
+    long countByModuleNameAndActionNameAndResultAndCreatedAtGreaterThanEqual(
+        String moduleName, String actionName, String result, Instant since);
+
+    List<SysAuditLog> findTop100ByResourceTypeOrderByCreatedAtDesc(String resourceType);
 
     List<SysAuditLog> findTop100ByModuleNameAndActionNameInOrderByCreatedAtDesc(String moduleName, Collection<String> actionNames);
 

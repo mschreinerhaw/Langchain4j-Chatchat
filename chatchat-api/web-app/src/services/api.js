@@ -1591,6 +1591,28 @@ export async function loginEnterprise(payload) {
   return session;
 }
 
+export function fetchLoginOptions() {
+  return apiRequest("/enterprise/auth/options", { cache: "no-store" });
+}
+
+export async function loginExternal(payload, signal) {
+  const session = await apiRequest("/enterprise/auth/external", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    signal
+  });
+  if (session?.token && !signal?.aborted) storeAuthSession(session);
+  return session;
+}
+
+export function logoutExternal(token) {
+  return apiRequest("/enterprise/auth/external/logout", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token },
+    keepalive: true
+  });
+}
+
 export function fetchCurrentEnterpriseUser() {
   return apiRequest("/enterprise/auth/me");
 }
@@ -2138,7 +2160,7 @@ function isInfrastructureFailure(message) {
 }
 
 function notifyAuthRequiredIfNeeded(response, payload, path = "", requestToken) {
-  if (!isAuthFailure(response, payload) || String(path).includes("/enterprise/auth/login")) {
+  if (!isAuthFailure(response, payload) || ["/enterprise/auth/login", "/enterprise/auth/external", "/enterprise/auth/oidc/start", "/enterprise/auth/oidc/finish", "/enterprise/auth/options"].includes(path)) {
     return;
   }
   // An old in-flight request must never clear a newer login session.

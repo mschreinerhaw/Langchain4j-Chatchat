@@ -1,5 +1,6 @@
 <template>
-  <LoginView v-if="!authSession" @login-success="handleLoginSuccess" />
+  <LoginView v-if="!authSession || portalProviderCode !== null" :portal-provider-code="portalProviderCode"
+             @login-success="handleLoginSuccess" @cancel-portal-login="cancelPortalLogin" />
   <AssistantLayout
     v-else
     :class="{ 'workspace-business': chatView === 'businessHome' }"

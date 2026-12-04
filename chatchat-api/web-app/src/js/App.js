@@ -1,3 +1,5 @@
+import { clearPortalRequest, requestedPortalProvider } from "../services/portalLogin";
+import SystemAuthView from "../views/SystemAuthView.vue";
 import AssistantLayout from "../components/AssistantLayout.vue";
 import RightPanel from "../components/RightPanel.vue";
 import LoginView from "../views/LoginView.vue";
@@ -25,6 +27,7 @@ import {
   removeUserFavorite,
   renameConversationHistory,
   storeAuthSession,
+  logoutExternal,
 } from "../services/api";
 import { notifyAgentTaskCancelled, onAgentTaskCancelled } from "./utils/agentTaskEvents";
 import { clearChatRuntimeState, mergeChatRuntimeState } from "./utils/chatRuntimeState";
@@ -133,6 +136,7 @@ const views = {
   systemOrganizations: SystemOrganizationsView,
   systemRoles: PermissionConsoleView,
   systemLogins: SystemLoginAuditView,
+  systemAuth: SystemAuthView,
   systemReportWatermark: ReportWatermarkView,
   systemResources: PermissionConsoleView,
   toolPublications: asyncView(() => import("../views/ToolPublicationsView.vue")),
@@ -190,6 +194,7 @@ export default {
     const sessionUser = authSession?.user || {};
     return {
       authSession,
+      portalProviderCode: requestedPortalProvider(),
       activeView: authSession ? viewFromHash() || DEFAULT_VIEW : DEFAULT_VIEW,
       userId: sessionUser.username || sessionUser.id || USER_ID,
       tenantId: resolveSessionTenantId(
@@ -351,6 +356,7 @@ export default {
     window.addEventListener("focus", this.refreshAuthSession);
     window.addEventListener(AUTH_REQUIRED_EVENT, this.handleAuthRequired);
     this.stopAgentTaskCancelledListener = onAgentTaskCancelled(this.handleAgentTaskCancelled);
+    if (this.portalProviderCode) return;
     if (isAuthenticatedSession(this.authSession)) {
       this.loadTrendSemanticConfig();
       this.refreshAuthSession();
@@ -648,7 +654,7 @@ export default {
       return "";
     },
     async refreshAuthSession() {
-      if (!isAuthenticatedSession(this.authSession)) return;
+      if (this.portalProviderCode || !isAuthenticatedSession(this.authSession)) return;
       const requestedSession = this.authSession;
       try {
         const user = await fetchCurrentEnterpriseUser();
@@ -673,6 +679,10 @@ export default {
         this.handleUnauthenticated();
         return;
       }
+      if (this.portalProviderCode) {
+        clearPortalRequest();
+        this.portalProviderCode = null;
+      }
       this.authSession = session;
       this.menuAuthorizationReady = false;
       const sessionUser = session?.user || {};
@@ -694,7 +704,15 @@ export default {
       this.loadRuntimeTodos({ silent: true, suppressError: true });
       this.startTodoRefresh();
     },
+    cancelPortalLogin() {
+      clearPortalRequest();
+      window.location.reload();
+    },
     handleLogout() {
+      const token = this.authSession?.token;
+      if (token?.startsWith("ext_")) {
+        logoutExternal(token).catch(() => {});
+      }
       this.handleUnauthenticated({ rememberView: false });
     },
     handleAuthRequired() {

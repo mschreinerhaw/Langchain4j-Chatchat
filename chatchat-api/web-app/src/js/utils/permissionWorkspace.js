@@ -1,5 +1,6 @@
 import { isInternalMcpCapability, hasExplicitToolRule } from "./mcpPermissionPresentation.js";
 export const permissionSections = [
+  { id: "systemAuth", label: "认证管理", icon: "shield" },
   { id: "systemUsers", label: "用户管理", icon: "users" },
   { id: "systemOrganizations", label: "组织管理", icon: "organization" },
   { id: "systemRoles", label: "角色权限", icon: "shield" },

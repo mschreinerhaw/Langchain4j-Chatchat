@@ -98,7 +98,7 @@
           <p>基于数据、知识与 AI 的企业智能洞察与决策平台</p>
         </div>
 
-        <form class="login-form" @submit.prevent="submitLogin">
+        <form v-if="portalProviderCode === null && policy?.localAllowed" class="login-form" @submit.prevent="submitLogin">
           <label class="login-field">
             <span class="field-label">账号</span>
             <span class="field-control">
@@ -158,13 +158,35 @@
             <span class="login-admin-tip">忘记密码请联系管理员</span>
           </div>
 
-          <p v-if="error" class="login-error">{{ error }}</p>
-
           <button class="login-submit" type="submit" :disabled="loading">
             <LogIn :size="18" />
             <span>{{ loading ? "登录中..." : "进入灵动工作台" }}</span>
           </button>
         </form>
+
+        <form v-if="portalProviderCode === null && policy?.providers.length" class="login-form" @submit.prevent="submitExternal">
+          <label class="login-field">
+            <span class="field-label">第三方认证源</span>
+            <select v-model="providerCode" required :disabled="loading" @change="credential = ''">
+              <option v-for="source in policy.providers" :key="source.code" :value="source.code">{{ source.name }}</option>
+            </select>
+          </label>
+          <label v-if="selectedProvider?.protocol !== 'OIDC'" class="login-field">
+            <span class="field-label">{{ selectedProvider?.protocol === "SESSION_TOKEN" ? "会话 Token" : "一次性登录凭证" }}</span>
+            <span class="field-control">
+              <input v-model.trim="credential" type="password" autocomplete="off" maxlength="8192" required />
+            </span>
+          </label>
+          <button class="login-submit" type="submit" :disabled="loading">第三方登录</button>
+        </form>
+        <p v-else-if="portalProviderCode === null && policy && !policy.localAllowed" class="login-error">第三方认证源暂不可用，请联系管理员。</p>
+        <div v-if="portalProviderCode !== null" class="login-form">
+          <p v-if="loading" role="status">正在校验对接系统账号…</p>
+          <button v-if="error && policy" type="button" class="secondary-button" :disabled="loading" @click="submitPortalLogin">重试门户登录</button>
+          <button type="button" class="secondary-button" @click="$emit('cancel-portal-login')">返回灵动智策</button>
+        </div>
+        <p v-if="error" class="login-error" role="alert">{{ error }}</p>
+        <button v-if="error && !policy" type="button" class="secondary-button" @click="resumeLogin">重新读取登录策略</button>
 
         <ul class="login-card-foot">
           <li>企业数据全程权限控制</li>

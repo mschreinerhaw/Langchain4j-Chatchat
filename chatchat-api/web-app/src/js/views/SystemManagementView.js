@@ -1,3 +1,4 @@
+import ExternalIdentityBindings from "../../components/ExternalIdentityBindings.vue";
 import {
   Building2,
   Copy,
@@ -82,6 +83,7 @@ export default {
   },
   components: {
     TokenQuotaEditor,
+    ExternalIdentityBindings,
     Building2,
     Copy,
     KeyRound,
@@ -110,6 +112,7 @@ export default {
       apiTokenSaving: false,
       orgModalOpen: false,
       userModalOpen: false,
+      userModalTab: "account",
       adminPasswordModalOpen: false,
       apiTokenModalOpen: false,
       apiTokenCopyDialogOpen: false,
@@ -142,6 +145,10 @@ export default {
     };
   },
   computed: {
+    canManageExternalIdentities() {
+      const user = getStoredAuthSession()?.user;
+      return user?.tenantNo === 100000 && user.permissionCodes?.includes("system:auth:manage");
+    },
     canManageTokenQuotas() {
       return getStoredAuthSession()?.user?.permissionCodes?.includes("system:permission-center:manage");
     },
@@ -372,6 +379,7 @@ export default {
       this.userForm = blankUserForm();
     },
     openUserModal(user = null) {
+      this.userModalTab = "account";
       if (user) {
         this.editUser(user);
       } else {
@@ -564,6 +572,7 @@ export default {
       const schedule = localIdentitySchedule(user);
       this.userForm = {
         id: user.id,
+        tenantId: user.tenantId,
         orgId: user.orgId || "",
         username: user.username || "",
         displayName: user.displayName || "",
@@ -742,6 +751,10 @@ export default {
       const labels = {
         login: "密码登录",
         "embed-login": "历史嵌入登录",
+        "external-login": "第三方登录",
+        "external-unavailable": "第三方认证服务异常",
+        "oidc-logout": "OIDC 退出通知失败",
+        "emergency-login": "管理员应急登录",
         "agent-api-token-authenticate": "Agent API 认证",
       };
       return labels[actionName] || actionName || "登录";

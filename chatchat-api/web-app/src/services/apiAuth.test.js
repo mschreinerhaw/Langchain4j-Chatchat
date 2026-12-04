@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest, getStoredAuthSession, storeAuthSession, AUTH_REQUIRED_EVENT, fetchAuthorizedAgents, fetchDomainSkills } from './api.js';
+import { apiRequest, getStoredAuthSession, storeAuthSession, AUTH_REQUIRED_EVENT, fetchAuthorizedAgents, fetchDomainSkills, loginExternal, logoutExternal } from './api.js';
 
 beforeEach(() => {
   const values = new Map();
@@ -18,6 +18,18 @@ describe('authentication response ownership', () => {
     storeAuthSession({token:'manager',user:{permissionCodes:['capability:data-science']}});
     await fetchDomainSkills();
     expect(String(fetcher.mock.calls[2][0])).toContain('/data-science/domain-skills');
+  });
+  it('exchanges the external credential once and stores only the issued local session', async () => {
+    const session = { token: 'ext_fixture-local', user: { id: 'local-user' } };
+    const fetcher = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ code: 200, data: session }) }));
+    vi.stubGlobal('fetch', fetcher);
+
+    await loginExternal({ providerCode: 'fixture', credential: 'one-time-jwt' });
+    expect(fetcher.mock.calls[0][1].headers.Authorization).toBeUndefined();
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).credential).toBe('one-time-jwt');
+    expect(getStoredAuthSession()).toEqual(session);
+    await logoutExternal(session.token);
+    expect(fetcher.mock.calls[1][1].headers.Authorization).toBe('Bearer ext_fixture-local');
   });
   it.each([401,200])('does not let a stale HTTP %s response clear a newer login', async status => {
     storeAuthSession({token:'expired'});

@@ -51,6 +51,10 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.chatchat.enterprise.auth.ExternalAuthStore;
+import com.chatchat.enterprise.auth.ExternalAuthProvider.OidcSession;
+import com.chatchat.enterprise.auth.ExternalLoginService;
+
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -105,6 +109,7 @@ public class EnterpriseAdminService implements ApplicationRunner {
     private final McpRuntimeKernel runtimeKernel;
     private final EmbedLoginTokenRepository embedLoginTokenRepository;
     private final InternalCredentialProperties internalCredentialProperties;
+    private final ExternalAuthStore externalAuthStore;
     private final Map<String, String> activeTokens = new ConcurrentHashMap<>();
     private final Map<String, UserView> activeTokenUsers = new ConcurrentHashMap<>();
     private final SecureRandom secureRandom = new SecureRandom();
@@ -153,20 +158,90 @@ public class EnterpriseAdminService implements ApplicationRunner {
      */
     @Transactional
     public AuthResult login(String username, String password) {
+        return loginWithPassword(username, password, false);
+    }
+
+    @Transactional
+    public AuthResult loginEmergency(String username, String password) {
+        return loginWithPassword(username, password, true);
+    }
+
+    private AuthResult loginWithPassword(String username, String password, boolean emergency) {
         SysUser user = userRepository.findByUsername(requireText(username, "username"))
             .orElseThrow(() -> new IllegalArgumentException("user not found"));
         if (!identityActive(user, Instant.now())) {
             throw new IllegalArgumentException("用户或租户授权未生效、已过期或已停用");
         }
+        if (emergency && (!"admin".equals(user.getUsername())
+            || !hasPermission(user.getId(), ExternalLoginService.MANAGE_PERMISSION))) {
+            throw new IllegalArgumentException("应急登录凭证无效");
+        }
         if (!matchesAndUpgradePassword(user, password)) {
             throw new IllegalArgumentException("invalid username or password");
         }
-        user.setLastLoginAt(Instant.now());
+        return startSession(user, null, null, null);
+    }
+
+    public boolean isInternalLoginAccount(String username) {
+        return internalCredentialProperties.isEnabled() && !internalCredentialProperties.resolvedSecret().isBlank()
+            && Objects.equals(internalCredentialProperties.resolvedUsername(), username);
+    }
+
+    public boolean isActiveTenant(String tenantId) {
+        Instant now = Instant.now();
+        return tenantRepository.findById(tenantId).filter(tenant -> tenant.activeAt(now)).isPresent();
+    }
+
+    @Transactional(readOnly = true)
+    public BindableAccounts searchBindableAccounts(String tenantId, String query, int page) {
+        if (tenantId == null || tenantId.isBlank() || tenantId.length() > 64 || page < 0 || page > 10_000
+            || query != null && query.length() > 128) {
+            throw new IllegalArgumentException("本地账号查询参数无效");
+        }
+        String lookup = query == null ? "" : query.strip().toLowerCase(java.util.Locale.ROOT);
+        String internal = Objects.toString(internalCredentialProperties.resolvedUsername(), "").toLowerCase(java.util.Locale.ROOT);
+        var accounts = userRepository.searchBindableAccounts(tenantId, lookup, internal,
+            org.springframework.data.domain.PageRequest.of(page, 20));
+        return new BindableAccounts(accounts.stream().map(user -> new BindableAccount(user.getId(), user.getTenantId(),
+            user.getUsername(), user.getDisplayName())).toList(), accounts.hasNext());
+    }
+
+    public record BindableAccount(String id, String tenantId, String username, String displayName) {}
+    public record BindableAccounts(List<BindableAccount> items, boolean hasNext) {}
+
+    @Transactional
+    public AuthResult startExternalSession(ExternalAuthStore.Identity identity, String tenantId,
+                                           String displayName, String email, OidcSession oidc, Instant sessionDeadline) {
+        SysUser user = userRepository.findById(identity.localUserId())
+            .filter(candidate -> Objects.equals(candidate.getTenantId(), tenantId))
+            .filter(candidate -> !isProtectedUser(candidate) && identityActive(candidate, Instant.now()))
+            .orElseThrow(() -> new IllegalArgumentException("关联的本地账号不可用"));
+        if (displayName != null) user.setDisplayName(displayName);
+        if (email != null) user.setEmail(email);
+        return startSession(user, identity, oidc, sessionDeadline);
+    }
+
+    private AuthResult startSession(SysUser user, ExternalAuthStore.Identity externalIdentity, OidcSession oidc,
+                                    Instant sessionDeadline) {
+        Instant now = Instant.now();
+        user.setLastLoginAt(now);
         userRepository.save(user);
+        UserView userView = toUserView(user);
+        if (externalIdentity != null) {
+            String token = ExternalAuthStore.SESSION_PREFIX + generateSecureToken();
+            Instant expiresAt = now.plus(1, ChronoUnit.HOURS);
+            if (sessionDeadline != null && sessionDeadline.isBefore(expiresAt)) {
+                expiresAt = sessionDeadline;
+            }
+            if (!expiresAt.isAfter(now)) {
+                throw new IllegalArgumentException("外部会话已过期，请重新认证");
+            }
+            externalAuthStore.startSession(externalIdentity, token, expiresAt, oidc);
+            return new AuthResult(token, userView, expiresAt, false);
+        }
         String tokenSeed = user.getId() + ":" + user.getUsername() + ":" + UUID.randomUUID();
         String token = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(tokenSeed.getBytes(StandardCharsets.UTF_8));
-        UserView userView = toUserView(user);
         activeTokens.put(token, user.getId());
         activeTokenUsers.put(token, userView);
         return new AuthResult(token, userView);
@@ -292,6 +367,10 @@ public class EnterpriseAdminService implements ApplicationRunner {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
+        if (token.startsWith(ExternalAuthStore.SESSION_PREFIX)) {
+            return externalAuthStore.resolveSession(token).flatMap(session -> userRepository.findById(session.userId())
+                .filter(user -> Objects.equals(user.getTenantId(), session.tenantId()) && identityActive(user, Instant.now())));
+        }
         String userId = activeTokens.get(token.trim());
         if (userId == null || userId.isBlank()) {
             return Optional.empty();
@@ -317,6 +396,9 @@ public class EnterpriseAdminService implements ApplicationRunner {
             return Optional.empty();
         }
         String normalized = token.trim();
+        if (normalized.startsWith(ExternalAuthStore.SESSION_PREFIX)) {
+            return resolveUserByToken(normalized).map(this::toUserView);
+        }
         String userId = activeTokens.get(normalized);
         if (userId != null) {
             // A token authenticates identity, never a frozen copy of role/permission state.
@@ -343,6 +425,10 @@ public class EnterpriseAdminService implements ApplicationRunner {
         entity.setTenantName(requireText(input.getTenantName(), "tenantName"));
         entity.applySchedule(input, Objects.equals(entity.getTenantNo(), PLATFORM_TENANT_NO));
         entity.setStatus(defaultText(input.getStatus(), "enabled"));
+        if (entity.getId() != null && !entity.activeAt(Instant.now())) {
+            externalAuthStore.lockPolicy();
+            externalAuthStore.revokeTenantSessions(entity.getId());
+        }
         entity.setContactName(trimToNull(input.getContactName()));
         entity.setContactPhone(trimToNull(input.getContactPhone()));
         entity.setDescription(trimToNull(input.getDescription()));
@@ -464,6 +550,7 @@ public class EnterpriseAdminService implements ApplicationRunner {
                 throw new IllegalArgumentException("organization is disabled: " + orgId);
             }
         }
+        String previousTenant = entity.getTenantId();
         entity.setTenantId(tenantId);
         entity.setOrgId(orgId);
         boolean protectedUser = isProtectedUser(entity) || "admin".equalsIgnoreCase(input.getUsername())
@@ -480,6 +567,10 @@ public class EnterpriseAdminService implements ApplicationRunner {
         entity.setEmail(trimToNull(input.getEmail()));
         entity.setPhone(trimToNull(input.getPhone()));
         entity.setStatus(defaultText(input.getStatus(), "enabled"));
+        if (entity.getId() != null && (!tenantId.equals(previousTenant) || !entity.activeAt(Instant.now()))) {
+            externalAuthStore.lockPolicy();
+            externalAuthStore.revokeUserSessions(entity.getId());
+        }
         SysUser saved = userRepository.save(entity);
         if (roleIds != null) {
             userRoleRepository.deleteByUserId(saved.getId());
@@ -1015,6 +1106,11 @@ public class EnterpriseAdminService implements ApplicationRunner {
             String username = firstText(external.getUserId(), external.getOaFno(), "u" + external.getId());
             SysUser user = userRepository.findByUsername(username).orElseGet(SysUser::new);
             boolean isNew = user.getId() == null;
+            String status = activeStatus(external.getStatus());
+            if (!isNew && (!"enabled".equals(status) || !Objects.equals(resolvedTenantId, user.getTenantId()))) {
+                externalAuthStore.lockPolicy();
+                externalAuthStore.revokeUserSessions(user.getId());
+            }
             user.setTenantId(resolvedTenantId);
             String orgCode = externalOrgCodeById.get(external.getOrgId());
             user.setOrgId(orgCode == null ? null : sysOrgIdByCode.get(orgCode));
@@ -1032,7 +1128,7 @@ public class EnterpriseAdminService implements ApplicationRunner {
             }
             user.setEmail(trimToNull(firstText(external.getEmail(), external.getOaEmail())));
             user.setPhone(trimToNull(firstText(external.getOaTelephone(), external.getHrTelephone())));
-            user.setStatus(activeStatus(external.getStatus()));
+            user.setStatus(status);
             user.setLastLoginAt(external.getLastLogin());
             userRepository.save(user);
             if (isNew) {
@@ -1245,6 +1341,9 @@ public class EnterpriseAdminService implements ApplicationRunner {
                 if (isProtectedUser(user)) {
                     throw new IllegalArgumentException("built-in user cannot be deleted");
                 }
+                externalAuthStore.lockPolicy();
+                externalAuthStore.revokeUserSessions(id);
+                externalAuthStore.removeUserBindings(id);
                 userRoleRepository.deleteByUserId(id);
                 userRepository.deleteById(id);
             }
@@ -1745,12 +1844,14 @@ public class EnterpriseAdminService implements ApplicationRunner {
             .findByPermissionCode("system:resource-grants:model:v2").isEmpty();
         boolean systemMenuOrderMigrationRequired = permissionRepository
             .findByPermissionCode("system:menu-order:v3").isEmpty();
+        boolean authPermissionMissing = permissionRepository
+            .findByPermissionCode(ExternalLoginService.MANAGE_PERMISSION).isEmpty();
         List<SysPermission> permissions = ensureDefaultPermissions();
         ensureDefaultMenus();
         if (systemMenuOrderMigrationRequired) {
             migrateSystemMenuOrder();
         }
-        ensureRolePermissions(tenant.getId(), superAdmin.getId(), permissions, permissionModelMigrationRequired);
+        ensureRolePermissions(tenant.getId(), superAdmin.getId(), permissions, permissionModelMigrationRequired, authPermissionMissing);
         if (permissionModelMigrationRequired) {
             migrateRolePermissionModel(permissions, superAdmin.getId());
         }
@@ -2113,6 +2214,7 @@ public class EnterpriseAdminService implements ApplicationRunner {
             new PermissionSeed("platform:schedules", "platform:schedules:all", "全部调度任务访问权限", "button", null, null, "shield-check", 35),
             new PermissionSeed("platform:agents", "platform:tasks:all", "全部 Agent 任务访问权限", "button", null, null, "shield-check", 35),
             new PermissionSeed("platform:rules", "platform:rules:manage", "检索规则管理", "api", "/api/v1/retrieval/rules/**", "*", "list-filter", 36),
+            new PermissionSeed(null, ExternalLoginService.MANAGE_PERMISSION, "认证管理", "api", "/api/v1/enterprise/auth-management/**", "*", "shield-check", 44),
             new PermissionSeed("system:user", "system:admin:operate", "系统管理操作", "button", "/api/v1/enterprise/users/admin/password", "*", "shield-check", 43),
             new PermissionSeed(null, catalogMigrationCode, "权限中文目录 V1", "internal", null, null, null, 99)
         );
@@ -2257,15 +2359,13 @@ public class EnterpriseAdminService implements ApplicationRunner {
      * @param permissions the permissions value
      */
     private void ensureRolePermissions(String tenantId, String roleId, List<SysPermission> permissions,
-                                       boolean migrationRequired) {
+                                       boolean migrationRequired, boolean authPermissionMissing) {
         Set<String> exists = rolePermissionRepository.findByRoleId(roleId).stream()
             .map(SysRolePermission::getPermissionId)
             .collect(Collectors.toSet());
-        if (!exists.isEmpty() && !migrationRequired) {
-            return;
-        }
         for (SysPermission permission : permissions) {
-            if (exists.contains(permission.getId())) {
+            if (exists.contains(permission.getId()) || (!exists.isEmpty() && !migrationRequired
+                && !(authPermissionMissing && ExternalLoginService.MANAGE_PERMISSION.equals(permission.getPermissionCode())))) {
                 continue;
             }
             SysRolePermission rolePermission = new SysRolePermission();
@@ -2507,6 +2607,11 @@ public class EnterpriseAdminService implements ApplicationRunner {
     }
 
     public record AuthResult(String token, UserView user, Instant expiresAt, boolean embedded) {
+        @Override
+        public String toString() {
+            return "AuthResult[expiresAt=" + expiresAt + ", embedded=" + embedded + "]";
+        }
+
         public AuthResult(String token, UserView user) {
             this(token, user, null, false);
         }

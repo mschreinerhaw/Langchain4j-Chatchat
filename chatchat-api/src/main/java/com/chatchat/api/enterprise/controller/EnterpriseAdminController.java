@@ -8,6 +8,7 @@ import com.chatchat.common.constants.AppConstants;
 import com.chatchat.common.response.ApiResponse;
 import com.chatchat.runtime.skill.api.agent.AgentRuntimeHealthResult;
 import com.chatchat.runtime.skill.port.inbound.AgentRuntimeDispatcher;
+import com.chatchat.enterprise.auth.ExternalAuthStore;
 import com.chatchat.enterprise.entity.datasource.DataSourceConfig;
 import com.chatchat.enterprise.entity.mcp.McpToolAsset;
 import com.chatchat.enterprise.entity.mcp.McpToolPermission;
@@ -62,6 +63,7 @@ public class EnterpriseAdminController {
     private final SysAuditLogRepository auditLogRepository;
     private final SkillCatalogService skillCatalogService;
     private final LoginAuditService loginAuditService;
+    private final ExternalAuthStore externalAuthStore;
     private final AgentRuntimeDispatcher agentRuntimeDispatcher;
 
     /**
@@ -71,13 +73,16 @@ public class EnterpriseAdminController {
      * @return the operation result
      */
     @PostMapping("/auth/login")
-    @Operation(summary = "Development login endpoint")
+    @Operation(summary = "Local password login")
     public ApiResponse<EnterpriseAdminService.AuthResult> login(
         HttpServletRequest servletRequest,
         @RequestBody LoginRequest request
     ) {
         String username = request == null ? null : request.username();
         try {
+            if (!externalAuthStore.policy().permitsLocal() && !adminService.isInternalLoginAccount(username)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前登录策略要求使用第三方认证");
+            }
             EnterpriseAdminService.AuthResult result = adminService.login(username, request == null ? null : request.password());
             loginAuditService.recordSuccess("login", username, result, servletRequest);
             return ApiResponse.success(result, "login success");
@@ -721,6 +726,10 @@ public class EnterpriseAdminController {
     }
 
     public record LoginRequest(String username, String password) {
+        @Override
+        public String toString() {
+            return "LoginRequest";
+        }
     }
 
     public record UserUpsertRequest(SysUser user, List<String> roleIds) {

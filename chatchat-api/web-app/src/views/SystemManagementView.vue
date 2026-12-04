@@ -232,6 +232,10 @@
             <option value="login">密码登录</option>
             <option value="embed-login">历史嵌入登录</option>
             <option value="agent-api-token-authenticate">Agent API 认证</option>
+            <option value="external-login">第三方登录</option>
+            <option value="external-unavailable">第三方认证服务异常</option>
+            <option value="oidc-logout">OIDC 退出通知失败</option>
+            <option value="emergency-login">管理员应急登录</option>
           </select>
           <select v-model="loginAuditResult" @change="searchLoginAuditLogs">
             <option value="">全部结果</option>
@@ -416,85 +420,92 @@
             </button>
           </div>
 
-          <div class="entity-form modal-entity-form">
-            <label>
-              <span>账号</span>
-              <input v-model.trim="userForm.username" type="text" :disabled="!!userForm.id" />
-            </label>
-            <label>
-              <span>姓名</span>
-              <input v-model.trim="userForm.displayName" type="text" />
-            </label>
-            <label>
-              <span>密码</span>
-              <input
-                v-model="userForm.password"
-                type="password"
-                :placeholder="userForm.id ? '留空不修改' : '默认 123456'"
-              />
-            </label>
-            <label>
-              <span>所属组织</span>
-              <select v-model="userForm.orgId">
-                <option value="">未分配组织</option>
-                <option v-for="org in selectableOrgTree" :key="org.id" :value="org.id">
-                  {{
-                    `${"　".repeat(org.level)}${org.orgName}${org.status === "enabled" ? "" : "（已停用）"}`
-                  }}
-                </option>
-              </select>
-            </label>
-            <label>
-              <span>邮箱</span>
-              <input v-model.trim="userForm.email" type="email" />
-            </label>
-            <label>
-              <span>电话</span>
-              <input v-model.trim="userForm.phone" type="tel" />
-            </label>
-            <label>
-              <span>状态</span>
-              <select v-model="userForm.status">
-                <option value="enabled">启用</option>
-                <option value="disabled">停用</option>
-                <option value="locked">锁定</option>
-              </select>
-            </label>
-            <label v-if="!userForm.protectedAccount">
-              <span>生效时间</span>
-              <input v-model="userForm.effectiveAt" type="datetime-local" />
-            </label>
-            <label v-if="!userForm.protectedAccount">
-              <span>到期时间</span>
-              <input v-model="userForm.expiresAt" type="datetime-local" />
-            </label>
-            <label class="full-span">
-              <span>角色</span>
-              <select :value="userForm.roleIds[0] || ''" @change="setUserRole($event.target.value)">
-                <option value="">未分配角色</option>
-                <option v-for="role in roles" :key="role.id" :value="role.id">
-                  {{ role.roleName }}
-                </option>
-              </select>
-            </label>
-            <label class="full-span">
-              <span>Token 消费角色</span>
-              <select v-model="userForm.tokenBillingRoleId">
-                <option value="">未指定</option>
-                <option v-for="role in roles.filter(item => item.status === 'enabled' && userForm.roleIds.includes(item.id))"
-                        :key="role.id" :value="role.id">{{ role.roleName }}</option>
-              </select>
-            </label>
+          <div v-if="userForm.id && !userForm.protectedAccount && canManageExternalIdentities" role="group" aria-label="账户详情">
+            <button type="button" class="secondary-button" :aria-pressed="userModalTab === 'account'" @click="userModalTab = 'account'">账户信息</button>
+            <button type="button" class="secondary-button" :aria-pressed="userModalTab === 'identities'" @click="userModalTab = 'identities'">外部身份绑定</button>
           </div>
+          <ExternalIdentityBindings v-if="userModalTab === 'identities'" :key="userForm.id" :user-id="userForm.id" :tenant-id="userForm.tenantId || selectedTenantId" />
+          <template v-else>
+            <div class="entity-form modal-entity-form">
+              <label>
+                <span>账号</span>
+                <input v-model.trim="userForm.username" type="text" :disabled="!!userForm.id" />
+              </label>
+              <label>
+                <span>姓名</span>
+                <input v-model.trim="userForm.displayName" type="text" />
+              </label>
+              <label>
+                <span>密码</span>
+                <input
+                  v-model="userForm.password"
+                  type="password"
+                  :placeholder="userForm.id ? '留空不修改' : '默认 123456'"
+                />
+              </label>
+              <label>
+                <span>所属组织</span>
+                <select v-model="userForm.orgId">
+                  <option value="">未分配组织</option>
+                  <option v-for="org in selectableOrgTree" :key="org.id" :value="org.id">
+                    {{
+                      `${"　".repeat(org.level)}${org.orgName}${org.status === "enabled" ? "" : "（已停用）"}`
+                    }}
+                  </option>
+                </select>
+              </label>
+              <label>
+                <span>邮箱</span>
+                <input v-model.trim="userForm.email" type="email" />
+              </label>
+              <label>
+                <span>电话</span>
+                <input v-model.trim="userForm.phone" type="tel" />
+              </label>
+              <label>
+                <span>状态</span>
+                <select v-model="userForm.status">
+                  <option value="enabled">启用</option>
+                  <option value="disabled">停用</option>
+                  <option value="locked">锁定</option>
+                </select>
+              </label>
+              <label v-if="!userForm.protectedAccount">
+                <span>生效时间</span>
+                <input v-model="userForm.effectiveAt" type="datetime-local" />
+              </label>
+              <label v-if="!userForm.protectedAccount">
+                <span>到期时间</span>
+                <input v-model="userForm.expiresAt" type="datetime-local" />
+              </label>
+              <label class="full-span">
+                <span>角色</span>
+                <select :value="userForm.roleIds[0] || ''" @change="setUserRole($event.target.value)">
+                  <option value="">未分配角色</option>
+                  <option v-for="role in roles" :key="role.id" :value="role.id">
+                    {{ role.roleName }}
+                  </option>
+                </select>
+              </label>
+              <label class="full-span">
+                <span>Token 消费角色</span>
+                <select v-model="userForm.tokenBillingRoleId">
+                  <option value="">未指定</option>
+                  <option v-for="role in roles.filter(item => item.status === 'enabled' && userForm.roleIds.includes(item.id))"
+                          :key="role.id" :value="role.id">{{ role.roleName }}</option>
+                </select>
+              </label>
+            </div>
 
-          <div class="modal-actions">
-            <TokenQuotaEditor v-if="userForm.id && canManageTokenQuotas" :key="userForm.id" type="USER" :principal="userForm.id" />
-            <button type="button" class="ghost-button" @click="closeUserModal">取消</button>
-            <button type="submit" class="primary-button" :disabled="savingUser">
-              <Save :size="16" />
-              <span>{{ userForm.id ? "保存账户" : "新增账户" }}</span>
-            </button>
-          </div>
+            <div class="modal-actions">
+              <TokenQuotaEditor v-if="userForm.id && canManageTokenQuotas" :key="userForm.id" type="USER" :principal="userForm.id" />
+              <button type="button" class="ghost-button" @click="closeUserModal">取消</button>
+              <button type="submit" class="primary-button" :disabled="savingUser">
+                <Save :size="16" />
+                <span>{{ userForm.id ? "保存账户" : "新增账户" }}</span>
+              </button>
+            </div>
+          </template>
         </form>
       </div>
 

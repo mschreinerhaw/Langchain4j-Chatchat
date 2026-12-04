@@ -32,6 +32,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.apache.httpcomponents</groupId>
+            <artifactId>httpclient</artifactId>
+            <version>4.5.14</version>
+        </dependency>
         <!-- This module persists versioned workflow contracts as canonical JSON and therefore
              owns a direct compile-time dependency on Jackson instead of relying on a transitive
              dependency from an unrelated Spring starter. -->

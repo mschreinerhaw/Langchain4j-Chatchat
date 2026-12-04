@@ -1,0 +1,334 @@
+package com.chatchat.api.enterprise.controller;
+
+import com.chatchat.api.enterprise.LoginAuditService;
+import com.chatchat.api.security.ApiAuthenticationFilter;
+import com.chatchat.common.response.ApiResponse;
+import com.chatchat.enterprise.auth.AuthDependencyUnavailable;
+import com.chatchat.enterprise.auth.ExternalAuthProvider.Config;
+import com.chatchat.enterprise.auth.ExternalAuthStore.Policy;
+import com.chatchat.enterprise.auth.ExternalAuthStore;
+import com.chatchat.enterprise.auth.ExternalLoginService;
+import com.chatchat.enterprise.auth.ExternalLoginService.OidcCallback;
+import com.chatchat.enterprise.service.EnterpriseAdminService.AuthResult;
+import com.chatchat.enterprise.auth.Rejected;
+import com.chatchat.enterprise.repository.identity.SysTenantRepository;
+import com.chatchat.enterprise.service.EnterpriseAdminService;
+import com.chatchat.enterprise.service.EnterpriseAdminService.UserView;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.StringJoiner;
+import java.util.function.Supplier;
+
+import static com.chatchat.common.constants.TenantConstants.PLATFORM_TENANT_NO;
+
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/api/v1/enterprise")
+public class ExternalAuthController {
+    private final ExternalLoginService login;
+    private final EnterpriseAdminService users;
+    private final LoginAuditService loginAudits;
+    private final SysTenantRepository tenants;
+
+    @Value("${chatchat.auth.emergency.allowed-addresses:}")
+    private String emergencyAddresses;
+
+    @GetMapping("/auth/options")
+    public ApiResponse<?> options(HttpServletResponse response) {
+        noStore(response);
+        return ApiResponse.success(login.loginOptions());
+    }
+
+    @PostMapping(path = "/auth/external", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ApiResponse<?> external(@RequestBody Credential input, HttpServletRequest request, HttpServletResponse response) {
+        noStore(response);
+        return auditedExternal(input.providerCode(), request, () -> login.login(input.providerCode(), input.credential()));
+    }
+
+    @PostMapping(path = "/auth/oidc/start", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ApiResponse<?> oidcStart(@RequestBody OidcStart input, HttpServletResponse response) {
+        noStore(response);
+        return ApiResponse.success(oidc(() -> login.startOidc(input.providerCode(), input.challenge(), null, null)));
+    }
+
+    @PostMapping(path = "/auth/oidc/finish", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ApiResponse<?> oidcFinish(@RequestBody OidcCallback input, HttpServletRequest request, HttpServletResponse response) {
+        noStore(response);
+        return auditedExternal(input.providerCode(), request, () -> login.finishOidc(input));
+    }
+
+    @GetMapping("/auth/oidc/callback/{provider}")
+    public void oidcCallback(@PathVariable("provider") String provider, HttpServletRequest request,
+                             HttpServletResponse response) {
+        ExternalLoginService.checkCode(provider);
+        noStore(response);
+        response.setHeader("Referrer-Policy", "no-referrer");
+        StringJoiner callback = new StringJoiner("&");
+        callback.add("providerCode=" + provider);
+        appendCallback(callback, request, "state", 43);
+        appendCallback(callback, request, "code", 2048);
+        appendCallback(callback, request, "iss", 2048);
+        if (request.getParameter("error") != null) callback.add("denied=true");
+        response.setStatus(HttpStatus.SEE_OTHER.value());
+        response.setHeader("Location", request.getContextPath() + "/index.html#oidc?" + callback);
+    }
+
+    @PostMapping(path = "/auth/oidc/logout/{provider}", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
+    public void oidcLogout(@PathVariable("provider") String provider, HttpServletRequest request, HttpServletResponse response) {
+        noStore(response);
+        try {
+            ExternalLoginService.checkCode(provider);
+            String[] tokens = request.getParameterValues("logout_token");
+            if (request.getQueryString() != null || tokens == null || tokens.length != 1 || tokens[0].length() > 8192) {
+                throw new Rejected("OIDC 退出请求无效");
+            }
+            login.logoutFromOidc(provider, tokens[0]);
+            response.setStatus(HttpStatus.OK.value());
+        } catch (AuthDependencyUnavailable unavailable) {
+            loginAudits.recordFailure("external-unavailable", provider, unavailable.getMessage(), request);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, unavailable.getMessage());
+        } catch (Rejected | IllegalArgumentException denied) {
+            loginAudits.recordFailure("oidc-logout", provider, "OIDC 退出凭证校验未通过", request);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "OIDC 退出凭证校验未通过");
+        }
+    }
+
+    private static void appendCallback(StringJoiner callback, HttpServletRequest request, String field, int maxSize) {
+        String[] values = request.getParameterValues(field);
+        if (values == null) return;
+        if (values.length != 1 || values[0].length() > maxSize || values[0].codePoints().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("OIDC 回调参数无效");
+        }
+        callback.add(field + "=" + URLEncoder.encode(values[0], StandardCharsets.UTF_8));
+    }
+
+    private ApiResponse<?> auditedExternal(String code, HttpServletRequest request, Supplier<AuthResult> authenticate) {
+        String source = null;
+        try {
+            ExternalLoginService.checkCode(code);
+            source = code;
+            var session = authenticate.get();
+            loginAudits.recordSuccess("external-login", source, session, request);
+            return ApiResponse.success(session);
+        } catch (AuthDependencyUnavailable unavailable) {
+            loginAudits.recordFailure("external-unavailable", source, unavailable.getMessage(), request);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, unavailable.getMessage());
+        } catch (Rejected rejected) {
+            loginAudits.recordFailure("external-login", source, rejected.getMessage(), request);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, rejected.getMessage());
+        } catch (IllegalArgumentException invalid) {
+            loginAudits.recordFailure("external-login", source, "第三方登录请求无效", request);
+            throw invalid;
+        } catch (RuntimeException unavailable) {
+            loginAudits.recordFailure("external-unavailable", source, "第三方认证服务不可用", request);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "第三方认证服务不可用");
+        }
+    }
+
+    private static <T> T oidc(Supplier<T> flow) {
+        try {
+            return flow.get();
+        } catch (Rejected rejected) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, rejected.getMessage());
+        }
+    }
+
+    @PostMapping(path = "/auth/emergency", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ApiResponse<?> emergency(@RequestBody EnterpriseAdminController.LoginRequest input,
+                                    HttpServletRequest request, HttpServletResponse response) {
+        noStore(response);
+        try {
+            boolean permittedAddress = Arrays.stream(emergencyAddresses.split(",")).map(String::trim)
+                .anyMatch(address -> !address.isEmpty() && address.equals(request.getRemoteAddr()));
+            if (!permittedAddress || request.getHeader("Origin") != null
+                || request.getHeader("Forwarded") != null || request.getHeader("X-Forwarded-For") != null) {
+                throw new IllegalArgumentException("应急登录未获准");
+            }
+            var session = users.loginEmergency(input.username(), input.password());
+            loginAudits.recordSuccess("emergency-login", "admin", session, request);
+            return ApiResponse.success(session);
+        } catch (IllegalArgumentException denied) {
+            loginAudits.recordFailure("emergency-login", null, "应急登录未获准", request);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "应急登录未获准");
+        }
+    }
+
+    @PostMapping("/auth/external/logout")
+    public ApiResponse<?> logout(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        if (authorization != null && authorization.startsWith("Bearer " + ExternalAuthStore.SESSION_PREFIX)) {
+            login.logout(authorization.substring(7));
+        }
+        return ApiResponse.success(null);
+    }
+
+    @GetMapping("/auth-management/settings")
+    public ApiResponse<?> settings(HttpServletRequest request) {
+        manager(request);
+        return ApiResponse.success(login.management());
+    }
+
+    @GetMapping("/auth-management/tenants")
+    public ApiResponse<?> tenantOptions(HttpServletRequest request) {
+        manager(request);
+        return ApiResponse.success(tenants.findAllByOrderByTenantNameAsc().stream()
+            .map(tenant -> new TenantOption(tenant.getId(), tenant.getTenantName())).toList());
+    }
+
+    @GetMapping("/auth-management/health")
+    public ApiResponse<?> health(HttpServletRequest request) {
+        manager(request);
+        return ApiResponse.success(login.health());
+    }
+
+    @GetMapping("/auth-management/audit")
+    public ApiResponse<?> audit(HttpServletRequest request) {
+        manager(request);
+        return ApiResponse.success(login.auditEvents());
+    }
+
+    @PutMapping("/auth-management/policy")
+    public ApiResponse<?> policy(@RequestBody Policy policy, HttpServletRequest request) {
+        login.savePolicy(policy, manager(request));
+        return ApiResponse.success(null);
+    }
+
+    @PutMapping("/auth-management/providers/{code}/draft")
+    public ApiResponse<?> draft(@PathVariable("code") String code, @RequestBody Draft input, HttpServletRequest request) {
+        UserView actor = manager(request);
+        if (!users.isActiveTenant(input.tenantId())) {
+            throw new IllegalArgumentException("认证源租户不可用");
+        }
+        login.saveDraft(code, input.tenantId(), input.expectedRevision(), input.config(), actor);
+        return ApiResponse.success(null);
+    }
+
+    @PostMapping("/auth-management/providers/{code}/connection")
+    public ApiResponse<?> connection(@PathVariable("code") String code, @RequestBody Revision input,
+                                     HttpServletRequest request) {
+        manager(request);
+        return ApiResponse.success(login.testConnection(code, input.revision()));
+    }
+
+    @PostMapping("/auth-management/providers/{code}/test")
+    public ApiResponse<?> test(@PathVariable("code") String code, @RequestBody Test input, HttpServletRequest request) {
+        return ApiResponse.success(login.testDraft(code, input.revision(), input.credential(), manager(request)));
+    }
+
+    @PostMapping("/auth-management/providers/{code}/connectivity")
+    public ApiResponse<?> connectivity(@PathVariable("code") String code, @RequestBody Revision input, HttpServletRequest request) {
+        manager(request);
+        return ApiResponse.success(login.testConnection(code, input.revision()));
+    }
+
+    @PostMapping("/auth-management/providers/{code}/oidc/start")
+    public ApiResponse<?> oidcTestStart(@PathVariable("code") String code, @RequestBody OidcDraftStart input,
+                                        HttpServletRequest request, HttpServletResponse response) {
+        noStore(response);
+        UserView actor = manager(request);
+        return ApiResponse.success(oidc(() -> login.startOidc(code, input.challenge(), input.revision(), actor)));
+    }
+
+    @PostMapping("/auth-management/oidc/finish")
+    public ApiResponse<?> oidcTestFinish(@RequestBody OidcCallback input, HttpServletRequest request,
+                                         HttpServletResponse response) {
+        noStore(response);
+        UserView actor = manager(request);
+        return ApiResponse.success(oidc(() -> login.finishOidcTest(input, actor)));
+    }
+
+    @PostMapping("/auth-management/providers/{code}/publish")
+    public ApiResponse<?> publish(@PathVariable("code") String code, @RequestBody Test input, HttpServletRequest request) {
+        login.publish(code, input.revision(), manager(request));
+        return ApiResponse.success(null);
+    }
+
+    @GetMapping("/auth-management/providers/{code}/history")
+    public ApiResponse<?> history(@PathVariable("code") String code, HttpServletRequest request) {
+        manager(request);
+        return ApiResponse.success(login.history(code));
+    }
+
+    @PutMapping("/auth-management/providers/{code}/active")
+    public ApiResponse<?> activate(@PathVariable("code") String code, @RequestBody Active input, HttpServletRequest request) {
+        login.activate(code, input.revision(), input.enabled(), manager(request));
+        return ApiResponse.success(null);
+    }
+
+    @GetMapping("/auth-management/users")
+    public ApiResponse<?> accounts(@RequestParam("tenantId") String tenantId,
+                                  @RequestParam(value = "query", defaultValue = "") String query,
+                                  @RequestParam(value = "page", defaultValue = "0") int page,
+                                  HttpServletRequest request) {
+        manager(request);
+        return ApiResponse.success(users.searchBindableAccounts(tenantId, query, page));
+    }
+
+    @GetMapping("/auth-management/users/{userId}/bindings")
+    public ApiResponse<?> bindings(@PathVariable("userId") String userId, HttpServletRequest request) {
+        manager(request);
+        return ApiResponse.success(login.bindings(userId));
+    }
+
+    @PutMapping("/auth-management/users/{userId}/bindings")
+    public ApiResponse<?> bind(@PathVariable("userId") String userId, @RequestBody Binding input, HttpServletRequest request) {
+        return ApiResponse.success(login.bind(userId, input.id(), input.code(), input.externalId(), input.enabled(), manager(request)));
+    }
+
+    @DeleteMapping("/auth-management/users/{userId}/bindings/{id}")
+    public ApiResponse<?> unbind(@PathVariable("userId") String userId, @PathVariable("id") String id, HttpServletRequest request) {
+        login.unbind(userId, id, manager(request));
+        return ApiResponse.success(null);
+    }
+
+    private static UserView manager(HttpServletRequest request) {
+        if (request.getAttribute(ApiAuthenticationFilter.CURRENT_USER_VIEW) instanceof UserView user
+            && user.tenantNo() != null && user.tenantNo() == PLATFORM_TENANT_NO
+            && user.permissionCodes().contains(ExternalLoginService.MANAGE_PERMISSION)) {
+            return user;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "缺少认证管理权限");
+    }
+
+    private static void noStore(HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+    }
+
+    public record TenantOption(String id, String tenantName) {}
+    public record Credential(String providerCode, String credential) {
+        @Override
+        public String toString() {
+            return "Credential";
+        }
+    }
+    public record Draft(String tenantId, Long expectedRevision, Config config) {}
+    public record Test(long revision, String credential) {
+        @Override
+        public String toString() {
+            return "Test[revision=" + revision + "]";
+        }
+    }
+    public record Revision(long revision) {}
+    public record OidcStart(String providerCode, String challenge) {}
+    public record OidcDraftStart(long revision, String challenge) {}
+    public record Active(Long revision, boolean enabled) {}
+    public record Binding(String id, String code, String externalId, boolean enabled) {}
+}

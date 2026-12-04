@@ -1,6 +1,8 @@
 import { BadgeCheck, LockKeyhole, LogIn, ShieldCheck, UserRound } from "@lucide/vue";
 import "../../styles/pages/login.css";
-import { loginEnterprise } from "../../services/api";
+import { beginOidc, finishOidc, takeOidcCallback } from "../../services/oidcBrowser";
+import { receivePortalToken } from "../../services/portalLogin";
+import { fetchLoginOptions, loginEnterprise, loginExternal } from "../../services/api";
 
 const REMEMBER_KEY = "chatchat.login.remember";
 const CYCLE_FEATURE_INTERVAL = 30 * 1000;
@@ -36,10 +38,15 @@ export default {
     ShieldCheck,
     UserRound
   },
-  emits: ["login-success"],
+  props: { portalProviderCode: { type: String, default: null } },
+  emits: ["login-success", "cancel-portal-login"],
   data() {
     return {
       loading: false,
+      policy: null,
+      providerCode: "",
+      credential: "",
+      portalAbort: null,
       error: "",
       captchaCode: "",
       cycleFeatureIndex: 1,
@@ -54,19 +61,102 @@ export default {
     };
   },
   computed: {
+    selectedProvider() {
+      return this.policy?.providers.find(source => source.code === this.providerCode);
+    },
     activeCycleFeature() {
       return this.cycleFeatures[this.cycleFeatureIndex] || this.cycleFeatures[0];
     }
   },
   mounted() {
     this.restoreRememberedLogin();
+    this.resumeLogin();
     this.refreshCaptcha();
     this.startCycleFeatureTimer();
   },
   beforeUnmount() {
     this.stopCycleFeatureTimer();
+    this.portalAbort?.abort();
   },
   methods: {
+    async resumeLogin() {
+      const callback = takeOidcCallback(false);
+      await this.loadLoginOptions();
+      if (this.portalProviderCode !== null) {
+        await this.submitPortalLogin();
+        return;
+      }
+      if (!callback) return;
+      this.loading = true;
+      try {
+        this.completeLogin(await finishOidc(callback));
+      } catch (error) {
+        this.error = error.message;
+      } finally {
+        this.loading = false;
+      }
+    },
+    async loadLoginOptions() {
+      try {
+        const policy = await fetchLoginOptions();
+        this.policy = policy;
+        this.providerCode = policy.providers.find(source => source.code === policy.defaultProvider)?.code
+          || policy.providers[0]?.code || "";
+        this.error = "";
+        this.refreshCaptcha();
+      } catch (error) {
+        this.error = error.message || "无法读取登录策略";
+      }
+    },
+    async submitPortalLogin() {
+      const source = this.policy?.providers.find(provider => provider.code === this.portalProviderCode);
+      if (!source || source.protocol !== "SESSION_TOKEN" || !source.portalOrigin) {
+        this.error = "此认证源尚未启用门户登录";
+        return;
+      }
+      this.loading = true;
+      this.error = "";
+      this.portalAbort?.abort();
+      const controller = new AbortController();
+      this.portalAbort = controller;
+      try {
+        const credential = await receivePortalToken(source, controller.signal);
+        const session = await loginExternal({ providerCode: source.code, credential }, controller.signal);
+        if (!controller.signal.aborted) this.completeLogin(session);
+      } catch (error) {
+        if (!controller.signal.aborted) this.error = error.message || "门户登录失败";
+      } finally {
+        if (this.portalAbort === controller) {
+          this.portalAbort = null;
+          this.loading = false;
+        }
+      }
+    },
+    async submitExternal() {
+      this.loading = true;
+      this.error = "";
+      const credential = this.credential;
+      this.credential = "";
+      try {
+        if (this.selectedProvider?.protocol === "OIDC") {
+          await beginOidc(this.providerCode);
+          return;
+        }
+        const session = await loginExternal({ providerCode: this.providerCode, credential });
+        this.completeLogin(session);
+      } catch (error) {
+        this.error = error.message || "第三方认证失败";
+      } finally {
+        this.loading = false;
+      }
+    },
+    completeLogin(session) {
+      const hash = this.policy?.landingPath?.split("#")[1];
+      if (["", "#login", "#/login"].includes(window.location.hash) && hash) {
+        window.history.replaceState(null, "", "#" + hash);
+      }
+      this.$emit("login-success", session);
+    },
     startCycleFeatureTimer() {
       this.stopCycleFeatureTimer();
       this.cycleFeatureTimer = window.setInterval(() => {
@@ -178,7 +268,7 @@ export default {
           password: this.form.password
         });
         this.syncRememberedLogin();
-        this.$emit("login-success", session);
+        this.completeLogin(session);
       } catch (error) {
         this.error = error.message || "登录失败";
         this.refreshCaptcha();

@@ -40,6 +40,7 @@ import static org.mockito.Mockito.when;
 
 class EnterpriseAdminProtectedUserTest {
 
+    private SysTenantRepository tenantRepository;
     private SysUserRepository userRepository;
     private SysUserRoleRepository userRoleRepository;
     private SysRoleRepository roleRepository;
@@ -48,7 +49,7 @@ class EnterpriseAdminProtectedUserTest {
 
     @BeforeEach
     void setUp() {
-        SysTenantRepository tenantRepository = mock(SysTenantRepository.class);
+        tenantRepository = mock(SysTenantRepository.class);
         userRepository = mock(SysUserRepository.class);
         userRoleRepository = mock(SysUserRoleRepository.class);
         roleRepository = mock(SysRoleRepository.class);
@@ -76,7 +77,8 @@ class EnterpriseAdminProtectedUserTest {
             mock(SysAuditLogRepository.class),
             mock(McpRuntimeKernel.class),
             mock(EmbedLoginTokenRepository.class),
-            internalCredentials
+            internalCredentials,
+            mock(com.chatchat.enterprise.auth.ExternalAuthStore.class)
         );
         when(userRoleRepository.findByUserId(any())).thenReturn(List.of());
         when(roleRepository.findAllById(any())).thenReturn(List.of());
@@ -114,6 +116,9 @@ class EnterpriseAdminProtectedUserTest {
         legacy.setPasswordHash("legacy-password");
         when(userRepository.findByUsername("legacy-user")).thenReturn(Optional.of(legacy));
 
+        var tenant = new com.chatchat.enterprise.entity.identity.SysTenant();
+        tenant.setStatus("enabled");
+        when(tenantRepository.findById(legacy.getTenantId())).thenReturn(Optional.of(tenant));
         service.login("legacy-user", "legacy-password");
 
         assertThat(legacy.getPasswordHash()).isNotEqualTo("legacy-password");

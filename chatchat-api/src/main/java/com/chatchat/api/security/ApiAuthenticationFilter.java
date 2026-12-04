@@ -55,6 +55,14 @@ public class ApiAuthenticationFilter extends OncePerRequestFilter {
         return "OPTIONS".equalsIgnoreCase(request.getMethod())
             || !path.startsWith(API_PREFIX)
             || LOGIN_PATH.equals(path)
+            || ("GET".equals(request.getMethod()) && ("/api/v1/enterprise/auth/options".equals(path)
+                || path.matches("/api/v1/enterprise/auth/oidc/callback/[a-z][a-z0-9-]{0,62}")))
+            || ("POST".equals(request.getMethod()) && ("/api/v1/enterprise/auth/external".equals(path)
+                || "/api/v1/enterprise/auth/oidc/start".equals(path)
+                || "/api/v1/enterprise/auth/oidc/finish".equals(path)
+                || path.matches("/api/v1/enterprise/auth/oidc/logout/[a-z][a-z0-9-]{0,62}")
+                || "/api/v1/enterprise/auth/external/logout".equals(path)
+                || "/api/v1/enterprise/auth/emergency".equals(path)))
             || (WORKSPACE_CATALOG_PATH.equals(path) && "GET".equalsIgnoreCase(request.getMethod()));
     }
 

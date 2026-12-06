@@ -12,7 +12,7 @@ from .errors import AnalysisError
 from .evidence import Question, combine, inspect_evidence
 
 
-def summarize(report):
+def summarize(report, question=None):
     candidates = []
     for index, entry in enumerate(report["candidateSources"]):
         status = entry["evidenceStatus"]
@@ -38,8 +38,16 @@ def summarize(report):
                            "verifiedConstraints": [key for key, value in entry["checks"].items() if value == "MATCH"],
                            "unresolvedConstraints": {key: value for key, value in entry["checks"].items() if value != "MATCH"},
                            "nextAction": action})
-    return {"schemaVersion": "analysis.evidence-tool.v1", "status": combine([c["status"] for c in candidates]),
-            "candidates": candidates}
+    result = {"schemaVersion": "analysis.evidence-tool.v1", "status": combine([c["status"] for c in candidates]),
+              "candidates": candidates}
+    if question is not None and candidates and not any(c["status"] == "MATCH" for c in candidates):
+        # A candidate's opaque field name need not overlap with the requested analytical meaning.
+        query = " ".join(dict.fromkeys(part for part in (
+            question.targetStatisticType, question.targetVersionKind, question.targetTimeScope
+        ) if part))
+        if query:
+            result["alternateSearch"] = {"tool": "analysis__search_catalog", "query": query}
+    return result
 
 
 def main():
@@ -67,7 +75,7 @@ def main():
             query = payload["request"]
             result = search_catalog(context, query["query"], query.get("offset", 0))
         else:
-            result = summarize(inspect_evidence(context, request, previous))
+            result = summarize(inspect_evidence(context, request, previous), request)
     except (AnalysisError, OSError, ValueError, KeyError, TypeError):
         return 3
     print(json.dumps(result, separators=(",", ":")))

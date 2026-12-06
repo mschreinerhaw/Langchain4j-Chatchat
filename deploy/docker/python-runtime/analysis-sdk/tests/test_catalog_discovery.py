@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from analysis_sdk.catalog_discovery import search_catalog
+from analysis_sdk.native_evidence import summarize
 
 
 def dataset(name, field, declarations=None, *, status="DELIVERED_SNAPSHOT"):
@@ -36,6 +37,14 @@ class CatalogDiscoveryTest(unittest.TestCase):
         for query, offset in [("", 0), ("x" * 129, 0), ("x", -1), ("x", True)]:
             with self.assertRaises(ValueError):
                 search_catalog(context, query, offset)
+
+    def test_search_hint_uses_the_requested_scope_without_exposing_candidate_data(self):
+        question = SimpleNamespace(targetStatisticType="GAUGE", targetVersionKind=None, targetTimeScope="CURRENT")
+        row = {"evidenceStatus": "UNKNOWN", "diagnostics": [], "evidenceReference": None,
+               "sourceCompleteness": "UNKNOWN", "nullState": "UNKNOWN", "checks": {}}
+        result = summarize({"candidateSources": [row]}, question)
+        self.assertEqual(result["alternateSearch"], {"tool": "analysis__search_catalog", "query": "GAUGE CURRENT"})
+        self.assertNotIn("alternateSearch", summarize({"candidateSources": [row | {"evidenceStatus": "MATCH"}]}, question))
 
 
 if __name__ == "__main__":

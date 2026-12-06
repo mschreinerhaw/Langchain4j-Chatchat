@@ -46,6 +46,31 @@ test('evidence exposure and model selection are distinct on actual Chat Completi
  }
 });
 
+test('accounts for catalog metadata, source reads and exact repeats separately',()=>{
+ const events=[], messages=[];
+ function add(id,paths,content){
+  messages.push({role:'assistant',tool_calls:[{id,function:{name:'read_files',arguments:JSON.stringify({
+   files:paths.map(path=>({path})),
+  })}}],reasoning_content:'hidden'});
+  messages.push({role:'tool',tool_call_id:id,content});
+ }
+ add('catalog',['input/data/0/data-supply-manifest.json'],'metadata');
+ add('source1',['work/analysis.py'],'repeated');
+ add('source2',['work/analysis.py'],'repeated');
+ add('mixed',['work/analysis.py','/.agents/skills/a/SKILL.md'],'mixed payload');
+ const body={messages};
+ modelReceipt({model:'fixture',request:JSON.stringify(body),body,emit:(_type,event)=>events.push(event)})
+  .finish({httpStatus:200});
+ const context=events[0].requestContext;
+ assert.equal(context.catalogResultChars,8);
+ assert.equal(context.sourceReadChars,16);
+ assert.equal(context.sourceReadReceipts,2);
+ assert.equal(context.repeatedSourceReadChars,8);
+ assert.equal(context.mixedReadChars,13);
+ assert.equal(context.reasoningHistoryChars,24);
+ assert.doesNotMatch(JSON.stringify(events),/mixed payload|hidden|metadata/);
+});
+
 test('classifies account failure after fifteen completed calls for direct or managed models',()=>{
  for(const error of [{code:'account_arrearage'}, {code:'upstream_http_error',failure:{category:'account_unavailable'}}]){
   let rejected=null;

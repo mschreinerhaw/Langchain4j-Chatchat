@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {evidenceModelReceipts,evidenceToolName,startEvidenceMcp} from '../src/analysis-evidence-mcp.mjs';
+import {catalogSearchToolName,evidenceModelReceipts,evidenceToolName,startEvidenceMcp} from '../src/analysis-evidence-mcp.mjs';
 
 test('native evidence MCP binds the approved session, arguments and observed catalog',async t=>{
  const workspace=await mkdtemp(join(tmpdir(),'evidence-mcp-'));
@@ -59,4 +59,41 @@ test('native evidence MCP binds the approved session, arguments and observed cat
  config.analysisObservation={mode:'PROJECTED'};
  assert.deepEqual(await invoke(),{error:true,status:'DENIED'});
  assert.equal(checked,1);
+});
+
+test('catalog search requires the same signed catalog disclosure and a matching native invocation',async t=>{
+ const workspace=await mkdtemp(join(tmpdir(),'catalog-mcp-'));
+ t.after(()=>rm(workspace,{recursive:true,force:true}));
+ await mkdir(join(workspace,'input'));
+ const deliveryBinding={taskId:'task',tenantId:'tenant',runId:'run',inputSnapshotVersion:'snapshot'};
+ const catalog='input/data/0/data-supply-manifest.json';
+ await writeFile(join(workspace,'input/manifest.json'),JSON.stringify({schemaVersion:'coding_node_input.v1',
+  ...deliveryBinding,files:[{path:catalog,sha256:'b'.repeat(64),objectVersion:'version'}]}));
+ const config={evidenceTool:true,analysisMetadataPath:catalog,deliveryBinding,toolPermissions:[catalogSearchToolName]};
+ const session={id:'session',taskId:'native-task',nativeSessionId:'core-session',epoch:'epoch',status:'running',workspace};
+ const args={query:'power output',offset:0};
+ const event={eventType:'tool.started',sessionId:'session',taskId:'native-task',epoch:'epoch',
+  payload:{toolName:catalogSearchToolName,toolCallId:'search-1',input:args}};
+ let executions=0;
+ const transport=await startEvidenceMcp(session,config,{
+  readEvents:()=>[event],approved:id=>id==='search-1',audit:()=>assert.fail('Search is not evidence verification'),
+  run:async(_path,_config,_sha,request,_previous,_signal,search)=>{
+   assert.equal(search,true);assert.deepEqual(request,args);executions++;
+   return {status:'FOUND',candidates:[{datasetReference:'metering'}]};
+  },
+ });
+ t.after(()=>transport.close());
+ async function rpc(method,params){
+  const reply=await fetch(transport.settings.url,{method:'POST',headers:{...transport.settings.headers,
+   'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+  return (await reply.json()).result;
+ }
+ assert.deepEqual((await rpc('tools/list',{})).tools.map(tool=>tool.name),['analyze_evidence','search_catalog']);
+ const params={name:'search_catalog',arguments:args,_meta:{runtimeNative:{
+  nativeToolCallId:'search-1',nativeSessionId:'core-session',epoch:'epoch'}}};
+ assert.equal((await rpc('tools/call',{...params,arguments:{query:'mismatched'}})).isError,true);
+ assert.equal((await rpc('tools/call',params)).isError,false);
+ config.analysisObservation={mode:'PROJECTED'};
+ assert.equal((await rpc('tools/call',params)).isError,true);
+ assert.equal(executions,1);
 });

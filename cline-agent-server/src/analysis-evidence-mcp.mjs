@@ -9,6 +9,7 @@ import {inputHash} from './business/native-context.mjs';
 export const evidenceServerName='analysis';
 const toolName='analyze_evidence';
 export const evidenceToolName=`${evidenceServerName}__${toolName}`;
+export const catalogSearchToolName=`${evidenceServerName}__search_catalog`;
 const text={type:'string',minLength:1,maxLength:512};
 const choices=(...values)=>({type:'string',enum:values});
 const object=(properties,required)=>({type:'object',properties,required,additionalProperties:false});
@@ -24,6 +25,10 @@ const specification={name:toolName,
    evidenceReference:{...text,pattern:'^dataset://[0-9a-f]{64}#snapshot$',
     description:'Optional canonical snapshot reference. Usually omit this so the tool resolves it from the datasetReference.'},
    selectionReason:text},['datasetReference'])}},['questionId','targetConcept','candidateSources'])};
+const searchSpecification={name:'search_catalog',
+ description:'Find candidate fields or datasets in the authorized Catalog using keywords. Refine or page the search after UNKNOWN or MISMATCH. Results report declarations and never contain source rows.',
+ inputSchema:object({query:{type:'string',minLength:1,maxLength:128},
+  offset:{type:'integer',minimum:0,maximum:1000}},['query'])};
 
 export function evidenceModelReceipts(request){
  const messages=Array.isArray(request.messages)?request.messages:Array.isArray(request.input)?request.input:[];
@@ -54,10 +59,10 @@ export function allowsEvidenceCatalog(config, transport){
    asset.sha256===catalog.sha256&&asset.objectVersion===catalog.objectVersion&&asset.fields?.length===1&&asset.fields[0]==='*'));
 }
 
-function invoke(workspace, config, manifestHash, request, previous, signal){
+function invoke(workspace, config, manifestHash, request, previous, signal, search=false){
  return new Promise((resolve,reject)=>{
   const child=execFile('/usr/local/bin/python3',['-I','-B','-m','analysis_sdk.native_evidence',
-   '--manifest-sha256',manifestHash,'--catalog',config.analysisMetadataPath],{
+   '--manifest-sha256',manifestHash,'--catalog',config.analysisMetadataPath,...(search?['--search']:[])],{
    cwd:workspace,uid:config.coreUid,gid:config.coreGid,timeout:15000,signal,killSignal:'SIGKILL',maxBuffer:16384,
    env:{PATH:'/usr/local/bin:/usr/bin:/bin',LANG:'C.UTF-8',OPENBLAS_NUM_THREADS:'1',POLARS_MAX_THREADS:'1'}
   },(error,stdout)=>{
@@ -77,6 +82,11 @@ function boundedArguments(args){
   args.candidateSources.every(candidate=>candidate&&typeof candidate==='object'&&!Array.isArray(candidate)&&
    Object.values(candidate).every(stringField));
 }
+function boundedSearch(args){
+ return args&&typeof args.query==='string'&&args.query.length>0&&args.query.length<=128
+  &&Object.keys(args).every(key=>['query','offset'].includes(key))
+  &&(args.offset===undefined||Number.isSafeInteger(args.offset)&&args.offset>=0&&args.offset<=1000);
+}
 const reply=(res,code,value)=>{
  if(res.destroyed)return;
  res.writeHead(code,value===undefined?{}:{'content-type':'application/json'});
@@ -90,6 +100,7 @@ export async function startEvidenceMcp(session,config,{readEvents,approved,audit
  const manifestHash=createHash('sha256').update(manifest).digest('hex');
  const transport=JSON.parse(manifest);
  const previous=new Map();
+ const searchEnabled=config.toolPermissions?.includes(catalogSearchToolName)===true;
  const stop=new AbortController();
  let busy=false,listed=false;
  const trace=(type,data)=>{
@@ -121,23 +132,28 @@ export async function startEvidenceMcp(session,config,{readEvents,approved,audit
     trace('evidence.mcp.registered',{toolName:evidenceToolName,version:'1',
      definitionSha256:inputHash(specification)});
    }
-   result({tools:[specification]});return;
+   result({tools:searchEnabled?[specification,searchSpecification]:[specification]});return;
   }
-  if(rpc.method!=='tools/call'||rpc.params?.name!==toolName){reply(res,200,{jsonrpc:'2.0',id:rpc.id,error:{code:-32601,message:'Unknown method or tool'}});return;}
+  const requested=rpc.params?.name,search=searchEnabled&&requested===searchSpecification.name;
+  if(rpc.method!=='tools/call'||!(requested===toolName||search)){reply(res,200,{jsonrpc:'2.0',id:rpc.id,error:{code:-32601,message:'Unknown method or tool'}});return;}
   const context=rpc.params._meta?.runtimeNative, args=rpc.params.arguments;
-  if(!boundedArguments(args)){toolResult(failure('INVALID_REQUEST','INVALID_EVIDENCE_REQUEST'),true);return;}
+  if(!(search?boundedSearch(args):boundedArguments(args))){toolResult(failure('INVALID_REQUEST','INVALID_EVIDENCE_REQUEST'),true);return;}
   let binding;
   if(context&&approved(context.nativeToolCallId)&&!stop.signal.aborted){
    for(let retry=0;retry<10&&!binding;retry++){
-    binding=matchNativeMcpInvocation(context,{...session,sessionId:session.id},readEvents(),toolName,args,'analysis__');
+    binding=matchNativeMcpInvocation(context,{...session,sessionId:session.id},readEvents(),requested,args,'analysis__');
     if(!binding)await new Promise(resolve=>setTimeout(resolve,20));
    }
   }
   if(!binding){toolResult(failure('DENIED','NATIVE_CALL_NOT_AUTHORIZED'),true);return;}
-  trace('evidence.mcp.dispatched',{toolName:evidenceToolName,toolCallId:binding.toolCallId,
+  trace(search?'catalog.mcp.dispatched':'evidence.mcp.dispatched',{toolName:search?catalogSearchToolName:evidenceToolName,toolCallId:binding.toolCallId,
    argumentsSha256:binding.argumentsSha256,sourceEventId:binding.sourceEventId,executor:'WORKER_EVIDENCE_MCP'});
   const finish=(value,isError=false)=>{
-   try{audit({...binding,manifestSha256:manifestHash,receiptSha256:inputHash(value),result:value});}
+   try{
+    if(search)observe('catalog.mcp.completed',{toolName:catalogSearchToolName,toolCallId:binding.toolCallId,
+     status:value.status,receiptSha256:inputHash(value)});
+    else audit({...binding,manifestSha256:manifestHash,receiptSha256:inputHash(value),result:value});
+   }
    catch{toolResult(failure('FAILED','EVIDENCE_AUDIT_UNAVAILABLE'),true);return;}
    toolResult(value,isError);
   };
@@ -147,7 +163,7 @@ export async function startEvidenceMcp(session,config,{readEvents,approved,audit
   const selectionKey=inputHash(requirements);
   busy=true;
   let value;
-  try{value=await run(session.workspace,config,manifestHash,args,previous.get(selectionKey),stop.signal);}
+  try{value=await run(session.workspace,config,manifestHash,args,search?null:previous.get(selectionKey),stop.signal,search);}
   catch(error){
    finish(error.code===2?failure('INVALID_REQUEST','INVALID_EVIDENCE_REQUEST'):
     failure('FAILED',error.code===3?'SNAPSHOT_NOT_VERIFIED':'EVIDENCE_CHECK_FAILED'),true);return;
@@ -156,8 +172,10 @@ export async function startEvidenceMcp(session,config,{readEvents,approved,audit
    finish(failure('DENIED','NATIVE_SESSION_INACTIVE'),true);return;
   }
   if(Buffer.byteLength(JSON.stringify(value))>2400){finish(failure('FAILED','EVIDENCE_RECEIPT_LIMIT'),true);return;}
-  if(previous.size>=32)previous.delete(previous.keys().next().value);
-  previous.set(selectionKey,args);
+  if(!search){
+   if(previous.size>=32)previous.delete(previous.keys().next().value);
+   previous.set(selectionKey,args);
+  }
   finish(value);
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});

@@ -514,7 +514,7 @@ async function broker(r,path){
    try{
     const request=JSON.stringify(requestBody);
     const requestId=modelProfile?randomUUID():undefined;
-    let reservation,admissionMs;
+    let reservation,admissionMs,admissionBounds;
     try{
     if(modelProfile&&tenant.runtimeModelAuthority){
      const admission=new URL(tenant.runtimeModelAuthority);
@@ -524,6 +524,7 @@ async function broker(r,path){
      const media=/"type"\s*:\s*"(input_image|image_url|input_audio|image|audio|file|input_file)"/.test(request);
      const output=modelProfile.maxTokens>0?modelProfile.maxTokens:modelProfile.contextWindow;
      const input=media?(modelProfile.contextWindow??Buffer.byteLength(request)):Buffer.byteLength(request)+256;
+     admissionBounds={inputUpperBound:input,outputUpperBound:output??null,requestBytes:Buffer.byteLength(request)};
      reservation=settlements.begin(r,settlementDir(r),requestId);
      const admissionStarted=performance.now();
      const decision=await fetch(admission,{method:'POST',
@@ -539,7 +540,7 @@ async function broker(r,path){
       const taskBudget=decision.status===429&&['RUNTIME_TASK_MODEL_BUDGET_EXHAUSTED','RUNTIME_TASK_MODEL_BUDGET_RESERVED','RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED'].includes(reason);
       event(r,'model.request.rejected',{model:modelProfile.model,requestId,...r.analysisTurn,
        admissionMs,
-       admissionBounds:{inputUpperBound:input,outputUpperBound:output??null,requestBytes:Buffer.byteLength(request)},
+       admissionBounds,
        code:taskBudget?reason:decision.status===429?'RUNTIME_TOKEN_QUOTA_EXHAUSTED':
         known?'RUNTIME_MODEL_AUTHORIZATION_REJECTED':'RUNTIME_MODEL_AUTHORITY_UNAVAILABLE',providerDispatched:false});
       throw error('Runtime model admission rejected',known?decision.status:503);
@@ -548,7 +549,7 @@ async function broker(r,path){
     if(modelProfile)observation=modelReceipt({model:modelProfile.model,request,body:requestBody,requestId,
       secrets:[modelProfile.apiKey,r.apiToken,r.brokerToken],
       reasoning:{...r.analysisTurn,requestedReasoningEffort:modelProfile.requestedReasoningEffort,reasoningEffort:modelProfile.requestedReasoningEffort===undefined?modelProfile.reasoningEffort:modelProfile.reasoningEffort??'off',
-       ...(admissionMs!==undefined?{admissionMs}:{}),
+       ...(admissionMs!==undefined?{admissionMs,admissionBounds}:{}),
        modelAttemptId:r.contract.modelAttemptId,
        ...(planning?{executionStage:r.execution?.roundId?'EXECUTION':'PLANNING',
         ...(r.execution?.roundId?{roundId:r.execution.roundId,catalogVersion:r.execution.phase.catalogVersion}:{})}:{}),

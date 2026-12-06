@@ -1,6 +1,6 @@
 // Observation of real provider bytes only. No model policy, retries or estimates.
 import {createHash,randomUUID} from 'node:crypto';
-import {evidenceToolName} from './analysis-evidence-mcp.mjs';
+import {catalogSearchToolName,evidenceToolName} from './analysis-evidence-mcp.mjs';
 import {inputHash} from './business/native-context.mjs';
 const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
 const unavailableAccounts = new Set(['insufficient_quota','insufficient_user_quota','arrearage','account_arrearage',
@@ -55,15 +55,35 @@ function textChars(content) {
  return content.reduce((sum, part) => sum + (typeof part?.text === 'string' ? part.text.length : 0), 0);
 }
 
+function observedReadKind(args){
+ try{
+  const input=JSON.parse(args);
+  const reads=typeof input==='string'?[input]:input.files??input.paths??[input.path??input.file_path];
+  if(!Array.isArray(reads)||reads.length===0)return null;
+  const classes=new Set(reads.map(read=>{
+   const path=typeof read==='string'?read:read?.path;
+   if(typeof path!=='string')return 'other';
+   if(/(?:^|\/)context\/data_profile\.json$/.test(path))return 'profile';
+   if(/(?:^|\/)(?:context\/catalog|data-supply-manifest)\.json$/.test(path))return 'catalog';
+   if(/(?:^|\/)\.agents\/skills\//.test(path))return 'skill';
+   return /\.(?:py|[cm]?js|tsx?|sql|r|java)$/i.test(path)?'source':'other';
+  }));
+  return classes.size===1?[...classes][0]:'mixed';
+ }catch{return null;}
+}
+
 function contextShape(body, request) {
  if (!body) return null;
  const messages = Array.isArray(body.messages) ? body.messages : Array.isArray(body.input) ? body.input : [];
  const lastUser = messages.findLastIndex(message => message?.role === 'user');
  let systemChars = textChars(body.instructions), userChars = textChars(body.input), historyChars = 0, toolResultChars = 0;
  let skillsChars = null,profileResultChars = null,catalogResultChars = null,codeEditArgumentChars = null,failedReceiptChars = null;
- let runtimeInstructionChars = 0,developerChars = 0;
+ let runtimeInstructionChars = 0,developerChars = 0,reasoningHistoryChars=0;
+ let sourceReadChars=null,mixedReadChars=null,sourceReadReceipts=0;
+ const repeatedSourceReceipts=new Set();
+ let repeatedSourceReadChars=0;
  const toolResultCallIds=new Set();
- const skillCalls=new Set(),profileCalls=new Set(),catalogCalls=new Set();
+ const skillCalls=new Set(),profileCalls=new Set(),catalogCalls=new Set(),sourceCalls=new Set(),mixedCalls=new Set();
  for(const message of messages){
   if(!message||typeof message!=='object')continue;
   const calls=message.type==='function_call'?[message]:message.tool_calls;
@@ -71,14 +91,17 @@ function contextShape(body, request) {
   for(const call of calls){
    const tool=call?.function??call;
    const id=call?.call_id??call?.id;
-   const args=tool.arguments;
+   const args=tool?.arguments;
+   if(!tool)continue;
    if(['editor','apply_patch'].includes(tool.name)&&typeof args==='string')
     codeEditArgumentChars=(codeEditArgumentChars??0)+args.length;
    if(typeof id!=='string')continue;
-   const read=['read_file','read_files'].includes(tool.name)&&typeof args==='string';
-   if(read&&args.includes('/context/data_profile.json'))profileCalls.add(id);
-   if(read&&args.includes('/context/catalog.json'))catalogCalls.add(id);
-   if(tool.name==='skills'||(read&&args.includes('.agents/skills/')&&!profileCalls.has(id)&&!catalogCalls.has(id)))skillCalls.add(id);
+   const read=['read_file','read_files'].includes(tool.name)&&typeof args==='string'?observedReadKind(args):null;
+   if(read==='profile')profileCalls.add(id);
+   if(read==='catalog'||tool.name===catalogSearchToolName)catalogCalls.add(id);
+   if(tool.name==='skills'||read==='skill')skillCalls.add(id);
+   if(read==='source')sourceCalls.add(id);
+   if(read==='mixed')mixedCalls.add(id);
   }
  }
  for (const [index, message] of messages.entries()) {
@@ -101,11 +124,22 @@ function contextShape(body, request) {
    if(profileCalls.has(callId))profileResultChars=(profileResultChars??0)+chars;
    if(catalogCalls.has(callId))catalogResultChars=(catalogResultChars??0)+chars;
    const output=message.content??message.output;
+   if(sourceCalls.has(callId)){
+    sourceReadChars=(sourceReadChars??0)+chars;
+    sourceReadReceipts++;
+    if(typeof output==='string'&&output.length){
+     const hash=createHash('sha256').update(output).digest('hex');
+     if(repeatedSourceReceipts.has(hash))repeatedSourceReadChars+=chars;
+     repeatedSourceReceipts.add(hash);
+    }
+   }
+   if(mixedCalls.has(callId))mixedReadChars=(mixedReadChars??0)+chars;
    if(typeof output==='string'&&output.length<=16384
       &&/"schemaVersion"\s*:\s*"runtime\.analysis\.tool-receipt\.v1"/.test(output)
       &&/"outcome"\s*:\s*"ERROR"/.test(output))failedReceiptChars=(failedReceiptChars??0)+chars;
    if(typeof callId==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(callId))toolResultCallIds.add(callId);
   } else {
+   reasoningHistoryChars+=textChars(message.reasoning_content??message.reasoning);
    historyChars += content + textChars(message.name) + textChars(message.arguments);
    for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
     historyChars += textChars(call?.function?.name) + textChars(call?.function?.arguments);
@@ -117,6 +151,7 @@ function contextShape(body, request) {
   systemChars, userChars, historyChars, toolResultChars, toolResultCallIds:[...toolResultCallIds].slice(-32),
   toolsChars: Array.isArray(body.tools) ? JSON.stringify(body.tools).length : 0,
   skillsChars, profileResultChars, catalogResultChars, codeEditArgumentChars, failedReceiptChars,
+  sourceReadChars,sourceReadReceipts,repeatedSourceReadChars,mixedReadChars,reasoningHistoryChars,
   runtimeInstructionChars, developerChars, evidenceChars: null,
   streamRequested: typeof body.stream==='boolean'?body.stream:null,
   requestBytes: Buffer.byteLength(request)

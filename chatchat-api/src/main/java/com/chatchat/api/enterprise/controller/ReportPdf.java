@@ -39,12 +39,19 @@ final class ReportPdf {
             renderer.setSubsamplingAllowed(true);
             var pageNumberFont = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
             long pixels = 0;
+            // Validate the original print before rendering any page, including trailing pages.
             for (int index = 0; index < count; index++) {
                 var size = source.getPage(index).getCropBox();
                 if (size.getWidth() <= 0 || size.getHeight() <= 0 || size.getWidth() > 1000 || size.getHeight() > 1000)
                     throw new IllegalArgumentException("Unexpected printed page dimensions");
                 pixels += (long) Math.ceil(size.getWidth() * DPI / 72) * (long) Math.ceil(size.getHeight() * DPI / 72);
                 if (pixels > MAX_PIXELS) throw new IllegalArgumentException("Report image dimensions exceed limit");
+            }
+            int printed = count;
+            while (printed > 0 && isWhite(renderer.renderImageWithDPI(printed - 1, DPI))) printed--;
+            // A document with no visible body content still keeps its original page and watermark policy.
+            if (printed > 0) count = printed;
+            for (int index = 0; index < count; index++) {
                 var image = stamp(renderer.renderImageWithDPI(index, DPI), watermark);
                 var page = new PDPage(PDRectangle.A4);
                 document.addPage(page);
@@ -65,6 +72,18 @@ final class ReportPdf {
             document.save(bytes);
             return new Output(bytes.toByteArray(), count);
         }
+    }
+
+    private static boolean isWhite(BufferedImage page) {
+        int width = page.getWidth();
+        int[] scanline = new int[width];
+        for (int y = 0; y < page.getHeight(); y++) {
+            page.getRGB(0, y, width, 1, scanline, 0, width);
+            for (int pixel : scanline) {
+                if ((pixel & 0xffffff) != 0xffffff) return false;
+            }
+        }
+        return true;
     }
 
     private static BufferedImage stamp(BufferedImage input, String watermark) {

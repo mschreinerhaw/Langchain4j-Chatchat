@@ -18,7 +18,7 @@ import {buildDeliveryManifest,writeDeliveryManifest,readDeliverySelection,discov
 import {commandEvidence,executionRecords,executionContent} from './command-evidence.mjs';
 import {nativeRecoveryTaskId,relocateCodingHistory} from './native-coding-recovery.mjs';
 import {discoverCodingDelivery} from './coding-delivery.mjs';
-import {evidenceServerName,evidenceToolName,startEvidenceMcp} from './analysis-evidence-mcp.mjs';
+import {catalogSearchToolName,evidenceServerName,evidenceToolName,startEvidenceMcp} from './analysis-evidence-mcp.mjs';
 import {validateBoundDelivery} from './analysis-bound-results.mjs';
 
 const config=JSON.parse(readFileSync(process.env.CLINE_SERVER_CONFIG,'utf8'));
@@ -184,7 +184,8 @@ async function startWorker(s){
      return s.journal.after(last>128n?String(last-128n):'0');
     },
     approved:callId=>[...permissions.values()].some(p=>p.sessionId===s.id&&p.taskId===s.taskId&&p.epoch===s.epoch
-     &&p.toolName===evidenceToolName&&p.toolCallId===callId&&p.decision==='approve'&&['resolving','resolved'].includes(p.state)),
+     &&[evidenceToolName,catalogSearchToolName].includes(p.toolName)&&p.toolCallId===callId
+     &&p.decision==='approve'&&['resolving','resolved'].includes(p.state)),
     audit:payload=>emit(s,'evidence.checked',payload),
     observe:(eventType,payload)=>emit(s,eventType,payload),
    });

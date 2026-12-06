@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 from .context import AnalysisContext, _decode
+from .catalog_discovery import search_catalog
 from .errors import AnalysisError
 from .evidence import Question, combine, inspect_evidence
 
@@ -45,14 +46,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--catalog", required=True)
+    parser.add_argument("--search", action="store_true")
     args = parser.parse_args()
     try:
         raw = sys.stdin.buffer.read(131073)
         if len(raw) > 131072:
             return 2
         payload = _decode(raw)
-        request = Question.model_validate(payload["request"])
-        previous = Question.model_validate(payload["previous"]) if payload.get("previous") is not None else None
+        if not args.search:
+            request = Question.model_validate(payload["request"])
+            previous = Question.model_validate(payload["previous"]) if payload.get("previous") is not None else None
     except (KeyError, TypeError, ValueError):
         return 2
     try:
@@ -60,8 +63,12 @@ def main():
         if sha256(transport).hexdigest() != args.manifest_sha256:
             return 3
         context = AnalysisContext.from_manifest(args.catalog)
-        result = summarize(inspect_evidence(context, request, previous))
-    except (AnalysisError, OSError, ValueError):
+        if args.search:
+            query = payload["request"]
+            result = search_catalog(context, query["query"], query.get("offset", 0))
+        else:
+            result = summarize(inspect_evidence(context, request, previous))
+    except (AnalysisError, OSError, ValueError, KeyError, TypeError):
         return 3
     print(json.dumps(result, separators=(",", ":")))
     return 0

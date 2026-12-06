@@ -128,7 +128,13 @@ function deliveryCheckReceipt(output,preparation) {
   if(preparation){
    if(!Number.isSafeInteger(artifactCount)||artifactCount<0||artifactCount>1000
       ||(status==='PASSED')!==(artifactCount>0))return undefined;
-   return {status,codes,artifactCount};
+   const issues=(Array.isArray(receipt.issues)?receipt.issues:[]).slice(0,8).filter(issue=>
+    ['RESULT_SCHEMA_INVALID','INVALID_JSON'].includes(issue?.code)&&codes.includes(issue.code)
+    &&typeof issue.path==='string'&&issue.path.length<=200&&/^output\/[a-zA-Z0-9_/.-]+\.json$/.test(issue.path)
+    &&!issue.path.split('/').includes('..')&&typeof issue.message==='string'
+    &&/^(?:Invalid evidence-bound result at (?:document|metrics\[[0-9]{1,5}\](?:\.[a-zA-Z]{1,32})?)|Result differs from the declared structure|Result is not strict JSON)$/.test(issue.message)
+   ).map(({code,path,message})=>({code,path,message}));
+   return {status,codes,artifactCount,...(issues.length?{issues}: {})};
   }
   return ['NOT_RUN','CHECKED'].includes(browser)?{status,codes,browser}:undefined;
  } catch { return undefined; }

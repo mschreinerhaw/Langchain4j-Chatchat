@@ -6,6 +6,7 @@ import json
 
 import polars as pl
 from analysis_sdk import AnalysisContext, AnalysisError
+from analysis_sdk.catalog_discovery import search_catalog
 
 STATISTIC_KINDS = ("GAUGE", "COUNTER", "INTERVAL", "SNAPSHOT", "HISTOGRAM")
 VERSION_KINDS = ("INSTANCE_RUNTIME", "DATABASE_PRODUCT", "DATA_STRUCTURE", "SCHEMA", "ASSET", "SNAPSHOT", "TEMPLATE")
@@ -77,6 +78,8 @@ def names(item):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", action="store_true", help="List signed declarations without running a profile")
+    parser.add_argument("--find", help="Search signed catalog metadata without reading rows")
+    parser.add_argument("--offset", type=int, default=0, help="Continue a catalog search at nextOffset")
     parser.add_argument("--dataset", action="append", default=[], help="Dataset reference, repeat to compare files")
     parser.add_argument("--field", action="append", default=[], help="Select fields for the private profile")
     parser.add_argument("--sample", type=int, default=0, choices=range(0, 21))
@@ -89,6 +92,13 @@ def main():
         parser.error("Semantic checks require --catalog, one --dataset, one --field and no sample")
     try:
         ctx = AnalysisContext.from_task()
+        if args.find is not None:
+            if args.catalog or args.dataset or args.field or args.sample or check_requested:
+                parser.error("--find cannot be combined with a profile or semantic check")
+            found = search_catalog(ctx, args.find, args.offset)
+            ctx.write_result(found, path=args.output, exploration=True)
+            print(json.dumps({"status": "SAVED_PRIVATE", "candidateCount": len(found["candidates"])}))
+            return 0
         available = ctx.list_datasets()
         chosen = tuple(ctx.dataset(key) for key in dict.fromkeys(args.dataset)) if args.dataset else available
         if len(chosen) > 24 or len(args.field) > 256:

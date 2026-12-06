@@ -175,6 +175,9 @@ test('authorized preparation returns only bounded status, failure codes and coun
  assert.deepEqual((await observed(fail)).preview,fail);
  const schemaError={status:'FAILED',codes:['RESULT_SCHEMA_INVALID'],artifactCount:0};
  assert.deepEqual((await observed(schemaError,'cd /workspace && '+command)).preview,schemaError);
+ const issue={code:'RESULT_SCHEMA_INVALID',path:'output/result/result.json',message:'Invalid evidence-bound result at metrics[4].status'};
+ assert.deepEqual((await observed({...schemaError,issues:[issue,{...issue,message:'RAW PRIVATE VALUE'}]})).preview,
+  {...schemaError,issues:[issue]});
  assert.equal((await observed(schemaError,'cd /tmp && '+command)).preview,undefined);
  assert.equal((await observed(schemaError,'cd /workspace && '+command+' | cat')).preview,undefined);
  assert.equal((await observed(pass,command+' && cat private')).preview,undefined);

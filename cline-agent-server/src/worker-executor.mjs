@@ -8,7 +8,7 @@ import {verifyExecutorDaemon} from './executor-daemon-policy.mjs';
 import {deliveryRulesFor,interpretationPlanArtifact,writeDeliveryManifest} from './delivery-manifest.mjs';
 import {nodeArtifactPaths} from './node-validation.mjs';
 import {isInterpretationPlanning,isNativeAnalysis,nativeWorkerAnalysisProfile} from './task-contract.mjs';
-import {evidenceToolName} from './analysis-evidence-mcp.mjs';
+import {catalogSearchToolName,evidenceToolName} from './analysis-evidence-mcp.mjs';
 import {resolveAnalysisObservation,validateObservationGrants} from './analysis-observation.mjs';
 import {reject,exact,taskGrant,identity,validateCreate,safeTree,mountAnchor,assertAnchors,buildSpec,verifyOwned,uuid,workerRuntime} from './worker-executor-policy.mjs';
 
@@ -68,7 +68,7 @@ async function prepare(c,b,resolvedImage){
   Object.assign(privateConfig,nativeWorkerAnalysisProfile(c));
   if(runtime.python&&isNativeAnalysis(c)&&c.analysisMetadataPath&&c.s3&&c.deliveryBinding){
    privateConfig.evidenceTool=true;
-   privateConfig.toolPermissions=[...privateConfig.toolPermissions,evidenceToolName];
+   privateConfig.toolPermissions=[...privateConfig.toolPermissions,evidenceToolName,catalogSearchToolName];
   }
   const observation=resolveAnalysisObservation(c,analysisObservationGrants,b.modelRouteSha256);
   if(observation)privateConfig.analysisObservation=observation;

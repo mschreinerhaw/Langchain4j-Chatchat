@@ -43,12 +43,15 @@
 .evidence-acceptance>p{margin-bottom:12px}
 .acceptance-item strong{font-size:1.65rem;font-variant-numeric:tabular-nums}
 .acceptance-item small{display:block}
-.metric-controls,.detail-tabs{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
-.metric-controls label{min-width:120px;max-width:100%}
-.metric-controls select{max-width:245px}
-.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:10px;margin-top:12px}
-.metric-card{text-align:left;display:grid;align-content:start;gap:4px;white-space:normal;min-height:86px}
+.detail-tabs{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.metric-controls,.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.metric-controls label{display:grid;gap:6px;min-width:0;font-size:12px;font-weight:600;color:#536176}
+.metric-controls select{display:block;width:100%;min-width:0;min-height:38px;color:#182739;font-size:14px;font-weight:400;text-overflow:ellipsis}
+.metric-grid{margin-top:16px}
+.metric-card{text-align:left;display:grid;align-content:start;gap:4px;min-width:0;min-height:86px;padding:10px 12px;white-space:normal;overflow-wrap:anywhere}
 .metric-card strong{font-size:1.35rem;font-variant-numeric:tabular-nums}
+@media(max-width:900px){.metric-controls,.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:360px){.metric-controls,.metric-grid{grid-template-columns:minmax(0,1fr)}}
 .metric-card[aria-pressed=true],.detail-tabs [aria-selected=true]{border-color:#315eac;background:#eaf1fd;color:#173a74}
 .detail-tabs{margin:14px 0}
 .detail-tabs button{min-width:100px}

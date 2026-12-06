@@ -235,7 +235,13 @@ public class UserAssetService {
             jdbc.update("update runtime_user_workspace set used_bytes=used_bytes+? where id=?",size,owner.id());return get(owner,id);
         });
     }
+    public record VersionedRead(byte[] data, String objectVersion) {}
+
     public byte[] read(Owner owner,String id) {
+        return readVersioned(owner,id).data();
+    }
+
+    public VersionedRead readVersioned(Owner owner,String id) {
         var row=requireRow(owner,id);
         if(!"AVAILABLE".equals(row.get("state"))) throw new ResponseStatusException(HttpStatus.CONFLICT,"Asset is not available");
         byte[] data=blobs.get((String)row.get("object_key"),(String)row.get("object_version"),((Number)row.get("size_bytes")).longValue());
@@ -243,7 +249,7 @@ public class UserAssetService {
         if (Set.of("ARTIFACT", "CONTEXT").contains(row.get("kind"))) {
             checkDisclosure(owner, Objects.toString(row.get("run_id"), ""), data);
         }
-        return data;
+        return new VersionedRead(data,(String)row.get("object_version"));
     }
 
     public record JsonlPage(com.chatchat.agents.runtime.stage.StageQueryResult table, Long nextCursor) {}

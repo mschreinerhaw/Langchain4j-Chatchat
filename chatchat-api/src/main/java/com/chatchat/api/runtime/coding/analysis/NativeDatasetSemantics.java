@@ -1,0 +1,82 @@
+package com.chatchat.api.runtime.coding.analysis;
+
+import com.chatchat.api.runtime.coding.data.CodingFieldDefinitions;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/** Publishes producer declarations and observed types without inferring a business meaning from a key. */
+final class NativeDatasetSemantics {
+    private NativeDatasetSemantics() {}
+
+    static Map<String, Object> describe(Map<String, Object> context, Map<String, Object> statistics, String sha256) {
+        var result = new LinkedHashMap<String, Object>();
+        if (context.get("source") instanceof Map<?, ?> source) {
+            var declaredSource = new LinkedHashMap<String, String>();
+            strings(source, List.of("id", "type", "displayName", "description", "assetId", "assetVersion"), declaredSource);
+            if (!declaredSource.isEmpty()) result.put("source", declaredSource);
+        }
+        var attributes = new LinkedHashMap<String, String>();
+        strings(context, List.of("sourceDescription", "sourceTemplateId", "recordMeaning", "recordType",
+            "representation", "snapshotSemantics", "timeStart", "timeEnd", "sampledAt", "grain", "timeScope"), attributes);
+        if (!attributes.isEmpty()) result.put("declarations", attributes);
+        if (context.get("executionReceipt") instanceof Map<?, ?> receipt) {
+            var acquisition = new LinkedHashMap<String, String>();
+            strings(receipt, List.of("acquisitionStatus", "startedAt", "finishedAt", "releaseId", "sha256"), acquisition);
+            if (!acquisition.isEmpty()) result.put("acquisition", acquisition);
+        }
+        for (String key : List.of("primaryKeys", "relationshipFields")) {
+            if (context.get(key) instanceof List<?> values && values.size() <= 64 && !values.isEmpty()
+                    && values.stream().allMatch(value -> value instanceof String field && !field.isBlank()
+                        && field.length() <= 256)) result.put(key, List.copyOf(values));
+        }
+        var fields = new TreeMap<String, Map<String, Object>>();
+        Map<String, Object> definitions = new LinkedHashMap<>(CodingFieldDefinitions.fromContext(context));
+        definitions.putAll(CodingFieldDefinitions.sanitize(context.get("fieldDefinitions")));
+        definitions.forEach((field, definition) -> {
+            var declaration = (Map<?, ?>) definition;
+            boolean hasMeaning = List.of("description", "unit", "timeGrain", "missingValueMeaning", "sampledAt", "timeStart", "timeEnd").stream()
+                .anyMatch(declaration::containsKey)
+                || declaration.containsKey("statisticKind") && !"UNKNOWN".equals(declaration.get("statisticKind"))
+                || declaration.containsKey("versionKind") && !"UNKNOWN".equals(declaration.get("versionKind"))
+                || declaration.containsKey("timeScope") && !"UNKNOWN".equals(declaration.get("timeScope"));
+            fields.put(field, new LinkedHashMap<>(Map.of(
+                "semanticStatus", hasMeaning ? "DECLARED" : "UNKNOWN", "declaration", declaration)));
+        });
+        if (context.get("columns") instanceof List<?> columns) {
+            columns.stream().limit(256).filter(String.class::isInstance).map(String.class::cast)
+                .filter(name -> !name.isBlank() && name.length() <= 256)
+                .forEach(name -> fields.computeIfAbsent(name,
+                    ignored -> new LinkedHashMap<>(Map.of("semanticStatus", "UNKNOWN"))));
+        }
+        if (context.get("columnMetadata") instanceof List<?> columns) {
+            for (Object item : columns.stream().limit(256).toList()) {
+                if (!(item instanceof Map<?, ?> column) || !(column.get("label") instanceof String field)
+                    || field.isBlank() || field.length() > 256 || Boolean.TRUE.equals(column.get("masked"))) continue;
+                var physical = new LinkedHashMap<String, Object>();
+                if (column.get("typeName") instanceof String type && !type.isBlank() && type.length() <= 128)
+                    physical.put("typeName", type);
+                if (column.get("nullable") instanceof Boolean nullable) physical.put("nullable", nullable);
+                if (!physical.isEmpty()) fields.computeIfAbsent(field,
+                    ignored -> new LinkedHashMap<>(Map.of("semanticStatus", "UNKNOWN"))).put("physicalType", physical);
+            }
+        }
+        statistics.forEach((name, evidence) -> {
+            var field = fields.computeIfAbsent(name, ignored -> new LinkedHashMap<>(Map.of("semanticStatus", "UNKNOWN")));
+            if (evidence instanceof Map<?, ?> measurement && measurement.get("observedTypes") instanceof java.util.Collection<?> types) {
+                field.put("observedTypes", List.copyOf(types));
+                field.put("observationStatus", types.isEmpty() ? "NO_NON_NULL_VALUES" : "OBSERVED");
+            }
+        });
+        result.put("fields", fields);
+        result.put("evidence", Map.of("snapshotSha256", sha256, "reference", "dataset://" + sha256 + "#snapshot"));
+        return result;
+    }
+
+    private static void strings(Map<?, ?> source, List<String> keys, Map<String, String> target) {
+        for (String key : keys) {
+            if (source.get(key) instanceof String text && !text.isBlank() && text.length() <= 2048) target.put(key, text);
+        }
+    }
+}

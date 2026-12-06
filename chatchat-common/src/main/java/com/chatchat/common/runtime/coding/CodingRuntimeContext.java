@@ -14,6 +14,7 @@ public final class CodingRuntimeContext {
     public static final String DELIVERY_RULES = "nativeDeliveryRules";
     public static final String SOURCE_ONLY_WORKSPACE = "sourceOnlyWorkspace";
     public static final String REPORT_EVIDENCE_INDEX = "reportEvidenceIndex";
+    public static final String PUBLISHED_ANALYSIS_PROGRAM = "publishedAnalysisProgram";
 
     public static boolean isInterpretationPlanning(Map<String,Object> context) {
         return context != null && INTERPRETATION_PLANNING.equals(context.get(NATIVE_TASK_KIND));
@@ -29,6 +30,13 @@ public final class CodingRuntimeContext {
         return isNativeAnalysis(context) || isInterpretationPlanning(context);
     }
 
+    public static boolean enforcesNativeModelBudget(Map<String,Object> context,CodingTaskContract.Budget budget) {
+        return enforcesNativeModelBudget(context)
+            || "GENERIC".equals(context.get(NATIVE_TASK_KIND))
+                && !context.containsKey(NODE_ARTIFACT_CONTRACT)&&!ReportPresentation.composable(context)
+                && (budget.maxModelCalls()>=0||budget.maxModelTokens()>=0);
+    }
+
     public static boolean isNativeAnalysis(Map<String,Object> context) {
         // Old snapshots retain their original policy and canonical hash.
         return context.containsKey(NATIVE_TASK_KIND) ? DATA_ANALYSIS.equals(context.get(NATIVE_TASK_KIND))
@@ -38,7 +46,18 @@ public final class CodingRuntimeContext {
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
+        if (value.containsKey(PUBLISHED_ANALYSIS_PROGRAM)) {
+            CodingProtocol.require(DATA_ANALYSIS.equals(value.get(NATIVE_TASK_KIND))
+                && "data-analysis.v1".equals(value.get(NODE_ARTIFACT_CONTRACT))
+                && value.get(PUBLISHED_ANALYSIS_PROGRAM) instanceof Map<?, ?> binding
+                && binding.keySet().equals(Set.of("path", "size", "sha256"))
+                && binding.get("path") instanceof String path
+                && path.matches("input/data/[0-9]{1,2}/published-analysis-program\\.json")
+                && binding.get("size") instanceof Number size && size.longValue() > 0 && size.longValue() <= 2L * 1024 * 1024
+                && binding.get("sha256") instanceof String hash && hash.matches("[a-f0-9]{64}"),
+                "Invalid Native published analysis program");
+        }
         if (value.containsKey(NODE_ARTIFACT_CONTRACT)) {
             Object contract = value.get(NODE_ARTIFACT_CONTRACT);
             Object node = value.get(NATIVE_BUSINESS_NODE);

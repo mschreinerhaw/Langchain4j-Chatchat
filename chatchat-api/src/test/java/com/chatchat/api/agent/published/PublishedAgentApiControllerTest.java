@@ -205,7 +205,8 @@ class PublishedAgentApiControllerTest {
         when(taskService.publishedAgentReportEnabled("tenant-a", "task-1")).thenReturn(true);
         String path = "/api/v1/published-agents/finance-agent/questions/task-1/";
         mockMvc.perform(get(path + "answer").requestAttr(ApiAuthenticationFilter.CURRENT_TENANT_ID, "tenant-a")
-                .requestAttr(ApiAuthenticationFilter.CURRENT_USER_ID, "user-a"))
+                .requestAttr(ApiAuthenticationFilter.CURRENT_USER_ID, "user-a")
+                .requestAttr(ApiAuthenticationFilter.AGENT_API_TOKEN_ID, "test-token"))
             .andExpect(jsonPath("$.data.report.downloadUrl").value(path + "report"));
         mockMvc.perform(get(path + "report").requestAttr(ApiAuthenticationFilter.CURRENT_TENANT_ID, "tenant-a")
                 .requestAttr(ApiAuthenticationFilter.CURRENT_USER_ID, "user-a"))
@@ -247,6 +248,13 @@ class PublishedAgentApiControllerTest {
         when(reportAssets.read(owner, "html")).thenReturn(source);
         when(reportAssets.read(owner, "css")).thenReturn(css);
         String path = "/api/v1/published-agents/finance-agent/questions/task-1/report";
+        String answerPath = "/api/v1/published-agents/finance-agent/questions/task-1/answer";
+        mockMvc.perform(get(answerPath).requestAttr(ApiAuthenticationFilter.CURRENT_TENANT_ID, "tenant-a")
+                .requestAttr(ApiAuthenticationFilter.CURRENT_USER_ID, "user-a"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.report.viewUrl").value("/api/v1/interactions/user-assets/html/report-bundle"))
+            .andExpect(jsonPath("$.data.report.downloadUrl").doesNotExist())
+            .andExpect(jsonPath("$.data.report.bundleUrl").doesNotExist());
         var request = get(path).requestAttr(ApiAuthenticationFilter.CURRENT_TENANT_ID, "tenant-a")
             .requestAttr(ApiAuthenticationFilter.CURRENT_USER_ID, "user-a").requestAttr(ApiAuthenticationFilter.AGENT_API_TOKEN_ID, "test-token");
         assertThat(mockMvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray())

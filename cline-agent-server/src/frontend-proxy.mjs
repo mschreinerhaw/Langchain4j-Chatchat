@@ -21,7 +21,7 @@ export async function proxyFrontend(req,res,config,task,{fetcher=fetch,save=()=>
  if(!(req.method==='GET'&&catalog)&&!create&&!(req.method==='GET'&&job)&&!resource)throw fail('Frontend route denied');
  if(job&&!task.frontendJobs?.includes(job[1]))throw fail('Preview belongs to another task',404);
  let body;
- if(create){let n=0;const chunks=[];for await(const chunk of req){n+=chunk.length;if(n>2*1024*1024)throw fail('Frontend body too large',413);chunks.push(chunk)}body=Buffer.concat(chunks)}
+ if(create){let n=0;const chunks=[];for await(const chunk of req){n+=chunk.length;if(n>2*1024*1024)throw fail('Frontend body too large',413);chunks.push(chunk)}body=Buffer.concat(chunks);task.frontendMutationStarted=true;save(task);}
  const response=await fetcher(config.url.replace(/\/$/,'')+path,{method:req.method,headers:{authorization:'Bearer '+config.token,'content-type':'application/json'},body,redirect:'error',signal:AbortSignal.timeout(65000)});
  if(path==='/api/v1/resources'&&req.method==='GET'&&response.ok){
   const value=await response.json(),allowed={};

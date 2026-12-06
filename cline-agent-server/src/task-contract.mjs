@@ -19,6 +19,12 @@ export function publishedTemplatePermission(contract,tenant,tool){
   && contract.runtimeTools?.includes('execute_published_template');
 }
 export const isNativeAnalysis=c=>c.nativeTaskKind===undefined?!!c.analysisMetadataPath:c.nativeTaskKind==='DATA_ANALYSIS';
+export const isNativeCoding=c=>c.version===2&&c.nativeTaskKind==='GENERIC'&&!c.nodeArtifactContract&&!c.composableReport;
+export function nativeWorkerAnalysisProfile(contract){
+ return contract.analysisMetadataPath
+  ? {analysisMetadataPath:contract.analysisMetadataPath,analysisStarter:isNativeAnalysis(contract)}
+  : {};
+}
 export const isInterpretationPlanning=c=>c.nativeTaskKind==='INTERPRETATION_PLANNING';
 const PLAN_SUBMIT_DESCRIPTION='Call this after saving output/interpretation_plan.json to submit it for Runtime validation. '
  +'The host already created the delivery manifest; leave it alone. Use the successful write receipt as verification. '
@@ -128,6 +134,14 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  }else if(c.runtimeProfile!==undefined||c.deliveryBinding!==undefined||c.runtimeModel!==undefined||c.studioBudget!==undefined)return fail();
  if(c.analysisMetadataPath!==undefined&&(c.version!==2||!c.s3||c.studioBudget!==undefined
    ||typeof c.analysisMetadataPath!=='string'||!/^input\/data\/[0-9]{1,2}\/data-supply-manifest\.json$/.test(c.analysisMetadataPath)))return fail();
+ if(c.publishedAnalysisProgram!==undefined){
+  const program=c.publishedAnalysisProgram;
+  if(c.version!==2||!c.s3||c.nativeTaskKind!=='DATA_ANALYSIS'||c.nodeArtifactContract!=='data-analysis.v1'
+     ||!c.analysisMetadataPath||!program||Object.keys(program).sort().join(',')!=='path,sha256,size'
+     ||typeof program.path!=='string'||!/^input\/data\/[0-9]{1,2}\/published-analysis-program\.json$/.test(program.path)
+     ||typeof program.sha256!=='string'||!/^[a-f0-9]{64}$/.test(program.sha256)
+     ||!Number.isSafeInteger(program.size)||program.size<1||program.size>2*1024*1024)return fail();
+ }
  if(c.nativeTaskKind!==undefined&&(c.version!==2||!c.s3||c.studioBudget!==undefined
     ||!['DATA_ANALYSIS','GENERIC','INTERPRETATION_PLANNING'].includes(c.nativeTaskKind)
     ||(c.nativeTaskKind==='DATA_ANALYSIS')!==(c.deliveryRules!==undefined)))return fail();
@@ -135,6 +149,11 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  if(c.composableReport!==undefined&&(c.composableReport!==true||c.version!==2||!c.s3||c.studioBudget!==undefined||isInterpretationPlanning(c)))return fail();
  if(c.analysisDelivery!==undefined&&(c.nativeTaskKind!==undefined||!c.analysisMetadataPath||!['plain','visual'].includes(c.analysisDelivery)))return fail();
  if(c.analysisModelBudget!==undefined&&(!(isNativeAnalysis(c)||isInterpretationPlanning(c))||c.analysisModelBudget!==true))return fail();
+ if(c.codingModelBudget!==undefined&&(!isNativeCoding(c)||c.codingModelBudget!==true))return fail();
+ if(c.codingModelStageCalls!==undefined&&(c.codingModelBudget!==true||!Number.isSafeInteger(c.codingModelStageCalls)||c.codingModelStageCalls<1))return fail();
+ if(c.codingDeliveryTypes!==undefined&&(!isNativeCoding(c)||!c.s3||!Array.isArray(c.codingDeliveryTypes)
+    ||!c.codingDeliveryTypes.length||new Set(c.codingDeliveryTypes).size!==c.codingDeliveryTypes.length
+    ||!c.codingDeliveryTypes.every(type=>['SOURCE','REPORT','RESULT','CHART','TEST','AUXILIARY'].includes(type))))return fail();
  if(c.executionPhaseSupported!==undefined&&(c.executionPhaseSupported!==true||!isInterpretationPlanning(c)))return fail();
  if(c.nodeArtifactContract!==undefined&&(!c.s3||c.version!==2||c.executionPhaseSupported
     ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.includes('submit_and_exit')
@@ -143,6 +162,10 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
        &&['catalog-selection.v1','asset-selection.v1','asset-search.v1','parameter-binding.v1'].includes(c.nodeArtifactContract))))return fail();
  if(c.resumeArtifactSession!==undefined&&(!c.nodeArtifactContract||typeof c.resumeArtifactSession!=='string'
     ||!identifier.test(c.resumeArtifactSession)||c.resumeArtifactSession===c.sessionId))return fail();
+ if(c.resumeCodingSession!==undefined&&(!isNativeCoding(c)||!c.s3||c.runtimeTools?.length||c.dataPermissions?.length
+    ||typeof c.resumeCodingSession!=='string'||!identifier.test(c.resumeCodingSession)||c.resumeCodingSession===c.sessionId
+    ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills','run_commands'].includes(t))))return fail();
+ if(c.resumeCodingBudget!==undefined&&(c.resumeCodingBudget!==true||!c.resumeCodingSession||c.codingModelBudget!==true))return fail();
  if(isInterpretationPlanning(c)&&(c.analysisModelBudget!==true
      ||c.analysisMetadataPath!==undefined||c.runtimeTools?.length||c.dataPermissions?.length
      ||!Array.isArray(c.toolPermissions)

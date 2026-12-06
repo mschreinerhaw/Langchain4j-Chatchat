@@ -46,6 +46,41 @@ class CodingMonitorProjectionReplayTest {
         assertThat((List<?>) f.projection.list("other", "owner", "alice", "", "", 0, Long.MAX_VALUE, 0, 10).get("items")).isEmpty();
     }
 
+    @Test void endTimeCountsOldTasksAndGatewayTotalsUseActualReceiptsAndSelectedModel() {
+        Fixture f=new Fixture();
+        when(f.outcome.status()).thenReturn(CodingTaskOutcome.Status.COMPLETED);
+        when(f.outcome.startedAt()).thenReturn(f.at);
+        when(f.outcome.endedAt()).thenReturn(f.at.plusSeconds(30));
+        var start=f.event("model started");
+        when(start.payload()).thenReturn(Map.of("nativeEventType","model.request.started","requestId","request","sessionId","s","model","a"));
+        var result=f.event("model completed");
+        when(result.sequence()).thenReturn(2L);
+        when(result.payload()).thenReturn(Map.of("nativeEventType","model.request.completed","requestId","request","sessionId","s",
+            "model","a","usage",Map.of("totalTokens",17)));
+        var resumed=f.event("another session");
+        when(resumed.sequence()).thenReturn(3L);
+        when(resumed.payload()).thenReturn(Map.of("nativeEventType","model.request.completed","requestId","request","sessionId","next",
+            "model","b","usage",Map.of("totalTokens",40)));
+        var tool=f.event("completed tool");
+        when(tool.sequence()).thenReturn(4L);
+        when(tool.payload()).thenReturn(Map.of("nativeEventType","tool.completed","toolCallId","tool","sessionId","next"));
+        f.publish(start);f.publish(result);f.publish(resumed);f.publish(tool);
+        long startTime=f.at.toEpochMilli(),endTime=f.at.plusSeconds(60).toEpochMilli();
+        var oneModel=f.projection.overview("tenant","owner",startTime,endTime,"a","","",row->Map.of());
+        assertThat(oneModel).containsEntry("requests",1L).containsEntry("tokens",17L).containsEntry("meteredRequests",1L)
+            .containsEntry("tools",Map.of("numerator",1L,"denominator",1L))
+            .containsEntry("business",Map.of("numerator",0L,"denominator",0L));
+        var completed=f.projection.overview("tenant","owner",startTime+1000,endTime,"","","",row->Map.of());
+        assertThat(completed).containsEntry("completion",Map.of("numerator",1L,"denominator",1L))
+            .containsEntry("averageDurationMs",30000L).containsEntry("requests",null);
+        assertThat(f.projection.list("tenant","owner","","","",startTime+1000,endTime,0,10,"finished","","","",
+            row->Map.of("verdict","FAILED"))).containsEntry("total",1L);
+        assertThat(f.projection.eventsBefore("tenant","owner","run","task",4,2))
+            .extracting(row->row.get("sequence")).containsExactly(2,3);
+        assertThat(f.projection.overview("tenant","other",startTime,endTime,"","","",row->Map.of()))
+            .containsEntry("running",null).containsEntry("requests",null);
+    }
+
     static class Fixture {
         final JdbcTemplate jdbc=spy(new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1")));
         final KernelDataScope scope=new KernelDataScope("tenant","owner",null,null,"run",null,Map.of());

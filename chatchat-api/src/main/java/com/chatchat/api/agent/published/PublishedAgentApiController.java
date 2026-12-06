@@ -295,8 +295,14 @@ public class PublishedAgentApiController {
         PublishedAgentReport report = null;
         if (reportEligible(identity, task, content)) {
             var archive = content.reportArchive();
-            report = new PublishedAgentReport(reportPath(task), reportPath(task) + "?bundle=true",
-                archive == null ? "answer_html" : "archived_html", archive == null ? "report.html" : archive.entryPath());
+            if (servletRequest.getAttribute(ApiAuthenticationFilter.AGENT_API_TOKEN_ID) != null) {
+                report = new PublishedAgentReport(reportPath(task), reportPath(task) + "?bundle=true",
+                    archive == null ? "answer_html" : "archived_html",
+                    archive == null ? "report.html" : archive.entryPath(), null);
+            } else if (archive != null) {
+                report = new PublishedAgentReport(null, null, "archived_html", archive.entryPath(),
+                    "/api/v1/interactions/user-assets/" + archive.fileId() + "/report-bundle");
+            }
         }
         return ok(new PublishedAgentAnswer(
             task.taskId(), task.executionId(), task.attemptId(), task.sessionId(), task.agentId(),
@@ -762,7 +768,8 @@ public class PublishedAgentApiController {
     ) {
     }
 
-    public record PublishedAgentReport(String downloadUrl, String bundleUrl, String source, String entryPath) {}
+    public record PublishedAgentReport(String downloadUrl, String bundleUrl, String source, String entryPath,
+                                       String viewUrl) {}
 
     public record PublishedAgentCancellation(
         String taskId,

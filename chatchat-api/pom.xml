@@ -109,6 +109,12 @@
             <artifactId>chatchat-runtime-temporal</artifactId>
         </dependency>
         <dependency>
+            <groupId>io.temporal</groupId>
+            <artifactId>temporal-testing</artifactId>
+            <version>${temporal.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>com.chatchat</groupId>
             <artifactId>chatchat-knowledge-base</artifactId>
         </dependency>

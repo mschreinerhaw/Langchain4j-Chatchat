@@ -1,6 +1,8 @@
 package com.chatchat.agents.orchestration.analysis.dataset;
 
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
+import com.chatchat.agents.runtime.batch.ToolCallBatchResult;
+import com.chatchat.agents.runtime.evidence.DiagnosticEvidenceNormalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,13 +49,23 @@ public enum DataSupplyStatus {
                 if (metadata.get("selectedTemplateIds") instanceof Iterable<?> selected)
                     selected.forEach(id -> { if (id instanceof String name) requiredIds.add(name); });
             }
-            if (step.output() instanceof com.chatchat.agents.runtime.batch.ToolCallBatchResult batch)
+            if (step.output() instanceof ToolCallBatchResult batch) {
                 for (var call : batch.results()) {
-                    if (call.templateId() == null) continue;
-                    if (call.invoked()) invokedIds.add(call.templateId());
-                    if ("SUCCESS".equals(call.status()) && call.evidenceUsable()) completedIds.add(call.templateId());
-                    else incompleteIds.add(call.templateId());
+                    countTemplateReceipt(call.templateId(), call.invoked(), call.status(), call.evidenceUsable(),
+                        invokedIds, completedIds, incompleteIds);
                 }
+            } else if (step.output() instanceof Map<?, ?> normalized
+                    && DiagnosticEvidenceNormalizer.CONTRACT_VERSION.equals(normalized.get("contractVersion"))
+                    && Boolean.TRUE.equals(metadata.get("diagnosticEvidenceNormalized"))
+                    && normalized.get("results") instanceof List<?> results) {
+                for (Object entry : results) {
+                    if (entry instanceof Map<?, ?> call) {
+                        countTemplateReceipt(text(call.get("templateId")), Boolean.TRUE.equals(call.get("invoked")),
+                            text(call.get("status")), Boolean.TRUE.equals(call.get("evidenceUsable")),
+                            invokedIds, completedIds, incompleteIds);
+                    }
+                }
+            }
             String code = text(metadata.get("candidateSelectionErrorCode"));
             if (code == null) code = text(metadata.get("candidateSelectionStatus"));
             var tool=step.toolExecution();
@@ -139,6 +151,14 @@ public enum DataSupplyStatus {
             result.put("stage", "DATASET_PROJECTION"); result.put("code", "NO_VERIFIED_DATASET");
         }
         return Map.copyOf(result);
+    }
+
+    private static void countTemplateReceipt(String templateId, boolean invoked, String status, boolean evidenceUsable,
+            Set<String> invokedIds, Set<String> completedIds, Set<String> incompleteIds) {
+        if (templateId == null) return;
+        if (invoked) invokedIds.add(templateId);
+        if ("SUCCESS".equals(status) && evidenceUsable) completedIds.add(templateId);
+        else incompleteIds.add(templateId);
     }
 
     private static long count(Object value) {

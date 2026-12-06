@@ -195,7 +195,8 @@ public final class NativeS3NodeClient {
                 if(response.statusCode()==422)try{
                     var receipt=json.readTree(response.body());
                     String actualCode=receipt==null?"":receipt.path("code").asText();
-                    if(Set.of("DELIVERY_SELECTION_INVALID","DELIVERY_CONTENT_INVALID").contains(actualCode)){
+                    if(Set.of("DELIVERY_SELECTION_INVALID","DELIVERY_CONTENT_INVALID","CODING_ARTIFACT_REQUIRED",
+                            "EVIDENCE_BOUND_RESULTS_INVALID").contains(actualCode)){
                         code=actualCode;feedback=receipt.path("message").asText("")
                             .replaceAll("https?://[^\\s]+","[URL]")
                             .replaceAll("(?i)Bearer\\s+[^\\s]+","Bearer [REDACTED]");

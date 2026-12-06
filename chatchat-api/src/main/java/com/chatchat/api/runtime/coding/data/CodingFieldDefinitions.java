@@ -4,6 +4,12 @@ import java.util.*;
 
 /** Carries producer-declared field semantics, never record values or inferred meanings. */
 public final class CodingFieldDefinitions {
+    private static final Set<String> STATISTIC_KINDS = Set.of(
+        "GAUGE", "COUNTER", "INTERVAL", "SNAPSHOT", "HISTOGRAM", "UNKNOWN");
+    private static final Set<String> VERSION_KINDS = Set.of(
+        "INSTANCE_RUNTIME", "DATABASE_PRODUCT", "DATA_STRUCTURE", "SCHEMA", "ASSET", "SNAPSHOT", "TEMPLATE", "UNKNOWN");
+    private static final Set<String> TIME_SCOPES = Set.of("CURRENT", "REALTIME", "CUMULATIVE", "INTERVAL", "SNAPSHOT", "UNKNOWN");
+
     private CodingFieldDefinitions() {}
 
     public static Map<String,Object> sourceFromContext(Map<String,Object> context) {
@@ -39,13 +45,20 @@ public final class CodingFieldDefinitions {
         var result=new LinkedHashMap<String,Object>();
         for (var entry:fields.entrySet()) {
             if (result.size()>=256) break;
-            if (!(entry.getKey() instanceof String name) || name.length()>256
+            if (!(entry.getKey() instanceof String name) || name.isBlank() || name.length()>256
                 || !(entry.getValue() instanceof Map<?,?> declaration)) continue;
             var attributes=new LinkedHashMap<String,String>();
-            for (String key:List.of("type","title","description","format","unit")) {
+            for (String key:List.of("type","title","description","format","unit","timeGrain","missingValueMeaning",
+                "sampledAt","timeStart","timeEnd")) {
                 if (declaration.get(key) instanceof String text && !text.isBlank() && text.length()<=2048)
                     attributes.put(key,text);
             }
+            if (declaration.get("statisticKind") instanceof String kind && STATISTIC_KINDS.contains(kind))
+                attributes.put("statisticKind",kind);
+            if (declaration.get("versionKind") instanceof String kind && VERSION_KINDS.contains(kind))
+                attributes.put("versionKind",kind);
+            if (declaration.get("timeScope") instanceof String scope && TIME_SCOPES.contains(scope))
+                attributes.put("timeScope",scope);
             if (!attributes.isEmpty()) result.put(name,Map.copyOf(attributes));
         }
         return Map.copyOf(result);

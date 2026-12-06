@@ -185,3 +185,14 @@ CSV fixture, with independent arithmetic, multi-file, PNG and real TypeError
 checks; it supplies no analysis program. It does not substitute for authorized
 customer data, Java application HTTP/SPI integration, real S3 delivery, native CLI
 comparison, or A–H five-run acceptance. Preserve every failed sample.
+## Coding Worker continuation
+
+Configure the independent stop endpoint for each Native node in `recoveryNodes`. The Broker and restricted Executor continue an interrupted generic Coding task on the same node after the recovery service proves that the old container has stopped and its allocation is fenced. The node must retain access to the isolated workspace and Cline state.
+
+The replacement verifies the retained files and native history before startup, stages the signed input and authorized Skills, and opens the original Cline task under a new execution epoch. Before opening a task for continuation, the Worker updates its copied SQLite transcript path from the fenced host session to the new host session. Prior tool and model receipts stay with their original execution. A Frontend mutation, missing history, an unverified stop, or user cancellation keeps the task stopped. `chatchat.runtime.coding.unified.max-coding-replacements` defaults to two and is bounded to zero through five.
+
+Deployments can cap generic Coding with `chatchat.runtime.coding.unified.generic-max-model-calls` and `chatchat.runtime.coding.unified.generic-max-model-tokens`. Both default to `-1`. Nonnegative limits are frozen into each task's budget and enforced at model admission across Worker generations. A positive token budget requires a published model output limit so Runtime can reserve against a provider-supported bound.
+
+`chatchat.runtime.coding.unified.generic-model-stage-calls` optionally releases calls in stages below a finite hard call cap. Reaching a stage leaves a fenced, resumable Native task in `PAUSED_BUDGET`. An authorized resume releases the next stage within the original cap. By default each stage has the same size. Operators can set `chatchat.runtime.coding.unified.generic-model-resume-calls` to specify the size of authorized continuation stages. The setting is fixed for an active task. Automatic model retry does not release another stage.
+
+For signed generic delivery, the Broker records the original eligible workspace inventory. The Worker selects new or changed requested file types and generates the canonical `coding_node_delivery.v1` manifest from the signed binding and measured bytes. Specialized delivery contracts keep their current selection paths.

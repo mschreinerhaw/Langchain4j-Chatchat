@@ -14,6 +14,10 @@ RUN install -d -m 0755 /var/lib/runtime-os /var/lib/runtime-os/coding-node /run/
 RUN /usr/sbin/usermod --shell /bin/bash runner \
     && test "$(getent passwd runner | cut -d: -f7)" = /bin/bash \
     && su --command 'test "$(id -u)" -eq 10001 && exec /usr/local/bin/python --version' runner
+# Kaleido uses the system Chromium for offline chart images in Quarto PDF exports.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends chromium ripgrep \
+    && rm -rf /var/lib/apt/lists/*
 RUN rm -rf /opt/runtime-os/cline/runtime /opt/runtime-os/coding-node/service/src \
     /opt/runtime-os/coding-node/coding-agent-node/src /opt/runtime-os/coding-node/coding-agent-node/skills
 COPY --from=native /usr/local/bin/node /usr/local/bin/node
@@ -25,14 +29,30 @@ COPY cline-agent-server/docker/verify-python-runtime.py /opt/runtime-os/coding-n
 COPY coding-agent-node/package.json /opt/runtime-os/coding-node/coding-agent-node/package.json
 COPY coding-agent-node/src/ /opt/runtime-os/coding-node/coding-agent-node/src/
 COPY coding-agent-node/skills/ /opt/runtime-os/coding-node/coding-agent-node/skills/
+RUN chmod -R a+rX /opt/runtime-os/coding-node/service /opt/runtime-os/coding-node/coding-agent-node /opt/runtime-os/cline/runtime
 COPY deploy/docker/python-runtime/requirements.lock /opt/chatchat/requirements.lock
+COPY deploy/docker/python-runtime/install-quarto.sh /opt/chatchat/install-quarto.sh
+ARG TARGETARCH
+ARG QUARTO_ARCHIVE
+RUN --mount=type=bind,target=/build-context \
+    sh /opt/chatchat/install-quarto.sh "$TARGETARCH" "${QUARTO_ARCHIVE:+/build-context/$QUARTO_ARCHIVE}" \
+    && python -m pip install --no-cache-dir -c /opt/chatchat/requirements.lock kedro 'ibis-framework[duckdb]' \
+    && python -m pip check
+COPY deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
 RUN node /opt/runtime-os/coding-node/service/scripts/verify-runtime.mjs /opt/runtime-os/cline/runtime \
     && node /opt/runtime-os/coding-node/service/docker/verify-native-modules.mjs /opt/runtime-os/cline/runtime \
-    && python /opt/runtime-os/coding-node/service/docker/verify-python-runtime.py
+    && python /opt/runtime-os/coding-node/service/docker/verify-python-runtime.py \
+    && python -c "import analysis_sdk, duckdb, ibis, kedro, plotly, polars, pyarrow; print(analysis_sdk.__version__)" \
+    && python -I -B -m analysis_sdk.bound_results --schema > /tmp/evidence-bound-results.schema.json \
+    && cmp /tmp/evidence-bound-results.schema.json /opt/runtime-os/coding-node/coding-agent-node/skills/analysis-framework/references/evidence-bound-results.schema.json \
+    && rm /tmp/evidence-bound-results.schema.json \
+    && rg --version && chromium --version
 ENV CLINE_SERVER_CONFIG=/run/runtime-os/coding-node/config.json \
     HOME=/home/runner SHELL=/bin/bash CLINE_PYTHON_RUNTIME=1 \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MPLCONFIGDIR=/tmp/matplotlib
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MPLCONFIGDIR=/tmp/matplotlib \
+    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 POLARS_MAX_THREADS=2 RAYON_NUM_THREADS=2 \
+    KEDRO_DISABLE_TELEMETRY=1 QUARTO_DENO_NO_UPDATE_CHECK=1 CLINE_ANALYSIS_FRAMEWORK=1
 WORKDIR /opt/runtime-os/coding-node/service
 USER 10001:10001
 HEALTHCHECK NONE

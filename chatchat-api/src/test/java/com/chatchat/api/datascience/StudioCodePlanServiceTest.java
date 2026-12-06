@@ -22,7 +22,7 @@ class StudioCodePlanServiceTest {
         """;
     ChatModel model = mock(ChatModel.class);
     InMemoryAgentRunStore store = new InMemoryAgentRunStore();
-    StudioCodePlanService service = new StudioCodePlanService(model, mock(ConfigurableChatModelFactory.class),
+    StudioCodePlanService service = new StudioCodePlanService(mock(ConfigurableChatModelFactory.class),
         new ModelResourceRegistry(new ModelsConfig()), store, new ObjectMapper());
     StudioCodePlanService.Ticket plan(String raw) {
         when(model.chat(anyString())).thenReturn(raw);
@@ -76,7 +76,7 @@ class StudioCodePlanServiceTest {
         var config = new ModelsConfig();config.setDefaultChatModel("plan-model");config.setAvailableChatModels(List.of("plan-model"));
         var connection = new ModelsConfig.ModelConnectionConfig();connection.setBaseUrl("http://localhost/v1");config.getChatModels().put("plan-model",connection);
         var factory = mock(ConfigurableChatModelFactory.class);
-        var bounded = new StudioCodePlanService(model,factory,new ModelResourceRegistry(config),store,new ObjectMapper());
+        var bounded = new StudioCodePlanService(factory,new ModelResourceRegistry(config),store,new ObjectMapper());
         var ticket=bounded.create("tenant","owner","sql","generate","private-source-must-not-be-logged",null);
         verifyNoInteractions(factory,model);
         assertThat(output.getOut()).contains("phase=READY", "owner=CLINE", "modelCalls=0", ticket.planId())

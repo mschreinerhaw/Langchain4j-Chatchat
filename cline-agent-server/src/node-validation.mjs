@@ -79,9 +79,9 @@ export async function frozenValidationInputs(workspace,files,contractVersion){
  return result;
 }
 
-export async function snapshotAnalysis(workspace,rules){
+export async function snapshotAnalysis(workspace,rules,selection){
  let files;
- try{files=await discoverContractDelivery(workspace,rules);}
+ try{files=await discoverContractDelivery(workspace,rules,selection);}
  catch(error){
   if(error.code==='ARTIFACT_REQUIRED')throw error;
   throw Object.assign(Error('Candidate does not match signed delivery rules'),{code:'INVALID_ARTIFACT_FILE'});

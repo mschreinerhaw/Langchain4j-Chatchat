@@ -3,8 +3,6 @@ package com.chatchat.api.runtime.coding.acceptance;
 import com.chatchat.agents.model.ConfigurableChatModelFactory;
 import com.chatchat.agents.orchestration.analysis.dataset.AnalysisEvidenceCoordinator.Dataset;
 import com.chatchat.agents.orchestration.analysis.governance.AnalysisCoverageCoordinator;
-import com.chatchat.agents.orchestration.analysis.graph.ModelNativeAnalysisHarness;
-import com.chatchat.agents.runtime.analysis.AnalysisEvidenceSpillStore;
 import com.chatchat.agents.runtime.coding.CodingTaskAccess;
 import com.chatchat.agents.runtime.governance.GovernanceIsolationScope;
 import com.chatchat.api.ChatChatApplication;
@@ -52,18 +50,17 @@ public final class PythonAnalysisSmokeDriver {
             var rows=List.<Map<String,Object>>of(Map.of("measurement","1","label","PRIVATE_FIXTURE_ROW_A"),
                 Map.of("measurement","4","label","PRIVATE_FIXTURE_ROW_B"),Map.of("measurement","9","label","PRIVATE_FIXTURE_ROW_C"),
                 Map.of("measurement","11","label","PRIVATE_FIXTURE_ROW_D"));
-            var result=new ModelNativeAnalysisHarness(8).withCoding(app.getBean(CodingAnalysisService.class),context)
-                .execute(question,List.of(new Dataset("authorized-source",Map.of(),rows)),model,scope,
-                    AnalysisEvidenceSpillStore.disabled(),metadata,()->{},event->{
-                        trace.add(event);
-                        if("CODING_TRACE".equals(event.get("eventKind")))
-                            System.out.println("PYTHON_ANALYSIS_TRACE task="+event.get("taskId")+" sequence="+event.get("sequence")+" type="+event.get("codingEventType"));
-                    });
-            var tasks=(List<?>)metadata.getOrDefault("harnessCodingTasks",List.of());
-            var task=tasks.stream().filter(item->item instanceof Map<?,?> map && Boolean.TRUE.equals(map.get("resultAvailable")))
-                .map(item->(Map<?,?>)item)
-                .filter(item->result.markdown().contains(String.valueOf(item.get("datasetReference"))))
-                .reduce((earlier,later)->later).orElseThrow(()->new IllegalStateException("No report-bound Python result"));
+            var sources=new LinkedHashMap<String,Dataset>();
+            sources.put("authorized-source",new Dataset("authorized-source",Map.of(),rows));
+            var task=app.getBean(CodingAnalysisService.class).executeObserved(context,
+                Map.of("operation","RUN_CODING","requestId","python-recovery-smoke",
+                    "datasetReference","authorized-source","instruction",question,
+                    "outputSchema",Map.of("type","object","properties",Map.of("statistic",Map.of("type","string")),
+                        "required",List.of("statistic"),"additionalProperties",false)),
+                sources,trace::add);
+            if (!"COMPLETED".equals(task.get("status")) || !Boolean.TRUE.equals(task.get("resultAvailable"))
+                    || !sources.containsKey(String.valueOf(task.get("datasetReference"))))
+                throw new IllegalStateException("Recovery did not produce an admitted result");
             String taskId=String.valueOf(task.get("taskId"));
             var kernel=new KernelDataScope(scope.tenantId(),scope.userId(),scope.requestId(),scope.conversationId(),run,null,Map.of());
             var outcome=app.getBean(CodingInvocationContext.class).as(kernel,EnumSet.allOf(CodingTaskAccess.Action.class),()->{
@@ -79,7 +76,6 @@ public final class PythonAnalysisSmokeDriver {
                 }
                 return completed;
             });
-            if(!"REQUESTED".equals(metadata.get("publicationState")))throw new IllegalStateException("Report was not completed");
             String output=System.getenv("PYTHON_ANALYSIS_EVIDENCE_FILE");
             if(output!=null) {
                 var directory=java.nio.file.Path.of(output).toAbsolutePath().getParent().resolve("operations");
@@ -104,10 +100,10 @@ public final class PythonAnalysisSmokeDriver {
                 if(!probeObserved)throw new IllegalStateException("Archived stderr did not prove the requested repair probe");
                 new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
                     .writeValue(new java.io.File(output),Map.of("runId",run,"taskId",taskId,"totalModelCalls",calls.get(),
-                        "trace",trace,"report",result.markdown(),"usage",outcome.usage(),"independentValidation","PASSED",
+                        "trace",trace,"validationStatus",String.valueOf(task.get("validationStatus")),"usage",outcome.usage(),"independentValidation","PASSED",
                         "rawSourceMarkerAudit","PASSED","artifacts",artifacts));
             }
-            System.out.println("PYTHON_ANALYSIS_SMOKE PASS run="+run+" task="+taskId+" totalModelCalls="+calls.get());
+            System.out.println("PYTHON_ANALYSIS_SMOKE PASS run="+run+" task="+taskId+" parentModelCalls="+calls.get()+" codingModelCalls="+outcome.usage().consumed().modelCalls());
         }
     }
 }

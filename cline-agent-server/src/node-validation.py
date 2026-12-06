@@ -89,6 +89,16 @@ def validate_analysis(request):
             except (ValueError, RecursionError):
                 issue("INVALID_JSON", path, "Result is not strict JSON", "Repair the existing result file")
                 continue
+            if isinstance(value, dict) and ("evidenceBoundResults" in value or
+                    str(value.get("schemaVersion", "")).startswith("analysis.evidence-bound-results.")):
+                from analysis_sdk.bound_results import preflight
+                for finding in preflight(value)["findings"]:
+                    index, field = finding.get("metricIndex"), finding.get("field")
+                    location = f"metrics[{index}]" if index is not None else "document"
+                    if field:
+                        location += "." + field
+                    issue("RESULT_SCHEMA_INVALID", path, f"Invalid evidence-bound result at {location}",
+                          "Use the SDK result schema and check the edited file before selecting it again")
             if isinstance(schema, dict) and (not parameter_matches(value, schema) or
                isinstance(value, dict) and not set(schema.get("required", [])).issubset(value)):
                 issue("RESULT_SCHEMA_INVALID", path, "Result differs from the declared structure", "Correct the reported result without recollecting data")

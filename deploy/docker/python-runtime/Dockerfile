@@ -24,6 +24,7 @@ RUN apt-get update \
         curl \
         wget \
         git \
+        ripgrep \
         gcc \
         g++ \
         make \
@@ -56,6 +57,10 @@ RUN python -m pip install \
         --no-cache-dir \
         --requirement /opt/chatchat/requirements.lock \
     && python -m pip check
+
+COPY analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
+RUN chmod a+r /usr/local/lib/python3.11/site-packages/analysis_sdk/*.py \
+ && python -c "import analysis_sdk; print(analysis_sdk.__version__)"
 
 # Keep fonts/config in the image, never download them inside an execution sandbox.
 COPY matplotlibrc /opt/chatchat/matplotlib/matplotlibrc

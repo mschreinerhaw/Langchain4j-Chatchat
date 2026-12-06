@@ -47,9 +47,51 @@ function legacyRules(mode){
 export const deliveryRulesFor=contract=>contract.deliveryRules??(contract.analysisDelivery?legacyRules(contract.analysisDelivery):null);
 export const discoverAnalysisDelivery=(workspace,mode)=>discoverContractDelivery(workspace,legacyRules(mode));
 
-export async function discoverContractDelivery(workspace,rules){
+function signedArtifactType(path,rule){
+ const ext=/\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase();
+ return rule.formats.includes(ext)?rule.type
+  :Object.entries(rule.htmlCompanions).find(([,formats])=>formats.includes(ext))?.[0];
+}
+
+export async function selectContractPaths(workspace,rules,paths){
+ if(!validDeliveryRules(rules))throw Error('Invalid host delivery rules');
+ if(!Array.isArray(paths)||paths.length<1||paths.length>1000)throw Error('Select between 1 and 1000 paths');
+ const root=await realpath(workspace),selected=new Map();
+ let entries=0;
+ async function visit(path,rule,explicit,depth=0){
+  if(++entries>1000||depth>16)throw Error('Delivery inventory is too large');
+  const full=join(root,deliveryPath(path));
+  if(await realpath(full)!==full)throw Error('Symlink delivery denied');
+  const stat=await lstat(full);
+  if(stat.isSymbolicLink())throw Error('Symlink delivery denied');
+  if(stat.isDirectory()){
+   for await(const entry of await opendir(full))await visit(path+'/'+entry.name,rule,false,depth+1);
+   return;
+  }
+  if(!stat.isFile())throw Error('Delivery requires regular files');
+  const type=signedArtifactType(path,rule);
+  if(type)selected.set(path,{path,type});
+  else if(explicit)throw Error('Unsupported file format in '+rule.directory);
+ }
+ for(const path of paths){
+  deliveryPath(path);
+  const rule=rules.find(rule=>path===rule.directory||path.startsWith(rule.directory+'/'));
+  if(!rule)throw Error('Selected artifact is outside the signed delivery directories');
+  await visit(path,rule,true);
+ }
+ return [...selected.values()];
+}
+
+export async function discoverContractDelivery(workspace,rules,selectionOverride){
  if(!validDeliveryRules(rules))throw Error('Invalid host delivery rules');
  const root=await realpath(workspace),files=[];
+ let selection=selectionOverride;
+ if(selection===undefined){
+  try{selection=await readDeliverySelection(root);}
+  catch(error){if(error.code!=='ENOENT')throw error;}
+ }
+ if(selection?.some(item=>!rules.some(rule=>item.path.startsWith(rule.directory+'/'))))
+  throw Error('Selected artifact is outside the signed delivery directories');
  let entries=0;
  async function scan(path,rule,inventory,depth){
   if(++entries>1000||depth>16)throw Error('Delivery inventory is too large');
@@ -60,11 +102,27 @@ export async function discoverContractDelivery(workspace,rules){
    return;
   }
   if(!stat.isFile()||!stat.size)throw Error('Delivery requires nonempty regular files');
-  const ext=/\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase();
-  if(rule.formats.includes(ext)){inventory.primary.push({path,type:rule.type});return;}
-  const companion=Object.entries(rule.htmlCompanions).find(([,values])=>values.includes(ext));
-  if(!companion)throw Error('Unsupported file format in '+rule.directory);
-  inventory.companions.push({path,type:companion[0]});
+  inventoryFile(path,rule,inventory);
+ }
+ function inventoryFile(path,rule,inventory,selectedType){
+  const type=signedArtifactType(path,rule);
+  if(!type)throw Error('Unsupported file format in '+rule.directory);
+  if(selectedType!==undefined&&type!==selectedType)throw Error('Selected artifact does not match its signed type');
+  (type===rule.type?inventory.primary:inventory.companions).push({path,type});
+ }
+ async function selectFile(item,rule,inventory){
+  const segments=item.path.slice(rule.directory.length+1).split('/');
+  if(segments.length>16)throw Error('Delivery inventory is too large');
+  let current=join(root,rule.directory);
+  for(const [index,segment] of segments.entries()){
+   current=join(current,segment);
+   const stat=await lstat(current);
+   if(stat.isSymbolicLink())throw Error('Symlink delivery denied');
+   if(index===segments.length-1){
+    if(!stat.isFile()||!stat.size)throw Error('Delivery requires nonempty regular files');
+   }else if(!stat.isDirectory())throw Error('Expected a regular directory in the selected artifact path');
+  }
+  inventoryFile(item.path,rule,inventory,item.type);
  }
  const output=await lstat(join(root,'output')).catch(error=>{
   if(error.code==='ENOENT')throw Error('Expected a delivery output directory');
@@ -77,7 +135,9 @@ export async function discoverContractDelivery(workspace,rules){
   if(!info)throw missingDeliverable(rule);
   if(!info.isDirectory()||info.isSymbolicLink())throw Error('Expected a delivery directory at '+path);
   const inventory={primary:[],companions:[]};
-  await scan(path,rule,inventory,0);
+  if(selection){
+   for(const item of selection.filter(item=>item.path.startsWith(path+'/')))await selectFile(item,rule,inventory);
+  }else await scan(path,rule,inventory,0);
   if(inventory.primary.length===0)throw missingDeliverable(rule);
   if(inventory.primary.length<rule.minCount||inventory.primary.length>rule.maxCount)
    throw Error(rule.minCount===1&&rule.maxCount===1?'Deliver exactly one '+rule.type+' file in '+path+'/'
@@ -107,9 +167,10 @@ export async function readDeliverySelection(workspace){
   const proposal=JSON.parse(raw.toString('utf8'));
   if(!['coding_node_delivery_selection.v1','coding_node_delivery.v1'].includes(proposal?.schemaVersion))throw Error('Expected coding_node_delivery_selection.v1 in delivery_manifest.json');
   if(!Array.isArray(proposal.artifacts)||!proposal.artifacts.length||proposal.artifacts.length>1000)throw Error('Declare between 1 and 1000 delivery artifacts');
-  const seen=new Set();return proposal.artifacts.map(item=>{
+  const seen=new Set();return proposal.artifacts.map((item,index)=>{
    const path=deliveryPath(item?.path);if(seen.has(path))throw Error('Duplicate delivery path');seen.add(path);
-   if(!['SOURCE','REPORT','CHART','RESULT','TEST','AUXILIARY'].includes(item.type))throw Error('Invalid business artifact type');
+   if(!['SOURCE','REPORT','CHART','RESULT','TEST','AUXILIARY'].includes(item.type))
+    throw Error(`Invalid business artifact type at delivery_manifest.json artifacts[${index}].type. Use uppercase SOURCE, REPORT, CHART, RESULT, TEST or AUXILIARY. Keep the selection manifest out of artifacts.`);
    // The declaration selects paths/types only. Host bindings, real hashes and
    // completion receipts are ALWAYS recomputed by buildDeliveryManifest.
    return {path,type:item.type};

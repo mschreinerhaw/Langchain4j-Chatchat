@@ -64,10 +64,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class AgentOrchestratorTest {
@@ -3031,168 +3033,147 @@ class AgentOrchestratorTest {
                 && value.contains("[4]"));
     }
 
-    @Test void codingDiscoveryUsesRequestBudgetInsteadOfOptionalReviewCap() {
-        var review=reviewSlowAssetCandidates(Map.of("workflowFamily","DATA_ANALYSIS"),1000);
-        assertThat(review.metadata()).containsEntry("selectedAssetIds",List.of("b"));
+    @Test void codingDiscoveryPassesTheRequestCancellationGuardToTheNativePort() {
+        var model = mock(ChatModel.class);
+        var port = mock(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.class);
+        var scope = discoveryScope();
+        java.util.function.BooleanSupplier guard = () -> false;
+        when(port.propose(eq(scope), eq("model"), eq(1),
+            eq(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.CONFIRM_ASSETS), any(), same(guard)))
+            .thenReturn(Map.of("selectedAssetIds", List.of("b")));
+        var orchestrator = newOrchestrator(model);
+        orchestrator.setClineDiscoveryPort(port);
+
+        var review = orchestrator.reviewNativeDiscovery("Find the needed asset.", Map.of(), scope, "model",
+            guard, discoveryRequest(assetCandidates()));
+        assertThat(review.metadata()).containsEntry("selectedAssetIds", List.of("b"));
+        verify(port).propose(eq(scope), eq("model"), eq(1),
+            eq(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.CONFIRM_ASSETS), any(), same(guard));
+        verifyNoInteractions(model);
     }
 
-    @Test void codingDiscoveryStillHonorsTheRequestDeadline() {
-        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
-            reviewSlowAssetCandidates(Map.of("workflowFamily","DATA_ANALYSIS"),1))
+    @Test void codingDiscoveryStillHonorsTheNativeRequestDeadline() {
+        var model = mock(ChatModel.class);
+        var port = mock(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.class);
+        when(port.propose(any(), eq("model"), eq(1),
+            eq(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.CONFIRM_ASSETS), any(), any()))
+            .thenThrow(new com.chatchat.agents.orchestration.model.AgentDeadlineExceededException("request deadline exceeded"));
+        var orchestrator = newOrchestrator(model);
+        orchestrator.setClineDiscoveryPort(port);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> orchestrator.reviewNativeDiscovery(
+            "Find the needed asset.", Map.of(), discoveryScope(), "model", () -> false, discoveryRequest(assetCandidates())))
             .isInstanceOf(com.chatchat.agents.orchestration.model.AgentDeadlineExceededException.class);
+        verifyNoInteractions(model);
     }
 
-    @Test void codingAnalysisReusesCompletedSelectionDespiteAnUnavailableLegacyReview() {
-        var model=mock(ChatModel.class);
-        var execution=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool",
-            "mcp_chatchat_mcp_server_customer_service_template_query",true,
-            Map.of("templates",List.of(Map.of("templateId","selected"),Map.of("templateId","other"))),
-            null,null,null,1L,Map.of("modelSelectedTemplateIds",List.of("selected"),
-                "parameterProtocols",List.of(Map.of("template_id","selected","arguments",Map.of())),
-                "toolResultReviewUnavailable",true,"candidateSelectionErrorCode","MODEL_UNAVAILABLE"));
-        var review=newTemplateDiscoveryOrchestrator(model).reviewInterpretationPlanToolResult(model,"Analyze",null,()->false,
-            new InterpretationPlanRuntime.StepReviewRequest(null,null,execution,Map.of(),1,1),Map.of("workflowFamily","DATA_ANALYSIS"));
-        assertThat(review.satisfied()).isTrue();
-        assertThat(review.metadata()).containsEntry("selectedTemplateIds",List.of("selected"))
-            .containsEntry("candidateSelectionStatus","REUSED_MODEL_SELECTION")
-            .doesNotContainKey("candidateSelectionErrorCode");
-        org.mockito.Mockito.verifyNoInteractions(model);
+    @Test void codingAnalysisDoesNotPromoteAStaleLegacySelectionWithoutNativeAdmission() {
+        var model = mock(ChatModel.class);
+        var execution = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "template_search", true,
+            Map.of("templates", List.of(Map.of("templateId", "selected"), Map.of("templateId", "other"))),
+            null, null, null, 1L, Map.of("localFactCheckEvidenceType", "template_discovery",
+                "modelSelectedTemplateIds", List.of("selected"), "toolResultReviewUnavailable", true));
+        var review = newTemplateDiscoveryOrchestrator(model).reviewNativeDiscovery("Analyze", Map.of(),
+            discoveryScope(), "model", () -> false, discoveryRequest(execution));
+        assertThat(review.satisfied()).isFalse();
+        assertThat(review.metadata()).containsEntry("completionRequiresCline", true)
+            .doesNotContainKeys("selectedTemplateIds", "parameterProtocols");
+        verifyNoInteractions(model);
     }
 
-    @Test
-    void codingAnalysisStillUsesModelForAmbiguousAssetAdmission() {
-        ChatModel model=mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn(
-            "{\"satisfied\":true,\"selected_asset_ids\":[\"prod-b\"],\"reason\":\"matches requested capability\"}");
-        var execution=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool",
-            "mcp_chatchat_mcp_server_database_asset_search",true,
-            Map.of("assets",List.of(Map.of("asset",Map.of("id","prod-a")),
-                Map.of("asset",Map.of("id","prod-b")))),null,null,null,1L);
-        var registry=mock(ToolRegistry.class);
-        when(registry.getToolMetadata(execution.toolName())).thenReturn(ToolMetadata.builder().metadata(Map.of(
-            "workflowContract",com.chatchat.common.tool.ToolWorkflowContract.declaration(
-                com.chatchat.common.tool.ToolWorkflowRole.ASSET_DISCOVERY,"asset-query.v1","filters"))).build());
-        var review=newOrchestrator(model,registry).reviewInterpretationPlanToolResult(model,
-            "Find the database for the requested analysis",null,()->false,
-            new InterpretationPlanRuntime.StepReviewRequest(null,null,execution,Map.of(),1,1),
-            Map.of("workflowFamily","DATA_ANALYSIS"));
+    @Test void ambiguousAssetAdmissionUsesAuthorizedNativeSelection() {
+        var model = mock(ChatModel.class);
+        var port = mock(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.class);
+        when(port.propose(any(), eq("model"), eq(1),
+            eq(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.CONFIRM_ASSETS), any(), any()))
+            .thenReturn(Map.of("selectedAssetIds", List.of("b")));
+        var execution = assetCandidates();
+        var orchestrator = newOrchestrator(model);
+        orchestrator.setClineDiscoveryPort(port);
+        var review = orchestrator.reviewNativeDiscovery("Find the required data source.", Map.of(), discoveryScope(),
+            "model", () -> false, discoveryRequest(execution));
         assertThat(review.satisfied()).isTrue();
-        assertThat(review.metadata()).containsEntry("selectedAssetIds",List.of("prod-b"));
-        verify(model,times(1)).chat(anyString());
         assertThat(new com.chatchat.agents.runtime.plan.selection.EvidenceBasedAssetCandidateEvaluator()
-            .evaluate(execution.output(),review.metadata()).selectedIds()).containsExactly("prod-b");
+            .evaluate(execution.output(), review.metadata()).selectedIds()).containsExactly("b");
+        verifyNoInteractions(model);
     }
 
-    @Test
-    void successfulTemplateExecutionIsAdmittedWithoutRedundantModelReview() {
-        ChatModel model = mock(ChatModel.class);
-        AgentOrchestrator orchestrator = newOrchestrator(model);
-        InterpretationPlanRuntime.StepExecution execution =
-            new InterpretationPlanRuntime.StepExecution(
-                2, "mcp_tool", "mcp_runtime_sql_query_execute", true,
-                Map.of("success", true, "rows", List.of(Map.of("value", 1))),
-                null, null, null, 10L
-            );
-        InterpretationPlanRuntime.StepReviewRequest request =
-            new InterpretationPlanRuntime.StepReviewRequest(
-                null, null, execution, Map.of(), 1, 1);
-
-        InterpretationPlanRuntime.StepReview review = orchestrator.reviewInterpretationPlanToolResult(
-            model, "analyze returned rows", null, () -> false, request);
-
+    @Test void admittedSqlMetadataDoesNotCertifyTheBusinessResult() {
+        var inspector = new com.chatchat.agents.runtime.plan.review.ToolResultFactInspector(
+            new com.chatchat.agents.runtime.plan.protocol.ToolProtocolPayloadNavigator());
+        var reviewer = new com.chatchat.agents.runtime.plan.review.LocalToolResultReviewer(inspector);
+        var roles = mock(com.chatchat.agents.runtime.plan.review.LocalToolResultReviewer.ToolRoles.class);
+        when(roles.isSqlQueryExecute("sql_query")).thenReturn(true);
+        var execution = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "sql_query", true,
+            Map.of("columns", List.of(Map.of("name", "reading", "type", "INTEGER")),
+                "rows", List.of(Map.of("reading", 1))), null, null, null, 1L);
+        var review = reviewer.review(null, execution, roles);
+        assertThat(review).isNotNull();
         assertThat(review.satisfied()).isTrue();
-        assertThat(review.metadata())
-            .containsEntry("toolResultReviewMode", "RUNTIME_DETERMINISTIC_EXECUTION_ADMISSION")
-            .containsEntry("templateExecutionSatisfied", true);
-        verify(model, never()).chat(anyString());
+        assertThat(review.metadata()).containsEntry("sqlMetadataFactChecked", true)
+            .doesNotContainKeys("evidenceIterationSufficient", "templateExecutionSatisfied");
     }
 
-    @Test
-    void secondPassAuditMayRejectEveryCurrentPageCandidateAndStillRequestNextPage() {
-        ChatModel model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn(
-            "{\"satisfied\":true,\"selected_template_ids\":[\"snapshot\"],"
-                + "\"rejected_template_ids\":[\"aggregate\"],\"coverage_decision\":\"SUFFICIENT\"}",
-            "{\"coverage_complete\":false,\"coverage_decision\":\"NEED_NEXT_PAGE\","
-                + "\"requested_aspects\":[\"transactions\"],"
-                + "\"corrected_selected_template_ids\":[],"
-                + "\"missing_aspects\":[\"transactions\"],\"reason\":\"no suitable candidate on page\"}"
-        );
-        AgentOrchestrator orchestrator = newTemplateDiscoveryOrchestrator(model);
-        InterpretationPlanRuntime.StepExecution execution =
-            new InterpretationPlanRuntime.StepExecution(
-                1, "mcp_tool", "mcp_chatchat_mcp_server_customer_service_template_query", true,
-                Map.of("hasMore", true, "nextCursor", "page-2", "templates", List.of(
-                    Map.of("templateId", "snapshot", "title", "Snapshot"),
-                    Map.of("templateId", "aggregate", "title", "Aggregate"))),
-                null, null, null, 10L);
-
-        InterpretationPlanRuntime.StepReview review = orchestrator.reviewInterpretationPlanToolResult(
-            model, "show transaction details", null, () -> false,
-            new InterpretationPlanRuntime.StepReviewRequest(null, null, execution, Map.of(), 1, 1));
-
-        assertThat(review.metadata())
-            .containsEntry("selectedTemplateIds", List.of())
-            .containsEntry("coverageDecision", "NEED_NEXT_PAGE")
-            .containsEntry("retrievalOutcome", "PAGE_EXHAUSTED_HAS_MORE");
+    @Test void incompleteTemplatePageCanRemainUnselectedWithoutASecondJavaAudit() {
+        var model = mock(ChatModel.class);
+        var orchestrator = newTemplateDiscoveryOrchestrator(model);
+        var port = mock(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.class);
+        when(port.selectTemplates(any(), eq("model"), eq(1), eq("Find a matching template."),
+            any(), argThat(context -> Boolean.TRUE.equals(context.get("hasMoreTemplates"))), any()))
+            .thenReturn(List.of());
+        orchestrator.setClineTemplateParameterPort(port);
+        var execution = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "template_search", true,
+            Map.of("hasMore", true, "nextCursor", "page-2", "templates", List.of(Map.of("templateId", "candidate"))),
+            null, null, null, 1L, Map.of("localFactCheckEvidenceType", "template_discovery"));
+        var review = orchestrator.reviewNativeDiscovery("Find a matching template.", Map.of(), discoveryScope(),
+            "model", () -> false, discoveryRequest(execution));
+        assertThat(review.metadata()).containsEntry("selectedTemplateIds", List.of())
+            .containsEntry("candidateSelectionErrorCode", "NO_MATCHING_AUTHORIZED_TEMPLATE");
+        verify(port).selectTemplates(any(), eq("model"), eq(1), eq("Find a matching template."), any(), any(), any());
+        verifyNoInteractions(model);
     }
 
-    @Test
-    void terminalWebDiscoveryIsAdmittedWithoutRedundantModelReview() {
-        ChatModel model = mock(ChatModel.class);
-        AgentOrchestrator orchestrator = newOrchestrator(model);
-        InterpretationPlan.Step discovery = new InterpretationPlan.Step(
-            1, "mcp_tool", "mcp_runtime_web_search", Map.of("query", "market"),
-            List.of(), null, null);
-        InterpretationPlan.Step answer = new InterpretationPlan.Step(
-            2, "final_answer", "", Map.of(), List.of(1), null, null);
-        InterpretationPlan plan = new InterpretationPlan(
-            "1.0", null, null, new InterpretationPlan.Plan(List.of(discovery, answer)), null, null);
-        InterpretationPlanRuntime.StepExecution execution =
-            new InterpretationPlanRuntime.StepExecution(
-                1, "mcp_tool", "mcp_runtime_web_search", true,
-                Map.of("results", List.of(Map.of("title", "Market evidence"))),
-                null, null, null, 10L);
-
-        InterpretationPlanRuntime.StepReview review = orchestrator.reviewInterpretationPlanToolResult(
-            model, "analyze market", null, () -> false,
-            new InterpretationPlanRuntime.StepReviewRequest(
-                plan, discovery, execution, Map.of(), 1, 1));
-
+    @Test void structuredWebObservationsPassOnlyTheLocalFactCheck() {
+        var reviewer = new com.chatchat.agents.runtime.plan.review.LocalToolResultReviewer(
+            new com.chatchat.agents.runtime.plan.review.ToolResultFactInspector(
+                new com.chatchat.agents.runtime.plan.protocol.ToolProtocolPayloadNavigator()));
+        var roles = mock(com.chatchat.agents.runtime.plan.review.LocalToolResultReviewer.ToolRoles.class);
+        when(roles.isWebSearch("web_search")).thenReturn(true);
+        var execution = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "web_search", true,
+            Map.of("observations", List.of(Map.of("reading", 7))), null, null, null, 1L);
+        var review = reviewer.review(null, execution, roles);
         assertThat(review.satisfied()).isTrue();
-        assertThat(review.metadata())
-            .containsEntry(
-                "toolResultReviewMode", "RUNTIME_DETERMINISTIC_TERMINAL_DISCOVERY_ADMISSION")
-            .doesNotContainKey("evidenceIterationSufficient");
-        verify(model, never()).chat(anyString());
+        assertThat(review.metadata()).containsEntry("structuredObservationCount", 1)
+            .doesNotContainKeys("selectedUrls", "evidenceIterationSufficient");
     }
 
-    @Test
-    void webDiscoveryWithDownstreamCrawlerStillUsesSemanticSelectionReview() {
-        ChatModel model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn(
-            "{\"satisfied\":true,\"selected_urls\":[\"https://example.test/a\"]}");
-        AgentOrchestrator orchestrator = newOrchestrator(model);
-        InterpretationPlan.Step discovery = new InterpretationPlan.Step(
-            1, "mcp_tool", "mcp_runtime_web_search", Map.of("query", "market"),
-            List.of(), null, null);
-        InterpretationPlan.Step crawler = new InterpretationPlan.Step(
-            2, "mcp_tool", "mcp_runtime_crawl_url", Map.of(), List.of(1), null, null);
-        InterpretationPlan plan = new InterpretationPlan(
-            "1.0", null, null, new InterpretationPlan.Plan(List.of(discovery, crawler)), null, null);
-        InterpretationPlanRuntime.StepExecution execution =
-            new InterpretationPlanRuntime.StepExecution(
-                1, "mcp_tool", "mcp_runtime_web_search", true,
-                Map.of("results", List.of(Map.of("url", "https://example.test/a"))),
-                null, null, null, 10L);
+    @Test void downstreamCrawlerDoesNotReceiveAnUnreviewedUrlSelection() {
+        var model = mock(ChatModel.class);
+        var search = new InterpretationPlan.Step(1, "mcp_tool", "web_search", Map.of(), List.of(), null, null);
+        var crawl = new InterpretationPlan.Step(2, "mcp_tool", "crawl_url", Map.of(), List.of(1), null, null);
+        var plan = new InterpretationPlan("1.0", null, null, new InterpretationPlan.Plan(List.of(search, crawl)), null, null);
+        var execution = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "web_search", true,
+            Map.of("results", List.of(Map.of("url", "https://example.test/a"))), null, null, null, 1L);
+        var review = newOrchestrator(model).reviewNativeDiscovery("Find supporting evidence.", Map.of(),
+            discoveryScope(), "model", () -> false,
+            new InterpretationPlanRuntime.StepReviewRequest(plan, search, execution, Map.of(), 1, 1));
+        assertThat(review.satisfied()).isFalse();
+        assertThat(review.metadata()).containsEntry("completionRequiresCline", true).doesNotContainKey("selectedUrls");
+        verifyNoInteractions(model);
+    }
 
-        InterpretationPlanRuntime.StepReview review = orchestrator.reviewInterpretationPlanToolResult(
-            model, "analyze market", null, () -> false,
-            new InterpretationPlanRuntime.StepReviewRequest(
-                plan, discovery, execution, Map.of(), 1, 1));
+    private static com.chatchat.common.kernel.KernelDataScope discoveryScope() {
+        return new com.chatchat.common.kernel.KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+    }
 
-        assertThat(review.satisfied()).isTrue();
-        verify(model).chat(anyString());
+    private static InterpretationPlanRuntime.StepReviewRequest discoveryRequest(InterpretationPlanRuntime.StepExecution execution) {
+        return new InterpretationPlanRuntime.StepReviewRequest(null, null, execution, Map.of(), 1, 1);
+    }
+
+    private static InterpretationPlanRuntime.StepExecution assetCandidates() {
+        return new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "asset_search", true,
+            Map.of("assets", List.of(Map.of("assetId", "a"), Map.of("assetId", "b"))),
+            null, null, null, 1L, Map.of("localFactCheckEvidenceType", "asset_discovery"));
     }
 
     @Test

@@ -93,6 +93,20 @@ class LightCodingMonitorControlTest {
     }
 
     @Test
+    void monitorBlocksRawNativeJournalsEvenForTheTaskOwner() {
+        contract();
+        @SuppressWarnings("unchecked") ObjectProvider<UserAssetService> provider=mock(ObjectProvider.class);
+        var assets=mock(UserAssetService.class);
+        when(provider.getIfAvailable()).thenReturn(assets);
+        when(assets.get(UserAssetService.Owner.of(owner),"journal")).thenReturn(new UserAssetService.File(
+            "journal","LOG","native-core-events.json","application/json","",100,"AVAILABLE","task","run",null,0));
+        var monitor=new LightCodingMonitorController(tasks,identity,null,null,mock(ObjectProvider.class),
+            mock(ObjectProvider.class),provider,coding);
+        assertThatThrownBy(()->monitor.content(request("tenant","owner"),"run","task","journal",false))
+            .isInstanceOfSatisfying(ResponseStatusException.class,error->assertThat(error.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test
     void htmlArtifactCanBePreviewedButCannotBeDownloadedFromMonitor() {
         contract();
         @SuppressWarnings("unchecked") ObjectProvider<UserAssetService> provider = mock(ObjectProvider.class);
@@ -109,5 +123,32 @@ class LightCodingMonitorControlTest {
             .isInstanceOfSatisfying(ResponseStatusException.class,
                 error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
         assertThat(monitor.content(request, "run", "task", "html", false).getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void sealedNativeCodingHtmlIsAnOwnerScopedAttachment() {
+        var contract=mock(CodingTaskContract.class);
+        when(contract.scope()).thenReturn(owner);
+        when(contract.runtimeContext()).thenReturn(Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC"));
+        when(contract.schemaVersion()).thenReturn(CodingProtocol.WORKSPACE_VERSION);
+        when(contract.metadataRefs()).thenReturn(List.of(com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.PROFILE));
+        var output=mock(CodingTaskContract.OutputContract.class);
+        when(output.resultFormat()).thenReturn(CodingTaskContract.ResultFormat.WORKSPACE_FILES);
+        when(contract.outputContract()).thenReturn(output);
+        when(tasks.contract(any(),eq("task"))).thenReturn(contract);
+        @SuppressWarnings("unchecked") ObjectProvider<UserAssetService> provider=mock(ObjectProvider.class);
+        var assets=mock(UserAssetService.class);
+        when(provider.getIfAvailable()).thenReturn(assets);
+        when(assets.get(UserAssetService.Owner.of(owner),"html")).thenReturn(new UserAssetService.File(
+            "html","ARTIFACT","index.html","text/html","",6_000_000,
+            "AVAILABLE","task","run","coding-node:v1:output/index.html",0));
+        var monitor=new LightCodingMonitorController(tasks,identity,null,null,mock(ObjectProvider.class),
+            mock(ObjectProvider.class),provider,coding);
+        var response=monitor.content(request("tenant","owner"),"run","task","html",true);
+        assertThat(response.getHeaders().getContentDisposition().getType()).isEqualTo("attachment");
+        assertThat(response.getHeaders().getContentType()).isEqualTo(org.springframework.http.MediaType.APPLICATION_OCTET_STREAM);
+        assertThatThrownBy(()->monitor.content(request("tenant","other"),"run","task","html",true))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                error->assertThat(error.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
     }
 }

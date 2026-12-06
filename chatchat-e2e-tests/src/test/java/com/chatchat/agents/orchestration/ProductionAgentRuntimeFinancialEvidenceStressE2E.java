@@ -1,14 +1,11 @@
 package com.chatchat.agents.orchestration;
 
 import com.chatchat.agents.orchestration.answer.AgentAnswerFinalizer;
-import com.chatchat.agents.orchestration.answer.AnswerDecisionEngine;
-import com.chatchat.agents.orchestration.planning.validation.AgentRuntimeGuard;
 
 import com.chatchat.agents.runtime.tool.ToolRuntimeExecution;
 import com.chatchat.agents.runtime.tool.ToolRuntimeProperties;
 import com.chatchat.agents.runtime.tool.ToolRuntimeRequest;
 import com.chatchat.agents.runtime.tool.ToolRuntimeService;
-import com.chatchat.agents.runtime.answer.DefaultAgentAnswerReviewer;
 import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.common.interaction.InteractionToolTrace;
 import com.chatchat.common.tool.ToolInput;
@@ -16,7 +13,6 @@ import com.chatchat.common.tool.ToolMetadata;
 import com.chatchat.common.tool.ToolOutput;
 import com.chatchat.common.tool.ToolParameter;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -117,10 +113,7 @@ class ProductionAgentRuntimeFinancialEvidenceStressE2E {
 
     @Test
     void concurrentExtremeEvidenceCombinationsNeverEraseUsableAnalysisOrLeakRequests() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            null,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         ExecutorService workers = Executors.newFixedThreadPool(32);
         try {
             assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
@@ -162,31 +155,8 @@ class ProductionAgentRuntimeFinancialEvidenceStressE2E {
     }
 
     @Test
-    void concurrentModelDriftIsReanalyzedFromEachRequestsCompleteEvidence() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            new DefaultAgentAnswerReviewer(new ObjectMapper()),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
-        ChatModel repairModel = new ChatModel() {
-            @Override
-            public String chat(String prompt) {
-                if (!prompt.contains("model_analysis_repair_v1")) {
-                    return "{}";
-                }
-                int markerStart = prompt.indexOf("EVIDENCE_MARKER_");
-                int markerEnd = markerStart;
-                while (markerEnd < prompt.length()
-                    && (Character.isLetterOrDigit(prompt.charAt(markerEnd))
-                        || prompt.charAt(markerEnd) == '_')) {
-                    markerEnd++;
-                }
-                String marker = markerStart < 0 ? "MISSING" : prompt.substring(markerStart, markerEnd);
-                return "{\"accepted\":false,"
-                    + "\"feedback\":\"Candidate drifted beyond executed evidence\","
-                    + "\"issues\":[\"unsupported inference\"],\"suggestions\":[],"
-                    + "\"revisedAnswer\":\"Reanalyzed directly from " + marker + "\"}";
-            }
-        };
+    void concurrentNativeResultsRetainOnlyTheirOwnEvidence() {
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         ExecutorService workers = Executors.newFixedThreadPool(32);
         try {
             assertTimeoutPreemptively(Duration.ofSeconds(30), () -> {
@@ -194,30 +164,12 @@ class ProductionAgentRuntimeFinancialEvidenceStressE2E {
                     String marker = "EVIDENCE_MARKER_" + index + "_" + UUID.randomUUID()
                         .toString().replace("-", "");
                     Map<String, Object> metadata = new ConcurrentHashMap<>();
-                    metadata.put("modelEvidenceReviewRewriteAllowed", true);
-                    metadata.put("modelAnalysisReviewContext",
-                        "Executed plan attempts (1): successful output value=" + marker);
-
-                    AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-                        repairModel,
-                        "Analyze the executed result",
-                        null,
-                        List.of(),
-                        metadata,
-                        List.of("candidate synthesis completed"),
-                        "A broad conclusion invented by the first model " + index,
-                        () -> false,
-                        "attempts_exhausted"
-                    );
-
-                    assertThat(result.answer())
-                        .contains("Reanalyzed directly from " + marker)
-                        .doesNotContain("broad conclusion invented");
-                    assertThat(result.metadata())
-                        .containsEntry("answerDecision", AnswerDecisionEngine.REVIEWER_REWRITE)
-                        .containsEntry("answerReviewAuthority", "evidence_analysis_repair")
-                        .containsEntry("modelAnalysisReviewContextApplied", true)
-                        .doesNotContainKey("modelAnalysisReviewContext");
+                    var trace = InteractionToolTrace.builder().toolName("request_evidence").success(true)
+                        .output("{\"success\":true,\"results\":[{\"marker\":\"" + marker + "\"}]}").build();
+                    var result = finalizer.finishExecution("Analyzed evidence " + marker, List.of(trace),
+                        metadata, List.of("Observed " + marker));
+                    assertThat(result.answer()).contains(marker);
+                    assertThat(result.toolTraces()).containsExactly(trace);
                     return Map.entry(marker, result.answer());
                 })).toList();
 

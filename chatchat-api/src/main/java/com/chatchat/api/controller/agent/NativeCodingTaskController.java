@@ -12,6 +12,7 @@ import java.util.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.server.ResponseStatusException;
 import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.*;
 
@@ -25,7 +26,7 @@ public final class NativeCodingTaskController {
     private final com.chatchat.api.runtime.coding.nativecline.NativeTaskCapabilities capabilities;
     private final NativeCodingTasks coding;private final CodingInvocationContext identity;
     public NativeCodingTaskController(NativeCodingTasks coding,CodingInvocationContext identity,com.chatchat.api.runtime.coding.nativecline.NativeTaskCapabilities capabilities){this.coding=coding;this.identity=identity;this.capabilities=capabilities;}
-    public record Request(String requestId,List<String> fileIds,String instruction,String modelName,List<String> artifactTypes,Map<String,Object> resultSchema,String agentId,Boolean resourceExplorationApproved,String reportMode,Map<String,Object> reportPresentation,String publishedTemplateId){}
+    public record Request(String requestId,List<String> fileIds,String instruction,String modelName,List<String> artifactTypes,Map<String,Object> resultSchema,String agentId,Boolean resourceExplorationApproved,String reportMode,Map<String,Object> reportPresentation,String publishedTemplateId,Integer maxDurationSeconds){}
     private String actor(HttpServletRequest request,String key){var value=request.getAttribute(key);if(value==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);return value.toString();}
     private KernelDataScope scope(HttpServletRequest request,String run){
         if(run==null||!run.matches("[A-Za-z0-9_-]{1,128}"))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -33,6 +34,8 @@ public final class NativeCodingTaskController {
     }
     @PostMapping public ResponseEntity<?> submit(HttpServletRequest http,@RequestBody Request request){
         if(request.requestId()==null||!request.requestId().matches("[A-Za-z0-9_-]{8,64}")||request.fileIds()!=null&&request.fileIds().size()>8)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Stable request ID and at most eight owned files required");
+        if(request.maxDurationSeconds()!=null&&(request.maxDurationSeconds()<1||request.maxDurationSeconds()>3600))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"maxDurationSeconds must be between 1 and 3600");
         String run="coding-"+UserAssetService.hash((actor(http,ApiAuthenticationFilter.CURRENT_TENANT_ID)+"\0"+actor(http,ApiAuthenticationFilter.CURRENT_USER_ID)+"\0"+request.requestId()).getBytes(StandardCharsets.UTF_8));
         var scope=scope(http,run);
         return identity.as(scope,Set.of(READ,SUBMIT),()->{
@@ -46,7 +49,7 @@ public final class NativeCodingTaskController {
                 }
             }
             if(request.reportMode()!=null){snapshot.put("reportMode",com.chatchat.common.runtime.coding.VisualReportMode.read(Map.of("reportMode",request.reportMode())));snapshot.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.read(request.reportPresentation()==null?Map.of():Map.of("reportPresentation",request.reportPresentation())));}
-            var result=coding.submit(scope,request.requestId(),request.fileIds(),request.instruction(),request.modelName(),request.artifactTypes(),request.resultSchema(),snapshot);
+            var result=coding.submit(scope,request.requestId(),request.fileIds(),request.instruction(),request.modelName(),request.artifactTypes(),request.resultSchema(),snapshot,request.maxDurationSeconds());
             return ResponseEntity.accepted().body(ApiResponse.success(result));
         });
     }
@@ -55,6 +58,16 @@ public final class NativeCodingTaskController {
     }}
     @GetMapping("/runs/{runId}/{taskId}") public ApiResponse<?> get(HttpServletRequest http,@PathVariable("runId")String run,@PathVariable("taskId")String task){var scope=scope(http,run);return identity.as(scope,Set.of(READ),()->ApiResponse.success(authorized(()->coding.get(scope,task))));}
     @GetMapping("/runs/{runId}/{taskId}/delivery") public ApiResponse<?> delivery(HttpServletRequest http,@PathVariable("runId")String run,@PathVariable("taskId")String task){var scope=scope(http,run);return identity.as(scope,Set.of(READ),()->ApiResponse.success(authorized(()->coding.delivery(scope,task))));}
+    @GetMapping("/runs/{runId}/{taskId}/delivery/{assetId}/content")
+    public ResponseEntity<StreamingResponseBody> deliveryContent(HttpServletRequest http,@PathVariable("runId")String run,
+            @PathVariable("taskId")String task,@PathVariable("assetId")String assetId){
+        var scope=scope(http,run);
+        var file=identity.as(scope,Set.of(READ),()->authorized(()->coding.deliveryAsset(scope,task,assetId)));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_OCTET_STREAM)
+            .header("X-Content-Type-Options","nosniff").contentLength(file.size())
+            .header(HttpHeaders.CONTENT_DISPOSITION,ContentDisposition.attachment().filename(file.fileName(),StandardCharsets.UTF_8).build().toString())
+            .body(out->coding.copyDeliveryAsset(scope,task,assetId,out));
+    }
     @PostMapping("/runs/{runId}/{taskId}/cancel") public ApiResponse<?> cancel(HttpServletRequest http,@PathVariable("runId")String run,@PathVariable("taskId")String task){var scope=scope(http,run);return identity.as(scope,Set.of(READ,STOP),()->ApiResponse.success(authorized(()->coding.cancel(scope,task))));}
     @PostMapping("/runs/{runId}/{taskId}/resume") public ApiResponse<?> resume(HttpServletRequest http,@PathVariable("runId")String run,@PathVariable("taskId")String task){var scope=scope(http,run);return identity.as(scope,Set.of(READ,RECOVER),()->ApiResponse.success(authorized(()->coding.resume(scope,task))));}
 }

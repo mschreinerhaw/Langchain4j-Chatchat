@@ -3,7 +3,6 @@ package com.chatchat.api.runtime.coding.cline;
 import com.chatchat.agents.model.ConfigurableChatModelFactory;
 import com.chatchat.agents.orchestration.analysis.dataset.AnalysisEvidenceCoordinator.Dataset;
 import com.chatchat.agents.orchestration.analysis.governance.AnalysisCoverageCoordinator;
-import com.chatchat.agents.orchestration.model.MeteredChatModel;
 import com.chatchat.agents.runtime.coding.CodingTaskAccess;
 import com.chatchat.agents.runtime.governance.GovernanceIsolationScope;
 import com.chatchat.api.ChatChatApplication;
@@ -31,8 +30,7 @@ public final class ClineExplorationSmokeDriver {
             String run="production-coding-smoke-"+UUID.randomUUID();
             var scope=GovernanceIsolationScope.runtime("coding-acceptance","coding-acceptance",run,run,run);
             var kernel=new KernelDataScope(scope.tenantId(),scope.userId(),scope.requestId(),scope.conversationId(),run,null,Map.of());
-            var usage=new LinkedHashMap<String,Object>();usage.put("runId",run);
-            var model=new MeteredChatModel(factory.create(resources.defaultChatModel(),Duration.ofSeconds(90),4096),usage,131072,0,0,0,0.8);
+            var model=factory.create(resources.defaultChatModel(),Duration.ofSeconds(90),4096);
             var rows=List.<Map<String,Object>>of(Map.of("measurement","1"),Map.of("measurement","4"),Map.of("measurement","9"),Map.of("measurement","11"));
             var sources=new LinkedHashMap<String,Dataset>();sources.put("authorized-source",new Dataset("authorized-source",Map.of(),rows));
             String instruction="Integration diagnostic drill. First execute exactly one Python program that checks the authorized input file "

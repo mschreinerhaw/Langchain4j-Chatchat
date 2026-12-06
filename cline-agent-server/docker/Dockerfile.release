@@ -26,12 +26,14 @@ COPY coding-agent-node/package.json /opt/runtime-os/coding-node/coding-agent-nod
 COPY coding-agent-node/src/completion-context.js coding-agent-node/src/execution-limits.js coding-agent-node/src/knowledge-tools.js coding-agent-node/src/code-repair.js coding-agent-node/src/skill-distribution.js /opt/runtime-os/coding-node/coding-agent-node/src/
 COPY coding-agent-node/skills/ /opt/runtime-os/coding-node/coding-agent-node/skills/
 COPY deploy/docker/python-runtime/requirements.lock /opt/chatchat/requirements.lock
+COPY deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
 RUN /usr/sbin/usermod --shell /bin/bash runner \
     && mkdir -p /workspace /var/lib/runtime-os/coding-node /run/runtime-os/coding-node/bridge /home/runner/.cache \
     && chown -R 10001:10001 /workspace /var/lib/runtime-os/coding-node /run/runtime-os/coding-node /home/runner/.cache \
     && node /opt/runtime-os/coding-node/service/scripts/verify-runtime.mjs /opt/runtime-os/cline/runtime \
     && node /opt/runtime-os/coding-node/service/docker/verify-native-modules.mjs /opt/runtime-os/cline/runtime \
     && python /opt/runtime-os/coding-node/service/docker/verify-python-runtime.py \
+    && python -c "import analysis_sdk; print(analysis_sdk.__version__)" \
     && python /opt/chatchat/verify-fonts.py \
     && test ! -e /poc
 RUN node --test /opt/runtime-os/coding-node/service/test/workspace-initialize.test.mjs /opt/runtime-os/coding-node/service/test/workspace-access.test.mjs

@@ -34,7 +34,7 @@ class PythonCodeReuseServiceTest {
     PythonCodeReuseService service;
     final String content="def total(): return 7\r\n";
     @BeforeEach void setup(){
-        service=new PythonCodeReuseService(scripts,versions,templates,folders,studio,mock(PythonCodeAssistantService.class),assets,inputs,checkpoints,coding,models,new CodingInvocationContext(),mock(DurableCodingTaskService.class),mock(CodingAgentSPI.class),artifacts,mock(CodingEvidenceCollector.class),json);
+        service=new PythonCodeReuseService(scripts,versions,templates,folders,studio,mock(PythonCodeAssistantService.class),assets,inputs,checkpoints,coding,models,new CodingInvocationContext(),mock(DurableCodingTaskService.class),mock(CodingAgentSPI.class),artifacts,mock(CodingEvidenceCollector.class),json,mock(AnalysisProgramLibrary.class));
         script.setId("script");script.setFileName("main.py");script.setCurrentVersion(1);script.setSourceCode(content);script.setAssetId("env");
         when(scripts.findByIdAndTenantIdAndOwnerId("script","tenant","alice")).thenReturn(Optional.of(script));
         when(scripts.findLockedByIdAndTenantIdAndOwnerId("script","tenant","alice")).thenReturn(Optional.of(script));

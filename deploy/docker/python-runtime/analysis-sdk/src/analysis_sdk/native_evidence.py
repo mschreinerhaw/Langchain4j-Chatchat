@@ -1,0 +1,71 @@
+"""Worker-only adapter for the installed Evidence SDK."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+
+from .context import AnalysisContext, _decode
+from .errors import AnalysisError
+from .evidence import Question, combine, inspect_evidence
+
+
+def summarize(report):
+    candidates = []
+    for index, entry in enumerate(report["candidateSources"]):
+        status = entry["evidenceStatus"]
+        diagnostics = entry["diagnostics"]
+        if "EVIDENCE_REFERENCE_NOT_BOUND" in diagnostics:
+            reason = "REFERENCE_REJECTED"
+        elif "SOURCE_NOT_VERIFIED" in diagnostics:
+            reason = "SOURCE_NOT_VERIFIED"
+        elif any(code.startswith("UNCHANGED_UNRESOLVED_EVIDENCE:") for code in diagnostics):
+            reason = "UNCHANGED_UNRESOLVED_EVIDENCE"
+        else:
+            reason = {"MATCH": "CONSTRAINTS_COMPATIBLE", "MISMATCH": "CANDIDATE_CONFLICT",
+                      "UNKNOWN": "DECLARATIONS_INSUFFICIENT"}[status]
+        action = {"MATCH": "VERIFY_BUSINESS_COVERAGE", "MISMATCH": "SELECT_OTHER_SOURCE",
+                  "UNKNOWN": "FIND_DECLARATION_OR_REPORT_INSUFFICIENCY"}[status]
+        if reason == "UNCHANGED_UNRESOLVED_EVIDENCE":
+            action = "CHANGE_SOURCE_OR_REPORT_INSUFFICIENCY"
+        elif reason == "REFERENCE_REJECTED":
+            action = "OMIT_UNRECOGNIZED_REFERENCE_AND_RECHECK"
+        candidates.append({"candidate": index + 1, "status": status, "evidenceId": entry["evidenceReference"],
+                           "reasonCode": reason, "sourceCompleteness": entry["sourceCompleteness"],
+                           "nullState": entry["nullState"],
+                           "verifiedConstraints": [key for key, value in entry["checks"].items() if value == "MATCH"],
+                           "unresolvedConstraints": {key: value for key, value in entry["checks"].items() if value != "MATCH"},
+                           "nextAction": action})
+    return {"schemaVersion": "analysis.evidence-tool.v1", "status": combine([c["status"] for c in candidates]),
+            "candidates": candidates}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--catalog", required=True)
+    args = parser.parse_args()
+    try:
+        raw = sys.stdin.buffer.read(131073)
+        if len(raw) > 131072:
+            return 2
+        payload = _decode(raw)
+        request = Question.model_validate(payload["request"])
+        previous = Question.model_validate(payload["previous"]) if payload.get("previous") is not None else None
+    except (KeyError, TypeError, ValueError):
+        return 2
+    try:
+        transport = Path("input/manifest.json").read_bytes()
+        if sha256(transport).hexdigest() != args.manifest_sha256:
+            return 3
+        context = AnalysisContext.from_manifest(args.catalog)
+        result = summarize(inspect_evidence(context, request, previous))
+    except (AnalysisError, OSError, ValueError):
+        return 3
+    print(json.dumps(result, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

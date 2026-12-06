@@ -32,6 +32,10 @@
       "sha256": "4c4fe321fe6e75e84b475d26e12483a83eb02ec2c145c8326d56dd8e91458ad4"
     },
     {
+      "path": "sdk/packages/core/src/extensions/tools/definitions.ts",
+      "sha256": "8214438eb85755ee40abf6e37652552728195288c770618ed10f6f3937ef519d"
+    },
+    {
       "path": "sdk/packages/core/src/runtime/orchestration/runtime-builder.ts",
       "sha256": "4bb563f046948f19769a46c7de842134c8b4f30fb48a4f04d7580c483b1ce165"
     },

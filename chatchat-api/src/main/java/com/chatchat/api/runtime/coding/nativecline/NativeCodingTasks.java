@@ -25,6 +25,10 @@ public final class NativeCodingTasks {
     private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.validation-baseline:false}")
     private boolean validationBaseline;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.generic-max-model-calls:-1}")
+    private long genericMaxModelCalls = -1;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.generic-max-model-tokens:-1}")
+    private long genericMaxModelTokens = -1;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.native-execution:true}")
     private boolean nativeExecution;
     @org.springframework.beans.factory.annotation.Autowired private NativeExecutionCatalog executionCatalog;
@@ -53,8 +57,13 @@ public final class NativeCodingTasks {
         return submit(scope,requestId,files,instruction,model,artifactTypes,schema,Map.of());
     }
     public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,Map<String,Object> schema,Map<String,Object> capabilities){
+        return submit(scope,requestId,files,instruction,model,artifactTypes,schema,capabilities,null);
+    }
+    public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,Map<String,Object> schema,Map<String,Object> capabilities,Integer maxDurationSeconds){
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
+        if(maxDurationSeconds!=null&&(maxDurationSeconds<1||maxDurationSeconds>3600))
+            throw new IllegalArgumentException("maxDurationSeconds must be between 1 and 3600");
         if(requestId==null||!requestId.matches("[A-Za-z0-9_-]{1,128}"))throw new IllegalArgumentException("Invalid Native request ID");
         if(instruction==null||instruction.isBlank())throw new IllegalArgumentException("Native task objective is required");
         if(instruction.length()>24000)throw new IllegalArgumentException("Native task objective exceeds 24000 UTF-16 code units");
@@ -77,8 +86,14 @@ public final class NativeCodingTasks {
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
-        var budget=new CodingTaskContract.Budget("native-budget:"+task, CodingTaskContract.Budget.USER_MANAGED_DEADLINE,
-            -1,-1,-1,Boolean.TRUE.equals(runtimeContext.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))?0:-1,
+        var deadline=maxDurationSeconds==null?CodingTaskContract.Budget.USER_MANAGED_DEADLINE:
+            Instant.now().plusSeconds(maxDurationSeconds).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        boolean generic="GENERIC".equals(runtimeContext.get(CodingRuntimeContext.NATIVE_TASK_KIND))
+            && !runtimeContext.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+            && !ReportPresentation.composable(runtimeContext);
+        var budget=new CodingTaskContract.Budget("native-budget:"+task, deadline,
+            generic?genericMaxModelCalls:-1,generic?genericMaxModelTokens:-1,-1,
+            Boolean.TRUE.equals(runtimeContext.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))?0:-1,
             "unlimited","USD",-1,3L*1024*1024*1024,64L*1024*1024);
         var contract=capture.capture(scope,task,original,instruction,selected,budget,Map.of("profile","artifact-integrity-v1"),deliverables,schema,runtimeContext);
         if(analysis&&basicReports!=null&&adapter.activeIdentity(scope)){
@@ -187,6 +202,28 @@ public final class NativeCodingTasks {
         });
     }
     public Map<String,Object> delivery(KernelDataScope scope,String task){return receipt(scope,task,adapter.get(scope,task));}
+    public UserAssetService.File deliveryAsset(KernelDataScope scope,String task,String assetId){
+        if(adapter.get(scope,task).status()!=CodingTaskOutcome.Status.COMPLETED)
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,"Task delivery is not complete");
+        var file=assets.get(UserAssetService.Owner.of(scope),assetId);
+        if(!task.equals(file.taskId())||!scope.runId().equals(file.runId())||!sealedArtifact(file))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"Artifact is outside this task delivery");
+        if(file.hasHtmlContent()&&!downloadableNativeHtml(tasks.contract(scope,task),file))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
+        return file;
+    }
+    public void copyDeliveryAsset(KernelDataScope scope,String task,String assetId,java.io.OutputStream output)throws java.io.IOException{
+        assets.copyTask(scope,task,assetId,output);
+    }
+    private static boolean sealedArtifact(UserAssetService.File file){
+        return file.sourceRef()!=null&&file.sourceRef().startsWith("coding-node:");
+    }
+    public static boolean downloadableNativeHtml(CodingTaskContract contract,UserAssetService.File file){
+        var context=contract.runtimeContext();
+        return "GENERIC".equals(context.get(CodingRuntimeContext.NATIVE_TASK_KIND))
+            &&!context.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+            &&!VisualReportMode.active(context)&&NativeSiloTaskService.supports(contract)&&sealedArtifact(file);
+    }
     public CodingTaskOutcome cancel(KernelDataScope scope,String task){return adapter.cancel(scope,task,"Authenticated caller cancelled Native task");}
     public CodingTaskOutcome resume(KernelDataScope scope,String task){return adapter.resume(scope,task);}
     public Optional<Map<String,Object>> snapshot(KernelDataScope scope,String requestId){

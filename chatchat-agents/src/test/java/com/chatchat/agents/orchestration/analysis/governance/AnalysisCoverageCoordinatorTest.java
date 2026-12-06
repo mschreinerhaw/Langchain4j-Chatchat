@@ -356,28 +356,23 @@ class AnalysisCoverageCoordinatorTest {
             .isInstanceOf(SecurityException.class)
             .hasMessageContaining("outside its authorized immutable inputs");
     }
-    @Test void explicitV2ModeCanThinkWithoutInitialDatasetsAndRetainItsCompletionIntent() {
+    @Test void legacyModeCannotBypassNativeCodingWhenThereAreNoInitialDatasets() {
         var evidence = mock(AnalysisEvidenceCoordinator.class);
         when(evidence.project(any(), any())).thenReturn(new AnalysisEvidenceCoordinator.Projection(List.of(), List.of()));
         var model = mock(dev.langchain4j.model.chat.ChatModel.class);
-        when(model.chat(any(dev.langchain4j.model.chat.request.ChatRequest.class))).thenReturn(
-            dev.langchain4j.model.chat.response.ChatResponse.builder().aiMessage(dev.langchain4j.data.message.AiMessage.from(
-                com.chatchat.agents.protocol.ModelProtocolJson.compact(Map.of(
-                    "schemaVersion", "model_native_analysis.v2", "decision", Map.of("action", "COMPLETE"),
-                    "output_type", "final", "content", "Working notes", "plan", validPlan(), "evidenceRequests", List.of())))).build());
         var coordinator = coordinator(evidence); var metadata = new LinkedHashMap<String,Object>();
         var base = request(metadata);
-        var result = coordinator.analyze(new AnalysisCoverageCoordinator.Request(model, "Question", base.result(),
-            Map.of("modelAnalysisProtocol", "model_native_analysis.v2"), metadata, () -> false, () -> {}, base.isolationScope(), base.summaryProtocol()));
-        assertThat(metadata).containsEntry("publicationState", "REQUESTED").containsEntry("modelAnalysisOutput", "Working notes");
-        assertThat(((Map<?,?>) metadata.get("modelDecision")).get("action")).isEqualTo("COMPLETE");
-        assertThat(result.returnedRecordCount()).isZero();
-        org.mockito.Mockito.verify(model).chat(any(dev.langchain4j.model.chat.request.ChatRequest.class));
+        assertThatThrownBy(() -> coordinator.analyze(new AnalysisCoverageCoordinator.Request(model, "Question",
+            base.result(), Map.of("modelAnalysisProtocol", "model_native_analysis.v2"), metadata, () -> false,
+            () -> {}, base.isolationScope(), base.summaryProtocol())))
+            .hasMessage("CLINE_EVIDENCE_ANALYSIS_REQUIRED");
+        assertThat(metadata).doesNotContainKeys("publicationState", "modelAnalysisOutput", "modelDecision");
+        org.mockito.Mockito.verifyNoInteractions(model);
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void nativeHarnessOwnsAnalysisWhileSourceFailuresRemainObservable() {
+    void nativeCodingOwnsAnalysisWhileSourceFailuresRemainObservable() {
         var evidence = mock(AnalysisEvidenceCoordinator.class);
         var datasets = java.util.stream.IntStream.range(0, 3).mapToObj(index ->
             new AnalysisEvidenceCoordinator.Dataset("source-" + index, Map.of(),
@@ -387,24 +382,29 @@ class AnalysisCoverageCoordinatorTest {
         var insight = mock(DeterministicInsightEngine.class);
         var protocol = mock(DataAnalysisSummaryProtocol.class);
         var model = mock(dev.langchain4j.model.chat.ChatModel.class);
-        when(model.chat(any(dev.langchain4j.model.chat.request.ChatRequest.class))).thenReturn(
-            dev.langchain4j.model.chat.response.ChatResponse.builder().aiMessage(dev.langchain4j.data.message.AiMessage.from(
-                com.chatchat.agents.protocol.ModelProtocolJson.compact(Map.of(
-                    "schemaVersion", "model_native_analysis.v2", "decision", Map.of("action", "COMPLETE"),
-                    "output_type", "final", "content", "Model-selected final analysis.", "plan", validPlan(), "evidenceRequests", List.of())))).build());
-        var coordinator = new AnalysisCoverageCoordinator(mock(AgentRunResultAdapter.class), "agentRunId", evidence,
-            AnalysisEvidenceSpillStore.disabled(),
-            new AnalysisCoverageCoordinator.Configuration(8));
+        var coding = mock(AnalysisCodingPort.class);
+        when(coding.executePrimaryAnalysis(any(), any(), any())).thenAnswer(call -> {
+            Map<String, AnalysisEvidenceCoordinator.Dataset> sources = call.getArgument(1);
+            assertThat(sources).containsOnlyKeys("source-0", "source-1", "source-2");
+            sources.put("result", new AnalysisEvidenceCoordinator.Dataset("result", Map.of(), List.of(Map.of(
+                "reportMarkdown", "Model-selected final analysis.", "analysisStatus", "PARTIAL",
+                "evidenceReferences", List.of("source-0"), "limitations", List.of("One source failed")))));
+            return Map.of("resultAvailable", true, "datasetReference", "result");
+        });
+        var coordinator = coordinator(evidence);
+        coordinator.setCodingPort(coding);
         var metadata = new LinkedHashMap<String,Object>();
         var execution = new InterpretationPlanRuntime.ExecutionResult("completed", true, false, null, null, List.of(), Map.of(), 1);
-        var result = coordinator.analyze(new AnalysisCoverageCoordinator.Request(model, "Question", execution, Map.of(), metadata,
+        var result = coordinator.analyze(new AnalysisCoverageCoordinator.Request(model, "Question", execution,
+            Map.of("taskType", "DATA_ANALYSIS"), metadata,
             () -> false, () -> {}, GovernanceIsolationScope.runtime("tenant", "user", "run", "request", "conversation"), protocol));
-        assertThat(metadata).containsEntry("modelNativeHarnessActive", true)
-            .containsEntry("modelAnalysisOutput", "Model-selected final analysis.")
-            .containsEntry("recordAnalysisFailedDatasetCount", 1);
+        assertThat(metadata).containsEntry("codingOwnedAnalysisActive", true)
+            .containsEntry("modelNativeReportDraft", "Model-selected final analysis.")
+            .containsEntry("codingOwnedAnalysisStatus", "PARTIAL");
+        assertThat((List<?>) metadata.get("recordAnalysisExcludedDatasets")).hasSize(1);
         assertThat(result.sourceContentComplete()).isFalse();
         assertThat(result.evidenceTraceComplete()).isFalse();
-        org.mockito.Mockito.verifyNoInteractions(insight, protocol);
+        org.mockito.Mockito.verifyNoInteractions(insight, protocol, model);
     }
 
     @Test
@@ -483,12 +483,6 @@ class AnalysisCoverageCoordinatorTest {
             mock(AgentRunResultAdapter.class), "agentRunId", evidence,
             AnalysisEvidenceSpillStore.disabled(),
             new AnalysisCoverageCoordinator.Configuration(8));
-    }
-
-    private static Map<String,Object> validPlan() {
-        return Map.of("version", "1.0", "intent", Map.of("type", "analysis", "goal", "Answer the question"),
-            "context", Map.of("key_facts", List.of(), "assumptions", List.of(), "missing_info", List.of(), "constraints", List.of()),
-            "plan", Map.of("steps", List.of(Map.of("id", 1, "action_type", "reasoning", "input", Map.of(), "depends_on", List.of()))));
     }
 
     @Test

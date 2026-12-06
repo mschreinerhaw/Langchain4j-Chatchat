@@ -11,8 +11,6 @@ import com.chatchat.common.tool.ToolWorkflowContract;
 import com.chatchat.common.tool.ToolWorkflowRole;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.request.ChatRequest;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -32,61 +30,34 @@ class ToolResultReviewBranchTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void successfulPublishedCapabilityNeedsNoSecondModelForEitherMetadataEnvelope(boolean nested) {
-        Map<String, Object> publication = Map.of("templateCapability", true,
-            "schemaVersion", "template-capability.v1");
+    void executionRowsAndTruncationAreNotPromotedByPublicationMetadata(boolean nested) {
+        Map<String, Object> publication = Map.of("templateCapability", true, "schemaVersion", "template-capability.v1");
         metadata("opaque_registered_tool", nested ? Map.of("mcpToolMeta", publication) : publication);
         var output = Map.of("rows", List.of(Map.of("amount", "153.17")), "possiblyTruncated", true);
-        var review = review("opaque_registered_tool", true, output);
-
-        assertThat(review.satisfied()).isTrue();
-        assertThat(review.metadata()).containsEntry("toolResultReviewModelCalls", 0)
-            .containsEntry("toolResultReviewMode", "RUNTIME_DETERMINISTIC_EXECUTION_ADMISSION")
-            .containsEntry("templateExecutionSatisfied", true)
-            .doesNotContainKeys("evidenceEvaluation", "evidenceIterationSufficient");
+        assertClineRequired(review("opaque_registered_tool", true, output));
         assertThat(output).containsEntry("possiblyTruncated", true);
-        verifyNoInteractions(model);
     }
 
     @Test
-    void publishedCapabilityFailureStillGetsRecoveryAdviceRatherThanSuccessAdmission() {
+    void failedPublishedExecutionDoesNotAcquireAnInventedParameterBinding() {
         metadata("published_tool", Map.of("mcpToolMeta", Map.of("templateCapability", true,
             "schemaVersion", "template-capability.v1")));
-        when(model.chat(anyString())).thenReturn("""
-            {"satisfied":false,"reason":"required parameter missing",
-             "missing_parameters":["account"],"retry_input_changes":{"account":"A42"}}
-            """);
-
         var review = review("published_tool", false, Map.of("error", "required parameter missing"));
-
-        assertThat(review.satisfied()).isFalse();
-        assertThat(review.metadata()).containsEntry("toolResultReviewPurpose", "EXECUTION_RECOVERY")
-            .containsEntry("toolResultReviewModelCalls", 1)
-            .containsEntry("missingParameters", List.of("account"))
-            .containsEntry("retryInputChanges", Map.of("account", "A42"));
-        verify(model, times(1)).chat(anyString());
-        verify(model, never()).chat(any(ChatRequest.class));
+        assertClineRequired(review);
+        assertThat(review.metadata()).doesNotContainKeys("missingParameters", "retryInputChanges", "parameterProtocols");
     }
 
     @Test
     void toolNameAndResultCannotImpersonatePublishedMetadata() {
-        when(model.chat(anyString())).thenReturn("{\"satisfied\":true}");
-        var review = review("tpl_name_alone", true, Map.of("templateCapability", true,
-            "schemaVersion", "template-capability.v1", "rows", List.of()));
-
-        assertModelReview(review, "EVIDENCE_ASSESSMENT");
-        verify(model, times(1)).chat(anyString());
+        assertClineRequired(review("tpl_name_alone", true, Map.of("templateCapability", true,
+            "schemaVersion", "template-capability.v1", "rows", List.of())));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "template-capability.v2"})
-    void unrecognizedPublicationContractRetainsModelReview(String schemaVersion) {
-        metadata("published_tool", Map.of("mcpToolMeta", Map.of("templateCapability", true,
-            "schemaVersion", schemaVersion)));
-        when(model.chat(anyString())).thenReturn("{\"satisfied\":true}");
-
-        assertModelReview(review("published_tool", true, Map.of("rows", List.of())), "EVIDENCE_ASSESSMENT");
-        verify(model, times(1)).chat(anyString());
+    void unrecognizedPublicationContractGrantsNoNativeApproval(String schemaVersion) {
+        metadata("published_tool", Map.of("mcpToolMeta", Map.of("templateCapability", true, "schemaVersion", schemaVersion)));
+        assertClineRequired(review("published_tool", true, Map.of("rows", List.of())));
     }
 
     @Test
@@ -97,8 +68,8 @@ class ToolResultReviewBranchTest {
         var review = review("asset_query", true, Map.of("assets",
             List.of(Map.of("assetId", "asset-a"), Map.of("assetId", "asset-b"))));
 
-        assertThat(review.metadata()).containsEntry("candidateSelectionErrorCode", "CLINE_ASSET_CONFIRMATION_UNAVAILABLE");
-        verifyNoInteractions(model);
+        assertClineRequired(review);
+        assertThat(review.metadata()).doesNotContainKey("selectedAssetIds");
     }
 
     @ParameterizedTest
@@ -116,16 +87,15 @@ class ToolResultReviewBranchTest {
         engine.setClineDiscoveryPort(port);
         var input = Map.<String,Object>of("filters", Map.of("assetType", "database", "keywords", List.of("old")));
         var step = new InterpretationPlan.Step(1, "mcp_tool", "asset_query", input, List.of(), null, null);
-        var enriched = engine.enrichPlanSearchInput(model, "Find the customer warehouse",
+        var enriched = engine.enrichPlanSearchInput("Find the customer warehouse",
             new InterpretationPlanRuntime.StepInputEnrichmentRequest(step, input, Map.of(), null), scope, "model", () -> false);
         assertThat(enriched).containsEntry("filters", Map.of("assetType", "database", "queryTerms", List.of("customer warehouse")));
         var output = Map.of("assets", List.of(Map.of("asset", Map.of("assetId", "warehouse", "name", "warehouse",
             "displayName", "Warehouse display", "environment", "TEST", "endpoint", "internal endpoint"),
             "assetType", "database", "analysisIdentity", Map.of("toolDescription", "Current warehouse",
                 "endpoint", "internal endpoint")), Map.of("assetId", "archive")));
-        var review = engine.reviewInterpretationPlanToolResult(model, "Find the customer warehouse", null, () -> false,
-            new InterpretationPlanRuntime.StepReviewRequest(null, step, execution("asset_query", true, output), Map.of(), 1, 1),
-            Map.of(), scope, "model");
+        var review = engine.reviewNativeDiscovery("Find the customer warehouse", Map.of(), scope, "model", () -> false,
+            new InterpretationPlanRuntime.StepReviewRequest(null, step, execution("asset_query", true, output), Map.of(), 1, 1));
         verify(port).propose(eq(scope), eq("model"), eq(1),
             eq(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.CONFIRM_ASSETS),
             argThat(payload -> ((List<?>) payload.get("candidates")).get(0).equals(Map.of(
@@ -146,16 +116,15 @@ class ToolResultReviewBranchTest {
         var stage = com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.CONFIRM_ASSETS;
         when(port.propose(eq(scope), eq("model"), eq(1), eq(stage), any(), any()))
             .thenReturn(Map.of("selectedAssetIds", List.of("db-149"), "selectionStatus", "MATCHED"));
-        String targetName = "LiveData\u6d4b\u8bd5\u5e93_223";
+        String targetName = "fixture-target-node";
         var candidates = java.util.stream.IntStream.range(0, 150)
             .mapToObj(i -> Map.of("assetId", "db-" + i, "name", i == 149 ? targetName : "Example " + i, "assetType", "sql_datasource")).toList();
         var output = Map.of("catalogMode", "AUTHORIZED_CATALOG", "catalogVersion", "v1",
             "catalogComplete", complete, "authorizedAssetCount", 150, "assets", candidates);
         var engine = engine();
         engine.setClineDiscoveryPort(port);
-        var review = engine.reviewInterpretationPlanToolResult(model, "Analyze InnoDB on " + targetName, null, () -> false,
-            new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("asset_query", true, output), Map.of(), 1, 1),
-            Map.of(), scope, "model");
+        var review = engine.reviewNativeDiscovery("Analyze the identified target.", Map.of(), scope, "model", () -> false,
+            new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("asset_query", true, output), Map.of(), 1, 1));
         if (complete) {
             verify(port).propose(eq(scope), eq("model"), eq(1), eq(stage),
                 argThat(input -> input.get("candidates") instanceof List<?> delivered && delivered.size() == 150
@@ -177,11 +146,8 @@ class ToolResultReviewBranchTest {
 
         var review = review("template_query", true, Map.of("templates", List.of(Map.of("templateId", "candidate"))));
 
-        assertThat(review.metadata()).containsEntry("candidateSelectionErrorCode", "TEMPLATE_SELECTION_REQUIRED")
-            .containsEntry("mcpDiscoverySucceeded", true)
-            .containsEntry("selectedTemplateIds", List.of())
-            .containsEntry("toolResultReviewModelCalls", 0);
-        verifyNoInteractions(model);
+        assertClineRequired(review);
+        assertThat(review.metadata()).doesNotContainKey("selectedTemplateIds");
     }
 
     @Test
@@ -194,13 +160,12 @@ class ToolResultReviewBranchTest {
         var templates = List.of(
             Map.of("templateId", "assets", "parameterSchema", Map.of("type", "object")),
             Map.of("templateId", "trades", "parameterSchema", Map.of("type", "object")));
-        var governed = Map.of("templates", templates);
+        var governed = Map.of("templates", templates, "publicationScope", Map.of("completeSupply", true));
         var review = review("template_query", true, Map.of(
             "schemaVersion", com.chatchat.common.mcp.runtime.McpAnalysisPayload.SCHEMA_VERSION,
             "data", governed, "rawData", Map.of("templates", List.of(Map.of("templateId", "transport-only")))));
 
-        assertThat(review.metadata()).containsEntry("toolResultReviewMode", "RUNTIME_PUBLISHED_TEMPLATE_ADMISSION")
-            .containsEntry("candidateDecisionOwner", "PUBLISHER")
+        assertThat(review.metadata()).containsEntry("candidateDecisionOwner", "PUBLISHER")
             .containsEntry("selectedTemplateIds", List.of("assets", "trades"))
             .doesNotContainKeys("modelSelectedTemplateIds", "parameterProtocols");
         var projected = new com.chatchat.agents.runtime.plan.selection.EvidenceBasedTemplateCandidateEvaluator()
@@ -214,7 +179,7 @@ class ToolResultReviewBranchTest {
     }
 
     @Test
-    void fixedPublicationAdmitsEveryRequiredIdentityAndKeepsOptionalOutOfInitialBatch() {
+    void fixedPublicationKeepsTheAuthorizedCatalogAndItsSupplyCounts() {
         metadata("template_query", Map.of(ToolWorkflowContract.METADATA_KEY,
             ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "fixture", "template_query.v1"),
             com.chatchat.common.mcp.capability.McpTemplateSelectionScope.METADATA_KEY,
@@ -223,13 +188,12 @@ class ToolResultReviewBranchTest {
             Map.of("templateId", "template-" + i, "supplyMode", i < 20 ? "REQUIRED" : "OPTIONAL")).toList();
         var output = Map.of("templates", templates, "publicationScope", Map.of("completeSupply", true),
             "dataSupply", Map.of("requiredTemplateCount", 20));
-        var review = engine().reviewInterpretationPlanToolResult(model, "Analyze", null, () -> false,
+        var review = engine().reviewNativeDiscovery("Analyze", Map.of(), testScope(), null, () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query", true, output),
-                Map.of(), 1, 1), Map.of(), null, null);
-        assertThat(review.metadata().get("selectedTemplateIds")).isEqualTo(
-            java.util.stream.IntStream.range(0, 20).mapToObj(i -> "template-" + i).toList());
-        assertThat(review.metadata().get("publishedOptionalTemplateIds")).isEqualTo(
-            java.util.stream.IntStream.range(20, 30).mapToObj(i -> "template-" + i).toList());
+                Map.of(), 1, 1));
+        assertThat(review.metadata()).containsEntry("selectedTemplateIds",
+            templates.stream().map(value -> value.get("templateId")).toList())
+            .containsEntry("publishedSupplyCounts", Map.of("requiredTemplateCount", 20));
     }
 
     @Test
@@ -238,11 +202,10 @@ class ToolResultReviewBranchTest {
             ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "fixture", "template_query.v1"),
             com.chatchat.common.mcp.capability.McpTemplateSelectionScope.METADATA_KEY,
             com.chatchat.common.mcp.capability.McpTemplateSelectionScope.fixedBinding("api_service").toMetadata()));
-        var output = Map.of("data", Map.of("hasMore", true,
-            "templates", List.of(Map.of("templateId", "orders"))));
-        var review = engine().reviewInterpretationPlanToolResult(model, "Show orders", null, () -> false,
+        var output = Map.of("hasMore", true, "templates", List.of(Map.of("templateId", "orders")));
+        var review = engine().reviewNativeDiscovery("Show orders", Map.of(), testScope(), null, () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query", true, output),
-                Map.of(), 1, 1), Map.of(), null, null);
+                Map.of(), 1, 1));
         assertThat(review.metadata()).containsEntry("candidateSelectionErrorCode", "INCOMPLETE_TEMPLATE_PUBLICATION")
             .containsEntry("selectedTemplateIds", List.of());
         verifyNoInteractions(model);
@@ -263,33 +226,17 @@ class ToolResultReviewBranchTest {
         var schema = hasRequiredParameter
             ? Map.of("type", "object", "properties", Map.of("period", Map.of("type", "string")), "required", List.of("period"))
             : Map.of("type", "object", "properties", Map.of());
-        var protocol = Map.<String, Object>of("template_id", "innodb", "protocol_version", "template_parameter_protocol_v2",
-            "arguments", Map.of("period", Map.of("value", "2026-11", "source", "user_query",
-                "evidence", Map.of("quote", "2026-11"))), "unresolved_parameters", List.of());
-        if (hasRequiredParameter) {
-            when(parameters.propose(eq(scope), eq("model"), eq(1), eq("Inspect InnoDB in 2026-11"), anyList(),
-                eq(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.Selection.ALL_PUBLISHED), any()))
-                .thenReturn(List.of(protocol));
-        }
         var output = Map.of("publicationScope", Map.of("completeSupply", true),
             "templates", List.of(Map.of("templateId", "innodb", "supplyMode", "REQUIRED",
                 "parameterSchema", schema), Map.of("templateId", "buffer_pool", "supplyMode", "REQUIRED")));
-        var review = engine.reviewInterpretationPlanToolResult(model, "Inspect InnoDB in 2026-11", null, () -> false,
+        var review = engine.reviewNativeDiscovery("Inspect the supplied metrics.", Map.of("authorizationAgentId", "agent"),
+            scope, "model", () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query", true, output),
-                Map.of(), 1, 1), Map.of("authorizationAgentId", "agent"), scope, "model");
+                Map.of(), 1, 1));
         assertThat(review.metadata()).containsEntry("candidateDecisionOwner", "PUBLISHER")
-            .containsEntry("selectedTemplateIds", List.of("innodb", "buffer_pool"));
-        if (hasRequiredParameter) {
-            var reviewed = new LinkedHashMap<>(protocol);
-            reviewed.put("binding_status", "READY");
-            assertThat(review.metadata()).containsEntry("parameterProtocols", List.of(reviewed));
-            verify(parameters).propose(eq(scope), eq("model"), eq(1), eq("Inspect InnoDB in 2026-11"),
-                eq(List.of(Map.of("templateId", "innodb", "title", "", "description", "", "parameterSchema", schema))),
-                eq(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.Selection.ALL_PUBLISHED), any());
-        } else {
-            assertThat(review.metadata()).doesNotContainKey("parameterProtocols");
-            verifyNoInteractions(parameters);
-        }
+            .containsEntry("selectedTemplateIds", List.of("innodb", "buffer_pool"))
+            .doesNotContainKey("parameterProtocols");
+        verifyNoInteractions(parameters);
         verifyNoInteractions(model);
     }
 
@@ -306,14 +253,14 @@ class ToolResultReviewBranchTest {
         var templates = java.util.stream.IntStream.range(0, 30)
             .mapToObj(i -> Map.of("templateId", "template-" + i, "supplyMode", i < 20 ? "REQUIRED" : "OPTIONAL")).toList();
         var output = Map.of("templates", templates, "publicationScope", Map.of("completeSupply", true));
-        var review = engine.reviewInterpretationPlanToolResult(model, "Show orders", null, () -> false,
+        var review = engine.reviewNativeDiscovery("Show orders", Map.of("authorizationAgentId", "agent"), scope, "model", () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query", true, output),
-                Map.of(), 1, 1), Map.of("authorizationAgentId", "agent"), scope, "model");
+                Map.of(), 1, 1));
 
         assertThat(review.metadata()).containsEntry("selectedTemplateIds",
-            templates.subList(0, 20).stream().map(value -> value.get("templateId")).toList());
-        assertThat(review.metadata()).containsEntry("publishedOptionalTemplateIds",
-            templates.subList(20, 30).stream().map(value -> value.get("templateId")).toList());
+            templates.stream().map(value -> value.get("templateId")).toList())
+            .containsEntry("candidateDecisionOwner", "PUBLISHER")
+            .doesNotContainKey("parameterProtocols");
         verifyNoInteractions(parameters, model);
     }
 
@@ -324,33 +271,26 @@ class ToolResultReviewBranchTest {
             ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "fixture", "template_query.v1")));
         var parameters = mock(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.class);
         var scope = new com.chatchat.common.kernel.KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
-        var protocol = Map.<String, Object>of("protocol_version", "template_parameter_protocol_v2",
-            "template_id", authorized ? "orders" : "outside-scope", "arguments", Map.of(), "unresolved_parameters", List.of());
-        when(parameters.propose(eq(scope), eq("model"), eq(1), eq("Show orders"), any(),
-            eq(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.Selection.MATCHING_CANDIDATES),
-            any())).thenReturn(List.of(protocol));
+        when(parameters.selectTemplates(eq(scope), eq("model"), eq(1), eq("Show orders"), any(), any(), any()))
+            .thenReturn(List.of(Map.of("templateId", authorized ? "orders" : "outside-scope")));
         var engine = engine();
         engine.setClineTemplateParameterPort(parameters);
         var output = Map.of("templates", List.of(Map.of("templateId", "orders"), Map.of("templateId", "shipment")));
-        var review = engine.reviewInterpretationPlanToolResult(model, "Show orders", null, () -> false,
+        var review = engine.reviewNativeDiscovery("Show orders", Map.of(), scope, "model", () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query", true, output),
-                Map.of(), 1, 1), Map.of(), scope, "model");
+                Map.of(), 1, 1));
         if (authorized) {
-            var reviewed = new LinkedHashMap<>(protocol);
-            reviewed.put("binding_status", "READY");
             assertThat(review.metadata()).containsEntry("selectedTemplateIds", List.of("orders"))
-                .containsEntry("parameterProtocols", List.of(reviewed));
+                .containsEntry("candidateDecisionOwner", "CLINE");
         } else {
-            assertThat(review.metadata()).containsEntry("candidateSelectionErrorCode", "CLINE_TEMPLATE_PARAMETERS_UNAVAILABLE");
+            assertThat(review.metadata()).containsEntry("candidateSelectionErrorCode", "CLINE_TEMPLATE_SELECTION_UNAVAILABLE")
+                .containsEntry("selectedTemplateIds", List.of());
         }
         verifyNoInteractions(model);
     }
 
     @Test
-    void downstreamCrawlerStillReceivesModelSelectedUrls() {
-        when(model.chat(anyString())).thenReturn("""
-            {"satisfied":false,"reason":"crawl selected page", "selected_urls":["https://example.test/b"]}
-            """);
+    void downstreamCrawlerReceivesNoUnreviewedUrlSelection() {
         var discovery = new InterpretationPlan.Step(1, "mcp_tool", "web_search", Map.of(), List.of(), null, null);
         var crawler = new InterpretationPlan.Step(2, "mcp_tool", "crawl_url", Map.of(), List.of(1), null, null);
         var plan = new InterpretationPlan("1.0", null, null,
@@ -358,58 +298,51 @@ class ToolResultReviewBranchTest {
         var execution = execution("web_search", true, Map.of("results",
             List.of(Map.of("url", "https://example.test/a"), Map.of("url", "https://example.test/b"))));
 
-        var review = engine().reviewInterpretationPlanToolResult(model, "find the requested source", null, () -> false,
+        var review = engine().reviewNativeDiscovery("find the requested source", Map.of(), testScope(), "model", () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(plan, discovery, execution, Map.of(), 1, 1));
 
-        assertModelReview(review, "DOWNSTREAM_URL_SELECTION");
-        assertThat(review.satisfied()).isTrue();
-        assertThat(review.metadata()).containsEntry("selectedUrls", List.of("https://example.test/b"));
-        verify(model, times(1)).chat(anyString());
+        assertClineRequired(review);
+        assertThat(review.metadata()).doesNotContainKey("selectedUrls");
     }
 
     @Test
-    void documentEvidenceReviewRetainsReferenceSelection() {
-        when(model.chat(anyString())).thenReturn("""
-            {"satisfied":true,"useful_refs":["doc://useful"],"rejected_refs":["doc://irrelevant"]}
-            """);
-
-        var review = review("document_search", true, Map.of("chunks",
-            List.of(Map.of("reference", "doc://useful"), Map.of("reference", "doc://irrelevant"))));
-
-        assertModelReview(review, "DOCUMENT_EVIDENCE_SELECTION");
-        assertThat(review.metadata()).containsEntry("usefulEvidenceRefs", List.of("doc://useful"))
-            .containsEntry("rejectedEvidenceRefs", List.of("doc://irrelevant"));
-        verify(model, times(1)).chat(anyString());
+    void documentEvidenceRetainsItsReferencesWithoutInventingASelection() {
+        var output = Map.of("chunks",
+            List.of(Map.of("reference", "doc://useful"), Map.of("reference", "doc://irrelevant")));
+        assertClineRequired(review("document_search", true, output));
+        assertThat(output.get("chunks")).hasSize(2);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"not a JSON response", "{\"error\":\"provider unavailable\"}"})
-    void unavailableReviewStillRecordsTheActualModelCall(String response) {
+    void unavailableNativeReviewDoesNotFallBackToLegacyModel(String response) {
         when(model.chat(anyString())).thenReturn(response);
 
         var review = review("ordinary_tool", true, Map.of("value", 7));
 
-        assertModelReview(review, "EVIDENCE_ASSESSMENT");
-        assertThat(review.satisfied()).isTrue();
-        assertThat(review.metadata()).containsEntry("toolResultReviewUnavailable", true);
-        verify(model, times(1)).chat(anyString());
+        assertClineRequired(review);
+        assertThat(review.metadata()).doesNotContainKey("toolResultReviewModelCalls");
     }
 
     @Test
     void cancellationStillPrecedesPublishedExecutionAdmission() {
-        metadata("published_tool", Map.of("templateCapability", true, "schemaVersion", "template-capability.v1"));
-        var execution = execution("published_tool", true, Map.of("value", 7));
-
-        assertThatThrownBy(() -> engine().reviewInterpretationPlanToolResult(model, "question", null, () -> true,
+        metadata("template_query", Map.of(ToolWorkflowContract.METADATA_KEY,
+            ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "fixture", "template_query.v1"),
+            com.chatchat.common.mcp.capability.McpTemplateSelectionScope.METADATA_KEY,
+            com.chatchat.common.mcp.capability.McpTemplateSelectionScope.fixedBinding("api_service").toMetadata()));
+        var execution = execution("template_query", true, Map.of("publicationScope", Map.of("completeSupply", true),
+            "templates", List.of(Map.of("templateId", "authorized"))));
+        assertThatThrownBy(() -> engine().reviewNativeDiscovery("question", Map.of(), testScope(), "model", () -> true,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution, Map.of(), 1, 1)))
             .isInstanceOf(java.util.concurrent.CancellationException.class);
         verifyNoInteractions(model);
     }
 
-    private void assertModelReview(InterpretationPlanRuntime.StepReview review, String purpose) {
-        assertThat(review.metadata()).containsEntry("toolResultReviewMode", "MODEL_TOOL_RESULT_REVIEW")
-            .containsEntry("toolResultReviewPurpose", purpose).containsEntry("toolResultReviewModelCalls", 1)
-            .containsKeys("toolResultReviewModelDurationMs", "toolResultReviewTotalDurationMs");
+    private void assertClineRequired(InterpretationPlanRuntime.StepReview review) {
+        assertThat(review.satisfied()).isFalse();
+        assertThat(review.metadata()).containsEntry("completionRequiresCline", true)
+            .containsEntry("toolResultReviewUnavailable", true);
+        verifyNoInteractions(model);
     }
 
     private void metadata(String name, Map<String, Object> values) {
@@ -417,13 +350,23 @@ class ToolResultReviewBranchTest {
     }
 
     private InterpretationPlanRuntime.StepExecution execution(String name, boolean success, Object output) {
+        var role = ToolWorkflowContract.resolveRole(name, registry.getToolMetadata(name));
+        Map<String, Object> facts = switch (role) {
+            case ASSET_DISCOVERY -> Map.of("localFactCheckEvidenceType", "asset_discovery");
+            case TEMPLATE_DISCOVERY -> Map.of("localFactCheckEvidenceType", "template_discovery");
+            default -> Map.of();
+        };
         return new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", name, success,
-            output, null, null, null, 1L);
+            output, null, null, null, 1L, facts);
     }
 
     private InterpretationPlanRuntime.StepReview review(String name, boolean success, Object output) {
-        return engine().reviewInterpretationPlanToolResult(model, "question", null, () -> false,
+        return engine().reviewNativeDiscovery("question", Map.of(), testScope(), "model", () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution(name, success, output), Map.of(), 1, 1));
+    }
+
+    private com.chatchat.common.kernel.KernelDataScope testScope() {
+        return new com.chatchat.common.kernel.KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
     }
 
     private AgentOrchestrationEngine engine() {

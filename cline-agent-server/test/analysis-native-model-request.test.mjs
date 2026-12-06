@@ -115,10 +115,11 @@ test('pinned Cline runtime sends first-use governed results across HTTP and rest
  const governed=JSON.stringify(calls.get('/analysis')[1]);
  const ordinary=JSON.stringify(calls.get('/coding')[1]);
  assert.doesNotMatch(governed,/PRIVATE_ROW_BODY_/);
- assert.match(governed,/REFERENCE_ONLY/);
+ assert.match(governed,/BOUNDED_DIAGNOSTICS/);
+ assert.doesNotMatch(governed,/\.runtime-tool-results/);
  assert.match(governed,/CODE_REPAIR_READY/);
  assert.match(ordinary,/PRIVATE_ROW_BODY_/);
- assert.doesNotMatch(ordinary,/REFERENCE_ONLY/);
+ assert.doesNotMatch(ordinary,/BOUNDED_DIAGNOSTICS/);
  const mixed=await agent('mixed',createAnalysisToolHooks(analysisRoot,manifest),[['read_files']],undefined,{
   read_files:{files:[{path:'input/data/0/source.jsonl'},{path:manifest,start_line:1,end_line:1}]},
  }).run('Read the authorized lines');
@@ -126,13 +127,14 @@ test('pinned Cline runtime sends first-use governed results across HTTP and rest
  assert.equal(nativeReads,2);
  const mixedRequest=JSON.stringify(calls.get('/mixed')[1]);
  assert.match(mixedRequest,/MIXED_READ_ALLOWED/);
- assert.doesNotMatch(mixedRequest,/PRIVATE_ROW_BODY_|REFERENCE_ONLY/);
+ assert.doesNotMatch(mixedRequest,/PRIVATE_ROW_BODY_|BOUNDED_DIAGNOSTICS/);
  assert.equal(await readFile(join(analysisRoot,'input/data/0/source.jsonl'),'utf8'),raw);
  for(const tool of toolNames)assert.match(governed,new RegExp('analysis-'+tool));
  const ref=analysis.messages.flatMap(msg=>msg.content)
   .find(part=>part.output?.tool==='run_commands')?.output.evidence;
- assert.ok(ref?.path);
- assert.equal(JSON.parse(await readFile(join(analysisRoot,ref.path),'utf8')),raw);
+ assert.ok(ref?.sha256);
+ assert.equal(ref.path,undefined);
+ assert.equal(JSON.parse(await readFile(join(analysisRoot,'.runtime-tool-results',ref.sha256+'.json'),'utf8')),raw);
  const history=join(root,'analysis-history.json');
  const persisted=JSON.stringify(analysis.messages);
  await writeFile(history,persisted,{mode:0o600});

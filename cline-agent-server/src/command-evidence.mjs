@@ -27,8 +27,8 @@ export function commandEvidence(session,event,emit){
    sourceSemantics:'Workspace files at process-start observation; not a claim that every module was loaded',source:'HOST_CHILD_PROCESS_OBSERVATION'};
   session.processRecords.set(event.recordId,record);persistRecord(dir,record);
   function walk(path){
-   if(count>=512||total>=16*1024*1024){truncated=true;return;}
    for(const entry of readdirSync(path,{withFileTypes:true})){
+    if(count>=512||total>=16*1024*1024){truncated=true;return;}
     const file=join(path,entry.name),name=relative(session.workspace,file);
     if(entry.isSymbolicLink()||['input','.git','node_modules','__pycache__','.venv','venv'].includes(entry.name))continue;
     if(entry.isDirectory())walk(file);

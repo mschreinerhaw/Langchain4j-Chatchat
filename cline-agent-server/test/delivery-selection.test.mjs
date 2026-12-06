@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,rename,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,rename,rm,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {buildDeliveryManifest,discoverAnalysisDelivery,discoverContractDelivery,readDeliverySelection} from '../src/delivery-manifest.mjs';
-import {compactPlanningReadHistory,isNativeAnalysis,matchesPlanningSubmission,restrictPlanningModelTools,signContract,verifyContract} from '../src/task-contract.mjs';
+import {buildDeliveryManifest,discoverAnalysisDelivery,discoverContractDelivery,readDeliverySelection,selectContractPaths} from '../src/delivery-manifest.mjs';
+import {compactPlanningReadHistory,isNativeAnalysis,matchesPlanningSubmission,nativeWorkerAnalysisProfile,restrictPlanningModelTools,signContract,verifyContract} from '../src/task-contract.mjs';
 
 test('planning compacts earlier frozen reads while preserving the draft and current repair context',()=>{
  const path='/workspace/input/data/0/planning-context.json';
@@ -117,12 +117,11 @@ test('unsafe, absent, duplicate and oversized delivery declarations fail closed'
   await assert.rejects(readDeliverySelection(root),/512 KiB/);
  }finally{await rm(root,{recursive:true,force:true});}
 });
-test('signed analysis layouts inventory independently named reports and JSON without trusting a selection file',async()=>{
+test('signed analysis layouts still inventory independently named reports and JSON when selection is absent',async()=>{
  const root=await mkdtemp(join(tmpdir(),'cline-analysis-delivery-'));
  try{
   await mkdir(join(root,'output/report/details'),{recursive:true});
   await mkdir(join(root,'output/result'),{recursive:true});
-  await writeFile(join(root,'delivery_manifest.json'),'invalid model declaration');
   await writeFile(join(root,'output/draft.py'),'diagnostic only');
   await writeFile(join(root,'output/report/details/measurements.md'),'# Real report');
   await writeFile(join(root,'output/result/observations.json'),'{"observations":[]}');
@@ -151,6 +150,52 @@ test('signed analysis layouts inventory independently named reports and JSON wit
  }finally{await rm(root,{recursive:true,force:true});}
 });
 
+test('explicit signed-layout selection excludes unselected diagnostics and enforces directory, type and linkage',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'cline-selected-analysis-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ await mkdir(join(root,'output/report'),{recursive:true});
+ await mkdir(join(root,'output/result'),{recursive:true});
+ await writeFile(join(root,'output/report/findings.md'),'# Findings');
+ await writeFile(join(root,'output/result/observations.json'),'{}');
+ await writeFile(join(root,'output/result/diagnostics.log'),'keep as a work note');
+ const selected=[{path:'output/report/findings.md',type:'REPORT'},{path:'output/result/observations.json',type:'RESULT'}];
+ async function declare(artifacts){
+  await writeFile(join(root,'delivery_manifest.json'),JSON.stringify({schemaVersion:'coding_node_delivery_selection.v1',artifacts}));
+ }
+ await declare(selected);
+ assert.deepEqual(await discoverAnalysisDelivery(root,'plain'),selected);
+ assert.equal(await readFile(join(root,'output/result/diagnostics.log'),'utf8'),'keep as a work note');
+ await declare([...selected,{path:'output/result/diagnostics.log',type:'AUXILIARY'}]);
+ await assert.rejects(discoverAnalysisDelivery(root,'plain'),/Unsupported file format/);
+ await declare([{...selected[0],type:'RESULT'},selected[1]]);
+ await assert.rejects(discoverAnalysisDelivery(root,'plain'),/signed type/);
+ await declare([{path:'work/findings.md',type:'REPORT'},selected[1]]);
+ await assert.rejects(discoverAnalysisDelivery(root,'plain'),/outside the signed delivery directories/);
+ await declare(selected.slice(0,1));
+ await assert.rejects(discoverAnalysisDelivery(root,'plain'),{code:'ARTIFACT_REQUIRED'});
+ await writeFile(join(root,'delivery_manifest.json'),'invalid selection');
+ await assert.rejects(discoverAnalysisDelivery(root,'plain'),error=>typeof error.selectionSha256==='string');
+});
+
+test('candidate directory selection uses signed formats and cannot relax publication rules',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'cline-prepare-selection-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ await mkdir(join(root,'output/result'),{recursive:true});
+ await writeFile(join(root,'output/result/value.json'),'{}');
+ await writeFile(join(root,'output/result/notes.txt'),'unselected work note');
+ const rule={directory:'output/result',type:'RESULT',formats:['json'],minCount:1,maxCount:1,htmlCompanions:{}};
+ const expected=[{path:'output/result/value.json',type:'RESULT'}];
+ assert.deepEqual(await selectContractPaths(root,[rule],['output/result']),expected);
+ await assert.rejects(selectContractPaths(root,[rule],['output/result/notes.txt']),/Unsupported file format/);
+ await assert.rejects(selectContractPaths(root,[rule],['output/result/absent.json']),{code:'ENOENT'});
+ const proposal=await selectContractPaths(root,[{...rule,formats:['txt']}],['output/result']);
+ await writeFile(join(root,'delivery_manifest.json'),JSON.stringify({
+  schemaVersion:'coding_node_delivery_selection.v1',artifacts:proposal
+ }));
+ await assert.rejects(discoverContractDelivery(root,[rule]),/Unsupported file format/);
+ assert.equal(await readFile(join(root,'output/result/notes.txt'),'utf8'),'unselected work note');
+});
+
 test('a signed delivery catalog permits alternate formats, extra artifact types and arbitrary file names',async()=>{
  const root=await mkdtemp(join(tmpdir(),'cline-contract-delivery-'));
  const definitions=[
@@ -164,7 +209,6 @@ test('a signed delivery catalog permits alternate formats, extra artifact types 
   await writeFile(join(root,'output/summary/chart.svg'),'<svg/>');
   await writeFile(join(root,'output/exchange/sample.json'),'[{"reading":1}]');
   await writeFile(join(root,'output/checks/validation.txt'),'verified');
-  await writeFile(join(root,'delivery_manifest.json'),'untrusted and intentionally invalid');
   assert.deepEqual(await discoverContractDelivery(root,definitions),[
    {path:'output/checks/validation.txt',type:'TEST'},
    {path:'output/exchange/sample.json',type:'RESULT'},
@@ -192,6 +236,11 @@ test('signed analysis kind controls admission even without a metadata path',()=>
  const metadata={analysisMetadataPath:'input/data/0/data-supply-manifest.json'};
  const generic={...grant,...metadata,nativeTaskKind:'GENERIC'};
  assert.equal(isNativeAnalysis(verifyContract(signContract(generic,key),key)),false);
+ assert.deepEqual(nativeWorkerAnalysisProfile(verifyContract(signContract(generic,key),key)),{...metadata,analysisStarter:false});
+ assert.deepEqual(nativeWorkerAnalysisProfile({...generic,nodeArtifactContract:'asset-selection.v1'}),{...metadata,analysisStarter:false});
+ assert.deepEqual(nativeWorkerAnalysisProfile({...analysis,...metadata}),{...metadata,analysisStarter:true});
+ assert.deepEqual(nativeWorkerAnalysisProfile({...grant,...metadata}),{...metadata,analysisStarter:true});
+ assert.deepEqual(nativeWorkerAnalysisProfile({...grant,nativeTaskKind:'GENERIC'}),{});
  assert.equal(verifyContract(signContract(generic,key),key).composableReport,undefined);
  assert.equal(verifyContract(signContract({...generic,composableReport:true},key),key).composableReport,true);
  assert.throws(()=>verifyContract(signContract({...generic,composableReport:true,s3:undefined},key),key),/Invalid or expired/);

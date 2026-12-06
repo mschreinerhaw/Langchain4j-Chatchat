@@ -1,6 +1,8 @@
 import http from 'node:http';
 import {matchesCompletedTurn} from './turn-continuation.mjs';
-import {spawnSync} from 'node:child_process';
+import {execFile,spawn,spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 import {readFileSync,writeFileSync,mkdirSync,existsSync,readdirSync,realpathSync,openSync,readSync,closeSync,chownSync,chmodSync,lstatSync,renameSync,fsyncSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {randomUUID,createHash,timingSafeEqual} from 'node:crypto';
@@ -14,17 +16,39 @@ import {nativeModelSettings} from './native-model-settings.mjs';
 import {forkNativeWorker} from './native-process.mjs';
 import {buildDeliveryManifest,writeDeliveryManifest,readDeliverySelection,discoverContractDelivery,deliveryRulesFor} from './delivery-manifest.mjs';
 import {commandEvidence,executionRecords,executionContent} from './command-evidence.mjs';
+import {nativeRecoveryTaskId,relocateCodingHistory} from './native-coding-recovery.mjs';
+import {discoverCodingDelivery} from './coding-delivery.mjs';
+import {evidenceServerName,evidenceToolName,startEvidenceMcp} from './analysis-evidence-mcp.mjs';
+import {validateBoundDelivery} from './analysis-bound-results.mjs';
 
 const config=JSON.parse(readFileSync(process.env.CLINE_SERVER_CONFIG,'utf8'));
 if(config.coreUid!==undefined&&(!Number.isSafeInteger(config.coreUid)||config.coreUid<1000||config.coreGid!==config.coreUid||process.getuid?.()!==0))throw Error('Explicit non-root Core identity requires a trusted Host supervisor');
 const modelSettings=nativeModelSettings(config);
 for(const k of ['sourceRoot','distDir','stateDir','apiToken','model','baseUrl','apiKey','workspaces'])if(!config[k])throw Error('Missing config '+k);
 const runtimeAssets=validateRuntime(config.distDir);
+const execFileAsync=promisify(execFile);
+const starterScript=fileURLToPath(new URL('../../coding-agent-node/skills/analysis-framework/scripts/initialize.py',import.meta.url));
+const analysisStarterEnabled=process.env.CLINE_ANALYSIS_FRAMEWORK==='1'&&config.analysisMetadataPath&&config.analysisStarter!==false;
+const frameworkEnv={PATH:'/usr/local/bin:/usr/bin:/bin',LANG:'C.UTF-8',OPENBLAS_NUM_THREADS:'1',
+ OMP_NUM_THREADS:'1',POLARS_MAX_THREADS:'2',RAYON_NUM_THREADS:'2',KEDRO_DISABLE_TELEMETRY:'1',
+ QUARTO_DENO_NO_UPDATE_CHECK:'1'};
+async function initializeAnalysisWorkspace(s,args){
+ const command=execFileAsync('/usr/local/bin/python3',['-I','-B',starterScript,...args],{
+  cwd:s.workspace,uid:config.coreUid,gid:config.coreGid,timeout:20000,maxBuffer:64*1024,killSignal:'SIGKILL',
+  env:{...frameworkEnv,HOME:s.workspace},
+ });
+ s.frameworkPid=command.child.pid;
+ try{return JSON.parse((await command).stdout.trim().split('\n').at(-1));}
+ finally{s.frameworkPid=null;}
+}
 const native=loadNative(resolve(config.sourceRoot),resolve(config.distDir)),sessions=new Map(),permissions=new Map();
 const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const redact=x=>JSON.parse(JSON.stringify(x??null,(_k,v)=>{
  if(v instanceof Error)return {name:v.name,message:v.message,stack:v.stack};
- if(typeof v==='string')for(const secret of [config.apiKey,config.apiToken])v=v.split(secret).join('[REDACTED]');
+ if(typeof v==='string'){
+  const evidenceTokens=[...sessions.values()].flatMap(s=>s.evidenceMcp?[s.evidenceMcp.settings.headers.Authorization.slice(7)]:[]);
+  for(const secret of [config.apiKey,config.apiToken,...evidenceTokens])v=v.split(secret).join('[REDACTED]');
+ }
  return v;
 }));
 mkdirSync(config.stateDir,{recursive:true,mode:0o700});
@@ -36,7 +60,7 @@ function coreTree(path,own=false){
 }
 function persist(s){
  const next=join(s.dir,'session.json.'+randomUUID()+'.next');
- writeFileSync(next,JSON.stringify({id:s.id,workspaceRef:s.workspaceRef,editTool:s.editTool,status:s.status,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,commands:s.commands,delivery:s.delivery}),{mode:0o600,flush:true});
+ writeFileSync(next,JSON.stringify({id:s.id,workspaceRef:s.workspaceRef,editTool:s.editTool,status:s.status,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,commands:s.commands,delivery:s.delivery,publishedAnalysisReceipt:s.publishedAnalysisReceipt,codingDeliveryBaseline:s.codingDeliveryBaseline,codingDeliveryInputDigests:s.codingDeliveryInputDigests,stopOrigin:s.stopOrigin}),{mode:0o600,flush:true});
  renameSync(next,join(s.dir,'session.json'));
  const dir=openSync(s.dir,'r');try{fsyncSync(dir);}finally{closeSync(dir);}
 }
@@ -62,7 +86,8 @@ for(const name of readdirSync(config.stateDir)){
  const state=JSON.parse(readFileSync(file,'utf8'));
  const s={...state,dir:join(config.stateDir,name),journal:new Journal(join(config.stateDir,name,'events.jsonl')),subscribers:new Set(),acks:new Map(),workspace:config.workspaces[state.workspaceRef]};
  sessions.set(s.id,s);
- if(!['cancelled','failed','sealed'].includes(s.status)){
+ if(!['cancelled','failed','sealed'].includes(s.status)
+     &&!(config.publishedAnalysisProgram&&s.status==='turn_completed'&&s.publishedAnalysisReceipt)){
   s.status='recoverable';s.epoch=randomUUID();persist(s);
   emit(s,'session.recovery_required',{reason:'Worker ownership lost; automatic native/remote-operation replay is disabled in POC'});
  }
@@ -100,6 +125,45 @@ function nativeEvent(s,event){
 async function startWorker(s){
  initializeWorkspace(s.workspace,{uid:config.coreUid,gid:config.coreGid});
  verifyWorkspaceAccess(s.workspace,{uid:config.coreUid,gid:config.coreGid});
+ if(s.recoveredCompletion){
+  s.nativeSessionId=s.resumeNativeTaskId;s.taskId=s.recoveredCompletion.taskId;
+  status(s,'turn_completed');
+  emit(s,'turn.completed',{reason:'completed',nativeTaskId:s.nativeSessionId,recoveredFrom:s.recoveredCompletion,deliveryValidated:false});return;
+ }
+ if(config.publishedAnalysisProgram){
+  if(config.coreUid===undefined||!config.deliveryBinding)throw Error('Published analysis requires the isolated Python Worker');
+  s.nativeSessionId=s.id;s.workerReady=true;status(s,'idle');
+  emit(s,'worker.ready',{mode:'PUBLISHED_ANALYSIS'});return;
+ }
+ if(analysisStarterEnabled&&config.coreUid!==undefined){
+  const started=performance.now();
+  try{
+   const grantPath=join(s.dir,'disclosed-skills.json');
+   const grants=existsSync(grantPath)?JSON.parse(readFileSync(grantPath,'utf8')):[];
+   const framework=grants.find(entry=>/^\.agents\/skills\/runtime-image-[a-f0-9]{12}-analysis-framework\/SKILL\.md$/.test(entry.path));
+   const folder=framework?.path.replace(/SKILL\.md$/,'context');
+   const receipt=await initializeAnalysisWorkspace(s,folder?[folder]:[]);
+   if(!['READY','EXISTING'].includes(receipt.status)||receipt.path!=='work/analysis')throw Error('Invalid analysis starter receipt');
+   if(folder){
+    const paths=['task.json','catalog.json','data_profile.json'].map(file=>folder+'/'+file);
+    const disclosure=receipt.status==='READY'?receipt.disclosed:grants.filter(file=>paths.includes(file.path));
+    const complete=disclosure?.length===paths.length&&paths.every(path=>disclosure.some(file=>file.path===path
+       && /^[a-f0-9]{64}$/.test(file.sha256)&&Number.isSafeInteger(file.size)&&file.size>0&&file.size<=4*1024*1024));
+    if(receipt.status==='READY'&&!complete)
+     throw Error('Invalid analysis context disclosure');
+    if(receipt.status==='READY'){
+     const temporary=grantPath+'.next';
+     writeFileSync(temporary,JSON.stringify([...grants,...disclosure]),{flag:'wx',mode:0o444});
+     renameSync(temporary,grantPath);
+    }
+    if(complete)s.analysisContextPaths=paths;
+   }
+   emit(s,'analysis.starter.initialized',{...receipt,runtimeTaskId:config.deliveryBinding?.taskId,
+    durationMs:Math.round(performance.now()-started)});
+  }catch(error){
+   emit(s,'analysis.starter.unavailable',{code:error.killed?'INITIALIZATION_TIMEOUT':'INITIALIZATION_FAILED'});
+  }
+ }
  s.bridge=await startHostBridge(native,s.workspace,(t,p)=>emit(s,t,p));
  if(config.coreUid!==undefined){chmodSync(s.dir,0o711);if(existsSync(join(s.dir,'cline')))coreTree(join(s.dir,'cline'));}
  const data=join(s.dir,'cline','data');mkdirSync(data,{recursive:true,mode:0o700});
@@ -111,15 +175,34 @@ async function startWorker(s){
  writeFileSync(join(data,'secrets.json'),JSON.stringify({openAiApiKey:config.apiKey}),{mode:0o600});
  if(modelSettings.providers){const settings=join(data,'settings');mkdirSync(settings,{recursive:true,mode:0o700});writeFileSync(join(settings,'providers.json'),JSON.stringify(modelSettings.providers),{mode:0o600});}
  if(modelSettings.models){const settings=join(data,'settings');mkdirSync(settings,{recursive:true,mode:0o700});writeFileSync(join(settings,'models.json'),JSON.stringify(modelSettings.models),{mode:0o600});}
- if(config.mcpServers){const settings=join(data,'settings');mkdirSync(settings,{recursive:true,mode:0o700});writeFileSync(join(settings,'cline_mcp_settings.json'),JSON.stringify({mcpServers:config.mcpServers}),{mode:0o600});}
+ const mcpServers={...config.mcpServers};
+ if(config.evidenceTool===true&&config.toolPermissions?.includes(evidenceToolName)&&!mcpServers[evidenceServerName]){
+  try{
+   s.evidenceMcp=await startEvidenceMcp(s,config,{
+    readEvents:()=>{
+     const last=BigInt(s.journal.lastEventId);
+     return s.journal.after(last>128n?String(last-128n):'0');
+    },
+    approved:callId=>[...permissions.values()].some(p=>p.sessionId===s.id&&p.taskId===s.taskId&&p.epoch===s.epoch
+     &&p.toolName===evidenceToolName&&p.toolCallId===callId&&p.decision==='approve'&&['resolving','resolved'].includes(p.state)),
+    audit:payload=>emit(s,'evidence.checked',payload),
+   });
+   mcpServers[evidenceServerName]=s.evidenceMcp.settings;
+  }catch{emit(s,'evidence.unavailable',{code:'EVIDENCE_TRANSPORT_UNAVAILABLE'});}
+ }
+ if(Object.keys(mcpServers).length){const settings=join(data,'settings');mkdirSync(settings,{recursive:true,mode:0o700});writeFileSync(join(settings,'cline_mcp_settings.json'),JSON.stringify({mcpServers}),{mode:0o600});}
  const port=await freePort();
- const pythonEnvironment=Object.fromEntries(['PYTHONDONTWRITEBYTECODE','PYTHONUNBUFFERED','MPLCONFIGDIR','MATPLOTLIBRC','TZ','LC_ALL','SHELL'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
+ const pythonEnvironment=Object.fromEntries(['PYTHONDONTWRITEBYTECODE','PYTHONUNBUFFERED','MPLCONFIGDIR','MATPLOTLIBRC','TZ','LC_ALL','SHELL',
+  'OPENBLAS_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS','POLARS_MAX_THREADS','RAYON_NUM_THREADS',
+  'KEDRO_DISABLE_TELEMETRY','QUARTO_DENO_NO_UPDATE_CHECK'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
  const env={...pythonEnvironment,PATH:process.env.PATH,LANG:'C.UTF-8',HOME:join(s.dir,'home'),CLINE_DIR:join(s.dir,'cline'),CLINE_DATA_DIR:data,
   WORKSPACE_STORAGE_DIR:join(s.dir,'workspace-storage'),INSTALL_DIR:resolve(config.distDir),
   HOST_BRIDGE_ADDRESS:`127.0.0.1:${s.bridge.port}`,PROTOBUS_ADDRESS:`127.0.0.1:${port}`,
-  CLINE_SERVER_EPOCH:s.epoch,CLINE_SERVER_OPERATION_CONTEXT:config.operationContext?'1':'0',CLINE_SERVER_EDIT_TOOL:s.editTool??'editor',CLINE_SERVER_REQUIRE_SUBMIT:config.requireSubmitAndExit?'1':'0',...(config.requireSubmitAndExit?{CLINE_SERVER_BROKER_TOKEN:config.apiKey}:{}),
+  CLINE_SERVER_EPOCH:s.epoch,CLINE_SERVER_OPERATION_CONTEXT:config.operationContext||s.evidenceMcp?'1':'0',CLINE_SERVER_EDIT_TOOL:s.editTool??'editor',CLINE_SERVER_REQUIRE_SUBMIT:config.requireSubmitAndExit?'1':'0',...(config.requireSubmitAndExit?{CLINE_SERVER_BROKER_TOKEN:config.apiKey}:{}),
   ...(config.analysisMetadataPath?{CLINE_ANALYSIS_METADATA_PATH:config.analysisMetadataPath,CLINE_ANALYSIS_WORKSPACE:s.workspace,
+   ...(config.analysisObservation?{CLINE_ANALYSIS_OBSERVATION:JSON.stringify(config.analysisObservation)}:{}),
    ...(existsSync(join(s.dir,'disclosed-skills.json'))?{CLINE_ANALYSIS_DISCLOSED_SKILLS:join(s.dir,'disclosed-skills.json')}:{})}:{}),
+  ...(deliveryRulesFor(config)?{CLINE_DELIVERY_RULES:JSON.stringify(deliveryRulesFor(config))}:{}),
   CLINE_SESSION_BACKEND_MODE:'local',DO_NOT_TRACK:'1'};
  mkdirSync(env.HOME,{recursive:true,mode:0o700});
  mkdirSync(env.WORKSPACE_STORAGE_DIR,{recursive:true,mode:0o700});
@@ -130,7 +213,7 @@ async function startWorker(s){
  const ready=new Promise((res,rej)=>{
   const timer=setTimeout(()=>rej(Error('Native startup deadline exceeded; inspect worker.log and host.unsupported')),90000);
   s.worker.once('error',e=>{clearTimeout(timer);rej(e);});
-  s.worker.once('exit',(code,signal)=>{clearTimeout(timer);if(!s.workerReady)rej(Error(`Native worker exited during startup: ${code}/${signal}`));else if(!['cancelling','cancelled','sealing','sealed'].includes(s.status))failure(s,Error(`Native worker exited: ${code}/${signal}`));});
+  s.worker.once('exit',(code,signal)=>{clearTimeout(timer);s.evidenceMcp?.close();if(!s.workerReady)rej(Error(`Native worker exited during startup: ${code}/${signal}`));else if(!['cancelling','cancelled','sealing','sealed'].includes(s.status))failure(s,Error(`Native worker exited: ${code}/${signal}`));});
   s.worker.on('message',message=>{
    if(message.kind==='host.command'&&config.observeCommands&&message.corePid===s.worker.pid){
     try{commandEvidence(s,message.event,(type,payload)=>emit(s,type,payload));}
@@ -156,8 +239,47 @@ async function startWorker(s){
  });
  await ready;
  s.taskClient=new native.proto.cline.TaskService(`127.0.0.1:${port}`,native.grpc.credentials.createInsecure());
- status(s,'idle');emit(s,'worker.ready',{native:'v4.1.28',sourceCommit:'cbc7d1419a74464c622117a740fdfe87a5e0a7b2',hostCapabilities:{workspace:true,editorUI:false,diagnostics:false,backgroundShell:true}});
+ if(s.resumeNativeTaskId){
+  const opened=await rpc(s.taskClient,'showTaskWithId',{value:s.resumeNativeTaskId});
+  if(opened.id!==s.resumeNativeTaskId)throw Error('Cline did not open the restored native history');
+  s.nativeSessionId=opened.id;
+  emit(s,'native.coding.history.opened',{nativeTaskId:opened.id});
+ }
+ status(s,'idle');emit(s,'worker.ready',{native:'v4.1.28',sourceCommit:'cbc7d1419a74464c622117a740fdfe87a5e0a7b2',
+  ...(/^sha256:[a-f0-9]{64}$/.test(config.runtimeImage)?{runtimeImage:config.runtimeImage}:{}),
+  hostCapabilities:{workspace:true,editorUI:false,diagnostics:false,backgroundShell:true}});
  emit(s,'context.configured',{model:config.model,contextWindow:config.modelOptions?.contextWindow??null,maxOutputTokens:config.modelOptions?.maxOutputTokens??null});
+}
+function runPublishedAnalysis(s){
+ const program=config.publishedAnalysisProgram;
+ const executable='/usr/local/bin/python3';
+ const args=['-I','-B',fileURLToPath(new URL('./published-analysis.py',import.meta.url)),
+  program.path,String(program.size),program.sha256,config.deliveryRules.some(rule=>rule.type==='RESULT')?'result':'report'];
+ const command={executable,args};
+ const startedAt=new Date().toISOString(),started=performance.now(),recordId=randomUUID();
+ const child=spawn(executable,args,{cwd:s.workspace,uid:config.coreUid,gid:config.coreGid,detached:true,
+  env:{PATH:'/usr/local/bin:/usr/bin:/bin',HOME:'/workspace/work',LANG:'C.UTF-8',
+   OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'1',MKL_NUM_THREADS:'1',POLARS_MAX_THREADS:'2',RAYON_NUM_THREADS:'2'},stdio:['ignore','ignore','ignore','pipe']});
+ s.worker=child;
+ emit(s,'command.started',{command,recordId,startedAt,pid:child.pid,status:'RUNNING'});
+ const data=[];let size=0;
+ const stopGroup=signal=>{if(child.pid)try{process.kill(-child.pid,signal);}catch{}};
+ const timer=setTimeout(()=>stopGroup('SIGKILL'),120000);timer.unref();
+ child.stdio[3].on('data',chunk=>{size+=chunk.length;if(size>128*1024)stopGroup('SIGKILL');else data.push(chunk);});
+ child.on('error',error=>failure(s,error));
+ child.on('close',(exitCode,signal)=>{
+  clearTimeout(timer);stopGroup('SIGKILL');
+  emit(s,'command.completed',{command,recordId,startedAt,finishedAt:new Date().toISOString(),exitCode,signal,
+   status:exitCode===0?'SUCCEEDED':'FAILED',durationMs:Math.round(performance.now()-started)});
+  if(s.status!=='running')return;
+  let receipt;
+  try{receipt=JSON.parse(Buffer.concat(data).toString('utf8'));}catch{}
+  if(exitCode!==0||size>128*1024||receipt?.schemaVersion!=='native-analysis-receipt.v1'||receipt.status!=='SUCCEEDED'){
+   const code=typeof receipt?.code==='string'&&/^[A-Z_]{1,64}$/.test(receipt.code)?receipt.code:'PROGRAM_EXECUTION_FAILED';
+   failure(s,Error(code));return;
+  }
+  s.publishedAnalysisReceipt=receipt;status(s,'turn_completed');emit(s,'turn.completed',{mode:'PUBLISHED_ANALYSIS'});
+ });
 }
 async function respond(s,p,decision,reason){
  if(p.state!=='pending'){if(p.decision===decision)return {id:p.id,state:p.state,decision};throw Object.assign(Error('Conflicting or stale permission response'),{status:409});}
@@ -176,17 +298,20 @@ function descendants(pid){
  const found=new Set([pid]);for(let n=0;n<map.length;n++){let added=false;for(const p of map)if(found.has(p.ppid)&&!found.has(p.pid)){found.add(p.pid);added=true;}if(!added)break;}
  return map.filter(p=>found.has(p.pid)&&p.state!=='Z').map(p=>p.pid);
 }
-async function cancel(s,{seal=false}={}){
+async function cancel(s,{seal=false,hostShutdown=false}={}){
+ s.stopOrigin??=seal?'seal':hostShutdown?'host-shutdown':'requested';
  status(s,seal?'sealing':'cancelling');emit(s,seal?'delivery.seal.requested':'task.cancel.requested',{});
+ const frameworkProcesses=s.frameworkPid?descendants(s.frameworkPid):[];
  for(const p of permissions.values())if(p.sessionId===s.id&&p.state==='pending'){clearTimeout(p.timer);p.state='cancelled';emit(s,'permission.resolved',{id:p.id,decision:'deny',reason:'cancelled'});}
- let pids=s.worker?.pid?descendants(s.worker.pid):[];
+ let pids=[...frameworkProcesses,...(s.worker?.pid?descendants(s.worker.pid):[])];
  if(s.taskClient&&!seal)await Promise.race([rpc(s.taskClient,'cancelTask',{}).catch(e=>emit(s,'cancel.native_error',{message:e.message})),sleep(3000)]);
- if(s.worker?.pid){pids=[...new Set([...pids,...descendants(s.worker.pid)])];try{process.kill(-s.worker.pid,'SIGTERM');}catch{}for(const pid of pids)try{process.kill(pid,'SIGTERM');}catch{}}
+ if(s.worker?.pid){pids=[...new Set([...pids,...descendants(s.worker.pid)])];try{process.kill(-s.worker.pid,'SIGTERM');}catch{}}
+ for(const pid of pids)try{process.kill(pid,'SIGTERM');}catch{}
  await sleep(750);
  for(const pid of pids)if(existsSync(`/proc/${pid}`))try{process.kill(pid,'SIGKILL');}catch{}
  await sleep(300);
  const alive=pids.filter(pid=>{try{return readFileSync(`/proc/${pid}/stat`,'utf8').split(') ')[1].split(' ')[0]!=='Z';}catch{return false;}});
- s.bridge?.close();s.taskClient?.close();s.workerReady=false;
+ s.evidenceMcp?.close();s.bridge?.close();s.taskClient?.close();s.workerReady=false;
  if(alive.length){emit(s,'task.stop_unconfirmed',{pids:alive});return;}
  status(s,seal?'sealed':'cancelled');emit(s,seal?'delivery.sealed':'task.cancelled',{localProcesses:pids,localStopConfirmed:true,externalOperations:config.mcpServers?'remote-stop-unverified':'none-configured-in-poc',...(config.mcpServers?{remoteStopConfirmed:false}:{})});
 }
@@ -201,12 +326,30 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname==='/health/ready')return send(res,200,{ready:true,runtimeAssets,scope:'Runtime assets verified; native worker readiness is per session',productionReady:false});
   if(url.pathname==='/v1/sessions'&&method==='POST'){
    const b=await body(req);if(typeof b.workspaceRef!=='string'||!Object.hasOwn(config.workspaces,b.workspaceRef))return send(res,400,{code:'UNKNOWN_WORKSPACE'});
+   if(config.codingDeliveryTypes&&(!Array.isArray(b.codingDeliveryBaseline)||!Array.isArray(b.codingDeliveryInputDigests)))
+    return send(res,409,{code:'CODING_DELIVERY_BASELINE_REQUIRED'});
    if(b.editTool&&!['editor','apply_patch'].includes(b.editTool))return send(res,400,{code:'INVALID_NATIVE_EDIT_PROFILE'});
+   const recovery=join(config.stateDir,'coding-recovery');
+   if(b.resumeNativeTaskId===undefined&&existsSync(recovery))return send(res,409,{code:'NATIVE_HISTORY_ID_REQUIRED'});
+   if(b.resumeNativeTaskId!==undefined&&(!config.deliveryBinding||config.coreUid===undefined
+     ||typeof b.resumeNativeTaskId!=='string'||!nativeRecoveryTaskId.test(b.resumeNativeTaskId)||!existsSync(recovery)))
+    return send(res,409,{code:'NATIVE_HISTORY_RECOVERY_UNAVAILABLE'});
+   const restored=b.recoveredCompletion;
+   if(restored!==undefined&&(!b.resumeNativeTaskId||!restored||Array.isArray(restored)||typeof restored!=='object'
+      ||!['taskId','sessionId','epoch'].every(k=>typeof restored[k]==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(restored[k]))
+      ||typeof restored.eventId!=='string'||!/^\d+$/.test(restored.eventId)||!/^[a-f0-9]{64}$/.test(restored.sha256??'')))
+    return send(res,409,{code:'INVALID_RECOVERED_COMPLETED_TURN'});
    if([...sessions.values()].some(s=>(s.worker?.exitCode===null&&s.status!=='cancelled')||['starting','running','awaiting_permission'].includes(s.status)))return send(res,409,{code:'POC_SINGLE_WORKER_LIMIT',message:'Cancel existing worker before allocating another; multi-tenant isolation is not claimed'});
    const id=randomUUID(),dir=join(config.stateDir,id);mkdirSync(dir,{recursive:true,mode:0o700});
+   if(b.resumeNativeTaskId){
+    const cline=join(dir,'cline');mkdirSync(cline,{mode:0o700});
+    const data=join(cline,'data');
+    renameSync(recovery,data);
+    if(!restored)await relocateCodingHistory(data,b.priorHostSessionId,b.resumeNativeTaskId);
+   }
    if(config.analysisMetadataPath&&Array.isArray(b.disclosedSkillFiles)&&b.disclosedSkillFiles.length)
     writeFileSync(join(dir,'disclosed-skills.json'),JSON.stringify(b.disclosedSkillFiles),{flag:'wx',mode:0o444});
-   const s={id,dir,workspaceRef:b.workspaceRef,editTool:b.editTool??'editor',workspace:realpathSync(config.workspaces[b.workspaceRef]),status:'starting',epoch:randomUUID(),revision:0,commands:Object.create(null),journal:new Journal(join(dir,'events.jsonl')),subscribers:new Set(),acks:new Map()};
+   const s={id,dir,workspaceRef:b.workspaceRef,editTool:b.editTool??'editor',workspace:realpathSync(config.workspaces[b.workspaceRef]),status:'starting',epoch:randomUUID(),revision:0,commands:Object.create(null),journal:new Journal(join(dir,'events.jsonl')),subscribers:new Set(),acks:new Map(),resumeNativeTaskId:b.resumeNativeTaskId,recoveredCompletion:restored,codingDeliveryBaseline:b.codingDeliveryBaseline,codingDeliveryInputDigests:b.codingDeliveryInputDigests};
    sessions.set(id,s);persist(s);emit(s,'session.created',{workspaceRef:b.workspaceRef});startWorker(s).catch(e=>failure(s,e));
    return send(res,201,{sessionId:id,status:s.status,epoch:s.epoch});
   }
@@ -217,7 +360,7 @@ const server=http.createServer(async(req,res)=>{
   if(parts[0]!=='v1'||parts[1]!=='sessions')return send(res,404,{code:'NOT_FOUND'});
   const s=sessions.get(parts[2]);if(!s)return send(res,404,{code:'NOT_FOUND'});
   if(s.persistenceFailed&&parts[3]!=='cancel')return send(res,503,{code:'SESSION_PERSISTENCE_FAILED'});
-  if(method==='GET'&&(parts.length===3||parts[3]==='status'))return send(res,200,{sessionId:s.id,status:s.status,messageReceipts:true,turnFencing:true,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,lastEventId:s.journal.lastEventId,pendingPermissions:[...permissions.values()].filter(p=>p.sessionId===s.id&&p.state==='pending').map(({timer,...p})=>redact(p))});
+  if(method==='GET'&&(parts.length===3||parts[3]==='status'))return send(res,200,{sessionId:s.id,status:s.status,messageReceipts:true,turnFencing:true,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,lastEventId:s.journal.lastEventId,publishedAnalysisReceipt:s.publishedAnalysisReceipt,codingDelivery:!!config.codingDeliveryTypes,pendingPermissions:[...permissions.values()].filter(p=>p.sessionId===s.id&&p.state==='pending').map(({timer,...p})=>redact(p))});
   if(method==='GET'&&parts[3]==='message-receipt'){
    const key=req.headers['idempotency-key'];
    if(typeof key!=='string'||!key||key.length>128)return send(res,400,{code:'IDEMPOTENCY_KEY_REQUIRED'});
@@ -236,7 +379,14 @@ const server=http.createServer(async(req,res)=>{
    return send(res,200,{events});
   }
   if(parts[3]==='diff'&&method==='GET'){
-   const r=spawnSync('git',['diff','--no-ext-diff','HEAD','--'],{cwd:s.workspace,encoding:'utf8',maxBuffer:8*1024*1024});if(r.status!==0)throw Error(r.stderr);return send(res,200,{patch:r.stdout,sha256:digest(r.stdout)});
+   if(!existsSync(join(s.workspace,'.git')))return send(res,409,{code:'DIFF_BASELINE_UNAVAILABLE'});
+   const options={cwd:s.workspace,encoding:'utf8',maxBuffer:8*1024*1024,
+    ...(config.coreUid!==undefined?{uid:config.coreUid,gid:config.coreGid}:{})};
+   const baseline=spawnSync('git',['rev-parse','--verify','HEAD^{commit}'],options);
+   if(baseline.status!==0)return send(res,409,{code:'DIFF_BASELINE_UNAVAILABLE'});
+   const r=spawnSync('git',['diff','--no-ext-diff','--no-textconv','HEAD','--'],options);
+   if(r.status!==0)throw Error(r.error?.message??r.stderr);
+   return send(res,200,{patch:r.stdout,sha256:digest(r.stdout)});
   }
   if(parts[3]==='artifacts'&&method==='GET')return send(res,200,{artifacts:s.delivery?.artifacts??[],deliveryValidated:false,acceptanceStatus:'PENDING_RUNTIME_VALIDATION'});
   if(parts[3]==='delivery-content'&&method==='POST'){
@@ -263,7 +413,16 @@ const server=http.createServer(async(req,res)=>{
    if(typeof version!=='string'||!version.match(/^[A-Za-z0-9_-]{1,96}$/))return send(res,400,{code:'INVALID_DELIVERY_VERSION'});
    if(!preview&&s.delivery&&version!==s.delivery.deliveryVersion)return send(res,409,{code:'SEAL_DELIVERY_VERSION_MISMATCH'});
    let files=b.files;
-   if(config.requireDeliverySelection===true){
+   if(config.codingDeliveryTypes){
+    try{files=await discoverCodingDelivery(s.workspace,config.codingDeliveryTypes,s.codingDeliveryBaseline,s.codingDeliveryInputDigests);}
+    catch(error){
+     const missing=error.code==='CODING_ARTIFACT_REQUIRED';
+     emit(s,'delivery.inventory.rejected',{deliveryVersion:version,reason:missing?'CODING_ARTIFACT_REQUIRED':'CODING_DELIVERY_INVENTORY_FAILED',message:redact(error.message)});
+     if(missing)return send(res,422,{code:error.code,message:redact(error.message)});
+     if(error.code)return send(res,503,{code:'CODING_DELIVERY_INVENTORY_UNAVAILABLE'});
+     return send(res,409,{code:'CODING_DELIVERY_INVENTORY_FAILED',message:redact(error.message)});
+    }
+   }else if(config.requireDeliverySelection===true){
     const rules=deliveryRulesFor(config);
     try{files=rules?await discoverContractDelivery(s.workspace,rules):await readDeliverySelection(s.workspace);}
     catch(error){emit(s,'delivery.selection.invalid',{deliveryVersion:version,message:error.message,selectionSha256:error.selectionSha256??null,source:'HOST_DELIVERY_PROTOCOL'});return send(res,422,{code:'DELIVERY_SELECTION_INVALID',message:redact(error.message),selectionSha256:error.selectionSha256??null});}
@@ -273,13 +432,28 @@ const server=http.createServer(async(req,res)=>{
    catch(error){
     if(config.requireDeliverySelection!==true||!error.deliveryContentError)throw error;
     emit(s,'delivery.selection.invalid',{deliveryVersion:version,message:error.message,source:'HOST_DELIVERY_PROTOCOL'});
-    return send(res,422,{code:'DELIVERY_CONTENT_INVALID',message:redact(error.message)});
+    return send(res,config.codingDeliveryTypes?409:422,{code:'DELIVERY_CONTENT_INVALID',message:redact(error.message)});
    }
    // This endpoint prepares an inventory only. Runtime must independently verify
    // immutable Silo versions and its current run fence before formal acceptance.
-   if(deliveryRulesFor(config)&&!preview&&s.delivery&&JSON.stringify(s.delivery.artifacts)!==JSON.stringify(manifest.artifacts))
+   if((config.codingDeliveryTypes||deliveryRulesFor(config))&&!preview&&s.delivery&&JSON.stringify(s.delivery.artifacts)!==JSON.stringify(manifest.artifacts))
     return send(res,409,{code:'DELIVERY_CONTENT_CHANGED_SINCE_PREVIEW'});
-   s.delivery=await writeDeliveryManifest(s.workspace,manifest);
+   if(config.analysisMetadataPath&&(config.evidenceTool===true||config.requireEvidenceBoundResults===true)){
+    let verification;
+    try{verification=await validateBoundDelivery(s,config,manifest.artifacts);}
+    catch{
+     emit(s,'delivery.evidence_binding.checked',{deliveryVersion:version,status:'UNAVAILABLE'});
+     return send(res,503,{code:'EVIDENCE_BOUND_VALIDATION_UNAVAILABLE'});
+    }
+    if(verification.status!=='NOT_APPLICABLE')
+     emit(s,'delivery.evidence_binding.checked',{deliveryVersion:version,...verification});
+    if(verification.status==='FAILED')
+     return send(res,422,{code:'EVIDENCE_BOUND_RESULTS_INVALID',message:verification.findings
+      .map(({metricId,code,metricIndex,field})=>(Number.isSafeInteger(metricIndex)?'metrics['+metricIndex+']'+(field?'.'+field:''):metricId)+' '+code)
+      .join(', '),findings:verification.findings,
+      selectionSha256:digest(manifest.artifacts)});
+   }
+   s.delivery=preview&&config.codingDeliveryTypes?manifest:await writeDeliveryManifest(s.workspace,manifest);
    persist(s);
    emit(s,preview?'delivery.previewed':'delivery.prepared',{artifacts:manifest.artifacts,deliveryVersion:version,acceptanceStatus:manifest.acceptanceStatus});
    return send(res,200,manifest);
@@ -303,20 +477,25 @@ const server=http.createServer(async(req,res)=>{
     const response={taskId:s.taskId,status:'accepted'};Object.defineProperty(s.commands,key,{value:{hash:digest(b),response},enumerable:true});status(s,'running');s.worker.send({kind:'question.respond',epoch:s.epoch,questionId:s.question.questionId,text:b.text});s.question=null;emit(s,'interaction.resolved',{});return send(res,202,response);
    }
    if(!s.workerReady||!['idle','turn_completed'].includes(s.status))return send(res,409,{code:'SESSION_BUSY_OR_UNAVAILABLE',status:s.status});
+   if(config.publishedAnalysisProgram&&s.status!=='idle')return send(res,409,{code:'PUBLISHED_PROGRAM_ALREADY_EXECUTED'});
    if(s.delivery){emit(s,'delivery.revision.started',{previousDeliveryVersion:s.delivery.deliveryVersion});s.delivery=null;}
    s.taskId=randomUUID();const response={taskId:s.taskId,status:'accepted'};Object.defineProperty(s.commands,key,{value:{hash:digest(b),response},enumerable:true});status(s,'running');emit(s,'task.accepted',{messageId:key});send(res,202,response);
+   if(config.publishedAnalysisProgram){runPublishedAnalysis(s);return;}
    const isNew=!s.nativeSessionId;
-   const operation=isNew?rpc(s.taskClient,'newTask',{text:b.text,images:[],files:[]}):rpc(s.taskClient,'askResponse',{responseType:'messageResponse',text:b.text,images:[],files:[]});
+   const contextPaths=s.analysisContextPaths;
+   const taskText=isNew&&contextPaths?b.text+'\n\nAuthorized dataset catalog: '+contextPaths[1]+
+    '. Optional dataset profile: '+contextPaths[2]+'.':b.text;
+   const operation=isNew?rpc(s.taskClient,'newTask',{text:taskText,images:[],files:[]}):rpc(s.taskClient,'askResponse',{responseType:'messageResponse',text:taskText,images:[],files:[]});
    operation.then(result=>{if(isNew&&!result.value)throw Error('Native newTask returned empty ID');if(result.value)s.nativeSessionId=result.value;persist(s);emit(s,'task.started',{nativeSessionId:s.nativeSessionId});}).catch(e=>failure(s,e));return;
   }
   if(parts[3]==='cancel'&&method==='POST'){
    if(['sealing','sealed'].includes(s.status))return send(res,409,{code:'DELIVERY_SEAL_ALREADY_STARTED'});
    if(s.status==='cancelled')return send(res,200,{status:'cancelled'});if(s.status==='cancelling')return send(res,202,{status:'cancelling'});
-   if(!s.worker)return send(res,409,{code:'NO_OWNED_WORKER'});send(res,202,{status:'cancelling'});cancel(s).catch(e=>failure(s,e));return;
+   if(!s.worker&&!s.recoveredCompletion)return send(res,409,{code:'NO_OWNED_WORKER'});send(res,202,{status:'cancelling'});cancel(s).catch(e=>failure(s,e));return;
   }
   send(res,404,{code:'NOT_FOUND'});
  }catch(error){if(!res.headersSent)send(res,error.status??500,{code:'REQUEST_FAILED',message:redact(error.message)});else res.end();}
 });
 server.listen(config.socketPath?{path:config.socketPath}:{port:config.port??18326,host:config.host??'127.0.0.1'},()=>console.log(JSON.stringify({event:'listening',transport:config.socketPath?'private-unix-socket':'http',port:config.port??18326,upstream:'v4.1.28',mode:'single-worker'})));
-async function shutdown(){server.close();for(const s of sessions.values())if(s.worker?.exitCode===null&&!['cancelled','sealed'].includes(s.status))await cancel(s);process.exit(0);}
+async function shutdown(){server.close();for(const s of sessions.values())if(s.worker?.exitCode===null&&!['cancelled','sealed'].includes(s.status))await cancel(s,{hostShutdown:true});process.exit(0);}
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);

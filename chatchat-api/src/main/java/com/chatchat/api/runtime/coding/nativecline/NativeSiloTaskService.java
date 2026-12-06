@@ -110,8 +110,8 @@ public final class NativeSiloTaskService {
                 ||selectedModel.chars().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException("Native model logical name must contain 1–256 UTF-16 code units and no control characters");
         if(budget==null||!workspaceOnly&&(budget.maxModelCalls()!=-1
-                &&!CodingRuntimeContext.isNativeAnalysis(capabilities)||budget.maxToolCalls()!=-1||budget.maxCodeExecutions()!=-1))
-            throw new IllegalArgumentException("Native profile requires unlimited model/tool/code execution counts");
+                &&!CodingRuntimeContext.enforcesNativeModelBudget(capabilities,budget)||budget.maxToolCalls()!=-1||budget.maxCodeExecutions()!=-1))
+            throw new IllegalArgumentException("Native profile requires supported model limits and unlimited tool/code execution counts");
         if(!workspaceReview&&(budget.maxMemoryBytes()<1||budget.maxOutputBytes()<1))
             throw new IllegalArgumentException("Native profile requires explicit memory and output resource protection");
         List<String> files=List.copyOf(originalFileIds);

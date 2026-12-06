@@ -8,7 +8,6 @@ import com.chatchat.mcpserver.api.registry.ApiServiceConfigService;
 
 import com.chatchat.agents.orchestration.AgentOrchestrator;
 import com.chatchat.agents.orchestration.answer.AgentAnswerFinalizer;
-import com.chatchat.agents.orchestration.answer.FinalSummaryWebSearchEnhancer;
 import com.chatchat.agents.orchestration.AgentPlanner;
 import com.chatchat.agents.orchestration.tool.McpAnalysisContextAdapter;
 import com.chatchat.agents.orchestration.tool.ToolObservationBuilder;
@@ -173,7 +172,7 @@ class ProductionReleaseCoverageE2E {
         List<Path> runtimeCore = List.of(
             root.resolve("chatchat-agents/src/main/java/com/chatchat/agents/runtime/tool/ToolRuntimeService.java"),
             root.resolve("chatchat-agents/src/main/java/com/chatchat/agents/orchestration/AgentPlanner.java"),
-            root.resolve("chatchat-agents/src/main/java/com/chatchat/agents/orchestration/answer/FinalSummaryWebSearchEnhancer.java"),
+            root.resolve("chatchat-agents/src/main/java/com/chatchat/agents/orchestration/answer/AgentAnswerFinalizer.java"),
             root.resolve("chatchat-api/src/main/java/com/chatchat/api/sidebar/SidebarCardService.java"),
             root.resolve("chatchat-api/src/main/java/com/chatchat/api/websocket/ChatWebSocketHandler.java")
         );

@@ -6,10 +6,13 @@ import com.chatchat.agents.runtime.stage.AgentStageReview;
 import com.chatchat.agents.runtime.stage.StageQueryProjection;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.assets.SiloCodingWorkspaceService;
+import com.chatchat.api.datascience.python.AnalysisProgramLibrary;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
+import com.chatchat.api.runtime.coding.data.CodingFieldDefinitions;
 import com.chatchat.api.runtime.coding.data.NativePublishedTemplate;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
 import com.chatchat.common.kernel.KernelDataScope;
+import com.chatchat.common.runtime.coding.CodingRuntimeContext;
 import com.chatchat.common.runtime.coding.VisualReportMode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.BufferedOutputStream;
@@ -33,6 +36,9 @@ public final class NativeAnalysisBridge {
     private static final int MAX_CITABLE_SNAPSHOT_CHARS = 8192;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.nativecline.NativeTaskCapabilities capabilities;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private NativePublishedTemplate publishedTemplates;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private AnalysisProgramLibrary programLibrary;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.coding.analysis.sdk-version:0.1.0}")
+    private String analysisSdkVersion = "0.1.0";
     private final NativeCodingTasks coding;private final UserAssetService assets;private final CodingInvocationContext identity;private final ObjectMapper json;private final CodingAnalysisProperties policy;
     public NativeAnalysisBridge(NativeCodingTasks coding,UserAssetService assets,CodingInvocationContext identity,ObjectMapper json,CodingAnalysisProperties policy){this.coding=coding;this.assets=assets;this.identity=identity;this.json=json;this.policy=policy;}
     public Optional<Map<String,Object>> snapshot(KernelDataScope scope,boolean visual){return identity.as(scope,Set.of(READ),()->coding.snapshot(scope,visual?"primary-data-analysis-visual-v1":"primary-data-analysis-v1"));}
@@ -82,8 +88,9 @@ public final class NativeAnalysisBridge {
                     raw = readJson(bytes);
                 }
                 List<Map<String, Object>> rows = null;
-                if ("SUCCEEDED".equals(response.path("status").asText()) && raw != null)
-                    rows = acquiredRows(raw, computed, ref, observed);
+                var envelope = "SUCCEEDED".equals(response.path("status").asText()) && raw != null
+                    ? templateEvidenceEnvelope(raw) : null;
+                if (envelope != null) rows = acquiredRows(envelope, computed, ref, observed);
                 boolean successful = rows != null;
                 complete &= successful;
                 available |= successful;
@@ -98,10 +105,26 @@ public final class NativeAnalysisBridge {
                 sourceContext.put("sourceSha256", response.path("sha256").asText());
                 sourceContext.put("sourceTemplateId", invocation.path("template").asText());
                 sourceContext.put("executionReceipt", receipt);
-                if (successful && raw != null) {
-                    var columns = raw.findValue("columns");
-                    if (columns != null && columns.isArray())
-                        sourceContext.put("columns", json.convertValue(columns, List.class));
+                if (successful) {
+                    var columns = envelope.at("/data/columns");
+                    if (columns.isArray()) {
+                        var declaredColumns = new ArrayList<String>();
+                        for (var column : columns) {
+                            if (declaredColumns.size() >= 256) break;
+                            if (column.isTextual() && !column.asText().isBlank() && column.asText().length() <= 256)
+                                declaredColumns.add(column.asText());
+                        }
+                        sourceContext.put("columns", List.copyOf(declaredColumns));
+                    }
+                    var columnMetadata = envelope.at("/data/columnMetadata");
+                    if ("sql_result.v1".equals(envelope.path("dataSchema").asText()) && columnMetadata.isArray())
+                        sourceContext.put("columnMetadata", json.convertValue(columnMetadata, List.class));
+                    var properties = envelope.at("/schema/definition/properties");
+                    if (properties.isObject()) {
+                        var fields = CodingFieldDefinitions.sanitize(
+                            json.convertValue(properties, Map.class));
+                        if (!fields.isEmpty()) sourceContext.put("fieldDefinitions", fields);
+                    }
                 }
                 if (!successful) {
                     sourceContext.put("recordType", "DATA_SUPPLY_STATUS");
@@ -179,10 +202,8 @@ public final class NativeAnalysisBridge {
         }
     }
 
-    private List<Map<String, Object>> acquiredRows(com.fasterxml.jackson.databind.JsonNode raw,
+    private List<Map<String, Object>> acquiredRows(com.fasterxml.jackson.databind.JsonNode envelope,
             Map<String, Object> computed, String ref, Set<String> observed) {
-        var envelope = templateEvidenceEnvelope(raw);
-        if (envelope == null) return null;
         var data = envelope.path("data");
         if ("sql_result.v1".equals(envelope.path("dataSchema").asText())) {
             var records = data.path("rows");
@@ -256,6 +277,7 @@ public final class NativeAnalysisBridge {
             var authorizedReferences=sources.values().stream().map(Dataset::reference).toList();long bytes=0,rows=0;int index=0;
             String snapshotTask=coding.taskIdentity(scope,request);
             var inventory = new ArrayList<Map<String, Object>>();
+            var programInputs = new ArrayList<NativePublishedAnalysisPrograms.Source>();
             var basicFacts = new ArrayList<Map<String, Object>>();
             var citationEvidence = new ArrayList<Map<String, String>>();
             var evidenceIndex = new ArrayList<Map<String, String>>();
@@ -334,6 +356,9 @@ public final class NativeAnalysisBridge {
                 description.put("snapshotPersistedAt",java.time.Instant.ofEpochMilli(file.createdAt()).toString());
                 description.put("sourceContext",contextFields);
                 description.put("countAssurance", expectedRows >= 0 ? "VERIFIED_TOTAL" : "OBSERVED_PAGINATION_END");
+                Map<String, Object> statisticsByField = statistics.snapshot(offset);
+                var semantics = NativeDatasetSemantics.describe(source.analysisContext(), statisticsByField, file.sha256());
+                description.put("semantics", semantics);
                 var stageReview = AgentStageReview.current();
                 if (stageReview != null && offset > 0 && complete && contextFields.containsKey("executionReceipt")
                         && contextFields.get("sourceTemplateId") instanceof String template && !template.isBlank()) {
@@ -355,7 +380,7 @@ public final class NativeAnalysisBridge {
 
                         Map.entry("path", "input/data/" + fileIndex + "/" + file.fileName()),
                         Map.entry("contextPath", "input/data/" + (fileIndex + 1) + "/" + meta.fileName())));
-                    Map<String, Object> statisticsByField = statistics.snapshot(offset);
+                    entry.put("semantics", semantics);
                     String citationContent = "";
                     if (plannedToolAnalysis && complete) {
                         var facts = new ArrayList<String>();
@@ -378,6 +403,9 @@ public final class NativeAnalysisBridge {
                         "citation", Objects.toString(entry.get("reportCitation"), ""), "path", entry.get("path").toString(),
                         "content", citationContent, "rowCount", Long.toString(offset), "inputStatus", status));
                     inventory.add(Map.copyOf(entry));
+                    programInputs.add(new NativePublishedAnalysisPrograms.Source(
+                        Objects.toString(contextFields.getOrDefault("sourceTemplateId", source.reference())),
+                        source.reference(), observedFields.stream().toList(), complete && !fieldInventoryLimited));
                     var fact=new LinkedHashMap<>(entry);
                     fact.put("basicFacts", Map.of("fields", statisticsByField,
                         "recordType",Objects.toString(contextFields.get("recordType"),""),
@@ -391,9 +419,16 @@ public final class NativeAnalysisBridge {
             String metadataPath = "input/data/" + files.size() + "/data-supply-manifest.json";
             var resultSchema=constrainReportCoverage(schema,inventory,context.metadata());
             var frozenSchema=resultSchema==null?Map.<String,Object>of():resultSchema;
+            var programs = NativePublishedAnalysisPrograms.discover(programLibrary, scope, snapshotTask,
+                Objects.toString(context.runtimeAttributes().get("authorizationAgentId"), null), context.query(), analysisSdkVersion,
+                programInputs, files.size() + 4 <= SiloCodingWorkspaceService.MAX_INPUT_FILES);
+            observer.accept(Map.of("eventKind", "ANALYSIS_PROGRAM_DISCOVERY", "nodeType", "DATA_ANALYSIS",
+                "receipt", programs.discovery()));
+            Map<String,Object> programBinding = null;
             try {
                 var inventoryDocument=json.createObjectNode();
                 inventoryDocument.put("schemaVersion","native-data-supply-inventory.v1");
+                inventoryDocument.put("schemaVersionKind", "SCHEMA");
                 if (!frozenSchema.isEmpty()) inventoryDocument.set("resultSchema",json.valueToTree(frozenSchema));
                 inventoryDocument.put("deliveredRows",rows);
                 inventoryDocument.put("deliveredSnapshotBytes",bytes);
@@ -407,6 +442,7 @@ public final class NativeAnalysisBridge {
                     inventoryDocument.set("runtimePlanCheckpoint", json.valueToTree(checkpoint));
                 }
                 inventoryDocument.set("datasets",json.valueToTree(inventory));
+                inventoryDocument.set("analysisPrograms", json.valueToTree(programs.discovery()));
                 if (directAnalysis) {
                     var catalog = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(context.metadata().get("analysisCatalog"));
                     var references = catalog.putArray("dataset_refs");
@@ -440,10 +476,25 @@ public final class NativeAnalysisBridge {
                     snapshotTask, scope.runId(), "native-supply-inventory:" + UserAssetService.hash(contents),
                     "data-supply-manifest.json", "application/json", contents);
                 files.add(manifest.id());
+                if (programs.execution() != null) {
+                    byte[] execution = json.writeValueAsBytes(programs.execution());
+                    var asset = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CODE,
+                        snapshotTask, scope.runId(), "native-published-program:" + UserAssetService.hash(execution),
+                        "published-analysis-program.json", "application/json", execution);
+                    programBinding = Map.of("path", "input/data/" + files.size() + "/" + asset.fileName(),
+                        "sha256", asset.sha256(), "size", asset.size());
+                    files.add(asset.id());
+                }
             } catch (IOException invalid) {
                 throw new IllegalStateException("Supply inventory cannot be frozen", invalid);
             }
             String instruction=objective;
+            if (programBinding == null)
+                instruction += "\nThe supplied data-supply manifest contains the authorized analysis program discovery receipt. "
+                    + "Use python -I -m analysis_sdk --profile-all for one verified catalog profile. "
+                    + "For a SELECT over supplied snapshots, run python -I -m analysis_sdk --query-request work/query.json "
+                    + "with the SQL and a tables map from SQL aliases to authorized dataset references. "
+                    + "Use the returned output references as calculation evidence and write code only for missing capabilities.";
             if (!citationEvidence.isEmpty() && !directAnalysis) {
                 instruction += "\n" + """
                     Each verified snapshot may declare reportCitation in the data-supply inventory.
@@ -461,6 +512,9 @@ public final class NativeAnalysisBridge {
                     +"Verify current facts using the supplied authorized inputs.";
             }
             if(instruction.length()>16000){byte[] data=instruction.getBytes(java.nio.charset.StandardCharsets.UTF_8);var file=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.DATASET,snapshotTask,scope.runId(),"native-original-objective:"+UserAssetService.hash(data),"original-task-objective.txt","text/plain",data);files.add(file.id());instruction="Read original-task-objective.txt from the supplied files for the full original user objective.";}
+            instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
+            instruction += "\nUse producer evidence for version and statistical scope. The catalog schemaVersion describes the catalog format. "
+                + "Distinguish current observations from cumulative counts. Report unknown when the required evidence is missing.";
             var types=directAnalysis ? List.of("REPORT") : List.of("REPORT","RESULT");
             String model=Objects.toString(context.metadata().get("modelName"),null);
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
@@ -468,6 +522,7 @@ public final class NativeAnalysisBridge {
             capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_TASK_KIND,
                 com.chatchat.common.runtime.coding.CodingRuntimeContext.DATA_ANALYSIS);
             capabilitySnapshot.put("analysisMetadataPath", metadataPath);
+            if (programBinding != null) capabilitySnapshot.put(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM, programBinding);
             if (!frozenSchema.isEmpty()) capabilitySnapshot.put("analysisSchemaInInventory",true);
             capabilitySnapshot.put("analysisReportLanguage",com.chatchat.api.runtime.coding.nativecline.NativeReportLanguage.resolve(context.query(),context.metadata(),context.runtimeAttributes()));
             if (publishedTemplates != null && context.result() != null) {
@@ -508,6 +563,9 @@ public final class NativeAnalysisBridge {
                 progress.put("nodeType","DATA_ANALYSIS");
                 observer.accept(progress);
             });
+            if ("CANCELLED".equals(result.get("status")) && Boolean.TRUE.equals(result.get("terminal"))) {
+                throw new java.util.concurrent.CancellationException("Native analysis cancelled");
+            }
             if (directAnalysis && "COMPLETED".equals(result.get("status"))
                     && result.get("results") instanceof List<?> rowsFromReport && rowsFromReport.size() == 1
                     && rowsFromReport.get(0) instanceof Map<?, ?> reportRow && !reportRow.containsKey("analysisStatus")) {

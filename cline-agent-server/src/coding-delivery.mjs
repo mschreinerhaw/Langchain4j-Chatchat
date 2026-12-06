@@ -1,0 +1,68 @@
+import {lstat,readdir} from 'node:fs/promises';
+import {extname,join,posix} from 'node:path';
+import {deliveryPath} from './delivery-manifest.mjs';
+import {snapshotArtifact} from './node-validation.mjs';
+
+const sourceExtensions=new Set('py pyi js mjs cjs jsx ts tsx java kt kts sh ps1 go rs c cc cpp h hpp cs rb php sql scala swift vue svelte css scss html r qmd ipynb toml gradle'.split(' '));
+const sourceNames=new Set(['Makefile','Dockerfile','CMakeLists.txt','package.json','pyproject.toml','pom.xml','go.mod','requirements.txt']);
+const ignored=new Set(['input','logs','evidence','downloads','node_modules','__pycache__','venv','target','dist','build','coverage','vendor','secrets','credentials','gradle','terraform.tfstate']);
+const reports=new Set(['html','htm','pdf','md','docx','qmd']);
+const results=new Set(['json','jsonl','ndjson','csv','tsv','parquet','txt','xlsx']);
+const charts=new Set(['png','jpg','jpeg','webp','svg']);
+const auxiliaries=new Set(['css','js','woff','woff2','png','jpg','jpeg','svg','webp']);
+const fileLimit=64*1024*1024,totalLimit=512*1024*1024,entryLimit=20000;
+
+function artifactType(path,types){
+ const parts=path.split('/'),name=parts.at(-1),ext=extname(name).slice(1).toLowerCase();
+ if(parts.some(part=>part.startsWith('.')||ignored.has(part.toLowerCase())
+    ||/(?:^|[._-])(?:secrets?|credentials?|private[._-]?key|api[._-]?key|passwords?|tokens?)(?:[._-]|$)/i.test(part)))return undefined;
+ if(name==='delivery_manifest.json')return undefined;
+ if(parts[0]==='output'){
+  const directory=parts[1];
+  if(directory==='result'&&results.has(ext))return 'RESULT';
+  if(directory==='report'&&reports.has(ext))return 'REPORT';
+  if(directory==='chart'&&charts.has(ext))return 'CHART';
+  if(directory==='auxiliary'&&auxiliaries.has(ext))return 'AUXILIARY';
+ }
+ if((parts.some(part=>['test','tests'].includes(part))||/(?:^test_|[._-](?:test|spec)\.)/.test(name))&&sourceExtensions.has(ext))return 'TEST';
+ if(types.has('REPORT')&&reports.has(ext)&&!/^readme\./i.test(name))return 'REPORT';
+ if(types.has('CHART')&&charts.has(ext)&&parts[0]==='output')return 'CHART';
+ if(sourceExtensions.has(ext)||sourceNames.has(name))return 'SOURCE';
+}
+
+// One bounded inventory before launch, and the same projection after native
+// completion. Core never supplies the binding, type, size or digest.
+export async function codingDeliveryInventory(workspace,requestedTypes){
+ const types=new Set(requestedTypes),inventory=[];let entries=0,bytes=0;
+ async function walk(path,depth){
+  if(depth>32)throw Error('Coding delivery directory depth exceeded');
+  for(const name of (await readdir(join(workspace,path))).sort()){
+   if(++entries>entryLimit)throw Error('Coding delivery inventory limit exceeded');
+   if(name.startsWith('.')||ignored.has(name.toLowerCase()))continue;
+   const local=posix.join(path,name);
+   try{deliveryPath(local);}catch{continue;}
+   const info=await lstat(join(workspace,local));
+   if(info.isDirectory()){await walk(local,depth+1);continue;}
+   const type=artifactType(local,types);
+   if(!types.has(type))continue;
+   if(info.isSymbolicLink()||info.isFile()&&info.nlink!==1)throw Error('Linked Coding artifact denied: '+local);
+   if(!info.isFile())continue;
+   if(inventory.length>=1000||info.size>fileLimit||bytes+info.size>totalLimit)throw Error('Coding delivery size limit exceeded');
+   const {artifact}=await snapshotArtifact(workspace,local,fileLimit,false);
+   bytes+=artifact.size;
+   if(bytes>totalLimit)throw Error('Coding delivery size limit exceeded');
+   inventory.push({...artifact,type});
+  }
+ }
+ await walk('',0);
+ return inventory.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+}
+
+export async function discoverCodingDelivery(workspace,types,baseline,inputDigests=[]){
+ const before=new Map(baseline.map(file=>[file.path,file.sha256]));
+ const inputs=new Set(inputDigests);
+ const files=(await codingDeliveryInventory(workspace,types)).filter(file=>file.size>0&&!inputs.has(file.sha256)&&before.get(file.path)!==file.sha256);
+ const missing=types.filter(type=>!files.some(file=>file.type===type));
+ if(missing.length)throw Object.assign(Error('No new or changed deliverable for: '+missing.join(', ')+'. Add the requested project file or place generated results under the matching output directory.'),{code:'CODING_ARTIFACT_REQUIRED'});
+ return files.map(({path,type})=>({path,type}));
+}

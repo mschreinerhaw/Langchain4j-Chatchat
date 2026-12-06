@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Analysis program metadata",
+  "type": "object",
+  "required": [
+    "analysisId",
+    "version",
+    "name",
+    "domain",
+    "description",
+    "inputs",
+    "sdkVersion"
+  ],
+  "properties": {
+    "analysisId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "version": {
+      "$ref": "#/$defs/version"
+    },
+    "parentVersion": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/version"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "keywords": {
+      "$ref": "#/$defs/terms"
+    },
+    "inputs": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": [
+          "dataset"
+        ],
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "requiredFields": {
+            "$ref": "#/$defs/terms"
+          }
+        }
+      }
+    },
+    "parameters": {
+      "$ref": "#/$defs/terms"
+    },
+    "outputs": {
+      "$ref": "#/$defs/terms"
+    },
+    "sdkVersion": {
+      "$ref": "#/$defs/version"
+    }
+  },
+  "$defs": {
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]{1,8}\\.[0-9]{1,8}\\.[0-9]{1,8}$"
+    },
+    "terms": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+      }
+    }
+  }
+}

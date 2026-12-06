@@ -1,0 +1,149 @@
+import {chown,lstat,mkdir,readdir,rename,rm,writeFile} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {snapshotArtifact} from './node-validation.mjs';
+import {isNativeCoding} from './task-contract.mjs';
+
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+export const nativeRecoveryTaskId=/^[a-zA-Z0-9_-]{1,128}$/;
+const fail=message=>Object.assign(Error(message),{status:409});
+const maxBytes=256*1024*1024;
+const maxEntries=20000;
+
+// Core persists the transcript path in SQLite as an absolute path. The Worker
+// creates a new host session directory even when it keeps the same Core task.
+export async function relocateCodingHistory(data,priorHostSessionId,nativeTaskId){
+ if(!uuid.test(priorHostSessionId??'')||!nativeRecoveryTaskId.test(nativeTaskId??''))
+  throw fail('Invalid persisted Native history identity');
+ const hostRoot=dirname(dirname(dirname(data)));
+ const file=join('sessions',nativeTaskId,nativeTaskId+'.messages.json');
+ const previous=join(hostRoot,priorHostSessionId,'cline','data',file);
+ const current=join(data,file);
+ const {DatabaseSync}=await import('node:sqlite');
+ const database=new DatabaseSync(join(data,'db','sessions.db'));
+ try{
+  const updated=database.prepare('UPDATE sessions SET messages_path = ? WHERE session_id = ? AND messages_path = ?')
+   .run(current,nativeTaskId,previous);
+  if(updated.changes!==1)throw fail('Persisted Native history path is missing or outside its source task');
+ }finally{database.close();}
+}
+
+export function verifyCodingRecoveryBinding(previous,current){
+ const prior=previous?.contract,next=current.contract;
+ if(!prior||!isNativeCoding(prior)||!isNativeCoding(next)||!prior.s3||!next.s3
+    ||!previous.revoked||previous.delivery||previous.sealProgress||previous.frontendMutationStarted||previous.frontendJobs?.length
+    ||previous.stopProof?.allocationFenced!==true
+    ||previous.stopProof.running!==false||previous.stopProof.containerId!==previous.containerId
+    ||!previous.containerId||!uuid.test(previous.workerId)||!uuid.test(current.workerId)
+    ||previous.workerId===current.workerId||!uuid.test(previous.nativeSessionId)
+    ||next.resumeCodingSession!==prior.sessionId
+    ||!['tenantId','userId','taskId','workspaceRef','modelProfile','networkPolicy','expiresAt'].every(key=>prior[key]===next[key])
+    ||!['runId','inputSnapshotVersion'].every(key=>prior.deliveryBinding[key]===next.deliveryBinding[key])
+    ||prior.s3.inputManifestSha256!==next.s3.inputManifestSha256
+    ||!['toolPermissions','dataPermissions','runtimeTools','codingDeliveryTypes'].every(key=>
+     JSON.stringify([...(prior[key]??[])].sort())===JSON.stringify([...(next[key]??[])].sort())))
+  throw fail('Native recovery binding or stop proof differs');
+}
+
+// Both workspace anchors belong to the Executor. The source Worker is fenced
+// and the destination has never started. Only transfer regular files and verify
+// the destination bytes before allowing Core to start.
+export async function stageCodingRecovery(workerRoot,previous,current,uid){
+ verifyCodingRecoveryBinding(previous,current);
+ const source=join(workerRoot,previous.workerId),destination=join(workerRoot,current.workerId);
+ for(const anchor of [workerRoot,source,destination,join(destination,'workspace'),join(destination,'state')])
+  if(!(await lstat(anchor)).isDirectory())throw fail('Invalid recovery anchor');
+ const oldState=join(source,'state',previous.nativeSessionId);
+ for(const anchor of [join(source,'state'),oldState])
+  if(!(await lstat(anchor)).isDirectory())throw fail('Invalid recovery history anchor');
+ const state=JSON.parse((await snapshotArtifact(oldState,'session.json',1024*1024)).bytes.toString('utf8'));
+ const completed=state.status==='turn_completed'
+  ||state.status==='cancelled'&&previous.workerTerminationReason==='broker-lost-after-completion';
+ const paused=current.contract.resumeCodingBudget===true&&priorStageBound(previous.contract,current.contract)
+  &&['native-core-unavailable','native-core-lost'].includes(previous.workerTerminationReason);
+ const stoppedBudgetPause=paused&&['cancelling','cancelled'].includes(state.status);
+ const stoppedWorkerLoss=previous.workerTerminationReason==='worker-lost'&&state.stopOrigin==='host-shutdown'
+  &&['cancelling','cancelled'].includes(state.status);
+ const continuable=completed||stoppedBudgetPause||stoppedWorkerLoss
+  ||['running','awaiting_input','awaiting_permission','failed','recoverable'].includes(state.status);
+ if(state.id!==previous.nativeSessionId||state.workspaceRef!==current.contract.workspaceRef
+    ||!nativeRecoveryTaskId.test(state.nativeSessionId??'')||!continuable)
+  throw fail('Native history is missing or cannot be continued');
+ if(completed&&!uuid.test(state.taskId??''))throw fail('Completed recovery turn has no trusted turn ID');
+ let completedTurn;
+ if(completed){
+  const {bytes:journal}=await snapshotArtifact(oldState,'events.jsonl',32*1024*1024);
+  let completion;
+  const lines=journal.toString('utf8').split('\n');
+  for(let i=lines.length-2;i>=0&&!completion;i--){
+   if(!lines[i])continue;
+   const event=JSON.parse(lines[i]);
+   if(event.eventType==='turn.completed'&&event.sessionId===state.id&&event.taskId===state.taskId&&event.epoch===state.epoch)completion=event;
+  }
+  if(!completion||completion.payload?.reason!=='completed')throw fail('Missing original Cline completion receipt');
+  completedTurn={taskId:state.taskId,sessionId:state.id,epoch:state.epoch,eventId:completion.eventId,
+   sha256:digest(Buffer.from(JSON.stringify(completion)))};
+ }
+ const nativeTaskId=state.nativeSessionId;
+ const staging=join(destination,'coding-recovery');
+ await mkdir(staging,{mode:0o700});
+ let bytes=0,entries=0,files=0;
+ const hashes=createHash('sha256');
+ async function copy(sourceRoot,path,targetRoot,mode){
+  if(++entries>maxEntries)throw fail('Native recovery entry limit exceeded');
+  const {bytes:content,artifact}=await snapshotArtifact(sourceRoot,path,maxBytes-bytes);
+  bytes+=artifact.size;
+  const target=join(targetRoot,path);
+  await writeFile(target,content,{flag:'wx',mode,flush:true});
+  const result=await snapshotArtifact(targetRoot,path,artifact.size,false);
+  if(result.artifact.sha256!==artifact.sha256||result.artifact.size!==artifact.size)throw fail('Native recovery file integrity differs');
+  await chown(target,uid,uid);
+  files++;
+  hashes.update(JSON.stringify([path,artifact.size,artifact.sha256]));
+ }
+ const workspace=join(staging,'workspace'),history=join(staging,'history');
+ const sourceSkills=new Set((previous.nativeSkillIndex??[]).filter(skill=>skill.source!=='project').map(skill=>skill.path.replace(/\/SKILL\.md$/,'')));
+ async function workspaceTree(path){
+  if(++entries>maxEntries)throw fail('Native recovery entry limit exceeded');
+  const target=join(workspace,path);
+  await mkdir(target,{mode:0o700});await chown(target,uid,uid);
+  for(const name of (await readdir(join(source,'workspace',path))).sort()){
+   const next=path?`${path}/${name}`:name;
+   if(next==='input'||sourceSkills.has(next))continue;
+   const stat=await lstat(join(source,'workspace',next));
+   if(stat.isDirectory())await workspaceTree(next);
+   else if(stat.isFile()&&stat.nlink===1)await copy(join(source,'workspace'),next,workspace,stat.mode&0o100?0o700:0o600);
+   else throw fail('Unsupported workspace entry in Native recovery');
+  }
+ }
+ try{
+  if(!(await lstat(join(source,'workspace'))).isDirectory())throw fail('Invalid recovery workspace');
+  await workspaceTree('');
+  await mkdir(join(history,'db'),{recursive:true,mode:0o700});
+  await mkdir(join(history,'sessions',nativeTaskId),{recursive:true,mode:0o700});
+  const core=join(oldState,'cline/data');
+  for(const path of [join(oldState,'cline'),core])
+   if(!(await lstat(path)).isDirectory())throw fail('Invalid recovery history anchor');
+  const sessionPath=`sessions/${nativeTaskId}/${nativeTaskId}`;
+  for(const path of ['db/sessions.db',`${sessionPath}.json`,`${sessionPath}.messages.json`])await copy(core,path,history,0o600);
+  // Native Core keeps its validated compacted projection alongside the full transcript.
+  // Older sessions and sessions that never compacted have no projection sidecar.
+  for(const path of ['db/sessions.db-wal',`${sessionPath}.compaction.json`]){
+   let stat;
+   try{stat=await lstat(join(core,path));}
+   catch(error){if(error.code!=='ENOENT')throw error;continue;}
+   if(!stat.isFile()||stat.nlink!==1)throw fail('Unsupported optional Native history entry');
+   await copy(core,path,history,0o600);
+  }
+  const newWorkspace=join(destination,'workspace');
+  for(const name of await readdir(newWorkspace))if(name!=='input')await rm(join(newWorkspace,name),{recursive:true,force:true});
+  for(const name of await readdir(workspace))await rename(join(workspace,name),join(newWorkspace,name));
+  await rename(history,join(destination,'state','coding-recovery'));
+ return {mode:completed?'COMPLETED_TURN':'NATIVE_HISTORY',nativeTaskId,priorHostSessionId:previous.nativeSessionId,...(completed?{completedTurn}:{}),
+   files,bytes,sha256:hashes.digest('hex'),sessionDigest:digest(Buffer.from(JSON.stringify(state)))};
+ }finally{await rm(staging,{recursive:true,force:true});}
+}
+function priorStageBound(prior,next){
+ return Number.isSafeInteger(prior.codingModelStageCalls)&&(!next.codingModelStageCalls||next.codingModelStageCalls>prior.codingModelStageCalls);
+}

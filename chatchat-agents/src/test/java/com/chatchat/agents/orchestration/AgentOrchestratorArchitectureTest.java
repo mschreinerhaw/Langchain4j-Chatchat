@@ -19,8 +19,9 @@ class AgentOrchestratorArchitectureTest {
         Path root = Path.of(System.getProperty("basedir", ".")).resolve(
             "src/main/java/com/chatchat/agents/orchestration");
         assertThat(Files.readString(root.resolve("analysis/governance/AnalysisCoverageCoordinator.java")))
-            .contains("ModelNativeAnalysisHarness(configuration.harnessMaxModelTurns())")
-            .doesNotContain(".dispatch(", "dispatchCoordinator", "summarizeChunk(", "summarizeWithModel(");
+            .contains("return analyzeWithCoding(request, datasets)", "CLINE_EVIDENCE_ANALYSIS_REQUIRED")
+            .doesNotContain("ModelNativeAnalysisHarness", ".dispatch(", "dispatchCoordinator",
+                "summarizeChunk(", "summarizeWithModel(", ".chat(");
         assertThat(Files.readString(root.resolve("AgentOrchestrationEngine.java")))
             .doesNotContain("new AnalysisDispatchCoordinator(", "analysisDispatchCoordinator");
     }

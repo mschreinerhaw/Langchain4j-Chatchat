@@ -1,56 +1,112 @@
 package com.chatchat.agents.orchestration.analysis.nodes.synthesis;
 
+import com.chatchat.agents.orchestration.AgentRunResultAdapter;
+import com.chatchat.agents.orchestration.analysis.dataset.AnalysisEvidenceCoordinator;
+import com.chatchat.agents.orchestration.analysis.dataset.AnalysisEvidenceCoordinator.Dataset;
+import com.chatchat.agents.orchestration.analysis.governance.AnalysisCoverageCoordinator;
+import com.chatchat.agents.orchestration.analysis.graph.AnalysisCodingPort;
+import com.chatchat.agents.runtime.analysis.AnalysisEvidenceSpillStore;
+import com.chatchat.agents.runtime.governance.GovernanceIsolationScope;
+import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import dev.langchain4j.model.chat.ChatModel;
-import java.util.*;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
-import static org.mockito.ArgumentMatchers.anyString;
 
 class SemanticClaimReviewerTest {
-    @Test void acceptsEvidenceBoundRepairAndRejectsInventedEvidence() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn("""
-            {"schemaVersion":"semantic_claim_review.v1","reviews":[{"claimId":"F1",
-             "decision":"REPAIR","issue":"scope overflow","evidenceIds":["e1"],
-             "repairAction":"NARROW_SCOPE","repairedClaim":"observed sample only"}]}
-            """);
-        var reviewer = new SemanticClaimReviewer(model);
-        assertThat(reviewer.review(Map.of(), Set.of("F1"), Set.of("e1")).status()).isEqualTo("REVIEWED");
-        assertThat(reviewer.review(Map.of(), Set.of("F1"), Set.of("other")).status()).isEqualTo("INVALID_RESPONSE");
+    private final ChatModel legacyModel = mock(ChatModel.class);
+    private final AnalysisCodingPort coding = mock(AnalysisCodingPort.class);
+    private final Map<String, Object> metadata = new LinkedHashMap<>();
+    private final Dataset source = new Dataset("e1", Map.of(), List.of(Map.of("sample", 5)));
+
+    private void analyze() {
+        var evidence = mock(AnalysisEvidenceCoordinator.class);
+        when(evidence.project(any(), any()))
+            .thenReturn(new AnalysisEvidenceCoordinator.Projection(List.of(source), List.of()));
+        var coordinator = new AnalysisCoverageCoordinator(mock(AgentRunResultAdapter.class), "runId", evidence,
+            AnalysisEvidenceSpillStore.disabled(), new AnalysisCoverageCoordinator.Configuration(8));
+        coordinator.setCodingPort(coding);
+        var acquisition = new InterpretationPlanRuntime.ExecutionResult("completed", true, false, null, null,
+            List.of(), Map.of(), 1);
+        var scope = GovernanceIsolationScope.runtime("tenant", "user", "run", "request", "conversation");
+        coordinator.analyze(new AnalysisCoverageCoordinator.Request(legacyModel, "Summarize the observed sample",
+            acquisition, Map.of("taskType", "DATA_ANALYSIS"), metadata, () -> false, () -> {}, scope, null));
     }
-    @Test void slowReviewWaitsForModelCompletion() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenAnswer(invocation -> {
-            Thread.sleep(250);
-            return "{\"schemaVersion\":\"semantic_claim_review.v1\",\"reviews\":[]}";
-        });
-        assertThat(new SemanticClaimReviewer(model).review(Map.of(), Set.of(), Set.of()).status())
-            .isEqualTo("REVIEWED");
+
+    private Map<String, Object> report(Map<String, Dataset> inputs, String reference) {
+        inputs.put("report", new Dataset("report", Map.of(), List.of(Map.of(
+            "analysisStatus", "COMPLETE", "reportMarkdown", "Observed sample only",
+            "evidenceReferences", List.of(reference)))));
+        return Map.of("resultAvailable", true, "datasetReference", "report",
+            "authorizedEvidenceReferences", List.of("e1"));
     }
+
+    @AfterEach void neverRunsAJavaSemanticReviewer() {
+        verifyNoInteractions(legacyModel);
+    }
+
+    @Test void rejectsInventedEvidenceAndAcceptsAResultWithAnAuthorizedReference() {
+        doAnswer(call -> report(call.getArgument(1), "other"))
+            .doAnswer(call -> report(call.getArgument(1), "e1"))
+            .when(coding).executePrimaryAnalysis(any(), any(), any());
+        assertThatThrownBy(this::analyze).isInstanceOf(SecurityException.class);
+        assertThat(metadata).doesNotContainKey("modelNativeReportDraft");
+        analyze();
+        assertThat(metadata).containsEntry("modelNativeReportDraft", "Observed sample only")
+            .containsEntry("codingOwnedReportEvidenceReferences", List.of("e1"));
+    }
+
+    @Test void keepsTheAdmissionPendingUntilTheNativeExecutionReturns() throws Exception {
+        var entered = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            if (!finish.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Pending execution was not released");
+            return report(call.getArgument(1), "e1");
+        }).when(coding).executePrimaryAnalysis(any(), any(), any());
+
+        CompletableFuture<Void> pending = CompletableFuture.runAsync(this::analyze);
+        try {
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(pending.isDone()).isFalse();
+        } finally {
+            finish.countDown();
+        }
+        pending.get(5, TimeUnit.SECONDS);
+        assertThat(metadata).containsEntry("modelNativeReportDraft", "Observed sample only");
+    }
+
     @Test void providerFailureRemainsUnavailable() {
-        var failed = mock(ChatModel.class);
-        when(failed.chat(anyString())).thenThrow(new IllegalStateException("unavailable"));
-        assertThat(new SemanticClaimReviewer(failed).review(Map.of(), Set.of("F1"), Set.of("e1")).status())
-            .isEqualTo("UNAVAILABLE");
+        when(coding.executePrimaryAnalysis(any(), any(), any())).thenReturn(Map.of(
+            "resultAvailable", false, "status", "UNAVAILABLE", "reasonCode", "PROVIDER_UNAVAILABLE"));
+        assertThatThrownBy(this::analyze).hasMessageContaining("PROVIDER_UNAVAILABLE");
+        assertThat(metadata).doesNotContainKey("modelNativeReportDraft");
+        verify(coding).executePrimaryAnalysis(any(), any(), any());
     }
-    @Test void oversizedEvidenceNeverStartsModelCall() {
-        var model = mock(ChatModel.class);
-        assertThat(new SemanticClaimReviewer(model).review(Map.of("data", "x".repeat(48001)), Set.of(), Set.of()).status())
-            .isEqualTo("BUDGET_EXHAUSTED");
-        verifyNoInteractions(model);
+
+    @Test void budgetExhaustionDoesNotStartAReplacementModelReview() {
+        when(coding.executePrimaryAnalysis(any(), any(), any())).thenReturn(Map.of(
+            "resultAvailable", false, "status", "RESOURCE_BUDGET_EXHAUSTED", "reasonCode", "MODEL_BUDGET_EXCEEDED"));
+        assertThatThrownBy(this::analyze).hasMessageContaining("MODEL_BUDGET_EXCEEDED");
+        assertThat(metadata).doesNotContainKeys("modelNativeReportDraft", "analysisSynthesisBarrierReady");
+        verify(coding).executePrimaryAnalysis(any(), any(), any());
     }
-    @Test void runtimeCancellationStopsWaitingForTheProvider() {
-        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenAnswer(invocation -> {
-            cancelled.set(true);
-            new java.util.concurrent.CountDownLatch(1).await();
-            return "";
-        });
-        assertThatThrownBy(() -> new SemanticClaimReviewer(model, cancelled::get)
-            .review(Map.of(), Set.of("F1"), Set.of("e1")))
-            .isInstanceOf(java.util.concurrent.CancellationException.class);
+
+    @Test void nativeCancellationPropagatesWithoutPublishingAReport() {
+        when(coding.executePrimaryAnalysis(any(), any(), any()))
+            .thenThrow(new CancellationException("Native execution cancelled"));
+        assertThatThrownBy(this::analyze).isInstanceOf(CancellationException.class);
+        assertThat(metadata).doesNotContainKey("modelNativeReportDraft");
+        verify(coding).executePrimaryAnalysis(any(), any(), any());
     }
 }

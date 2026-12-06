@@ -1,84 +1,77 @@
 package com.chatchat.chat.skills.domain.planning;
 
-import com.chatchat.agents.model.ConfigurableChatModelFactory;
-import com.chatchat.common.config.ModelResourceRegistry;
-import com.chatchat.common.skills.DomainSkillRuntimePort;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
+import com.chatchat.chat.skills.runtime.RuntimeOsDomainSkillAdapter;
+import com.chatchat.runtime.skill.api.discovery.SkillRouteResult;
+import com.chatchat.runtime.skill.api.resolution.AuthorizedSkillScope;
+import com.chatchat.runtime.skill.api.resolution.SkillResolution;
+import com.chatchat.runtime.skill.api.skill.ResolvedSkill;
+import com.chatchat.runtime.skill.api.skill.SkillDescriptor;
+import com.chatchat.runtime.skill.api.skill.SkillRequirements;
+import com.chatchat.runtime.skill.port.inbound.SkillResolver;
+import com.chatchat.runtime.skill.port.inbound.SkillRouter;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 class DomainSkillPlanningRouterTest {
-    @Test void disabledJavaSkillsDoesNotRunTheSkillMethodologyModel(){
-        var model=mock(ChatModel.class);var resources=mock(ModelResourceRegistry.class);var factory=mock(ConfigurableChatModelFactory.class);
-        var router=new DomainSkillPlanningRouter(model,new ObjectMapper(),resources,factory,new DomainSkillCompilerProperties());
-        org.springframework.test.util.ReflectionTestUtils.setField(router,"javaSkillsEnabled",false);
-        var candidate=new DomainSkillRuntimePort.DomainSkillContent("method","Method","category","body");
-        assertThat(router.route("question","model",List.of(candidate)).selected()).isEmpty();
-        org.mockito.Mockito.verifyNoInteractions(model,resources,factory);
+    private final SkillRouter router = mock(SkillRouter.class);
+    private final SkillResolver resolver = mock(SkillResolver.class);
+    private final RuntimeOsDomainSkillAdapter adapter = new RuntimeOsDomainSkillAdapter(router, resolver);
+
+    @Test
+    void disabledJavaSkillsDefersToClineWithoutResolvingInstructions() {
+        ReflectionTestUtils.setField(adapter, "javaSkillsEnabled", false);
+        var result = adapter.activateForEvidenceForAgent("tenant", "user", List.of(), "review", List.of(), 2, "agent");
+        assertThat(result.status()).isEqualTo("DEFERRED_TO_CLINE");
+        assertThat(result.activatedSkillIds()).isEmpty();
+        verifyNoInteractions(router, resolver);
     }
 
     @Test
-    void modelSelectsAuthorizedSkillsAndFusesBoundedPlanningKnowledge() {
-        ChatModel model = mock(ChatModel.class);
-        ModelResourceRegistry resources = mock(ModelResourceRegistry.class);
-        when(resources.defaultChatModel()).thenReturn("planner-model");
-        when(model.chat(anyString())).thenReturn("""
-            {"activatedSkillIds":["risk","not-authorized","market"],
-             "principles":["先验证数据日期"],
-             "analysisDimensions":["市场表现","风险"],
-             "requiredEvidence":["指数收盘值"],
-             "constraints":["不得编造行情"],
-             "validationRules":["结论必须关联证据"]}
-            """);
-        DomainSkillCompilerProperties properties = new DomainSkillCompilerProperties();
-        properties.setMaxActivatedSkills(2);
-        DomainSkillPlanningRouter router = new DomainSkillPlanningRouter(
-            model, new ObjectMapper(), resources, mock(ConfigurableChatModelFactory.class), properties);
-        var risk = new DomainSkillRuntimePort.DomainSkillContent(
-            "risk", "证券风险", "风险管理", "FULL_RISK_SKILL_TEXT");
-        var market = new DomainSkillRuntimePort.DomainSkillContent(
-            "market", "市场复盘", "市场行情", "FULL_MARKET_SKILL_TEXT");
+    void resolvedAuthorizedSkillsAreBoundedAndAnUnresolvedCandidateCannotEnterPlanningContext() {
+        var allowed = descriptor("allowed");
+        var unresolved = descriptor("unresolved");
+        var extra = descriptor("extra");
+        when(router.route(any())).thenReturn(new SkillRouteResult(List.of(unresolved, allowed, extra), "ROUTED", Map.of()));
+        when(resolver.resolve(any())).thenAnswer(call -> {
+            com.chatchat.runtime.skill.api.resolution.SkillResolutionRequest request = call.getArgument(0);
+            return switch (request.skillId()) {
+                case "allowed" -> resolved(allowed, "AUTHORIZED_SUMMARY");
+                case "extra" -> resolved(extra, "UNSELECTED_SUMMARY");
+                default -> new SkillResolution(null, new AuthorizedSkillScope(false, List.of(), List.of(),
+                    List.of(), List.of(), List.of(), List.of()), "database", "FORBIDDEN", Map.of());
+            };
+        });
 
-        DomainSkillPlanningRouter.RoutingResult result = router.route(
-            "生成收盘分析", "planner-model", List.of(risk, market));
-
-        assertThat(result.status()).isEqualTo("MODEL_ROUTED");
-        assertThat(result.activated()).extracting(DomainSkillRuntimePort.DomainSkillContent::id)
-            .containsExactly("risk", "market");
-        assertThat(result.compiledContext())
-            .contains("先验证数据日期", "指数收盘值", "不得编造行情")
-            .doesNotContain("FULL_RISK_SKILL_TEXT", "FULL_MARKET_SKILL_TEXT", "not-authorized");
-        assertThat(router.projection(result))
-            .containsEntry("schemaVersion", "domain_skill_planning.v2")
-            .containsEntry("selectedCount", 2)
-            .containsEntry("activatedCount", 2)
-            .containsEntry("loadedCount", 2);
-        verify(model).chat(anyString());
+        var result = adapter.activateForEvidenceForAgent("tenant", "user", List.of("reviewer"),
+            "review", List.of(), 1, "agent");
+        assertThat(result.activatedSkillIds()).containsExactly("allowed");
+        assertThat(result.compiledContext()).contains("AUTHORIZED_SUMMARY").doesNotContain("UNSELECTED_SUMMARY", "unresolved");
     }
 
     @Test
-    void routingFailureFailsClosedWithoutInjectingEverySelectedSkill() {
-        ChatModel model = mock(ChatModel.class);
-        ModelResourceRegistry resources = mock(ModelResourceRegistry.class);
-        when(resources.defaultChatModel()).thenReturn("planner-model");
-        when(model.chat(anyString())).thenThrow(new IllegalStateException("model unavailable"));
-        DomainSkillPlanningRouter router = new DomainSkillPlanningRouter(
-            model, new ObjectMapper(), resources, mock(ConfigurableChatModelFactory.class),
-            new DomainSkillCompilerProperties());
-
-        DomainSkillPlanningRouter.RoutingResult result = router.route("分析风险", "planner-model", List.of(
-            new DomainSkillRuntimePort.DomainSkillContent("risk", "证券风险", "风险管理", "FULL_TEXT")));
-
-        assertThat(result.status()).isEqualTo("ROUTING_FAILED");
-        assertThat(result.activated()).isEmpty();
+    void noAuthorizedRoutingCandidatesDoNotInjectAnyInstructions() {
+        when(router.route(any())).thenReturn(new SkillRouteResult(List.of(), "NO_MATCH", Map.of()));
+        var result = adapter.activateForEvidence("tenant", "user", List.of(), "review", List.of(), 3);
+        assertThat(result.status()).isEqualTo("NO_MATCH");
+        assertThat(result.activatedSkillIds()).isEmpty();
         assertThat(result.compiledContext()).isEmpty();
+        verifyNoInteractions(resolver);
+    }
+
+    private SkillDescriptor descriptor(String id) {
+        return new SkillDescriptor(id, "v1", id, "Description", "ops", "DATABASE",
+            "", "", "", 1.0, Map.of());
+    }
+
+    private SkillResolution resolved(SkillDescriptor descriptor, String instructions) {
+        return new SkillResolution(new ResolvedSkill(descriptor, instructions, List.of(), SkillRequirements.empty(), Map.of()),
+            new AuthorizedSkillScope(true, List.of(), List.of(), List.of(), List.of(), List.of(), List.of()),
+            "database", "RESOLVED", Map.of());
     }
 }

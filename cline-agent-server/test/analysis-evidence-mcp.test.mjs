@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {evidenceModelReceipts,evidenceToolName,startEvidenceMcp} from '../src/analysis-evidence-mcp.mjs';
+
+test('native evidence MCP binds the approved session, arguments and observed catalog',async t=>{
+ const workspace=await mkdtemp(join(tmpdir(),'evidence-mcp-'));
+ t.after(()=>rm(workspace,{recursive:true,force:true}));
+ await mkdir(join(workspace,'input'));
+ const deliveryBinding={taskId:'task',tenantId:'tenant',runId:'run',inputSnapshotVersion:'snapshot'};
+ const analysisMetadataPath='input/data/0/data-supply-manifest.json';
+ await writeFile(join(workspace,'input/manifest.json'),JSON.stringify({schemaVersion:'coding_node_input.v1',...deliveryBinding,
+  files:[{path:analysisMetadataPath,sha256:'a'.repeat(64),objectVersion:'version'}]}));
+ const session={id:'session',taskId:'native-task',nativeSessionId:'core-session',epoch:'epoch',status:'running',workspace};
+ const config={evidenceTool:true,analysisMetadataPath,deliveryBinding};
+ const args={questionId:'q1',targetConcept:'Current rows',targetStatisticType:'GAUGE',candidateSources:[{datasetReference:'inventory'}]};
+ const event={eventId:'7',eventType:'tool.started',sessionId:session.id,taskId:session.taskId,epoch:session.epoch,
+  payload:{toolName:evidenceToolName,toolCallId:'call',input:args}};
+ const audit=[];let permitted=true;let checked=0;
+ const transport=await startEvidenceMcp(session,config,{
+  readEvents:()=>[event],approved:id=>permitted&&id==='call',audit:receipt=>audit.push(receipt),
+  run:async(_workspace,_config,digest,actual)=>{
+   checked++;assert.match(digest,/^[a-f0-9]{64}$/);assert.deepEqual(actual,args);
+   return {schemaVersion:'analysis.evidence-tool.v1',status:'UNKNOWN',candidates:[]};
+  },
+ });
+ t.after(()=>transport.close());
+ const request=async(method,params={},headers=transport.settings.headers)=>{
+  const response=await fetch(transport.settings.url,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+   body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+  return response.ok?(await response.json()).result:response.status;
+ };
+ const invoke=async(overrides={})=>{
+  const result=await request('tools/call',{name:'analyze_evidence',arguments:args,
+   _meta:{runtimeNative:{nativeToolCallId:'call',nativeSessionId:session.nativeSessionId,epoch:session.epoch}},...overrides});
+  return {error:result.isError,status:JSON.parse(result.content[0].text).status};
+ };
+ assert.equal(await request('tools/list',{},{}),401);
+ assert.equal((await request('tools/list')).tools[0].name,'analyze_evidence');
+ assert.deepEqual(await invoke({arguments:{...args,targetStatisticType:'COUNTER'}}),{error:true,status:'DENIED'});
+ permitted=false;
+ assert.deepEqual(await invoke(),{error:true,status:'DENIED'});
+ permitted=true;
+ assert.deepEqual(await invoke(),{error:false,status:'UNKNOWN'});
+ assert.equal(audit[0].toolCallId,'call');assert.equal(audit[0].sourceEventId,'7');
+ const wire=JSON.stringify({content:[{type:'text',text:JSON.stringify(audit[0].result)}],isError:false});
+ const receipt={toolCallId:'call',receiptSha256:audit[0].receiptSha256,status:'UNKNOWN'};
+ assert.deepEqual(evidenceModelReceipts({messages:[{role:'user',content:wire},{role:'tool',tool_call_id:'call',content:wire}]}),[receipt]);
+ assert.deepEqual(evidenceModelReceipts({input:[{type:'function_call_output',call_id:'call',output:wire}]}),[receipt]);
+ config.analysisObservation={mode:'PROJECTED'};
+ assert.deepEqual(await invoke(),{error:true,status:'DENIED'});
+ assert.equal(checked,1);
+});

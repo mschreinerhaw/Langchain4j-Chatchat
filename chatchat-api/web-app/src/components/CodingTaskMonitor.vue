@@ -89,7 +89,7 @@
           cancelling ? "取消请求中" : "取消任务"
         }}</button>
         <button v-if="selected.canResume" @click="resume" :disabled="resuming || !!selected.modelWait?.resumeRequestedAt">{{
-          resuming || selected.modelWait?.resumeRequestedAt ? "恢复请求处理中" : selected.modelWait ? "恢复模型任务" : "核对并恢复"
+          resuming || selected.modelWait?.resumeRequestedAt ? "恢复请求处理中" : stage === "PAUSED_BUDGET" ? "授权下一阶段并继续" : selected.modelWait ? "恢复模型任务" : "核对并恢复"
         }}</button>
         <p v-if="selected.outcome.summary">{{ selected.outcome.summary }}</p>
         <h4>Python 执行与修复反馈</h4>

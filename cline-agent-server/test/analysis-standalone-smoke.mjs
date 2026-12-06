@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
-import {mkdtempSync,mkdirSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readdirSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import {dirname,join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 const mode=process.argv[2];
-assert.ok(['analysis','analysis-skills','coding','python','continuation'].includes(mode),'Specify analysis, analysis-skills, coding, python or continuation');
-const continuation=mode==='continuation',python=mode==='python',skills=mode==='analysis-skills',analysis=mode==='analysis'||python||skills;
-const toolName=python?'run_commands':'read_files';
+assert.ok(['analysis','analysis-skills','coding','python','version','exit','large-edit','coding-large-edit',
+  'large-command','long-read','continuation'].includes(mode),'Unknown smoke mode');
+const continuation=mode==='continuation',python=mode==='python',version=mode==='version',exit=mode==='exit';
+const longRead=mode==='long-read';
+const skills=mode==='analysis-skills'||longRead,largeEdit=['large-edit','coding-large-edit'].includes(mode),largeCommand=mode==='large-command';
+const analysis=mode==='analysis'||python||version||exit||skills||mode==='large-edit'||largeCommand;
+const toolName=largeEdit?'editor':python||version||exit||largeCommand?'run_commands':'read_files';
 const servicePath=process.env.CLINE_SMOKE_SERVICE_PATH??'/srv/app/src/server.mjs';
 const runtimePath=process.env.CLINE_SMOKE_RUNTIME_PATH??'/opt/cline/runtime';
 const root=mkdtempSync('/tmp/cline-smoke-'), workspace=join(root,'workspace');
@@ -21,12 +25,18 @@ writeFileSync(file,Array.from({length:240},(_,i)=>"line "+i+" "+'x'.repeat(52)).
 const skillPath='.agents/skills/runtime-image-fixture/SKILL.md',skillMarker='APPROVED_NATIVE_SKILL_SMOKE';
 let disclosedSkillFiles;
 if(skills){
- const skill=join(workspace,skillPath),bytes=Buffer.from('# Task Skill\n'+skillMarker+'\n');
+ const extra=longRead?'x'.repeat(4200)+'_TAIL':'', skill=join(workspace,skillPath);
+ const bytes=Buffer.from('# Task Skill\n'+skillMarker+extra+'\n');
  mkdirSync(dirname(skill),{recursive:true});writeFileSync(skill,bytes);
  disclosedSkillFiles=[{path:skillPath,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}];
 }
 const coverage=join(workspace,'coverage.txt');
-const callInput=python?{commands:[{command:'python3',args:['-c',
+const source='work/large.py', body='# Native source fixture\n'+('# line of Python comment\n'.repeat(300));
+if(largeCommand)mkdirSync(join(workspace,'work'));
+const callInput=largeEdit?{path:join(workspace,source),new_text:body}
+ :largeCommand?{commands:[`cat > ${source} <<'SOURCE'\n${body}SOURCE`]}
+ :version?{commands:[{command:'python3',args:['--version']}]}
+ :exit?{commands:['exit 7']}:python?{commands:[{command:'python3',args:['-c',
   'from pathlib import Path; import sys; data=Path(sys.argv[1]).read_bytes(); Path(sys.argv[2]).write_text(str(len(data))); print(data.decode())',file,coverage]}]}:{files:[{path:file},...(skills?[{path:skillPath,start_line:2,end_line:2}]:[])]};
 const continuationMarker='FOLLOW_UP_FROM_RUNTIME_532';
 let observed=null,offered=false,followUpRequests=0,followUpHasToolReceipt=false,continuationProof;
@@ -97,17 +107,36 @@ try {
   if(python){
     pythonInputBytes=Number(readFileSync(coverage,'utf8'));
     assert.equal(pythonInputBytes,statSync(file).size);
-    assert.match(observed,/REFERENCE_ONLY/);
+    assert.match(observed,/BOUNDED_DIAGNOSTICS/);
     assert.match(observed,/AVAILABLE/);
-    const evidencePath=observed.match(/\.runtime-tool-results\/[a-f0-9]{64}\.json/)?.[0];
-    assert.ok(evidencePath,'The model did not receive a local evidence reference');
-    const evidenceHash=createHash('sha256').update(readFileSync(join(workspace,evidencePath))).digest('hex');
-    assert.equal(evidencePath,`.runtime-tool-results/${evidenceHash}.json`);
+    const archive=join(workspace,'.runtime-tool-results');
+    const evidenceName=readdirSync(archive).find(name=>readFileSync(join(archive,name),'utf8').includes(marker));
+    assert.ok(evidenceName,'The original evidence was not archived');
+    const evidenceHash=createHash('sha256').update(readFileSync(join(archive,evidenceName))).digest('hex');
+    assert.equal(evidenceName,evidenceHash+'.json');
+    assert.ok(observed.includes(evidenceHash),'The receipt does not identify its audit evidence');
+    assert.doesNotMatch(observed,/\.runtime-tool-results/);
     assert.ok(!observed.includes(marker),'Python stdout reached the model');
+  }else if(version){
+    assert.match(observed,/BOUNDED_DIAGNOSTICS/);
+    assert.match(observed,/Python 3\.11\.\d+/);
+  }else if(exit){
+    assert.match(observed,/BOUNDED_DIAGNOSTICS/);
+    assert.match(observed,/"exitCode":\s*7/);
+  }else if(largeEdit){
+    assert.ok(body.length>6000);
+    assert.match(observed,/Editor input too large.*6000/);
+    assert.doesNotMatch(observed,/ANALYSIS_EDIT_SIZE_LIMIT/);
+  }else if(largeCommand){
+    assert.equal(readFileSync(join(workspace,source),'utf8'),body);
   }else if(analysis){
     assert.ok(!observed.includes(marker),'Original data reached the model');
     if(skills) assert.ok(observed.includes(skillMarker),'Approved Skill did not reach the model');
-    else assert.match(observed,/Read approved inventory|Use Python/);
+    else assert.match(observed,/signed catalog or profile/);
+    if(longRead){
+      assert.match(observed,/\[line truncated\]/);
+      assert.ok(!observed.includes('x_TAIL'),'Unreturned bytes reached the model');
+    }
   }else{
     assert.ok(observed.includes(marker),'The model did not receive the file tail');
     assert.ok(observed.length>8000,'Tool content was truncated before the model');

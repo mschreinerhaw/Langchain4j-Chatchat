@@ -21,9 +21,7 @@ import com.chatchat.chat.task.core.AgentTaskLatestEntity;
 import com.chatchat.chat.task.core.AgentTaskFeedbackRequest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Pageable;
 
 import java.util.List;
@@ -43,8 +41,6 @@ class AgentLearningServiceTest {
         AgentExperienceRepository experienceRepository = mock(AgentExperienceRepository.class);
         AgentExperienceIndexRepository indexRepository = mock(AgentExperienceIndexRepository.class);
         AgentEventStore eventStore = mock(AgentEventStore.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<ChatModel> chatModelProvider = mock(ObjectProvider.class);
         AgentLearningProperties properties = new AgentLearningProperties();
         properties.setMinimumRuntimeSamples(2);
         AgentExperienceIndexEntity sampled = experienceIndex("exp-2", 2, 5, 1);
@@ -52,7 +48,7 @@ class AgentLearningServiceTest {
             anyString(), nullable(String.class), nullable(String.class), nullable(String.class), any(Pageable.class)))
             .thenReturn(List.of(sampled));
         AgentLearningService service = new AgentLearningService(
-            experienceRepository, indexRepository, eventStore, new ObjectMapper(), chatModelProvider, properties);
+            experienceRepository, indexRepository, eventStore, new ObjectMapper(), properties);
 
         AgentLearningService.RuntimeExperienceContext context = service.resolveRuntimeExperience(
             "tenant-1", "agent-1", "数据库诊断绑定失败", List.of("sql_query_execute"));
@@ -68,8 +64,6 @@ class AgentLearningServiceTest {
     @Test
     void doesNotPromoteOnePositiveSampleIntoRuntimePrior() {
         AgentExperienceIndexRepository indexRepository = mock(AgentExperienceIndexRepository.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<ChatModel> chatModelProvider = mock(ObjectProvider.class);
         AgentLearningProperties properties = new AgentLearningProperties();
         properties.setMinimumRuntimeSamples(2);
         AgentExperienceIndexEntity single = experienceIndex("exp-1", 1, 3, 0);
@@ -78,7 +72,7 @@ class AgentLearningServiceTest {
             .thenReturn(List.of(single));
         AgentLearningService service = new AgentLearningService(
             mock(AgentExperienceRepository.class), indexRepository, mock(AgentEventStore.class),
-            new ObjectMapper(), chatModelProvider, properties);
+            new ObjectMapper(), properties);
 
         AgentLearningService.RuntimeExperienceContext context = service.resolveRuntimeExperience(
             "tenant-1", "agent-1", "数据库诊断绑定失败", List.of("sql_query_execute"));
@@ -92,8 +86,6 @@ class AgentLearningServiceTest {
         AgentExperienceRepository experienceRepository = mock(AgentExperienceRepository.class);
         AgentExperienceIndexRepository indexRepository = mock(AgentExperienceIndexRepository.class);
         AgentEventStore eventStore = mock(AgentEventStore.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<ChatModel> chatModelProvider = mock(ObjectProvider.class);
         AgentLearningProperties properties = new AgentLearningProperties();
         properties.setModelAttributionEnabled(false);
         AgentTaskLatestEntity task = new AgentTaskLatestEntity();
@@ -110,7 +102,7 @@ class AgentLearningServiceTest {
         when(experienceRepository.save(any(AgentExperienceEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(experienceRepository.findByTenantId("tenant-1")).thenReturn(List.of());
         AgentLearningService service = new AgentLearningService(
-            experienceRepository, indexRepository, eventStore, new ObjectMapper(), chatModelProvider, properties);
+            experienceRepository, indexRepository, eventStore, new ObjectMapper(), properties);
 
         AgentExperienceSummary.ExperienceItem item = service.recordExperience(task, new AgentTaskFeedbackRequest());
 

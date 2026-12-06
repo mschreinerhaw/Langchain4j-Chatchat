@@ -7,10 +7,13 @@ import {DockerEngine} from './docker-engine.mjs';
 import {verifyExecutorDaemon} from './executor-daemon-policy.mjs';
 import {deliveryRulesFor,interpretationPlanArtifact,writeDeliveryManifest} from './delivery-manifest.mjs';
 import {nodeArtifactPaths} from './node-validation.mjs';
-import {isInterpretationPlanning} from './task-contract.mjs';
+import {isInterpretationPlanning,isNativeAnalysis,nativeWorkerAnalysisProfile} from './task-contract.mjs';
+import {evidenceToolName} from './analysis-evidence-mcp.mjs';
+import {resolveAnalysisObservation,validateObservationGrants} from './analysis-observation.mjs';
 import {reject,exact,taskGrant,identity,validateCreate,safeTree,mountAnchor,assertAnchors,buildSpec,verifyOwned,uuid,workerRuntime} from './worker-executor-policy.mjs';
 
 const cfg=JSON.parse(readFileSync(process.env.CLINE_EXECUTOR_CONFIG));
+const analysisObservationGrants=validateObservationGrants(cfg.analysisObservationGrants);
 if(process.env.CLINE_EXECUTOR_PUBLISHED_DAEMON_BINDINGS==='1')cfg.usePublishedDaemonBindings=true;
 if(cfg.mcpServerName&&!['runtime','tenant_data'].includes(cfg.mcpServerName))throw Error('Unknown fixed MCP transport profile');
 if(cfg.mcpServerName==='runtime'&&Object.values(cfg.tenants??{}).some(t=>!t.tools?.includes('submit_and_exit')))
@@ -34,7 +37,7 @@ function closed(id){return join(cfg.workersRoot,id,'closed');}
 function taskClosed(c){return join(cfg.controlRoot,'closed-'+identity(c,cfg).owner);}
 function durableMark(path,parent){const fd=openSync(path,'a',0o600);try{writeFileSync(fd,'closed\n');fsyncSync(fd);}finally{closeSync(fd);}const d=openSync(parent,'r');fsyncSync(d);closeSync(d);}
 function freeze(c,id){durableMark(closed(id),join(cfg.workersRoot,id));durableMark(taskClosed(c),cfg.controlRoot);}
-async function prepare(c,b){
+async function prepare(c,b,resolvedImage){
  const root=mountAnchor(cfg.workersRoot,b.workerId);if(existsSync(root))throw reject('UNKNOWN: prepared anchor without confirmed container; manual reconciliation required',409);
  mkdirSync(root,{mode:0o755});
  for(const name of ['workspace','state','bridge'])mkdirSync(join(root,name),{mode:0o700});
@@ -62,12 +65,22 @@ async function prepare(c,b){
    privateConfig.toolPermissions=[...c.toolPermissions,(cfg.mcpServerName??'tenant_data')+'__'+executionMcpTool];
   }
   privateConfig.deliveryBinding=c.deliveryBinding;
-  if(c.analysisMetadataPath)privateConfig.analysisMetadataPath=c.analysisMetadataPath;
+  Object.assign(privateConfig,nativeWorkerAnalysisProfile(c));
+  if(runtime.python&&isNativeAnalysis(c)&&c.analysisMetadataPath&&c.s3&&c.deliveryBinding){
+   privateConfig.evidenceTool=true;
+   privateConfig.toolPermissions=[...privateConfig.toolPermissions,evidenceToolName];
+  }
+  const observation=resolveAnalysisObservation(c,analysisObservationGrants,b.modelRouteSha256);
+  if(observation)privateConfig.analysisObservation=observation;
+  if(c.publishedAnalysisProgram)privateConfig.publishedAnalysisProgram=c.publishedAnalysisProgram;
+  if(c.composableReport===true)privateConfig.composableReport=true;
   if(rules)privateConfig.deliveryRules=rules;
   privateConfig.allowDeliveryPreview=true;
   privateConfig.requireDeliverySelection=true;
+  if(c.codingDeliveryTypes)privateConfig.codingDeliveryTypes=c.codingDeliveryTypes;
   privateConfig.modelOptions={...cfg.modelOptions,...b.modelLimits};
  }
+ privateConfig.runtimeImage=resolvedImage;
  if(runtime.python){privateConfig.coreUid=runtime.uid;privateConfig.coreGid=runtime.uid;privateConfig.observeCommands=true;}
  const p=join(root,'config.json'),mode=runtime.python?0o400:0o440;writeFileSync(p,JSON.stringify(privateConfig),{mode});chmodSync(p,mode);chownSync(p,0,runtime.python?0:runtime.uid);assertAnchors(cfg.workersRoot,b.workerId);
 }
@@ -84,7 +97,7 @@ async function create(c,b){
  // Verify the image before preparing a durable workspace. The outer Docker
  // image store and the private Executor image store are independent.
  built.spec.Image=await resolvePinnedWorkerImage();
- await prepare(c,b);
+ await prepare(c,b,built.spec.Image);
  // Explicit review-only mode, never silently advertise unsupported cgroup limits.
  if(!resourceSupport){built.spec.HostConfig.Memory=0;built.spec.HostConfig.NanoCpus=0;built.spec.HostConfig.CpusetCpus='';built.spec.HostConfig.PidsLimit=0;built.spec.HostConfig.Ulimits=[{Name:'nofile',Soft:1024,Hard:1024},{Name:'nproc',Soft:256,Hard:256}];}
  audit('worker.create.intent',{workerId:b.workerId,owner:built.owner,resourceEnforced:!!resourceSupport});

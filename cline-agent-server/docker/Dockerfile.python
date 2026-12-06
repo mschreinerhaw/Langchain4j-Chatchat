@@ -11,11 +11,13 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY runtime/ /srv/runtime/
 COPY cline-agent-server/ /srv/service/
 COPY deploy/docker/python-runtime/requirements.lock /opt/chatchat/requirements.lock
+COPY deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
 RUN /usr/sbin/usermod --shell /bin/bash runner \
     && mkdir -p /srv/state /workspace /home/runner/.cache \
     && chown -R 10001:10001 /srv/state /workspace /home/runner/.cache \
     && node /srv/service/scripts/verify-runtime.mjs /srv/runtime \
     && python /srv/service/docker/verify-python-runtime.py \
+    && python -c "import analysis_sdk; print(analysis_sdk.__version__)" \
     && node /srv/service/docker/verify-native-modules.mjs /srv/runtime
 ENV CLINE_SERVER_CONFIG=/run/cline-node.json HOME=/home/runner \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin SHELL=/bin/bash CLINE_PYTHON_RUNTIME=1

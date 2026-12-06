@@ -71,6 +71,7 @@ docs/runtime-os-1.3/** -text whitespace=cr-at-eol
 deploy/releases/1.3/** -text whitespace=cr-at-eol
 
 # The Skill resource manifest verifies these exact bytes on every platform.
+coding-agent-node/skills/analysis-framework/references/evidence-bound-results.schema.json text eol=lf
 coding-agent-node/skills/interpretation-plan-builder/scripts/check_plan.py text eol=lf
 coding-agent-node/skills/data-acquisition/scripts/runtime_jsonl.py text eol=lf
 coding-agent-node/skills/report-generation/** text eol=lf

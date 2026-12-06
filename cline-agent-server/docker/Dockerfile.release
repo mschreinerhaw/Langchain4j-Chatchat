@@ -31,6 +31,7 @@ RUN /usr/sbin/usermod --shell /bin/bash runner \
     && mkdir -p /workspace /var/lib/runtime-os/coding-node /run/runtime-os/coding-node/bridge /home/runner/.cache \
     && chown -R 10001:10001 /workspace /var/lib/runtime-os/coding-node /run/runtime-os/coding-node /home/runner/.cache \
     && node /opt/runtime-os/coding-node/service/scripts/verify-runtime.mjs /opt/runtime-os/cline/runtime \
+    && node /opt/runtime-os/coding-node/service/scripts/verify-bundled-skills.mjs \
     && node /opt/runtime-os/coding-node/service/docker/verify-native-modules.mjs /opt/runtime-os/cline/runtime \
     && python /opt/runtime-os/coding-node/service/docker/verify-python-runtime.py \
     && python -c "import analysis_sdk; print(analysis_sdk.__version__)" \

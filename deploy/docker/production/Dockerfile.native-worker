@@ -40,6 +40,7 @@ RUN --mount=type=bind,target=/build-context \
     && python -m pip check
 COPY deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
 RUN node /opt/runtime-os/coding-node/service/scripts/verify-runtime.mjs /opt/runtime-os/cline/runtime \
+    && node /opt/runtime-os/coding-node/service/scripts/verify-bundled-skills.mjs \
     && node /opt/runtime-os/coding-node/service/docker/verify-native-modules.mjs /opt/runtime-os/cline/runtime \
     && python /opt/runtime-os/coding-node/service/docker/verify-python-runtime.py \
     && python -c "import analysis_sdk, duckdb, ibis, kedro, plotly, polars, pyarrow; print(analysis_sdk.__version__)" \

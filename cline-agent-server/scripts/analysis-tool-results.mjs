@@ -15,7 +15,7 @@ const SAFE_SHELL_METADATA = new Set(['pwd','true','false',':']);
 const MAX_AUTHORED_BYTES = 128_000;
 const MAX_OBSERVATION_BYTES = 4 * 1024 * 1024;
 const PYTHON_ERRORS = new Set([
- 'AssertionError','AttributeError','FileNotFoundError','ImportError','IndexError','KeyError',
+ 'AssertionError','AttributeError','FileNotFoundError','ImportError','IndexError','IsADirectoryError','KeyError',
  'ModuleNotFoundError','NameError','OSError','OverflowError','PermissionError','RuntimeError',
  'SyntaxError','TypeError','UnboundLocalError','ValueError','ZeroDivisionError','KeyboardInterrupt',
 ]);

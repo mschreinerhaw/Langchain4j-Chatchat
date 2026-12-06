@@ -1,5 +1,7 @@
 // Observation of real provider bytes only. No model policy, retries or estimates.
 import {createHash,randomUUID} from 'node:crypto';
+import {evidenceToolName} from './analysis-evidence-mcp.mjs';
+import {inputHash} from './business/native-context.mjs';
 const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
 const unavailableAccounts = new Set(['insufficient_quota','insufficient_user_quota','arrearage','account_arrearage',
  'account_deactivated','billing_hard_limit_reached','balance_insufficient']);
@@ -144,6 +146,36 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
  let firstTextAt=null,firstReasoningAt=null,lastReasoningAt=null,firstToolAt=null,maxBodyGapMs=null;
  const MAX=4*1024*1024;
  const advertised=new Set((Array.isArray(body?.tools)?body.tools:[]).map(tool=>tool?.function?.name??tool?.name));
+ const evidenceTool=Array.isArray(body?.tools)&&body.tools.find(tool=>(tool?.function?.name??tool?.name)===evidenceToolName);
+ const evidenceExposure=evidenceTool?{toolName:evidenceToolName,
+  definitionSha256:createHash('sha256').update(JSON.stringify(evidenceTool)).digest('hex')}:null;
+ const chatToolCalls=new Map();
+ let finishedChatChoice=false, opaqueChatCalls=false;
+ function observeChatChoice(choice, ordinal){
+  if(!choice||typeof choice!=='object')return;
+  const message=choice.delta??choice.message;
+  if(evidenceExposure){
+   if(['stop','tool_calls','function_call'].includes(choice.finish_reason))finishedChatChoice=true;
+   if(['length','content_filter','function_call'].includes(choice.finish_reason))opaqueChatCalls=true;
+   if(choice.finish_reason==='tool_calls'&&!chatToolCalls.size&&!message?.tool_calls?.length)opaqueChatCalls=true;
+   for(const [index,call] of (Array.isArray(message?.tool_calls)?message.tool_calls:[]).entries()){
+    if(!call||typeof call!=='object'){opaqueChatCalls=true;continue;}
+    const key=`${choice.index??ordinal}:${call.index??index}`;
+    if(chatToolCalls.size>=64&&!chatToolCalls.has(key)){opaqueChatCalls=true;continue;}
+    const state=chatToolCalls.get(key)??{name:'',id:null,args:'',truncated:false};
+    if(typeof call.id==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id))state.id=call.id;
+    if(typeof call.function?.name==='string'&&state.name!==evidenceToolName)
+     state.name=(state.name+call.function.name).slice(0,256);
+    const args=call.function?.arguments;
+    if(typeof args==='string'&&!state.truncated){
+     if(state.args.length+args.length>32768){state.args='';state.truncated=true;}
+     else state.args+=args;
+    }
+    chatToolCalls.set(key,state);
+   }
+  }
+  observeOutput(message);
+ }
  const toolNames=new Set();
  let producedText=false;
  const recordName=name=>{if(typeof name==='string'&&advertised.has(name))toolNames.add(name);};
@@ -159,7 +191,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   providerModel=document.model??document.message?.model??document.response?.model??providerModel;
   const observed=document.usage??document.message?.usage??document.response?.usage;
   if(observed){usage={...(usage??{}),...observed};}
-  for(const choice of document.choices??[])observeOutput(choice.delta??choice.message);
+  for(const [ordinal,choice] of (Array.isArray(document.choices)?document.choices:[]).entries())observeChatChoice(choice,ordinal);
   observeOutput(document);
   observeOutput(document.item);
   for(const item of document.response?.output??document.output??[])observeOutput(item);
@@ -203,14 +235,15 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
    value(frame);
   }catch{}
  }
- emit('model.request.started',{...reasoning,requestId,model,startedAt:new Date(started).toISOString(),requestSha256,requestContext,source:'PROVIDER_HTTP_OBSERVATION'});
+ emit('model.request.started',{...reasoning,requestId,model,startedAt:new Date(started).toISOString(),requestSha256,requestContext,
+  ...(evidenceExposure?{evidenceExposure}:{}),source:'PROVIDER_HTTP_OBSERVATION'});
  let gatewayRequestId,gatewayHttpError;
  function gatewayError(code){
   return ['runtime_deadline_exceeded','gateway_draining','gateway_shutdown','upstream_protocol_error','upstream_error_event',
    'upstream_timeout','first_packet_timeout','upstream_failure','upstream_http_error','concurrency_limit']
    .includes(code)?'GATEWAY_'+code.toUpperCase():undefined;
  }
- return {requestId,headers(gatewayId,errorCode){
+ return {requestId,requestSha256,headers(gatewayId,errorCode){
   headersAt??=now();
   if(/^[A-Za-z0-9_-]{1,128}$/.test(gatewayId??'')){gatewayRequestId=gatewayId;gatewayHttpError=gatewayError(errorCode);}
  },observe(chunk){
@@ -244,6 +277,15 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   const measured=providerUsage(usage);
   const usageStatus=measured?.totalTokens!=null?'COMPLETE'
    :[measured?.inputTokens,measured?.outputTokens,measured?.cacheReadTokens,measured?.cacheWriteTokens,measured?.reasoningTokens].some(count=>count!=null)?'PARTIAL':'UNKNOWN';
+  const evidenceCalls=[...chatToolCalls.values()].filter(call=>call.name===evidenceToolName).map(call=>{
+   if(call.truncated||!finishedChatChoice)return {toolCallId:call.id,rawArgumentsSha256:null,argumentsSha256:null};
+   let argumentsSha256=null;
+   try{argumentsSha256=inputHash(JSON.parse(call.args));}catch{/* Invalid JSON is still a model decision. */}
+   return {toolCallId:call.id,rawArgumentsSha256:createHash('sha256').update(call.args).digest('hex'),argumentsSha256};
+  });
+  const evidenceDecision=evidenceCalls.length||toolNames.has(evidenceToolName)?'SELECTED':
+   !errorType&&httpStatus>=200&&httpStatus<300&&finishedChatChoice&&!opaqueChatCalls&&!observationTruncated
+    &&[...chatToolCalls.values()].every(call=>advertised.has(call.name))?'NOT_SELECTED':'UNDETERMINED';
   emit('model.request.completed',{...reasoning,requestId,model,providerModel,providerRequestId,usageStatus,
    startedAt:new Date(started).toISOString(),finishedAt:new Date(ended).toISOString(),durationMs:Math.max(0,ended-started),
    httpStatus,status:errorType||httpStatus===null||httpStatus>=400?'FAILED':'SUCCEEDED',errorType,
@@ -260,6 +302,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
     firstToolDeltaMs:relative(firstToolAt),maxBodyGapMs,
     idleAfterLastBodyMs:lastBodyAt===null?null:Math.max(0,ended-lastBodyAt)},
    providerDispatched,usage:measured,responseBytes,observedOutput:{toolNames:[...toolNames],textProduced:producedText},
+   ...(evidenceExposure?{evidenceExposure,evidenceDecision,evidenceCalls}:{}),
    responseSha256:responseHash.digest('hex'),requestSha256,requestContext,observationTruncated,source:'PROVIDER_HTTP_OBSERVATION'});
  }};
 }

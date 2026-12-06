@@ -120,6 +120,16 @@ test('evidence checker exit codes remain visible while its private report stays 
  assert.doesNotMatch(JSON.stringify(result),/PRIVATE EVIDENCE/);
 });
 
+test('reports a Python directory error without exposing the exception path or raw stderr',async t=>{
+ const {hooks}=await fixture(t);
+ const {result}=await hooks.afterTool(call('run_commands',{commands:['python3 analyze.py']},{
+  output:[{success:false,error:'Command exited with code 1',
+   stderr:"IsADirectoryError: [Errno 21] Is a directory: '/private/catalog-directory'"}],isError:true,
+ }));
+ assert.deepEqual(result.output.diagnostics,[{success:false,exitCode:1,errorType:'IsADirectoryError'}]);
+ assert.doesNotMatch(JSON.stringify(result),/private\/catalog-directory/);
+});
+
 test('only an intact authorized delivery checker returns its bounded diagnostic codes',async t=>{
  const {root}=await fixture(t);
  const script='.agents/skills/offline-report/scripts/check-delivery.py';

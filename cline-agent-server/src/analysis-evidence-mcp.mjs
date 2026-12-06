@@ -83,7 +83,7 @@ const reply=(res,code,value)=>{
  res.end(value===undefined?undefined:JSON.stringify(value));
 };
 
-export async function startEvidenceMcp(session,config,{readEvents,approved,audit,run=invoke}){
+export async function startEvidenceMcp(session,config,{readEvents,approved,audit,observe=()=>{},run=invoke}){
  const token=randomBytes(32).toString('hex');
  const expected=Buffer.from(`Bearer ${token}`);
  const manifest=readFileSync(join(session.workspace,'input/manifest.json'));
@@ -91,7 +91,10 @@ export async function startEvidenceMcp(session,config,{readEvents,approved,audit
  const transport=JSON.parse(manifest);
  const previous=new Map();
  const stop=new AbortController();
- let busy=false;
+ let busy=false,listed=false;
+ const trace=(type,data)=>{
+  try{observe(type,data);}catch{/* Diagnostics do not change tool execution. */}
+ };
  const server=http.createServer(async(req,res)=>{
   const authorization=Buffer.from(req.headers.authorization??'');
   if(req.url!=='/mcp'||authorization.length!==expected.length||!timingSafeEqual(authorization,expected)){
@@ -112,7 +115,14 @@ export async function startEvidenceMcp(session,config,{readEvents,approved,audit
   }
   if(rpc.method==='notifications/initialized'){reply(res,202);return;}
   if(rpc.method==='ping'){result({});return;}
-  if(rpc.method==='tools/list'){result({tools:[specification]});return;}
+  if(rpc.method==='tools/list'){
+   if(!listed){
+    listed=true;
+    trace('evidence.mcp.registered',{toolName:evidenceToolName,version:'1',
+     definitionSha256:inputHash(specification)});
+   }
+   result({tools:[specification]});return;
+  }
   if(rpc.method!=='tools/call'||rpc.params?.name!==toolName){reply(res,200,{jsonrpc:'2.0',id:rpc.id,error:{code:-32601,message:'Unknown method or tool'}});return;}
   const context=rpc.params._meta?.runtimeNative, args=rpc.params.arguments;
   if(!boundedArguments(args)){toolResult(failure('INVALID_REQUEST','INVALID_EVIDENCE_REQUEST'),true);return;}
@@ -124,6 +134,8 @@ export async function startEvidenceMcp(session,config,{readEvents,approved,audit
    }
   }
   if(!binding){toolResult(failure('DENIED','NATIVE_CALL_NOT_AUTHORIZED'),true);return;}
+  trace('evidence.mcp.dispatched',{toolName:evidenceToolName,toolCallId:binding.toolCallId,
+   argumentsSha256:binding.argumentsSha256,sourceEventId:binding.sourceEventId,executor:'WORKER_EVIDENCE_MCP'});
   const finish=(value,isError=false)=>{
    try{audit({...binding,manifestSha256:manifestHash,receiptSha256:inputHash(value),result:value});}
    catch{toolResult(failure('FAILED','EVIDENCE_AUDIT_UNAVAILABLE'),true);return;}

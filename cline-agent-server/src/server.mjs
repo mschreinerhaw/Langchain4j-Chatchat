@@ -186,6 +186,7 @@ async function startWorker(s){
     approved:callId=>[...permissions.values()].some(p=>p.sessionId===s.id&&p.taskId===s.taskId&&p.epoch===s.epoch
      &&p.toolName===evidenceToolName&&p.toolCallId===callId&&p.decision==='approve'&&['resolving','resolved'].includes(p.state)),
     audit:payload=>emit(s,'evidence.checked',payload),
+    observe:(eventType,payload)=>emit(s,eventType,payload),
    });
    mcpServers[evidenceServerName]=s.evidenceMcp.settings;
   }catch{emit(s,'evidence.unavailable',{code:'EVIDENCE_TRANSPORT_UNAVAILABLE'});}

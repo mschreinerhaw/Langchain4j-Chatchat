@@ -7,6 +7,8 @@ metadata:
 
 The dataset catalog describes authorized inputs and their coverage. Local Python and the installed libraries are available. Use the Starter if its Kedro catalog, examples or report template suit the task. Ordinary Python programs and other installed libraries can produce the same signed deliverables.
 
+For a structured result, resolve one candidate through the signed Catalog and run a small calculation through to a checked JSON file before expanding the analysis. Use the exact `datasetReference` with `AnalysisContext.from_task().load_dataset(reference)` from the workspace root. A missing reference is an evidence gap. Use the lookup error to revisit the Catalog and preserve the gap in the result if it remains unresolved.
+
 [Usage and runnable examples](templates/analysis/README.md) cover optional exploration, a business function, and explicit rendering. The submission tool validates and delivers existing files.
 
 Use the authorized catalog to identify source, fields and types before calculating.
@@ -30,9 +32,9 @@ asset declaration and cite it. Version kinds distinguish `INSTANCE_RUNTIME` and
 `DATABASE_PRODUCT` from `DATA_STRUCTURE`, `SCHEMA`, `ASSET`, `SNAPSHOT` and
 `TEMPLATE`. Leave an unsupported product or instance version unknown.
 
-When a question admits competing sources, compare candidates before writing the
-analysis. Use the [evidence checker](references/evidence-check.md) to verify the
-selected snapshot, declared statistic, version category, time coverage and unit.
+When a candidate's statistic, version category or coverage is uncertain, call
+`analysis__analyze_evidence` with the exact Catalog reference and the requested
+constraint. See the [evidence checker](references/evidence-check.md) for parameters.
 Treat `MATCH` as a compatibility check. Exclude `MISMATCH`; for `UNKNOWN`, look
 for a better authorized source or explain the evidence gap. Execute and verify
 the analysis against the chosen source before delivering it.

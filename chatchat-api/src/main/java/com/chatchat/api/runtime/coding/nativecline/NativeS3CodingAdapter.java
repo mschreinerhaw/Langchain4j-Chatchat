@@ -961,7 +961,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         return type.startsWith("tool.") || Set.of("command.started","command.completed",
             "analysis.starter.initialized","analysis.framework.finished","native.node.validation",
             "delivery.previewed","delivery.sealed","delivery.evidence_binding.checked","s3.delivery.uploaded",
-            "turn.completed","evidence.checked").contains(type);
+            "turn.completed","evidence.checked","evidence.mcp.registered","evidence.mcp.dispatched").contains(type);
     }
     private void observe(Run r,String channel,JsonNode event,boolean archivedCore){
         String type=event.path("eventType").asText();
@@ -989,7 +989,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             operation="model-"+p.path("requestId").asText();kind=CodingJournal.OperationKind.MODEL;complete=type.equals("model.request.completed");long tokens=p.path("usage").path("totalTokens").asLong();
             actual=new Counters(1,tokens,0,0,0,0,0,"0");metered=complete&&p.path("usage").path("totalTokens").isNumber();
             normalized=complete?"MODEL_REQUEST_COMPLETED":"MODEL_REQUEST_STARTED";summary=p.path("providerModel").asText(p.path("model").asText());group="model";telemetryId=p.path("requestId").asText();
-            for(String field:List.of("requestId","gatewayRequestId","providerRequestId","modelAttemptId","model","providerModel","usage","usageStatus","durationMs","requestContext","requestedReasoningEffort","reasoningEffort","httpStatus","errorCode","errorType","responseTiming","failurePhase","transportErrorCode","providerDispatched","executionStage","turnMessageId","observedOutput"))if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
+            for(String field:List.of("requestId","gatewayRequestId","providerRequestId","modelAttemptId","model","providerModel","usage","usageStatus","durationMs","requestContext","requestedReasoningEffort","reasoningEffort","httpStatus","errorCode","errorType","responseTiming","failurePhase","transportErrorCode","providerDispatched","executionStage","turnMessageId","observedOutput","requestSha256","evidenceExposure","evidenceDecision","evidenceCalls"))if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
         }else if(channel.equals("provider")){
             summary=type+": "+p.path("tool").asText(p.path("name").asText(p.path("url").asText()));
             for(String field:List.of("tool","requestId","isError","skillId","name","version","source","bytes","url","sha256","size","path","assetId","retrieved_at","files"))if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
@@ -1051,6 +1051,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             projected.put("toolCallId",p.path("toolCallId").asText());
             summary="Evidence check: "+p.path("result").path("status").asText();
             projected.put("status",p.path("result").path("status").asText());
+        }
+        if(Set.of("evidence.mcp.registered","evidence.mcp.dispatched","evidence.checked").contains(type)){
+            for(String field:List.of("toolCallId","argumentsSha256","receiptSha256","definitionSha256","version","executor","sourceEventId"))
+                if(p.hasNonNull(field))projected.put(field,p.get(field).asText());
         }
         if("model.request.evidence_observed".equals(type)){
             for(String field:List.of("requestId","requestSha256"))

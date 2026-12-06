@@ -584,7 +584,7 @@ async function broker(r,path){
      :await fetch(url,{method:'POST',headers,body:request,signal:upstreamSignal,redirect:'error'});
     if(modelProfile&&upstream.ok&&r.contract.analysisMetadataPath){
      const receipts=evidenceModelReceipts(requestBody);
-     if(receipts.length)try{event(r,'model.request.evidence_observed',{requestId,requestSha256:jsonHash(requestBody),receipts});}catch{}
+     if(receipts.length)try{event(r,'model.request.evidence_observed',{requestId,requestSha256:observation.requestSha256,receipts});}catch{}
     }
     observation?.headers(managed?upstream.headers.get('x-request-id'):undefined,
      managed?upstream.headers.get('x-gateway-error-code'):undefined);

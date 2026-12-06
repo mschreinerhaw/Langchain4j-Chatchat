@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {modelReceipt,modelTransportErrorCode,permanentModelFailure,providerUsage} from '../src/model-receipt.mjs';
+import {inputHash} from '../src/business/native-context.mjs';
 
 test('Native model failure retains its opened request identity without publishing the task prompt',()=>{
  const records=[];
@@ -17,6 +18,32 @@ test('Native model failure retains its opened request identity without publishin
  assert.equal(records[1].payload.requestId,records[0].payload.requestId);
  assert.equal(records[1].payload.requestSha256,records[0].payload.requestSha256);
  assert.doesNotMatch(JSON.stringify(records),/private task fixture/);
+});
+
+test('evidence exposure and model selection are distinct on actual Chat Completions frames',()=>{
+ const tool={type:'function',function:{name:'analysis__analyze_evidence',parameters:{type:'object'}}};
+ const body={tools:[tool]};
+ for(const expected of ['SELECTED','NOT_SELECTED','UNDETERMINED']){
+  const events=[];
+  const receipt=modelReceipt({model:'fixture',request:JSON.stringify(body),body,requestId:'request-1',
+   emit:(type,payload)=>events.push({type,payload})});
+  const push=(delta,finish_reason=null)=>receipt.observe(Buffer.from('data: '+JSON.stringify({
+   choices:[{index:0,delta,finish_reason}],
+  })+'\n\n'));
+  if(expected==='SELECTED'){
+   push({tool_calls:[{index:0,id:'call-1',function:{name:'analysis__analyze',arguments:'{"q":'}}]});
+   push({tool_calls:[{index:0,function:{name:'_evidence',arguments:'"private argument"}'}}]},'tool_calls');
+  }else{
+   push({content:'private answer'},expected==='NOT_SELECTED'?'stop':null);
+  }
+  receipt.finish({httpStatus:200});
+  assert.equal(events[0].payload.evidenceExposure.toolName,tool.function.name);
+  assert.equal(events[1].payload.evidenceDecision,expected);
+  assert.equal(events[0].payload.requestSha256,receipt.requestSha256);
+  assert.deepEqual(events[1].payload.evidenceCalls.map(call=>[call.toolCallId,call.argumentsSha256]),
+   expected==='SELECTED'?[['call-1',inputHash({q:'private argument'})]]:[]);
+  assert.doesNotMatch(JSON.stringify(events),/private argument|private answer/);
+ }
 });
 
 test('classifies account failure after fifteen completed calls for direct or managed models',()=>{

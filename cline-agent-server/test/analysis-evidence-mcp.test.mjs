@@ -18,9 +18,10 @@ test('native evidence MCP binds the approved session, arguments and observed cat
  const args={questionId:'q1',targetConcept:'Current rows',targetStatisticType:'GAUGE',candidateSources:[{datasetReference:'inventory'}]};
  const event={eventId:'7',eventType:'tool.started',sessionId:session.id,taskId:session.taskId,epoch:session.epoch,
   payload:{toolName:evidenceToolName,toolCallId:'call',input:args}};
- const audit=[];let permitted=true;let checked=0;
+ const audit=[],observations=[];let permitted=true;let checked=0;
  const transport=await startEvidenceMcp(session,config,{
   readEvents:()=>[event],approved:id=>permitted&&id==='call',audit:receipt=>audit.push(receipt),
+  observe:(type,payload)=>observations.push({type,payload}),
   run:async(_workspace,_config,digest,actual)=>{
    checked++;assert.match(digest,/^[a-f0-9]{64}$/);assert.deepEqual(actual,args);
    return {schemaVersion:'analysis.evidence-tool.v1',status:'UNKNOWN',candidates:[]};
@@ -42,13 +43,19 @@ test('native evidence MCP binds the approved session, arguments and observed cat
  assert.deepEqual(await invoke({arguments:{...args,targetStatisticType:'COUNTER'}}),{error:true,status:'DENIED'});
  permitted=false;
  assert.deepEqual(await invoke(),{error:true,status:'DENIED'});
+ assert.deepEqual(observations.map(e=>e.type),['evidence.mcp.registered']);
  permitted=true;
  assert.deepEqual(await invoke(),{error:false,status:'UNKNOWN'});
  assert.equal(audit[0].toolCallId,'call');assert.equal(audit[0].sourceEventId,'7');
+ assert.equal(observations[1].type,'evidence.mcp.dispatched');
+ assert.equal(observations[1].payload.toolCallId,'call');
+ assert.equal(observations[1].payload.argumentsSha256,audit[0].argumentsSha256);
+ assert.doesNotMatch(JSON.stringify(observations),/Current rows|inventory/);
  const wire=JSON.stringify({content:[{type:'text',text:JSON.stringify(audit[0].result)}],isError:false});
  const receipt={toolCallId:'call',receiptSha256:audit[0].receiptSha256,status:'UNKNOWN'};
  assert.deepEqual(evidenceModelReceipts({messages:[{role:'user',content:wire},{role:'tool',tool_call_id:'call',content:wire}]}),[receipt]);
  assert.deepEqual(evidenceModelReceipts({input:[{type:'function_call_output',call_id:'call',output:wire}]}),[receipt]);
+ assert.deepEqual(evidenceModelReceipts({messages:[{role:'assistant',content:wire}]}),[]);
  config.analysisObservation={mode:'PROJECTED'};
  assert.deepEqual(await invoke(),{error:true,status:'DENIED'});
  assert.equal(checked,1);

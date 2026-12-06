@@ -36,8 +36,8 @@ When a candidate's statistic, version category or coverage is uncertain, call
 `analysis__analyze_evidence` with the exact Catalog reference and the requested
 constraint. See the [evidence checker](references/evidence-check.md) for parameters.
 Use `analysis__search_catalog` when available to find alternatives by keyword, and
-use its `nextOffset` to inspect more candidates. Search returns declared metadata.
-Shorten the query or page the results when field names differ. A match still needs
+use its `nextOffset` to inspect more candidates. Use query `*` to browse datasets
+when a keyword or declared-scope search returns no match. A match still needs
 source and scope verification. The private explorer also supports `--find QUERY`
 for local use when the catalog cannot be disclosed to the model.
 Treat `MATCH` as a compatibility check. Exclude `MISMATCH`; for `UNKNOWN`, look

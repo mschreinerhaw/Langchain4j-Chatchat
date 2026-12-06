@@ -23,6 +23,12 @@ def summarize(report, question=None):
             reason = "SOURCE_NOT_VERIFIED"
         elif any(code.startswith("UNCHANGED_UNRESOLVED_EVIDENCE:") for code in diagnostics):
             reason = "UNCHANGED_UNRESOLVED_EVIDENCE"
+        elif entry["sourceCompleteness"] in ("UNAVAILABLE", "INCOMPLETE"):
+            reason = "SOURCE_" + entry["sourceCompleteness"]
+        elif entry["nullState"] == "FIELD_NOT_IN_CATALOG":
+            reason = "FIELD_NOT_IN_CATALOG"
+        elif "SOURCE_COVERAGE_NOT_ESTABLISHED" in diagnostics:
+            reason = "SOURCE_COVERAGE_NOT_ESTABLISHED"
         else:
             reason = {"MATCH": "CONSTRAINTS_COMPATIBLE", "MISMATCH": "CANDIDATE_CONFLICT",
                       "UNKNOWN": "DECLARATIONS_INSUFFICIENT"}[status]
@@ -32,21 +38,26 @@ def summarize(report, question=None):
             action = "CHANGE_SOURCE_OR_REPORT_INSUFFICIENCY"
         elif reason == "REFERENCE_REJECTED":
             action = "OMIT_UNRECOGNIZED_REFERENCE_AND_RECHECK"
-        candidates.append({"candidate": index + 1, "status": status, "evidenceId": entry["evidenceReference"],
+        receipt = {"candidate": index + 1, "status": status, "evidenceId": entry["evidenceReference"],
                            "reasonCode": reason, "sourceCompleteness": entry["sourceCompleteness"],
                            "nullState": entry["nullState"],
                            "verifiedConstraints": [key for key, value in entry["checks"].items() if value == "MATCH"],
                            "unresolvedConstraints": {key: value for key, value in entry["checks"].items() if value != "MATCH"},
-                           "nextAction": action})
+                           "nextAction": action}
+        if entry["evidenceReference"] is not None and status != "MATCH":
+            # Report which metadata is available without echoing source values or declarations.
+            receipt["metadataAvailable"] = [
+                key for key in ("physicalType", "declaredSemantic", "sampleTime")
+                if entry.get(key)
+            ]
+        candidates.append(receipt)
     result = {"schemaVersion": "analysis.evidence-tool.v1", "status": combine([c["status"] for c in candidates]),
               "candidates": candidates}
     if question is not None and candidates and not any(c["status"] == "MATCH" for c in candidates):
         # A candidate's opaque field name need not overlap with the requested analytical meaning.
-        query = " ".join(dict.fromkeys(part for part in (
-            question.targetStatisticType, question.targetVersionKind, question.targetTimeScope
-        ) if part))
-        if query:
-            result["alternateSearch"] = {"tool": "analysis__search_catalog", "query": query}
+        scope = [part for part in (question.targetStatisticType, question.targetTimeScope) if part]
+        query = " ".join(scope) or question.targetVersionKind
+        result["alternateSearch"] = {"tool": "analysis__search_catalog", "query": query or "*"}
     return result
 
 

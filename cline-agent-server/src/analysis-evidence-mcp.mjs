@@ -17,7 +17,8 @@ const specification={name:toolName,
  description:'Check an uncertain result source before relying on it in code: current vs cumulative, instance vs schema version, time range or unit. Use authorized Catalog references. After MISMATCH or UNKNOWN, change the source and calculation and rerun, or return the result as unavailable. MATCH confirms only the declared constraints.',
  inputSchema:object({questionId:text,targetConcept:text,
   targetStatisticType:choices('GAUGE','COUNTER','INTERVAL','SNAPSHOT','HISTOGRAM'),
-  targetVersionKind:choices('INSTANCE_RUNTIME','DATABASE_PRODUCT','DATA_STRUCTURE','SCHEMA','ASSET','SNAPSHOT','TEMPLATE'),
+  targetVersionKind:{...choices('INSTANCE_RUNTIME','DATABASE_PRODUCT','DATA_STRUCTURE','SCHEMA','ASSET','SNAPSHOT','TEMPLATE'),
+   description:'Set only when the requested value is a version. Omit for measurements from a versioned instance.'},
   targetTimeScope:choices('CURRENT','REALTIME','CUMULATIVE','INTERVAL','SNAPSHOT'),targetTimeStart:text,targetTimeEnd:text,targetUnit:text,
   candidateSources:{type:'array',minItems:1,maxItems:4,items:object({
    datasetReference:{...text,description:'Exact datasetReference from the Catalog.'},
@@ -26,7 +27,7 @@ const specification={name:toolName,
     description:'Optional canonical snapshot reference. Usually omit this so the tool resolves it from the datasetReference.'},
    selectionReason:text},['datasetReference'])}},['questionId','targetConcept','candidateSources'])};
 const searchSpecification={name:'search_catalog',
- description:'Find candidate fields or datasets in the authorized Catalog using keywords. Refine or page the search after UNKNOWN or MISMATCH. Results report declarations and never contain source rows.',
+ description:'Find candidate fields or datasets in the authorized Catalog using keywords. Use query "*" to page datasets when declarations are missing. Results report declarations and never contain source rows.',
  inputSchema:object({query:{type:'string',minLength:1,maxLength:128},
   offset:{type:'integer',minimum:0,maximum:1000}},['query'])};
 

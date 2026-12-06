@@ -19,7 +19,10 @@ def search_catalog(context, query, offset=0):
         raise ValueError("Invalid catalog query")
     if type(offset) is not int or not 0 <= offset <= 1000:
         raise ValueError("Invalid catalog offset")
+    browse = query.strip() == "*"
     terms = set(tokens(query))
+    if not browse and not terms:
+        raise ValueError("Expected search terms or '*' to browse datasets")
     matches = []
     for entry in context.list_datasets():
         if not bounded(entry.id):
@@ -27,7 +30,8 @@ def search_catalog(context, query, offset=0):
         semantic = entry.semantics
         dataset = mapping(semantic.get("declarations"))
         fields = mapping(semantic.get("fields"))
-        for name in (None, *dict.fromkeys((*entry.fields, *fields))):
+        names = (None,) if browse else (None, *dict.fromkeys((*entry.fields, *fields)))
+        for name in names:
             if name is not None and not bounded(name):
                 continue
             field = mapping(fields.get(name))
@@ -67,5 +71,8 @@ def search_catalog(context, query, offset=0):
         page.append(hit)
     if not page and offset < len(matches):
         raise ValueError("Catalog metadata exceeds the search receipt limit")
-    return {"schemaVersion": "analysis.catalog-search.v1", "status": "FOUND" if page else "NO_MATCH",
-            "candidates": page, "nextOffset": offset + len(page) if offset + len(page) < len(matches) else None}
+    result = {"schemaVersion": "analysis.catalog-search.v1", "status": "FOUND" if page else "NO_MATCH",
+              "candidates": page, "nextOffset": offset + len(page) if offset + len(page) < len(matches) else None}
+    if not page and not browse and offset == 0:
+        result["browseQuery"] = "*"
+    return result

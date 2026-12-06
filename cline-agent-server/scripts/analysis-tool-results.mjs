@@ -109,9 +109,10 @@ function deliveryCheckPath(input) {
  const invocation=typeof command==='string'?command
   :typeof command?.command==='string'&&Array.isArray(command.args)?[command.command,...command.args].join(' ')
   :command?.command;
- const checker=/^python3? -I -B ((?:\/workspace\/)?\.agents\/skills\/(?:[a-zA-Z0-9_-]+|\*)\/scripts\/check-delivery\.py)$/.exec(invocation??'');
+ const entry=(invocation??'').replace(/^cd \/workspace && /,'');
+ const checker=/^python3? -I -B ((?:\/workspace\/)?\.agents\/skills\/(?:[a-zA-Z0-9_-]+|\*)\/scripts\/check-delivery\.py)$/.exec(entry);
  if(checker)return checker[1];
- return /^python3? -I -B ((?:\/workspace\/)?\.agents\/skills\/(?:[a-zA-Z0-9_-]+|\*)\/scripts\/prepare-delivery\.py)(?: +output\/[a-zA-Z0-9_/.-]+){1,1000}$/.exec(invocation??'')?.[1];
+ return /^python3? -I -B ((?:\/workspace\/)?\.agents\/skills\/(?:[a-zA-Z0-9_-]+|\*)\/scripts\/prepare-delivery\.py)(?: +output\/[a-zA-Z0-9_/.-]+){1,1000}$/.exec(entry)?.[1];
 }
 
 function deliveryCheckReceipt(output,preparation) {

@@ -173,6 +173,10 @@ test('authorized preparation returns only bounded status, failure codes and coun
  const fail={status:'FAILED',codes:['SELECTED_ARTIFACT_MISSING'],artifactCount:0};
  assert.deepEqual((await observed(pass)).preview,pass);
  assert.deepEqual((await observed(fail)).preview,fail);
+ const schemaError={status:'FAILED',codes:['RESULT_SCHEMA_INVALID'],artifactCount:0};
+ assert.deepEqual((await observed(schemaError,'cd /workspace && '+command)).preview,schemaError);
+ assert.equal((await observed(schemaError,'cd /tmp && '+command)).preview,undefined);
+ assert.equal((await observed(schemaError,'cd /workspace && '+command+' | cat')).preview,undefined);
  assert.equal((await observed(pass,command+' && cat private')).preview,undefined);
  assert.doesNotMatch(JSON.stringify(await observed(pass)),/SENSITIVE_FIXTURE/);
  await writeFile(join(root,script),'changed');

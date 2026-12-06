@@ -48,6 +48,9 @@ def search_catalog(context, query, offset=0):
             hit = {"datasetReference": entry.id, "format": entry.format, "inputStatus": entry.status,
                    "statisticKind": bounded(declared.get("statisticKind")) or "UNKNOWN",
                    "versionKind": bounded(declared.get("versionKind")) or "UNKNOWN"}
+            path = bounded(entry.path)
+            if path is not None:
+                hit["workspacePath"] = path
             if name is not None:
                 hit["fieldName"] = name
                 physical = bounded(field.get("physicalType"))

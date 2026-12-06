@@ -27,7 +27,7 @@ const specification={name:toolName,
     description:'Optional canonical snapshot reference. Usually omit this so the tool resolves it from the datasetReference.'},
    selectionReason:text},['datasetReference'])}},['questionId','targetConcept','candidateSources'])};
 const searchSpecification={name:'search_catalog',
- description:'Find candidate fields or datasets in the authorized Catalog using keywords. Use query "*" to page datasets when declarations are missing. Results report declarations and never contain source rows.',
+ description:'Find candidate fields or datasets in the authorized Catalog using keywords. Use query "*" to page datasets when declarations are missing. Use workspacePath as the exact input path from the workspace root. Results never contain source rows.',
  inputSchema:object({query:{type:'string',minLength:1,maxLength:128},
   offset:{type:'integer',minimum:0,maximum:1000}},['query'])};
 

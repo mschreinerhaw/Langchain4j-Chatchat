@@ -9,7 +9,7 @@ def dataset(name, field, declarations=None, *, status="DELIVERED_SNAPSHOT"):
     item = {"semanticStatus": "DECLARED", "declaration": declarations} if declarations else {
         "semanticStatus": "UNKNOWN",
     }
-    return SimpleNamespace(id=name, fields=(field,), format="JSONL", status=status,
+    return SimpleNamespace(id=name, path=f"input/data/{name}.jsonl", fields=(field,), format="JSONL", status=status,
                            semantics={"fields": {field: item}})
 
 
@@ -27,6 +27,7 @@ class CatalogDiscoveryTest(unittest.TestCase):
                          ["DELIVERED_SNAPSHOT", "MISSING", "VERIFIED_EMPTY_SNAPSHOT"])
         self.assertEqual(last["candidates"][0]["datasetReference"], "queue-open")
         self.assertEqual(last["candidates"][0]["statisticKind"], "GAUGE")
+        self.assertEqual(last["candidates"][0]["workspacePath"], "input/data/queue-open.jsonl")
         self.assertNotIn("value", last["candidates"][0])
         self.assertIsNone(last["nextOffset"])
         self.assertEqual(search_catalog(context, "tickets current")["candidates"][0]["datasetReference"], "queue-open")

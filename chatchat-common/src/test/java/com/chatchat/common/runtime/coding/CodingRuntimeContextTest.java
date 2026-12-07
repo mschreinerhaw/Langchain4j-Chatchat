@@ -8,9 +8,11 @@ import static org.assertj.core.api.Assertions.*;
 class CodingRuntimeContextTest {
     @Test void nativeAnalysisKeepsTheOriginalUserObjectiveForMonitoring() {
         var context=new HashMap<String,Object>(Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,
-            CodingRuntimeContext.DATA_ANALYSIS,"nativeUserObjective","Analyze the authorized sample"));
+            CodingRuntimeContext.DATA_ANALYSIS,"nativeUserObjective","Analyze the authorized sample",
+            CodingRuntimeContext.DELIVERY_RULES,List.of(Map.of("type","REPORT"))));
         assertThat(CodingRuntimeContext.validate(context)).containsEntry("nativeUserObjective","Analyze the authorized sample");
         context.put(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
+        context.remove(CodingRuntimeContext.DELIVERY_RULES);
         assertThatThrownBy(()->CodingRuntimeContext.validate(context)).isInstanceOf(CodingContractException.class);
     }
 

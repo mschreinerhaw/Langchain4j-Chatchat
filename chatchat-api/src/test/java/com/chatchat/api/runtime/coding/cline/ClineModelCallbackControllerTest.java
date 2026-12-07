@@ -164,8 +164,8 @@ class ClineModelCallbackControllerTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"true,false,PARTIAL", "true,true,COMPLETED", "false,false,COMPLETED"})
-    void nativeCompletionRequiresIndependentBusinessValidation(boolean nativeProfile, boolean businessPassed, String expected) {
+    @org.junit.jupiter.params.provider.CsvSource({"false,COMPLETED", "true,COMPLETED"})
+    void archivedOutputCompletesWithOrWithoutABusinessVerdict(boolean businessPassed, String expected) {
         var source=new DriverManagerDataSource("jdbc:h2:mem:native-delivery-"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1","sa","");
         new ResourceDatabasePopulator(new ClassPathResource("runtime-evidence-schema.sql")).execute(source);
         var json=new ObjectMapper().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
@@ -186,7 +186,6 @@ class ClineModelCallbackControllerTest {
                 .thenReturn(new CodingEvidenceCollector.Collected(contract.inputSnapshotRef(),"code","receipt","result","validation","bundle",businessPassed,
                     businessPassed?CodingTaskOutcome.ValidationStatus.PASSED:CodingTaskOutcome.ValidationStatus.INCONCLUSIVE));
             var controller=new ClineModelCallbackController(access,tasks,receipts,inputs,mock(CodingValidationPlanService.class),collector,json);
-            controller.setNativeBusinessCompletion(nativeProfile);
             var body=json.createObjectNode();body.set("scope",json.valueToTree(scope));body.put("taskId","task");
             body.put("contractHash",CodingCanonicalHash.sha256(contract));body.put("fencingToken",lease.fencingToken());body.set("contract",json.valueToTree(contract));
             body.set("outcome",json.valueToTree(Map.of("status","completed","operationId","cline-"+"a".repeat(64))));

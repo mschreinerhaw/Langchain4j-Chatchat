@@ -37,7 +37,8 @@ public class UserAssetController {
     @GetMapping("/{id}") public ApiResponse<?> info(HttpServletRequest request,@PathVariable("id") String id){return ApiResponse.success(assets.get(owner(request),id));}
     @GetMapping("/{id}/rows")
     public ResponseEntity<?> rows(HttpServletRequest request, @PathVariable("id") String id,
-            @RequestParam(defaultValue="0") long cursor, @RequestParam(defaultValue="10") int limit) {
+            @RequestParam(name="cursor",defaultValue="0") long cursor,
+            @RequestParam(name="limit",defaultValue="10") int limit) {
         var owner=owner(request);
         requirePublicContent(assets.get(owner,id));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())

@@ -55,7 +55,7 @@ def main():
     route = '/api/v1/published-agents/' + quote(args.agent, safe='') + '/questions'
     submitted = request(route, {
         'question': '使用已授权的 LiveData 测试库 MySQL 模板查询本次连接状态。请用 Python 统计已取得的快照，生成简短 Markdown 报告，写清采样时间和限制。不要展示连接明细或敏感信息。',
-        'sessionId': str(uuid4()), 'idempotencyKey': str(uuid4()),
+        'sessionId': str(uuid4()), 'idempotencyKey': str(uuid4()), 'reportMode': 'off',
     })
     run = submitted['attemptId']
     save('submission', {'businessTaskId': submitted['taskId'], 'runId': run})

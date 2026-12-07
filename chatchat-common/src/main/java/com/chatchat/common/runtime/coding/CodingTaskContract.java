@@ -36,6 +36,10 @@ public record CodingTaskContract(String schemaVersion, String taskId, KernelData
         environmentRef = CodingProtocol.ref(environmentRef, "environmentRef");
         validationPlanRef = CodingProtocol.ref(validationPlanRef, "validationPlanRef");
         CodingProtocol.required(outputContract, "outputContract");
+        CodingProtocol.require(!outputContract.requiredFiles().isEmpty()
+            || CodingProtocol.WORKSPACE_VERSION.equals(schemaVersion)&&List.of("TEXT").equals(objective.deliverables())
+                &&List.of("text/plain").equals(outputContract.acceptedMediaTypes()),
+            "Only native text tasks can omit workspace output files");
         CodingProtocol.require(!CodingProtocol.WORKSPACE_VERSION.equals(schemaVersion)
                 ? outputContract.resultFormat() == ResultFormat.JSON_LINES
                 : outputContract.resultFormat() == ResultFormat.WORKSPACE_FILES,
@@ -135,7 +139,6 @@ public record CodingTaskContract(String schemaVersion, String taskId, KernelData
             resultSchemaRef = CodingProtocol.ref(resultSchemaRef, "resultSchemaRef");
             validationSchemaRef = CodingProtocol.ref(validationSchemaRef, "validationSchemaRef");
             requiredFiles = CodingProtocol.strings(requiredFiles, "requiredFiles", true);
-            CodingProtocol.require(!requiredFiles.isEmpty(), "requiredFiles cannot be empty");
             for (String file : requiredFiles) CodingProtocol.require(file.matches("[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\\.[A-Za-z0-9]+"),
                 "requiredFiles must be safe relative file paths");
             acceptedMediaTypes = CodingProtocol.strings(acceptedMediaTypes, "acceptedMediaTypes", true);

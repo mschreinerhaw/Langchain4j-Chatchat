@@ -86,4 +86,13 @@ class UserAssetControllerHttpTest {
         var uploaded=assets.store(alice,UserAssetService.Kind.DOCUMENT,"","","upload","unregistered.html","text/html","<h1>Not a delivery</h1>".getBytes());
         mvc.perform(get(route+"/"+uploaded.id()+"/report-bundle").header("X-Test-Principal","alice")).andExpect(status().isForbidden());
     }
+
+    @Test void executionLogBytesCannotBypassTheRedactedMonitor()throws Exception{
+        var owner=new UserAssetService.Owner("tenant","alice");
+        for(String name:java.util.List.of("command-record-stdout.txt","native-provider-events.json")){
+            var asset=assets.store(owner,UserAssetService.Kind.LOG,"task","run",name,name,"text/plain",new byte[]{65});
+            mvc.perform(get(route+"/"+asset.id()+"/content").header("X-Test-Principal","alice")).andExpect(status().isForbidden());
+            mvc.perform(get(route+"/"+asset.id()+"/rows").header("X-Test-Principal","alice")).andExpect(status().isForbidden());
+        }
+    }
 }

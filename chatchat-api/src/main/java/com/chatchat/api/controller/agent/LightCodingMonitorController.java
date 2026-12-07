@@ -7,7 +7,6 @@ import com.chatchat.api.runtime.coding.cline.ClineModelReceiptStore;
 import com.chatchat.api.runtime.coding.execution.CodingExecutionFeedbackService;
 import com.chatchat.api.runtime.coding.monitor.CodingMonitorProjection;
 import com.chatchat.api.runtime.coding.monitor.EvidenceAcceptanceMetrics;
-import com.chatchat.api.runtime.coding.monitor.CodingMonitorAssessment;
 import com.chatchat.api.runtime.coding.monitor.CodingMonitorMetrics;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
 import com.chatchat.api.security.ApiAuthenticationFilter;
@@ -35,14 +34,14 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RequestMapping("/api/v1/coding-monitor")
 @ConditionalOnProperty(prefix="chatchat.coding",name="enabled",havingValue="true")
 public final class LightCodingMonitorController {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.chatchat.api.runtime.coding.nativecline.NativeS3CodingAdapter nativeAdapter;
     private static final com.fasterxml.jackson.databind.ObjectMapper ERROR_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private final DurableCodingTaskService tasks;private final CodingInvocationContext identity;
     private final CodingMonitorProjection projection;private final EnterpriseAdminService accounts;
     private final ObjectProvider<ClineModelReceiptStore> models;private final ObjectProvider<CodingExecutionFeedbackService> executions;
     private final ObjectProvider<UserAssetService> assets;
     private final CodingAgentSPI coding;
-    @org.springframework.beans.factory.annotation.Value("${chatchat.coding.monitor.assessment-file:}")
-    private String assessmentFile="";
     @org.springframework.beans.factory.annotation.Autowired(required=false) private com.chatchat.api.runtime.coding.nativecline.NativeTaskDispatch scheduler;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private com.chatchat.api.enterprise.service.TokenQuotaLedger quota;
     public LightCodingMonitorController(DurableCodingTaskService tasks,CodingInvocationContext identity,CodingMonitorProjection projection,
@@ -76,11 +75,10 @@ public final class LightCodingMonitorController {
         String userId = attribute(request, ApiAuthenticationFilter.CURRENT_USER_ID);
         String username = Objects.toString(request.getAttribute(ApiAuthenticationFilter.CURRENT_USERNAME), "");
         dimensions(model,runtime,skill);
-        if(!Set.of("","finished","requests","tokens","duration","tools","repair","assessed").contains(metric))
+        if(!Set.of("","finished","requests","tokens","duration","tools").contains(metric))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        var assessments=new CodingMonitorAssessment(assessmentFile,ERROR_JSON);
         return ApiResponse.success(projection.list(tenantId,userId,username,name,status,from,to,page,size,metric,model,runtime,skill,
-            row->assess(assessments,tenantId,userId,row)));
+            row->Map.of()));
     }
     private static void dimensions(String... values){
         if(Arrays.stream(values).anyMatch(value->value.length()>256))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -93,13 +91,7 @@ public final class LightCodingMonitorController {
         String user=attribute(request,ApiAuthenticationFilter.CURRENT_USER_ID);
         dimensions(model,runtime,skill);
         if(from<0||to<from||to-from>32L*86400000L)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        var assessments=new CodingMonitorAssessment(assessmentFile,ERROR_JSON);
-        return ApiResponse.success(projection.overview(tenant,user,from,to,model,runtime,skill,row->assess(assessments,tenant,user,row)));
-    }
-    private static Map<String,Object> assess(CodingMonitorAssessment store,String tenant,String user,Map<String,Object> row){
-        return store.lookup(tenant,user,Objects.toString(row.get("runId"),""),Objects.toString(row.get("taskId"),""),
-            Objects.toString(row.get("inputSnapshotRef"),null),Objects.toString(row.get("resultDatasetRef"),null),
-            CodingTaskOutcome.Status.valueOf(row.get("status").toString()).terminal());
+        return ApiResponse.success(projection.overview(tenant,user,from,to,model,runtime,skill,row->Map.of()));
     }
     @GetMapping("/scheduler/nodes") public ApiResponse<?> nodes(HttpServletRequest request){
         attribute(request,ApiAuthenticationFilter.CURRENT_TENANT_ID);attribute(request,ApiAuthenticationFilter.CURRENT_USER_ID);
@@ -108,22 +100,42 @@ public final class LightCodingMonitorController {
     @GetMapping("/tasks/{runId}/{taskId}") public ApiResponse<?> task(HttpServletRequest request,@PathVariable("runId") String runId,@PathVariable("taskId") String taskId){
         var scope=scope(request,runId);return read(scope,taskId,()->{
             var result=new LinkedHashMap<String,Object>();var contract=tasks.contract(scope,taskId);var outcome=tasks.get(scope,taskId);
-            result.put("taskId",taskId);result.put("runId",runId);result.put("name",contract.objective().instruction().split("\n",2)[0]);result.put("outcome",outcome);
+            String instruction=contract.objective().instruction();
+            var original=contract.runtimeContext().get("nativeUserObjective");
+            String userTask=original instanceof String text&&!text.isBlank()?text:
+                com.chatchat.common.runtime.coding.CodingRuntimeContext.isNativeAnalysis(contract.runtimeContext())?
+                    instruction.split("\n",2)[0]:instruction;
+            var visibleTask=com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(userTask);
+            result.put("taskId",taskId);result.put("runId",runId);result.put("name",visibleTask.split("\n",2)[0]);result.put("outcome",outcome);
+            result.put("userTask",visibleTask);
+            if(!instruction.equals(userTask))result.put("technicalObjective",
+                com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(instruction));
             String requested=com.chatchat.common.runtime.coding.CodingReasoning.requestedFromContext(contract.runtimeContext());
             if(requested!=null)result.put("requestedReasoningEffort",requested);
             var binding=tasks.privateState(scope,taskId,"native-s3:binding");result.put("sessionId",binding==null?null:binding.path("sessionId").asText(null));
-            if(binding!=null)for(String field:List.of("workflowId","nodeId","executionEpoch","fencingToken"))
+            if(binding!=null)for(String field:List.of("workflowId","nodeId","executionEpoch","fencingToken","coreSessionId","observedRoundId"))
                 result.put(field,binding.hasNonNull(field)?binding.path(field).asText():null);
+            if(contract.runtimeContext().get("continuationParentTask") instanceof String parent)
+                result.put("continuationParentTask",parent);
+            result.put("canFollowUp",binding!=null&&binding.hasNonNull("coreSessionId")
+                &&binding.hasNonNull("continuationInputSha256")&&outcome.status()==CodingTaskOutcome.Status.COMPLETED
+                &&outcome.executionControl().executorStopped()
+                &&com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks.supportsContinuation(contract));
+            if(contract.objective().deliverables()!=null)result.put("artifactTypes",contract.objective().deliverables());
             boolean nativeTask=com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.supports(contract);
-            var judgment=new CodingMonitorAssessment(assessmentFile,ERROR_JSON).lookup(scope.tenantId(),scope.userId(),
-                runId,taskId,outcome.inputSnapshotRef(),outcome.resultDatasetRef(),outcome.status().terminal());
+            if(com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.textDelivery(contract)){
+                result.put("deliveryMode","TEXT");
+                result.put("formalArtifactDeliveryStatus","NOT_APPLICABLE");
+                result.put("nativeTurnCompleted",tasks.privateState(scope,taskId,
+                    com.chatchat.api.runtime.coding.nativecline.NativeS3CodingAdapter.TEXT_COMPLETION)!=null);
+            }
+            if(!result.containsKey("formalArtifactDeliveryStatus"))
+                result.put("formalArtifactDeliveryStatus",outcome.status()==CodingTaskOutcome.Status.COMPLETED
+                    &&outcome.resultDatasetRef()!=null?"ARCHIVED":outcome.status().terminal()?"NOT_ARCHIVED":"PENDING");
             var evidenceRows=nativeTask?tasks.nativeTelemetry(scope,taskId,"evidence-flow"):List.<com.fasterxml.jackson.databind.JsonNode>of();
-            var assessment=new EvidenceAcceptanceMetrics.Assessment((Boolean)judgment.get("evidenceExpected"),(String)judgment.get("verdict"));
-            if(nativeTask||!judgment.isEmpty())result.put("evidenceAcceptance",EvidenceAcceptanceMetrics.summarize(evidenceRows,outcome,assessment));
-            result.put("assessment",judgment);
-            var evidenceTrace=CodingMonitorMetrics.evidenceTrace(evidenceRows);
-            result.put("evidenceTrace",evidenceTrace);
-            result.put("checkedCorrections",CodingMonitorMetrics.checkedCorrections(judgment,evidenceTrace));
+            if(nativeTask)result.put("evidenceAcceptance",EvidenceAcceptanceMetrics.summarize(evidenceRows,outcome,
+                new EvidenceAcceptanceMetrics.Assessment(null,null)));
+            result.put("evidenceTrace",CodingMonitorMetrics.evidenceTrace(evidenceRows));
             if(quota!=null)try{result.put("settlement",quota.monitorSettlement(scope,taskId));}
             catch(org.springframework.dao.DataAccessException unavailable){/* The ledger observation is optional. */}
             if(projection!=null)result.put("observed",projection.observed(scope,taskId));
@@ -258,29 +270,65 @@ public final class LightCodingMonitorController {
             var selected=new LinkedHashMap<String,UserAssetService.File>();
             for(var kind:List.of(UserAssetService.Kind.CODE,UserAssetService.Kind.ARTIFACT,UserAssetService.Kind.CONTEXT,UserAssetService.Kind.DATASET,UserAssetService.Kind.LOG))
                 for(var file:service.list(UserAssetService.Owner.of(scope),kind,taskId,kind==UserAssetService.Kind.LOG?20:100))
-                    if(runId.equals(file.runId())&&!rawNativeJournal(file))selected.put(file.id(),file);
+                    if(runId.equals(file.runId())&&!file.privateNativeJournal())selected.put(file.id(),file);
             var files=List.copyOf(selected.values());
             return ApiResponse.success(Map.of("files",files,"validationStatus",tasks.get(scope,taskId).validationStatus()));
         });
     }
+    @GetMapping("/tasks/{runId}/{taskId}/terminal/{recordId}")
+    public ApiResponse<?> terminal(HttpServletRequest request,@PathVariable("runId") String runId,
+            @PathVariable("taskId") String taskId,@PathVariable("recordId") String recordId,
+            @RequestParam("stream") String stream){
+        if(!recordId.matches("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")||!Set.of("stdout","stderr").contains(stream))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var scope=scope(request,runId);
+        return read(scope,taskId,()->{
+            if(nativeAdapter==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            return ApiResponse.success(Map.of("text",nativeAdapter.liveProcessOutput(scope,taskId,recordId,stream)));
+        });
+    }
     @GetMapping("/tasks/{runId}/{taskId}/artifacts/{assetId}/content")
     public ResponseEntity<StreamingResponseBody> content(HttpServletRequest request,@PathVariable("runId") String runId,@PathVariable("taskId") String taskId,@PathVariable("assetId") String assetId,
-            @RequestParam(name="download",defaultValue="false")boolean download){
+            @RequestParam(name="download",defaultValue="false")boolean download,
+            @RequestParam(name="view",required=false)String view,
+            @RequestParam(name="terminalOffset",required=false)Integer terminalOffset){
         var scope=scope(request,runId);return read(scope,taskId,()->{
             var service=assets.getIfAvailable();if(service==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             var file=service.get(UserAssetService.Owner.of(scope),assetId);
             if(!taskId.equals(file.taskId())||!runId.equals(file.runId()))throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-            if(rawNativeJournal(file))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Use the structured monitor event view");
+            if(file.privateNativeJournal())throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Use the structured monitor event view");
+            if("terminal".equals(view)&&!file.commandLog())throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            if(file.commandLog()){
+                if(file.size()>2L*1024*1024)throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+                String source=new String(service.readTask(scope,taskId,assetId),java.nio.charset.StandardCharsets.UTF_8);
+                var reply=ResponseEntity.ok().header("X-Content-Type-Options","nosniff").cacheControl(CacheControl.noStore());
+                String text;
+                if(terminalOffset==null){
+                    text=com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(source);
+                }else{
+                    String safe=com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.redactText(source);
+                    int start=terminalOffset;
+                    if(start<0||start>safe.length()||start<safe.length()&&Character.isLowSurrogate(safe.charAt(start)))
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+                    int limit=Math.min(safe.length(),start+16_384);
+                    if(limit<safe.length()&&Character.isLowSurrogate(safe.charAt(limit)))limit--;
+                    if(limit<safe.length())reply.header("X-Terminal-Next-Offset",Integer.toString(limit));
+                    text=safe.substring(start,limit);
+                }
+                var bytes=text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                return reply
+                    .contentType(MediaType.TEXT_PLAIN).contentLength(bytes.length).body(output->output.write(bytes));
+            }
             if(download&&file.hasHtmlContent()&&!NativeCodingTasks.downloadableNativeHtml(tasks.contract(scope,taskId),file))
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
             if(!download&&file.size()>2L*1024*1024)throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"Preview is bounded; download the full artifact");
-            String lower=file.fileName().toLowerCase(Locale.ROOT);MediaType type=lower.endsWith(".png")?MediaType.IMAGE_PNG:lower.endsWith(".json")?MediaType.APPLICATION_JSON:MediaType.TEXT_PLAIN;
+            String lower=file.fileName().toLowerCase(Locale.ROOT);
+            MediaType type=lower.endsWith(".png")?MediaType.IMAGE_PNG:lower.endsWith(".json")?MediaType.APPLICATION_JSON:
+                lower.endsWith(".pdf")?MediaType.APPLICATION_PDF:lower.endsWith(".webp")?MediaType.valueOf("image/webp"):
+                lower.endsWith(".jpg")||lower.endsWith(".jpeg")?MediaType.IMAGE_JPEG:lower.endsWith(".gif")?MediaType.IMAGE_GIF:MediaType.TEXT_PLAIN;
             var disposition=(download?ContentDisposition.attachment():ContentDisposition.inline()).filename(file.fileName(),java.nio.charset.StandardCharsets.UTF_8).build();
             return ResponseEntity.ok().header("X-Content-Type-Options","nosniff").cacheControl(CacheControl.noStore()).contentLength(file.size()).contentType(download?MediaType.APPLICATION_OCTET_STREAM:type)
                 .header(HttpHeaders.CONTENT_DISPOSITION,disposition.toString()).body(output->service.copyTask(scope,taskId,assetId,output));
         });
-    }
-    private static boolean rawNativeJournal(UserAssetService.File file){
-        return "LOG".equals(file.kind())&&file.fileName().matches("native-(?:core|provider)-(?:events|receipt)\\.json");
     }
 }

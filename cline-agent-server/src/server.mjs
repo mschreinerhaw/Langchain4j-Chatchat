@@ -18,8 +18,7 @@ import {buildDeliveryManifest,writeDeliveryManifest,readDeliverySelection,discov
 import {commandEvidence,executionRecords,executionContent} from './command-evidence.mjs';
 import {nativeRecoveryTaskId,relocateCodingHistory} from './native-coding-recovery.mjs';
 import {discoverCodingDelivery} from './coding-delivery.mjs';
-import {catalogSearchToolName,evidenceServerName,evidenceToolName,startEvidenceMcp} from './analysis-evidence-mcp.mjs';
-import {validateBoundDelivery} from './analysis-bound-results.mjs';
+import {evidenceServerName,evidenceToolName,startEvidenceMcp} from './analysis-evidence-mcp.mjs';
 
 const config=JSON.parse(readFileSync(process.env.CLINE_SERVER_CONFIG,'utf8'));
 if(config.coreUid!==undefined&&(!Number.isSafeInteger(config.coreUid)||config.coreUid<1000||config.coreGid!==config.coreUid||process.getuid?.()!==0))throw Error('Explicit non-root Core identity requires a trusted Host supervisor');
@@ -184,10 +183,8 @@ async function startWorker(s){
      return s.journal.after(last>128n?String(last-128n):'0');
     },
     approved:callId=>[...permissions.values()].some(p=>p.sessionId===s.id&&p.taskId===s.taskId&&p.epoch===s.epoch
-     &&[evidenceToolName,catalogSearchToolName].includes(p.toolName)&&p.toolCallId===callId
-     &&p.decision==='approve'&&['resolving','resolved'].includes(p.state)),
+     &&p.toolName===evidenceToolName&&p.toolCallId===callId&&p.decision==='approve'&&['resolving','resolved'].includes(p.state)),
     audit:payload=>emit(s,'evidence.checked',payload),
-    observe:(eventType,payload)=>emit(s,eventType,payload),
    });
    mcpServers[evidenceServerName]=s.evidenceMcp.settings;
   }catch{emit(s,'evidence.unavailable',{code:'EVIDENCE_TRANSPORT_UNAVAILABLE'});}
@@ -240,6 +237,7 @@ async function startWorker(s){
   const safe=redact(b.toString());log.append({text:safe});
  });
  await ready;
+ emit(s,'core.ready',{source:'native.ready'});
  s.taskClient=new native.proto.cline.TaskService(`127.0.0.1:${port}`,native.grpc.credentials.createInsecure());
  if(s.resumeNativeTaskId){
   const opened=await rpc(s.taskClient,'showTaskWithId',{value:s.resumeNativeTaskId});
@@ -301,12 +299,14 @@ function descendants(pid){
  return map.filter(p=>found.has(p.pid)&&p.state!=='Z').map(p=>p.pid);
 }
 async function cancel(s,{seal=false,hostShutdown=false}={}){
+ const completedTurn=s.status==='turn_completed';
  s.stopOrigin??=seal?'seal':hostShutdown?'host-shutdown':'requested';
  status(s,seal?'sealing':'cancelling');emit(s,seal?'delivery.seal.requested':'task.cancel.requested',{});
  const frameworkProcesses=s.frameworkPid?descendants(s.frameworkPid):[];
  for(const p of permissions.values())if(p.sessionId===s.id&&p.state==='pending'){clearTimeout(p.timer);p.state='cancelled';emit(s,'permission.resolved',{id:p.id,decision:'deny',reason:'cancelled'});}
  let pids=[...frameworkProcesses,...(s.worker?.pid?descendants(s.worker.pid):[])];
- if(s.taskClient&&!seal)await Promise.race([rpc(s.taskClient,'cancelTask',{}).catch(e=>emit(s,'cancel.native_error',{message:e.message})),sleep(3000)]);
+ if(s.taskClient&&!seal&&!completedTurn)
+  await Promise.race([rpc(s.taskClient,'cancelTask',{}).catch(e=>emit(s,'cancel.native_error',{message:e.message})),sleep(3000)]);
  if(s.worker?.pid){pids=[...new Set([...pids,...descendants(s.worker.pid)])];try{process.kill(-s.worker.pid,'SIGTERM');}catch{}}
  for(const pid of pids)try{process.kill(pid,'SIGTERM');}catch{}
  await sleep(750);
@@ -337,6 +337,8 @@ const server=http.createServer(async(req,res)=>{
      ||typeof b.resumeNativeTaskId!=='string'||!nativeRecoveryTaskId.test(b.resumeNativeTaskId)||!existsSync(recovery)))
     return send(res,409,{code:'NATIVE_HISTORY_RECOVERY_UNAVAILABLE'});
    const restored=b.recoveredCompletion;
+   if(b.userContinuation!==undefined&&(b.userContinuation!==true||!b.resumeNativeTaskId||restored))
+    return send(res,409,{code:'INVALID_USER_CONTINUATION'});
    if(restored!==undefined&&(!b.resumeNativeTaskId||!restored||Array.isArray(restored)||typeof restored!=='object'
       ||!['taskId','sessionId','epoch'].every(k=>typeof restored[k]==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(restored[k]))
       ||typeof restored.eventId!=='string'||!/^\d+$/.test(restored.eventId)||!/^[a-f0-9]{64}$/.test(restored.sha256??'')))
@@ -351,7 +353,7 @@ const server=http.createServer(async(req,res)=>{
    }
    if(config.analysisMetadataPath&&Array.isArray(b.disclosedSkillFiles)&&b.disclosedSkillFiles.length)
     writeFileSync(join(dir,'disclosed-skills.json'),JSON.stringify(b.disclosedSkillFiles),{flag:'wx',mode:0o444});
-   const s={id,dir,workspaceRef:b.workspaceRef,editTool:b.editTool??'editor',workspace:realpathSync(config.workspaces[b.workspaceRef]),status:'starting',epoch:randomUUID(),revision:0,commands:Object.create(null),journal:new Journal(join(dir,'events.jsonl')),subscribers:new Set(),acks:new Map(),resumeNativeTaskId:b.resumeNativeTaskId,recoveredCompletion:restored,codingDeliveryBaseline:b.codingDeliveryBaseline,codingDeliveryInputDigests:b.codingDeliveryInputDigests};
+   const s={id,dir,workspaceRef:b.workspaceRef,editTool:b.editTool??'editor',workspace:realpathSync(config.workspaces[b.workspaceRef]),status:'starting',epoch:randomUUID(),revision:0,commands:Object.create(null),journal:new Journal(join(dir,'events.jsonl')),subscribers:new Set(),acks:new Map(),resumeNativeTaskId:b.resumeNativeTaskId,userContinuation:b.userContinuation===true,recoveredCompletion:restored,codingDeliveryBaseline:b.codingDeliveryBaseline,codingDeliveryInputDigests:b.codingDeliveryInputDigests};
    sessions.set(id,s);persist(s);emit(s,'session.created',{workspaceRef:b.workspaceRef});startWorker(s).catch(e=>failure(s,e));
    return send(res,201,{sessionId:id,status:s.status,epoch:s.epoch});
   }
@@ -440,21 +442,6 @@ const server=http.createServer(async(req,res)=>{
    // immutable Silo versions and its current run fence before formal acceptance.
    if((config.codingDeliveryTypes||deliveryRulesFor(config))&&!preview&&s.delivery&&JSON.stringify(s.delivery.artifacts)!==JSON.stringify(manifest.artifacts))
     return send(res,409,{code:'DELIVERY_CONTENT_CHANGED_SINCE_PREVIEW'});
-   if(config.analysisMetadataPath&&(config.evidenceTool===true||config.requireEvidenceBoundResults===true)){
-    let verification;
-    try{verification=await validateBoundDelivery(s,config,manifest.artifacts);}
-    catch{
-     emit(s,'delivery.evidence_binding.checked',{deliveryVersion:version,status:'UNAVAILABLE'});
-     return send(res,503,{code:'EVIDENCE_BOUND_VALIDATION_UNAVAILABLE'});
-    }
-    if(verification.status!=='NOT_APPLICABLE')
-     emit(s,'delivery.evidence_binding.checked',{deliveryVersion:version,...verification});
-    if(verification.status==='FAILED')
-     return send(res,422,{code:'EVIDENCE_BOUND_RESULTS_INVALID',message:verification.findings
-      .map(({metricId,code,metricIndex,field})=>(Number.isSafeInteger(metricIndex)?'metrics['+metricIndex+']'+(field?'.'+field:''):metricId)+' '+code)
-      .join(', '),findings:verification.findings,
-      selectionSha256:digest(manifest.artifacts)});
-   }
    s.delivery=preview&&config.codingDeliveryTypes?manifest:await writeDeliveryManifest(s.workspace,manifest);
    persist(s);
    emit(s,preview?'delivery.previewed':'delivery.prepared',{artifacts:manifest.artifacts,deliveryVersion:version,acceptanceStatus:manifest.acceptanceStatus});
@@ -488,7 +475,9 @@ const server=http.createServer(async(req,res)=>{
    const taskText=isNew&&contextPaths?b.text+'\n\nAuthorized dataset catalog: '+contextPaths[1]+
     '. Optional dataset profile: '+contextPaths[2]+'.':b.text;
    const operation=isNew?rpc(s.taskClient,'newTask',{text:taskText,images:[],files:[]}):rpc(s.taskClient,'askResponse',{responseType:'messageResponse',text:taskText,images:[],files:[]});
-   operation.then(result=>{if(isNew&&!result.value)throw Error('Native newTask returned empty ID');if(result.value)s.nativeSessionId=result.value;persist(s);emit(s,'task.started',{nativeSessionId:s.nativeSessionId});}).catch(e=>failure(s,e));return;
+   operation.then(result=>{if(isNew&&!result.value)throw Error('Native newTask returned empty ID');
+    if(s.userContinuation&&result.value&&result.value!==s.resumeNativeTaskId)throw Error('Cline changed the restored Native history identity');
+    if(result.value)s.nativeSessionId=result.value;persist(s);emit(s,'task.started',{nativeSessionId:s.nativeSessionId});}).catch(e=>failure(s,e));return;
   }
   if(parts[3]==='cancel'&&method==='POST'){
    if(['sealing','sealed'].includes(s.status))return send(res,409,{code:'DELIVERY_SEAL_ALREADY_STARTED'});

@@ -127,6 +127,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             summary.put("tokens",complete?tokens:null);summary.put("confirmedTokenLowerBound",tokens);
         }
         summary.put("validationStatus",outcome.validationStatus());summary.put("lastSequence",outcome.lastEventSequence());summary.put("sourceRevision",outcome.revision());
+        if(com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.textDelivery(contract))summary.put("deliveryMode","TEXT");
         summary.put("inputSnapshotRef",outcome.inputSnapshotRef());summary.put("resultDatasetRef",outcome.resultDatasetRef());
         summary.put("observed",CodingMonitorMetrics.observed(existing.values().stream().map(this::decode).toList()));
         if(outcome.startedAt()!=null&&outcome.endedAt()!=null&&!outcome.endedAt().isBefore(outcome.startedAt()))
@@ -291,6 +292,11 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         result.put("eventId",event.eventId());result.put("sequence",event.sequence());result.put("occurredAt",event.occurredAt());result.put("taskId",event.taskId());result.put("runId",event.scope().runId());
         result.put("nativeEventType",payload.getOrDefault("nativeEventType",event.type().name()));
         result.put("nativeEventId",payload.get("nativeEventId"));result.put("sessionId",payload.get("sessionId"));result.put("toolCallId",payload.get("toolCallId"));
+        if(payload.get("nativeOccurredAt") instanceof String time)result.put("nativeOccurredAt",time);
+        if(payload.get("phase") instanceof String phase)result.put("phase",phase);
+        if(payload.get("resultBytes") instanceof Number size)result.put("resultBytes",size);
+        if(payload.get("resultSha256") instanceof String sha256&&sha256.matches("[a-f0-9]{64}"))
+            result.put("resultSha256",sha256);
         result.put("type",payload.getOrDefault("normalizedType",switch(event.type()){
             case TASK_STARTED->"TASK_STARTED";case EXECUTION_STARTED->event.operationId()!=null&&event.operationId().startsWith("model-")?"OBSERVATION":"COMMAND_STARTED";case EXECUTION_FINISHED->event.operationId()!=null&&event.operationId().startsWith("model-")?"OBSERVATION":"COMMAND_COMPLETED";
             case CODE_COMMITTED->"FILE_CHANGED";case VALIDATION_RECORDED->"DELIVERY_VALIDATED";
@@ -308,6 +314,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             if(payload.get(key) instanceof String value&&value.length()<=256)result.put(key,value);
         if(payload.get("providerDispatched") instanceof Boolean value)result.put("providerDispatched",value);
         if(payload.get("pythonObserved") instanceof Boolean value)result.put("pythonObserved",value);
+        if(payload.get("workbench") instanceof Map<?,?> value)result.put("workbench",value);
         if(payload.get("status") instanceof String value&&value.matches("[A-Z0-9_]{1,64}"))result.put("observedStatus",value);
         return Collections.unmodifiableMap(result);
     }

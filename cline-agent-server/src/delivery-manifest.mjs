@@ -2,7 +2,6 @@ import {createHash,randomUUID} from 'node:crypto';
 import {createReadStream,constants} from 'node:fs';
 import {lstat,realpath,writeFile,rename,open,opendir,rm} from 'node:fs/promises';
 import {join,resolve,relative,isAbsolute} from 'node:path';
-import {reviewProfessionalReports} from './professional-report-review.mjs';
 
 export const interpretationPlanArtifact=Object.freeze({path:'output/interpretation_plan.json',type:'RESULT'});
 
@@ -193,7 +192,6 @@ export async function hashDeliveryArtifacts(workspace,files){
   if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ino!==after.ino||digest.size!==after.size)throw Error('Delivery changed during hashing');
   artifacts.push({path,type:item.type,...digest});
  }
- if(process.env.CLINE_PROFESSIONAL_REPORTS==='true')await reviewProfessionalReports(root,artifacts);
  return artifacts;
  }catch(error){error.deliveryContentError=true;throw error;}
 }

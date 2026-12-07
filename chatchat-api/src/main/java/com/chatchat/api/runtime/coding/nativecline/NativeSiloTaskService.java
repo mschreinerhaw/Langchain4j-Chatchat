@@ -24,6 +24,10 @@ import org.springframework.stereotype.Service;
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 @ConditionalOnProperty(prefix="chatchat.coding",name="enabled",havingValue="true")
 public final class NativeSiloTaskService {
+    public static boolean textDelivery(CodingTaskContract contract) {
+        return supports(contract) && List.of("TEXT").equals(contract.objective().deliverables());
+    }
+    static final String FROZEN_REPLAY = CodingRuntimeContext.NATIVE_FROZEN_REPLAY;
     public static final String PROFILE="runtime-coding:native-python-silo:v1";
     public static final String STUDIO_PROFILE="runtime-coding:native-studio:v1";
     public static boolean studio(CodingTaskContract contract){return contract.metadataRefs().contains(STUDIO_PROFILE);}
@@ -72,8 +76,17 @@ public final class NativeSiloTaskService {
     CodingTaskContract capture(KernelDataScope scope,String task,List<String> originalFileIds,String instruction,String selectedModel,
             CodingTaskContract.Budget budget,Map<String,Object> verification,List<String> artifactTypes,
             Map<String,Object> resultSchema,Map<String,Object> capabilities,Map<String,Object> studio){
+        return capture(scope,task,originalFileIds,instruction,selectedModel,budget,verification,artifactTypes,
+            resultSchema,capabilities,studio,List.of());
+    }
+    CodingTaskContract capture(KernelDataScope scope,String task,List<String> originalFileIds,String instruction,String selectedModel,
+            CodingTaskContract.Budget budget,Map<String,Object> verification,List<String> artifactTypes,
+            Map<String,Object> resultSchema,Map<String,Object> capabilities,Map<String,Object> studio,
+            List<SiloCodingWorkspaceService.FrozenInput> frozen){
         identity.require(scope,CodingTaskAccess.Action.SUBMIT);
         identity.require(scope,CodingTaskAccess.Action.READ);
+        if((capabilities.containsKey(FROZEN_REPLAY)||capabilities.containsKey("continuationParentTask"))==frozen.isEmpty())
+            throw new IllegalArgumentException("Replay requires a complete frozen inventory");
         boolean workspaceReview=!studio.isEmpty();
         boolean planning=CodingRuntimeContext.isInterpretationPlanning(capabilities);
         boolean sourceOnly=Boolean.TRUE.equals(capabilities.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE));
@@ -97,7 +110,13 @@ public final class NativeSiloTaskService {
             throw new IllegalArgumentException("Studio permits only source proposals under its captured task contract");
         String profile=Objects.toString(verification.get("profile"),"");
         if(!verification.equals(Map.of("profile","artifact-integrity-v1")))throw new IllegalArgumentException("Only generic artifact integrity verification is supported");
-        if(artifactTypes==null||artifactTypes.isEmpty()||!Set.of("SOURCE","REPORT","RESULT","CHART","TEST","AUXILIARY").containsAll(artifactTypes))throw new IllegalArgumentException("Known delivery types required");
+        boolean text=List.of("TEXT").equals(artifactTypes);
+        if(text && (workspaceOnly || composable || VisualReportMode.active(capabilities)
+                || !"GENERIC".equals(capabilities.get(CodingRuntimeContext.NATIVE_TASK_KIND))
+                || capabilities.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+                || capabilities.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE) || !resultSchema.isEmpty()))
+            throw new IllegalArgumentException("TEXT requires a generic task without an artifact contract or result schema");
+        if(!text&&(artifactTypes==null||artifactTypes.isEmpty()||!Set.of("SOURCE","REPORT","RESULT","CHART","TEST","AUXILIARY").containsAll(artifactTypes)))throw new IllegalArgumentException("Known delivery types required");
         if(composable&&(!VisualReportMode.active(capabilities)||!artifactTypes.contains("REPORT")))
             throw new IllegalArgumentException("The composable renderer requires visual REPORT delivery");
         if(task==null||!task.matches("[A-Za-z0-9_-]{1,96}"))
@@ -118,6 +137,15 @@ public final class NativeSiloTaskService {
         var saved=evidence.readExecutionCheckpoint(scope,contractKey(task));
         if(saved.isPresent()){
             var contract=decode(saved.get());var input=requireAuthorized(contract);
+            if(!Objects.equals(capabilities.get(FROZEN_REPLAY),contract.runtimeContext().get(FROZEN_REPLAY)))
+                throw new IllegalArgumentException("Immutable replay mode conflict");
+            if(!Objects.equals(capabilities.get("continuationParentTask"),contract.runtimeContext().get("continuationParentTask"))
+                ||!Objects.equals(capabilities.get("continuationSourceSession"),contract.runtimeContext().get("continuationSourceSession"))
+                ||!Objects.equals(capabilities.get(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN),
+                    contract.runtimeContext().get(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN)))
+                throw new IllegalArgumentException("Immutable Native continuation conflict");
+            if(!frozen.isEmpty())
+                workspace.create(scope,task,files,frozen);
             if(!files.equals(input.get("originalFileIds"))||!instruction.equals(contract.objective().instruction())
                     ||!selectedModel.equals(input.get("selectedModel"))
                     ||input.containsKey("verification")&&!verification.equals(input.get("verification"))
@@ -149,7 +177,7 @@ public final class NativeSiloTaskService {
         }
         // Existing owner checks happen inside Silo create before reading any
         // object. Original bytes/names/types are retained, not converted to rows.
-        var state=workspace.create(scope,task,files);
+        var state=frozen.isEmpty()?workspace.create(scope,task,files):workspace.create(scope,task,files,frozen);
         if(composable&&state.inputs().stream().filter(file->file.path().endsWith("/data-supply-manifest.json")).count()!=1)
             throw new IllegalArgumentException("The composable renderer requires exactly one frozen data supply Catalog");
         String decision="native-silo-owner-inputs:"+task,work="native-silo-workspace:"+task;
@@ -202,7 +230,7 @@ public final class NativeSiloTaskService {
                 (workspaceOnly || parameterBinding)?List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE):List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE,CodingTaskContract.SideEffect.CODE_EXECUTION)),
             budget,"native-runtime:cline4.1.28-python3.11",profile,
             new CodingTaskContract.OutputContract(CodingTaskContract.ResultFormat.WORKSPACE_FILES,"native-delivery-result.v1","native-delivery-validation.v1",
-                List.of("delivery_manifest.json"),List.of("application/json","text/markdown","image/png","text/x-python"),
+                text?List.of():List.of("delivery_manifest.json"),text?List.of("text/plain"):List.of("application/json","text/markdown","image/png","text/x-python"),
                 workspaceOnly?1:CodingProtocol.MAX_SAFE_INTEGER,workspaceReview?512*1024:budget.maxOutputBytes(),
                 List.of(CodingTaskContract.RequiredEvidence.values())),
             runtime);
@@ -314,6 +342,24 @@ public final class NativeSiloTaskService {
     public List<SiloCodingWorkspaceService.InputCapability> inputCapabilities(CodingTaskContract contract){
         requireAuthorized(contract);var state=workspace.get(contract.scope(),contract.taskId());
         return workspace.inputCapabilities(contract.scope(),contract.taskId(),state.epoch());
+    }
+    List<SiloCodingWorkspaceService.FrozenInput> continuationInputs(CodingTaskContract parent){
+        var authorized=requireAuthorized(parent);
+        var originals=(List<?>)authorized.get("originalFileIds");
+        var snapshots=workspace.get(parent.scope(),parent.taskId()).inputs();
+        if(originals.size()!=snapshots.size())throw new SecurityException("Parent input inventory differs");
+        var frozen=java.util.stream.IntStream.range(0,snapshots.size()).mapToObj(index->{
+            var file=snapshots.get(index);
+            return new SiloCodingWorkspaceService.FrozenInput((String)originals.get(index),file.path(),file.sha256());
+        }).toList();
+        workspace.verifyContinuationAssets(parent.scope(),frozen);
+        return frozen;
+    }
+    void reserveContinuation(KernelDataScope scope,String parent,String child){
+        String key="native-silo-continuation:"+parent;
+        if(!evidence.compareAndSetExecutionCheckpoint(scope,key,null,child)
+                &&!child.equals(evidence.readExecutionCheckpoint(scope,key).orElseThrow()))
+            throw new IllegalStateException("This turn already has a continuation");
     }
     private String encode(CodingTaskContract contract){try{return json.writeValueAsString(contract);}catch(Exception e){throw new IllegalStateException("Native contract encoding failed",e);}}
     private CodingTaskContract decode(String text){try{return json.readValue(text,CodingTaskContract.class);}catch(Exception e){throw new IllegalStateException("Native contract decoding failed",e);}}

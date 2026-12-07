@@ -20,6 +20,10 @@ export function publishedTemplatePermission(contract,tenant,tool){
 }
 export const isNativeAnalysis=c=>c.nativeTaskKind===undefined?!!c.analysisMetadataPath:c.nativeTaskKind==='DATA_ANALYSIS';
 export const isNativeCoding=c=>c.version===2&&c.nativeTaskKind==='GENERIC'&&!c.nodeArtifactContract&&!c.composableReport;
+export const isLocalAnalysisContinuationSource=c=>c.version===2&&c.nativeTaskKind==='DATA_ANALYSIS'
+ &&!!c.analysisMetadataPath&&!c.nodeArtifactContract&&!c.publishedAnalysisProgram&&!c.composableReport
+ &&!c.runtimeTools?.length&&!c.dataPermissions?.length
+ &&c.toolPermissions?.every(tool=>['read_files','search_codebase','editor','apply_patch','skills','run_commands'].includes(tool));
 export function nativeWorkerAnalysisProfile(contract){
  return contract.analysisMetadataPath
   ? {analysisMetadataPath:contract.analysisMetadataPath,analysisStarter:isNativeAnalysis(contract)}
@@ -145,6 +149,11 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  if(c.nativeTaskKind!==undefined&&(c.version!==2||!c.s3||c.studioBudget!==undefined
     ||!['DATA_ANALYSIS','GENERIC','INTERPRETATION_PLANNING'].includes(c.nativeTaskKind)
     ||(c.nativeTaskKind==='DATA_ANALYSIS')!==(c.deliveryRules!==undefined)))return fail();
+ if(c.frozenReplay!==undefined&&(c.frozenReplay!==true||c.version!==2||!c.s3||c.nativeTaskKind!=='GENERIC'
+    ||c.nodeArtifactContract||c.analysisMetadataPath||c.publishedAnalysisProgram||c.composableReport
+    ||c.runtimeTools?.length||!Array.isArray(c.dataPermissions)||c.dataPermissions.length
+    ||!Array.isArray(c.toolPermissions)
+    ||c.toolPermissions.some(tool=>!['read_files','search_codebase','editor','apply_patch','run_commands','skills'].includes(tool))))return fail();
  if(c.deliveryRules!==undefined&&(c.nativeTaskKind!=='DATA_ANALYSIS'||!validDeliveryRules(c.deliveryRules)))return fail();
  if(c.composableReport!==undefined&&(c.composableReport!==true||c.version!==2||!c.s3||c.studioBudget!==undefined||isInterpretationPlanning(c)))return fail();
  if(c.analysisDelivery!==undefined&&(c.nativeTaskKind!==undefined||!c.analysisMetadataPath||!['plain','visual'].includes(c.analysisDelivery)))return fail();
@@ -166,6 +175,12 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
     ||typeof c.resumeCodingSession!=='string'||!identifier.test(c.resumeCodingSession)||c.resumeCodingSession===c.sessionId
     ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills','run_commands'].includes(t))))return fail();
  if(c.resumeCodingBudget!==undefined&&(c.resumeCodingBudget!==true||!c.resumeCodingSession||c.codingModelBudget!==true))return fail();
+ if(c.continuationInputSha256!==undefined&&(!c.s3||!(isNativeCoding(c)||isLocalAnalysisContinuationSource(c))
+    ||!/^[a-f0-9]{64}$/.test(c.continuationInputSha256)))return fail();
+ if(c.continueCodingSession!==undefined&&(!isNativeCoding(c)||!c.continuationInputSha256||c.resumeCodingSession||c.resumeArtifactSession
+    ||c.nodeArtifactContract||c.publishedAnalysisProgram||c.runtimeTools?.length||c.dataPermissions?.length
+    ||typeof c.continueCodingSession!=='string'||!identifier.test(c.continueCodingSession)||c.continueCodingSession===c.sessionId
+    ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills','run_commands'].includes(t))))return fail();
  if(isInterpretationPlanning(c)&&(c.analysisModelBudget!==true
      ||c.analysisMetadataPath!==undefined||c.runtimeTools?.length||c.dataPermissions?.length
      ||!Array.isArray(c.toolPermissions)

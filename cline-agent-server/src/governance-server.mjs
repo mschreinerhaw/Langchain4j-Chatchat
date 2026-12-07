@@ -165,7 +165,7 @@ function rejectPlanPreview(res,message){
 }
 function event(r,type,detail={}){
  const recorded=audit.append({type,sessionId:r?.contract.sessionId,tenantId:r?.contract.tenantId,workerId:r?.workerId,...detail});
- if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type.startsWith('native.execution.')||['native.node.validation','delivery.sealed','s3.delivery.uploaded'].includes(type)))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
+ if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type.startsWith('native.execution.')||['native.node.validation','delivery.sealed','s3.delivery.uploaded','runtime.phase'].includes(type)))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
   sessionId:r.contract.sessionId,tenantId:r.contract.tenantId,sourceEventId:recorded.eventId,...detail});
 }
 const settlementDir=r=>join(cfg.stateRoot,'workers',r.workerId,'model-settlement');
@@ -256,6 +256,8 @@ async function stop(r,reason){
  catch{r.workerState='RECOVERABLE';r.taskState='UNKNOWN';}
  if(cfg.operations){try{await reconcileRemote(r,true);r.taskState=r.remoteStopConfirmed?'CANCELLED_REMOTE_CONFIRMED':'UNKNOWN';}catch{r.remoteStopConfirmed=false;r.taskState='UNKNOWN';}if(!r.remoteStopConfirmed)r.workerState='RECOVERABLE';}
  brokers.get(r.workerId)?.close();save(r);event(r,'worker.stopped',{workerState:r.workerState,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true});
+ if(r.stopProof?.running===false||r.remoteStopConfirmed===true)
+  event(r,'runtime.phase',{phase:'WORKER_STOP_CONFIRMED'});
 }
 async function broker(r,path){
  let validatingNode=false;
@@ -514,7 +516,7 @@ async function broker(r,path){
    try{
     const request=JSON.stringify(requestBody);
     const requestId=modelProfile?randomUUID():undefined;
-    let reservation,admissionMs,admissionBounds;
+    let reservation,admissionMs;
     try{
     if(modelProfile&&tenant.runtimeModelAuthority){
      const admission=new URL(tenant.runtimeModelAuthority);
@@ -524,7 +526,6 @@ async function broker(r,path){
      const media=/"type"\s*:\s*"(input_image|image_url|input_audio|image|audio|file|input_file)"/.test(request);
      const output=modelProfile.maxTokens>0?modelProfile.maxTokens:modelProfile.contextWindow;
      const input=media?(modelProfile.contextWindow??Buffer.byteLength(request)):Buffer.byteLength(request)+256;
-     admissionBounds={inputUpperBound:input,outputUpperBound:output??null,requestBytes:Buffer.byteLength(request)};
      reservation=settlements.begin(r,settlementDir(r),requestId);
      const admissionStarted=performance.now();
      const decision=await fetch(admission,{method:'POST',
@@ -540,7 +541,7 @@ async function broker(r,path){
       const taskBudget=decision.status===429&&['RUNTIME_TASK_MODEL_BUDGET_EXHAUSTED','RUNTIME_TASK_MODEL_BUDGET_RESERVED','RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED'].includes(reason);
       event(r,'model.request.rejected',{model:modelProfile.model,requestId,...r.analysisTurn,
        admissionMs,
-       admissionBounds,
+       admissionBounds:{inputUpperBound:input,outputUpperBound:output??null,requestBytes:Buffer.byteLength(request)},
        code:taskBudget?reason:decision.status===429?'RUNTIME_TOKEN_QUOTA_EXHAUSTED':
         known?'RUNTIME_MODEL_AUTHORIZATION_REJECTED':'RUNTIME_MODEL_AUTHORITY_UNAVAILABLE',providerDispatched:false});
       throw error('Runtime model admission rejected',known?decision.status:503);
@@ -549,7 +550,7 @@ async function broker(r,path){
     if(modelProfile)observation=modelReceipt({model:modelProfile.model,request,body:requestBody,requestId,
       secrets:[modelProfile.apiKey,r.apiToken,r.brokerToken],
       reasoning:{...r.analysisTurn,requestedReasoningEffort:modelProfile.requestedReasoningEffort,reasoningEffort:modelProfile.requestedReasoningEffort===undefined?modelProfile.reasoningEffort:modelProfile.reasoningEffort??'off',
-       ...(admissionMs!==undefined?{admissionMs,admissionBounds}:{}),
+       ...(admissionMs!==undefined?{admissionMs}:{}),
        modelAttemptId:r.contract.modelAttemptId,
        ...(planning?{executionStage:r.execution?.roundId?'EXECUTION':'PLANNING',
         ...(r.execution?.roundId?{roundId:r.execution.roundId,catalogVersion:r.execution.phase.catalogVersion}:{})}:{}),
@@ -585,7 +586,7 @@ async function broker(r,path){
      :await fetch(url,{method:'POST',headers,body:request,signal:upstreamSignal,redirect:'error'});
     if(modelProfile&&upstream.ok&&r.contract.analysisMetadataPath){
      const receipts=evidenceModelReceipts(requestBody);
-     if(receipts.length)try{event(r,'model.request.evidence_observed',{requestId,requestSha256:observation.requestSha256,receipts});}catch{}
+     if(receipts.length)try{event(r,'model.request.evidence_observed',{requestId,requestSha256:jsonHash(requestBody),receipts});}catch{}
     }
     observation?.headers(managed?upstream.headers.get('x-request-id'):undefined,
      managed?upstream.headers.get('x-gateway-error-code'):undefined);
@@ -632,8 +633,9 @@ async function allocate(r){
  const dir=join(cfg.stateRoot,'workers',r.workerId),tenant=cfg.tenants[r.contract.tenantId];
  const disclosedSkillFiles=[];
  let stage='start';
+ const phase=(name)=>event(r,'runtime.phase',{phase:name});
  try{
-  r.workerState='STARTING';save(r);event(r,'worker.starting');
+  r.workerState='STARTING';save(r);event(r,'worker.starting');phase('ALLOCATION_STARTED');
   stage='model_binding';
   if(r.contract.runtimeModel&&!r.contract.publishedAnalysisProgram){r.modelConnection=await resolveRuntimeModel(r.contract,tenant.runtimeModelAuthority,runtimeGrant(r));if(r.revoked)throw Error('Allocation revoked');save(r);event(r,'model.bound',{model:r.contract.runtimeModel.logicalName,providerModel:r.modelConnection.model});}
   const profile=r.modelConnection??cfg.modelProfiles[r.contract.modelProfile]??{};
@@ -648,6 +650,7 @@ async function allocate(r){
    const created=await executor.create(grant(r),{workerId:r.workerId,resourceProfile:'standard',apiToken:r.apiToken,brokerToken:r.brokerToken,editTool:r.editTool,
     ...(r.modelRouteSha256?{modelRouteSha256:r.modelRouteSha256}:{}),...modelOptions});
    r.containerId=created.Id;r.resourceEnforced=created.resources.enforced;save(r);
+   phase('CONTAINER_ALLOCATED');
    if(r.contract.s3){
     stage='workspace_inputs';
     const controller=new AbortController();if(!calls.has(r.workerId))calls.set(r.workerId,new Set());calls.get(r.workerId).add(controller);
@@ -663,17 +666,24 @@ async function allocate(r){
    }
    if(workerRuntime(cfg).python&&!r.contract.publishedAnalysisProgram){
     stage='skills_and_assets';
-    if(r.contract.codingDeliveryTypes&&!r.contract.resumeCodingSession)
+    if(r.contract.codingDeliveryTypes&&!r.contract.resumeCodingSession&&!r.contract.continueCodingSession)
      r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),r.contract.codingDeliveryTypes);
-    if(r.contract.resumeCodingSession){
+    if(r.contract.resumeCodingSession||r.contract.continueCodingSession){
      stage='coding_recovery';
-     const previous=records.get(r.contract.resumeCodingSession);
-     if(!previous?.revoked||previous.delivery||previous.sealProgress)throw error('Previous Coding session cannot be resumed',409);
+     const continuation=r.contract.continueCodingSession;
+     const previous=records.get(continuation??r.contract.resumeCodingSession);
+     if(!previous||(!continuation&&(!previous.revoked||previous.delivery||previous.sealProgress)))
+      throw error('Previous Coding session cannot be resumed',409);
+     if(continuation&&previous.continuationChild!==r.contract.taskId)
+      throw error('Previous Coding turn is not linked to this continuation',409);
      const stopProof=await executor.revoke(grant(previous));
      const recovery=await stageCodingRecovery(cfg.workerRoot,{...previous,stopProof},r,workerRuntime(cfg).uid);
      if(r.contract.codingDeliveryTypes){
-      if(!Array.isArray(previous.codingDeliveryBaseline))throw error('Original frozen Coding delivery baseline unavailable',409);
-      r.codingDeliveryBaseline=previous.codingDeliveryBaseline;
+      if(continuation)r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),r.contract.codingDeliveryTypes);
+      else {
+       if(!Array.isArray(previous.codingDeliveryBaseline))throw error('Original frozen Coding delivery baseline unavailable',409);
+       r.codingDeliveryBaseline=previous.codingDeliveryBaseline;
+      }
      }
      r.codingRecovery=recovery;save(r);event(r,'native.coding.recovery.prepared',recovery);
      stage='skills_and_assets';
@@ -705,6 +715,7 @@ async function allocate(r){
     if(cfg.frontendHub)await stageFrontendTransport(join(cfg.workerRoot,r.workerId,'workspace'),r.brokerToken,workerRuntime(cfg).uid);
     save(r);
    }
+   phase('WORKSPACE_READY');
    stage='worker_launch';await broker(r,join(bridgeRoot(r),'broker.sock'));
    if(r.revoked)throw Error('Allocation revoked');await executor.start(grant(r),r.workerId);
   }else{
@@ -720,6 +731,7 @@ async function allocate(r){
   const spec=workerContainerSpec({image:cfg.workerImage,root:join(cfg.hostStateRoot,'workers',r.workerId),workerId:r.workerId,sessionId:r.contract.sessionId,tenantId:r.contract.tenantId,memoryBytes:cfg.memoryBytes??3221225472,cpuSet:cfg.cpuSets[index%cfg.cpuSets.length]});
   if(r.revoked)throw Error('Allocation revoked');r.provisioningAttempted=true;save(r);r.containerId=await docker.create('cline-p3-'+r.workerId,spec);save(r);if(r.revoked)throw Error('Allocation revoked');await docker.call('POST','/containers/'+r.containerId+'/start');
   }
+  phase('CONTAINER_STARTED');
   stage='worker_api_ready';
   for(let n=0;n<180;n++){
    if(r.revoked)throw Error('Allocation revoked');
@@ -732,16 +744,19 @@ async function allocate(r){
     await delay(500);
    }
   }
+  phase('WORKER_API_READY');
   stage='native_session';
   const created=await workerJSON(r,'/v1/sessions','POST',{workspaceRef:'project',editTool:r.editTool,
    ...(r.contract.codingDeliveryTypes?{codingDeliveryBaseline:r.codingDeliveryBaseline,codingDeliveryInputDigests:r.codingDeliveryInputDigests}:{}),
    ...(r.codingRecovery?{resumeNativeTaskId:r.codingRecovery.nativeTaskId,
     priorHostSessionId:r.codingRecovery.priorHostSessionId,
+    ...(r.codingRecovery.mode==='USER_CONTINUATION'?{userContinuation:true}:{}),
     ...(r.codingRecovery.completedTurn?{recoveredCompletion:r.codingRecovery.completedTurn}:{})}:{}),
    ...(disclosedSkillFiles.length?{disclosedSkillFiles}:{})});r.nativeSessionId=created.data.sessionId;save(r);
   for(let n=0;n<200;n++){if(r.revoked)throw Error('Allocation revoked');const state=(await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status')).data;if(state.status==='idle'||r.codingRecovery?.mode==='COMPLETED_TURN'&&state.status==='turn_completed')break;if(state.status==='failed'||n===199)throw Error('Native startup failed');await delay(500);}
   if(cfg.operations){const native=(await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status')).data;r.nativeEpoch=native.epoch;await operation(r,'/session',{epoch:native.epoch});r.operationSession=true;}
   if(r.revoked)throw Error('Allocation revoked');r.workerState='READY';r.taskState='READY';save(r);event(r,'worker.ready',{containerId:r.containerId});
+  phase('SESSION_READY');
  }catch(e){
   const status=e?.status;
   r.startFailure={stage,...(Number.isInteger(status)&&status>=400&&status<=599?{httpStatus:status}:{}),
@@ -771,6 +786,9 @@ const server=http.createServer(async(req,res)=>{
    if((isNativeAnalysis(c)||isInterpretationPlanning(c))&&!executor)throw error('Analysis requires a restricted Native Executor',409);
    if((c.analysisModelBudget||c.codingModelBudget)&&typeof tenant.runtimeModelAuthority!=='string')throw error('Native task budget requires Runtime model admission',403);
    if(c.s3)validateS3Inputs(c,b.inputs,cfg.s3);
+   if(c.continuationInputSha256&&jsonHash(b.inputs.toSorted((a,b)=>a.path<b.path?-1:a.path>b.path?1:0)
+      .map(({path,size,sha256})=>({path,size,sha256})))!==c.continuationInputSha256)
+    throw error('Continuation input content does not match its authorized inventory',403);
    if(expired(c))throw error('Task identity expired',401);
    const requestedEditTool=b.editTool??'editor';
    let r=records.get(c.sessionId);
@@ -782,6 +800,16 @@ const server=http.createServer(async(req,res)=>{
    for(const r of records.values())refreshRevocation(r);
    const active=[...records.values()].filter(holdsCapacity);if(active.length>=cfg.maxWorkers||active.filter(x=>x.contract.tenantId===c.tenantId).length>=cfg.maxPerTenant)throw error('Worker capacity exhausted',429);
    const slot=Array.from({length:cfg.maxWorkers},(_,i)=>i).find(i=>!active.some(x=>x.slot===i));
+   if(c.continueCodingSession){
+    const previous=records.get(c.continueCodingSession);
+    if(!previous||previous.contract.tenantId!==c.tenantId||previous.contract.userId!==c.userId
+        ||previous.contract.deliveryBinding?.runId!==c.deliveryBinding?.runId
+        ||previous.contract.continuationInputSha256!==c.continuationInputSha256
+        ||previous.workerState!=='STOPPED'||previous.stopProof?.running!==false
+        ||previous.continuationChild&&previous.continuationChild!==c.taskId)
+     throw error('Completed continuation parent unavailable',409);
+    previous.continuationChild=c.taskId;save(previous);
+   }
    const editTool=b.editTool===undefined&&cfg.nativePlanningUsePatch===true&&isInterpretationPlanning(c)
     &&c.toolPermissions.includes('apply_patch')?'apply_patch':requestedEditTool;
    r={contract:c,contractHash:contractHash(c),workerId:randomUUID(),slot,workerState:'CREATED',taskState:'CREATED',revoked:false,createKey:key,editTool,requestedEditTool,apiToken:randomBytes(32).toString('hex'),brokerToken:randomBytes(32).toString('hex'),...(c.runtimeModel||tenant.mcp?.authMode==='native-runtime'?{issuerGrant}:{}),...(c.s3?{s3Inputs:b.inputs}: {})};
@@ -933,7 +961,11 @@ const server=http.createServer(async(req,res)=>{
          throw error('Sealed artifacts differ from the trusted node validation receipt',409);
        return data;
       },
-      workerStop:()=>stopWorker(r),
+      workerStop:async()=>{
+       const proof=await stopWorker(r);
+       if(proof?.running===false)event(r,'runtime.phase',{phase:'WORKER_STOP_CONFIRMED'});
+       return proof;
+      },
       verify:(candidate,proof)=>verifyStoppedDelivery(join(root,'workspace'),candidate,proof,cfg.s3),
       archive:()=>archiveNativeJournal(root,observationJournal(r).file)
      });
@@ -987,7 +1019,7 @@ const server=http.createServer(async(req,res)=>{
    // Analysis discovers its staged project Skills through the native loader.
    if(typeof value.text==='string'&&!isNativeAnalysis(r.contract)){
     if(!isNativeCoding(r.contract))value.text+=nativeSkillDiscoveryContext(r.nativeSkillIndex);
-    else if(!r.contract.resumeCodingSession&&r.contract.toolPermissions.includes('skills')&&!value.continuation&&!value.interactionId
+    else if(!r.contract.resumeCodingSession&&!r.contract.continueCodingSession&&r.contract.toolPermissions.includes('skills')&&!value.continuation&&!value.interactionId
       &&value.text.trim()&&r.codingSkillIndex?.length){
      const key=req.headers['idempotency-key'];
      if(typeof key==='string'&&key.length>0&&key.length<=128){

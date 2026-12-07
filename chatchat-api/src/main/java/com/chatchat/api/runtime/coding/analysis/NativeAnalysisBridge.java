@@ -45,7 +45,7 @@ public final class NativeAnalysisBridge {
     public Map<String,Object> primary(AnalysisCoverageCoordinator.Request context,Map<String,Dataset> sources,java.util.function.Consumer<Map<String,Object>> observer){
         var owner=context.isolationScope();var scope=new KernelDataScope(owner.tenantId(),owner.userId(),owner.requestId(),owner.conversationId(),owner.runId(),null,Map.of());
         boolean visual=VisualReportMode.analysisRequested(context.runtimeAttributes());
-        return execute(context,scope,visual?"primary-data-analysis-visual-v1":"primary-data-analysis-v1",context.query(),CodingAnalysisService.authorizedReportSchema(CodingAnalysisService.primaryReportSchema(false),sources.keySet()),sources,observer,visual);
+        return execute(context,scope,visual?"primary-data-analysis-visual-v1":"primary-data-analysis-v1",context.query(),Map.of(),sources,observer,visual);
     }
     public Map<String, Object> analyzeJavaExecution(KernelDataScope scope, String planningTask, String query,
             Map<String, Object> attributes, Map<String, Object> metadata,
@@ -188,7 +188,7 @@ public final class NativeAnalysisBridge {
                 + "Use the analysisCatalog execution receipts and the computed metrics relevant to the question. "
                 + "Explain failed acquisition, missing fields and sampling limits in the report. "
                 + "Cite the supplied sources for the findings they support.";
-            return execute(context, scope, "java-template-analysis-v1", objective, Map.of(), sources, observer, visual);
+            return execute(context, scope, "java-template-analysis-v1", objective, Map.of(), sources, observer, visual, planningTask);
         } finally {
             sources.values().forEach(Dataset::close);
         }
@@ -243,26 +243,11 @@ public final class NativeAnalysisBridge {
         return null;
     }
 
-    private static Map<String, Object> constrainReportCoverage(Map<String, Object> schema,
-            List<Map<String, Object>> inventory, Map<String, Object> taskMetadata) {
-        boolean limited = inventory.stream().anyMatch(item ->
-            Set.of("SOURCE_INCOMPLETE", "SOURCE_UNKNOWN").contains(item.get("inputStatus")))
-            || taskMetadata.get("dataSupply") instanceof Map<?, ?> supply
-                && Boolean.FALSE.equals(supply.get("deliveryComplete"));
-        if (!limited || schema == null || !(schema.get("properties") instanceof Map<?, ?> declared)
-                || !(declared.get("analysisStatus") instanceof Map<?, ?> status)) return schema;
-        var constraint = new LinkedHashMap<String, Object>();
-        status.forEach((key, value) -> constraint.put(String.valueOf(key), value));
-        constraint.put("enum", List.of("PARTIAL", "INPUT_REQUIRED"));
-        var resultProperties = new LinkedHashMap<String, Object>();
-        declared.forEach((key, value) -> resultProperties.put(String.valueOf(key), value));
-        resultProperties.put("analysisStatus", constraint);
-        var result = new LinkedHashMap<>(schema);
-        result.put("properties", resultProperties);
-        return result;
+    public Map<String,Object> execute(AnalysisCoverageCoordinator.Request context,KernelDataScope scope,String request,String objective,Map<String,Object> schema,Map<String,Dataset> sources,java.util.function.Consumer<Map<String,Object>> observer,boolean visual){
+        return execute(context,scope,request,objective,schema,sources,observer,visual,null);
     }
 
-    public Map<String,Object> execute(AnalysisCoverageCoordinator.Request context,KernelDataScope scope,String request,String objective,Map<String,Object> schema,Map<String,Dataset> sources,java.util.function.Consumer<Map<String,Object>> observer,boolean visual){
+    private Map<String,Object> execute(AnalysisCoverageCoordinator.Request context,KernelDataScope scope,String request,String objective,Map<String,Object> schema,Map<String,Dataset> sources,java.util.function.Consumer<Map<String,Object>> observer,boolean visual,String planningOrigin){
         if(sources==null||sources.isEmpty())throw new IllegalArgumentException("Authorized data or an explicit supply-status receipt required");
         int suppliedFiles = context.runtimeAttributes().get("nativeOriginalAssetIds") instanceof List<?> original
             ? original.size() : 0;
@@ -280,7 +265,6 @@ public final class NativeAnalysisBridge {
             var programInputs = new ArrayList<NativePublishedAnalysisPrograms.Source>();
             var basicFacts = new ArrayList<Map<String, Object>>();
             var citationEvidence = new ArrayList<Map<String, String>>();
-            var evidenceIndex = new ArrayList<Map<String, String>>();
             boolean directAnalysis = context.metadata().get("analysisCatalog") instanceof Map<?, ?>;
             boolean plannedToolAnalysis = directAnalysis || context.result() != null && context.result().steps().stream()
                 .anyMatch(step -> step.success() && step.toolName() != null && !step.toolName().isBlank());
@@ -399,9 +383,7 @@ public final class NativeAnalysisBridge {
                                 "citation", citation, "sha256", file.sha256(), "content", evidence));
                         }
                     }
-                    evidenceIndex.add(Map.of("datasetReference", source.reference(), "sha256", file.sha256(),
-                        "citation", Objects.toString(entry.get("reportCitation"), ""), "path", entry.get("path").toString(),
-                        "content", citationContent, "rowCount", Long.toString(offset), "inputStatus", status));
+
                     inventory.add(Map.copyOf(entry));
                     programInputs.add(new NativePublishedAnalysisPrograms.Source(
                         Objects.toString(contextFields.getOrDefault("sourceTemplateId", source.reference())),
@@ -416,16 +398,28 @@ public final class NativeAnalysisBridge {
                     throw new IllegalArgumentException("Source context cannot be frozen", invalid);
                 }
             }
-            String metadataPath = "input/data/" + files.size() + "/data-supply-manifest.json";
-            var resultSchema=constrainReportCoverage(schema,inventory,context.metadata());
-            var frozenSchema=resultSchema==null?Map.<String,Object>of():resultSchema;
+            var frozenSchema=schema==null?Map.<String,Object>of():schema;
             var programs = NativePublishedAnalysisPrograms.discover(programLibrary, scope, snapshotTask,
                 Objects.toString(context.runtimeAttributes().get("authorizationAgentId"), null), context.query(), analysisSdkVersion,
                 programInputs, files.size() + 4 <= SiloCodingWorkspaceService.MAX_INPUT_FILES);
-            observer.accept(Map.of("eventKind", "ANALYSIS_PROGRAM_DISCOVERY", "nodeType", "DATA_ANALYSIS",
-                "receipt", programs.discovery()));
+            var discovery=new LinkedHashMap<>(programs.discovery());
             Map<String,Object> programBinding = null;
+            String metadataPath;
             try {
+                if(!programs.reusable().isEmpty()){
+                    byte[] code=json.writeValueAsBytes(Map.of("programs",programs.reusable()));
+                    if(code.length<=2*1024*1024){
+                        String digest=UserAssetService.hash(code),name="reusable-analysis-projects.json";
+                        var asset=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.CODE,snapshotTask,
+                            scope.runId(),"native-reusable-programs:"+digest,name,"application/json",code);
+                        discovery.put("workspaceSourcePath","input/data/"+files.size()+"/"+name);
+                        discovery.put("workspaceSourceSha256",digest);
+                        files.add(asset.id());
+                    }
+                }
+                observer.accept(Map.of("eventKind", "ANALYSIS_PROGRAM_DISCOVERY", "nodeType", "DATA_ANALYSIS",
+                    "receipt", discovery));
+                metadataPath = "input/data/" + files.size() + "/data-supply-manifest.json";
                 var inventoryDocument=json.createObjectNode();
                 inventoryDocument.put("schemaVersion","native-data-supply-inventory.v1");
                 inventoryDocument.put("schemaVersionKind", "SCHEMA");
@@ -442,7 +436,7 @@ public final class NativeAnalysisBridge {
                     inventoryDocument.set("runtimePlanCheckpoint", json.valueToTree(checkpoint));
                 }
                 inventoryDocument.set("datasets",json.valueToTree(inventory));
-                inventoryDocument.set("analysisPrograms", json.valueToTree(programs.discovery()));
+                inventoryDocument.set("analysisPrograms", json.valueToTree(discovery));
                 if (directAnalysis) {
                     var catalog = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(context.metadata().get("analysisCatalog"));
                     var references = catalog.putArray("dataset_refs");
@@ -489,6 +483,9 @@ public final class NativeAnalysisBridge {
                 throw new IllegalStateException("Supply inventory cannot be frozen", invalid);
             }
             String instruction=objective;
+            if(discovery.containsKey("workspaceSourcePath"))
+                instruction += "\nThe catalog lists owner-published source at analysisPrograms.workspaceSourcePath. "
+                    +"Inspect it when useful and adapt a writable workspace copy if it fits the task.";
             if (programBinding == null)
                 instruction += "\nThe supplied data-supply manifest contains the authorized analysis program discovery receipt. "
                     + "Use python -I -m analysis_sdk --profile-all for one verified catalog profile. "
@@ -513,17 +510,19 @@ public final class NativeAnalysisBridge {
             }
             if(instruction.length()>16000){byte[] data=instruction.getBytes(java.nio.charset.StandardCharsets.UTF_8);var file=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.DATASET,snapshotTask,scope.runId(),"native-original-objective:"+UserAssetService.hash(data),"original-task-objective.txt","text/plain",data);files.add(file.id());instruction="Read original-task-objective.txt from the supplied files for the full original user objective.";}
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
-            instruction += "\nUse producer evidence for version and statistical scope. The catalog schemaVersion describes the catalog format. "
-                + "Distinguish current observations from cumulative counts. Report unknown when the required evidence is missing.";
-            var types=directAnalysis ? List.of("REPORT") : List.of("REPORT","RESULT");
+            var types=directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
             String model=Objects.toString(context.metadata().get("modelName"),null);
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
             capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_TASK_KIND,
                 com.chatchat.common.runtime.coding.CodingRuntimeContext.DATA_ANALYSIS);
             capabilitySnapshot.put("analysisMetadataPath", metadataPath);
+            if(planningOrigin!=null)
+                capabilitySnapshot.put(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN, planningOrigin);
+            if (context.query() != null && !context.query().isBlank())
+                capabilitySnapshot.put("nativeUserObjective", context.query());
             if (programBinding != null) capabilitySnapshot.put(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM, programBinding);
-            if (!frozenSchema.isEmpty()) capabilitySnapshot.put("analysisSchemaInInventory",true);
+            if (types.contains("RESULT")) capabilitySnapshot.put("analysisSchemaInInventory",true);
             capabilitySnapshot.put("analysisReportLanguage",com.chatchat.api.runtime.coding.nativecline.NativeReportLanguage.resolve(context.query(),context.metadata(),context.runtimeAttributes()));
             if (publishedTemplates != null && context.result() != null) {
                 Set<String> optionalIds = new LinkedHashSet<>();
@@ -542,13 +541,8 @@ public final class NativeAnalysisBridge {
                 throw new java.util.concurrent.CancellationException("Parent task cancelled");
             var submitted = directAnalysis ? coding.reattachAnalysis(scope, snapshotTask).orElse(null) : null;
             if (submitted == null) {
-                byte[] indexBytes = json.valueToTree(evidenceIndex).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                var indexAsset = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CONTEXT,
-                    snapshotTask, scope.runId(), "native-report-evidence-index:" + UserAssetService.hash(indexBytes),
-                    "report-evidence-index.json", "application/json", indexBytes);
-                capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.REPORT_EVIDENCE_INDEX,
-                    Map.of("assetId", indexAsset.id(), "sha256", indexAsset.sha256(), "size", indexAsset.size()));
-                submitted = coding.submit(scope,request,files,instruction,model,types,frozenSchema,capabilitySnapshot);
+                submitted = coding.submit(scope,request,files,instruction,model,types,
+                    types.contains("RESULT") ? frozenSchema : Map.of(),capabilitySnapshot);
             }
             try {
                 observer.accept(Map.of("eventKind","CODING_TASK_SUBMITTED","taskId",submitted.taskId(),"source","JAVA_NATIVE_S3",

@@ -4,9 +4,11 @@ import java.util.*;
 
 /** Public, secret-free configuration snapshot. It grants no permissions beyond Authorization. */
 public final class CodingRuntimeContext {
+    public static final String ANALYSIS_CONTINUATION_ORIGIN = "analysisContinuationOrigin";
     private CodingRuntimeContext() { }
     public static final String INTERPRETATION_PLANNING = "INTERPRETATION_PLANNING";
     public static final String NATIVE_TASK_KIND = "nativeTaskKind";
+    public static final String NATIVE_FROZEN_REPLAY = "nativeFrozenReplay";
     public static final String NATIVE_BUSINESS_NODE = "nativeBusinessNode";
     public static final String NODE_ARTIFACT_CONTRACT = "nodeArtifactContract";
     public static final String NATIVE_EXECUTION_CATALOG = "nativeExecutionCatalog";
@@ -46,7 +48,23 @@ public final class CodingRuntimeContext {
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession")::contains), "Unknown Coding context field");
+        if(value.containsKey(ANALYSIS_CONTINUATION_ORIGIN))
+            CodingProtocol.require(value.get(ANALYSIS_CONTINUATION_ORIGIN) instanceof String origin
+                &&origin.matches("[A-Za-z0-9_-]{1,96}")
+                &&(DATA_ANALYSIS.equals(value.get(NATIVE_TASK_KIND))||value.containsKey("continuationParentTask")),
+                "Invalid Java analysis continuation source");
+        if(value.containsKey("continuationParentTask")||value.containsKey("continuationSourceSession"))
+            CodingProtocol.require("GENERIC".equals(value.get(NATIVE_TASK_KIND))
+                &&value.get("continuationParentTask") instanceof String parent&&parent.matches("[A-Za-z0-9_-]{1,96}")
+                &&value.get("continuationSourceSession") instanceof String session&&session.matches("native-[a-f0-9-]{36}"),
+                "Invalid Native user continuation binding");
+        if(value.containsKey(NATIVE_FROZEN_REPLAY))
+            CodingProtocol.require("GENERIC".equals(value.get(NATIVE_TASK_KIND))
+                && value.get(NATIVE_FROZEN_REPLAY) instanceof String catalog && catalog.startsWith("input/")&&catalog.endsWith(".json")
+                && value.keySet().stream().noneMatch(Set.of("internetSearch","documentSearch","publishedTemplate","skills",
+                    NATIVE_EXECUTION_CATALOG,NATIVE_BUSINESS_NODE,NODE_ARTIFACT_CONTRACT,"analysisMetadataPath")::contains),
+                "Frozen replay accepts only frozen inputs and local Native tools");
         if (value.containsKey(PUBLISHED_ANALYSIS_PROGRAM)) {
             CodingProtocol.require(DATA_ANALYSIS.equals(value.get(NATIVE_TASK_KIND))
                 && "data-analysis.v1".equals(value.get(NODE_ARTIFACT_CONTRACT))

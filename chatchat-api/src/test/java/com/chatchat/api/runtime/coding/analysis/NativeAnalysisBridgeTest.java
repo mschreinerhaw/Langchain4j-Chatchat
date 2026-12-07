@@ -130,8 +130,7 @@ class NativeAnalysisBridgeTest {
             "reportMarkdown", "Snapshot report\n\nSource: runtime-template:shell",
             "analysisStatus", "PARTIAL", "evidenceReferences", List.of("runtime-template:shell"))));
         assertThat(json.readTree(transferred.get("data-supply-manifest.json")).has("resultSchema")).isFalse();
-        assertThat(json.readTree(transferred.get("report-evidence-index.json")).get(1).path("path").asText())
-            .isEqualTo("input/data/2/source-2.jsonl");
+        assertThat(transferred).doesNotContainKey("report-evidence-index.json");
         when(coding.awaitWithBasicReport(eq(scope), eq("analysis"), any(), any()))
             .thenReturn(new LinkedHashMap<>(Map.of("status", "CANCELLED", "terminal", true)));
         assertThatThrownBy(() -> bridge.analyzeJavaExecution(scope, "planning", "Analyze", Map.of(),
@@ -205,13 +204,10 @@ class NativeAnalysisBridgeTest {
                 assertThat(call.<List<String>>getArgument(2)).hasSize(41);
                 assertThat(call.<Map<String, Object>>getArgument(7))
                     .containsEntry("analysisMetadataPath", "input/data/40/data-supply-manifest.json");
-                byte[] index = transferred.get("report-evidence-index.json");
-                assertThat(call.<Map<String, Object>>getArgument(7)).containsEntry("reportEvidenceIndex", Map.of(
-                    "assetId", "report-evidence-index.json", "sha256", UserAssetService.hash(index),
-                    "size", (long) index.length));
+                assertThat(call.<Map<String, Object>>getArgument(7)).doesNotContainKey("reportEvidenceIndex");
                 assertThat(json.valueToTree(call.<Map<String, Object>>getArgument(6))
                     .path("properties").path("analysisStatus").path("enum").toString())
-                    .isEqualTo("[\"PARTIAL\",\"INPUT_REQUIRED\"]");
+                    .isEqualTo("[\"COMPLETE\",\"PARTIAL\",\"INPUT_REQUIRED\"]");
                 return new NativeCodingTasks.Submitted("task", "run", null);
             });
         when(coding.awaitWithBasicReport(eq(scope), eq("task"), any(), any())).thenReturn(new LinkedHashMap<>());

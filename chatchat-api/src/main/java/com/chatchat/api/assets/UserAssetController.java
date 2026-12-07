@@ -38,17 +38,24 @@ public class UserAssetController {
     @GetMapping("/{id}/rows")
     public ResponseEntity<?> rows(HttpServletRequest request, @PathVariable("id") String id,
             @RequestParam(defaultValue="0") long cursor, @RequestParam(defaultValue="10") int limit) {
+        var owner=owner(request);
+        requirePublicContent(assets.get(owner,id));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-            .body(ApiResponse.success(assets.readJsonlPage(owner(request), id, cursor, limit)));
+            .body(ApiResponse.success(assets.readJsonlPage(owner, id, cursor, limit)));
     }
     @GetMapping("/{id}/content") public ResponseEntity<byte[]> download(HttpServletRequest request,@PathVariable("id") String id){
         var owner=owner(request);var file=assets.get(owner,id);
+        requirePublicContent(file);
         if(file.hasHtmlContent())
             throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).cacheControl(CacheControl.noStore())
             .header("X-Content-Type-Options","nosniff").header(HttpHeaders.CONTENT_DISPOSITION,
                 ContentDisposition.attachment().filename(file.fileName(),java.nio.charset.StandardCharsets.UTF_8).build().toString())
             .body(assets.read(owner,id));
+    }
+    private static void requirePublicContent(UserAssetService.File file){
+        if(file.commandLog()||file.privateNativeJournal())
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN,"Use the authorized task monitor for execution logs");
     }
     @GetMapping(value="/{id}/report-bundle",produces=MediaType.APPLICATION_JSON_VALUE) public ResponseEntity<?> reportBundle(HttpServletRequest request,@PathVariable("id") String id){
         var bundle=NativeHtmlReport.load(assets,owner(request),id);

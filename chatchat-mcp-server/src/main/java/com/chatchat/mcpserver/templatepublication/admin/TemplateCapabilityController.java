@@ -11,6 +11,11 @@ import java.util.Map;
 public class TemplateCapabilityController {
     private final TemplateCapabilityService service;
     public record Publish(String key, String revision) { }
+    public record SnapshotAccess(String tenantId, String actorId, String agentId, Map<String,String> releases) { }
+    @PostMapping("/snapshot-access") public ApiResponse<Boolean> snapshotAccess(@RequestBody SnapshotAccess input) {
+        if (input.tenantId()==null || input.actorId()==null || input.agentId()==null) return ApiResponse.success(false);
+        return ApiResponse.success(service.canReuseSnapshots(input.tenantId(), input.actorId(), input.agentId(), input.releases()));
+    }
     @GetMapping("/templates") public ApiResponse<List<Map<String,Object>>> templates(@RequestParam("tenantId") String tenant,
         @RequestParam("actorId") String actor, @RequestParam(value="management", defaultValue="false") boolean management) {
         return ApiResponse.success(service.templates(tenant, actor, management));

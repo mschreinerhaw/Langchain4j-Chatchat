@@ -53,9 +53,6 @@ public final class ClineModelCallbackController {
     private double completionMinimumRatio = 0.15;
     @org.springframework.beans.factory.annotation.Value("${chatchat.coding.completion-reserve.maximum-ratio:0.35}")
     private double completionMaximumRatio = 0.35;
-    @org.springframework.beans.factory.annotation.Value("#{'${chatchat.coding.cline.backend:sdk}' == 'native'}")
-    private boolean nativeBusinessCompletion;
-    void setNativeBusinessCompletion(boolean enabled) { nativeBusinessCompletion=enabled; }
 
     @PostMapping("/budget")
     public Map<String,Object> budget(@RequestBody JsonNode body) {
@@ -142,8 +139,7 @@ public final class ClineModelCallbackController {
             response.put("fileLayout", CodingInputLayout.describe(c.runtimeContext()));
             var resultSchema=plans.rowSchema(c);
             if(!resultSchema.isEmpty())response.put("outputContract",Map.of("rowSchema",resultSchema,
-                "requiredFiles",c.outputContract().requiredFiles(),"authority","RUNTIME_RESULT_CONTRACT",
-                "reportDeclarationConsistency",com.chatchat.api.runtime.coding.evidence.CodingSchemaResultVerifier.REPORT_SCOPE_RULE));
+                "requiredFiles",c.outputContract().requiredFiles(),"authority","RUNTIME_RESULT_CONTRACT"));
             if(c.metadataRefs().contains(com.chatchat.api.runtime.coding.data.CodingInputObservation.POLICY_REF))
                 response.put("analysisPreview",inputs.observeForCoding(c));
             if(mapper.valueToTree(response).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>180000)
@@ -223,7 +219,6 @@ public final class ClineModelCallbackController {
                         && "Text result does not match the existing row schema".equals(invalid.getMessage()))
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Report structural validation failed. "
-                            + com.chatchat.api.runtime.coding.evidence.CodingSchemaResultVerifier.REPORT_SCOPE_RULE
                             + " Use real JSON arrays for limitations, evidenceReferences and fieldProvenance. Required row schema: "
                             + mapper.valueToTree(plans.rowSchema(c)),invalid);
                 throw invalid;
@@ -579,9 +574,7 @@ public final class ClineModelCallbackController {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,"Visual report artifact contract requires technical repair before completion");
             }
             CodingTaskOutcome current = tasks.get(call.scope(), call.taskId());
-            var deliveryStatus = nativeBusinessCompletion && (!collected.businessValidationPassed()
-                || collected.validationStatus()!=CodingTaskOutcome.ValidationStatus.PASSED)
-                ? CodingTaskOutcome.Status.PARTIAL : CodingTaskOutcome.Status.COMPLETED;
+            var deliveryStatus = CodingTaskOutcome.Status.COMPLETED;
             if (current.status().terminal()) {
                 if (current.status() != deliveryStatus
                         || !collected.evidenceBundleRef().equals(current.evidenceBundleRef()))
@@ -594,7 +587,7 @@ public final class ClineModelCallbackController {
             CodingTaskOutcome proposal = new CodingTaskOutcome(current.schemaVersion(), current.taskId(),
                 current.scope(), current.contractSha256(), deliveryStatus,
                 current.revision() + 1, current.lastEventSequence() + 1, current.createdAt(), at,
-                current.startedAt(), at, false, deliveryStatus == CodingTaskOutcome.Status.PARTIAL ? CodingErrorCode.OUTPUT_CONTRACT_VIOLATION : null,
+                current.startedAt(), at, false, null,
                 textResult?"Text report archived with authorized sources":"Coding execution archived; validation " + collected.validationStatus(),
                 textResult?List.of("Text explanation only; no calculations were executed or independently verified."):current.limitations(), collected.inputSnapshotRef(), collected.codeArtifactRef(),
                 collected.executionReceiptRef(), collected.resultDatasetRef(),

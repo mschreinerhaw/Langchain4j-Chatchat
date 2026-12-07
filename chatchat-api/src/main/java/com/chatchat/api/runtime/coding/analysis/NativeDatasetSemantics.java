@@ -21,6 +21,11 @@ final class NativeDatasetSemantics {
         strings(context, List.of("sourceDescription", "sourceTemplateId", "recordMeaning", "recordType",
             "representation", "snapshotSemantics", "timeStart", "timeEnd", "sampledAt", "grain", "timeScope"), attributes);
         if (!attributes.isEmpty()) result.put("declarations", attributes);
+        var coverage = new LinkedHashMap<String, Boolean>();
+        for (String key : List.of("sourceComplete", "sourceVerifiedEmpty")) {
+            if (context.get(key) instanceof Boolean value) coverage.put(key, value);
+        }
+        if (!coverage.isEmpty()) result.put("coverage", coverage);
         if (context.get("executionReceipt") instanceof Map<?, ?> receipt) {
             var acquisition = new LinkedHashMap<String, String>();
             strings(receipt, List.of("acquisitionStatus", "startedAt", "finishedAt", "releaseId", "sha256"), acquisition);
@@ -67,6 +72,10 @@ final class NativeDatasetSemantics {
             if (evidence instanceof Map<?, ?> measurement && measurement.get("observedTypes") instanceof java.util.Collection<?> types) {
                 field.put("observedTypes", List.copyOf(types));
                 field.put("observationStatus", types.isEmpty() ? "NO_NON_NULL_VALUES" : "OBSERVED");
+                if (measurement.get("nonNull") instanceof Long nonNull && nonNull >= 0
+                        && measurement.get("nullOrMissing") instanceof Long nullOrMissing && nullOrMissing >= 0) {
+                    field.put("valueCoverage", Map.of("nonNull", nonNull, "nullOrMissing", nullOrMissing));
+                }
             }
         });
         result.put("fields", fields);

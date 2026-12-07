@@ -1,0 +1,38 @@
+package com.chatchat.api.runtime.coding.monitor;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class AgentWorkbenchViewTest {
+    private final ObjectMapper json = new ObjectMapper();
+
+    @Test void projectsPublicTextWithoutPublishingReasoningOrHostPaths() throws Exception {
+        var text = json.readTree("""
+            {"eventType":"native.event","payload":{"event":{"type":"content_end","contentType":"text",
+            "text":"Source saved under /workspace/output/analysis.py. Authorization: Bearer never-ship-this"}}}
+            """);
+        assertThat(AgentWorkbenchView.publicText(text)).isTrue();
+        assertThat(AgentWorkbenchView.observation(text).get("text").toString())
+            .contains("Source saved", "[REDACTED]").doesNotContain("/workspace/", "never-ship-this");
+        var reasoning = json.readTree("""
+            {"eventType":"native.event","payload":{"event":{"type":"content_end","contentType":"reasoning",
+            "text":"private"}}}
+            """);
+        assertThat(AgentWorkbenchView.publicText(reasoning)).isFalse();
+        assertThat(AgentWorkbenchView.observation(reasoning)).isEmpty();
+    }
+
+    @Test void exposesWorkspaceRelativePathsAndDropsHostInputs() throws Exception {
+        var read = json.readTree("""
+            {"eventType":"tool.started","payload":{"toolName":"read_files","input":{"files":[
+            {"path":"/workspace/input/source.csv"},{"path":"/workspace/../settings"},
+            {"path":"/var/lib/runtime-os/config.json"},{"path":".env"}]}}}
+            """);
+        assertThat(AgentWorkbenchView.observation(read).get("paths")).asList().containsExactly("input/source.csv");
+        var mcp = json.readTree("""
+            {"eventType":"tool.completed","payload":{"toolName":"tenant_data__secret","output":"private"}}
+            """);
+        assertThat(AgentWorkbenchView.observation(mcp)).isEmpty();
+    }
+}

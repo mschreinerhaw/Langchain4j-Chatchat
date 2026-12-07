@@ -18,6 +18,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 
 import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
@@ -222,6 +223,14 @@ public class AnalysisProgramLibrary {
 
     public PythonCodeProject.Project project(PythonCodeReuseService.Actor actor, String id) {
         return project(actor, find(read(actor), id));
+    }
+
+    public Optional<PythonCodeProject.Project> publishedProject(PythonCodeReuseService.Actor actor, Program discovered) {
+        return read(actor).stream()
+            .filter(current -> current.status()==Status.PUBLISHED
+                && current.metadata().reference().equals(discovered.metadata().reference())
+                && current.sha256().equals(discovered.sha256()))
+            .findFirst().map(current -> project(actor,current));
     }
 
     String publishedSource(PythonCodeReuseService.Actor actor, String id, String path) {

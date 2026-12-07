@@ -17,12 +17,7 @@ async function prepare(){
  let validation;
  try{validation=await validateSnapshot('data-analysis.v1',Buffer.alloc(0),snapshot);}
  catch{return failure('DELIVERY_VALIDATOR_UNAVAILABLE');}
- if(!validation.valid){
-  const issues=validation.errors.filter(error=>['RESULT_SCHEMA_INVALID','INVALID_JSON'].includes(error.code))
-   .slice(0,8).map(({code,path,message})=>({code,path,message}));
-  return {status:'FAILED',codes:[...new Set(validation.errors.map(error=>error.code))],artifactCount:0,
-   ...(issues.length?{issues}:{})};
- }
+ if(!validation.valid)return {status:'FAILED',codes:[...new Set(validation.errors.map(error=>error.code))],artifactCount:0};
  try{
   await writeDeliveryManifest(workspace,{schemaVersion:'coding_node_delivery_selection.v1',artifacts:snapshot.artifacts});
  }catch{return failure('DELIVERY_MANIFEST_WRITE_FAILED');}

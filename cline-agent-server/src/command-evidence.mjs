@@ -1,5 +1,5 @@
 // Trusted Host evidence. Core can write its project/Core cache, not this tree.
-import {mkdirSync,readdirSync,lstatSync,readFileSync,writeFileSync,openSync,writeSync,closeSync,existsSync,renameSync} from 'node:fs';
+import {mkdirSync,readdirSync,lstatSync,readFileSync,writeFileSync,openSync,writeSync,closeSync,existsSync,renameSync,readSync,fstatSync,constants} from 'node:fs';
 import {join,relative,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 const hash=data=>createHash('sha256').update(data).digest('hex');
@@ -68,6 +68,18 @@ export function executionContent(session,{recordId,stream,path,offset=0,limit=8*
  if(stream==='source'&&!source)throw Error('Source is not in observed execution snapshot');
  const file=join(dir,stream==='source'?'source-'+source.sha256:stream+'.txt');
  if(lstatSync(file).isSymbolicLink())throw Error('Invalid execution evidence path');
- const data=readFileSync(file),bytes=data.subarray(offset,Math.min(data.length,offset+limit));
- return {recordId,stream,path:source?.path??null,offset,size:bytes.length,totalSize:data.length,sha256:hash(bytes),encoding:'base64',data:bytes.toString('base64')};
+ const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+ try{
+  const stat=fstatSync(fd);
+  if(!stat.isFile())throw Error('Invalid execution evidence file');
+  const buffer=Buffer.alloc(Math.min(limit,Math.max(0,stat.size-offset)));
+  let count=0;
+  while(count<buffer.length){
+   const size=readSync(fd,buffer,count,buffer.length-count,offset+count);
+   if(!size)break;
+   count+=size;
+  }
+  const bytes=buffer.subarray(0,count);
+  return {recordId,stream,path:source?.path??null,offset,size:bytes.length,totalSize:stat.size,sha256:hash(bytes),encoding:'base64',data:bytes.toString('base64')};
+ }finally{closeSync(fd);}
 }

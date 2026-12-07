@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coding 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=task-metrics-layout-2"><script src="/monitor/app.js?v=task-metrics-1" defer></script></head>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coding 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=workbench-1"><script src="/monitor/workbench.js?v=workbench-1" defer></script><script src="/monitor/app.js?v=workbench-1" defer></script></head>
 <body><header class="top"><div><strong>Coding 任务监控</strong><span class="muted">内部 · 任务管理 · <span id="account"></span></span></div><div><button id="logout" hidden>退出登录</button></div></header>
 <main><p id="notice" role="status" aria-live="polite"></p>
 <section id="login" class="login panel"><h1>登录内部账户</h1><p class="muted">使用 Runtime OS 账户查看授权范围内的任务。</p><form id="login-form"><label>用户名<input name="username" autocomplete="username" required></label><label>密码<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button></form></section>
@@ -20,6 +20,7 @@
 <button id="tab-process" type="button" role="tab" aria-controls="pane-process" aria-selected="true">执行过程</button>
 <button id="tab-model" type="button" role="tab" aria-controls="pane-model" aria-selected="false" tabindex="-1">模型指标</button>
 <button id="tab-diagnosis" type="button" role="tab" aria-controls="pane-diagnosis" aria-selected="false" tabindex="-1">结果诊断</button>
+<button id="tab-workbench" type="button" role="tab" aria-controls="pane-workbench" aria-selected="false" tabindex="-1">Agent 工作台</button>
 </div>
 <section id="pane-process" role="tabpanel" aria-labelledby="tab-process" tabindex="0">
 <details id="timeline-panel" class="panel fold"><summary><span>执行时间线</span><span id="connection" class="muted"></span></summary><div id="timeline"></div><button id="history">加载更早事件</button></details>
@@ -28,12 +29,39 @@
 </section>
 <section id="pane-model" role="tabpanel" aria-labelledby="tab-model" tabindex="0" hidden>
 <section class="panel"><h2>模型用量</h2><div id="usage"></div><div class="table-wrap"><table><thead><tr><th>请求 / 模型</th><th>状态</th><th>推理档位（选择 / 生效）</th><th>输入 Token</th><th>输出 Token</th><th>总 Token</th><th>缓存 Token</th><th>首 Token</th><th>耗时</th></tr></thead><tbody id="model-rows"></tbody></table></div></section>
-<section class="panel"><h2>独立能力评分</h2><div id="ability-scores"></div></section>
 </section>
 <section id="pane-diagnosis" role="tabpanel" aria-labelledby="tab-diagnosis" tabindex="0" hidden>
-<section class="panel"><h2>独立判分与原因</h2><div id="judgment"></div></section>
+<section class="panel"><h2>技术交付与工具观测</h2><div id="judgment"></div></section>
 <section class="panel"><h2>证据回执</h2><div id="evidence-trace"></div></section>
 <section class="panel"><h2>错误与修复</h2><div id="repairs"></div></section>
 </section>
-</section><dialog id="preview"><div class="heading"><h2 id="preview-title"></h2><button id="close-preview">关闭</button></div><div id="preview-body"></div></dialog>
-</main><footer>数据源：Runtime OS 运行回执与独立判分记录</footer></body></html>
+<section id="pane-workbench" role="tabpanel" aria-labelledby="tab-workbench" tabindex="0" hidden>
+<div id="workbench" class="wb">
+<header class="wb-toolbar"><div><h2>Agent 工作台</h2><span id="wb-connection" class="wb-muted"></span></div><div class="wb-actions"><button id="wb-theme" type="button">切换主题</button><button id="wb-full" type="button">全屏</button></div></header>
+<div id="wb-metrics" class="wb-metrics" aria-label="实际运行指标"></div>
+<details class="wb-timing"><summary>阶段计时</summary><div id="wb-timing" class="wb-metrics"></div></details>
+<div class="wb-split">
+<section class="wb-conversation" aria-labelledby="wb-events-title">
+<header class="wb-section-bar"><h3 id="wb-events-title">Agent 交互</h3><button id="wb-history" type="button">加载更早事件</button></header>
+<div id="wb-events" class="wb-scroll" tabindex="0" aria-label="Agent 工作记录"></div>
+</section>
+<div id="wb-divider" role="separator" aria-label="调整工作区宽度" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="70" aria-valuenow="44" tabindex="0"></div>
+<section class="wb-workspace" aria-labelledby="wb-files-title">
+<header class="wb-section-bar"><h3 id="wb-files-title">文件工作区</h3><input id="wb-search" type="search" aria-label="搜索文件" placeholder="搜索文件"></header>
+<div class="wb-editor"><nav id="wb-files" class="wb-tree" aria-label="任务文件"></nav><div class="wb-document"><div id="wb-tabs" class="wb-file-tabs" aria-label="已打开文件"></div>
+<div class="wb-section-bar wb-file-actions"><span id="wb-file-name" class="wb-muted">只读</span><div class="wb-actions"><button id="wb-diff" type="button" disabled>版本对比</button><button id="wb-copy" type="button" disabled>复制</button><button id="wb-download" type="button" disabled>下载</button><button id="wb-pdf" type="button" hidden>导出 PDF</button></div></div>
+<div id="wb-code" class="wb-code" tabindex="0" aria-label="只读文件内容"></div></div></div>
+</section>
+</div>
+<section class="wb-terminal" aria-labelledby="wb-terminal-title">
+<header class="wb-section-bar"><h3 id="wb-terminal-title">终端</h3><label><input id="wb-autoscroll" type="checkbox" checked> 自动滚动</label></header>
+<div id="wb-commands" class="wb-scroll" tabindex="0" aria-label="实际命令及执行回执"></div>
+</section>
+</div>
+</section>
+</section><dialog id="follow-up"><form id="follow-up-form"><h2>继续本会话</h2>
+<label>新一轮问题<textarea name="instruction" rows="5" maxlength="24000" required></textarea></label>
+<label>本轮交付<select name="delivery"><option value="inherit">沿用上一轮</option><option value="TEXT">仅回复文本</option><option value="SOURCE">提交源码</option><option value="REPORT">提交报告</option></select></label>
+<button type="submit">发送</button><button id="close-follow-up" type="button">取消</button><p id="follow-up-status" role="status"></p></form></dialog>
+<dialog id="preview"><div class="heading"><h2 id="preview-title"></h2><button id="close-preview">关闭</button></div><div id="preview-body"></div></dialog>
+</main><footer>数据源：Runtime OS 运行回执与资产登记</footer></body></html>

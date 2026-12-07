@@ -74,6 +74,44 @@ test('Native Coding recovery preserves a trusted completed turn ID for publicati
  await assert.rejects(readFile(join(next,'state/coding-recovery/sessions',core,core+'.compaction.json')),{code:'ENOENT'});
 });
 
+test('an explicit next turn restores sealed history without inheriting its completion', {skip:process.platform!=='linux'}, async t=>{
+ const {root,old,next,previous,current,core}=await fixture(t);
+ const digest='a'.repeat(64);
+ Object.assign(previous,{workerState:'STOPPED',delivery:{deliveryVersion:'v1'},uploadReceipt:{archived:true}});
+ previous.contract.continuationInputSha256=digest;
+ delete current.contract.resumeCodingSession;
+ Object.assign(current.contract,{taskId:'child',continueCodingSession:'prior',continuationInputSha256:digest,expiresAt:120,
+  deliveryBinding:{runId:'run',inputSnapshotVersion:'child'},s3:{inputManifestSha256:'child-immutable-objects'}});
+ assert.throws(()=>verifyCodingRecoveryBinding(previous,{...current,contract:{...current.contract,userId:'other'}}),/binding/);
+ assert.throws(()=>verifyCodingRecoveryBinding(previous,{...current,contract:{...current.contract,continuationInputSha256:'b'.repeat(64)}}),/binding/);
+ assert.throws(()=>verifyCodingRecoveryBinding({...previous,uploadReceipt:null},current),/binding/);
+ const path=join(old,'state',previous.nativeSessionId,'session.json'),taskId=randomUUID(),epoch=randomUUID();
+ const state=JSON.parse(await readFile(path,'utf8'));
+ await writeFile(path,JSON.stringify({...state,status:'sealed',taskId,epoch}));
+ await writeFile(join(dirname(path),'events.jsonl'),JSON.stringify({eventId:'10',eventType:'turn.completed',sessionId:state.id,taskId,epoch,payload:{reason:'completed'}})+'\n');
+ const recovery=await stageCodingRecovery(root,previous,current,process.getuid());
+ assert.equal(recovery.mode,'USER_CONTINUATION');
+ assert.equal(recovery.nativeTaskId,core);
+ assert.equal(recovery.completedTurn,undefined);
+ assert.equal(await readFile(join(next,'workspace/input/signed.json'),'utf8'),'fresh input');
+ assert.equal(await readFile(join(old,'workspace/src/app.py'),'utf8'),'recovered source');
+});
+
+test('a completed Java analysis is eligible only as a fenced source with local tools', async t=>{
+ const {previous,current}=await fixture(t);
+ const digest='a'.repeat(64);
+ Object.assign(previous,{workerState:'STOPPED',delivery:{deliveryVersion:'v1'},uploadReceipt:{archived:true}});
+ Object.assign(previous.contract,{nativeTaskKind:'DATA_ANALYSIS',analysisMetadataPath:'input/data/1/data-supply-manifest.json',
+  continuationInputSha256:digest});
+ delete current.contract.resumeCodingSession;
+ Object.assign(current.contract,{taskId:'child',continueCodingSession:'prior',continuationInputSha256:digest});
+ assert.doesNotThrow(()=>verifyCodingRecoveryBinding(previous,current));
+ for(const extra of [{runtimeTools:['execute_published_template']},{dataPermissions:['prior-data']},
+  {nodeArtifactContract:'data-analysis.v1'},{composableReport:true}]){
+  assert.throws(()=>verifyCodingRecoveryBinding({...previous,contract:{...previous.contract,...extra}},current),/binding/);
+ }
+});
+
 test('an authorized budget resume can recover a fenced Core that stopped before persisting cancelled', {skip:process.platform!=='linux'}, async t=>{
  const {root,old,previous,current,core}=await fixture(t);
  const path=join(old,'state',previous.nativeSessionId,'session.json');

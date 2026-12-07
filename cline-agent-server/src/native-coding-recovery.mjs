@@ -2,7 +2,7 @@ import {chown,lstat,mkdir,readdir,rename,rm,writeFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {snapshotArtifact} from './node-validation.mjs';
-import {isNativeCoding} from './task-contract.mjs';
+import {isLocalAnalysisContinuationSource,isNativeCoding} from './task-contract.mjs';
 
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -31,17 +31,27 @@ export async function relocateCodingHistory(data,priorHostSessionId,nativeTaskId
 
 export function verifyCodingRecoveryBinding(previous,current){
  const prior=previous?.contract,next=current.contract;
- if(!prior||!isNativeCoding(prior)||!isNativeCoding(next)||!prior.s3||!next.s3
-    ||!previous.revoked||previous.delivery||previous.sealProgress||previous.frontendMutationStarted||previous.frontendJobs?.length
+ const continuation=next.continueCodingSession!==undefined;
+ const completedParent=continuation&&previous?.workerState==='STOPPED'&&previous.stopProof?.running===false
+  &&(previous.delivery?Boolean(previous.uploadReceipt):previous.revoked&& !previous.sealProgress);
+ if(!prior||!(isNativeCoding(prior)||continuation&&isLocalAnalysisContinuationSource(prior))||!isNativeCoding(next)||!prior.s3||!next.s3
+    ||(continuation?!completedParent:!previous.revoked||previous.delivery||previous.sealProgress)
+    ||previous.frontendMutationStarted||previous.frontendJobs?.length
     ||previous.stopProof?.allocationFenced!==true
     ||previous.stopProof.running!==false||previous.stopProof.containerId!==previous.containerId
     ||!previous.containerId||!uuid.test(previous.workerId)||!uuid.test(current.workerId)
     ||previous.workerId===current.workerId||!uuid.test(previous.nativeSessionId)
-    ||next.resumeCodingSession!==prior.sessionId
-    ||!['tenantId','userId','taskId','workspaceRef','modelProfile','networkPolicy','expiresAt'].every(key=>prior[key]===next[key])
-    ||!['runId','inputSnapshotVersion'].every(key=>prior.deliveryBinding[key]===next.deliveryBinding[key])
-    ||prior.s3.inputManifestSha256!==next.s3.inputManifestSha256
-    ||!['toolPermissions','dataPermissions','runtimeTools','codingDeliveryTypes'].every(key=>
+    ||(continuation?next.continueCodingSession:next.resumeCodingSession)!==prior.sessionId
+    ||!['tenantId','userId','workspaceRef','modelProfile','networkPolicy'].every(key=>prior[key]===next[key])
+    ||prior.deliveryBinding.runId!==next.deliveryBinding.runId
+    ||(continuation?prior.taskId===next.taskId||prior.continuationInputSha256!==next.continuationInputSha256
+       ||!/^([a-f0-9]{64})$/.test(next.continuationInputSha256??'')
+       ||JSON.stringify(prior.runtimeModel??null)!==JSON.stringify(next.runtimeModel??null)
+       ||prior.nodeArtifactContract||prior.runtimeTools?.length||prior.dataPermissions?.length
+       :prior.taskId!==next.taskId||prior.expiresAt!==next.expiresAt
+       ||prior.deliveryBinding.inputSnapshotVersion!==next.deliveryBinding.inputSnapshotVersion
+       ||prior.s3.inputManifestSha256!==next.s3.inputManifestSha256)
+    ||!(continuation?['toolPermissions','dataPermissions','runtimeTools']:['toolPermissions','dataPermissions','runtimeTools','codingDeliveryTypes']).every(key=>
      JSON.stringify([...(prior[key]??[])].sort())===JSON.stringify([...(next[key]??[])].sort())))
   throw fail('Native recovery binding or stop proof differs');
 }
@@ -58,6 +68,7 @@ export async function stageCodingRecovery(workerRoot,previous,current,uid){
  for(const anchor of [join(source,'state'),oldState])
   if(!(await lstat(anchor)).isDirectory())throw fail('Invalid recovery history anchor');
  const state=JSON.parse((await snapshotArtifact(oldState,'session.json',1024*1024)).bytes.toString('utf8'));
+ const continuation=current.contract.continueCodingSession!==undefined;
  const completed=state.status==='turn_completed'
   ||state.status==='cancelled'&&previous.workerTerminationReason==='broker-lost-after-completion';
  const paused=current.contract.resumeCodingBudget===true&&priorStageBound(previous.contract,current.contract)
@@ -68,11 +79,12 @@ export async function stageCodingRecovery(workerRoot,previous,current,uid){
  const continuable=completed||stoppedBudgetPause||stoppedWorkerLoss
   ||['running','awaiting_input','awaiting_permission','failed','recoverable'].includes(state.status);
  if(state.id!==previous.nativeSessionId||state.workspaceRef!==current.contract.workspaceRef
-    ||!nativeRecoveryTaskId.test(state.nativeSessionId??'')||!continuable)
+    ||!nativeRecoveryTaskId.test(state.nativeSessionId??'')
+    ||(continuation?!['sealed','cancelled','turn_completed'].includes(state.status):!continuable))
   throw fail('Native history is missing or cannot be continued');
- if(completed&&!uuid.test(state.taskId??''))throw fail('Completed recovery turn has no trusted turn ID');
+ if((completed||continuation)&&!uuid.test(state.taskId??''))throw fail('Completed recovery turn has no trusted turn ID');
  let completedTurn;
- if(completed){
+ if(completed||continuation){
   const {bytes:journal}=await snapshotArtifact(oldState,'events.jsonl',32*1024*1024);
   let completion;
   const lines=journal.toString('utf8').split('\n');
@@ -140,7 +152,7 @@ export async function stageCodingRecovery(workerRoot,previous,current,uid){
   for(const name of await readdir(newWorkspace))if(name!=='input')await rm(join(newWorkspace,name),{recursive:true,force:true});
   for(const name of await readdir(workspace))await rename(join(workspace,name),join(newWorkspace,name));
   await rename(history,join(destination,'state','coding-recovery'));
- return {mode:completed?'COMPLETED_TURN':'NATIVE_HISTORY',nativeTaskId,priorHostSessionId:previous.nativeSessionId,...(completed?{completedTurn}:{}),
+ return {mode:continuation?'USER_CONTINUATION':completed?'COMPLETED_TURN':'NATIVE_HISTORY',nativeTaskId,priorHostSessionId:previous.nativeSessionId,...(completed&&!continuation?{completedTurn}:{}),
    files,bytes,sha256:hashes.digest('hex'),sessionDigest:digest(Buffer.from(JSON.stringify(state)))};
  }finally{await rm(staging,{recursive:true,force:true});}
 }

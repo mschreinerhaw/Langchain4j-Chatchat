@@ -181,9 +181,24 @@ public class TemplateCapabilityService {
 
     /** Discovery and execution call this same fresh policy. Missing Agent identity never means all Agents. */
     public boolean available(ToolRelease row, Map<String, Object> proof) {
-        if (license != null && (license.runtimeDenialReason() != null || license.toolDenialReason(toolName(row)) != null)) return false;
         if (!McpCallerSignature.verify(credentials.resolvedSecret(), proof, System.currentTimeMillis())) return false;
         String tenant = text(proof, "tenantId"), actor = text(proof, "userId"), agent = text(proof, "agentId");
+        return availableForCaller(row, tenant, actor, agent);
+    }
+
+    public boolean canReuseSnapshots(String tenant, String actor, String agent, Map<String,String> releaseIds) {
+        if (releaseIds == null || releaseIds.isEmpty() || releaseIds.size() > 64) return false;
+        var active = running().stream().filter(row -> tenant.equals(row.getTenantId()))
+            .collect(java.util.stream.Collectors.toMap(ToolRelease::getId, row -> row));
+        return releaseIds.entrySet().stream().allMatch(source -> {
+            var row = active.get(source.getValue());
+            return row != null && source.getKey().equals(toolName(row)) && reviewedRelease(row, definition(row))
+                && availableForCaller(row, tenant, actor, agent);
+        });
+    }
+
+    private boolean availableForCaller(ToolRelease row, String tenant, String actor, String agent) {
+        if (license != null && (license.runtimeDenialReason() != null || license.toolDenialReason(toolName(row)) != null)) return false;
         if (agent.isBlank() || !tenant.equals(row.getTenantId()) || !"RUNNING".equals(row.getState())) return false;
         String name = toolName(row);
         if (!permissions.allowedIdsForAgent(AGENT_TOOL, tenant, actor, Set.of(), Set.of(name), agent).contains(name)) return false;

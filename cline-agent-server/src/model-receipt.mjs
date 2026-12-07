@@ -1,8 +1,7 @@
 // Observation of real provider bytes only. No model policy, retries or estimates.
 import {createHash,randomUUID} from 'node:crypto';
-import {catalogSearchToolName,evidenceToolName} from './analysis-evidence-mcp.mjs';
-import {inputHash} from './business/native-context.mjs';
 const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+const validToolCallId=value=>typeof value==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(value);
 const unavailableAccounts = new Set(['insufficient_quota','insufficient_user_quota','arrearage','account_arrearage',
  'account_deactivated','billing_hard_limit_reached','balance_insufficient']);
 export function permanentModelFailure(receipt) {
@@ -55,35 +54,15 @@ function textChars(content) {
  return content.reduce((sum, part) => sum + (typeof part?.text === 'string' ? part.text.length : 0), 0);
 }
 
-function observedReadKind(args){
- try{
-  const input=JSON.parse(args);
-  const reads=typeof input==='string'?[input]:input.files??input.paths??[input.path??input.file_path];
-  if(!Array.isArray(reads)||reads.length===0)return null;
-  const classes=new Set(reads.map(read=>{
-   const path=typeof read==='string'?read:read?.path;
-   if(typeof path!=='string')return 'other';
-   if(/(?:^|\/)context\/data_profile\.json$/.test(path))return 'profile';
-   if(/(?:^|\/)(?:context\/catalog|data-supply-manifest)\.json$/.test(path))return 'catalog';
-   if(/(?:^|\/)\.agents\/skills\//.test(path))return 'skill';
-   return /\.(?:py|[cm]?js|tsx?|sql|r|java)$/i.test(path)?'source':'other';
-  }));
-  return classes.size===1?[...classes][0]:'mixed';
- }catch{return null;}
-}
-
 function contextShape(body, request) {
  if (!body) return null;
  const messages = Array.isArray(body.messages) ? body.messages : Array.isArray(body.input) ? body.input : [];
  const lastUser = messages.findLastIndex(message => message?.role === 'user');
  let systemChars = textChars(body.instructions), userChars = textChars(body.input), historyChars = 0, toolResultChars = 0;
  let skillsChars = null,profileResultChars = null,catalogResultChars = null,codeEditArgumentChars = null,failedReceiptChars = null;
- let runtimeInstructionChars = 0,developerChars = 0,reasoningHistoryChars=0;
- let sourceReadChars=null,mixedReadChars=null,sourceReadReceipts=0;
- const repeatedSourceReceipts=new Set();
- let repeatedSourceReadChars=0;
- const toolResultCallIds=new Set();
- const skillCalls=new Set(),profileCalls=new Set(),catalogCalls=new Set(),sourceCalls=new Set(),mixedCalls=new Set();
+ let runtimeInstructionChars = 0,developerChars = 0;
+ const toolResults=new Map();
+ const skillCalls=new Set(),profileCalls=new Set(),catalogCalls=new Set();
  for(const message of messages){
   if(!message||typeof message!=='object')continue;
   const calls=message.type==='function_call'?[message]:message.tool_calls;
@@ -91,17 +70,14 @@ function contextShape(body, request) {
   for(const call of calls){
    const tool=call?.function??call;
    const id=call?.call_id??call?.id;
-   const args=tool?.arguments;
-   if(!tool)continue;
+   const args=tool.arguments;
    if(['editor','apply_patch'].includes(tool.name)&&typeof args==='string')
     codeEditArgumentChars=(codeEditArgumentChars??0)+args.length;
    if(typeof id!=='string')continue;
-   const read=['read_file','read_files'].includes(tool.name)&&typeof args==='string'?observedReadKind(args):null;
-   if(read==='profile')profileCalls.add(id);
-   if(read==='catalog'||tool.name===catalogSearchToolName)catalogCalls.add(id);
-   if(tool.name==='skills'||read==='skill')skillCalls.add(id);
-   if(read==='source')sourceCalls.add(id);
-   if(read==='mixed')mixedCalls.add(id);
+   const read=['read_file','read_files'].includes(tool.name)&&typeof args==='string';
+   if(read&&args.includes('/context/data_profile.json'))profileCalls.add(id);
+   if(read&&args.includes('/context/catalog.json'))catalogCalls.add(id);
+   if(tool.name==='skills'||(read&&args.includes('.agents/skills/')&&!profileCalls.has(id)&&!catalogCalls.has(id)))skillCalls.add(id);
   }
  }
  for (const [index, message] of messages.entries()) {
@@ -124,34 +100,29 @@ function contextShape(body, request) {
    if(profileCalls.has(callId))profileResultChars=(profileResultChars??0)+chars;
    if(catalogCalls.has(callId))catalogResultChars=(catalogResultChars??0)+chars;
    const output=message.content??message.output;
-   if(sourceCalls.has(callId)){
-    sourceReadChars=(sourceReadChars??0)+chars;
-    sourceReadReceipts++;
-    if(typeof output==='string'&&output.length){
-     const hash=createHash('sha256').update(output).digest('hex');
-     if(repeatedSourceReceipts.has(hash))repeatedSourceReadChars+=chars;
-     repeatedSourceReceipts.add(hash);
-    }
-   }
-   if(mixedCalls.has(callId))mixedReadChars=(mixedReadChars??0)+chars;
    if(typeof output==='string'&&output.length<=16384
       &&/"schemaVersion"\s*:\s*"runtime\.analysis\.tool-receipt\.v1"/.test(output)
       &&/"outcome"\s*:\s*"ERROR"/.test(output))failedReceiptChars=(failedReceiptChars??0)+chars;
-   if(typeof callId==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(callId))toolResultCallIds.add(callId);
+   if(validToolCallId(callId)) {
+    const payload=typeof output==='string'?output:JSON.stringify(output??null);
+    toolResults.set(callId,{callId,chars,bytes:Buffer.byteLength(payload),
+     sha256:createHash('sha256').update(payload).digest('hex'),encoding:typeof output==='string'?'UTF8_TEXT':'JSON'});
+   }
   } else {
-   reasoningHistoryChars+=textChars(message.reasoning_content??message.reasoning);
    historyChars += content + textChars(message.name) + textChars(message.arguments);
    for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
     historyChars += textChars(call?.function?.name) + textChars(call?.function?.arguments);
    }
   }
  }
+ const recentToolResults=[...toolResults.values()].slice(-32);
  return {
   format: Array.isArray(body.messages) ? 'CHAT_COMPLETIONS' : 'RESPONSES',
-  systemChars, userChars, historyChars, toolResultChars, toolResultCallIds:[...toolResultCallIds].slice(-32),
+  systemChars, userChars, historyChars, toolResultChars,
+  toolResultCallIds:recentToolResults.map(receipt=>receipt.callId),toolResults:recentToolResults,
+  toolResultObservationTruncated:toolResults.size>recentToolResults.length,
   toolsChars: Array.isArray(body.tools) ? JSON.stringify(body.tools).length : 0,
   skillsChars, profileResultChars, catalogResultChars, codeEditArgumentChars, failedReceiptChars,
-  sourceReadChars,sourceReadReceipts,repeatedSourceReadChars,mixedReadChars,reasoningHistoryChars,
   runtimeInstructionChars, developerChars, evidenceChars: null,
   streamRequested: typeof body.stream==='boolean'?body.stream:null,
   requestBytes: Buffer.byteLength(request)
@@ -181,43 +152,19 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
  let firstTextAt=null,firstReasoningAt=null,lastReasoningAt=null,firstToolAt=null,maxBodyGapMs=null;
  const MAX=4*1024*1024;
  const advertised=new Set((Array.isArray(body?.tools)?body.tools:[]).map(tool=>tool?.function?.name??tool?.name));
- const evidenceTool=Array.isArray(body?.tools)&&body.tools.find(tool=>(tool?.function?.name??tool?.name)===evidenceToolName);
- const evidenceExposure=evidenceTool?{toolName:evidenceToolName,
-  definitionSha256:createHash('sha256').update(JSON.stringify(evidenceTool)).digest('hex')}:null;
- const chatToolCalls=new Map();
- let finishedChatChoice=false, opaqueChatCalls=false;
- function observeChatChoice(choice, ordinal){
-  if(!choice||typeof choice!=='object')return;
-  const message=choice.delta??choice.message;
-  if(evidenceExposure){
-   if(['stop','tool_calls','function_call'].includes(choice.finish_reason))finishedChatChoice=true;
-   if(['length','content_filter','function_call'].includes(choice.finish_reason))opaqueChatCalls=true;
-   if(choice.finish_reason==='tool_calls'&&!chatToolCalls.size&&!message?.tool_calls?.length)opaqueChatCalls=true;
-   for(const [index,call] of (Array.isArray(message?.tool_calls)?message.tool_calls:[]).entries()){
-    if(!call||typeof call!=='object'){opaqueChatCalls=true;continue;}
-    const key=`${choice.index??ordinal}:${call.index??index}`;
-    if(chatToolCalls.size>=64&&!chatToolCalls.has(key)){opaqueChatCalls=true;continue;}
-    const state=chatToolCalls.get(key)??{name:'',id:null,args:'',truncated:false};
-    if(typeof call.id==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id))state.id=call.id;
-    if(typeof call.function?.name==='string'&&state.name!==evidenceToolName)
-     state.name=(state.name+call.function.name).slice(0,256);
-    const args=call.function?.arguments;
-    if(typeof args==='string'&&!state.truncated){
-     if(state.args.length+args.length>32768){state.args='';state.truncated=true;}
-     else state.args+=args;
-    }
-    chatToolCalls.set(key,state);
-   }
-  }
-  observeOutput(message);
- }
- const toolNames=new Set();
+ const toolNames=new Set(),toolCallIds=new Set();
  let producedText=false;
- const recordName=name=>{if(typeof name==='string'&&advertised.has(name))toolNames.add(name);};
+ const recordCall=(name,id)=>{
+  if(typeof name==='string'&&advertised.has(name))toolNames.add(name);
+  if(validToolCallId(id)) {
+   if(toolCallIds.size<128)toolCallIds.add(id);
+   else if(!toolCallIds.has(id))observationTruncated=true;
+  }
+ };
  const observeOutput=item=>{
   if(!item||typeof item!=='object')return;
-  for(const call of item.tool_calls??[])recordName(call.function?.name);
-  if(['function_call','tool_use'].includes(item.type))recordName(item.name);
+  for(const call of item.tool_calls??[])recordCall(call.function?.name,call.id);
+  if(['function_call','tool_use'].includes(item.type))recordCall(item.name,item.call_id??item.id);
   if(item.type==='response.output_text.delta'&&textChars(item.delta)>0
       ||item.type==='output_text'&&textChars(item.text)>0||textChars(item.content)>0)producedText=true;
  };
@@ -226,9 +173,10 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   providerModel=document.model??document.message?.model??document.response?.model??providerModel;
   const observed=document.usage??document.message?.usage??document.response?.usage;
   if(observed){usage={...(usage??{}),...observed};}
-  for(const [ordinal,choice] of (Array.isArray(document.choices)?document.choices:[]).entries())observeChatChoice(choice,ordinal);
+  for(const choice of document.choices??[])observeOutput(choice.delta??choice.message);
   observeOutput(document);
   observeOutput(document.item);
+  observeOutput(document.content_block);
   for(const item of document.response?.output??document.output??[])observeOutput(item);
  }
  function line(text){
@@ -270,15 +218,14 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
    value(frame);
   }catch{}
  }
- emit('model.request.started',{...reasoning,requestId,model,startedAt:new Date(started).toISOString(),requestSha256,requestContext,
-  ...(evidenceExposure?{evidenceExposure}:{}),source:'PROVIDER_HTTP_OBSERVATION'});
+ emit('model.request.started',{...reasoning,requestId,model,startedAt:new Date(started).toISOString(),requestSha256,requestContext,source:'PROVIDER_HTTP_OBSERVATION'});
  let gatewayRequestId,gatewayHttpError;
  function gatewayError(code){
   return ['runtime_deadline_exceeded','gateway_draining','gateway_shutdown','upstream_protocol_error','upstream_error_event',
    'upstream_timeout','first_packet_timeout','upstream_failure','upstream_http_error','concurrency_limit']
    .includes(code)?'GATEWAY_'+code.toUpperCase():undefined;
  }
- return {requestId,requestSha256,headers(gatewayId,errorCode){
+ return {requestId,headers(gatewayId,errorCode){
   headersAt??=now();
   if(/^[A-Za-z0-9_-]{1,128}$/.test(gatewayId??'')){gatewayRequestId=gatewayId;gatewayHttpError=gatewayError(errorCode);}
  },observe(chunk){
@@ -312,15 +259,6 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   const measured=providerUsage(usage);
   const usageStatus=measured?.totalTokens!=null?'COMPLETE'
    :[measured?.inputTokens,measured?.outputTokens,measured?.cacheReadTokens,measured?.cacheWriteTokens,measured?.reasoningTokens].some(count=>count!=null)?'PARTIAL':'UNKNOWN';
-  const evidenceCalls=[...chatToolCalls.values()].filter(call=>call.name===evidenceToolName).map(call=>{
-   if(call.truncated||!finishedChatChoice)return {toolCallId:call.id,rawArgumentsSha256:null,argumentsSha256:null};
-   let argumentsSha256=null;
-   try{argumentsSha256=inputHash(JSON.parse(call.args));}catch{/* Invalid JSON is still a model decision. */}
-   return {toolCallId:call.id,rawArgumentsSha256:createHash('sha256').update(call.args).digest('hex'),argumentsSha256};
-  });
-  const evidenceDecision=evidenceCalls.length||toolNames.has(evidenceToolName)?'SELECTED':
-   !errorType&&httpStatus>=200&&httpStatus<300&&finishedChatChoice&&!opaqueChatCalls&&!observationTruncated
-    &&[...chatToolCalls.values()].every(call=>advertised.has(call.name))?'NOT_SELECTED':'UNDETERMINED';
   emit('model.request.completed',{...reasoning,requestId,model,providerModel,providerRequestId,usageStatus,
    startedAt:new Date(started).toISOString(),finishedAt:new Date(ended).toISOString(),durationMs:Math.max(0,ended-started),
    httpStatus,status:errorType||httpStatus===null||httpStatus>=400?'FAILED':'SUCCEEDED',errorType,
@@ -336,8 +274,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
     firstTextDeltaMs:relative(firstTextAt),firstReasoningDeltaMs:relative(firstReasoningAt),
     firstToolDeltaMs:relative(firstToolAt),maxBodyGapMs,
     idleAfterLastBodyMs:lastBodyAt===null?null:Math.max(0,ended-lastBodyAt)},
-   providerDispatched,usage:measured,responseBytes,observedOutput:{toolNames:[...toolNames],textProduced:producedText},
-   ...(evidenceExposure?{evidenceExposure,evidenceDecision,evidenceCalls}:{}),
+   providerDispatched,usage:measured,responseBytes,observedOutput:{toolNames:[...toolNames],toolCallIds:[...toolCallIds],textProduced:producedText},
    responseSha256:responseHash.digest('hex'),requestSha256,requestContext,observationTruncated,source:'PROVIDER_HTTP_OBSERVATION'});
  }};
 }

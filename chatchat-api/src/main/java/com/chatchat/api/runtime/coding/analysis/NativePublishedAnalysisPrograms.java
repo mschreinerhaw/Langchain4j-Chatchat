@@ -11,10 +11,12 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** Chooses only an exact owner-configured binding, against already authorized snapshot metadata. */
+/** Discovers owner-published source and honors explicit execution bindings. */
 final class NativePublishedAnalysisPrograms {
     record Source(String template, String reference, List<String> fields, boolean complete) {}
-    record Selection(Map<String,Object> discovery, Map<String,Object> execution) {}
+    record Selection(Map<String,Object> discovery, Map<String,Object> execution, List<Map<String,Object>> reusable) {
+        Selection(Map<String,Object> discovery, Map<String,Object> execution) { this(discovery, execution, List.of()); }
+    }
 
     static Selection discover(AnalysisProgramLibrary library, KernelDataScope scope, String taskId,
                               String agentId, String objective, String sdkVersion, List<Source> sources, boolean canStage) {
@@ -35,7 +37,17 @@ final class NativePublishedAnalysisPrograms {
         receipt.put("inputCompatibility", library == null ? "CATALOG_UNAVAILABLE" : "NO_BINDING");
         if (library == null) return new Selection(receipt, null);
         var binding = library.binding(actor, agentId, objective).orElse(null);
-        if (binding == null) return new Selection(receipt, null);
+        if (binding == null) {
+            var reusable = canStage ? candidates.stream()
+                .filter(program -> sdkVersion.equals(program.metadata().sdkVersion()))
+                .filter(program -> match(program.metadata().inputs(), sources) != null)
+                .limit(2)
+                .flatMap(program -> library.publishedProject(actor,program)
+                    .map(project -> Map.<String,Object>of("metadata",program.metadata(),
+                        "artifactSha256",program.sha256(),"project",project)).stream())
+                .toList() : List.<Map<String,Object>>of();
+            return new Selection(receipt, null, reusable);
+        }
         var program = library.boundProgram(actor, binding).orElse(null);
         receipt.put("selectionSource", "EXACT_OWNER_AGENT_OBJECTIVE_BINDING");
         if (program == null) {

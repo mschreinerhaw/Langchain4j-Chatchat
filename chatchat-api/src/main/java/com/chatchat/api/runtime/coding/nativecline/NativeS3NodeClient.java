@@ -63,6 +63,14 @@ public final class NativeS3NodeClient {
         }
         return hash(bytes(canonical));
     }
+    public String continuationInputHash(List<Input> inputs){
+        var canonical=inputs.stream().sorted(Comparator.comparing(Input::path)).map(input->{
+            var item=new LinkedHashMap<String,Object>();
+            item.put("path",input.path());item.put("size",input.size());item.put("sha256",input.sha256());
+            return item;
+        }).toList();
+        return hash(bytes(canonical));
+    }
     /** Only a server-held issuer key may sign a grant after existing Runtime
      * authorization. Never expose this key, signed URLs or grant to Cline.
      */
@@ -109,6 +117,19 @@ public final class NativeS3NodeClient {
         return request(path(session,"receipts")+"?afterEventId="+after+"&limit="+limit,grant,null,null);
     }
     public JsonNode executions(String grant,String session){return request(path(session,"executions"),grant,null,null);}
+    public String liveProcessOutput(String grant,String session,String recordId,String stream){
+        int maximum=16384;
+        var reply=request(path(session,"execution-content"),grant,
+            Map.of("recordId",recordId,"stream",stream,"offset",0,"limit",maximum),null);
+        byte[] bytes=Base64.getDecoder().decode(reply.path("data").asText());
+        if(!recordId.equals(reply.path("recordId").asText())||!stream.equals(reply.path("stream").asText())
+                ||reply.path("offset").asInt(-1)!=0||bytes.length>maximum
+                ||reply.path("size").asInt(-1)!=bytes.length||!hash(bytes).equals(reply.path("sha256").asText()))
+            throw new IllegalStateException("Live process output integrity differs");
+        int complete=bytes.length;
+        while(complete>0&&bytes[complete-1]!='\n')complete--;
+        return new String(bytes,0,complete,java.nio.charset.StandardCharsets.UTF_8);
+    }
     public byte[] executionContent(String grant,String session,String recordId,String stream,String sourcePath,long size,String sha256){
         if(size<0||size>64L*1024*1024||sha256==null||!sha256.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Bounded immutable execution content required");
         var output=new java.io.ByteArrayOutputStream();long offset=0;

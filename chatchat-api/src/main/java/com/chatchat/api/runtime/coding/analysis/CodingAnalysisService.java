@@ -325,16 +325,7 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
         request.put("requestId", visual?"primary-data-analysis-visual-v1":"primary-data-analysis-v1");
         request.put("datasetReferences", List.copyOf(sources.keySet()));
         request.put("instruction", objective);
-        var reportSchema=primaryReportSchema(visual);
-        if("csv-count-sum-v1".equals(context.runtimeAttributes().get("validationProfile"))){
-            var properties=new LinkedHashMap<String,Object>((Map<String,Object>)reportSchema.get("properties"));
-            properties.put("verifiedSummary",Map.of("type","object","properties",Map.of("rowCount",Map.of("type","integer"),"sum",Map.of("type","string"),"sourceSha256",Map.of("type","string")),"required",List.of("rowCount","sum","sourceSha256"),"additionalProperties",false));
-            var required=new ArrayList<String>((List<String>)reportSchema.get("required"));required.add("verifiedSummary");
-            reportSchema=Map.of("type","object","properties",properties,"required",required,"additionalProperties",false);
-            request.put("instruction",CodingCsvMetricObjective.objective(Objects.toString(context.runtimeAttributes().get("csvMetricObjective"),context.query()),Objects.toString(context.runtimeAttributes().get("validationValueField"))));
-        }
-        request.put("outputSchema",reportSchema);
-        request.put("reviewResult", true);
+        request.put("outputSchema",primaryReportSchema(visual));
         return executeObserved(context, request, sources, observer);
     }
 
@@ -471,9 +462,7 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
             observer.accept(Map.of("eventKind","CODING_INPUT_READY","taskId",taskId,"source","JAVA_RUNTIME",
                 "snapshotRef",input.reference(),"fileId",input.fileId(),"sha256",input.sha256(),"rowCount",input.rowCount(),
                 "format",description.getOrDefault("format","JSON_LINES"),"durationMs",(System.nanoTime()-inputStarted)/1_000_000));
-            var verification="csv-count-sum-v1".equals(context.runtimeAttributes().get("validationProfile"))
-                ? new CodingValidationPlanService.Plan("runtime-csv-count-sum","v1",Map.of("rowSchema",schema,"valueField",context.runtimeAttributes().get("validationValueField")))
-                : new CodingValidationPlanService.Plan("runtime-result-schema","v1",Map.of("rowSchema",schema));
+            var verification=new CodingValidationPlanService.Plan("runtime-result-schema","v1",Map.of("rowSchema",schema));
             var plan=plans.register(scope,taskId,input,verification);
             Map<String,Object> promptDescriptor=description;
             if(tableInput)promptDescriptor=Map.of("fileId",input.fileId(),"fileName",input.fileName(),"sha256",input.sha256(),
@@ -515,18 +504,6 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
                 +"For charts produce chart-ready columns and explicit chart specification in the contracted row schema; never fabricate plotted values. "
                 +"Use Decimal for exact money calculations when required. Inspect receipts and repair technical failures with a complete program. "
                 +"Schema checks do not establish business correctness. Explain limitations in your summary.";
-            if (schema.containsKey("properties") && ((Map<?,?>)schema.get("properties")).containsKey("analysisStatus")) {
-                goal += "\nReport admission contract: explicitly write analysisStatus and fieldProvenance in the report row. "
-                    + "Use INPUT_REQUIRED when missing field meanings, units, population or time semantics block the requested business analysis; use PARTIAL for other incomplete objectives, COMPLETE only when all requested objectives are supported. "
-                    + "Judge completion only against the user's requested deliverables and explicit constraints. Unrequested trends, period comparisons, tax analysis or broader generalization are limitations, not additional objectives; they must not downgrade an otherwise COMPLETE report. "
-                    + "For PARTIAL or INPUT_REQUIRED, identify the unmet requested deliverable and its blocking evidence. INCONCLUSIVE business verification alone does not establish incomplete requirements. "
-                    + "An inspection report is not completion of a requested behavioral analysis. Explain missing evidence in both limitations and reportMarkdown. "
-                    + "For each interpreted field record its exact datasetReference, sourceField, meaning, declarationSource and CONFIRMED/UNCONFIRMED status. Use UNCONFIRMED and an explicit missing declaration when no producer definition or authorized reference exists. "
-                    + "Without confirmed meanings, report structural counts, observed types and missingness only. Do not sum/average identifier-like numeric columns, select the first date-like column as a business time, or call ETL/load timestamps transaction dates. "
-                    + "Profile the original columns before adding helper columns; derived columns must never appear as source fields. State the exact source field for every date range and explain its confirmed meaning before calling it a business period. "
-                    + "Result review must verify these fields and withhold unsupported charts and conclusions. A safe INPUT_REQUIRED report is a valid deliverable; do not invent semantics to obtain COMPLETE. "
-                    + com.chatchat.api.runtime.coding.evidence.CodingSchemaResultVerifier.REPORT_SCOPE_RULE;
-            }
             // Resource discovery is governed independently of the report delivery mode.
             // Initial snapshots do not exhaust the Agent's currently authorized sources.
             boolean sqlAvailable=analysisSql!=null&&analysisSql.available();
@@ -592,10 +569,7 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
             if(internetEnabled)metadataRefs.add("runtime-coding:internet-search:v1");
             if(resourcePython||internetEnabled&&tools.contains("python_execute"))metadataRefs.add("runtime-coding:resource-calculation-inputs:v1");
             if(tableInput)metadataRefs.add(com.chatchat.api.runtime.coding.data.CodingInputObservation.POLICY_REF);
-            if(reviewResult) {
-                metadataRefs.add("runtime-coding:analysis-reviewed-path:v1");
-                goal+="\nResult review contract: after Python returns a registered resultDatasetRef, the worker automatically invokes the existing authorized artifact_read for that exact reference and supplies the complete report under reviewedArtifact. After reviewing the supplied report, confirm completion with artifact_read using that exact resultDatasetRef; the worker reuses it without a second read or Python execution. Review the complete derived report row against the program, delivered fieldSchema, Skills and limitations. Check the field-provenance section and the actual column-selection code, not just the numerical totals: generic substring/positional fallbacks do not prove entity identity. When declarations are absent, report unknown semantics rather than passing a business-role check. Verify each displayed label against the exact source field declaration and verify each derived label against its stated formula; a plausible value under the wrong label must be repaired. Confirm that every user-requested subquestion is answered and every material cross-dataset relationship declared by the delivered schema or Skills is either tested or listed as a limitation. Distinguish a proven data error from differences caused by scope, timing, fees or unknown semantics. Mark qualitative labels and thresholds as heuristic unless their definitions were supplied. Repair and rerun the program when coverage, labels, field semantics, totals or conclusion strength are unsupported. Finish only after this Coding-owned review; Runtime will perform no semantic review.";
-            } else if(dynamic && policy.isFastPathEnabled()) {
+            if(dynamic && policy.isFastPathEnabled()) {
                 metadataRefs.add("runtime-coding:analysis-fast-path:v1");
                 goal+="\nFast analysis contract: use actual input files, declared schemas and any authorized bounded analysisPreview to generate a complete program that computes the requested results and writes rows.jsonl. "
                     +"Avoid standalone print/file exploration. The Coding loop ends automatically once a stopped execution produces an archived structurally valid result; include your findings and interpretation in that contracted result. Runtime performs no analytical reinterpretation. "
@@ -705,11 +679,9 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
             // These blocks are also delivered in the existing immutable input/context.
             // Source provenance/representation cannot be replaced by descriptor pointers:
             // keep them inline, or retain the full appendix in the task configuration.
-            if("csv-count-sum-v1".equals(context.runtimeAttributes().get("validationProfile")))goal=CodingCsvMetricObjective.appendix(instruction,selectedReferences);
             String objectivePrefix=instruction;
             if(nativeBackend){
-                if(!"csv-count-sum-v1".equals(context.runtimeAttributes().get("validationProfile"))
-                        &&context.runtimeAttributes().get("nativeUserObjective") instanceof String original&&!original.isBlank())objectivePrefix=original;
+                if(context.runtimeAttributes().get("nativeUserObjective") instanceof String original&&!original.isBlank())objectivePrefix=original;
                 configuration.put("analysisInstructions",CodingNativeAnalysisObjective.contextInstructions(
                     CodingSourceRepresentation.describe(source.analysisContext()),parameterBindingContext(source.analysisContext()),context.runtimeAttributes()));
                 goal=CodingNativeAnalysisObjective.compose(objectivePrefix,tools,VisualReportMode.active(context.runtimeAttributes()),textResult);

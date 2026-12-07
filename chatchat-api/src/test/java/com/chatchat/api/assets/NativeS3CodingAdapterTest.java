@@ -38,6 +38,7 @@ class NativeS3CodingAdapterTest {
     ThreadPoolTaskScheduler scheduler;HttpServer http;
     JsonNode grant,manifest;boolean created,messaged,sealed;final AtomicInteger messageCalls=new AtomicInteger();
     volatile String dispatchedInstruction;
+    String nativeCompletionText;
     volatile boolean blockStatus;
     boolean cancellationBacklog;
     boolean validatedAnalysisDelivery;
@@ -111,6 +112,33 @@ class NativeS3CodingAdapterTest {
         assertThat(allocations).hasValue(2);
         assertThat(recoveryStops).hasValue(1);
         assertThat(messageCalls).hasValue(1);
+    }
+
+    @Test void acceptsBoundNativeTextWithoutRequestingAnArtifactDelivery(){
+        nativeCompletionText="The native answer";
+        String task="native-text-completion";
+        String instruction="Provide a short answer.";
+        String input=fixture.assets.upload(fixture.owner,"authorized-scope.json","{}".getBytes()).id();
+        var result=authorized(()->{
+            capture.capture(fixture.scope,task,List.of(input),instruction,"published-model",
+                new CodingTaskContract.Budget("text",Instant.now().plusSeconds(30)
+                    .truncatedTo(java.time.temporal.ChronoUnit.MILLIS),-1,-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024),
+                Map.of("profile","artifact-integrity-v1"),List.of("TEXT"),Map.of(),
+                Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC"));
+            return adapter.runManaged(fixture.scope,task,new NativeExecutionControl(){
+                public String owner(){return "text-test";}
+                public int attempt(){return 1;}
+                public String workflowId(){return "text-test-workflow";}
+                public void heartbeat(String phase,String node,String session,String epoch){}
+            });
+        });
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(dispatchedInstruction).isEqualTo(instruction);
+        assertThat(messageCalls).hasValue(1);
+        assertThat(manifest).isNull();
+        assertThat(grant.has("codingDeliveryTypes")).isFalse();
+        assertThat(workspace.get(fixture.scope,task).assetIds()).isEmpty();
+        assertThat(result.resultDatasetRef()).isNotBlank();
     }
 
     @Test void managedExecutionStopsBeforeWorkerAllocationWhenIdentityIsExpired(){
@@ -837,6 +865,13 @@ class NativeS3CodingAdapterTest {
                         Map.of("eventId",3,"eventType","tool.started","payload",tool),
                         Map.of("eventId",4,"eventType","tool.completed","payload",tool));
                     reply(exchange,200,Map.of("events",events,"nextEventId",4,"hasMore",false));return;
+                }
+                if(nativeCompletionText!=null&&messaged&&path.endsWith("/observations")
+                        &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
+                    var event=Map.of("eventId",1,"eventType","turn.completed","taskId","native-task",
+                        "sessionId","native-session","epoch","native-epoch",
+                        "payload",Map.of("reason","completed","text",nativeCompletionText));
+                    reply(exchange,200,Map.of("events",List.of(event),"nextEventId",1,"hasMore",false));return;
                 }
                 if(observedToolTerminal!=null&&messaged&&path.endsWith("/observations")
                         &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){

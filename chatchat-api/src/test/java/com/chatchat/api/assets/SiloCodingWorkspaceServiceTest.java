@@ -32,6 +32,43 @@ class SiloCodingWorkspaceServiceTest {
         assets=new UserAssetService(jdbc,tx,blobs,limits);
         service=new SiloCodingWorkspaceService(assets,blobs,limits,new JdbcRuntimeEvidenceStore(jdbc,new ObjectMapper(),tx),new ObjectMapper());
     }
+    @Test void replayPreservesTheOriginalInventoryAndRejectsChangedPathsOrBytes(){
+        var catalog=assets.upload(owner,"catalog.json","{}".getBytes(StandardCharsets.UTF_8));
+        var snapshot=assets.upload(owner,"snapshot.jsonl","{\"value\":1}\n".getBytes(StandardCharsets.UTF_8));
+        var manifest=assets.upload(owner,"manifest.json","{\"original\":true}".getBytes(StandardCharsets.UTF_8));
+        var empty=assets.upload(owner,"empty.jsonl",new byte[0]);
+        var ids=List.of(catalog.id(),snapshot.id(),manifest.id(),empty.id());
+        var frozen=List.of(new FrozenInput(catalog.id(),"input/data/18/catalog.json",catalog.sha256()),
+            new FrozenInput(snapshot.id(),"input/data/0/snapshot.jsonl",snapshot.sha256()),
+            new FrozenInput(manifest.id(),"input/manifest.json",manifest.sha256()),
+            new FrozenInput(empty.id(),"input/data/1/empty.jsonl",empty.sha256()));
+        var captured=service.create(scope,"frozen-replay",ids,frozen);
+        assertThat(captured.inputs()).extracting(Input::path).containsExactlyElementsOf(frozen.stream().map(FrozenInput::path).toList());
+        assertThat(captured.inputs()).extracting(Input::sha256).containsExactlyElementsOf(frozen.stream().map(FrozenInput::sha256).toList());
+        assertThat(service.create(scope,"frozen-replay",ids,frozen)).isEqualTo(captured);
+        var changed=new FrozenInput(snapshot.id(),"input/elsewhere/snapshot.jsonl",snapshot.sha256());
+        assertThatThrownBy(()->service.create(scope,"frozen-replay",ids,List.of(frozen.get(0),changed,frozen.get(2),frozen.get(3))))
+            .isInstanceOf(IllegalStateException.class);
+        var badDigest=new FrozenInput(snapshot.id(),changed.path(),"0".repeat(64));
+        assertThatThrownBy(()->service.create(scope,"bad-replay",ids,List.of(frozen.get(0),badDigest,frozen.get(2),frozen.get(3))))
+            .isInstanceOf(SecurityException.class);
+        var foreign=new KernelDataScope("tenant-a","other-user","request",null,"run-a",null,Map.of());
+        assertThatThrownBy(()->service.create(foreign,"frozen-replay",ids,frozen))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    }
+
+    @Test void textCompletionIsIdempotentAndClosesInputWithoutPublishingArtifacts(){
+        var input=assets.upload(owner,"scope.json","{}".getBytes(StandardCharsets.UTF_8));
+        var captured=service.create(scope,"text-task",List.of(input.id()));
+        service.completeText(scope,"text-task",captured.epoch());
+        service.completeText(scope,"text-task",captured.epoch());
+        var completed=service.get(scope,"text-task");
+        assertThat(completed.status()).isEqualTo("COMPLETED");
+        assertThat(completed.assetIds()).isEmpty();
+        assertThat(completed.delivery()).isNull();
+        assertThatThrownBy(()->service.inputCapabilities(scope,"text-task",captured.epoch()))
+            .isInstanceOf(IllegalStateException.class);
+    }
     @Test void pagedSnapshotKeepsExactBytesThroughTaskInputPublication(
             @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)throws Exception{
         var file=directory.resolve("snapshot.jsonl");
@@ -45,25 +82,19 @@ class SiloCodingWorkspaceServiceTest {
         assertThat(assets.readTask(scope,"task-a",input.assetId())).isEqualTo(bytes);
         assertThat(service.create(scope,"task-a",List.of(snapshot.id())).snapshotVersion()).isEqualTo(state.snapshotVersion());
     }
-    @Test void feedbackFenceSurvivesFileDatabaseReopen(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory){
+    @Test void technicalDeliveryFenceSurvivesFileDatabaseReopen(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory){
         var db=new DriverManagerDataSource("jdbc:h2:file:"+directory.resolve("control").toAbsolutePath()+";DATABASE_TO_LOWER=TRUE","sa","");
         setup(db);
-        var state=create();byte[] first={1};var receipts=upload(state,delivery(state,"business/check.py",first),first);
+        var state=create();byte[] bytes={1};var receipts=upload(state,delivery(state,"analysis.py",bytes),bytes);
         service.commit(scope,"task-a",state.epoch(),receipts);
-        var failed=service.verifyBusinessCandidate(scope,"task-a",state.epoch(),v->new BusinessValidation("independent-check",false,Map.of("faults",List.of("METRIC_transactionRows"))));
-        service.continueAfterValidationFailure(scope,"task-a",state.epoch(),failed.deliveryHash());
-        // Every DriverManagerDataSource operation closes its connection; the
-        // next service instance must see the committed fence, not old delivery.
+        var verified=service.verifyDeliveryIntegrity(scope,"task-a",state.epoch());
         var reopened=new DriverManagerDataSource(db.getUrl(),"sa","");
         var nextJdbc=new JdbcTemplate(reopened);var nextTx=new DataSourceTransactionManager(reopened);var limits=new AssetStorageProperties();
         var nextAssets=new UserAssetService(nextJdbc,nextTx,blobs,limits);
         service=new SiloCodingWorkspaceService(nextAssets,blobs,limits,new JdbcRuntimeEvidenceStore(nextJdbc,new ObjectMapper(),nextTx),new ObjectMapper());
-        assertThat(service.get(scope,"task-a").status()).isEqualTo("RUNNING");
-        var old=delivery(state,"business/check.py",new byte[]{2});
-        var revision=new Delivery(old.schemaVersion(),old.taskId(),old.runId(),old.tenantId(),old.inputSnapshotVersion(),"v2",old.sessionId(),old.epoch(),old.executionStatus(),old.acceptanceStatus(),old.artifacts(),old.nativeReceipts());
-        assertThat(service.plan(scope,"task-a",state.epoch(),revision)).hasSize(1);
+        assertThat(service.get(scope,"task-a")).isEqualTo(verified);
     }
-    @Test void feedbackFenceSurvivesControlProcessExit(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)throws Exception{
+    @Test void technicalDeliveryFenceSurvivesControlProcessExit(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)throws Exception{
         String url="jdbc:h2:file:"+directory.resolve("process-control").toAbsolutePath()+";DATABASE_TO_LOWER=TRUE";
         var arguments=directory.resolve("java.args");
         String classpath=System.getProperty("java.class.path").replace('\\','/');
@@ -74,8 +105,8 @@ class SiloCodingWorkspaceServiceTest {
         assertThat(child.exitValue()).as(java.nio.file.Files.readString(log)).isZero();
         var db=new DriverManagerDataSource(url,"sa","");var j=new JdbcTemplate(db);var tx=new DataSourceTransactionManager(db);var limits=new AssetStorageProperties();var memory=new MemorySilo();
         var reopened=new SiloCodingWorkspaceService(new UserAssetService(j,tx,memory,limits),memory,limits,new JdbcRuntimeEvidenceStore(j,new ObjectMapper(),tx),new ObjectMapper());
-        assertThat(reopened.get(scope,"task-a").status()).isEqualTo("RUNNING");
-        assertThat(reopened.get(scope,"task-a").delivery()).isNull();
+        assertThat(reopened.get(scope,"task-a").status()).isEqualTo("DELIVERY_VALIDATED_PENDING_SEAL");
+        assertThat(reopened.get(scope,"task-a").delivery()).isNotNull();
     }
     public static final class PersistenceProbe {
         public static void main(String[] args){
@@ -83,9 +114,9 @@ class SiloCodingWorkspaceServiceTest {
             var state=fixture.create();byte[] code={1};
             var receipt=fixture.upload(state,fixture.delivery(state,"business/check.py",code),code);
             fixture.service.commit(fixture.scope,"task-a",state.epoch(),receipt);
-            var failed=fixture.service.verifyBusinessCandidate(fixture.scope,"task-a",state.epoch(),v->new BusinessValidation("independent-check",false,Map.of("faults",List.of("METRIC_transactionRows"))));
-            fixture.service.continueAfterValidationFailure(fixture.scope,"task-a",state.epoch(),failed.deliveryHash());
-            if(!"RUNNING".equals(fixture.service.get(fixture.scope,"task-a").status()))throw new AssertionError("State did not commit before exit");
+            fixture.service.verifyDeliveryIntegrity(fixture.scope,"task-a",state.epoch());
+            if(!"DELIVERY_VALIDATED_PENDING_SEAL".equals(fixture.service.get(fixture.scope,"task-a").status()))
+                throw new AssertionError("State did not commit before exit");
             System.exit(0);
         }
     }
@@ -115,47 +146,23 @@ class SiloCodingWorkspaceServiceTest {
         assertThat(jdbc.queryForObject("select count(*) from runtime_workspace_file where kind='CODE' or kind='ARTIFACT'",Integer.class)).isZero();
         assertThat(assets.readTask(scope,"task-a",state.inputs().get(0).assetId())).isEqualTo(input);
     }
-    @Test void failedBusinessVerificationIsArchivedAndCannotBecomeCompleted(){
-        var state=create();byte[] code={1};var receipts=upload(state,delivery(state,"business/check.py",code),code);
-        service.commit(scope,"task-a",state.epoch(),receipts);
-        var result=service.verifyBusiness(scope,"task-a",state.epoch(),verified->{
-            assertThat(verified.inputs().values().iterator().next()).isEqualTo("value\n42\n".getBytes(StandardCharsets.UTF_8));
-            assertThat(verified.artifacts().get("business/check.py")).isEqualTo(code);
-            return new BusinessValidation("unit-test-independent-numeric-check",false,Map.of("expected",42,"actual",41));
-        });
-        assertThat(result.status()).isEqualTo("BUSINESS_VALIDATION_FAILED");assertThat(result.assetIds()).hasSize(3);
-        assertThat(new String(assets.read(owner,result.assetIds().get(2)),StandardCharsets.UTF_8)).contains("\"passed\":false","\"expected\":42");
-    }
-    @Test void realValidationFeedbackRetainsFailedDeliveryAndAllowsANewVersionInSameTask(){
-        var state=create();byte[] code={1};var receipt=upload(state,delivery(state,"business/check.py",code),code);
-        service.commit(scope,"task-a",state.epoch(),receipt);
-        var failed=service.verifyBusinessCandidate(scope,"task-a",state.epoch(),v->new BusinessValidation("independent-check",false,Map.of("faults",List.of("METRIC_transactionRows"))));
-        var failedCode=failed.assetIds().get(0);var continued=service.continueAfterValidationFailure(scope,"task-a",state.epoch(),failed.deliveryHash());
-        assertThat(continued.status()).isEqualTo("RUNNING");assertThat(continued.epoch()).isEqualTo(state.epoch());assertThat(continued.inputs()).isEqualTo(state.inputs());
-        assertThat(assets.read(owner,failedCode)).isEqualTo(code);assertThat(continued.delivery()).isNull();
-        var changed=delivery(state,"business/check.py",new byte[]{2});
-        assertThatThrownBy(()->service.plan(scope,"task-a",state.epoch(),changed)).hasMessageContaining("immutable");
-        var v2=new Delivery(changed.schemaVersion(),changed.taskId(),changed.runId(),changed.tenantId(),changed.inputSnapshotVersion(),"v2",changed.sessionId(),changed.epoch(),changed.executionStatus(),changed.acceptanceStatus(),changed.artifacts(),changed.nativeReceipts());
-        assertThat(service.plan(scope,"task-a",state.epoch(),v2)).hasSize(1);
-    }
     byte[] sealJournal()throws Exception{return new ObjectMapper().writeValueAsBytes(Map.of("events",List.of(
         Map.of("eventId","1","sessionId","native-session","epoch","native-epoch","eventType","turn.completed","payload",Map.of()),
         Map.of("eventId","2","sessionId","native-session","epoch","native-epoch","eventType","delivery.sealed","payload",Map.of("localStopConfirmed",true)))));}
-    @Test void businessPassWaitsForActualStopObservationAndNativeSeal()throws Exception{
+    @Test void integrityCheckWaitsForActualStopObservationAndNativeSeal()throws Exception{
         var state=create();byte[] code={1};service.commit(scope,"task-a",state.epoch(),upload(state,delivery(state,"business/check.py",code),code));
-        var candidate=service.verifyBusinessCandidate(scope,"task-a",state.epoch(),v->new BusinessValidation("independent-check",true,Map.of("factsVerified",true)));
-        assertThat(candidate.status()).isEqualTo("BUSINESS_VALIDATED_PENDING_SEAL");byte[] journal=sealJournal();
+        var candidate=service.verifyDeliveryIntegrity(scope,"task-a",state.epoch());
+        assertThat(candidate.status()).isEqualTo("DELIVERY_VALIDATED_PENDING_SEAL");byte[] journal=sealJournal();
         assertThatThrownBy(()->service.finalizeSealed(scope,"task-a",state.epoch(),candidate.deliveryHash(),journal,v->new StopObservation("a".repeat(64),false,"test-executor"))).hasMessageContaining("stop not confirmed");
         var finalState=service.finalizeSealed(scope,"task-a",state.epoch(),candidate.deliveryHash(),journal,v->new StopObservation("a".repeat(64),true,"test-executor"));
         assertThat(finalState.status()).isEqualTo("COMPLETED");assertThat(finalState.assetIds()).hasSize(4);
     }
-    @Test void cancellationBetweenBusinessPassAndSealStillWins()throws Exception{
+    @Test void cancellationBetweenIntegrityCheckAndSealStillWins()throws Exception{
         var state=create();byte[] code={1};service.commit(scope,"task-a",state.epoch(),upload(state,delivery(state,"business/check.py",code),code));
-        var candidate=service.verifyBusinessCandidate(scope,"task-a",state.epoch(),v->new BusinessValidation("independent-check",true,Map.of("factsVerified",true)));
+        var candidate=service.verifyDeliveryIntegrity(scope,"task-a",state.epoch());
         service.cancel(scope,"task-a",state.epoch());byte[] journal=sealJournal();
         assertThatThrownBy(()->service.finalizeSealed(scope,"task-a",state.epoch(),candidate.deliveryHash(),journal,v->new StopObservation("a".repeat(64),true,"test-executor"))).hasMessageContaining("awaiting seal");
         assertThat(service.get(scope,"task-a").status()).isEqualTo("CANCELLED");
-        assertThatThrownBy(()->service.continueAfterValidationFailure(scope,"task-a",state.epoch(),candidate.deliveryHash())).hasMessageContaining("eligible");
     }
     @Test void tamperedOrIncompleteSiloObjectsNeverRegister(){
         var state=create();byte[] data={1,2,3};var receipts=upload(state,delivery(state,"output/result.json",data),data);

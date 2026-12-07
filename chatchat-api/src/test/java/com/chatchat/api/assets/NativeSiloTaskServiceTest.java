@@ -37,6 +37,17 @@ class NativeSiloTaskServiceTest {
     <T>T authorized(Supplier<T> operation){return identity.as(fixture.scope,EnumSet.of(CodingTaskAccess.Action.READ,CodingTaskAccess.Action.SUBMIT),operation);}
     CodingTaskContract capture(){return service.capture(fixture.scope,"native-task",List.of(original),objective,"fixed-model",budget(-1));}
 
+    @Test void frozenReplayRejectsRuntimeFrontendTransportPaths() {
+        String digest = "a".repeat(64);
+        for (String path : List.of("input/frontend-transport.json", "input/FRONTEND-TRANSPORT.JSON/archive")) {
+            assertThatThrownBy(() -> new SiloCodingWorkspaceService.FrozenInput(original, path, digest))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("task-scoped frontend transport");
+        }
+        assertThat(new SiloCodingWorkspaceService.FrozenInput(original, "input/data/frontend-transport.json", digest).path())
+            .isEqualTo("input/data/frontend-transport.json");
+    }
+
     @Test void inputCaptureCannotSelfGrantAnUnauthenticatedRuntimeActor(){
         long quota=fixture.assets.space(fixture.owner).usedBytes();
         assertThatThrownBy(this::capture).isInstanceOf(CodingContractException.class);

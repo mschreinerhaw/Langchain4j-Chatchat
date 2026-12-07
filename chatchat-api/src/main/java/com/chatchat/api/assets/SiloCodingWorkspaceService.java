@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 public class SiloCodingWorkspaceService {
     public static final int MAX_INPUT_FILES = 64;
     public static final int CHUNK=8*1024*1024;
+    private static final String FRONTEND_TRANSPORT_PATH = "input/frontend-transport.json";
     public record Input(String assetId,String path,long size,String sha256,String objectVersion) { }
     public record FrozenInput(String assetId,String path,String sha256) {
         public FrozenInput {
@@ -27,6 +28,9 @@ public class SiloCodingWorkspaceService {
                     ||Arrays.stream(path.split("/",-1)).anyMatch(p->p.isBlank()||p.equals(".")||p.equals(".."))
                     ||sha256==null||!sha256.matches("[a-f0-9]{64}"))
                 throw new IllegalArgumentException("Frozen input requires a safe relative path and SHA-256");
+            var canonicalPath = path.toLowerCase(Locale.ROOT);
+            if (canonicalPath.equals(FRONTEND_TRANSPORT_PATH) || canonicalPath.startsWith(FRONTEND_TRANSPORT_PATH + "/"))
+                throw new IllegalArgumentException("Frozen input collides with the task-scoped frontend transport");
         }
     }
 

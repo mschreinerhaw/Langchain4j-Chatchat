@@ -10,6 +10,37 @@ import java.util.TreeMap;
 final class NativeDatasetSemantics {
     private NativeDatasetSemantics() {}
 
+    static Map<String, Object> provenanceSummary(Map<String, Object> context, Map<String, Object> semantics) {
+        var result = new LinkedHashMap<String, Object>();
+        if (context.get("sourceTemplateId") instanceof String id && id.matches("[A-Za-z0-9_.:-]{1,160}")) {
+            result.put("templateId", id);
+        }
+        if (semantics.get("source") instanceof Map<?, ?> source) {
+            var declaration = new LinkedHashMap<String, String>();
+            strings(source, List.of("type", "displayName", "description"), declaration);
+            if (!declaration.isEmpty()) result.put("sourceDeclaration", declaration);
+        }
+        if (context.get("sourceDescription") instanceof String text && !text.isBlank() && text.length() <= 2048) {
+            result.put("description", text);
+        }
+        if (context.get("sourceComplete") instanceof Boolean complete) result.put("verifiedComplete", complete);
+        if (context.get("sourceVerifiedEmpty") instanceof Boolean empty) result.put("verifiedEmpty", empty);
+        return result;
+    }
+
+    static Map<String, Object> provenanceDetail(Map<String, Object> summary, Map<String, Object> context,
+                                               Map<String, Object> semantics, long capturedRows, String persistedAt) {
+        var result = new LinkedHashMap<>(summary);
+        result.put("capturedRows", capturedRows);
+        result.put("snapshotPersistedAt", persistedAt);
+        if (context.get("templateParameterBinding") instanceof Map<?, ?> binding
+                && binding.get("scopeStatus") instanceof String scope && scope.matches("[A-Z_]{1,80}")) {
+            result.put("scopeStatus", scope);
+        }
+        if (semantics.containsKey("acquisition")) result.put("acquisition", semantics.get("acquisition"));
+        return result;
+    }
+
     static Map<String, Object> describe(Map<String, Object> context, Map<String, Object> statistics, String sha256) {
         var result = new LinkedHashMap<String, Object>();
         if (context.get("source") instanceof Map<?, ?> source) {

@@ -58,6 +58,7 @@ test('accounts for catalog metadata, source reads and exact repeats separately',
  add('source1',['work/analysis.py'],'repeated');
  add('source2',['work/analysis.py'],'repeated');
  add('mixed',['work/analysis.py','/.agents/skills/a/SKILL.md'],'mixed payload');
+ add('input',['input/data/source.jsonl'],'sample');
  const body={messages};
  modelReceipt({model:'fixture',request:JSON.stringify(body),body,emit:(_type,event)=>events.push(event)})
   .finish({httpStatus:200});
@@ -67,7 +68,8 @@ test('accounts for catalog metadata, source reads and exact repeats separately',
  assert.equal(context.sourceReadReceipts,2);
  assert.equal(context.repeatedSourceReadChars,8);
  assert.equal(context.mixedReadChars,13);
- assert.equal(context.reasoningHistoryChars,24);
+ assert.equal(context.inputReadChars,6);
+ assert.equal(context.reasoningHistoryChars,30);
  assert.doesNotMatch(JSON.stringify(events),/mixed payload|hidden|metadata/);
 });
 
@@ -230,13 +232,17 @@ test('request context measures both supported provider formats without retaining
 
 test('links actual tool results in the request and records only advertised response tool names',()=>{
  const events=[];
- const body={messages:[{role:'tool',tool_call_id:'call_approved',content:'private result bytes'}],
+ const result={role:'tool',tool_call_id:'call_approved',content:'private result bytes'};
+ const body={messages:[result,{...result}],
   tools:[{type:'function',function:{name:'catalog'}}]};
  const receipt=modelReceipt({model:'test',request:JSON.stringify(body),body,emit:(_type,data)=>events.push(data)});
- receipt.observe(Buffer.from('data: {"choices":[{"delta":{"tool_calls":[{"function":{"name":"catalog"}},{"function":{"name":"unadvertised"}}],"content":"private response"}}]}\n\n'));
+ receipt.observe(Buffer.from('data: {"choices":[{"delta":{"tool_calls":[{"id":"call_catalog","function":{"name":"catalog"}},{"id":"call_other","function":{"name":"unadvertised"}}],"content":"private response"}}]}\n\n'));
  receipt.finish({httpStatus:200});
  assert.deepEqual(events.at(-1).requestContext.toolResultCallIds,['call_approved']);
- assert.deepEqual(events.at(-1).observedOutput,{toolNames:['catalog'],textProduced:true});
+ assert.equal(events.at(-1).requestContext.messageCount,2);
+ assert.equal(events.at(-1).requestContext.duplicateMessageCount,1);
+ assert.equal(events.at(-1).requestContext.duplicateMessageBytes,Buffer.byteLength(JSON.stringify(result)));
+ assert.deepEqual(events.at(-1).observedOutput,{toolNames:['catalog'],toolCallIds:['call_catalog','call_other'],textProduced:true});
  assert.doesNotMatch(JSON.stringify(events),/private|unadvertised/);
 });
 

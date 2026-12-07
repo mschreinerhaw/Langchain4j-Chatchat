@@ -1,0 +1,261 @@
+{
+  "inputManifestSha256": "eb1c705e04e377b7971c5b08cf2f8eb4e048a4ab43c1905e880ac4ad55a6fdf1",
+  "budgetSeconds": 540,
+  "runtime": [
+    {
+      "run": "qwen3.6-35b-a3b-prod-provenance",
+      "providerModels": [
+        "qwen3.6-35b-a3b"
+      ],
+      "status": "BUDGET_EXCEEDED",
+      "reasonCode": "DEADLINE_EXCEEDED",
+      "executorStopped": true,
+      "wallSeconds": 715.718,
+      "firstPythonAfterFirstRequestSeconds": 154.627,
+      "requests": 56,
+      "usage": {
+        "inputTokens": 4184166,
+        "outputTokens": 65350,
+        "totalTokens": 4249516,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "reasoningTokens": 3304
+      },
+      "usageCoverage": {
+        "inputTokens": 55,
+        "outputTokens": 55,
+        "totalTokens": 55,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 55
+      },
+      "settledTokens": 4249516,
+      "catalogReadRequested": true,
+      "catalogReceiptObservedOnWire": true,
+      "sidecarsReadRequested": 9,
+      "sidecarReceiptsObservedOnWire": 9,
+      "artifacts": {
+        ".json": 1,
+        ".html": 1,
+        ".py": 1
+      },
+      "independentGrade": {
+        "passed": false,
+        "issues": [
+          "VERSION",
+          "VALUE:transactions",
+          "STATUS:transactions",
+          "SCOPE:transactions",
+          "EVIDENCE:transactions",
+          "VALUE:innodb_row_lock_current_waits",
+          "STATUS:innodb_row_lock_current_waits",
+          "SCOPE:innodb_row_lock_current_waits",
+          "EVIDENCE:innodb_row_lock_current_waits",
+          "VALUE:innodb_row_lock_waits",
+          "STATUS:innodb_row_lock_waits",
+          "SCOPE:innodb_row_lock_waits",
+          "EVIDENCE:innodb_row_lock_waits",
+          "VALUE:innodb_row_lock_time",
+          "STATUS:innodb_row_lock_time",
+          "SCOPE:innodb_row_lock_time",
+          "UNIT:innodb_row_lock_time",
+          "EVIDENCE:innodb_row_lock_time",
+          "STATUS:innodb_deadlocks",
+          "SCOPE:innodb_deadlocks",
+          "EVIDENCE:innodb_deadlocks",
+          "NATIVE_INCOMPLETE"
+        ],
+        "modelCalls": 55,
+        "totalTokens": 4249516,
+        "seconds": 715.718,
+        "sourceCount": 1,
+        "resultCount": 1,
+        "snapshotCount": 9,
+        "successfulExecutedSourceCount": 1
+      }
+    },
+    {
+      "run": "qwen3.8-27b-prod-provenance",
+      "providerModels": [
+        "qwen3.8-27b"
+      ],
+      "status": "BUDGET_EXCEEDED",
+      "reasonCode": "DEADLINE_EXCEEDED",
+      "executorStopped": true,
+      "wallSeconds": 577.986,
+      "firstPythonAfterFirstRequestSeconds": null,
+      "requests": 25,
+      "usage": {
+        "inputTokens": 857745,
+        "outputTokens": 32691,
+        "totalTokens": 890436,
+        "cacheReadTokens": 704640,
+        "cacheWriteTokens": null,
+        "reasoningTokens": 23901
+      },
+      "usageCoverage": {
+        "inputTokens": 24,
+        "outputTokens": 24,
+        "totalTokens": 24,
+        "cacheReadTokens": 24,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 24
+      },
+      "settledTokens": 890436,
+      "catalogReadRequested": true,
+      "catalogReceiptObservedOnWire": true,
+      "sidecarsReadRequested": 9,
+      "sidecarReceiptsObservedOnWire": 9,
+      "artifacts": {
+        ".json": 0,
+        ".html": 0,
+        ".py": 1
+      },
+      "independentGrade": {
+        "passed": false,
+        "issues": [
+          "RESULT_COUNT",
+          "VERSION",
+          "VALUE:transactions",
+          "STATUS:transactions",
+          "SCOPE:transactions",
+          "EVIDENCE:transactions",
+          "VALUE:innodb_row_lock_current_waits",
+          "STATUS:innodb_row_lock_current_waits",
+          "SCOPE:innodb_row_lock_current_waits",
+          "EVIDENCE:innodb_row_lock_current_waits",
+          "VALUE:innodb_row_lock_waits",
+          "STATUS:innodb_row_lock_waits",
+          "SCOPE:innodb_row_lock_waits",
+          "EVIDENCE:innodb_row_lock_waits",
+          "VALUE:innodb_row_lock_time",
+          "STATUS:innodb_row_lock_time",
+          "SCOPE:innodb_row_lock_time",
+          "UNIT:innodb_row_lock_time",
+          "EVIDENCE:innodb_row_lock_time",
+          "STATUS:innodb_deadlocks",
+          "SCOPE:innodb_deadlocks",
+          "EVIDENCE:innodb_deadlocks",
+          "NO_SUCCESSFUL_SOURCE_EXECUTION",
+          "NATIVE_INCOMPLETE"
+        ],
+        "modelCalls": 24,
+        "totalTokens": 890436,
+        "seconds": 577.986,
+        "sourceCount": 1,
+        "resultCount": 0,
+        "snapshotCount": 9,
+        "successfulExecutedSourceCount": 0
+      }
+    }
+  ],
+  "desktop": [
+    {
+      "run": "qwen3.6-35b-a3b",
+      "status": "not_observed",
+      "model": "qwen3.6-35b-a3b",
+      "usage": {
+        "prompt_tokens": 4040065,
+        "completion_tokens": 67164,
+        "total_tokens": 4107229,
+        "cache_read_tokens": 0
+      },
+      "modelRequests": 54,
+      "usageCoverage": 53,
+      "observedMaxOutputTokens": [],
+      "requestsWithoutMaxOutputTokens": 54,
+      "htmlCount": 0,
+      "catalogReceiptObservedOnWire": true,
+      "sidecarReceiptsObservedOnWire": 9,
+      "grade": {
+        "passed": false,
+        "issues": [
+          "VERSION",
+          "VALUE:transactions",
+          "STATUS:transactions",
+          "SCOPE:transactions",
+          "EVIDENCE:transactions",
+          "VALUE:innodb_row_lock_current_waits",
+          "STATUS:innodb_row_lock_current_waits",
+          "SCOPE:innodb_row_lock_current_waits",
+          "EVIDENCE:innodb_row_lock_current_waits",
+          "VALUE:innodb_row_lock_waits",
+          "STATUS:innodb_row_lock_waits",
+          "SCOPE:innodb_row_lock_waits",
+          "EVIDENCE:innodb_row_lock_waits",
+          "VALUE:innodb_row_lock_time",
+          "STATUS:innodb_row_lock_time",
+          "SCOPE:innodb_row_lock_time",
+          "UNIT:innodb_row_lock_time",
+          "EVIDENCE:innodb_row_lock_time",
+          "STATUS:innodb_deadlocks",
+          "SCOPE:innodb_deadlocks",
+          "EVIDENCE:innodb_deadlocks",
+          "NO_SUCCESSFUL_SOURCE_EXECUTION",
+          "NATIVE_INCOMPLETE"
+        ],
+        "modelCalls": 53,
+        "totalTokens": 4107229,
+        "seconds": 540.367,
+        "sourceCount": 3,
+        "resultCount": 1,
+        "snapshotCount": 9,
+        "successfulExecutedSourceCount": 0
+      }
+    },
+    {
+      "run": "qwen3.8-27b",
+      "status": "not_observed",
+      "model": "qwen3.8-27b",
+      "usage": {
+        "prompt_tokens": 1414894,
+        "completion_tokens": 38488,
+        "total_tokens": 1453382,
+        "cache_read_tokens": 1168640
+      },
+      "modelRequests": 25,
+      "usageCoverage": 24,
+      "observedMaxOutputTokens": [],
+      "requestsWithoutMaxOutputTokens": 25,
+      "htmlCount": 0,
+      "catalogReceiptObservedOnWire": true,
+      "sidecarReceiptsObservedOnWire": 9,
+      "grade": {
+        "passed": false,
+        "issues": [
+          "RESULT_COUNT",
+          "VERSION",
+          "VALUE:transactions",
+          "STATUS:transactions",
+          "SCOPE:transactions",
+          "EVIDENCE:transactions",
+          "VALUE:innodb_row_lock_current_waits",
+          "STATUS:innodb_row_lock_current_waits",
+          "SCOPE:innodb_row_lock_current_waits",
+          "EVIDENCE:innodb_row_lock_current_waits",
+          "VALUE:innodb_row_lock_waits",
+          "STATUS:innodb_row_lock_waits",
+          "SCOPE:innodb_row_lock_waits",
+          "EVIDENCE:innodb_row_lock_waits",
+          "VALUE:innodb_row_lock_time",
+          "STATUS:innodb_row_lock_time",
+          "SCOPE:innodb_row_lock_time",
+          "UNIT:innodb_row_lock_time",
+          "EVIDENCE:innodb_row_lock_time",
+          "STATUS:innodb_deadlocks",
+          "SCOPE:innodb_deadlocks",
+          "EVIDENCE:innodb_deadlocks",
+          "NO_SUCCESSFUL_SOURCE_EXECUTION",
+          "NATIVE_INCOMPLETE"
+        ],
+        "modelCalls": 24,
+        "totalTokens": 1453382,
+        "seconds": 540.153,
+        "sourceCount": 1,
+        "resultCount": 0,
+        "snapshotCount": 9,
+        "successfulExecutedSourceCount": 0
+      }
+    }
+  ]
+}

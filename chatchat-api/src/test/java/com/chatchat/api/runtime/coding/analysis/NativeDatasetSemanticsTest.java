@@ -7,6 +7,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class NativeDatasetSemanticsTest {
     @Test
+    void projectsSnapshotOriginWithoutCopyingSqlOrBoundParameters() {
+        Map<String, Object> context = Map.of(
+            "sourceTemplateId", "AUTHORIZED_TEMPLATE",
+            "source", Map.of("description", "Declared source", "queryDefinition", "private SQL"),
+            "sourceComplete", true,
+            "sourceVerifiedEmpty", true,
+            "templateParameterBinding", Map.of("scopeStatus", "EXECUTION_VALUES_RECORDED",
+                "effectiveParameters", Map.of("name", "private binding")),
+            "executionReceipt", Map.of("finishedAt", "2026-12-01T10:01:00Z", "secret", "private receipt"));
+        var semantics = NativeDatasetSemantics.describe(context, Map.of(), "a".repeat(64));
+        var summary = NativeDatasetSemantics.provenanceSummary(context, semantics);
+        var detail = NativeDatasetSemantics.provenanceDetail(summary, context, semantics, 0L, "2026-12-01T10:02:00Z");
+        assertThat(summary).containsEntry("templateId", "AUTHORIZED_TEMPLATE")
+            .containsEntry("verifiedComplete", true).containsEntry("verifiedEmpty", true);
+        assertThat(detail).containsEntry("capturedRows", 0L).containsEntry("scopeStatus", "EXECUTION_VALUES_RECORDED");
+        assertThat(detail.toString()).contains("Declared source", "2026-12-01T10:01:00Z", "2026-12-01T10:02:00Z")
+            .doesNotContain("private SQL", "private binding", "private receipt");
+    }
+
+    @Test
     void preservesVerifiedDeclarationsWithoutPublishingComputedValuesOrInferringMeaning() {
         var semantics = NativeDatasetSemantics.describe(
             Map.of("source", Map.of("displayName", "Observed conditions", "assetVersion", "v3", "queryDefinition", "protected"),

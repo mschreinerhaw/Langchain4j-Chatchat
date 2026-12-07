@@ -106,6 +106,15 @@ public final class NativeAnalysisBridge {
                 sourceContext.put("sourceTemplateId", invocation.path("template").asText());
                 sourceContext.put("executionReceipt", receipt);
                 if (successful) {
+                    var sourceMetadata = envelope.path("sourceMetadata");
+                    if ("SQL_QUERY".equals(sourceMetadata.path("executionType").asText())
+                            && invocation.path("template").asText().equals(sourceMetadata.at("/operation/templateId").asText())) {
+                        var declaredSource = new LinkedHashMap<String, Object>();
+                        var business = sourceMetadata.path("business");
+                        if (business.path("name").isTextual()) declaredSource.put("displayName", business.path("name").asText());
+                        if (business.path("description").isTextual()) declaredSource.put("description", business.path("description").asText());
+                        if (!declaredSource.isEmpty()) sourceContext.put("source", declaredSource);
+                    }
                     var columns = envelope.at("/data/columns");
                     if (columns.isArray()) {
                         var declaredColumns = new ArrayList<String>();
@@ -337,12 +346,16 @@ public final class NativeAnalysisBridge {
                 description.put("format","JSON_LINES");
                 description.put("fileName",name+".jsonl");
                 description.put("sha256",file.sha256());
-                description.put("snapshotPersistedAt",java.time.Instant.ofEpochMilli(file.createdAt()).toString());
+                String persistedAt = java.time.Instant.ofEpochMilli(file.createdAt()).toString();
+                description.put("snapshotPersistedAt",persistedAt);
                 description.put("sourceContext",contextFields);
                 description.put("countAssurance", expectedRows >= 0 ? "VERIFIED_TOTAL" : "OBSERVED_PAGINATION_END");
                 Map<String, Object> statisticsByField = statistics.snapshot(offset);
                 var semantics = NativeDatasetSemantics.describe(source.analysisContext(), statisticsByField, file.sha256());
                 description.put("semantics", semantics);
+                var provenance = NativeDatasetSemantics.provenanceSummary(source.analysisContext(), semantics);
+                description.put("provenance", NativeDatasetSemantics.provenanceDetail(
+                    provenance, source.analysisContext(), semantics, offset, persistedAt));
                 var stageReview = AgentStageReview.current();
                 if (stageReview != null && offset > 0 && complete && contextFields.containsKey("executionReceipt")
                         && contextFields.get("sourceTemplateId") instanceof String template && !template.isBlank()) {
@@ -365,6 +378,7 @@ public final class NativeAnalysisBridge {
                         Map.entry("path", "input/data/" + fileIndex + "/" + file.fileName()),
                         Map.entry("contextPath", "input/data/" + (fileIndex + 1) + "/" + meta.fileName())));
                     entry.put("semantics", semantics);
+                    if (!provenance.isEmpty()) entry.put("sourceDescription", provenance);
                     String citationContent = "";
                     if (plannedToolAnalysis && complete) {
                         var facts = new ArrayList<String>();

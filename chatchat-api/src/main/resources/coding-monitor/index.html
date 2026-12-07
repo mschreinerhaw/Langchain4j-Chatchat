@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coding 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=workbench-1"><script src="/monitor/workbench.js?v=workbench-1" defer></script><script src="/monitor/app.js?v=workbench-1" defer></script></head>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coding 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=workbench-1"><script src="/monitor/workbench.js?v=workbench-1" defer></script><script src="/monitor/app.js?v=analysis-evidence-1" defer></script></head>
 <body><header class="top"><div><strong>Coding 任务监控</strong><span class="muted">内部 · 任务管理 · <span id="account"></span></span></div><div><button id="logout" hidden>退出登录</button></div></header>
 <main><p id="notice" role="status" aria-live="polite"></p>
 <section id="login" class="login panel"><h1>登录内部账户</h1><p class="muted">使用 Runtime OS 账户查看授权范围内的任务。</p><form id="login-form"><label>用户名<input name="username" autocomplete="username" required></label><label>密码<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button></form></section>
@@ -29,6 +29,11 @@
 </section>
 <section id="pane-model" role="tabpanel" aria-labelledby="tab-model" tabindex="0" hidden>
 <section class="panel"><h2>模型用量</h2><div id="usage"></div><div class="table-wrap"><table><thead><tr><th>请求 / 模型</th><th>状态</th><th>推理档位（选择 / 生效）</th><th>输入 Token</th><th>输出 Token</th><th>总 Token</th><th>缓存 Token</th><th>首 Token</th><th>耗时</th></tr></thead><tbody id="model-rows"></tbody></table></div></section>
+<details class="panel fold"><summary>四级对照</summary>
+<label for="comparison-evidence">选择本地验收记录</label> <input id="comparison-evidence" type="file" accept=".json,application/json">
+<p id="comparison-status" class="muted" role="status"></p>
+<div id="comparison-results" class="table-wrap" hidden><table><thead><tr><th>环境</th><th>运行</th><th>状态</th><th>实发请求</th><th>输入 Token</th><th>输出 Token</th><th>总 Token</th><th>缓存读 Token</th><th>总耗时</th><th>独立判分</th></tr></thead><tbody id="comparison-rows"></tbody></table></div>
+</details>
 </section>
 <section id="pane-diagnosis" role="tabpanel" aria-labelledby="tab-diagnosis" tabindex="0" hidden>
 <section class="panel"><h2>技术交付与工具观测</h2><div id="judgment"></div></section>

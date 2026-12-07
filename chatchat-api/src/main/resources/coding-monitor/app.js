@@ -35,7 +35,7 @@ const duration=ms=>typeof ms==='number'&&Number.isFinite(ms)?ms>=60000?`${Math.f
 const latency=ms=>typeof ms==='number'&&ms>=0&&ms<1000?number(Math.round(ms))+' 毫秒':duration(ms);
 const elapsed=row=>{const start=Date.parse(row.startedAt||row.createdAt),end=row.endedAt?Date.parse(row.endedAt):Date.now();return Number.isFinite(start)&&Number.isFinite(end)?duration(Math.max(0,end-start)):'—';};
 const notice=message=>{$('notice').textContent=message||'';};
-function signOut(message){workbench?.reset();checkedTasks.clear();visibleRows=[];token='';sessionStorage.removeItem(storage);selected=null;stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
+function signOut(message){workbench?.reset();checkedTasks.clear();visibleRows=[];token='';sessionStorage.removeItem(storage);selected=null;stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));if($('comparison-evidence')){$('comparison-evidence').value='';loadComparisonEvidence(null);}$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
 async function request(path,{body,raw=false}={}){
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
  if(response.status===401){signOut('登录状态已失效，请重新认证。');throw Error('请重新登录');}
@@ -390,8 +390,50 @@ function failedModelReceipts(value){
   .sort((left,right)=>String(left.finishedAt||left.startedAt||'').localeCompare(String(right.finishedAt||right.startedAt||'')));
 }
 const reasoningUnknown='\u672a\u8bb0\u5f55';
+
+async function loadComparisonEvidence(file){
+ const status=$('comparison-status'),results=$('comparison-results'),body=$('comparison-rows');
+ body.replaceChildren();results.hidden=true;status.textContent='';
+ if(!file)return;
+ if(file.size>1024*1024)throw Error('验收记录超过 1 MiB');
+ const contents=await file.text();
+ if($('comparison-evidence').files[0]!==file)return;
+ const report=JSON.parse(contents);
+ if(!Array.isArray(report?.runs)||report.runs.length>100||report.runs.some(run=>!run||typeof run!=='object'))
+  throw Error('验收记录缺少有效的运行清单');
+ const groups={A:'标准 CLI',B:'Server + SDK',C:'Runtime OS + Sandbox',D:'完整业务链路'};
+ const source=report.runs.map(run=>[run.group??run.run?.[0],run]);
+ for(const group of Object.keys(groups)){
+  const runs=source.filter(([key])=>key===group).map(([,run])=>run);
+  for(const run of runs.length?runs:[{status:report[group]?.status??'未记录'}]){
+   const usage=run.usage??run, row=document.createElement('tr');
+   const seconds=run.durationSeconds??(Number.isFinite(run.durationMs)?run.durationMs/1000:null);
+   row.append(...[groups[group],run.runId??run.run,run.status,
+    number(run.providerRequestsObserved??run.modelRequests),number(usage.inputTokens),number(usage.outputTokens),
+    number(usage.totalTokens),number(usage.cacheReadTokens),Number.isFinite(seconds)?duration(seconds*1000):'—',
+    run.independentGradePassed===true?'通过':run.independentGradePassed===false?'未通过':'—',
+   ].map(value=>text('td',value??'—')));
+   body.append(row);
+  }
+ }
+ results.hidden=false;
+ status.textContent=String(report.conditions?.model??'模型未记录').slice(0,100);
+}
+$('comparison-evidence')?.addEventListener('change',event=>{
+ const file=event.target.files[0];
+ loadComparisonEvidence(file).catch(error=>{
+  if(event.target.files[0]===file)
+   $('comparison-status').textContent=error instanceof SyntaxError?'无法读取 JSON 验收记录':error.message;
+ });
+});
+
 function renderModels(value,taskReasoning){
- const rows=distinctModelReceipts(value),openErrors=expandedErrors($('model-rows'));$('model-rows').replaceChildren();
+ const body=$('model-rows'),openErrors=expandedErrors(body);
+ const openContexts=new Set([...body.querySelectorAll('details[data-context-key][open]')].map(element=>element.dataset.contextKey));
+ const rows=distinctModelReceipts(value)
+  .sort((left,right)=>String(left.startedAt||'').localeCompare(String(right.startedAt||'')));
+ const previousInput=new Map();
+ body.replaceChildren();
  const sent=rows.filter(row=>row.providerDispatched!==false);
  const values=fn=>sent.map(fn).filter(value=>typeof value==='number'&&Number.isFinite(value));
  function usage(field){const known=values(row=>row.usage?.[field]);return known.length?number(known.reduce((a,b)=>a+b,0))+' · '+known.length+' / '+sent.length+' 次':'—';}
@@ -415,7 +457,29 @@ function renderModels(value,taskReasoning){
   if(row.gatewayRequestId)model.append(text('small','Gateway '+row.gatewayRequestId));
   if(row.providerRequestId)model.append(text('small','上游请求 ID '+row.providerRequestId));
   if(row.modelAttemptId)model.append(text('small',row.modelAttemptId));
-  const requestReceipts=receiptRows(row.requestContext?.toolResults);
+  const context=row.requestContext;
+  if(context?.requestBytes!=null){
+   const detail=document.createElement('details');
+   const session=row.nativeSessionId||row.sessionId||selected?.sessionId||'';
+   detail.dataset.contextKey=JSON.stringify([selected?.runId,selected?.taskId,session,row.requestId||row.operationId]);
+   detail.open=openContexts.has(detail.dataset.contextKey);
+   const previous=previousInput.get(session);
+   const delta=Number.isInteger(usage.inputTokens)&&Number.isInteger(previous)?usage.inputTokens-previous:null;
+   if(row.providerDispatched!==false&&Number.isInteger(usage.inputTokens))previousInput.set(session,usage.inputTokens);
+   detail.append(text('summary',`请求上下文 · ${number(context.requestBytes)} B`),facts([
+    ['较上一条有计量的请求输入 Token',delta==null?'—':`${delta>0?'+':''}${number(delta)}`],
+    ['消息数',number(context.messageCount)],['请求内完全重复的消息',rateText({numerator:context.duplicateMessageCount,denominator:context.messageCount})],
+    ['系统与开发者指令字符',number(context.systemChars)],['最新用户消息字符',number(context.userChars)],
+    ['Runtime 分析指令字符',number(context.runtimeInstructionChars)],['历史消息字符',number(context.historyChars)],
+    ['工具定义字符',number(context.toolsChars)],['工具回执字符',number(context.toolResultChars)],
+    ['Skill 回执字符',number(context.skillsChars)],['Catalog 回执字符',number(context.catalogResultChars)],
+    ['输入文件读取回执字符',number(context.inputReadChars)],['混合读取回执字符',number(context.mixedReadChars)],
+    ['源码读取回执字符',number(context.sourceReadChars)],['重复源码读取字符',number(context.repeatedSourceReadChars)],
+    ['编辑参数字符',number(context.codeEditArgumentChars)]
+   ]));
+   model.append(detail);
+  }
+  const requestReceipts=receiptRows(context?.toolResults);
   const responseCalls=Array.isArray(row.observedOutput?.toolCallIds)?row.observedOutput.toolCallIds:[];
   if(requestReceipts.length||responseCalls.length){
    const trace=document.createElement('details');

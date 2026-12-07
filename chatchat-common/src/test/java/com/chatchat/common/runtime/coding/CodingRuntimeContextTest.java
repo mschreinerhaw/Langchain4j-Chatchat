@@ -6,6 +6,14 @@ import static com.chatchat.common.runtime.coding.CodingContractTestSupport.*;
 import static org.assertj.core.api.Assertions.*;
 
 class CodingRuntimeContextTest {
+    @Test void nativeAnalysisKeepsTheOriginalUserObjectiveForMonitoring() {
+        var context=new HashMap<String,Object>(Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,
+            CodingRuntimeContext.DATA_ANALYSIS,"nativeUserObjective","Analyze the authorized sample"));
+        assertThat(CodingRuntimeContext.validate(context)).containsEntry("nativeUserObjective","Analyze the authorized sample");
+        context.put(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
+        assertThatThrownBy(()->CodingRuntimeContext.validate(context)).isInstanceOf(CodingContractException.class);
+    }
+
     @Test void explicitGenericModelLimitsUseNativeAdmissionWithoutChangingUnlimitedTasks() {
         var generic=Map.<String,Object>of(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
         var deadline=java.time.Instant.parse("2026-12-06T00:00:00Z");

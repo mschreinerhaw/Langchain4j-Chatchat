@@ -32,9 +32,11 @@ asset declaration and cite it. Version kinds distinguish `INSTANCE_RUNTIME` and
 `DATABASE_PRODUCT` from `DATA_STRUCTURE`, `SCHEMA`, `ASSET`, `SNAPSHOT` and
 `TEMPLATE`. Leave an unsupported product or instance version unknown.
 
-When a candidate's statistic, version category or coverage is uncertain, call
-`analysis__analyze_evidence` with the exact Catalog reference and the requested
-constraint. See the [evidence checker](references/evidence-check.md) for parameters.
+When the task exposes and authorizes `analysis__analyze_evidence`, you may use it
+to check an uncertain statistic, version category or time range. See the
+[evidence checker](references/evidence-check.md) for parameters. If this tool is
+unavailable or denied, continue with the frozen inputs, their verified Catalog
+facts and local computation. State unresolved data limitations in the report.
 Use `analysis__search_catalog` when available to find alternatives by keyword, and
 use its `nextOffset` to inspect more candidates. Use query `*` to browse datasets
 when a keyword or declared-scope search returns no match. A match still needs

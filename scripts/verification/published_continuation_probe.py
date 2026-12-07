@@ -19,6 +19,8 @@ def main():
     p.add_argument('agent')
     p.add_argument('output', type=Path)
     p.add_argument('--allow-production', action='store_true')
+    p.add_argument('--resume-task', help='Monitor a published question that was already submitted')
+    p.add_argument('--initial-report-mode', choices=('off', 'visual'), default='visual')
     args = p.parse_args()
     origin = urlsplit(args.origin)
     if origin.hostname not in ('127.0.0.1', '::1') or (origin.port == 18100 and not args.allow_production):
@@ -36,7 +38,7 @@ def main():
         try:
             with build_opener(ProxyHandler({})).open(req, timeout=45) as reply:
                 payload = reply.read() if raw else json.load(reply)
-                if not raw and payload.get('code') != 200:
+                if not raw and payload.get('code') not in (200, 202):
                     return payload.get('code', 500), payload.get('message')
                 return reply.status, payload if raw else payload.get('data')
         except HTTPError as error:
@@ -53,10 +55,15 @@ def main():
 
     token = request('/api/v1/enterprise/auth/login', json.loads(args.credentials.read_text(encoding='utf-8')))['token']
     route = '/api/v1/published-agents/' + quote(args.agent, safe='') + '/questions'
-    submitted = request(route, {
-        'question': '使用已授权的 LiveData 测试库 MySQL 模板查询本次连接状态。请用 Python 统计已取得的快照，生成简短 Markdown 报告，写清采样时间和限制。不要展示连接明细或敏感信息。',
-        'sessionId': str(uuid4()), 'idempotencyKey': str(uuid4()), 'reportMode': 'off',
-    })
+    if args.resume_task:
+        status = request(route + '/' + quote(args.resume_task, safe='') + '/status?eventLimit=1')
+        submitted = {'taskId': args.resume_task, 'attemptId': status['attemptId']}
+    else:
+        presentation = '图文' if args.initial_report_mode == 'visual' else 'Markdown '
+        submitted = request(route, {
+            'question': f'数据分析：使用已授权的 LiveData 测试库 MySQL 模板查询本次连接状态。请用 Python 统计已取得的快照，生成简短{presentation}报告，写清采样时间和限制。不要展示连接明细或敏感信息。',
+            'sessionId': str(uuid4()), 'idempotencyKey': str(uuid4()), 'reportMode': args.initial_report_mode,
+        })
     run = submitted['attemptId']
     save('submission', {'businessTaskId': submitted['taskId'], 'runId': run})
 

@@ -7,7 +7,7 @@ import static org.assertj.core.api.Assertions.*;
 
 class CodingRuntimeContextTest {
     @Test void nativeAnalysisKeepsTheOriginalUserObjectiveForMonitoring() {
-        var context=new HashMap<String,Object>(Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,
+        var context=new HashMap<String,Object>(Map.of("schemaVersion","runtime_os.coding.context.v1","consistency","TASK_SNAPSHOT",CodingRuntimeContext.NATIVE_TASK_KIND,
             CodingRuntimeContext.DATA_ANALYSIS,"nativeUserObjective","Analyze the authorized sample",
             CodingRuntimeContext.DELIVERY_RULES,List.of(Map.of("type","REPORT"))));
         assertThat(CodingRuntimeContext.validate(context)).containsEntry("nativeUserObjective","Analyze the authorized sample");

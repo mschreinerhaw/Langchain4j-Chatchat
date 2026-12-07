@@ -41,6 +41,7 @@ services:
     environment:
       HUB_TOKEN: ${HUB_TOKEN:?set HUB_TOKEN}
       HUB_ORIGIN: ${PUBLIC_URL:-http://frontend-resource-hub:8080}
+      HOME: /tmp
     networks: [hub]
     healthcheck:
       test: [CMD, node, -e, "fetch('http://localhost:8081/health').then(r=>process.exit(r.ok?0:1))"]

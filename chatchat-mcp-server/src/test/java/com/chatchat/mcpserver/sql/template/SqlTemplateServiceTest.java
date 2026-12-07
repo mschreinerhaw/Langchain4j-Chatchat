@@ -402,7 +402,7 @@ class SqlTemplateServiceTest {
             if ("MYSQL_SHOW_STATUS".equals(saved.getCode())) {
                 assertThat(saved.getTitle()).isEqualTo("MySQL status variables");
                 assertThat(saved.getDescription()).contains("status counters");
-                assertThat(saved.getSqlTemplate()).isEqualTo("SHOW STATUS");
+                assertThat(saved.getSqlTemplate()).isEqualTo("SHOW GLOBAL STATUS");
                 assertThat(saved.getRiskLevel()).isEqualTo("LOW");
                 assertThat(saved.getCategory()).isEqualTo("maintenance_instance");
                 assertThat(saved.getDatabaseType()).isEqualTo("mysql");
@@ -441,7 +441,7 @@ class SqlTemplateServiceTest {
             if ("MYSQL_SHOW_STATUS".equals(saved.getCode())) {
                 assertThat(saved.getTitle()).isEqualTo("MySQL status variables");
                 assertThat(saved.getDescription()).contains("status counters");
-                assertThat(saved.getSqlTemplate()).isEqualTo("SHOW STATUS");
+                assertThat(saved.getSqlTemplate()).isEqualTo("SHOW GLOBAL STATUS");
                 assertThat(saved.getRiskLevel()).isEqualTo("LOW");
                 assertThat(saved.getCategory()).isEqualTo("maintenance_instance");
                 assertThat(saved.getDatabaseType()).isEqualTo("mysql");

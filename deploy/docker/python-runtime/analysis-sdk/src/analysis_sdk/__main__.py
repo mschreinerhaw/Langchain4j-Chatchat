@@ -1,30 +1,113 @@
 import argparse
+from hashlib import file_digest
 import json
 import platform
+from time import perf_counter_ns
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from . import AnalysisContext, AnalysisError, __version__
+from .context import _decode, _safe_path
+
+
+class QueryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    sql: Annotated[str, StringConstraints(min_length=1, max_length=16_384)]
+    tables: Annotated[dict[Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,62}$")],
+                           Annotated[str, StringConstraints(min_length=1, max_length=240)]], Field(min_length=1, max_length=32)]
+    parameters: list | dict | None = None
+    resultPath: str | None = None
+    reportPath: str | None = None
+    title: Annotated[str, StringConstraints(min_length=1, max_length=200)] = "Query results"
+    maxRows: int = Field(default=1000, ge=1, le=10_000)
+
+
+def run_query(ctx, path, *, exploration=False):
+    request_file = _safe_path(ctx.workspace, path, prefix="work")
+    with request_file.open("rb") as stream:
+        raw = stream.read(65_537)
+    if len(raw) > 65_536:
+        raise AnalysisError("RESOURCE_LIMIT", "Query request exceeds 64 KiB")
+    request = QueryRequest.model_validate(_decode(raw))
+    if exploration and (request.resultPath is not None or request.reportPath is not None):
+        raise AnalysisError("INVALID_REQUEST", "Exploration uses a fixed scratch result path")
+    result_path = ("work/analysis/exploration/result.json" if exploration
+                   else request.resultPath if request.resultPath is not None else "output/result/query.json")
+    if not result_path.endswith(".json") or (
+        request.reportPath is not None and not request.reportPath.endswith((".md", ".html"))
+    ):
+        raise AnalysisError("INVALID_REQUEST", "Query outputs require JSON and optional Markdown or HTML paths")
+    refs = tuple(dict.fromkeys(request.tables.values()))
+    frames = {ref: ctx.load_dataset(ref) for ref in refs}
+    rows = ctx.query(request.sql, tables={alias: frames[ref] for alias, ref in request.tables.items()},
+                     parameters=request.parameters, max_rows=request.maxRows)
+    if rows.nbytes > 16 * 1024 * 1024:
+        raise AnalysisError("RESOURCE_LIMIT", "Query output exceeds the result byte budget")
+    artifacts = [ctx.write_result(rows, path=result_path, exploration=exploration)]
+    if request.reportPath:
+        artifacts.append(ctx.write_report(request.title, rows.to_pylist(), path=request.reportPath))
+    outputs = []
+    for artifact in artifacts:
+        with artifact.open("rb") as stream:
+            outputs.append({"path": artifact.relative_to(ctx.workspace).as_posix(),
+                            "sha256": file_digest(stream, "sha256").hexdigest()})
+    if exploration:
+        return {"rows": rows.num_rows, "fieldsCount": rows.num_columns, "outputs": outputs}
+    return {"rows": rows.num_rows, "fieldsCount": rows.num_columns, "fields": rows.column_names, "outputs": outputs,
+            "inputs": [ctx.evidence(ref) for ref in refs]}
 
 
 def main():
     parser = argparse.ArgumentParser(description="Inspect authorized analysis input")
     parser.add_argument("--workspace", default=".")
-    parser.add_argument("--dataset", help="Profile one exact dataset reference")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--dataset", help="Profile one exact dataset reference")
+    operation.add_argument("--profile-all", action="store_true", help="Profile the authorized catalog without printing rows")
+    operation.add_argument("--discover", action="store_true", help="Show the authorized program discovery receipt")
+    operation.add_argument("--query-request", help="Execute a JSON query request under work/ on authorized snapshots")
+    operation.add_argument("--explore", action="store_true", help="Run work/analysis/probe.json and save a scratch result")
     args = parser.parse_args()
+    tool = ("analysis.explore" if args.explore else "analysis.query" if args.query_request else "analysis.discover" if args.discover else
+            "analysis.profile" if args.dataset or args.profile_all else "analysis.describe")
+    started = perf_counter_ns()
+    result = {"schemaVersion": "analysis-tool-receipt.v1", "tool": tool, "sdkVersion": __version__}
     try:
         ctx = AnalysisContext.from_task(args.workspace)
-        result = {"sdkVersion": __version__, "pythonVersion": platform.python_version(),
-                  "inputSnapshotVersion": ctx.snapshot_id}
-        if args.dataset:
+        result.update(pythonVersion=platform.python_version(), inputSnapshotVersion=ctx.snapshot_id)
+        if isinstance(ctx.analysis_programs, dict) and "taskId" in ctx.analysis_programs:
+            result["taskId"] = ctx.analysis_programs["taskId"]
+        if args.explore:
+            result.update(run_query(ctx, "work/analysis/probe.json", exploration=True))
+        elif args.query_request:
+            result.update(run_query(ctx, args.query_request))
+        elif args.discover:
+            result["discovery"] = ctx.analysis_programs
+        elif args.dataset:
             result.update(evidence=ctx.evidence(args.dataset),
                           profile=ctx.profile(ctx.load_dataset(args.dataset)))
+        elif args.profile_all:
+            profiles = []
+            for entry in ctx.list_datasets():
+                summary = ctx.evidence(entry.id)
+                try:
+                    summary["profile"] = ctx.profile(ctx.load_dataset(entry.id))
+                except AnalysisError as error:
+                    summary["errorCode"] = error.code
+                profiles.append(summary)
+            result["datasets"] = profiles
         else:
             result["datasets"] = [entry.model_dump(mode="json")
                                   for entry in ctx.list_datasets()]
-        print(json.dumps(result, ensure_ascii=False))
     except AnalysisError as error:
-        print(json.dumps({"code": error.code, "detail": error.detail}, ensure_ascii=False))
-        return 1
-    return 0
+        result.update(status="FAILED", code=error.code, detail=error.detail[:1000])
+    except (ValidationError, ValueError, OSError, RecursionError):
+        result.update(status="FAILED", code="INVALID_REQUEST", detail="Check the query request JSON and workspace path")
+    else:
+        result["status"] = "SUCCEEDED"
+    result["durationMs"] = (perf_counter_ns() - started) // 1_000_000
+    print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+    return int(result["status"] != "SUCCEEDED")
 
 
 if __name__ == "__main__":

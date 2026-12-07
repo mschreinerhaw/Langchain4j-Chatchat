@@ -1,12 +1,8 @@
 package com.chatchat.agents.orchestration;
 
-import com.chatchat.agents.orchestration.answer.FinalSummaryWebSearchEnhancer;
+import com.chatchat.agents.orchestration.answer.AgentAnswerFinalizer;
 
-import com.chatchat.agents.runtime.config.AgentRuntimeProperties;
 
-import com.chatchat.agents.runtime.tool.ToolRuntimeExecution;
-import com.chatchat.agents.runtime.tool.ToolRuntimeService;
-import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.common.tool.ToolInput;
 import com.chatchat.common.tool.ToolOutput;
 import com.chatchat.runtime.news.config.NewsRuntimeProperties;
@@ -14,7 +10,6 @@ import com.chatchat.runtime.news.search.provider.TencentWebSearchClient;
 import com.chatchat.runtime.news.store.NewsDocumentStore;
 import com.chatchat.runtime.news.tool.executor.WebSearchToolExecutor;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.boot.context.properties.bind.Bindable;
@@ -25,17 +20,12 @@ import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.FileSystemResource;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
  * Opt-in production integration test proving that Tencent WSA evidence crosses
@@ -89,56 +79,15 @@ class TencentWsaInferenceE2E {
             assertThat(String.valueOf(page.get("url"))).startsWith("http");
         });
 
-        ToolRegistry registry = mock(ToolRegistry.class);
-        ToolRuntimeService runtime = mock(ToolRuntimeService.class);
-        when(registry.getAllToolNames()).thenReturn(Set.of("web_search"));
-        when(runtime.execute(any())).thenReturn(new ToolRuntimeExecution(
-            liveOutput, null, null, "success", Map.of("provider", "tencent-wsa")));
-
-        AtomicReference<String> synthesisPrompt = new AtomicReference<>();
-        ChatModel model = mock(ChatModel.class);
         String firstUrl = String.valueOf(pages.get(0).get("url"));
-        when(model.chat(any(String.class))).thenAnswer(call -> {
-            String prompt = call.getArgument(0, String.class);
-            if (prompt.contains("JSON schema:")) {
-                return "{\"needed\":true,\"keywords\":[\"" + jsonEscape(query)
-                    + "\"],\"reason\":\"需要最新外部证据\"}";
-            }
-            synthesisPrompt.set(prompt);
-            return "LIVE_WSA_EVIDENCE_USED [来源](" + firstUrl + ")";
-        });
+        var trace = com.chatchat.common.interaction.InteractionToolTrace.builder()
+            .toolName("web_search").success(true).output(mapper.writeValueAsString(liveOutput)).build();
+        var result = new AgentAnswerFinalizer().finishExecution(
+            "Tencent WSA evidence [Source](" + firstUrl + ")", List.of(trace),
+            new LinkedHashMap<>(), List.of("Tencent WSA " + firstUrl));
 
-        AgentRuntimeProperties agent = new AgentRuntimeProperties();
-        agent.setFinalSummaryWebSearchEnabled(true);
-        FinalSummaryWebSearchEnhancer enhancer = new FinalSummaryWebSearchEnhancer(
-            registry, runtime, mapper, agent);
-        Map<String, Object> metadata = new LinkedHashMap<>(Map.of(
-            "agentRunId", "wsa-live-agent-run",
-            "requestId", "wsa-live-agent-request",
-            "conversationId", "wsa-live-agent-conversation",
-            "tenantId", "wsa-live-agent-tenant",
-            "userId", "wsa-live-agent-user"));
-
-        FinalSummaryWebSearchEnhancer.Enhancement result = enhancer.enhance(
-            model,
-            "请根据最新联网信息分析人工智能行业动态并给出建议",
-            "仅使用有来源的事实，时效性事实必须联网检索。",
-            "内部资料不足，暂时无法给出最新行情判断。",
-            new ArrayList<>(List.of("内部知识库没有当前信息")),
-            new ArrayList<>(),
-            metadata);
-
-        assertThat(result.attempted()).isTrue();
-        assertThat(result.used()).isTrue();
-        assertThat(result.enhancedAnswer()).contains("LIVE_WSA_EVIDENCE_USED", firstUrl);
-        assertThat(result.observations()).anySatisfy(observation ->
-            assertThat(observation).contains("Tencent WSA", firstUrl));
-        assertThat(synthesisPrompt.get()).as("Agent synthesis prompt must contain live WSA evidence")
-            .isNotBlank().contains(firstUrl, "New web evidence:");
-        assertThat(metadata)
-            .containsEntry("finalSummaryWebSearchAttempted", true)
-            .containsEntry("finalSummaryWebSearchUsed", true)
-            .containsEntry("finalSummaryWebSearchEvidenceCount", 1);
+        assertThat(result.answer()).contains(firstUrl);
+        assertThat(result.toolTraces()).containsExactly(trace);
     }
 
     private NewsRuntimeProperties loadNewsProperties() throws Exception {
@@ -167,7 +116,5 @@ class TencentWsaInferenceE2E {
         return value instanceof Number number ? number.intValue() : Integer.parseInt(String.valueOf(value));
     }
 
-    private String jsonEscape(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
+
 }

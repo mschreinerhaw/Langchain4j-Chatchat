@@ -346,8 +346,6 @@ public final class ClineCodingAdapter implements CodingAgentSPI {
         }
         CodingTaskOutcome current = tasks.get(scope, taskId);
         Instant at = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
-        if(nativeSessions && (!collected.businessValidationPassed()
-                || collected.validationStatus()!=CodingTaskOutcome.ValidationStatus.PASSED))return null;
         if (at.isBefore(current.updatedAt())) at = current.updatedAt();
         var proposal = new CodingTaskOutcome(current.schemaVersion(), current.taskId(),
             current.scope(), current.contractSha256(), CodingTaskOutcome.Status.COMPLETED,

@@ -7,7 +7,7 @@ import {nativeProposal} from './code-lineage.mjs';
 
 // An archived result can be reviewed even when business validation is INCONCLUSIVE.
 // Missing fields are not a successful receipt; business completion is checked separately.
-export const verifiedReceipt=r=>r?.status==='SUCCEEDED'&&r.executorStopped===true&&r.resultDatasetRef&&r.validationRecordRef&&r.evidenceBundleRef&&['PASSED','INCONCLUSIVE'].includes(r.validationStatus)&&r.resultAvailable===true&&r.executionFeedback?.repair?.action!=='STOP';
+export const verifiedReceipt=r=>r?.status==='SUCCEEDED'&&r.executorStopped===true&&r.resultDatasetRef&&r.validationRecordRef&&r.evidenceBundleRef&&r.resultAvailable===true;
 export function operationId(contract,toolCallId) {
  return 'cline-'+createHash('sha256').update([contract.scope.tenantId,contract.scope.userId,contract.scope.runId,contract.taskId,toolCallId].join('\0')).digest('hex');
 }

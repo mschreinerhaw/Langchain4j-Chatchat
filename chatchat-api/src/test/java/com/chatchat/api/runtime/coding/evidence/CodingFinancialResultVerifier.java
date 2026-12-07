@@ -6,10 +6,8 @@ import com.chatchat.common.kernel.KernelDataScope;
 import java.math.*;
 import java.time.LocalDate;
 import java.util.*;
-import org.springframework.stereotype.Component;
 
 /** Independent ledger PoC. Calendar, precision and formula are trusted plan inputs, never inferred. */
-@Component
 public final class CodingFinancialResultVerifier implements CodingResultVerifier {
     private com.chatchat.common.mcp.python.McpPythonControlPlanePort python;
     @org.springframework.beans.factory.annotation.Autowired(required=false)

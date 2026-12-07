@@ -1,17 +1,17 @@
 package com.chatchat.agents.orchestration.analysis.graph;
 
-import com.chatchat.agents.protocol.ModelProtocolJson;
 import com.chatchat.agents.runtime.analysis.AnalysisEvidenceSpillStore;
 import com.chatchat.agents.runtime.governance.GovernanceIsolationScope;
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.data.message.SystemMessage;
-import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.chat.response.ChatResponse;
+import com.chatchat.agents.runtime.plan.InterpretationPlan;
+import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
+import com.chatchat.agents.runtime.plan.InterpretationPlanValidator;
+import com.chatchat.agents.runtime.tool.ToolRuntimeExecution;
+import com.chatchat.agents.runtime.tool.ToolRuntimeService;
+import com.chatchat.agents.tool.ToolRegistry;
+import com.chatchat.common.tool.ToolMetadata;
+import com.chatchat.common.tool.ToolOutput;
 import org.junit.jupiter.api.Test;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -28,29 +28,39 @@ class AnalysisPlanContractRegressionTest {
     }
 
     @Test void missingPlanIsCorrectableWithoutBypassingTheGate() {
-        var model = mock(ChatModel.class);
-        var turns = new AtomicInteger();
-        var metadata = new LinkedHashMap<String,Object>();
-        when(model.chat(any(ChatRequest.class))).thenAnswer(call -> {
-            ChatRequest request = call.getArgument(0);
-            String instructions = ((SystemMessage) request.messages().get(0)).text();
-            String state = ((UserMessage) request.messages().get(1)).singleText();
-            assertThat(instructions).contains("next response MUST", "root-level \"plan\"")
-                .doesNotContain("Optional response.plan");
-            assertThat(state).contains("PLAN_REQUIRED", "requiredResponseField");
-            var response = new LinkedHashMap<String,Object>(Map.of("schemaVersion", "model_native_analysis.v2",
-                "decision", Map.of("action", "PARTIAL_COMPLETE"), "output_type", "final", "content", "Limited evidence answer"));
-            if (turns.incrementAndGet() == 2) {
-                assertThat(state).contains("INVALID_TURN_PROTOCOL");
-                response.put("plan", plan("Assess available evidence"));
-            }
-            return ChatResponse.builder().aiMessage(AiMessage.from(ModelProtocolJson.compact(response))).build();
-        });
-        var result = new ModelNativeAnalysisHarness(3).execute("Assess evidence", List.of(), model, scope,
-            AnalysisEvidenceSpillStore.disabled(), metadata, () -> {}, event -> {});
-        assertThat(result.modelCalls()).isEqualTo(2);
-        assertThat(result.markdown()).isEqualTo("Limited evidence answer");
-        assertThat((List<?>) metadata.get("harnessPlanHistory")).hasSize(1);
+        String readTool = "read_evidence";
+        var registry = mock(ToolRegistry.class);
+        var tools = mock(ToolRuntimeService.class);
+        var runtime = new InterpretationPlanRuntime(tools, new InterpretationPlanValidator(),
+            mock(InterpretationPlanRuntime.DagExecutionController.class));
+        var rejected = runtime.execute(new InterpretationPlanRuntime.ExecutionRequest(null, registry,
+            List.of(readTool), "tenant", "request", "conversation", "user", Map.of()));
+        assertThat(rejected.status()).isEqualTo("INVALID_REQUEST");
+        assertThat(rejected.errorMessage()).contains("plan are required");
+        assertThat(rejected.steps()).isEmpty();
+        assertThat(rejected.finalAnswer()).isNull();
+        verifyNoInteractions(tools);
+
+        var metadata = ToolMetadata.builder().id(readTool).riskLevel("low").build();
+        when(registry.hasTool(readTool)).thenReturn(true);
+        when(registry.getToolMetadata(readTool)).thenReturn(metadata);
+        when(tools.execute(any())).thenReturn(new ToolRuntimeExecution(
+            ToolOutput.success(Map.of("summary", "Captured evidence")), metadata, null, "result", Map.of()));
+        var admitted = new InterpretationPlan("1.0",
+            new InterpretationPlan.Intent("explanation", "Assess authorized evidence", "low"),
+            new InterpretationPlan.Context(List.of(), List.of(), List.of(), List.of()),
+            new InterpretationPlan.Plan(List.of(
+                new InterpretationPlan.Step(1, "mcp_tool", readTool, Map.of(), List.of(), null, null),
+                new InterpretationPlan.Step(2, "final_answer", "", Map.of("answer", "Limited evidence answer"),
+                    List.of(1), null, null)), List.of(), List.of(), List.of(), null),
+            new InterpretationPlan.ExecutionPolicy(2, false, List.of(readTool), List.of(), 30000),
+            new InterpretationPlan.Review(new InterpretationPlan.SelfCheck(0.8, 0.1, true, List.of()), List.of()));
+        var result = runtime.execute(new InterpretationPlanRuntime.ExecutionRequest(admitted, registry,
+            List.of(readTool), "tenant", "request", "conversation", "user", Map.of()));
+        assertThat(result.success()).as("%s: %s", result.status(), result.errorMessage()).isTrue();
+        assertThat(result.steps()).hasSize(2);
+        assertThat(result.finalAnswer()).isEqualTo("Limited evidence answer");
+        verify(tools).execute(any());
     }
 
     @Test void revisionsRequireReasonAndRemainModelAuthoredWithoutDispatchingSteps() {

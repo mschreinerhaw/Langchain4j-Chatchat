@@ -37,7 +37,8 @@ COPY cline-agent-server/docker/verify-native-modules.mjs /srv/app/scripts/verify
 COPY coding-agent-node/package.json /srv/coding-agent-node/package.json
 COPY coding-agent-node/src/ /srv/coding-agent-node/src/
 COPY coding-agent-node/skills/ /srv/coding-agent-node/skills/
-RUN node /srv/app/scripts/verify-runtime.mjs /opt/cline/runtime \
+RUN chmod -R a+rX /srv/app/src /srv/app/scripts /srv/coding-agent-node /opt/cline/runtime \
+    && node /srv/app/scripts/verify-runtime.mjs /opt/cline/runtime \
     && node /srv/app/scripts/verify-native-modules.mjs /opt/cline/runtime
 ENV NODE_ENV=production HOME=/home/app LANG=C.UTF-8 TZ=Asia/Shanghai \
     CLINE_SERVER_CONFIG=/run/secrets/cline-server.json

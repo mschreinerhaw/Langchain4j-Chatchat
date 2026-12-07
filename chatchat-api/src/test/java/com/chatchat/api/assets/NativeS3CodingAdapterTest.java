@@ -37,8 +37,13 @@ class NativeS3CodingAdapterTest {
     String outputType="RESULT";
     ThreadPoolTaskScheduler scheduler;HttpServer http;
     JsonNode grant,manifest;boolean created,messaged,sealed;final AtomicInteger messageCalls=new AtomicInteger();
+    volatile String dispatchedInstruction;
+    String nativeCompletionText;
     volatile boolean blockStatus;
     boolean cancellationBacklog;
+    boolean validatedAnalysisDelivery;
+    final AtomicInteger deliveryUploads=new AtomicInteger();
+    final AtomicInteger coreBeforeUpload=new AtomicInteger(),coreAfterUpload=new AtomicInteger();
     String observedToolTerminal;
     boolean dropBeforeAccept,dropAfterAccept;
     boolean loseRepairResponse, failRepairReceiptProbe;
@@ -48,7 +53,7 @@ class NativeS3CodingAdapterTest {
     final AtomicInteger recoveryStops=new AtomicInteger();
     final AtomicInteger allocations=new AtomicInteger();
     int startupFailures,startupHttp=503;
-    boolean failAfterDispatch,unfencedStartup;
+    boolean failAfterDispatch,unfencedStartup,transientStatusAfterDispatch;
     String dispatchedAnalysisFailure;
     boolean reportedInitialTransportFailure;
     final Map<String,JsonNode> continuationFences=new java.util.concurrent.ConcurrentHashMap<>();
@@ -107,6 +112,33 @@ class NativeS3CodingAdapterTest {
         assertThat(allocations).hasValue(2);
         assertThat(recoveryStops).hasValue(1);
         assertThat(messageCalls).hasValue(1);
+    }
+
+    @Test void acceptsBoundNativeTextWithoutRequestingAnArtifactDelivery(){
+        nativeCompletionText="The native answer";
+        String task="native-text-completion";
+        String instruction="Provide a short answer.";
+        String input=fixture.assets.upload(fixture.owner,"authorized-scope.json","{}".getBytes()).id();
+        var result=authorized(()->{
+            capture.capture(fixture.scope,task,List.of(input),instruction,"published-model",
+                new CodingTaskContract.Budget("text",Instant.now().plusSeconds(30)
+                    .truncatedTo(java.time.temporal.ChronoUnit.MILLIS),-1,-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024),
+                Map.of("profile","artifact-integrity-v1"),List.of("TEXT"),Map.of(),
+                Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC"));
+            return adapter.runManaged(fixture.scope,task,new NativeExecutionControl(){
+                public String owner(){return "text-test";}
+                public int attempt(){return 1;}
+                public String workflowId(){return "text-test-workflow";}
+                public void heartbeat(String phase,String node,String session,String epoch){}
+            });
+        });
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(dispatchedInstruction).isEqualTo(instruction);
+        assertThat(messageCalls).hasValue(1);
+        assertThat(manifest).isNull();
+        assertThat(grant.has("codingDeliveryTypes")).isFalse();
+        assertThat(workspace.get(fixture.scope,task).assetIds()).isEmpty();
+        assertThat(result.resultDatasetRef()).isNotBlank();
     }
 
     @Test void managedExecutionStopsBeforeWorkerAllocationWhenIdentityIsExpired(){
@@ -180,6 +212,15 @@ class NativeS3CodingAdapterTest {
         failAfterDispatch=true;
         var result=runManagedStartup("native-startup-dispatched");
         assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+        assertThat(allocations).hasValue(1);
+        assertThat(messageCalls).hasValue(1);
+    }
+
+    @Test void transientWorkerStatusAfterDispatchDoesNotLoseTheRunningTask() throws Exception {
+        transientStatusAfterDispatch=true;
+        var result=runDelivery("native-transient-worker-status");
+        assertThat(reportedInitialTransportFailure).isTrue();
+        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
         assertThat(allocations).hasValue(1);
         assertThat(messageCalls).hasValue(1);
     }
@@ -374,6 +415,32 @@ class NativeS3CodingAdapterTest {
         assertThat(workspace.get(fixture.scope,"native-test").status()).isEqualTo("COMPLETED");
         assertThat(messageCalls).hasValue(1);authorized(()->adapter.submit(contract));assertThat(messageCalls).hasValue(1);
     }
+    @Test void genericCodingCanDeliverHtmlUsingNativeCompletion(){
+        outputPath="output/report.html";
+        outputType="REPORT";
+        output="<html><body><h1>Example</h1></body></html>".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String task="native-report-coding";
+        String file=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes()).id();
+        String instruction="Build and run a program that generates an HTML report.";
+        var contract=authorized(()->capture.capture(fixture.scope,task,List.of(file),instruction,"published-model",
+            new CodingTaskContract.Budget("b",Instant.now().plusSeconds(90)
+                .truncatedTo(java.time.temporal.ChronoUnit.MILLIS),-1,-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024),
+            Map.of("profile","artifact-integrity-v1"),List.of("REPORT"),Map.of(),Map.of("nativeTaskKind","GENERIC")));
+        var result=authorized(()->adapter.runManaged(fixture.scope,task,new NativeExecutionControl(){
+            public String owner(){return "native-report-coding-owner";}
+            public int attempt(){return 1;}
+            public String workflowId(){return "native-report-coding-workflow";}
+            public void heartbeat(String phase,String node,String session,String epoch){}
+        }));
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(dispatchedInstruction).startsWith(instruction)
+            .contains("Runtime creates the delivery manifest","native completion action","Read-only input files","output/report")
+            .doesNotContain("delivery_manifest.json","output/result","Do not generate HTML","submit_and_exit","visualReport","full authorized files");
+        assertThat(grant.path("nativeTaskKind").asText()).isEqualTo("GENERIC");
+        assertThat(grant.path("codingDeliveryTypes").get(0).asText()).isEqualTo("REPORT");
+        assertThat(grant.has("nodeArtifactContract")).isFalse();
+    }
+
     @Test void repairEvidenceFindsLatestEditAcrossSparseEventSequences(){
         String task="native-sparse-edit";
         String file=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes()).id();
@@ -641,6 +708,35 @@ class NativeS3CodingAdapterTest {
         assertThat(authorized(()->tasks.get(fixture.scope,submitted.taskId())).executionControl().executorStopped()).isTrue();
         verify(nativeEvidence,never()).archive(any(),eq("core-event-2"),anyString(),any(byte[].class));
     }
+
+    @Test void validatedAnalysisRetriesUploadBeforeReplayingCoreWithoutResubmission()throws Exception{
+        validatedAnalysisDelivery=true;
+        outputPath="output/result/result.json";
+        var facade=new NativeCodingTasks(capture,adapter,settings,identity,fixture.assets,null,tasks);
+        String requestId="validated-delivery";
+        String target=authorized(()->facade.taskIdentity(fixture.scope,requestId));
+        byte[] inventory=json.writeValueAsBytes(Map.of("schemaVersion","native-data-supply-inventory.v1"));
+        var file=fixture.assets.store(fixture.owner,UserAssetService.Kind.DATASET,target,fixture.scope.runId(),
+            "native-supply-inventory:"+UserAssetService.hash(inventory),"data-supply-manifest.json","application/json",inventory);
+        var submitted=authorized(()->facade.submit(fixture.scope,requestId,List.of(file.id()),"Analyze input","published-model",List.of("RESULT"),Map.of(),
+            Map.of("nativeTaskKind","DATA_ANALYSIS","analysisMetadataPath","input/data/0/data-supply-manifest.json","analysisSchemaInInventory",true)));
+        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+        var outcome=authorized(()->tasks.get(fixture.scope,submitted.taskId()));
+        while(!outcome.status().terminal()&&System.nanoTime()<deadline){
+            Thread.sleep(25);
+            outcome=authorized(()->tasks.get(fixture.scope,submitted.taskId()));
+        }
+        assertThat(outcome.status()).as(outcome.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(outcome.resultDatasetRef()).isNotBlank();
+        assertThat(outcome.usage().consumed().toolCalls()).isEqualTo(1);
+        assertThat(deliveryUploads).hasValue(2);
+        assertThat(coreBeforeUpload).hasValue(0);
+        assertThat(coreAfterUpload.get()).isPositive();
+        assertThat(messageCalls).hasValue(1);
+        verify(nativeEvidence,never()).archive(any(),eq("core-event-1"),anyString(),any(byte[].class));
+        verify(nativeEvidence,never()).archive(any(),eq("core-event-2"),anyString(),any(byte[].class));
+        verify(nativeEvidence).archive(any(),eq("core-event-4"),anyString(),any(byte[].class));
+    }
     @Test void liveNodeWithoutStopProofFallsBackToIndependentExecutor()throws Exception{
         asynchronousStop=true;
         loseLiveStopProof=true;
@@ -728,6 +824,10 @@ class NativeS3CodingAdapterTest {
             }
             if(!created){reply(exchange,404,Map.of("code","NOT_FOUND"));return;}
             if(path.endsWith("/status")){
+                if(transientStatusAfterDispatch&&messaged&&!reportedInitialTransportFailure){
+                    reportedInitialTransportFailure=true;
+                    reply(exchange,503,Map.of("code","TEMPORARY_FAILURE"));return;
+                }
                 if(dispatchedAnalysisFailure!=null&&!identity.path("sessionId").equals(grant.path("sessionId"))){
                     reply(exchange,404,Map.of("code","NOT_FOUND"));return;
                 }
@@ -754,6 +854,25 @@ class NativeS3CodingAdapterTest {
                 reply(exchange,200,liveStopLost||failAfterDispatch&&messaged?Map.of("workerState","RECOVERABLE"):state());return;
             }
             if(path.endsWith("/observations")||path.endsWith("/receipts")){
+                if(validatedAnalysisDelivery&&messaged&&path.endsWith("/observations"))
+                    (deliveryUploads.get()==2?coreAfterUpload:coreBeforeUpload).incrementAndGet();
+                if(validatedAnalysisDelivery&&messaged&&path.endsWith("/observations")
+                        &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
+                    var tool=Map.of("toolName","read_files","toolCallId","fixture-read");
+                    var command=Map.of("command",Map.of("executable","rg","args",List.of("metrics")));
+                    var events=List.of(Map.of("eventId",1,"eventType","permission.requested"),
+                        Map.of("eventId",2,"eventType","command.completed","payload",command),
+                        Map.of("eventId",3,"eventType","tool.started","payload",tool),
+                        Map.of("eventId",4,"eventType","tool.completed","payload",tool));
+                    reply(exchange,200,Map.of("events",events,"nextEventId",4,"hasMore",false));return;
+                }
+                if(nativeCompletionText!=null&&messaged&&path.endsWith("/observations")
+                        &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
+                    var event=Map.of("eventId",1,"eventType","turn.completed","taskId","native-task",
+                        "sessionId","native-session","epoch","native-epoch",
+                        "payload",Map.of("reason","completed","text",nativeCompletionText));
+                    reply(exchange,200,Map.of("events",List.of(event),"nextEventId",1,"hasMore",false));return;
+                }
                 if(observedToolTerminal!=null&&messaged&&path.endsWith("/observations")
                         &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
                     var tool=Map.of("toolName","read_files","toolCallId","fixture-read");
@@ -810,6 +929,7 @@ class NativeS3CodingAdapterTest {
             }
             if(path.endsWith("/messages")){
                 messageCalls.incrementAndGet();
+                if(dispatchedInstruction==null)dispatchedInstruction=request.path("text").asText();
                 if(dropBeforeAccept){dropBeforeAccept=false;exchange.close();return;}
                 String key=exchange.getRequestHeaders().getFirst("Idempotency-Key");
                 if(request.hasNonNull("continuation"))continuationFences.put(key,request.get("continuation"));
@@ -838,6 +958,9 @@ class NativeS3CodingAdapterTest {
             }
             if(path.endsWith("/executions")){reply(exchange,200,Map.of("executions",List.of()));return;}
             if(path.endsWith("/upload")){
+                if(validatedAnalysisDelivery&&deliveryUploads.incrementAndGet()==1){
+                    reply(exchange,503,Map.of("code","UPLOAD_TEMPORARILY_UNAVAILABLE"));return;
+                }
                 byte[] journal=json.writeValueAsBytes(Map.of("events",List.of(Map.of("eventId","1","eventType","turn.completed","sessionId","native-session","epoch","native-epoch"),Map.of("eventId","2","eventType","delivery.sealed","sessionId","native-session","epoch","native-epoch","payload",Map.of("localStopConfirmed",true)))));
                 var artifact=request.path("artifacts").path(0);var part=put(artifact.path("parts").path(0).path("url").asText(),output);
                 reply(exchange,200,Map.of("artifacts",List.of(Map.of("path",outputPath,"parts",List.of(Map.of("index",0,"size",output.length,"sha256",UserAssetService.hash(output),"objectVersion",part.get("objectVersion"))),"size",output.length,"sha256",UserAssetService.hash(output))),"manifest",put(request.path("manifestUrl").asText(),json.writeValueAsBytes(manifest)),"evidence",put(request.path("evidenceUrl").asText(),journal)));return;
@@ -847,7 +970,12 @@ class NativeS3CodingAdapterTest {
             reply(exchange,404,Map.of("path",path));
         }catch(Exception failed){reply(exchange,500,Map.of("error",failed.toString()));}
     }
-    private Map<String,Object> state(){if(stopReadyAt>0&&System.nanoTime()>=stopReadyAt)sealed=true;var state=new LinkedHashMap<String,Object>();state.put("workerState",sealed?"STOPPED":messaged?asynchronousStop?"RUNNING":"COMPLETED":"READY");state.put("native",Map.of("sessionId","native-session","epoch","native-epoch","messageReceipts",true,"turnFencing",true,"taskId","turn-"+messageReceipts.size(),"status",messaged?asynchronousStop?"running":"turn_completed":"idle"));if(sealed){if(manifest!=null)state.put("delivery",manifest);state.put("stopProof",Map.of("containerId","a".repeat(64),"running",false));}else if(stopReadyAt>0){state.put("stopProof",Map.of("containerId","a".repeat(64),"running",true));}return state;}
+    private Map<String,Object> state(){if(stopReadyAt>0&&System.nanoTime()>=stopReadyAt)sealed=true;var state=new LinkedHashMap<String,Object>();state.put("workerState",sealed?"STOPPED":messaged?asynchronousStop?"RUNNING":"COMPLETED":"READY");state.put("native",Map.of("sessionId","native-session","epoch","native-epoch","messageReceipts",true,"turnFencing",true,"codingDelivery",true,"taskId","turn-"+messageReceipts.size(),"status",messaged?asynchronousStop?"running":"turn_completed":"idle"));if(sealed){if(manifest!=null)state.put("delivery",manifest);state.put("stopProof",Map.of("containerId","a".repeat(64),"running",false));}else if(stopReadyAt>0){state.put("stopProof",Map.of("containerId","a".repeat(64),"running",true));}
+        if(validatedAnalysisDelivery&&messaged)state.put("nodeValidation",Map.of("schemaVersion","native_node_validation.v1","valid",true,
+            "taskId",grant.path("taskId").asText(),"sessionId",grant.path("sessionId").asText(),"contractVersion","data-analysis.v1",
+            "nativeSessionId","native-session","epoch","native-epoch","inputSnapshotVersion",grant.path("deliveryBinding").path("inputSnapshotVersion").asText(),
+            "artifacts",List.of(new SiloCodingWorkspaceService.Artifact(outputPath,outputType,output.length,UserAssetService.hash(output)))));
+        return state;}
     private Map<String,Object> put(String url,byte[] bytes){String key=url.substring("put:".length());var stored=fixture.blobs.put(key,bytes,"application/octet-stream",UserAssetService.hash(bytes));return Map.of("size",bytes.length,"sha256",UserAssetService.hash(bytes),"objectVersion",stored.versionId());}
     private void reply(HttpExchange e,int code,Object value)throws java.io.IOException{byte[] bytes=json.writeValueAsBytes(value);e.getResponseHeaders().set("Content-Type","application/json");e.sendResponseHeaders(code,bytes.length);try(var out=e.getResponseBody()){out.write(bytes);}}
 }

@@ -1,0 +1,363 @@
+{
+  "$defs": {
+    "Metric": {
+      "additionalProperties": false,
+      "properties": {
+        "calculation": {
+          "anyOf": [
+            {
+              "enum": [
+                "FIELD_VALUE",
+                "ROW_COUNT"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Calculation"
+        },
+        "evidenceReferences": {
+          "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 1,
+          "title": "Evidencereferences",
+          "type": "array"
+        },
+        "metricDescription": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Metricdescription",
+          "type": "string"
+        },
+        "metricId": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Metricid",
+          "type": "string"
+        },
+        "missingReason": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Missingreason"
+        },
+        "resultPointer": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resultpointer"
+        },
+        "sampleTime": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sampletime"
+        },
+        "sourceAsset": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sourceasset"
+        },
+        "sourceDataset": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sourcedataset"
+        },
+        "sourceField": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sourcefield"
+        },
+        "sourceSnapshotHash": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sourcesnapshothash"
+        },
+        "sourceVersion": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sourceversion"
+        },
+        "statisticType": {
+          "anyOf": [
+            {
+              "enum": [
+                "GAUGE",
+                "COUNTER",
+                "INTERVAL",
+                "SNAPSHOT",
+                "HISTOGRAM"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Statistictype"
+        },
+        "status": {
+          "enum": [
+            "VERIFIED",
+            "INSUFFICIENT_EVIDENCE",
+            "SOURCE_MISMATCH",
+            "SEMANTIC_UNKNOWN",
+            "DATA_MISSING",
+            "NOT_OBSERVED",
+            "NOT_APPLICABLE"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "timeEnd": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timeend"
+        },
+        "timeScope": {
+          "anyOf": [
+            {
+              "enum": [
+                "CURRENT",
+                "REALTIME",
+                "CUMULATIVE",
+                "INTERVAL",
+                "SNAPSHOT"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timescope"
+        },
+        "timeStart": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timestart"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value"
+        },
+        "valueType": {
+          "anyOf": [
+            {
+              "enum": [
+                "integer",
+                "number",
+                "string",
+                "boolean"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Valuetype"
+        },
+        "verificationStatus": {
+          "anyOf": [
+            {
+              "enum": [
+                "VERIFIED",
+                "INSUFFICIENT_EVIDENCE",
+                "SOURCE_MISMATCH",
+                "SEMANTIC_UNKNOWN",
+                "DATA_MISSING",
+                "NOT_OBSERVED",
+                "NOT_APPLICABLE"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verificationstatus"
+        },
+        "versionType": {
+          "anyOf": [
+            {
+              "enum": [
+                "INSTANCE_RUNTIME",
+                "DATABASE_PRODUCT",
+                "DATA_STRUCTURE",
+                "SCHEMA",
+                "ASSET",
+                "SNAPSHOT",
+                "TEMPLATE"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Versiontype"
+        }
+      },
+      "required": [
+        "metricId",
+        "metricDescription",
+        "status",
+        "value"
+      ],
+      "title": "Metric",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "metrics": {
+      "items": {
+        "$ref": "#/$defs/Metric"
+      },
+      "maxItems": 64,
+      "minItems": 1,
+      "title": "Metrics",
+      "type": "array"
+    },
+    "schemaVersion": {
+      "const": "analysis.evidence-bound-results.v1",
+      "title": "Schemaversion",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "metrics"
+  ],
+  "title": "BoundResults",
+  "type": "object"
+}

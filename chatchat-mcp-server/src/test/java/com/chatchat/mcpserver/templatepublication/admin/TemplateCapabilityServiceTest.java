@@ -79,6 +79,23 @@ class TemplateCapabilityServiceTest {
         when(catalog.businessTemplates(false)).thenReturn(List.of());
         assertThrows(SecurityException.class, () -> publish("user")); assertTrue(rows.isEmpty());
     }
+    @Test void snapshotsRequireTheOriginalReviewedReleaseAndCurrentAssetAccess() {
+        template = new TemplateAssetCatalogService.BoundTemplate(
+            template.key(), template.templateKey(), template.title(), template.description(), template.assetName(),
+            template.category(), template.inputSchema(), "a".repeat(64), template.executor(), template.binding());
+        when(catalog.businessTemplates(false)).thenReturn(List.of(template));
+        var release = publish("user");
+        String tool = release.get("toolName").toString();
+        var sources = Map.of(tool, release.get("id").toString());
+        assertFalse(service.canReuseSnapshots("tenant", "user", "agent", sources));
+        allowAgent(tool);
+        assertTrue(service.canReuseSnapshots("tenant", "user", "agent", sources));
+        assertFalse(service.canReuseSnapshots("tenant", "other", "agent", sources));
+        assertFalse(service.canReuseSnapshots("tenant", "user", "agent", Map.of(tool, "stale")));
+        when(catalog.businessTemplates(false)).thenReturn(List.of());
+        assertFalse(service.canReuseSnapshots("tenant", "user", "agent", sources));
+        verifyNoInteractions(registry);
+    }
     @Test void capabilityPublicationRecordsContractValidationWithoutExecutingSql() throws Exception {
         publish("user");
         var row = rows.get(0);

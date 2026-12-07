@@ -39,7 +39,8 @@ export async function printReport(spec) {
   });
   const timer = setTimeout(() => void browser.close().catch(() => {}), 25000);
   try {
-    const context = await browser.newContext({viewport: {width: 1200, height: 900},
+    // Match the printable width of A4 after the two 9 mm margins.
+    const context = await browser.newContext({viewport: {width: 725, height: 900},
       serviceWorkers: 'block', acceptDownloads: false});
     await context.routeWebSocket('**/*', socket => socket.close());
     await context.route('**/*', async route => {
@@ -52,6 +53,8 @@ export async function printReport(spec) {
       }});
     });
     const page = await context.newPage();
+    const scriptErrors = [];
+    page.on('pageerror', error => scriptErrors.push(error.name));
     await page.goto(origin + entry, {waitUntil: 'networkidle', timeout: 15000});
     await page.evaluate(() => document.fonts.ready);
     if (new URL(page.url()).pathname !== entry) throw Error('Report changed its entry page');
@@ -71,9 +74,22 @@ export async function printReport(spec) {
         }
       }, spec.viewState);
     }
-    await page.addStyleTag({content: 'img,svg,canvas{max-width:100%;height:auto} @media print{pre{white-space:pre-wrap;overflow-wrap:anywhere}}'});
+    await page.addStyleTag({content: `
+      img, svg, canvas { max-width: 100%; height: auto }
+      @media print {
+        pre { white-space: pre-wrap; overflow-wrap: anywhere }
+        table { max-width: 100%; table-layout: auto; font-size: 9pt; line-height: 1.25 }
+        th, td { padding: .18em .35em; vertical-align: top }
+        td:first-child { min-width: 5em }
+        td, td code { white-space: normal; overflow-wrap: anywhere; word-break: normal }
+        td:has(> code:only-child) { font-size: .9em }
+        thead { display: table-header-group }
+        tr, .plotly-graph-div { break-inside: avoid }
+      }`});
+    if (scriptErrors.length) throw Error('Archived report raised a JavaScript error during rendering');
     const pdf = await page.pdf({format: 'A4', printBackground: true,
       margin: {top: '9mm', right: '9mm', bottom: '9mm', left: '9mm'}});
+    if (scriptErrors.length) throw Error('Archived report raised a JavaScript error during printing');
     if (pdf.length > 12 * 1024 ** 2) throw Error('Report exceeds PDF budget');
     return pdf;
   } finally {

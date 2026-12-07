@@ -109,6 +109,12 @@
             <artifactId>chatchat-runtime-temporal</artifactId>
         </dependency>
         <dependency>
+            <groupId>io.temporal</groupId>
+            <artifactId>temporal-testing</artifactId>
+            <version>${temporal.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>com.chatchat</groupId>
             <artifactId>chatchat-knowledge-base</artifactId>
         </dependency>
@@ -312,6 +318,20 @@
                             <resources>
                                 <resource>
                                     <directory>${web.static.directory}</directory>
+                                    <filtering>false</filtering>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>copy-monitor-monaco</id>
+                        <phase>process-resources</phase>
+                        <goals><goal>copy-resources</goal></goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}/coding-monitor/monaco</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/web-app/node_modules/monaco-editor/min/vs</directory>
                                     <filtering>false</filtering>
                                 </resource>
                             </resources>

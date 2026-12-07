@@ -7,14 +7,6 @@ import com.chatchat.enterprise.entity.identity.SysUserRole;
 import com.chatchat.enterprise.repository.identity.SysRoleRepository;
 import com.chatchat.enterprise.repository.identity.SysUserRepository;
 import com.chatchat.enterprise.repository.identity.SysUserRoleRepository;
-import com.chatchat.enterprise.service.EnterpriseAdminService;
-import com.chatchat.agents.orchestration.model.AgentChatModelResolver;
-import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.openai.OpenAiChatModel;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,7 +14,6 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
@@ -121,47 +112,17 @@ class TokenQuotaLedgerTest {
     }
 
     @Test
-    void directInvocationAndNativeAdmissionShareRolePoolAndOnlyProviderUsageSettles() throws Exception {
-        var request = ChatRequest.builder().messages(UserMessage.from("hello")).build();
-        long roleLimit = request.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 656L;
-        inTransaction(() -> ledger.configure(TENANT, ROLE, ROLE_ID, Math.max(800L, roleLimit), false));
-        assertThat(reserve(first, "native")).isEqualTo(ADMITTED);
-        var identities = mock(EnterpriseAdminService.class);
-        when(identities.isActiveIdentity(TENANT, second.userId())).thenReturn(true);
-        var direct = new QuotaGovernedDirectModelInvocation(ledger, users, identities, mock(AgentChatModelResolver.class));
-        var calls = new AtomicInteger();
-        var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        upstream.createContext("/v1/chat/completions", response -> {
-            calls.incrementAndGet();
-            byte[] body = """
-                {"id":"response","object":"chat.completion","created":1,"model":"fixture",
-                 "choices":[{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}],
-                 "usage":{"prompt_tokens":21,"completion_tokens":4,"total_tokens":25}}
-                """.getBytes(StandardCharsets.UTF_8);
-            try (response) {
-                response.getResponseHeaders().set("Content-Type", "application/json");
-                response.sendResponseHeaders(200, body.length);
-                response.getResponseBody().write(body);
-            }
-        });
-        upstream.start();
-        try {
-            var provider = OpenAiChatModel.builder().baseUrl("http://127.0.0.1:" + upstream.getAddress().getPort() + "/v1")
-                .apiKey("fixture-key").modelName("fixture").maxTokens(200).maxRetries(0).build();
-            assertThatThrownBy(() -> inTransaction(() -> direct.chat(second, "test", provider, request, 200)))
-                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("429");
-            assertThat(calls).hasValue(0);
-            settle(first, "native", 125L, false);
-            assertThat(inTransaction(() -> direct.chat(second, "test", provider, request, 200)).aiMessage().text()).isEqualTo("done");
-            assertThat(ledger.pool(TENANT, ROLE, ROLE_ID)).isEqualTo(new TokenQuotaLedger.Pool(Math.max(800L, roleLimit), 0, 150, 0));
-            assertThat(ledger.pool(TENANT, USER, second.userId()).spent()).isEqualTo(25);
-            when(identities.isActiveIdentity(TENANT, second.userId())).thenReturn(false);
-            assertThatThrownBy(() -> inTransaction(() -> direct.chat(second, "test", provider, request, 200)))
-                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("403");
-            assertThat(calls).hasValue(1);
-        } finally {
-            upstream.stop(0);
-        }
+    void nativeAdmissionSharesRolePoolAndOnlyProviderUsageSettles() {
+        inTransaction(() -> ledger.configure(TENANT, ROLE, ROLE_ID, 800L, false));
+        assertThat(reserve(first, "first-native")).isEqualTo(ADMITTED);
+        assertThat(reserve(second, "second-native")).isEqualTo(QUOTA_EXHAUSTED);
+        settle(first, "first-native", 125L, false);
+        assertThat(inTransaction(() -> ledger.reserve(second, second.runId(), "second-native", 200, 200L, 2, 1000)))
+            .isEqualTo(ADMITTED);
+        transaction.executeWithoutResult(tx -> ledger.settleNative(second, second.runId(), "second-native", 25L, false));
+        transaction.executeWithoutResult(tx -> ledger.settleNative(second, second.runId(), "second-native", 25L, false));
+        assertThat(ledger.pool(TENANT, ROLE, ROLE_ID)).isEqualTo(new TokenQuotaLedger.Pool(800L, 0, 150, 0));
+        assertThat(ledger.pool(TENANT, USER, second.userId()).spent()).isEqualTo(25);
     }
 
     @Test
@@ -205,6 +166,23 @@ class TokenQuotaLedgerTest {
         } finally {
             threads.shutdownNow();
         }
+    }
+
+    @Test
+    void stageAuthorizationAdvancesTheSameTaskWithoutResettingHardBudgetOrCharges() {
+        String task = "staged-native-task";
+        assertThat(inTransaction(() -> ledger.reserve(first, task, "before-pause", 100, 200L, 2, 1000, 1)))
+            .isEqualTo(ADMITTED);
+        transaction.executeWithoutResult(tx -> ledger.settleNative(first, task, "before-pause", 125L, false));
+        assertThat(inTransaction(() -> ledger.reserve(first, task, "paused", 100, 200L, 2, 1000, 1)))
+            .isEqualTo(TASK_STAGE_BUDGET_EXHAUSTED);
+        assertThat(inTransaction(() -> ledger.reserve(first, task, "after-resume", 100, 200L, 2, 1000, 2)))
+            .isEqualTo(ADMITTED);
+        transaction.executeWithoutResult(tx -> ledger.settleNative(first, task, "after-resume", 175L, false));
+        transaction.executeWithoutResult(tx -> ledger.settleNative(first, task, "before-pause", 125L, false));
+        assertThat(inTransaction(() -> ledger.reserve(first, task, "beyond-hard-budget", 100, 200L, 2, 1000, 2)))
+            .isEqualTo(TASK_BUDGET_EXHAUSTED);
+        assertThat(ledger.pool(TENANT, USER, first.userId()).spent()).isEqualTo(300);
     }
 
     @Test

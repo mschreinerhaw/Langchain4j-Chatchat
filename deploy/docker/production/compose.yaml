@@ -480,6 +480,7 @@ services:
     environment:
       HUB_TOKEN: ${HUB_TOKEN:?Set HUB_TOKEN}
       HUB_ORIGIN: http://frontend-resource-hub:8080
+      HOME: /tmp
       NO_PROXY: localhost,127.0.0.1,api,mcp,news,cline,postgresql,temporal-postgresql,temporal,redis,silo,opensearch,frontend-resource-hub,frontend-preview-worker
       no_proxy: localhost,127.0.0.1,api,mcp,news,cline,postgresql,temporal-postgresql,temporal,redis,silo,opensearch,frontend-resource-hub,frontend-preview-worker
     healthcheck:

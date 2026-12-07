@@ -38,6 +38,12 @@ public class UserAssetService {
             return fileName.matches("(?is).*\\.(html?|xhtml)$") || contentType != null
                 && contentType.split(";", 2)[0].strip().matches("(?i)text/html|application/xhtml\\+xml");
         }
+        public boolean commandLog() {
+            return "LOG".equals(kind)&&fileName.matches("command-[A-Za-z0-9_-]+-(?:stdout|stderr)\\.txt");
+        }
+        public boolean privateNativeJournal() {
+            return "LOG".equals(kind)&&fileName.matches("native-(?:core|provider)-(?:events|receipt)\\.json");
+        }
     }
     public record Space(long quotaBytes, long usedBytes) { }
     private final JdbcTemplate jdbc;
@@ -235,7 +241,13 @@ public class UserAssetService {
             jdbc.update("update runtime_user_workspace set used_bytes=used_bytes+? where id=?",size,owner.id());return get(owner,id);
         });
     }
+    public record VersionedRead(byte[] data, String objectVersion) {}
+
     public byte[] read(Owner owner,String id) {
+        return readVersioned(owner,id).data();
+    }
+
+    public VersionedRead readVersioned(Owner owner,String id) {
         var row=requireRow(owner,id);
         if(!"AVAILABLE".equals(row.get("state"))) throw new ResponseStatusException(HttpStatus.CONFLICT,"Asset is not available");
         byte[] data=blobs.get((String)row.get("object_key"),(String)row.get("object_version"),((Number)row.get("size_bytes")).longValue());
@@ -243,7 +255,7 @@ public class UserAssetService {
         if (Set.of("ARTIFACT", "CONTEXT").contains(row.get("kind"))) {
             checkDisclosure(owner, Objects.toString(row.get("run_id"), ""), data);
         }
-        return data;
+        return new VersionedRead(data,(String)row.get("object_version"));
     }
 
     public record JsonlPage(com.chatchat.agents.runtime.stage.StageQueryResult table, Long nextCursor) {}
@@ -358,7 +370,7 @@ public class UserAssetService {
             case "py"->"text/x-python";case "txt","md","sql","log"->"text/plain";case "json","jsonl"->"application/json";
             case "png"->"image/png";case "jpg","jpeg"->"image/jpeg";case "webp"->"image/webp";case "gif"->"image/gif";
             default->throw new IllegalArgumentException("Unsupported user document format");};
-        if(bytes.length==0&&!"py".equals(ext))throw new IllegalArgumentException("Empty document");
+        if(bytes.length==0&&!Set.of("py","jsonl").contains(ext))throw new IllegalArgumentException("Empty document");
         if(type.startsWith("image/")) {
             boolean valid=switch(ext){
                 case "png"->bytes.length>=8 && HexFormat.of().formatHex(bytes,0,8).equals("89504e470d0a1a0a");

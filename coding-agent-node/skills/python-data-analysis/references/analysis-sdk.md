@@ -4,6 +4,16 @@ Use the exact dataset references shown in the task inventory. The SDK verifies t
 
 Run `python -m analysis_sdk` to list the task catalog and environment versions. Add `--dataset` with an exact reference to obtain a column profile and evidence receipt.
 
+For multiple datasets use `python -m analysis_sdk --profile-all` once per input snapshot. It reports row counts, field types, null counts, evidence and per-dataset error codes without printing data rows. Reuse that response while the input snapshot version is unchanged. Use `--dataset` when the objective needs only one source.
+
+Use `python -I -m analysis_sdk --discover` to read the task's authorized program discovery receipt. For a query that needs no custom Python, write a small request under `work/` and run `python -I -m analysis_sdk --query-request work/query.json`.
+
+```json
+{"sql":"SELECT count(*) AS total FROM accounts", "tables":{"accounts":"customer_accounts"}, "resultPath":"output/result/account-count.json", "maxRows":100}
+```
+
+Replace the dataset reference with the one delivered for this task. Set `reportPath` to write a Markdown or HTML table from the same rows. Receipts include the source snapshot, output references and content hashes. The query runs one SELECT against registered snapshot tables. The delivery contract still determines the required result schema and report contents.
+
 ```python
 from analysis_sdk import AnalysisContext
 import polars as pl

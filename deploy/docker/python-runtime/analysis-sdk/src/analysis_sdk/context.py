@@ -21,7 +21,7 @@ class Dataset(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True, populate_by_name=True, strict=True)
     id: Annotated[str, StringConstraints(min_length=1)] = Field(alias="datasetReference")
     path: str
-    format: Literal["JSON_LINES", "JSONL", "PARQUET", "CSV", "JSON", "ARROW"]
+    format: Literal["JSON_LINES", "JSONL", "PARQUET", "CSV", "JSON", "ARROW", "XLSX", "EXCEL"]
     sha256: Digest
     size: int = Field(alias="bytes", ge=0)
     row_count: int = Field(alias="rowCount", ge=0)
@@ -29,6 +29,7 @@ class Dataset(BaseModel):
     fields: tuple[str, ...] = Field(default=(), alias="observedFields", strict=False)
     context_path: str | None = Field(default=None, alias="contextPath")
     citation: str | None = Field(default=None, alias="reportCitation")
+    semantics: dict[str, object] = Field(default_factory=dict)
 
 
 class DeliveredFile(BaseModel):
@@ -89,11 +90,12 @@ def _json_value(value):
 class AnalysisContext:
     """A verified catalog and its task-local data accessors."""
 
-    def __init__(self, root, datasets, result_schema, supply_facts, snapshot_id, files):
+    def __init__(self, root, datasets, result_schema, supply_facts, snapshot_id, files, analysis_programs=None):
         self.workspace = root
         self._datasets = datasets
         self.result_schema = result_schema
         self.supply_facts = supply_facts
+        self.analysis_programs = analysis_programs
         self.snapshot_id = snapshot_id
         self._files = files
 
@@ -156,7 +158,7 @@ class AnalysisContext:
                 datasets[entry.id] = entry
                 paths.add(entry.path)
             return cls(root, datasets, supply.get("resultSchema", {}),
-                       supply.get("supplyFacts", {}), snapshot_id, files)
+                       supply.get("supplyFacts", {}), snapshot_id, files, supply.get("analysisPrograms"))
         except FileNotFoundError as error:
             raise AnalysisError("DATASET_NOT_FOUND", "Task data inventory unavailable") from error
         except (ValueError, KeyError, TypeError, OSError) as error:
@@ -176,6 +178,15 @@ class AnalysisContext:
         return {"datasetReference": entry.id, "sha256": entry.sha256, "rowCount": entry.row_count,
                 "inputStatus": entry.status, "inputSnapshotVersion": self.snapshot_id,
                 "reportCitation": entry.citation}
+
+    def verify_snapshot(self, dataset_id):
+        """Verify the catalog-bound snapshot without decoding its records."""
+        entry = self.dataset(dataset_id)
+        bound = self._files.get(entry.path)
+        if self.snapshot_id is None or bound is None or (entry.size, entry.sha256) != (bound.size, bound.sha256):
+            raise AnalysisError("EVIDENCE_UNBOUND", "Dataset has no matching task transport binding")
+        _verify(_safe_path(self.workspace, entry.path), entry.size, entry.sha256)
+        return entry
 
     def source_context(self, dataset_id):
         entry = self.dataset(dataset_id)
@@ -223,6 +234,8 @@ class AnalysisContext:
                 frame = pl.read_csv(path, schema_overrides=overrides, infer_schema_length=None)
             elif entry.format == "PARQUET":
                 frame = pl.read_parquet(path, parallel="none")
+            elif entry.format in ("XLSX", "EXCEL"):
+                frame = pl.read_excel(path, engine="openpyxl", schema_overrides=overrides)
             else:
                 frame = pl.read_ipc(path)
             absent = (set(required_fields) | overrides.keys()) - set(frame.columns)
@@ -243,7 +256,7 @@ class AnalysisContext:
                 "fields": [{"name": name, "type": str(dtype), "nulls": frame[name].null_count()}
                            for name, dtype in frame.schema.items()]}
 
-    def write_result(self, data, *, path="output/result/result.json"):
+    def write_result(self, data, *, path="output/result/result.json", exploration=False):
         """Write strict UTF-8 JSON atomically using the caller's delivery schema."""
         if isinstance(data, pl.DataFrame):
             data = data.to_dicts()
@@ -251,7 +264,7 @@ class AnalysisContext:
             data = data.to_pylist()
         return self._write(path, lambda: json.dumps(data, default=_json_value, ensure_ascii=False,
                                                    allow_nan=False, indent=2) + "\n",
-                           "RESULT_VALIDATION_ERROR")
+                           "RESULT_VALIDATION_ERROR", prefix="work" if exploration else "output")
 
     def write_report(self, title, rows, *, path="output/report/report.md", explanation=""):
         """Render a repeatable table from the same rows used for the result."""
@@ -289,10 +302,10 @@ class AnalysisContext:
                     f"<tbody>{body}</tbody></table></body></html>\n")
         return self._write(path, render, "REPORT_RENDER_ERROR")
 
-    def _write(self, name, render, error_code):
+    def _write(self, name, render, error_code, *, prefix="output"):
         temporary = None
         try:
-            target = _safe_path(self.workspace, name, prefix="output")
+            target = _safe_path(self.workspace, name, prefix=prefix)
             target.parent.mkdir(parents=True, exist_ok=True)
             content = render()
             with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,

@@ -1,30 +1,34 @@
 package com.chatchat.chat.skills.runtime;
-import com.chatchat.agents.model.ConfigurableChatModelFactory;
-import com.chatchat.runtime.skill.api.execution.SkillCompositionRequest;
-import com.chatchat.runtime.skill.api.identity.SkillRoleContext;
+
+import com.chatchat.chat.interaction.model.InteractionRequest;
+import com.chatchat.chat.skills.model.SkillDefinition;
+import com.chatchat.runtime.skill.api.discovery.SkillRouteResult;
 import com.chatchat.runtime.skill.api.skill.SkillDescriptor;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
+import com.chatchat.runtime.skill.port.inbound.SkillRouter;
 import org.junit.jupiter.api.Test;
-import java.util.*;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
-import static org.assertj.core.api.Assertions.*;
 
 class ModelSkillIntentPlannerTest {
-    @Test void acceptsKnownCapabilitiesAndRejectsInventedOnes() {
-        var model = mock(ChatModel.class);
-        var planner = new ModelSkillIntentPlanner(model, mock(ConfigurableChatModelFactory.class), new ObjectMapper());
-        try {
-            var request = new SkillCompositionRequest("Analyze", new SkillRoleContext("t", "u", List.of(), List.of(), Map.of()),
-                List.of(), List.of(), Map.of(), Map.of(), "GOOGLE_ADK_NATIVE", Map.of(), 4);
-            var catalog = List.of(new SkillDescriptor("a", "v1", "a", "summary", "finance", "DATABASE", "", "", "", 1,
-                Map.of("capabilities", List.of("finance.summary"))));
-            when(model.chat(anyString())).thenReturn("{\"domain\":\"finance\",\"objective\":\"summary\",\"tasks\":[{\"objective\":\"summary\",\"capabilities\":[\"finance.summary\"]}]}");
-            assertThat(planner.understand(request, catalog).capabilities()).containsExactly("finance.summary");
-            when(model.chat(anyString())).thenReturn("{\"tasks\":[{\"capabilities\":[\"admin.execute\"]}]}");
-            var rejected = planner.understand(request, catalog);
-            assertThat(rejected.mode()).isEqualTo("PLANNING_UNAVAILABLE");
-            assertThat(rejected.capabilities()).isEmpty();
-        } finally { planner.close(); }
+    @Test
+    void userSelectedSkillsMustIntersectTheBoundCatalogBeforeNativePlanning() {
+        var router = mock(SkillRouter.class);
+        var service = new SkillAnalysisContextService(router, null, null, null, null);
+        var agent = mock(SkillDefinition.class);
+        when(agent.id()).thenReturn("agent");
+        when(agent.workflowConfig()).thenReturn(Map.of("boundDomainSkillIds", List.of("summary", "other")));
+        var chosen = new SkillDescriptor("summary", "v1", "Summary", "Description", "analysis",
+            "DATABASE", "", "", "", 1, Map.of("capabilities", List.of("data.summary")));
+        when(router.route(any())).thenReturn(new SkillRouteResult(List.of(chosen), "ROUTED", Map.of()));
+        var request = InteractionRequest.builder().query("Analyze").tenantId("tenant").userId("user")
+            .toolInput(Map.of("businessReferences", Map.of("skills", List.of("summary", "not-bound")))).build();
+
+        var result = service.prepare(request, agent, List.of("role"));
+        verify(router).route(argThat(r -> r.requestedSkillIds().equals(List.of("summary"))));
+        assertThat(result.toString()).contains("summary", "CLINE", "ON_DEMAND").doesNotContain("not-bound");
     }
 }

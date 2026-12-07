@@ -47,6 +47,12 @@ def validate_readiness(config):
             raise ValueError(f"Invalid {name} dependency on {PROBE}")
 
 
+def validate_no_readiness_probe(config):
+    services = config["services"]
+    if PROBE in services or any(PROBE in spec.get("depends_on", ()) for spec in services.values()):
+        raise ValueError(f"Production Compose must not start or depend on {PROBE}")
+
+
 def source_overlay(release):
     relative = (PRODUCTION / OVERLAY).as_posix()
     manifest = json.loads((release / "source-manifest.json").read_text())
@@ -67,7 +73,7 @@ def release_compose(release):
     env = dict(os.environ, RUNTIME_OS_RELEASE_DIR=str(release),
                RUNTIME_OS_HOST_DEPENDENCIES_FILE=str(release / OVERLAY))
     command = ["docker", "compose", "-f", str(wrapper)]
-    validate_readiness(resolved(command, env))
+    validate_no_readiness_probe(resolved(command, env))
     return command, env
 
 
@@ -90,12 +96,8 @@ def validate_container(spec):
 
 if __name__ == "__main__":
     import argparse
-    parser = argparse.ArgumentParser(description="Validate production readiness before starting without recreation.")
+    parser = argparse.ArgumentParser(description="Validate production Compose before starting without recreation.")
     parser.add_argument("compose")
     args = parser.parse_args()
     command = ["docker", "compose", "-f", args.compose]
-    validate_readiness(resolved(command))
-    existing = subprocess.check_output([*command, "ps", "-aq", PROBE], text=True).split()
-    if existing:
-        for container in json.loads(subprocess.check_output(["docker", "inspect", *existing], text=True)):
-            validate_container(container)
+    validate_no_readiness_probe(resolved(command))

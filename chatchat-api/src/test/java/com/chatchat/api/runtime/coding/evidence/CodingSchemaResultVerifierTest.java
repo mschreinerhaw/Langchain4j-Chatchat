@@ -14,11 +14,11 @@ class CodingSchemaResultVerifierTest {
         return Map.of("analysisStatus", status, "fieldProvenance", List.of(Map.of("status", fieldStatus)),
             "visualReport", Map.of("charts", chart ? List.of(Map.of("id", "unsupported-chart")) : List.of()));
     }
-    @Test void anUnconfirmedDisclaimerCannotAdmitChartsOrACompletedBusinessScope() {
+    @Test void declarationsDoNotTurnAStructuralCheckIntoABusinessGate() {
         for (var row : List.of(report("INPUT_REQUIRED", "UNCONFIRMED", true), report("PARTIAL", "UNCONFIRMED", false))) {
             var result = verifier.verify(null, null, reportRules, List.of(row));
-            assertThat(result.passed()).isFalse();
-            assertThat(result.checks()).containsEntry("rowSchemaMatched", true).containsEntry("declaredReportScopeConsistent", false);
+            assertThat(result.passed()).isTrue();
+            assertThat(result.checks()).containsEntry("rowSchemaMatched", true);
             assertThat(result.businessEvaluated()).isFalse();
         }
     }

@@ -37,7 +37,7 @@ export const stageLabels: Record<string, string> = {
   CANCELLED: '已取消', TIMED_OUT: '已超时', CANCELLING: '正在取消', RECONCILING: '等待异常恢复核对',
   WAITING_CONTEXT: '等待 Java 补充上下文', BUDGET_EXCEEDED: '预算耗尽', PARTIAL: '部分完成',
   NOT_STARTED: '尚未开始', RUNNING: '运行中', CREATED: '已创建', AWAITING_CONFIRMATION: '等待确认',
-  WAITING_MODEL: '等待模型恢复', RECOVERING_MODEL: '正在恢复模型任务',
+  WAITING_MODEL: '等待模型恢复', RECOVERING_MODEL: '正在接续任务', PAUSED_BUDGET: '等待授权继续',
 };
 export function mergeCodingEvents(previous: CodingEvent[], incoming: CodingEvent[]): CodingEvent[] {
   const events = new Map(previous.map(event => [event.eventId, event]));
@@ -50,7 +50,10 @@ export function codingStage(task: CodingTask, events: CodingEvent[]): string {
   if (outcome.reasonCode === 'DEADLINE_EXCEEDED' || outcome.executionControl?.stopReason === 'DEADLINE_EXCEEDED') return 'TIMED_OUT';
   if (!['CREATED', 'RUNNING'].includes(outcome.status)) return outcome.status;
   if (outcome.cancellationRequested) return 'CANCELLING';
-  if (task.modelWait) return task.modelWait.resumeRequestedAt ? 'RECOVERING_MODEL' : 'WAITING_MODEL';
+  if (task.modelWait) {
+    if (task.modelWait.resumeRequestedAt) return 'RECOVERING_MODEL';
+    return task.modelWait.reason === 'RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED' ? 'PAUSED_BUDGET' : 'WAITING_MODEL';
+  }
   if (outcome.executionControl?.reconciliationRequired) return 'RECONCILING';
   for (const event of [...events].reverse()) {
     const payload = event.payload ?? {};

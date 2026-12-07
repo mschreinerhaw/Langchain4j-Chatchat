@@ -1,0 +1,64 @@
+---
+title: "授权数据分析报告"
+lang: zh-CN
+from: markdown-citations
+format:
+  html:
+    embed-resources: true
+    minimal: true
+    include-in-header:
+      text: |
+        <style>
+          body {
+            max-width: 68rem;
+            margin: 0 auto;
+            padding: 1rem clamp(.75rem, 3vw, 2rem) 2rem;
+            box-sizing: border-box;
+            line-height: 1.65;
+            overflow-wrap: anywhere;
+          }
+          h2 { margin-block-start: 1.4em; }
+          table { width: 100%; margin-block: .8rem 1.4rem; }
+          th, td { padding: .35rem .5rem; vertical-align: top; overflow-wrap: anywhere; }
+          .plotly-graph-div { max-width: 100%; }
+          pre { max-width: 100%; overflow-x: auto; }
+          .report-metrics {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+            gap: .75rem;
+            margin-block: 1rem;
+          }
+          .report-metrics > div {
+            min-width: 0;
+            padding: .75rem;
+            border-radius: .5rem;
+            border: 1px solid #d7e0e9;
+          }
+          .report-metrics strong { display: block; font-size: 1.25rem; }
+          @media screen and (max-width: 42rem) {
+            table { display: block; max-width: 100%; overflow-x: auto; }
+            td { min-width: 5rem; }
+          }
+          @media print { body { padding: 0; } }
+        </style>
+  typst:
+    mainfont: "Noto Sans CJK SC"
+    papersize: a4
+    include-before-body:
+      text: '#set par(justify: false)'
+    margin:
+      x: 18mm
+      y: 18mm
+execute:
+  enabled: false
+---
+
+{{< include _findings.md >}}
+
+::: {.content-visible when-format="html"}
+{{< include _interactive.md >}}
+:::
+
+::: {.content-visible when-format="typst"}
+{{< include _static.md >}}
+:::

@@ -15,6 +15,21 @@ test('delivery rejects duplicate source identities; SDK namespaces handle names'
   assert.equal(taskSkillPackages({skills:{skills:[dynamic]}}).length,taskSkillPackages().length+1);
   assert.throws(()=>taskSkillPackages({skills:{skills:[dynamic,dynamic]}}),/Duplicate authorized/);
 });
+
+test('autonomous analysis stages optional Skills and scopes alternate reports to explicit selection',()=>{
+  const ids=context=>taskSkillPackages(context).map(pkg=>pkg.card.id);
+  const managed=ids({nativeTaskKind:'DATA_ANALYSIS',analysisFramework:true,skills:{skills:[
+    {id:'agent-approved',name:'custom-report',version:'1'},
+  ]}});
+  assert.ok(managed.includes('builtin:analysis-framework'));
+  assert.ok(managed.includes('agent-approved'));
+  assert.ok(managed.includes('builtin:html-image-assets'));
+  const manual=ids({nativeTaskKind:'DATA_ANALYSIS',analysisFramework:true,composableReport:true});
+  for(const id of ['builtin:report-generation','builtin:runtime-report-delivery']){
+    assert.ok(manual.includes(id));
+    assert.ok(!managed.includes(id));
+  }
+});
 test('image delivery rejects traversal and undeclared resource paths',()=>{
   const pkg=taskSkillPackages().find(p=>p.card.name==='python-data-analysis');
   assert.match(imageSkillBytes(pkg).toString(),/Native Cline tasks run Python/);

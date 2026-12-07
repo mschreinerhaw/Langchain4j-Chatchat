@@ -1,7 +1,22 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {mkdtemp,mkdir,writeFile,readFile,readdir,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {commandEvidence,executionRecords,executionContent} from '../src/command-evidence.mjs';
 const id='12345678-1234-1234-1234-123456789abc';
+test('a flat directory cannot exceed the process-start source snapshot limit',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'capture-flat-'));try{
+  const workspace=join(dir,'project');await mkdir(workspace);
+  for(let index=0;index<515;index++)await writeFile(join(workspace,`source-${index}.py`),`VALUE = ${index}\n`);
+  const session={dir,workspace};
+  commandEvidence(session,{type:'started',recordId:id,command:{executable:'python',args:['source-0.py']},cwd:workspace},()=>{});
+  commandEvidence(session,{type:'completed',recordId:id,exitCode:0},()=>{});
+  const [record]=executionRecords(session);
+  assert.equal(record.sourceSnapshots.length,512);
+  assert.equal(record.sourceCaptureTruncated,true);
+  assert.equal(record.exitCode,0);
+  const files=await readdir(join(dir,'execution-records',id));
+  assert.equal(files.filter(file=>file.startsWith('source-')).length,512);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
 test('source snapshot failure retains actual process completion and stream bytes',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'capture-'));try{
   const s={dir,workspace:join(dir,'missing-workspace')},emit=()=>{};

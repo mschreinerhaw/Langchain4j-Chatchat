@@ -57,7 +57,7 @@ public class NativeRuntimeMcpController {
         try{return identity.as(scope,Set.of(READ,WORKER,EVIDENCE),()->{
             var contract=tasks.contract(scope,task);var binding=tasks.privateState(scope,task,"native-s3:binding");
             boolean exact=binding!=null&&binding.path("grant").asText().equals(header.substring(7));
-            if(!exact&&allowExpired&&grant.path("analysisModelBudget").asBoolean(false)){
+            if(!exact&&allowExpired&&usesTaskModelBudget(grant)){
                 String session=grant.path("sessionId").asText();
                 if(session.matches("[A-Za-z0-9_-]{1,96}")){
                     var retired=tasks.privateState(scope,task,"native-s3:retired:"+session);
@@ -94,11 +94,11 @@ public class NativeRuntimeMcpController {
                     ||admission.inputUpperBound()==null||admission.inputUpperBound()<1||admission.inputUpperBound()>Integer.MAX_VALUE
                     ||admission.outputUpperBound()!=null&&(admission.outputUpperBound()<1||admission.outputUpperBound()>Integer.MAX_VALUE))
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Model input bound required");
-            boolean bounded=com.chatchat.common.runtime.coding.CodingRuntimeContext.enforcesNativeModelBudget(c.runtimeContext());
+            boolean bounded=com.chatchat.common.runtime.coding.CodingRuntimeContext.enforcesNativeModelBudget(c.runtimeContext(),c.budget());
             String receiptId=modelReceiptId(grant,admission.requestId());
             var decision=bounded
                 ?quota.reserve(c.scope(),c.taskId(),receiptId,admission.inputUpperBound(),admission.outputUpperBound(),
-                    c.budget().maxModelCalls(),c.budget().maxModelTokens())
+                    c.budget().maxModelCalls(),c.budget().maxModelTokens(),grant.path("codingModelStageCalls").asLong(-1))
                 :quota.reserve(c.scope(),c.taskId(),receiptId,admission.inputUpperBound(),admission.outputUpperBound());
             return switch(decision){
                 case ADMITTED -> ResponseEntity.noContent().build();
@@ -111,6 +111,8 @@ public class NativeRuntimeMcpController {
                 }
                 case TASK_BUDGET_BUSY -> ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .header("X-Runtime-Model-Rejection","RUNTIME_TASK_MODEL_BUDGET_RESERVED").build();
+                case TASK_STAGE_BUDGET_EXHAUSTED -> ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header("X-Runtime-Model-Rejection","RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED").build();
                 case BILLING_ROLE_REQUIRED,OUTPUT_BOUND_REQUIRED -> throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Token quota configuration unavailable");
             };
         });
@@ -130,8 +132,11 @@ public class NativeRuntimeMcpController {
     }
     public record ModelSettlement(String requestId, Long providerTokens, boolean neverDispatched){}
     private static String modelReceiptId(JsonNode grant,String requestId){
-        return grant.path("analysisModelBudget").asBoolean(false)?
+        return usesTaskModelBudget(grant)?
             TokenQuotaLedger.nativeReceiptId(grant.path("sessionId").asText(),requestId):requestId;
+    }
+    private static boolean usesTaskModelBudget(JsonNode grant){
+        return grant.path("analysisModelBudget").asBoolean(false)||grant.path("codingModelBudget").asBoolean(false);
     }
     @org.springframework.beans.factory.annotation.Autowired private NativeExecutionCatalog nativeExecutionCatalog;
 
@@ -279,10 +284,13 @@ public class NativeRuntimeMcpController {
         });
     }
     static void boundModelOutput(CodingTaskContract contract, Map<String,Object> connection, boolean validationBaseline) {
-        if(!com.chatchat.common.runtime.coding.CodingRuntimeContext.enforcesNativeModelBudget(contract.runtimeContext()))
+        if(!com.chatchat.common.runtime.coding.CodingRuntimeContext.enforcesNativeModelBudget(contract.runtimeContext(),contract.budget()))
             return;
         long available=contract.budget().maxModelTokens();
         if(available<1) return;
+        if("GENERIC".equals(contract.runtimeContext().get(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_TASK_KIND))
+                && !(connection.get("maxTokens") instanceof Number published && published.longValue()>0))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"Publish a model output limit before using a bounded Coding token budget");
         long fallback = Math.max(1, available / Math.max(1, contract.budget().maxModelCalls()));
         long ceiling = fallback;
         // An unknown output cap cannot use the full task allowance: admission must also reserve input.

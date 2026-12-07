@@ -7,7 +7,6 @@ import com.chatchat.chat.interaction.model.InteractionMode;
 import com.chatchat.chat.interaction.model.InteractionRequest;
 import com.chatchat.chat.interaction.model.InteractionResponse;
 import com.chatchat.chat.skills.catalog.SkillCatalogService;
-import com.chatchat.chat.skills.domain.planning.DomainSkillPlanningRouter;
 import com.chatchat.chat.skills.model.SkillDefinition;
 import com.chatchat.common.knowledge.runtime.KnowledgeContext;
 import com.chatchat.common.knowledge.runtime.KnowledgeRequest;
@@ -31,7 +30,7 @@ class RoleChatModeHandlerTest {
     @Test void autonomousKnowledgeRouteDoesNotPreselectDocumentsInJava() {
         var catalog=mock(SkillCatalogService.class);var role=mock(SkillDefinition.class);var knowledge=mock(KnowledgeRuntimePort.class);
         when(role.id()).thenReturn("role");when(role.defaultMode()).thenReturn("role_chat");when(catalog.resolve("role")).thenReturn(role);
-        var handler=new RoleChatModeHandler(mock(ChatModel.class),mock(ConfigurableChatModelFactory.class),catalog,knowledge);
+        var handler=new RoleChatModeHandler(catalog, knowledge);
         var coding=stubCoding(handler,"Evidence-based answer");when(coding.knowledgeExplorationAvailable()).thenReturn(true);
         var source=com.chatchat.chat.interaction.model.InteractionSource.builder().source("Plan v2 / Recovery").snippet("[source](runtime-evidence:knowledge:"+"a".repeat(64)+")").build();
         when(coding.answer(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyString()))
@@ -47,8 +46,7 @@ class RoleChatModeHandlerTest {
     @Test void sourceRequiredOutcomeCannotBecomeSuccessBecauseItHasAnExplanation() {
         var catalog = mock(SkillCatalogService.class); var role = mock(SkillDefinition.class);
         when(role.defaultMode()).thenReturn("role_chat"); when(catalog.resolve("role")).thenReturn(role);
-        var handler = new RoleChatModeHandler(mock(ChatModel.class), mock(ConfigurableChatModelFactory.class), catalog,
-            mock(KnowledgeRuntimePort.class));
+        var handler = new RoleChatModeHandler(catalog, mock(KnowledgeRuntimePort.class));
         var port = stubCoding(handler, "source required");
         var outcome = new com.chatchat.common.runtime.capability.WorkflowOutcome(
             com.chatchat.common.runtime.capability.WorkflowOutcome.Type.INPUT_REQUIRED,
@@ -78,8 +76,7 @@ class RoleChatModeHandlerTest {
         when(role.workflowConfig()).thenReturn(Map.of("boundDomainSkillIds", List.of("s")));
         when(catalog.resolve("role")).thenReturn(role);
         when(model.chat(org.mockito.ArgumentMatchers.anyString())).thenReturn("answer");
-        var handler = new RoleChatModeHandler(model, mock(ConfigurableChatModelFactory.class), catalog,
-            mock(KnowledgeRuntimePort.class));
+        var handler = new RoleChatModeHandler(catalog, mock(KnowledgeRuntimePort.class));
         var coding = stubCoding(handler, "answer");
         var contexts = mock(com.chatchat.chat.skills.runtime.SkillAnalysisContextService.class);
         var snapshot = com.chatchat.agents.runtime.context.SkillAnalysisContext.create("APPLIED",
@@ -107,8 +104,7 @@ class RoleChatModeHandlerTest {
         when(role.defaultMode()).thenReturn("role_chat");
         when(catalog.resolve("role")).thenReturn(role);
         when(model.chat(org.mockito.ArgumentMatchers.anyString())).thenReturn("role answer");
-        var handler = new RoleChatModeHandler(model, mock(ConfigurableChatModelFactory.class), catalog,
-            mock(KnowledgeRuntimePort.class));
+        var handler = new RoleChatModeHandler(catalog, mock(KnowledgeRuntimePort.class));
         var coding = stubCoding(handler, "role answer");
         var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
         var request = InteractionRequest.builder().skillId("role").query("hello")
@@ -135,12 +131,10 @@ class RoleChatModeHandlerTest {
         KnowledgeRuntimePort knowledgeRuntime = mock(KnowledgeRuntimePort.class);
         SkillExecutionScopePort scopePort = mock(SkillExecutionScopePort.class);
         DomainSkillRuntimePort skillRuntime = mock(DomainSkillRuntimePort.class);
-        DomainSkillPlanningRouter planningRouter = mock(DomainSkillPlanningRouter.class);
-        RoleChatModeHandler handler = new RoleChatModeHandler(model, modelFactory, skillCatalog, knowledgeRuntime);
+        RoleChatModeHandler handler = new RoleChatModeHandler(skillCatalog, knowledgeRuntime);
         var coding = stubCoding(handler, "回答");
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "skillExecutionScope", scopePort);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "domainSkillRuntime", skillRuntime);
-        org.springframework.test.util.ReflectionTestUtils.setField(handler, "domainSkillPlanningRouter", planningRouter);
 
         SkillDefinition role = mock(SkillDefinition.class);
         when(role.id()).thenReturn("fixed-income-advisor");
@@ -156,17 +150,6 @@ class RoleChatModeHandlerTest {
             "skill-fixed-income", "固收净值分析", "固收", "Compare duration and credit spread.");
         when(skillRuntime.retrievePublishedForAgent("tenant-a", "user-a", List.of("role-fixed-income"),
             "分析净值变化", List.of("skill-fixed-income"), "fixed-income-advisor")).thenReturn(List.of(boundSkill));
-        DomainSkillPlanningRouter.RoutingResult routing = new DomainSkillPlanningRouter.RoutingResult(
-            List.of(boundSkill), List.of(boundSkill), Map.of("principles", List.of("Separate rate and credit effects")),
-            "<domain_skill_planning_knowledge>Separate rate and credit effects</domain_skill_planning_knowledge>",
-            "router-model", "MODEL_ROUTED", null);
-        when(planningRouter.route("分析净值变化", "", List.of(boundSkill))).thenReturn(routing);
-        when(planningRouter.projection(routing)).thenReturn(Map.of(
-            "schemaVersion", "domain_skill_planning.v2", "status", "MODEL_ROUTED",
-            "selectedCount", 1, "activatedCount", 1, "loadedCount", 1,
-            "skills", List.of(Map.of("id", "skill-fixed-income", "name", "固收净值分析", "category", "固收")),
-            "activatedSkills", List.of(Map.of("id", "skill-fixed-income", "name", "固收净值分析", "category", "固收")),
-            "compiledContext", routing.compiledContext()));
         when(model.chat(org.mockito.ArgumentMatchers.anyString())).thenReturn("回答");
 
         InteractionResponse response = handler.handle(
@@ -179,7 +162,6 @@ class RoleChatModeHandlerTest {
             "分析净值变化", List.of("skill-fixed-income"), "fixed-income-advisor");
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
         verify(coding).answer(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), prompt.capture());
-        verify(planningRouter, never()).route(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList());
         assertThat(prompt.getValue())
             .contains("Compare duration and credit spread.");
         assertThat(response.getMetadata())
@@ -197,8 +179,7 @@ class RoleChatModeHandlerTest {
         SkillCatalogService skillCatalog = mock(SkillCatalogService.class);
         KnowledgeRuntimePort knowledgeRuntime = mock(KnowledgeRuntimePort.class);
         SkillExecutionScopePort scopePort = mock(SkillExecutionScopePort.class);
-        RoleChatModeHandler handler = new RoleChatModeHandler(
-            model, modelFactory, skillCatalog, knowledgeRuntime);
+        RoleChatModeHandler handler = new RoleChatModeHandler(skillCatalog, knowledgeRuntime);
         var coding = stubCoding(handler, "Direct answer");
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "skillExecutionScope", scopePort);
 
@@ -243,8 +224,7 @@ class RoleChatModeHandlerTest {
         ConfigurableChatModelFactory modelFactory = mock(ConfigurableChatModelFactory.class);
         SkillCatalogService skillCatalog = mock(SkillCatalogService.class);
         KnowledgeRuntimePort knowledgeRuntime = mock(KnowledgeRuntimePort.class);
-        RoleChatModeHandler handler = new RoleChatModeHandler(
-            defaultModel, modelFactory, skillCatalog, knowledgeRuntime);
+        RoleChatModeHandler handler = new RoleChatModeHandler(skillCatalog, knowledgeRuntime);
         var coding = stubCoding(handler, "持仓及盈亏快照 客户画像 应优先使用 例如 表名虽含“流水” 这张表不适合 实时行情 历史逐笔交易");
 
         SkillDefinition role = new SkillDefinition(
@@ -321,8 +301,7 @@ class RoleChatModeHandlerTest {
         ConfigurableChatModelFactory modelFactory = mock(ConfigurableChatModelFactory.class);
         SkillCatalogService skillCatalog = mock(SkillCatalogService.class);
         KnowledgeRuntimePort knowledgeRuntime = mock(KnowledgeRuntimePort.class);
-        RoleChatModeHandler handler = new RoleChatModeHandler(
-            defaultModel, modelFactory, skillCatalog, knowledgeRuntime);
+        RoleChatModeHandler handler = new RoleChatModeHandler(skillCatalog, knowledgeRuntime);
         var coding = stubCoding(handler, "基于内部知识的回答");
         SkillExecutionScopePort scopePort = mock(SkillExecutionScopePort.class);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "skillExecutionScope", scopePort);

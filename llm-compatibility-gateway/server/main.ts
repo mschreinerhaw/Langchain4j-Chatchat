@@ -84,7 +84,9 @@ for (const app of [api, admin]) {
     reply.code(failure.status).send(errorBody(failure));
   });
 }
+const receivedAt = new WeakMap<FastifyRequest, number>();
 api.addHook('onRequest', async (req, reply) => {
+  receivedAt.set(req, Date.now());
   if (['/health', '/ready'].includes(req.routeOptions.url ?? '')) return;
   const token = req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1] ?? '';
   if (token.length <= 8192) {
@@ -178,8 +180,9 @@ api.post('/v1/chat/completions', async (req, reply) => {
   const model = visible(snapshot.config, req).find(item => item.alias === body.model);
   const service = snapshot.config.services.find(item => item.id === model?.service);
   forwardingRequests.add(req);
-  const metrics: JsonObject = { client: identity.id, profile, model: model?.alias, upstreamModel: model?.upstream,
-    upstreamOrigin: service?.origin, stream: body.stream === true, revision: snapshot.version };
+  const metrics: JsonObject & {gatewayAttemptCount: number} = { client: identity.id, profile, model: model?.alias, upstreamModel: model?.upstream,
+    upstreamOrigin: service?.origin, stream: body.stream === true, revision: snapshot.version,
+    gatewayReceivedAt: new Date(receivedAt.get(req) ?? Date.now()).toISOString(), gatewayAttemptCount: 0 };
   const mode = lab ? 'diagnostic' : identity.mode;
   metrics.mode = mode;
   let runtime: ReturnType<typeof runtimeRequest> | undefined;
@@ -201,6 +204,7 @@ api.post('/v1/chat/completions', async (req, reply) => {
         verified: socket instanceof TLSSocket, authenticated: true, profile });
     }
     const invoke = (route: {model: typeof model; service: typeof service}) => {
+      metrics.gatewayAttemptCount += 1;
       metrics.routedModel = route.model.alias;
       metrics.upstreamModel = route.model.upstream;
       metrics.upstreamOrigin = route.service.origin;

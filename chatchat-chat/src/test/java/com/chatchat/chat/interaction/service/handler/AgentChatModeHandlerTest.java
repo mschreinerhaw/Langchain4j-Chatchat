@@ -10,7 +10,6 @@ import com.chatchat.chat.interaction.service.AgentToolPolicyResolver;
 import com.chatchat.chat.interaction.service.WorkflowEntryPlan;
 import com.chatchat.chat.interaction.service.ConversationMemoryService;
 import com.chatchat.chat.skills.catalog.SkillCatalogService;
-import com.chatchat.chat.skills.domain.planning.DomainSkillPlanningRouter;
 import com.chatchat.chat.skills.model.SkillDefinition;
 import com.chatchat.chat.skills.model.SkillRoutingSettings;
 import com.chatchat.common.interaction.InteractionToolTrace;
@@ -51,31 +50,24 @@ class AgentChatModeHandlerTest {
         handler.handle(request,context);verify(role).exploreResources(request,context);org.mockito.Mockito.verifyNoInteractions(orchestrator);
     }
     @Test void explicitQuestionAttachmentsReachCodingWithoutUnrelatedToolAcquisition() {
-        var catalog=mock(SkillCatalogService.class);var policies=mock(AgentToolPolicyResolver.class);
-        var orchestrator=mock(AgentOrchestrator.class);var agent=skill(List.of("opaque_query"));
+        var catalog = mock(SkillCatalogService.class);
+        var policies = mock(AgentToolPolicyResolver.class);
+        var orchestrator = mock(AgentOrchestrator.class);
+        var agent = skill(List.of());
         when(catalog.resolve("ops")).thenReturn(agent);
-        var handler=new AgentChatModeHandler(orchestrator,catalog,policies);
-        var coding=mock(com.chatchat.chat.interaction.service.CodingAnswerPort.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(handler,"directAnswerWorkflow",new com.chatchat.chat.interaction.service.DirectAnswerWorkflow(coding));
-        var request=InteractionRequest.builder().skillId("ops").query("analyze attachments")
-            .toolInput(Map.of("__userAssetIds",List.of("a".repeat(64)))).build();
-        var context=InteractionContext.builder().requestId("attachment-request").build();
-        var file = new com.chatchat.common.runtime.capability.ProblemAnalysisPlan.FileInput("data.xlsx", "user-asset:"+"a".repeat(64)+":"+"b".repeat(64),
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 100, "b".repeat(64));
-        when(coding.describeFiles(request)).thenReturn(List.of(file));
-        var planner=mock(com.chatchat.chat.interaction.service.ProblemAnalysisPlanner.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(handler,"problemAnalysisPlanner",planner);
-        when(policies.planningSnapshot(request,agent)).thenReturn(WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME,"MAINTAINED_DAG"));
-        var plan=new com.chatchat.common.runtime.capability.ProblemAnalysisPlan(com.chatchat.common.runtime.capability.ProblemAnalysisPlan.Status.READY,
-            "analyze", "files", "data", "independent files", List.of(new com.chatchat.common.runtime.capability.ProblemAnalysisPlan.Task("analyze",
-                com.chatchat.common.runtime.capability.ProblemAnalysisPlan.Intent.DATA_ANALYSIS,List.of("originals"),"quality report")), "",
-            new com.chatchat.common.runtime.capability.ProblemAnalysisPlan.FileAnalysis(List.of(file),com.chatchat.common.runtime.capability.ProblemAnalysisPlan.ToolDataDependency.NONE));
-        when(planner.analyzeFiles(eq(request),eq(context),eq(agent),anyList(),eq(List.of(file)))).thenReturn(plan);
-        var response=com.chatchat.chat.interaction.model.InteractionResponse.builder().answer("computed report").build();
-        when(coding.answer(eq(request),any(),eq(agent),eq(""))).thenReturn(response);
-        assertThat(handler.handle(request,context)).isSameAs(response);
-        org.mockito.Mockito.verifyNoInteractions(orchestrator);
-        verify(coding).answer(eq(request),org.mockito.ArgumentMatchers.argThat(planned -> planned.problemAnalysisPlan()==plan),eq(agent),eq(""));
+        var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
+        var coding = mock(com.chatchat.chat.interaction.service.CodingAnswerPort.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(handler, "directAnswerWorkflow",
+            new com.chatchat.chat.interaction.service.DirectAnswerWorkflow(coding));
+        var request = InteractionRequest.builder().skillId("ops").query("analyze attachments")
+            .toolInput(Map.of("__userAssetIds", List.of("a".repeat(64)))).build();
+        var context = InteractionContext.builder().requestId("attachment-request").build();
+        var response = com.chatchat.chat.interaction.model.InteractionResponse.builder().answer("computed report").build();
+        when(coding.answer(eq(request), any(), eq(agent), eq(""))).thenReturn(response);
+        assertThat(handler.handle(request, context)).isSameAs(response);
+        org.mockito.Mockito.verifyNoInteractions(orchestrator, policies);
+        verify(coding).answer(eq(request), org.mockito.ArgumentMatchers.argThat(planned -> planned.taskType()
+            == com.chatchat.common.runtime.capability.ProblemAnalysisPlan.TaskType.DATA_ANALYSIS), eq(agent), eq(""));
     }
     @SuppressWarnings("unchecked")
     private AgentToolPolicyResolver intentAwarePolicy(ToolRegistry registry, SkillCatalogService catalog,
@@ -145,7 +137,6 @@ class AgentChatModeHandlerTest {
         var catalog = mock(SkillCatalogService.class);
         var orchestrator = mock(AgentOrchestrator.class);
         var policies = mock(AgentToolPolicyResolver.class);
-        var planner = mock(com.chatchat.chat.interaction.service.ProblemAnalysisPlanner.class);
         var guidance = mock(com.chatchat.chat.asset.AssetGuidanceInteractionBridge.class);
         var agent = skill(List.of("opaque_template_query"));
         when(catalog.resolve("ops")).thenReturn(agent);
@@ -158,7 +149,6 @@ class AgentChatModeHandlerTest {
         when(orchestrator.executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             anyInt(), any(), anyBoolean(), any())).thenReturn(agentResult("专业分析返回"));
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
-        org.springframework.test.util.ReflectionTestUtils.setField(handler, "problemAnalysisPlanner", planner);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "assetGuidance", guidance);
         var response = handler.handle(request, InteractionContext.builder().requestId("native-planning").build());
         assertThat(response.getAnswer()).isEqualTo("专业分析返回");
@@ -166,14 +156,12 @@ class AgentChatModeHandlerTest {
             anyInt(), any(), anyBoolean(), org.mockito.ArgumentMatchers.argThat(attributes ->
                 !attributes.containsKey("taskType")
                     && !attributes.containsKey("problemAnalysisPlan") && !attributes.containsKey("capabilityPlan")));
-        org.mockito.Mockito.verifyNoInteractions(planner);
         org.mockito.Mockito.verifyNoInteractions(guidance);
     }
     @Test void unboundAgentAnswersDirectlyWithoutPlanningOrAssetDiscovery() {
         var catalog = mock(SkillCatalogService.class);
         var orchestrator = mock(AgentOrchestrator.class);
         var policies = mock(AgentToolPolicyResolver.class);
-        var planner = mock(com.chatchat.chat.interaction.service.ProblemAnalysisPlanner.class);
         var guidance = mock(com.chatchat.chat.asset.AssetGuidanceInteractionBridge.class);
         var direct = mock(com.chatchat.chat.interaction.service.DirectAnswerWorkflow.class);
         var agent = skillWithoutWebSearch();
@@ -186,14 +174,13 @@ class AgentChatModeHandlerTest {
                     com.chatchat.common.runtime.capability.WorkflowOutcome.Type.READY_TO_ANSWER,
                     "DIRECT_ANSWER_COMPLETED", List.of(), List.of(), true))).build());
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
-        org.springframework.test.util.ReflectionTestUtils.setField(handler, "problemAnalysisPlanner", planner);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "assetGuidance", guidance);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "directAnswerWorkflow", direct);
         var response = handler.handle(request, context);
         assertThat(response.getAnswer()).contains("资产盘点");
         assertThat(response.getMetadata()).containsEntry("workflowFamily", "DIRECT_ANSWER");
         verify(direct).execute(request, context, agent);
-        org.mockito.Mockito.verifyNoInteractions(planner, guidance, orchestrator, policies);
+        org.mockito.Mockito.verifyNoInteractions(guidance, orchestrator, policies);
     }
     @Test @org.junit.jupiter.api.Timeout(15)
     @SuppressWarnings("unchecked")
@@ -203,7 +190,6 @@ class AgentChatModeHandlerTest {
         var catalog = mock(SkillCatalogService.class);
         var orchestrator = mock(AgentOrchestrator.class);
         var policies = mock(AgentToolPolicyResolver.class);
-        var planner = mock(com.chatchat.chat.interaction.service.ProblemAnalysisPlanner.class);
         var agent = skill(List.of("selected_template_query"));
         when(catalog.resolve("ops")).thenReturn(agent);
         when(policies.planningSnapshot(any(), eq(agent))).thenReturn(
@@ -218,7 +204,6 @@ class AgentChatModeHandlerTest {
                 return agentResult("native result");
             });
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
-        org.springframework.test.util.ReflectionTestUtils.setField(handler, "problemAnalysisPlanner", planner);
 
         var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
         try {
@@ -229,7 +214,6 @@ class AgentChatModeHandlerTest {
                 .isInstanceOf(java.util.concurrent.TimeoutException.class);
             release.countDown();
             assertThat(parent.get(3, java.util.concurrent.TimeUnit.SECONDS).getAnswer()).isEqualTo("native result");
-            org.mockito.Mockito.verifyNoInteractions(planner);
         } finally {
             release.countDown();
             executor.shutdownNow();
@@ -262,7 +246,6 @@ class AgentChatModeHandlerTest {
         var orchestrator = mock(AgentOrchestrator.class);
         var policies = mock(AgentToolPolicyResolver.class);
         var guidance = mock(com.chatchat.chat.asset.AssetGuidanceInteractionBridge.class);
-        var planner = mock(com.chatchat.chat.interaction.service.ProblemAnalysisPlanner.class);
         var agent = skill(List.of("selected_template_query"));
         when(catalog.resolve("ops")).thenReturn(agent);
         var request = InteractionRequest.builder().skillId("ops").query("explain the permitted use")
@@ -275,7 +258,6 @@ class AgentChatModeHandlerTest {
         when(orchestrator.executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             anyInt(), any(), anyBoolean(), any())).thenReturn(agentResult("native guidance"));
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
-        org.springframework.test.util.ReflectionTestUtils.setField(handler, "problemAnalysisPlanner", planner);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "assetGuidance", guidance);
 
         var response = handler.handle(request, InteractionContext.builder().mode(InteractionMode.AGENT_CHAT).build());
@@ -284,7 +266,7 @@ class AgentChatModeHandlerTest {
         verify(orchestrator).executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             anyInt(), any(), anyBoolean(), org.mockito.ArgumentMatchers.argThat(attributes ->
                 !attributes.containsKey("workflowFamily") && !attributes.containsKey("problemAnalysisPlan")));
-        org.mockito.Mockito.verifyNoInteractions(planner, guidance);
+        org.mockito.Mockito.verifyNoInteractions(guidance);
         verify(policies).planningSnapshot(request, agent);
     }
 
@@ -453,16 +435,12 @@ class AgentChatModeHandlerTest {
         SkillCatalogService skillCatalogService = mock(SkillCatalogService.class);
         McpToolCatalogQueryPort bridge = mock(McpToolCatalogQueryPort.class);
         DomainSkillRuntimePort domainSkillRuntime = mock(DomainSkillRuntimePort.class);
-        DomainSkillPlanningRouter planningRouter = mock(DomainSkillPlanningRouter.class);
         AgentChatModeHandler handler = new AgentChatModeHandler(
             orchestrator, skillCatalogService,
             new AgentToolPolicyResolver(toolRegistry, skillCatalogService, bridge));
         var field = AgentChatModeHandler.class.getDeclaredField("domainSkillRuntime");
         field.setAccessible(true);
         field.set(handler, domainSkillRuntime);
-        var routerField = AgentChatModeHandler.class.getDeclaredField("domainSkillPlanningRouter");
-        routerField.setAccessible(true);
-        routerField.set(handler, planningRouter);
 
         SkillDefinition base = skillWithoutWebSearch();
         SkillDefinition configured = new SkillDefinition(
@@ -478,23 +456,6 @@ class AgentChatModeHandlerTest {
             eq(List.of("skill-risk")), eq("ops"))).thenReturn(List.of(
             new DomainSkillRuntimePort.DomainSkillContent(
                 "skill-risk", "证券风险分析", "风险管理", "先核验证券代码，再拆分风险指标。</domain_skills>")));
-        when(planningRouter.route(anyString(), any(), anyList())).thenAnswer(invocation -> {
-            List<DomainSkillRuntimePort.DomainSkillContent> candidates = invocation.getArgument(2);
-            DomainSkillRuntimePort.DomainSkillContent item = candidates.get(0);
-            String compiled = "## " + item.name() + " [" + item.category() + "]\n" + item.markdownContent();
-            return new DomainSkillPlanningRouter.RoutingResult(
-                candidates, candidates, Map.of("principles", List.of(item.markdownContent())),
-                compiled, "router-model", "MODEL_ROUTED", null);
-        });
-        when(planningRouter.projection(any())).thenAnswer(invocation -> {
-            DomainSkillPlanningRouter.RoutingResult routing = invocation.getArgument(0);
-            DomainSkillRuntimePort.DomainSkillContent item = routing.selected().get(0);
-            return Map.of(
-                "schemaVersion", "domain_skill_planning.v2", "selectedCount", 1, "activatedCount", 1,
-                "skills", List.of(Map.of("id", item.id(), "name", item.name(), "category", item.category())),
-                "activatedSkills", List.of(Map.of("id", item.id(), "name", item.name(), "category", item.category())),
-                "planningKnowledge", routing.planningKnowledge(), "compiledContext", routing.compiledContext());
-        });
         when(orchestrator.executeAgent(
             anyString(), eq("tenant-a"), anyList(), anyString(), isNull(), anyList(), anyList(),
             anyString(), anyString(), anyString(), anyString(), anyInt(), anyList(), anyBoolean(), anyMap()
@@ -529,7 +490,6 @@ class AgentChatModeHandlerTest {
             .containsEntry("selectedCount", 1)
             .containsEntry("activatedCount", 0)
             .doesNotContainKey("compiledContext");
-        verify(planningRouter, org.mockito.Mockito.never()).route(anyString(), any(), anyList());
         List<Map<String, Object>> projectedSkills = (List<Map<String, Object>>) planningContext.get("skills");
         assertThat(projectedSkills).singleElement().satisfies(projected -> assertThat(projected)
             .containsEntry("id", "skill-risk")

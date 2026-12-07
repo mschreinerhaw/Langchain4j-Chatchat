@@ -1,0 +1,5 @@
+Extend this existing Node.js service. Start by inspecting the repository and its existing tests.
+
+Keep the behavior of `completionEvaluation(tasks)` in `src/completion-evaluation.js` unchanged. Add `completionEvaluationByProfile(tasks)` to the same module. It returns `{ overall, profiles }`, where `overall` equals the existing evaluator's result for the full cohort. The `profiles` array contains `{ profile, evaluation }` entries sorted by profile name. Use the existing evaluation rules in each profile. Group records with no profile under `unassigned`. Reject duplicate task IDs even if they belong to different profiles. Preserve unknown token usage as unknown.
+
+Add `node scripts/evaluate-completions.mjs [file]`. It reads UTF-8 NDJSON from the given file or, when no path is supplied, from stdin. Write the grouped evaluation as JSON to stdout. Malformed JSON and duplicate task IDs must produce a diagnostic on stderr and a nonzero exit code. Preserve the existing module and command interfaces. Add and run relevant Node.js tests.

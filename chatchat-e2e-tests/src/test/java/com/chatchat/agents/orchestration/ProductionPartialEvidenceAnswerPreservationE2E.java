@@ -1,7 +1,6 @@
 package com.chatchat.agents.orchestration;
 
 import com.chatchat.agents.orchestration.answer.AgentAnswerFinalizer;
-import com.chatchat.agents.orchestration.planning.validation.AgentRuntimeGuard;
 
 import com.chatchat.common.interaction.InteractionToolTrace;
 import org.junit.jupiter.api.Test;
@@ -18,10 +17,7 @@ class ProductionPartialEvidenceAnswerPreservationE2E {
 
     @Test
     void mixedEvidencePreservesAnalysisAndExposesCoverageBoundary() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            null,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace usableNews = InteractionToolTrace.builder()
             .toolName("mcp_runtime_news_web_search")
             .success(true)
@@ -58,10 +54,7 @@ class ProductionPartialEvidenceAnswerPreservationE2E {
 
     @Test
     void successfulHistoricalMapTraceCannotEraseEvidenceSufficientAnalysis() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            null,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         String marker = "MARKET_ANALYSIS_" + UUID.randomUUID();
         InteractionToolTrace usableSearch = InteractionToolTrace.builder()
             .toolName("runtime_search_" + UUID.randomUUID())

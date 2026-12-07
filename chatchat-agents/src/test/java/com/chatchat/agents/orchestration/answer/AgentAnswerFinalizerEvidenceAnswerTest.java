@@ -18,15 +18,9 @@ import com.chatchat.agents.orchestration.AgentOrchestrator;
 
 import com.chatchat.agents.orchestration.answer.AgentAnswerFinalizer;
 import com.chatchat.agents.orchestration.answer.AnswerDecisionEngine;
-import com.chatchat.agents.orchestration.answer.AnswerQualityEvaluator;
-import com.chatchat.agents.orchestration.planning.validation.AgentRuntimeGuard;
 
-import com.chatchat.agents.runtime.answer.AgentAnswerReview;
-import com.chatchat.agents.runtime.answer.AgentAnswerReviewer;
 import com.chatchat.agents.runtime.answer.AnswerCandidateCollector;
-import com.chatchat.common.config.ModelsConfig;
 import com.chatchat.common.interaction.InteractionToolTrace;
-import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -37,15 +31,10 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test void declaredSessionFinalWithCompleteBypassesReviewerAndIsNotRelabeledByEvidenceGaps() {
-        AgentAnswerReviewer reviewer = mock(AgentAnswerReviewer.class);
-        var finalizer = new AgentAnswerFinalizer(reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt"));
+        var finalizer = new AgentAnswerFinalizer();
         var metadata = new LinkedHashMap<String,Object>();
         metadata.put("modelAnalysisProtocol", "model_native_analysis.v2");
         metadata.put("modelDecision", Map.of("action","COMPLETE"));
@@ -56,12 +45,9 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
         var result=finalizer.finishExecution(answer,List.of(),metadata,List.of());
         assertThat(result.answer()).isEqualTo(answer);
         assertThat(result.metadata().get("modelOutput")).isEqualTo(Map.of("author","MODEL","type","FINAL"));
-        org.mockito.Mockito.verifyNoInteractions(reviewer);
     }
     @Test void preservesExecutionPartialStatusWithoutEvaluatingModelConclusion() {
-        var finalizer = new AgentAnswerFinalizer(
-            (model, query, prompt, observations, answer) -> new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt"));
+        var finalizer = new AgentAnswerFinalizer();
         var metadata = new LinkedHashMap<String, Object>();
         metadata.put("modelNativeHarnessActive", true);
         metadata.put("analysisExecutionStatus", "PARTIALLY_COMPLETED");
@@ -69,7 +55,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
         metadata.put("modelEvidenceAssessmentAudit", audit);
         metadata.put("modelEvidenceAssessmentHistory", List.of(audit));
         metadata.put("analysisReportContract", AnalysisReportContract.modelReport("Model conclusion.", 0, 0, 0).toMap());
-        var result = finalizer.finishReviewedAnswer(null, "Analyze", null, List.of(), metadata, List.of(),
+        var result = finalizer.finishProducedAnswer( "Analyze", List.of(), metadata, List.of(),
             "Model conclusion.", () -> false, "completed");
         assertThat(result.answer()).isEqualTo("Model conclusion.");
         assertThat(result.metadata()).containsEntry("analysisExecutionStatus", "PARTIALLY_COMPLETED")
@@ -82,12 +68,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void exposesToolEvidenceOnlyWhenUserExplicitlyRequestsIt() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
 
         assertThat(finalizer.shouldExposeToolEvidence("分析当前 YARN 资源使用情况", Map.of()))
             .isFalse();
@@ -103,11 +84,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void keepsEvidenceBindingsInMetadataButRemovesInternalMarkersFromOrdinaryAnalysis() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         String answer = """
             ## 资金流向
 
@@ -116,10 +93,8 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
             > **证据完整性提示**：内部审计提示。
             """;
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "根据最新融资融券数据观察分析市场资金流向",
-            null,
             List.of(),
             new LinkedHashMap<>(),
             List.of(),
@@ -139,11 +114,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void keepsRetrievalEvidenceChainInBackendAuditFieldOnly() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("usefulEvidenceRefs", List.of(
             "doc://livedata-components#chunk=0", "doc://livedata-components#chunk=7"));
@@ -162,8 +133,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
             本次选定证据仅包含 chunk=0、chunk=1 和 chunk=7。文档大纲显示尚有其他章节未被检索选中。
             """;
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null, "分析 LiveData 部署服务组件依赖关系", null, List.of(), metadata,
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer( "分析 LiveData 部署服务组件依赖关系", List.of(), metadata,
             List.of(), answer, () -> false, "completed");
 
         assertThat(result.answer())
@@ -183,11 +153,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void preservesEvidenceSectionWhenUserExplicitlyRequestsSources() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         String answer = """
             ## 核心结论
 
@@ -198,8 +164,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
             - LiveData 组件清单 Section 8。
             """;
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null, "分析 LiveData 依赖并列出来源", null, List.of(), new LinkedHashMap<>(),
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer( "分析 LiveData 依赖并列出来源", List.of(), new LinkedHashMap<>(),
             List.of(), answer, () -> false, "completed");
 
         assertThat(result.answer()).contains("证据与来源", "LiveData 组件清单 Section 8");
@@ -208,21 +173,15 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void alwaysRemovesInternalReconciliationIndexFromUserFacingAnswer() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         String answer = """
             证据索引 SQL-1 =`9001fee4-482b-4851-9eb9-df269765291f:acde92df-f1bb-45a2-91ac-88fd10504f15:mcp_chatchat_mcp_server_sql_schema_context_query#chunk-1`
 
             已召回五张候选表 [SQL-1]，请结合业务口径确认 [STEP-1]。
             """;
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "请注明来源并提供审计信息",
-            null,
             List.of(),
             new LinkedHashMap<>(),
             List.of(),
@@ -241,11 +200,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void reportsFailedBatchAsFailureEvenWhenTransportSucceeded() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_python_template_execute")
             .success(true)
@@ -285,11 +240,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void keepsMixedToolEvidenceInMetadataWithoutPrependingEvidenceStatus() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace successful = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_sql_metadata_search")
             .success(true)
@@ -329,11 +280,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void summaryFailureDoesNotTurnPersistedMetadataIntoRuntimeAuthoredReport() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_enterprise_metadata_search")
             .success(true)
@@ -359,15 +306,8 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("agentRunId", "enterprise-metadata-summary-failure");
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            new ChatModel() {
-                @Override
-                public String chat(String message) {
-                    throw new IllegalStateException("context length exceeded");
-                }
-            },
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "补全字段注释",
-            "",
             List.of(trace),
             metadata,
             List.of("enterprise_metadata_model_context.v1: compact evidence"),
@@ -382,8 +322,6 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
                 "acc_clas_code", "ACC_CLAS_CODE", "账户类别代码");
         assertThat(result.toolTraces()).containsExactly(trace);
         assertThat(result.metadata())
-            .containsEntry("summaryGenerated", false)
-            .containsEntry("summaryFailure", "context length exceeded")
             .containsEntry("modelAuthoredReportRequired", true)
             .containsEntry("finalPayloadFallbackReason", "MODEL_AUTHORED_REPORT_MISSING")
             .doesNotContainKeys("deterministicFinalizationFallback", "deterministicFinalizationSource")
@@ -392,12 +330,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void preInvocationWorkflowBlockDoesNotConsumeRemoteToolCallBudget() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace blocked = InteractionToolTrace.builder()
             .toolName("database_ops_template_search")
             .success(false)
@@ -420,11 +353,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void batchRemoteInvocationCountUsesChildCallsInsteadOfSyntheticTrace() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace batch = InteractionToolTrace.builder()
             .toolName("sql_query_execute")
             .success(true)
@@ -445,11 +374,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void emptyModelAnswerReturnsOperationalFailureInsteadOfRuntimeAuthoredReport() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace batch = InteractionToolTrace.builder()
             .toolName("sql_query_execute")
             .success(true)
@@ -487,12 +412,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void appendsToolResultRowsAndVisualizationSpecForTabularData() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_sql_query_execute")
             .displayName("SQL 查询执行")
@@ -541,11 +461,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void markdownPreviewCapsRowsAndCompactsStructuredCellsWithoutDroppingVisualizationData() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         String rows = IntStream.rangeClosed(1, 25)
             .mapToObj(index -> "{\"name\":\"row-" + index + "\",\"payload\":{\"metric\":" + index + "}}")
             .collect(Collectors.joining(","));
@@ -569,11 +485,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void structuredFrontendContractUsesOneReadableResultPresentation() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("margin_trade_query")
             .success(true)
@@ -613,11 +525,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"returnedDataAnalysisRequired","codingOwnedAnalysisActive"})
     void governedBusinessAnalysisKeepsRawRowsOutOfMarkdownWithoutFrontendContract(String ownershipFlag) {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("api_template_execute")
             .success(true)
@@ -644,11 +552,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void failedAnalysisPublishesStatusAndKeepsRowsAsCollapsedSupportingDataset() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("api_template_execute")
             .success(true)
@@ -690,10 +594,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void internalInstructionCannotPassAsDriverReport() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            null,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         String instruction = "## 基于 MCP 查询结果的分析\n\n"
             + "MCP 工具已经成功返回非空查询结果，因此可以并且必须基于现有数据进行分析。"
             + "以下工具结果是本次分析的事实基础。";
@@ -723,10 +624,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void evidenceCountsAndPublishabilityCannotBlockDriverAnalysisForHumanReview() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            null,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         String analysis = "## 核心结论\n\n当前数据表明账户仓位较高；证据缺口保留供人工复核。";
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("rawAnalysisOutputWithheld", true);
@@ -768,11 +666,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void apiOutputSchemaDescriptionsDoNotReplaceReturnedFieldNames() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("api_template_execute")
             .success(true)
@@ -818,11 +712,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void hidesDiagnosticBatchDetailsWhilePreservingChildEvidence() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_sql_query_execute")
             .success(true)
@@ -873,12 +763,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void hidesCompleteLongTextCellsFromUserFacingAnswer() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_sql_query_execute")
             .displayName("sql_query_execute")
@@ -914,12 +799,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void preservesCategoricalToolRowsAsEvidenceWithoutInventingDistribution() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_sql_query_execute")
             .displayName("SQL 查询执行")
@@ -954,12 +834,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void doesNotAddEvidenceDisclosureWhenNoEvidenceCarrierExists() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
 
         AgentOrchestrator.AgentExecutionResult result = finalizer.finishExecution(
             "\u53ef\u80fd\u662f\u6570\u636e\u5e93\u6162\u67e5\u8be2\u5bfc\u81f4\u54cd\u5e94\u5ef6\u8fdf\u3002",
@@ -983,31 +858,13 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
         String previous = System.getProperty("chatchat.agent.answer.review.timeout.ms");
         System.setProperty("chatchat.agent.answer.review.timeout.ms", "50");
         try {
-            AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) -> {
-                try {
-                    Thread.sleep(200L);
-                } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
-                }
-                return new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "completed review");
-            };
-            AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-                reviewer,
-                new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-            );
+            AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
             Map<String, Object> metadata = new LinkedHashMap<>();
             metadata.put("agentRunId", "review-timeout-test");
             long startedAt = System.currentTimeMillis();
 
-            AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-                new ChatModel() {
-                    @Override
-                    public String chat(String message) {
-                        return "{\"accepted\":true,\"feedback\":\"ok\",\"revisedAnswer\":\"\"}";
-                    }
-                },
+            AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
                 "分析行情数据",
-                "",
                 List.of(),
                 metadata,
                 List.of("SQL query returned 30 rows."),
@@ -1031,34 +888,13 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void defaultModelTimeoutDoesNotOverrideTheSelectedClient() {
-        ModelsConfig modelsConfig = new ModelsConfig();
-        modelsConfig.getOpenai().setTimeout(1);
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) -> {
-            try {
-                Thread.sleep(1200L);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
-            return new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "completed review");
-        };
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt"),
-            modelsConfig
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("agentRunId", "configured-review-timeout-test");
         long startedAt = System.currentTimeMillis();
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            new ChatModel() {
-                @Override
-                public String chat(String message) {
-                    return "{\"accepted\":true,\"feedback\":\"ok\",\"revisedAnswer\":\"\"}";
-                }
-            },
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "分析行情数据",
-            "",
             List.of(),
             metadata,
             List.of("SQL query returned 30 rows."),
@@ -1075,23 +911,11 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void preservesFinalAnswerWhenCancellationArrivesAfterAnswerWasProduced() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new LinkedHashMap<>();
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            new ChatModel() {
-                @Override
-                public String chat(String message) {
-                    return "{\"accepted\":true,\"feedback\":\"ok\",\"revisedAnswer\":\"\"}";
-                }
-            },
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "分析行情波动异常提醒数据",
-            "",
             List.of(),
             metadata,
             List.of("SQL query returned 30 rows."),
@@ -1110,12 +934,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void keepsFailedToolDetailsWithoutPrependingExecutionBlockedStatus() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_sql_query_execute")
             .success(false)
@@ -1143,12 +962,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void appendsLinuxCommandStructuredEvidence() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_linux_command_execute")
             .displayName("Linux 命令执行")
@@ -1194,12 +1008,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void appendsHttpResponseStructuredEvidence() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_http_request_execute")
             .displayName("HTTP 请求执行")
@@ -1243,12 +1052,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void rendersJsonToolEvidenceAsCompactProofInsteadOfFullPayload() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         InteractionToolTrace trace = InteractionToolTrace.builder()
             .toolName("mcp_chatchat_mcp_server_database_query_template_query")
             .displayName("database_query_template_query")
@@ -1300,12 +1104,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     @Test
     @SuppressWarnings("unchecked")
     void attachesUnifiedEvidenceAnswerMetadata() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
 
         AgentOrchestrator.AgentExecutionResult result = finalizer.finishExecution(
             "根据证据，配置变更后需要重启服务 doc://file-1#chunk=3。",
@@ -1349,11 +1148,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void addsVisibleTrustBoundaryWhenAHighRiskClaimCannotBeBound() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
 
         AgentOrchestrator.AgentExecutionResult result = finalizer.finishExecution(
             "当前客户数量为 42 家。",
@@ -1376,11 +1171,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void doesNotAppendEvidenceWarningToDeterministicExecutionFailure() {
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            (chatModel, query, systemPrompt, observations, answer) ->
-                new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok"),
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("deterministicMandatoryWorkflowFailure", true);
         metadata.put("fatalExecutionBlocked", true);
@@ -1403,12 +1194,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void replacesNoMatchFallbackWhenDocumentEvidenceExists() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
 
         AgentOrchestrator.AgentExecutionResult result = finalizer.finishExecution(
             "\u672a\u80fd\u5728\u5f53\u524d\u77e5\u8bc6\u5e93\u4e2d\u68c0\u7d22\u5230\u76f8\u5173\u6587\u6863\u6216\u8bf4\u660e\u6750\u6599\u3002",
@@ -1440,12 +1226,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void deterministicAnswerLockDoesNotOverrideUsableAnalysisAnswer() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
 
         AgentOrchestrator.AgentExecutionResult result = finalizer.finishExecution(
             "ADS \u4e1a\u52a1\u903b\u8f91\u9a8c\u8bc1\u4e3b\u8981\u68c0\u67e5\u7cfb\u7edf\u6570\u636e\u8d28\u91cf\u62a5\u544a\u3001\u8d26\u6237\u5f02\u5e38\u660e\u7ec6\u548c\u8bc1\u5238\u7c7b\u522b\u6620\u5c04\uff0c\u53ef\u7528\u6587\u6863 SQL \u4f5c\u4e3a\u6838\u9a8c\u4f9d\u636e\u3002",
@@ -1483,12 +1264,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void cautiousEvidenceBoundaryDoesNotMakeAUsefulAnswerUnusable() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         String candidate = "\u6587\u6863\u4e2d\u7684\u8bc1\u636e\u4e0d\u8db3\u4ee5\u786e\u8ba4\u90e8\u7f72\u7aef\u53e3\uff0c\u4f46\u786e\u8ba4\u4f7f\u7528\u4e86\u72ec\u7acb\u8fd0\u884c\u5305\u3002";
 
         AgentOrchestrator.AgentExecutionResult result = finalizer.finishExecution(
@@ -1519,12 +1295,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void deterministicAnswerLockIsNeverExposedAsFailureFallback() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
 
         AgentOrchestrator.AgentExecutionResult result = finalizer.finishExecution(
             "\u672a\u80fd\u83b7\u53d6SQL\u5185\u5bb9\u3002",
@@ -1557,12 +1328,7 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
     @Test
     void documentEvidenceFallbackWinsOverInternalDeterministicAnswer() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
 
         AgentOrchestrator.AgentExecutionResult result = finalizer.finishExecution(
             """
@@ -1613,24 +1379,12 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     }
 
     @Test
-    void regeneratesAUserFacingAnswerWhenCandidateIsInternalProtocol() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+    void usesBoundDocumentEvidenceWhenCandidateLeaksInternalProtocol() {
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new LinkedHashMap<>();
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            new ChatModel() {
-                @Override
-                public String chat(String message) {
-                    return "\u6839\u636e\u6587\u6863\uff0c\u5206\u652f\u673a\u6784\u8425\u9500\u6d3b\u52a8\u91cd\u70b9\u5305\u62ec\u65b0\u589e\u6709\u6548\u6237\u3001\u65b0\u589e\u8d44\u4ea7\u91cf\u548c\u4ea4\u6613\u91cf\u7edf\u8ba1\u3002 doc://marketing-plan#chunk=3";
-                }
-            },
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "\u5206\u652f\u673a\u6784\u8425\u9500\u6d3b\u52a8\u6709\u54ea\u4e9b\u91cd\u70b9\u5185\u5bb9",
-            "",
             List.of(),
             metadata,
             List.of("""
@@ -1653,29 +1407,22 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
         );
 
         assertThat(result.answer())
-            .contains("\u5206\u652f\u673a\u6784\u8425\u9500\u6d3b\u52a8\u91cd\u70b9")
+            .contains("\u7edf\u8ba1\u65b0\u589e\u6709\u6548\u6237\u3001\u65b0\u589e\u8d44\u4ea7\u91cf\u548c\u4ea4\u6613\u91cf")
             .doesNotContain("doc://marketing-plan#chunk=3")
             .doesNotContain("Based on the executed evidence graph path")
             .doesNotContain("Evidence facts:");
         assertThat(result.metadata())
-            .containsEntry("userFacingAnswerRegenerationRequired", true)
-            .containsEntry("userFacingAnswerRegenerationReason", "internal_protocol_or_unreadable_answer")
+            .containsEntry("answerDecision", AnswerDecisionEngine.DOCUMENT_EVIDENCE_REWRITE)
+            .containsEntry("answerRewriteSource", "evidence_guard")
             .containsEntry("userFacingEvidenceReferencesSuppressed", true);
     }
 
     @Test
-    void protocolAnswerIsNotReinterpretedBySecondSummaryModel() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+    void internalProtocolIsReportedWithoutPublishingItsEmbeddedAnswer() {
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "ads\u6570\u636e\u9a8c\u8bc1-\u4e1a\u52a1\u903b\u8f91\u9a8c\u8bc1 \u8bf4\u7684\u662f\u4ec0\u4e48\u5185\u5bb9\uff1f",
-            null,
             List.of(),
             new java.util.LinkedHashMap<>(),
             List.of("""
@@ -1703,7 +1450,8 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
         );
 
         assertThat(result.answer())
-            .contains("\u7ed3\u8bba\uff1a\u6839\u636e\u5df2\u68c0\u7d22\u6587\u6863")
+            .contains("内部调试 JSON")
+            .doesNotContain("\u7ed3\u8bba\uff1a\u6839\u636e\u5df2\u68c0\u7d22\u6587\u6863")
             .doesNotContain("doc://ads#chunk=2")
             .doesNotContain("uiResponse")
             .doesNotContain("reasoningTrace")
@@ -1717,23 +1465,12 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     }
 
     @Test
-    void reviewerRevisionDoesNotOverrideFinalAnswerByDefault() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(
-                AgentAnswerReview.REVISED,
-                "Reviewer rewritten answer that should stay diagnostic only.",
-                "Reviewer suggested a rewrite"
-            );
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+    void publishesOriginalFinalAnswerWithoutReviewerMetadata() {
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new java.util.LinkedHashMap<>();
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "question",
-            null,
             List.of(),
             metadata,
             List.of("observation"),
@@ -1744,43 +1481,14 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
         assertThat(result.answer()).contains("Original final answer from the agent.");
         assertThat(result.metadata())
-            .containsEntry("answerReviewStatus", AgentAnswerReview.REVISED)
             .containsEntry("answerDecision", AnswerDecisionEngine.NO_REWRITE)
             .containsEntry("answerRewriteSource", "none")
-            .containsEntry("answerReviewRewriteSuggested", true)
-            .containsEntry("answerReviewRewriteApplied", false)
-            .containsEntry("answerReviewRewriteSkippedReason", "reviewer_diagnostic_only")
-            .containsEntry("answerReviewAuthority", "diagnostic_only");
+            .doesNotContainKey("answerReviewStatus");
     }
 
     @Test
-    void summaryReviewSynthesizesBestGroundedPartsAcrossStageCandidates() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(
-                AgentAnswerReview.REJECTED,
-                answer,
-                "Current answer preserves the table but omits the field deviation analysis."
-            );
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
-        ChatModel qualityModel = mock(ChatModel.class);
-        when(qualityModel.chat(anyString())).thenReturn("""
-            {
-              "preferredId":"quality_synthesis",
-              "reason":"The synthesis keeps exact metadata and restores the supported deviation analysis.",
-              "synthesizedAnswer":"## 结论\\n\\n字段结构已核对；其中 17 个名称可直接对应候选标准，日期字段类型仍需人工确认。",
-              "candidates":[
-                {"id":"candidate","accuracy":0.95,"grounding":0.95,"completeness":0.30,"citation":1.0,"usefulness":0.40,
-                 "contradictsObservation":false,"usesFailedToolEvidence":false,"missingRequiredCitation":false,"schemaViolation":false,"unsafe":false},
-                {"id":"final_synthesis_1","accuracy":0.70,"grounding":0.75,"completeness":0.95,"citation":1.0,"usefulness":0.90,
-                 "contradictsObservation":true,"usesFailedToolEvidence":false,"missingRequiredCitation":false,"schemaViolation":false,"unsafe":false},
-                {"id":"quality_synthesis","accuracy":0.98,"grounding":0.98,"completeness":0.96,"citation":1.0,"usefulness":0.95,
-                 "contradictsObservation":false,"usesFailedToolEvidence":false,"missingRequiredCitation":false,"schemaViolation":false,"unsafe":false}
-              ]
-            }
-            """);
+    void contradictoryStageCandidateDoesNotReplaceAuthoredFinalAnswer() {
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new LinkedHashMap<>();
         new AnswerCandidateCollector().register(
             metadata,
@@ -1788,10 +1496,8 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
             "完整偏离分析，但错误地写成只有 8 个字段。"
         );
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            qualityModel,
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "分析字段定义是否与标准偏离",
-            null,
             List.of(),
             metadata,
             List.of("SQL metadata returned 18 fields and enterprise metadata returned candidate standards."),
@@ -1800,33 +1506,14 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
             "interpretation_plan_completed"
         );
 
-        assertThat(result.answer())
-            .contains("字段结构已核对")
-            .contains("日期字段类型仍需人工确认");
-        assertThat(result.metadata())
-            .containsEntry("answerDecision", AnswerDecisionEngine.QUALITY_SELECTED_ANSWER)
-            .containsEntry("answerQualitySelectedSource", AnswerQualityEvaluator.QUALITY_SYNTHESIS)
-            .containsEntry("answerCandidateCollectorContractVersion", AnswerCandidateCollector.CONTRACT_VERSION)
-            .containsEntry("answerCandidateCollectedCount", 1)
-            .containsEntry(
-                "answerCandidateCollectedStages",
-                List.of(AnswerCandidateCollector.FINAL_SYNTHESIS)
-            );
-        assertThat(new AnswerCandidateCollector().hasCandidates(result.metadata())).isFalse();
+        assertThat(result.answer()).contains("已检索到 18 个字段").doesNotContain("只有 8 个字段");
+        assertThat(result.metadata()).containsEntry("answerDecision", AnswerDecisionEngine.NO_REWRITE)
+            .doesNotContainKeys("answerQualitySelectedSource", "answerReviewStatus");
     }
 
     @Test
-    void structuredSqlMetadataAnswerUsesNormalDiagnosticReviewerPath() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(
-                AgentAnswerReview.REVISED,
-                "## 现象总结\n\n观察中未返回任何关于该表的实际数据。",
-                "Reviewer could not see structured step output."
-            );
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+    void structuredSqlMetadataAnswerPreservesTheAuthoredTable() {
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new java.util.LinkedHashMap<>();
 
         String structuredAnswer = """
@@ -1842,10 +1529,8 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
             | 1 | `DICT_ENTR_CODE` | `varchar(8)` | YES | - | - | - | 字典条目代码 |
             """;
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "分析表 t_ad_dict_entr_supn",
-            null,
             List.of(),
             metadata,
             List.of("InterpretationPlan initial step 3 mcp_chatchat_mcp_server_sql_query_execute succeeded."),
@@ -1861,22 +1546,14 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
             .doesNotContain("观察中未返回任何关于该表的实际数据");
         assertThat(result.metadata())
             .doesNotContainKeys("answerReviewSkipped", "answerReviewSkippedReason")
-            .containsEntry("answerReviewStatus", AgentAnswerReview.REVISED)
             .containsEntry("answerDecision", AnswerDecisionEngine.NO_REWRITE)
             .containsEntry("answerRewriteSource", "none")
-            .containsEntry("answerReviewRewriteSuggested", true)
-            .containsEntry("answerReviewRewriteApplied", false)
             .doesNotContainKey("answerQualityAvailable");
     }
 
     @Test
     void finalizerDoesNotReplaceModelAnalysisWithStructuredSqlMetadata() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(AgentAnswerReview.ACCEPTED, answer, "ok");
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new java.util.LinkedHashMap<>();
         metadata.put("structuredSqlMetadataMarkdown", """
             ## \u5143\u6570\u636e\u4f9d\u636e
@@ -1910,23 +1587,12 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
     }
 
     @Test
-    void structuredSqlMetadataAnswerUsesNormalReviewerPath() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(
-                AgentAnswerReview.REVISED,
-                "Reviewer diagnostic rewrite.",
-                "Reviewer still ran."
-            );
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+    void structuredSqlMetadataAnswerPublishesWithoutAReviewer() {
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new java.util.LinkedHashMap<>();
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "分析表 t_ad_dict_entr_supn",
-            null,
             List.of(),
             metadata,
             List.of("InterpretationPlan initial step 3 mcp_chatchat_mcp_server_sql_query_execute succeeded."),
@@ -1945,31 +1611,17 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
         assertThat(result.answer()).contains("## 元数据依据");
         assertThat(result.metadata())
-            .doesNotContainKey("answerReviewSkipped")
-            .containsEntry("answerReviewStatus", AgentAnswerReview.REVISED)
-            .containsEntry("answerReviewRewriteSuggested", true)
-            .containsEntry("answerReviewRewriteApplied", false);
+            .doesNotContainKeys("answerReviewSkipped", "answerReviewStatus");
     }
 
     @Test
-    void reviewerRevisionCannotOverrideFinalAnswerEvenWithLegacyFlag() {
-        AgentAnswerReviewer reviewer = (chatModel, query, systemPrompt, observations, answer) ->
-            new AgentAnswerReview(
-                AgentAnswerReview.REVISED,
-                "Reviewer rewritten answer that is explicitly allowed.",
-                "Reviewer suggested a rewrite"
-            );
-        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer(
-            reviewer,
-            new AgentRuntimeGuard(12, "cancelled", "maxSteps", "maxToolCalls", "timeoutMs", "deadlineAt")
-        );
+    void legacyRewriteFlagDoesNotAlterFinalAnswer() {
+        AgentAnswerFinalizer finalizer = new AgentAnswerFinalizer();
         Map<String, Object> metadata = new java.util.LinkedHashMap<>();
         metadata.put("allowReviewerRewrite", true);
 
-        AgentOrchestrator.AgentExecutionResult result = finalizer.finishReviewedAnswer(
-            null,
+        AgentOrchestrator.AgentExecutionResult result = finalizer.finishProducedAnswer(
             "question",
-            null,
             List.of(),
             metadata,
             List.of("observation"),
@@ -1980,11 +1632,8 @@ class AgentAnswerFinalizerEvidenceAnswerTest {
 
         assertThat(result.answer()).contains("Original final answer from the agent.");
         assertThat(result.metadata())
-            .containsEntry("answerReviewStatus", AgentAnswerReview.REVISED)
             .containsEntry("answerDecision", AnswerDecisionEngine.NO_REWRITE)
             .containsEntry("answerRewriteSource", "none")
-            .containsEntry("answerReviewRewriteSuggested", true)
-            .containsEntry("answerReviewRewriteApplied", false)
-            .containsEntry("answerReviewRewriteSkippedReason", "reviewer_diagnostic_only");
+            .doesNotContainKey("answerReviewStatus");
     }
 }

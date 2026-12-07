@@ -1,4 +1,5 @@
-import { Agent, request } from 'undici';
+import { Agent, buildConnector, request } from 'undici';
+import { performance } from 'node:perf_hooks';
 import { GatewayError, type Service } from '../server/config.js';
 import { upstreamEndpoint } from '../protocol/origin.js';
 
@@ -17,9 +18,18 @@ export const adapters: Record<Service['framework'], Adapter> = {
 };
 
 export function openUpstream(service: Service, operation: 'chat' | 'models', signal: AbortSignal,
-  headers: Record<string, string>, payload?: unknown, timeout = { firstMs: 0, idleMs: 0 }) {
+  headers: Record<string, string>, payload?: unknown, timeout = { firstMs: 0, idleMs: 0 },
+  onConnect?: (durationMs: number, connected: boolean) => void) {
   const url = adapters[service.framework].endpoint(service, operation);
-  const dispatcher = new Agent({ connect: { timeout: service.connectMs, ca: service.ca, rejectUnauthorized: true } });
+  const connect = buildConnector({ timeout: service.connectMs, ca: service.ca, rejectUnauthorized: true });
+  const dispatcher = new Agent({ connect(options, callback) {
+    const started = performance.now();
+    return connect(options, (error, socket) => {
+      onConnect?.(Math.round(performance.now() - started), error == null);
+      if (error) callback(error, null);
+      else callback(null, socket);
+    });
+  } });
   const authorized = { ...headers };
   if (service.apiKey) authorized[service.authHeader] = service.authPrefix + service.apiKey;
   const firstController = new AbortController();

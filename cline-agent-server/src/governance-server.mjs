@@ -1,19 +1,22 @@
 import {resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} from './runtime-model.mjs';
+import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
-import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext} from './native-capability-files.mjs';
+import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,
+ nativeCodingSkillIndex,nativeCodingSkillContext} from './native-capability-files.mjs';
 import http from 'node:http';
 import {Readable} from 'node:stream';
 import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash,randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
-import {compactPlanningReadHistory,isNativeAnalysis,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline} from './task-contract.mjs';
+import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline} from './task-contract.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
 import {Journal} from './journal.mjs';
 import {archiveNativeJournal,sealDelivery} from './seal-delivery.mjs';
 import {workerRuntime} from './worker-executor-policy.mjs';
 import {validateS3Inputs,prepareS3Inputs,verifyStoppedDelivery,uploadS3Delivery,jsonHash} from './s3-task-transport.mjs';
+import {evidenceModelReceipts} from './analysis-evidence-mcp.mjs';
 import {modelReceipt,modelTransportErrorCode,permanentModelFailure} from './model-receipt.mjs';
 import {ModelSettlementOutbox} from './model-settlement-outbox.mjs';
 import {requestModelGateway} from './model-gateway-transport.mjs';
@@ -23,6 +26,8 @@ import {verifyIssuedContract,issuerKey} from './task-issuer.mjs';
 import {matchNativeMcpInvocation,hasMatchingExecutionIntent} from './native-mcp-invocation.mjs';
 import {executionMcpTool,verifyExecutionPhase,executionToolSpecification,matchesExecutionRound} from './execution-phase.mjs';
 import {executionRecords,executionContent} from './command-evidence.mjs';
+import {stageCodingRecovery} from './native-coding-recovery.mjs';
+import {codingDeliveryInventory} from './coding-delivery.mjs';
 import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
 import {frozenValidationInputs,matchesNodeValidation,nextValidationAttempt,nodeArtifactPaths,restoreNodeDraft,snapshotAnalysis,snapshotArtifact,validateSnapshot} from './node-validation.mjs';
 
@@ -63,7 +68,7 @@ const error=(message,status=400)=>Object.assign(Error(message),{status});
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 function save(r,flush=false){
  const dir=join(cfg.stateRoot,'workers',r.workerId),temp=join(dir,'registry.tmp');
- const {s3Busy,approvalBusy,monitorBusy,executionStartBusy,...durable}=r;
+ const {s3Busy,approvalBusy,monitorBusy,executionStartBusy,programValidating,...durable}=r;
  writeFileSync(temp,JSON.stringify(durable),{mode:0o600,flush});
  renameSync(temp,join(dir,'registry.json'));
  if(flush){
@@ -81,6 +86,60 @@ function matchesSubmittedPlan(r,manifest){
  const artifact=manifest.artifacts?.[0];
  return manifest.artifacts?.length===1&&artifact?.path===interpretationPlanArtifact.path
   &&artifact?.type===interpretationPlanArtifact.type&&artifact?.sha256===r.planSubmissionHash;
+}
+
+async function validatePublishedAnalysis(r,native){
+ const binding=r.contract.publishedAnalysisProgram;
+ if(!binding||native.status!=='turn_completed'||r.nodeValidation||r.nodeValidationTerminal||r.programValidating)return;
+ r.programValidating=true;
+ try{
+  const workspace=join(cfg.workerRoot,r.workerId,'workspace');
+  const program=await snapshotArtifact(workspace,binding.path,binding.size);
+  if(program.artifact.sha256!==binding.sha256||program.artifact.size!==binding.size)throw Error('Frozen program changed');
+  const request=JSON.parse(program.bytes.toString('utf8'));
+  const receipt=native.publishedAnalysisReceipt;
+  const snapshot=await snapshotAnalysis(workspace,r.contract.deliveryRules);
+  const result=snapshot.artifacts.find(artifact=>artifact.type==='RESULT')??snapshot.artifacts.find(artifact=>artifact.type==='REPORT');
+  const inputs=await frozenValidationInputs(workspace,r.nodeValidationInputs,r.contract.nodeArtifactContract);
+  const manifest=JSON.parse(Buffer.from(inputs[r.contract.analysisMetadataPath],'base64').toString('utf8'));
+  const sourceByRef=new Map(manifest.datasets.map(item=>[item.datasetReference,item]));
+  if(receipt?.schemaVersion!=='native-analysis-receipt.v1'||receipt.status!=='SUCCEEDED'||receipt.tool!=='analysis.execute'
+     ||!['analysisId','version','sdkVersion','artifactSha256','invocationId'].every(key=>receipt[key]===request[key])
+     ||receipt.inputSnapshotVersion!==r.contract.deliveryBinding.inputSnapshotVersion||receipt.resultSha256!==result?.sha256
+     ||!Array.isArray(receipt.inputs)||receipt.inputs.length!==request.inputs.length||!request.inputs.every((input,index)=>{
+      const actual=receipt.inputs[index], source=sourceByRef.get(input.datasetReference);
+      return source&&actual?.datasetReference===input.datasetReference&&actual.sha256===source.sha256
+       &&actual.rowCount===source.rowCount&&actual.inputStatus===source.inputStatus;
+     }))throw Error('Published calculation receipt differs from frozen inputs or output');
+  const validation=await validateSnapshot(r.contract.nodeArtifactContract,Buffer.alloc(0),
+   {inputs,artifacts:snapshot.artifacts,documents:snapshot.documents});
+  if(!live(r))return;
+  if(!validation.valid){
+   checkpoint(r,{nodeValidationTerminal:'PUBLISHED_PROGRAM_OUTPUT_INVALID'});
+   event(r,'native.node.validation',{status:'FAILED',code:'PUBLISHED_PROGRAM_OUTPUT_INVALID',codes:validation.errors.map(issue=>issue.code)});
+   return;
+  }
+  const turn={sessionId:native.sessionId,nativeSessionId:native.nativeSessionId,epoch:native.epoch,taskId:native.taskId};
+  const nodeValidation={...validation,schemaVersion:'native_node_validation.v1',taskId:r.contract.taskId,
+   sessionId:r.contract.sessionId,nativeSessionId:turn.sessionId,epoch:turn.epoch,
+   inputSnapshotVersion:r.contract.deliveryBinding.inputSnapshotVersion,attempt:1,artifacts:snapshot.artifacts};
+  const execution={schemaVersion:receipt.schemaVersion,status:'SUCCEEDED',tool:'analysis.execute',
+   analysisId:request.analysisId,version:request.version,sdkVersion:request.sdkVersion,artifactSha256:request.artifactSha256,
+   invocationId:request.invocationId,inputSnapshotVersion:receipt.inputSnapshotVersion,resultSha256:result.sha256,
+   inputs:request.inputs.map(input=>{
+    const source=sourceByRef.get(input.datasetReference);
+    return {datasetReference:source.datasetReference,sha256:source.sha256,rowCount:source.rowCount,inputStatus:source.inputStatus};
+   }),durationMs:Number.isSafeInteger(receipt.durationMs)&&receipt.durationMs>=0?receipt.durationMs:null};
+  checkpoint(r,{nodeValidation,planSubmissionTurn:turn,planSubmissionHash:jsonHash(snapshot.artifacts),publishedAnalysisReceipt:execution});
+  event(r,'native.execution.published_analysis',execution);
+  event(r,'native.node.validation',{status:'PASSED',attempt:1,contractVersion:nodeValidation.contractVersion,
+   validatorVersion:nodeValidation.validatorVersion,inventorySha256:jsonHash(snapshot.artifacts)});
+ }catch{
+  if(live(r)){
+   checkpoint(r,{nodeValidationTerminal:'PUBLISHED_PROGRAM_RECEIPT_INVALID'});
+   event(r,'native.node.validation',{status:'FAILED',code:'PUBLISHED_PROGRAM_RECEIPT_INVALID'});
+  }
+ }finally{r.programValidating=false;}
 }
 function recordExecutionRound(r,roundId){
  if(r.execution.roundId===roundId)return;
@@ -106,7 +165,7 @@ function rejectPlanPreview(res,message){
 }
 function event(r,type,detail={}){
  const recorded=audit.append({type,sessionId:r?.contract.sessionId,tenantId:r?.contract.tenantId,workerId:r?.workerId,...detail});
- if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type.startsWith('native.execution.')||['native.node.validation','delivery.sealed','s3.delivery.uploaded'].includes(type)))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
+ if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type.startsWith('native.execution.')||['native.node.validation','delivery.sealed','s3.delivery.uploaded','runtime.phase'].includes(type)))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
   sessionId:r.contract.sessionId,tenantId:r.contract.tenantId,sourceEventId:recorded.eventId,...detail});
 }
 const settlementDir=r=>join(cfg.stateRoot,'workers',r.workerId,'model-settlement');
@@ -124,7 +183,18 @@ const settlements=new ModelSettlementOutbox({
  onPending:(r,requestId)=>event(r,'model.settlement.pending',{requestId})
 });
 const flushSettlements=()=>void settlements.flush().catch(()=>console.error('Native model settlement retry deferred'));
-for(const id of readdirSync(join(cfg.stateRoot,'workers'))){const p=join(cfg.stateRoot,'workers',id,'registry.json');if(existsSync(p)){const r=JSON.parse(readFileSync(p));if(!r.sealProgress&&!['STOPPED','START_FAILED'].includes(r.workerState)){r.workerState='RECOVERABLE';r.taskState='UNKNOWN';r.revoked=true;save(r);event(r,'recovery.required',{reason:'No side-effect replay or operation reconciliation in stage 1'});}records.set(r.contract.sessionId,r);}}
+for(const id of readdirSync(join(cfg.stateRoot,'workers'))){
+ const path=join(cfg.stateRoot,'workers',id,'registry.json');
+ if(!existsSync(path))continue;
+ const r=JSON.parse(readFileSync(path));
+ const validatedProgram=r.contract.publishedAnalysisProgram&&r.nodeValidation?.valid&&r.planSubmissionTurn;
+ if(!validatedProgram&&!r.sealProgress&&!['STOPPED','START_FAILED'].includes(r.workerState)){
+  if(r.contract.codingDeliveryTypes&&r.taskState==='AGENT_TURN_COMPLETED')r.workerTerminationReason='broker-lost-after-completion';
+  r.workerState='RECOVERABLE';r.taskState='UNKNOWN';r.revoked=true;save(r);
+  event(r,'recovery.required',{reason:'No side-effect replay or operation reconciliation in stage 1'});
+ }
+ records.set(r.contract.sessionId,r);
+}
 for(const r of records.values())settlements.restore(r,settlementDir(r));
 setInterval(flushSettlements,1000).unref();
 for(const r of records.values())if(r.workerState==='RECOVERABLE'&&(r.containerId||executor&&r.provisioningAttempted)){try{const info=await inspectWorker(r);if(info.Config.Labels['cline.workerId']!==r.workerId)throw Error('Container ownership mismatch');r.stopProof=await stopWorker(r);save(r);}catch{event(r,'recovery.stop_unconfirmed');}}
@@ -157,10 +227,10 @@ function refreshRevocation(r){
 }
 function workerRequest(r,path,method='GET',value,headers={}){return new Promise((resolve,reject)=>{
  const req=http.request({socketPath:join(bridgeRoot(r),'worker.sock'),path,method,headers:{authorization:'Bearer '+r.apiToken,'content-type':'application/json',...headers}},resolve);
- req.setTimeout(95000,()=>req.destroy(error('Native control timeout',504)));req.on('error',reject);req.end(value===undefined?undefined:JSON.stringify(value));
+ req.setTimeout(path.endsWith('/finish-framework')?175000:95000,()=>req.destroy(error('Native control timeout',504)));req.on('error',reject);req.end(value===undefined?undefined:JSON.stringify(value));
 });}
 async function workerJSON(r,path,method,value,headers){const response=await workerRequest(r,path,method,value,headers);const chunks=[];for await(const b of response)chunks.push(b);const data=JSON.parse(Buffer.concat(chunks));if(response.statusCode>=400)throw error(data.code??'Native request rejected',response.statusCode);return {code:response.statusCode,data};}
-function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.nodeValidation?{nodeValidation:r.nodeValidation}:{}),...(r.nodeValidationTerminal?{nodeValidationTerminal:r.nodeValidationTerminal}:{}),...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,...(r.planCheckpoint?{planCheckpoint:r.planCheckpoint.receipt}:{}),uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false}:{})};}
+function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.nodeValidation?{nodeValidation:r.nodeValidation}:{}),...(r.nodeValidationTerminal?{nodeValidationTerminal:r.nodeValidationTerminal}:{}),...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,...(r.planCheckpoint?{planCheckpoint:r.planCheckpoint.receipt}:{}),uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false,...(isNativeCoding(r.contract)?{codingHistoryRecovery:true,workerTerminationReason:r.workerTerminationReason??null,codingRecovery:r.codingRecovery??null}:{})}:{})};}
 async function operation(r,path,value={}){
  if(!cfg.operations)throw error('Operation authority unavailable',503);
  const response=await fetch(cfg.operations.url+path,{method:'POST',headers:{authorization:'Bearer '+cfg.operations.secret,'content-type':'application/json'},body:JSON.stringify({identity:r.contract,...value})});
@@ -178,7 +248,7 @@ async function stop(r,reason){
     &&(!r.stopProof.neverAllocated||r.stopProof.allocationFenced===true)){
   r.revoked=true;r.taskState='CANCELLED';for(const controller of calls.get(r.workerId)??[])controller.abort();save(r);event(r,'task.revoked',{reason});return;
  }
- if(r.workerState==='STOPPING'||r.workerState==='STOPPED'&&!r.contract.s3)return;r.revoked=true;r.workerState='STOPPING';r.taskState='STOPPING';save(r);event(r,'worker.stopping',{reason});
+ if(r.workerState==='STOPPING'||r.workerState==='STOPPED'&&!r.contract.s3)return;r.revoked=true;r.workerState='STOPPING';r.taskState='STOPPING';r.workerTerminationReason??=reason;save(r);event(r,'worker.stopping',{reason});
  for(const response of streams.get(r.workerId)??[])response.end();for(const controller of calls.get(r.workerId)??[])
   controller.abort(modelAbort(reason==='lease-expired'?'RUNTIME_DEADLINE_EXCEEDED':'RUNTIME_TASK_STOPPED'));
  try{if(r.nativeSessionId)await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/cancel','POST',{});}catch{}
@@ -186,6 +256,8 @@ async function stop(r,reason){
  catch{r.workerState='RECOVERABLE';r.taskState='UNKNOWN';}
  if(cfg.operations){try{await reconcileRemote(r,true);r.taskState=r.remoteStopConfirmed?'CANCELLED_REMOTE_CONFIRMED':'UNKNOWN';}catch{r.remoteStopConfirmed=false;r.taskState='UNKNOWN';}if(!r.remoteStopConfirmed)r.workerState='RECOVERABLE';}
  brokers.get(r.workerId)?.close();save(r);event(r,'worker.stopped',{workerState:r.workerState,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true});
+ if(r.stopProof?.running===false||r.remoteStopConfirmed===true)
+  event(r,'runtime.phase',{phase:'WORKER_STOP_CONFIRMED'});
 }
 async function broker(r,path){
  let validatingNode=false;
@@ -228,7 +300,9 @@ async function broker(r,path){
      try{
       let snapshot;
       const file=nodeArtifactPaths[r.contract.nodeArtifactContract];
-      try{snapshot=file?await snapshotArtifact(workspace,file):await snapshotAnalysis(workspace,r.contract.deliveryRules);}
+      try{
+       snapshot=file?await snapshotArtifact(workspace,file):await snapshotAnalysis(workspace,r.contract.deliveryRules);
+      }
       catch(e){
        if(!['ENOENT','ELOOP','ENOTDIR','INVALID_ARTIFACT_FILE','ARTIFACT_REQUIRED'].includes(e.code))throw e;
        validation={valid:false,contractVersion:r.contract.nodeArtifactContract,validatorVersion:'1.0.0',
@@ -244,7 +318,8 @@ async function broker(r,path){
        validation=await validateSnapshot(r.contract.nodeArtifactContract,snapshot.bytes??Buffer.alloc(0),
         {inputs,artifacts,documents:snapshot.documents});
       }
-     }catch{
+     }catch(e){
+      if(!live(r))return send(res,409,{code:'TASK_LEASE_INACTIVE'});
       checkpoint(r,{nodeValidationTerminal:'NODE_VALIDATOR_FAILED'});
       event(r,'native.node.validation',{status:'PLATFORM_ERROR',code:'NODE_VALIDATOR_FAILED'});
       send(res,503,{code:'NODE_VALIDATOR_FAILED'});void stop(r,'node-validator-failed');return;
@@ -406,6 +481,8 @@ async function broker(r,path){
     if(req.headers['mcp-protocol-version'])headers['mcp-protocol-version']=req.headers['mcp-protocol-version'];
    }else if(['/model/v1/chat/completions','/model/v1/responses'].includes(req.url)&&req.method==='POST'){
     const profile=(r.modelConnection??cfg.modelProfiles[r.contract.modelProfile]);modelProfile=profile;
+    if(r.modelRouteSha256&&observationModelRoute(profile)!==r.modelRouteSha256)
+     throw error('Analysis model route changed after Worker allocation',403);
     try{
      requestBody=await body(req,r.contract.s3&&!r.contract.studioBudget?NATIVE_MODEL_BODY_LIMIT:undefined);
     }catch(e){
@@ -439,7 +516,7 @@ async function broker(r,path){
    try{
     const request=JSON.stringify(requestBody);
     const requestId=modelProfile?randomUUID():undefined;
-    let reservation;
+    let reservation,admissionMs;
     try{
     if(modelProfile&&tenant.runtimeModelAuthority){
      const admission=new URL(tenant.runtimeModelAuthority);
@@ -450,17 +527,20 @@ async function broker(r,path){
      const output=modelProfile.maxTokens>0?modelProfile.maxTokens:modelProfile.contextWindow;
      const input=media?(modelProfile.contextWindow??Buffer.byteLength(request)):Buffer.byteLength(request)+256;
      reservation=settlements.begin(r,settlementDir(r),requestId);
+     const admissionStarted=performance.now();
      const decision=await fetch(admission,{method:'POST',
       headers:{authorization:runtimeAuthorization,'content-type':'application/json'},
       body:JSON.stringify({requestId,inputUpperBound:input,outputUpperBound:output??null}),
       redirect:'error',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(5000)])});
      await decision.body?.cancel();
+     admissionMs=Math.round(performance.now()-admissionStarted);
      if(decision.status!==204){
       const known=[400,401,403,409,429].includes(decision.status);
       if(known&&decision.status!==409){settlements.forget(reservation);reservation=undefined;}
       const reason=decision.headers.get('x-runtime-model-rejection');
-      const taskBudget=decision.status===429&&['RUNTIME_TASK_MODEL_BUDGET_EXHAUSTED','RUNTIME_TASK_MODEL_BUDGET_RESERVED'].includes(reason);
+      const taskBudget=decision.status===429&&['RUNTIME_TASK_MODEL_BUDGET_EXHAUSTED','RUNTIME_TASK_MODEL_BUDGET_RESERVED','RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED'].includes(reason);
       event(r,'model.request.rejected',{model:modelProfile.model,requestId,...r.analysisTurn,
+       admissionMs,
        admissionBounds:{inputUpperBound:input,outputUpperBound:output??null,requestBytes:Buffer.byteLength(request)},
        code:taskBudget?reason:decision.status===429?'RUNTIME_TOKEN_QUOTA_EXHAUSTED':
         known?'RUNTIME_MODEL_AUTHORIZATION_REJECTED':'RUNTIME_MODEL_AUTHORITY_UNAVAILABLE',providerDispatched:false});
@@ -470,6 +550,7 @@ async function broker(r,path){
     if(modelProfile)observation=modelReceipt({model:modelProfile.model,request,body:requestBody,requestId,
       secrets:[modelProfile.apiKey,r.apiToken,r.brokerToken],
       reasoning:{...r.analysisTurn,requestedReasoningEffort:modelProfile.requestedReasoningEffort,reasoningEffort:modelProfile.requestedReasoningEffort===undefined?modelProfile.reasoningEffort:modelProfile.reasoningEffort??'off',
+       ...(admissionMs!==undefined?{admissionMs}:{}),
        modelAttemptId:r.contract.modelAttemptId,
        ...(planning?{executionStage:r.execution?.roundId?'EXECUTION':'PLANNING',
         ...(r.execution?.roundId?{roundId:r.execution.roundId,catalogVersion:r.execution.phase.catalogVersion}:{})}:{}),
@@ -503,6 +584,10 @@ async function broker(r,path){
     if(reservation)settlements.dispatch(reservation);
     const upstream=managed?await requestModelGateway(url,{headers,body:request,signal:upstreamSignal})
      :await fetch(url,{method:'POST',headers,body:request,signal:upstreamSignal,redirect:'error'});
+    if(modelProfile&&upstream.ok&&r.contract.analysisMetadataPath){
+     const receipts=evidenceModelReceipts(requestBody);
+     if(receipts.length)try{event(r,'model.request.evidence_observed',{requestId,requestSha256:jsonHash(requestBody),receipts});}catch{}
+    }
     observation?.headers(managed?upstream.headers.get('x-request-id'):undefined,
      managed?upstream.headers.get('x-gateway-error-code'):undefined);
     if(req.url==='/mcp'&&tenant.mcp.authMode==='native-runtime'){
@@ -548,11 +633,13 @@ async function allocate(r){
  const dir=join(cfg.stateRoot,'workers',r.workerId),tenant=cfg.tenants[r.contract.tenantId];
  const disclosedSkillFiles=[];
  let stage='start';
+ const phase=(name)=>event(r,'runtime.phase',{phase:name});
  try{
-  r.workerState='STARTING';save(r);event(r,'worker.starting');
+  r.workerState='STARTING';save(r);event(r,'worker.starting');phase('ALLOCATION_STARTED');
   stage='model_binding';
-  if(r.contract.runtimeModel){r.modelConnection=await resolveRuntimeModel(r.contract,tenant.runtimeModelAuthority,runtimeGrant(r));if(r.revoked)throw Error('Allocation revoked');save(r);event(r,'model.bound',{model:r.contract.runtimeModel.logicalName,providerModel:r.modelConnection.model});}
-  const profile=r.modelConnection??cfg.modelProfiles[r.contract.modelProfile];
+  if(r.contract.runtimeModel&&!r.contract.publishedAnalysisProgram){r.modelConnection=await resolveRuntimeModel(r.contract,tenant.runtimeModelAuthority,runtimeGrant(r));if(r.revoked)throw Error('Allocation revoked');save(r);event(r,'model.bound',{model:r.contract.runtimeModel.logicalName,providerModel:r.modelConnection.model});}
+  const profile=r.modelConnection??cfg.modelProfiles[r.contract.modelProfile]??{};
+  if(r.contract.analysisMetadataPath)r.modelRouteSha256=observationModelRoute(profile);
   const modelLimits={...(profile.contextWindow?{contextWindow:profile.contextWindow}:{}),
    ...(profile.maxTokens>0?{maxOutputTokens:profile.maxTokens}:{})};
   const modelOptions=Object.keys(modelLimits).length?{modelLimits}:{};
@@ -560,22 +647,47 @@ async function allocate(r){
   if(executor){
    const composableReport=r.contract.composableReport===true;
    if(r.revoked)throw Error('Allocation revoked');r.provisioningAttempted=true;save(r);
-   const created=await executor.create(grant(r),{workerId:r.workerId,resourceProfile:'standard',apiToken:r.apiToken,brokerToken:r.brokerToken,editTool:r.editTool,...modelOptions});
+   const created=await executor.create(grant(r),{workerId:r.workerId,resourceProfile:'standard',apiToken:r.apiToken,brokerToken:r.brokerToken,editTool:r.editTool,
+    ...(r.modelRouteSha256?{modelRouteSha256:r.modelRouteSha256}:{}),...modelOptions});
    r.containerId=created.Id;r.resourceEnforced=created.resources.enforced;save(r);
+   phase('CONTAINER_ALLOCATED');
    if(r.contract.s3){
     stage='workspace_inputs';
     const controller=new AbortController();if(!calls.has(r.workerId))calls.set(r.workerId,new Set());calls.get(r.workerId).add(controller);
     try{
      const files=await prepareS3Inputs(join(cfg.workerRoot,r.workerId,'workspace'),r.contract,r.s3Inputs,cfg.s3,{signal:taskSignal(r.contract,controller),uid:workerRuntime(cfg).uid});
      if(r.contract.nodeArtifactContract)r.nodeValidationInputs=files.map(({path,sha256,size})=>({path,sha256,size}));
+     if(r.contract.codingDeliveryTypes)r.codingDeliveryInputDigests=[...new Set(files.map(file=>file.sha256))];
      if(composableReport&&files.filter(file=>/^input\/data\/\d+\/data-supply-manifest\.json$/.test(file.path)).length!==1)
       throw Error('Composable report requires exactly one frozen data supply Catalog');
     }
     finally{calls.get(r.workerId).delete(controller);}
     delete r.s3Inputs;save(r);event(r,'s3.inputs.verified',{snapshotVersion:r.contract.deliveryBinding.inputSnapshotVersion});
    }
-   if(workerRuntime(cfg).python){
+   if(workerRuntime(cfg).python&&!r.contract.publishedAnalysisProgram){
     stage='skills_and_assets';
+    if(r.contract.codingDeliveryTypes&&!r.contract.resumeCodingSession&&!r.contract.continueCodingSession)
+     r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),r.contract.codingDeliveryTypes);
+    if(r.contract.resumeCodingSession||r.contract.continueCodingSession){
+     stage='coding_recovery';
+     const continuation=r.contract.continueCodingSession;
+     const previous=records.get(continuation??r.contract.resumeCodingSession);
+     if(!previous||(!continuation&&(!previous.revoked||previous.delivery||previous.sealProgress)))
+      throw error('Previous Coding session cannot be resumed',409);
+     if(continuation&&previous.continuationChild!==r.contract.taskId)
+      throw error('Previous Coding turn is not linked to this continuation',409);
+     const stopProof=await executor.revoke(grant(previous));
+     const recovery=await stageCodingRecovery(cfg.workerRoot,{...previous,stopProof},r,workerRuntime(cfg).uid);
+     if(r.contract.codingDeliveryTypes){
+      if(continuation)r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),r.contract.codingDeliveryTypes);
+      else {
+       if(!Array.isArray(previous.codingDeliveryBaseline))throw error('Original frozen Coding delivery baseline unavailable',409);
+       r.codingDeliveryBaseline=previous.codingDeliveryBaseline;
+      }
+     }
+     r.codingRecovery=recovery;save(r);event(r,'native.coding.recovery.prepared',recovery);
+     stage='skills_and_assets';
+    }
     if(r.contract.resumeArtifactSession){
      const previous=records.get(r.contract.resumeArtifactSession);
      if(previous)refreshRevocation(previous);
@@ -587,15 +699,23 @@ async function allocate(r){
      const response=await fetch(tenant.mcp.url.replace(/\/mcp$/,'/skills'),{method:'POST',headers:{Authorization:'Bearer '+runtimeGrant(r)},signal:AbortSignal.timeout(60000),redirect:'error'});
      if(!response.ok)throw Error('Authorized Skill package delivery failed');packages=(await response.json()).packages;
     }
+    const analysisFramework=process.env.CLINE_ANALYSIS_FRAMEWORK==='1'&&isNativeAnalysis(r.contract);
     r.nativeSkillIndex=await stageNativeSkills(join(cfg.workerRoot,r.workerId,'workspace'),packages,(type,payload)=>{
      event(r,type,payload);
      if(isNativeAnalysis(r.contract)&&type==='skills.discovered'){
       for(const file of payload.files)disclosedSkillFiles.push({path:`.agents/skills/${payload.name}/${file.path}`,sha256:file.stagedSha256,size:file.size});
      }
-    },{nativeTaskKind:r.contract.nativeTaskKind,composableReport});
+    },{nativeTaskKind:r.contract.nativeTaskKind,composableReport,nativeCoding:isNativeCoding(r.contract),
+     analysisFramework});
+    if(isNativeCoding(r.contract)){
+     r.codingSkillIndex=await nativeCodingSkillIndex(join(cfg.workerRoot,r.workerId,'workspace'),r.nativeSkillIndex);
+     for(const skill of r.codingSkillIndex.filter(skill=>skill.source==='project'))
+      event(r,'skills.discovered',{name:skill.name,source:skill.source,path:skill.path,discovery:'WORKSPACE_FRONTMATTER'});
+    }
     if(cfg.frontendHub)await stageFrontendTransport(join(cfg.workerRoot,r.workerId,'workspace'),r.brokerToken,workerRuntime(cfg).uid);
     save(r);
    }
+   phase('WORKSPACE_READY');
    stage='worker_launch';await broker(r,join(bridgeRoot(r),'broker.sock'));
    if(r.revoked)throw Error('Allocation revoked');await executor.start(grant(r),r.workerId);
   }else{
@@ -611,6 +731,7 @@ async function allocate(r){
   const spec=workerContainerSpec({image:cfg.workerImage,root:join(cfg.hostStateRoot,'workers',r.workerId),workerId:r.workerId,sessionId:r.contract.sessionId,tenantId:r.contract.tenantId,memoryBytes:cfg.memoryBytes??3221225472,cpuSet:cfg.cpuSets[index%cfg.cpuSets.length]});
   if(r.revoked)throw Error('Allocation revoked');r.provisioningAttempted=true;save(r);r.containerId=await docker.create('cline-p3-'+r.workerId,spec);save(r);if(r.revoked)throw Error('Allocation revoked');await docker.call('POST','/containers/'+r.containerId+'/start');
   }
+  phase('CONTAINER_STARTED');
   stage='worker_api_ready';
   for(let n=0;n<180;n++){
    if(r.revoked)throw Error('Allocation revoked');
@@ -623,12 +744,19 @@ async function allocate(r){
     await delay(500);
    }
   }
+  phase('WORKER_API_READY');
   stage='native_session';
   const created=await workerJSON(r,'/v1/sessions','POST',{workspaceRef:'project',editTool:r.editTool,
+   ...(r.contract.codingDeliveryTypes?{codingDeliveryBaseline:r.codingDeliveryBaseline,codingDeliveryInputDigests:r.codingDeliveryInputDigests}:{}),
+   ...(r.codingRecovery?{resumeNativeTaskId:r.codingRecovery.nativeTaskId,
+    priorHostSessionId:r.codingRecovery.priorHostSessionId,
+    ...(r.codingRecovery.mode==='USER_CONTINUATION'?{userContinuation:true}:{}),
+    ...(r.codingRecovery.completedTurn?{recoveredCompletion:r.codingRecovery.completedTurn}:{})}:{}),
    ...(disclosedSkillFiles.length?{disclosedSkillFiles}:{})});r.nativeSessionId=created.data.sessionId;save(r);
-  for(let n=0;n<200;n++){if(r.revoked)throw Error('Allocation revoked');const state=(await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status')).data;if(state.status==='idle')break;if(state.status==='failed'||n===199)throw Error('Native startup failed');await delay(500);}
+  for(let n=0;n<200;n++){if(r.revoked)throw Error('Allocation revoked');const state=(await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status')).data;if(state.status==='idle'||r.codingRecovery?.mode==='COMPLETED_TURN'&&state.status==='turn_completed')break;if(state.status==='failed'||n===199)throw Error('Native startup failed');await delay(500);}
   if(cfg.operations){const native=(await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status')).data;r.nativeEpoch=native.epoch;await operation(r,'/session',{epoch:native.epoch});r.operationSession=true;}
   if(r.revoked)throw Error('Allocation revoked');r.workerState='READY';r.taskState='READY';save(r);event(r,'worker.ready',{containerId:r.containerId});
+  phase('SESSION_READY');
  }catch(e){
   const status=e?.status;
   r.startFailure={stage,...(Number.isInteger(status)&&status>=400&&status<=599?{httpStatus:status}:{}),
@@ -656,8 +784,11 @@ const server=http.createServer(async(req,res)=>{
   if(path==='/v1/sessions'&&req.method==='POST'){
    const b=await body(req),key=req.headers['idempotency-key'];if(!key||Object.keys(b).some(k=>!['editTool',...(c.s3?['inputs']:[])].includes(k))||b.editTool&&!['editor','apply_patch'].includes(b.editTool))throw error('Invalid create request');
    if((isNativeAnalysis(c)||isInterpretationPlanning(c))&&!executor)throw error('Analysis requires a restricted Native Executor',409);
-   if(c.analysisModelBudget&&typeof tenant.runtimeModelAuthority!=='string')throw error('Analysis budget requires Runtime model admission',403);
+   if((c.analysisModelBudget||c.codingModelBudget)&&typeof tenant.runtimeModelAuthority!=='string')throw error('Native task budget requires Runtime model admission',403);
    if(c.s3)validateS3Inputs(c,b.inputs,cfg.s3);
+   if(c.continuationInputSha256&&jsonHash(b.inputs.toSorted((a,b)=>a.path<b.path?-1:a.path>b.path?1:0)
+      .map(({path,size,sha256})=>({path,size,sha256})))!==c.continuationInputSha256)
+    throw error('Continuation input content does not match its authorized inventory',403);
    if(expired(c))throw error('Task identity expired',401);
    const requestedEditTool=b.editTool??'editor';
    let r=records.get(c.sessionId);
@@ -669,6 +800,16 @@ const server=http.createServer(async(req,res)=>{
    for(const r of records.values())refreshRevocation(r);
    const active=[...records.values()].filter(holdsCapacity);if(active.length>=cfg.maxWorkers||active.filter(x=>x.contract.tenantId===c.tenantId).length>=cfg.maxPerTenant)throw error('Worker capacity exhausted',429);
    const slot=Array.from({length:cfg.maxWorkers},(_,i)=>i).find(i=>!active.some(x=>x.slot===i));
+   if(c.continueCodingSession){
+    const previous=records.get(c.continueCodingSession);
+    if(!previous||previous.contract.tenantId!==c.tenantId||previous.contract.userId!==c.userId
+        ||previous.contract.deliveryBinding?.runId!==c.deliveryBinding?.runId
+        ||previous.contract.continuationInputSha256!==c.continuationInputSha256
+        ||previous.workerState!=='STOPPED'||previous.stopProof?.running!==false
+        ||previous.continuationChild&&previous.continuationChild!==c.taskId)
+     throw error('Completed continuation parent unavailable',409);
+    previous.continuationChild=c.taskId;save(previous);
+   }
    const editTool=b.editTool===undefined&&cfg.nativePlanningUsePatch===true&&isInterpretationPlanning(c)
     &&c.toolPermissions.includes('apply_patch')?'apply_patch':requestedEditTool;
    r={contract:c,contractHash:contractHash(c),workerId:randomUUID(),slot,workerState:'CREATED',taskState:'CREATED',revoked:false,createKey:key,editTool,requestedEditTool,apiToken:randomBytes(32).toString('hex'),brokerToken:randomBytes(32).toString('hex'),...(c.runtimeModel||tenant.mcp?.authMode==='native-runtime'?{issuerGrant}:{}),...(c.s3?{s3Inputs:b.inputs}: {})};
@@ -820,7 +961,11 @@ const server=http.createServer(async(req,res)=>{
          throw error('Sealed artifacts differ from the trusted node validation receipt',409);
        return data;
       },
-      workerStop:()=>stopWorker(r),
+      workerStop:async()=>{
+       const proof=await stopWorker(r);
+       if(proof?.running===false)event(r,'runtime.phase',{phase:'WORKER_STOP_CONFIRMED'});
+       return proof;
+      },
       verify:(candidate,proof)=>verifyStoppedDelivery(join(root,'workspace'),candidate,proof,cfg.s3),
       archive:()=>archiveNativeJournal(root,observationJournal(r).file)
      });
@@ -871,7 +1016,18 @@ const server=http.createServer(async(req,res)=>{
      save(r);
     }
    }
-   if(typeof value.text==='string')value.text+=nativeSkillDiscoveryContext(r.nativeSkillIndex);
+   // Analysis discovers its staged project Skills through the native loader.
+   if(typeof value.text==='string'&&!isNativeAnalysis(r.contract)){
+    if(!isNativeCoding(r.contract))value.text+=nativeSkillDiscoveryContext(r.nativeSkillIndex);
+    else if(!r.contract.resumeCodingSession&&!r.contract.continueCodingSession&&r.contract.toolPermissions.includes('skills')&&!value.continuation&&!value.interactionId
+      &&value.text.trim()&&r.codingSkillIndex?.length){
+     const key=req.headers['idempotency-key'];
+     if(typeof key==='string'&&key.length>0&&key.length<=128){
+      if(r.codingSkillObjectiveKey===undefined){r.codingSkillObjectiveKey=key;save(r);}
+      if(r.codingSkillObjectiveKey===key)value.text+=nativeCodingSkillContext(r.codingSkillIndex);
+     }
+    }
+   }
   }
   let reply;
   try{
@@ -891,6 +1047,9 @@ const server=http.createServer(async(req,res)=>{
    if(r.revoked)return send(res,200,publicState(r));
    const native=JSON.parse(Buffer.concat(chunks));
    if(r.workerState==='STARTING')return send(res,200,publicState(r,native));
+   await validatePublishedAnalysis(r,native);
+   if(r.contract.publishedAnalysisProgram&&native.status==='turn_completed'&&!r.nodeValidation&&!r.nodeValidationTerminal)
+    return send(res,200,publicState(r,{...native,status:'running'}));
    r.workerState=native.status==='awaiting_permission'?'WAITING_APPROVAL':native.status==='turn_completed'?'COMPLETED':native.status==='failed'?'RECOVERABLE':native.status==='idle'?'READY':'RUNNING';
    if(native.status==='turn_completed')
     r.taskState=matchesSubmittedTurn(r.planCheckpoint?.receipt?.turn,native)?'PLAN_COMPLETED':'AGENT_TURN_COMPLETED';

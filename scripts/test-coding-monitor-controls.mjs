@@ -13,12 +13,29 @@ try{
   if(url.pathname.startsWith('/monitor/')){const file=url.pathname==='/monitor/'?'index.html':url.pathname.split('/').at(-1);await route.fulfill({body:await readFile(new URL(file,assets)),contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html'});return;}
   let data;
   if(url.pathname.endsWith('/auth/me'))data={displayName:'Fixture account'};
+  else if(url.pathname.endsWith('/overview'))data={running:2,completion:{numerator:1,denominator:2},requests:3,tokens:120,
+   meteredRequests:2,averageDurationMs:1200,durationSamples:2,tools:{numerator:2,denominator:3},business:{numerator:0,denominator:1},
+   models:['fixture-model'],runtimeVersions:['fixture-runtime'],skillVersions:['fixture-skill@1']};
+  else if(url.pathname.endsWith('/events/stream')){await route.fulfill({body:'',contentType:'text/event-stream'});return;}
+  else if(url.pathname.endsWith('/events')){
+   data={events:url.searchParams.has('beforeSequence')?[{sequence:1,type:'TASK_STARTED',workerId:'earlier-worker'}]:[
+    {sequence:2,type:'OBSERVATION',nativeEventType:'evidence.checked',sessionId:'first-session'},
+    {sequence:3,type:'FILE_CHANGED',sessionId:'first-session',occurredAt:'2026-12-06T04:00:04Z',summary:'HIDDEN_CHAIN_SENTINEL'},
+    {sequence:4,type:'OBSERVATION',nativeEventType:'native.coding.recovery.prepared',workerId:'resumed-worker'}
+   ]};
+  }
+  else if(url.pathname.endsWith('/artifacts'))data={items:[]};
+  else if(url.pathname.endsWith('/tasks/run/done'))data={taskId:'done',runId:'run',name:'done',formalArtifactDeliveryStatus:'ARCHIVED',outcome:{status:'COMPLETED',lastEventSequence:72,
+   validationStatus:'PASSED'},assessment:{verdict:'FAILED',scores:{evidence:72},causes:['DATA_QUALITY'],findings:[{metricId:'metric',code:'SOURCE_MISMATCH'}]},
+   evidenceTrace:[{status:'UNKNOWN',toolCallId:'fixture-tool',sessionId:'first-session',observedAt:'2026-12-06T04:00:03Z'}],
+   modelReceipts:[{requestId:'request',model:'fixture-model',durationMs:100,usage:{inputTokens:84,outputTokens:36,totalTokens:120},
+    responseTiming:{firstModelDeltaMs:30},content:'HIDDEN_CHAIN_SENTINEL'}],settlement:{settledTokens:120}};
   else if(url.pathname.endsWith('/cancel')){
    const id=url.pathname.split('/').at(-2);calls.push(id);
    if(id==='denied'){await route.fulfill({status:403,json:{code:403,message:'Forbidden fixture'}});return;}
    const row=rows.find(x=>x.taskId===id);if(id==='active')row.status='CANCELLED';else row.stopPending=true;
    data={outcome:{status:row.status},stopState:id==='active'?'TERMINAL':'STOPPING'};
-  }else {const name=url.searchParams.get('name');if(name==='stale')await new Promise(r=>setTimeout(r,300));const listed=name==='latest'?rows.slice(1,3):rows;data={items:listed,total:listed.length};}
+  }else {const name=url.searchParams.get('name');if(name==='stale')await new Promise(r=>setTimeout(r,300));const listed=url.searchParams.get('metric')==='finished'?rows.slice(2,3):name==='latest'?rows.slice(1,3):rows;data={items:listed,total:listed.length};}
   await route.fulfill({json:{code:200,data}});
  });
  await page.goto('http://monitor.test/monitor/');await page.locator('#rows tr').nth(3).waitFor();
@@ -44,5 +61,21 @@ try{
  await page.locator('#filters input[name=name]').fill('latest');await page.locator('#filters button').click();
  await page.waitForTimeout(600);assert.equal(await page.locator('#rows tr').count(),2);
  assert.equal(await page.locator('#rows input:checked').count(),0);assert.equal(await page.locator('#stop-selected').isDisabled(),true);
- assert.deepEqual(errors,[]);console.log('PASS: batch selection, terminal exclusion, declined confirmation, pending stop, partial failure and no browser errors (mocked API regression)');
+ assert.equal(await page.getByRole('button',{name:/独立业务验收通过率/}).count(),0);
+ await page.getByRole('button',{name:/完成任务/}).click();
+ await page.waitForFunction(()=>document.querySelectorAll('#rows tr').length===1);
+ assert.match(await page.locator('#rows').textContent(),/done/);
+ await page.getByRole('button',{name:'done',exact:true}).click();
+ await page.getByText('跨 Worker 恢复',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'加载更早事件'}).click();
+ await page.getByText('任务开始',{exact:true}).waitFor();
+ await page.getByRole('tab',{name:'模型指标'}).click();
+ assert.equal(await page.getByText('72 / 100',{exact:true}).count(),0);
+ assert.match(await page.locator('#usage').textContent(),/结算 Token120/);
+ await page.getByRole('tab',{name:'结果诊断'}).click();
+ assert.equal(await page.getByText('SOURCE_MISMATCH',{exact:false}).count(),0);
+ assert.match(await page.locator('#judgment').textContent(),/技术交付状态ARCHIVED/);
+ assert.match(await page.locator('#evidence-trace').textContent(),/已在实际请求中核对/);
+ assert.equal(await page.getByText('HIDDEN_CHAIN_SENTINEL',{exact:true}).count(),0);
+ assert.deepEqual(errors,[]);console.log('PASS: controls, overview filtering, accessible tabs, archived timeline and technical diagnostics (mocked API regression)');
 }finally{await browser.close();}

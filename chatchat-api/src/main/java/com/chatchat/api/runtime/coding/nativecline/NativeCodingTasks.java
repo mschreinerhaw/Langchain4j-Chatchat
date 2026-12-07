@@ -25,6 +25,10 @@ public final class NativeCodingTasks {
     private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.validation-baseline:false}")
     private boolean validationBaseline;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.generic-max-model-calls:-1}")
+    private long genericMaxModelCalls = -1;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.generic-max-model-tokens:-1}")
+    private long genericMaxModelTokens = -1;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.interpretation-plan-enhancement.native-execution:true}")
     private boolean nativeExecution;
     @org.springframework.beans.factory.annotation.Autowired private NativeExecutionCatalog executionCatalog;
@@ -53,8 +57,33 @@ public final class NativeCodingTasks {
         return submit(scope,requestId,files,instruction,model,artifactTypes,schema,Map.of());
     }
     public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,Map<String,Object> schema,Map<String,Object> capabilities){
+        return submit(scope,requestId,files,instruction,model,artifactTypes,schema,capabilities,null);
+    }
+    public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,Map<String,Object> schema,Map<String,Object> capabilities,Integer maxDurationSeconds){
+        return submit(scope,requestId,files,instruction,model,artifactTypes,schema,capabilities,maxDurationSeconds,List.of());
+    }
+    public Submitted replay(KernelDataScope scope,String requestId,String instruction,String instructionSha256,
+            String model,List<String> artifactTypes,String catalogPath,List<com.chatchat.api.assets.SiloCodingWorkspaceService.FrozenInput> inputs,
+            Integer maxDurationSeconds){
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
+        if(instruction==null||!UserAssetService.hash(instruction.getBytes(StandardCharsets.UTF_8)).equals(instructionSha256)
+                ||inputs==null||inputs.isEmpty()||inputs.size()>com.chatchat.api.assets.SiloCodingWorkspaceService.MAX_INPUT_FILES
+                ||catalogPath==null||!catalogPath.endsWith(".json")||"input/manifest.json".equals(catalogPath)
+                ||inputs.stream().noneMatch(input->catalogPath.equals(input.path())))
+            throw new IllegalArgumentException("Replay requires the original objective digest and an inventory containing its Catalog");
+        var frozen=List.copyOf(inputs);
+        return submit(scope,requestId,frozen.stream().map(com.chatchat.api.assets.SiloCodingWorkspaceService.FrozenInput::assetId).toList(),
+            instruction,model,artifactTypes,Map.of(),
+            Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC",NativeSiloTaskService.FROZEN_REPLAY,catalogPath),maxDurationSeconds,frozen);
+    }
+    private Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,
+            Map<String,Object> schema,Map<String,Object> capabilities,Integer maxDurationSeconds,
+            List<com.chatchat.api.assets.SiloCodingWorkspaceService.FrozenInput> frozen){
+        identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
+        identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
+        if(maxDurationSeconds!=null&&(maxDurationSeconds<1||maxDurationSeconds>3600))
+            throw new IllegalArgumentException("maxDurationSeconds must be between 1 and 3600");
         if(requestId==null||!requestId.matches("[A-Za-z0-9_-]{1,128}"))throw new IllegalArgumentException("Invalid Native request ID");
         if(instruction==null||instruction.isBlank())throw new IllegalArgumentException("Native task objective is required");
         if(instruction.length()>24000)throw new IllegalArgumentException("Native task objective exceeds 24000 UTF-16 code units");
@@ -67,20 +96,43 @@ public final class NativeCodingTasks {
             var metadata=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.DATASET,task,scope.runId(),"native-empty-input:"+task,"authorized-input-scope.json","application/json","{\"inputStatus\":\"NO_FILES_SUPPLIED\",\"sources\":[]}".getBytes(StandardCharsets.UTF_8));
             original=List.of(metadata.id());
         }
-        var deliverables=artifactTypes==null||artifactTypes.isEmpty()?List.of("RESULT"):List.copyOf(artifactTypes);
         var runtimeContext=new LinkedHashMap<>(capabilities);
         runtimeContext.putIfAbsent(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
         boolean analysis=CodingRuntimeContext.isNativeAnalysis(runtimeContext);
+        List<String> deliverables;
+        if(artifactTypes!=null&&!artifactTypes.isEmpty()){
+            deliverables=List.copyOf(artifactTypes);
+        }else{
+            boolean visual=VisualReportMode.active(runtimeContext);
+            boolean nativeText=schema.isEmpty()&&frozen.isEmpty()&&"GENERIC".equals(runtimeContext.get(CodingRuntimeContext.NATIVE_TASK_KIND))
+                && !ReportPresentation.composable(runtimeContext)
+                && !runtimeContext.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+                && !runtimeContext.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE)
+                && !runtimeContext.containsKey(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE);
+            String defaultType="RESULT";
+            if(nativeText)defaultType=visual?"REPORT":"TEXT";
+            else if(analysis&&schema.isEmpty())defaultType="REPORT";
+            deliverables=capture.findPrepared(scope,task).map(previous->previous.objective().deliverables()).orElse(List.of(defaultType));
+        }
         if(analysis){
-            runtimeContext.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"data-analysis.v1");
+            if(runtimeContext.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM))
+                runtimeContext.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"data-analysis.v1");
             runtimeContext.put(CodingRuntimeContext.DELIVERY_RULES,NativeDeliveryPolicy.freeze(deliverables,runtimeContext));
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
-        var budget=new CodingTaskContract.Budget("native-budget:"+task, CodingTaskContract.Budget.USER_MANAGED_DEADLINE,
-            -1,-1,-1,Boolean.TRUE.equals(runtimeContext.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))?0:-1,
+        var deadline=maxDurationSeconds==null?CodingTaskContract.Budget.USER_MANAGED_DEADLINE:
+            Instant.now().plusSeconds(maxDurationSeconds).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        boolean generic="GENERIC".equals(runtimeContext.get(CodingRuntimeContext.NATIVE_TASK_KIND))
+            && !runtimeContext.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+            && !ReportPresentation.composable(runtimeContext);
+        var budget=new CodingTaskContract.Budget("native-budget:"+task, deadline,
+            generic?genericMaxModelCalls:-1,generic?genericMaxModelTokens:-1,-1,
+            Boolean.TRUE.equals(runtimeContext.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))?0:-1,
             "unlimited","USD",-1,3L*1024*1024*1024,64L*1024*1024);
-        var contract=capture.capture(scope,task,original,instruction,selected,budget,Map.of("profile","artifact-integrity-v1"),deliverables,schema,runtimeContext);
+        var contract=frozen.isEmpty()
+            ?capture.capture(scope,task,original,instruction,selected,budget,Map.of("profile","artifact-integrity-v1"),deliverables,schema,runtimeContext)
+            :capture.capture(scope,task,original,instruction,selected,budget,Map.of("profile","artifact-integrity-v1"),deliverables,schema,runtimeContext,Map.of(),frozen);
         if(analysis&&basicReports!=null&&adapter.activeIdentity(scope)){
             try{basicReports.prepare(contract);}
             catch(SecurityException denied){throw denied;}
@@ -89,6 +141,8 @@ public final class NativeCodingTasks {
                     "Preliminary report preparation unavailable taskId={} errorType={}",task,unavailable.getClass().getSimpleName());
             }
         }
+        if(runtimeContext.get("continuationParentTask") instanceof String parent)
+            capture.reserveContinuation(scope,parent,task);
         return new Submitted(task,scope.runId(),adapter.submit(contract));
     }
     boolean usesLegacyInterpretationContract(KernelDataScope scope) {
@@ -187,8 +241,78 @@ public final class NativeCodingTasks {
         });
     }
     public Map<String,Object> delivery(KernelDataScope scope,String task){return receipt(scope,task,adapter.get(scope,task));}
+    public UserAssetService.File deliveryAsset(KernelDataScope scope,String task,String assetId){
+        if(adapter.get(scope,task).status()!=CodingTaskOutcome.Status.COMPLETED)
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,"Task delivery is not complete");
+        var file=assets.get(UserAssetService.Owner.of(scope),assetId);
+        if(!task.equals(file.taskId())||!scope.runId().equals(file.runId())||!sealedArtifact(file))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"Artifact is outside this task delivery");
+        if(file.hasHtmlContent()&&!downloadableNativeHtml(tasks.contract(scope,task),file))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
+        return file;
+    }
+    public void copyDeliveryAsset(KernelDataScope scope,String task,String assetId,java.io.OutputStream output)throws java.io.IOException{
+        assets.copyTask(scope,task,assetId,output);
+    }
+    private static boolean sealedArtifact(UserAssetService.File file){
+        return file.sourceRef()!=null&&file.sourceRef().startsWith("coding-node:");
+    }
+    public static boolean downloadableNativeHtml(CodingTaskContract contract,UserAssetService.File file){
+        var context=contract.runtimeContext();
+        return "GENERIC".equals(context.get(CodingRuntimeContext.NATIVE_TASK_KIND))
+            &&!context.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+            &&!VisualReportMode.active(context)&&NativeSiloTaskService.supports(contract)&&sealedArtifact(file);
+    }
     public CodingTaskOutcome cancel(KernelDataScope scope,String task){return adapter.cancel(scope,task,"Authenticated caller cancelled Native task");}
     public CodingTaskOutcome resume(KernelDataScope scope,String task){return adapter.resume(scope,task);}
+    public static boolean supportsContinuation(CodingTaskContract task){
+        var context=task.runtimeContext();
+        return NativeSiloTaskService.supports(task)
+            &&("GENERIC".equals(context.get(CodingRuntimeContext.NATIVE_TASK_KIND))
+                ||CodingRuntimeContext.isNativeAnalysis(context)
+                    &&context.containsKey(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN))
+            &&!context.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+            &&!context.containsKey(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE)
+            &&!context.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE)
+            &&!ReportPresentation.composable(context)
+            &&Set.of("read_files","search_codebase","editor","apply_patch","skills","run_commands")
+                .containsAll(task.authorization().allowedTools());
+    }
+
+    public Submitted followUp(KernelDataScope scope,String parentTask,String requestId,String instruction,List<String> deliverables,Integer maxDurationSeconds){
+        identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
+        identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
+        if(requestId==null||!requestId.matches("[A-Za-z0-9_-]{8,64}")||instruction==null||instruction.isBlank()||instruction.length()>24000)
+            throw new IllegalArgumentException("A stable request ID and bounded user message are required");
+        var parent=tasks.contract(scope,parentTask);
+        var result=get(scope,parentTask);
+        if(!scope.runId().equals(parent.scope().runId())||!scope.tenantId().equals(parent.scope().tenantId())
+                ||!scope.userId().equals(parent.scope().userId()))throw new SecurityException("Continuation owner differs");
+        var context=parent.runtimeContext();
+        if(result.status()!=CodingTaskOutcome.Status.COMPLETED||!result.executionControl().executorStopped()
+                ||!supportsContinuation(parent))
+            throw new IllegalStateException("This finished task has no eligible local Native session");
+        var binding=tasks.privateState(scope,parentTask,"native-s3:binding");
+        if(binding==null||!binding.hasNonNull("continuationInputSha256")||!binding.hasNonNull("coreSessionId"))
+            throw new IllegalStateException("This turn predates the recoverable session checkpoint");
+        var frozen=capture.continuationInputs(parent);
+        var settings=capture.requireAuthorized(parent);
+        var childContext=new LinkedHashMap<String,Object>();
+        if(context.get(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN) instanceof String origin){
+            executionCatalog.requireContinuationSources(scope,origin);
+            childContext.put(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN,origin);
+            for(String key:List.of("model",CodingReasoning.CONTEXT_KEY,"builtinSkillPolicy","configuredSkillIds")){
+                if(context.containsKey(key))childContext.put(key,context.get(key));
+            }
+            childContext.put(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
+        }else childContext.putAll(context);
+        childContext.put("continuationParentTask",parentTask);
+        childContext.put("continuationSourceSession",binding.path("sessionId").asText());
+        if(deliverables==null||deliverables.isEmpty())deliverables=parent.objective().deliverables();
+        String stableTurn="turn-"+UserAssetService.hash((parentTask+"\0"+requestId).getBytes(StandardCharsets.UTF_8));
+        return submit(scope,stableTurn,frozen.stream().map(com.chatchat.api.assets.SiloCodingWorkspaceService.FrozenInput::assetId).toList(),
+            instruction,settings.get("selectedModel").toString(),deliverables,Map.of(),childContext,maxDurationSeconds,frozen);
+    }
     public Optional<Map<String,Object>> snapshot(KernelDataScope scope,String requestId){
         String task=taskIdentity(scope,requestId);
         try{return Optional.of(receipt(scope,task,adapter.get(scope,task)));}
@@ -241,6 +365,14 @@ public final class NativeCodingTasks {
             if (!metrics.isEmpty()) result.put("supplementMetrics", metrics);
         }
         if(outcome.resultDatasetRef()!=null){var dataset=collector.registeredResult(scope,task,outcome.resultDatasetRef());result.put("datasetReference",dataset.reference());result.put("results",dataset.handle().readPage(0,100).rows());}
+        if(NativeSiloTaskService.textDelivery(tasks.contract(scope,task))){
+            result.put("deliveryMode","TEXT");
+            result.put("nativeTurnCompleted",tasks.privateState(scope,task,NativeS3CodingAdapter.TEXT_COMPLETION)!=null);
+            result.put("formalArtifactDeliveryStatus","NOT_APPLICABLE");
+            if(result.get("results") instanceof List<?> rows && !rows.isEmpty()
+                    && rows.get(0) instanceof Map<?,?> row && row.get("text") instanceof String answer)
+                result.put("answer",answer);
+        }
         if(outcome.status()==CodingTaskOutcome.Status.COMPLETED&&visualReports!=null){
             var rows=result.get("results") instanceof List<?> values?values:List.of();
             try{

@@ -44,11 +44,12 @@ afterEach(() => {
 afterAll(() => { server.closeAllConnections(); server.close(); });
 
 function call(scenario: string, mode: 'ordinary' | 'runtime_managed', signal = new AbortController().signal,
-  frames: string[] = [], onFrame?: () => void, framework: 'openai' | 'litellm' = 'openai') {
+  frames: string[] = [], onFrame?: () => void, framework: 'openai' | 'litellm' = 'openai',
+  metrics: Record<string, unknown> = {}) {
   const service = serviceSchema.parse({ id: 'mock', name: 'mock', origin: 'http://127.0.0.1:' + port, framework,
     firstMs: 100, idleMs: 100, concurrency: 1 });
   const model = modelSchema.parse({ alias, upstream: upstreamModel, service: service.id, sseEnd: 'done_on_finished_eof' });
-  return proxy({ model, service, mode, signal, metrics: {},
+  return proxy({ model, service, mode, signal, metrics,
     body: { model: alias, stream: true, messages: [{ role: 'user', content: scenario }] },
     writer: { start() {}, async write(value) { frames.push(value); onFrame?.(); } } });
 }
@@ -59,7 +60,10 @@ it.each([
   ['ordinary', 'slow', 'litellm'], ['ordinary', 'pause', 'litellm'],
 ] as const)('%s %s via %s outlives legacy thresholds and preserves tool data', async (mode, scenario, framework) => {
   const frames: string[] = [];
-  expect(await call(scenario, mode, undefined, frames, undefined, framework)).toMatchObject({ status: 200 });
+  const metrics: Record<string, unknown> = {};
+  expect(await call(scenario, mode, undefined, frames, undefined, framework, metrics)).toMatchObject({ status: 200 });
+  expect(metrics).toMatchObject({gatewayQueueMs:0, upstreamConnected:true,
+    upstreamConnectMs:expect.any(Number), upstreamDispatchAt:expect.any(String)});
   expect(upstreamCalls).toEqual([upstreamModel]);
   expect(frames.join('')).toContain('"reasoning":"kept"').toContain('"reasoning_content":"also kept"')
     .toContain('"tool_calls"').toContain('"finish_reason":"tool_calls"').toContain('"total_tokens":8');

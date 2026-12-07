@@ -1,6 +1,27 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
-import {reviewProfessionalReports} from '../src/professional-report-review.mjs';
+import {reviewProfessionalReports} from './professional-report-review-fixture.mjs';
+import {buildDeliveryManifest} from '../src/delivery-manifest.mjs';
+test('native delivery archives a report even when the optional research review rejects it',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'report-delivery-'));
+ const previous=process.env.CLINE_PROFESSIONAL_REPORTS;
+ try{
+  process.env.CLINE_PROFESSIONAL_REPORTS='true';
+  await writeFile(join(root,'report.html'),'<!doctype html><html><title>Analysis</title><p>Actual model output</p></html>');
+  const files=[{path:'report.html',type:'REPORT'}];
+  await assert.rejects(reviewProfessionalReports(root,files),/requires report_manifest/);
+  const binding={taskId:'task',runId:'run',tenantId:'tenant',inputSnapshotVersion:'snapshot',deliveryVersion:'v1'};
+  const session={id:'session',epoch:'epoch',status:'turn_completed',
+   journal:{events:[{eventId:1,eventType:'turn.completed',epoch:'epoch'}]}};
+  const manifest=await buildDeliveryManifest({workspace:root,binding,session,files});
+  assert.equal(manifest.artifacts[0].path,'report.html');
+  assert.match(manifest.artifacts[0].sha256,/^[a-f0-9]{64}$/);
+ }finally{
+  if(previous===undefined)delete process.env.CLINE_PROFESSIONAL_REPORTS;
+  else process.env.CLINE_PROFESSIONAL_REPORTS=previous;
+  await rm(root,{recursive:true,force:true});
+ }
+});
 test('professional HTML requires companions while source-only delivery remains compatible',async()=>{
  await reviewProfessionalReports('.', [{path:'analysis.py',type:'SOURCE'}]);
  await assert.rejects(reviewProfessionalReports('.', [{path:'report.html',type:'REPORT'}]),/requires report_manifest/);

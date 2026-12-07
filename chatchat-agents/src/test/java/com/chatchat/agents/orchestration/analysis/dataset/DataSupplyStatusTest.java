@@ -1,12 +1,42 @@
 package com.chatchat.agents.orchestration.analysis.dataset;
 
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
+import com.chatchat.agents.runtime.batch.ToolCallBatchResult;
+import com.chatchat.agents.runtime.batch.ToolCallResult;
+import com.chatchat.agents.runtime.evidence.DiagnosticEvidenceNormalizer;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class DataSupplyStatusTest {
+    @Test void accountsForNormalizedReceiptsWithoutWeakeningIncompleteSupply() {
+        var dataset = new AnalysisEvidenceCoordinator.Dataset("required", Map.of("sourceComplete", true),
+            List.of(Map.of("value", 1)));
+        for (String status : List.of("SUCCESS", "BLOCKED")) {
+            boolean success = "SUCCESS".equals(status);
+            var child = new ToolCallResult("call-1", "template-execution", "required", null,
+                status, 1, null, Map.of("value", 1), null);
+            var batch = new ToolCallBatchResult("batch-1", "SEQUENTIAL", null, null, status,
+                new ToolCallBatchResult.Summary(1, success ? 1 : 0, 0, success ? 0 : 1, 0, success ? 1 : 0),
+                List.of(child));
+            var normalized = new DiagnosticEvidenceNormalizer().normalize(batch);
+            var discovery = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "template-discovery",
+                true, null, null, null, null, 1L,
+                Map.of("publishedSupplyCounts", Map.of("requiredTemplateCount", 1, "publishedTemplateCount", 1),
+                    "selectedTemplateIds", List.of("required")));
+            var acquired = new InterpretationPlanRuntime.StepExecution(2, "mcp_tool", "template-execution",
+                true, normalized, null, null, null, 1L, Map.of("diagnosticEvidenceNormalized", true));
+            var execution = new InterpretationPlanRuntime.ExecutionResult("run", true, false, null, null,
+                List.of(discovery, acquired), Map.of(), 2);
+            var supply = DataSupplyStatus.describe(execution, List.of(dataset), List.of());
+            assertThat(supply).containsEntry("deliveryComplete", success);
+            assertThat(supply.get("supplyMetrics").toString())
+                .contains("requiredTemplateCompletedCount=" + (success ? 1 : 0),
+                    "requiredTemplateExecutedCount=" + (success ? 1 : 0));
+        }
+    }
+
     @Test void finalAnswerWithoutAcquisitionIsNotADatabaseFailure() {
         var step=new InterpretationPlanRuntime.StepExecution(1,"final_answer","final_answer",true,
             Map.of("answer","No authorized capability matches this request"),null,null,"No matching capability",1);

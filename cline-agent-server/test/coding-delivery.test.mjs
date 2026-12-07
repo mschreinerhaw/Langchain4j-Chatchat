@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtemp,mkdir,rm,symlink,writeFile} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {codingDeliveryInventory,discoverCodingDelivery} from '../src/coding-delivery.mjs';
+import {buildDeliveryManifest} from '../src/delivery-manifest.mjs';
+
+async function setup(t){
+ const root=await mkdtemp(join(tmpdir(),'coding-delivery-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const put=async(path,contents)=>{const file=join(root,path);await mkdir(dirname(file),{recursive:true});await writeFile(file,contents);};
+ return {root,put};
+}
+
+test('Coding delivery uses the original inventory and ignores authored protocol bytes', {skip:process.platform!=='linux'},async t=>{
+ const {root,put}=await setup(t);
+ await put('src/existing.py','original');
+ await put('src/base.py','unchanged');
+ const types=['SOURCE','TEST'];
+ const baseline=await codingDeliveryInventory(root,types);
+ await put('src/existing.py','modified');
+ await put('src/other.py','new');
+ await put('tests/test_other.py','test content');
+ await put('delivery_manifest.json','{"schema":"wrong","files":[]}');
+ await put('input/data/input.py','private input');
+ await put('src/copied.py','private input');
+ await put('src/credentials.py','credential');
+ await put('.env','token');
+ await put('dist/bundle.js','cache');
+ const inputs=[createHash('sha256').update('private input').digest('hex')];
+ const files=await discoverCodingDelivery(root,types,baseline,inputs);
+ assert.deepEqual(files,[{path:'src/existing.py',type:'SOURCE'},{path:'src/other.py',type:'SOURCE'},{path:'tests/test_other.py',type:'TEST'}]);
+ const session={status:'turn_completed',id:'session',epoch:'epoch',taskId:'turn',journal:{events:[
+  {eventType:'turn.completed',eventId:'1',epoch:'epoch',taskId:'turn'}]}};
+ const binding={taskId:'signed-task',runId:'run',tenantId:'tenant',inputSnapshotVersion:'v1',deliveryVersion:'v1'};
+ const manifest=await buildDeliveryManifest({workspace:root,binding,session,files});
+ assert.equal(manifest.schemaVersion,'coding_node_delivery.v1');
+ assert.equal(manifest.taskId,'signed-task');
+ assert.equal(manifest.artifacts[0].size,8);
+ assert.equal(manifest.artifacts[0].sha256,createHash('sha256').update('modified').digest('hex'));
+});
+
+test('missing content is distinguished from an unsafe candidate or unrelated data', {skip:process.platform!=='linux'},async t=>{
+ const {root,put}=await setup(t);
+ await put('raw.json','{}');
+ await put('output/report/new.pdf','report');
+ await assert.rejects(discoverCodingDelivery(root,['RESULT','REPORT'],[]),{code:'CODING_ARTIFACT_REQUIRED'});
+ await put('output/result/new.json','{}');
+ assert.equal((await discoverCodingDelivery(root,['RESULT','REPORT'],[])).length,2);
+ await symlink(join(root,'raw.json'),join(root,'output/result/link.json'));
+ await assert.rejects(discoverCodingDelivery(root,['RESULT','REPORT'],[]),/Linked Coding artifact denied/);
+});

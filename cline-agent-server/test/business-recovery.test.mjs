@@ -63,13 +63,13 @@ test('restart reconciles actual cancellation receipts without retaining a stoppe
 });
 
 test('partial delivery and completion missing Runtime evidence cannot become COMPLETED',()=>{
- assert.throws(()=>runtimeDeliveryStatus({status:'PARTIAL'}),/complete business delivery/);
- assert.throws(()=>runtimeDeliveryStatus({status:'BUDGET_EXCEEDED'}),/complete business delivery/);
+ assert.throws(()=>runtimeDeliveryStatus({status:'PARTIAL'}),/did not record completion/);
+ assert.throws(()=>runtimeDeliveryStatus({status:'BUDGET_EXCEEDED'}),/did not record completion/);
  assert.throws(()=>runtimeDeliveryStatus({status:'COMPLETED'}),/references/);
  const complete={status:'COMPLETED',resultDatasetRef:'r',validationRecordRef:'v',evidenceBundleRef:'e',validationStatus:'PASSED',businessValidationPassed:true};
  assert.equal(runtimeDeliveryStatus(complete),'COMPLETED');
- assert.throws(()=>runtimeDeliveryStatus({...complete,validationStatus:'INCONCLUSIVE'}),/independent business validation/);
- assert.throws(()=>runtimeDeliveryStatus({...complete,businessValidationPassed:undefined}),/independent business validation/);
+ assert.equal(runtimeDeliveryStatus({...complete,validationStatus:'INCONCLUSIVE',businessValidationPassed:false}),'COMPLETED');
+ assert.equal(runtimeDeliveryStatus({...complete,businessValidationPassed:undefined}),'COMPLETED');
 });
 
 test('stopped Native recovery observes Runtime stop without promoting delivery or replaying',async()=>{

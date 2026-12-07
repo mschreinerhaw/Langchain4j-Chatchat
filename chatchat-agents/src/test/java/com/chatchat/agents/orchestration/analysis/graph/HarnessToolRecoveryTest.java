@@ -196,27 +196,37 @@ class HarnessToolRecoveryTest {
             assertThat(executions).hasValue(1);
         } finally { release.countDown(); executor.shutdownNow(); }
     }
-    @Test void fullHarnessReplaysSavedModelTurnAndRestoresToolEvidenceAfterCancellation() {
-        var store = store(); var model = mock(dev.langchain4j.model.chat.ChatModel.class);
-        String continued = com.chatchat.agents.protocol.ModelProtocolJson.compact(Map.of("schemaVersion", "model_native_analysis.v2",
-            "decision", Map.of("action", "CONTINUE"), "reportMarkdown", "Working draft", "evidenceRequests", List.of(
-                Map.of("operation", "CALL_TOOL", "toolName", "read_tool", "arguments", Map.of("sample", 1)))));
-        when(model.chat(anyString())).thenReturn(continued).thenThrow(new CancellationException("process interrupted"));
-        var seed = List.of(new AnalysisEvidenceCoordinator.Dataset("seed", Map.of(), List.of(Map.of("seed", 1))));
-        var metadata = new LinkedHashMap<String,Object>();
-        assertThatThrownBy(() -> new ModelNativeAnalysisHarness(3).withToolAccess(access(store, metadata, this::execute))
-            .execute("Explore", seed, model, scope, store, metadata, () -> {}, event -> {})).isInstanceOf(CancellationException.class);
+    @Test void cancellationAfterCommittedToolEvidenceDoesNotDiscardTheInputOrRedispatch() {
+        var originalStore = store();
+        var initialMetadata = new LinkedHashMap<String, Object>();
+        var seed = new AnalysisEvidenceCoordinator.Dataset("seed", Map.of(), List.of(Map.of("seed", 1)));
+        var originalSources = new LinkedHashMap<String, AnalysisEvidenceCoordinator.Dataset>();
+        originalSources.put(seed.reference(), seed);
+        var request = request("committed-before-cancel", Map.of("sample", 1));
+        assertThatThrownBy(() -> {
+            var receipt = access(originalStore, initialMetadata, this::execute).call(request, originalSources, "turn-1");
+            assertThat(receipt).containsEntry("status", "SUCCESS");
+            throw new CancellationException("Native client stopped before processing the committed evidence");
+        }).isInstanceOf(CancellationException.class);
         assertThat(executions).hasValue(1);
-        store.close(); var reopened = store(); var recoveredModel = mock(dev.langchain4j.model.chat.ChatModel.class);
-        when(recoveredModel.chat(anyString())).thenReturn(com.chatchat.agents.protocol.ModelProtocolJson.compact(Map.of(
-            "schemaVersion", "model_native_analysis.v2", "decision", Map.of("action", "PUBLISH"), "reportMarkdown", "Recovered report")));
-        var recoveredMetadata = new LinkedHashMap<String,Object>();
-        var result = new ModelNativeAnalysisHarness(3).withToolAccess(access(reopened, recoveredMetadata, this::execute))
-            .execute("Explore", seed, recoveredModel, scope, reopened, recoveredMetadata, () -> {}, event -> {});
-        assertThat(result.markdown()).isEqualTo("Recovered report");
-        assertThat(result.datasetReferences()).hasSize(2); assertThat(result.modelCalls()).isEqualTo(1);
-        assertThat(executions).hasValue(1); assertThat(admissions).hasValue(1);
-        assertThat(recoveredMetadata).containsEntry("publicationState", "REQUESTED").containsEntry("harnessToolCalls", 1);
+        var originalEvidence = originalSources.values().stream()
+            .filter(dataset -> !dataset.reference().equals(seed.reference())).findFirst().orElseThrow();
+        originalStore.close();
+
+        var reopened = store();
+        var restoredMetadata = new LinkedHashMap<String, Object>();
+        var restoredSources = new LinkedHashMap<String, AnalysisEvidenceCoordinator.Dataset>();
+        restoredSources.put(seed.reference(), seed);
+        var restored = access(reopened, restoredMetadata, this::execute).call(request, restoredSources, "turn-1");
+        assertThat(restored).containsEntry("status", "SUCCESS");
+        assertThat(restoredSources).containsEntry(seed.reference(), seed).hasSize(2);
+        var restoredEvidence = restoredSources.get(originalEvidence.reference());
+        assertThat(restoredEvidence.handle().contentSha256()).isEqualTo(originalEvidence.handle().contentSha256());
+        assertThat(restoredEvidence.handle().readPage(0, 1).rows()).singleElement()
+            .satisfies(row -> assertThat(row).containsEntry("payload", payload));
+        assertThat(executions).hasValue(1);
+        assertThat(admissions).hasValue(1);
+        assertThat(restoredMetadata).containsEntry("harnessToolCalls", 1).doesNotContainKey("publicationState");
     }
 
     private AnalysisEvidenceSpillStore failingResults(AnalysisEvidenceSpillStore delegate, boolean writeBeforeFailure) {

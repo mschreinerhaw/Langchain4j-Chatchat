@@ -1,4 +1,4 @@
-// Trusted delivery-side checks. Never execute model-supplied validation code.
+// Offline checks for research fixtures.
 import {readFile} from 'node:fs/promises';
 import {posix} from 'node:path';
 export async function reviewProfessionalReports(workspace,artifacts){

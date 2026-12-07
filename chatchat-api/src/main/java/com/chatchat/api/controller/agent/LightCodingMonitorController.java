@@ -6,6 +6,9 @@ import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.cline.ClineModelReceiptStore;
 import com.chatchat.api.runtime.coding.execution.CodingExecutionFeedbackService;
 import com.chatchat.api.runtime.coding.monitor.CodingMonitorProjection;
+import com.chatchat.api.runtime.coding.monitor.EvidenceAcceptanceMetrics;
+import com.chatchat.api.runtime.coding.monitor.CodingMonitorMetrics;
+import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
 import com.chatchat.api.security.ApiAuthenticationFilter;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.response.ApiResponse;
@@ -31,6 +34,8 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RequestMapping("/api/v1/coding-monitor")
 @ConditionalOnProperty(prefix="chatchat.coding",name="enabled",havingValue="true")
 public final class LightCodingMonitorController {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.chatchat.api.runtime.coding.nativecline.NativeS3CodingAdapter nativeAdapter;
     private static final com.fasterxml.jackson.databind.ObjectMapper ERROR_JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private final DurableCodingTaskService tasks;private final CodingInvocationContext identity;
     private final CodingMonitorProjection projection;private final EnterpriseAdminService accounts;
@@ -38,6 +43,7 @@ public final class LightCodingMonitorController {
     private final ObjectProvider<UserAssetService> assets;
     private final CodingAgentSPI coding;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private com.chatchat.api.runtime.coding.nativecline.NativeTaskDispatch scheduler;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.chatchat.api.enterprise.service.TokenQuotaLedger quota;
     public LightCodingMonitorController(DurableCodingTaskService tasks,CodingInvocationContext identity,CodingMonitorProjection projection,
             EnterpriseAdminService accounts,ObjectProvider<ClineModelReceiptStore> models,ObjectProvider<CodingExecutionFeedbackService> executions,ObjectProvider<UserAssetService> assets,CodingAgentSPI coding){
         this.tasks=tasks;this.identity=identity;this.projection=projection;this.accounts=accounts;this.models=models;this.executions=executions;this.assets=assets;
@@ -59,14 +65,33 @@ public final class LightCodingMonitorController {
     @GetMapping("/tasks") public ApiResponse<?> list(HttpServletRequest request,
             @RequestParam(name="name",defaultValue="")String name,@RequestParam(name="status",defaultValue="")String status,
             @RequestParam(name="from",defaultValue="0")long from,@RequestParam(name="to",defaultValue="9223372036854775807")long to,
-            @RequestParam(name="page",defaultValue="0")int page,@RequestParam(name="size",defaultValue="20")int size){
+            @RequestParam(name="page",defaultValue="0")int page,@RequestParam(name="size",defaultValue="20")int size,
+            @RequestParam(name="metric",defaultValue="")String metric,@RequestParam(name="model",defaultValue="")String model,
+            @RequestParam(name="runtime",defaultValue="")String runtime,@RequestParam(name="skill",defaultValue="")String skill){
         if(name.length()>256||from<0||to<from||page<0||page>100000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         if(!status.isEmpty()&&!Set.of("ACTIVE","STOPPING").contains(status))
             try{CodingTaskOutcome.Status.valueOf(status);}catch(IllegalArgumentException invalid){throw new ResponseStatusException(HttpStatus.BAD_REQUEST);}
         String tenantId = attribute(request, ApiAuthenticationFilter.CURRENT_TENANT_ID);
         String userId = attribute(request, ApiAuthenticationFilter.CURRENT_USER_ID);
         String username = Objects.toString(request.getAttribute(ApiAuthenticationFilter.CURRENT_USERNAME), "");
-        return ApiResponse.success(projection.list(tenantId, userId, username, name, status, from, to, page, size));
+        dimensions(model,runtime,skill);
+        if(!Set.of("","finished","requests","tokens","duration","tools").contains(metric))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        return ApiResponse.success(projection.list(tenantId,userId,username,name,status,from,to,page,size,metric,model,runtime,skill,
+            row->Map.of()));
+    }
+    private static void dimensions(String... values){
+        if(Arrays.stream(values).anyMatch(value->value.length()>256))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    }
+    @GetMapping("/overview") public ApiResponse<?> overview(HttpServletRequest request,
+            @RequestParam("from")long from,@RequestParam("to")long to,
+            @RequestParam(name="model",defaultValue="")String model,@RequestParam(name="runtime",defaultValue="")String runtime,
+            @RequestParam(name="skill",defaultValue="")String skill){
+        String tenant=attribute(request,ApiAuthenticationFilter.CURRENT_TENANT_ID);
+        String user=attribute(request,ApiAuthenticationFilter.CURRENT_USER_ID);
+        dimensions(model,runtime,skill);
+        if(from<0||to<from||to-from>32L*86400000L)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        return ApiResponse.success(projection.overview(tenant,user,from,to,model,runtime,skill,row->Map.of()));
     }
     @GetMapping("/scheduler/nodes") public ApiResponse<?> nodes(HttpServletRequest request){
         attribute(request,ApiAuthenticationFilter.CURRENT_TENANT_ID);attribute(request,ApiAuthenticationFilter.CURRENT_USER_ID);
@@ -75,16 +100,51 @@ public final class LightCodingMonitorController {
     @GetMapping("/tasks/{runId}/{taskId}") public ApiResponse<?> task(HttpServletRequest request,@PathVariable("runId") String runId,@PathVariable("taskId") String taskId){
         var scope=scope(request,runId);return read(scope,taskId,()->{
             var result=new LinkedHashMap<String,Object>();var contract=tasks.contract(scope,taskId);var outcome=tasks.get(scope,taskId);
-            result.put("taskId",taskId);result.put("runId",runId);result.put("name",contract.objective().instruction().split("\n",2)[0]);result.put("outcome",outcome);
+            String instruction=contract.objective().instruction();
+            var original=contract.runtimeContext().get("nativeUserObjective");
+            String userTask=original instanceof String text&&!text.isBlank()?text:
+                com.chatchat.common.runtime.coding.CodingRuntimeContext.isNativeAnalysis(contract.runtimeContext())?
+                    instruction.split("\n",2)[0]:instruction;
+            var visibleTask=com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(userTask);
+            result.put("taskId",taskId);result.put("runId",runId);result.put("name",visibleTask.split("\n",2)[0]);result.put("outcome",outcome);
+            result.put("userTask",visibleTask);
+            if(!instruction.equals(userTask))result.put("technicalObjective",
+                com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(instruction));
             String requested=com.chatchat.common.runtime.coding.CodingReasoning.requestedFromContext(contract.runtimeContext());
             if(requested!=null)result.put("requestedReasoningEffort",requested);
             var binding=tasks.privateState(scope,taskId,"native-s3:binding");result.put("sessionId",binding==null?null:binding.path("sessionId").asText(null));
-            if(binding!=null)for(String field:List.of("workflowId","nodeId","executionEpoch","fencingToken"))
+            if(binding!=null)for(String field:List.of("workflowId","nodeId","executionEpoch","fencingToken","coreSessionId","observedRoundId"))
                 result.put(field,binding.hasNonNull(field)?binding.path(field).asText():null);
+            if(contract.runtimeContext().get("continuationParentTask") instanceof String parent)
+                result.put("continuationParentTask",parent);
+            result.put("canFollowUp",binding!=null&&binding.hasNonNull("coreSessionId")
+                &&binding.hasNonNull("continuationInputSha256")&&outcome.status()==CodingTaskOutcome.Status.COMPLETED
+                &&outcome.executionControl().executorStopped()
+                &&com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks.supportsContinuation(contract));
+            if(contract.objective().deliverables()!=null)result.put("artifactTypes",contract.objective().deliverables());
             boolean nativeTask=com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.supports(contract);
+            if(com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.textDelivery(contract)){
+                result.put("deliveryMode","TEXT");
+                result.put("formalArtifactDeliveryStatus","NOT_APPLICABLE");
+                result.put("nativeTurnCompleted",tasks.privateState(scope,taskId,
+                    com.chatchat.api.runtime.coding.nativecline.NativeS3CodingAdapter.TEXT_COMPLETION)!=null);
+            }
+            if(!result.containsKey("formalArtifactDeliveryStatus"))
+                result.put("formalArtifactDeliveryStatus",outcome.status()==CodingTaskOutcome.Status.COMPLETED
+                    &&outcome.resultDatasetRef()!=null?"ARCHIVED":outcome.status().terminal()?"NOT_ARCHIVED":"PENDING");
+            var evidenceRows=nativeTask?tasks.nativeTelemetry(scope,taskId,"evidence-flow"):List.<com.fasterxml.jackson.databind.JsonNode>of();
+            if(nativeTask)result.put("evidenceAcceptance",EvidenceAcceptanceMetrics.summarize(evidenceRows,outcome,
+                new EvidenceAcceptanceMetrics.Assessment(null,null)));
+            result.put("evidenceTrace",CodingMonitorMetrics.evidenceTrace(evidenceRows));
+            if(quota!=null)try{result.put("settlement",quota.monitorSettlement(scope,taskId));}
+            catch(org.springframework.dao.DataAccessException unavailable){/* The ledger observation is optional. */}
+            if(projection!=null)result.put("observed",projection.observed(scope,taskId));
             if(nativeTask&&!outcome.status().terminal()&&outcome.executionControl().stopReason()==null){
                 var wait=tasks.privateState(scope,taskId,DurableCodingTaskService.NATIVE_MODEL_WAIT);
-                if(wait!=null&&wait.isObject())result.put("modelWait",wait);
+                if(wait!=null&&wait.isObject()){
+                    result.put("modelWait",wait);
+                    if("RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED".equals(wait.path("reason").asText()))result.put("executionPhase","PAUSED_BUDGET");
+                }
             }
             if(nativeTask&&scheduler!=null)result.put("workflow",scheduler.status(scope,taskId));
             if(nativeTask){
@@ -169,10 +229,12 @@ public final class LightCodingMonitorController {
         }));
     }
     @GetMapping("/tasks/{runId}/{taskId}/events") public ApiResponse<?> events(HttpServletRequest request,@PathVariable("runId") String runId,@PathVariable("taskId") String taskId,
-            @RequestParam(name="afterSequence",defaultValue="0")long afterSequence,@RequestParam(name="limit",defaultValue="128")int limit){
+            @RequestParam(name="afterSequence",defaultValue="0")long afterSequence,@RequestParam(name="limit",defaultValue="128")int limit,
+            @RequestParam(name="beforeSequence",required=false)Long beforeSequence){
         var scope=scope(request,runId);return read(scope,taskId,()->{
-            if(afterSequence<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-            var events=projection.events(scope.tenantId(),scope.userId(),runId,taskId,afterSequence,limit);
+            if(afterSequence<0||beforeSequence!=null&&(beforeSequence<1||afterSequence!=0))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            var events=beforeSequence==null?projection.events(scope.tenantId(),scope.userId(),runId,taskId,afterSequence,limit):
+                projection.eventsBefore(scope.tenantId(),scope.userId(),runId,taskId,beforeSequence,limit);
             return ApiResponse.success(Map.of("events",events,"nextSequence",events.isEmpty()?afterSequence:events.get(events.size()-1).get("sequence")));
         });
     }
@@ -207,21 +269,63 @@ public final class LightCodingMonitorController {
             // long native run has archived hundreds of individual log receipts.
             var selected=new LinkedHashMap<String,UserAssetService.File>();
             for(var kind:List.of(UserAssetService.Kind.CODE,UserAssetService.Kind.ARTIFACT,UserAssetService.Kind.CONTEXT,UserAssetService.Kind.DATASET,UserAssetService.Kind.LOG))
-                for(var file:service.list(UserAssetService.Owner.of(scope),kind,taskId,kind==UserAssetService.Kind.LOG?20:100))if(runId.equals(file.runId()))selected.put(file.id(),file);
+                for(var file:service.list(UserAssetService.Owner.of(scope),kind,taskId,kind==UserAssetService.Kind.LOG?20:100))
+                    if(runId.equals(file.runId())&&!file.privateNativeJournal())selected.put(file.id(),file);
             var files=List.copyOf(selected.values());
             return ApiResponse.success(Map.of("files",files,"validationStatus",tasks.get(scope,taskId).validationStatus()));
         });
     }
+    @GetMapping("/tasks/{runId}/{taskId}/terminal/{recordId}")
+    public ApiResponse<?> terminal(HttpServletRequest request,@PathVariable("runId") String runId,
+            @PathVariable("taskId") String taskId,@PathVariable("recordId") String recordId,
+            @RequestParam("stream") String stream){
+        if(!recordId.matches("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")||!Set.of("stdout","stderr").contains(stream))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var scope=scope(request,runId);
+        return read(scope,taskId,()->{
+            if(nativeAdapter==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            return ApiResponse.success(Map.of("text",nativeAdapter.liveProcessOutput(scope,taskId,recordId,stream)));
+        });
+    }
     @GetMapping("/tasks/{runId}/{taskId}/artifacts/{assetId}/content")
     public ResponseEntity<StreamingResponseBody> content(HttpServletRequest request,@PathVariable("runId") String runId,@PathVariable("taskId") String taskId,@PathVariable("assetId") String assetId,
-            @RequestParam(name="download",defaultValue="false")boolean download){
+            @RequestParam(name="download",defaultValue="false")boolean download,
+            @RequestParam(name="view",required=false)String view,
+            @RequestParam(name="terminalOffset",required=false)Integer terminalOffset){
         var scope=scope(request,runId);return read(scope,taskId,()->{
             var service=assets.getIfAvailable();if(service==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             var file=service.get(UserAssetService.Owner.of(scope),assetId);
             if(!taskId.equals(file.taskId())||!runId.equals(file.runId()))throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-            if(download&&file.hasHtmlContent())throw new ResponseStatusException(HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
+            if(file.privateNativeJournal())throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Use the structured monitor event view");
+            if("terminal".equals(view)&&!file.commandLog())throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            if(file.commandLog()){
+                if(file.size()>2L*1024*1024)throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+                String source=new String(service.readTask(scope,taskId,assetId),java.nio.charset.StandardCharsets.UTF_8);
+                var reply=ResponseEntity.ok().header("X-Content-Type-Options","nosniff").cacheControl(CacheControl.noStore());
+                String text;
+                if(terminalOffset==null){
+                    text=com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(source);
+                }else{
+                    String safe=com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.redactText(source);
+                    int start=terminalOffset;
+                    if(start<0||start>safe.length()||start<safe.length()&&Character.isLowSurrogate(safe.charAt(start)))
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+                    int limit=Math.min(safe.length(),start+16_384);
+                    if(limit<safe.length()&&Character.isLowSurrogate(safe.charAt(limit)))limit--;
+                    if(limit<safe.length())reply.header("X-Terminal-Next-Offset",Integer.toString(limit));
+                    text=safe.substring(start,limit);
+                }
+                var bytes=text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                return reply
+                    .contentType(MediaType.TEXT_PLAIN).contentLength(bytes.length).body(output->output.write(bytes));
+            }
+            if(download&&file.hasHtmlContent()&&!NativeCodingTasks.downloadableNativeHtml(tasks.contract(scope,taskId),file))
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
             if(!download&&file.size()>2L*1024*1024)throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"Preview is bounded; download the full artifact");
-            String lower=file.fileName().toLowerCase(Locale.ROOT);MediaType type=lower.endsWith(".png")?MediaType.IMAGE_PNG:lower.endsWith(".json")?MediaType.APPLICATION_JSON:MediaType.TEXT_PLAIN;
+            String lower=file.fileName().toLowerCase(Locale.ROOT);
+            MediaType type=lower.endsWith(".png")?MediaType.IMAGE_PNG:lower.endsWith(".json")?MediaType.APPLICATION_JSON:
+                lower.endsWith(".pdf")?MediaType.APPLICATION_PDF:lower.endsWith(".webp")?MediaType.valueOf("image/webp"):
+                lower.endsWith(".jpg")||lower.endsWith(".jpeg")?MediaType.IMAGE_JPEG:lower.endsWith(".gif")?MediaType.IMAGE_GIF:MediaType.TEXT_PLAIN;
             var disposition=(download?ContentDisposition.attachment():ContentDisposition.inline()).filename(file.fileName(),java.nio.charset.StandardCharsets.UTF_8).build();
             return ResponseEntity.ok().header("X-Content-Type-Options","nosniff").cacheControl(CacheControl.noStore()).contentLength(file.size()).contentType(download?MediaType.APPLICATION_OCTET_STREAM:type)
                 .header(HttpHeaders.CONTENT_DISPOSITION,disposition.toString()).body(output->service.copyTask(scope,taskId,assetId,output));

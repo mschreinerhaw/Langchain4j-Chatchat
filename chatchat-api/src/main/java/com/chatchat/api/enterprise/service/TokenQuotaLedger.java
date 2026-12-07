@@ -6,6 +6,7 @@ import com.chatchat.enterprise.repository.identity.SysUserRepository;
 import com.chatchat.enterprise.repository.identity.SysUserRoleRepository;
 import jakarta.annotation.PostConstruct;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,7 +17,7 @@ import org.springframework.transaction.annotation.Propagation;
 @Service
 public class TokenQuotaLedger {
     public enum PoolType { USER, ROLE }
-    public enum Decision { ADMITTED, DUPLICATE, QUOTA_EXHAUSTED, TASK_BUDGET_EXHAUSTED, TASK_BUDGET_BUSY, BILLING_ROLE_REQUIRED, OUTPUT_BOUND_REQUIRED }
+    public enum Decision { ADMITTED, DUPLICATE, QUOTA_EXHAUSTED, TASK_BUDGET_EXHAUSTED, TASK_STAGE_BUDGET_EXHAUSTED, TASK_BUDGET_BUSY, BILLING_ROLE_REQUIRED, OUTPUT_BOUND_REQUIRED }
     public record Pool(Long limit, long period, long spent, long reserved) {}
     private record Binding(String user, String role) {}
     private record Charge(String user, String run, String task, String state, Long actual) {}
@@ -105,6 +106,12 @@ public class TokenQuotaLedger {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Decision reserve(KernelDataScope scope, String taskId, String requestId, long inputBound, Long outputBound,
                             long maxTaskCalls, long maxTaskTokens) {
+        return reserve(scope,taskId,requestId,inputBound,outputBound,maxTaskCalls,maxTaskTokens,-1);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Decision reserve(KernelDataScope scope, String taskId, String requestId, long inputBound, Long outputBound,
+                            long maxTaskCalls, long maxTaskTokens, long maxStageCalls) {
         if (requestId == null || !requestId.matches("[A-Za-z0-9_-]{1,128}") || inputBound < 0
                 || inputBound > Integer.MAX_VALUE || outputBound != null && (outputBound < 1 || outputBound > Integer.MAX_VALUE))
             throw new IllegalArgumentException("Invalid model reservation");
@@ -122,8 +129,8 @@ public class TokenQuotaLedger {
         if (outputBound == null && (user.limit() != null || role.limit() != null || maxTaskTokens >= 0)) return Decision.OUTPUT_BOUND_REQUIRED;
         long hold = inputBound + (outputBound == null ? 0 : outputBound);
         if (!fits(user, hold) || !fits(role, hold)) return Decision.QUOTA_EXHAUSTED;
-        if (maxTaskCalls >= 0 || maxTaskTokens >= 0) {
-            var denied = taskLimit(scope, taskId, hold, maxTaskCalls, maxTaskTokens);
+        if (maxTaskCalls >= 0 || maxTaskTokens >= 0 || maxStageCalls >= 0) {
+            var denied = taskLimit(scope, taskId, hold, maxTaskCalls, maxTaskTokens, maxStageCalls);
             if (denied != null) return denied;
         }
         jdbc.update("""
@@ -134,7 +141,7 @@ public class TokenQuotaLedger {
         return Decision.ADMITTED;
     }
 
-    private Decision taskLimit(KernelDataScope scope, String taskId, long hold, long maxCalls, long maxTokens) {
+    private Decision taskLimit(KernelDataScope scope, String taskId, long hold, long maxCalls, long maxTokens, long maxStageCalls) {
         // The same transaction and tenant lock protect quota and task reservations.
         return jdbc.queryForObject("""
             select count(*),
@@ -150,6 +157,8 @@ public class TokenQuotaLedger {
                 if (maxCalls >= 0 && calls - pendingCalls >= maxCalls ||
                         !fits(new Pool(limit.limit(), 0, limit.spent(), 0), hold)) return Decision.TASK_BUDGET_EXHAUSTED;
                 if (maxCalls >= 0 && calls >= maxCalls || !fits(limit, hold)) return Decision.TASK_BUDGET_BUSY;
+                if(maxStageCalls>=0&&calls-pendingCalls>=maxStageCalls)return Decision.TASK_STAGE_BUDGET_EXHAUSTED;
+                if(maxStageCalls>=0&&calls>=maxStageCalls)return Decision.TASK_BUDGET_BUSY;
                 return null;
             }, scope.tenantId(), scope.runId(), taskId, scope.userId());
     }
@@ -158,6 +167,13 @@ public class TokenQuotaLedger {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void settle(KernelDataScope scope, String taskId, String requestId, Long providerTokens, boolean neverDispatched) {
         settleCharge(scope, taskId, requestId, providerTokens, neverDispatched, false);
+    }
+
+    public Map<String,Object> monitorSettlement(KernelDataScope scope,String taskId) {
+        return jdbc.queryForMap("""
+            select count(*) as "settledRequests", sum(actual_tokens) as "settledTokens"
+            from enterprise_token_charge where tenant_id=? and user_id=? and run_id=? and task_id=? and state='SETTLED'
+            """,scope.tenantId(),scope.userId(),scope.runId(),taskId);
     }
 
     /** The signed broker can close a pre-dispatch request while admission is still in flight. */

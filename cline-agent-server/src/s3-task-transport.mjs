@@ -50,7 +50,7 @@ export function validateS3Inputs(contract,inputs,config){
  for(const input of inputs){
   if(!input||Object.keys(input).some(k=>!['path','size','sha256','objectVersion','url'].includes(k))
    ||typeof input.path!=='string'||!input.path.startsWith('input/')||input.path.length>768||/[\\:\x00-\x1f]/.test(input.path)
-   ||input.path.split('/').some(p=>!p||p==='.'||p==='..')||input.path==='input/manifest.json'||seen.has(input.path)
+   ||input.path.split('/').some(p=>!p||p==='.'||p==='..')||!contract.frozenReplay&&input.path==='input/manifest.json'||seen.has(input.path)
    ||!Number.isSafeInteger(input.size)||input.size<0||!/^([a-f0-9]{64})$/.test(input.sha256)
    ||typeof input.objectVersion!=='string'||!input.objectVersion||input.objectVersion==='null')throw fail('Invalid immutable input metadata');
   seen.add(input.path);total+=input.size;
@@ -61,6 +61,8 @@ export function validateS3Inputs(contract,inputs,config){
  if(inputManifestHash(inputs)!==policy.inputManifestSha256)throw fail('Input inventory differs from signed snapshot',403);
  if(contract.analysisMetadataPath&&!seen.has(contract.analysisMetadataPath))
   throw fail('Analysis metadata is absent from the immutable input inventory',403);
+ if(contract.publishedAnalysisProgram&&!inputs.some(input=>['path','size','sha256'].every(
+   key=>input[key]===contract.publishedAnalysisProgram[key])))throw fail('Published program differs from authorized snapshot',403);
  return policy;
 }
 export async function prepareS3Inputs(workspace,contract,inputs,config,{signal,uid=10001,fetcher}={}){
@@ -69,7 +71,8 @@ export async function prepareS3Inputs(workspace,contract,inputs,config,{signal,u
  if((await readdir(inputRoot)).length)throw fail('Task input must start empty',409);
  const files=[];for(const input of inputs)files.push(await downloadInput(workspace,input,{signal,fetcher}));
  signal?.throwIfAborted();
- await writeFile(join(inputRoot,'manifest.json'),JSON.stringify({schemaVersion:'coding_node_input.v1',...contract.deliveryBinding,files},null,2),{flag:'wx',mode:0o444});
+ if(!contract.frozenReplay)
+  await writeFile(join(inputRoot,'manifest.json'),JSON.stringify({schemaVersion:'coding_node_input.v1',...contract.deliveryBinding,files},null,2),{flag:'wx',mode:0o444});
  async function protect(dir){
   for(const name of await readdir(dir)){const p=join(dir,name),stat=await lstat(p);if(stat.isSymbolicLink())throw fail('Input symlink forbidden');if(stat.isDirectory())await protect(p);else{await chown(p,uid,uid);await chmod(p,0o444);}}
   await chown(dir,uid,uid);await chmod(dir,0o555);

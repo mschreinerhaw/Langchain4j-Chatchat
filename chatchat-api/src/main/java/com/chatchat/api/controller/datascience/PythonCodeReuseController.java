@@ -48,4 +48,16 @@ public class PythonCodeReuseController {
                                      @RequestBody AnalysisProgramLibrary.Transition body) {
         return ApiResponse.success(library.transition(actor(http), id, body));
     }
+
+    @PutMapping("/program-bindings/{agentId}")
+    public ApiResponse<?> bind(HttpServletRequest http, @PathVariable String agentId,
+                               @RequestBody AnalysisProgramLibrary.Binding binding) {
+        return ApiResponse.success(library.bind(actor(http), agentId, binding));
+    }
+
+    @DeleteMapping("/program-bindings/{agentId}")
+    public ApiResponse<?> unbind(HttpServletRequest http, @PathVariable String agentId, @RequestParam String objectiveSha256) {
+        library.unbind(actor(http), agentId, objectiveSha256);
+        return ApiResponse.success(java.util.Map.of("removed", true));
+    }
 }

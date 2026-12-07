@@ -24,13 +24,15 @@ export function taskGrant(token,cfg,allowExpired=false,reconciliationOnly=false)
 }
 export function identity(c,cfg){const owner=createHash('sha256').update(JSON.stringify([c.tenantId,c.userId,c.taskId,c.sessionId])).digest('hex');return {name:'cline-p331-'+owner.slice(0,40),owner,contractHash:contractHash(c)};}
 export function validateCreate(body){
- exact(body,['workerId','resourceProfile','apiToken','brokerToken','editTool','modelLimits']);
+ exact(body,['workerId','resourceProfile','apiToken','brokerToken','editTool','modelLimits','modelRouteSha256']);
  if(!uuid.test(body.workerId)||body.resourceProfile!=='standard'||!['editor','apply_patch'].includes(body.editTool)||![body.apiToken,body.brokerToken].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)))throw reject('Invalid fixed Worker capability request');
  if(body.modelLimits!==undefined){
   exact(body.modelLimits,['contextWindow','maxOutputTokens']);
   if(!Object.values(body.modelLimits).every(x=>Number.isSafeInteger(x)&&x>0)||
      (body.modelLimits.contextWindow??Infinity)<=(body.modelLimits.maxOutputTokens??0))throw reject('Invalid Worker model limits');
  }
+ if(body.modelRouteSha256!==undefined&&(typeof body.modelRouteSha256!=='string'||!(/^[a-f0-9]{64}$/).test(body.modelRouteSha256)))
+  throw reject('Invalid Worker model route binding');
 }
 export function safeTree(path){const stat=lstatSync(path);if(stat.isSymbolicLink())throw reject('Symbolic links forbidden in mount anchors/templates');return stat;}
 export function mountAnchor(root,id){if(!uuid.test(id))throw reject('Invalid Worker ID');safeTree(root);const resolved=realpathSync(root);if(resolved!==resolve(root))throw reject('Untrusted anchor root');return join(resolved,id);}
@@ -39,7 +41,6 @@ export function buildSpec(c,body,cfg){
  validateCreate(body);const i=identity(c,cfg);const ownership=createHmac('sha256',cfg.ownershipKey).update(i.owner+'\0'+body.workerId).digest('hex');
  const spec=workerContainerSpec({image:cfg.workerImage,root:posix.join(cfg.hostWorkersRoot,body.workerId),workerId:body.workerId,sessionId:c.sessionId,tenantId:c.tenantId,memoryBytes:cfg.resources.memoryBytes,cpuSet:cfg.resources.cpuSet});
  const runtime=workerRuntime(cfg);
- spec.Env.push('CLINE_PROFESSIONAL_REPORTS='+(process.env.CLINE_PROFESSIONAL_REPORTS==='true'?'true':'false'));
  if(runtime.python){
   // The trusted Host owns evidence/configuration; the official Core and every
   // Shell/Python child are explicitly dropped to runtime.uid before execution.
@@ -52,6 +53,7 @@ export function buildSpec(c,body,cfg){
  }
  spec.HostConfig.NanoCpus=cfg.resources.nanoCpus;spec.HostConfig.PidsLimit=cfg.resources.pidsLimit;
  const normalized={workerId:body.workerId,resourceProfile:body.resourceProfile,apiToken:body.apiToken,brokerToken:body.brokerToken,editTool:body.editTool,
+  ...(body.modelRouteSha256?{modelRouteSha256:body.modelRouteSha256}:{}),
   ...(body.modelLimits?{modelLimits:{contextWindow:body.modelLimits.contextWindow,maxOutputTokens:body.modelLimits.maxOutputTokens}}:{})};
  spec.Labels={...spec.Labels,'cline.executor':cfg.instanceId,'cline.owner':i.owner,'cline.contract':i.contractHash,'cline.ownership':ownership,'cline.request':createHash('sha256').update(JSON.stringify(normalized)).digest('hex')};
  return {spec,...i};

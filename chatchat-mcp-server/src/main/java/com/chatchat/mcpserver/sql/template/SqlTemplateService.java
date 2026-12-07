@@ -690,7 +690,7 @@ public class SqlTemplateService {
             maintenanceTemplate("MYSQL_SHOW_STATUS", "MySQL status variables",
                 "Show MySQL server status counters for health and performance inspection.",
                 "mysql", "instance",
-                "SHOW STATUS",
+                "SHOW GLOBAL STATUS",
                 List.of("status", "instance", "health", "performance", "performance_issue")),
             maintenanceTemplate("MYSQL_INNODB_STATUS", "MySQL InnoDB engine status",
                 "Show InnoDB engine status for lock and deadlock troubleshooting.",

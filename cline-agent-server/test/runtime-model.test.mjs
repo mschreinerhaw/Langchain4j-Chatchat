@@ -6,6 +6,15 @@ import {taskGrant} from '../src/worker-executor-policy.mjs';
 const model={logicalName:'selected-new',providerModel:'actual-provider-id'};
 const contract=()=>({version:2,tenantId:'tenant',userId:'user',taskId:'task',sessionId:'session',workspaceRef:'project',modelProfile:runtimeModelProfile(model),runtimeModel:model,budgetPolicy:{status:'DEFERRED_STAGE_2_REVIEW'},toolPermissions:[],dataPermissions:[],networkPolicy:'broker-only',expiresAt:Date.now()+60000,runtimeProfile:'native-python-silo-v1',deliveryBinding:{tenantId:'tenant',taskId:'task',runId:'run',inputSnapshotVersion:'v1'}});
 const key='k'.repeat(64);
+test('signed local Coding grants can continue an earlier session with Runtime model admission',()=>{
+ const c={...contract(),nativeTaskKind:'GENERIC',s3:{origin:'https://example.invalid'},
+  toolPermissions:['read_files','run_commands'],runtimeTools:[],resumeCodingSession:'prior-session',codingModelBudget:true};
+ assert.equal(verifyContract(signContract(c,key),key).resumeCodingSession,'prior-session');
+ for(const change of [
+  {resumeCodingSession:c.sessionId},{userId:'invalid/user'},{runtimeTools:['web_fetch']},
+  {toolPermissions:['browser']},{dataPermissions:['dataset']},{nativeTaskKind:undefined},
+ ])assert.throws(()=>verifyContract(signContract({...c,...change},key),key),/Invalid or expired task identity/);
+});
 test('only a signed Native S3 grant can opt out of the task deadline',()=>{
  const finite=contract();
  const c={...finite,userManagedDeadline:true,expiresAt:USER_MANAGED_DEADLINE,s3:{origin:'https://example.invalid'}};

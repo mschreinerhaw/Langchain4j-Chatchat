@@ -62,17 +62,19 @@ patch('src/sdk/sdk-interaction-coordinator.ts',s=>{
 const sdk=join(root,'apps/vscode/src/sdk');
 writeFileSync(join(sdk,'analysis-tool-results.mjs'),readFileSync(new URL('./analysis-tool-results.mjs',import.meta.url)));
 writeFileSync(join(sdk,'analysis-tool-results.d.mts'),`import type { AgentHooks } from "@cline/shared";
-export declare function createAnalysisToolHooks(workspace: string, metadataPath: string, prior?: AgentHooks, disclosedSkillsPath?: string): AgentHooks;
+import type { computePatchChanges } from "@cline/core";
+export declare function createAnalysisToolHooks(workspace: string, metadataPath: string, prior?: AgentHooks, disclosedSkillsPath?: string, previewPatch?: typeof computePatchChanges, observation?: string): AgentHooks;
 `);
 patch('src/sdk/vscode-session-host.ts',s=>{
  const anchor='telemetry: inputWithRemoteConfig.config.telemetry ?? options.telemetry,';
  if(!s.includes(anchor))throw Error('Runtime hooks anchor missing');
- s=s.replace('import { StateManager }','import { createAnalysisToolHooks } from "./analysis-tool-results.mjs"\nimport { StateManager }');
+ s=s.replace('import { StateManager }','import { computePatchChanges as previewAnalysisPatch } from "@cline/core"\nimport { createAnalysisToolHooks } from "./analysis-tool-results.mjs"\nimport { StateManager }');
  s=s.replace(anchor,anchor+`
                 ...(process.env.CLINE_ANALYSIS_METADATA_PATH && process.env.CLINE_ANALYSIS_WORKSPACE
                     ? { hooks: createAnalysisToolHooks(process.env.CLINE_ANALYSIS_WORKSPACE,
                         process.env.CLINE_ANALYSIS_METADATA_PATH, inputWithRemoteConfig.config.hooks,
-                        process.env.CLINE_ANALYSIS_DISCLOSED_SKILLS) }
+                        process.env.CLINE_ANALYSIS_DISCLOSED_SKILLS, previewAnalysisPatch,
+                        process.env.CLINE_ANALYSIS_OBSERVATION) }
                     : {}),
 `);
  return s.replace('const toolExecutors: Partial<ToolExecutors> = {}',`const toolExecutors: Partial<ToolExecutors> = {}

@@ -250,7 +250,8 @@ HTTP 200，`data` 为答案及报告描述。无答案时仍可能返回 HTTP 20
 | `references` | object[] | 答案的引用项，结构随任务变化 |
 | `updatedAt` | string | 更新时间 |
 | `report` | object 或 null | 报告可用时的下载描述 |
-| `report.downloadUrl`, `report.bundleUrl` | string | HTML 与 ZIP 的相对路径 |
+| `report.downloadUrl`, `report.bundleUrl` | string 或 null | 使用 Agent API Token 时提供的 HTML 与 ZIP 相对路径 |
+| `report.viewUrl` | string 或 null | 使用网页登录会话时提供的原生归档资源包 JSON 地址 |
 | `report.source` | string | `archived_html` 为原生归档，`answer_html` 为文本答案渲染 |
 | `report.entryPath` | string | ZIP 解压后打开的 HTML 入口 |
 

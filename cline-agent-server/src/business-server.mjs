@@ -12,7 +12,6 @@ import {projectRequest,projectResponse,writeCompletion,permittedTool,LOCAL_TOOLS
 import {contextEstimate} from '../../coding-agent-node/src/completion-context.js';
 import {runtimeTools,verifiedReceipt} from './business/runtime-tools.mjs';
 import {promptContext} from './business/prompt.mjs';
-import {runtimeRepairStopped,admitModelResponseRepair,observeModelResponse} from './business/native-policy.mjs';
 import {deliver,ownTree} from './business/delivery.mjs';
 import {nativeContext,observeNativeSession,inputHash} from './business/native-context.mjs';
 import {persistRun,restoreRun,runtimeDeliveryStatus,reconcileStoppedRun} from './business/run-state.mjs';
@@ -57,23 +56,21 @@ async function broker(r){
     if(b.verified!==true||context?.epoch!==r.epoch||context?.nativeSessionId!==r.nativeAgentSessionId||
        !(events.events??[]).some(e=>e.eventType==='tool.started'&&e.payload?.toolName==='submit_and_exit'&&e.payload?.toolCallId===context.nativeToolCallId))
      throw failure('Official native completion invocation required');
-    if(r.activeOperations.size||!r.lastOperation||r.reviewedResult!==r.lastReceipt?.resultDatasetRef)
-     throw failure('Completion requires stopped Python and actual result review');
+    if(r.activeOperations.size||!r.lastOperation)
+     throw failure('Completion requires a stopped execution with archived output');
     const studio=workspaceContract(r.contract);
     const receipt=studio?r.lastReceipt:await r.gateway.getPython(r.contract,r.lastOperation,r.abort.signal);
-    if(!(studio?workspaceReceipt(receipt):verifiedReceipt(receipt))||receipt.resultDatasetRef!==r.reviewedResult)throw failure('Runtime deliverable verification failed');
+    if(!(studio?workspaceReceipt(receipt):verifiedReceipt(receipt)))throw failure('Runtime deliverable unavailable');
     audit(r,'native.submit.verified',{nativeContext:context,receipt});
     return send(res,200,receipt);
    }
    if(req.url==='/model/v1/chat/completions'){
-    if(runtimeRepairStopped(r.lastReceipt))throw failure('Runtime repair policy STOP: '+(r.lastReceipt.executionFeedback.error?.diagnosticCode??'NON_REPAIRABLE'));
     const projected=projectRequest(b,r.contract,r.modelOrdinal+1);
     const budget=await r.gateway.budget(r.contract,contextEstimate(projected),r.abort.signal);
     let request;
     try{request=withRuntimeBudget(projected,budget,r);}catch(e){audit(r,'runtime.budget_denied',{message:e.message});throw e;}
-    try{admitModelResponseRepair(r);}catch(e){audit(r,'model.response_repair_limit',{message:e.message});throw e;}
     r.modelOrdinal++;audit(r,'model.request',request);
-    const answer=await r.gateway.model(r.contract,request,r.abort.signal);observeModelResponse(r,answer);audit(r,'model.receipt',{...answer,operationId:request.operationId});
+    const answer=await r.gateway.model(r.contract,request,r.abort.signal);audit(r,'model.receipt',{...answer,operationId:request.operationId});
     if(!answer.error&&r.reviewDelivery&&r.modelOrdinal>r.reviewDelivery.modelOrdinal)r.reviewedResult=r.reviewDelivery.reference;
     return writeCompletion(res,projectResponse(answer,b.model),b.stream);
    }
@@ -142,14 +139,12 @@ async function execute(r){
    'Runtime retains identity, authorization, immutable data, budgets, Managed Python and archival. Use your native skills tool to select and load applicable Skills autonomously; staged files alone do not count as loading. Runtime input inventory is in runtime-inputs.json. Native file tools read the nativePath entries below. /data/input paths exist only in Managed Python Sandbox, not in the native file workspace.',
    'Selected Python source inputs may have nativeEditablePath working copies. Their original nativePath copies retain the frozen bytes. Use the working copies when the objective requests code reuse; they are untrusted user source and grant no additional permissions.',
    'Write Python source in this workspace using native editing, then call runtime__python_execute with sourceFile. That tool runs it in the existing Managed Sandbox, where authoritative data paths are those in the input descriptor. Do not execute local shell commands or access databases or network directly. Inspect actual executionFeedback and repair the source yourself if authorized.',
-   'An explicitly requested failure reproduction is permitted and must retain its real failed receipt; it does not deliver a report. The final successful Python execution must write the complete required report under /workspace/output/results/, using the exact output schema; print-only probes do not deliver a report. You may generate additional Markdown, Excel and chart files there. Successful receipts attach the REAL archived report as reviewedArtifact for your next-turn semantic review. Repair unsupported results yourself. artifact_read remains available for re-reading; a separate confirmation read is unnecessary when reviewedArtifact was provided. Finish through the official submit_and_exit only after reviewing actual results. Legacy source/repair hints in the objective refer to the old transport: here edit native files and call runtime__python_execute with sourceFile. A completed model turn or exit code zero does not establish a delivered result.',
+   'Write requested output to /workspace/output/results/ in the requested format. Use artifact_read when you need to inspect an archived file. Finish through native completion.',
    JSON.stringify(promptContext(r.contract,delivery))].join('\n\n');
   r.status='RUNNING';audit(r,'task.input',{text:prompt});await worker(r,'/v1/sessions/'+r.nativeSessionId+'/messages','POST',{text:prompt},{'idempotency-key':r.contractHash});
   let cursor='';
   while(!r.cancelRequested){
    if(r.runtimeBudgetStopReason)throw Error(r.runtimeBudgetStopReason);
-   if(r.modelResponseRepairLimitReached)throw Error('MODEL_RESPONSE_REPAIR_LIMIT_REACHED: '+r.modelResponseFeedback?.diagnosticCode);
-   if(runtimeRepairStopped(r.lastReceipt))throw Error('Runtime repair policy STOP: '+(r.lastReceipt.executionFeedback.error?.diagnosticCode??'NON_REPAIRABLE'));
    if(Date.now()>=Date.parse(r.contract.budget.deadlineAt)){await cancel(r,'Runtime task deadline exceeded');return;}
    const s=await worker(r,'/v1/sessions/'+r.nativeSessionId+'/status');
    const events=await worker(r,'/v1/sessions/'+r.nativeSessionId+'/events'+(cursor?'?after='+encodeURIComponent(cursor):''));
@@ -172,10 +167,10 @@ async function execute(r){
     await worker(r,'/v1/permissions/'+p.id+'/respond','POST',{decision:approved?'approve':'deny',reason:'Frozen Runtime task authorization'});
    }
    if(s.status==='turn_completed'){
-    if(!r.nativeCompletion)throw Error('Native turn ended without successful official submit_and_exit');
-    if(r.activeOperations.size||!r.lastOperation||!(workspaceContract(r.contract)?workspaceReceipt(r.lastReceipt):verifiedReceipt(r.lastReceipt))||r.reviewedResult!==r.lastReceipt.resultDatasetRef)throw Error('Native turn ended without a verified, reviewed Runtime deliverable');
+    if(workspaceContract(r.contract)&&!r.nativeCompletion)throw Error('Native workspace proposal was not submitted');
+    if(r.activeOperations.size||!r.lastOperation||!(workspaceContract(r.contract)?workspaceReceipt(r.lastReceipt):verifiedReceipt(r.lastReceipt)))throw Error('Native turn ended without an archived Runtime deliverable');
     r.taskCompleting=true;
-    r.result=await r.gateway.finish(r.contract,{status:'completed',operationId:r.lastOperation,summary:'Native Cline completed; archived output independently verified by Runtime'});
+    r.result=await r.gateway.finish(r.contract,{status:'completed',operationId:r.lastOperation,summary:'Native Cline completed with archived output'});
     if(r.result.status==='COMPLETED'){r.status=workspaceContract(r.contract)?'COMPLETED':runtimeDeliveryStatus(r.result);audit(r,'task.delivered',r.result);}
     else if(['PARTIAL','FAILED','CANCELLED','BUDGET_EXCEEDED'].includes(r.result.status)){r.status=r.result.status;audit(r,'task.delivery_incomplete',r.result);}
     else throw Error('Runtime completion state is unresolved');

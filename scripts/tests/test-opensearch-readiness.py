@@ -12,7 +12,7 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from production_compose import HEALTH_TEST, OVERLAY, PROBE, PRODUCTION, WRAPPER, prepare_release_readiness, release_compose, resolved, validate_container, validate_readiness
+from production_compose import HEALTH_TEST, OVERLAY, PROBE, PRODUCTION, WRAPPER, prepare_release_readiness, release_compose, resolved, validate_container, validate_no_readiness_probe, validate_readiness
 
 ROOT = Path(__file__).resolve().parents[2]
 FLAGS = ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true"]
@@ -205,7 +205,8 @@ def main():
                 command, compose_env = release_compose(release)
                 compose_env.pop("RUNTIME_OS_HOST_DEPENDENCIES_FILE")
                 config = resolved(command, compose_env)
-                validate_readiness(config)
+                validate_no_readiness_probe(config)
+                evidence["checks"]["production_probe_disabled"] = True
                 (release / OVERLAY).write_text("services: {}")
                 try:
                     release_compose(release)
@@ -217,6 +218,19 @@ def main():
                 os.environ.clear()
                 os.environ.update(old)
 
+            # Use a test-only legacy probe to reproduce the original behavior.
+            config["services"][PROBE] = {
+                "image": "nginx:1.28-alpine", "entrypoint": ["sleep", "infinity"],
+                "init": True, "pids_limit": 256, "read_only": True,
+                "restart": "unless-stopped", "cap_drop": ["ALL"],
+                "security_opt": ["no-new-privileges:true"], "networks": {"control": None},
+                "extra_hosts": ["host.docker.internal:host-gateway"],
+                "healthcheck": {"test": HEALTH_TEST, "interval": "30s", "timeout": "4s",
+                                "retries": 5, "start_period": "30s", "start_interval": "5s"},
+            }
+            for name in ("api", "mcp"):
+                config["services"][name]["depends_on"] = {PROBE: {"condition": "service_healthy"}}
+            validate_readiness(config)
             # Use short timing only here to test Compose state transitions in seconds.
             gate = config["services"][PROBE]
             gate["extra_hosts"] = [f"host.docker.internal:{fixture_ip}"]

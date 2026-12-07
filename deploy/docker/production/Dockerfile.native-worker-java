@@ -1,0 +1,17 @@
+ARG JAVA_TOOLCHAIN_IMAGE
+ARG NATIVE_WORKER_BASE
+FROM ${JAVA_TOOLCHAIN_IMAGE} AS java
+FROM ${NATIVE_WORKER_BASE}
+
+COPY --from=java /opt/java/ /opt/java/
+COPY maven/bin/ /opt/maven/bin/
+COPY --chmod=0755 maven/bin/mvn /opt/maven/bin/mvn
+COPY maven/boot/ /opt/maven/boot/
+COPY maven/lib/ /opt/maven/lib/
+COPY maven/conf/logging/ /opt/maven/conf/logging/
+
+ENV JAVA_HOME=/opt/java \
+    MAVEN_HOME=/opt/maven \
+    PATH=/opt/java/bin:/opt/maven/bin:${PATH}
+
+RUN java -version && javac -version && mvn --version

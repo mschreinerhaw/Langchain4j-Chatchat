@@ -161,7 +161,8 @@ joblib
 # ============================================================
 # Optional: Unified DataFrame API
 # ============================================================
-ibis-framework
+ibis-framework[duckdb]
+kedro
 
 # ============================================================
 # Optional: Parallel Data Processing

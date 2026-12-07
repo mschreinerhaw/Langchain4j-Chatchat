@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 // Runtime owns this delivery manifest, not Cline's discovery or Markdown loader.
 const root = new URL('../skills/', import.meta.url);
 const definitions = JSON.parse(readFileSync(new URL('catalog.json', root), 'utf8'));
+const alternateReportSkills = new Set(['builtin:report-generation','builtin:runtime-report-delivery']);
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export function safeResourcePath(path) {
   if (typeof path !== 'string' || path.length > 512
@@ -15,7 +16,9 @@ export function safeResourcePath(path) {
 export function taskSkillPackages(context = {}) {
   const policy = context.professionalReports ?? {};
   const enabled = policy.enabled ?? process.env.CLINE_PROFESSIONAL_REPORTS === 'true';
-  const packages = definitions.filter(c => c.enabled !== false && (!c.professionalReport || enabled
+  const packages = definitions.filter(c => c.enabled !== false && (!c.analysisFramework || context.analysisFramework === true)
+    && (context.nativeTaskKind !== 'DATA_ANALYSIS' || context.composableReport === true || !alternateReportSkills.has(c.id))
+    && (!c.professionalReport || enabled
       || (context.composableReport === true && c.id === 'builtin:report-designer'))
     && (context.nativeTaskKind === 'INTERPRETATION_PLANNING'
       ? c.nativeTaskKind === context.nativeTaskKind : !c.nativeTaskKind)).map(card => ({ card: structuredClone(card), builtin: true,

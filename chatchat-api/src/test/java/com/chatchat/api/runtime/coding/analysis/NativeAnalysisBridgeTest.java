@@ -43,8 +43,13 @@ class NativeAnalysisBridgeTest {
                 "outputLimits", Map.of("fullAggregateAvailable", true)));
         var status = Map.of("dataSchema", "sql_result.v1", "success", true, "data",
             Map.of("complete", true, "rowCount", 1, "rows", List.of(Map.of("Status", "sample"))));
-        var trx = Map.of("dataSchema", "sql_result.v1", "success", true, "data",
-            Map.of("complete", true, "rowCount", 0, "columns", List.of("trx_id"), "rows", List.of()));
+        var trx = Map.of("dataSchema", "sql_result.v1", "success", true,
+            "schema", Map.of("definition", Map.of("properties", Map.of("trx_id", Map.of(
+                "type", "string", "description", "Identifier in the current snapshot", "statisticKind", "SNAPSHOT",
+                "examples", List.of("not-for-catalog"))))),
+            "data", Map.of("complete", true, "rowCount", 0, "columns", List.of("trx_id"), "rows", List.of(),
+                "columnMetadata", List.of(Map.of("label", "trx_id", "typeName", "VARCHAR", "nullable", false,
+                    "comment", "private comment"))));
         var receipts = new ArrayList<Map<String, Object>>();
         for (var item : List.of(Map.entry("shell", shell), Map.entry("status", status), Map.entry("trx", trx))) {
             byte[] raw = json.writeValueAsBytes(Map.of("schemaVersion", "mcp_analysis_payload.v1",
@@ -88,6 +93,9 @@ class NativeAnalysisBridgeTest {
         var report = com.chatchat.agents.runtime.stage.AgentStageReview.withSession(stage, () ->
             bridge.analyzeJavaExecution(scope, "planning", "Analyze", Map.of(), metadata, () -> false,
                 ignored -> {}, execution, checkpoint));
+        verify(coding).submit(eq(scope), eq("java-template-analysis-v1"), anyList(),
+            contains("/data-supply-manifest.json. Catalog file paths are relative to the workspace root."),
+            eq("test-model"), eq(List.of("REPORT")), eq(Map.of()), anyMap());
         verify(stage).publishQueryResult("template-supply-2-0",
             new com.chatchat.agents.runtime.stage.StageQueryResult("status", List.of("Status"),
                 List.of(List.of("sample")), List.of(), 1, false));
@@ -95,13 +103,21 @@ class NativeAnalysisBridgeTest {
             new com.chatchat.agents.runtime.stage.StageQueryResult("trx", List.of("trx_id"), List.of(), List.of(), 0, false));
         verify(stage).publish(com.chatchat.agents.runtime.stage.AgentStageReview.Stage.EXPLORE,
             "template-supply-4-unavailable", "「failed」未返回可用结果。");
-        var catalog = json.readTree(transferred.get("data-supply-manifest.json")).path("analysisCatalog");
+        var manifest = json.readTree(transferred.get("data-supply-manifest.json"));
+        assertThat(manifest.path("schemaVersionKind").asText()).isEqualTo("SCHEMA");
+        var catalog = manifest.path("analysisCatalog");
         assertThat(json.readTree(transferred.get("source-1.jsonl")).path("stdout").asText()).isEqualTo(output);
         assertThat(catalog.path("execution_receipts").get(0).path("rowCount").asInt()).isEqualTo(1);
         assertThat(catalog.path("execution_receipts").get(1).path("rowCount").asInt()).isEqualTo(1);
         var empty = catalog.path("execution_receipts").get(2);
         assertThat(empty.path("acquisitionStatus").asText()).isEqualTo("SUCCESS");
         assertThat(empty.path("rowCount").asInt(-1)).isZero();
+        var semantics = json.readTree(transferred.get("source-3-context.json")).at("/semantics/fields/trx_id");
+        assertThat(semantics.path("semanticStatus").asText()).isEqualTo("DECLARED");
+        assertThat(semantics.at("/declaration/statisticKind").asText()).isEqualTo("SNAPSHOT");
+        assertThat(semantics.at("/physicalType/typeName").asText()).isEqualTo("VARCHAR");
+        assertThat(semantics.toString()).doesNotContain("private comment");
+        assertThat(semantics.path("declaration").has("examples")).isFalse();
         var failure = catalog.path("execution_receipts").get(3);
         assertThat(failure.path("acquisitionStatus").asText()).isEqualTo("FAILED");
         assertThat(failure.has("rowCount")).isFalse();
@@ -114,8 +130,12 @@ class NativeAnalysisBridgeTest {
             "reportMarkdown", "Snapshot report\n\nSource: runtime-template:shell",
             "analysisStatus", "PARTIAL", "evidenceReferences", List.of("runtime-template:shell"))));
         assertThat(json.readTree(transferred.get("data-supply-manifest.json")).has("resultSchema")).isFalse();
-        assertThat(json.readTree(transferred.get("report-evidence-index.json")).get(1).path("path").asText())
-            .isEqualTo("input/data/2/source-2.jsonl");
+        assertThat(transferred).doesNotContainKey("report-evidence-index.json");
+        when(coding.awaitWithBasicReport(eq(scope), eq("analysis"), any(), any()))
+            .thenReturn(new LinkedHashMap<>(Map.of("status", "CANCELLED", "terminal", true)));
+        assertThatThrownBy(() -> bridge.analyzeJavaExecution(scope, "planning", "Analyze", Map.of(),
+            new LinkedHashMap<>(Map.of("modelName", "test-model")), () -> false, ignored -> {}, execution, checkpoint))
+            .isInstanceOf(java.util.concurrent.CancellationException.class);
     }
 
     @Test void freezesTenThousandRowsAndAllTwentySourcesIntoTheSameTaskInventory() throws Exception {
@@ -184,13 +204,10 @@ class NativeAnalysisBridgeTest {
                 assertThat(call.<List<String>>getArgument(2)).hasSize(41);
                 assertThat(call.<Map<String, Object>>getArgument(7))
                     .containsEntry("analysisMetadataPath", "input/data/40/data-supply-manifest.json");
-                byte[] index = transferred.get("report-evidence-index.json");
-                assertThat(call.<Map<String, Object>>getArgument(7)).containsEntry("reportEvidenceIndex", Map.of(
-                    "assetId", "report-evidence-index.json", "sha256", UserAssetService.hash(index),
-                    "size", (long) index.length));
+                assertThat(call.<Map<String, Object>>getArgument(7)).doesNotContainKey("reportEvidenceIndex");
                 assertThat(json.valueToTree(call.<Map<String, Object>>getArgument(6))
                     .path("properties").path("analysisStatus").path("enum").toString())
-                    .isEqualTo("[\"PARTIAL\",\"INPUT_REQUIRED\"]");
+                    .isEqualTo("[\"COMPLETE\",\"PARTIAL\",\"INPUT_REQUIRED\"]");
                 return new NativeCodingTasks.Submitted("task", "run", null);
             });
         when(coding.awaitWithBasicReport(eq(scope), eq("task"), any(), any())).thenReturn(new LinkedHashMap<>());

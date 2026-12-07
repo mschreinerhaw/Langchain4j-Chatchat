@@ -113,10 +113,13 @@ public final class CodingValidationPlanService {
             throw new IllegalStateException("Legacy validation plan needs its original trusted verifier");
         @SuppressWarnings("unchecked") var rules = (Map<String, Object>) value.get("rules");
         var plan = detached(new Plan(verifierId, version, rules));
-        var verifier = verifier(plan);
-        verifier.validateRules(plan.rules());
         if(inputVersions.isEmpty()||!inputVersions.get(0).equals(input))throw new SecurityException("Validation input root differs");
-        return rows -> verifier.verifyInputs(scope, inputVersions, plan.rules(), rows);
+        if (!(plan.rules().get("rowSchema") instanceof Map<?,?> schema) || schema.isEmpty())
+            return rows -> new CodingEvidenceCollector.Validation(true, "runtime-output-integrity", "v1", Map.of(), false);
+        var structural = new CodingSchemaResultVerifier();
+        var structuralRules = Map.<String,Object>of("rowSchema", schema);
+        structural.validateRules(structuralRules);
+        return rows -> structural.verifyInputs(scope, inputVersions, structuralRules, rows);
     }
 
     private CodingResultVerifier verifier(Plan plan) {

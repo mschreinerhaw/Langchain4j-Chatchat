@@ -47,6 +47,8 @@ public class NativeExecutionCatalog {
     private final AgentTaskLatestRepository businessTasks;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private NativeMcpTemporalDispatch temporalDispatch;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.api.controller.mcp.McpControlPlaneClient publications;
 
     public NativeExecutionCatalog(ToolRegistry registry, CapabilityAccessService policy, ToolRuntimeService runtime,
                                   DurableCodingTaskService tasks, NativeS3Evidence evidence, ObjectMapper json,
@@ -59,6 +61,30 @@ public class NativeExecutionCatalog {
         this.json = json;
         this.settings = settings;
         this.businessTasks = businessTasks;
+    }
+
+    void requireContinuationSources(KernelDataScope scope, String planningTask) {
+        var original = tasks.contract(scope, planningTask);
+        var catalog = json.valueToTree(original.runtimeContext().get(CONTEXT));
+        var execution = tasks.privateState(scope, planningTask, DIRECT_RESULT);
+        String agent = catalog.path("agentId").asText();
+        if(execution==null || !isDirect(original) || agent.isBlank() || !scope.runId().equals(original.scope().runId())
+                || !catalog.path("businessTaskId").equals(execution.path("businessTaskId")))
+            throw new SecurityException("Reviewed acquisition provenance is unavailable");
+        var releases = new LinkedHashMap<String,String>();
+        var caller=new CapabilityAccessService.Scope(scope.tenantId(),scope.userId(),agent);
+        for(var receipt : execution.path("receipts")) {
+            if(!receipt.path("response").hasNonNull("evidenceRef")) continue;
+            String tool = receipt.path("template").asText(), release = receipt.path("releaseId").asText();
+            if(release.isBlank() || !catalog.path("tools").has(tool)
+                    || !release.equals(publicationId(registry.getToolMetadata(tool)))
+                    || !policy.allowedRegisteredTool(caller,tool)) throw new SecurityException("Source publication authorization changed");
+            var prior = releases.putIfAbsent(tool,release);
+            if(prior!=null && !prior.equals(release)) throw new SecurityException("Source publication evidence differs");
+        }
+        if(releases.isEmpty() || !publications.request("POST","/api/v1/template-capabilities/snapshot-access",
+                json.valueToTree(Map.of("tenantId",scope.tenantId(),"actorId",scope.userId(),"agentId",agent,"releases",releases)))
+                .asBoolean(false)) throw new SecurityException("Source asset authorization changed");
     }
 
     Map<String, Object> freeze(KernelDataScope scope, JsonNode source) {

@@ -144,6 +144,7 @@ export async function proxy(options: {
   const used = active.get(service.id) ?? 0;
   const bounds = limits();
   if (used >= service.concurrency || totalActive >= bounds.concurrency) throw new GatewayError(429, 'concurrency_limit', '达到并发限制');
+  metrics.gatewayQueueMs = 0;
   active.set(service.id, used + 1);
   totalActive++;
   const minutes = model.requestTimeoutMinutes ?? -1;
@@ -176,7 +177,13 @@ export async function proxy(options: {
     const stream = payload.stream === true;
     const requestHeaders = outgoingHeaders(service, activeModel, stream, direct, headers);
     const timeout = options.probe ? diagnosticTimeouts() : undefined;
-    upstream = openUpstream(service, 'chat', signal, requestHeaders, payload, timeout);
+    metrics.upstreamDispatchAt = new Date().toISOString();
+    metrics.upstreamConnectMs = null;
+    metrics.upstreamConnected = null;
+    upstream = openUpstream(service, 'chat', signal, requestHeaders, payload, timeout, (durationMs, connected) => {
+      metrics.upstreamConnectMs = durationMs;
+      metrics.upstreamConnected = connected;
+    });
     options.onForward?.(payload, model.upstream, upstream.url.origin, upstream.url.pathname);
     await report('upstream_request', { url: upstream.url.href, headers: { ...requestHeaders,
       ...(service.apiKey ? { [service.authHeader]: '[REDACTED]' } : {}) }, body: payload });

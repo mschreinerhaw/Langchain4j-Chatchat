@@ -6,6 +6,28 @@ import static com.chatchat.common.runtime.coding.CodingContractTestSupport.*;
 import static org.assertj.core.api.Assertions.*;
 
 class CodingRuntimeContextTest {
+    @Test void nativeAnalysisKeepsTheOriginalUserObjectiveForMonitoring() {
+        var context=new HashMap<String,Object>(Map.of("schemaVersion","runtime_os.coding.context.v1","consistency","TASK_SNAPSHOT",CodingRuntimeContext.NATIVE_TASK_KIND,
+            CodingRuntimeContext.DATA_ANALYSIS,"nativeUserObjective","Analyze the authorized sample",
+            CodingRuntimeContext.DELIVERY_RULES,List.of(Map.of("type","REPORT"))));
+        assertThat(CodingRuntimeContext.validate(context)).containsEntry("nativeUserObjective","Analyze the authorized sample");
+        context.put(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
+        context.remove(CodingRuntimeContext.DELIVERY_RULES);
+        assertThatThrownBy(()->CodingRuntimeContext.validate(context)).isInstanceOf(CodingContractException.class);
+    }
+
+    @Test void explicitGenericModelLimitsUseNativeAdmissionWithoutChangingUnlimitedTasks() {
+        var generic=Map.<String,Object>of(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
+        var deadline=java.time.Instant.parse("2026-12-06T00:00:00Z");
+        var limitedCalls=new CodingTaskContract.Budget("test",deadline,22,-1,-1,-1,"unlimited","USD",-1,1024,1024);
+        var limitedTokens=new CodingTaskContract.Budget("test",deadline,-1,50000,-1,-1,"unlimited","USD",-1,1024,1024);
+        var unlimited=new CodingTaskContract.Budget("test",deadline,-1,-1,-1,-1,"unlimited","USD",-1,1024,1024);
+        assertThat(CodingRuntimeContext.enforcesNativeModelBudget(generic,limitedCalls)).isTrue();
+        assertThat(CodingRuntimeContext.enforcesNativeModelBudget(generic,limitedTokens)).isTrue();
+        assertThat(CodingRuntimeContext.enforcesNativeModelBudget(generic,unlimited)).isFalse();
+        assertThat(CodingRuntimeContext.enforcesNativeModelBudget(Map.of(),limitedCalls)).isFalse();
+    }
+
     @Test void publishedExecutionOrderMayOnlyReferenceUniqueFrozenTools() {
         var catalog = new HashMap<String, Object>(Map.of("version", "authorized_catalog.v1",
             "businessTaskId", "business", "agentId", "agent", "tools", Map.of("tool_a", "1", "tool_b", "2")));

@@ -1,6 +1,7 @@
 package com.chatchat.api.runtime.coding;
 
 import com.chatchat.api.controller.agent.NativeRuntimeMcpController;
+import com.chatchat.api.enterprise.service.TokenQuotaLedger;
 import com.chatchat.api.runtime.coding.nativecline.*;
 import com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess;
 import com.chatchat.agents.runtime.coding.*;
@@ -150,11 +151,29 @@ class NativeRuntimeMcpControllerTest {
         verify(quota).settleNative(any(),eq("task"),eq(oldReceipt),eq(42L),eq(false));
         verifyNoMoreInteractions(quota);
     }
+    @Test void retiredCodingWorkerCannotDispatchToolsOrSubmitExecutionReceipts()throws Exception{
+        String retired=settings.client.signGrant(Map.of("version",2,"tenantId","tenant","userId","user","taskId","task",
+            "codingModelBudget",true,"sessionId","old-coding-session","expiresAt",System.currentTimeMillis()+60000,
+            "deliveryBinding",Map.of("runId","run")),settings.issuerKey);
+        when(tasks.privateState(any(),eq("task"),eq("native-s3:retired:old-coding-session")))
+            .thenReturn(json.valueToTree(Map.of("grant",retired)));
+        request(retired,"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").andExpect(status().isForbidden());
+        mvc.perform(post("/internal/runtime/native-coding/execution-mcp/receipt")
+            .header("Authorization","Bearer "+retired).contentType("application/json").content("{}"))
+            .andExpect(status().isForbidden());
+        mvc.perform(post("/internal/runtime/native-coding/model-settlement").header("Authorization","Bearer "+retired)
+            .contentType("application/json").content("{\"requestId\":\"old-receipt\",\"providerTokens\":42}"))
+            .andExpect(status().isNoContent());
+        String receipt=TokenQuotaLedger.nativeReceiptId("old-coding-session","old-receipt");
+        verify(quota).settleNative(any(),eq("task"),eq(receipt),eq(42L),eq(false));
+        verifyNoMoreInteractions(quota);
+        verifyNoInteractions(internet,skills);
+    }
     @Test void frozenAnalysisModelBudgetDenialRequestsTheBudgetTerminalReason()throws Exception{
         when(contract.runtimeContext()).thenReturn(Map.of("analysisMetadataPath","input/data/1/data-supply-manifest.json"));
         when(contract.budget().maxModelCalls()).thenReturn(1L);
         when(contract.budget().maxModelTokens()).thenReturn(-1L);
-        when(quota.reserve(any(),eq("task"),eq("model-2"),eq(20L),eq(80L),eq(1L),eq(-1L)))
+        when(quota.reserve(any(),eq("task"),eq("model-2"),eq(20L),eq(80L),eq(1L),eq(-1L),eq(-1L)))
             .thenReturn(com.chatchat.api.enterprise.service.TokenQuotaLedger.Decision.TASK_BUDGET_EXHAUSTED);
         mvc.perform(post("/internal/runtime/native-coding/model-admission").header("Authorization","Bearer "+token)
             .contentType("application/json").content("{\"requestId\":\"model-2\",\"inputUpperBound\":20,\"outputUpperBound\":80}"))

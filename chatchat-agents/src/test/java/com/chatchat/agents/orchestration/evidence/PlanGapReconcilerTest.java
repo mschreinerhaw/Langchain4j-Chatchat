@@ -1,47 +1,47 @@
 package com.chatchat.agents.orchestration.evidence;
 
+import com.chatchat.agents.orchestration.planning.validation.InterpretationPlanWorkflowGuard;
 import com.chatchat.agents.runtime.plan.InterpretationPlan;
-import dev.langchain4j.model.chat.ChatModel;
-import java.util.*;
+import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
-import static org.mockito.ArgumentMatchers.anyString;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 class PlanGapReconcilerTest {
-    @Test void closesOnlyFreshlyReviewedGapWithSuccessfulDependencyAndKeepsSemanticGap() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn("""
-            {"sufficient":false,"resolutions":[{"gapId":"gap-0","status":"RESOLVED","supportingStepIds":[2],"reason":"Query now executed"},
-            {"gapId":"gap-1","status":"OPEN","supportingStepIds":[],"reason":"Longer observation is still missing"}]}
-            """);
-        var evidence = List.<Map<String,Object>>of(Map.of("stepId",1,"success",true,"missingEvidence",List.of("query not executed","missing history")),
-            Map.of("stepId",2,"success",true,"reviewReason","Execution returned complete observations"));
-        var result = new PlanGapReconciler().reconcile(model,"generic goal",plan(),evidence,
-            List.of("query not executed","missing history"),()->false);
-        assertEquals(List.of("query not executed"),result.closed());
-        assertFalse(result.sufficient());
+    private final InterpretationPlanWorkflowGuard guard = new InterpretationPlanWorkflowGuard();
+
+    @Test void successfulEvidenceClosesOnlyItsOwnRequiredStep() {
+        var evaluated = assess(evidence(1, "status_query", true), evidence(2, "history_query", false));
+        assertThat(evaluated.allowed()).isFalse();
+        assertThat(evaluated.missingPlanStepIds()).containsExactly(2);
     }
-    @Test void unknownOrFailedSupportCannotCloseGap() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn("""
-            {"sufficient":true,"resolutions":[{"gapId":"gap-0","status":"RESOLVED","supportingStepIds":[99],"reason":"guess"}]}
-            """);
-        var evidence = List.<Map<String,Object>>of(Map.of("stepId",1,"success",true,"missingEvidence",List.of("gap")),Map.of("stepId",2,"success",true));
-        assertTrue(new PlanGapReconciler().reconcile(model,"goal",plan(),evidence,List.of("gap"),()->false).closed().isEmpty());
+
+    @Test void unknownOrFailedSupportCannotCloseTheRequiredGap() {
+        var evaluated = assess(evidence(1, "status_query", false), evidence(99, "status_query", true));
+        assertThat(evaluated.allowed()).isFalse();
+        assertThat(evaluated.missingPlanStepIds()).containsExactly(1, 2);
     }
-    @Test void equalTextFromAnUnrelatedStepRemainsOpen() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn("""
-            {"sufficient":true,"resolutions":[{"gapId":"gap-0","status":"RESOLVED","supportingStepIds":[2],"reason":"first gap closed"}]}
-            """);
-        var evidence = List.<Map<String,Object>>of(Map.of("stepId",1,"success",true,"missingEvidence",List.of("gap")),
-            Map.of("stepId",2,"success",true),Map.of("stepId",3,"success",true,"missingEvidence",List.of("gap")));
-        assertTrue(new PlanGapReconciler().reconcile(model,"goal",plan(),evidence,List.of("gap","gap"),()->false).closed().isEmpty());
+
+    @Test void equalTextFromAnUnrelatedStepDoesNotCloseTheHistoryGap() {
+        var evaluated = assess(evidence(1, "status_query", true), evidence(3, "unrelated", true));
+        assertThat(evaluated.missingPlanStepIds()).containsExactly(2);
+        assertThat(assess(evidence(1, "status_query", true), evidence(2, "history_query", true)).allowed()).isTrue();
     }
-    private InterpretationPlan plan() {
-        return new InterpretationPlan("1",null,null,new InterpretationPlan.Plan(List.of(
-            new InterpretationPlan.Step(1,"mcp_tool","discover",Map.of(),List.of(),null,null),
-            new InterpretationPlan.Step(2,"mcp_tool","execute",Map.of(),List.of(1),null,null))),null,null);
+
+    private InterpretationPlanWorkflowGuard.GuardResult assess(InterpretationPlanRuntime.StepExecution... steps) {
+        var plan = new InterpretationPlan("1", null, null, new InterpretationPlan.Plan(List.of(
+            new InterpretationPlan.Step(1, "mcp_tool", "status_query", Map.of(), List.of(), null, null),
+            new InterpretationPlan.Step(2, "mcp_tool", "history_query", Map.of(), List.of(1), null, null))), null, null);
+        var acquisition = new InterpretationPlanRuntime.ExecutionResult("completed", true, false, null, null,
+            List.of(steps), Map.of("requiredPlanStepIds", List.of(1, 2)), 1);
+        return guard.evaluate(plan, acquisition, List.of(), List.of());
+    }
+
+    private InterpretationPlanRuntime.StepExecution evidence(int id, String tool, boolean success) {
+        return new InterpretationPlanRuntime.StepExecution(id, "mcp_tool", tool, success,
+            Map.of("summary", "Returned observation"), null, null, null, 1, Map.of());
     }
 }

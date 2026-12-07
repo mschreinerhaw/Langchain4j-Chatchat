@@ -3,6 +3,7 @@ package com.chatchat.chat.task.schedule;
 import com.chatchat.chat.task.notification.TenantNotificationRecipientService;
 
 import com.chatchat.chat.task.notification.NotificationPolicyEvaluator;
+import com.chatchat.chat.task.notification.NotificationPolicyDecisionPort;
 
 import com.chatchat.chat.task.notification.NotificationContentFormatter;
 
@@ -245,10 +246,12 @@ class AgentScheduledTaskServiceTest {
         McpNotificationPort notificationClient = mock(McpNotificationPort.class);
         TenantNotificationRecipientService recipientService = mock(TenantNotificationRecipientService.class);
         NotificationContentFormatter formatter = mock(NotificationContentFormatter.class);
-        NotificationPolicyEvaluator evaluator = mock(NotificationPolicyEvaluator.class);
+        NotificationPolicyDecisionPort decisionPort = mock(NotificationPolicyDecisionPort.class);
 
         AgentTaskLatestEntity latest = new AgentTaskLatestEntity();
         latest.setTaskId("agent-task-condition");
+        latest.setTenantId("tenant-1");
+        latest.setUserId("user-1");
         latest.setStatus("SUCCESS");
         latest.setAnswerSummary("今日市场平稳");
         ScheduledTaskRunEntity run = new ScheduledTaskRunEntity();
@@ -261,6 +264,7 @@ class AgentScheduledTaskServiceTest {
         ScheduledTaskEntity schedule = new ScheduledTaskEntity();
         schedule.setTaskId("schedule-condition");
         schedule.setTenantId("tenant-1");
+        schedule.setUserId("user-1");
         schedule.setNotifyEnabled(true);
         schedule.setNotificationConditionEnabled(true);
         schedule.setNotificationCondition("主要指数涨跌幅超过2%时发送");
@@ -273,6 +277,7 @@ class AgentScheduledTaskServiceTest {
         when(latestRepository.findById(latest.getTaskId())).thenReturn(Optional.of(latest));
         when(runRepository.findFirstByTaskIdOrderByFireTimeDesc(latest.getTaskId())).thenReturn(Optional.of(run));
         when(runRepository.claimCompletion(run.getRunId())).thenReturn(1);
+        when(runRepository.deferNotification(eq(run.getRunId()), any(Instant.class))).thenReturn(1);
         when(runRepository.claimNotification(eq(run.getRunId()), any(Instant.class))).thenReturn(1);
         when(runRepository.save(any(ScheduledTaskRunEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(repository.findById(schedule.getTaskId())).thenReturn(Optional.of(schedule));
@@ -283,10 +288,10 @@ class AgentScheduledTaskServiceTest {
         when(formatter.format(anyString())).thenReturn(Map.of("title", "今日市场平稳"));
         when(recipientService.recipients("tenant-1", "EMAIL"))
             .thenReturn(List.of("ops@example.com", "risk@example.com"));
-        when(evaluator.evaluate(any(), anyString(), anyString(), anyList())).thenReturn(
+        when(decisionPort.poll(any())).thenReturn(Optional.of(
             new NotificationPolicyEvaluator.Decision(false, "指数波动未达到阈值",
                 List.of(), List.of(), true)
-        );
+        ));
 
         AgentScheduledTaskService service = new AgentScheduledTaskService(
             repository, runRepository, latestRepository, taskService, new ObjectMapper(),
@@ -294,7 +299,7 @@ class AgentScheduledTaskServiceTest {
             recipientService, mock(EnterpriseAdminService.class), mock(SkillCatalogService.class),
             formatter, new AgentScheduleWindowPolicy()
         );
-        service.setNotificationPolicyEvaluator(evaluator);
+        service.setNotificationPolicy(decisionPort);
 
         service.reconcileTerminalTask(latest.getTaskId());
 

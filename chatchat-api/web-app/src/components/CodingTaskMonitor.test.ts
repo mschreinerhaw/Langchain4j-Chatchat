@@ -2,10 +2,10 @@
 import { createApp, h, nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CodingTaskMonitor from './CodingTaskMonitor.vue';
-import { fetchCodingTasks, fetchCodingStatus, fetchCodingEvents, fetchCodingCode, fetchCodingInputs, cancelCodingTask } from '../services/codingMonitor';
+import { fetchCodingTasks, fetchCodingStatus, fetchCodingEvents, fetchCodingCode, fetchCodingInputs, cancelCodingTask, resumeCodingTask } from '../services/codingMonitor';
 vi.mock('../services/codingMonitor', async importOriginal => ({
   ...await importOriginal<typeof import('../services/codingMonitor')>(),
-  fetchCodingTasks: vi.fn(), fetchCodingStatus: vi.fn(), fetchCodingEvents: vi.fn(), fetchCodingCode: vi.fn(), cancelCodingTask: vi.fn(),
+  fetchCodingTasks: vi.fn(), fetchCodingStatus: vi.fn(), fetchCodingEvents: vi.fn(), fetchCodingCode: vi.fn(), cancelCodingTask: vi.fn(), resumeCodingTask: vi.fn(),
   fetchCodingInputs: vi.fn(async () => ({ binding: 'TASK_LATEST', snapshots: [] })),
   fetchCodingTiming: vi.fn(async (_run: string, _task: string, operationId: string) => ({ operationId, codeHash: operationId==='cline-1'?'1'.repeat(64):'2'.repeat(64),
     source:'MCP_ARCHIVED_RECEIPT',startedAt:'2026-10-19T01:00:01Z',finishedAt:'2026-10-19T01:00:02Z' })),
@@ -26,6 +26,21 @@ async function mount(expected = 'Calculate median') {
   await vi.waitFor(() => expect(host.textContent).toContain(expected));
 }
 describe('Coding task monitor page', () => {
+  it('distinguishes an authorized budget continuation from a model outage', async () => {
+    vi.mocked(fetchCodingTasks).mockResolvedValue({ tasks: [{
+      ...task(), canResume: true,
+      modelWait: { reason: 'RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED', waitingSince: '2026-10-19T01:00:02Z' },
+    }] });
+    vi.mocked(fetchCodingEvents).mockResolvedValue({ events: [], nextSequence: 0, hasMore: false });
+    await mount();
+    expect(host.textContent).toContain('等待授权继续');
+    expect(resumeCodingTask).not.toHaveBeenCalled();
+    const button = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '授权下一阶段并继续');
+    expect(button).toBeDefined();
+    button?.click();
+    await vi.waitFor(() => expect(resumeCodingTask).toHaveBeenCalledWith('run', 'coding-1'));
+  });
+
   it('shows workflow node progress and distinguishes a parked node from a failed task', async () => {
     const parked = { ...task(), canResume: true, sessionId: 'old-session',
       modelWait: { reason: 'MODEL_ACCOUNT_UNAVAILABLE', waitingSince: '2026-10-19T01:00:02Z' } };

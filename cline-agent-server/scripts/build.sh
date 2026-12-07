@@ -6,8 +6,8 @@ cd "$CLINE_SOURCE_ROOT"
 test "$(node -p "require('./apps/vscode/package.json').version")" = 4.1.28
 test "$(bun --version)" = 1.4.2
 bun install --frozen-lockfile
-bun run build:sdk
 node "$SERVICE_ROOT/scripts/patch-upstream.mjs" "$CLINE_SOURCE_ROOT"
+bun run build:sdk
 if [ "${CLINE_RUNTIME_OPERATION_CONTEXT:-0}" = "1" ]; then
   node "$SERVICE_ROOT/scripts/stage2-patch-upstream.mjs" "$CLINE_SOURCE_ROOT"
 fi

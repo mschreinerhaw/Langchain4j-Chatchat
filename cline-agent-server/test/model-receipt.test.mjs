@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {modelReceipt,modelTransportErrorCode,permanentModelFailure,providerUsage} from '../src/model-receipt.mjs';
+
+test('Native model failure retains its opened request identity without publishing the task prompt',()=>{
+ const records=[];
+ const request=JSON.stringify({messages:[{role:'user',content:'private task fixture'}]});
+ const receipt=modelReceipt({model:'test-model',request,requestId:'correlated-call-1',
+  emit:(type,payload)=>records.push({type,payload})});
+ assert.equal(records.length,1);
+ assert.equal(records[0].type,'model.request.started');
+ receipt.finish({errorType:'TypeError',errorCode:'UPSTREAM_TIMEOUT'});
+ assert.equal(records.length,2);
+ assert.equal(records[1].type,'model.request.completed');
+ assert.equal(records[1].payload.errorType,'TypeError');
+ assert.equal(records[1].payload.errorCode,'UPSTREAM_TIMEOUT');
+ assert.equal(records[1].payload.requestId,records[0].payload.requestId);
+ assert.equal(records[1].payload.requestSha256,records[0].payload.requestSha256);
+ assert.doesNotMatch(JSON.stringify(records),/private task fixture/);
+});
 
 test('classifies account failure after fifteen completed calls for direct or managed models',()=>{
  for(const error of [{code:'account_arrearage'}, {code:'upstream_http_error',failure:{category:'account_unavailable'}}]){
@@ -78,8 +96,27 @@ test('classifies a reset after HTTP 200 and reports SSE timing independently of 
  assert.equal(end.failurePhase,'RESPONSE_BODY');
  assert.equal(end.usage,null);
  assert.deepEqual(end.responseTiming,{headersMs:25,firstBodyMs:48,lastBodyMs:66,
-  firstSseDataMs:60,lastSseDataMs:66,firstModelDeltaMs:66,idleAfterLastBodyMs:265});
+  firstSseDataMs:60,lastSseDataMs:66,firstModelDeltaMs:66,firstTextDeltaMs:66,firstReasoningDeltaMs:null,
+  firstToolDeltaMs:null,maxBodyGapMs:12,idleAfterLastBodyMs:265});
 });
+test('distinguishes reasoning, visible output and tool deltas on Chat Completions',()=>{
+ let time=0;
+ const events=[];
+ const receipt=modelReceipt({model:'model',request:'{}',emit:(_type,p)=>events.push(p),now:()=>time});
+ for(const [stamp,delta] of [[45,{reasoning_content:'think'}],[86,{content:'answer'}],
+                            [121,{tool_calls:[{function:{arguments:'{}'}}]}]]){
+  time=stamp;
+  receipt.observe(Buffer.from('data: '+JSON.stringify({choices:[{delta}]})+'\n\n'));
+ }
+ receipt.finish({httpStatus:200});
+ const timing=events.at(-1).responseTiming;
+ assert.equal(timing.firstModelDeltaMs,45);
+ assert.equal(timing.firstReasoningDeltaMs,45);
+ assert.equal(timing.firstTextDeltaMs,86);
+ assert.equal(timing.firstToolDeltaMs,121);
+ assert.equal(timing.maxBodyGapMs,41);
+});
+
 test('split UTF-8/SSE frames record each actual attempt without counting text as tokens',()=>{
  const events=[],raw=Buffer.from('data: {"model":"real","choices":[{"delta":{"content":"真实内容"}}]}\n\ndata: {"usage":{"prompt_tokens":23,"completion_tokens":7,"total_tokens":30}}\n\ndata: [DONE]\n\n');
  const receipt=modelReceipt({model:'configured',request:'{}',emit:(type,payload)=>events.push({type,payload})});
@@ -145,9 +182,26 @@ test('links actual tool results in the request and records only advertised respo
  const body={messages:[{role:'tool',tool_call_id:'call_approved',content:'private result bytes'}],
   tools:[{type:'function',function:{name:'catalog'}}]};
  const receipt=modelReceipt({model:'test',request:JSON.stringify(body),body,emit:(_type,data)=>events.push(data)});
- receipt.observe(Buffer.from('data: {"choices":[{"delta":{"tool_calls":[{"function":{"name":"catalog"}},{"function":{"name":"unadvertised"}}],"content":"private response"}}]}\n\n'));
+ receipt.observe(Buffer.from('data: {"choices":[{"delta":{"tool_calls":[{"id":"call_next","function":{"name":"catalog"}},{"id":"invalid ID","function":{"name":"unadvertised"}}],"content":"private response"}}]}\n\n'));
  receipt.finish({httpStatus:200});
  assert.deepEqual(events.at(-1).requestContext.toolResultCallIds,['call_approved']);
- assert.deepEqual(events.at(-1).observedOutput,{toolNames:['catalog'],textProduced:true});
+ assert.deepEqual(events.at(-1).requestContext.toolResults,[{callId:'call_approved',chars:20,bytes:20,
+  sha256:createHash('sha256').update(body.messages[0].content).digest('hex'),encoding:'UTF8_TEXT'}]);
+ assert.equal(events.at(-1).requestContext.toolResultObservationTruncated,false);
+ assert.deepEqual(events.at(-1).observedOutput,{toolNames:['catalog'],toolCallIds:['call_next'],textProduced:true});
  assert.doesNotMatch(JSON.stringify(events),/private|unadvertised/);
+});
+
+test('measures the Skill results carried in model history without keeping their contents',()=>{
+ const events=[];
+ const body={messages:[
+  {role:'assistant',tool_calls:[{id:'skill_call',function:{name:'read_files',arguments:'{"path":".agents/skills/example/SKILL.md"}'}}]},
+  {role:'tool',tool_call_id:'skill_call',content:'guide'},
+  {role:'tool',tool_call_id:'other_call',content:'result'},
+ ]};
+ const receipt=modelReceipt({model:'test',request:JSON.stringify(body),body,emit:(_type,data)=>events.push(data)});
+ receipt.finish({httpStatus:200});
+ assert.equal(events.at(-1).requestContext.skillsChars,5);
+ assert.equal(events.at(-1).requestContext.toolResultChars,11);
+ assert.doesNotMatch(JSON.stringify(events),/example\/SKILL\.md|guide/);
 });

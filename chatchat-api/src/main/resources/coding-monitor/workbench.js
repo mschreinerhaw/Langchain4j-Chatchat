@@ -1,0 +1,619 @@
+'use strict';
+
+window.createAgentWorkbench = function ({request, route, notice, loadOlder, download}) {
+ const byId = id => document.getElementById('wb-' + id);
+ const host = document.getElementById('workbench');
+ const el = (tag, value, cls) => {
+  const node = document.createElement(tag);
+  if (value !== undefined && value !== null) node.textContent = value;
+  if (cls) node.className = cls;
+  return node;
+ };
+ const button = (label, action) => {
+  const node = el('button', label);
+  node.type = 'button';
+  node.onclick = () => Promise.resolve().then(action).catch(error => notice(error.message));
+  return node;
+ };
+ const values = rows => Array.isArray(rows) ? rows : Object.values(rows || {});
+ const orderedReceipts = rows => values(rows).toSorted((left,right)=>
+  (Date.parse(left.startedAt)||0)-(Date.parse(right.startedAt)||0));
+ const count = value => Number.isFinite(value) ? value.toLocaleString('zh-CN') : '未记录';
+ const clock = value => value ? new Date(value).toLocaleTimeString('zh-CN') : '';
+ const eventTime = row => row.nativeOccurredAt || row.occurredAt;
+ const safePath = value => typeof value === 'string' && /^[\p{L}\p{N}_ .@()+-]+(?:\/[\p{L}\p{N}_ .@()+-]+)*$/u.test(value)
+  && !value.split('/').some(part => part.trim().startsWith('.'));
+ const observable = row => row.workbench?.text || row.tool || row.toolCallId ||
+  /^(skill\.|turn\.completed|delivery\.|s3\.delivery|native\.coding\.recovery)/.test(row.nativeEventType || '') ||
+  ['ERROR_OCCURRED','FILE_CHANGED','TASK_FAILED','TASK_CANCELLED'].includes(row.type);
+ let detail, rows, artifacts, visible = false, timer, generation = 0, viewId = 0, objectUrl;
+ let tabs, active, diff, selectedText, files, newestSnapshot, terminalCache;
+ const open = {events:new Set(), commands:new Set()};
+ const opened = (root, set) => {
+  for (const node of root.querySelectorAll('details[data-key]')) {
+   if (node.open) set.add(node.dataset.key);
+   else set.delete(node.dataset.key);
+  }
+ };
+ const fold = (title, key, set) => {
+  const item = el('details', undefined, 'wb-card');
+  item.dataset.key = key;
+  item.open = set.has(key);
+  item.append(el('summary', title));
+  return item;
+ };
+ function releasePreview() {
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+  objectUrl = null;
+ }
+ function reset() {
+  generation++;
+  viewId++;
+  detail = null;
+  rows = new Map();
+  artifacts = [];
+  tabs = [];
+  active = null;
+  diff = false;
+  selectedText = null;
+  files = new Map();
+  newestSnapshot = null;
+  terminalCache = new Map();
+  open.events.clear();
+  open.commands.clear();
+  clearTimeout(timer);
+  timer = null;
+  for(const id of ['events','metrics','timing','files','tabs','commands'])byId(id).replaceChildren();
+  for(const id of ['copy','diff','download','history'])byId(id).disabled=true;
+  byId('pdf').hidden=true;
+  byId('file-name').textContent='只读';
+  byId('search').value = '';
+  byId('code').replaceChildren(el('p', '选择文件以查看内容。', 'wb-empty'));
+  releasePreview();
+  if (document.fullscreenElement === host) document.exitFullscreen().catch(() => {});
+  schedule();
+ }
+ function schedule() {
+  if (!visible || timer) return;
+  timer = setTimeout(() => {
+   timer = null;
+   if (visible) render();
+  }, 100);
+ }
+ function usage(receipts, field) {
+  const observed = receipts.map(item => item.usage?.[field]).filter(Number.isFinite);
+  return observed.length ? observed.reduce((sum, value) => sum + value, 0) : null;
+ }
+ function metrics(events) {
+  const receipts = orderedReceipts(detail?.modelReceipts), last = receipts.at(-1);
+  const configured = events.findLast(row => row.nativeEventType === 'context.configured')?.workbench;
+  const counters = detail?.outcome?.usage?.consumed;
+  const started = detail?.outcome?.startedAt && Date.parse(detail.outcome.startedAt);
+  const end = detail?.outcome?.endedAt && Date.parse(detail.outcome.endedAt);
+  const items = [
+   ['模型', last?.providerModel || last?.model || configured?.model],
+   ['Task ID', detail?.taskId], ['Session ID', detail?.coreSessionId || detail?.sessionId],
+   ['Turn ID', detail?.observedRoundId],
+   ['状态', detail?.outcome?.status], ['耗时', started ? Math.max(0, ((end || Date.now())-started)/1000).toFixed(1)+' s' : null],
+   ['当前上下文', count(last?.contextTokens)], ['上下文上限', count(configured?.contextWindow)],
+   ['最近请求输入', count(last?.usage?.inputTokens)], ['累计输入 Token', count(usage(receipts,'inputTokens'))],
+   ['累计输出 Token', count(usage(receipts,'outputTokens'))], ['累计 Token', count(usage(receipts,'totalTokens'))],
+   ['模型请求', count(counters?.modelCalls)], ['工具调用', count(counters?.toolCalls)]
+  ];
+  const list = items.map(([title, value]) => {
+   const cell = el('div');
+   cell.append(el('dt', title), el('dd', value ?? '未记录'));
+   return cell;
+  });
+  byId('metrics').replaceChildren(...list);
+ }
+ function timings(events) {
+  const out=detail?.outcome;
+  const session=detail?.sessionId;
+  const current=events.filter(row=>!session||row.sessionId===session);
+  const receipts=orderedReceipts(detail?.modelReceipts).filter(row=>!session||!row.nativeSessionId||row.nativeSessionId===session);
+  const recorded=(type,phase)=>eventTime(current.find(row=>row.nativeEventType===type&&(!phase||row.phase===phase))||{});
+  const points=[
+   ['任务接收',out?.createdAt],['调度启动',out?.startedAt],
+   ['开始分配',recorded('runtime.phase','ALLOCATION_STARTED')],
+   ['容器已分配',recorded('runtime.phase','CONTAINER_ALLOCATED')],
+   ['工作空间就绪',recorded('runtime.phase','WORKSPACE_READY')],
+   ['容器启动完成',recorded('runtime.phase','CONTAINER_STARTED')],
+   ['Worker API 就绪',recorded('runtime.phase','WORKER_API_READY')],
+   ['Core 就绪',recorded('core.ready')],['Session 就绪',recorded('runtime.phase','SESSION_READY')],
+   ['首个模型请求',receipts.find(row=>row.startedAt)?.startedAt],
+   ['最后模型响应',receipts.findLast(row=>row.finishedAt)?.finishedAt],
+   ['原生回合完成',recorded('turn.completed')],['Worker 停止确认',recorded('runtime.phase','WORKER_STOP_CONFIRMED')],
+   ['任务完成持久化',out?.endedAt]
+  ];
+  const baseline=Date.parse(out?.createdAt);
+  const cells=points.map(([label,time])=>{
+   const point=Date.parse(time);
+   const elapsed=Number.isFinite(point)&&Number.isFinite(baseline)&&point>=baseline?
+    '+'+((point-baseline)/1000).toFixed(3)+' s':'未记录';
+   const cell=el('div');
+   cell.append(el('dt',label),el('dd',elapsed));
+   if(time)cell.title=time;
+   return cell;
+  });
+  byId('timing').replaceChildren(...cells);
+ }
+ function conversation(events) {
+  const root = byId('events'), follow = root.scrollHeight - root.scrollTop - root.clientHeight < 80;
+  const scroll = root.scrollTop, oldHeight = root.scrollHeight, first = root.querySelector('[data-sequence]')?.dataset.sequence;
+  opened(root, open.events);
+  const items = [];
+  if (detail?.userTask || detail?.name) {
+   const prompt = el('article', undefined, 'wb-message wb-user');
+   prompt.append(el('strong', '用户'), el('p', detail.userTask || detail.name));
+   items.push(prompt);
+  }
+  const starts = new Map(events.filter(row => row.nativeEventType === 'tool.started' && row.toolCallId)
+   .map(row => [row.sessionId + ':' + row.toolCallId,row]));
+  const modelInputs = new Map();
+  for (const receipt of orderedReceipts(detail?.modelReceipts))
+   for (const input of values(receipt.requestContext?.toolResults)) {
+    const key = receipt.nativeSessionId + ':' + input.callId;
+    if(!modelInputs.has(key))modelInputs.set(key,{input,requestId:receipt.requestId});
+   }
+  const exhibit = events.filter(observable);
+  const patchFiles = [];
+  for (const row of exhibit) {
+   const view = row.workbench || {};
+   const label = row.nativeEventType, when = clock(eventTime(row));
+   const repeatedAnswer = label==='turn.completed' && exhibit.some(previous =>
+    previous.sequence<row.sequence && previous.workbench?.text===view.text);
+   let card;
+   if (view.text && (label === 'native.event' || label === 'turn.completed' && !repeatedAnswer)) {
+    card = el('article', undefined, 'wb-message');
+    card.append(el('strong', label==='turn.completed'?'Cline · 原生回合完成':'Cline'), el('p', view.text));
+   } else {
+    const toolTitle = row.tool || (row.toolCallId ? '工具' : undefined);
+    const title = label === 'turn.completed' ? '原生回合完成' :
+     label?.startsWith('skill.') ? 'Skill · ' + (row.name || row.skillId || label) :
+     toolTitle ? toolTitle + ' · ' + ({'tool.started':'调用','tool.completed':'回执','tool.failed':'失败'}[label] || label) :
+     ({TASK_FAILED:'任务失败',TASK_CANCELLED:'任务取消',ERROR_OCCURRED:'执行异常',FILE_CHANGED:'文件变更'}[row.type] || label);
+    card = fold(title || '运行事件', String(row.sequence), open.events);
+    const call = starts.get(row.sessionId + ':' + row.toolCallId);
+    const details = {...(call?.workbench || {}), ...view};
+    if (row.toolCallId) card.append(el('p','Tool Call ID · '+row.toolCallId,'wb-muted'));
+    if (row.resultBytes!=null) card.append(el('small','Core 工具输出 '+count(row.resultBytes)+' B','wb-muted'));
+    const sent=modelInputs.get(row.sessionId+':'+row.toolCallId);
+    if (sent) {
+     card.append(el('small','下一轮已观测回执 '+count(sent.input.bytes)+' B · '+sent.requestId,'wb-muted'));
+     if (row.resultSha256 && sent.input.sha256)
+      card.append(el('small','Core 输出 SHA-256 '+row.resultSha256+'\n实发回执 SHA-256 '+sent.input.sha256,'wb-muted'));
+    }
+    if (details.paths?.length) {
+     const pathList = el('ul');
+     for(const path of details.paths.filter(safePath)) {
+      const item = el('li');
+      item.append(files.has(path) ? button(path, () => openFile(path)) : el('span',path));
+      pathList.append(item);
+     }
+     card.append(pathList);
+    }
+    for (const key of ['action','mode','command','pattern','regex','query','reason','error','result'])
+     if (details[key])
+      card.append(el('pre',details[key]));
+    const patch = details.patch || details.diff;
+    if (patch && label !== 'tool.started') card.append(button('查看工具补丁', () => showPatch(patch)));
+    if (patch && label === 'tool.completed') {
+     for (const path of details.paths || []) if (safePath(path)) patchFiles.push({path,patch,sequence:row.sequence});
+    }
+   }
+   card.dataset.sequence = row.sequence;
+   card.append(el('small', [when, '#'+row.sequence].filter(Boolean).join(' · '), 'wb-muted'));
+   items.push(card);
+  }
+  if (!exhibit.length) items.push(el('p', '尚无已记录的 Agent 操作。', 'wb-empty'));
+  root.replaceChildren(...items);
+  const newFirst = root.querySelector('[data-sequence]')?.dataset.sequence;
+  if (first && newFirst && Number(newFirst) < Number(first)) root.scrollTop = scroll + root.scrollHeight - oldHeight;
+  else root.scrollTop = follow ? root.scrollHeight : scroll;
+  byId('history').disabled = events.length===0 || events[0].sequence<=1;
+  return patchFiles;
+ }
+ function mergeFile(path, file, revision) {
+  if (!safePath(path)) return;
+  if (!files.has(path)) files.set(path,{path,versions:[]});
+  const entry = files.get(path);
+  if (file?.id) {
+   const known = entry.versions.findIndex(item => (file.sha256 && item.sha256 === file.sha256) || item.id === file.id);
+   entry.versions.push(known < 0 ? file : entry.versions.splice(known,1)[0]);
+  }
+  if (revision) Object.assign(entry, revision);
+ }
+ function inventory(events) {
+  files = new Map();
+  for (const file of artifacts.toSorted((left,right) => left.createdAt-right.createdAt)) {
+   if (file.kind === 'LOG') continue;
+   mergeFile(file.fileName, file);
+  }
+  let last;
+  for (const execution of values(detail?.executions).toSorted((left,right) => Date.parse(left.finishedAt || 0)-Date.parse(right.finishedAt || 0))) {
+   for (const source of execution.sourceSnapshots || []) {
+    if (!source.assetId || !safePath(source.path)) continue;
+    mergeFile(source.path, {id:source.assetId,fileName:source.path.split('/').at(-1),sha256:source.sha256},{observed:true});
+    last = {path:source.path, id:source.assetId};
+   }
+  }
+  for (const row of events) {
+   for (const path of row.workbench?.paths || []) mergeFile(path, null);
+  }
+  if (last && newestSnapshot !== last.id) {
+   newestSnapshot = last.id;
+   if (!active || active===last.path && !diff) openFile(last.path);
+  }
+ }
+ function tree() {
+  const filter = byId('search').value.trim().toLowerCase(), root = byId('files');
+  const closed = new Set([...root.querySelectorAll('details:not([open])')].map(node => node.dataset.path));
+  const entries = [...files.values()].filter(file => file.path.toLowerCase().includes(filter))
+   .sort((left,right) => left.path.localeCompare(right.path));
+  const fragment = document.createDocumentFragment(), folders = new Map();
+  for (const file of entries) {
+   const parts = file.path.split('/'), name = parts.pop();
+   let parent = fragment, prefix = '';
+   for (const part of parts) {
+    prefix += part+'/';
+    if (!folders.has(prefix)) {
+     const folder = el('details');
+     folder.dataset.path = prefix;
+     folder.open = filter || !closed.has(prefix);
+     folder.append(el('summary',part));
+     parent.append(folder);
+     folders.set(prefix,folder);
+    }
+    parent = folders.get(prefix);
+   }
+   const status = file.versions.length>1?'已修改':file.versions.length||file.patch?'已记录':'仅操作记录';
+   const leaf = button(name,() => openFile(file.path));
+   leaf.className = 'wb-leaf';
+   leaf.title = file.path;
+   leaf.setAttribute('aria-current',String(active===file.path));
+   leaf.append(el('small',status));
+   parent.append(leaf);
+  }
+  root.replaceChildren(fragment);
+  if (!entries.length) root.append(el('p', filter ? '无匹配文件。' : '尚无已授权文件。','wb-empty'));
+ }
+ function renderTabs() {
+  const root = byId('tabs');
+  root.replaceChildren(...tabs.map(path => {
+   const tab = el('div');
+   const select = button(path.split('/').at(-1),() => openFile(path));
+   select.setAttribute('aria-current',String(path===active));
+   select.title = path;
+   const close = button('×',() => {
+    tabs = tabs.filter(item => item!==path);
+    if (active===path) openFile(tabs.at(-1) || null);
+    else renderTabs();
+   });
+   close.setAttribute('aria-label','关闭 '+path);
+   tab.append(select,close);
+   return tab;
+  }));
+ }
+ function fileContent(id, query = '') {
+  return request(route('/artifacts/')+encodeURIComponent(id)+'/content'+query,{raw:true});
+ }
+ function showEditor(root, path, source, before, fallback) {
+  const editor = el('iframe',undefined,'wb-monaco');
+  editor.title='只读 Monaco 代码查看器';
+  editor.src='/monitor/editor.html';
+  editor.hidden=true;
+  root.replaceChildren(fallback,editor);
+  const extension=path.split('.').at(-1).toLowerCase();
+  const language={py:'python',sql:'sql',json:'json',yaml:'yaml',yml:'yaml',md:'markdown',html:'html',
+   js:'javascript',ts:'typescript',css:'css',xml:'xml',sh:'shell'}[extension] || 'plaintext';
+  const events = new AbortController();
+  const timeout=setTimeout(()=>events.abort(),8000);
+  window.addEventListener('message',event=>{
+   if (event.origin!==location.origin || event.source!==editor.contentWindow ||
+       event.data?.channel!=='runtime-workbench-editor')return;
+   if (event.data.type==='ready' && editor.isConnected) editor.contentWindow.postMessage({
+    channel:'runtime-workbench-editor',type:'show',dark:host.classList.contains('wb-dark'),
+    source,before,language
+   },location.origin);
+   if (event.data.type==='rendered' && editor.isConnected) {
+    editor.hidden=false;
+    fallback.remove();
+   }
+   if (event.data.type==='rendered'||event.data.type==='unavailable') {
+    clearTimeout(timeout);
+    events.abort();
+   }
+  },{signal:events.signal});
+ }
+ function lineCode(value, mode = '') {
+  const code = el('div',undefined,'wb-lines');
+  const lines = value.split('\n'), slice = lines.slice(0,4000);
+  for (const [index,line] of slice.entries()) {
+   const row = el('div',undefined,'wb-line');
+   if (mode==='diff') row.classList.add(line.startsWith('+')?'wb-add':line.startsWith('-')?'wb-remove':'wb-neutral');
+   row.append(el('span',index+1,'wb-line-number'));
+   const content = el('code');
+   if (mode==='diff' || line.length>2000) content.textContent = line;
+   else {
+    const blocks = line.split(/(<!--.*?-->|#[^\n]*|--[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:def|import|from|for|in|return|class|if|else|while|try|except|with|as|print|async|await|SELECT|FROM|WHERE|JOIN|GROUP|BY|ORDER|INSERT|CREATE|TABLE|AND|OR|true|false|null|None|True|False)\b|\b\d+(?:\.\d+)?\b)/gi);
+    blocks.forEach((part,index) => content.append(index%2===0 ? document.createTextNode(part) :
+     el('span',part,/^(?:#|--|<!--)/.test(part)?'wb-comment':/^["']/.test(part)?'wb-string':/^\d/.test(part)?'wb-number':'wb-keyword')));
+   }
+   row.append(content);
+   code.append(row);
+  }
+  if(lines.length>slice.length)code.append(el('p','预览显示前 4000 行。完整内容请下载。','wb-empty'));
+  return code;
+ }
+ function isolatedHtml(value) {
+  const template = el('template');
+  template.innerHTML = value;
+  const doc = template.content;
+  doc.querySelectorAll('script, iframe, object, embed, link, meta, base, form, audio, video').forEach(node => node.remove());
+  for(const node of doc.querySelectorAll('*')) for(const attribute of [...node.attributes])
+   if(/^on/i.test(attribute.name) || /^(?:href|action|formaction|srcset|ping|xlink:href|background)$/i.test(attribute.name)
+     || attribute.name==='src' && !/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(attribute.value))
+    node.removeAttribute(attribute.name);
+  const frame = el('iframe',undefined,'wb-report');
+  frame.title = '隔离的 HTML 报告预览';
+  frame.setAttribute('sandbox','');
+  frame.srcdoc = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">'+template.innerHTML;
+  return frame;
+ }
+ function markdown(value) {
+  const article = el('article',undefined,'wb-markdown');
+  let pre;
+  for (const line of value.split('\n').slice(0,4000)) {
+   if (line.startsWith('```')) {
+    if (pre) pre = null;
+    else {pre = el('pre');article.append(pre);}
+   } else if (pre) pre.append(document.createTextNode(line+'\n'));
+   else {
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (heading) article.append(el('h'+heading[1].length,heading[2]));
+    else if(line.trim())article.append(el('p',line));
+   }
+  }
+  return article;
+ }
+ function showPatch(patch) {
+  viewId++;
+  releasePreview();
+  selectedText = patch;
+  byId('file-name').textContent = '实际工具补丁';
+  byId('download').disabled = true;
+  byId('copy').disabled = false;
+  byId('code').replaceChildren(lineCode(patch,'diff'));
+ }
+ async function openFile(path, compare = false) {
+  const current = ++viewId;
+  releasePreview();
+  active = path;
+  diff = compare;
+  selectedText = null;
+  const entry = files.get(path), file = entry?.versions.at(-1);
+  if (path && !tabs.includes(path)) tabs.push(path);
+  renderTabs();
+  tree();
+  byId('file-name').textContent = path || '只读';
+  byId('download').disabled = !file?.id;
+  byId('pdf').hidden = !(file?.kind==='ARTIFACT'&&file.sourceRef?.startsWith('coding-node:')&&/\.html$/i.test(path));
+  byId('copy').disabled = true;
+  byId('diff').disabled = !entry || (entry.versions.length<2 && !entry.patch);
+  byId('diff').textContent = compare?'显示文件':'版本对比';
+  const root = byId('code');
+  if (!file?.id || (compare && entry.patch)) {
+   if (entry?.patch) {showPatch(entry.patch);return;}
+   root.replaceChildren(el('p',path?'该操作尚无已归档文件内容。':'选择文件以查看内容。','wb-empty'));
+   return;
+  }
+  root.replaceChildren(el('p','正在读取授权文件…','wb-empty'));
+  try {
+   const response = await fileContent(file.id);
+   if (current!==viewId) return;
+   const type = response.headers.get('Content-Type') || '';
+   if (type.startsWith('image/') || type.includes('application/pdf')) {
+    const blob = await response.blob();
+    if (current!==viewId) return;
+    objectUrl = URL.createObjectURL(blob);
+    const media = type.startsWith('image/') ? el('img',undefined,'wb-image') : el('iframe',undefined,'wb-report');
+    media.title = path;
+    media.setAttribute('sandbox','');
+    if (type.startsWith('image/')) media.alt = path;
+    media.src = objectUrl;
+    root.replaceChildren(media);
+    return;
+   }
+   let value = await response.text();
+   if (current!==viewId) return;
+   if (compare && entry.versions.length>1) {
+    const before = await (await fileContent(entry.versions.at(-2).id)).text();
+    if (current!==viewId) return;
+    selectedText = value;
+    const sides = el('div',undefined,'wb-diff-sides');
+    for(const [title,source] of [['上一快照',before],['当前快照',value]]) {
+     const side = el('section');
+     side.append(el('h4',title),lineCode(source));
+     sides.append(side);
+    }
+    showEditor(root,path,value,before,sides);
+   } else {
+    if (path.endsWith('.json')) try {value = JSON.stringify(JSON.parse(value),null,2);} catch { /* Show source. */ }
+    selectedText = value;
+    if(/\.html?$/i.test(path)) root.replaceChildren(isolatedHtml(value));
+    else if(/\.md$/i.test(path)) root.replaceChildren(markdown(value));
+    else showEditor(root,path,value,undefined,lineCode(value));
+   }
+   byId('copy').disabled = false;
+  } catch(error) {
+   if (current===viewId) root.replaceChildren(el('p',error.message,'wb-empty'));
+  }
+ }
+ async function log(item, key, card) {
+  const id = item[key+'AssetId'];
+  if (!id) return;
+  const target = card.querySelector('[data-stream="'+key+'"]');
+  if (!target) return;
+  const scope = generation;
+  try {
+   async function readPage(offset) {
+    const response=await fileContent(id,'?view=terminal&terminalOffset='+offset);
+    const next=response.headers.get('X-Terminal-Next-Offset');
+    return {value:await response.text(),next:next===null?null:Number(next)};
+   }
+   if (!terminalCache.has(id)) {
+    const read = readPage(0);
+    terminalCache.set(id,read);
+    read.catch(()=>{if(scope===generation)terminalCache.delete(id);});
+   }
+   const page = await terminalCache.get(id);
+   if (scope!==generation||!card.isConnected) return;
+   const content = el('pre',page.value || '（空）');
+   const actions = el('div',undefined,'wb-actions');
+   if(page.next!==null)actions.append(button('加载更多',async()=>{
+    const start=page.next;
+    if(start===null)return;
+    page.next=null;
+    try{
+     const next=await readPage(start);
+     page.value+=next.value;
+     page.next=next.next;
+    }catch(error){page.next=start;target.append(el('p',error.message,'wb-muted'));return;}
+    if(scope===generation&&card.isConnected)log(item,key,card);
+   }));
+   actions.append(button('复制已加载 '+key,()=>navigator.clipboard.writeText(page.value)),button('下载已加载 '+key,()=>{
+    const url = URL.createObjectURL(new Blob([page.value],{type:'text/plain'})), link = el('a');
+    link.href=url;link.download=key+'.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   }));
+   target.replaceChildren(el('strong',key),content,actions);
+   if(byId('autoscroll').checked)byId('commands').scrollTop=byId('commands').scrollHeight;
+  } catch(error) {if(scope===generation&&card.isConnected)target.textContent=error.message;}
+ }
+ function terminal(events) {
+  const root=byId('commands'), scroll=root.scrollTop;
+  opened(root,open.commands);
+  const records=new Map();
+  for(const row of events) {
+   if (!/^command\.(started|completed)$/.test(row.nativeEventType || '')) continue;
+   const w=row.workbench||{}, id=w.recordId||row.command;
+   if(!id)continue;
+   records.set(id,{...records.get(id),recordId:id,startedAt:records.get(id)?.startedAt||eventTime(row),
+    command:w.executable?[w.executable,w.arguments].filter(Boolean).join(' '):null,
+    exitCode:row.exitCode,durationMs:row.durationMs,status:row.nativeEventType==='command.started'?'RUNNING':'COMPLETED'});
+  }
+  for(const item of values(detail?.executions)) {
+   const id=item.recordId||item.executionId||item.command;
+   if(id)records.set(id,{...records.get(id),...item,command:records.get(id)?.command || '已记录命令'});
+  }
+  const cards=[];
+  for(const [id,item] of [...records].sort((left,right) => Date.parse(left[1].startedAt)-Date.parse(right[1].startedAt))) {
+   const card=fold(item.command||'已记录命令',String(id),open.commands);
+   card.append(el('p',[item.status,item.exceptionSummary?'已捕获程序异常':null,Number.isFinite(item.exitCode)?'进程退出码 '+item.exitCode:null,
+    Number.isFinite(item.durationMs)?item.durationMs+' ms':null].filter(Boolean).join(' · '),'wb-muted'));
+   for(const key of ['stdout','stderr']) {
+    const node=el('section',item[key+'AssetId']?'读取 '+key+'…':key+' · 尚无回执');
+    node.dataset.stream=key;card.append(node);
+   }
+   let livePolling=false;
+   async function pollOutput(){
+    if(livePolling||!card.isConnected||!card.open||!visible||candidateTerminal()
+       ||item.status!=='RUNNING'||!/^[a-f0-9-]{36}$/.test(String(id)))return;
+    livePolling=true;
+    try{
+     const streams=await Promise.allSettled(['stdout','stderr'].map(stream=>
+      request(route('/terminal/')+encodeURIComponent(id)+'?stream='+stream)));
+     if(!card.isConnected||!card.open||!visible)return;
+     for(const [index,result] of streams.entries()){
+      const key=index===0?'stdout':'stderr';
+      const target=card.querySelector('[data-stream="'+key+'"]');
+      if(result.status==='fulfilled'){
+       const value=result.value.text, current=target.querySelector('pre');
+       if(current&&value.startsWith(current.textContent)) current.append(document.createTextNode(value.slice(current.textContent.length)));
+       else target.replaceChildren(el('strong',key+' · 实时预览'),el('pre',value||'（暂未收到完整行）'));
+      }
+      else target.replaceChildren(el('strong',key),el('p',result.reason.message,'wb-muted'));
+     }
+     if(byId('autoscroll').checked)root.scrollTop=root.scrollHeight;
+    }finally{
+     livePolling=false;
+     if(card.isConnected&&card.open&&visible)setTimeout(pollOutput,2000);
+    }
+   }
+   const update=()=>{if(card.open){log(item,'stdout',card);log(item,'stderr',card);pollOutput();}};
+   card.ontoggle=update;
+   cards.push([card,update]);
+  }
+  root.replaceChildren(...cards.map(([card])=>card));
+  cards.forEach(([,update])=>update());
+  if(!cards.length)root.append(el('p','尚无命令执行。','wb-empty'));
+  root.scrollTop=byId('autoscroll').checked?root.scrollHeight:scroll;
+ }
+ function candidateTerminal(){
+  return new URLSearchParams(location.search).get('diagnostics')==='true';
+ }
+ function render() {
+  const events=[...rows.values()].sort((left,right)=>left.sequence-right.sequence);
+  byId('connection').textContent = document.getElementById('connection').textContent;
+  metrics(events);
+  timings(events);
+  inventory(events);
+  for(const revision of conversation(events)) mergeFile(revision.path,null,revision);
+  tree();
+  renderTabs();
+  terminal(events);
+ }
+ byId('search').oninput=tree;
+ byId('history').onclick=loadOlder;
+ byId('copy').onclick=()=>{if(selectedText!==null)navigator.clipboard.writeText(selectedText).catch(error=>notice(error.message));};
+ byId('download').onclick=()=>{const file=files.get(active)?.versions.at(-1);if(file)download(file).catch(error=>notice(error.message));};
+ byId('pdf').onclick=async()=>{
+  const file=files.get(active)?.versions.at(-1), action=byId('pdf');
+  if(!file||action.hidden)return;
+  action.disabled=true;
+  try {
+   const response=await request('/api/v1/report-exports/pdf',{body:{reportId:file.id},raw:true});
+   const url=URL.createObjectURL(await response.blob()), link=el('a');
+   link.href=url;link.download=file.fileName.replace(/\.html$/i,'.pdf');link.click();
+   setTimeout(()=>URL.revokeObjectURL(url),1000);
+  } catch(error) {notice(error.message);}
+  finally {action.disabled=false;}
+ };
+ byId('diff').onclick=()=>openFile(active,!diff);
+ byId('theme').onclick=()=>{
+  const dark=host.classList.toggle('wb-dark');
+  localStorage.setItem('runtime-monitor-wb-theme',dark?'dark':'light');
+  byId('code').querySelector('.wb-monaco')?.contentWindow.postMessage({
+   channel:'runtime-workbench-editor',type:'theme',dark
+  },location.origin);
+ };
+ host.classList.toggle('wb-dark',localStorage.getItem('runtime-monitor-wb-theme')==='dark');
+ byId('full').onclick=()=> (document.fullscreenElement===host?document.exitFullscreen():host.requestFullscreen()).catch(error=>notice(error.message));
+ document.addEventListener('fullscreenchange',()=>byId('full').textContent=document.fullscreenElement===host?'退出全屏':'全屏');
+ const separator=byId('divider');
+ function resize(value) {
+  const width=Math.min(70,Math.max(25,Math.round(value)));
+  // Use named ratios so the monitor can keep its restrictive style CSP.
+  const nearest=Math.round(width/5)*5;
+  for(let size=25;size<=70;size+=5)host.classList.toggle('wb-ratio-'+size,nearest===size);
+  separator.setAttribute('aria-valuenow',nearest);
+ }
+ separator.onpointerdown=event=>separator.setPointerCapture(event.pointerId);
+ separator.onpointermove=event=>{
+  if(!separator.hasPointerCapture(event.pointerId))return;
+  const box=separator.parentElement.getBoundingClientRect();
+  resize((event.clientX-box.left)/box.width*100);
+ };
+ separator.onkeydown=event=>{
+  if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
+  event.preventDefault();
+  resize(Number(separator.getAttribute('aria-valuenow'))+(event.key==='ArrowLeft'?-5:5));
+ };
+ const connectionObserver = new MutationObserver(()=>{if(visible)byId('connection').textContent=document.getElementById('connection').textContent;});
+ connectionObserver.observe(document.getElementById('connection'),{childList:true,subtree:true,characterData:true});
+ reset();
+ return {
+  reset, visible:value=>{visible=value;schedule();}, detail:value=>{detail=value;schedule();},
+  events:value=>{rows=value;schedule();}, files:value=>{artifacts=value;schedule();}
+ };
+};

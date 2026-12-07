@@ -1,6 +1,7 @@
 // Observation of real provider bytes only. No model policy, retries or estimates.
 import {createHash,randomUUID} from 'node:crypto';
 const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+const validToolCallId=value=>typeof value==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(value);
 const unavailableAccounts = new Set(['insufficient_quota','insufficient_user_quota','arrearage','account_arrearage',
  'account_deactivated','billing_hard_limit_reached','balance_insufficient']);
 export function permanentModelFailure(receipt) {
@@ -58,16 +59,55 @@ function contextShape(body, request) {
  const messages = Array.isArray(body.messages) ? body.messages : Array.isArray(body.input) ? body.input : [];
  const lastUser = messages.findLastIndex(message => message?.role === 'user');
  let systemChars = textChars(body.instructions), userChars = textChars(body.input), historyChars = 0, toolResultChars = 0;
- const toolResultCallIds=new Set();
+ let skillsChars = null,profileResultChars = null,catalogResultChars = null,codeEditArgumentChars = null,failedReceiptChars = null;
+ let runtimeInstructionChars = 0,developerChars = 0;
+ const toolResults=new Map();
+ const skillCalls=new Set(),profileCalls=new Set(),catalogCalls=new Set();
+ for(const message of messages){
+  if(!message||typeof message!=='object')continue;
+  const calls=message.type==='function_call'?[message]:message.tool_calls;
+  if(!Array.isArray(calls))continue;
+  for(const call of calls){
+   const tool=call?.function??call;
+   const id=call?.call_id??call?.id;
+   const args=tool.arguments;
+   if(['editor','apply_patch'].includes(tool.name)&&typeof args==='string')
+    codeEditArgumentChars=(codeEditArgumentChars??0)+args.length;
+   if(typeof id!=='string')continue;
+   const read=['read_file','read_files'].includes(tool.name)&&typeof args==='string';
+   if(read&&args.includes('/context/data_profile.json'))profileCalls.add(id);
+   if(read&&args.includes('/context/catalog.json'))catalogCalls.add(id);
+   if(tool.name==='skills'||(read&&args.includes('.agents/skills/')&&!profileCalls.has(id)&&!catalogCalls.has(id)))skillCalls.add(id);
+  }
+ }
  for (const [index, message] of messages.entries()) {
   if (!message || typeof message !== 'object') continue;
   const content = textChars(message.content);
+  const parts=typeof message.content==='string'?[message.content]
+   :Array.isArray(message.content)?message.content.map(part=>part?.text):[];
+  if (message.role==='user') for(const part of parts){
+   if(typeof part==='string') for(const block of part.matchAll(/\[runtime-analysis\][\s\S]*?\[\/runtime-analysis\]/g))
+    runtimeInstructionChars+=block[0].length;
+  }
+  if(message.role==='developer')developerChars+=content;
   if (message.role === 'system' || message.role === 'developer') systemChars += content;
   else if (index === lastUser) userChars += content;
   else if (message.role === 'tool' || message.type === 'function_call_output') {
-   toolResultChars += content + textChars(message.output);
+   const chars=content+textChars(message.output);
+   toolResultChars += chars;
    const callId=message.tool_call_id??message.call_id;
-   if(typeof callId==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(callId))toolResultCallIds.add(callId);
+   if(skillCalls.has(callId))skillsChars=(skillsChars??0)+chars;
+   if(profileCalls.has(callId))profileResultChars=(profileResultChars??0)+chars;
+   if(catalogCalls.has(callId))catalogResultChars=(catalogResultChars??0)+chars;
+   const output=message.content??message.output;
+   if(typeof output==='string'&&output.length<=16384
+      &&/"schemaVersion"\s*:\s*"runtime\.analysis\.tool-receipt\.v1"/.test(output)
+      &&/"outcome"\s*:\s*"ERROR"/.test(output))failedReceiptChars=(failedReceiptChars??0)+chars;
+   if(validToolCallId(callId)) {
+    const payload=typeof output==='string'?output:JSON.stringify(output??null);
+    toolResults.set(callId,{callId,chars,bytes:Buffer.byteLength(payload),
+     sha256:createHash('sha256').update(payload).digest('hex'),encoding:typeof output==='string'?'UTF8_TEXT':'JSON'});
+   }
   } else {
    historyChars += content + textChars(message.name) + textChars(message.arguments);
    for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
@@ -75,11 +115,16 @@ function contextShape(body, request) {
    }
   }
  }
+ const recentToolResults=[...toolResults.values()].slice(-32);
  return {
   format: Array.isArray(body.messages) ? 'CHAT_COMPLETIONS' : 'RESPONSES',
-  systemChars, userChars, historyChars, toolResultChars, toolResultCallIds:[...toolResultCallIds].slice(-32),
+  systemChars, userChars, historyChars, toolResultChars,
+  toolResultCallIds:recentToolResults.map(receipt=>receipt.callId),toolResults:recentToolResults,
+  toolResultObservationTruncated:toolResults.size>recentToolResults.length,
   toolsChars: Array.isArray(body.tools) ? JSON.stringify(body.tools).length : 0,
-  skillsChars: null, evidenceChars: null,
+  skillsChars, profileResultChars, catalogResultChars, codeEditArgumentChars, failedReceiptChars,
+  runtimeInstructionChars, developerChars, evidenceChars: null,
+  streamRequested: typeof body.stream==='boolean'?body.stream:null,
   requestBytes: Buffer.byteLength(request)
  };
 }
@@ -104,15 +149,22 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
  let pending='',jsonBody='',usage=null,providerModel=model,responseBytes=0,finished=false,observationTruncated=false,streamError,observedProviderError;
  let frameLines=[],frameSize=0,discardFrame=false;
  let headersAt=null,firstBodyAt=null,lastBodyAt=null,firstDataAt=null,lastDataAt=null,firstModelDeltaAt=null;
+ let firstTextAt=null,firstReasoningAt=null,lastReasoningAt=null,firstToolAt=null,maxBodyGapMs=null;
  const MAX=4*1024*1024;
  const advertised=new Set((Array.isArray(body?.tools)?body.tools:[]).map(tool=>tool?.function?.name??tool?.name));
- const toolNames=new Set();
+ const toolNames=new Set(),toolCallIds=new Set();
  let producedText=false;
- const recordName=name=>{if(typeof name==='string'&&advertised.has(name))toolNames.add(name);};
+ const recordCall=(name,id)=>{
+  if(typeof name==='string'&&advertised.has(name))toolNames.add(name);
+  if(validToolCallId(id)) {
+   if(toolCallIds.size<128)toolCallIds.add(id);
+   else if(!toolCallIds.has(id))observationTruncated=true;
+  }
+ };
  const observeOutput=item=>{
   if(!item||typeof item!=='object')return;
-  for(const call of item.tool_calls??[])recordName(call.function?.name);
-  if(['function_call','tool_use'].includes(item.type))recordName(item.name);
+  for(const call of item.tool_calls??[])recordCall(call.function?.name,call.id);
+  if(['function_call','tool_use'].includes(item.type))recordCall(item.name,item.call_id??item.id);
   if(item.type==='response.output_text.delta'&&textChars(item.delta)>0
       ||item.type==='output_text'&&textChars(item.text)>0||textChars(item.content)>0)producedText=true;
  };
@@ -124,6 +176,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   for(const choice of document.choices??[])observeOutput(choice.delta??choice.message);
   observeOutput(document);
   observeOutput(document.item);
+  observeOutput(document.content_block);
   for(const item of document.response?.output??document.output??[])observeOutput(item);
  }
  function line(text){
@@ -145,6 +198,19 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
     observedProviderError??=providerErrorDetails(frame,secrets);
    }
    firstDataAt??=now();lastDataAt=now();
+   const deltas=Array.isArray(frame.choices)?frame.choices.map(choice=>choice?.delta):[];
+   if(deltas.some(delta=>textChars(delta?.content)>0)
+      ||(frame.type==='response.output_text.delta'&&textChars(frame.delta)>0)
+      ||(frame.type==='content_block_delta'&&textChars(frame.delta?.text)>0))firstTextAt??=lastDataAt;
+   if(deltas.some(delta=>textChars(delta?.reasoning_content??delta?.reasoning)>0)
+      ||(['response.reasoning_text.delta','response.reasoning_summary_text.delta'].includes(frame.type)
+          &&textChars(frame.delta)>0)
+      ||(frame.type==='content_block_delta'&&textChars(frame.delta?.thinking)>0)){
+    firstReasoningAt??=lastDataAt;lastReasoningAt=lastDataAt;
+   }
+   if(deltas.some(delta=>delta?.tool_calls?.length)
+      ||frame.type==='response.function_call_arguments.delta'
+      ||(frame.type==='content_block_start'&&frame.content_block?.type==='tool_use'))firstToolAt??=lastDataAt;
    if (frame && ((Array.isArray(frame.choices)&&frame.choices.some(choice=>
      choice?.delta?.content||choice?.delta?.reasoning_content||choice?.delta?.tool_calls?.length))
      ||(typeof frame.type==='string'&&frame.type.startsWith('response.')&&frame.type.endsWith('.delta')&&frame.delta)
@@ -163,7 +229,12 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   headersAt??=now();
   if(/^[A-Za-z0-9_-]{1,128}$/.test(gatewayId??'')){gatewayRequestId=gatewayId;gatewayHttpError=gatewayError(errorCode);}
  },observe(chunk){
-  if(chunk.length){firstBodyAt??=now();lastBodyAt=now();}
+  if(chunk.length){
+   const arrived=now();
+   firstBodyAt??=arrived;
+   if(lastBodyAt!==null)maxBodyGapMs=Math.max(maxBodyGapMs??0,arrived-lastBodyAt);
+   lastBodyAt=arrived;
+  }
   responseHash.update(chunk);responseBytes+=chunk.length;
   const text=decoder.decode(chunk,{stream:true});
   if(jsonBody.length<MAX)jsonBody+=text.slice(0,MAX-jsonBody.length);else observationTruncated=true;
@@ -194,10 +265,16 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
    ...(gatewayRequestId?{gatewayRequestId}:{}),
    ...observedProviderError,
    ...(code?{errorCode:code,failurePhase:phase,transportErrorCode:errorCode}:{}),
+   ...(lastReasoningAt!==null?{lastObservedReasoningDeltaMs:relative(lastReasoningAt)}:{}),
+   nonReasoningOutputTokens:measured?.outputTokens!=null&&measured?.reasoningTokens!=null&&measured.outputTokens>=measured.reasoningTokens
+    ?measured.outputTokens-measured.reasoningTokens:null,
+   requestedOutputTokens:count(body?.max_completion_tokens??body?.max_output_tokens??body?.max_tokens),
    responseTiming:{headersMs:relative(headersAt),firstBodyMs:relative(firstBodyAt),lastBodyMs:relative(lastBodyAt),
     firstSseDataMs:relative(firstDataAt),lastSseDataMs:relative(lastDataAt),firstModelDeltaMs:relative(firstModelDeltaAt),
+    firstTextDeltaMs:relative(firstTextAt),firstReasoningDeltaMs:relative(firstReasoningAt),
+    firstToolDeltaMs:relative(firstToolAt),maxBodyGapMs,
     idleAfterLastBodyMs:lastBodyAt===null?null:Math.max(0,ended-lastBodyAt)},
-   providerDispatched,usage:measured,responseBytes,observedOutput:{toolNames:[...toolNames],textProduced:producedText},
+   providerDispatched,usage:measured,responseBytes,observedOutput:{toolNames:[...toolNames],toolCallIds:[...toolCallIds],textProduced:producedText},
    responseSha256:responseHash.digest('hex'),requestSha256,requestContext,observationTruncated,source:'PROVIDER_HTTP_OBSERVATION'});
  }};
 }

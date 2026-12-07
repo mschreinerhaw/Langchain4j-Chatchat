@@ -40,7 +40,7 @@ class PythonCodeAssistantServiceTest {
         ModelsConfig.ModelConnectionConfig code = new ModelsConfig.ModelConnectionConfig();
         code.setBaseUrl("http://code.example/v1");
         modelsConfig.getChatModels().put("code-model", code);
-        service = new PythonCodeAssistantService(defaultModel, new ModelResourceRegistry(modelsConfig), factory,
+        service = new PythonCodeAssistantService(new ModelResourceRegistry(modelsConfig),
             domainSkillRuntime, plans);
         service.setAnswers(answers);
         when(answers.answer(any(),any(),org.mockito.ArgumentMatchers.isNull(),anyString())).thenAnswer(call ->
@@ -120,9 +120,9 @@ class PythonCodeAssistantServiceTest {
 
     @Test void publishesRealInterpretationPlanBeforeGenerationAndReusesOnlyTheBoundPlan() {
         var resources = new ModelResourceRegistry(modelsConfig);
-        var realPlans = new com.chatchat.api.datascience.StudioCodePlanService(defaultModel, factory, resources,
+        var realPlans = new com.chatchat.api.datascience.StudioCodePlanService(factory, resources,
             new com.chatchat.agents.runtime.store.InMemoryAgentRunStore(), new com.fasterxml.jackson.databind.ObjectMapper());
-        service = new PythonCodeAssistantService(defaultModel, resources, factory, domainSkillRuntime, realPlans);
+        service = new PythonCodeAssistantService(resources, domainSkillRuntime, realPlans);
         service.setAnswers(answers);
         String planJson = """
             {"version":"1.0","intent":{"type":"code_development","goal":"解释当前脚本","risk_level":"low"},

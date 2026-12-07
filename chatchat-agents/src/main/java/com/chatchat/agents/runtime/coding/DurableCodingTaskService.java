@@ -25,7 +25,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     public static final String ENFORCEMENT_LIMITATION = "A2 enforces cumulative admission reservations only; "
         + "model/process hard limits, instantaneous memory and disk enforcement require execution-node adapters.";
     private static final int MAX_TASKS = 64, MAX_OPERATIONS = 256, EVENT_HISTORY = 8192;
-    private static final Set<String> NATIVE_TELEMETRY_GROUPS=Set.of("model","model-admission","execution","repair");
+    private static final Set<String> NATIVE_TELEMETRY_GROUPS=Set.of("model","model-admission","execution","repair","evidence-flow");
     private final RuntimeExecutionCheckpointPort store;
     private final ObjectMapper json;
     private final Clock clock;
@@ -138,12 +138,13 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
                     &&Objects.equals(nativeBinding.path("executionEpoch").asText(),observation.payload().get("executionEpoch")),
                     AUTHORIZATION_DENIED,"Native observation belongs to a superseded execution");
             boolean studio=task.contract.metadataRefs().contains("runtime-coding:native-studio:v1");
-            boolean analysis=CodingRuntimeContext.isNativeAnalysis(task.contract.runtimeContext());
+            var modelBudget=task.contract.budget();
+            boolean boundedModel=CodingRuntimeContext.enforcesNativeModelBudget(task.contract.runtimeContext(),modelBudget);
             boolean planning=CodingRuntimeContext.isInterpretationPlanning(task.contract.runtimeContext());
             boolean sourceOnly=Boolean.TRUE.equals(task.contract.runtimeContext().get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE));
             require(task.contract.metadataRefs().contains("runtime-coding:native-python-silo:v1")
                 &&(studio||planning||sourceOnly?task.contract.budget().maxCodeExecutions()==0:
-                    (analysis||CodingLimit.unlimited(task.contract.budget().maxModelCalls()))
+                    (boundedModel||CodingLimit.unlimited(modelBudget.maxModelCalls()))
                     &&CodingLimit.unlimited(task.contract.budget().maxToolCalls())&&CodingLimit.unlimited(task.contract.budget().maxCodeExecutions())),
                 AUTHORIZATION_DENIED,"Frozen Native execution profile required");
             String cursorKey="native-s3:cursor:"+observation.channel();var old=task.privateState.get(cursorKey);
@@ -187,8 +188,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
             task.events.set(last,task.events.get(last).withPayload(payload));
             if(studio && !CodingBudgetMath.within(usage(task).consumed(),task.contract.budget()))
                 requestStop(task,BUDGET_EXCEEDED,"Studio cumulative budget exceeded by observed usage");
-            var modelBudget=task.contract.budget();
-            if(CodingRuntimeContext.enforcesNativeModelBudget(task.contract.runtimeContext())
+            if(boundedModel
                     &&nativeUsage!=null&&nativeUsage.kind()==CodingJournal.OperationKind.MODEL
                     &&(modelBudget.maxModelCalls()>=0||modelBudget.maxModelTokens()>=0)){
                 var consumed=usage(task).consumed();

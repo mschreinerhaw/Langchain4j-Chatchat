@@ -49,7 +49,7 @@ EXPOSE 8090 9091
 
 FROM java-runtime AS api
 COPY deploy/docker/application/sql-toolchain-requirements.txt /tmp/sql-toolchain-requirements.txt
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip \
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip fontconfig fonts-noto-cjk libfreetype6 \
     && python3 -m pip install --no-cache-dir --require-hashes -r /tmp/sql-toolchain-requirements.txt \
     && python3 -c "import sqlglot; assert sqlglot.__version__ == '30.23.0'" \
     && rm -rf /var/lib/apt/lists/*

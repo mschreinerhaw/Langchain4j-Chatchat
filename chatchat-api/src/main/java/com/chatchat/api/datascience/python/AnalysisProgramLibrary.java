@@ -18,6 +18,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 
 import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
@@ -81,6 +82,76 @@ public class AnalysisProgramLibrary {
     public record Transition(Status expected, Status status, String sha256) {}
     public record Filter(String query, String domain, String dataset, String field, String parameter,
                          String output, String sdkVersion, Status status) {}
+
+    public static final String NATIVE_OUTPUT = "native-analysis.v1";
+    public record Binding(String program, String sha256, String objectiveSha256, java.util.Map<String,String> parameters) {
+        public Binding {
+            if (program == null || !program.matches("[a-z0-9][a-z0-9-]{0,62}@[0-9]{1,8}\\.[0-9]{1,8}\\.[0-9]{1,8}")
+                    || sha256 == null || !sha256.matches("[a-f0-9]{64}")
+                    || objectiveSha256 == null || !objectiveSha256.matches("[a-f0-9]{64}"))
+                throw new IllegalArgumentException("Exact published program and approved objective digests are required");
+            parameters = parameters == null ? java.util.Map.of() : java.util.Map.copyOf(parameters);
+            if (parameters.size() > 32 || parameters.entrySet().stream().anyMatch(e ->
+                    !e.getKey().matches("[A-Za-z][A-Za-z0-9_-]{0,63}") || e.getValue().length() > 256))
+                throw new IllegalArgumentException("Invalid bounded analysis parameters");
+        }
+    }
+
+    /** The binding applies only to this owner's runs using the specified Runtime Agent. */
+    public Binding bind(PythonCodeReuseService.Actor actor, String agentId, Binding binding) {
+        var program = find(read(actor), binding.program());
+        if (!eligible(program, binding)) throw new ResponseStatusException(CONFLICT, "Program is not eligible for direct execution");
+        verifiedBytes(actor, program);
+        checkpoints.mutateExecutionCheckpoint(indexScope(actor), bindingKey(agentId, binding.objectiveSha256()), current -> encode(binding));
+        return binding;
+    }
+
+    public void unbind(PythonCodeReuseService.Actor actor, String agentId, String objectiveSha256) {
+        checkpoints.mutateExecutionCheckpoint(indexScope(actor), bindingKey(agentId, objectiveSha256), current -> "null");
+    }
+
+    public java.util.Optional<Binding> binding(PythonCodeReuseService.Actor actor, String agentId, String objective) {
+        if (agentId == null || agentId.isBlank() || objective == null || objective.isBlank()) return java.util.Optional.empty();
+        return checkpoints.readExecutionCheckpoint(indexScope(actor), bindingKey(agentId, PythonCodeProject.hash(objective.strip())))
+            .map(value -> json.convertValue(readTree(value), Binding.class));
+    }
+
+    public java.util.Optional<Program> boundProgram(PythonCodeReuseService.Actor actor, Binding binding) {
+        return read(actor).stream().filter(program -> program.metadata().reference().equals(binding.program())
+            && eligible(program, binding)).findFirst();
+    }
+
+    public UserAssetService.VersionedRead downloadBound(PythonCodeReuseService.Actor actor, Binding binding) {
+        var program = boundProgram(actor, binding).orElseThrow(() ->
+            new ResponseStatusException(CONFLICT, "Published analysis binding is no longer eligible"));
+        var object = assets.readVersioned(actor.owner(), program.assetId());
+        if (!UserAssetService.hash(object.data()).equals(program.sha256()) || object.objectVersion() == null
+                || object.objectVersion().isBlank() || "null".equals(object.objectVersion()))
+            throw new SecurityException("Published analysis program must have the indexed hash and an immutable object version");
+        return object;
+    }
+
+    private static boolean eligible(Program program, Binding binding) {
+        return program.status() == Status.PUBLISHED && program.sha256().equals(binding.sha256())
+            && program.metadata().outputs().contains(NATIVE_OUTPUT) && !program.metadata().inputs().isEmpty()
+            && java.util.Set.copyOf(program.metadata().parameters()).equals(binding.parameters().keySet());
+    }
+
+    private static String bindingKey(String agentId, String objectiveSha256) {
+        if (agentId == null || !agentId.matches("[A-Za-z0-9_.-]{1,128}"))
+            throw new IllegalArgumentException("Invalid Runtime Agent identifier");
+        if (objectiveSha256 == null || !objectiveSha256.matches("[a-f0-9]{64}"))
+            throw new IllegalArgumentException("Invalid approved objective digest");
+        return "native-analysis-program:" + PythonCodeProject.hash(agentId + "\0" + objectiveSha256);
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode readTree(String value) {
+        try {
+            return json.readTree(value);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Invalid analysis program binding", failure);
+        }
+    }
 
     public List<Program> search(PythonCodeReuseService.Actor actor, Filter filter) {
         String query = filter.query() == null || filter.query().isBlank()
@@ -154,6 +225,14 @@ public class AnalysisProgramLibrary {
         return project(actor, find(read(actor), id));
     }
 
+    public Optional<PythonCodeProject.Project> publishedProject(PythonCodeReuseService.Actor actor, Program discovered) {
+        return read(actor).stream()
+            .filter(current -> current.status()==Status.PUBLISHED
+                && current.metadata().reference().equals(discovered.metadata().reference())
+                && current.sha256().equals(discovered.sha256()))
+            .findFirst().map(current -> project(actor,current));
+    }
+
     String publishedSource(PythonCodeReuseService.Actor actor, String id, String path) {
         var program = find(read(actor), id);
         if (program.status() != Status.PUBLISHED)
@@ -163,14 +242,19 @@ public class AnalysisProgramLibrary {
     }
 
     private PythonCodeProject.Project project(PythonCodeReuseService.Actor actor, Program program) {
-        var bytes = assets.read(actor.owner(), program.assetId());
-        if (!UserAssetService.hash(bytes).equals(program.sha256()))
-            throw new SecurityException("Published program digest mismatch");
+        var bytes = verifiedBytes(actor, program);
         try {
             return PythonCodeProject.validate(json.readValue(bytes, PythonCodeProject.Project.class));
         } catch (IOException failure) {
             throw new IllegalStateException("Invalid analysis source package", failure);
         }
+    }
+
+    private byte[] verifiedBytes(PythonCodeReuseService.Actor actor, Program program) {
+        var bytes = assets.read(actor.owner(), program.assetId());
+        if (!UserAssetService.hash(bytes).equals(program.sha256()))
+            throw new SecurityException("Published program digest mismatch");
+        return bytes;
     }
 
     private static boolean allowed(Status from, Status to) {

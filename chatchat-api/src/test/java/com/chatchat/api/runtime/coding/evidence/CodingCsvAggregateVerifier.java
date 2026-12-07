@@ -9,10 +9,8 @@ import com.fasterxml.jackson.dataformat.csv.CsvMapper;
 import com.fasterxml.jackson.dataformat.csv.CsvSchema;
 import java.math.BigDecimal;
 import java.util.*;
-import org.springframework.stereotype.Component;
 
 /** Opt-in count/sum contract. Independently parses immutable original CSV bytes; never model code. */
-@Component
 public final class CodingCsvAggregateVerifier implements CodingResultVerifier {
     public static final String PROFILE="csv-count-sum-v1";
     private final McpPythonControlPlanePort python;

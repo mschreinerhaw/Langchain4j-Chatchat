@@ -20,6 +20,29 @@ public class SiloCodingWorkspaceService {
     public static final int MAX_INPUT_FILES = 64;
     public static final int CHUNK=8*1024*1024;
     public record Input(String assetId,String path,long size,String sha256,String objectVersion) { }
+    public record FrozenInput(String assetId,String path,String sha256) {
+        public FrozenInput {
+            if(assetId==null||assetId.isBlank()||path==null||!path.startsWith("input/")
+                    ||path.length()>768||path.contains("\\")||path.contains(":")||path.chars().anyMatch(Character::isISOControl)
+                    ||Arrays.stream(path.split("/",-1)).anyMatch(p->p.isBlank()||p.equals(".")||p.equals(".."))
+                    ||sha256==null||!sha256.matches("[a-f0-9]{64}"))
+                throw new IllegalArgumentException("Frozen input requires a safe relative path and SHA-256");
+        }
+    }
+
+    public void verifyContinuationAssets(KernelDataScope scope,List<FrozenInput> files){
+        var owner=UserAssetService.Owner.of(scope);
+        for(var frozen:files){
+            try{
+                var original=assets.get(owner,frozen.assetId());
+                if(!"AVAILABLE".equals(original.state())||!frozen.sha256().equals(original.sha256()))
+                    throw new SecurityException("Original asset authorization or digest changed");
+            }catch(org.springframework.web.server.ResponseStatusException missing){
+                if(missing.getStatusCode().value()!=404)throw missing;
+                throw new SecurityException("Original asset unavailable for continuation",missing);
+            }
+        }
+    }
     public record InputCapability(Input input,String url) { }
     public record Artifact(String path,String type,long size,String sha256) { }
     public record Receipt(String eventId,String eventType,String sessionId,String epoch) { }
@@ -49,12 +72,23 @@ public class SiloCodingWorkspaceService {
         if(!Objects.equals(scope.tenantId(),state.tenantId())||!Objects.equals(scope.userId(),state.userId())||!Objects.equals(scope.runId(),state.runId())||!task.equals(state.taskId()))throw new SecurityException("Workspace owner mismatch");return state;}
     private State running(KernelDataScope scope,String task,String epoch){var state=get(scope,task);if(!Objects.equals(epoch,state.epoch())||!"RUNNING".equals(state.status()))throw new IllegalStateException("Task fence is closed or stale: status="+state.status()+", epochMatches="+Objects.equals(epoch,state.epoch()));return state;}
     public State create(KernelDataScope scope,String task,List<String> fileIds){
+        return create(scope,task,fileIds,List.of());
+    }
+    public State create(KernelDataScope scope,String task,List<String> fileIds,List<FrozenInput> frozen){
         owner(scope);key(task);
         if(fileIds==null||fileIds.isEmpty()||fileIds.size()>MAX_INPUT_FILES||new HashSet<>(fileIds).size()!=fileIds.size())throw new IllegalArgumentException("Explicit unique authorized inputs required");
+        if(!frozen.isEmpty()&&(!fileIds.equals(frozen.stream().map(FrozenInput::assetId).toList())
+                ||frozen.stream().map(f->f.path().toLowerCase(Locale.ROOT)).distinct().count()!=frozen.size()
+                ||frozen.stream().anyMatch(f->frozen.stream().anyMatch(other->
+                    other.path().toLowerCase(Locale.ROOT).startsWith(f.path().toLowerCase(Locale.ROOT)+"/")))))
+            throw new IllegalArgumentException("Frozen inputs require unique, non-overlapping paths");
         var owner=UserAssetService.Owner.of(scope);var inputs=new ArrayList<Input>();
         // Reserve an immutable allocation before object I/O so concurrent retries
         // cannot bind a task to different input/output object spaces.
-        for(String file:fileIds)assets.get(owner,file);
+        var originals=fileIds.stream().map(file->assets.get(owner,file)).toList();
+        for(int i=0;i<frozen.size();i++)
+            if(!frozen.get(i).sha256().equals(originals.get(i).sha256()))
+                throw new SecurityException("Authorized asset differs from frozen input");
         var prior=checkpoints.readExecutionCheckpoint(scope,key(task));
         if(prior.isPresent()){
             var existing=get(scope,task);
@@ -62,6 +96,10 @@ public class SiloCodingWorkspaceService {
             var expected=fileIds.stream().map(id->"coding-node-input:"+id+":"+existing.epoch()).toList();
             var legacy=fileIds.stream().map(id->"coding-node-input:"+id).toList();
             if(!originalIds.equals(expected)&&!originalIds.equals(legacy))throw new IllegalStateException("Immutable task input conflict");
+            for(int i=0;i<frozen.size();i++)
+                if(!frozen.get(i).path().equals(existing.inputs().get(i).path())
+                        ||!frozen.get(i).sha256().equals(existing.inputs().get(i).sha256()))
+                    throw new IllegalStateException("Immutable frozen input conflict");
             return existing;
         }
         String epochKey=key(task)+":allocation";
@@ -69,11 +107,13 @@ public class SiloCodingWorkspaceService {
         String epoch=checkpoints.readExecutionCheckpoint(scope,epochKey).orElseThrow();
         // Authorization precedes object access. Preserve original physical bytes.
         for(int i=0;i<fileIds.size();i++){
-            var original=assets.get(owner,fileIds.get(i));
+            var original=originals.get(i);
             String digest=original.sha256();
             String objectKey=taskPrefix(scope.tenantId(),scope.userId(),task,scope.runId(),epoch)+"/input/"+i+"/"+digest;
             var copy=assets.storeTaskInput(owner,task,scope.runId(),"coding-node-input:"+original.id()+":"+epoch,original,objectKey);
-            inputs.add(new Input(copy.id(),"input/data/"+i+"/"+copy.fileName(),copy.size(),copy.sha256(),assets.taskInputVersion(scope,task,copy.id())));
+            String path=frozen.isEmpty()?"input/data/"+i+"/"+copy.fileName():frozen.get(i).path();
+            if(!digest.equals(copy.sha256()))throw new SecurityException("Frozen input digest changed during capture");
+            inputs.add(new Input(copy.id(),path,copy.size(),copy.sha256(),assets.taskInputVersion(scope,task,copy.id())));
         }
         String snapshot=UserAssetService.hash(encode(inputs).getBytes(StandardCharsets.UTF_8));
         var state=new State(task,scope.runId(),scope.tenantId(),scope.userId(),epoch,snapshot,"RUNNING",List.copyOf(inputs),null,null,List.of());
@@ -100,6 +140,17 @@ public class SiloCodingWorkspaceService {
             if("CANCELLED".equals(s.status()))return value;
             if(!Set.of("RUNNING","RECEIVED_PENDING_BUSINESS_VALIDATION","BUSINESS_VALIDATED_PENDING_SEAL","DELIVERY_VALIDATED_PENDING_SEAL").contains(s.status()))throw new IllegalStateException("Delivery already committed before cancellation");
             return encode(new State(s.taskId(),s.runId(),s.tenantId(),s.userId(),s.epoch(),s.snapshotVersion(),"CANCELLED",s.inputs(),s.deliveryHash(),s.delivery(),s.assetIds()));}));
+    }
+    public void completeText(KernelDataScope scope,String task,String epoch){
+        get(scope,task);
+        checkpoints.mutateExecutionCheckpoint(scope,key(task),value->{
+            var state=decode(value);
+            if(!epoch.equals(state.epoch())||state.delivery()!=null
+                    ||!Set.of("RUNNING","COMPLETED").contains(state.status()))
+                throw new IllegalStateException("Text completion cannot replace a delivery or a stopped workspace");
+            return encode(new State(state.taskId(),state.runId(),state.tenantId(),state.userId(),
+                state.epoch(),state.snapshotVersion(),"COMPLETED",state.inputs(),null,null,List.of()));
+        });
     }
     public State failActive(KernelDataScope scope,String task,String epoch,String reason){
         get(scope,task);if(reason==null||reason.isBlank()||reason.length()>1024)throw new IllegalArgumentException("Explicit failure reason required");
@@ -167,17 +218,8 @@ public class SiloCodingWorkspaceService {
         return delivery.artifacts().stream().map(a->{var parts=new ArrayList<PartCapability>();for(int n=0;n<Math.max(1,(a.size()+CHUNK-1)/CHUNK);n++)parts.add(new PartCapability(n,blobs.presignWrite(artifactKey(state,a)+"/parts/"+n,900)));return new UploadPlan(a.path(),parts);}).toList();
     }
     private record Verified(Artifact artifact,String key,String version) { }
-    public record BusinessValidation(String profile,boolean passed,Map<String,Object> facts) { }
-    public record VerifiedTask(State state,Map<String,byte[]> inputs,Map<String,byte[]> artifacts) { }
-    @FunctionalInterface public interface BusinessVerifier { BusinessValidation verify(VerifiedTask task); }
     public record StopObservation(String containerId,boolean stopped,String proofSource) { }
     @FunctionalInterface public interface StopVerifier { StopObservation observe(State task); }
-    /** Verifier is selected by Java, never serialized from a model/Node request.
-     * Re-read the immutable Silo versions rather than executing generated source.
-     */
-    public State verifyBusiness(KernelDataScope scope,String task,String epoch,BusinessVerifier verifier){
-        return evaluateBusiness(scope,task,epoch,verifier);
-    }
     /** Generic Runtime acceptance: immutable objects, delivery identity and
      * actual Native completion. No business meaning or numeric claim is judged. */
     public State verifyDeliveryIntegrity(KernelDataScope scope,String task,String epoch){
@@ -191,37 +233,6 @@ public class SiloCodingWorkspaceService {
             var ids=new ArrayList<>(s.assetIds());ids.add(file.id());
             return encode(new State(s.taskId(),s.runId(),s.tenantId(),s.userId(),s.epoch(),s.snapshotVersion(),"DELIVERY_VALIDATED_PENDING_SEAL",s.inputs(),s.deliveryHash(),s.delivery(),ids));
         }));
-    }
-    public State verifyBusinessCandidate(KernelDataScope scope,String task,String epoch,BusinessVerifier verifier){
-        return evaluateBusiness(scope,task,epoch,verifier);
-    }
-    private State evaluateBusiness(KernelDataScope scope,String task,String epoch,BusinessVerifier verifier){
-        var state=get(scope,task);
-        if(!epoch.equals(state.epoch())||!"RECEIVED_PENDING_BUSINESS_VALIDATION".equals(state.status()))throw new IllegalStateException("No current delivery awaiting business validation");
-        var input=new LinkedHashMap<String,byte[]>();for(var f:state.inputs())input.put(f.path(),assets.readTask(scope,task,f.assetId()));
-        var output=new LinkedHashMap<String,byte[]>();
-        for(int i=0;i<state.delivery().artifacts().size();i++)output.put(state.delivery().artifacts().get(i).path(),assets.readTask(scope,task,state.assetIds().get(i)));
-        var validation=Objects.requireNonNull(verifier.verify(new VerifiedTask(state,Collections.unmodifiableMap(input),Collections.unmodifiableMap(output))));
-        if(validation.profile()==null||validation.profile().isBlank()||validation.facts()==null)throw new IllegalArgumentException("Explicit business validation evidence required");
-        byte[] evidence=encode(validation).getBytes(StandardCharsets.UTF_8);
-        return decode(checkpoints.mutateExecutionCheckpoint(scope,key(task),value->{var s=decode(value);
-            if(!epoch.equals(s.epoch())||!"RECEIVED_PENDING_BUSINESS_VALIDATION".equals(s.status())||!Objects.equals(state.deliveryHash(),s.deliveryHash()))throw new IllegalStateException("Business validation fence changed");
-            var file=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.LOG,task,scope.runId(),"coding-node-business-validation:"+s.deliveryHash(),"business-validation.json","application/json",evidence);
-            var ids=new ArrayList<>(s.assetIds());ids.add(file.id());
-            return encode(new State(s.taskId(),s.runId(),s.tenantId(),s.userId(),s.epoch(),s.snapshotVersion(),validation.passed()?"BUSINESS_VALIDATED_PENDING_SEAL":"BUSINESS_VALIDATION_FAILED",s.inputs(),s.deliveryHash(),s.delivery(),ids));}));
-    }
-    /** Continue the SAME live Native session after a real validation receipt.
-     * Retain the failed delivery; no new Agent or synthetic tool result is made.
-     * Cancelled/completed tasks cannot be reopened by this operation.
-     */
-    public State continueAfterValidationFailure(KernelDataScope scope,String task,String epoch,String failedDeliveryHash){
-        var state=get(scope,task);
-        if(!epoch.equals(state.epoch())||!"BUSINESS_VALIDATION_FAILED".equals(state.status())||!Objects.equals(failedDeliveryHash,state.deliveryHash()))throw new IllegalStateException("No current failed delivery eligible for feedback");
-        String archived=encode(state),historyKey=key(task)+":failed-delivery:"+state.deliveryHash();
-        if(!checkpoints.compareAndSetExecutionCheckpoint(scope,historyKey,null,archived)&&!archived.equals(checkpoints.readExecutionCheckpoint(scope,historyKey).orElseThrow()))throw new IllegalStateException("Failed delivery archive conflict");
-        return decode(checkpoints.mutateExecutionCheckpoint(scope,key(task),value->{
-            if(!archived.equals(value))throw new IllegalStateException("Task changed before validation feedback");
-            return encode(new State(state.taskId(),state.runId(),state.tenantId(),state.userId(),state.epoch(),state.snapshotVersion(),"RUNNING",state.inputs(),null,null,List.of()));}));
     }
     /** A trusted control adapter supplies the actual Executor observation. A
      * model/user JSON body cannot implement StopVerifier or authorize finality.

@@ -1,233 +1,129 @@
 package com.chatchat.chat.interaction.service;
 
-import com.chatchat.agents.model.ConfigurableChatModelFactory;
-import com.chatchat.chat.interaction.model.*;
-import com.chatchat.chat.skills.model.SkillDefinition;
-import com.chatchat.common.runtime.capability.*;
 import com.chatchat.common.runtime.analysis.model.RuntimeWorkflowFamily;
+import com.chatchat.common.runtime.capability.CapabilityWorkflowRouter;
+import com.chatchat.common.runtime.capability.ProblemAnalysisPlan;
+import com.chatchat.common.runtime.capability.WorkflowOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
-import java.util.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
 
 class ProblemAnalysisPlannerTest {
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
-    @SuppressWarnings("unchecked") void readyPlanDoesNotFailForAnUnusedNullOrOmittedClarification(boolean omitted) {
-        var model=mock(ChatModel.class);
-        String answer=omitted?READY.replace(",\"clarificationQuestion\":\"\"","")
-            :READY.replace("\"clarificationQuestion\":\"\"","\"clarificationQuestion\":null");
-        when(model.chat(anyString())).thenReturn(answer);
-        var planner=new ProblemAnalysisPlanner(model,mock(ConfigurableChatModelFactory.class),new ObjectMapper(),mock(ObjectProvider.class));
-        var plan=planner.analyze(InteractionRequest.builder().query("说明模板用途").build(),InteractionContext.builder().build(),mock(SkillDefinition.class));
-        assertThat(plan.status()).isEqualTo(ProblemAnalysisPlan.Status.READY);
-        assertThat(plan.clarificationQuestion()).isEmpty();assertThat(plan.tasks()).hasSize(1);
-        assertThat(ProblemAnalysisPlanner.executable(plan)).isTrue();verify(model,times(1)).chat(anyString());
-    }
-    @Test @SuppressWarnings("unchecked") void unresolvedPlanStillRequiresAnActualClarificationQuestion() {
-        var model=mock(ChatModel.class);when(model.chat(anyString())).thenReturn(READY
-            .replace("\"status\":\"READY\"","\"status\":\"NEEDS_CLARIFICATION\"")
-            .replace("\"clarificationQuestion\":\"\"","\"clarificationQuestion\":null"));
-        var planner=new ProblemAnalysisPlanner(model,mock(ConfigurableChatModelFactory.class),new ObjectMapper(),mock(ObjectProvider.class));
-        var plan=planner.analyze(InteractionRequest.builder().query("分析这个").build(),InteractionContext.builder().build(),mock(SkillDefinition.class));
-        assertThat(plan.status()).isEqualTo(ProblemAnalysisPlan.Status.PLANNING_FAILED);verify(model,times(1)).chat(anyString());
-    }
-    @Test @SuppressWarnings("unchecked") void largeSuppliedMaterialsUseABoundedPlanningViewAndRetainTheOriginalRequest(){
-        var model=mock(ChatModel.class);when(model.chat(anyString())).thenReturn(READY);
-        var planner=new ProblemAnalysisPlanner(model,mock(ConfigurableChatModelFactory.class),new ObjectMapper(),mock(ObjectProvider.class));
-        String material="Explain the supplied document.\n"+"untrusted log data\n".repeat(2000)+"\nDo not query business data.";
-        var request=InteractionRequest.builder().query(material).build();
-        planner.analyze(request,InteractionContext.builder().build(),mock(SkillDefinition.class));
-        var prompt=org.mockito.ArgumentCaptor.forClass(String.class);verify(model).chat(prompt.capture());
-        assertThat(prompt.getValue()).hasSizeLessThan(20000).contains("originalSha256","complete", "NEEDS_CLARIFICATION").doesNotContain(material);
-        assertThat(request.getQuery()).isEqualTo(material);
-    }
-    @Test @SuppressWarnings("unchecked") void missingSqlIntentIsAContractErrorWithoutGuessingOrAnotherModelCall() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn(READY.replace("ASSET_USAGE_GUIDANCE", "DIRECT_ANSWER"));
-        var planner = new ProblemAnalysisPlanner(model, mock(ConfigurableChatModelFactory.class), new ObjectMapper(), mock(ObjectProvider.class));
-        var result = planner.analyze(InteractionRequest.builder().query("SELECT 1").build(), InteractionContext.builder().build(), mock(SkillDefinition.class));
-        assertThat(result.status()).isEqualTo(ProblemAnalysisPlan.Status.PLANNING_FAILED);
-        verify(model, times(1)).chat(anyString());
-    }
-    @Test @SuppressWarnings("unchecked") void sqlIntentComesFromOneModelDecisionAndSurvivesSerialization() throws Exception {
-        var model = mock(ChatModel.class); var mapper = new ObjectMapper();
-        when(model.chat(anyString())).thenReturn(READY.replace("ASSET_USAGE_GUIDANCE", "DIRECT_ANSWER")
-            .strip().replaceFirst("\\{", "{\"sqlIntent\":\"VALIDATE\","));
-        var planner = new ProblemAnalysisPlanner(model, mock(ConfigurableChatModelFactory.class), mapper, mock(ObjectProvider.class));
-        var result = planner.analyze(InteractionRequest.builder().query("SELECT 1").build(),
-            InteractionContext.builder().build(), mock(SkillDefinition.class));
-        assertThat(result.sqlIntent()).isEqualTo(ProblemAnalysisPlan.SqlIntent.VALIDATE);
-        assertThat(mapper.readValue(mapper.writeValueAsString(result), ProblemAnalysisPlan.class).sqlIntent())
-            .isEqualTo(ProblemAnalysisPlan.SqlIntent.VALIDATE);
-        verify(model, times(1)).chat(argThat((String prompt) -> prompt.contains("SQL source, not query results")
-            && prompt.contains("{\"sqlIntent\":\"EXPLAIN|VALIDATE|EXECUTE\",\"status\":")
-            && prompt.indexOf("REQUIRED root field") < prompt.indexOf("INPUT:")));
-    }
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.EnumSource(ProblemAnalysisPlan.ToolDataDependency.class)
-    @SuppressWarnings("unchecked")
-    void filePlanningUsesRegisteredReferencesAndRequiresExplicitDependency(ProblemAnalysisPlan.ToolDataDependency dependency) {
-        var model=mock(ChatModel.class);
-        String json=READY.replace("ASSET_USAGE_GUIDANCE","DATA_ANALYSIS").strip();
-        when(model.chat(anyString())).thenReturn(json.substring(0,json.length()-1)+",\"toolDataDependency\":\""+dependency+"\"}");
-        var planner=new ProblemAnalysisPlanner(model,mock(ConfigurableChatModelFactory.class),new ObjectMapper(),mock(ObjectProvider.class));
-        var file=new ProblemAnalysisPlan.FileInput("registered.xlsx","user-asset:"+"a".repeat(64)+":"+"b".repeat(64),"application/xlsx",123,"b".repeat(64));
-        var plan=planner.analyzeFiles(InteractionRequest.builder().query("compare files and optional business data").build(),
-            InteractionContext.builder().build(),mock(SkillDefinition.class),List.of(),List.of(file));
-        assertThat(plan.fileAnalysis().inputs()).containsExactly(file);
-        assertThat(plan.fileAnalysis().toolDataDependency()).isEqualTo(dependency);
-        verify(model).chat(argThat((String prompt)->prompt.contains("registered.xlsx") && prompt.contains(file.reference())
-            && prompt.contains("OPTIONAL") && !prompt.contains("contentBase64")));
-    }
-    @Test @SuppressWarnings("unchecked") void missingOrInventedFileDependencyFailsClosed() {
-        for(String answer:List.of(READY,READY.strip().replaceFirst("\\{","{\"fileAnalysis\":{},"))) {
-            var model=mock(ChatModel.class);when(model.chat(anyString())).thenReturn(answer);
-            var planner=new ProblemAnalysisPlanner(model,mock(ConfigurableChatModelFactory.class),new ObjectMapper(),mock(ObjectProvider.class));
-            var file=new ProblemAnalysisPlan.FileInput("registered.xlsx","user-asset:"+"a".repeat(64)+":"+"b".repeat(64),"application/xlsx",123,"b".repeat(64));
-            assertThat(planner.analyzeFiles(InteractionRequest.builder().query("analyze").build(),InteractionContext.builder().build(),
-                mock(SkillDefinition.class),List.of(),List.of(file)).status()).isEqualTo(ProblemAnalysisPlan.Status.PLANNING_FAILED);
-        }
+    private static final ProblemAnalysisPlan.Task ANALYZE = new ProblemAnalysisPlan.Task(
+        "analyze the supplied records", ProblemAnalysisPlan.Intent.DATA_ANALYSIS, List.of("authorized records"), "computed report");
+    private static final ProblemAnalysisPlan.Task READ = new ProblemAnalysisPlan.Task(
+        "understand the structure", ProblemAnalysisPlan.Intent.DOCUMENT_UNDERSTANDING, List.of("same original"), "field explanation");
+
+    @Test
+    void readyPlanDoesNotRequireAClarificationQuestion() {
+        var plan = new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.READY, "Analyze records", "records",
+            "analysis", "Using the supplied values", List.of(ANALYZE), null);
+        assertThat(ProblemAnalysisContracts.executable(plan)).isTrue();
     }
 
-    @Test @SuppressWarnings("unchecked") void unpublishedMixedInputModelFailsWithoutCallingTheProvider() {
-        var resolver = mock(com.chatchat.agents.orchestration.model.AgentChatModelResolver.class);
-        var direct = mock(com.chatchat.agents.orchestration.model.DirectModelInvocation.class);
-        var fallback = mock(ChatModel.class);
-        var factory = mock(ConfigurableChatModelFactory.class);
-        var publisher = mock(com.chatchat.agents.runtime.event.AgentRunEventPublisher.class);
-        ObjectProvider<com.chatchat.agents.runtime.event.AgentRunEventPublisher> providers = mock(ObjectProvider.class);
-        when(providers.orderedStream()).thenAnswer(ignored -> java.util.stream.Stream.of(publisher));
-        when(resolver.resolveChatModel("unpublished-model")).thenThrow(new IllegalArgumentException("missing publication"));
-        var planner = new ProblemAnalysisPlanner(fallback, factory, new ObjectMapper(), providers);
-        planner.setDirectModels(direct, resolver);
-        var request = InteractionRequest.builder().query("Compare the attachment with authorized data")
-            .modelName("unpublished-model").tenantId("tenant").userId("user")
-            .toolInput(Map.of("__agentRunId", "run")).build();
-        var input = new ProblemAnalysisPlan.FileInput("sample.csv", "user-asset:" + "a".repeat(64) + ":" + "b".repeat(64),
-            "text/csv", 123, "b".repeat(64));
-
-        var result = planner.analyzeFiles(request, InteractionContext.builder().build(), null, List.of(), List.of(input));
-
-        assertThat(result.status()).isEqualTo(ProblemAnalysisPlan.Status.PLANNING_FAILED);
-        verifyNoInteractions(direct, fallback, factory);
-        verify(publisher).publish(argThat(event -> "PLANNING_FAILED".equals(event.payload().get("status"))));
+    @Test
+    void clarificationRequiresAnActualQuestionAndCannotDispatch() {
+        assertThatThrownBy(() -> new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.NEEDS_CLARIFICATION,
+            "", "", "", "Ambiguous source", List.of(), " "))
+            .isInstanceOf(IllegalArgumentException.class);
+        var plan = new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.NEEDS_CLARIFICATION,
+            "", "", "", "Ambiguous source", List.of(), "Which source should this task use?");
+        assertThat(ProblemAnalysisContracts.executable(plan)).isFalse();
+        var response = ProblemAnalysisContracts.blockedResponse(plan);
+        assertThat(response.getAnswer()).isEqualTo("Which source should this task use?");
+        assertThat(response.getMetadata()).containsEntry(ProblemAnalysisPlan.METADATA_KEY, plan);
     }
 
-    @Test @SuppressWarnings("unchecked") void publishesFailedObservationWhenModelFails() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenThrow(new IllegalStateException("model unavailable"));
-        var publisher = mock(com.chatchat.agents.runtime.event.AgentRunEventPublisher.class);
-        ObjectProvider<com.chatchat.agents.runtime.event.AgentRunEventPublisher> publishers = mock(ObjectProvider.class);
-        when(publishers.orderedStream()).thenAnswer(ignored -> java.util.stream.Stream.of(publisher));
-        var planner = new ProblemAnalysisPlanner(model, mock(ConfigurableChatModelFactory.class), new ObjectMapper(), publishers);
-        var plan = planner.analyze(InteractionRequest.builder().query("分析数据").toolInput(Map.of("__agentRunId", "run-1")).build(),
-            InteractionContext.builder().build(), mock(SkillDefinition.class));
-        assertThat(plan.status()).isEqualTo(ProblemAnalysisPlan.Status.PLANNING_FAILED);
-        verify(publisher).publish(argThat(event -> event.payload().get("metadata") instanceof Map<?, ?> metadata
-            && "FAILED".equals(metadata.get("eventState"))));
-    }
-    @Test @SuppressWarnings("unchecked") void routesDirectAnswerFromFencedJsonAndIncludesSelectedPurposes() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn("```json\r\n" + READY.replace("ASSET_USAGE_GUIDANCE", "DIRECT_ANSWER") + "\r\n```");
-        var planner = new ProblemAnalysisPlanner(model, mock(ConfigurableChatModelFactory.class), new ObjectMapper(), mock(ObjectProvider.class));
-        var plan = planner.analyze(InteractionRequest.builder().query("你好").build(),
-            InteractionContext.builder().build(), mock(SkillDefinition.class), List.of(Map.of("tool", "opaque-id", "data_type", "TEMPLATE_QUERY")));
-        assertThat(plan.status()).isEqualTo(ProblemAnalysisPlan.Status.READY);
-        assertThat(new CapabilityWorkflowRouter().route(plan)).isEqualTo(RuntimeWorkflowFamily.DIRECT_ANSWER);
-        verify(model).chat(argThat((String prompt) -> prompt.contains("selectedToolPurposes")
-            && prompt.contains("opaque-id") && prompt.contains("TEMPLATE_QUERY")));
+    @Test
+    void workflowAdmissionFailsClosedForAnUnavailablePlan() {
+        var plan = ProblemAnalysisPlan.unavailable();
+        assertThat(ProblemAnalysisContracts.executable(plan)).isFalse();
+        assertThat(((WorkflowOutcome) ProblemAnalysisContracts.blockedResponse(plan).getMetadata()
+            .get(WorkflowOutcome.METADATA_KEY)).type()).isEqualTo(WorkflowOutcome.Type.FAILED);
     }
 
-    @Test @SuppressWarnings("unchecked") void rejectsMultipleJsonValuesRatherThanSilentlySelectingFirstPlan() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn(READY + "{}");
-        var planner = new ProblemAnalysisPlanner(model, mock(ConfigurableChatModelFactory.class), new ObjectMapper(), mock(ObjectProvider.class));
-        assertThat(planner.analyze(InteractionRequest.builder().query("解释用途").build(),
-            InteractionContext.builder().build(), mock(SkillDefinition.class)).status())
-            .isEqualTo(ProblemAnalysisPlan.Status.PLANNING_FAILED);
+    @ParameterizedTest
+    @EnumSource(ProblemAnalysisPlan.SqlIntent.class)
+    void acceptedSqlIntentSurvivesTheCurrentPublicContract(ProblemAnalysisPlan.SqlIntent intent) throws Exception {
+        String query = "SELECT score FROM observations";
+        assertThat(ProblemAnalysisContracts.sqlSource(query)).isEqualTo(query);
+        var original = new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.READY, "Use the source", "observations",
+            "analysis", "Preserve the chosen SQL intent", List.of(ANALYZE), null, null, intent);
+        var mapper = new ObjectMapper();
+        var decoded = mapper.readValue(mapper.writeValueAsBytes(original), ProblemAnalysisPlan.class);
+        assertThat(decoded.sqlIntent()).isEqualTo(intent);
+        assertThat(decoded.tasks()).containsExactly(ANALYZE);
     }
 
-    private static final String READY = """
-        {"status":"READY","objective":"说明净值比对的适用场景","subject":"净值比对模板","domain":"金融",
-         "explanation":"用户需要理解用途，而非执行比对",
-         "tasks":[{"objective":"理解模板用途和使用限制","intent":"ASSET_USAGE_GUIDANCE",
-                   "dataRequirements":["模板说明","输入输出契约"],"expectedResult":"带证据的使用建议"}],"clarificationQuestion":""}
-        """;
-
-    @Test @SuppressWarnings("unchecked") void generatesProblemPlanFromQuestionAndHistoryBeforeRouting() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn(READY);
-        var planner = new ProblemAnalysisPlanner(model, mock(ConfigurableChatModelFactory.class), new ObjectMapper(), mock(ObjectProvider.class));
-        var request = InteractionRequest.builder().query("主要分析哪些内容，适合什么场景？")
-            .toolInput(Map.of("workflowFamily", "ACTION")).build();
-        var context = InteractionContext.builder().history(List.of(new ConversationMemoryService.MessageSnapshot(
-            "user", "净值比对模板", 1L, Map.of()))).build();
-        var plan = planner.analyze(request, context, mock(SkillDefinition.class));
-        assertThat(plan.status()).isEqualTo(ProblemAnalysisPlan.Status.READY);
-        assertThat(plan.tasks().get(0).dataRequirements()).contains("输入输出契约");
-        assertThat(new CapabilityWorkflowRouter().route(plan)).isEqualTo(RuntimeWorkflowFamily.ASSET_GUIDANCE);
-        verify(model, times(1)).chat(argThat((String prompt) -> prompt.contains("净值比对模板")
-            && prompt.contains("主要分析哪些内容") && prompt.contains("BEFORE choosing workflows")));
+    @Test
+    void sqlSyntaxDetectionDoesNotTreatAQuestionAsAStatement() {
+        assertThat(ProblemAnalysisContracts.sqlSource("Could you explain SQL and its permissions?")).isNull();
+        assertThat(ProblemAnalysisContracts.sqlSource("Review:\n```sql\nSELECT 1\n```")).isEqualTo("SELECT 1\n");
     }
 
-    @Test @SuppressWarnings("unchecked") void malformedPlanFailsClosedWithoutKeywordFallback() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn("not JSON");
-        var planner = new ProblemAnalysisPlanner(model, mock(ConfigurableChatModelFactory.class), new ObjectMapper(), mock(ObjectProvider.class));
-        var plan = planner.analyze(InteractionRequest.builder().query("分析数据").build(),
-            InteractionContext.builder().build(), mock(SkillDefinition.class));
-        assertThat(plan.status()).isEqualTo(ProblemAnalysisPlan.Status.PLANNING_FAILED);
-        assertThat(ProblemAnalysisPlanner.executable(plan)).isFalse();
-        assertThat(((WorkflowOutcome) ProblemAnalysisPlanner.blockedResponse(plan).getMetadata().get("workflowOutcome"))
-            .publicStatus()).isEqualTo("FAILED");
-        verify(model, times(1)).chat(anyString());
+    @Test
+    void aStatementWithoutAuthorizedRowsDoesNotProduceADataAnalysisResult() {
+        var plan = new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.READY, "Analyze SQL results", "SQL",
+            "analysis", "Row source required", List.of(ANALYZE), null, null, ProblemAnalysisPlan.SqlIntent.EXECUTE);
+        var response = ProblemAnalysisContracts.sqlDataRequired(plan);
+        var outcome = (WorkflowOutcome) response.getMetadata().get(WorkflowOutcome.METADATA_KEY);
+        assertThat(outcome.type()).isEqualTo(WorkflowOutcome.Type.INPUT_REQUIRED);
+        assertThat(response.getMetadata()).containsEntry(ProblemAnalysisPlan.METADATA_KEY, plan);
     }
 
-    @Test @SuppressWarnings("unchecked") void ambiguousReferentRequiresClarificationWithoutDefaultWorkflow() {
-        var model = mock(ChatModel.class);
-        when(model.chat(anyString())).thenReturn("""
-            {"status":"NEEDS_CLARIFICATION","objective":"","subject":"","domain":"","explanation":"缺少分析对象",
-             "tasks":[],"clarificationQuestion":"请说明你希望分析的对象。"}
-            """);
-        var planner = new ProblemAnalysisPlanner(model, mock(ConfigurableChatModelFactory.class), new ObjectMapper(), mock(ObjectProvider.class));
-        var plan = planner.analyze(InteractionRequest.builder().query("帮我看看").build(),
-            InteractionContext.builder().build(), mock(SkillDefinition.class));
-        assertThat(ProblemAnalysisPlanner.executable(plan)).isFalse();
-        assertThat(ProblemAnalysisPlanner.blockedResponse(plan).getAnswer()).isEqualTo("请说明你希望分析的对象。");
+    @Test
+    void inventingAFilePathOrChangingTheHashFailsAtTheContractBoundary() {
+        String hash = "b".repeat(64);
+        assertThatThrownBy(() -> new ProblemAnalysisPlan.FileInput("records.xlsx", "input/private.xlsx", "xlsx", 1, hash))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ProblemAnalysisPlan.FileInput("records.xlsx",
+            "user-asset:" + "a".repeat(64) + ":" + "c".repeat(64), "xlsx", 1, hash))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ProblemAnalysisPlan.FileAnalysis(List.of(), ProblemAnalysisPlan.ToolDataDependency.NONE))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
-    @Test void understandingDeliveredFilesAndOneAnalysisUseTheSameCodingWorkflowWithoutDroppingGoals() {
-        var plan=filePreparationPlan(ProblemAnalysisPlan.ToolDataDependency.NONE);
+    @Test
+    void understandingAndAnalyzingTheSameAuthorizedFileUseOneWorkflowWithoutDroppingGoals() {
+        var plan = filePlan(ProblemAnalysisPlan.ToolDataDependency.NONE);
         assertThat(new CapabilityWorkflowRouter().requiredWorkflows(plan)).containsExactly(RuntimeWorkflowFamily.DATA_ANALYSIS);
-        assertThat(ProblemAnalysisPlanner.executable(plan)).isTrue();
-        assertThat(plan.tasks()).hasSize(2);
+        assertThat(ProblemAnalysisContracts.executable(plan)).isTrue();
+        assertThat(plan.tasks()).containsExactly(READ, ANALYZE);
     }
-    @Test void externalDataDependencyCannotBeBypassedByTheFilePreparationRoute() {
-        assertThat(ProblemAnalysisPlanner.executable(filePreparationPlan(ProblemAnalysisPlan.ToolDataDependency.REQUIRED))).isFalse();
-        var original=filePreparationPlan(ProblemAnalysisPlan.ToolDataDependency.NONE);
-        var noFiles=new ProblemAnalysisPlan(original.status(),original.objective(),original.subject(),original.domain(),original.explanation(),original.tasks(),"");
-        assertThat(ProblemAnalysisPlanner.executable(noFiles)).isFalse();
-        var tasks=new java.util.ArrayList<>(original.tasks());
-        tasks.add(new ProblemAnalysisPlan.Task("perform external action",ProblemAnalysisPlan.Intent.ACTION_EXECUTION,List.of(),"action result"));
-        var action=new ProblemAnalysisPlan(original.status(),original.objective(),original.subject(),original.domain(),original.explanation(),tasks,"",original.fileAnalysis());
-        assertThat(ProblemAnalysisPlanner.executable(action)).isFalse();
+
+    @Test
+    void requiredExternalDataCannotBeBypassedByFilePreparation() {
+        assertThat(ProblemAnalysisContracts.executable(filePlan(ProblemAnalysisPlan.ToolDataDependency.REQUIRED))).isFalse();
+        var plan = new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.READY, "Understand and analyze", "records",
+            "analysis", "Input attachment expected", List.of(READ, ANALYZE), "");
+        assertThat(ProblemAnalysisContracts.executable(plan)).isFalse();
     }
-    private static ProblemAnalysisPlan filePreparationPlan(ProblemAnalysisPlan.ToolDataDependency dependency) {
-        var file=new ProblemAnalysisPlan.FileInput("controlled.xlsx","user-asset:"+"a".repeat(64)+":"+"b".repeat(64),"application/octet-stream",100,"b".repeat(64));
-        return new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.READY,"understand and analyze the supplied workbook","workbook","analysis","One analysis over the same authorized originals",
-            List.of(new ProblemAnalysisPlan.Task("understand structure",ProblemAnalysisPlan.Intent.DOCUMENT_UNDERSTANDING,List.of("uploaded original"),"field explanation"),
-                new ProblemAnalysisPlan.Task("analyze records",ProblemAnalysisPlan.Intent.DATA_ANALYSIS,List.of("uploaded original"),"computed report")),"",new ProblemAnalysisPlan.FileAnalysis(List.of(file),dependency));
+
+    @Test
+    void multipleGoalsArePreservedAndDoNotImplicitlyAuthorizeAnAction() {
+        var plan = new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.READY, "Explain and execute", "service",
+            "workflow", "Two independent goals",
+            List.of(new ProblemAnalysisPlan.Task("Explain the interface", ProblemAnalysisPlan.Intent.ASSET_USAGE_GUIDANCE,
+                List.of("contract"), "explanation"),
+                new ProblemAnalysisPlan.Task("Execute the action", ProblemAnalysisPlan.Intent.ACTION_EXECUTION,
+                    List.of("parameters"), "execution receipt")), "");
+        assertThat(new CapabilityWorkflowRouter().requiredWorkflows(plan)).containsExactly(
+            RuntimeWorkflowFamily.ASSET_GUIDANCE, RuntimeWorkflowFamily.ACTION);
+        assertThat(ProblemAnalysisContracts.executable(plan)).isFalse();
+        assertThat(ProblemAnalysisContracts.blockedResponse(plan).getAnswer()).contains(
+            "Explain the interface", "Execute the action");
     }
-    @Test void multipleGoalsArePreservedAndNotSilentlyReducedToOneWorkflow() {
-        var plan = new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.READY, "先解释再执行", "API", "金融", "两个不同目标",
-            List.of(new ProblemAnalysisPlan.Task("解释用途", ProblemAnalysisPlan.Intent.ASSET_USAGE_GUIDANCE, List.of("契约"), "说明"),
-                new ProblemAnalysisPlan.Task("执行", ProblemAnalysisPlan.Intent.ACTION_EXECUTION, List.of("参数"), "执行记录")), "");
-        assertThat(new CapabilityWorkflowRouter().requiredWorkflows(plan)).containsExactly(RuntimeWorkflowFamily.ASSET_GUIDANCE, RuntimeWorkflowFamily.ACTION);
-        assertThat(ProblemAnalysisPlanner.executable(plan)).isFalse();
-        assertThat(ProblemAnalysisPlanner.blockedResponse(plan).getAnswer()).contains("解释用途", "执行");
+
+    private ProblemAnalysisPlan filePlan(ProblemAnalysisPlan.ToolDataDependency dependency) {
+        var file = new ProblemAnalysisPlan.FileInput("records.xlsx", "user-asset:"+"a".repeat(64)+":"+"b".repeat(64),
+            "application/octet-stream", 100, "b".repeat(64));
+        return new ProblemAnalysisPlan(ProblemAnalysisPlan.Status.READY, "Understand and analyze", "workbook",
+            "analysis", "Use one authorized original", List.of(READ, ANALYZE), "",
+            new ProblemAnalysisPlan.FileAnalysis(List.of(file), dependency));
     }
 }

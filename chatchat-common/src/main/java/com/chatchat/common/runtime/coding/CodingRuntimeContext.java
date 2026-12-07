@@ -4,9 +4,11 @@ import java.util.*;
 
 /** Public, secret-free configuration snapshot. It grants no permissions beyond Authorization. */
 public final class CodingRuntimeContext {
+    public static final String ANALYSIS_CONTINUATION_ORIGIN = "analysisContinuationOrigin";
     private CodingRuntimeContext() { }
     public static final String INTERPRETATION_PLANNING = "INTERPRETATION_PLANNING";
     public static final String NATIVE_TASK_KIND = "nativeTaskKind";
+    public static final String NATIVE_FROZEN_REPLAY = "nativeFrozenReplay";
     public static final String NATIVE_BUSINESS_NODE = "nativeBusinessNode";
     public static final String NODE_ARTIFACT_CONTRACT = "nodeArtifactContract";
     public static final String NATIVE_EXECUTION_CATALOG = "nativeExecutionCatalog";
@@ -14,6 +16,7 @@ public final class CodingRuntimeContext {
     public static final String DELIVERY_RULES = "nativeDeliveryRules";
     public static final String SOURCE_ONLY_WORKSPACE = "sourceOnlyWorkspace";
     public static final String REPORT_EVIDENCE_INDEX = "reportEvidenceIndex";
+    public static final String PUBLISHED_ANALYSIS_PROGRAM = "publishedAnalysisProgram";
 
     public static boolean isInterpretationPlanning(Map<String,Object> context) {
         return context != null && INTERPRETATION_PLANNING.equals(context.get(NATIVE_TASK_KIND));
@@ -29,6 +32,13 @@ public final class CodingRuntimeContext {
         return isNativeAnalysis(context) || isInterpretationPlanning(context);
     }
 
+    public static boolean enforcesNativeModelBudget(Map<String,Object> context,CodingTaskContract.Budget budget) {
+        return enforcesNativeModelBudget(context)
+            || "GENERIC".equals(context.get(NATIVE_TASK_KIND))
+                && !context.containsKey(NODE_ARTIFACT_CONTRACT)&&!ReportPresentation.composable(context)
+                && (budget.maxModelCalls()>=0||budget.maxModelTokens()>=0);
+    }
+
     public static boolean isNativeAnalysis(Map<String,Object> context) {
         // Old snapshots retain their original policy and canonical hash.
         return context.containsKey(NATIVE_TASK_KIND) ? DATA_ANALYSIS.equals(context.get(NATIVE_TASK_KIND))
@@ -38,7 +48,37 @@ public final class CodingRuntimeContext {
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective")::contains), "Unknown Coding context field");
+        if(value.containsKey("nativeUserObjective"))
+            CodingProtocol.require(isNativeAnalysis(value)&&value.get("nativeUserObjective") instanceof String objective
+                &&!objective.isBlank()&&objective.length()<=32_768, "Invalid Native analysis user objective");
+        if(value.containsKey(ANALYSIS_CONTINUATION_ORIGIN))
+            CodingProtocol.require(value.get(ANALYSIS_CONTINUATION_ORIGIN) instanceof String origin
+                &&origin.matches("[A-Za-z0-9_-]{1,96}")
+                &&(DATA_ANALYSIS.equals(value.get(NATIVE_TASK_KIND))||value.containsKey("continuationParentTask")),
+                "Invalid Java analysis continuation source");
+        if(value.containsKey("continuationParentTask")||value.containsKey("continuationSourceSession"))
+            CodingProtocol.require("GENERIC".equals(value.get(NATIVE_TASK_KIND))
+                &&value.get("continuationParentTask") instanceof String parent&&parent.matches("[A-Za-z0-9_-]{1,96}")
+                &&value.get("continuationSourceSession") instanceof String session&&session.matches("native-[a-f0-9-]{36}"),
+                "Invalid Native user continuation binding");
+        if(value.containsKey(NATIVE_FROZEN_REPLAY))
+            CodingProtocol.require("GENERIC".equals(value.get(NATIVE_TASK_KIND))
+                && value.get(NATIVE_FROZEN_REPLAY) instanceof String catalog && catalog.startsWith("input/")&&catalog.endsWith(".json")
+                && value.keySet().stream().noneMatch(Set.of("internetSearch","documentSearch","publishedTemplate","skills",
+                    NATIVE_EXECUTION_CATALOG,NATIVE_BUSINESS_NODE,NODE_ARTIFACT_CONTRACT,"analysisMetadataPath")::contains),
+                "Frozen replay accepts only frozen inputs and local Native tools");
+        if (value.containsKey(PUBLISHED_ANALYSIS_PROGRAM)) {
+            CodingProtocol.require(DATA_ANALYSIS.equals(value.get(NATIVE_TASK_KIND))
+                && "data-analysis.v1".equals(value.get(NODE_ARTIFACT_CONTRACT))
+                && value.get(PUBLISHED_ANALYSIS_PROGRAM) instanceof Map<?, ?> binding
+                && binding.keySet().equals(Set.of("path", "size", "sha256"))
+                && binding.get("path") instanceof String path
+                && path.matches("input/data/[0-9]{1,2}/published-analysis-program\\.json")
+                && binding.get("size") instanceof Number size && size.longValue() > 0 && size.longValue() <= 2L * 1024 * 1024
+                && binding.get("sha256") instanceof String hash && hash.matches("[a-f0-9]{64}"),
+                "Invalid Native published analysis program");
+        }
         if (value.containsKey(NODE_ARTIFACT_CONTRACT)) {
             Object contract = value.get(NODE_ARTIFACT_CONTRACT);
             Object node = value.get(NATIVE_BUSINESS_NODE);

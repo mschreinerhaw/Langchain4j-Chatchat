@@ -12,10 +12,11 @@ function textHeading(title){const summary=document.createElement('summary');summ
 const terminalStatuses=new Set(['COMPLETED','PARTIAL','FAILED','CANCELLED','BUDGET_EXCEEDED']);
 const taskKey=row=>row.runId+'\0'+row.taskId;
 const newRequestId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
-const canStop=row=>!candidate&&!terminalStatuses.has(row.status);
+const canStop=row=>!candidate&&!terminalStatuses.has(row.status)&&!confirmedStops.has(taskKey(row));
 const stopPending=row=>row.stopPending===true||row.cancellationRequested===true||['CANCEL_REQUESTED','DEADLINE_EXCEEDED'].includes(row.lastError)||row.executionControl?.stopReason!=null;
 const reconciliationPending=row=>row.lastError==='EXECUTION_OUTCOME_UNKNOWN'||row.reasonCode==='EXECUTION_OUTCOME_UNKNOWN'||row.currentAction===nativeStopUnknown;
-let visibleRows=[],stopBusy=false,checkingStops=false,listGeneration=0,stopBatch=null;const checkedTasks=new Map(),stopResults=new Map();
+let visibleRows=[],stopBusy=false,checkingStops=false,listGeneration=0,stopBatch=null,visibleStatus='';
+const checkedTasks=new Map(),stopResults=new Map(),confirmedStops=new Map();
 let metricFilter='',detailGeneration=0;
 const dimensions=['model','runtime','skill'];
 if(candidate)$('stop-toolbar').hidden=true;
@@ -36,7 +37,7 @@ const duration=ms=>typeof ms==='number'&&Number.isFinite(ms)?ms>=60000?`${Math.f
 const latency=ms=>typeof ms==='number'&&ms>=0&&ms<1000?number(Math.round(ms))+' 毫秒':duration(ms);
 const elapsed=row=>{const start=Date.parse(row.startedAt||row.createdAt),end=row.endedAt?Date.parse(row.endedAt):Date.now();return Number.isFinite(start)&&Number.isFinite(end)?duration(Math.max(0,end-start)):'—';};
 const notice=message=>{$('notice').textContent=message||'';};
-function signOut(message){workbench?.reset();checkedTasks.clear();stopResults.clear();stopBatch=null;visibleRows=[];token='';sessionStorage.removeItem(storage);selected=null;stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
+function signOut(message){workbench?.reset();checkedTasks.clear();stopResults.clear();confirmedStops.clear();stopBatch=null;visibleRows=[];token='';sessionStorage.removeItem(storage);selected=null;stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
 async function request(path,{body,raw=false}={}){
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
  if(response.status===401){signOut('登录状态已失效，请重新认证。');throw Error('请重新登录');}
@@ -194,10 +195,24 @@ async function loadList(){
   }
   void loadOverview(generation,accountToken);
  }
- const result=await request(root+'/tasks?'+params);if(selected||generation!==listGeneration||accountToken!==token)return;total=result.total;visibleRows=result.items;for(const key of checkedTasks.keys())if(!visibleRows.some(row=>taskKey(row)===key&&canStop(row)))checkedTasks.delete(key);$('rows').replaceChildren();
- for(const row of visibleRows)observeStop(row,row.status);
+ const result=await request(root+'/tasks?'+params);if(selected||generation!==listGeneration||accountToken!==token)return;
+ total=result.total;visibleStatus=params.get('status');visibleRows=result.items;
+ renderListRows();
+ notice(result.projectionLagging?'监控查询投影正在补读；执行仍由原任务日志控制。':'');
+}
+function renderListRows(){
+ const rows=visibleRows.map(row=>{
+  const key=taskKey(row),confirmed=confirmedStops.get(key);
+  if(confirmed)return {...row,...confirmed};
+  if(!terminalStatuses.has(row.status)&&stopBatch?.get(key)?.state==='pending')return {...row,stopPending:true};
+  return row;
+ })
+  .filter(row=>!['ACTIVE','STOPPING'].includes(visibleStatus)||canStop(row));
+ for(const key of checkedTasks.keys())if(!rows.some(row=>taskKey(row)===key&&canStop(row)))checkedTasks.delete(key);
+ $('rows').replaceChildren();
+ for(const row of rows)observeStop(row,row.status);
  renderStopBatch();
- for(const row of result.items){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',taskTitle(row.name),'link');link.title=link.textContent;link.onclick=()=>openTask(row.runId,row.taskId).catch(error=>notice(error.message));title.append(link,text('small',row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
+ for(const row of rows){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',taskTitle(row.name),'link');link.title=link.textContent;link.onclick=()=>openTask(row.runId,row.taskId).catch(error=>notice(error.message));title.append(link,text('small',row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
   if(!candidate){
    const observed=row.observed||{};
    if(observed.models?.length)title.append(text('small',observed.models.join('、'),'row-metrics'));
@@ -208,8 +223,7 @@ async function loadList(){
   tr.append(submitter);
   const times=document.createElement('td');times.append(text('span',date(row.createdAt)),text('small','开始 '+date(row.startedAt)));tr.append(times);
   const state=document.createElement('td');state.append(badge(row.modelRecoveryState||row.status,stopPending(row),reconciliationPending(row),row.lastError),text('small',taskAction(row)));tr.append(state,text('td',row.lastError||'—'),text('td',number(row.modelRequests)),text('td',row.tokens==null&&row.confirmedTokenLowerBound>0?'Confirmed '+number(row.confirmedTokenLowerBound):number(row.tokens)),text('td',elapsed(row)));const controls=document.createElement('td');if(canStop(row)){const button=text('button',stopPending(row)?'\u91cd\u8bd5\u505c\u6b62':'\u505c\u6b62','danger stop-task');button.disabled=stopBusy;button.onclick=()=>stopTasks([row]);controls.append(button);}if(stopResults.has(taskKey(row)))controls.append(text('small',stopResults.get(taskKey(row))));tr.append(controls);$('rows').append(tr);}updateSelection();
- $('empty').hidden=result.items.length>0;$('page').textContent=`第 ${page+1} 页 · 共 ${total} 个任务`;$('previous').disabled=page===0;$('next').disabled=(page+1)*20>=total;
- notice(result.projectionLagging?'监控查询投影正在补读；执行仍由原任务日志控制。':'');
+ $('empty').hidden=rows.length>0;$('page').textContent=`第 ${page+1} 页 · 共 ${total} 个任务`;$('previous').disabled=page===0;$('next').disabled=(page+1)*20>=total;
 }
 function route(suffix=''){return root+'/tasks/'+encodeURIComponent(selected.runId)+'/'+encodeURIComponent(selected.taskId)+suffix;}
 const detailTabs=['process','model','diagnosis','workbench'];
@@ -638,16 +652,38 @@ function renderStopBatch(){
  $('stop-result').textContent=rows.length?
   `已终止 ${count('terminal')}/${rows.length} · 停止待确认 ${count('pending')} · 请求失败 ${count('failed')}`:'';
 }
+function acceptStopOutcome(row,result){
+ const outcome=result.outcome;
+ if(!terminalStatuses.has(outcome?.status))return false;
+ confirmedStops.set(taskKey(row),{
+  status:outcome.status,endedAt:outcome.endedAt,stopPending:false,cancellationRequested:false,
+  executionControl:outcome.executionControl,modelRecoveryState:null,lastError:outcome.reasonCode,
+  currentAction:labels[outcome.status]||outcome.status,...(result.name?{name:result.name}:{}),
+ });
+ observeStop(row,outcome.status);
+ return true;
+}
 async function refreshPendingStops(){
+ if(stopBusy||checkingStops||!token||candidate)return;
  const account=token,batch=stopBatch;
- for(const row of batch?.values()||[]){
-  if(!account||token!==account||batch!==stopBatch)return;
-  if(row.state!=='pending')continue;
-  try{
-   const result=await request(root+'/tasks/'+encodeURIComponent(row.runId)+'/'+encodeURIComponent(row.taskId));
-   if(token===account&&batch===stopBatch)observeStop(row,result.outcome?.status);
-  }catch{if(token!==account||batch!==stopBatch)return;}
- }
+ const pending=new Map([...(batch?.values()||[])].filter(row=>row.state==='pending').map(row=>[taskKey(row),row]));
+ if(!selected)for(const row of visibleRows)if(canStop(row)&&stopPending(row))pending.set(taskKey(row),row);
+ if(!pending.size)return;
+ checkingStops=true;
+ let changed=false;
+ try{
+  const rows=[...pending.values()];
+  for(let i=0;i<rows.length&&token===account&&batch===stopBatch;i+=4){
+   await Promise.allSettled(rows.slice(i,i+4).map(async row=>{
+    const result=await request(root+'/tasks/'+encodeURIComponent(row.runId)+'/'+encodeURIComponent(row.taskId));
+    if(token===account&&batch===stopBatch&&acceptStopOutcome(row,result))changed=true;
+   }));
+  }
+  if(changed&&token===account&&batch===stopBatch){
+   if(!selected)renderListRows();
+   else renderStopBatch();
+  }
+ }finally{checkingStops=false;}
 }
 async function stopTasks(rows){
  if(stopBusy||candidate||!rows.length)return;
@@ -665,17 +701,13 @@ async function stopTasks(rows){
      if(token!==accountToken||batch!==stopBatch)return;
      batch.get(key).state='pending';
      stopResults.set(key,'停止待确认，可重试');
-     observeStop(row,result.outcome?.status);
+     acceptStopOutcome(row,result);
      checkedTasks.delete(key);
     }catch(error){if(token!==accountToken||batch!==stopBatch)return;batch.get(key).state='failed';stopResults.set(key,error.message);}
     renderStopBatch();
    }
   }));
- }finally{stopBusy=false;updateSelection();if(token&&token===accountToken){try{if(selected)await loadDetail();else await loadList();}catch(error){notice(error.message);}renderStopBatch();}}
+ }finally{stopBusy=false;updateSelection();if(token&&token===accountToken){if(!selected)renderListRows();try{if(selected)await loadDetail();else await loadList();}catch(error){notice(error.message);}renderStopBatch();}}
 }
-setInterval(async()=>{
- if(stopBusy||checkingStops||!token||!stopBatch)return;
- checkingStops=true;
- try{await refreshPendingStops();renderStopBatch();}
- finally{checkingStops=false;}
-},15000);
+setInterval(()=>void refreshPendingStops(),3000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshPendingStops();});

@@ -36,7 +36,7 @@ const duration=ms=>typeof ms==='number'&&Number.isFinite(ms)?ms>=60000?`${Math.f
 const latency=ms=>typeof ms==='number'&&ms>=0&&ms<1000?number(Math.round(ms))+' 毫秒':duration(ms);
 const elapsed=row=>{const start=Date.parse(row.startedAt||row.createdAt),end=row.endedAt?Date.parse(row.endedAt):Date.now();return Number.isFinite(start)&&Number.isFinite(end)?duration(Math.max(0,end-start)):'—';};
 const notice=message=>{$('notice').textContent=message||'';};
-function signOut(message){workbench?.reset();checkedTasks.clear();stopResults.clear();stopBatch=null;visibleRows=[];token='';sessionStorage.removeItem(storage);selected=null;stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));if($('comparison-evidence')){$('comparison-evidence').value='';loadComparisonEvidence(null);}$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
+function signOut(message){workbench?.reset();checkedTasks.clear();stopResults.clear();stopBatch=null;visibleRows=[];token='';sessionStorage.removeItem(storage);selected=null;stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
 async function request(path,{body,raw=false}={}){
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
  if(response.status===401){signOut('登录状态已失效，请重新认证。');throw Error('请重新登录');}
@@ -230,7 +230,7 @@ async function openTask(runId,taskId){
  $('evidence-acceptance')?.remove();
  stopStream();const generation=++detailGeneration;selected={runId,taskId};events=new Map();cursor=0;$('list').hidden=true;$('detail').hidden=false;notice('');
  workbench?.reset();
- selectDetailTab('process');$('timeline-panel').open=true;$('artifacts-panel').open=false;
+ selectDetailTab('process');$('timeline-panel').open=false;$('artifacts-panel').open=false;
  await loadDetail();if(!selected||generation!==detailGeneration)return;
  await loadEvents(Math.max(0,(selected.outcome.lastEventSequence||0)-64));if(!selected||generation!==detailGeneration)return;
  await loadFiles();if(selected&&generation===detailGeneration)startStream();
@@ -443,42 +443,6 @@ function failedModelReceipts(value){
   .sort((left,right)=>String(left.finishedAt||left.startedAt||'').localeCompare(String(right.finishedAt||right.startedAt||'')));
 }
 const reasoningUnknown='\u672a\u8bb0\u5f55';
-
-async function loadComparisonEvidence(file){
- const status=$('comparison-status'),results=$('comparison-results'),body=$('comparison-rows');
- body.replaceChildren();results.hidden=true;status.textContent='';
- if(!file)return;
- if(file.size>1024*1024)throw Error('验收记录超过 1 MiB');
- const contents=await file.text();
- if($('comparison-evidence').files[0]!==file)return;
- const report=JSON.parse(contents);
- if(!Array.isArray(report?.runs)||report.runs.length>100||report.runs.some(run=>!run||typeof run!=='object'))
-  throw Error('验收记录缺少有效的运行清单');
- const groups={A:'标准 CLI',B:'Server + SDK',C:'Runtime OS + Sandbox',D:'完整业务链路'};
- const source=report.runs.map(run=>[run.group??run.run?.[0],run]);
- for(const group of Object.keys(groups)){
-  const runs=source.filter(([key])=>key===group).map(([,run])=>run);
-  for(const run of runs.length?runs:[{status:report[group]?.status??'未记录'}]){
-   const usage=run.usage??run, row=document.createElement('tr');
-   const seconds=run.durationSeconds??(Number.isFinite(run.durationMs)?run.durationMs/1000:null);
-   row.append(...[groups[group],run.runId??run.run,run.status,
-    number(run.providerRequestsObserved??run.modelRequests),number(usage.inputTokens),number(usage.outputTokens),
-    number(usage.totalTokens),number(usage.cacheReadTokens),Number.isFinite(seconds)?duration(seconds*1000):'—',
-    run.independentGradePassed===true?'通过':run.independentGradePassed===false?'未通过':'—',
-   ].map(value=>text('td',value??'—')));
-   body.append(row);
-  }
- }
- results.hidden=false;
- status.textContent=String(report.conditions?.model??'模型未记录').slice(0,100);
-}
-$('comparison-evidence')?.addEventListener('change',event=>{
- const file=event.target.files[0];
- loadComparisonEvidence(file).catch(error=>{
-  if(event.target.files[0]===file)
-   $('comparison-status').textContent=error instanceof SyntaxError?'无法读取 JSON 验收记录':error.message;
- });
-});
 
 function renderModels(value,taskReasoning){
  const body=$('model-rows'),openErrors=expandedErrors(body);

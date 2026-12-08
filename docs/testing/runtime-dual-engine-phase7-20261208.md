@@ -17,6 +17,8 @@
 
 生产容器引用的三个历史覆盖文件未找到。根据正在运行的 13 项服务重建 Compose。私有清单、环境覆盖、网络、固定镜像及卷引用保存在服务器 `/mnt/disk01/runtime-os-phase7-restore-20261208-164022`。比较了展开后的环境值、镜像及挂载计数，保留启动参数、健康检查、重启策略、端口与容器限制。底层挂载和权限以运行快照为准。旧覆盖文件的原始文本及未运行的一次性初始化依赖无法由容器反推。
 
+切换前另发现 Native Node、恢复服务和 Executor 的三份挂载配置源文件已缺失。从运行容器现有挂载回收原字节，核对 SHA-256 后更新重建清单。原生产容器继续使用已有挂载。回滚脚本 `rollback-api-native.sh` 已核对固定镜像，并通过针对 API 与 Native Node 的 Compose dry run。
+
 在内部网络中使用候选 PostgreSQL 导出和候选 Silo 文件副本，启动了固定的生产 API、MCP、Gateway 和 PostgreSQL 镜像及候选 Silo。API、MCP Web 入口返回 HTTP 200，PostgreSQL 健康。通过演练 Gateway 登录实际生产 API 镜像后，重新预览下载 Cline 历史任务 `native-d5e0af2ee30fa2a399966a47320bc5c633e6b4d7c7a5c7daa4d0a85ed07cec38` 的 Python、JSON、PNG，哈希与原存档一致。演练使用候选数据副本。生产业务卷仍在原服务。
 
 固定的生产 Native Node 与 Executor 也已在回滚演练中启动。通过浏览器认证后调用平台正式任务入口提交 Cline 问答 `native-c9e7cbf299e17b746d99c6cc0df4e069ce2be4beea22ad22e9f38ced7398c65a`，原生 Session 为 `1796720191045_1z7aa`，确认完成，实际模型请求 1 次、3381 Token。演练专用网关和数据副本使用测试服务地址。
@@ -33,8 +35,16 @@
 
 API 私有 Native 连接配置允许为 OpenCode 指定独立的 `openCodeNodeId`。该节点需同时配置正式执行和恢复端点。新 OpenCode 任务由签名后的引擎配置选择该节点，历史续问使用原任务的持久化绑定。同一生产配置下，Cline 保留原节点和并发。OpenCode 节点的 Broker 与 Executor 均应设 `maxWorkers=1`、`maxPerTenant=1`，Executor 配置现有 `workerStorage` 以及与专用 Docker Daemon 真实挂载一致的 Worker 根目录。仅有磁盘文件或连接声明不足以启用生产 OpenCode。生产 XFS 挂载参数保持原值。
 
+专用节点真实 Web 验收使用同一块生产预留 ext4，经绑定挂载缩短 Worker 套接字路径。OpenCode 任务 `native-69bbd1642db4cf3988910eccd07fe3ed5e7f0cc579c9d524dee5256db68a881c`，原生 Session `ses_59f078f3f19fe26aa66d24d6db0aad1d`，实际受控 Python 在写入 2,020,794,368 字节后收到 `ENOSPC`，清理临时文件后恢复可用空间。Web 下载的 `test.py`、`capacity.json`、`capacity.png` 哈希分别为 `9e8af9f63eab9de36a5a1c975711b7365e0870301f63f906cf570a1873fac366`、`946c4915883f73871be979daf50a08ceafe0316b1b47ee7f2ad0a55c6626c73f` 和 `941988b14f0cde095b771ce3785cb83de4dd588c400224a87c32640708763411`。Silo 清单哈希为 `c846d765a86cc40931a2c8ddf2ef8d2b0167dc4970fe52535668a14682a00205`。
+
+第二个 OpenCode 任务 `native-b745f17687957e7fc95bcea109a8fa0b06c5b4ff8355195a9192493b3ea31a10`，原生 Session `ses_93cf0e2b7bb8a8a3684aeb904123007c`，在第一项运行中提交。第一项 17:13:47.731 退出，第二项 17:13:51.445 获得 Worker，两项最终 PID 均为 0。专用生产 Broker、Executor、Daemon 和恢复服务随后上线待命，Broker 显示 `maxWorkers=1`，Executor 确认 cgroup 限制有效。生产挂载的 systemd 单元已启用，本阶段未重启服务器。
+
 ## 发布状态
 
 候选代码已推送。定向 Java 回归 62 项通过、1 项跳过，Cline Native Node 历史五项失败仍有记录。OpenCode 与 Cline 许可文件在候选代码中保持上游原文，见[许可清单](../../deploy/docker/production/licenses/README.md)。
 
-18100 和 18101 尚未切换。需要完成专用 OpenCode 节点和正式调度的端到端验收，确认生产回滚全链路，再部署候选。生产实时 MCP 授权取数、实际快照和归档回执待部署后的真实业务验证。候选网关错误和回滚演练的合成问答均不包含业务准确率判定。
+候选 API 镜像为 `sha256:5f4c5744dabe9fc04f794db7dd167e68fb60b92c7a2fda96a262d49feaefbe5e`，Broker 为 `sha256:518595ddf019ae8ff5031b23f4e73be127320c33cff846623362de68b39ca162`。两者已在回滚演练网络启动，监控 HTTP 200，Native 健康检查通过。生产候选 Compose 已解析，配置位于服务器私有发布目录。
+
+18100 切换在停机前被生产 Cline 排空检查阻断。两个槽仍被已撤销的 `RECOVERABLE / UNKNOWN` 记录占用，其中一条仍有关联容器进程。对原任务作用域调用独立恢复返回 HTTP 503。生产 Executor 的 `executor.sock` 和 `executor-control` 目录已缺失，后者保存历史撤销及分配封锁。已核对服务器找到的七处历史控制日志，其 Worker ID 与当前记录均不匹配。重建空目录不足以保证旧授权仍被封锁。
+
+18100 仍运行原 API 镜像 `sha256:8ab9283c4e0f34a850d435f0b4fb17e254f6ae84d523f40a203777abf14383c5`，首页 HTTP 200，账号登录及模型管理列表可用。18101 根路径 HTTP 302，MCP 镜像为 `sha256:4a5d8945b60594dbe63838bc95418dcc34880010f61656967d6cb56aedd00ea6`。生产实时 MCP 授权取数、实际快照和新生产任务归档仍待验证。生产 OpenCode 待命服务已准备好，尚未接入 18100。

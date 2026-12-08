@@ -144,13 +144,17 @@ public final class AgentRunLifecycleCoordinator {
         metadata.put("runtimeExecutionFailed", true);
         metadata.put("confirmationRequired", false);
         metadata.put("stopReason", "failed");
-        if (run.errorMessage() != null) metadata.put("errorMessage", run.errorMessage());
+        String publicError = run.errorMessage();
+        if (publicError != null && publicError.startsWith("PRIMARY_CODING_ANALYSIS_FAILED:")) {
+            publicError = "\u672c\u6b21\u8fd0\u884c\u672a\u80fd\u4ea4\u4ed8\u7ed3\u679c\u3002\u8bf7\u67e5\u770b\u4efb\u52a1\u8fd0\u884c\u8bb0\u5f55\u3002";
+        }
+        if (publicError != null) metadata.put("errorMessage", publicError);
         return AgentRunResult.builder()
             .runId(run.runId())
             .status(AgentRunStatus.FAILED)
             .answer("")
             .stopReason("failed")
-            .errorMessage(run.errorMessage())
+            .errorMessage(publicError)
             .events(run.events())
             .metadata(outcomeProjection.enrich(metadata, ""))
             .build();

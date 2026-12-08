@@ -6,19 +6,32 @@ import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-/** Plain model sessions delegate reasoning to Coding without selecting a business Agent. */
+/** Plain model sessions use the published model gateway. */
 @Component
 @RequiredArgsConstructor
 public class LlmChatModeHandler implements InteractionModeHandler {
-    private final CodingAnswerPort coding;
+    private final DirectAnswerWorkflow direct;
     private SqlMetadataAnswerPort sqlMetadata;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     public void setSqlMetadata(@org.springframework.context.annotation.Lazy SqlMetadataAnswerPort value) { this.sqlMetadata=value; }
     @Override public InteractionMode mode() { return InteractionMode.LLM_CHAT; }
     @Override public InteractionResponse handle(InteractionRequest request,InteractionContext context) {
         InteractionExecution.checkCancellation(request);
-        var response = sqlMetadata != null && sqlMetadata.supports(request)
-            ? sqlMetadata.answer(request,context) : coding.answer(request,context,null,"");
+        InteractionResponse response;
+        if (sqlMetadata != null && sqlMetadata.supports(request)) {
+            response = sqlMetadata.answer(request,context);
+        } else {
+            var reply = direct.route(request, context, null);
+            var route = reply.route();
+            response = switch (route.type()) {
+                case CHAT -> reply.response();
+                case FILE_ANALYSIS -> direct.analyzeFiles(request, context, null, route);
+                case CODING -> direct.executeCoding(request, context, null, route);
+                case MCP_ANALYSIS -> InteractionResponse.builder()
+                    .answer("本轮需要访问业务数据。请选择已授权的业务助手或工具。").metadata(Map.of()).build();
+            };
+            response = DirectAnswerWorkflow.record(request, response, route, reply.modelReceipt());
+        }
         InteractionExecution.checkCancellation(request);
         var metadata = new LinkedHashMap<String,Object>(response.getMetadata() == null ? Map.of() : response.getMetadata());
         metadata.put("handler","LlmChatModeHandler");

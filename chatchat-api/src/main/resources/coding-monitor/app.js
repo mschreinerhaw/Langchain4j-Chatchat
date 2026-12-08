@@ -196,11 +196,39 @@ async function loadList(){
    else{const range=rangeForCards();params.set('from',range.from);params.set('to',range.to);params.set('status','');params.set('metric',metricFilter);}
   }
   void loadOverview(generation,accountToken);
+  void loadInteractionRouting(generation,accountToken).catch(()=>{});
  }
  const result=await request(root+'/tasks?'+params);if(selected||generation!==listGeneration||accountToken!==token)return;
  total=result.total;visibleStatus=params.get('status');visibleRows=result.items;
  renderListRows();
  notice(result.projectionLagging?'监控查询投影正在补读；执行仍由原任务日志控制。':'');
+}
+async function loadInteractionRouting(generation,accountToken){
+ const rows=await request(root+'/interaction-routing');
+ if(selected||generation!==listGeneration||accountToken!==token)return;
+ const panel=$('interaction-routing'),body=$('interaction-routing-rows');
+ const modes={CHAT:'普通问答',FILE_ANALYSIS:'附件分析',MCP_ANALYSIS:'业务数据分析',CODING:'独立代码任务'};
+ const reasons={DIRECT_MODEL:'直接回答',ANSWERED_WITHOUT_TOOLS:'文本即可回答',EXPLICIT_TOOL:'已选择工具',ACCEPTED_PLAN:'已确认计划'};
+ const observed=value=>typeof value==='number'?number(value):'未记录';
+ panel.hidden=!rows.length;
+ body.replaceChildren(...rows.map(row=>{
+  const {taskRoute:route,modelReceipt:receipt,routingModelReceipt:decision}=row.routing;
+  const requestCount=receipt?observed((receipt.requestCount||0)+(decision?.requestCount||0)):decision?'>= '+observed(decision.requestCount):observed(null);
+  const combinedTokens=receipt&&decision
+   ?Number.isFinite(receipt.usage?.totalTokens)&&Number.isFinite(decision.usage?.totalTokens)
+     ?receipt.usage.totalTokens+decision.usage.totalTokens:null
+   :(receipt||decision)?.usage?.totalTokens;
+  const tr=document.createElement('tr');
+  const title=text('td',row.question);title.append(text('small',row.taskId));
+  tr.append(title,text('td',`${modes[route.type]||route.type} · ${reasons[route.reason]||'本轮需要执行'}`),
+   text('td',row.routing.executionEngine==='MODEL_GATEWAY'?'模型网关':row.routing.executionEngine||'详见执行任务'),
+   text('td',`${duration(route.routingMs)} / ${observed(route.routingModelRequests)}`),
+   text('td',`${requestCount} / ${observed(combinedTokens)}`),
+   text('td',`${duration(receipt?.firstTokenMs)} / ${duration(row.latencyMs)}`),
+   text('td',`${observed(row.routing.mcpCalls)} / ${observed(row.routing.sandboxStarts)}`),
+   text('td',`${observed(row.routing.dataSupplyFiles)} 个 · ${observed(row.routing.dataSupplyBytes)} 字节 / ${observed(row.routing.duplicateAssetRegistrations)}`));
+  return tr;
+ }));
 }
 function renderListRows(){
  const rows=visibleRows.map(row=>{
@@ -645,8 +673,24 @@ async function loadFiles(){
  workbench?.files(result.files||[]);
  $('files').replaceChildren();$('delivery-state').textContent='文件状态、大小与 SHA-256，来自任务资产登记。';
  if(candidate)$('delivery-state').textContent='Candidate: Native sealed inventory; preview checks SHA-256 against the local sealed file. Not registered as a formal Java delivery.';
- for(const file of result.files||[]){const item=document.createElement('article');item.className='file';const name=document.createElement('div');name.append(text('strong',file.fileName),text('small',`${file.kind} · ${file.state} · ${number(file.size)} 字节`),text('small','SHA-256 '+file.sha256));const actions=document.createElement('div');
-  const view=text('button','预览');view.onclick=()=>preview(file.id,file.fileName).catch(error=>notice(error.message));const download=text('button','下载');download.onclick=()=>downloadFile(file).catch(error=>notice(error.message));actions.append(view,download);item.append(name,actions);$('files').append(item);}
+ const files=result.files||[];
+ if(!candidate&&result.dataSupplyFiles!=null)$('delivery-state').textContent=
+  `供数 ${number(result.dataSupplyFiles)} 个文件 · ${number(result.dataSupplyBytes)} 字节 · 折叠挂载副本 ${number(result.duplicateAssetRegistrations)} 个`;
+ const renderFile=(container,file)=>{
+const item=document.createElement('article');item.className='file';const name=document.createElement('div');name.append(text('strong',file.fileName),text('small',`${file.kind} · ${file.state} · ${number(file.size)} 字节`),text('small','SHA-256 '+file.sha256));const actions=document.createElement('div');
+  const view=text('button','预览');view.onclick=()=>preview(file.id,file.fileName).catch(error=>notice(error.message));const download=text('button','下载');download.onclick=()=>downloadFile(file).catch(error=>notice(error.message));actions.append(view,download);item.append(name,actions);container.append(item); };
+ const fileGroups=[
+  ['交付物',files.filter(file=>!['DATASET','CONTEXT','LOG'].includes(file.kind)),true],
+  ['数据输入',files.filter(file=>['DATASET','CONTEXT'].includes(file.kind)),false],
+  ['内部运行日志',files.filter(file=>file.kind==='LOG'),false],
+ ];
+ for(const [label,entries,open] of fileGroups){
+  if(!entries.length)continue;
+  const group=document.createElement('details');group.open=open;
+  group.append(text('summary',`${label} ? ${entries.length}`));
+  for(const file of entries)renderFile(group,file);
+  $('files').append(group);
+ }
  if(!$('files').children.length)$('files').append(text('p','尚无 Java 已登记文件。'));
 }
 $('refresh-files').onclick=()=>loadFiles().catch(error=>notice(error.message));

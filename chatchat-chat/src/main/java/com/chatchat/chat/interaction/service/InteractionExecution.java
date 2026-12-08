@@ -84,6 +84,14 @@ public final class InteractionExecution {
         return response;
     }
 
+    public static final String ANSWER_DELTA = "__interactionAnswerDelta";
+
+    @SuppressWarnings("unchecked")
+    public static java.util.function.Consumer<String> answerDelta(InteractionRequest request) {
+        return request.getToolInput() != null && request.getToolInput().get(ANSWER_DELTA) instanceof java.util.function.Consumer<?> sink
+            ? (java.util.function.Consumer<String>) sink : null;
+    }
+
     public static void checkCancellation(InteractionRequest request) {
         Object signal = request.getToolInput() == null ? null : request.getToolInput().get("__agentCancellation");
         if (Thread.currentThread().isInterrupted() || signal instanceof BooleanSupplier token && token.getAsBoolean())

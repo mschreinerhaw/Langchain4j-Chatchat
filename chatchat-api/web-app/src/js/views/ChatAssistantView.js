@@ -2188,6 +2188,7 @@ export default {
         imageAnalysisIds,
         availableTools: [],
         toolInput: {
+          clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           agentName: payload?.agentName || "",
           ...(this.businessMode && payload?.businessReferences ? { businessReferences: payload.businessReferences } : {}),
           documentWorkflow: !!payload?.documentWorkflow,
@@ -2424,6 +2425,7 @@ export default {
         availableTools: requestPayload.availableTools || [],
         imageAnalysisIds: requestPayload.imageAnalysisIds || [],
         toolInput: {...requestPayload.toolInput,
+          clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           ...(runContext.assetFileIds?.length ? {__userAssetIds:runContext.assetFileIds} : {})}
       });
       runContext.taskId = task?.taskId || "";
@@ -2667,6 +2669,16 @@ export default {
             }
             cursor = Math.max(cursor, eventSequence);
             runContext.taskEventSequence = cursor;
+            if (normalizeEventType(event) === 'ANSWER_DELTA') {
+              const {content} = parseJsonPayload(event.payload);
+              if (typeof content === 'string') {
+                assistantMessage.content = (assistantMessage.content || '') + content;
+                assistantMessage.streaming = true;
+                assistantMessage.status = 'streaming';
+                if (this.isActiveRun(runContext)) this.scrollMessages({follow: true});
+              }
+              return;
+            }
             assistantMessage.steps = mergeExecutionSteps(assistantMessage.steps || [], [event], assistantMessage.executionSnapshot || {});
             if (this.isActiveRun(runContext)) {
               this.messages = [...runContext.messages];

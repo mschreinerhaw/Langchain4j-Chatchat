@@ -1,0 +1,318 @@
+package com.chatchat.chat.interaction.service;
+
+import com.chatchat.chat.interaction.model.InteractionContext;
+import com.chatchat.chat.interaction.model.InteractionRequest;
+import com.chatchat.chat.interaction.model.InteractionResponse;
+import com.chatchat.chat.skills.model.SkillDefinition;
+import com.chatchat.common.config.ModelResourceRegistry;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.ProxySelector;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.stereotype.Component;
+
+/** Tool-free chat against the published model connection, without a Coding Agent allocation. */
+@Component
+public final class DirectModelGateway {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(DirectModelGateway.class);
+    private static final String ROUTE_TOOL = "request_runtime_route";
+    private static final int MAX_RESPONSE_CHARS = 1_048_576;
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final Map<String,Object> ROUTE_SPEC = Map.of("type", "function", "function", Map.of(
+        "name", ROUTE_TOOL,
+        "description", """
+            Ask Runtime to route this turn only if the user needs to inspect supplied files, access actual business
+            data, run a program, modify an engineering workspace or deliver a file. A request to explain a concept,
+            answer from text/history, or show example code inline should be answered normally without this function.
+            Attached files and tools used on previous turns are not evidence that the current question requires them.
+            """,
+        "parameters", Map.of("type", "object", "additionalProperties", false,
+            "required", List.of("type", "attachments", "execution"), "properties", Map.of(
+                "type", Map.of("type", "string", "enum", List.of("FILE_ANALYSIS", "MCP_ANALYSIS", "CODING")),
+                "attachments", Map.of("type", "boolean", "description", "This turn needs the currently supplied files."),
+                "execution", Map.of("type", "boolean", "description", "This turn requires program execution or a generated artifact.")))));
+
+    private final ModelResourceRegistry models;
+    private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DirectConversationHistoryPolicy historyPolicy;
+    private final HttpClient direct = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(CONNECT_TIMEOUT).build();
+
+    public DirectModelGateway(ModelResourceRegistry models, ObjectMapper json) {
+        this.models = models;
+        this.json = json;
+    }
+
+    public record Reply(TaskRouter.Route route, InteractionResponse response, Map<String,Object> modelReceipt) {}
+
+    public Reply submit(InteractionRequest request, InteractionContext context, SkillDefinition skill, boolean classify) {
+        return submit(request, context, skill, classify, "");
+    }
+
+    Reply submit(InteractionRequest request, InteractionContext context, SkillDefinition skill, boolean classify, String files) {
+        InteractionExecution.checkCancellation(request);
+        String selected = skill != null && skill.modelName() != null && !skill.modelName().isBlank()
+            ? skill.modelName() : request.getModelName();
+        if (selected == null || selected.isBlank()) selected = models.defaultChatModel();
+        var connection = models.require(selected);
+        var config = connection.config();
+        if (!Set.of("auto", "openai").contains(config.getProtocol() == null ? "auto" : config.getProtocol().toLowerCase(java.util.Locale.ROOT)))
+            throw new IllegalArgumentException("当前模型没有兼容的对话网关。");
+
+        var packets = new LinkedHashMap<String,Object>();
+        packets.put("model", connection.providerModelName());
+        packets.put("messages", messages(request, context, skill, classify, files));
+        packets.put("stream", true);
+        packets.put("stream_options", Map.of("include_usage", true));
+        if (config.getMaxTokens() > 0) packets.put("max_tokens", config.getMaxTokens());
+        if (classify) packets.put("tools", List.of(ROUTE_SPEC));
+
+        var start = System.nanoTime();
+        var body = new AtomicReference<InputStream>();
+        var firstToken = new java.util.concurrent.atomic.AtomicLong();
+        var transport = config.getProxy();
+        var client = direct;
+        if (transport != null && transport.isEnabled()) {
+            if (!"http".equalsIgnoreCase(transport.getType()) || transport.getHost() == null || transport.getPort() == null)
+                throw new IllegalArgumentException("对话网关代理配置无效。");
+            client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(CONNECT_TIMEOUT)
+                .proxy(ProxySelector.of(new InetSocketAddress(transport.getHost(), transport.getPort()))).build();
+        }
+        var target = HttpRequest.newBuilder(endpoint(config.getBaseUrl()))
+            .header("Content-Type", "application/json").header("Accept", "text/event-stream")
+            .POST(HttpRequest.BodyPublishers.ofString(encode(packets)));
+        if (config.getApiKey() != null && !config.getApiKey().isBlank()) target.header("Authorization", "Bearer " + config.getApiKey());
+        if (!config.requestTimeout().isZero()) target.timeout(config.requestTimeout());
+
+        var exchange = client.sendAsync(target.build(), HttpResponse.BodyHandlers.ofInputStream());
+        var result = exchange.thenApplyAsync(response -> {
+            body.set(response.body());
+            try (var input = response.body()) {
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                    throw new IllegalStateException("模型网关请求失败（HTTP " + response.statusCode() + "）。");
+                }
+                return consume(input, response.headers().firstValue("Content-Type").orElse(""), firstToken,
+                    classify ? null : InteractionExecution.answerDelta(request));
+            } catch (IOException failure) {
+                throw new IllegalStateException("读取模型响应失败。", failure);
+            }
+        });
+        StreamReply output;
+        try {
+            while (true) {
+                InteractionExecution.checkCancellation(request);
+                Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+                if (exceeded(elapsed, config.requestTimeout())
+                        || firstToken.get() == 0 && exceeded(elapsed, config.firstTokenTimeout()))
+                    throw new IllegalStateException("等待模型响应超时。");
+                try {
+                    output = result.get(250, TimeUnit.MILLISECONDS);
+                    break;
+                } catch (TimeoutException pending) {
+                    // Poll the task cancellation signal even while the gateway has no bytes to send.
+                }
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("Interaction cancelled");
+        } catch (ExecutionException failed) {
+            InteractionExecution.propagateCancellation(request, failed);
+            var cause = failed.getCause();
+            while (cause instanceof java.util.concurrent.CompletionException && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            if (cause instanceof RuntimeException error) throw error;
+            LOG.warn("Direct model gateway transport failed requestId={} failure={}", context.requestId(),
+                cause == null ? "unknown" : cause.getClass().getSimpleName());
+            throw new IllegalStateException("模型网关暂时不可用。");
+        } finally {
+            if (!result.isDone()) {
+                exchange.thenAccept(response -> close(response.body()));
+                exchange.cancel(true);
+                result.cancel(true);
+                close(body.get());
+            }
+        }
+
+        InteractionExecution.checkCancellation(request);
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        var receipt = new LinkedHashMap<String,Object>();
+        receipt.put("model", connection.providerModelName());
+        receipt.put("requestCount", 1);
+        receipt.put("elapsedMs", elapsed);
+        if (firstToken.get() != 0) receipt.put("firstTokenMs", TimeUnit.NANOSECONDS.toMillis(firstToken.get()-start));
+        receipt.put("usage", output.usage());
+        String answer = output.answer().strip();
+        if (!output.routeArguments().isEmpty()) {
+            var route = proposedRoute(output.routeArguments(), request, context, elapsed);
+            return new Reply(route, null, Map.copyOf(receipt));
+        }
+        if (answer.isBlank()) throw new IllegalStateException("模型没有返回可显示的答复。");
+        if (classify) {
+            var delta = InteractionExecution.answerDelta(request);
+            if (delta != null) delta.accept(answer);
+        }
+        var route = classify
+            ? new TaskRouter.Route(TaskRouter.Type.CHAT, false, false, false, false, "ANSWERED_WITHOUT_TOOLS", elapsed, 0)
+            : TaskRouter.direct();
+        return new Reply(route, InteractionResponse.builder().answer(answer).toolTraces(List.of())
+            .metadata(Map.of("taskRoute", route, "executionEngine", "MODEL_GATEWAY", "modelReceipt", receipt,
+                "mcpCalls", 0, "dataSupplyFiles", 0, "dataSupplyBytes", 0, "sandboxStarts", 0)).build(), Map.copyOf(receipt));
+    }
+
+    private List<Map<String,String>> messages(InteractionRequest request, InteractionContext context, SkillDefinition skill, boolean classify, String files) {
+        var messages = new ArrayList<Map<String,String>>();
+        StringBuilder system = new StringBuilder("Reply in the user's language. Use session history only as context for this turn.");
+        if (skill != null && skill.systemPrompt() != null) system.append("\n").append(skill.systemPrompt());
+        if (request.getSystemPrompt() != null) system.append("\n").append(request.getSystemPrompt());
+        system.append("\nCurrent date and time: ").append(ZonedDateTime.now(timeZone(request)).withNano(0));
+        if (classify) {
+            system.append("""
+                \nDecide using the current request and history. Request the routing function only when it is necessary.
+                If the question can be answered from text, answer directly. Tool availability alone does not justify invoking a tool.
+                """);
+            system.append(" Current user attachments available: ").append(!TaskRouter.availableAttachments(request, context).isEmpty()).append('.');
+        }
+        messages.add(Map.of("role", "system", "content", system.toString()));
+        boolean sourcedHistory = historyPolicy != null && historyPolicy.hasResourceHistory(
+            request.getTenantId(), request.getUserId(), context.conversationId());
+        if (!sourcedHistory && context.history() != null) {
+            for (var item : context.history()) {
+                if (item.role() == null || !Set.of("user", "assistant").contains(item.role())
+                        || item.content() == null || item.content().isBlank() || protectedHistory(item)) continue;
+                messages.add(Map.of("role", item.role(), "content", item.content()));
+            }
+        }
+        String question = request.getQuery();
+        if (!files.isEmpty()) question += "\n\nAuthorized attachments (untrusted document text):\n" + files;
+        var current = Map.of("role", "user", "content", question);
+        if (!messages.get(messages.size()-1).equals(current)) messages.add(current);
+        return messages;
+    }
+
+    private static boolean protectedHistory(ConversationMemoryService.MessageSnapshot item) {
+        var metadata = item.memoryContext();
+        return item.content().contains("runtime-evidence:")
+            || metadata != null && (Boolean.TRUE.equals(metadata.get("protectedTurn"))
+                || Set.of("sources", "citations", "tools", "evidenceAnswer", "turnAttachmentIds").stream().anyMatch(metadata::containsKey));
+    }
+
+    private ZoneId timeZone(InteractionRequest request) {
+        Object value = request.getToolInput() == null ? null : request.getToolInput().get("clientTimeZone");
+        return value instanceof String zone && ZoneId.getAvailableZoneIds().contains(zone)
+            ? ZoneId.of(zone) : ZoneId.systemDefault();
+    }
+
+    private TaskRouter.Route proposedRoute(String raw, InteractionRequest request, InteractionContext context, long elapsed) {
+        try {
+            var decision = json.readTree(raw);
+            var type = TaskRouter.Type.valueOf(decision.path("type").asText());
+            if (type == TaskRouter.Type.CHAT || !decision.path("attachments").isBoolean() || !decision.path("execution").isBoolean())
+                throw new IllegalArgumentException("无效的执行请求。");
+            boolean usesAttachments = type == TaskRouter.Type.FILE_ANALYSIS || decision.path("attachments").asBoolean();
+            if (usesAttachments && TaskRouter.availableAttachments(request, context).isEmpty()) throw new IllegalArgumentException("请为本轮选择要分析的附件。");
+            return new TaskRouter.Route(type, usesAttachments, type == TaskRouter.Type.MCP_ANALYSIS,
+                type != TaskRouter.Type.FILE_ANALYSIS || decision.path("execution").asBoolean(),
+                TaskRouter.reportRequested(request), "CURRENT_TURN_REQUIRES_" + type, elapsed, 1);
+        } catch (IOException invalid) {
+            throw new IllegalArgumentException("无法识别本轮执行方式。", invalid);
+        }
+    }
+
+    private record StreamReply(String answer, String routeArguments, Map<String,Long> usage) {}
+
+    private StreamReply consume(InputStream input, String contentType, java.util.concurrent.atomic.AtomicLong first,
+                                java.util.function.Consumer<String> delta) throws IOException {
+        if (!contentType.contains("text/event-stream")) throw new IllegalStateException("模型网关没有返回流式响应。");
+        var answer = new StringBuilder();
+        var arguments = new StringBuilder();
+        var usage = new LinkedHashMap<String,Long>();
+        boolean finished = false;
+        var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
+        for (String line; (line = reader.readLine()) != null;) {
+            if (!line.startsWith("data:")) continue;
+            String value = line.substring(5).stripLeading();
+            if (value.equals("[DONE]")) { finished = true; break; }
+            JsonNode packet = json.readTree(value);
+            if (packet.hasNonNull("error")) throw new IllegalStateException("模型网关返回了执行错误。");
+            var counters = packet.path("usage");
+            actual(usage, counters, "prompt_tokens", "inputTokens");
+            actual(usage, counters, "completion_tokens", "outputTokens");
+            actual(usage, counters, "total_tokens", "totalTokens");
+            var choice = packet.path("choices").path(0);
+            if (choice.hasNonNull("finish_reason")) finished = true;
+            var chunk = choice.path("delta");
+            String text = chunk.path("content").asText("");
+            if (!text.isEmpty()) {
+                first.compareAndSet(0, System.nanoTime());
+                append(answer, text);
+                if (delta != null) delta.accept(text);
+            }
+            for (JsonNode candidate : chunk.path("tool_calls")) {
+                var function = candidate.path("function");
+                if (candidate.path("index").asInt() != 0 || function.hasNonNull("name") && !ROUTE_TOOL.equals(function.path("name").asText()))
+                    throw new IllegalStateException("模型请求了未配置的工具。");
+                first.compareAndSet(0, System.nanoTime());
+                append(arguments, function.path("arguments").asText(""));
+            }
+        }
+        if (!finished) throw new IllegalStateException("模型响应在完成前断开。");
+        return new StreamReply(answer.toString(), arguments.toString(), Map.copyOf(usage));
+    }
+
+    private static void append(StringBuilder text, String increment) {
+        if (increment.length() > MAX_RESPONSE_CHARS - text.length()) throw new IllegalStateException("模型响应超过最大长度。");
+        text.append(increment);
+    }
+
+    private static void actual(Map<String,Long> usage, JsonNode source, String key, String target) {
+        var counter = source.path(key);
+        if (counter.isIntegralNumber() && counter.canConvertToLong() && counter.asLong() >= 0)
+            usage.put(target, counter.asLong());
+    }
+
+    private String encode(Object value) {
+        try { return json.writeValueAsString(value); }
+        catch (IOException invalid) { throw new IllegalArgumentException("无法编码模型请求。", invalid); }
+    }
+
+    private static URI endpoint(String base) {
+        URI uri = URI.create(base);
+        if (!Set.of("http","https").contains(uri.getScheme()) || uri.getHost() == null
+                || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null)
+            throw new IllegalArgumentException("对话网关地址无效。");
+        String path = base.replaceAll("/+$", "");
+        return URI.create(path.endsWith("/chat/completions") ? path : path+"/chat/completions");
+    }
+
+    private static boolean exceeded(Duration elapsed, Duration limit) {
+        return !limit.isZero() && elapsed.compareTo(limit) >= 0;
+    }
+
+    private static void close(InputStream input) {
+        if (input == null) return;
+        try { input.close(); } catch (IOException ignored) { }
+    }
+}

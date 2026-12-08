@@ -159,6 +159,9 @@ public class ConversationMemoryService {
         copyIfPresent(context, metadata, "handler");
         copyIfPresent(context, metadata, "skillId");
         copyIfPresent(context, metadata, "modelName");
+        copyIfPresent(context, metadata, "turnAttachmentIds");
+        if (metadata.get("taskRoute") instanceof TaskRouter.Route route && route.type() != TaskRouter.Type.CHAT)
+            context.put("protectedTurn", true);
         copyIfPresent(context, agent, "groundingStatus");
         copyIfPresent(context, agent, "answerDecision");
         copyIfPresent(context, agent, "answerDecisionReason");

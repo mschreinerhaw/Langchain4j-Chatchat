@@ -1,0 +1,74 @@
+package com.chatchat.api.runtime.coding.nativecline;
+
+import com.chatchat.api.assets.AssetAnalysisInputs;
+import com.chatchat.api.assets.UserAssetService;
+import com.chatchat.api.runtime.coding.CodingInvocationContext;
+import com.chatchat.chat.interaction.model.InteractionContext;
+import com.chatchat.chat.interaction.model.InteractionRequest;
+import com.chatchat.chat.interaction.model.InteractionResponse;
+import com.chatchat.chat.interaction.service.IndependentCodingPort;
+import com.chatchat.chat.interaction.service.InteractionExecution;
+import com.chatchat.chat.interaction.service.TaskRouter;
+import com.chatchat.chat.skills.model.SkillDefinition;
+import com.chatchat.common.kernel.KernelDataScope;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Service;
+
+import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ;
+import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT;
+
+@Service
+@ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
+public class IndependentNativeCoding implements IndependentCodingPort {
+    private final NativeCodingTasks coding;
+    private final CodingInvocationContext identity;
+    private final ObjectProvider<AssetAnalysisInputs> attachments;
+
+    public IndependentNativeCoding(NativeCodingTasks coding, CodingInvocationContext identity,
+                                  ObjectProvider<AssetAnalysisInputs> attachments) {
+        this.coding = coding;
+        this.identity = identity;
+        this.attachments = attachments;
+    }
+
+    @Override
+    public InteractionResponse execute(InteractionRequest request, InteractionContext context, SkillDefinition skill) {
+        InteractionExecution.checkCancellation(request);
+        var ids = TaskRouter.currentAttachments(request);
+        if (!ids.isEmpty()) {
+            var files = attachments.getIfAvailable();
+            if (files == null) throw new IllegalStateException("附件分析暂不可用。");
+            files.validate(new UserAssetService.Owner(request.getTenantId(), request.getUserId()), ids);
+        }
+        String run = context.requestId();
+        var scope = new KernelDataScope(request.getTenantId(), request.getUserId(), context.requestId(),
+            context.conversationId(), run, null, Map.of());
+        String model = skill != null && skill.modelName() != null && !skill.modelName().isBlank()
+            ? skill.modelName() : request.getModelName();
+        String instruction = request.getQuery() + "\nPerform requested coding work inside the authorized workspace. "
+            + "Save a Markdown report of the result and its limitations. Include any source files you create in delivery.";
+        return identity.as(scope, Set.of(READ, SUBMIT), () -> {
+            var task = coding.submit(scope, "conversation-coding-v1", ids, instruction, model, List.of("REPORT"), Map.of());
+            var result = coding.await(scope, task.taskId(), () -> {
+                InteractionExecution.checkCancellation(request);
+                return false;
+            });
+            if (!"COMPLETED".equals(result.get("status")))
+                throw new IllegalStateException("代码任务未完成。请查看任务运行记录。");
+            String answer = result.get("results") instanceof List<?> rows && !rows.isEmpty() && rows.get(0) instanceof Map<?,?> row
+                ? Objects.toString(row.get("reportMarkdown"), "") : "";
+            if (answer.isBlank()) throw new IllegalStateException("代码任务未取得可显示的结果。请查看任务运行记录。");
+            var metadata = new LinkedHashMap<String,Object>();
+            metadata.put("codingTaskId", task.taskId());
+            metadata.put("executionEngine", coding.usesOpenCode(model) ? "OPENCODE" : "CLINE");
+            if (result.get("artifacts") != null) metadata.put("codingArtifacts", result.get("artifacts"));
+            return InteractionResponse.builder().answer(answer).metadata(metadata).toolTraces(List.of()).build();
+        });
+    }
+}

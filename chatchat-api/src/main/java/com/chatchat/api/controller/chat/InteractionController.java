@@ -66,6 +66,12 @@ public class InteractionController {
             InteractionResponse response = orchestrationService.chat(request);
             response.setToolTraces(UserFacingToolTraceProjector.project(response.getToolTraces()));
             return ApiResponse.success(response, "Interaction completed");
+        } catch (org.springframework.web.server.ResponseStatusException denied) {
+            if (denied.getStatusCode().value() == 404)
+                return ApiResponse.notFound("找不到请求的附件或资源。");
+            if (denied.getStatusCode().value() == 403)
+                return ApiResponse.error(403, "当前账号无权访问此资源。");
+            throw denied;
         } catch (IllegalArgumentException e) {
             return ApiResponse.badRequest(e.getMessage());
         } catch (Exception e) {
@@ -102,6 +108,24 @@ public class InteractionController {
                 return emitter;
             }
         }
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        var streamed = new java.util.concurrent.atomic.AtomicBoolean();
+        emitter.onCompletion(() -> cancelled.set(true));
+        emitter.onTimeout(() -> cancelled.set(true));
+        emitter.onError(failure -> cancelled.set(true));
+        var input = new java.util.LinkedHashMap<>(request.getToolInput() == null ? Map.of() : request.getToolInput());
+        input.put("__agentCancellation", (java.util.function.BooleanSupplier) cancelled::get);
+        input.put(com.chatchat.chat.interaction.service.InteractionExecution.ANSWER_DELTA,
+            (java.util.function.Consumer<String>) chunk -> {
+                try {
+                    emitter.send(SseEmitter.event().name("delta").data(Map.of("content", chunk)));
+                    streamed.set(true);
+                } catch (java.io.IOException disconnected) {
+                    cancelled.set(true);
+                    throw new java.util.concurrent.CancellationException("Client disconnected");
+                }
+            });
+        request.setToolInput(input);
         streamExecutor.execute(() -> {
             try {
                 emitter.send(SseEmitter.event()
@@ -122,7 +146,7 @@ public class InteractionController {
                         "toolTraces", toolTraces
                     )));
 
-                for (String chunk : splitAnswer(response.getAnswer())) {
+                for (String chunk : streamed.get() ? List.<String>of() : splitAnswer(response.getAnswer())) {
                     emitter.send(SseEmitter.event()
                         .name("delta")
                         .data(Map.of("content", chunk)));
@@ -131,6 +155,8 @@ public class InteractionController {
                 emitter.send(SseEmitter.event()
                     .name("done")
                     .data(Map.of("timestamp", System.currentTimeMillis())));
+                emitter.complete();
+            } catch (java.util.concurrent.CancellationException stopped) {
                 emitter.complete();
             } catch (IllegalArgumentException e) {
                 sendErrorEvent(emitter, e.getMessage());

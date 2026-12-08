@@ -1,0 +1,109 @@
+package com.chatchat.chat.interaction.service;
+
+import com.chatchat.chat.interaction.model.InteractionContext;
+import com.chatchat.chat.interaction.model.InteractionRequest;
+import com.chatchat.common.config.ModelResourceRegistry;
+import com.chatchat.common.config.ModelsConfig;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class DirectModelGatewayTest {
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    @Test
+    void usesOneStreamingModelRequestAndNoToolOrAttachmentForPlainText() throws Exception {
+        var response = List.of(
+            "{\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}",
+            "{\"choices\":[{\"delta\":{\"content\":\" there\"},\"finish_reason\":\"stop\"}]}",
+            "{\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3,\"total_tokens\":15}}");
+        var rendered = new ArrayList<String>();
+        var captured = new AtomicReference<String>();
+        try (var fixture = new Fixture(response, captured)) {
+            var request = InteractionRequest.builder().query("Say hello").toolInput(Map.of(
+                "clientTimeZone", "Asia/Shanghai",
+                InteractionExecution.ANSWER_DELTA, (java.util.function.Consumer<String>) rendered::add)).build();
+            var reply = fixture.gateway.submit(request, InteractionContext.builder().build(), null, false);
+            var body = JSON.readTree(captured.get());
+            assertThat(body.path("model").asText()).isEqualTo("provider-model");
+            assertThat(body.has("tools")).isFalse();
+            assertThat(body.path("messages").get(0).path("content").asText()).contains("Asia/Shanghai");
+            assertThat(rendered).containsExactly("Hello", " there");
+            assertThat(reply.response().getAnswer()).isEqualTo("Hello there");
+            assertThat(reply.route().type()).isEqualTo(TaskRouter.Type.CHAT);
+            assertThat(reply.modelReceipt().get("usage")).isEqualTo(Map.of("inputTokens",12L,"outputTokens",3L,"totalTokens",15L));
+        }
+    }
+
+    @Test
+    void treatsModelToolCallAsRouteProposalAndDoesNotSendFileBytesDuringClassification() throws Exception {
+        var call = Map.of("choices", List.of(Map.of("finish_reason", "tool_calls", "delta", Map.of("tool_calls", List.of(
+            Map.of("index", 0, "function", Map.of("name", "request_runtime_route", "arguments",
+                "{\"type\":\"FILE_ANALYSIS\",\"attachments\":true,\"execution\":false}")))))));
+        var captured = new AtomicReference<String>();
+        try (var fixture = new Fixture(List.of(JSON.writeValueAsString(call)), captured)) {
+            var request = InteractionRequest.builder().query("Summarize my attachment")
+                .toolInput(Map.of("__userAssetIds", List.of("test-private-asset-id"))).build();
+            var reply = fixture.gateway.submit(request, InteractionContext.builder().build(), null, true);
+            assertThat(reply.response()).isNull();
+            assertThat(reply.route().type()).isEqualTo(TaskRouter.Type.FILE_ANALYSIS);
+            assertThat(reply.route().execution()).isFalse();
+            assertThat(reply.route().mcp()).isFalse();
+            assertThat(captured.get()).doesNotContain("test-private-asset-id");
+        }
+    }
+
+    @Test
+    void sendsRecentPlainTextWithoutReplayingProtectedAttachmentOrSummary() throws Exception {
+        var captured = new AtomicReference<String>();
+        try (var fixture = new Fixture(List.of("{\"choices\":[{\"delta\":{\"content\":\"Next answer\"},\"finish_reason\":\"stop\"}]}"), captured)) {
+            var request = InteractionRequest.builder().query("Continue").build();
+            var context = InteractionContext.builder().conversationSummary("source in older summary").history(List.of(
+                new ConversationMemoryService.MessageSnapshot("user", "plain earlier question", 1L),
+                new ConversationMemoryService.MessageSnapshot("assistant", "protected file excerpt", 2L,
+                    Map.of("protectedTurn", true, "turnAttachmentIds", List.of("owned-asset"))))).build();
+            fixture.gateway.submit(request, context, null, false);
+            assertThat(captured.get()).contains("plain earlier question")
+                .doesNotContain("source in older summary", "protected file excerpt", "owned-asset");
+        }
+    }
+
+    private static final class Fixture implements AutoCloseable {
+        private final HttpServer server;
+        private final DirectModelGateway gateway;
+
+        private Fixture(List<String> packets, AtomicReference<String> captured) throws Exception {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/v1/chat/completions", exchange -> {
+                captured.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                byte[] bytes = (String.join("", packets.stream().map(packet -> "data: " + packet + "\n\n").toList())
+                    + "data: [DONE]\n\n").getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (var stream = exchange.getResponseBody()) { stream.write(bytes); }
+            });
+            server.start();
+            var models = mock(ModelResourceRegistry.class);
+            var config = new ModelsConfig.ModelConnectionConfig();
+            config.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
+            config.setApiKey("test");
+            var selected = mock(ModelsConfig.ResolvedModelConnection.class);
+            when(selected.config()).thenReturn(config);
+            when(selected.providerModelName()).thenReturn("provider-model");
+            when(models.defaultChatModel()).thenReturn("published");
+            when(models.require("published")).thenReturn(selected);
+            gateway = new DirectModelGateway(models, JSON);
+        }
+
+        @Override public void close() { server.stop(0); }
+    }
+}

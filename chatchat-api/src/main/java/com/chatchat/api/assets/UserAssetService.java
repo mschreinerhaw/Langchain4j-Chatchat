@@ -113,6 +113,13 @@ public class UserAssetService {
         String prefix="tenants/"+hash(owner.tenant().getBytes(StandardCharsets.UTF_8))+"/users/"+owner.id()+"/tasks/coding-node/";
         if(objectKey==null||!objectKey.startsWith(prefix)||!objectKey.contains("/input/")||!source.startsWith("coding-node-input:"))
             throw new SecurityException("Task input object scope required");
+        String mountedId = immutableAssetId(owner, Kind.DATASET, task, run, source, original.fileName(), original.sha256());
+        var existing = rows(owner, mountedId);
+        if (!existing.isEmpty() && "AVAILABLE".equals(existing.get(0).get("state"))) {
+            if (!objectKey.equals(existing.get(0).get("object_key")))
+                throw new SecurityException("Existing task input has a different object binding");
+            return get(owner, mountedId);
+        }
         if(!Kind.DATASET.name().equals(original.kind()))
             return store(owner,Kind.DATASET,task,run,source,original.fileName(),original.contentType(),read(owner,original.id()),objectKey);
 
@@ -166,6 +173,11 @@ public class UserAssetService {
         catch(java.security.NoSuchAlgorithmException failure){throw new IllegalStateException(failure);}
     }
 
+    private static String immutableAssetId(Owner owner, Kind kind, String task, String run, String source,
+                                           String name, String digest) {
+        return hash((owner.id()+"\0"+kind+"\0"+task+"\0"+run+"\0"+source+"\0"+name+"\0"+digest).getBytes(StandardCharsets.UTF_8));
+    }
+
     private File storeImmutable(Owner owner, Kind kind, String task, String run, String source, String name, String type,
         long size,String digest,String taskInputKey,
         java.util.function.BiFunction<String,String,AssetBlobStore.Stored> publication,
@@ -175,7 +187,7 @@ public class UserAssetService {
         name=name(name); task=bounded(task,256); run=bounded(run,256); source=bounded(source,1024);
         if(type==null || !type.matches("[a-zA-Z0-9.+-]+/[a-zA-Z0-9.+-]+")) type="application/octet-stream";
         ensure(owner);
-        String id=hash((owner.id()+"\0"+kind+"\0"+task+"\0"+run+"\0"+source+"\0"+name+"\0"+digest).getBytes(StandardCharsets.UTF_8));
+        String id=immutableAssetId(owner,kind,task,run,source,name,digest);
         String key=taskInputKey!=null?taskInputKey:"tenants/"+hash(owner.tenant().getBytes(StandardCharsets.UTF_8))+"/users/"+owner.id()+"/"
             +switch(kind){case DOCUMENT->"documents";case DATASET->"datasets";case CONTEXT->"context";case ARTIFACT->"artifacts";default->"tasks";}
             +"/"+id+"/"+digest;

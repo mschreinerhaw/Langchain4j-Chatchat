@@ -64,6 +64,13 @@ class RoleChatModeHandlerTest {
             org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString()))
             .thenReturn(InteractionResponse.builder().answer(answer).metadata(Map.of()).build());
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "codingAnswers", port);
+        var direct = mock(com.chatchat.chat.interaction.service.DirectAnswerWorkflow.class);
+        when(direct.route(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+            .thenReturn(new com.chatchat.chat.interaction.service.DirectModelGateway.Reply(
+                new com.chatchat.chat.interaction.service.TaskRouter.Route(
+                    com.chatchat.chat.interaction.service.TaskRouter.Type.MCP_ANALYSIS, false, true, true, false,
+                    "TEST_AUTHORIZED_RESOURCE", 0, 1), null, Map.of()));
+        org.springframework.test.util.ReflectionTestUtils.setField(handler, "direct", direct);
         return port;
     }
 

@@ -7,6 +7,9 @@ import com.chatchat.chat.interaction.model.InteractionContext;
 import com.chatchat.chat.interaction.model.InteractionMode;
 import com.chatchat.chat.interaction.model.InteractionRequest;
 import com.chatchat.chat.interaction.service.AgentToolPolicyResolver;
+import com.chatchat.chat.interaction.service.DirectAnswerWorkflow;
+import com.chatchat.chat.interaction.service.DirectModelGateway;
+import com.chatchat.chat.interaction.service.TaskRouter;
 import com.chatchat.chat.interaction.service.WorkflowEntryPlan;
 import com.chatchat.chat.interaction.service.ConversationMemoryService;
 import com.chatchat.chat.skills.catalog.SkillCatalogService;
@@ -40,13 +43,24 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AgentChatModeHandlerTest {
+    private void withGovernedRoute(AgentChatModeHandler handler) {
+        var direct = mock(DirectAnswerWorkflow.class);
+        when(direct.route(any(), any(), any())).thenReturn(new DirectModelGateway.Reply(
+            new TaskRouter.Route(TaskRouter.Type.MCP_ANALYSIS, false, true, true, false, "TEST_AUTHORIZED_DATA", 0, 1),
+            null, Map.of()));
+        org.springframework.test.util.ReflectionTestUtils.setField(handler, "directAnswerWorkflow", direct);
+    }
+
     @Test void explicitlyConfiguredResourcesOnlyToolAgentUsesTheExistingClineOwner() {
         var catalog=mock(SkillCatalogService.class);var orchestrator=mock(AgentOrchestrator.class);
         var role=mock(RoleChatModeHandler.class);var agent=mock(SkillDefinition.class);when(catalog.resolve("research")).thenReturn(agent);
         when(agent.workflowConfig()).thenReturn(Map.of("enabled",true,"resourceExploration",Map.of("selectionStrategy","task_driven",
             "resourcePermissions",List.of(Map.of("resourceId","financial_news","enabled",true,"access","read")))));
         var handler=new AgentChatModeHandler(null,orchestrator,catalog,mock(AgentToolPolicyResolver.class),null,role,null);
+        withGovernedRoute(handler);
         var request=InteractionRequest.builder().skillId("research").query("Compare news and prices").build();var context=InteractionContext.builder().requestId("request").build();
+        when(role.exploreResources(request,context)).thenReturn(
+            com.chatchat.chat.interaction.model.InteractionResponse.builder().answer("research").metadata(Map.of()).build());
         handler.handle(request,context);verify(role).exploreResources(request,context);org.mockito.Mockito.verifyNoInteractions(orchestrator);
     }
     @Test void explicitQuestionAttachmentsReachCodingWithoutUnrelatedToolAcquisition() {
@@ -56,9 +70,15 @@ class AgentChatModeHandlerTest {
         var agent = skill(List.of());
         when(catalog.resolve("ops")).thenReturn(agent);
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
+        withGovernedRoute(handler);
         var coding = mock(com.chatchat.chat.interaction.service.CodingAnswerPort.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(handler, "directAnswerWorkflow",
-            new com.chatchat.chat.interaction.service.DirectAnswerWorkflow(coding));
+        var fileWorkflow = new DirectAnswerWorkflow(coding);
+        var gateway = mock(DirectModelGateway.class);
+        when(gateway.submit(any(), any(), any(), anyBoolean())).thenReturn(new DirectModelGateway.Reply(
+            new TaskRouter.Route(TaskRouter.Type.FILE_ANALYSIS, true, false, true, false, "TEST_FILE", 0, 1),
+            null, Map.of()));
+        org.springframework.test.util.ReflectionTestUtils.setField(fileWorkflow, "gateway", gateway);
+        org.springframework.test.util.ReflectionTestUtils.setField(handler, "directAnswerWorkflow", fileWorkflow);
         var request = InteractionRequest.builder().skillId("ops").query("analyze attachments")
             .toolInput(Map.of("__userAssetIds", List.of("a".repeat(64)))).build();
         var context = InteractionContext.builder().requestId("attachment-request").build();
@@ -100,6 +120,7 @@ class AgentChatModeHandlerTest {
         when(orchestrator.executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             anyInt(), any(), anyBoolean(), any())).thenReturn(agentResult("answer"));
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
+        withGovernedRoute(handler);
         var snapshot = com.chatchat.agents.runtime.context.SkillAnalysisContext.create("APPLIED",
             List.of(Map.of("id", "s", "name", "Method")), Map.of("PLAN", List.of("method")));
         var response = handler.handle(request, InteractionContext.builder().requestId("methodology-run")
@@ -126,6 +147,7 @@ class AgentChatModeHandlerTest {
             List.of(), List.of(), List.of(), true, true, List.of(), List.of("required_query"),
             Map.of("required_query", "unauthorized"), List.of(), Map.of("required_query", "unauthorized")));
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
+        withGovernedRoute(handler);
         var response = handler.handle(request, InteractionContext.builder().build());
         var outcome = (com.chatchat.common.runtime.capability.WorkflowOutcome)
             response.getMetadata().get("workflowOutcome");
@@ -149,6 +171,7 @@ class AgentChatModeHandlerTest {
         when(orchestrator.executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             anyInt(), any(), anyBoolean(), any())).thenReturn(agentResult("专业分析返回"));
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
+        withGovernedRoute(handler);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "assetGuidance", guidance);
         var response = handler.handle(request, InteractionContext.builder().requestId("native-planning").build());
         assertThat(response.getAnswer()).isEqualTo("专业分析返回");
@@ -168,18 +191,19 @@ class AgentChatModeHandlerTest {
         when(catalog.resolve("ops")).thenReturn(agent);
         var request = InteractionRequest.builder().skillId("ops").query("资产运营管理怎么做？").build();
         var context = InteractionContext.builder().build();
-        when(direct.execute(request, context, agent)).thenReturn(
+        when(direct.route(request, context, agent)).thenReturn(new DirectModelGateway.Reply(TaskRouter.direct(),
             com.chatchat.chat.interaction.model.InteractionResponse.builder().answer("可以从资产盘点和质量管理开始。")
                 .metadata(Map.of("workflowOutcome", new com.chatchat.common.runtime.capability.WorkflowOutcome(
                     com.chatchat.common.runtime.capability.WorkflowOutcome.Type.READY_TO_ANSWER,
-                    "DIRECT_ANSWER_COMPLETED", List.of(), List.of(), true))).build());
+                     "DIRECT_ANSWER_COMPLETED", List.of(), List.of(), true))).build(), Map.of()));
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
+        withGovernedRoute(handler);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "assetGuidance", guidance);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "directAnswerWorkflow", direct);
         var response = handler.handle(request, context);
         assertThat(response.getAnswer()).contains("资产盘点");
         assertThat(response.getMetadata()).containsEntry("workflowFamily", "DIRECT_ANSWER");
-        verify(direct).execute(request, context, agent);
+        verify(direct).route(request, context, agent);
         org.mockito.Mockito.verifyNoInteractions(guidance, orchestrator, policies);
     }
     @Test @org.junit.jupiter.api.Timeout(15)
@@ -204,6 +228,7 @@ class AgentChatModeHandlerTest {
                 return agentResult("native result");
             });
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
+        withGovernedRoute(handler);
 
         var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
         try {
@@ -227,12 +252,13 @@ class AgentChatModeHandlerTest {
         var agent = skillWithoutWebSearch();
         when(catalog.resolve("ops")).thenReturn(agent);
         var request = InteractionRequest.builder().skillId("ops").query("你好").build();
-        when(direct.execute(eq(request), any(), eq(agent))).thenReturn(
+        when(direct.answerText(eq(request), any(), eq(agent))).thenReturn(
             com.chatchat.chat.interaction.model.InteractionResponse.builder().answer("你好")
                 .metadata(Map.of("workflowOutcome", new com.chatchat.common.runtime.capability.WorkflowOutcome(
                     com.chatchat.common.runtime.capability.WorkflowOutcome.Type.READY_TO_ANSWER,
                     "DIRECT_ANSWER_COMPLETED", List.of(), List.of(), true))).build());
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
+        withGovernedRoute(handler);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "directAnswerWorkflow", direct);
         var response = handler.handle(request, InteractionContext.builder()
             .problemAnalysisPlan(plan(com.chatchat.common.runtime.analysis.model.RuntimeWorkflowFamily.DIRECT_ANSWER)).build());
@@ -258,6 +284,7 @@ class AgentChatModeHandlerTest {
         when(orchestrator.executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             anyInt(), any(), anyBoolean(), any())).thenReturn(agentResult("native guidance"));
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
+        withGovernedRoute(handler);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "assetGuidance", guidance);
 
         var response = handler.handle(request, InteractionContext.builder().mode(InteractionMode.AGENT_CHAT).build());
@@ -285,8 +312,10 @@ class AgentChatModeHandlerTest {
         when(orchestrator.executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             anyInt(), any(), anyBoolean(), any())).thenReturn(agentResult("native result"));
 
-        var response = new AgentChatModeHandler(orchestrator, catalog, policy).handle(
-            InteractionRequest.builder().skillId("ops").query("execute analysis").build(), InteractionContext.builder().build());
+        var handler = new AgentChatModeHandler(orchestrator, catalog, policy);
+        withGovernedRoute(handler);
+        var response = handler.handle(InteractionRequest.builder().skillId("ops").query("execute analysis").build(),
+            InteractionContext.builder().build());
 
         assertThat(response.getAnswer()).isEqualTo("native result");
         assertThat(response.getMetadata()).doesNotContainKeys("problemAnalysisPlan", "workflowFamily");
@@ -303,6 +332,7 @@ class AgentChatModeHandlerTest {
             var bridge = mock(McpToolCatalogQueryPort.class);
             var handler = new AgentChatModeHandler(orchestrator, catalog,
                 new AgentToolPolicyResolver(toolRegistry, catalog, bridge));
+        withGovernedRoute(handler);
             when(catalog.resolve("ops")).thenReturn(skillWithoutWebSearch());
             when(bridge.registeredTools()).thenReturn(List.of());
             when(orchestrator.executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
@@ -332,6 +362,7 @@ class AgentChatModeHandlerTest {
         var expected = com.chatchat.chat.interaction.model.InteractionResponse.builder().answer("模板指导").build();
         when(guidance.execute(request, context, agent)).thenReturn(expected);
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
+        withGovernedRoute(handler);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "assetGuidance", guidance);
         assertThat(handler.handle(request, context)).isSameAs(expected);
         org.mockito.Mockito.verifyNoInteractions(orchestrator, policies);

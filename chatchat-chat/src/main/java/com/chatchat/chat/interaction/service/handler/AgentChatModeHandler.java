@@ -145,38 +145,26 @@ public class AgentChatModeHandler implements InteractionModeHandler {
     @Override
     public InteractionResponse handle(InteractionRequest request, InteractionContext context) {
         SkillDefinition skill = skillCatalogService.resolve(request.getSkillId());
-        boolean attached = request.getToolInput() != null && request.getToolInput().get("__userAssetIds") instanceof List<?> ids && !ids.isEmpty();
-        var resources=com.chatchat.common.retrieval.AgentResourcePolicy.read(skill.workflowConfig());
-        // Opt-in resources-only configurations have no competing MCP/template execution path.
-        // Existing bound business tools and workflows retain their execution owner.
-        if(!attached&&resources.configured()&&!resources.enabled().isEmpty()&&roleChatModeHandler!=null
-            &&(skill.boundMcpToolNames()==null||skill.boundMcpToolNames().isEmpty())
-            &&(skill.boundMcpServiceIds()==null||skill.boundMcpServiceIds().isEmpty())
-            &&(skill.preferredToolPrefixes()==null||skill.preferredToolPrefixes().isEmpty())
-            &&(skill.toolConfigs()==null||skill.toolConfigs().stream().noneMatch(t->!Boolean.FALSE.equals(t.enabled())))
-            &&(request.getToolName()==null||request.getToolName().isBlank())
-            &&!(Boolean.TRUE.equals(skill.workflowConfig().get("enabled"))&&skill.workflowConfig().get("steps") instanceof List<?> steps&&!steps.isEmpty())
-            &&(skill.defaultDataAsset()==null||!Boolean.TRUE.equals(skill.defaultDataAsset().enabled())))
-            return roleChatModeHandler.exploreResources(request,context);
-        if (!attached && InteractionMode.fromAgentConfiguration(skill.defaultMode()).isRoleConversation()
-            && roleChatModeHandler != null) {
-            log.info("agentChatCompatibilityRoute skillId={} configuredMode={} resolvedMode=role_chat",
-                skill.id(), skill.defaultMode());
-            return roleChatModeHandler.handle(request, context);
-        }
-        var preparedContext = skillAnalysisContexts == null ? context : context.toBuilder()
-            .skillAnalysisContext(skillAnalysisContexts.prepare(request, skill,
-                resolveSkillScope(request, skill, resolvedSkillId(request, skill)).roles(), context)).build();
-        var response = new com.chatchat.chat.interaction.service.InteractionWorkflowCoordinator(
+        return new com.chatchat.chat.interaction.service.InteractionWorkflowCoordinator(
             toolPolicyResolver, directAnswerWorkflow, assetGuidance)
-            .execute(request, preparedContext, skill,
-                (plannedContext, understanding) -> executeGovernedAgent(request, plannedContext, skill, understanding));
-        if (preparedContext.skillAnalysisContext() != null) {
-            var metadata = new LinkedHashMap<String, Object>(response.getMetadata() == null ? Map.of() : response.getMetadata());
-            metadata.put(com.chatchat.agents.runtime.context.SkillAnalysisContext.ATTRIBUTE, preparedContext.skillAnalysisContext());
-            response.setMetadata(metadata);
-        }
-        return response;
+            .execute(request, context, skill, (plannedContext, understanding) -> {
+                var resources = com.chatchat.common.retrieval.AgentResourcePolicy.read(skill.workflowConfig());
+                if (roleChatModeHandler != null && resources.configured() && !resources.enabled().isEmpty()
+                        && !com.chatchat.chat.interaction.service.TaskRouter.hasAttachments(request)
+                        && !AgentToolPolicyResolver.hasSelectedCapabilities(request, skill)) {
+                    return roleChatModeHandler.exploreResources(request, plannedContext);
+                }
+                var prepared = skillAnalysisContexts == null ? plannedContext : plannedContext.toBuilder()
+                    .skillAnalysisContext(skillAnalysisContexts.prepare(request, skill,
+                        resolveSkillScope(request, skill, resolvedSkillId(request, skill)).roles(), plannedContext)).build();
+                var response = executeGovernedAgent(request, prepared, skill, understanding);
+                if (prepared.skillAnalysisContext() != null) {
+                    var metadata = new LinkedHashMap<String, Object>(response.getMetadata() == null ? Map.of() : response.getMetadata());
+                    metadata.put(com.chatchat.agents.runtime.context.SkillAnalysisContext.ATTRIBUTE, prepared.skillAnalysisContext());
+                    response.setMetadata(metadata);
+                }
+                return response;
+            });
     }
 
     private InteractionResponse executeGovernedAgent(InteractionRequest request, InteractionContext context, SkillDefinition skill,

@@ -106,3 +106,158 @@
 .wb-conversation header label{font-size:.8rem;white-space:nowrap}
 .wb-command-title{display:block;font-family:ui-monospace,Consolas,monospace;white-space:pre-wrap}
 @media(max-width:850px){.wb-split,.wb:fullscreen .wb-split{height:auto;grid-template-columns:minmax(0,1fr)}#wb-divider{display:none}.wb-conversation{height:340px}.wb-workspace{height:440px;border-top:1px solid var(--wb-rule)}}
+
+
+.list-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#task-submit {
+  width: min(620px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  box-shadow: 0 20px 55px #192b4833;
+}
+
+#task-submit-form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 34px);
+}
+
+.task-submit-header,
+.task-submit-fields,
+.task-submit-footer {
+  padding-inline: 24px;
+}
+
+.task-submit-header {
+  flex: none;
+  padding-block: 18px;
+  border-bottom: 1px solid #e0e6ed;
+}
+
+.task-submit-header h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.task-submit-fields {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding-block: 18px;
+  overflow: auto;
+}
+
+.task-submit-fields label {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 6px;
+}
+
+.task-submit-fields label > span {
+  font-weight: 600;
+}
+
+.task-submit-wide {
+  grid-column: 1 / -1;
+}
+
+.task-submit-fields select,
+.task-submit-fields textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+}
+
+.task-submit-fields textarea {
+  padding: 9px 11px;
+  resize: vertical;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  color: inherit;
+  background: white;
+  font: inherit;
+  line-height: 1.55;
+}
+
+.task-submit-fields textarea:focus-visible,
+.task-submit-fields select:focus-visible {
+  outline: 2px solid #245bd4;
+  outline-offset: 2px;
+}
+
+.task-submit-fields select[multiple] {
+  padding: 4px;
+}
+
+.task-submit-fields select[multiple] option {
+  padding: 4px 7px;
+}
+
+.task-submit-optional {
+  display: inline;
+  margin-inline-start: 6px;
+  font-weight: 400;
+}
+
+.task-submit-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding-block: 14px;
+  border-top: 1px solid #e0e6ed;
+}
+
+#task-submit-status {
+  flex: 1 1 220px;
+  max-height: 4.8em;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: #536176;
+  font-size: 13px;
+}
+
+#task-submit-status:empty {
+  display: none;
+}
+
+.task-submit-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.task-submit-actions button {
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .task-submit-header,
+  .task-submit-fields,
+  .task-submit-footer {
+    padding-inline: 16px;
+  }
+
+  .task-submit-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  #task-submit-status {
+    flex-basis: 100%;
+  }
+}

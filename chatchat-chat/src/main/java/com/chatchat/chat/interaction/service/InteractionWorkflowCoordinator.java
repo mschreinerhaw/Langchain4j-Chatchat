@@ -29,7 +29,50 @@ public final class InteractionWorkflowCoordinator {
     public InteractionResponse execute(InteractionRequest request, InteractionContext context, SkillDefinition skill,
                                        GovernedExecution governed) {
         var execution = new InteractionExecution(request);
-        if (request.getToolInput() != null && request.getToolInput().get("__userAssetIds") instanceof java.util.List<?> ids && !ids.isEmpty()) {
+        var currentAttachments = TaskRouter.currentAttachments(request);
+        if (context.problemAnalysisPlan() == null && !TaskRouter.explicitTool(request)) {
+            var reply = execution.call("ROUTE_TASK", () -> direct.route(request, context, skill));
+            var route = reply.route();
+            if (route.type() != TaskRouter.Type.MCP_ANALYSIS) {
+                var response = switch (route.type()) {
+                    case CHAT -> reply.response();
+                    case FILE_ANALYSIS -> execution.call("ANALYZE_AUTHORIZED_FILES",
+                        () -> direct.analyzeFiles(request, context, skill, route));
+                    case CODING -> execution.call("EXECUTE_CODING",
+                        () -> direct.executeCoding(request, context, skill, route));
+                    default -> throw new IllegalStateException("Invalid direct task type");
+                };
+                preserveAttachmentHistory(response, currentAttachments);
+                return execution.complete(DirectAnswerWorkflow.record(request, response, route, reply.modelReceipt()),
+                    WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.DIRECT_ANSWER, route.reason()));
+            }
+            if (!AgentToolPolicyResolver.hasSelectedCapabilities(request, skill)
+                    && (skill == null || !com.chatchat.common.retrieval.AgentResourcePolicy.read(skill.workflowConfig()).configured())) {
+                var response = InteractionResponse.builder()
+                    .answer("本轮需要访问业务数据。请选择已绑定且你有权限使用的业务工具。")
+                    .metadata(java.util.Map.of()).build();
+                preserveAttachmentHistory(response, currentAttachments);
+                return execution.complete(DirectAnswerWorkflow.record(request, response, route, reply.modelReceipt()),
+                    WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.DIRECT_ANSWER, "NO_AUTHORIZED_DATA_ROUTE"));
+            }
+            if (route.attachments()) TaskRouter.selectAttachments(request, context);
+            else TaskRouter.withoutAttachments(request);
+            var response = AgentToolPolicyResolver.hasSelectedCapabilities(request, skill)
+                ? executeGoverned(execution, request, context, skill, governed)
+                : execution.complete(execution.call("AUTHORIZED_RESOURCES", () -> governed.execute(context, null)),
+                    WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME, route.reason()));
+            preserveAttachmentHistory(response, currentAttachments);
+            return DirectAnswerWorkflow.record(request, response, route, reply.modelReceipt());
+        }
+        var response = executeGoverned(execution, request, context, skill, governed);
+        if (response.getMetadata().containsKey("taskRoute")) return response;
+        return DirectAnswerWorkflow.record(request, response, TaskRouter.selected(request, context), java.util.Map.of());
+    }
+
+    private InteractionResponse executeGoverned(InteractionExecution execution, InteractionRequest request,
+            InteractionContext context, SkillDefinition skill, GovernedExecution governed) {
+        var ids = TaskRouter.currentAttachments(request);
+        if (!ids.isEmpty()) {
             boolean selectedCapabilities = AgentToolPolicyResolver.hasSelectedCapabilities(request, skill);
             if (!selectedCapabilities && context.problemAnalysisPlan() == null) {
                 var planned = context.toBuilder().taskType(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS).build();
@@ -95,6 +138,13 @@ public final class InteractionWorkflowCoordinator {
     }
 
 
+    private void preserveAttachmentHistory(InteractionResponse response, java.util.List<String> current) {
+        if (current.isEmpty()) return;
+        var metadata = new java.util.LinkedHashMap<String, Object>(response.getMetadata());
+        metadata.put("turnAttachmentIds", current);
+        response.setMetadata(metadata);
+    }
+
     private InteractionResponse executeWorkflow(InteractionExecution execution, RuntimeWorkflowFamily family,
             InteractionRequest request, InteractionContext context, SkillDefinition skill,
             ProblemAnalysisPlan understanding, GovernedExecution governed) {
@@ -102,7 +152,7 @@ public final class InteractionWorkflowCoordinator {
         var providers = new ArrayList<CapabilityWorkflowRuntime.Provider>();
         if (family == RuntimeWorkflowFamily.DIRECT_ANSWER) {
             if (direct != null) providers.add(new CapabilityWorkflowRuntime.Provider("direct-answer",
-                CapabilityWorkflowRuntime.ProviderKind.NATIVE_RUNTIME, plan.requiredCapabilities(), () -> direct.execute(request, context, skill)));
+                CapabilityWorkflowRuntime.ProviderKind.NATIVE_RUNTIME, plan.requiredCapabilities(), () -> direct.answerText(request, context, skill)));
         } else if (family == RuntimeWorkflowFamily.ASSET_GUIDANCE) {
             if (assets != null) providers.add(new CapabilityWorkflowRuntime.Provider("asset-metadata-workflow",
                 CapabilityWorkflowRuntime.ProviderKind.MCP_WORKFLOW, plan.requiredCapabilities(), () -> assets.execute(request, context, skill)));

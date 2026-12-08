@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 
 /** Rechecks references embedded in retained answers and downloads; invalidation never rewrites the audit. */
 @Service
-public class KnowledgeDisclosureGuard {
+public class KnowledgeDisclosureGuard implements com.chatchat.chat.interaction.service.DirectConversationHistoryPolicy {
     private static final Pattern REF=Pattern.compile("runtime-evidence:knowledge:[0-9a-f]{64}");
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -127,6 +127,7 @@ public class KnowledgeDisclosureGuard {
     }
     /** Source-tainted memory cannot become ordinary SQL/file context after a task-mode change.
      * Uses existing persisted provenance, including records predating this safeguard. */
+    @Override
     public boolean hasResourceHistory(String tenant,String user,String conversation) {
         if(conversation==null||conversation.isBlank())return false;
         if(tenant==null||user==null||conversation.length()>256)throw new SecurityException("Authenticated conversation provenance required");

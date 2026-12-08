@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CancellationException;
@@ -1254,7 +1255,21 @@ public class AgentTaskService {
                     interactionRequest.getMode());
 
                 attachExecutionContext(interactionRequest, question.getTaskId());
+                var chatDeltas = new StringBuilder();
+                var lastDeltaAt = new long[]{0L};
+                if (interactionRequest.getCollaborationMode() == AgentStageReview.CollaborationMode.AUTOMATIC) {
+                    interactionRequest.getToolInput().put(com.chatchat.chat.interaction.service.InteractionExecution.ANSWER_DELTA,
+                        (java.util.function.Consumer<String>) value -> {
+                            chatDeltas.append(value);
+                            long now = System.nanoTime();
+                            if (now - lastDeltaAt[0] >= TimeUnit.MILLISECONDS.toNanos(150) || chatDeltas.length() >= 2048) {
+                                emitAnswerDelta(question, chatDeltas);
+                                lastDeltaAt[0] = now;
+                            }
+                        });
+                }
                 InteractionResponse response = runInteraction(question, interactionRequest);
+                emitAnswerDelta(question, chatDeltas);
                 long modelFinishedAt = System.currentTimeMillis();
                 log.info("Agent task interaction finished. taskId={} tenantId={} durationMs={} answerPresent={} toolTraceCount={} responseMode={}",
                     question.getTaskId(),
@@ -1293,7 +1308,10 @@ public class AgentTaskService {
                 }
 
                 ExecutionResultContract resultContract = compileExecutionResult(response);
-                UiArtifactService.Presentation artifactPresentation = uiArtifactPresentation(question, resultContract);
+                UiArtifactService.Presentation artifactPresentation =
+                    response.getMetadata() != null && "MODEL_GATEWAY".equals(response.getMetadata().get("executionEngine"))
+                    ? new UiArtifactService.Presentation(resultContract.uiResponseView(), null, false)
+                    : uiArtifactPresentation(question, resultContract);
                 Map<String, Object> resultPayload = new LinkedHashMap<>(resultContract.payload(response));
                 applyArtifactPresentation(resultPayload, artifactPresentation);
                 AgentEvent resultEvent = copyEvent(question, resultContract.eventType(), resultContract.status(), writePayload(resultPayload));
@@ -1326,8 +1344,11 @@ public class AgentTaskService {
                 completePayload.put("executionResult", completeExecutionResult);
                 completePayload.put("answerSummary", resultContract.answerSummary());
                 completePayload.put("finalNotificationJson", finalNotificationPayload(resultContract));
+                var telemetry = routingTelemetry(response);
+                if (!telemetry.isEmpty()) completePayload.put("runtimeTaskRouting", telemetry);
                 AgentEvent completeEvent = copyEvent(question, "COMPLETE", resultContract.status(), writePayload(completePayload));
                 completeEvent.setParentEventId(resultEvent.getEventId());
+                completeEvent.setLatencyMs(response.getLatencyMs());
                 completeEvent.setCreateTime(Math.max(resultEvent.getCreateTime(), System.currentTimeMillis()));
                 // Persist the two terminal events under one stream lock/flush. They remain
                 // individually addressable and ordered, while remote database latency is paid once.
@@ -1770,6 +1791,49 @@ public class AgentTaskService {
      * @param modelStartedAt the model started at value
      * @param modelFinishedAt the model finished at value
      */
+    private void emitAnswerDelta(AgentEvent question, StringBuilder pending) {
+        if (pending.isEmpty() || isCancelled(question.getTaskId())) return;
+        var event = copyEvent(question, "ANSWER_DELTA", "RUNNING", writePayload(Map.of("content", pending.toString())));
+        event.setParentEventId(question.getEventId());
+        event.setSequence(null);
+        eventStore.appendAll(List.of(event));
+        pending.setLength(0);
+    }
+
+    private Map<String, Object> routingTelemetry(InteractionResponse response) {
+        if (response.getMetadata() == null || !response.getMetadata().containsKey("taskRoute")) return Map.of();
+        var telemetry = new LinkedHashMap<String,Object>();
+        for (String key : List.of("taskRoute", "executionEngine", "modelReceipt", "routingModelReceipt",
+                "mcpCalls", "dataSupplyFiles", "dataSupplyBytes", "sandboxStarts", "duplicateAssetRegistrations")) {
+            var value = response.getMetadata().get(key);
+            if (value != null) telemetry.put(key, value);
+        }
+        return telemetry;
+    }
+
+    public List<Map<String,Object>> recentOwnedRouting(String tenant, Set<String> owners) {
+        var rows = new ArrayList<Map<String,Object>>();
+        for (var item : listOwned(tenant, owners, null, null, null, 1, 24).items()) {
+            if (!AgentExecutionState.fromWire(item.canonicalState()).terminal()) continue;
+            var events = eventStore.listByTask(tenant, item.sessionId(), item.taskId(), properties.getListLimit());
+            for (int i = events.size()-1; i >= 0; i--) {
+                var event = events.get(i);
+                if (!"COMPLETE".equals(event.getType()) || !Objects.equals(event.getAttemptId(), item.attemptId())) continue;
+                try {
+                    var telemetry = objectMapper.readTree(event.getPayload()).path("runtimeTaskRouting");
+                    if (telemetry.isObject()) rows.add(Map.of("taskId", item.taskId(),
+                        "question", Objects.toString(item.question(), ""), "status", item.canonicalState(),
+                        "createdAt", item.createTime(), "latencyMs", event.getLatencyMs() == null ? 0
+                            : event.getLatencyMs(), "routing", telemetry));
+                } catch (JsonProcessingException invalid) {
+                    log.debug("Malformed routing telemetry taskId={}", item.taskId());
+                }
+                break;
+            }
+        }
+        return List.copyOf(rows);
+    }
+
     private void emitRuntimeEvents(AgentEvent question,
                                    InteractionResponse response,
                                    long modelStartedAt,

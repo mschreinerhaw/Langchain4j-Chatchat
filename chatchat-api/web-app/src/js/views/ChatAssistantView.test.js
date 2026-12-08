@@ -212,7 +212,7 @@ describe('user-space chat attachments',()=>{
     await expect(ChatAssistantView.methods.requestAssistantAnswer.call(context,'analyze',
       {mode:'llm_chat',toolInput:{reportMode:'visual',webSearch:false}},run)).rejects.toThrow('submission boundary');
     expect(apiRequest.mock.calls[0][0]).toBe('/agent/tasks');
-    expect(JSON.parse(apiRequest.mock.calls[0][1].body).toolInput).toEqual({reportMode:'visual',webSearch:false,__userAssetIds:['owned-file']});
+    expect(JSON.parse(apiRequest.mock.calls[0][1].body).toolInput).toEqual({reportMode:'visual',webSearch:false,clientTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,__userAssetIds:['owned-file']});
     expect(JSON.parse(apiRequest.mock.calls[0][1].body).query).toBe(run.submissionQuery);
     expect(apiRequest).toHaveBeenCalledTimes(1);
   });

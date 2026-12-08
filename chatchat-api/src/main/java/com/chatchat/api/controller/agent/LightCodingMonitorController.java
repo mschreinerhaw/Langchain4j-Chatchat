@@ -80,6 +80,20 @@ public final class LightCodingMonitorController {
         return ApiResponse.success(projection.list(tenantId,userId,username,name,status,from,to,page,size,metric,model,runtime,skill,
             row->Map.of()));
     }
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.chat.task.core.AgentTaskService interactionTasks;
+
+    @GetMapping("/interaction-routing")
+    public ApiResponse<?> interactionRouting(HttpServletRequest request) {
+        String tenant = attribute(request, ApiAuthenticationFilter.CURRENT_TENANT_ID);
+        String user = attribute(request, ApiAuthenticationFilter.CURRENT_USER_ID);
+        var owners = new java.util.LinkedHashSet<String>();
+        owners.add(user);
+        var loginName = Objects.toString(request.getAttribute(ApiAuthenticationFilter.CURRENT_USERNAME), "");
+        if (!loginName.isBlank()) owners.add(loginName);
+        return ApiResponse.success(interactionTasks.recentOwnedRouting(tenant, owners));
+    }
+
     private static void dimensions(String... values){
         if(Arrays.stream(values).anyMatch(value->value.length()>256))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     }
@@ -277,8 +291,25 @@ public final class LightCodingMonitorController {
             for(var kind:List.of(UserAssetService.Kind.CODE,UserAssetService.Kind.ARTIFACT,UserAssetService.Kind.CONTEXT,UserAssetService.Kind.DATASET,UserAssetService.Kind.LOG))
                 for(var file:service.list(UserAssetService.Owner.of(scope),kind,taskId,kind==UserAssetService.Kind.LOG?20:100))
                     if(runId.equals(file.runId())&&!file.privateNativeJournal())selected.put(file.id(),file);
-            var files=List.copyOf(selected.values());
-            return ApiResponse.success(Map.of("files",files,"validationStatus",tasks.get(scope,taskId).validationStatus()));
+            var mirroredInputs = new java.util.HashSet<String>();
+            for (var file : selected.values()) {
+                var reference = file.sourceRef();
+                if (!"DATASET".equals(file.kind()) || reference == null || !reference.startsWith("coding-node-input:")) continue;
+                var pieces = reference.split(":", -1);
+                if (pieces.length != 2 && pieces.length != 3) continue;
+                var original = selected.get(pieces[1]);
+                if (original != null && "DATASET".equals(original.kind()) && "AVAILABLE".equals(file.state())
+                        && "AVAILABLE".equals(original.state()) && file.sha256().equals(original.sha256())
+                        && file.fileName().equals(original.fileName()) && file.size() == original.size()
+                        && !Objects.toString(original.sourceRef(), "").startsWith("coding-node-input:")) {
+                    mirroredInputs.add(original.id());
+                }
+            }
+            var files = selected.values().stream().filter(file -> !mirroredInputs.contains(file.id())).toList();
+            var inputs = files.stream().filter(file -> Set.of("DATASET", "CONTEXT").contains(file.kind())).toList();
+            return ApiResponse.success(Map.of("files", files,
+                "dataSupplyFiles", inputs.size(), "dataSupplyBytes", inputs.stream().mapToLong(UserAssetService.File::size).sum(),
+                "duplicateAssetRegistrations", mirroredInputs.size(), "validationStatus", tasks.get(scope,taskId).validationStatus()));
         });
     }
     @GetMapping("/tasks/{runId}/{taskId}/terminal/{recordId}")

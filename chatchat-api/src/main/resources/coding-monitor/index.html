@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coding 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=engine-status-1"><script src="/monitor/workbench.js?v=workbench-2" defer></script><script src="/monitor/app.js?v=engine-status-2" defer></script></head>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coding 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=task-dialog-1"><script src="/monitor/workbench.js?v=workbench-2" defer></script><script src="/monitor/app.js?v=interaction-routing-1" defer></script></head>
 <body><header class="top"><div><strong>Coding 任务监控</strong><span class="muted">内部 · 任务管理 · <span id="account"></span></span></div><div><button id="logout" hidden>退出登录</button></div></header>
 <main><p id="notice" role="status" aria-live="polite"></p>
 <section id="login" class="login panel"><h1>登录内部账户</h1><p class="muted">使用 Runtime OS 账户查看授权范围内的任务。</p><form id="login-form"><label>用户名<input name="username" autocomplete="username" required></label><label>密码<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button></form></section>
-<section id="list" hidden><div class="heading"><div><h1>任务</h1><p class="muted">执行状态、当前动作和模型用量</p></div><div><button id="new-task" type="button" hidden>新建任务</button> <button id="refresh">刷新</button></div></div>
+<section id="list" hidden><div class="heading"><div><h1>任务</h1><p class="muted">执行状态、当前动作和模型用量</p></div><div class="list-heading-actions"><button id="new-task" class="primary" type="button" hidden>新建任务</button> <button id="refresh">刷新</button></div></div>
 <section id="task-metrics" class="panel" aria-label="关键运行指标">
 <div class="metric-controls"><label>指标时段<select id="metric-period"><option value="1">今日</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select></label>
 <label>模型<select id="metric-model"><option value="">全部</option></select></label>
@@ -11,6 +11,12 @@
 <label>Skill 版本<select id="metric-skill"><option value="">全部</option></select></label></div>
 <div id="metric-cards" class="metric-grid"></div>
 </section>
+<details id="interaction-routing" class="panel fold" hidden>
+<summary>会话任务路由</summary>
+<div class="table-wrap"><table><thead><tr><th>任务</th><th>类型 / 路由原因</th><th>执行方式</th>
+<th>路由耗时 / 请求</th><th>模型请求 / Token</th><th>首 Token / 总耗时</th><th>MCP / Sandbox</th><th>供数 / 重复登记</th>
+</tr></thead><tbody id="interaction-routing-rows"></tbody></table></div>
+</details>
 <details id="nodes-panel" class="panel fold" hidden><summary>Nodes</summary><div id="nodes"></div></details>
 <form id="filters" class="filters panel"><label>任务名称<input name="name" placeholder="搜索任务名称"></label><label>状态<select name="status"><option value="">全部</option><option value="CREATED">已创建</option><option value="RUNNING">执行中</option><option value="COMPLETED">已完成</option><option value="PARTIAL">部分完成</option><option value="FAILED">失败</option><option value="CANCELLED">已取消</option><option value="BUDGET_EXCEEDED">超时 / 资源限制</option></select></label><label>创建时间从<input type="datetime-local" name="from"></label><label>到<input type="datetime-local" name="to"></label><button>筛选</button></form>
 <div id="stop-toolbar" class="heading stop-toolbar"><div><button id="stop-selected" class="danger" disabled>停止所选任务</button> <button id="stop-page" class="danger" disabled>停止本页任务</button> <span id="selection-count" class="muted">未选择任务</span> <button id="clear-metric" hidden></button></div><span id="stop-result" role="status" aria-live="polite"></span></div>
@@ -59,11 +65,42 @@
 <label>新一轮问题<textarea name="instruction" rows="5" maxlength="24000" required></textarea></label>
 <label>本轮交付<select name="delivery"><option value="inherit">沿用上一轮</option><option value="TEXT">仅回复文本</option><option value="SOURCE">提交源码</option><option value="REPORT">提交报告</option></select></label>
 <button type="submit">发送</button><button id="close-follow-up" type="button">取消</button><p id="follow-up-status" role="status"></p></form></dialog>
-<dialog id="task-submit"><form id="task-submit-form"><h2>新建 Coding Agent 任务</h2>
-<label>模型<select name="model" required></select></label>
-<label>任务需求<textarea name="instruction" rows="6" maxlength="24000" required></textarea></label>
-<label>授权输入文件<select name="files" multiple size="4"></select><small>可选，最多选择 8 个个人资产。</small></label>
-<label>交付内容<select name="delivery"><option value="TEXT">文字结论</option><option value="SOURCE">Python 源码</option><option value="ANALYSIS">Python 源码、JSON、PNG</option></select></label>
-<button type="submit">提交</button> <button id="close-task-submit" type="button">取消</button><p id="task-submit-status" role="status"></p></form></dialog>
+<dialog id="task-submit" aria-labelledby="task-submit-title">
+  <form id="task-submit-form">
+    <header class="task-submit-header">
+      <h2 id="task-submit-title">新建 Coding Agent 任务</h2>
+    </header>
+    <div class="task-submit-fields">
+      <label>
+        <span>模型</span>
+        <select name="model" required></select>
+      </label>
+      <label>
+        <span>交付内容</span>
+        <select name="delivery">
+          <option value="TEXT">文字结论</option>
+          <option value="SOURCE">Python 源码</option>
+          <option value="ANALYSIS">Python 源码、JSON、PNG</option>
+        </select>
+      </label>
+      <label class="task-submit-wide">
+        <span>任务需求</span>
+        <textarea name="instruction" rows="4" maxlength="24000" placeholder="描述需要执行的任务" required></textarea>
+      </label>
+      <label class="task-submit-wide">
+        <span>授权输入文件 <small class="task-submit-optional">可选</small></span>
+        <select name="files" multiple size="4" aria-describedby="task-submit-files-hint"></select>
+        <small id="task-submit-files-hint">最多选择 8 个个人资产。</small>
+      </label>
+    </div>
+    <div class="task-submit-footer">
+      <p id="task-submit-status" role="status"></p>
+      <div class="task-submit-actions">
+        <button id="close-task-submit" type="button">取消</button>
+        <button class="primary" type="submit">提交任务</button>
+      </div>
+    </div>
+  </form>
+</dialog>
 <dialog id="preview"><div class="heading"><h2 id="preview-title"></h2><button id="close-preview">关闭</button></div><div id="preview-body"></div></dialog>
 </main><footer>数据源：Runtime OS 运行回执与资产登记</footer></body></html>

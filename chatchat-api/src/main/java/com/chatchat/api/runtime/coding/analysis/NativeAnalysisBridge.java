@@ -271,7 +271,17 @@ public final class NativeAnalysisBridge {
         observer.accept(Map.of("eventKind","CODING_INPUT_PREPARING","nodeType","DATA_ANALYSIS","eventState","RUNNING"));
         return identity.as(scope,Set.of(READ,SUBMIT,STOP),()->{
             var files=new ArrayList<String>();
-            if(context.runtimeAttributes().get("nativeOriginalAssetIds") instanceof List<?> original)for(Object id:original)files.add((String)id);
+            var attachments = new ArrayList<Map<String,Object>>();
+            if (context.runtimeAttributes().get("nativeOriginalAssetIds") instanceof List<?> original) {
+                for (Object id : original) {
+                    var file = assets.get(UserAssetService.Owner.of(scope), (String) id);
+                    if (!"AVAILABLE".equals(file.state())) throw new SecurityException("Authorized attachment no longer available");
+                    attachments.add(Map.of("source", "USER_ATTACHMENT", "reference", "user-asset:" + file.id() + ":" + file.sha256(),
+                        "path", "input/data/" + files.size() + "/" + file.fileName(), "fileName", file.fileName(),
+                        "contentType", file.contentType(), "size", file.size(), "sha256", file.sha256()));
+                    files.add(file.id());
+                }
+            }
             var authorizedReferences=sources.values().stream().map(Dataset::reference).toList();long bytes=0,rows=0;int index=0;
             String snapshotTask=coding.taskIdentity(scope,request);
             var inventory = new ArrayList<Map<String, Object>>();
@@ -454,6 +464,7 @@ public final class NativeAnalysisBridge {
                     inventoryDocument.set("runtimePlanCheckpoint", json.valueToTree(checkpoint));
                 }
                 inventoryDocument.set("datasets",json.valueToTree(inventory));
+                if (!attachments.isEmpty()) inventoryDocument.set("attachments", json.valueToTree(attachments));
                 inventoryDocument.set("analysisPrograms", json.valueToTree(discovery));
                 if (directAnalysis) {
                     var catalog = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(context.metadata().get("analysisCatalog"));

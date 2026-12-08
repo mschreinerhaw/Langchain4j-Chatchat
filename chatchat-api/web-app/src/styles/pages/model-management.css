@@ -191,6 +191,54 @@
   margin-top: 18px;
 }
 
+.model-management-view .model-compatibility-dialog {
+  box-sizing: border-box;
+  width: min(448px, calc(100vw - 48px));
+  gap: 12px;
+  padding: 18px;
+  overflow: hidden;
+}
+
+.model-compatibility-dialog .feature-modal-header {
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 12px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.model-compatibility-dialog .feature-modal-header h2 {
+  min-width: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.model-compatibility-content {
+  min-height: 0;
+  display: grid;
+  gap: 8px;
+  overflow: auto;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.model-compatibility-content p {
+  margin: 0;
+}
+
+.model-compatibility-content .model-details dd {
+  white-space: normal;
+}
+
+.model-compatibility-dialog .feature-modal-actions {
+  flex: 0 0 auto;
+  padding-top: 0;
+}
+
 .model-management-view .model-dialog {
   width: min(680px, calc(100vw - 32px));
   gap: 0;

@@ -173,19 +173,21 @@
     />
 
     <div v-if="compatibilityModel" class="feature-modal-backdrop" @click.self="closeCompatibility">
-      <section class="feature-modal" role="dialog" aria-modal="true" aria-labelledby="model-compatibility-heading"
-        :aria-busy="compatibilityBusy" @keydown.esc="closeCompatibility">
-        <header class="feature-modal-head">
-          <h2 id="model-compatibility-heading">{{ compatibilityModel.name }} 的能力档案</h2>
-          <button type="button" class="feature-button" :disabled="compatibilityBusy" @click="closeCompatibility">关闭</button>
+      <section class="feature-modal model-compatibility-dialog" role="dialog" aria-modal="true"
+        aria-labelledby="model-compatibility-heading" :aria-busy="compatibilityBusy" @keydown.esc="closeCompatibility">
+        <header class="feature-modal-header">
+          <h2 id="model-compatibility-heading" :title="compatibilityModel.name">{{ compatibilityModel.name }} 的能力档案</h2>
+          <button type="button" class="feature-icon-button" aria-label="关闭"
+            :disabled="compatibilityBusy" @click="closeCompatibility"><X :size="18" /></button>
         </header>
-        <p v-if="compatibilityError" class="feature-alert error" role="alert">{{ compatibilityError }}</p>
-        <p v-if="compatibilityBusy" role="status">正在读取或测试模型能力…</p>
-        <template v-if="compatibilityProfile">
-          <p v-if="compatibilityProfile.testedAt">
+        <div class="model-compatibility-content">
+          <p v-if="compatibilityError" class="feature-alert error" role="alert">{{ compatibilityError }}</p>
+          <p v-if="compatibilityBusy" role="status">正在读取或测试模型能力…</p>
+          <p v-else-if="!compatibilityError && !compatibilityProfile?.testedAt && !Object.keys(compatibilityProfile?.capabilities || {}).length" class="model-form-hint">暂无测试记录。</p>
+          <p v-if="compatibilityProfile?.testedAt" class="model-form-hint">
             合成测试 · {{ new Date(compatibilityProfile.testedAt).toLocaleString() }} · {{ compatibilityProfile.contractVersion }}
           </p>
-          <dl class="model-details">
+          <dl v-if="Object.keys(compatibilityProfile?.capabilities || {}).length" class="model-details">
             <div v-for="(probe, key) in compatibilityProfile.capabilities" :key="key">
               <dt>{{ compatibilityLabels[key] || key }}</dt>
               <dd>
@@ -195,9 +197,11 @@
               </dd>
             </div>
           </dl>
-        </template>
-        <button type="button" class="feature-button primary" :disabled="compatibilityBusy"
-          @click="loadCompatibility(true)">运行合成测试</button>
+        </div>
+        <footer class="feature-modal-actions">
+          <button type="button" class="feature-button primary" :disabled="compatibilityBusy"
+            @click="loadCompatibility(true)">运行合成测试</button>
+        </footer>
       </section>
     </div>
     <div v-if="editing" class="feature-modal-backdrop" @click.self="dismissOnBackdrop">

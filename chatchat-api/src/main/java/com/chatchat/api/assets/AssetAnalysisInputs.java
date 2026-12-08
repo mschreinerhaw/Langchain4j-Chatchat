@@ -8,7 +8,7 @@ import org.springframework.stereotype.Service;
 /** Resolves explicit current-question attachments; never expands to the user's whole library. */
 @Service
 @ConditionalOnProperty(prefix="chatchat.assets",name="enabled",havingValue="true")
-public class AssetAnalysisInputs {
+public class AssetAnalysisInputs implements com.chatchat.chat.interaction.service.DirectAttachmentPort {
     public static final String IDS = "__userAssetIds";
     public static final long MAX_BYTES = 16L * 1024 * 1024;
     public static final String INSTRUCTION = "Prefer the manifest's nativeFiles: they contain the original verified bytes, not table transport rows. "
@@ -47,6 +47,25 @@ public class AssetAnalysisInputs {
         }
         return List.copyOf(files);
     }
+    @Override
+    public Optional<Material> readText(com.chatchat.chat.interaction.model.InteractionRequest request) {
+        var owner = new UserAssetService.Owner(request.getTenantId(), request.getUserId());
+        var files = validate(owner, com.chatchat.chat.interaction.service.TaskRouter.currentAttachments(request));
+        if (files.stream().anyMatch(file -> !Set.of("text/plain", "text/markdown").contains(file.contentType()))
+                || files.stream().mapToLong(UserAssetService.File::size).sum() > 64 * 1024)
+            return Optional.empty();
+        var text = new StringBuilder();
+        for (var file : files) {
+            com.chatchat.chat.interaction.service.InteractionExecution.checkCancellation(request);
+            byte[] bytes = assets.read(owner, file.id());
+            if (bytes.length != file.size() || !UserAssetService.hash(bytes).equals(file.sha256()))
+                throw new SecurityException("Authorized attachment content differs from its recorded size or hash");
+            text.append("\n").append(file.fileName()).append("\n")
+                .append(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).append("\n");
+        }
+        return Optional.of(new Material(text.toString(), files.size(), files.stream().mapToLong(UserAssetService.File::size).sum()));
+    }
+
     public Map<String,Dataset> load(UserAssetService.Owner owner,List<String> ids) {
         return load(owner,ids,null,null);
     }

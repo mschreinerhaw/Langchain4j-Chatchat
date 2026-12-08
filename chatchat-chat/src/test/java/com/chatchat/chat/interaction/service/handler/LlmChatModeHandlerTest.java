@@ -1,7 +1,9 @@
 package com.chatchat.chat.interaction.service.handler;
 
 import com.chatchat.chat.interaction.model.*;
-import com.chatchat.chat.interaction.service.CodingAnswerPort;
+import com.chatchat.chat.interaction.service.DirectAnswerWorkflow;
+import com.chatchat.chat.interaction.service.DirectModelGateway;
+import com.chatchat.chat.interaction.service.TaskRouter;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -12,36 +14,35 @@ import static org.mockito.Mockito.*;
 
 class LlmChatModeHandlerTest {
     @Test void persistedMetadataRequestsAvoidCodingWhileOrdinaryQuestionsKeepTheirExistingRoute(){
-        var coding=mock(CodingAnswerPort.class);var metadata=mock(com.chatchat.chat.interaction.service.SqlMetadataAnswerPort.class);
-        var handler=new LlmChatModeHandler(coding);handler.setSqlMetadata(metadata);
+        var direct=mock(DirectAnswerWorkflow.class);var metadata=mock(com.chatchat.chat.interaction.service.SqlMetadataAnswerPort.class);
+        var handler=new LlmChatModeHandler(direct);handler.setSqlMetadata(metadata);
         var request=request("chosen");when(metadata.supports(request)).thenReturn(true);
         when(metadata.answer(request,context)).thenReturn(InteractionResponse.builder().answer("Metadata answer").build());
-        assertThat(handler.handle(request,context).getAnswer()).isEqualTo("Metadata answer");verifyNoInteractions(coding);
-        when(metadata.supports(request)).thenReturn(false);when(coding.answer(any(),any(),isNull(),anyString())).thenReturn(InteractionResponse.builder().answer("Coding answer").build());
-        assertThat(handler.handle(request,context).getAnswer()).isEqualTo("Coding answer");
+        assertThat(handler.handle(request,context).getAnswer()).isEqualTo("Metadata answer");verifyNoInteractions(direct);
+        when(metadata.supports(request)).thenReturn(false);when(direct.route(any(),any(),isNull())).thenReturn(directReply("Gateway answer", Map.of()));
+        assertThat(handler.handle(request,context).getAnswer()).isEqualTo("Gateway answer");
     }
-    private final CodingAnswerPort coding = mock(CodingAnswerPort.class);
-    private final LlmChatModeHandler handler = new LlmChatModeHandler(coding);
+    private final DirectAnswerWorkflow direct = mock(DirectAnswerWorkflow.class);
+    private final LlmChatModeHandler handler = new LlmChatModeHandler(direct);
     private final InteractionContext context = InteractionContext.builder().history(List.of()).build();
     private InteractionRequest request(String model) {
         return InteractionRequest.builder().modelName(model).query("Generate SQL")
             .systemPrompt("Return sql-studio.output.v1 JSON").build();
     }
-    @Test void engineeringContractAndSelectedModelReachCodingWithoutSelectingAnAgent() {
-        when(coding.answer(any(),any(),isNull(),anyString())).thenAnswer(call -> {
+    @Test void engineeringTextContractAndSelectedModelReachTheGateway() {
+        when(direct.route(any(),any(),isNull())).thenAnswer(call -> {
             assertThat(call.<InteractionRequest>getArgument(0).getModelName()).isEqualTo("chosen");
             assertThat(call.<InteractionRequest>getArgument(0).getSystemPrompt()).contains("sql-studio.output.v1");
-            assertThat(call.<String>getArgument(3)).isEmpty();
-            return InteractionResponse.builder().answer("{\"files\":[]}").metadata(Map.of("codingReceipt","receipt")).build();
+            return directReply("{\"files\":[]}", Map.of("modelReceipt", "receipt"));
         });
         var response = handler.handle(request("chosen"),context);
         assertThat(response.getAnswer()).isEqualTo("{\"files\":[]}");
-        assertThat(response.getMetadata()).containsEntry("codingReceipt","receipt");
+        assertThat(response.getMetadata()).containsEntry("modelReceipt","receipt");
     }
     @Test void blankModelRemainsAnExplicitRequestForTheConfiguredDefault() {
-        when(coding.answer(any(),any(),isNull(),anyString())).thenAnswer(call -> {
+        when(direct.route(any(),any(),isNull())).thenAnswer(call -> {
             assertThat(call.<InteractionRequest>getArgument(0).getModelName()).isEmpty();
-            return InteractionResponse.builder().answer("answer").build();
+            return directReply("answer", Map.of());
         });
         assertThat(handler.handle(request(""),context).getAnswer()).isEqualTo("answer");
     }
@@ -49,11 +50,15 @@ class LlmChatModeHandlerTest {
         var cancelled = new AtomicBoolean(true);
         var request = request(""); request.setToolInput(Map.of("__agentCancellation",(BooleanSupplier)cancelled::get));
         assertThatThrownBy(() -> handler.handle(request,context)).isInstanceOf(CancellationException.class);
-        verifyNoInteractions(coding);
+        verifyNoInteractions(direct);
         cancelled.set(false);
-        when(coding.answer(any(),any(),isNull(),anyString())).thenAnswer(call -> {
-            cancelled.set(true); return InteractionResponse.builder().answer("late").build();
+        when(direct.route(any(),any(),isNull())).thenAnswer(call -> {
+            cancelled.set(true); return directReply("late", Map.of());
         });
         assertThatThrownBy(() -> handler.handle(request,context)).isInstanceOf(CancellationException.class);
+    }
+    private static DirectModelGateway.Reply directReply(String answer, Map<String,Object> metadata) {
+        return new DirectModelGateway.Reply(TaskRouter.direct(),
+            InteractionResponse.builder().answer(answer).metadata(metadata).build(), Map.of());
     }
 }

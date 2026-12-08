@@ -46,6 +46,8 @@ public class RoleChatModeHandler implements InteractionModeHandler {
     private final KnowledgeRuntimePort knowledgeRuntime;
     @Autowired
     private com.chatchat.chat.interaction.service.CodingAnswerPort codingAnswers;
+    @Autowired
+    private com.chatchat.chat.interaction.service.DirectAnswerWorkflow direct;
     @Autowired(required = false)
     private DomainSkillRuntimePort domainSkillRuntime;
     @Autowired(required = false)
@@ -67,7 +69,19 @@ public class RoleChatModeHandler implements InteractionModeHandler {
     @Override
     public InteractionResponse handle(InteractionRequest request, InteractionContext context) {
         var execution = new InteractionExecution(request);
-        var response = execution.call("ROLE_CONVERSATION", () -> converse(request, context,false));
+        var skill = skillCatalogService.resolve(request.getSkillId());
+        if (!InteractionMode.fromAgentConfiguration(skill.defaultMode()).isRoleConversation())
+            throw new IllegalArgumentException("当前助手未配置为角色对话。");
+        var reply = execution.call("ROUTE_TASK", () -> direct.route(request, context, skill));
+        var route = reply.route();
+        var response = switch (route.type()) {
+            case CHAT -> reply.response();
+            case FILE_ANALYSIS -> execution.call("ANALYZE_AUTHORIZED_FILES",
+                () -> direct.analyzeFiles(request, context, skill, route));
+            case CODING -> execution.call("EXECUTE_CODING", () -> direct.executeCoding(request, context, skill, route));
+            case MCP_ANALYSIS -> execution.call("RESOURCE_EXPLORATION", () -> converse(request, context,false));
+        };
+        com.chatchat.chat.interaction.service.DirectAnswerWorkflow.record(request, response, route, reply.modelReceipt());
         return execution.complete(response, WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.ROLE_CONVERSATION, "CONFIGURED_ROLE_CONVERSATION"));
     }
 

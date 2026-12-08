@@ -160,8 +160,6 @@ public final class NativeCodingTasks {
         String task = taskIdentity(scope, PLANNING_REQUEST);
         var capabilities = new LinkedHashMap<String, Object>();
         capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
-        String userQuestion=planningContext.path("query").asText();
-        if(!userQuestion.isBlank())capabilities.put("nativeUserObjective",userQuestion);
         boolean current = InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT
             .equals(planningContext.path("contractVersion").asText());
         capabilities.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT, current ? "interpretation.v2" : "interpretation.v1");

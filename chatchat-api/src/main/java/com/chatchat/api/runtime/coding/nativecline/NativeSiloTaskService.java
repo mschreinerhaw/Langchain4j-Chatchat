@@ -92,7 +92,7 @@ public final class NativeSiloTaskService {
         boolean planning=CodingRuntimeContext.isInterpretationPlanning(capabilities);
         boolean sourceOnly=Boolean.TRUE.equals(capabilities.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE));
         boolean composable=ReportPresentation.composable(capabilities);
-        if (planning && (workspaceReview || !Set.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingReasoning.CONTEXT_KEY, NativeExecutionCatalog.CONTEXT, CodingRuntimeContext.NODE_ARTIFACT_CONTRACT, "nativeUserObjective")
+        if (planning && (workspaceReview || !Set.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingReasoning.CONTEXT_KEY, NativeExecutionCatalog.CONTEXT, CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
                     .containsAll(capabilities.keySet()) || originalFileIds.size()!=1
                 || !List.of("RESULT").equals(artifactTypes) || !resultSchema.isEmpty()
                 || budget==null || (budget.hasDeadline()

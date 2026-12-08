@@ -228,9 +228,12 @@ public final class NativeSiloTaskService {
             tools.add("runtime__execute_published_template");
         }
         boolean openCode = CodingEngineType.fromContext(runtime) == CodingEngineType.OPENCODE;
+        boolean openCodeSearchTerms = openCode && "asset-search.v1".equals(nodeContract);
         if (openCode) {
-            if (planning && ("interpretation.v1".equals(nodeContract) || "interpretation.v2".equals(nodeContract)))
+            if (openCodeSearchTerms || planning && ("interpretation.v1".equals(nodeContract) || "interpretation.v2".equals(nodeContract))) {
                 tools.remove("submit_and_exit");
+                tools.remove("run_commands");
+            }
             else if (workspaceOnly || nodeContract != null)
                 throw new IllegalArgumentException("This OpenCode task requires an unavailable Native capability");
             if (runtime.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
@@ -244,7 +247,7 @@ public final class NativeSiloTaskService {
             "runtime-evidence:"+inputId(task),List.copyOf(profiles),work,
             new CodingTaskContract.Authorization(decision,tools,state.inputs().stream().map(SiloCodingWorkspaceService.Input::assetId).toList(),
                 List.of("native-task-input"),List.of("native-task-workspace"),CodingTaskContract.NetworkPolicy.NONE,List.of(),
-                (workspaceOnly || parameterBinding)?List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE):List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE,CodingTaskContract.SideEffect.CODE_EXECUTION)),
+                (workspaceOnly || parameterBinding || openCodeSearchTerms)?List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE):List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE,CodingTaskContract.SideEffect.CODE_EXECUTION)),
             budget,openCode?"native-runtime:opencode2.4.5-python3.11":"native-runtime:cline4.1.28-python3.11",profile,
             new CodingTaskContract.OutputContract(CodingTaskContract.ResultFormat.WORKSPACE_FILES,"native-delivery-result.v1","native-delivery-validation.v1",
                 text?List.of():List.of("delivery_manifest.json"),text?List.of("text/plain"):List.of("application/json","text/markdown","image/png","text/x-python"),

@@ -9,7 +9,7 @@ import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash,randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
-import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest} from './task-contract.mjs';
+import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,validatesOpenCodeArtifact,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest} from './task-contract.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
 import {Journal} from './journal.mjs';
@@ -89,12 +89,8 @@ function matchesSubmittedPlan(r,manifest){
   &&artifact?.type===interpretationPlanArtifact.type&&artifact?.sha256===r.planSubmissionHash;
 }
 
-function openCodePlan(r){
- return r.contract.engineType==='OPENCODE'&&isInterpretationPlanning(r.contract)
-  &&['interpretation.v1','interpretation.v2'].includes(r.contract.nodeArtifactContract);
-}
-async function validateOpenCodePlan(r,native){
- if(!openCodePlan(r)||native.status!=='turn_completed'||r.nodeValidation||r.nodeValidationTerminal||r.planValidating)return;
+async function validateOpenCodeArtifact(r,native){
+ if(!validatesOpenCodeArtifact(r.contract)||native.status!=='turn_completed'||r.nodeValidation||r.nodeValidationTerminal||r.planValidating)return;
  r.planValidating=true;
  try{
   const contract=r.contract, workspace=join(cfg.workerRoot,r.workerId,'workspace');
@@ -105,7 +101,7 @@ async function validateOpenCodePlan(r,native){
   const {data:current}=await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status');
   if(!live(r)||current.status!=='turn_completed'||!matchesSubmittedTurn(turn,current))return;
   if(!validation.valid){
-   checkpoint(r,{nodeValidationTerminal:'OUTPUT_CONTRACT_VIOLATION: PLAN_STRUCTURE_INVALID'});
+   checkpoint(r,{nodeValidationTerminal:'OUTPUT_CONTRACT_VIOLATION: STRUCTURED_ARTIFACT_INVALID'});
    event(r,'native.node.validation',{status:'FAILED',codes:validation.errors.map(issue=>issue.code)});
    return;
   }
@@ -119,7 +115,7 @@ async function validateOpenCodePlan(r,native){
  }catch(failure){
   if(live(r)){
    const missing=['ENOENT','ELOOP','ENOTDIR','INVALID_ARTIFACT_FILE'].includes(failure.code);
-   checkpoint(r,{nodeValidationTerminal:missing?'OUTPUT_CONTRACT_VIOLATION: PLAN_ARTIFACT_REQUIRED':'NODE_VALIDATOR_FAILED'});
+   checkpoint(r,{nodeValidationTerminal:missing?'OUTPUT_CONTRACT_VIOLATION: STRUCTURED_ARTIFACT_REQUIRED':'NODE_VALIDATOR_FAILED'});
    event(r,'native.node.validation',{status:missing?'FAILED':'PLATFORM_ERROR'});
   }
  }finally{r.planValidating=false;}
@@ -1115,8 +1111,8 @@ const server=http.createServer(async(req,res)=>{
    const native=JSON.parse(Buffer.concat(chunks));
    if(r.workerState==='STARTING')return send(res,200,publicState(r,native));
    await validatePublishedAnalysis(r,native);
-   await validateOpenCodePlan(r,native);
-   if((r.contract.publishedAnalysisProgram||openCodePlan(r))&&native.status==='turn_completed'&&!r.nodeValidation&&!r.nodeValidationTerminal)
+   await validateOpenCodeArtifact(r,native);
+   if((r.contract.publishedAnalysisProgram||validatesOpenCodeArtifact(r.contract))&&native.status==='turn_completed'&&!r.nodeValidation&&!r.nodeValidationTerminal)
     return send(res,200,publicState(r,{...native,status:'running'}));
    r.workerState=native.status==='awaiting_permission'?'WAITING_APPROVAL':native.status==='turn_completed'?'COMPLETED':native.status==='failed'?'RECOVERABLE':native.status==='idle'?'READY':'RUNNING';
    if(native.status==='turn_completed')

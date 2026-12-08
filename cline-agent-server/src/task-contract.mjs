@@ -34,6 +34,10 @@ export function nativeWorkerAnalysisProfile(contract){
   : {};
 }
 export const isInterpretationPlanning=c=>c.nativeTaskKind==='INTERPRETATION_PLANNING';
+export const validatesOpenCodeArtifact=c=>c.engineType==='OPENCODE'
+ &&(isInterpretationPlanning(c)&&['interpretation.v1','interpretation.v2'].includes(c.nodeArtifactContract)
+    ||c.nativeTaskKind==='GENERIC'&&c.nodeArtifactContract==='asset-search.v1');
+
 const PLAN_SUBMIT_DESCRIPTION='Call this after saving output/interpretation_plan.json to submit it for Runtime validation. '
  +'The host already created the delivery manifest; leave it alone. Use the successful write receipt as verification. '
  +'No shell commands, execution tests or business tool calls are required before submission.';
@@ -44,7 +48,7 @@ const EDITOR_LIMIT_GUIDANCE=' Each old_text or new_text field is limited to '
  +NATIVE_EDITOR_TEXT_LIMIT+' UTF-16 code units. For longer artifacts, use multiple bounded edits.';
 export function restrictPlanningModelTools(contract,request,executionTool){
  const parameterBinding=contract.nodeArtifactContract==='parameter-binding.v1';
- if((!isInterpretationPlanning(contract)&&!parameterBinding)||!Array.isArray(request.tools))return;
+ if((!isInterpretationPlanning(contract)&&!parameterBinding&&!validatesOpenCodeArtifact(contract))||!Array.isArray(request.tools))return;
  const nativeNames={read_files:['read'],search_codebase:['glob','grep'],editor:['edit','write'],
   apply_patch:['apply_patch'],skills:['skill']};
  const allowed=new Set(contract.engineType==='OPENCODE'
@@ -176,10 +180,12 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
     ||!c.codingDeliveryTypes.length||new Set(c.codingDeliveryTypes).size!==c.codingDeliveryTypes.length
     ||!c.codingDeliveryTypes.every(type=>['SOURCE','REPORT','RESULT','CHART','TEST','AUXILIARY'].includes(type))))return fail();
  if(c.executionPhaseSupported!==undefined&&(c.executionPhaseSupported!==true||!isInterpretationPlanning(c)))return fail();
- const completedOpenCodePlan=c.engineType==='OPENCODE'&&isInterpretationPlanning(c)
-    &&['interpretation.v1','interpretation.v2'].includes(c.nodeArtifactContract);
+ const completedOpenCodeArtifact=validatesOpenCodeArtifact(c);
+ if(completedOpenCodeArtifact&&(!Array.isArray(c.toolPermissions)
+    ||c.toolPermissions.some(tool=>!['read_files','search_codebase','editor','apply_patch','skills'].includes(tool))
+    ||c.runtimeTools?.length))return fail();
  if(c.nodeArtifactContract!==undefined&&(!c.s3||c.version!==2||c.executionPhaseSupported
-    ||!Array.isArray(c.toolPermissions)||(!completedOpenCodePlan&&!c.toolPermissions.includes('submit_and_exit'))
+    ||!Array.isArray(c.toolPermissions)||(!completedOpenCodeArtifact&&!c.toolPermissions.includes('submit_and_exit'))
     ||!(isInterpretationPlanning(c)?['interpretation.v1','interpretation.v2'].includes(c.nodeArtifactContract):c.nativeTaskKind==='DATA_ANALYSIS'
        ?c.nodeArtifactContract==='data-analysis.v1':c.nativeTaskKind==='GENERIC'
        &&['catalog-selection.v1','asset-selection.v1','asset-search.v1','parameter-binding.v1'].includes(c.nodeArtifactContract))))return fail();

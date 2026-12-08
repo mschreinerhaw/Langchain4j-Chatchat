@@ -536,6 +536,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             client(r).status(grant,session);
             return true;
         } catch (NativeS3NodeClient.NodeException absent) {
+            if(finishRejectedAdmission(r,binding,absent))return false;
             if(absent.status()!=404||state(r,"native-s3:message-intent")!=null)throw absent;
         }
         while (true) {
@@ -554,12 +555,22 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 client(r).create(grant, inputCapabilities(r.c), "create-" + session);
                 return true;
             } catch (NativeS3NodeClient.NodeException rejected) {
+                if(finishRejectedAdmission(r,binding,rejected))return false;
                 if (rejected.status() != 429) throw rejected;
                 if (r.control != null) r.control.heartbeat("WAITING_NATIVE_CAPACITY",
                     binding.path("nodeId").asText("default"), session, binding.path("executionEpoch").asText());
                 Thread.sleep(3000);
             }
         }
+    }
+    private boolean finishRejectedAdmission(Run r,JsonNode binding,NativeS3NodeClient.NodeException rejected){
+        if(rejected.status()!=403||state(r,"native-s3:message-intent")!=null
+                ||tasks.hasStartedOperations(r.c.scope(),r.c.taskId()))return false;
+        String reason="执行节点拒绝任务授权（HTTP 403）。请检查所选执行引擎的工具权限配置。";
+        requestStartupFailureStop(r,reason);
+        var stopped=recoveryStop(r,binding,binding.path("nodeId").asText("default"));
+        stop(r,reason,stopped);
+        return true;
     }
     private static boolean workerNeedsRecovery(JsonNode remote){
         return Set.of("START_FAILED","RECOVERABLE").contains(remote.path("workerState").asText());
@@ -574,6 +585,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             return ensureSession(r);
         }
         String reason=workerFailureSummary(failure,beforeDispatch);
+        requestStartupFailureStop(r,reason);
+        stop(r,false,reason);
+        return false;
+    }
+    private void requestStartupFailureStop(Run r,String reason){
         guarded(r,()->{
             if(outcome(r).executionControl().stopReason()==null){
                 save(r,STARTUP_FAILURE,reason);
@@ -583,8 +599,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             }
             return null;
         });
-        stop(r,false,reason);
-        return false;
     }
     private static String workerFailureSummary(JsonNode failure,boolean beforeDispatch){
         String stage=switch(failure.path("stage").asText()){
@@ -1955,7 +1969,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
     private boolean stopControlUnavailable(Run r,NativeS3NodeClient.NodeException failure){
         return Set.of(404,502,503,504).contains(failure.status())
-            || failure.status()==403&&outcome(r).executionControl().stopReason()==CodingErrorCode.CANCEL_REQUESTED;
+            || failure.status()==403&&(outcome(r).executionControl().stopReason()==CodingErrorCode.CANCEL_REQUESTED
+                ||state(r,STARTUP_FAILURE)!=null&&state(r,"native-s3:message-intent")==null
+                    &&!tasks.hasStartedOperations(r.c.scope(),r.c.taskId()));
     }
     private void archiveStoppedArtifacts(Run r,JsonNode binding,JsonNode remote,String proof){
         var stop=remote.path("stopProof");

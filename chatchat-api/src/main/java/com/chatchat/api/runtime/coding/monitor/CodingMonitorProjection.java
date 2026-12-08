@@ -135,6 +135,8 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         if(outcome.startedAt()!=null&&outcome.endedAt()!=null&&!outcome.endedAt().isBefore(outcome.startedAt()))
             summary.put("durationMs",outcome.endedAt().toEpochMilli()-outcome.startedAt().toEpochMilli());
         summary.put("source","DURABLE_CODING_JOURNAL");summary.put("lastError",outcome.reasonCode());
+        summary.put("engineType",CodingEngineType.fromContext(contract.runtimeContext()).name());
+        if(outcome.status()==CodingTaskOutcome.Status.FAILED)summary.put("failureSummary",AgentWorkbenchView.visibleText(outcome.summary()));
         var latest=jdbc.queryForList("select event_json from runtime_coding_event_view where view_id=? order by sequence desc limit 1",id);
         var latestEvent=latest.isEmpty()?Map.<String,Object>of():decode(latest.get(0).get("event_json"));
         summary.put("currentAction",latestEvent.getOrDefault("summary",outcome.summary()));

@@ -10,6 +10,7 @@ for(const [content,id,title] of [['timeline','timeline-panel','执行时间线']
 }
 function textHeading(title){const summary=document.createElement('summary');summary.textContent=title;return summary;}
 const terminalStatuses=new Set(['COMPLETED','PARTIAL','FAILED','CANCELLED','BUDGET_EXCEEDED']);
+const engineName=engine=>({OPENCODE:'OpenCode',CLINE:'Cline'})[engine]||'未记录';
 const taskKey=row=>row.runId+'\0'+row.taskId;
 const newRequestId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
 const canStop=row=>!candidate&&!terminalStatuses.has(row.status)&&!confirmedStops.has(taskKey(row));
@@ -220,9 +221,12 @@ function renderListRows(){
   }
   const submitter=text('td',row.submitterUsername||row.submitterUserId||'—');
   if(row.submitterUsername&&row.submitterUserId)submitter.title=row.submitterUserId;
-  tr.append(submitter);
+  tr.append(submitter,text('td',engineName(row.engineType),'engine-cell'));
   const times=document.createElement('td');times.append(text('span',date(row.createdAt)),text('small','开始 '+date(row.startedAt)));tr.append(times);
-  const state=document.createElement('td');state.append(badge(row.modelRecoveryState||row.status,stopPending(row),reconciliationPending(row),row.lastError),text('small',taskAction(row)));tr.append(state,text('td',row.lastError||'—'),text('td',number(row.modelRequests)),text('td',row.tokens==null&&row.confirmedTokenLowerBound>0?'Confirmed '+number(row.confirmedTokenLowerBound):number(row.tokens)),text('td',elapsed(row)));const controls=document.createElement('td');if(canStop(row)){const button=text('button',stopPending(row)?'\u91cd\u8bd5\u505c\u6b62':'\u505c\u6b62','danger stop-task');button.disabled=stopBusy;button.onclick=()=>stopTasks([row]);controls.append(button);}if(stopResults.has(taskKey(row)))controls.append(text('small',stopResults.get(taskKey(row))));tr.append(controls);$('rows').append(tr);}updateSelection();
+  const state=document.createElement('td');state.append(badge(row.modelRecoveryState||row.status,stopPending(row),reconciliationPending(row),row.lastError));
+  if(!row.failureSummary)state.append(text('small',taskAction(row)));
+  const failure=text('td',row.failureSummary||row.lastError||'—');if(row.lastError)failure.title=row.lastError;
+  tr.append(state,failure,text('td',number(row.modelRequests)),text('td',row.tokens==null&&row.confirmedTokenLowerBound>0?'Confirmed '+number(row.confirmedTokenLowerBound):number(row.tokens)),text('td',elapsed(row)));const controls=document.createElement('td');if(canStop(row)){const button=text('button',stopPending(row)?'\u91cd\u8bd5\u505c\u6b62':'\u505c\u6b62','danger stop-task');button.disabled=stopBusy;button.onclick=()=>stopTasks([row]);controls.append(button);}if(stopResults.has(taskKey(row)))controls.append(text('small',stopResults.get(taskKey(row))));tr.append(controls);$('rows').append(tr);}updateSelection();
  $('empty').hidden=rows.length>0;$('page').textContent=`第 ${page+1} 页 · 共 ${total} 个任务`;$('previous').disabled=page===0;$('next').disabled=(page+1)*20>=total;
 }
 function route(suffix=''){return root+'/tasks/'+encodeURIComponent(selected.runId)+'/'+encodeURIComponent(selected.taskId)+suffix;}
@@ -292,7 +296,8 @@ async function loadDetail(){
  $('overview').replaceChildren(text('h1',result.name),badge(status,stopPending(out),reconciliationPending(out),out.reasonCode));
  if(result.userTask&&result.userTask!==result.name)$('overview').append(text('p',result.userTask,'wb-user-task'));
  renderProgress();
- $('overview').append(facts([['创建时间',date(out.createdAt)],['启动时间',date(out.startedAt)],['已执行时间',elapsed(out)],['模型请求',number(out.usage?.consumed?.modelCalls)]]));
+ $('overview').append(facts([['执行引擎',engineName(result.engineType)],['创建时间',date(out.createdAt)],['启动时间',date(out.startedAt)],['已执行时间',elapsed(out)],['模型请求',number(out.usage?.consumed?.modelCalls)]]));
+ if(out.status==='FAILED'&&out.summary)$('overview').append(text('p',out.summary,'error'));
  const delivery={ARCHIVED:'已归档',PARTIALLY_ARCHIVED:'已归档部分产物',PARTIAL_ARCHIVE_FAILED:'部分产物归档失败',PENDING:'等待交付',NOT_ARCHIVED:'未归档',NOT_APPLICABLE:'不适用'};
  const completed=result.nativeTurnCompleted||[...events.values()].some(row=>row.nativeEventType==='turn.completed');
  $('overview').append(facts([['原生回合',completed?'已完成':'尚无完成回执'],
@@ -302,7 +307,7 @@ async function loadDetail(){
  technical.ontoggle=()=>{if(technical.isConnected)$('overview').dataset.technicalOpen=String(technical.open);};
  const actualModels=[...new Set((result.modelReceipts||[]).map(row=>row.providerModel).filter(Boolean))];
  technical.append(textHeading('技术详情'),facts([['Task ID',result.taskId],['Run ID',result.runId],
-  ['执行引擎',result.engineType],['引擎版本',result.engineVersion],['实际模型',actualModels.join('、')||'未收到模型回执'],
+  ['引擎版本',result.engineVersion],['实际模型',actualModels.join('、')||'未收到模型回执'],
   ['原生 Session',result.coreSessionId||'未建立'],['Turn ID',result.observedRoundId]]));
  if(result.technicalObjective)technical.append(text('h3','提交给 Agent 的任务指令'),text('pre',result.technicalObjective,'wb-user-task'));
  if(result.workflow)technical.append(facts([['Workflow ID',result.workflowId||result.workflow.workflowId],['Temporal',result.workflow.workflowStatus||result.workflow.availability],['Node',result.nodeId||'QUEUED'],['Execution Epoch',result.executionEpoch||'--']]));
@@ -659,6 +664,8 @@ function acceptStopOutcome(row,result){
   status:outcome.status,endedAt:outcome.endedAt,stopPending:false,cancellationRequested:false,
   executionControl:outcome.executionControl,modelRecoveryState:null,lastError:outcome.reasonCode,
   currentAction:labels[outcome.status]||outcome.status,...(result.name?{name:result.name}:{}),
+  ...(result.engineType?{engineType:result.engineType}:{}),
+  ...(outcome.status==='FAILED'?{failureSummary:outcome.summary}:{}),
  });
  observeStop(row,outcome.status);
  return true;

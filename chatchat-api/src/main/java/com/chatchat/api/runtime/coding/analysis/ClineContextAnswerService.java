@@ -251,9 +251,12 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                     runs.recordObservation(runId, new AgentObservation("coding", "coding_agent", "Coding task progress", event));
                 });
             phase(runId, "RESULT_VALIDATING", "RUNNING", inputKind);
-            if (!Boolean.TRUE.equals(receipt.get("resultAvailable")))
-                throw new IllegalStateException("Context Coding answer unavailable: " + receipt.get("status")
-                    + ", reason=" + receipt.getOrDefault("reasonCode", receipt.getOrDefault("summary", "result unavailable")));
+            if (!Boolean.TRUE.equals(receipt.get("resultAvailable"))) {
+                String summary=Objects.toString(receipt.get("summary"),"");
+                if("FAILED".equals(receipt.get("status"))&&!summary.isBlank())
+                    throw new IllegalStateException(com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(summary));
+                throw new IllegalStateException("任务未交付结果（"+receipt.getOrDefault("status","未记录")+"）。");
+            }
             var result = sources.get(receipt.get("datasetReference"));
             if (result == null || !result.handle().recordCountExact() || result.recordCount() != 1)
                 throw new IllegalStateException("Context Coding answer must contain one registered report row");

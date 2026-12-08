@@ -60,7 +60,7 @@ class NativeS3CodingAdapterTest {
     final Map<String,Map<String,Object>> messageReceipts=new java.util.concurrent.ConcurrentHashMap<>();
     volatile boolean wrongReceiptSession;
     final java.util.concurrent.CountDownLatch blockedStatus=new java.util.concurrent.CountDownLatch(1),releaseStatus=new java.util.concurrent.CountDownLatch(1);
-    volatile boolean asynchronousStop,missingStoppedTelemetry,rejectAllocation;volatile long stopReadyAt;
+    volatile boolean asynchronousStop,missingStoppedTelemetry,rejectAllocation,rejectInitialStatus;volatile long stopReadyAt;
     int allocationRejectionStatus = 429;
     final java.util.concurrent.CountDownLatch allocationRejected = new java.util.concurrent.CountDownLatch(1);
     volatile boolean loseLiveStopProof, liveStopLost;
@@ -796,6 +796,26 @@ class NativeS3CodingAdapterTest {
         assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.CANCELLED);
         assertThat(result.summary()).contains("before any external dispatch");assertThat(result.executionReceiptRef()).isNull();assertThat(messageCalls).hasValue(0);assertThat(created).isFalse();
     }
+    @Test void deniedAdmissionBecomesFailedAfterFencingUnallocatedWorker()throws Exception{
+        rejectInitialStatus=true;
+        rejectAllocation=true;
+        String file=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes()).id();
+        var budget=new CodingTaskContract.Budget("denied-budget",Instant.now().plusSeconds(90).truncatedTo(java.time.temporal.ChronoUnit.MILLIS),-1,-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024);
+        var contract=authorized(()->capture.capture(fixture.scope,"native-denied-admission",List.of(file),"Analyze input","published-model",budget,Map.of("profile","artifact-integrity-v1"),List.of("RESULT")));
+        authorized(()->adapter.submit(contract));
+        CodingTaskOutcome result=null;
+        for(int i=0;i<100;i++){
+            result=authorized(()->tasks.get(fixture.scope,contract.taskId()));
+            if(result.status().terminal())break;
+            Thread.sleep(50);
+        }
+        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+        assertThat(result.summary()).contains("HTTP 403");
+        assertThat(result.executionControl().executorStopped()).isTrue();
+        assertThat(recoveryStops).hasValue(1);
+        assertThat(allocations).hasValue(0);
+        assertThat(messageCalls).hasValue(0);
+    }
     @Test void cancellationDuringControllerExitRetainsItsWakeup()throws Exception{
         rejectAllocation=true;
         allocationRejectionStatus=503;
@@ -833,7 +853,10 @@ class NativeS3CodingAdapterTest {
                 if(allocations.incrementAndGet()>1&&dispatchedAnalysisFailure!=null)messaged=false;
                 created=true;grant=identity;reply(exchange,201,state());return;
             }
-            if(!created){reply(exchange,404,Map.of("code","NOT_FOUND"));return;}
+            if(!created){
+                reply(exchange,rejectInitialStatus&&path.endsWith("/status")?403:404,Map.of("code","REQUEST_REJECTED"));
+                return;
+            }
             if(path.endsWith("/status")){
                 if(transientStatusAfterDispatch&&messaged&&!reportedInitialTransportFailure){
                     reportedInitialTransportFailure=true;

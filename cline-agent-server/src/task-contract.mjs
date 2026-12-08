@@ -45,7 +45,10 @@ const EDITOR_LIMIT_GUIDANCE=' Each old_text or new_text field is limited to '
 export function restrictPlanningModelTools(contract,request,executionTool){
  const parameterBinding=contract.nodeArtifactContract==='parameter-binding.v1';
  if((!isInterpretationPlanning(contract)&&!parameterBinding)||!Array.isArray(request.tools))return;
- const allowed=new Set(contract.toolPermissions);
+ const nativeNames={read_files:['read'],search_codebase:['glob','grep'],editor:['edit','write'],
+  apply_patch:['apply_patch'],skills:['skill']};
+ const allowed=new Set(contract.engineType==='OPENCODE'
+  ?contract.toolPermissions.flatMap(permission=>nativeNames[permission]??[]):contract.toolPermissions);
  if(parameterBinding)allowed.delete('run_commands');
  if(executionTool){allowed.delete("submit_and_exit");allowed.add(executionTool);}
  const functionName=tool=>tool?.type==='function'?(tool.function?.name??tool.name):undefined;

@@ -75,6 +75,15 @@ test('planning advertises only signed tool capabilities in both model protocols'
  assert.deepEqual(generic.tool_choice,chat('run_commands'));
 });
 
+test('OpenCode planner exposes signed local file tools and excludes command and MCP tools',()=>{
+ const contract={nativeTaskKind:'INTERPRETATION_PLANNING',engineType:'OPENCODE',
+  toolPermissions:['read_files','search_codebase','editor','apply_patch']};
+ const request={tools:['read','glob','grep','edit','write','apply_patch','bash','skill','runtime_mcp']
+  .map(name=>({type:'function',function:{name}}))};
+ restrictPlanningModelTools(contract,request);
+ assert.deepEqual(request.tools.map(tool=>tool.function.name),['read','glob','grep','edit','write','apply_patch']);
+});
+
 test('parameter binding writes its workspace artifact and uses trusted submission in both model protocols',()=>{
  const contract={nativeTaskKind:'GENERIC',nodeArtifactContract:'parameter-binding.v1',
   toolPermissions:['read_files','editor','run_commands','submit_and_exit']};

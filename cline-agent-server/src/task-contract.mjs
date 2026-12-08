@@ -176,8 +176,10 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
     ||!c.codingDeliveryTypes.length||new Set(c.codingDeliveryTypes).size!==c.codingDeliveryTypes.length
     ||!c.codingDeliveryTypes.every(type=>['SOURCE','REPORT','RESULT','CHART','TEST','AUXILIARY'].includes(type))))return fail();
  if(c.executionPhaseSupported!==undefined&&(c.executionPhaseSupported!==true||!isInterpretationPlanning(c)))return fail();
+ const completedOpenCodePlan=c.engineType==='OPENCODE'&&isInterpretationPlanning(c)
+    &&['interpretation.v1','interpretation.v2'].includes(c.nodeArtifactContract);
  if(c.nodeArtifactContract!==undefined&&(!c.s3||c.version!==2||c.executionPhaseSupported
-    ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.includes('submit_and_exit')
+    ||!Array.isArray(c.toolPermissions)||(!completedOpenCodePlan&&!c.toolPermissions.includes('submit_and_exit'))
     ||!(isInterpretationPlanning(c)?['interpretation.v1','interpretation.v2'].includes(c.nodeArtifactContract):c.nativeTaskKind==='DATA_ANALYSIS'
        ?c.nodeArtifactContract==='data-analysis.v1':c.nativeTaskKind==='GENERIC'
        &&['catalog-selection.v1','asset-selection.v1','asset-search.v1','parameter-binding.v1'].includes(c.nodeArtifactContract))))return fail();

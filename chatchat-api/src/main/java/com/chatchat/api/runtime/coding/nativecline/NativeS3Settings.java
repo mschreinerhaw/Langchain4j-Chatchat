@@ -1,6 +1,7 @@
 package com.chatchat.api.runtime.coding.nativecline;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.chatchat.common.runtime.coding.CodingEngineType;
 import java.nio.file.*;
 import java.net.URI;
 import java.util.*;
@@ -16,10 +17,13 @@ public final class NativeS3Settings {
     public final String issuerKey,defaultModel;
     public final Map<String,String> profiles;
     public final boolean dynamicModels;
-    private final String defaultNodeId;
+    private final String defaultNodeId,openCodeNodeId;
     private final Map<String,NativeS3NodeClient> nodes,recovery;
     @Value("${chatchat.runtime.coding.temporal.node-id:}") private String localNodeId="";
     public String nodeId(){String id=localNodeId.isBlank()?defaultNodeId:localNodeId;if(!nodes.containsKey(id))throw new IllegalArgumentException("Unknown deployment-owned Native node");return id;}
+    public String nodeId(CodingEngineType engine){
+        return engine==CodingEngineType.OPENCODE&&openCodeNodeId!=null?openCodeNodeId:nodeId();
+    }
     public NativeS3NodeClient client(String id){var selected=nodes.get(id);if(selected==null)throw new SecurityException("Unknown persisted Native node");return selected;}
     public NativeS3NodeClient recovery(String id){var selected=recovery.get(id);if(selected==null)throw new IllegalStateException("Independent Native stop control is not configured");return selected;}
     public Set<String> nodeIds(){return nodes.keySet();}
@@ -72,6 +76,10 @@ public final class NativeS3Settings {
             if(!entry.getKey().matches("[A-Za-z0-9_-]{1,64}"))throw new IllegalArgumentException("Bounded Native recovery node ID required");
             controls.put(entry.getKey(),new NativeS3NodeClient(URI.create(entry.getValue().asText()),json));
         });
+        openCodeNodeId=config.hasNonNull("openCodeNodeId")?config.get("openCodeNodeId").asText():null;
+        if(openCodeNodeId!=null&&(defaultNodeId.equals(openCodeNodeId)||!clients.containsKey(openCodeNodeId)
+                ||!controls.containsKey(openCodeNodeId)))
+            throw new IllegalArgumentException("A dedicated OpenCode node requires live and recovery endpoints");
         nodes=Map.copyOf(clients);recovery=Map.copyOf(controls);
     }
     public String profile(String model){if(dynamicModels){var descriptor=descriptor(model);try{return "runtime-"+HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest((descriptor.get("logicalName")+"\0"+descriptor.get("providerModel")).getBytes(java.nio.charset.StandardCharsets.UTF_8)));}catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}}var profile=profiles.get(model);if(profile==null)throw new IllegalArgumentException("Selected model is not published on this Native node");return profile;}

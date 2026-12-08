@@ -226,7 +226,20 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private JsonNode state(Run r,String key){assertCurrent(r);var value=tasks.privateState(r.c.scope(),r.c.taskId(),key);return value==null||value.isNull()?null:value;}
     private void assertCurrent(Run r){var lease=tasks.ownership(r.c.scope(),r.c.taskId());if(lease.fencingToken()!=r.lease.fencingToken()||!Objects.equals(lease.owner(),r.lease.owner())||!lease.leaseUntil().isAfter(Instant.now()))throw new IllegalStateException("Stale Native execution fence");}
     private <T>T guarded(Run r,Supplier<T> work){return evidence.atomic(r.c,()->{assertCurrent(r);return work.get();});}
-    private NativeS3NodeClient client(Run r){var b=state(r,BINDING);return settings.client(b==null?settings.nodeId():b.path("nodeId").asText("default"));}
+    private String nodeFor(CodingTaskContract contract){
+        if(contract.runtimeContext().get("continuationParentTask") instanceof String parent){
+            var binding=tasks.privateState(contract.scope(),parent,BINDING);
+            if(binding==null||!binding.path("sessionId").asText().equals(contract.runtimeContext().get("continuationSourceSession")))
+                throw new IllegalStateException("Continuation Native node binding unavailable");
+            return binding.path("nodeId").asText("default");
+        }
+        return settings.nodeId(CodingEngineType.fromContext(contract.runtimeContext()));
+    }
+    private String nodeFor(Run r){
+        var binding=state(r,BINDING);
+        return binding==null?nodeFor(r.c):binding.path("nodeId").asText("default");
+    }
+    private NativeS3NodeClient client(Run r){return settings.client(nodeFor(r));}
     public String liveProcessOutput(KernelDataScope scope,String task,String recordId,String stream){
         var result=tasks.get(scope,task);
         if(result.status().terminal())return "";
@@ -236,7 +249,18 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         String output=node.liveProcessOutput(binding.path("grant").asText(),binding.path("sessionId").asText(),recordId,stream);
         return com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(output);
     }
-    public CodingTaskOutcome runManaged(KernelDataScope scope,String task,NativeExecutionControl control){return worker(scope,()->{settings.client(settings.nodeId()).requireNativeIdentity();var c=inputs.prepared(scope,task);tasks.submit(c);execute(c,control);var result=tasks.get(scope,task);if(!result.status().terminal())throw new IllegalStateException("Native execution remains unresolved");return result;});}
+    public CodingTaskOutcome runManaged(KernelDataScope scope,String task,NativeExecutionControl control){
+        return worker(scope,()->{
+            var contract=inputs.prepared(scope,task);
+            tasks.submit(contract);
+            var prior=tasks.privateState(scope,task,BINDING);
+            settings.client(prior==null?nodeFor(contract):prior.path("nodeId").asText("default")).requireNativeIdentity();
+            execute(contract,control);
+            var result=tasks.get(scope,task);
+            if(!result.status().terminal())throw new IllegalStateException("Native execution remains unresolved");
+            return result;
+        });
+    }
     public CodingTaskOutcome stopManaged(KernelDataScope scope,String task,String reason){return worker(scope,()->{
         var current=tasks.get(scope,task);if(current.status().terminal())return current;
         boolean workflowFailure=reason.startsWith("Temporal execution failed");
@@ -291,7 +315,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             var existing=tasks.get(c.scope(),c.taskId());if(existing.status().terminal())return;
             var held=tasks.ownership(c.scope(),c.taskId());
             String controller=control==null?owner:control.owner();
-            while(control!=null&&!controller.equals(held.owner())&&held.leaseUntil().isAfter(Instant.now())){control.heartbeat("RECOVERING",settings.nodeId(),null,null);Thread.sleep(500);held=tasks.ownership(c.scope(),c.taskId());}
+            while(control!=null&&!controller.equals(held.owner())&&held.leaseUntil().isAfter(Instant.now())){control.heartbeat("RECOVERING",null,null,null);Thread.sleep(500);held=tasks.ownership(c.scope(),c.taskId());}
             existing=tasks.get(c.scope(),c.taskId());if(existing.status().terminal())return;
             var lease=controller.equals(held.owner())&&held.leaseUntil().isAfter(Instant.now())?held:tasks.claim(c.scope(),c.taskId(),controller,LEASE_DURATION,existing.revision());
             run=new Run(c,lease,control);
@@ -665,7 +689,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var files=inputCapabilities(c);
         String session="native-"+UUID.randomUUID();var grant=new LinkedHashMap<String,Object>();
         grant.put("version",2);grant.put("tenantId",c.scope().tenantId());grant.put("userId",c.scope().userId());grant.put("taskId",c.taskId());grant.put("sessionId",session);grant.put("workspaceRef","project");
-        if (CodingEngineType.fromContext(c.runtimeContext()) == CodingEngineType.OPENCODE)
+        boolean openCode=CodingEngineType.fromContext(c.runtimeContext())==CodingEngineType.OPENCODE;
+        if(openCode)
             grant.put("engineType", CodingEngineType.OPENCODE.name());
         grant.put("modelAttemptId",c.taskId()+"-fence-"+r.lease.fencingToken());
         grant.put("modelProfile",settings.profile(frozen.get("selectedModel").toString()));if(settings.dynamicModels)grant.put("runtimeModel",settings.descriptor(frozen.get("selectedModel").toString()));grant.put("budgetPolicy",Map.of("status","DEFERRED_STAGE_2_REVIEW"));
@@ -740,7 +765,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         grant.put("runtimeTools",c.authorization().allowedTools().stream().filter(t->Set.of("agent_skill_read","workspace_metadata","workspace_validate","execute_published_template").contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS.contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.NATIVE_TOOLS.contains(t)).toList());
         grant.put("s3",Map.of("origin",policy.get("origin"),"inputPrefix",policy.get("inputPrefix"),"outputPrefix",policy.get("outputPrefix"),"inputManifestSha256",client(r).inputManifestHash(files)));
-        ObjectNode binding=json.valueToTree(Map.of("sessionId",session,"grant",client(r).signGrant(grant,settings.issuerKey),"transportEpoch",ws.epoch(),"nodeId",settings.nodeId(),"executionEpoch",UUID.randomUUID().toString(),"workflowId",r.control==null?"":r.control.workflowId(),"fencingToken",r.lease.fencingToken(),"analysisDelivery",analysisDelivery,"analysisModelBudget",analysisModelBudget));
+        String node=openCode&&priorStage!=null?priorStage.path("nodeId").asText("default"):nodeFor(c);
+        ObjectNode binding=json.valueToTree(Map.of("sessionId",session,"grant",client(r).signGrant(grant,settings.issuerKey),"transportEpoch",ws.epoch(),"nodeId",node,"executionEpoch",UUID.randomUUID().toString(),"workflowId",r.control==null?"":r.control.workflowId(),"fencingToken",r.lease.fencingToken(),"analysisDelivery",analysisDelivery,"analysisModelBudget",analysisModelBudget));
         if(codingModelBudget)binding.put("codingModelBudget",true);
         if(codingDelivery)binding.put("codingDelivery",true);
         if(grant.containsKey("codingModelStageCalls")){
@@ -792,7 +818,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             && !context.containsKey("publishedTemplate")&&!NativeSiloTaskService.studio(r.c)
             && localTools
             && r.c.authorization().networkPolicy()==CodingTaskContract.NetworkPolicy.NONE
-            && settings.nodeId().equals(binding.path("nodeId").asText())
+            && (openCode?settings.hasLiveNode(binding.path("nodeId").asText())
+                :settings.nodeId().equals(binding.path("nodeId").asText()))
             && state(r,"native-s3:message-intent")!=null&&codingReplacements(r)<Math.max(0,Math.min(5,maxCodingReplacements))
             && !stopRequested(r)&&"RUNNING".equals(workspace.get(r.c.scope(),r.c.taskId()).status());
     }
@@ -827,7 +854,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         String node=prior.path("nodeId").asText("default");
         if(r.control!=null)r.control.heartbeat("RECOVERING",node,prior.path("sessionId").asText(),prior.path("executionEpoch").asText());
         boolean primaryProof=recoverCoding&&CodingEngineType.fromContext(r.c.runtimeContext())==CodingEngineType.OPENCODE
-            &&observed!=null&&settings.nodeId().equals(node)
+            &&observed!=null&&settings.hasLiveNode(node)
             &&prior.path("sessionId").equals(observed.path("sessionId"))
             &&prior.path("workerId").isTextual()&&prior.path("workerId").equals(observed.path("workerId"))
             &&observed.path("revoked").asBoolean()&&workerStopped(observed)

@@ -3,6 +3,7 @@ package com.chatchat.api.runtime.coding;
 import com.chatchat.api.runtime.coding.nativecline.NativeS3Settings;
 import com.chatchat.api.model.PlatformModelCatalogService;
 import com.chatchat.common.config.ModelsConfig;
+import com.chatchat.common.runtime.coding.CodingEngineType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,5 +38,21 @@ class NativeDynamicModelTest {
     @Test void defaultTracksPublishedCatalogAndProtocolCannotSilentlyChange(){
         when(catalog.defaultChatModel()).thenReturn("new-default");assertThat(settings.defaultModel()).isEqualTo("new-default");
         var c=model("actual","key");c.setProtocol("anthropic");published("chosen",c);assertThatThrownBy(()->settings.connection("chosen")).isInstanceOf(IllegalArgumentException.class);
+    }
+    @Test void dedicatedOpenCodeSelectionLeavesTheExistingClineNodeInPlace() throws Exception {
+        assertThat(settings.nodeId(CodingEngineType.CLINE)).isEqualTo(settings.nodeId(CodingEngineType.OPENCODE));
+        var config=dir.resolve("dedicated-connection.json");
+        var mapper=new ObjectMapper();
+        var node=mapper.createObjectNode().put("issuerKey","x".repeat(64))
+            .put("endpoint","http://localhost:18360").put("dynamicModels",true).put("openCodeNodeId","bounded");
+        var bounded=node.putObject("nodes").putObject("bounded").put("endpoint","http://localhost:18361");
+        Files.writeString(config,node.toString());
+        assertThatThrownBy(()->new NativeS3Settings(config.toString(),mapper)).isInstanceOf(IllegalArgumentException.class);
+        bounded.put("recoveryEndpoint","http://localhost:18362");
+        Files.writeString(config,node.toString());
+        var dedicated=new NativeS3Settings(config.toString(),mapper);
+        assertThat(dedicated.nodeId(CodingEngineType.CLINE)).isEqualTo("default");
+        assertThat(dedicated.nodeId(CodingEngineType.OPENCODE)).isEqualTo("bounded");
+        assertThat(dedicated.client("bounded")).isNotSameAs(dedicated.client("default"));
     }
 }

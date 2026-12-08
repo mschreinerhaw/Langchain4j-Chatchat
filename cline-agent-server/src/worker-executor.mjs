@@ -36,7 +36,14 @@ async function owned(c,id){if(!uuid.test(id))throw reject('Invalid Worker ID');t
 function closed(id){return join(cfg.workersRoot,id,'closed');}
 function taskClosed(c){return join(cfg.controlRoot,'closed-'+identity(c,cfg).owner);}
 function durableMark(path,parent){const fd=openSync(path,'a',0o600);try{writeFileSync(fd,'closed\n');fsyncSync(fd);}finally{closeSync(fd);}const d=openSync(parent,'r');fsyncSync(d);closeSync(d);}
-function freeze(c,id){durableMark(closed(id),join(cfg.workersRoot,id));durableMark(taskClosed(c),cfg.controlRoot);}
+function freeze(c,id){
+ durableMark(taskClosed(c),cfg.controlRoot);
+ freezeAnchor(id);
+}
+function freezeAnchor(id){
+ const anchor=mountAnchor(cfg.workersRoot,id);
+ if(existsSync(anchor)){safeTree(anchor);durableMark(closed(id),anchor);}
+}
 async function prepare(c,b,resolvedImage){
  const root=mountAnchor(cfg.workersRoot,b.workerId);if(existsSync(root))throw reject('UNKNOWN: prepared anchor without confirmed container; manual reconciliation required',409);
  mkdirSync(root,{mode:0o755});
@@ -148,7 +155,7 @@ async function route(req,b){
    durableMark(taskClosed(c),cfg.controlRoot);
    let info;try{info=await docker.inspect(identity(c,cfg).name);}catch(e){if(e.dockerStatus!==404)throw e;}
    if(!info){audit('task.revoked.unallocated',{owner:identity(c,cfg).owner});return {running:false,neverAllocated:true,allocationFenced:true};}
-   const id=info.Config.Labels['cline.workerId'];verifyOwned(info,c,id,cfg);freeze(c,id);
+   const id=info.Config.Labels['cline.workerId'];verifyOwned(info,c,id,cfg);freezeAnchor(id);
    try{await docker.call('POST','/containers/'+info.Id+'/stop?t=8');}catch(e){if(e.dockerStatus!==304)throw e;}
    const final=await docker.inspect(info.Id);if(final.State.Running)throw reject('UNKNOWN: Worker stop not confirmed',503);
    audit('task.revoked.stopped',{workerId:id,containerId:info.Id});
@@ -171,7 +178,7 @@ async function route(req,b){
  if(req.method==='POST'&&['start','stop','kill'].includes(action)){
   exact(b,[]);return serial(async()=>{const info=await owned(c,id);assertAnchors(cfg.workersRoot,id);
    if(action==='start'){
-    if(existsSync(closed(id)))throw reject('Worker closed; late start rejected',409);
+    if(existsSync(taskClosed(c))||existsSync(closed(id)))throw reject('Worker closed; late start rejected',409);
     if(info.State.Running)return view(info,c,id);
     if(cfg.workerStorage||c.engineType==='OPENCODE')boundedWorkerStorage(cfg);
     if(info.State.StartedAt&&!info.State.StartedAt.startsWith('0001-'))throw reject('Worker restart is not an admitted capability',409);

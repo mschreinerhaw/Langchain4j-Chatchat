@@ -224,6 +224,7 @@ function refreshRevocation(r){
  const marker=join(cfg.stateRoot,'revocations',r.contract.sessionId+'.json');if(!existsSync(marker))return;
  const revoked=JSON.parse(readFileSync(marker,'utf8'));
  if(revoked.sessionId!==r.contract.sessionId||revoked.taskId!==r.contract.taskId)throw error('Recovery marker identity differs',409);
+ if(r.containerId&&revoked.stopProof?.containerId!==r.containerId)return;
  if(revoked.stopProof?.allocationFenced===true&&revoked.stopProof.running===false){r.revoked=true;r.workerState='STOPPED';r.taskState='CANCELLED';r.stopProof=revoked.stopProof;save(r);}
 }
 function workerRequest(r,path,method='GET',value,headers={}){return new Promise((resolve,reject)=>{
@@ -823,6 +824,7 @@ const server=http.createServer(async(req,res)=>{
   const parts=path.split('/').filter(Boolean);let r;
   if(parts[0]==='v1'&&parts[1]==='sessions'){if(parts[2]!==c.sessionId)throw error('Session not found',404);const observe=req.method==='GET'&&(parts.length===3||['status','operations',...(c.s3?['events','artifacts','receipts','executions','observations','partial-artifacts']:[])].includes(parts[3]));r=authorizeSession(c,records.get(parts[2]),observe||req.method==='POST'&&['cancel','revoke','reconcile',...(c.s3?['execution-content','partial-content']:[])].includes(parts[3]));}
   else if(parts[0]==='v1'&&parts[1]==='permissions')r=authorizeSession(c,records.get(c.sessionId));else throw error('Route not found',404);
+  if(r.contract.s3&&parts[3]==='status'&&req.method==='GET')refreshRevocation(r);
   if(r?.contract.s3&&parts.length===4&&
       (parts[3]==='partial-artifacts'&&req.method==='GET'||parts[3]==='partial-content'&&req.method==='POST')){
    const proof=r.stopProof;

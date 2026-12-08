@@ -21,7 +21,7 @@ for (const [workerImage, restoredImage] of [
  const template=join(root,'template');mkdirSync(template);
  const apiToken='private-executor', signingKey='s'.repeat(64);
  const dockerSocket=join(root,'docker.sock'), socketPath=join(root,'executor.sock'), workersRoot=join(root,'workers');
- let available=false, mountVisible=true, created=null;
+ let available=false, mountVisible=true, created=null, requestedName=null;
  const engine=http.createServer(async(req,res)=>{
   const path=req.url.replace(/^\/v1\.45/,'');
   function reply(code,value){res.writeHead(code,{'content-type':'application/json'});res.end(JSON.stringify(value));}
@@ -37,10 +37,12 @@ for (const [workerImage, restoredImage] of [
    assert.equal(spec.Image,restoredImage);
    assert(spec.HostConfig.Mounts.every(m=>m.BindOptions.CreateMountpoint===false));
    if(!mountVisible)return reply(400,{message:'invalid mount config for type "bind": bind source path does not exist'});
-   created={Id:'test-container',Config:{Labels:spec.Labels},HostConfig:spec.HostConfig,State:{Status:'created',Running:false}};
+   requestedName=new URL(path,'http://engine').searchParams.get('name');
+   created={Id:'test-container',Config:{Labels:spec.Labels},HostConfig:spec.HostConfig,State:{Status:'created',Running:false,ExitCode:0,FinishedAt:'2026-12-08T00:00:00Z'}};
    return reply(201,{Id:created.Id});
   }
-  if(path==='/containers/test-container/json')return reply(200,created);
+  if(path==='/containers/test-container/json'||requestedName&&path==='/containers/'+requestedName+'/json')return reply(200,created);
+  if(path==='/containers/test-container/stop?t=8')return reply(304,{});
   return reply(404,{message:'fixture container absent'});
  });
  engine.listen(dockerSocket);await once(engine,'listening');
@@ -73,4 +75,7 @@ for (const [workerImage, restoredImage] of [
  await assert.rejects(client.create(secondGrant,{...input,workerId:randomUUID()}),
   {status:503,executorCode:'WORKER_MOUNT_SOURCE_MISSING'});
  assert.deepEqual(await client.revoke(secondGrant),{running:false,neverAllocated:true,allocationFenced:true});
+ rmSync(join(workersRoot,input.workerId),{recursive:true});
+ assert.deepEqual(await client.revoke(grant),{containerId:'test-container',running:false,exitCode:0,
+  finishedAt:'2026-12-08T00:00:00Z',allocationFenced:true});
 });

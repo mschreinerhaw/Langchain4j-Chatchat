@@ -183,9 +183,17 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         identity.require(s,STOP);var c=tasks.contract(s,task);var prior=tasks.get(s,task);if(prior.status().terminal())return prior;
         var state=workspace.get(s,task);
         CodingTaskOutcome requested;
-        try{requested=evidence.atomic(c,()->{workspace.cancel(s,task,state.epoch());return tasks.cancel(s,task,reason);});}
+        try{requested=evidence.atomic(c,()->{
+            workspace.cancel(s,task,state.epoch());
+            var stopping=tasks.cancel(s,task,reason);
+            // A stopped task cannot persist a new binding or record a new start intent.
+            if(!stopping.status().terminal()&&tasks.privateState(s,task,BINDING)==null&&!tasks.hasStartedOperations(s,task))
+                return tasks.finishStoppedWithoutExecution(s,task,stopping.revision());
+            return stopping;
+        });}
         catch(IllegalStateException sealed){if(tasks.get(s,task).status().terminal())return tasks.get(s,task);throw sealed;}
         if(dispatch!=null)try{dispatch.cancel(s,task);}catch(RuntimeException unavailable){log.warn("Temporal cancellation delivery pending for {}",task);}
+        if(requested.status().terminal())return requested;
         if(c.taskId().startsWith("temporal-native-")){queueStop(s,task);return requested;}
         stopWakeups.add(key(s,task));schedule(c);return requested;
     }
@@ -1880,8 +1888,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 }
             }
         }
-        catch(NativeS3NodeClient.NodeException absent){
-            if(absent.status()!=404)throw absent;
+        catch(NativeS3NodeClient.NodeException unavailable){
+            if(!stopControlUnavailable(unavailable))throw unavailable;
             remote=recoveryStop(r,b,nodeId);
         }
         catch(NativeS3NodeClient.TransportException unavailable){
@@ -1896,7 +1904,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(remaining<=0)break;
             try{remote=client(r).stopStatus(b.path("grant").asText(),b.path("sessionId").asText(),Duration.ofNanos(remaining));}
             catch(NativeS3NodeClient.TransportException unknown){if(Thread.currentThread().isInterrupted())throw unknown;break;}
-            catch(NativeS3NodeClient.NodeException absent){if(absent.status()!=404)throw absent;break;}
+            catch(NativeS3NodeClient.NodeException unavailable){if(!stopControlUnavailable(unavailable))throw unavailable;break;}
         }
         if(!workerStopped(remote)||remote.path("stopProof").path("neverAllocated").asBoolean()
                 &&!remote.path("stopProof").path("allocationFenced").asBoolean())
@@ -1944,6 +1952,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 reason.startsWith("EVIDENCE_COMMIT_FAILED:")?CodingErrorCode.EVIDENCE_COMMIT_FAILED:CodingErrorCode.EXECUTION_FAILED,
             failureSummary.substring(0,Math.min(2048,failureSummary.length())),List.of("Native execution failed"),prior.inputSnapshotRef(),null,proof,null,null,null,ValidationStatus.NOT_RUN,prior.reproducibility(),prior.usage(),new ExecutionControl(null,null,true,false),null,null,Map.of());
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposal);
+    }
+    private static boolean stopControlUnavailable(NativeS3NodeClient.NodeException failure){
+        return Set.of(404,502,503,504).contains(failure.status());
     }
     private void archiveStoppedArtifacts(Run r,JsonNode binding,JsonNode remote,String proof){
         var stop=remote.path("stopProof");

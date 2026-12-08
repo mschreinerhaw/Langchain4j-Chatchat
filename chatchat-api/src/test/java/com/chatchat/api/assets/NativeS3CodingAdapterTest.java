@@ -774,6 +774,17 @@ class NativeS3CodingAdapterTest {
             assertThat(authorized(()->tasks.privateState(fixture.scope,"native-restart","native-s3:binding"))).isNotNull();
         }finally{releaseStatus.countDown();}
     }
+    @Test void unboundTaskCancelsSynchronouslyWithoutContactingExecutor()throws Exception{
+        String file=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes()).id();
+        var contract=authorized(()->capture.capture(fixture.scope,"native-undispatched",List.of(file),"Queued task","published-model",new CodingTaskContract.Budget("undispatched-budget",Instant.now().plusSeconds(90).truncatedTo(java.time.temporal.ChronoUnit.MILLIS),-1,-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024),Map.of("profile","artifact-integrity-v1"),List.of("RESULT")));
+        authorized(()->tasks.submit(contract));
+        var result=authorized(()->adapter.cancel(fixture.scope,contract.taskId(),"Owner stopped queued task"));
+        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.CANCELLED);
+        assertThat(result.executionControl().executorStopped()).isTrue();
+        assertThat(result.executionReceiptRef()).isNull();
+        assertThat(messageCalls).hasValue(0);
+        assertThat(created).isFalse();
+    }
     @Test void capacityRejectedTaskCancelsWithoutInventingAWorkerStopReceipt()throws Exception{
         rejectAllocation=true;
         String file=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes()).id();

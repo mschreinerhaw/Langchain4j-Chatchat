@@ -1889,7 +1889,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             }
         }
         catch(NativeS3NodeClient.NodeException unavailable){
-            if(!stopControlUnavailable(unavailable))throw unavailable;
+            if(!stopControlUnavailable(r,unavailable))throw unavailable;
             remote=recoveryStop(r,b,nodeId);
         }
         catch(NativeS3NodeClient.TransportException unavailable){
@@ -1904,7 +1904,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(remaining<=0)break;
             try{remote=client(r).stopStatus(b.path("grant").asText(),b.path("sessionId").asText(),Duration.ofNanos(remaining));}
             catch(NativeS3NodeClient.TransportException unknown){if(Thread.currentThread().isInterrupted())throw unknown;break;}
-            catch(NativeS3NodeClient.NodeException unavailable){if(!stopControlUnavailable(unavailable))throw unavailable;break;}
+            catch(NativeS3NodeClient.NodeException unavailable){if(!stopControlUnavailable(r,unavailable))throw unavailable;break;}
         }
         if(!workerStopped(remote)||remote.path("stopProof").path("neverAllocated").asBoolean()
                 &&!remote.path("stopProof").path("allocationFenced").asBoolean())
@@ -1953,8 +1953,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             failureSummary.substring(0,Math.min(2048,failureSummary.length())),List.of("Native execution failed"),prior.inputSnapshotRef(),null,proof,null,null,null,ValidationStatus.NOT_RUN,prior.reproducibility(),prior.usage(),new ExecutionControl(null,null,true,false),null,null,Map.of());
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposal);
     }
-    private static boolean stopControlUnavailable(NativeS3NodeClient.NodeException failure){
-        return Set.of(404,502,503,504).contains(failure.status());
+    private boolean stopControlUnavailable(Run r,NativeS3NodeClient.NodeException failure){
+        return Set.of(404,502,503,504).contains(failure.status())
+            || failure.status()==403&&outcome(r).executionControl().stopReason()==CodingErrorCode.CANCEL_REQUESTED;
     }
     private void archiveStoppedArtifacts(Run r,JsonNode binding,JsonNode remote,String proof){
         var stop=remote.path("stopProof");

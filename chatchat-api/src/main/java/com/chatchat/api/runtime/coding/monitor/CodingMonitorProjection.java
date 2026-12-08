@@ -110,7 +110,9 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             }
             existing.put(event.sequence(),encoded);
         }
-        String name=contract.objective().instruction().split("\n",2)[0];if(name.length()>256)name=name.substring(0,256);
+        Object original=contract.runtimeContext().get("nativeUserObjective");
+        String objective=original instanceof String text&&!text.isBlank()?text:contract.objective().instruction();
+        String name=AgentWorkbenchView.visibleText(objective).strip().split("\\R",2)[0];if(name.length()>256)name=name.substring(0,256);
         var summary=new LinkedHashMap<String,Object>();summary.put("taskId",contract.taskId());summary.put("runId",scope.runId());summary.put("name",name);
         summary.put("status",outcome.status());summary.put("createdAt",outcome.createdAt());summary.put("startedAt",outcome.startedAt());summary.put("updatedAt",outcome.updatedAt());summary.put("endedAt",outcome.endedAt());
         summary.put("canStop",!outcome.status().terminal());

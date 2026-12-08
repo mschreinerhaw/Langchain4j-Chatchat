@@ -14,7 +14,7 @@ const taskKey=row=>row.runId+'\0'+row.taskId;
 const newRequestId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
 const canStop=row=>!candidate&&!terminalStatuses.has(row.status);
 const stopPending=row=>row.stopPending===true||row.cancellationRequested===true||['CANCEL_REQUESTED','DEADLINE_EXCEEDED'].includes(row.lastError)||row.executionControl?.stopReason!=null;
-const reconciliationPending=row=>row.lastError==='EXECUTION_OUTCOME_UNKNOWN'||row.reasonCode==='EXECUTION_OUTCOME_UNKNOWN';
+const reconciliationPending=row=>row.lastError==='EXECUTION_OUTCOME_UNKNOWN'||row.reasonCode==='EXECUTION_OUTCOME_UNKNOWN'||row.currentAction===nativeStopUnknown;
 let visibleRows=[],stopBusy=false,checkingStops=false,listGeneration=0,stopBatch=null;const checkedTasks=new Map(),stopResults=new Map();
 let metricFilter='',detailGeneration=0;
 const dimensions=['model','runtime','skill'];
@@ -46,6 +46,12 @@ async function request(path,{body,raw=false}={}){
 async function authenticate(){const user=await request('/api/v1/enterprise/auth/me');$('account').textContent=user.displayName||user.username||'已登录';$('login').hidden=true;$('logout').hidden=false;await showList();}
 $('login-form').onsubmit=async event=>{event.preventDefault();notice('');const form=event.currentTarget;try{const user=await request('/api/v1/enterprise/auth/login',{body:{username:form.username.value,password:form.password.value}});form.password.value='';if(!user.token)throw Error('Java 服务未返回登录凭据');token=user.token;sessionStorage.setItem(storage,token);await authenticate();}catch(error){notice(error.message);}};
 $('logout').onclick=()=>signOut('已退出监控页面。');
+const internalTaskTitle=/^(?:Answer the supplied user objective as the configured assistant|Analyze the user's explicitly attached original files as the configured assistant|Analyze the user's objective using the delivered authorized local market snapshots)\./i;
+const nativeStopUnknown='Native transport outcome unknown; stop must be reconciled';
+const taskTitle=value=>value&& !internalTaskTitle.test(value)?value:'\u5bf9\u8bdd\u4efb\u52a1';
+const taskAction=row=>row.currentAction===nativeStopUnknown
+ ?(stopPending(row)?'\u505c\u6b62\u8bf7\u6c42\u5df2\u8bb0\u5f55\uff0c\u7b49\u5f85\u6267\u884c\u8282\u70b9\u786e\u8ba4':'\u6267\u884c\u4e2d\u65ad\uff0c\u7b49\u5f85\u8282\u70b9\u786e\u8ba4')
+ :row.currentAction;
 function badge(value,pending,reconciling,reason){
  if(!terminalStatuses.has(value)&&pending)return text('span','\u505c\u6b62\u5f85\u786e\u8ba4','badge STOPPING');
  if(value==='RUNNING'&&reconciling)return text('span','\u6267\u884c\u5f85\u5bf9\u8d26','badge STOPPING');
@@ -191,7 +197,7 @@ async function loadList(){
  const result=await request(root+'/tasks?'+params);if(selected||generation!==listGeneration||accountToken!==token)return;total=result.total;visibleRows=result.items;for(const key of checkedTasks.keys())if(!visibleRows.some(row=>taskKey(row)===key&&canStop(row)))checkedTasks.delete(key);$('rows').replaceChildren();
  for(const row of visibleRows)observeStop(row,row.status);
  renderStopBatch();
- for(const row of result.items){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',row.name,'link');link.onclick=()=>openTask(row.runId,row.taskId).catch(error=>notice(error.message));title.append(link,text('small',row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
+ for(const row of result.items){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',taskTitle(row.name),'link');link.title=link.textContent;link.onclick=()=>openTask(row.runId,row.taskId).catch(error=>notice(error.message));title.append(link,text('small',row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
   if(!candidate){
    const observed=row.observed||{};
    if(observed.models?.length)title.append(text('small',observed.models.join('、'),'row-metrics'));
@@ -201,7 +207,7 @@ async function loadList(){
   if(row.submitterUsername&&row.submitterUserId)submitter.title=row.submitterUserId;
   tr.append(submitter);
   const times=document.createElement('td');times.append(text('span',date(row.createdAt)),text('small','开始 '+date(row.startedAt)));tr.append(times);
-  const state=document.createElement('td');state.append(badge(row.modelRecoveryState||row.status,stopPending(row),reconciliationPending(row),row.lastError),text('small',row.currentAction));tr.append(state,text('td',row.lastError||'—'),text('td',number(row.modelRequests)),text('td',row.tokens==null&&row.confirmedTokenLowerBound>0?'Confirmed '+number(row.confirmedTokenLowerBound):number(row.tokens)),text('td',elapsed(row)));const controls=document.createElement('td');if(canStop(row)){const button=text('button',stopPending(row)?'\u91cd\u8bd5\u505c\u6b62':'\u505c\u6b62','danger stop-task');button.disabled=stopBusy;button.onclick=()=>stopTasks([row]);controls.append(button);}if(stopResults.has(taskKey(row)))controls.append(text('small',stopResults.get(taskKey(row))));tr.append(controls);$('rows').append(tr);}updateSelection();
+  const state=document.createElement('td');state.append(badge(row.modelRecoveryState||row.status,stopPending(row),reconciliationPending(row),row.lastError),text('small',taskAction(row)));tr.append(state,text('td',row.lastError||'—'),text('td',number(row.modelRequests)),text('td',row.tokens==null&&row.confirmedTokenLowerBound>0?'Confirmed '+number(row.confirmedTokenLowerBound):number(row.tokens)),text('td',elapsed(row)));const controls=document.createElement('td');if(canStop(row)){const button=text('button',stopPending(row)?'\u91cd\u8bd5\u505c\u6b62':'\u505c\u6b62','danger stop-task');button.disabled=stopBusy;button.onclick=()=>stopTasks([row]);controls.append(button);}if(stopResults.has(taskKey(row)))controls.append(text('small',stopResults.get(taskKey(row))));tr.append(controls);$('rows').append(tr);}updateSelection();
  $('empty').hidden=result.items.length>0;$('page').textContent=`第 ${page+1} 页 · 共 ${total} 个任务`;$('previous').disabled=page===0;$('next').disabled=(page+1)*20>=total;
  notice(result.projectionLagging?'监控查询投影正在补读；执行仍由原任务日志控制。':'');
 }
@@ -645,7 +651,7 @@ async function refreshPendingStops(){
 }
 async function stopTasks(rows){
  if(stopBusy||candidate||!rows.length)return;
- const names=rows.map(row=>(row.name||row.taskId).slice(0,80)+' ['+row.taskId.slice(-12)+']').join('\n');
+ const names=rows.map(row=>taskTitle(row.name||row.taskId).slice(0,80)+' ['+row.taskId.slice(-12)+']').join('\n');
  if(!window.confirm('停止所选 '+rows.length+' 个任务？将终止任务执行，保留历史记录及已有产物。\n\n'+names))return;
  const accountToken=token;stopBusy=true;updateSelection();let index=0;
  stopBatch=new Map(rows.map(row=>[taskKey(row),{...row,state:'submitting'}]));

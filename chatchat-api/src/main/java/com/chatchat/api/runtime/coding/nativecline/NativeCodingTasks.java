@@ -53,6 +53,9 @@ public final class NativeCodingTasks {
     public String resolveModel(String requestedModel) {
         return requestedModel == null || requestedModel.isBlank() ? settings.defaultModel() : requestedModel;
     }
+    public boolean usesOpenCode(String requestedModel) {
+        return settings.dynamicModels && settings.codingEngine(resolveModel(requestedModel)) == CodingEngineType.OPENCODE;
+    }
     public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,Map<String,Object> schema){
         return submit(scope,requestId,files,instruction,model,artifactTypes,schema,Map.of());
     }

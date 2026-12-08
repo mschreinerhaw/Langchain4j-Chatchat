@@ -526,8 +526,14 @@ public final class NativeAnalysisBridge {
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
             var types=directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
             String model=Objects.toString(context.metadata().get("modelName"),null);
+            boolean openCode = coding.usesOpenCode(model);
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
+            if (openCode) {
+                capabilitySnapshot.keySet().removeAll(Set.of("documentSearch", "internetSearch", "internetAvailability"));
+                instruction += "\nUse the authorized snapshots and document excerpts already frozen by Runtime. "
+                    + "Report any evidence gaps in the result.";
+            }
             capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_TASK_KIND,
                 com.chatchat.common.runtime.coding.CodingRuntimeContext.DATA_ANALYSIS);
             capabilitySnapshot.put("analysisMetadataPath", metadataPath);
@@ -538,7 +544,7 @@ public final class NativeAnalysisBridge {
             if (programBinding != null) capabilitySnapshot.put(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM, programBinding);
             if (types.contains("RESULT")) capabilitySnapshot.put("analysisSchemaInInventory",true);
             capabilitySnapshot.put("analysisReportLanguage",com.chatchat.api.runtime.coding.nativecline.NativeReportLanguage.resolve(context.query(),context.metadata(),context.runtimeAttributes()));
-            if (publishedTemplates != null && context.result() != null) {
+            if (!openCode && publishedTemplates != null && context.result() != null) {
                 Set<String> optionalIds = new LinkedHashSet<>();
                 for (var step : context.result().steps()) {
                     if (step.success() && step.metadata().get("publishedOptionalTemplateIds") instanceof List<?> ids)

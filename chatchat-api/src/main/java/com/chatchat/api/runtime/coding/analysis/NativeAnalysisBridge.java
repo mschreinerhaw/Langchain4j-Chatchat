@@ -2,6 +2,7 @@ package com.chatchat.api.runtime.coding.analysis;
 
 import com.chatchat.agents.orchestration.analysis.dataset.AnalysisEvidenceCoordinator.Dataset;
 import com.chatchat.agents.orchestration.analysis.governance.AnalysisCoverageCoordinator;
+import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime.StepExecution;
 import com.chatchat.agents.runtime.stage.AgentStageReview;
 import com.chatchat.agents.runtime.stage.StageQueryProjection;
 import com.chatchat.api.assets.UserAssetService;
@@ -12,6 +13,9 @@ import com.chatchat.api.runtime.coding.data.CodingFieldDefinitions;
 import com.chatchat.api.runtime.coding.data.NativePublishedTemplate;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
 import com.chatchat.common.kernel.KernelDataScope;
+import com.chatchat.common.mcp.service.McpResultKind;
+import com.chatchat.common.mcp.service.McpServiceResult;
+import com.chatchat.common.tool.ToolDataType;
 import com.chatchat.common.runtime.coding.CodingRuntimeContext;
 import com.chatchat.common.runtime.coding.VisualReportMode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -496,11 +500,27 @@ public final class NativeAnalysisBridge {
             } catch (IOException invalid) {
                 throw new IllegalStateException("Supply inventory cannot be frozen", invalid);
             }
+            String model=Objects.toString(context.metadata().get("modelName"),null);
+            boolean openCode = coding.usesOpenCode(model);
+            var successfulTools = context.result() == null ? List.<StepExecution>of()
+                : context.result().steps().stream().filter(step -> step.success() && step.toolExecution() != null).toList();
+            boolean documentAnswer = openCode && !directAnalysis && programBinding == null
+                && !successfulTools.isEmpty() && successfulTools.stream().allMatch(step -> {
+                    var execution = step.toolExecution();
+                    var output = execution.output();
+                    return ToolDataType.DOCUMENT_SEARCH.name().equalsIgnoreCase(ToolDataType.declared(execution.metadata()))
+                        || output != null && output.getMetadata() != null && McpResultKind.DOCUMENT.name().equalsIgnoreCase(
+                            String.valueOf(output.getMetadata().get(McpServiceResult.RESULT_KIND_KEY)));
+                });
             String instruction=objective;
             if(discovery.containsKey("workspaceSourcePath"))
                 instruction += "\nThe catalog lists owner-published source at analysisPrograms.workspaceSourcePath. "
                     +"Inspect it when useful and adapt a writable workspace copy if it fits the task.";
-            if (programBinding == null)
+            if (documentAnswer) {
+                instruction += "\nThe supplied snapshots are document excerpts. Read their text and answer the question "
+                    + "with a cited Markdown report. Do not count snippets as business observations or run profiling or SQL "
+                    + "solely to produce metrics. The requested deliverable is the report.";
+            } else if (programBinding == null)
                 instruction += "\nThe supplied data-supply manifest contains the authorized analysis program discovery receipt. "
                     + "Use python -I -m analysis_sdk --profile-all for one verified catalog profile. "
                     + "For a SELECT over supplied snapshots, run python -I -m analysis_sdk --query-request work/query.json "
@@ -525,8 +545,6 @@ public final class NativeAnalysisBridge {
             if(instruction.length()>16000){byte[] data=instruction.getBytes(java.nio.charset.StandardCharsets.UTF_8);var file=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.DATASET,snapshotTask,scope.runId(),"native-original-objective:"+UserAssetService.hash(data),"original-task-objective.txt","text/plain",data);files.add(file.id());instruction="Read original-task-objective.txt from the supplied files for the full original user objective.";}
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
             var types=directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
-            String model=Objects.toString(context.metadata().get("modelName"),null);
-            boolean openCode = coding.usesOpenCode(model);
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
             if (openCode) {

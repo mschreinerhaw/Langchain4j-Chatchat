@@ -18,6 +18,7 @@ const stopPending=row=>row.stopPending===true||row.cancellationRequested===true|
 const reconciliationPending=row=>row.lastError==='EXECUTION_OUTCOME_UNKNOWN'||row.reasonCode==='EXECUTION_OUTCOME_UNKNOWN'||row.currentAction===nativeStopUnknown;
 let visibleRows=[],stopBusy=false,checkingStops=false,listGeneration=0,stopBatch=null,visibleStatus='';
 const checkedTasks=new Map(),stopResults=new Map(),confirmedStops=new Map();
+const historicalEngines=new Map();
 let metricFilter='',detailGeneration=0;
 const dimensions=['model','runtime','skill'];
 if(candidate)$('stop-toolbar').hidden=true;
@@ -38,7 +39,7 @@ const duration=ms=>typeof ms==='number'&&Number.isFinite(ms)?ms>=60000?`${Math.f
 const latency=ms=>typeof ms==='number'&&ms>=0&&ms<1000?number(Math.round(ms))+' 毫秒':duration(ms);
 const elapsed=row=>{const start=Date.parse(row.startedAt||row.createdAt),end=row.endedAt?Date.parse(row.endedAt):Date.now();return Number.isFinite(start)&&Number.isFinite(end)?duration(Math.max(0,end-start)):'—';};
 const notice=message=>{$('notice').textContent=message||'';};
-function signOut(message){workbench?.reset();checkedTasks.clear();stopResults.clear();confirmedStops.clear();stopBatch=null;visibleRows=[];token='';sessionStorage.removeItem(storage);selected=null;stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
+function signOut(message){workbench?.reset();checkedTasks.clear();stopResults.clear();confirmedStops.clear();historicalEngines.clear();stopBatch=null;visibleRows=[];token='';sessionStorage.removeItem(storage);selected=null;stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
 async function request(path,{body,raw=false}={}){
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
  if(response.status===401){signOut('登录状态已失效，请重新认证。');throw Error('请重新登录');}
@@ -213,6 +214,7 @@ function renderListRows(){
  $('rows').replaceChildren();
  for(const row of rows)observeStop(row,row.status);
  renderStopBatch();
+ const unreadEngines=[];
  for(const row of rows){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',taskTitle(row.name),'link');link.title=link.textContent;link.onclick=()=>openTask(row.runId,row.taskId).catch(error=>notice(error.message));title.append(link,text('small',row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
   if(!candidate){
    const observed=row.observed||{};
@@ -221,13 +223,31 @@ function renderListRows(){
   }
   const submitter=text('td',row.submitterUsername||row.submitterUserId||'—');
   if(row.submitterUsername&&row.submitterUserId)submitter.title=row.submitterUserId;
-  tr.append(submitter,text('td',engineName(row.engineType),'engine-cell'));
+  const engine=text('td',!row.engineType&&!candidate?'读取中':engineName(row.engineType),'engine-cell');
+  if(!row.engineType&&!candidate)unreadEngines.push({row,engine});
+  tr.append(submitter,engine);
   const times=document.createElement('td');times.append(text('span',date(row.createdAt)),text('small','开始 '+date(row.startedAt)));tr.append(times);
   const state=document.createElement('td');state.append(badge(row.modelRecoveryState||row.status,stopPending(row),reconciliationPending(row),row.lastError));
   if(!row.failureSummary)state.append(text('small',taskAction(row)));
   const failure=text('td',row.failureSummary||row.lastError||'—');if(row.lastError)failure.title=row.lastError;
   tr.append(state,failure,text('td',number(row.modelRequests)),text('td',row.tokens==null&&row.confirmedTokenLowerBound>0?'Confirmed '+number(row.confirmedTokenLowerBound):number(row.tokens)),text('td',elapsed(row)));const controls=document.createElement('td');if(canStop(row)){const button=text('button',stopPending(row)?'\u91cd\u8bd5\u505c\u6b62':'\u505c\u6b62','danger stop-task');button.disabled=stopBusy;button.onclick=()=>stopTasks([row]);controls.append(button);}if(stopResults.has(taskKey(row)))controls.append(text('small',stopResults.get(taskKey(row))));tr.append(controls);$('rows').append(tr);}updateSelection();
  $('empty').hidden=rows.length>0;$('page').textContent=`第 ${page+1} 页 · 共 ${total} 个任务`;$('previous').disabled=page===0;$('next').disabled=(page+1)*20>=total;
+ if(unreadEngines.length)void readHistoricalEngines(unreadEngines);
+}
+async function readHistoricalEngines(entries){
+ const account=token,viewport=entries[0]?.engine;
+ for(let i=0;i<entries.length&&token===account&&!selected&&viewport?.isConnected;i+=4){
+  await Promise.allSettled(entries.slice(i,i+4).map(async({row,engine})=>{
+   const key=taskKey(row);
+   if(!historicalEngines.has(key)){
+    const lookup=request(root+'/tasks/'+encodeURIComponent(row.runId)+'/'+encodeURIComponent(row.taskId)).then(detail=>detail.engineType);
+    historicalEngines.set(key,lookup);
+    lookup.catch(()=>{if(historicalEngines.get(key)===lookup)historicalEngines.delete(key);});
+   }
+   const result=await historicalEngines.get(key).catch(()=>null);
+   if(token===account&&engine.isConnected)engine.textContent=engineName(result);
+  }));
+ }
 }
 function route(suffix=''){return root+'/tasks/'+encodeURIComponent(selected.runId)+'/'+encodeURIComponent(selected.taskId)+suffix;}
 const detailTabs=['process','model','diagnosis','workbench'];

@@ -47,6 +47,7 @@ const emptyForm = () => ({
   requestTimeoutSeconds: 300,
   maxTokens: -1,
   contextWindowTokens: null,
+  codingEngine: "CLINE",
   maxRetries: 3,
   apiKey: "",
   enabled: true,
@@ -298,7 +299,7 @@ export default {
       const form = this.form;
       this.saving = true;
       try {
-        await savePlatformModel({...form,contextWindowTokens:form.contextWindowTokens || null,codingReasoning,searchProviderId:form.searchProviderIds[0]||""});
+        await savePlatformModel({...form,codingEngine:form.type === "chat" ? form.codingEngine : null,contextWindowTokens:form.contextWindowTokens || null,codingReasoning,searchProviderId:form.searchProviderIds[0]||""});
         if (this.form === form) {
           form.apiKey = "";
           this.isNew = false;

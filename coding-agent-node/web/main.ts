@@ -141,6 +141,8 @@ function renderOverview(task: TaskDetail) {
 }
 function renderModels(task: TaskDetail) {
   const node = el('div'); node.append(el('p', 'section-title', '模型配置'), kv([
+    ['Coding Agent', [task.engineType ?? 'CLINE', task.engineVersion].filter(Boolean).join(' ')],
+    ['原生 Session ID', task.nativeSessionId ?? '未观测'],
     ['已选模型', task.configuredModel.selectedModel ?? '未声明'], ['配置协议', task.configuredModel.protocol ?? '未声明'],
   ]));
   const stats = el('div', 'mini-stats');
@@ -349,7 +351,9 @@ async function refresh() {
   inFlight = true;
   try {
     const query = new URLSearchParams({ limit: '20', offset: String(offset),
-      status: ($('status-filter') as HTMLSelectElement).value, q: ($('search') as HTMLInputElement).value });
+      status: ($('status-filter') as HTMLSelectElement).value,
+      engine: ($('engine-filter') as HTMLSelectElement).value,
+      model: ($('model-filter') as HTMLInputElement).value.trim(), q: ($('search') as HTMLInputElement).value });
     const [node, page] = await Promise.all([api<NodeSnapshot>('/v1/monitor/node'), api<TaskPage>(`/v1/monitor/tasks?${query}`)]);
     authenticated = true; $('login').hidden = true; $('console').hidden = false; connection(true);
     renderNode(node); renderList(page);
@@ -399,7 +403,8 @@ $('logout').addEventListener('click', logout);
 $('logout-mobile').addEventListener('click', logout);
 $('refresh').addEventListener('click', () => { void refresh(); });
 $('search').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { offset = 0; void refresh(); }, 250); });
-$('status-filter').addEventListener('change', () => { offset = 0; void refresh(); });
+for (const filter of ['status-filter', 'engine-filter', 'model-filter'])
+  $(filter).addEventListener('change', () => { offset = 0; void refresh(); });
 $('prev').addEventListener('click', () => { offset = Math.max(0, offset - 20); void refresh(); });
 $('next').addEventListener('click', () => { if (offset + 20 < total) offset += 20; void refresh(); });
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) button.addEventListener('click', () => {

@@ -3,7 +3,7 @@
 <body><header class="top"><div><strong>Coding 任务监控</strong><span class="muted">内部 · 任务管理 · <span id="account"></span></span></div><div><button id="logout" hidden>退出登录</button></div></header>
 <main><p id="notice" role="status" aria-live="polite"></p>
 <section id="login" class="login panel"><h1>登录内部账户</h1><p class="muted">使用 Runtime OS 账户查看授权范围内的任务。</p><form id="login-form"><label>用户名<input name="username" autocomplete="username" required></label><label>密码<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button></form></section>
-<section id="list" hidden><div class="heading"><div><h1>任务</h1><p class="muted">执行状态、当前动作和模型用量</p></div><button id="refresh">刷新</button></div>
+<section id="list" hidden><div class="heading"><div><h1>任务</h1><p class="muted">执行状态、当前动作和模型用量</p></div><div><button id="new-task" type="button" hidden>新建任务</button> <button id="refresh">刷新</button></div></div>
 <section id="task-metrics" class="panel" aria-label="关键运行指标">
 <div class="metric-controls"><label>指标时段<select id="metric-period"><option value="1">今日</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select></label>
 <label>模型<select id="metric-model"><option value="">全部</option></select></label>
@@ -68,5 +68,11 @@
 <label>新一轮问题<textarea name="instruction" rows="5" maxlength="24000" required></textarea></label>
 <label>本轮交付<select name="delivery"><option value="inherit">沿用上一轮</option><option value="TEXT">仅回复文本</option><option value="SOURCE">提交源码</option><option value="REPORT">提交报告</option></select></label>
 <button type="submit">发送</button><button id="close-follow-up" type="button">取消</button><p id="follow-up-status" role="status"></p></form></dialog>
+<dialog id="task-submit"><form id="task-submit-form"><h2>新建 Coding Agent 任务</h2>
+<label>模型<select name="model" required></select></label>
+<label>任务需求<textarea name="instruction" rows="6" maxlength="24000" required></textarea></label>
+<label>授权输入文件<select name="files" multiple size="4"></select><small>可选，最多选择 8 个个人资产。</small></label>
+<label>交付内容<select name="delivery"><option value="TEXT">文字结论</option><option value="SOURCE">Python 源码</option><option value="ANALYSIS">Python 源码、JSON、PNG</option></select></label>
+<button type="submit">提交</button> <button id="close-task-submit" type="button">取消</button><p id="task-submit-status" role="status"></p></form></dialog>
 <dialog id="preview"><div class="heading"><h2 id="preview-title"></h2><button id="close-preview">关闭</button></div><div id="preview-body"></div></dialog>
 </main><footer>数据源：Runtime OS 运行回执与资产登记</footer></body></html>

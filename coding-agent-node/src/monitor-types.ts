@@ -40,6 +40,7 @@ export interface TaskSummary {
   id: string; taskId: string; runId: string; tenantId: string; userId: string; fencingToken: number;
   status: TaskState; stage: string; objective: string; createdAt: string; updatedAt: string;
   finishedAt: string | null; deadlineAt: string | null; elapsedMs: number;
+  engineType?: string; engineVersion?: string; nativeSessionId?: string;
   recoveryMode: string; reconciliationRequired: boolean; error: string | null;
   eventCount: number; retainedEvents: number; codeCount: number; modelCalls: number;
   inputTokens: number; outputTokens: number; usageKnownCalls: number;

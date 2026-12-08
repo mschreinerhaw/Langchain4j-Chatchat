@@ -19,6 +19,7 @@ import {commandEvidence,executionRecords,executionContent} from './command-evide
 import {nativeRecoveryTaskId,relocateCodingHistory} from './native-coding-recovery.mjs';
 import {discoverCodingDelivery} from './coding-delivery.mjs';
 import {evidenceServerName,evidenceToolName,startEvidenceMcp} from './analysis-evidence-mcp.mjs';
+import {openCodeWorker} from './opencode-worker.mjs';
 
 const config=JSON.parse(readFileSync(process.env.CLINE_SERVER_CONFIG,'utf8'));
 if(config.coreUid!==undefined&&(!Number.isSafeInteger(config.coreUid)||config.coreUid<1000||config.coreGid!==config.coreUid||process.getuid?.()!==0))throw Error('Explicit non-root Core identity requires a trusted Host supervisor');
@@ -124,6 +125,13 @@ function nativeEvent(s,event){
 async function startWorker(s){
  initializeWorkspace(s.workspace,{uid:config.coreUid,gid:config.coreGid});
  verifyWorkspaceAccess(s.workspace,{uid:config.coreUid,gid:config.coreGid});
+ if(config.engineType==='OPENCODE'){
+  s.openCode=await openCodeWorker(config,s);
+  if(s.status!=='starting'){await s.openCode.close();return;}
+  s.nativeSessionId=s.openCode.id;s.workerReady=true;status(s,'idle');
+  emit(s,'worker.ready',{native:s.openCode.version,engineType:'OPENCODE',runtimeImage:config.runtimeImage});
+  return;
+ }
  if(s.recoveredCompletion){
   s.nativeSessionId=s.resumeNativeTaskId;s.taskId=s.recoveredCompletion.taskId;
   status(s,'turn_completed');
@@ -250,6 +258,20 @@ async function startWorker(s){
   hostCapabilities:{workspace:true,editorUI:false,diagnostics:false,backgroundShell:true}});
  emit(s,'context.configured',{model:config.model,contextWindow:config.modelOptions?.contextWindow??null,maxOutputTokens:config.modelOptions?.maxOutputTokens??null});
 }
+function recordOpenCodePython(s, invocation, output){
+ const file=invocation.path;
+ if(typeof file!=='string'||file.length>512||!file.endsWith('.py')||typeof output!=='string')return;
+ let result;
+ try{result=JSON.parse(output);}catch{return;}
+ if(!result||typeof result.stdout!=='string'||typeof result.stderr!=='string'
+    ||(!Number.isInteger(result.exitCode)&&!(result.exitCode===null&&/^SIG[A-Z0-9]+$/.test(result.signal))))return;
+ const recordId=randomUUID(), emitCommand=(type,payload)=>emit(s,type,payload);
+ commandEvidence(s,{type:'started',recordId,source:'OPENCODE_PYTHON_TOOL_RECEIPT',cwd:s.workspace,
+  startedAt:new Date(invocation.startedAt).toISOString(),command:{executable:'/usr/local/bin/python3',args:['-I','-B',file]}},emitCommand);
+ for(const stream of ['stdout','stderr'])commandEvidence(s,{type:'data',recordId,stream,data:Buffer.from(result[stream])},emitCommand);
+ commandEvidence(s,{type:'completed',recordId,exitCode:result.exitCode,signal:result.signal??null,
+  finishedAt:new Date().toISOString(),durationMs:Date.now()-invocation.startedAt},emitCommand);
+}
 function runPublishedAnalysis(s){
  const program=config.publishedAnalysisProgram;
  const executable='/usr/local/bin/python3';
@@ -305,6 +327,7 @@ async function cancel(s,{seal=false,hostShutdown=false}={}){
  const frameworkProcesses=s.frameworkPid?descendants(s.frameworkPid):[];
  for(const p of permissions.values())if(p.sessionId===s.id&&p.state==='pending'){clearTimeout(p.timer);p.state='cancelled';emit(s,'permission.resolved',{id:p.id,decision:'deny',reason:'cancelled'});}
  let pids=[...frameworkProcesses,...(s.worker?.pid?descendants(s.worker.pid):[])];
+ if(s.openCode)await s.openCode.close();
  if(s.taskClient&&!seal&&!completedTurn)
   await Promise.race([rpc(s.taskClient,'cancelTask',{}).catch(e=>emit(s,'cancel.native_error',{message:e.message})),sleep(3000)]);
  if(s.worker?.pid){pids=[...new Set([...pids,...descendants(s.worker.pid)])];try{process.kill(-s.worker.pid,'SIGTERM');}catch{}}
@@ -346,10 +369,16 @@ const server=http.createServer(async(req,res)=>{
    if([...sessions.values()].some(s=>(s.worker?.exitCode===null&&s.status!=='cancelled')||['starting','running','awaiting_permission'].includes(s.status)))return send(res,409,{code:'POC_SINGLE_WORKER_LIMIT',message:'Cancel existing worker before allocating another; multi-tenant isolation is not claimed'});
    const id=randomUUID(),dir=join(config.stateDir,id);mkdirSync(dir,{recursive:true,mode:0o700});
    if(b.resumeNativeTaskId){
+    if(config.engineType==='OPENCODE'){
+     if(restored||!/^ses_[A-Za-z0-9_-]{1,128}$/.test(b.resumeNativeTaskId))
+      return send(res,409,{code:'OPENCODE_RECOVERY_SESSION_INVALID'});
+     renameSync(recovery,join(dir,'opencode'));
+    }else{
     const cline=join(dir,'cline');mkdirSync(cline,{mode:0o700});
     const data=join(cline,'data');
     renameSync(recovery,data);
     if(!restored)await relocateCodingHistory(data,b.priorHostSessionId,b.resumeNativeTaskId);
+    }
    }
    if(config.analysisMetadataPath&&Array.isArray(b.disclosedSkillFiles)&&b.disclosedSkillFiles.length)
     writeFileSync(join(dir,'disclosed-skills.json'),JSON.stringify(b.disclosedSkillFiles),{flag:'wx',mode:0o444});
@@ -364,7 +393,11 @@ const server=http.createServer(async(req,res)=>{
   if(parts[0]!=='v1'||parts[1]!=='sessions')return send(res,404,{code:'NOT_FOUND'});
   const s=sessions.get(parts[2]);if(!s)return send(res,404,{code:'NOT_FOUND'});
   if(s.persistenceFailed&&parts[3]!=='cancel')return send(res,503,{code:'SESSION_PERSISTENCE_FAILED'});
-  if(method==='GET'&&(parts.length===3||parts[3]==='status'))return send(res,200,{sessionId:s.id,status:s.status,messageReceipts:true,turnFencing:true,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,lastEventId:s.journal.lastEventId,publishedAnalysisReceipt:s.publishedAnalysisReceipt,codingDelivery:!!config.codingDeliveryTypes,pendingPermissions:[...permissions.values()].filter(p=>p.sessionId===s.id&&p.state==='pending').map(({timer,...p})=>redact(p))});
+  if(method==='GET'&&(parts.length===3||parts[3]==='status')){
+   const engine=s.openCode?{engineType:'OPENCODE',engineVersion:s.openCode.version}:
+    s.taskClient?{engineType:'CLINE',engineVersion:'4.1.28'}:{};
+   return send(res,200,{sessionId:s.id,status:s.status,messageReceipts:true,turnFencing:true,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,lastEventId:s.journal.lastEventId,publishedAnalysisReceipt:s.publishedAnalysisReceipt,codingDelivery:!!config.codingDeliveryTypes,...engine,pendingPermissions:[...permissions.values()].filter(p=>p.sessionId===s.id&&p.state==='pending').map(({timer,...p})=>redact(p))});
+  }
   if(method==='GET'&&parts[3]==='message-receipt'){
    const key=req.headers['idempotency-key'];
    if(typeof key!=='string'||!key||key.length>128)return send(res,400,{code:'IDEMPOTENCY_KEY_REQUIRED'});
@@ -469,6 +502,38 @@ const server=http.createServer(async(req,res)=>{
    if(config.publishedAnalysisProgram&&s.status!=='idle')return send(res,409,{code:'PUBLISHED_PROGRAM_ALREADY_EXECUTED'});
    if(s.delivery){emit(s,'delivery.revision.started',{previousDeliveryVersion:s.delivery.deliveryVersion});s.delivery=null;}
    s.taskId=randomUUID();const response={taskId:s.taskId,status:'accepted'};Object.defineProperty(s.commands,key,{value:{hash:digest(b),response},enumerable:true});status(s,'running');emit(s,'task.accepted',{messageId:key});send(res,202,response);
+   if(s.openCode){
+    const tool = config.toolPermissions.includes('python_execute')
+      ? '\nTo execute Python use the local runtime_python execute tool with a workspace-relative .py file. Put analysis outputs under output/result and output/chart upon request.'
+      : '';
+    const toolNames=new Map();
+    s.openCode.turn(key,b.text+tool,event=>{
+     if(s.status!=='running')return;
+     if(event.type==='session.text.ended'&&typeof event.data.text==='string')
+      emit(s,'native.event',{type:'agent_event',event:{type:'content_end',contentType:'text',text:event.data.text.slice(0,8192)}});
+     if(event.type==='session.tool.input.started'&&typeof event.data.name==='string'&&toolNames.size<1024)
+      toolNames.set(event.data.id,{name:event.data.name});
+     const invocation=toolNames.get(event.data.id),toolName=invocation?.name;
+     if(toolName&&event.type==='session.tool.called'){
+      if(toolName==='runtime_python_execute'){
+       invocation.path=event.data.input?.path;invocation.startedAt=Date.now();
+      }
+      emit(s,'tool.started',{toolName,toolCallId:event.data.id,input:event.data.input});
+     }
+     if(toolName&&['session.tool.success','session.tool.failed'].includes(event.type)){
+      const output=event.data.content?.filter(item=>item.type==='text').map(item=>item.text).join('\n');
+      emit(s,event.type==='session.tool.success'?'tool.completed':'tool.failed',{toolName,toolCallId:event.data.id,output:output?.slice(0,16384)});
+      if(invocation.startedAt&&output?.length<=256*1024)recordOpenCodePython(s,invocation,output);
+      toolNames.delete(event.data.id);
+     }
+     if(event.type==='session.skill.activated')
+      emit(s,'skills.loaded',{name:event.data.name});
+    }).then(text=>{
+     if(s.status!=='running')return;
+     status(s,'turn_completed');emit(s,'turn.completed',{reason:'completed',text,deliveryValidated:false});
+    }).catch(error=>failure(s,error));
+    return;
+   }
    if(config.publishedAnalysisProgram){runPublishedAnalysis(s);return;}
    const isNew=!s.nativeSessionId;
    const contextPaths=s.analysisContextPaths;

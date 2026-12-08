@@ -122,6 +122,10 @@
         </div>
         <p class="model-description">{{ model.description || "暂无能力与适用范围描述" }}</p>
         <dl class="model-details">
+          <div v-if="model.type === 'chat'">
+            <dt>Coding Agent 执行引擎</dt>
+            <dd>{{ model.codingEngine === "OPENCODE" ? "OpenCode" : "Cline" }}</dd>
+          </div>
           <div
             ><dt>服务端模型</dt
             ><dd :title="model.providerModel || model.name">{{
@@ -219,6 +223,13 @@
         <div class="model-form-section">
           <h3>基础信息</h3>
           <div class="model-form-grid">
+            <label v-if="form.type === 'chat'" class="feature-form-field">
+              <span>Coding Agent 执行引擎</span>
+              <select v-model="form.codingEngine">
+                <option value="CLINE">Cline</option>
+                <option value="OPENCODE">OpenCode</option>
+              </select>
+            </label>
             <label class="feature-form-field"
               ><span>类型</span
               ><select v-model="form.type" :disabled="!isNew || saving"

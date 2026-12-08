@@ -1,6 +1,6 @@
 import {createHash,createHmac} from 'node:crypto';
-import {lstatSync,realpathSync} from 'node:fs';
-import {join,resolve,sep,posix} from 'node:path';
+import {lstatSync,realpathSync,statfsSync,statSync} from 'node:fs';
+import {dirname,join,resolve,sep,posix} from 'node:path';
 import {verifyContract,contractHash,studioMcpPermission,publishedTemplatePermission} from './task-contract.mjs';
 import {workerBind,workerContainerSpec} from './docker-engine.mjs';
 
@@ -12,12 +12,30 @@ export function workerRuntime(cfg){
  throw reject('Unknown fixed Worker runtime profile');
 }
 export function exact(value,keys){if(!value||Array.isArray(value)||typeof value!=='object'||Object.keys(value).some(k=>!keys.includes(k)))throw reject('Unexpected request fields');}
+export function boundedWorkerStorage(cfg) {
+ const policy=cfg.workerStorage;
+ if(!policy||cfg.maxWorkers!==1||cfg.hostWorkersRoot!==cfg.workersRoot||typeof policy.mountPath!=='string'
+    ||!Number.isSafeInteger(policy.maxBytes)||policy.maxBytes<=0)
+  throw reject('A dedicated bounded filesystem and single Worker capacity are required',503);
+ try{
+  const mount=realpathSync(policy.mountPath),workers=realpathSync(cfg.workersRoot);
+  if(mount!==resolve(policy.mountPath)||workers!==resolve(cfg.workersRoot)
+     ||!(workers===mount||workers.startsWith(mount+sep))
+     ||statSync(mount).dev===statSync(dirname(mount)).dev
+     ||statSync(workers).dev!==statSync(mount).dev)throw Error('Worker root is not on the dedicated filesystem');
+  const filesystem=statfsSync(workers,{bigint:true}),capacity=filesystem.bsize*filesystem.blocks;
+  if(capacity<=0n||capacity>BigInt(policy.maxBytes))throw Error('Worker backing filesystem exceeds the hard limit');
+  return {bytes:Number(capacity),accountsFor:'WORKER_BACKING_FILESYSTEM'};
+ }catch{throw reject('Dedicated bounded Worker filesystem is unavailable',503);}
+}
 export function taskGrant(token,cfg,allowExpired=false,reconciliationOnly=false){
  const c=verifyContract(token,cfg.signingKey,Date.now(),{allowExpired});const t=Object.hasOwn(cfg.tenants,c.tenantId)?cfg.tenants[c.tenantId]:null;
  // Only the authenticated revoke capability uses this path. A retired user,
  // model or tool must not prevent stopping an already owned process. Exact
  // Executor/container ownership is still verified before any Docker action.
  if(reconciliationOnly)return c;
+ if(c.engineType==='OPENCODE'&&!/^sha256:[a-f0-9]{64}$/.test(cfg.openCodeWorkerImage??''))
+  throw reject('The OpenCode Worker profile is unavailable on this Executor',503);
  if(c.version===2&&(!workerRuntime(cfg).python||cfg.enableNativeSilo!==true))throw reject('Native Silo profile is not enabled on this Executor');
  if(!t||!(t.users.includes(c.userId)||c.version===2&&t.dynamicUsers===true)||!Object.hasOwn(t.workspaces,c.workspaceRef)||!(c.runtimeModel?cfg.dynamicModels===true&&t.dynamicModels===true:t.models.includes(c.modelProfile))||!c.toolPermissions.every(x=>t.tools.includes(x)||studioMcpPermission(c,t,x)||publishedTemplatePermission(c,t,x))||!c.dataPermissions.every(x=>t.datasets.includes(x)))throw reject('Executor task policy denied');
  return c;
@@ -39,7 +57,9 @@ export function mountAnchor(root,id){if(!uuid.test(id))throw reject('Invalid Wor
 export function assertAnchors(root,id){const anchor=mountAnchor(root,id);safeTree(anchor);for(const name of ['workspace','state','bridge','config.json'])safeTree(join(anchor,name));if(realpathSync(anchor)!==anchor||!anchor.startsWith(realpathSync(root)+sep))throw reject('Mount anchor outside Executor root');}
 export function buildSpec(c,body,cfg){
  validateCreate(body);const i=identity(c,cfg);const ownership=createHmac('sha256',cfg.ownershipKey).update(i.owner+'\0'+body.workerId).digest('hex');
- const spec=workerContainerSpec({image:cfg.workerImage,root:posix.join(cfg.hostWorkersRoot,body.workerId),workerId:body.workerId,sessionId:c.sessionId,tenantId:c.tenantId,memoryBytes:cfg.resources.memoryBytes,cpuSet:cfg.resources.cpuSet});
+ const image=c.engineType==='OPENCODE'?cfg.openCodeWorkerImage:cfg.workerImage;
+ if(!image)throw reject('Pinned Worker image is required',503);
+ const spec=workerContainerSpec({image,root:posix.join(cfg.hostWorkersRoot,body.workerId),workerId:body.workerId,sessionId:c.sessionId,tenantId:c.tenantId,memoryBytes:cfg.resources.memoryBytes,cpuSet:cfg.resources.cpuSet});
  const runtime=workerRuntime(cfg);
  if(runtime.python){
   // The trusted Host owns evidence/configuration; the official Core and every

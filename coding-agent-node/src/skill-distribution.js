@@ -56,3 +56,36 @@ export function imageSkillBytes(pkg, path = 'SKILL.md') {
   return bytes;
 }
 export const bundledSkillFiles = () => taskSkillPackages().map(p => ({ ...p.card, filePath: p.filePath }));
+
+/** Format legacy methodology bodies once for both native skill loaders. */
+export async function resolveSkillPackage(pkg, fetchAuthorized) {
+  let source, resources;
+  const sourceHashes = new Map();
+  let nativeOriginal = pkg.builtin;
+  if (pkg.builtin) {
+    source = imageSkillBytes(pkg);
+    resources = pkg.resources;
+  } else {
+    const asset = await fetchAuthorized(pkg, '');
+    if (sha256(asset.instructions) !== asset.contentSha256) throw new TypeError('Skill source hash mismatch');
+    sourceHashes.set('SKILL.md', asset.contentSha256);
+    nativeOriginal = asset.nativeOriginal === true;
+    source = Buffer.from(asset.instructions);
+    resources = asset.resources ?? [];
+  }
+  const name = nativeOriginal ? pkg.card.name : 'method-' + sha256(pkg.card.id).slice(0, 16);
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw new TypeError('Invalid authorized Agent Skill name');
+  const skill = nativeOriginal ? source : Buffer.concat([Buffer.from('---\nname: ' + name
+    + '\ndescription: ' + JSON.stringify(pkg.card.description || pkg.card.name || name)
+    + '\nmetadata:\n  version: ' + JSON.stringify(pkg.card.version) + '\n---\n'), source]);
+  return { name, skill, resources, sourceHashes };
+}
+
+export async function readSkillResource(pkg, resource, fetchAuthorized) {
+  if (pkg.builtin) return imageSkillBytes(pkg, resource.path);
+  const result = await fetchAuthorized(pkg, safeResourcePath(resource.path));
+  const bytes = Buffer.from(result.content, result.encoding === 'base64' ? 'base64' : 'utf8');
+  if (sha256(bytes) !== resource.sha256 || bytes.length > 2 * 1024 * 1024)
+    throw new TypeError('Skill resource integrity mismatch');
+  return bytes;
+}

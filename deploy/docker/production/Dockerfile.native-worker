@@ -22,6 +22,7 @@ RUN rm -rf /opt/runtime-os/cline/runtime /opt/runtime-os/coding-node/service/src
     /opt/runtime-os/coding-node/coding-agent-node/src /opt/runtime-os/coding-node/coding-agent-node/skills
 COPY --from=native /usr/local/bin/node /usr/local/bin/node
 COPY --from=native /opt/cline/runtime/ /opt/runtime-os/cline/runtime/
+COPY deploy/docker/production/licenses/Cline-LICENSE /opt/runtime-os/licenses/Cline-LICENSE
 COPY cline-agent-server/src/ /opt/runtime-os/coding-node/service/src/
 COPY cline-agent-server/scripts/ /opt/runtime-os/coding-node/service/scripts/
 COPY cline-agent-server/docker/verify-native-modules.mjs /opt/runtime-os/coding-node/service/docker/verify-native-modules.mjs

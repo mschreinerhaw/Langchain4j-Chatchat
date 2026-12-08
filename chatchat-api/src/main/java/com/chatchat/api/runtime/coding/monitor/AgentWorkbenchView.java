@@ -11,7 +11,8 @@ import java.util.Set;
 public final class AgentWorkbenchView {
     private static final int LIMIT = 8192;
     private static final Set<String> LOCAL_TOOLS = Set.of(
-        "read_files", "list_files", "search_files", "search_codebase", "editor", "apply_patch", "execute_command", "run_commands");
+        "read_files", "list_files", "search_files", "search_codebase", "editor", "apply_patch", "execute_command", "run_commands",
+        "runtime_python_execute", "read", "edit", "glob", "grep");
     private AgentWorkbenchView() {}
 
     public static boolean publicText(JsonNode event) {
@@ -63,7 +64,7 @@ public final class AgentWorkbenchView {
                 if (!paths.isEmpty()) body.put("paths", paths.stream().distinct().limit(40).toList());
                 copyText(body, "error", payload.path("error"));
                 var output = payload.path("output");
-                if (output.isTextual() && !"read_files".equals(tool)) copyText(body, "result", output);
+                if (output.isTextual() && !Set.of("read_files", "read").contains(tool)) copyText(body, "result", output);
                 if (output.isArray() && Set.of("editor", "apply_patch").contains(tool))
                     for (var item : output) {
                         if ("text".equals(item.path("type").asText())) {

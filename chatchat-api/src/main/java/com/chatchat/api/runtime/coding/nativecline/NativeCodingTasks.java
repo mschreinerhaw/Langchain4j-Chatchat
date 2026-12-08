@@ -242,10 +242,15 @@ public final class NativeCodingTasks {
     }
     public Map<String,Object> delivery(KernelDataScope scope,String task){return receipt(scope,task,adapter.get(scope,task));}
     public UserAssetService.File deliveryAsset(KernelDataScope scope,String task,String assetId){
-        if(adapter.get(scope,task).status()!=CodingTaskOutcome.Status.COMPLETED)
+        var status=adapter.get(scope,task).status();
+        var partial=tasks.privateState(scope,task,NativeS3CodingAdapter.PARTIAL_DELIVERY);
+        boolean stoppedFile=status.terminal()&&partial!=null&&java.util.stream.StreamSupport
+            .stream(partial.path("assetIds").spliterator(),false).anyMatch(id->assetId.equals(id.asText()));
+        if(status!=CodingTaskOutcome.Status.COMPLETED&&!stoppedFile)
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,"Task delivery is not complete");
         var file=assets.get(UserAssetService.Owner.of(scope),assetId);
-        if(!task.equals(file.taskId())||!scope.runId().equals(file.runId())||!sealedArtifact(file))
+        if(!task.equals(file.taskId())||!scope.runId().equals(file.runId())
+                ||!(sealedArtifact(file)||stoppedFile&&file.sourceRef()!=null&&file.sourceRef().startsWith("coding-node-partial:")))
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"Artifact is outside this task delivery");
         if(file.hasHtmlContent()&&!downloadableNativeHtml(tasks.contract(scope,task),file))
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
@@ -275,7 +280,8 @@ public final class NativeCodingTasks {
             &&!context.containsKey(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE)
             &&!context.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE)
             &&!ReportPresentation.composable(context)
-            &&Set.of("read_files","search_codebase","editor","apply_patch","skills","run_commands")
+            &&Set.of("read_files","search_codebase","editor","apply_patch","skills",
+                CodingEngineType.fromContext(context)==CodingEngineType.OPENCODE?"python_execute":"run_commands")
                 .containsAll(task.authorization().allowedTools());
     }
 
@@ -373,6 +379,9 @@ public final class NativeCodingTasks {
                     && rows.get(0) instanceof Map<?,?> row && row.get("text") instanceof String answer)
                 result.put("answer",answer);
         }
+        var partial=tasks.privateState(scope,task,NativeS3CodingAdapter.PARTIAL_DELIVERY);
+        if(partial!=null&&!"NOT_ARCHIVED".equals(partial.path("status").asText()))
+            result.put("formalArtifactDeliveryStatus",partial.path("status").asText());
         if(outcome.status()==CodingTaskOutcome.Status.COMPLETED&&visualReports!=null){
             var rows=result.get("results") instanceof List<?> values?values:List.of();
             try{

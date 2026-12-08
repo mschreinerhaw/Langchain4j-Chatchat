@@ -1,6 +1,7 @@
 import {chown,lstat,mkdir,readdir,rename,rm,writeFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {snapshotArtifact} from './node-validation.mjs';
 import {isLocalAnalysisContinuationSource,isNativeCoding} from './task-contract.mjs';
 
@@ -41,12 +42,15 @@ export function verifyCodingRecoveryBinding(previous,current){
     ||previous.stopProof.running!==false||previous.stopProof.containerId!==previous.containerId
     ||!previous.containerId||!uuid.test(previous.workerId)||!uuid.test(current.workerId)
     ||previous.workerId===current.workerId||!uuid.test(previous.nativeSessionId)
+    ||(prior.engineType??'CLINE')!==(next.engineType??'CLINE')
+    ||next.engineType==='OPENCODE'&&(!previous.modelRouteSha256||previous.modelRouteSha256!==current.modelRouteSha256
+       ||!continuation&&previous.workerTerminationReason!=='worker-lost')
     ||(continuation?next.continueCodingSession:next.resumeCodingSession)!==prior.sessionId
     ||!['tenantId','userId','workspaceRef','modelProfile','networkPolicy'].every(key=>prior[key]===next[key])
     ||prior.deliveryBinding.runId!==next.deliveryBinding.runId
     ||(continuation?prior.taskId===next.taskId||prior.continuationInputSha256!==next.continuationInputSha256
        ||!/^([a-f0-9]{64})$/.test(next.continuationInputSha256??'')
-       ||JSON.stringify(prior.runtimeModel??null)!==JSON.stringify(next.runtimeModel??null)
+       ||!isDeepStrictEqual(prior.runtimeModel??null,next.runtimeModel??null)
        ||prior.nodeArtifactContract||prior.runtimeTools?.length||prior.dataPermissions?.length
        :prior.taskId!==next.taskId||prior.expiresAt!==next.expiresAt
        ||prior.deliveryBinding.inputSnapshotVersion!==next.deliveryBinding.inputSnapshotVersion
@@ -93,11 +97,13 @@ export async function stageCodingRecovery(workerRoot,previous,current,uid){
    const event=JSON.parse(lines[i]);
    if(event.eventType==='turn.completed'&&event.sessionId===state.id&&event.taskId===state.taskId&&event.epoch===state.epoch)completion=event;
   }
-  if(!completion||completion.payload?.reason!=='completed')throw fail('Missing original Cline completion receipt');
+  if(!completion||completion.payload?.reason!=='completed')throw fail('Missing original Native completion receipt');
   completedTurn={taskId:state.taskId,sessionId:state.id,epoch:state.epoch,eventId:completion.eventId,
    sha256:digest(Buffer.from(JSON.stringify(completion)))};
  }
  const nativeTaskId=state.nativeSessionId;
+ const openCode=current.contract.engineType==='OPENCODE';
+ if(openCode&&!/^ses_[A-Za-z0-9_-]{1,128}$/.test(nativeTaskId))throw fail('Invalid OpenCode native Session identity');
  const staging=join(destination,'coding-recovery');
  await mkdir(staging,{mode:0o700});
  let bytes=0,entries=0,files=0;
@@ -132,6 +138,20 @@ export async function stageCodingRecovery(workerRoot,previous,current,uid){
  try{
   if(!(await lstat(join(source,'workspace'))).isDirectory())throw fail('Invalid recovery workspace');
   await workspaceTree('');
+  if(openCode){
+   const profile=join(oldState,'opencode');
+   for(const path of ['', 'data', 'data/opencode']){
+    if(!(await lstat(join(profile,path))).isDirectory())throw fail('Invalid OpenCode recovery profile');
+    const target=join(history,path);await mkdir(target,{mode:0o700});await chown(target,uid,uid);
+   }
+   await copy(profile,'data/opencode/opencode.db',history,0o600);
+   const wal='data/opencode/opencode.db-wal';
+   const walInfo=await lstat(join(profile,wal)).catch(error=>{if(error.code!=='ENOENT')throw error;});
+   if(walInfo){
+    if(!walInfo.isFile()||walInfo.nlink!==1)throw fail('Invalid OpenCode recovery journal');
+    await copy(profile,wal,history,0o600);
+   }
+  }else{
   await mkdir(join(history,'db'),{recursive:true,mode:0o700});
   await mkdir(join(history,'sessions',nativeTaskId),{recursive:true,mode:0o700});
   const core=join(oldState,'cline/data');
@@ -147,6 +167,7 @@ export async function stageCodingRecovery(workerRoot,previous,current,uid){
    catch(error){if(error.code!=='ENOENT')throw error;continue;}
    if(!stat.isFile()||stat.nlink!==1)throw fail('Unsupported optional Native history entry');
    await copy(core,path,history,0o600);
+  }
   }
   const newWorkspace=join(destination,'workspace');
   for(const name of await readdir(newWorkspace))if(name!=='input')await rm(join(newWorkspace,name),{recursive:true,force:true});

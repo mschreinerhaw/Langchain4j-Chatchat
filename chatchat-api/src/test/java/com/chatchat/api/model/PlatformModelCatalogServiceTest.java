@@ -77,6 +77,30 @@ class PlatformModelCatalogServiceTest {
         for(String invalid:java.util.List.of("0","-2","1.5","1201","\"600\""))
             assertThatThrownBy(()->json.readValue("{\"requestTimeoutSeconds\":"+invalid+"}",PlatformModelCatalogService.ModelDraft.class)).isInstanceOf(Exception.class);
     }
+    @Test void publishesCodingEnginePerModelConfiguration() throws Exception {
+        var jdbc = new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:coding-engine-catalog;DB_CLOSE_DELAY=-1", "sa", ""));
+        var service = new PlatformModelCatalogService(jdbc, new ModelsConfig(), new SearchProperties(),
+            new MockEnvironment(), mock(McpModelSyncClient.class));
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var draftType = PlatformModelCatalogService.ModelDraft.class;
+        String draft = """
+            {"name":"%s","type":"chat","providerModel":"shared-model","baseUrl":"https://example.com/v1"%s}
+            """;
+        var cline = com.chatchat.common.runtime.coding.CodingEngineType.CLINE;
+        var opencode = com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE;
+        assertThat(service.save(json.readValue(draft.formatted("legacy", ""), draftType)).codingEngine()).isEqualTo(cline);
+        service.publish("chat", "legacy");
+        service.save(json.readValue(draft.formatted("candidate", ""), draftType));
+        service.publish("chat", "candidate");
+        service.save(json.readValue(draft.formatted("candidate", ",\"codingEngine\":\"OPENCODE\""), draftType));
+        var oldConfig = service.resolveChatModel("candidate").config();
+        assertThat(oldConfig.getCodingEngine()).isEqualTo(cline);
+        service.publish("chat", "candidate");
+        assertThat(oldConfig.getCodingEngine()).isEqualTo(cline);
+        assertThat(service.resolveChatModel("candidate").config().getCodingEngine()).isEqualTo(opencode);
+        assertThat(service.resolveChatModel("legacy").config().getCodingEngine()).isEqualTo(cline);
+    }
+
     @Test
     void importsFileConfigurationEncryptedAndPrefersUserChangesWithoutExposingSecrets() {
         ModelsConfig file = new ModelsConfig();

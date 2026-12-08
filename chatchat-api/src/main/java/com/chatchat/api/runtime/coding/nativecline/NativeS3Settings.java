@@ -33,6 +33,9 @@ public final class NativeS3Settings {
         if(resolved==null)throw new IllegalArgumentException("Selected model publication unavailable");
         return resolved.config();
     }
+    com.chatchat.common.runtime.coding.CodingEngineType codingEngine(String model) {
+        return resolve(model).getCodingEngine();
+    }
     public Map<String,String> descriptor(String model){
         if(!dynamicModels)return Map.of();
         var config=resolve(model);

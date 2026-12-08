@@ -8,6 +8,10 @@ export const hasTaskDeadline=contract=>contract.userManagedDeadline!==true;
 export const contractHash=c=>createHash('sha256').update(JSON.stringify(c)).digest('hex');
 export function signContract(contract,key){const body=Buffer.from(JSON.stringify(contract)).toString('base64url');return body+'.'+createHmac('sha256',key).update(body).digest('base64url');}
 export const runtimeModelProfile=m=>'runtime-'+createHash('sha256').update(m.logicalName+'\0'+m.providerModel).digest('hex');
+export function permitsNativeBrokerRequest(contract, method, path) {
+ return contract.engineType!=='OPENCODE'||method==='POST'
+  &&['/model/v1/chat/completions','/model/v1/responses'].includes(path);
+}
 export function studioMcpPermission(contract,tenant,tool){
  if(!contract.studioBudget||tenant.mcp?.authMode!=='native-runtime')return false;
  const name=tool.replace(/^(runtime|tenant_data)__/, '');
@@ -121,6 +125,11 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return fail();
  let c;try{c=JSON.parse(Buffer.from(parts[0],'base64url').toString());}catch{return fail();}
  if(![1,2].includes(c.version)||!['tenantId','userId','taskId','sessionId','workspaceRef','modelProfile'].every(k=>typeof c[k]==='string'&&identifier.test(c[k])))return fail();
+ if(c.engineType!==undefined&&(!['CLINE','OPENCODE'].includes(c.engineType)||c.version!==2))return fail();
+ if(c.engineType==='OPENCODE'&&(!c.s3||!c.runtimeModel||c.dataPermissions?.length||c.runtimeTools?.length
+     ||c.resumeArtifactSession||c.publishedAnalysisProgram
+     ||!Array.isArray(c.toolPermissions)
+     ||!c.toolPermissions.every(tool=>['read_files','search_codebase','editor','apply_patch','skills','python_execute'].includes(tool))))return fail();
  if(c.version===2){
   if(c.modelAttemptId!==undefined&&(typeof c.modelAttemptId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(c.modelAttemptId)))return fail();
   if(c.runtimeModel!==undefined){const m=c.runtimeModel;if(!m||Array.isArray(m)||Object.keys(m).sort().join(',')!=='logicalName,providerModel'||!['logicalName','providerModel'].every(k=>typeof m[k]==='string'&&m[k].length>0&&m[k].length<=256&&!/[\x00-\x1f]/.test(m[k]))||c.modelProfile!==runtimeModelProfile(m))return fail();}
@@ -173,14 +182,16 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
     ||!identifier.test(c.resumeArtifactSession)||c.resumeArtifactSession===c.sessionId))return fail();
  if(c.resumeCodingSession!==undefined&&(!isNativeCoding(c)||!c.s3||c.runtimeTools?.length||c.dataPermissions?.length
     ||typeof c.resumeCodingSession!=='string'||!identifier.test(c.resumeCodingSession)||c.resumeCodingSession===c.sessionId
-    ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills','run_commands'].includes(t))))return fail();
+    ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills',
+        c.engineType==='OPENCODE'?'python_execute':'run_commands'].includes(t))))return fail();
  if(c.resumeCodingBudget!==undefined&&(c.resumeCodingBudget!==true||!c.resumeCodingSession||c.codingModelBudget!==true))return fail();
  if(c.continuationInputSha256!==undefined&&(!c.s3||!(isNativeCoding(c)||isLocalAnalysisContinuationSource(c))
     ||!/^[a-f0-9]{64}$/.test(c.continuationInputSha256)))return fail();
  if(c.continueCodingSession!==undefined&&(!isNativeCoding(c)||!c.continuationInputSha256||c.resumeCodingSession||c.resumeArtifactSession
     ||c.nodeArtifactContract||c.publishedAnalysisProgram||c.runtimeTools?.length||c.dataPermissions?.length
     ||typeof c.continueCodingSession!=='string'||!identifier.test(c.continueCodingSession)||c.continueCodingSession===c.sessionId
-    ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills','run_commands'].includes(t))))return fail();
+    ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills',
+        c.engineType==='OPENCODE'?'python_execute':'run_commands'].includes(t))))return fail();
  if(isInterpretationPlanning(c)&&(c.analysisModelBudget!==true
      ||c.analysisMetadataPath!==undefined||c.runtimeTools?.length||c.dataPermissions?.length
      ||!Array.isArray(c.toolPermissions)

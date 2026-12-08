@@ -1,6 +1,7 @@
 package com.chatchat.api.model;
 
 import com.chatchat.common.config.ModelCatalogOverride;
+import com.chatchat.common.runtime.coding.CodingEngineType;
 import com.chatchat.common.config.ModelsConfig;
 import com.chatchat.common.security.InternalSecretCipher;
 import com.chatchat.knowledgebase.search.config.SearchProperties;
@@ -43,13 +44,21 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                             boolean hasApiKey, String source, long updatedAt,
                             boolean published, boolean pendingChanges,
                             boolean activeEnabled, boolean activeDefault, Integer requestTimeoutSeconds,
-                            boolean internetSearchEnabled,String searchProviderId,List<String> searchProviderIds,ModelReasoningConfig codingReasoning,Integer contextWindowTokens) { }
+                            boolean internetSearchEnabled,String searchProviderId,List<String> searchProviderIds,ModelReasoningConfig codingReasoning,Integer contextWindowTokens, CodingEngineType codingEngine) { }
     public record ModelDraft(String name, String alias, String description, String type, String providerModel, String baseUrl,
                              String protocol, Integer dimension, Integer timeout, Integer maxTokens,
                              Integer maxRetries, String apiKey, Boolean enabled,
                              Boolean defaultModel,
                              @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = RequestTimeoutDeserializer.class)
-                             Integer requestTimeoutSeconds,Boolean internetSearchEnabled,String searchProviderId,List<String> searchProviderIds,ModelReasoningConfig codingReasoning,Integer contextWindowTokens) {
+                             Integer requestTimeoutSeconds,Boolean internetSearchEnabled,String searchProviderId,List<String> searchProviderIds,ModelReasoningConfig codingReasoning,Integer contextWindowTokens, CodingEngineType codingEngine) {
+        public ModelDraft(String name,String alias,String description,String type,String providerModel,String baseUrl,
+                String protocol,Integer dimension,Integer timeout,Integer maxTokens,Integer maxRetries,String apiKey,
+                Boolean enabled,Boolean defaultModel,Integer requestTimeoutSeconds,Boolean internetSearchEnabled,
+                String searchProviderId,List<String> searchProviderIds,ModelReasoningConfig codingReasoning,Integer contextWindowTokens){
+            this(name,alias,description,type,providerModel,baseUrl,protocol,dimension,timeout,maxTokens,maxRetries,apiKey,
+                enabled,defaultModel,requestTimeoutSeconds,internetSearchEnabled,searchProviderId,searchProviderIds,
+                codingReasoning,contextWindowTokens,null);
+        }
         public ModelDraft(String name,String alias,String description,String type,String providerModel,String baseUrl,
                 String protocol,Integer dimension,Integer timeout,Integer maxTokens,Integer maxRetries,String apiKey,
                 Boolean enabled,Boolean defaultModel,Integer requestTimeoutSeconds,Boolean internetSearchEnabled,
@@ -98,7 +107,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
     public synchronized List<ModelView> list() {
         initialize();
         return jdbc.query("SELECT name,alias,description,model_type,provider_model,base_url,protocol,dimension,timeout,request_timeout_seconds,"
-                + "max_tokens,max_retries,coding_reasoning,context_window_tokens,"
+                + "max_tokens,max_retries,coding_reasoning,context_window_tokens,coding_engine,"
                 + "enabled,is_default,api_key_cipher,source,updated_at,"
                 + "(SELECT COUNT(*) FROM platform_model_publication p WHERE p.model_type=platform_model_config.model_type"
                 + " AND p.name=platform_model_config.name) AS publication_count,"
@@ -122,7 +131,8 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 rs.getBoolean("active_enabled"), rs.getBoolean("active_default"),
                 rs.getInt("request_timeout_seconds"),internetPolicy!=null&&"chat".equals(rs.getString("model_type"))&&internetPolicy.read(rs.getString("name")).enabled(),
                 internetPolicy==null||!"chat".equals(rs.getString("model_type"))?null:internetPolicy.read(rs.getString("name")).providerId(),
-                internetPolicy==null||!"chat".equals(rs.getString("model_type"))?List.of():internetPolicy.read(rs.getString("name")).providerIds(),decodeReasoning(rs.getString("coding_reasoning")),(Integer)rs.getObject("context_window_tokens")));
+                internetPolicy==null||!"chat".equals(rs.getString("model_type"))?List.of():internetPolicy.read(rs.getString("name")).providerIds(),decodeReasoning(rs.getString("coding_reasoning")),(Integer)rs.getObject("context_window_tokens"),
+                CodingEngineType.fromSnapshot(rs.getString("coding_engine"))));
     }
 
     @Transactional
@@ -130,6 +140,8 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
         initialize();
         String name = required(draft == null ? null : draft.name(), "name");
         String type = normalizeType(draft.type());
+        if (!"chat".equals(type) && draft.codingEngine() == CodingEngineType.OPENCODE)
+            throw new IllegalArgumentException("Coding Agent engines require a chat model");
         if(internetPolicy!=null){
             if(!"chat".equals(type)&&Boolean.TRUE.equals(draft.internetSearchEnabled()))throw new IllegalArgumentException("Internet search requires a chat model");
             if("chat".equals(type))internetPolicy.save(name,draft.internetSearchEnabled(),draft.searchProviderId(),draft.searchProviderIds());
@@ -185,6 +197,9 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 "user", now);
         }
         if("chat".equals(type))jdbc.update("UPDATE platform_model_config SET context_window_tokens=? WHERE model_type=? AND name=?",draft.contextWindowTokens(),type,name);
+        if ("chat".equals(type) && draft.codingEngine() != null)
+            jdbc.update("UPDATE platform_model_config SET coding_engine=? WHERE model_type=? AND name=?",
+                draft.codingEngine().name(), type, name);
         if (reasoning != null)
             jdbc.update("UPDATE platform_model_config SET coding_reasoning=? WHERE model_type=? AND name=?",
                 encodeReasoning(reasoning),type,name);
@@ -226,9 +241,9 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
         jdbc.update("DELETE FROM platform_model_publication WHERE model_type=? AND name=?", type, name);
         jdbc.update("INSERT INTO platform_model_publication "
                 + "(model_type,name,provider_model,base_url,protocol,dimension,timeout,request_timeout_seconds,max_tokens,max_retries,"
-                + "api_key_cipher,enabled,is_default,source,published_at,coding_reasoning,context_window_tokens) "
+                + "api_key_cipher,enabled,is_default,source,published_at,coding_reasoning,context_window_tokens,coding_engine) "
                 + "SELECT model_type,name,provider_model,base_url,protocol,dimension,timeout,request_timeout_seconds,max_tokens,max_retries,"
-                + "api_key_cipher,enabled,is_default,source,?,coding_reasoning,context_window_tokens FROM platform_model_config WHERE model_type=? AND name=?",
+                + "api_key_cipher,enabled,is_default,source,?,coding_reasoning,context_window_tokens,coding_engine FROM platform_model_config WHERE model_type=? AND name=?",
             System.currentTimeMillis(), type, name);
         ensureDefault(type);
         if ("embedding".equals(type)) applyEmbeddingAfterCommit();
@@ -305,7 +320,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
     @Override public synchronized ModelsConfig.ResolvedModelConnection resolveChatModel(String name) {
         initialize();
         List<ModelsConfig.ResolvedModelConnection> matches = jdbc.query(
-            "SELECT name,provider_model,base_url,protocol,timeout,request_timeout_seconds,max_tokens,max_retries,api_key_cipher,context_window_tokens "
+            "SELECT name,provider_model,base_url,protocol,timeout,request_timeout_seconds,max_tokens,max_retries,api_key_cipher,context_window_tokens,coding_engine "
                 + "FROM platform_model_publication "
                 + "WHERE model_type='chat' AND enabled=TRUE AND (LOWER(name)=LOWER(?) "
                 + "OR LOWER(provider_model)=LOWER(?)) ORDER BY CASE WHEN LOWER(name)=LOWER(?) THEN 0 ELSE 1 END, published_at DESC",
@@ -318,6 +333,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 if (rs.getObject("max_tokens") != null) config.setMaxTokens(rs.getInt("max_tokens"));
                 if (rs.getObject("max_retries") != null) config.setMaxRetries(rs.getInt("max_retries"));
                 config.setApiKey(decrypt(rs.getString("api_key_cipher")));
+                config.setCodingEngine(CodingEngineType.fromSnapshot(rs.getString("coding_engine")));
                 config.setContextWindowTokens((Integer)rs.getObject("context_window_tokens"));
                 ModelsConfig.ResolvedModelConnection fileMatch =
                     fileConfig.resolveChatModelConnection(rs.getString("name"));
@@ -386,6 +402,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
             addColumnIfMissing(table, "request_timeout_seconds", "INTEGER DEFAULT 300");
             addColumnIfMissing(table, "coding_reasoning", "TEXT");
             addColumnIfMissing(table, "context_window_tokens", "INTEGER");
+            addColumnIfMissing(table, "coding_engine", "VARCHAR(16) DEFAULT 'CLINE' NOT NULL");
             jdbc.update("UPDATE " + table + " SET request_timeout_seconds=300 WHERE request_timeout_seconds IS NULL");
         }
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM platform_model_config", Integer.class);

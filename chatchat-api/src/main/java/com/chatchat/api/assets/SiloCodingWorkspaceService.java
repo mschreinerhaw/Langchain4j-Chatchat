@@ -223,6 +223,30 @@ public class SiloCodingWorkspaceService {
     }
     private record Verified(Artifact artifact,String key,String version) { }
     public record StopObservation(String containerId,boolean stopped,String proofSource) { }
+    /** Save individually verified files under the task without accepting the run as successful. */
+    public UserAssetService.File archiveStoppedArtifact(KernelDataScope scope,String task,String epoch,String session,
+            Artifact artifact,byte[] content,StopObservation stop){
+        var state=get(scope,task);
+        if(!state.epoch().equals(epoch)||!"CANCELLED".equals(state.status())||!stop.stopped()
+                ||stop.containerId()==null||!stop.containerId().matches("[a-f0-9]{64}")
+                ||session==null||!session.matches("[A-Za-z0-9_-]{1,128}"))
+            throw new SecurityException("Stopped artifact has no matching execution fence");
+        var path=deliveryPath(artifact.path());
+        var basename=path.substring(path.lastIndexOf('/')+1);
+        var name=basename.toLowerCase(Locale.ROOT);
+        String type=switch(artifact.type()){
+            case "SOURCE","TEST" -> name.endsWith(".py")?"text/x-python":null;
+            case "RESULT" -> name.endsWith(".json")?"application/json":null;
+            case "CHART" -> name.endsWith(".png")?"image/png":null;
+            default -> null;
+        };
+        if(type==null||artifact.size()!=content.length||content.length==0||content.length>4*1024*1024
+                ||!UserAssetService.hash(content).equals(artifact.sha256()))
+            throw new IllegalArgumentException("Stopped artifact integrity or media type differs");
+        var kind=type.equals("text/x-python")?UserAssetService.Kind.CODE:UserAssetService.Kind.ARTIFACT;
+        return assets.store(UserAssetService.Owner.of(scope),kind,task,scope.runId(),
+            "coding-node-partial:"+session+":"+path,basename,type,content);
+    }
     @FunctionalInterface public interface StopVerifier { StopObservation observe(State task); }
     /** Generic Runtime acceptance: immutable objects, delivery identity and
      * actual Native completion. No business meaning or numeric claim is judged. */

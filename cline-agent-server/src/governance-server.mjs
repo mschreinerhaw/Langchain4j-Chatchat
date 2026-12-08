@@ -9,7 +9,7 @@ import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash,randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
-import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline} from './task-contract.mjs';
+import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest} from './task-contract.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
 import {Journal} from './journal.mjs';
@@ -28,7 +28,8 @@ import {executionMcpTool,verifyExecutionPhase,executionToolSpecification,matches
 import {executionRecords,executionContent} from './command-evidence.mjs';
 import {stageCodingRecovery} from './native-coding-recovery.mjs';
 import {codingDeliveryInventory} from './coding-delivery.mjs';
-import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
+import {partialDelivery} from './partial-delivery.mjs';
+import {deliveryRulesFor,hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
 import {frozenValidationInputs,matchesNodeValidation,nextValidationAttempt,nodeArtifactPaths,restoreNodeDraft,snapshotAnalysis,snapshotArtifact,validateSnapshot} from './node-validation.mjs';
 
 const cfg=JSON.parse(readFileSync(process.env.CLINE_GOVERNANCE_CONFIG,'utf8'));
@@ -49,7 +50,7 @@ function runtimeGrant(r){
 }
 const inspectWorker=r=>executor?executor.inspect(grant(r),r.workerId):docker.inspect(r.containerId);
 const stopWorker=r=>executor?executor.stop(grant(r),r.workerId):docker.stop(r.containerId);
-const cancelWorker=r=>r.contract.s3&&executor?executor.stopOrRevoke(grant(r),r.workerId):stopWorker(r);
+const cancelWorker=r=>r.contract.s3&&executor?executor.revoke(grant(r)):stopWorker(r);
 mkdirSync(join(cfg.stateRoot,'workers'),{recursive:true,mode:0o700});
 const audit=new Journal(join(cfg.stateRoot,'audit.jsonl'));
 const providerJournals=new Map();
@@ -202,8 +203,8 @@ function templateFiles(path,visit){const stat=lstatSync(path);if(stat.isSymbolic
 function send(res,status,value){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(value));}
 function granted(req,token){
  const path=new URL(req.url,'http://control').pathname;
- const allowedExpired=/^\/v1\/sessions\/[A-Za-z0-9_-]+\/(?:status|events|observations|receipts|executions)$/.test(path)&&req.method==='GET'
-  ||/^\/v1\/sessions\/[A-Za-z0-9_-]+\/(?:cancel|revoke|execution-content)$/.test(path)&&req.method==='POST';
+ const allowedExpired=/^\/v1\/sessions\/[A-Za-z0-9_-]+\/(?:status|events|observations|receipts|executions|partial-artifacts)$/.test(path)&&req.method==='GET'
+  ||/^\/v1\/sessions\/[A-Za-z0-9_-]+\/(?:cancel|revoke|execution-content|partial-content)$/.test(path)&&req.method==='POST';
  return verifyIssuedContract(token,cfg,{allowExpired:allowedExpired});
 }
 function expired(c){return hasTaskDeadline(c)&&c.expiresAt<=Date.now();}
@@ -245,7 +246,7 @@ async function reconcileRemote(r,cancel=false){
 }
 async function stop(r,reason){
  if(r.workerState==='STOPPED'&&r.contract.s3&&r.stopProof?.running===false
-    &&(!r.stopProof.neverAllocated||r.stopProof.allocationFenced===true)){
+    &&r.stopProof.allocationFenced===true){
   r.revoked=true;r.taskState='CANCELLED';for(const controller of calls.get(r.workerId)??[])controller.abort();save(r);event(r,'task.revoked',{reason});return;
  }
  if(r.workerState==='STOPPING'||r.workerState==='STOPPED'&&!r.contract.s3)return;r.revoked=true;r.workerState='STOPPING';r.taskState='STOPPING';r.workerTerminationReason??=reason;save(r);event(r,'worker.stopping',{reason});
@@ -277,6 +278,7 @@ async function broker(r,path){
    const provided=Buffer.from(req.headers.authorization??''),expected=Buffer.from('Bearer '+r.brokerToken);
    if(provided.length!==expected.length||!timingSafeEqual(provided,expected))throw error('Broker authorization rejected',401);
    if(!live(r))throw error('Task lease inactive',403);
+   if(!permitsNativeBrokerRequest(r.contract,req.method,req.url))throw error('Worker broker capability denied',403);
    if(planSubmission){
     if(!r.nativeSessionId||!r.contract.toolPermissions.includes('submit_and_exit'))
      return send(res,403,{code:'PLANNING_SUBMISSION_DENIED'});
@@ -639,7 +641,7 @@ async function allocate(r){
   stage='model_binding';
   if(r.contract.runtimeModel&&!r.contract.publishedAnalysisProgram){r.modelConnection=await resolveRuntimeModel(r.contract,tenant.runtimeModelAuthority,runtimeGrant(r));if(r.revoked)throw Error('Allocation revoked');save(r);event(r,'model.bound',{model:r.contract.runtimeModel.logicalName,providerModel:r.modelConnection.model});}
   const profile=r.modelConnection??cfg.modelProfiles[r.contract.modelProfile]??{};
-  if(r.contract.analysisMetadataPath)r.modelRouteSha256=observationModelRoute(profile);
+  if(r.contract.analysisMetadataPath||r.contract.engineType==='OPENCODE')r.modelRouteSha256=observationModelRoute(profile);
   const modelLimits={...(profile.contextWindow?{contextWindow:profile.contextWindow}:{}),
    ...(profile.maxTokens>0?{maxOutputTokens:profile.maxTokens}:{})};
   const modelOptions=Object.keys(modelLimits).length?{modelLimits}:{};
@@ -657,7 +659,7 @@ async function allocate(r){
     try{
      const files=await prepareS3Inputs(join(cfg.workerRoot,r.workerId,'workspace'),r.contract,r.s3Inputs,cfg.s3,{signal:taskSignal(r.contract,controller),uid:workerRuntime(cfg).uid});
      if(r.contract.nodeArtifactContract)r.nodeValidationInputs=files.map(({path,sha256,size})=>({path,sha256,size}));
-     if(r.contract.codingDeliveryTypes)r.codingDeliveryInputDigests=[...new Set(files.map(file=>file.sha256))];
+     r.codingDeliveryInputDigests=[...new Set(files.map(file=>file.sha256))];
      if(composableReport&&files.filter(file=>/^input\/data\/\d+\/data-supply-manifest\.json$/.test(file.path)).length!==1)
       throw Error('Composable report requires exactly one frozen data supply Catalog');
     }
@@ -666,8 +668,9 @@ async function allocate(r){
    }
    if(workerRuntime(cfg).python&&!r.contract.publishedAnalysisProgram){
     stage='skills_and_assets';
-    if(r.contract.codingDeliveryTypes&&!r.contract.resumeCodingSession&&!r.contract.continueCodingSession)
-     r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),r.contract.codingDeliveryTypes);
+    const types=r.contract.codingDeliveryTypes??deliveryRulesFor(r.contract)?.map(rule=>rule.type);
+    if(types&&!r.contract.resumeCodingSession&&!r.contract.continueCodingSession)
+     r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),types);
     if(r.contract.resumeCodingSession||r.contract.continueCodingSession){
      stage='coding_recovery';
      const continuation=r.contract.continueCodingSession;
@@ -782,6 +785,8 @@ const server=http.createServer(async(req,res)=>{
   const issuerGrant=(req.headers.authorization??'').replace(/^Bearer /,'');
   const c=granted(req,issuerGrant),tenant=Object.hasOwn(cfg.tenants,c.tenantId)?cfg.tenants[c.tenantId]:undefined;if(!tenant||!(tenant.users.includes(c.userId)||c.version===2&&tenant.dynamicUsers===true)||!Object.hasOwn(tenant.workspaces,c.workspaceRef)||!(c.runtimeModel?typeof tenant.runtimeModelAuthority==='string':tenant.models.includes(c.modelProfile))||!c.dataPermissions.every(x=>tenant.datasets.includes(x))||!c.toolPermissions.every(x=>tenant.tools.includes(x)||studioMcpPermission(c,tenant,x)||publishedTemplatePermission(c,tenant,x)))throw error('Task policy not granted',403);
   if(path==='/v1/sessions'&&req.method==='POST'){
+   if(c.engineType==='OPENCODE'&&(!executor||cfg.enableOpenCode!==true))
+    throw error('The OpenCode Worker transport is unavailable on this Native node',503);
    const b=await body(req),key=req.headers['idempotency-key'];if(!key||Object.keys(b).some(k=>!['editTool',...(c.s3?['inputs']:[])].includes(k))||b.editTool&&!['editor','apply_patch'].includes(b.editTool))throw error('Invalid create request');
    if((isNativeAnalysis(c)||isInterpretationPlanning(c))&&!executor)throw error('Analysis requires a restricted Native Executor',409);
    if((c.analysisModelBudget||c.codingModelBudget)&&typeof tenant.runtimeModelAuthority!=='string')throw error('Native task budget requires Runtime model admission',403);
@@ -816,8 +821,32 @@ const server=http.createServer(async(req,res)=>{
    mkdirSync(join(cfg.stateRoot,'workers',r.workerId),{recursive:true,mode:0o700});records.set(c.sessionId,r);save(r);event(r,'worker.created');send(res,201,publicState(r));void allocate(r);return;
   }
   const parts=path.split('/').filter(Boolean);let r;
-  if(parts[0]==='v1'&&parts[1]==='sessions'){if(parts[2]!==c.sessionId)throw error('Session not found',404);const observe=req.method==='GET'&&(parts.length===3||['status','operations',...(c.s3?['events','artifacts','receipts','executions','observations']:[])].includes(parts[3]));r=authorizeSession(c,records.get(parts[2]),observe||req.method==='POST'&&['cancel','revoke','reconcile',...(c.s3?['execution-content']:[])].includes(parts[3]));}
+  if(parts[0]==='v1'&&parts[1]==='sessions'){if(parts[2]!==c.sessionId)throw error('Session not found',404);const observe=req.method==='GET'&&(parts.length===3||['status','operations',...(c.s3?['events','artifacts','receipts','executions','observations','partial-artifacts']:[])].includes(parts[3]));r=authorizeSession(c,records.get(parts[2]),observe||req.method==='POST'&&['cancel','revoke','reconcile',...(c.s3?['execution-content','partial-content']:[])].includes(parts[3]));}
   else if(parts[0]==='v1'&&parts[1]==='permissions')r=authorizeSession(c,records.get(c.sessionId));else throw error('Route not found',404);
+  if(r?.contract.s3&&parts.length===4&&
+      (parts[3]==='partial-artifacts'&&req.method==='GET'||parts[3]==='partial-content'&&req.method==='POST')){
+   const proof=r.stopProof;
+   if(!r.revoked||r.workerState!=='STOPPED'||proof?.running!==false||proof.allocationFenced!==true||
+       !r.containerId||proof.containerId!==r.containerId||r.acceptance||!r.nativeSessionId)
+    throw error('Abnormal delivery requires the fenced original Worker to be stopped',409);
+   const root=join(cfg.workerRoot,r.workerId),workspace=join(root,'workspace');
+   if(parts[3]==='partial-artifacts'){
+    const types=r.contract.codingDeliveryTypes??deliveryRulesFor(r.contract)?.map(rule=>rule.type);
+    if(!r.partialArtifacts&&types&&Array.isArray(r.codingDeliveryBaseline)&&Array.isArray(r.codingDeliveryInputDigests)){
+     const records=executionRecords({dir:join(root,'state',r.nativeSessionId)});
+     const inventory=await partialDelivery(workspace,types,r.codingDeliveryBaseline,r.codingDeliveryInputDigests,
+       observationJournal(r).readAfter(),records);
+     checkpoint(r,{partialArtifacts:inventory});
+    }
+    return send(res,200,{sessionId:r.contract.sessionId,workerId:r.workerId,containerId:r.containerId,artifacts:r.partialArtifacts??[]});
+   }
+   const input=await body(req);
+   const file=r.partialArtifacts?.find(item=>item.path===input?.path);
+   if(!file)throw error('Artifact is outside the stopped inventory',404);
+   const {artifact,bytes}=await snapshotArtifact(workspace,file.path,file.size);
+   if(artifact.size!==file.size||artifact.sha256!==file.sha256)throw error('Stopped artifact integrity differs',409);
+   return send(res,200,{path:file.path,data:bytes.toString('base64')});
+  }
   if(r?.contract.s3&&parts[3]==='observations'&&req.method==='GET'){
    const url=new URL(req.url,'http://control'),after=url.searchParams.get('afterEventId')??'0',limit=Number(url.searchParams.get('limit')??128);
    if(!/^\d+$/.test(after)||!Number.isSafeInteger(limit)||limit<1||limit>256)throw error('Invalid event cursor');

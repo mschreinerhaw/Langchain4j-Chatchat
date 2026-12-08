@@ -10,7 +10,7 @@ import {nodeArtifactPaths} from './node-validation.mjs';
 import {isInterpretationPlanning,isNativeAnalysis,nativeWorkerAnalysisProfile} from './task-contract.mjs';
 import {evidenceToolName} from './analysis-evidence-mcp.mjs';
 import {resolveAnalysisObservation,validateObservationGrants} from './analysis-observation.mjs';
-import {reject,exact,taskGrant,identity,validateCreate,safeTree,mountAnchor,assertAnchors,buildSpec,verifyOwned,uuid,workerRuntime} from './worker-executor-policy.mjs';
+import {reject,exact,taskGrant,identity,validateCreate,safeTree,mountAnchor,assertAnchors,buildSpec,verifyOwned,uuid,workerRuntime,boundedWorkerStorage} from './worker-executor-policy.mjs';
 
 const cfg=JSON.parse(readFileSync(process.env.CLINE_EXECUTOR_CONFIG));
 const analysisObservationGrants=validateObservationGrants(cfg.analysisObservationGrants);
@@ -81,11 +81,16 @@ async function prepare(c,b,resolvedImage){
   privateConfig.modelOptions={...cfg.modelOptions,...b.modelLimits};
  }
  privateConfig.runtimeImage=resolvedImage;
+ if(c.engineType==='OPENCODE'){
+  privateConfig.engineType='OPENCODE';
+  delete privateConfig.mcpServers;
+ }
  if(runtime.python){privateConfig.coreUid=runtime.uid;privateConfig.coreGid=runtime.uid;privateConfig.observeCommands=true;}
  const p=join(root,'config.json'),mode=runtime.python?0o400:0o440;writeFileSync(p,JSON.stringify(privateConfig),{mode});chmodSync(p,mode);chownSync(p,0,runtime.python?0:runtime.uid);assertAnchors(cfg.workersRoot,b.workerId);
 }
 async function create(c,b){
  validateCreate(b);const built=buildSpec(c,b,cfg);let existing;
+ const disk=(cfg.workerStorage||c.engineType==='OPENCODE')?boundedWorkerStorage(cfg):null;
  try{existing=await docker.inspect(built.name);}catch(e){if(e.dockerStatus!==404)throw e;}
  if(existing){verifyOwned(existing,c,b.workerId,cfg);if(existing.Config.Labels['cline.request']!==built.spec.Labels['cline.request'])throw reject('Immutable Worker create conflict',409);assertAnchors(cfg.workersRoot,b.workerId);return view(existing,c,b.workerId);}
  if(existsSync(taskClosed(c)))throw reject('Task Worker closed; cleanup never authorizes recreation',409);
@@ -96,11 +101,13 @@ async function create(c,b){
  if(active.length>=cfg.maxWorkers||active.filter(x=>x.Labels['cline.tenantId']===c.tenantId).length>=cfg.maxPerTenant)throw reject('Executor independent capacity limit',429);
  // Verify the image before preparing a durable workspace. The outer Docker
  // image store and the private Executor image store are independent.
- built.spec.Image=await resolvePinnedWorkerImage();
+ if(c.engineType==='OPENCODE'&&!resourceSupport)throw reject('OpenCode requires enforced Worker resource limits',503);
+ built.spec.Image=await resolvePinnedWorkerImage(built.spec.Image);
  await prepare(c,b,built.spec.Image);
  // Explicit review-only mode, never silently advertise unsupported cgroup limits.
  if(!resourceSupport){built.spec.HostConfig.Memory=0;built.spec.HostConfig.NanoCpus=0;built.spec.HostConfig.CpusetCpus='';built.spec.HostConfig.PidsLimit=0;built.spec.HostConfig.Ulimits=[{Name:'nofile',Soft:1024,Hard:1024},{Name:'nproc',Soft:256,Hard:256}];}
- audit('worker.create.intent',{workerId:b.workerId,owner:built.owner,resourceEnforced:!!resourceSupport});
+ audit('worker.create.intent',{workerId:b.workerId,owner:built.owner,resourceEnforced:!!resourceSupport,
+  ...(disk?{workerBackingCapacityBytes:disk.bytes}:{})});
  let id;
  try{id=await docker.create(built.name,built.spec);}
  catch(e){
@@ -116,10 +123,10 @@ function missingWorkerImage(){
  return Object.assign(reject('Pinned Native Worker image is missing from the dedicated Docker daemon',503),
   {executorCode:'WORKER_IMAGE_MISSING'});
 }
-async function resolvePinnedWorkerImage(){
+async function resolvePinnedWorkerImage(imageId){
  // The original 1.3.2 image has these two verified identities in its OCI release archive.
- const identities=[cfg.workerImage];
- if(cfg.workerImage==='sha256:5d6e19b5d1b70a328f95fc65769176b30eb45283f7842b6fce43ee0a7e4e7ef3')
+ const identities=[imageId];
+ if(imageId==='sha256:5d6e19b5d1b70a328f95fc65769176b30eb45283f7842b6fce43ee0a7e4e7ef3')
   identities.push('sha256:14fd1c48edaf477985ac63aaddc292c28efe99469c2bf97fd71f14b19c4c718b');
  for(const id of identities){
   try{
@@ -166,6 +173,7 @@ async function route(req,b){
    if(action==='start'){
     if(existsSync(closed(id)))throw reject('Worker closed; late start rejected',409);
     if(info.State.Running)return view(info,c,id);
+    if(cfg.workerStorage||c.engineType==='OPENCODE')boundedWorkerStorage(cfg);
     if(info.State.StartedAt&&!info.State.StartedAt.startsWith('0001-'))throw reject('Worker restart is not an admitted capability',409);
     await docker.call('POST','/containers/'+info.Id+'/start');audit('worker.started',{workerId:id,containerId:info.Id});return view(await docker.inspect(info.Id),c,id);
    }

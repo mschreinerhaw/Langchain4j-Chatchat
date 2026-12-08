@@ -1,0 +1,75 @@
+import {createHash} from 'node:crypto';
+import {extname} from 'node:path';
+import {crc32} from 'node:zlib';
+import {codingDeliveryInventory} from './coding-delivery.mjs';
+import {snapshotArtifact} from './node-validation.mjs';
+
+const maxFile = 4 * 1024 * 1024;
+const maxTotal = 16 * 1024 * 1024;
+const utf8 = new TextDecoder('utf-8', {fatal: true});
+const digest = value => createHash('sha256').update(value).digest('hex');
+
+function completePng(data) {
+ if (!data.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return false;
+ let imageData = false;
+ for (let offset = 8; offset + 12 <= data.length;) {
+  const length = data.readUInt32BE(offset);
+  const end = offset + 8 + length;
+  if (end + 4 > data.length) return false;
+  const type = data.toString('ascii', offset + 4, offset + 8);
+  if (!/^[A-Za-z]{4}$/.test(type) || crc32(data.subarray(offset + 4, end)) !== data.readUInt32BE(end)) return false;
+  if (offset === 8 && (type !== 'IHDR' || length !== 13 ||
+      !data.readUInt32BE(offset + 8) || !data.readUInt32BE(offset + 12))) return false;
+  if (type === 'IDAT' && length) imageData = true;
+  if (type === 'IEND') return imageData && length === 0 && end + 4 === data.length;
+  offset = end + 4;
+ }
+ return false;
+}
+
+export async function partialDelivery(workspace, types, baseline, inputs, events, executions) {
+ const written = new Map();
+ const sourceHashes = new Map();
+ const verifySource = ({path,sha256}) => {
+  if (!sourceHashes.has(path)) sourceHashes.set(path, new Set());
+  sourceHashes.get(path).add(sha256);
+ };
+ for (const record of executions) for (const item of record.sourceSnapshots ?? []) verifySource(item);
+ for (const event of events) {
+  const {toolName,toolCallId,input} = event.payload ?? {};
+  if (event.eventType === 'tool.started' && toolName === 'write' && typeof input?.path === 'string' && typeof input.content === 'string') {
+   // OpenCode reports absolute paths under the Worker mount. Keep only the mount-relative name.
+   const path = input.path.startsWith('/workspace/') ? input.path.slice('/workspace/'.length) : input.path;
+   written.set(toolCallId, {path, sha256:digest(input.content)});
+  }
+  if (event.eventType === 'tool.completed' && toolName === 'write') {
+   const file = written.get(toolCallId);
+   if (!file) continue;
+   verifySource(file);
+   written.delete(toolCallId);
+  }
+ }
+ const original = new Map(baseline.map(file => [file.path,file.sha256]));
+ const inputHashes = new Set(inputs);
+ let total = 0;
+ const files = [];
+ for (const file of await codingDeliveryInventory(workspace, types, {skipInvalid:true})) {
+  if (!file.size || file.size > maxFile || total + file.size > maxTotal || files.length >= 32 ||
+      original.get(file.path) === file.sha256 || inputHashes.has(file.sha256)) continue;
+  const ext = extname(file.path).toLowerCase();
+  if (!['.py','.json','.png'].includes(ext)) continue;
+  const {artifact,bytes} = await snapshotArtifact(workspace,file.path,maxFile);
+  if (artifact.sha256 !== file.sha256 || artifact.size !== file.size) throw Error('Stopped artifact changed');
+  if (ext === '.py' && !sourceHashes.get(file.path)?.has(file.sha256)) continue;
+  if (ext === '.json') {
+   try {
+    const parsed = JSON.parse(utf8.decode(bytes));
+    if (!parsed || typeof parsed !== 'object') continue;
+   } catch { continue; }
+  }
+  if (ext === '.png' && !completePng(bytes)) continue;
+  total += file.size;
+  files.push(file);
+ }
+ return files;
+}

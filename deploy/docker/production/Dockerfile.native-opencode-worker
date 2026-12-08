@@ -1,0 +1,20 @@
+ARG NATIVE_WORKER_BASE
+FROM ${NATIVE_WORKER_BASE} AS release
+USER root
+WORKDIR /release
+COPY opencode-linux-x64.tar.gz .
+RUN printf '%s  opencode-linux-x64.tar.gz\n' 51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff | sha256sum -c - \
+    && tar xzf opencode-linux-x64.tar.gz opencode \
+    && chmod 0555 opencode
+
+FROM ${NATIVE_WORKER_BASE}
+USER root
+LABEL runtime-os.opencode.version="2.4.5" \
+      runtime-os.opencode.archive.sha256="51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff"
+COPY --from=release /release/opencode /opt/runtime-os/opencode/opencode
+COPY licenses/ /opt/runtime-os/licenses/
+COPY cline-agent-server/src/ /opt/runtime-os/coding-node/service/src/
+COPY coding-agent-node/src/ /opt/runtime-os/coding-node/coding-agent-node/src/
+COPY coding-agent-node/skills/ /opt/runtime-os/coding-node/coding-agent-node/skills/
+RUN chmod -R a+rX /opt/runtime-os/coding-node/service/src /opt/runtime-os/coding-node/coding-agent-node
+USER 10001:10001

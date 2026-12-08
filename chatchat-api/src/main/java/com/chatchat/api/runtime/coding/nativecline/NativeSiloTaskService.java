@@ -37,6 +37,7 @@ public final class NativeSiloTaskService {
     private final SiloCodingWorkspaceService workspace;
     private final JdbcRuntimeEvidenceStore evidence;
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired private NativeS3Settings settings;
 
     public NativeSiloTaskService(CodingInvocationContext identity,SiloCodingWorkspaceService workspace,
             JdbcRuntimeEvidenceStore evidence,ObjectMapper json){
@@ -195,7 +196,11 @@ public final class NativeSiloTaskService {
         evidence.register(new EvidenceRecord(null,inputId(task),scope,INPUT_TYPE,"NativeSiloTaskService",
                 evidence.contentHash(payload),payload,null,System.currentTimeMillis(),Map.of()),
             new EvidenceLineage(null,inputId(task),scope,List.of(),task,"NativeSiloTaskService",null,Map.of()));
-        var runtime=new LinkedHashMap<String,Object>(capabilities);runtime.put("schemaVersion","runtime_os.coding.context.v1");runtime.put("consistency","TASK_SNAPSHOT");var effectiveModel=new LinkedHashMap<String,Object>();if(runtime.get("model") instanceof Map<?,?> captured)captured.forEach((k,v)->effectiveModel.put(k.toString(),v));effectiveModel.put("selectedModel",selectedModel);runtime.put("model",effectiveModel);CodingRuntimeContext.validate(runtime);
+        var runtime=new LinkedHashMap<String,Object>(capabilities);runtime.put("schemaVersion","runtime_os.coding.context.v1");runtime.put("consistency","TASK_SNAPSHOT");var effectiveModel=new LinkedHashMap<String,Object>();if(runtime.get("model") instanceof Map<?,?> captured)captured.forEach((k,v)->effectiveModel.put(k.toString(),v));effectiveModel.put("selectedModel",selectedModel);
+        if (!runtime.containsKey("continuationParentTask") && settings != null && settings.dynamicModels
+                && settings.codingEngine(selectedModel) == CodingEngineType.OPENCODE)
+            effectiveModel.put("codingEngine", CodingEngineType.OPENCODE.name());
+        runtime.put("model",effectiveModel);CodingRuntimeContext.validate(runtime);
         var tools=new ArrayList<String>(TOOLS);
         var profiles=new ArrayList<>(List.of(PROFILE));
         Object nodeContract = runtime.get(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT);
@@ -222,13 +227,22 @@ public final class NativeSiloTaskService {
             tools.add("tenant_data__execute_published_template");
             tools.add("runtime__execute_published_template");
         }
+        boolean openCode = CodingEngineType.fromContext(runtime) == CodingEngineType.OPENCODE;
+        if (openCode) {
+            if (workspaceOnly || nodeContract != null
+                    || runtime.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
+                    || !tools.stream().allMatch(TOOLS::contains))
+                throw new IllegalArgumentException("This OpenCode task requires an unavailable Native capability");
+            if (tools.remove("run_commands") && !text) tools.add("python_execute");
+            if (text) tools.removeAll(List.of("editor", "apply_patch"));
+        }
         var contract=new CodingTaskContract(CodingProtocol.WORKSPACE_VERSION,task,scope,
             new CodingTaskContract.Objective(instruction,artifactTypes,List.of(profile)),
             "runtime-evidence:"+inputId(task),List.copyOf(profiles),work,
             new CodingTaskContract.Authorization(decision,tools,state.inputs().stream().map(SiloCodingWorkspaceService.Input::assetId).toList(),
                 List.of("native-task-input"),List.of("native-task-workspace"),CodingTaskContract.NetworkPolicy.NONE,List.of(),
                 (workspaceOnly || parameterBinding)?List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE):List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE,CodingTaskContract.SideEffect.CODE_EXECUTION)),
-            budget,"native-runtime:cline4.1.28-python3.11",profile,
+            budget,openCode?"native-runtime:opencode2.4.5-python3.11":"native-runtime:cline4.1.28-python3.11",profile,
             new CodingTaskContract.OutputContract(CodingTaskContract.ResultFormat.WORKSPACE_FILES,"native-delivery-result.v1","native-delivery-validation.v1",
                 text?List.of():List.of("delivery_manifest.json"),text?List.of("text/plain"):List.of("application/json","text/markdown","image/png","text/x-python"),
                 workspaceOnly?1:CodingProtocol.MAX_SAFE_INTEGER,workspaceReview?512*1024:budget.maxOutputBytes(),

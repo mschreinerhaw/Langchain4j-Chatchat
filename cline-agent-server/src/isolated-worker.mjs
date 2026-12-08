@@ -1,8 +1,14 @@
 // The Agent has no network interface except loopback. Only its own broker socket
 // is mounted. This proxy transports bytes; all native model/tool decisions remain in Cline.
 import http from 'node:http';
+import {readFileSync} from 'node:fs';
+import {permitsNativeBrokerRequest} from './task-contract.mjs';
+const config=JSON.parse(readFileSync(process.env.CLINE_SERVER_CONFIG,'utf8'));
 const proxy=http.createServer((req,res)=>{
- const upstream=http.request({socketPath:'/run/runtime-os/coding-node/bridge/broker.sock',path:req.url,method:req.method,headers:{...req.headers,host:'broker.local'}},reply=>{
+ if(!permitsNativeBrokerRequest(config,req.method,req.url)){res.writeHead(403);res.end();return;}
+ const headers={...req.headers,host:'broker.local'};
+ if(config.engineType==='OPENCODE')headers.authorization='Bearer '+config.apiKey;
+ const upstream=http.request({socketPath:'/run/runtime-os/coding-node/bridge/broker.sock',path:req.url,method:req.method,headers},reply=>{
   res.writeHead(reply.statusCode,reply.headers);reply.pipe(res);reply.on('error',()=>res.destroy());
  });upstream.on('error',()=>{if(!res.headersSent)res.writeHead(503);res.end();});req.pipe(upstream);res.on('close',()=>upstream.destroy());
 });

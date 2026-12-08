@@ -113,6 +113,8 @@ public final class LightCodingMonitorController {
             String requested=com.chatchat.common.runtime.coding.CodingReasoning.requestedFromContext(contract.runtimeContext());
             if(requested!=null)result.put("requestedReasoningEffort",requested);
             var binding=tasks.privateState(scope,taskId,"native-s3:binding");result.put("sessionId",binding==null?null:binding.path("sessionId").asText(null));
+            result.put("engineType",com.chatchat.common.runtime.coding.CodingEngineType.fromContext(contract.runtimeContext()).name());
+            if(binding!=null&&binding.hasNonNull("engineVersion"))result.put("engineVersion",binding.path("engineVersion").asText());
             if(binding!=null)for(String field:List.of("workflowId","nodeId","executionEpoch","fencingToken","coreSessionId","observedRoundId"))
                 result.put(field,binding.hasNonNull(field)?binding.path(field).asText():null);
             if(contract.runtimeContext().get("continuationParentTask") instanceof String parent)
@@ -132,6 +134,10 @@ public final class LightCodingMonitorController {
             if(!result.containsKey("formalArtifactDeliveryStatus"))
                 result.put("formalArtifactDeliveryStatus",outcome.status()==CodingTaskOutcome.Status.COMPLETED
                     &&outcome.resultDatasetRef()!=null?"ARCHIVED":outcome.status().terminal()?"NOT_ARCHIVED":"PENDING");
+            var partial=tasks.privateState(scope,taskId,
+                com.chatchat.api.runtime.coding.nativecline.NativeS3CodingAdapter.PARTIAL_DELIVERY);
+            if(partial!=null&&!"NOT_ARCHIVED".equals(partial.path("status").asText()))
+                result.put("formalArtifactDeliveryStatus",partial.path("status").asText());
             var evidenceRows=nativeTask?tasks.nativeTelemetry(scope,taskId,"evidence-flow"):List.<com.fasterxml.jackson.databind.JsonNode>of();
             if(nativeTask)result.put("evidenceAcceptance",EvidenceAcceptanceMetrics.summarize(evidenceRows,outcome,
                 new EvidenceAcceptanceMetrics.Assessment(null,null)));

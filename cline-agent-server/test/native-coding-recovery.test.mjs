@@ -97,6 +97,46 @@ test('an explicit next turn restores sealed history without inheriting its compl
  assert.equal(await readFile(join(old,'workspace/src/app.py'),'utf8'),'recovered source');
 });
 
+test('historical Cline continuation compares model snapshot values across serialization order', async t=>{
+ const {previous,current}=await fixture(t);
+ const digest='a'.repeat(64);
+ Object.assign(previous,{workerState:'STOPPED',delivery:{deliveryVersion:'v1'},uploadReceipt:{archived:true}});
+ Object.assign(previous.contract,{continuationInputSha256:digest,runtimeModel:{logicalName:'saved',providerModel:'actual'}});
+ delete current.contract.resumeCodingSession;
+ Object.assign(current.contract,{taskId:'child',continueCodingSession:'prior',continuationInputSha256:digest,
+  runtimeModel:{providerModel:'actual',logicalName:'saved'}});
+ assert.doesNotThrow(()=>verifyCodingRecoveryBinding(previous,current));
+ assert.throws(()=>verifyCodingRecoveryBinding(previous,{...current,contract:{...current.contract,
+  runtimeModel:{providerModel:'different',logicalName:'saved'}}}),/binding/);
+});
+
+test('OpenCode continuation carries the original database but excludes the Profile configuration', {skip:process.platform!=='linux'}, async t=>{
+ const {root,old,next,previous,current}=await fixture(t);
+ const digest='a'.repeat(64), nativeId='ses_bound_history';
+ Object.assign(previous,{workerState:'STOPPED',delivery:{deliveryVersion:'v1'},uploadReceipt:{archived:true},modelRouteSha256:digest});
+ current.modelRouteSha256=digest;
+ for(const bundle of [previous,current])
+  Object.assign(bundle.contract,{engineType:'OPENCODE',toolPermissions:['python_execute'],continuationInputSha256:digest});
+ delete current.contract.resumeCodingSession;
+ Object.assign(current.contract,{taskId:'child',continueCodingSession:'prior'});
+ const oldState=join(old,'state',previous.nativeSessionId),taskId=randomUUID(),epoch=randomUUID();
+ await writeFile(join(oldState,'session.json'),JSON.stringify({id:previous.nativeSessionId,
+  workspaceRef:'project',status:'sealed',taskId,epoch,nativeSessionId:nativeId}));
+ await writeFile(join(oldState,'events.jsonl'),JSON.stringify({eventId:'10',eventType:'turn.completed',
+  sessionId:previous.nativeSessionId,taskId,epoch,payload:{reason:'completed'}})+'\n');
+ await mkdir(join(oldState,'opencode/data/opencode'),{recursive:true});
+ await writeFile(join(oldState,'opencode/data/opencode/opencode.db'),'original database');
+ await writeFile(join(oldState,'opencode/data/opencode/auth.json'),'profile-only data');
+ assert.throws(()=>verifyCodingRecoveryBinding(previous,{...current,modelRouteSha256:'c'.repeat(64)}),/binding/);
+ assert.throws(()=>verifyCodingRecoveryBinding(previous,{...current,contract:{...current.contract,engineType:'CLINE'}}),/binding/);
+ const recovered=await stageCodingRecovery(root,previous,current,process.getuid());
+ assert.equal(recovered.nativeTaskId,nativeId);
+ assert.equal(recovered.mode,'USER_CONTINUATION');
+ const profile=join(next,'state/coding-recovery/data/opencode');
+ assert.equal(await readFile(join(profile,'opencode.db'),'utf8'),'original database');
+ await assert.rejects(readFile(join(profile,'auth.json')),{code:'ENOENT'});
+});
+
 test('a completed Java analysis is eligible only as a fenced source with local tools', async t=>{
  const {previous,current}=await fixture(t);
  const digest='a'.repeat(64);

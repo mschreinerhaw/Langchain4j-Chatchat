@@ -259,6 +259,25 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
         });
     }
 
+    public static final String NATIVE_PARTIAL_DELIVERY = "native-s3:partial-delivery";
+
+    /** A fenced stop may publish a delivery receipt while starts and normal checkpoints are barred. */
+    public void recordNativePartialDelivery(KernelDataScope scope,String taskId,CodingJournal.Lease lease,
+            String stopProofRef,com.fasterxml.jackson.databind.JsonNode receipt) {
+        require(evidence.isCommitted(scope,stopProofRef),EXECUTION_OUTCOME_UNKNOWN,"Committed stop evidence required");
+        var files=receipt.path("assetIds");
+        require(receipt.isObject()&&files.isArray()&&files.size()<=32&&receipt.toString().length()<=8192
+            &&Set.of("PARTIALLY_ARCHIVED","PARTIAL_ARCHIVE_FAILED","NOT_ARCHIVED").contains(receipt.path("status").asText()),
+            CONTRACT_INVALID,"Bounded partial delivery receipt required");
+        mutateTask(scope,taskId,WORKER,task->{
+            fence(task,lease);active(task);
+            require(!unresolved(task),EXECUTION_OUTCOME_UNKNOWN,"Started operation still needs stop proof");
+            var existing=task.privateState.get(NATIVE_PARTIAL_DELIVERY);
+            require(existing==null||existing.equals(receipt),TASK_ID_CONFLICT,"Partial delivery receipt is immutable");
+            task.privateState.put(NATIVE_PARTIAL_DELIVERY,receipt.deepCopy());
+        });
+    }
+
     public com.fasterxml.jackson.databind.JsonNode sdkCheckpoint(KernelDataScope scope, String taskId) {
         var task = task(read(scope, READ), taskId);
         var saved = task.sdkCheckpoint;

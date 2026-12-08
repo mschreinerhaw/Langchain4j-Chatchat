@@ -24,7 +24,7 @@ public final class CodingConfigurationSnapshot {
     public static Map<String, Object> capture(Map<String, Object> attributes, Map<String, Object> metadata) {
         var model = new TreeMap<String, Object>();
         if (attributes.get("checkpointModelConfig") instanceof Map<?, ?> configured) {
-            for (String key : List.of("selectedModel", "providerModel", "protocol", "implementation", "maxTokens", "maxRetries")) {
+            for (String key : List.of("selectedModel", "providerModel", "protocol", "implementation", "maxTokens", "maxRetries", "codingEngine")) {
                 Object value = configured.get(key);
                 if (value instanceof String || value instanceof Integer || value instanceof Long || value instanceof Boolean)
                     model.put(key, value);

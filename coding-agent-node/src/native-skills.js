@@ -3,7 +3,7 @@ import { createUserInstructionConfigService, loadAgentPluginPackages, AGENT_PLUG
 import { mkdir, writeFile, readFile, realpath, lstat, rm } from 'node:fs/promises';
 import { resolve, join, dirname, relative, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
-import { taskSkillPackages, imageSkillBytes, safeResourcePath, sha256 } from './skill-distribution.js';
+import { taskSkillPackages, resolveSkillPackage, readSkillResource, safeResourcePath, sha256 } from './skill-distribution.js';
 
 /** Delivery and access control only. Discovery, parsing, invocation and reads are SDK-owned. */
 export async function prepareNativeSkills(contract, gateway, { sessionId, signal, observe } = {}) {
@@ -79,35 +79,13 @@ export async function prepareNativeSkills(contract, gateway, { sessionId, signal
       const pluginName = pkg.builtin ? 'runtime-image' : 'runtime-agent-' + sha256(pkg.card.id).slice(0, 16);
       const pluginRoot = join(root, pluginName);
       await mkdir(pluginRoot, { recursive: true, mode: 0o700 });
-      let source, resources;
-      pkg.sourceHashes = new Map();
-      if (pkg.builtin) { source = imageSkillBytes(pkg);resources = pkg.resources; }
-      else {
-        const delivered = await dynamicRead(pkg);
-        if (sha256(delivered.instructions) !== delivered.contentSha256) throw new TypeError('Skill source hash mismatch');
-        pkg.sourceHashes.set('SKILL.md', delivered.contentSha256);
-        pkg.nativeOriginal = delivered.nativeOriginal === true;
-        source = Buffer.from(delivered.instructions);
-        resources = delivered.resources ?? [];
-      }
-      const nativeOriginal = pkg.builtin || pkg.nativeOriginal;
-      const name = nativeOriginal ? pkg.card.name : 'method-' + sha256(pkg.card.id).slice(0, 16);
-      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) throw new TypeError('Invalid authorized Agent Skill name');
+      const { name, skill, resources, sourceHashes } = await resolveSkillPackage(pkg, dynamicRead);
+      pkg.sourceHashes = sourceHashes;
       const folder = join(pluginRoot, 'skills', name);
-      // Legacy Runtime methodologies have no SKILL.md file. The distribution envelope
-      // supplies standard metadata; the legacy instruction body remains byte-exact.
-      const skill = nativeOriginal ? source : Buffer.concat([Buffer.from('---\nname: ' + name
-        + '\ndescription: ' + JSON.stringify(pkg.card.description || pkg.card.name || name)
-        + '\nmetadata:\n  version: ' + JSON.stringify(pkg.card.version) + '\n---\n'), source]);
       await stage(pkg, folder, 'SKILL.md', skill);
       for (const resource of resources) {
-        let bytes;
-        if (pkg.builtin) bytes = imageSkillBytes(pkg, resource.path);
-        else {
-          const item = await dynamicRead(pkg, safeResourcePath(resource.path));
-          bytes = Buffer.from(item.content, item.encoding === 'base64' ? 'base64' : 'utf8');
-          pkg.sourceHashes.set(resource.path, resource.sha256);
-        }
+        const bytes = await readSkillResource(pkg, resource, dynamicRead);
+        if (!pkg.builtin) pkg.sourceHashes.set(resource.path, resource.sha256);
         await stage(pkg, folder, resource.path, bytes, resource.sha256);
       }
       await writeFile(join(pluginRoot, 'plugin.json'), JSON.stringify({ $schema: AGENT_PLUGINS_V1_MANIFEST_SCHEMA,

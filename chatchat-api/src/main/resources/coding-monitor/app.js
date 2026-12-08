@@ -11,6 +11,7 @@ for(const [content,id,title] of [['timeline','timeline-panel','执行时间线']
 function textHeading(title){const summary=document.createElement('summary');summary.textContent=title;return summary;}
 const terminalStatuses=new Set(['COMPLETED','PARTIAL','FAILED','CANCELLED','BUDGET_EXCEEDED']);
 const taskKey=row=>row.runId+'\0'+row.taskId;
+const newRequestId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
 const canStop=row=>!candidate&&!terminalStatuses.has(row.status);
 const stopPending=row=>row.stopPending===true||row.cancellationRequested===true||['CANCEL_REQUESTED','DEADLINE_EXCEEDED'].includes(row.lastError)||row.executionControl?.stopReason!=null;
 const reconciliationPending=row=>row.lastError==='EXECUTION_OUTCOME_UNKNOWN'||row.reasonCode==='EXECUTION_OUTCOME_UNKNOWN';
@@ -56,6 +57,53 @@ async function showList(){selected=null;stopStream();workbench?.reset();$('detai
 $('back').onclick=()=>showList().catch(error=>notice(error.message));
 $('filters').onsubmit=event=>{event.preventDefault();setMetric('','');resetList();};
 $('refresh').onclick=()=>loadList().catch(error=>notice(error.message));
+const taskForm=$('task-submit-form');
+if(!candidate)$('new-task').hidden=false;
+$('new-task').onclick=async()=>{
+ taskForm.reset();
+ const submit=taskForm.querySelector('[type=submit]');
+ const status=$('task-submit-status');
+ const {model,files}=taskForm.elements;
+ submit.disabled=true;
+ model.replaceChildren();
+ files.replaceChildren();
+ taskForm.dataset.requestId=newRequestId();
+ status.textContent='正在读取模型和授权文件…';
+ $('task-submit').showModal();
+ try {
+  const [models,assets]=await Promise.all([
+   request('/api/v1/data-science/python/models'),
+   request('/api/v1/data-science/user-assets?limit=100')
+  ]);
+  for(const entry of models)model.add(new Option(entry.label||entry.value,entry.value,entry.defaultModel,entry.defaultModel));
+  for(const file of assets)if(['DOCUMENT','DATASET','ARTIFACT','CONTEXT'].includes(file.kind))
+   files.add(new Option(file.fileName,file.id));
+  status.textContent=models.length?'':'当前账户没有可用模型。';
+  submit.disabled=!models.length;
+ }catch(error){status.textContent=error.message;}
+};
+$('close-task-submit').onclick=()=>$('task-submit').close();
+taskForm.onsubmit=async event=>{
+ event.preventDefault();
+ const {model,files,instruction,delivery}=taskForm.elements;
+ const submit=taskForm.querySelector('[type=submit]'),status=$('task-submit-status');
+ const fileIds=Array.from(files.selectedOptions,option=>option.value);
+ if(fileIds.length>8){status.textContent='最多选择 8 个文件。';return;}
+ if(!instruction.value.trim()){status.textContent='请输入任务需求。';return;}
+ submit.disabled=true;
+ status.textContent='正在提交任务…';
+ try {
+  const artifactTypes=delivery.value==='ANALYSIS'?['SOURCE','RESULT','CHART']:[delivery.value];
+  const task=await request('/api/v1/coding/tasks',{body:{
+   requestId:taskForm.dataset.requestId,modelName:model.value,fileIds,instruction:instruction.value.trim(),artifactTypes
+  }});
+  $('task-submit').close();
+  await openTask(task.runId,task.taskId);
+ }catch(error){
+  if($('task-submit').open)status.textContent=error.message;
+  else notice(error.message);
+ }finally{submit.disabled=false;}
+};
 $('previous').onclick=()=>{page=Math.max(0,page-1);checkedTasks.clear();loadList().catch(error=>notice(error.message));};
 $('next').onclick=()=>{page++;checkedTasks.clear();loadList().catch(error=>notice(error.message));};
 async function loadNodes(){
@@ -202,7 +250,7 @@ function taskProgress(task,rows){
  const activity=task.workflow?.pendingActivities?.find(row=>row.attempt>1);
  if(activity)return `等待首个模型请求 · 调度第 ${activity.attempt} 次尝试`;
  if(task.workflow?.pendingActivities?.some(row=>row.state==='PENDING_ACTIVITY_STATE_SCHEDULED'))return '等待调度活动启动';
- return task.sessionId?'会话已分配，等待首个模型请求':'Worker 已接手，正在建立 Cline 会话';
+ return task.sessionId?'会话已分配，等待首个模型请求':'Worker 已接手，正在建立原生会话';
 }
 function renderProgress(){
  if(!selected?.outcome)return;
@@ -223,14 +271,17 @@ async function loadDetail(){
  if(result.userTask&&result.userTask!==result.name)$('overview').append(text('p',result.userTask,'wb-user-task'));
  renderProgress();
  $('overview').append(facts([['创建时间',date(out.createdAt)],['启动时间',date(out.startedAt)],['已执行时间',elapsed(out)],['模型请求',number(out.usage?.consumed?.modelCalls)]]));
- const delivery={ARCHIVED:'已归档',PENDING:'等待交付',NOT_ARCHIVED:'未归档',NOT_APPLICABLE:'不适用'};
+ const delivery={ARCHIVED:'已归档',PARTIALLY_ARCHIVED:'已归档部分产物',PARTIAL_ARCHIVE_FAILED:'部分产物归档失败',PENDING:'等待交付',NOT_ARCHIVED:'未归档',NOT_APPLICABLE:'不适用'};
  const completed=result.nativeTurnCompleted||[...events.values()].some(row=>row.nativeEventType==='turn.completed');
  $('overview').append(facts([['原生回合',completed?'已完成':'尚无完成回执'],
   ['技术交付',delivery[result.formalArtifactDeliveryStatus]||'未记录']]));
  const technicalOpen=$('overview').dataset.technicalOpen==='true',technical=document.createElement('details');
  technical.open=technicalOpen;
  technical.ontoggle=()=>{if(technical.isConnected)$('overview').dataset.technicalOpen=String(technical.open);};
- technical.append(textHeading('技术详情'),facts([['Task ID',result.taskId],['Run ID',result.runId],['Cline Session',result.coreSessionId||result.sessionId||'未建立'],['Turn ID',result.observedRoundId]]));
+ const actualModels=[...new Set((result.modelReceipts||[]).map(row=>row.providerModel).filter(Boolean))];
+ technical.append(textHeading('技术详情'),facts([['Task ID',result.taskId],['Run ID',result.runId],
+  ['执行引擎',result.engineType],['引擎版本',result.engineVersion],['实际模型',actualModels.join('、')||'未收到模型回执'],
+  ['原生 Session',result.coreSessionId||'未建立'],['Turn ID',result.observedRoundId]]));
  if(result.technicalObjective)technical.append(text('h3','提交给 Agent 的任务指令'),text('pre',result.technicalObjective,'wb-user-task'));
  if(result.workflow)technical.append(facts([['Workflow ID',result.workflowId||result.workflow.workflowId],['Temporal',result.workflow.workflowStatus||result.workflow.availability],['Node',result.nodeId||'QUEUED'],['Execution Epoch',result.executionEpoch||'--']]));
  if(!candidate&&result.modelWait)renderModelWait(result.modelWait,pausedBudget);
@@ -256,7 +307,7 @@ async function loadDetail(){
 let pendingTurn;
 function startFollowUp(task){
  const dialog=$('follow-up'),form=$('follow-up-form');
- pendingTurn={task,requestId:Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('')};
+ pendingTurn={task,requestId:newRequestId()};
  form.reset();
  $('follow-up-status').textContent='';
  dialog.showModal();

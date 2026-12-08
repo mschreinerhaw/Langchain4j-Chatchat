@@ -167,6 +167,15 @@ public final class NativeS3NodeClient {
     }
     public JsonNode seal(String grant,String session,String version){return request(path(session,"delivery"),grant,Map.of("deliveryVersion",version),null);}
     public JsonNode upload(String grant,String session,JsonNode plan){return request(path(session,"upload"),grant,plan,null);}
+    JsonNode partialArtifacts(String grant,String session){
+        return request(path(session,"partial-artifacts"),grant,null,null);
+    }
+    byte[] partialContent(String grant,String session,String artifact){
+        var response=request(path(session,"partial-content"),grant,Map.of("path",artifact),null);
+        if(!artifact.equals(response.path("path").asText())||!response.path("data").isTextual())
+            throw new SecurityException("Stopped artifact response differs");
+        return Base64.getDecoder().decode(response.path("data").asText());
+    }
     public JsonNode accept(String grant,String session,String manifestSha256,boolean passed,String validationRef){
         return request(path(session,"acceptance"),grant,Map.of("manifestSha256",manifestSha256,"status",passed?"PASSED":"FAILED","validationRef",validationRef),null);
     }

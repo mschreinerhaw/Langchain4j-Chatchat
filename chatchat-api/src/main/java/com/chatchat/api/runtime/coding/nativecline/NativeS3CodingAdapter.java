@@ -43,6 +43,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private static final String ANALYSIS_REPLAY="native-s3:analysis-replay";
     private static final String CODING_RECOVERY="native-s3:coding-recovery";
     private static final Set<String> LOCAL_CODING_TOOLS=Set.of("read_files","search_codebase","editor","apply_patch","skills","run_commands");
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.open-code-enabled:false}")
+    private boolean openCodeEnabled;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.max-coding-replacements:2}")
     private int maxCodingReplacements=2;
     private static final String STAGE_BUDGET="RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED";
@@ -52,6 +54,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private long codingModelResumeCalls=-1;
     private static final String ANALYSIS_COMPLETION="native-s3:analysis-completion";
     public static final String TEXT_COMPLETION="native-s3:text-completion";
+    public static final String PARTIAL_DELIVERY=DurableCodingTaskService.NATIVE_PARTIAL_DELIVERY;
     private static final String SEAL_INTENT="native-s3:seal-intent";
     static final String PLAN_CHECKPOINT="native-s3:plan-checkpoint";
     @org.springframework.beans.factory.annotation.Autowired
@@ -97,6 +100,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         try{var existing=tasks.get(c.scope(),c.taskId());if(existing.status().terminal())return existing;}
         catch(CodingContractException absent){if(absent.error().code()!=CodingErrorCode.NOT_FOUND)throw absent;}
         if((dispatch!=null)!=c.taskId().startsWith("temporal-native-"))throw new IllegalStateException("Task belongs to its original scheduler; drain or explicitly migrate it, never fall back to another execution loop");
+        if (CodingEngineType.fromContext(c.runtimeContext()) == CodingEngineType.OPENCODE
+                && (!openCodeEnabled || !settings.dynamicModels))
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "The selected Coding Agent engine is unavailable on the isolated Native Worker");
         quota.bind(c.scope());
         if(dispatch!=null){dispatch.start(c);return tasks.submit(c);}
         settings.client.requireNativeIdentity();
@@ -289,6 +297,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             run=new Run(c,lease,control);
             enforceDeadline(run);
             if(outcome(run).executionControl().stopReason()!=null){stop(run,false,"Cancellation requested or deadline reached");return;}
+            if(state(run,BINDING)!=null&&Set.of("CANCELLED","FAILED").contains(workspace.get(c.scope(),c.taskId()).status())){
+                stop(run,false,"Reconcile the fenced Native workspace");return;
+            }
             if(stopForInactiveIdentity(run))return;
             if(!license.codingDispatchEntitlement().licenseValid())throw new SecurityException("Coding dispatch entitlement required");
             if(NativeSiloTaskService.textDelivery(c)&&state(run,TEXT_COMPLETION)!=null){awaitTextCompletion(run);return;}
@@ -331,7 +342,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 if(!sealing&&!remote.hasNonNull("delivery")&&(workerNeedsRecovery(remote)||"STOPPED".equals(remote.path("workerState").asText()))
                         &&(recoverCoding||canReplayAnalysis(run))){
                     if(stopForInactiveIdentity(run))return;
-                    replaceStoppedBinding(run,activeBinding,false,recoverCoding);
+                    replaceStoppedBinding(run,activeBinding,false,recoverCoding,remote);
                     if (!ensureSession(run)) return;
                     continue;
                 }
@@ -654,6 +665,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var files=inputCapabilities(c);
         String session="native-"+UUID.randomUUID();var grant=new LinkedHashMap<String,Object>();
         grant.put("version",2);grant.put("tenantId",c.scope().tenantId());grant.put("userId",c.scope().userId());grant.put("taskId",c.taskId());grant.put("sessionId",session);grant.put("workspaceRef","project");
+        if (CodingEngineType.fromContext(c.runtimeContext()) == CodingEngineType.OPENCODE)
+            grant.put("engineType", CodingEngineType.OPENCODE.name());
         grant.put("modelAttemptId",c.taskId()+"-fence-"+r.lease.fencingToken());
         grant.put("modelProfile",settings.profile(frozen.get("selectedModel").toString()));if(settings.dynamicModels)grant.put("runtimeModel",settings.descriptor(frozen.get("selectedModel").toString()));grant.put("budgetPolicy",Map.of("status","DEFERRED_STAGE_2_REVIEW"));
         if(NativeSiloTaskService.studio(c)){
@@ -764,13 +777,20 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
     private boolean canResumeCoding(Run r,JsonNode binding,JsonNode remote){
         var context=r.c.runtimeContext();
+        boolean openCode=CodingEngineType.fromContext(context)==CodingEngineType.OPENCODE;
+        var tools=r.c.authorization().allowedTools();
+        boolean localTools=tools.stream().allMatch(tool->openCode?
+            ("python_execute".equals(tool)||!"run_commands".equals(tool)&&LOCAL_CODING_TOOLS.contains(tool)):
+            LOCAL_CODING_TOOLS.contains(tool));
         return remote.path("codingHistoryRecovery").asBoolean()
-            &&Set.of("worker-lost","broker-lost-after-completion").contains(remote.path("workerTerminationReason").asText())
+            &&(openCode?"worker-lost".equals(remote.path("workerTerminationReason").asText())
+                &&binding.path("coreSessionId").asText("").matches("ses_[A-Za-z0-9_-]{1,128}"):
+                Set.of("worker-lost","broker-lost-after-completion").contains(remote.path("workerTerminationReason").asText()))
             && "GENERIC".equals(context.get(CodingRuntimeContext.NATIVE_TASK_KIND))
             && !context.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
             && !com.chatchat.common.runtime.coding.ReportPresentation.composable(context)
             && !context.containsKey("publishedTemplate")&&!NativeSiloTaskService.studio(r.c)
-            && LOCAL_CODING_TOOLS.containsAll(r.c.authorization().allowedTools())
+            && localTools
             && r.c.authorization().networkPolicy()==CodingTaskContract.NetworkPolicy.NONE
             && settings.nodeId().equals(binding.path("nodeId").asText())
             && state(r,"native-s3:message-intent")!=null&&codingReplacements(r)<Math.max(0,Math.min(5,maxCodingReplacements))
@@ -795,6 +815,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
     private void replaceStoppedBinding(Run r,JsonNode prior,boolean startupRetry){replaceStoppedBinding(r,prior,startupRetry,false);}
     private void replaceStoppedBinding(Run r,JsonNode prior,boolean startupRetry,boolean recoverCoding){
+        replaceStoppedBinding(r,prior,startupRetry,recoverCoding,null);
+    }
+    private void replaceStoppedBinding(Run r,JsonNode prior,boolean startupRetry,boolean recoverCoding,JsonNode observed){
         boolean dispatched=state(r,"native-s3:message-intent")!=null;
         var awaitingModel=state(r,NATIVE_MODEL_WAIT);
         boolean resumedModel=awaitingModel!=null&&awaitingModel.hasNonNull("resumeRequestedAt")
@@ -803,7 +826,13 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             throw new IllegalStateException("NATIVE_DISPATCH_REQUIRES_STOP_RECONCILIATION");
         String node=prior.path("nodeId").asText("default");
         if(r.control!=null)r.control.heartbeat("RECOVERING",node,prior.path("sessionId").asText(),prior.path("executionEpoch").asText());
-        var stopped=recoveryStop(r,prior,node);
+        boolean primaryProof=recoverCoding&&CodingEngineType.fromContext(r.c.runtimeContext())==CodingEngineType.OPENCODE
+            &&observed!=null&&settings.nodeId().equals(node)
+            &&prior.path("sessionId").equals(observed.path("sessionId"))
+            &&prior.path("workerId").isTextual()&&prior.path("workerId").equals(observed.path("workerId"))
+            &&observed.path("revoked").asBoolean()&&workerStopped(observed)
+            &&observed.path("stopProof").path("allocationFenced").asBoolean();
+        var stopped=primaryProof?observed:recoveryStop(r,prior,node);
         var proof=stopped.path("stopProof");
         if(recoverCoding&&(!poll(r,"provider",true)||!poll(r,"core",true)))
             throw new IllegalStateException("Native task stopped during recovery reconciliation");
@@ -939,7 +968,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
 
     private static boolean prioritizeAnalysisDelivery(CodingTaskContract contract,JsonNode remote,boolean sealing){
         return CodingRuntimeContext.isNativeAnalysis(contract.runtimeContext())
-            &&contract.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
             &&(sealing||remote.hasNonNull("delivery")||remote.path("nodeValidation").path("valid").asBoolean());
     }
     private boolean stopRequested(Run r){
@@ -989,6 +1017,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 boolean runtimeIdentity="worker.ready".equals(type)&&(event.path("payload").path("runtimeImage").isTextual()
                     ||event.path("payload").path("native").isTextual());
                 if(archivedCore&&!publicText&&!requiresSealedCoreProjection(type)&&!runtimeIdentity)continue;
+                if (archivedCore && Set.of("command.started", "command.completed").contains(type)
+                        && !pythonCommand(event.path("payload"))) continue;
                 if(yieldOnStop&&stopRequested(r))return false;
                 maintainLease(r);
                 observe(r,channel,event,archivedCore);
@@ -1007,6 +1037,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             "delivery.previewed","delivery.sealed","delivery.evidence_binding.checked","s3.delivery.uploaded",
             "turn.completed","core.ready","context.configured","evidence.checked").contains(type);
     }
+    private static boolean pythonCommand(JsonNode payload) {
+        var command = payload.path("command");
+        return (command.path("executable").asText() + " " + command.path("args")).matches("(?is).*(?:python|pytest).*");
+    }
     private void observe(Run r,String channel,JsonNode event,boolean archivedCore){
         String type=event.path("eventType").asText();
         JsonNode p=channel.equals("provider")?event:event.path("payload");
@@ -1016,7 +1050,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             command=p.path("command").path("executable").asText()+" "+p.path("command").path("args").toString();
             // The sealed journal retains these process events. They have no Python execution receipt to project.
         }
-        boolean pythonCommand=commandEvent&&command.matches("(?is).*(?:python|pytest).*");
+        boolean pythonCommand=commandEvent&&pythonCommand(p);
         var rawAsset=evidence.archive(r.c,channel+"-event-"+event.path("eventId").asText(),"native-"+channel+"-receipt.json",evidence.bytes(event)).id();
         String operation=null,group=null,telemetryId=null;CodingJournal.OperationKind kind=null;Counters actual=null;boolean complete=false,metered=false;
         var projected=new LinkedHashMap<String,Object>();projected.put("nativeEventType",type);projected.put("sessionId",state(r,BINDING).path("sessionId").asText());projected.put("detailAssetId",rawAsset);var execution=state(r,BINDING);for(String field:List.of("nodeId","workerId","executionEpoch","workflowId","fencingToken"))if(execution.has(field))projected.put(field,json.convertValue(execution.get(field),Object.class));
@@ -1370,6 +1404,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(remote.hasNonNull("workerId")) bindIdentity(updated,"workerId",remote.path("workerId").asText());
         bindIdentity(updated,"receiptSessionId",nativeState.path("sessionId").asText());
         bindIdentity(updated,"receiptEpoch",nativeState.path("epoch").asText());
+        for(String field:List.of("engineType","engineVersion"))
+            if(nativeState.hasNonNull(field))bindIdentity(updated,field,nativeState.path(field).asText());
         if(nativeState.hasNonNull("nativeSessionId"))
             bindIdentity(updated,"coreSessionId",nativeState.path("nativeSessionId").asText());
         if(nativeState.hasNonNull("taskId")) updated.put("observedRoundId",nativeState.path("taskId").asText());
@@ -1442,6 +1478,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(r.c.objective().deliverables().contains("REPORT")&&com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())
                 && !NativeVisualReport.hasSupportedDelivery(preview.path("artifacts")))
             return "Deliver one HTML report or a Markdown report with the supported findings and data limitations.";
+        if (types.contains("REPORT") && CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext())) {
+            String rejection = validateReportEvidence(r, preview);
+            if (rejection != null) return rejection;
+        }
         var schema=(Map<String,Object>)frozen.getOrDefault("resultSchema",Map.of());if(!types.contains("RESULT")||schema.isEmpty())return null;
         var b=state(r,BINDING);
         var diagnostics=new ArrayList<String>();
@@ -1453,6 +1493,40 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(diagnostics.size()<3)diagnostics.add(path+" - "+diagnostic);
         }
         return "RESULT validation failed. " + String.join(" | ",diagnostics);
+    }
+
+    private String validateReportEvidence(Run run, JsonNode preview) {
+        var scope = run.c.scope();
+        var index = json.createArrayNode();
+        for (var input : workspace.get(scope, run.c.taskId()).inputs()) {
+            index.addObject().put("datasetReference", input.assetId()).put("sha256", input.sha256())
+                .put("citation", "dataset://" + input.sha256() + "#snapshot");
+        }
+        if (run.c.runtimeContext().get(CodingRuntimeContext.REPORT_EVIDENCE_INDEX) instanceof Map<?, ?> descriptor) {
+            byte[] bytes = evidence.assets.readTask(scope, run.c.taskId(), (String) descriptor.get("assetId"));
+            if (bytes.length != ((Number) descriptor.get("size")).longValue()
+                    || !UserAssetService.hash(bytes).equals(descriptor.get("sha256")))
+                throw new SecurityException("Frozen report evidence index integrity check failed");
+            try {
+                var frozenIndex = json.readTree(bytes);
+                if (!frozenIndex.isArray()) throw new SecurityException("Invalid frozen report evidence index");
+                frozenIndex.forEach(index::add);
+            } catch (java.io.IOException invalid) {
+                throw new IllegalStateException("Frozen report evidence index is unreadable", invalid);
+            }
+        }
+        var admission = new NativeReportEvidenceAdmission(index);
+        var binding = state(run, BINDING);
+        for (var artifact : preview.path("artifacts")) {
+            String path = artifact.path("path").asText();
+            if (!"REPORT".equals(artifact.path("type").asText()) ||
+                    !path.toLowerCase(Locale.ROOT).matches(".*\\.(?:md|html?)")) continue;
+            byte[] content = client(run).previewContent(binding.path("grant").asText(),
+                binding.path("sessionId").asText(), preview, path);
+            String rejection = admission.checkReport(new String(content, StandardCharsets.UTF_8));
+            if (rejection != null) return rejection;
+        }
+        return null;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -1807,6 +1881,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         String proof=stopReference(r,remote);reconcile(r,proof);
         var stopped=outcome(r);
         if(stopped.status().terminal())return;
+        archiveStoppedArtifacts(r,b,remote,proof);
         // Finalize a durable stop while the verified proof and lease are current.
         // Optional historical telemetry can take longer than the control lease.
         if(stopped.executionControl().stopReason()!=null){
@@ -1840,8 +1915,49 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             reason.startsWith("OUTPUT_CONTRACT_VIOLATION")||reason.startsWith("STRUCTURE_REPAIR_")||"NODE_VALIDATION_RECEIPT_MISMATCH".equals(reason)?CodingErrorCode.OUTPUT_CONTRACT_VIOLATION:
                 "NODE_VALIDATOR_FAILED".equals(reason)?CodingErrorCode.ADAPTER_UNAVAILABLE:
                 reason.startsWith("EVIDENCE_COMMIT_FAILED:")?CodingErrorCode.EVIDENCE_COMMIT_FAILED:CodingErrorCode.EXECUTION_FAILED,
-            failureSummary.substring(0,Math.min(2048,failureSummary.length())),List.of("Native execution failed; original receipts and partial artifacts are retained"),prior.inputSnapshotRef(),null,proof,null,null,null,ValidationStatus.NOT_RUN,prior.reproducibility(),prior.usage(),new ExecutionControl(null,null,true,false),null,null,Map.of());
+            failureSummary.substring(0,Math.min(2048,failureSummary.length())),List.of("Native execution failed"),prior.inputSnapshotRef(),null,proof,null,null,null,ValidationStatus.NOT_RUN,prior.reproducibility(),prior.usage(),new ExecutionControl(null,null,true,false),null,null,Map.of());
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposal);
+    }
+    private void archiveStoppedArtifacts(Run r,JsonNode binding,JsonNode remote,String proof){
+        var stop=remote.path("stopProof");
+        if(!stop.path("allocationFenced").asBoolean()||!remote.path("revoked").asBoolean()
+                ||!settings.hasLiveNode(binding.path("nodeId").asText("default"))
+                ||state(r,"native-s3:disclosure-denied")!=null||state(r,PARTIAL_DELIVERY)!=null)return;
+        String session=binding.path("sessionId").asText(),grant=binding.path("grant").asText();
+        String container=stop.path("containerId").asText();
+        var files=new ArrayList<String>();
+        boolean incomplete=false;
+        try{
+            var inventory=client(r).partialArtifacts(grant,session);
+            if(!session.equals(inventory.path("sessionId").asText())
+                    ||!container.equals(inventory.path("containerId").asText())
+                    ||!remote.path("workerId").isTextual()||!remote.path("workerId").equals(inventory.path("workerId"))
+                    ||!inventory.path("artifacts").isArray()||inventory.path("artifacts").size()>32)
+                throw new SecurityException("Stopped inventory is outside the current task");
+            var observations=new SiloCodingWorkspaceService.StopObservation(container,true,"NATIVE_EXECUTOR_OBSERVATION");
+            long bytes=0;
+            for(var item:inventory.path("artifacts")){
+                var artifact=json.convertValue(item,SiloCodingWorkspaceService.Artifact.class);
+                bytes=Math.addExact(bytes,artifact.size());
+                if(artifact.size()<1||bytes>16*1024*1024)throw new IllegalArgumentException("Stopped artifact size exceeds limit");
+                maintainLease(r);
+                try{
+                    byte[] content=client(r).partialContent(grant,session,artifact.path());
+                    var file=guarded(r,()->workspace.archiveStoppedArtifact(r.c.scope(),r.c.taskId(),
+                        binding.path("transportEpoch").asText(),session,artifact,content,observations));
+                    files.add(file.id());
+                }catch(RuntimeException unavailable){
+                    incomplete=true;
+                    log.warn("Stopped Native artifact unavailable for task {} ({})",r.c.taskId(),unavailable.getClass().getSimpleName());
+                }
+            }
+        }catch(RuntimeException unavailable){
+            incomplete=true;
+            log.warn("Stopped Native inventory unavailable for task {} ({})",r.c.taskId(),unavailable.getClass().getSimpleName());
+        }
+        tasks.recordNativePartialDelivery(r.c.scope(),r.c.taskId(),r.lease,proof,json.valueToTree(Map.of(
+            "status",files.isEmpty()?(incomplete?"PARTIAL_ARCHIVE_FAILED":"NOT_ARCHIVED"):"PARTIALLY_ARCHIVED",
+            "sessionId",session,"assetIds",files,"archiveIncomplete",incomplete)));
     }
     private String startupFailure(Run r){
         var failure=state(r,STARTUP_FAILURE);

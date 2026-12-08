@@ -22,9 +22,12 @@ export function commandEvidence(session,event,emit){
   mkdirSync(dir,{recursive:true,mode:0o700});
   for(const stream of ['stdout','stderr'])writeFileSync(join(dir,stream+'.txt'),'',{mode:0o600,flag:'wx'});
   const sources=[];let count=0,total=0,truncated=false;
+  const nativePythonTool=event.source==='OPENCODE_PYTHON_TOOL_RECEIPT';
   const record={recordId:event.recordId,pid:event.pid,command:event.command,cwd:event.cwd,startedAt:event.startedAt,
    status:'RUNNING',sourceSnapshots:sources,sourceCaptureTruncated:false,
-   sourceSemantics:'Workspace files at process-start observation; not a claim that every module was loaded',source:'HOST_CHILD_PROCESS_OBSERVATION'};
+   sourceSemantics:nativePythonTool?'Source files are tracked by the delivery inventory.':
+    'Workspace files at process-start observation; not a claim that every module was loaded',
+   source:nativePythonTool?event.source:'HOST_CHILD_PROCESS_OBSERVATION'};
   session.processRecords.set(event.recordId,record);persistRecord(dir,record);
   function walk(path){
    for(const entry of readdirSync(path,{withFileTypes:true})){
@@ -41,7 +44,7 @@ export function commandEvidence(session,event,emit){
    }
   }
   const commandText=[event.command?.executable,...(event.command?.args??[])].join(' ');
-  try{if(/(?:^|[\s/'"])(?:python(?:3(?:\.11)?)?|pytest|node)(?:[\s'"]|$)/i.test(commandText))walk(session.workspace);}
+  try{if(!nativePythonTool&&/(?:^|[\s/'"])(?:python(?:3(?:\.11)?)?|pytest|node)(?:[\s'"]|$)/i.test(commandText))walk(session.workspace);}
   catch(error){truncated=true;record.sourceCaptureError={code:error.code??'SOURCE_CAPTURE_FAILED',message:error.message};}
   record.sourceCaptureTruncated=truncated;persistRecord(dir,record);emit('command.started',record);return;
  }

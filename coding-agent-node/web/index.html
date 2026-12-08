@@ -35,7 +35,7 @@
         <div id="task-area" class="task-area">
           <section class="panel tasks-panel">
             <div class="panel-heading"><h2>任务执行</h2><span id="task-total" class="counter">0</span><span class="live-label"><span class="dot"></span>每 3 秒同步</span></div>
-            <div class="filters"><input id="search" type="search" placeholder="搜索任务、Run ID、目标…" aria-label="搜索任务"><select id="status-filter" aria-label="筛选状态"><option value="">全部状态</option><option value="RUNNING">执行中</option><option value="COMPLETED">已完成</option><option value="FAILED">失败</option><option value="CANCELLED">已取消</option><option value="INTERRUPTED">已中断</option></select></div>
+            <div class="filters"><input id="search" type="search" placeholder="搜索任务、Run ID、目标…" aria-label="搜索任务"><select id="engine-filter" aria-label="筛选执行引擎"><option value="">全部引擎</option><option value="CLINE">Cline</option><option value="OPENCODE">OpenCode</option></select><input id="model-filter" type="search" aria-label="筛选模型" placeholder="可输入配置名或模型 ID"><select id="status-filter" aria-label="筛选状态"><option value="">全部状态</option><option value="RUNNING">执行中</option><option value="COMPLETED">已完成</option><option value="FAILED">失败</option><option value="CANCELLED">已取消</option><option value="INTERRUPTED">已中断</option></select></div>
             <div id="task-list" class="task-list" aria-live="polite"></div>
             <div class="pagination"><span id="page-info" class="muted"></span><button id="prev" class="button">上一页</button><button id="next" class="button">下一页</button></div>
           </section>

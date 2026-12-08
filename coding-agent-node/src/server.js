@@ -3,8 +3,8 @@ import { request as httpsRequest } from 'node:https';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { createCodingRun } from './runner.js';
-import { createRuntimeModel } from './runtime-model.js';
+import { ClineEngine, CodingEngineRegistry } from './engine-adapter.js';
+import { OpenCodeEngine } from './opencode-engine.js';
 import { CLINE_VERSION, verifyClinePackages } from './sdk-packages.js';
 import { MonitorStore, createMonitorHandler } from './monitor.ts';
 
@@ -167,7 +167,10 @@ export function httpGateway(callbackUrl, secret, binding, { timeoutMs = 90000 } 
 export function createCodingServer({ secret, callbackUrl, modelFactory, gatewayFactory = httpGateway,
   allowedCallbackHosts = ['127.0.0.1', 'localhost'], maxSessions = 256, sessionRetentionMs = 900000,
   callbackTimeoutMs = 90000, monitorToken, monitorDirectory, monitorSecureCookie = false, sdkPackages,
-  contextOptimizationEnabled = false }) {
+  contextOptimizationEnabled = false, openCodeExecutor }) {
+  const adapters = [new ClineEngine(modelFactory)];
+  if (openCodeExecutor) adapters.push(new OpenCodeEngine(openCodeExecutor));
+  const engines = new CodingEngineRegistry(adapters);
   if (!Number.isSafeInteger(maxSessions) || maxSessions < 1 || maxSessions > 4096
       || !Number.isSafeInteger(sessionRetentionMs) || sessionRetentionMs < 0)
     throw new Error('Invalid Coding session resource limits');
@@ -209,7 +212,7 @@ export function createCodingServer({ secret, callbackUrl, modelFactory, gatewayF
       }
       if (request.method === 'GET' && url.pathname === '/healthz')
         return response(reply, 200, { status: 'UP', sdk: `@cline/agents@${CLINE_VERSION}`,
-          packages: sdkPackages, runtime: process.version, build: process.env.RUNTIME_CODING_BUILD ?? 'development' });
+          engines: engines.list(), packages: sdkPackages, runtime: process.version, build: process.env.RUNTIME_CODING_BUILD ?? 'development' });
       if (request.method === 'GET' && url.pathname === '/readyz')
         return response(reply, draining ? 503 : 200, { status: draining ? 'DRAINING' : 'READY',
           activeSessions: [...runs.values()].filter(run => run.state === 'RUNNING').length });
@@ -224,6 +227,7 @@ export function createCodingServer({ secret, callbackUrl, modelFactory, gatewayF
           return response(reply, 422, { code: 'VERSION_UNSUPPORTED', message: 'Coding protocol version is unsupported' });
         if (!value.contract || typeof value.contractHash !== 'string' || !Number.isSafeInteger(value.fencingToken)
             || value.fencingToken < 1) return response(reply, 400, { message: 'Invalid Runtime task binding' });
+        const engine = engines.resolve(value.contract);
         const key = taskKey(value.contract);
         const cutoff = Date.now() - sessionRetentionMs;
         for (const [identity, session] of runs)
@@ -234,24 +238,21 @@ export function createCodingServer({ secret, callbackUrl, modelFactory, gatewayF
             return response(reply, 409, { message: 'Task identity or fencing token conflicts' });
           if (old.fencingToken === value.fencingToken) return response(reply, 202, view(old));
           if (old.state === 'RUNNING') {
-            old.session.abort('Runtime fencing takeover');
+            const stop = old.session.detach ?? old.session.abort;
+            stop.call(old.session, 'Runtime fencing takeover');
             return response(reply, 409, { message: 'Previous fenced session is stopping; reconcile before dispatch' });
           }
         }
         if (!old && runs.size >= maxSessions)
           return response(reply, 503, { code: 'CAPACITY_UNAVAILABLE', message: 'Coding worker session capacity reached' });
         const run = { contractHash: value.contractHash, fencingToken: value.fencingToken,
-          contract: value.contract, state: 'RUNNING', result: null, error: null, session: null };
+          contract: value.contract, state: 'RUNNING', result: null, error: null, session: null, engine };
         const binding = { scope: value.contract.scope, taskId: value.contract.taskId,
           contractHash: value.contractHash, fencingToken: value.fencingToken };
         const gateway = gatewayFactory(callbackUrl, secret, binding, { timeoutMs: callbackTimeoutMs });
-        run.recoveryMode = value.checkpoint ? 'CHECKPOINT_RESTORED_NEW_SDK' : 'NEW_SDK';
+        run.recoveryMode = engine.recoveryMode(value.checkpoint);
         let monitorId = null;
-        run.session = createCodingRun(value.contract, gateway, {
-          model: modelFactory ? modelFactory(value.contract)
-            : createRuntimeModel(gateway, value.contract, value.checkpoint?.modelOrdinal ?? 0,
-              { nativeSdk: value.checkpoint?.nativeSdk ?? process.env.CLINE_NATIVE_SDK_ENABLED !== 'false' }),
-          nativeSdk: value.checkpoint?.nativeSdk ?? process.env.CLINE_NATIVE_SDK_ENABLED !== 'false',
+        run.session = engine.createRun(value.contract, gateway, {
           modelTokenReservation: value.modelTokenReservation, checkpoint: value.checkpoint,
           contractHash: value.contractHash,
           contextOptimizationEnabled,
@@ -259,14 +260,14 @@ export function createCodingServer({ secret, callbackUrl, modelFactory, gatewayF
           observe: event => monitor.event(monitorId, event),
           observeCode: code => monitor.code(monitorId, code),
         });
-        monitorId = monitor.start(value.contract, value.fencingToken, run.recoveryMode);
+        monitorId = monitor.start(value.contract, value.fencingToken, run.recoveryMode, engine);
         runs.set(key, run);
         run.pending = run.session.run().then(result => {
           run.finishedAt = Date.now();
           run.result = result;
           run.error = result.error ?? null;
           run.state = result.status === 'completed' ? 'COMPLETED'
-            : result.status === 'aborted' ? 'CANCELLED' : 'FAILED';
+            : result.status === 'aborted' ? 'CANCELLED' : result.status === 'detached' ? 'INTERRUPTED' : 'FAILED';
           monitor.finish(monitorId, run.state, run.error);
         }).catch(error => { run.finishedAt = Date.now(); run.error = String(error?.message ?? error).slice(0, 512); run.state = 'FAILED';
           monitor.finish(monitorId, run.state, run.error); });
@@ -287,12 +288,16 @@ export function createCodingServer({ secret, callbackUrl, modelFactory, gatewayF
       }
       return response(reply, 404, { message: 'Unknown route' });
     } catch (error) {
-      return response(reply, error.status ?? 500, { message: String(error.message ?? error).slice(0, 512) });
+      return response(reply, error.status ?? 500, { ...(error.code?.startsWith('ENGINE_') ? { code: error.code } : {}), message: String(error.message ?? error).slice(0, 512) });
     }
   });
   server.shutdown = async (graceMs = 10000) => {
     draining = true;
-    for (const run of runs.values()) if (run.state === 'RUNNING') run.session.abort('Worker shutting down; reconcile Runtime checkpoint');
+    for (const run of runs.values()) {
+      if (run.state !== 'RUNNING') continue;
+      const stop = run.session.detach ?? run.session.abort;
+      stop.call(run.session, 'Worker shutting down; reconcile Runtime checkpoint');
+    }
     let timer;
     try {
       await Promise.race([Promise.allSettled([...runs.values()].map(run => run.pending)),
@@ -307,7 +312,8 @@ export function createCodingServer({ secret, callbackUrl, modelFactory, gatewayF
 
 function view(run) {
   return { status: run.state, contractHash: run.contractHash, fencingToken: run.fencingToken,
-    result: run.result, error: run.error, recoveryMode: run.recoveryMode };
+    result: run.result, error: run.error, engineType: run.engine.type, engineVersion: run.engine.version,
+    nativeSessionId: run.session.nativeSessionId ?? null, recoveryMode: run.recoveryMode };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

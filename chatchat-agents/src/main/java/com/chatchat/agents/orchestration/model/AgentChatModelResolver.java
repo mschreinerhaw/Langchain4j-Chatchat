@@ -104,6 +104,8 @@ public class AgentChatModelResolver {
             identity.put("requestTimeoutSeconds", ModelsConfig.ModelConnectionConfig.effectiveRequestTimeoutSeconds(config.getRequestTimeoutSeconds()));
             identity.put("maxTokens", config.getMaxTokens());
             identity.put("maxRetries", config.getMaxRetries());
+            if (config.getCodingEngine() == com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE)
+                identity.put("codingEngine", config.getCodingEngine().name());
             if (config.getProxy() != null) {
                 identity.put("proxy", Map.of(
                     "enabled", config.getProxy().isEnabled(),

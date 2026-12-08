@@ -133,7 +133,8 @@ export class MonitorStore {
     clearTimeout(this.timer); this.timer = undefined;
     await this.persist();
   }
-  start(contract: Contract, fencingToken: number, recoveryMode: string): string | null {
+  start(contract: Contract, fencingToken: number, recoveryMode: string,
+    engine = { type: 'CLINE', version: CLINE_VERSION }): string | null {
     const existingId=createHash('sha256').update(JSON.stringify([
       contract.scope.tenantId,contract.scope.userId,contract.scope.runId,contract.taskId,fencingToken])).digest('hex');
     const existing=this.tasks.get(existingId);
@@ -165,7 +166,7 @@ export class MonitorStore {
       tenantId: this.text(contract.scope.tenantId, 256), userId: this.text(contract.scope.userId, 256), fencingToken,
       status: 'RUNNING', stage: 'ACCEPTED', objective: this.text(contract.objective?.instruction, 1000),
       createdAt: now, updatedAt: now, finishedAt: null, deadlineAt: contract.budget?.deadlineAt ?? null,
-      elapsedMs: 0, recoveryMode, reconciliationRequired: false, error: null,
+      elapsedMs: 0, recoveryMode, engineType: engine.type, engineVersion: engine.version, reconciliationRequired: false, error: null,
       eventCount: 0, retainedEvents: 0, codeCount: 0, modelCalls: 0, inputTokens: 0,
       outputTokens: 0, usageKnownCalls: 0, configuredModel,
       skills: { status: this.text(skills?.status) || 'NOT_CONFIGURED', fingerprint: this.text(skills?.fingerprint) || null,
@@ -183,6 +184,8 @@ export class MonitorStore {
     const task = id ? this.tasks.get(id) : null;
     if (!task) return;
     const now = new Date().toISOString();
+    if (value.type === 'NATIVE_SESSION_BOUND' && typeof value.nativeSessionId === 'string')
+      task.nativeSessionId = this.text(value.nativeSessionId, 160);
     const event: MonitorEvent = { cursor: ++this.cursor, timestamp: now, type: this.text(value.type, 80) };
     for (const key of EVENT_KEYS) {
       if (typeof value[key] === 'string') event[key] = this.text(value[key], 512);
@@ -322,8 +325,11 @@ export class MonitorStore {
       outputTokens: models.reduce((sum, call) => sum + (call.usage.outputTokens ?? 0), 0),
       usageKnownCalls: models.filter(call => call.usage.inputTokens !== null).length };
   }
-  list(status: string, search: string, offset: number, limit: number) {
+  list(status: string, search: string, offset: number, limit: number, { engine = "", model = "" } = {}) {
     const tasks = [...this.tasks.values()].reverse().filter(task => (!status || this.summary(task).status === status||task.runtimeOutcome?.status===status)
+      && (!engine || (task.engineType ?? 'CLINE') === engine)
+      && (!model || [task.configuredModel.selectedModel, task.configuredModel.providerModel]
+        .some(value => value?.toLowerCase().includes(model.toLowerCase())))
       && (!search || [task.taskId, task.runId, task.objective, task.tenantId].some(value => value.toLowerCase().includes(search.toLowerCase()))));
     return { schemaVersion: VERSION, observedAt: new Date().toISOString(), total: tasks.length,
       offset, limit, items: tasks.slice(offset, offset + limit).map(task => this.summary(task)) };
@@ -451,11 +457,14 @@ export function createMonitorHandler({ token, store, snapshot, secureCookie = fa
       await refreshRuntime();
       const offset = Number(url.searchParams.get('offset') ?? 0), limit = Number(url.searchParams.get('limit') ?? 30);
       const state = url.searchParams.get('status') ?? '';
+      const engine = url.searchParams.get('engine') ?? '';
       if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100
+          || (engine && !['CLINE', 'OPENCODE'].includes(engine))
           || state && !['RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', 'INTERRUPTED','PARTIAL','BUDGET_EXCEEDED'].includes(state)) {
         json(reply, 400, { message: 'Invalid pagination or status' }); return true;
       }
-      json(reply, 200, store.list(state, (url.searchParams.get('q') ?? '').slice(0, 256), offset, limit)); return true;
+      json(reply, 200, store.list(state, (url.searchParams.get('q') ?? '').slice(0, 256), offset, limit,
+        { engine, model: (url.searchParams.get('model') ?? '').slice(0, 200) })); return true;
     }
     const route = /^\/tasks\/([a-f0-9]{64})(?:\/(events|models|skills|codes)(?:\/([a-f0-9]{64}))?)?$/.exec(path);
     if (route) {

@@ -32,7 +32,7 @@ function artifactType(path,types){
 
 // One bounded inventory before launch, and the same projection after native
 // completion. Core never supplies the binding, type, size or digest.
-export async function codingDeliveryInventory(workspace,requestedTypes){
+export async function codingDeliveryInventory(workspace,requestedTypes,{skipInvalid=false}={}){
  const types=new Set(requestedTypes),inventory=[];let entries=0,bytes=0;
  async function walk(path,depth){
   if(depth>32)throw Error('Coding delivery directory depth exceeded');
@@ -45,9 +45,15 @@ export async function codingDeliveryInventory(workspace,requestedTypes){
    if(info.isDirectory()){await walk(local,depth+1);continue;}
    const type=artifactType(local,types);
    if(!types.has(type))continue;
-   if(info.isSymbolicLink()||info.isFile()&&info.nlink!==1)throw Error('Linked Coding artifact denied: '+local);
+   if(info.isSymbolicLink()||info.isFile()&&info.nlink!==1){
+    if(skipInvalid)continue;
+    throw Error('Linked Coding artifact denied: '+local);
+   }
    if(!info.isFile())continue;
-   if(inventory.length>=1000||info.size>fileLimit||bytes+info.size>totalLimit)throw Error('Coding delivery size limit exceeded');
+   if(inventory.length>=1000||info.size>fileLimit||bytes+info.size>totalLimit){
+    if(skipInvalid)continue;
+    throw Error('Coding delivery size limit exceeded');
+   }
    const {artifact}=await snapshotArtifact(workspace,local,fileLimit,false);
    bytes+=artifact.size;
    if(bytes>totalLimit)throw Error('Coding delivery size limit exceeded');

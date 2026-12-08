@@ -933,10 +933,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext()))
             return r.c.objective().instruction()+draftRecoveryInstruction(r);
         if(r.c.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
-                &&!CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext()))
-            return r.c.objective().instruction()+"\nCall submit_and_exit to run the trusted Python structure check. "
-                +"On NODE_STRUCTURE_INVALID, repair only the reported fields and submit again. Keep the host delivery manifest intact."
-                +draftRecoveryInstruction(r);
+                &&!CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext())){
+            String submission = CodingEngineType.fromContext(r.c.runtimeContext()) == CodingEngineType.OPENCODE
+                ? "\nAfter saving the required JSON, stop using tools and return a brief final message. "
+                    + "Runtime validates the file automatically after the turn ends. Leave the host delivery manifest intact."
+                : "\nCall submit_and_exit to run the trusted Python structure check. "
+                    + "On NODE_STRUCTURE_INVALID, repair only the reported fields and submit again. Keep the host delivery manifest intact.";
+            return r.c.objective().instruction()+submission+draftRecoveryInstruction(r);
+        }
         if(NativeSiloTaskService.studio(r.c))return r.c.objective().instruction()
             +"\nKeep input/ read-only. Create delivery_manifest.json with schemaVersion coding_node_delivery_selection.v1 "
             +"and artifacts [{path:\"output/studio-proposal.json\",type:\"RESULT\"}]. Runtime validates proposed files before review. "

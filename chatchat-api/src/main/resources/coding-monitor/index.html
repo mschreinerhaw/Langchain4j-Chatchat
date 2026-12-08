@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coding 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=workbench-1"><script src="/monitor/workbench.js?v=workbench-1" defer></script><script src="/monitor/app.js?v=analysis-evidence-1" defer></script></head>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coding 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=workbench-2"><script src="/monitor/workbench.js?v=workbench-2" defer></script><script src="/monitor/app.js?v=workbench-2" defer></script></head>
 <body><header class="top"><div><strong>Coding 任务监控</strong><span class="muted">内部 · 任务管理 · <span id="account"></span></span></div><div><button id="logout" hidden>退出登录</button></div></header>
 <main><p id="notice" role="status" aria-live="polite"></p>
 <section id="login" class="login panel"><h1>登录内部账户</h1><p class="muted">使用 Runtime OS 账户查看授权范围内的任务。</p><form id="login-form"><label>用户名<input name="username" autocomplete="username" required></label><label>密码<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button></form></section>
@@ -12,8 +12,8 @@
 <div id="metric-cards" class="metric-grid"></div>
 </section>
 <details id="nodes-panel" class="panel fold" hidden><summary>Nodes</summary><div id="nodes"></div></details>
-<form id="filters" class="filters panel"><label>任务名称<input name="name" placeholder="搜索任务名称"></label><label>状态<select name="status"><option value="">全部</option value="CREATED">已创建</option><option value="RUNNING">执行中</option><option value="COMPLETED">已完成</option><option value="PARTIAL">部分完成</option><option value="FAILED">失败</option><option value="CANCELLED">已取消</option><option value="BUDGET_EXCEEDED">超时 / 资源限制</option></select></label><label>创建时间从<input type="datetime-local" name="from"></label><label>到<input type="datetime-local" name="to"></label><button>筛选</button></form>
-<div id="stop-toolbar" class="heading stop-toolbar"><div><button id="stop-selected" class="danger" disabled>停止所选任务</button> <span id="selection-count" class="muted">未选择任务</span> <button id="clear-metric" hidden></button></div><span id="stop-result" role="status" aria-live="polite"></span></div>
+<form id="filters" class="filters panel"><label>任务名称<input name="name" placeholder="搜索任务名称"></label><label>状态<select name="status"><option value="">全部</option><option value="CREATED">已创建</option><option value="RUNNING">执行中</option><option value="COMPLETED">已完成</option><option value="PARTIAL">部分完成</option><option value="FAILED">失败</option><option value="CANCELLED">已取消</option><option value="BUDGET_EXCEEDED">超时 / 资源限制</option></select></label><label>创建时间从<input type="datetime-local" name="from"></label><label>到<input type="datetime-local" name="to"></label><button>筛选</button></form>
+<div id="stop-toolbar" class="heading stop-toolbar"><div><button id="stop-selected" class="danger" disabled>停止所选任务</button> <button id="stop-page" class="danger" disabled>停止本页任务</button> <span id="selection-count" class="muted">未选择任务</span> <button id="clear-metric" hidden></button></div><span id="stop-result" role="status" aria-live="polite"></span></div>
 <div class="panel table-wrap"><table><thead><tr><th><input id="select-all" type="checkbox" aria-label="选择本页可停止任务"></th><th>任务 / Task ID</th><th class="submitter">提交用户</th><th>创建 / 开始时间</th><th>状态 / 当前动作</th><th>最近错误</th><th>模型请求</th><th>Token</th><th>时长</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table><p id="empty" hidden>当前筛选范围内没有任务。</p></div><nav class="pager"><button id="previous">上一页</button><span id="page"></span><button id="next">下一页</button></nav></section>
 <section id="detail" hidden><button id="back">← 任务列表</button><div id="overview" class="panel"></div>
 <div class="detail-tabs" role="tablist" aria-label="任务详情">
@@ -47,8 +47,8 @@
 <details class="wb-timing"><summary>阶段计时</summary><div id="wb-timing" class="wb-metrics"></div></details>
 <div class="wb-split">
 <section class="wb-conversation" aria-labelledby="wb-events-title">
-<header class="wb-section-bar"><h3 id="wb-events-title">Agent 交互</h3><button id="wb-history" type="button">加载更早事件</button></header>
-<div id="wb-events" class="wb-scroll" tabindex="0" aria-label="Agent 工作记录"></div>
+<header class="wb-section-bar"><h3 id="wb-events-title">Agent 交互</h3><div class="wb-actions"><label><input id="wb-autoscroll" type="checkbox" checked> 自动滚动</label><button id="wb-history" type="button">加载更早事件</button></div></header>
+<div id="wb-events" class="wb-scroll" tabindex="0" aria-label="Agent 交互及命令输出"></div>
 </section>
 <div id="wb-divider" role="separator" aria-label="调整工作区宽度" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="70" aria-valuenow="44" tabindex="0"></div>
 <section class="wb-workspace" aria-labelledby="wb-files-title">
@@ -58,10 +58,6 @@
 <div id="wb-code" class="wb-code" tabindex="0" aria-label="只读文件内容"></div></div></div>
 </section>
 </div>
-<section class="wb-terminal" aria-labelledby="wb-terminal-title">
-<header class="wb-section-bar"><h3 id="wb-terminal-title">终端</h3><label><input id="wb-autoscroll" type="checkbox" checked> 自动滚动</label></header>
-<div id="wb-commands" class="wb-scroll" tabindex="0" aria-label="实际命令及执行回执"></div>
-</section>
 </div>
 </section>
 </section><dialog id="follow-up"><form id="follow-up-form"><h2>继续本会话</h2>

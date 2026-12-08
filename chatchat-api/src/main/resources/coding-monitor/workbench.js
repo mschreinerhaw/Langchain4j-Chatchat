@@ -24,24 +24,13 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
  const safePath = value => typeof value === 'string' && /^[\p{L}\p{N}_ .@()+-]+(?:\/[\p{L}\p{N}_ .@()+-]+)*$/u.test(value)
   && !value.split('/').some(part => part.trim().startsWith('.'));
  const observable = row => row.workbench?.text || row.tool || row.toolCallId ||
-  /^(skill\.|turn\.completed|delivery\.|s3\.delivery|native\.coding\.recovery)/.test(row.nativeEventType || '') ||
-  ['ERROR_OCCURRED','FILE_CHANGED','TASK_FAILED','TASK_CANCELLED'].includes(row.type);
+  /^(skill\.|turn\.completed|delivery\.|s3\.delivery|native\.coding\.recovery|runtime\.phase)/.test(row.nativeEventType || '') ||
+  ['ERROR_OCCURRED','FILE_CHANGED','TASK_STARTED','TASK_FINISHED','TASK_COMPLETED','TASK_FAILED','TASK_CANCELLED'].includes(row.type);
  let detail, rows, artifacts, visible = false, timer, generation = 0, viewId = 0, objectUrl;
  let tabs, active, diff, selectedText, files, newestSnapshot, terminalCache;
- const open = {events:new Set(), commands:new Set()};
- const opened = (root, set) => {
-  for (const node of root.querySelectorAll('details[data-key]')) {
-   if (node.open) set.add(node.dataset.key);
-   else set.delete(node.dataset.key);
-  }
- };
- const fold = (title, key, set) => {
-  const item = el('details', undefined, 'wb-card');
-  item.dataset.key = key;
-  item.open = set.has(key);
-  item.append(el('summary', title));
-  return item;
- };
+ const commandCards = new Map();
+ const scrollFollowing = root => byId('autoscroll').checked &&
+  root.scrollHeight - root.scrollTop - root.clientHeight < 80;
  function releasePreview() {
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = null;
@@ -59,11 +48,10 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   files = new Map();
   newestSnapshot = null;
   terminalCache = new Map();
-  open.events.clear();
-  open.commands.clear();
+  commandCards.clear();
   clearTimeout(timer);
   timer = null;
-  for(const id of ['events','metrics','timing','files','tabs','commands'])byId(id).replaceChildren();
+  for(const id of ['events','metrics','timing','files','tabs'])byId(id).replaceChildren();
   for(const id of ['copy','diff','download','history'])byId(id).disabled=true;
   byId('pdf').hidden=true;
   byId('file-name').textContent='只读';
@@ -138,11 +126,10 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   });
   byId('timing').replaceChildren(...cells);
  }
- function conversation(events) {
-  const root = byId('events'), follow = root.scrollHeight - root.scrollTop - root.clientHeight < 80;
+ function conversation(events, commands) {
+  const root = byId('events'), follow = scrollFollowing(root);
   const scroll = root.scrollTop, oldHeight = root.scrollHeight, first = root.querySelector('[data-sequence]')?.dataset.sequence;
-  opened(root, open.events);
-  const items = [];
+  const items = [], ordered = [];
   if (detail?.userTask || detail?.name) {
    const prompt = el('article', undefined, 'wb-message wb-user');
    prompt.append(el('strong', '用户'), el('p', detail.userTask || detail.name));
@@ -166,14 +153,17 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    let card;
    if (view.text && (label === 'native.event' || label === 'turn.completed' && !repeatedAnswer)) {
     card = el('article', undefined, 'wb-message');
-    card.append(el('strong', label==='turn.completed'?'Cline · 原生回合完成':'Cline'), el('p', view.text));
+    const engine=detail?.engineType==='OPENCODE'?'OpenCode':detail?.engineType==='CLINE'?'Cline':'Agent';
+    card.append(el('strong', label==='turn.completed'?engine+' · 原生回合完成':engine), el('p', view.text));
    } else {
     const toolTitle = row.tool || (row.toolCallId ? '工具' : undefined);
     const title = label === 'turn.completed' ? '原生回合完成' :
      label?.startsWith('skill.') ? 'Skill · ' + (row.name || row.skillId || label) :
      toolTitle ? toolTitle + ' · ' + ({'tool.started':'调用','tool.completed':'回执','tool.failed':'失败'}[label] || label) :
-     ({TASK_FAILED:'任务失败',TASK_CANCELLED:'任务取消',ERROR_OCCURRED:'执行异常',FILE_CHANGED:'文件变更'}[row.type] || label);
-    card = fold(title || '运行事件', String(row.sequence), open.events);
+     ({TASK_STARTED:'任务开始',TASK_FINISHED:'任务结束',TASK_COMPLETED:'任务完成',TASK_FAILED:'任务失败',
+       TASK_CANCELLED:'任务取消',ERROR_OCCURRED:'执行异常',FILE_CHANGED:'文件变更'}[row.type] || row.summary || label);
+    card = el('article', undefined, 'wb-card');
+    card.append(el('strong', title || '运行事件'));
     const call = starts.get(row.sessionId + ':' + row.toolCallId);
     const details = {...(call?.workbench || {}), ...view};
     if (row.toolCallId) card.append(el('p','Tool Call ID · '+row.toolCallId,'wb-muted'));
@@ -204,10 +194,17 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    }
    card.dataset.sequence = row.sequence;
    card.append(el('small', [when, '#'+row.sequence].filter(Boolean).join(' · '), 'wb-muted'));
-   items.push(card);
+   ordered.push({card,at:Date.parse(eventTime(row))});
   }
-  if (!exhibit.length) items.push(el('p', '尚无已记录的 Agent 操作。', 'wb-empty'));
+  const pending=commands.slice();
+  for(const event of ordered){
+   while(pending.length&&pending[0].at<=event.at)items.push(pending.shift().card);
+   items.push(event.card);
+  }
+  items.push(...pending.map(command=>command.card));
+  if (!exhibit.length&&!commands.length) items.push(el('p', '尚无已记录的 Agent 操作。', 'wb-empty'));
   root.replaceChildren(...items);
+  for(const command of commands)command.start();
   const newFirst = root.querySelector('[data-sequence]')?.dataset.sequence;
   if (first && newFirst && Number(newFirst) < Number(first)) root.scrollTop = scroll + root.scrollHeight - oldHeight;
   else root.scrollTop = follow ? root.scrollHeight : scroll;
@@ -486,13 +483,13 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
     const url = URL.createObjectURL(new Blob([page.value],{type:'text/plain'})), link = el('a');
     link.href=url;link.download=key+'.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
    }));
+   const root=byId('events'),follow=scrollFollowing(root);
    target.replaceChildren(el('strong',key),content,actions);
-   if(byId('autoscroll').checked)byId('commands').scrollTop=byId('commands').scrollHeight;
+   if(follow)root.scrollTop=root.scrollHeight;
   } catch(error) {if(scope===generation&&card.isConnected)target.textContent=error.message;}
  }
  function terminal(events) {
-  const root=byId('commands'), scroll=root.scrollTop;
-  opened(root,open.commands);
+  const root=byId('events');
   const records=new Map();
   for(const row of events) {
    if (!/^command\.(started|completed)$/.test(row.nativeEventType || '')) continue;
@@ -504,26 +501,32 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   }
   for(const item of values(detail?.executions)) {
    const id=item.recordId||item.executionId||item.command;
-   if(id)records.set(id,{...records.get(id),...item,command:records.get(id)?.command || '已记录命令'});
+   if(id)records.set(id,{...records.get(id),...item,command:records.get(id)?.command ||
+    (typeof item.command==='string'?item.command:null)});
   }
   const cards=[];
+  for(const id of commandCards.keys())if(!records.has(id))commandCards.delete(id);
   for(const [id,item] of [...records].sort((left,right) => Date.parse(left[1].startedAt)-Date.parse(right[1].startedAt))) {
-   const card=fold(item.command||'已记录命令',String(id),open.commands);
+   const signature=JSON.stringify(item), previous=commandCards.get(id);
+   if(previous?.signature===signature){cards.push(previous);continue;}
+   const card=el('article',undefined,'wb-card wb-command');
+   card.append(el('strong',item.command||'已记录命令','wb-command-title'));
    card.append(el('p',[item.status,item.exceptionSummary?'已捕获程序异常':null,Number.isFinite(item.exitCode)?'进程退出码 '+item.exitCode:null,
     Number.isFinite(item.durationMs)?item.durationMs+' ms':null].filter(Boolean).join(' · '),'wb-muted'));
    for(const key of ['stdout','stderr']) {
     const node=el('section',item[key+'AssetId']?'读取 '+key+'…':key+' · 尚无回执');
     node.dataset.stream=key;card.append(node);
    }
-   let livePolling=false;
+   let livePolling=false,pollTimer=null,started=false;
    async function pollOutput(){
-    if(livePolling||!card.isConnected||!card.open||!visible||candidateTerminal()
+    if(livePolling||!card.isConnected||!visible||candidateTerminal()
        ||item.status!=='RUNNING'||!/^[a-f0-9-]{36}$/.test(String(id)))return;
     livePolling=true;
     try{
      const streams=await Promise.allSettled(['stdout','stderr'].map(stream=>
       request(route('/terminal/')+encodeURIComponent(id)+'?stream='+stream)));
-     if(!card.isConnected||!card.open||!visible)return;
+     if(!card.isConnected||!visible)return;
+     const follow=scrollFollowing(root);
      for(const [index,result] of streams.entries()){
       const key=index===0?'stdout':'stderr';
       const target=card.querySelector('[data-stream="'+key+'"]');
@@ -534,20 +537,20 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
       }
       else target.replaceChildren(el('strong',key),el('p',result.reason.message,'wb-muted'));
      }
-     if(byId('autoscroll').checked)root.scrollTop=root.scrollHeight;
+     if(follow)root.scrollTop=root.scrollHeight;
     }finally{
      livePolling=false;
-     if(card.isConnected&&card.open&&visible)setTimeout(pollOutput,2000);
+     if(card.isConnected&&visible)pollTimer=setTimeout(()=>{pollTimer=null;pollOutput();},2000);
     }
    }
-   const update=()=>{if(card.open){log(item,'stdout',card);log(item,'stderr',card);pollOutput();}};
-   card.ontoggle=update;
-   cards.push([card,update]);
+   const entry={signature,card,at:Date.parse(item.startedAt)||Number.MAX_SAFE_INTEGER,start(){
+    if(!started){started=true;log(item,'stdout',card);log(item,'stderr',card);}
+    if(pollTimer===null)pollOutput();
+   }};
+   commandCards.set(id,entry);
+   cards.push(entry);
   }
-  root.replaceChildren(...cards.map(([card])=>card));
-  cards.forEach(([,update])=>update());
-  if(!cards.length)root.append(el('p','尚无命令执行。','wb-empty'));
-  root.scrollTop=byId('autoscroll').checked?root.scrollHeight:scroll;
+  return cards.sort((left,right)=>left.at-right.at);
  }
  function candidateTerminal(){
   return new URLSearchParams(location.search).get('diagnostics')==='true';
@@ -558,11 +561,13 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   metrics(events);
   timings(events);
   inventory(events);
-  for(const revision of conversation(events)) mergeFile(revision.path,null,revision);
+  for(const revision of conversation(events,terminal(events))) mergeFile(revision.path,null,revision);
   tree();
   renderTabs();
-  terminal(events);
  }
+ byId('autoscroll').onchange=()=>{
+  if(byId('autoscroll').checked)byId('events').scrollTop=byId('events').scrollHeight;
+ };
  byId('search').oninput=tree;
  byId('history').onclick=loadOlder;
  byId('copy').onclick=()=>{if(selectedText!==null)navigator.clipboard.writeText(selectedText).catch(error=>notice(error.message));};

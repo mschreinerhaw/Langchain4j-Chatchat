@@ -123,7 +123,7 @@
         <p class="model-description">{{ model.description || "暂无能力与适用范围描述" }}</p>
         <dl class="model-details">
           <div v-if="model.type === 'chat'">
-            <dt>Coding Agent 执行引擎</dt>
+            <dt>Agent Harness</dt>
             <dd>{{ model.codingEngine === "OPENCODE" ? "OpenCode" : "Cline" }}</dd>
           </div>
           <div
@@ -223,13 +223,6 @@
         <div class="model-form-section">
           <h3>基础信息</h3>
           <div class="model-form-grid">
-            <label v-if="form.type === 'chat'" class="feature-form-field">
-              <span>Coding Agent 执行引擎</span>
-              <select v-model="form.codingEngine">
-                <option value="CLINE">Cline</option>
-                <option value="OPENCODE">OpenCode</option>
-              </select>
-            </label>
             <label class="feature-form-field"
               ><span>类型</span
               ><select v-model="form.type" :disabled="!isNew || saving"
@@ -281,7 +274,7 @@
             <label class="feature-form-field"
               ><span>模型请求总时限（分钟）</span
               ><input v-model.number="requestTimeoutMinutes" required type="number" :min="form.type === 'chat' ? -1 : 0" max="20" step="any"
-            /><small v-if="form.type === 'chat'">-1 表示 Java 不设置总时限。Gateway 和任务预算仍各自生效。</small></label>
+            /><small v-if="form.type === 'chat'" class="model-field-hint">-1 表示 Java 不设置总时限。Gateway 和任务预算仍各自生效。</small></label>
             <label v-if="form.type === 'chat'" class="feature-form-field"
               ><span>最大输出 Token（-1 为不限制）</span
               ><input v-model.number="form.maxTokens" type="number" min="-1"
@@ -294,6 +287,14 @@
               ><span>最大重试次数</span
               ><input v-model.number="form.maxRetries" type="number" min="0"
             /></label>
+            <label v-if="form.type === 'chat'" class="feature-form-field">
+              <span>Agent Harness</span>
+              <select v-model="form.codingEngine" name="codingEngine" :disabled="saving">
+                <option value="CLINE">Cline</option>
+                <option value="OPENCODE">OpenCode</option>
+              </select>
+              <small class="model-field-hint">用于采用此模型配置的新 Coding Agent 任务。</small>
+            </label>
           </div>
           <p class="model-form-hint">单次模型 API 请求的最长等待时间，默认 300 秒。此配置适用于 Chat、Agent、Runtime OS、Cline 等所有使用该模型的功能。</p>
           <p v-if="form.type === 'embedding'" class="model-form-hint"

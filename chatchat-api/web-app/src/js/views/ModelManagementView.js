@@ -264,6 +264,7 @@ export default {
     },
     openEdit(model) {
       this.form = { ...emptyForm(), ...model, requestTimeoutSeconds: model.requestTimeoutSeconds ?? 300, apiKey: "" };
+      this.form.codingEngine = model.codingEngine ?? "CLINE";
       this.form.codingReasoning = model.codingReasoning
         ? {...model.codingReasoning, levels:{...model.codingReasoning.levels}}
         : defaultReasoning();

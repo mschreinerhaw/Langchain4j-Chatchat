@@ -220,6 +220,7 @@
 .model-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 14px;
 }
 
@@ -256,6 +257,10 @@
 
 .model-form-hint {
   margin: 8px 0 0;
+}
+
+.model-form-hint,
+.model-field-hint {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;

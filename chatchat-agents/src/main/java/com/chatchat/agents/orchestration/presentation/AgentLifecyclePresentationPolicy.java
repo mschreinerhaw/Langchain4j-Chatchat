@@ -50,9 +50,9 @@ public final class AgentLifecyclePresentationPolicy {
             case "NO_MATCHING_AUTHORIZED_CAPABILITY" -> new PlanFailure(
                 failure(WorkflowOutcome.Type.FAILED, status), "当前授权目录没有可满足此次数据需求的能力。");
             case "BUDGET_EXCEEDED", "PARENT_BUDGET_UNAVAILABLE" -> new PlanFailure(
-                failure(WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED, status), "Cline 规划达到预算上限，任务已停止。");
+                failure(WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED, status), "计划生成达到预算上限，任务已停止。");
             case "DEADLINE_EXCEEDED", "PARENT_DEADLINE_EXCEEDED", "NATIVE_DEADLINE_EXCEEDED" -> new PlanFailure(
-                failure(WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED, status), "Cline 规划达到时间上限，任务已停止。");
+                failure(WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED, status), "计划生成达到时间上限，任务已停止。");
             case "AUTHORIZED_TEMPLATE_RELEASE_UNAVAILABLE" -> new PlanFailure(
                 failure(WorkflowOutcome.Type.FAILED, status),
                 "任务需要执行已发布模板，但当前 Agent 没有可用的已审核授权版本。请核对发布状态和 Agent 授权。");
@@ -60,10 +60,10 @@ public final class AgentLifecyclePresentationPolicy {
                 failure(WorkflowOutcome.Type.FAILED, status), "系统未能组装当前工作流。请查看工作流组装记录。");
             case "PLAN_REJECTED" -> new PlanFailure(
                 failure(WorkflowOutcome.Type.FAILED, "invalid_interpretation_plan"),
-                "Cline 提交的执行计划未通过校验。请查看计划校验记录后重试。");
+                "执行计划未通过校验。请查看计划校验记录后重试。");
             default -> new PlanFailure(
                 failure(WorkflowOutcome.Type.FAILED, status.isBlank() ? "NATIVE_PLAN_UNAVAILABLE" : status),
-                "本次运行未取得可执行的 Cline 计划。请查看任务运行记录。");
+                "本次运行未取得可执行的计划。请查看任务运行记录。");
         };
     }
 

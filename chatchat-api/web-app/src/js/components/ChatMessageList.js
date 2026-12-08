@@ -24,7 +24,7 @@ import { unwrapMarkdownDocument } from "../utils/markdownDocument.js";
 import { collapseRecordCoverageEvidenceHtml } from "../utils/recordCoverageEvidence.js";
 import { BUSINESS_STEPS, REVIEW_STAGES, businessEventPresentation, businessTaskProgress,
   executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards, userEventTimeline,
-  userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
+  publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
 
 const markdown = new MarkdownIt({
   html: false,
@@ -1058,7 +1058,8 @@ export default {
         // MarkdownIt still escapes HTML and rejects unsafe link protocols.
         return markdown.render(String(content ?? ''));
       }
-      const prepared = this.prepareMarkdownContent(String(content ?? ""), message);
+      const display = message.role === "user" ? String(content ?? "") : publicPlanningError(content);
+      const prepared = this.prepareMarkdownContent(display, message);
       const uiContract = fragment ? null : this.uiRenderContract(message, prepared.content);
       if (uiContract) {
         const rendered = stripWebCitationMarkersFromHtml(
@@ -1616,6 +1617,9 @@ export default {
         return null;
       }
       const answerBlocks = this.normalizeUiAnswerBlocks(uiResponse, fallbackContent);
+      if (String(uiResponse.status || message.status).toUpperCase() === "FAILED") {
+        for (const block of answerBlocks) block.text = publicPlanningError(block.text);
+      }
       const citations = this.normalizeUiCitations(uiResponse.citations || message.sources || []);
       const steps = [];
       const warnings = this.normalizeUiWarnings(uiResponse);

@@ -89,6 +89,42 @@ function matchesSubmittedPlan(r,manifest){
   &&artifact?.type===interpretationPlanArtifact.type&&artifact?.sha256===r.planSubmissionHash;
 }
 
+function openCodePlan(r){
+ return r.contract.engineType==='OPENCODE'&&isInterpretationPlanning(r.contract)
+  &&['interpretation.v1','interpretation.v2'].includes(r.contract.nodeArtifactContract);
+}
+async function validateOpenCodePlan(r,native){
+ if(!openCodePlan(r)||native.status!=='turn_completed'||r.nodeValidation||r.nodeValidationTerminal||r.planValidating)return;
+ r.planValidating=true;
+ try{
+  const contract=r.contract, workspace=join(cfg.workerRoot,r.workerId,'workspace');
+  const turn={sessionId:native.sessionId,nativeSessionId:native.nativeSessionId,epoch:native.epoch,taskId:native.taskId};
+  const artifact=await snapshotArtifact(workspace,nodeArtifactPaths[contract.nodeArtifactContract]);
+  const inputs=await frozenValidationInputs(workspace,r.nodeValidationInputs,contract.nodeArtifactContract);
+  const validation=await validateSnapshot(contract.nodeArtifactContract,artifact.bytes,{inputs});
+  const {data:current}=await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status');
+  if(!live(r)||current.status!=='turn_completed'||!matchesSubmittedTurn(turn,current))return;
+  if(!validation.valid){
+   checkpoint(r,{nodeValidationTerminal:'OUTPUT_CONTRACT_VIOLATION: PLAN_STRUCTURE_INVALID'});
+   event(r,'native.node.validation',{status:'FAILED',codes:validation.errors.map(issue=>issue.code)});
+   return;
+  }
+  const artifacts=[artifact.artifact];
+  const nodeValidation={...validation,schemaVersion:'native_node_validation.v1',taskId:contract.taskId,
+   sessionId:contract.sessionId,nativeSessionId:turn.sessionId,epoch:turn.epoch,
+   inputSnapshotVersion:contract.deliveryBinding.inputSnapshotVersion,attempt:1,artifacts};
+  checkpoint(r,{nodeValidation,planSubmissionTurn:turn,planSubmissionHash:jsonHash(artifacts)});
+  event(r,'native.node.validation',{status:'PASSED',attempt:1,contractVersion:nodeValidation.contractVersion,
+   validatorVersion:nodeValidation.validatorVersion,inventorySha256:jsonHash(artifacts)});
+ }catch(failure){
+  if(live(r)){
+   const missing=['ENOENT','ELOOP','ENOTDIR','INVALID_ARTIFACT_FILE'].includes(failure.code);
+   checkpoint(r,{nodeValidationTerminal:missing?'OUTPUT_CONTRACT_VIOLATION: PLAN_ARTIFACT_REQUIRED':'NODE_VALIDATOR_FAILED'});
+   event(r,'native.node.validation',{status:missing?'FAILED':'PLATFORM_ERROR'});
+  }
+ }finally{r.planValidating=false;}
+}
+
 async function validatePublishedAnalysis(r,native){
  const binding=r.contract.publishedAnalysisProgram;
  if(!binding||native.status!=='turn_completed'||r.nodeValidation||r.nodeValidationTerminal||r.programValidating)return;
@@ -1079,7 +1115,8 @@ const server=http.createServer(async(req,res)=>{
    const native=JSON.parse(Buffer.concat(chunks));
    if(r.workerState==='STARTING')return send(res,200,publicState(r,native));
    await validatePublishedAnalysis(r,native);
-   if(r.contract.publishedAnalysisProgram&&native.status==='turn_completed'&&!r.nodeValidation&&!r.nodeValidationTerminal)
+   await validateOpenCodePlan(r,native);
+   if((r.contract.publishedAnalysisProgram||openCodePlan(r))&&native.status==='turn_completed'&&!r.nodeValidation&&!r.nodeValidationTerminal)
     return send(res,200,publicState(r,{...native,status:'running'}));
    r.workerState=native.status==='awaiting_permission'?'WAITING_APPROVAL':native.status==='turn_completed'?'COMPLETED':native.status==='failed'?'RECOVERABLE':native.status==='idle'?'READY':'RUNNING';
    if(native.status==='turn_completed')

@@ -229,8 +229,11 @@ public final class NativeSiloTaskService {
         }
         boolean openCode = CodingEngineType.fromContext(runtime) == CodingEngineType.OPENCODE;
         if (openCode) {
-            if (workspaceOnly || nodeContract != null
-                    || runtime.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
+            if (planning && ("interpretation.v1".equals(nodeContract) || "interpretation.v2".equals(nodeContract)))
+                tools.remove("submit_and_exit");
+            else if (workspaceOnly || nodeContract != null)
+                throw new IllegalArgumentException("This OpenCode task requires an unavailable Native capability");
+            if (runtime.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
                     || !tools.stream().allMatch(TOOLS::contains))
                 throw new IllegalArgumentException("This OpenCode task requires an unavailable Native capability");
             if (tools.remove("run_commands") && !text) tools.add("python_execute");

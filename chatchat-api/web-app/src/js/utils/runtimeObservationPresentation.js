@@ -196,10 +196,16 @@ function businessReason(value, state) {
 }
 
 export function userFacingTaskError(value) {
-  const text=String(value||'');
+  const text=publicPlanningError(value);
   if(!text)return '';
   if(text.includes('CODING_RECONCILIATION_REQUIRED'))return '执行结果正在核对中，已保留原操作记录；确认前不会重复执行。';
   return businessReason(text,'error');
+}
+export function publicPlanningError(value) {
+  return String(value||'')
+    .replace(/本次运行未取得可执行的\s*(?:Cline|OpenCode|执行服务)\s*计划。请查看任务运行记录。/gi,'本次运行未取得可执行的计划。请查看任务运行记录。')
+    .replace(/(?:Cline|OpenCode) 规划达到(预算|时间)上限，任务已停止。/gi,'计划生成达到$1上限，任务已停止。')
+    .replace(/(?:Cline|OpenCode) 提交的执行计划未通过校验。/gi,'执行计划未通过校验。');
 }
 function moment(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0;

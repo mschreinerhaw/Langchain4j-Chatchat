@@ -160,6 +160,8 @@ public final class NativeCodingTasks {
         String task = taskIdentity(scope, PLANNING_REQUEST);
         var capabilities = new LinkedHashMap<String, Object>();
         capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
+        String userQuestion=planningContext.path("query").asText();
+        if(!userQuestion.isBlank())capabilities.put("nativeUserObjective",userQuestion);
         boolean current = InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT
             .equals(planningContext.path("contractVersion").asText());
         capabilities.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT, current ? "interpretation.v2" : "interpretation.v1");
@@ -187,8 +189,10 @@ public final class NativeCodingTasks {
                     + "and a title asking one concise question. Never ask for credentials or authorization. "
                 : "")
             + "Optionally include analysis_requirement for analysis objectives and scope. "
-            + "Use only these fields. Call submit_and_exit to run the trusted Python structure check. "
-            + "For NODE_STRUCTURE_INVALID, edit only the reported fields and call submit_and_exit again.";
+            + "Use only these fields. "
+            + (settings.codingEngine(model)==CodingEngineType.OPENCODE
+                ? "Save the complete plan to output/interpretation_plan.json before ending the turn. The platform validates the saved file."
+                : "Call submit_and_exit to run the trusted Python structure check. For NODE_STRUCTURE_INVALID, edit only the reported fields and call submit_and_exit again.");
         if (!validationBaseline) {
             var reasoning = reasoningPolicy.freezePlanningDefault(model);
             if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);

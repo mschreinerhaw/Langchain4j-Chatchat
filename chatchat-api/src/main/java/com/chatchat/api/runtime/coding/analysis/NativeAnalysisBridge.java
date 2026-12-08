@@ -520,7 +520,7 @@ public final class NativeAnalysisBridge {
                 instruction += "\nThe supplied snapshots are document excerpts. Read their text and answer the question "
                     + "in the user's language. Save exactly one report at output/report/answer.md. "
                     + "Keep that directory limited to this Markdown file. Finish the turn after saving it. "
-                    + "Use the document excerpts as evidence and explain any missing details.";
+                    + "Cite the exact reportCitation values for the excerpts used and explain any missing details.";
             } else if (programBinding == null)
                 instruction += "\nThe supplied data-supply manifest contains the authorized analysis program discovery receipt. "
                     + "Use python -I -m analysis_sdk --profile-all for one verified catalog profile. "
@@ -602,19 +602,25 @@ public final class NativeAnalysisBridge {
             if ("CANCELLED".equals(result.get("status")) && Boolean.TRUE.equals(result.get("terminal"))) {
                 throw new java.util.concurrent.CancellationException("Native analysis cancelled");
             }
-            if (directAnalysis && "COMPLETED".equals(result.get("status"))
+            if ("COMPLETED".equals(result.get("status"))
                     && result.get("results") instanceof List<?> rowsFromReport && rowsFromReport.size() == 1
-                    && rowsFromReport.get(0) instanceof Map<?, ?> reportRow && !reportRow.containsKey("analysisStatus")) {
-                var display = new LinkedHashMap<>(json.convertValue(reportRow,
-                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
-                String markdown = Objects.toString(display.get("reportMarkdown"), "");
-                display.put("evidenceReferences", inventory.stream().filter(item ->
-                        markdown.contains(item.get("datasetReference").toString())
-                        || item.get("reportCitation") instanceof String citation && markdown.contains(citation))
-                    .map(item -> item.get("datasetReference")).toList());
-                display.put("analysisStatus", !Boolean.TRUE.equals(context.metadata().get("javaTemplateDataAvailable"))
-                    ? "INPUT_REQUIRED" : Boolean.TRUE.equals(context.metadata().get("javaTemplateDataComplete")) ? "COMPLETE" : "PARTIAL");
-                result.put("results", List.of(display));
+                    && rowsFromReport.get(0) instanceof Map<?, ?> reportRow) {
+                boolean bindDirectReport = directAnalysis && !reportRow.containsKey("analysisStatus");
+                boolean bindDocumentReport = documentAnswer && !reportRow.containsKey("evidenceReferences");
+                if (bindDirectReport || bindDocumentReport) {
+                    var display = new LinkedHashMap<>(json.convertValue(reportRow,
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
+                    String markdown = Objects.toString(display.get("reportMarkdown"), "");
+                    display.put("evidenceReferences", inventory.stream().filter(item ->
+                            item.get("reportCitation") instanceof String citation && markdown.contains(citation)
+                            || bindDirectReport && markdown.contains(item.get("datasetReference").toString()))
+                        .map(item -> item.get("datasetReference")).toList());
+                    if (bindDirectReport) {
+                        display.put("analysisStatus", !Boolean.TRUE.equals(context.metadata().get("javaTemplateDataAvailable"))
+                            ? "INPUT_REQUIRED" : Boolean.TRUE.equals(context.metadata().get("javaTemplateDataComplete")) ? "COMPLETE" : "PARTIAL");
+                    }
+                    result.put("results", List.of(display));
+                }
             }
             result.put("authorizedDatasetReferences",authorizedReferences);
             if (!citationEvidence.isEmpty()) result.put("runtimeSnapshotCitations", List.copyOf(citationEvidence));

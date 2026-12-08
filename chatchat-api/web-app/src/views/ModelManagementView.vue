@@ -276,9 +276,9 @@
               ><input v-model.number="requestTimeoutMinutes" required type="number" :min="form.type === 'chat' ? -1 : 0" max="20" step="any"
             /><small v-if="form.type === 'chat'" class="model-field-hint">-1 表示 Java 不设置总时限。Gateway 和任务预算仍各自生效。</small></label>
             <label v-if="form.type === 'chat'" class="feature-form-field"
-              ><span>最大输出 Token（-1 为不限制）</span
-              ><input v-model.number="form.maxTokens" type="number" min="-1"
-            /></label>
+              ><span>最大输出 Token</span
+              ><input v-model.number="form.maxTokens" type="number" :min="form.codingEngine === 'OPENCODE' ? 1 : -1" step="1"
+            /><small class="model-field-hint">默认 4096。<template v-if="form.codingEngine === 'CLINE'">可输入 -1 表示不限制。</template></small></label>
             <label v-if="form.type === 'chat'" class="feature-form-field"
               ><span>模型上下文窗口（Token）</span
               ><input v-model.number="form.contextWindowTokens" type="number" min="1" step="1" placeholder="未配置"
@@ -289,7 +289,7 @@
             /></label>
             <label v-if="form.type === 'chat'" class="feature-form-field">
               <span>Agent Harness</span>
-              <select v-model="form.codingEngine" name="codingEngine" :disabled="saving">
+              <select v-model="form.codingEngine" name="codingEngine" :disabled="saving" @change="applyOutputTokenDefault">
                 <option value="CLINE">Cline</option>
                 <option value="OPENCODE">OpenCode</option>
               </select>

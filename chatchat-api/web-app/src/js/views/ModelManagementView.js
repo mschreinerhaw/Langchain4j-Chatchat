@@ -35,6 +35,11 @@ const reasoningLevels = [
   {value:'minimal',label:'极简 (minimal)'},{value:'high',label:'高 (high)'},
 ];
 const defaultReasoning = () => ({enabled:true,parameter:'standard',levels:{...defaultReasoningLevels}});
+const defaultMaxOutputTokens = 4096;
+const effectiveMaxOutputTokens = (value, engine) =>
+  value == null || value === "" || (engine === "OPENCODE" && value === -1)
+    ? defaultMaxOutputTokens
+    : value;
 const emptyForm = () => ({
   name: "",
   alias: "",
@@ -45,7 +50,7 @@ const emptyForm = () => ({
   protocol: "auto",
   dimension: 1024,
   requestTimeoutSeconds: 300,
-  maxTokens: -1,
+  maxTokens: defaultMaxOutputTokens,
   contextWindowTokens: null,
   codingEngine: "CLINE",
   maxRetries: 3,
@@ -265,6 +270,7 @@ export default {
     openEdit(model) {
       this.form = { ...emptyForm(), ...model, requestTimeoutSeconds: model.requestTimeoutSeconds ?? 300, apiKey: "" };
       this.form.codingEngine = model.codingEngine ?? "CLINE";
+      this.applyOutputTokenDefault();
       this.form.codingReasoning = model.codingReasoning
         ? {...model.codingReasoning, levels:{...model.codingReasoning.levels}}
         : defaultReasoning();
@@ -274,8 +280,19 @@ export default {
       this.keepEditorOpen = false;
       this.editing = true;
     },
+    applyOutputTokenDefault() {
+      if (this.form.type === "chat")
+        this.form.maxTokens = effectiveMaxOutputTokens(this.form.maxTokens, this.form.codingEngine);
+    },
     async save() {
       if (this.saving) return;
+      this.applyOutputTokenDefault();
+      if (this.form.type === "chat" && !(this.form.codingEngine === "CLINE" && this.form.maxTokens === -1)
+          && (!Number.isInteger(this.form.maxTokens) || this.form.maxTokens < 1)) {
+        this.message = "最大输出 Token 必须是正整数";
+        this.error = true;
+        return;
+      }
       if(this.form.type==='chat'&&this.form.internetSearchEnabled&&(!this.form.searchProviderIds.length||this.unavailableSearchProviders.length)){
         this.message="请选择至少一个已配置并启用的检索引擎";this.error=true;return;
       }

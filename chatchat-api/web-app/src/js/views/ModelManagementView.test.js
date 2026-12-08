@@ -141,6 +141,28 @@ describe('model request timeout form',()=>{
       expect(harness()).toBeNull();
     }finally{app.unmount();savePlatformModel.mockClear();}
   });
+  it('defaults maximum output to 4096 for both engines and preserves valid saved limits',async()=>{
+    const host=document.createElement('div'),app=createApp({render:()=>h(View)});
+    try{
+      const root=app.mount(host);const view=root.$.subTree.component.proxy;
+      view.openCreate();
+      expect(view.form.maxTokens).toBe(4096);
+      for(const codingEngine of ['CLINE','OPENCODE']){
+        view.openEdit({name:'test',type:'chat',codingEngine,maxTokens:null});
+        expect(view.form.maxTokens).toBe(4096);
+        view.form.maxTokens='';
+        await view.save();
+        expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({codingEngine,maxTokens:4096});
+      }
+      view.openEdit({name:'legacy',type:'chat',codingEngine:'CLINE',maxTokens:-1});await nextTick();
+      expect(view.form.maxTokens).toBe(-1);
+      const harness=host.querySelector('select[name="codingEngine"]');
+      harness.value='OPENCODE';harness.dispatchEvent(new Event('change'));
+      expect(view.form.maxTokens).toBe(4096);
+      view.openEdit({name:'configured',type:'chat',codingEngine:'OPENCODE',maxTokens:8192});
+      expect(view.form.maxTokens).toBe(8192);
+    }finally{app.unmount();savePlatformModel.mockClear();}
+  });
   it('defaults to 300 seconds, reloads per-model values, rejects invalid input and saves seconds',async()=>{
     const host=document.createElement('div');const app=createApp({render:()=>h(View)});
     try {

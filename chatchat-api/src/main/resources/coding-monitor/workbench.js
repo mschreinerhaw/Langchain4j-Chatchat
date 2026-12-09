@@ -234,11 +234,28 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    }
   }
   const patchFiles = [];
+  const pendingAnswers = new Map(), includedInFinal = new Set();
   for (const row of exhibit) {
+   const text = row.workbench?.text;
+   const session = row.workbench?.nativeSessionId || row.sessionId;
+   if (!session) continue;
+   if (row.nativeEventType === 'native.event' && text) {
+    const pending = pendingAnswers.get(session) || [];
+    pending.push(row);
+    pendingAnswers.set(session, pending);
+   } else if (row.nativeEventType === 'turn.completed') {
+    for (const part of pendingAnswers.get(session) || []) {
+     if (text?.includes(part.workbench.text)) includedInFinal.add(part);
+    }
+    pendingAnswers.delete(session);
+   }
+  }
+  for (const row of exhibit) {
+   if (includedInFinal.has(row)) continue;
    const view = row.workbench || {};
    const label = row.nativeEventType, when = clock(eventTime(row));
    const repeatedAnswer = label==='turn.completed' && exhibit.some(previous =>
-    previous.sequence<row.sequence && previous.workbench?.text===view.text);
+    !includedInFinal.has(previous) && previous.sequence<row.sequence && previous.workbench?.text===view.text);
    let card;
    if (view.text && (label === 'native.event' || label === 'turn.completed' && !repeatedAnswer)) {
     card = el('article', undefined, 'wb-message');

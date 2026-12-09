@@ -10,13 +10,16 @@ it('renders a native answer as structured text without executing model-supplied 
     dom.window.eval(resource('workbench.js'));
     const shell = dom.window.createAgentWorkbench({});
     shell.detail({ engineType: 'OPENCODE' });
-    shell.events(new Map([[1, {
-      sequence: 1, nativeEventType: 'native.event',
-      workbench: { text: '## Report\n| Item | Value |\n| --- | --- |\n| A | **2** |\n\n1. Check\n\n<script>literal</script>' }
-    }]]));
+    const text = '## Report\n| Item | Value |\n| --- | --- |\n| A | **2** |\n\n1. Check\n\n<script>literal</script>';
+    shell.events(new Map([
+      [1, { sequence: 1, sessionId: 'session', nativeEventType: 'native.event', workbench: { text } }],
+      [2, { sequence: 2, sessionId: 'session', nativeEventType: 'turn.completed', workbench: { text: 'Done\n\n' + text } }]
+    ]));
     shell.visible(true);
     await new Promise(resolve => dom.window.setTimeout(resolve, 140));
     const answer = dom.window.document.querySelector('#wb-events .wb-answer');
+    expect(dom.window.document.querySelectorAll('#wb-events .wb-answer')).toHaveLength(1);
+    expect(answer.textContent).toContain('Done');
     expect(answer.querySelector('h4').textContent).toBe('Report');
     expect(answer.querySelector('th').scope).toBe('col');
     expect(answer.querySelector('td strong').textContent).toBe('2');

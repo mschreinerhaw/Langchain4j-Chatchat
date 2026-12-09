@@ -871,7 +871,7 @@ public class AgentToolPolicyResolver {
         return names != null && names.stream().anyMatch(name -> name != null && !name.isBlank());
     }
 
-    private static boolean hasMcpBinding(SkillDefinition skill) {
+    static boolean hasMcpBinding(SkillDefinition skill) {
         if (skill == null) {
             return false;
         }

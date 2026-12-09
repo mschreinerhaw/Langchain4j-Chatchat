@@ -126,7 +126,7 @@ public final class DirectModelGateway {
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
                     throw new IllegalStateException("模型网关请求失败（HTTP " + response.statusCode() + "）。");
                 }
-                return consume(input, response.headers().firstValue("Content-Type").orElse(""), firstToken,
+                return consume(input, response.headers().firstValue("Content-Type").orElse(""), classify, firstToken,
                     classify ? null : InteractionExecution.answerDelta(request), progress);
             } catch (IOException failure) {
                 throw new IllegalStateException("读取模型响应失败。", failure);
@@ -178,6 +178,16 @@ public final class DirectModelGateway {
         receipt.put("elapsedMs", elapsed);
         if (firstToken.get() != 0) receipt.put("firstTokenMs", TimeUnit.NANOSECONDS.toMillis(firstToken.get()-start));
         receipt.put("usage", output.usage());
+        if (output.unsupportedToolCall()) {
+            if (classify && AgentToolPolicyResolver.hasMcpBinding(skill)) {
+                LOG.info("Routing model requested an unsupported tool; handing off to governed planning requestId={}",
+                    context.requestId());
+                var route = new TaskRouter.Route(TaskRouter.Type.MCP_ANALYSIS, false, true, true,
+                    TaskRouter.reportRequested(request), "ROUTING_TOOL_CALL_REQUIRES_GOVERNED_PLAN", elapsed, 1);
+                return new Reply(route, null, Map.copyOf(receipt));
+            }
+            throw new IllegalStateException("本轮无法使用所请求的工具，请选择已授权的助手或重新提问。");
+        }
         String answer = output.answer().strip();
         if (!output.routeArguments().isEmpty()) {
             var route = proposedRoute(output.routeArguments(), request, context, elapsed);
@@ -206,6 +216,8 @@ public final class DirectModelGateway {
             system.append("""
                 \nDecide using the current request and history. Request the routing function only when it is necessary.
                 If the question can be answered from text, answer directly. Tool availability alone does not justify invoking a tool.
+                The only callable function here is request_runtime_route. If the role or user mentions a business tool,
+                request MCP_ANALYSIS when business data is needed. Runtime will select and authorize the actual tool.
                 """);
             system.append(" Current user attachments available: ").append(!TaskRouter.availableAttachments(request, context).isEmpty()).append('.');
         }
@@ -255,9 +267,10 @@ public final class DirectModelGateway {
         }
     }
 
-    private record StreamReply(String answer, String routeArguments, Map<String,Long> usage) {}
+    private record StreamReply(String answer, String routeArguments, boolean unsupportedToolCall, Map<String,Long> usage) {}
 
-    private StreamReply consume(InputStream input, String contentType, java.util.concurrent.atomic.AtomicLong first,
+    private StreamReply consume(InputStream input, String contentType, boolean classify,
+                                java.util.concurrent.atomic.AtomicLong first,
                                 java.util.function.Consumer<String> delta,
                                 java.util.function.Consumer<Map<String,String>> progress) throws IOException {
         if (!contentType.contains("text/event-stream")) throw new IllegalStateException("模型网关没有返回流式响应。");
@@ -266,6 +279,9 @@ public final class DirectModelGateway {
         var arguments = new StringBuilder();
         var usage = new LinkedHashMap<String,Long>();
         boolean finished = false;
+        boolean sawToolCall = false;
+        boolean namedRoutingTool = false;
+        boolean unsupportedToolCall = false;
         int summaryLength = 0;
         long lastSummary = 0;
         var summary = new StringBuilder();
@@ -310,11 +326,16 @@ public final class DirectModelGateway {
                 }
             }
             for (JsonNode candidate : chunk.path("tool_calls")) {
-                var function = candidate.path("function");
-                if (candidate.path("index").asInt() != 0 || function.hasNonNull("name") && !ROUTE_TOOL.equals(function.path("name").asText()))
-                    throw new IllegalStateException("模型请求了未配置的工具。");
+                sawToolCall = true;
                 first.compareAndSet(0, System.nanoTime());
-                append(arguments, function.path("arguments").asText(""));
+                var function = candidate.path("function");
+                if (!classify || candidate.path("index").asInt() != 0
+                        || function.hasNonNull("name") && !ROUTE_TOOL.equals(function.path("name").asText())) {
+                    unsupportedToolCall = true;
+                    continue;
+                }
+                if (function.hasNonNull("name")) namedRoutingTool = true;
+                if (!unsupportedToolCall) append(arguments, function.path("arguments").asText(""));
             }
         }
         String tail = visible.finish();
@@ -324,7 +345,8 @@ public final class DirectModelGateway {
         }
         if (!summary.isEmpty()) progress.accept(Map.of("phase", "PUBLIC_SUMMARY", "text", summary.toString()));
         if (!finished) throw new IllegalStateException("模型响应在完成前断开。");
-        return new StreamReply(answer.toString(), arguments.toString(), Map.copyOf(usage));
+        return new StreamReply(answer.toString(), arguments.toString(),
+            sawToolCall && (unsupportedToolCall || !namedRoutingTool), Map.copyOf(usage));
     }
 
     // Compatibility servers sometimes put tagged reasoning into the answer field.

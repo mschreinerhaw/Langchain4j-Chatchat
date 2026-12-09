@@ -2,6 +2,7 @@ package com.chatchat.chat.interaction.service;
 
 import com.chatchat.chat.interaction.model.InteractionContext;
 import com.chatchat.chat.interaction.model.InteractionRequest;
+import com.chatchat.chat.skills.model.SkillDefinition;
 import com.chatchat.common.config.ModelResourceRegistry;
 import com.chatchat.common.config.ModelsConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -14,6 +15,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -86,6 +88,40 @@ class DirectModelGatewayTest {
             assertThat(reply.route().execution()).isFalse();
             assertThat(reply.route().mcp()).isFalse();
             assertThat(captured.get()).doesNotContain("test-private-asset-id");
+        }
+    }
+
+    @Test
+    void handsAnUnexpectedToolCallToGovernedPlanningForAnMcpBoundAgent() throws Exception {
+        var packet = Map.of("choices", List.of(Map.of("finish_reason", "tool_calls", "delta", Map.of("tool_calls", List.of(
+            Map.of("index", 0, "function", Map.of("name", "foreign_lookup", "arguments", "{\"untrusted\":true}")))))));
+        var captured = new AtomicReference<String>();
+        var skill = mock(SkillDefinition.class);
+        when(skill.boundMcpToolNames()).thenReturn(List.of("configured_lookup"));
+        try (var fixture = new Fixture(List.of(JSON.writeValueAsString(packet)), captured)) {
+            var request = InteractionRequest.builder().query("Find authorized examples")
+                .toolInput(Map.of("__userAssetIds", List.of("not-selected-by-the-model"))).build();
+            var reply = fixture.gateway.submit(request, InteractionContext.builder().build(), skill, true);
+            assertThat(reply.route().type()).isEqualTo(TaskRouter.Type.MCP_ANALYSIS);
+            assertThat(reply.route().reason()).isEqualTo("ROUTING_TOOL_CALL_REQUIRES_GOVERNED_PLAN");
+            assertThat(reply.route().attachments()).isFalse();
+            assertThat(reply.route().routingModelRequests()).isEqualTo(1);
+            assertThat(reply.response()).isNull();
+            assertThat(request.getToolName()).isNull();
+            assertThat(captured.get()).doesNotContain("foreign_lookup", "configured_lookup", "not-selected-by-the-model");
+        }
+    }
+
+    @Test
+    void aDirectTextRequestCannotInvokeTheRoutingFunction() throws Exception {
+        var packet = Map.of("choices", List.of(Map.of("finish_reason", "tool_calls", "delta", Map.of("tool_calls", List.of(
+            Map.of("index", 0, "function", Map.of("name", "request_runtime_route", "arguments",
+                "{\"type\":\"MCP_ANALYSIS\",\"attachments\":false,\"execution\":true}")))))));
+        try (var fixture = new Fixture(List.of(JSON.writeValueAsString(packet)), new AtomicReference<>())) {
+            var request = InteractionRequest.builder().query("Explain the term").build();
+            assertThatThrownBy(() -> fixture.gateway.submit(request, InteractionContext.builder().build(), null, false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("本轮无法使用所请求的工具");
         }
     }
 

@@ -13,6 +13,9 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 public final class NativeS3Settings {
+    private static final int DEFAULT_OPENCODE_CONTEXT_LIMIT = 8192;
+    private static final int DEFAULT_OPENCODE_OUTPUT_LIMIT = 4096;
+
     public final NativeS3NodeClient client;
     public final String issuerKey,defaultModel;
     public final Map<String,String> profiles;
@@ -45,7 +48,7 @@ public final class NativeS3Settings {
         var config=resolve(model);
         return Map.of("logicalName",model,"providerModel",config.getModelName());
     }
-    public Map<String,Object> connection(String model){
+    public Map<String,Object> connection(String model, CodingEngineType engine){
         var config=resolve(model);
         if(!Set.of("openai","auto").contains(Objects.toString(config.getProtocol(),"auto").toLowerCase(Locale.ROOT)))throw new IllegalArgumentException("Native model requires OpenAI compatible transport");
         var uri=URI.create(config.getBaseUrl());
@@ -54,7 +57,18 @@ public final class NativeS3Settings {
         if(path.endsWith("/chat/completions"))path=path.substring(0,path.length()-"/chat/completions".length());
         var connection=new LinkedHashMap<String,Object>(Map.of("model",config.getModelName(),
             "baseUrl",uri.getScheme()+"://"+uri.getRawAuthority()+path,"apiKey",config.getApiKey(),"maxTokens",config.getMaxTokens()));
-        if(config.getContextWindowTokens()!=null) connection.put("contextWindow",config.getContextWindowTokens());
+        Integer context = config.getContextWindowTokens();
+        if (engine == CodingEngineType.OPENCODE) {
+            int effectiveContext = context == null ? DEFAULT_OPENCODE_CONTEXT_LIMIT : context;
+            int output = config.getMaxTokens() > 0 ? config.getMaxTokens()
+                : Math.min(DEFAULT_OPENCODE_OUTPUT_LIMIT, effectiveContext / 2);
+            if (output < 1 || output >= effectiveContext)
+                throw new IllegalArgumentException("OpenCode requires a context window larger than its maximum output");
+            connection.put("contextWindow", effectiveContext);
+            connection.put("maxTokens", output);
+        } else if (context != null) {
+            connection.put("contextWindow", context);
+        }
         return Map.copyOf(connection);
     }
     public NativeS3Settings(@Value("${chatchat.runtime.coding.unified.config-file}")String file,ObjectMapper json)throws Exception{

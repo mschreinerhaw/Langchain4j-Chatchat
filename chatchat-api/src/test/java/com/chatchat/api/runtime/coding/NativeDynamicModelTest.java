@@ -28,8 +28,8 @@ class NativeDynamicModelTest {
     }
     @Test void modelsAddedAfterStartupResolveWithoutStaticWhitelist(){
         published("chosen",model("actual-chosen","secret-a"));assertThat(settings.profile("chosen")).startsWith("runtime-");assertThat(settings.descriptor("chosen")).containsEntry("providerModel","actual-chosen");
-        var first=settings.connection("chosen");assertThat(first).containsEntry("baseUrl","https://provider.example/compatible-mode/v1");
-        published("chosen",model("actual-chosen","secret-b"));assertThat(settings.connection("chosen")).containsEntry("apiKey","secret-b");assertThat(first).containsEntry("apiKey","secret-a");
+        var first=settings.connection("chosen", CodingEngineType.CLINE);assertThat(first).containsEntry("baseUrl","https://provider.example/compatible-mode/v1");
+        published("chosen",model("actual-chosen","secret-b"));assertThat(settings.connection("chosen", CodingEngineType.CLINE)).containsEntry("apiKey","secret-b");assertThat(first).containsEntry("apiKey","secret-a");
         var firstProfile=settings.profile("chosen");published("another",model("actual-other","secret-c"));assertThat(settings.profile("another")).isNotEqualTo(firstProfile);
     }
     @Test void unpublishedAndDisabledModelsAreNotReplacedWithDefault(){
@@ -37,7 +37,25 @@ class NativeDynamicModelTest {
     }
     @Test void defaultTracksPublishedCatalogAndProtocolCannotSilentlyChange(){
         when(catalog.defaultChatModel()).thenReturn("new-default");assertThat(settings.defaultModel()).isEqualTo("new-default");
-        var c=model("actual","key");c.setProtocol("anthropic");published("chosen",c);assertThatThrownBy(()->settings.connection("chosen")).isInstanceOf(IllegalArgumentException.class);
+        var c=model("actual","key");c.setProtocol("anthropic");published("chosen",c);assertThatThrownBy(()->settings.connection("chosen", CodingEngineType.CLINE)).isInstanceOf(IllegalArgumentException.class);
+    }
+    @Test void legacyLimitsAreBoundOnlyForTheSelectedOpenCodeEngine() {
+        var c = model("actual", "key");
+        published("chosen", c);
+        assertThat(settings.connection("chosen", CodingEngineType.CLINE))
+            .containsEntry("maxTokens", -1).doesNotContainKey("contextWindow");
+        assertThat(settings.connection("chosen", CodingEngineType.OPENCODE))
+            .containsEntry("contextWindow", 8192).containsEntry("maxTokens", 4096);
+        c.setContextWindowTokens(2048);
+        assertThat(settings.connection("chosen", CodingEngineType.OPENCODE))
+            .containsEntry("contextWindow", 2048).containsEntry("maxTokens", 1024);
+        c.setContextWindowTokens(131072);
+        c.setMaxTokens(10000);
+        assertThat(settings.connection("chosen", CodingEngineType.OPENCODE))
+            .containsEntry("contextWindow", 131072).containsEntry("maxTokens", 10000);
+        c.setContextWindowTokens(null);
+        assertThatThrownBy(() -> settings.connection("chosen", CodingEngineType.OPENCODE))
+            .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("context window");
     }
     @Test void dedicatedOpenCodeSelectionLeavesTheExistingClineNodeInPlace() throws Exception {
         assertThat(settings.nodeId(CodingEngineType.CLINE)).isEqualTo(settings.nodeId(CodingEngineType.OPENCODE));

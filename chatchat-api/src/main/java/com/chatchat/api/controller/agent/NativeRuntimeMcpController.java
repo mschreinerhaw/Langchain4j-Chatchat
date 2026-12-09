@@ -268,7 +268,10 @@ public class NativeRuntimeMcpController {
             var grant=verify(auth);String selected=modelInputs.requireAuthorized(c).get("selectedModel").toString();
             var descriptor=settings.descriptor(selected);
             if(!grant.path("runtimeModel").equals(json.valueToTree(descriptor))||!grant.path("modelProfile").asText().equals(settings.profile(selected)))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Published model binding changed");
-            var connection=new LinkedHashMap<>(settings.connection(selected));
+            var engine = "OPENCODE".equals(grant.path("engineType").asText())
+                ? com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE
+                : com.chatchat.common.runtime.coding.CodingEngineType.CLINE;
+            var connection=new LinkedHashMap<>(settings.connection(selected, engine));
             if(!connection.get("model").equals(descriptor.get("providerModel")))
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"Model publication changed during allocation");
             boundModelOutput(c, connection, validationBaseline);

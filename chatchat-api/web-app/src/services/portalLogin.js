@@ -11,7 +11,12 @@ export function clearPortalRequest() {
 }
 
 export function requestedIframe() {
-  return typeof window !== "undefined" && new URL(window.location.href).searchParams.get("embed") === "iframe";
+  return typeof window !== "undefined" && (requestedOpenPage() !== null
+    || new URL(window.location.href).searchParams.get("embed") === "iframe");
+}
+
+export function requestedOpenPage() {
+  return typeof window === "undefined" ? null : /^\/embed\/([a-z][a-z0-9-]{0,62})$/.exec(window.location.pathname)?.[1] || null;
 }
 
 export function iframeTransport(provider) {

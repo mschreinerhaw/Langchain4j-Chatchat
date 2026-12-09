@@ -16,6 +16,7 @@
         <button v-if="settings?.policy" type="button" :aria-pressed="section === 'policy'" @click="selectSection('policy')"><SlidersHorizontal :size="16" aria-hidden="true" />登录策略</button>
         <button type="button" :aria-pressed="section === 'mapping'" @click="selectSection('mapping')"><UsersRound :size="16" aria-hidden="true" />外部账号映射</button>
         <button v-if="settings?.policy" type="button" :aria-pressed="section === 'audit'" @click="selectSection('audit')"><ClipboardList :size="16" aria-hidden="true" />认证审计</button>
+        <button v-if="settings?.policy" type="button" :aria-pressed="section === 'open-pages'" @click="selectSection('open-pages')">页面开放管理</button>
       </nav>
 
       <p v-if="error" class="auth-feedback" data-tone="danger" role="alert">{{ error }}</p>
@@ -23,6 +24,7 @@
       <div v-if="!settings && !error" class="auth-card auth-empty" role="status">正在加载认证配置…</div>
 
       <ExternalAccountMapping v-if="section === 'mapping' && settings" :providers="settings.providers" />
+      <OpenPageManager v-if="section === 'open-pages' && settings?.policy" />
 
       <section v-if="section === 'sources' && settings && !editor" class="auth-card">
         <header class="auth-card-heading">

@@ -2,12 +2,13 @@ import { ArrowLeft, ClipboardList, KeyRound, Plus, RotateCw, ShieldCheck, Slider
 import "../../styles/pages/system-auth.css";
 import { computed, onMounted, ref } from "vue";
 import ExternalAccountMapping from "../../components/ExternalAccountMapping.vue";
+import OpenPageManager from "../../components/OpenPageManager.vue";
 import { apiRequest } from "../../services/api";
 import { beginOidc, finishOidc, takeOidcCallback } from "../../services/oidcBrowser";
 
 export default {
   name: "SystemAuthView",
-  components: { ArrowLeft, ClipboardList, ExternalAccountMapping, KeyRound, Plus, RotateCw, ShieldCheck, SlidersHorizontal, UsersRound },
+  components: { ArrowLeft, ClipboardList, ExternalAccountMapping, KeyRound, OpenPageManager, Plus, RotateCw, ShieldCheck, SlidersHorizontal, UsersRound },
   setup() {
     const base = "/enterprise/auth-management";
     const ticketDefaults = { endpoint: "", method: "POST", parameter: "ticket", clientId: "", secretRef: "",

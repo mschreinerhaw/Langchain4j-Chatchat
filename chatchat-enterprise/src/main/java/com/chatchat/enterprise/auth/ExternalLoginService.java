@@ -33,6 +33,9 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class ExternalLoginService {
+    public static String normalizePortalOrigin(String value) {
+        return SessionTokenExternalAuthProvider.portalOrigin(value);
+    }
     public static final String MANAGE_PERMISSION = "system:auth:manage";
     private static final String UNAVAILABLE = "第三方认证源不可用";
 

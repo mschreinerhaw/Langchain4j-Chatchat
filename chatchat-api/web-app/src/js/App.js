@@ -1,6 +1,6 @@
 import {
   clearPortalRequest, iframeTransport, matchesPortalMessage, portalNonce, receivePortalToken,
-  requestedIframe, requestedPortalProvider, sendPortalMessage,
+  requestedIframe, requestedOpenPage, requestedPortalProvider, sendPortalMessage,
 } from "../services/portalLogin";
 import SystemAuthView from "../views/SystemAuthView.vue";
 import AssistantLayout from "../components/AssistantLayout.vue";
@@ -24,15 +24,18 @@ import {
   fetchCurrentEnterpriseUser,
   fetchEnterpriseMenus,
   fetchLoginOptions,
+  fetchOpenPage,
   fetchTrendSemanticConfig,
   fetchWorkbenchShortcuts,
   getStoredAuthSession,
   killRuntimeTask,
   loginExternal,
+  openPageSession,
   removeUserFavorite,
   renameConversationHistory,
   storeAuthSession,
   logoutExternal,
+  logoutOpenPage,
 } from "../services/api";
 import { notifyAgentTaskCancelled, onAgentTaskCancelled } from "./utils/agentTaskEvents";
 import { clearChatRuntimeState, mergeChatRuntimeState } from "./utils/chatRuntimeState";
@@ -201,6 +204,7 @@ export default {
       authSession,
       portalProviderCode: requestedPortalProvider(),
       portalIframe: requestedIframe(),
+      openPageCode: requestedOpenPage(),
       iframeLayout: null,
       iframeStatus: "正在连接第三方系统",
       iframeError: "",
@@ -709,8 +713,10 @@ export default {
       let nonce;
       let candidate;
       try {
-        const policy = await fetchLoginOptions();
-        const provider = policy.providers.find(source => source.code === requestedPortalProvider());
+        const openPage = this.openPageCode ? await fetchOpenPage(this.openPageCode) : null;
+        const provider = openPage
+          ? { ...openPage, embed: { ...openPage.layout, enabled: true } }
+          : (await fetchLoginOptions()).providers.find(source => source.code === requestedPortalProvider());
         transport = iframeTransport(provider);
         if (!transport) throw new Error("此认证源未授权 iframe 接入");
         nonce = portalNonce();
@@ -720,7 +726,15 @@ export default {
           transport, nonce, type: renew ? "lingdong:refresh-required" : "lingdong:login-ready"
         });
         this.iframeStatus = "正在验证身份";
-        candidate = await loginExternal({ providerCode: provider.code, credential, mode: "iframe", portalOrigin: transport.origin });
+        if (openPage) {
+          const session = await openPageSession(credential, attempt.signal);
+          if (session.code !== openPage.code || session.workspace !== openPage.workspace || session.page !== openPage.page) {
+            throw new Error("访问凭证与当前开放页面不匹配");
+          }
+          candidate = session;
+        } else {
+          candidate = await loginExternal({ providerCode: provider.code, credential, mode: "iframe", portalOrigin: transport.origin });
+        }
         if (attempt.signal.aborted) return;
         if (!isAuthenticatedSession(candidate) || !Number.isFinite(Date.parse(candidate.expiresAt))) {
           throw new Error("第三方登录未返回有效会话");
@@ -735,10 +749,11 @@ export default {
         candidate = null;
         if (previous) {
           this.authSession = session;
-          logoutExternal(previous.token).catch(() => {});
+          if (!openPage) logoutExternal(previous.token).catch(() => {});
         } else {
+          if (openPage) window.history.replaceState(null, "", "#/w/" + openPage.workspace + "/" + openPage.page);
           this.iframeStatus = "正在初始化 AI 平台";
-          await this.handleLoginSuccess(session);
+          await this.handleLoginSuccess(session, openPage?.workspace);
         }
         if (attempt.signal.aborted) return;
         this.iframeStatus = "认证成功";
@@ -751,7 +766,7 @@ export default {
         if (transport && nonce) sendPortalMessage(transport, renew ? "lingdong:session-expired" : "lingdong:login-error", nonce);
         if (previous || this.authSession) await this.handleLogout().catch(() => {});
       } finally {
-        if (candidate?.token) logoutExternal(candidate.token).catch(() => {});
+        if (candidate?.token) (this.openPageCode ? logoutOpenPage : logoutExternal)(candidate.token).catch(() => {});
         if (this.iframeAttempt === attempt) {
           this.iframeAttempt = null;
           this.iframePending = null;
@@ -818,7 +833,7 @@ export default {
         this.iframeActive = null;
         this.iframeStatus = "会话已退出";
         this.handleUnauthenticated({ rememberView: false });
-        return token ? logoutExternal(token) : Promise.resolve();
+        return token ? (this.openPageCode ? logoutOpenPage : logoutExternal)(token) : Promise.resolve();
       }
       if (token?.startsWith("ext_")) {
         logoutExternal(token).catch(() => {});
@@ -868,6 +883,11 @@ export default {
     handleHashChange() {
       if (!isAuthenticatedSession(this.authSession)) {
         this.handleUnauthenticated();
+        return;
+      }
+      if (this.openPageCode) {
+        const expected = "#/w/" + this.authSession.workspace + "/" + this.authSession.page;
+        if (window.location.hash !== expected) window.history.replaceState(null, "", expected);
         return;
       }
       const workspaceRoute = parseWorkspaceRoute(window.location.hash || "");

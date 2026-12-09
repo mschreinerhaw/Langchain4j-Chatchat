@@ -55,6 +55,18 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
         }
         String path = applicationPath(request);
         String method = request.getMethod();
+        if (request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE) instanceof
+                com.chatchat.api.enterprise.OpenPageService.Access scope) {
+            if (path.equals("/api/v1/open-pages/session") || path.equals("/api/v1/open-pages/logout")) {
+                filterChain.doFilter(request, response);
+                return;
+            }
+        }
+        if (path.equals("/api/v1/enterprise/open-pages") || path.startsWith("/api/v1/enterprise/open-pages/")) {
+            // The endpoint requires the existing platform super-administrator policy.
+            filterChain.doFilter(request, response);
+            return;
+        }
         if (("GET".equals(method) && ("/api/v1/report-exports/capability".equals(path)
                 || "/api/v1/permission-center/report-exports".equals(path)
                 || "/api/v1/permission-center/report-exports/audits".equals(path)))
@@ -72,7 +84,7 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
             return;
         }
         if (callerTaskRoute(method, path)
-            && adminService.getUserView(String.valueOf(userId)).permissionCodes().contains("workspace:chat:interact")
+            && permissionCodes(request, userId).contains("workspace:chat:interact")
             && adminService.listPermissions().stream().anyMatch(permission -> "workspace:chat:interact".equals(permission.getPermissionCode())
                 && "enabled".equalsIgnoreCase(permission.getStatus()))) {
             // ObjectAccessInterceptor still verifies every task ID against its persisted tenant/owner.
@@ -84,7 +96,7 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
         if (capabilityPermission != null) {
             boolean enabled = adminService.listPermissions().stream().anyMatch(permission ->
                 capabilityPermission.equals(permission.getPermissionCode()) && "enabled".equalsIgnoreCase(permission.getStatus()));
-            if (enabled && adminService.getUserView(String.valueOf(userId)).permissionCodes().contains(capabilityPermission)) {
+            if (enabled && permissionCodes(request, userId).contains(capabilityPermission)) {
                 filterChain.doFilter(request, response);
                 return;
             }
@@ -96,7 +108,7 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
         // The consolidated read model is shared by the existing role/resource/audit managers.
         // This exception covers these two GET routes only; mutations retain their database policies.
         if("GET".equals(method) && ("/api/v1/permission-center".equals(path) || "/api/v1/permission-center/audits".equals(path))) {
-            var codes=adminService.getUserView(String.valueOf(userId)).permissionCodes();
+            var codes=permissionCodes(request, userId);
             if(codes.contains("system:permission-center:manage") || codes.contains("system:role:authorize") || codes.contains("system:role") && !path.endsWith("/audits")
                 || codes.contains("system:resource-grants:manage") || path.endsWith("/audits") && codes.contains("audit")) {
                 filterChain.doFilter(request,response);return;
@@ -118,7 +130,7 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
             return;
         }
         ResourcePermission required = matches.get(0);
-        List<String> permissionCodes = adminService.getUserView(String.valueOf(userId)).permissionCodes();
+        List<String> permissionCodes = permissionCodes(request, userId);
         if (permissionCodes.contains(required.permission().getPermissionCode())
             || callerCatalogPermissions(method, path).stream().anyMatch(permissionCodes::contains)
             || ("business".equals(request.getHeader(com.chatchat.api.workspace.WorkspaceOriginService.HEADER))
@@ -164,6 +176,12 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
             case "/api/v1/interactions/resources/skills" -> List.of("capability:library", "capability:data-science");
             default -> List.of();
         };
+    }
+
+    private List<String> permissionCodes(HttpServletRequest request, Object userId) {
+        if (request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE) instanceof
+                com.chatchat.api.enterprise.OpenPageService.Access scope) return scope.user().permissionCodes();
+        return adminService.getUserView(String.valueOf(userId)).permissionCodes();
     }
 
     static boolean callerTaskRoute(String method, String path) {

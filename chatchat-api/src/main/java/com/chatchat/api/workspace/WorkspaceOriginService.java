@@ -26,6 +26,11 @@ public class WorkspaceOriginService {
 
     /** Missing legacy UI headers see only legacy/zhice history, never all workspaces. */
     public String historyWorkspace(HttpServletRequest request) {
+        if (request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE) instanceof
+                com.chatchat.api.enterprise.OpenPageService.Access scope) {
+            workspaces.requireAvailable(request, scope.settings().workspace());
+            return scope.settings().workspace();
+        }
         String id=request.getHeader(HEADER);
         if(id==null||id.isBlank())return LEGACY_HISTORY_WORKSPACE;
         workspaces.requireAvailable(request,id);
@@ -83,6 +88,11 @@ public class WorkspaceOriginService {
         return session;
     }
     private String source(HttpServletRequest request) {
+        if (request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE) instanceof
+                com.chatchat.api.enterprise.OpenPageService.Access scope) {
+            workspaces.requireAvailable(request, scope.settings().workspace());
+            return scope.settings().workspace();
+        }
         if (access.user(request) == null) return null;
         String id = request.getHeader(HEADER);
         if (id == null || id.isBlank()) return null; // Old callers remain compatible, without fabricated provenance.

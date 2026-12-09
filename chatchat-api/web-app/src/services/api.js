@@ -1607,6 +1607,19 @@ export function fetchLoginOptions() {
   return apiRequest("/enterprise/auth/options", { cache: "no-store" });
 }
 
+export function fetchOpenPage(code) {
+  return apiRequest("/open-pages/options/" + encodeURIComponent(code), { cache: "no-store" });
+}
+
+export async function openPageSession(token, signal) {
+  const result = await apiRequest("/open-pages/session", { headers: { Authorization: "Bearer " + token }, signal });
+  return { ...result, token, embedded: true };
+}
+
+export function logoutOpenPage(token) {
+  return apiRequest("/open-pages/logout", { method: "POST", headers: { Authorization: "Bearer " + token }, keepalive: true });
+}
+
 export async function loginExternal(payload, signal) {
   const session = await apiRequest("/enterprise/auth/external", {
     method: "POST",
@@ -2172,7 +2185,7 @@ function isInfrastructureFailure(message) {
 }
 
 function notifyAuthRequiredIfNeeded(response, payload, path = "", requestToken) {
-  if (!isAuthFailure(response, payload) || ["/enterprise/auth/login", "/enterprise/auth/external", "/enterprise/auth/oidc/start", "/enterprise/auth/oidc/finish", "/enterprise/auth/options"].includes(path)) {
+  if (!isAuthFailure(response, payload) || ["/enterprise/auth/login", "/enterprise/auth/external", "/enterprise/auth/oidc/start", "/enterprise/auth/oidc/finish", "/enterprise/auth/options", "/open-pages/session", "/open-pages/logout"].includes(path)) {
     return;
   }
   // An old in-flight request must never clear a newer login session.

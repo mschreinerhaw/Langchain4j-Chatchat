@@ -323,7 +323,11 @@ public class InteractionController {
         if (currentUserId == null || currentUserId.isBlank()) {
             return;
         }
-        if (!enterpriseAdminService.canAccessAgent(currentUserId, skill.id())) {
+        var openPage = servletRequest.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE)
+            instanceof com.chatchat.api.enterprise.OpenPageService.Access scope ? scope : null;
+        boolean allowed = openPage == null ? enterpriseAdminService.canAccessAgent(currentUserId, skill.id())
+            : com.chatchat.api.enterprise.OpenPageService.allowsAgent(enterpriseAdminService, openPage, skill.id());
+        if (!allowed) {
             throw new IllegalArgumentException("AGENT_ACCESS_DENIED: 当前用户所属角色未被授权使用该 Agent。");
         }
     }

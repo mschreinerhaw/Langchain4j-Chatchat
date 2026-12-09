@@ -1,6 +1,7 @@
 package com.chatchat.api.workspace;
 
 import com.chatchat.api.security.ObjectAccessService;
+import com.chatchat.api.enterprise.OpenPageService;
 import com.chatchat.enterprise.entity.workspace.*;
 import com.chatchat.enterprise.repository.workspace.*;
 import com.chatchat.enterprise.service.EnterpriseAdminService;
@@ -62,6 +63,8 @@ public class WorkspaceService {
         var permissions = permissions(request);
         var entitlement = license.workspaceEntitlement();
         return registry.findAll().stream().sorted(Comparator.comparing(WorkspaceRegistration::getId))
+            .filter(row -> !(request.getAttribute(OpenPageService.REQUEST_SCOPE) instanceof OpenPageService.Access scope)
+                || row.getId().equals(scope.settings().workspace()))
             .filter(row -> allowed(row, permissions) && entitlement.allows(row.getId())).map(row -> {
                 var manifest = read(row);
                 return new Available(row.getId(), manifest.name(), manifest.icon(), manifest.description(),
@@ -72,10 +75,12 @@ public class WorkspaceService {
     public Loaded load(HttpServletRequest request, String id) {
         var row = requireAvailable(request, id);
         var declared = read(row);
-        var identity = identities.getUserView(access.user(request));
-        var authorized = identities.listAuthorizedMenus(identity.id());
+        var scope = request.getAttribute(OpenPageService.REQUEST_SCOPE) instanceof OpenPageService.Access current ? current : null;
+        var identity = scope == null ? identities.getUserView(access.user(request)) : scope.user();
+        var authorized = identities.listAuthorizedMenus(scope == null ? identity.id() : scope.settings().userId());
         Set<String> codes = new HashSet<>(); collect(authorized, codes);
         var pages = new ArrayList<>(declared.pages().stream().filter(page -> codes.contains(page.menuCode()))
+            .filter(page -> scope == null || scope.settings().page().equals(page.id()))
             .map(page -> "business".equals(id) && "businessHome".equals(page.componentKey())
                 ? BusinessWorkspaceProfiles.project(page, identity.tenantId(), identity.orgId()) : page)
             .toList());
@@ -106,6 +111,8 @@ public class WorkspaceService {
         return new Loaded(projected, menus);
     }
     public WorkspaceRegistration requireAvailable(HttpServletRequest request, String id) {
+        if (request.getAttribute(OpenPageService.REQUEST_SCOPE) instanceof OpenPageService.Access scope
+                && !scope.settings().workspace().equals(id)) throw new SecurityException("Workspace is outside the open page scope");
         var row = registry.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Workspace not found"));
         if (!allowed(row, permissions(request)) || !license.workspaceEntitlement().allows(id))
             throw new SecurityException("Workspace access denied");
@@ -113,7 +120,8 @@ public class WorkspaceService {
     }
     Set<String> permissions(HttpServletRequest request) {
         if (access.user(request) == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated identity required");
-        var user = identities.getUserView(access.user(request));
+        var user = request.getAttribute(OpenPageService.REQUEST_SCOPE) instanceof OpenPageService.Access scope
+            ? scope.user() : identities.getUserView(access.user(request));
         if (!"enabled".equals(user.status()) || !Objects.equals(user.tenantId(), access.tenant(request)))
             throw new SecurityException("Invalid Workspace identity");
         return new HashSet<>(user.permissionCodes());

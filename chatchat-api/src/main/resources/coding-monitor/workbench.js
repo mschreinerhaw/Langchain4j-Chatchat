@@ -15,6 +15,82 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   node.onclick = () => Promise.resolve().then(action).catch(error => notice(error.message));
   return node;
  };
+ function appendInline(node, text) {
+  const parts = text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/);
+  parts.forEach((part, index) => {
+   node.append(index % 2 === 0 ? part : part.startsWith('`')
+    ? el('code', part.slice(1, -1)) : el('strong', part.slice(2, -2)));
+  });
+ }
+ function renderAnswer(text) {
+  const body = el('div', undefined, 'wb-answer');
+  const lines = text.split(/\r?\n/);
+  const cells = line => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '')
+   .split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'));
+  const listItem = line => line.match(/^\s*(?:([-+*])|(\d+)[.)])\s+(.+)$/);
+  let paragraph, list;
+  for (let i = 0; i < lines.length; i++) {
+   const line = lines[i];
+   const fence = line.match(/^\s*(`{3,}|~{3,}).*$/);
+   const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+)$/);
+   const item = listItem(line);
+   const header = line.includes('|') ? cells(line) : [];
+   const separator = lines[i + 1]?.includes('|') ? cells(lines[i + 1]) : [];
+   if (!line.trim() || fence || heading || item || separator.length) paragraph = null;
+   if (!item) list = null;
+   if (!line.trim()) continue;
+   if (fence) {
+    const code = [];
+    const close = new RegExp('^\\s*' + fence[1][0] + '{' + fence[1].length + ',}\\s*$');
+    while (++i < lines.length && !close.test(lines[i])) code.push(lines[i]);
+    const block = el('pre');
+    block.append(el('code', code.join('\n')));
+    body.append(block);
+   } else if (heading) {
+    const title = el('h' + Math.min(6, heading[1].length + 2));
+    appendInline(title, heading[2]);
+    body.append(title);
+   } else if (header.length > 1 && header.length === separator.length &&
+    separator.every(cell => /^:?-{3,}:?$/.test(cell))) {
+    const frame = el('div', undefined, 'wb-answer-table');
+    const table = el('table'), head = el('thead'), data = el('tbody');
+    const appendRow = (parent, values, tag) => {
+     const row = el('tr');
+     header.forEach((_, column) => {
+      const cell = el(tag);
+      if (tag === 'th') cell.scope = 'col';
+      appendInline(cell, values[column] || '');
+      row.append(cell);
+     });
+     parent.append(row);
+    };
+    appendRow(head, header, 'th');
+    i++;
+    while (lines[i + 1]?.includes('|') && cells(lines[i + 1]).length === header.length)
+     appendRow(data, cells(lines[++i]), 'td');
+    table.append(head, data);
+    frame.append(table);
+    body.append(frame);
+   } else if (item) {
+    const tag = item[2] ? 'ol' : 'ul';
+    if (list?.localName !== tag) {
+     list = el(tag);
+     if (item[2]) list.start = Number(item[2]);
+     body.append(list);
+    }
+    const entry = el('li');
+    appendInline(entry, item[3]);
+    list.append(entry);
+   } else {
+    if (!paragraph) {
+     paragraph = el('p');
+     body.append(paragraph);
+    } else paragraph.append('\n');
+    appendInline(paragraph, line);
+   }
+  }
+  return body;
+ }
  const values = rows => Array.isArray(rows) ? rows : Object.values(rows || {});
  const orderedReceipts = rows => values(rows).toSorted((left,right)=>
   (Date.parse(left.startedAt)||0)-(Date.parse(right.startedAt)||0));
@@ -167,7 +243,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    if (view.text && (label === 'native.event' || label === 'turn.completed' && !repeatedAnswer)) {
     card = el('article', undefined, 'wb-message');
     const engine=detail?.engineType==='OPENCODE'?'OpenCode':detail?.engineType==='CLINE'?'Cline':'Agent';
-    card.append(el('strong', label==='turn.completed'?engine+' · 原生回合完成':engine), el('p', view.text));
+    card.append(el('strong', label==='turn.completed'?engine+' · 原生回合完成':engine), renderAnswer(view.text));
    } else if (label === 'agent.child.session' && view.nativeSessionId) {
     card = el('article', undefined, 'wb-card');
     const state = {created:'已创建',running:'执行中',completed:'已完成',failed:'失败',cancelled:'已取消'}[view.state];

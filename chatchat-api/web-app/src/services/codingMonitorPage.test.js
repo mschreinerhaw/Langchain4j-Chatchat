@@ -4,6 +4,30 @@ import { expect, it } from 'vitest';
 
 const resource = name => readFileSync(new URL(`../../../src/main/resources/coding-monitor/${name}`, import.meta.url), 'utf8');
 
+it('renders a native answer as structured text without executing model-supplied HTML', async () => {
+  const dom = new JSDOM(resource('index.html'), { url: 'http://localhost/monitor', runScripts: 'outside-only' });
+  try {
+    dom.window.eval(resource('workbench.js'));
+    const shell = dom.window.createAgentWorkbench({});
+    shell.detail({ engineType: 'OPENCODE' });
+    shell.events(new Map([[1, {
+      sequence: 1, nativeEventType: 'native.event',
+      workbench: { text: '## Report\n| Item | Value |\n| --- | --- |\n| A | **2** |\n\n1. Check\n\n<script>literal</script>' }
+    }]]));
+    shell.visible(true);
+    await new Promise(resolve => dom.window.setTimeout(resolve, 140));
+    const answer = dom.window.document.querySelector('#wb-events .wb-answer');
+    expect(answer.querySelector('h4').textContent).toBe('Report');
+    expect(answer.querySelector('th').scope).toBe('col');
+    expect(answer.querySelector('td strong').textContent).toBe('2');
+    expect(answer.querySelector('ol li').textContent).toBe('Check');
+    expect(answer.querySelector('script')).toBeNull();
+    expect(answer.textContent).toContain('<script>literal</script>');
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('folds the original errors while keeping request identifiers visible', () => {
   const dom = new JSDOM(resource('index.html'), { url: 'http://localhost/monitor', runScripts: 'outside-only' });
   try {

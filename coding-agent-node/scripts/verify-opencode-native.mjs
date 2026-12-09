@@ -16,6 +16,7 @@ const skillName = 'python-data-analysis';
 const sessionId = 'ses_' + randomBytes(16).toString('hex');
 const messageId = 'msg_' + randomBytes(16).toString('hex');
 let persistedChild;
+let persistedFork;
 let unrelatedSession;
 
 async function withServer(test) {
@@ -67,6 +68,24 @@ try {
       const queued = await api.prompt(sessionId, { id: messageId, text: 'Protocol probe', resume: false }, signal);
       assert.equal(queued.data.id, messageId);
     }
+    await api.call('/api/session/' + sessionId + '/shell', {
+      method: 'POST', body: { command: 'printf native-parent-history' }, signal,
+    });
+    await api.wait(sessionId, signal);
+    const fork = (await api.call('/api/session/' + sessionId + '/fork', {
+      method: 'POST', body: {}, signal,
+    })).data;
+    assert.equal(fork.fork.sessionID, sessionId);
+    assert.equal(fork.parentID, undefined);
+    persistedFork = fork.id;
+    const forkHistory = await Array.fromAsync(api.history(fork.id, signal, { type: 'shell' }));
+    assert.match(JSON.stringify(forkHistory), /native-parent-history/);
+    await api.call('/api/session/' + fork.id + '/shell', {
+      method: 'POST', body: { command: 'printf fork-only-history' }, signal,
+    });
+    await api.wait(fork.id, signal);
+    const parentHistory = await Array.fromAsync(api.history(sessionId, signal, { type: 'shell' }));
+    assert.doesNotMatch(JSON.stringify(parentHistory), /fork-only-history/);
     const skills = (await api.call('/api/skill', { signal })).data;
     assert(skills.some(skill => skill.id === skillName));
     await api.call('/api/experimental/session/' + sessionId + '/skill', {
@@ -90,9 +109,10 @@ try {
     assert.equal((await api.status(sessionId, signal)).data.id, sessionId);
     const recovered = await restoreOpenCodeSessionScope(api, sessionId, signal);
     assert.equal(recovered({ type: 'session.text.delta', data: { sessionID: persistedChild } }), true);
+    assert.equal(recovered({ type: 'session.text.delta', data: { sessionID: persistedFork } }), false);
     assert.equal(recovered({ type: 'session.text.delta', data: { sessionID: unrelatedSession } }), false);
   });
-  process.stdout.write('OpenCode native Session, scoped SSE, direct Shell, Skill activation, idempotence, transcript pagination and restart persistence passed.\n');
+  process.stdout.write('OpenCode native Session, scoped SSE, fork isolation, direct Shell, Skill activation, idempotence, transcript pagination and restart persistence passed.\n');
 } finally {
   await rm(root, { recursive: true, force: true });
 }

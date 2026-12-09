@@ -69,7 +69,7 @@ T01 已有直接问答基线。T03 已验证单个 Python 程序的生产执行�
 
 候选以 `16f0c142b` 为基线。Worker 按签名任务选择通用 Coding、授权附件、冻结数据分析或结构化计划的原生 Agent 配置。历史 Session 继续使用自身绑定的 Agent。普通问答仍走直接模型路径。附件标记来自 Java 提交时已经确认的文件引用，标记没有附带新增工具权限。
 
-OC01 和 OC22 增加了基于原生 `session.text.delta` 的限速文本预览。预览按原生 Session、消息及段序号替换，最终以原生 `session.text.ended` 覆盖。候选保留现有事件证据链，预览记录的归档开销尚未量化。OC07 增加了对已由原生事件证明父子关系的后代 Session 的观察。独立 Session 事件被过滤。子 Session 输出不会作为主回合最终答案。测试通过实际 OpenCode v2.4.5 Server 创建关联子 Session 和独立 Session，确认原生 SSE 识别及过滤；该探针没有调用模型。 [锁定版本 Session 建立和权限继承](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/plugin/skill/opencode/api/session/index.md) · [锁定版本原生事件 Schema](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/schema/src/session-event.ts)
+OC01 和 OC22 增加了基于原生 `session.text.delta` 的限速文本预览。预览按原生 Session、消息及段序号替换，最终以原生 `session.text.ended` 覆盖。候选保留现有事件证据链，预览记录的归档开销尚未量化。OC07 增加了对已由原生事件证明父子关系的后代 Session 的观察，原生独立分支按下方复测结果处理。独立 Session 事件被过滤。子 Session 输出不会作为主回合最终答案。测试通过实际 OpenCode v2.4.5 Server 创建关联子 Session 和独立 Session，确认原生 SSE 识别及过滤；该探针没有调用模型。 [锁定版本 Session 建立和权限继承](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/plugin/skill/opencode/api/session/index.md) · [锁定版本原生事件 Schema](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/schema/src/session-event.ts)
 
 原生 Shell 和 Subagent 调度权限尚未开放。当前容器的 `network=none` 可隔离外部网络，但原生服务和进程共用 Worker 内部权限域。依赖安装还没有受管的包源路径。开放通用命令前，需要验证子进程的控制面访问、工作区保护、资源回收和构建依赖来源。企业业务 MCP 仍受 Java 授权、参数验证和冻结交付约束。本批候选没有改动这条链路。
 
@@ -109,3 +109,20 @@ OC01、OC06、OC22 已取得候选浏览器经 Java、Broker 和 Executor 启动
 在专用只读探针镜像中，锁定版原生 Shell API 确实调用了由 `SHELL` 指定的可执行文件，并把它输出的标记返回原生消息。探针输出位于候选目录 `scope-regression/shell-entry-evidence.txt`。这验证了保留原生 Shell 入口的接入点。独立执行面、凭证分离、取消收敛和依赖安装仍需验收。候选和生产 Agent 的 Shell 权限均未开启。 [锁定版 Shell 选择机制](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell/select.ts)
 
 独立候选工作台提交的普通问答任务 `cf2359aa-ca15-4e63-9ffe-1d6eb20ef587` 在 Java 日志中以 `llm_chat` 启动。浏览器未提交 Coding Worker 任务。该问答在模型阶段以 `FAILED` 结束，未得到有效答案。截图及脱敏任务事件保存在候选目录 `chat-browser-20261209133304`。
+
+
+### 已发布替代模型复测
+
+候选目录中已启用且配置了候选凭证的三个条目都指向 `qwen3.7-plus`。另一条已配置的候选中继接受单次工具调用探测后也返回 429。两条中继均有自己的请求上限，拒绝发生于中继侧。此问题单独归入候选模型服务。候选 DeepSeek 条目未配置有效模型凭证。未迁移生产模型凭证，未调整中继预算。
+
+按用户确认，在运行中的 18100 版本使用已授权的 `qwen3.8-omni-flash` 进行真实任务验证。浏览器提交任务 `native-1fee06b70a9a1f6c5ebefb703991856f0c0a0788811770af9ba61463d9c1f97e`，原生 Session `ses_ff4470fff83810a65b99af2469732f53`。6 次模型请求全部成功，供应商确认 21,295 Token，一次受控 Python 执行退出码为 0。任务 `COMPLETED/ARCHIVED`。下载的 `compute_sum.py`、`sum.json` 和 `sum_bar.png` 均验证 SHA-256，JSON 总和为 10，PNG 尺寸为 720 × 480。
+
+随后通过正式续问接口提交 `native-31df7849167d72c43afddee7a787f0ac9b8105009e638424273fc2b9d604ef87`，保留同一原生 Session，4 次模型请求和一次受控 Python 成功。已下载并校验 `verification.json`，其记录的原脚本执行前后 SHA-256 与首次下载的脚本一致，复核总和为 10。证据位于本地 `target/opencode-v245-current-model-validation`。此组验证覆盖 18100 当前正式入口的交付与完成态续问。未部署候选代码到 18100。
+
+锁定版本的原生 fork 实测发现，分支来源记录在 `fork.sessionID`，而 `parentID` 只用于受父任务管理的子会话。已修复实时订阅把独立分支误归入原任务的问题。真实 Server 测试确认分支继承既有历史、分支内的追加记录不进入来源会话，并且服务重启后旧子会话仍归入相应父任务，原生独立分支仍被过滤。测试 Worker 镜像 `sha256:2deaf90631481edf00afaa5fe62c08940adfff39aeef9c89c4aeec8afc43ab5b` 已固定到隔离候选 Executor。此项验证覆盖原生分支和会话事件边界。Web 分支与撤销操作仍待接入。 [OpenCode v2.4.5 Session schema](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/schema/src/session.ts)
+
+完成态跨 Worker 接续已独立核对。原 Worker `49aeb816-1c95-43ca-9845-ae2b328b8244` 和续问 Worker `6b014fb9-6d63-4234-9d1e-5f9202b26fcb` 都已停止。两份留存工作区中 `compute_sum.py` 的实际 SHA-256 均为 `8052ea995be00d5c02e1cc3e08eeeeb14f0fcf72792a1c83d14bbb65f83b0320`，与下载档案一致。
+
+18100 浏览器上传并选择合成 JSON 附件后，新任务 `native-4e72501c17d5c95f9187541e3cc1925c046ff915df7be99bf905081015ff0ced` 完成并归档。授权交付副本与个人上传文件 SHA-256 一致。源码、JSON、PNG 下载哈希核对通过，Python 执行一次，8 次模型请求共 40,634 Token。独立确认记录的合计及重算结果均为 10。
+
+18100 普通知识问答任务 `c855b1b1-351a-42a0-916a-08d7207b4f40` 成功。浏览器呈现答案，账本记录 `ANSWER_DELTA`，前端未提交 Coding Worker 任务。该结果覆盖直接模型问答的增量输出。候选 OpenCode 原生文本增量和断线重连仍待候选浏览器验收。

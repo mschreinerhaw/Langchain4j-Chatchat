@@ -34,7 +34,8 @@ export function openCodeSessionScope(root, descendants = []) {
   const sessions = new Set([root, ...descendants]);
   return ({ type, data }) => {
     if (!sessionId.test(data?.sessionID ?? '')) return false;
-    if (!sessions.has(data.sessionID) && ['session.created', 'session.forked'].includes(type)
+    // A fork records ancestry but runs independently of the source Session.
+    if (!sessions.has(data.sessionID) && type === 'session.created'
         && sessions.has(data.parentID) && sessions.size < maxSessions) sessions.add(data.sessionID);
     return sessions.has(data.sessionID);
   };

@@ -23,7 +23,9 @@ test('OpenCode observes only the root and descendants announced by native Sessio
  assert.equal(scope({type:'session.created',data:{sessionID:'ses_unrelated',parentID:'ses_other'}}),false);
  assert.equal(scope({type:'session.tool.called',data:{sessionID:'ses_unrelated',parentID:'ses_root'}}),false);
  assert.equal(scope({type:'session.created',data:{sessionID:'ses_child',parentID:'ses_root'}}),true);
- assert.equal(scope({type:'session.forked',data:{sessionID:'ses_grandchild',parentID:'ses_child'}}),true);
+ assert.equal(scope({type:'session.forked',data:{sessionID:'ses_fork',parentID:'ses_child'}}),false);
+ assert.equal(scope({type:'session.tool.called',data:{sessionID:'ses_fork'}}),false);
+ assert.equal(scope({type:'session.created',data:{sessionID:'ses_grandchild',parentID:'ses_child'}}),true);
  assert.equal(scope({type:'session.tool.called',data:{sessionID:'ses_grandchild'}}),true);
  assert.equal(scope({type:'session.tool.called',data:{sessionID:'ses_unrelated'}}),false);
 });

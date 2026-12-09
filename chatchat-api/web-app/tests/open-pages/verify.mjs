@@ -65,6 +65,21 @@ assert.ok(conversation.id);
 assert.equal((await call("/conversations/" + conversation.id, "GET", undefined, b.token)).status, 403);
 assert.equal((await call("/workspaces/permissions/manifest", "GET", undefined, a.token)).status, 403);
 assert.equal((await call("/enterprise/users", "GET", undefined, a.token)).status, 403);
+if (process.env.OPEN_PAGE_TEST_ASSETS === "1") {
+  const bytes = Buffer.from("sample,value\none,1\n");
+  const created = await api.post(platform + "/api/v1/interactions/user-assets", {
+    headers: headers(a.token), multipart: { file: { name: "fixture.csv", mimeType: "text/csv", buffer: bytes } },
+  });
+  assert.ok(created.ok(), "isolated asset upload HTTP " + created.status());
+  const payload = await created.json();
+  assert.equal(payload.code, 200, payload.message);
+  const download = platform + "/api/v1/interactions/user-assets/" + payload.data.id + "/content";
+  const own = await api.get(download, { headers: headers(a.token) });
+  assert.ok(own.ok());
+  assert.deepEqual(await own.body(), bytes);
+  assert.equal((await api.get(download, { headers: headers(b.token) })).status(), 404);
+  console.log("Private upload, download and cross-session denial verified using isolated object storage");
+}
 const renewal = await issue(a.resumeToken);
 assert.equal((await ok("/open-pages/session", "GET", undefined, renewal.token)).user.id, first.user.id);
 assert.equal((await call("/open-pages/session", "GET", undefined, a.token)).status, 401);
@@ -142,6 +157,7 @@ try {
       const frame = page.frames().find(candidate => candidate.url().startsWith(entry));
       assert.ok(frame);
       await frame.waitForURL(url => url.hash === "#/w/zhice/chat");
+      await frame.locator(".chat-view").waitFor({ state: "visible" });
       await frame.evaluate(() => { location.hash = "#/w/permissions/systemAuth"; });
       await frame.waitForURL(url => url.hash === "#/w/zhice/chat");
       await page.waitForResponse(response => response.url().endsWith("/open-pages/session") && response.ok(),

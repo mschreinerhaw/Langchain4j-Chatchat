@@ -87,6 +87,7 @@ public class ApiAuthenticationFilter extends OncePerRequestFilter {
         EnterpriseAdminService.UserView user;
         try {
             if (token.startsWith(OpenPageService.TOKEN_PREFIX)) {
+                response.setHeader("Cache-Control", "no-store");
                 var access = openPages.authenticate(token);
                 if (!OpenPageRoutes.allows(access, request.getMethod(), applicationPath(request),
                         request.getHeader(com.chatchat.api.workspace.WorkspaceOriginService.HEADER))) {

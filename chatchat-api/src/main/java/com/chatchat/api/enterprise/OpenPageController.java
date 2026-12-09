@@ -33,7 +33,7 @@ public class OpenPageController {
         }
         response.setHeader("Content-Security-Policy", "frame-ancestors " + page.portalOrigin());
         String html = new ClassPathResource("static/index.html").getContentAsString(StandardCharsets.UTF_8);
-        return html.replace("<head>", "<head><base href=\"/\">");
+        return html.replace("src=\"./", "src=\"/").replace("href=\"./", "href=\"/");
     }
 
     @GetMapping("/api/v1/open-pages/options/{code}")

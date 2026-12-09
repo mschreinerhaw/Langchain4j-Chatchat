@@ -754,6 +754,9 @@ export default {
           if (openPage) window.history.replaceState(null, "", "#/w/" + openPage.workspace + "/" + openPage.page);
           this.iframeStatus = "正在初始化 AI 平台";
           await this.handleLoginSuccess(session, openPage?.workspace);
+          if (openPage && (!this.workspaceReady || this.activeView !== openPage.page)) {
+            throw new Error(this.workspaceError || "当前开放页面无法加载");
+          }
         }
         if (attempt.signal.aborted) return;
         this.iframeStatus = "认证成功";

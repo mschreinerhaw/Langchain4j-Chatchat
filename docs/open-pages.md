@@ -31,6 +31,8 @@
 
 隔离实例使用独立数据库。设置 `OPEN_PAGE_PLATFORM` 和 `OPEN_PAGE_ADMIN_PASSWORD`，运行 `node tests/open-pages/verify.mjs`。脚本启动两个不同 Origin 的门户，调用真实的应用管理、申请、续期和业务 API，并通过 Chromium 和 Firefox 验证 iframe 加载。脚本创建的角色、用户及应用只应存在于隔离环境。
 
+验收实例需要有效的工作空间许可。配置隔离对象存储并执行项目既有资产迁移后，可设置 `OPEN_PAGE_TEST_ASSETS=1` 测试真实上传、下载以及跨会话拒绝。设置 `OPEN_PAGE_REAL_MODEL` 为可用的隔离模型名称后，脚本会发起真实问答，并在续期后继续同一对话的流式请求。
+
 ## 数据库与回滚
 
 启动时以幂等 SQL 创建 `sys_open_page_app` 和 `sys_open_page_session`，不修改既有认证源、身份映射及本地登录表结构。回退前可停用新增应用并保留表用于审计和以后恢复。需要彻底清理时，备份后依次删除会话表、应用表。业务对象沿用各自的保留策略。

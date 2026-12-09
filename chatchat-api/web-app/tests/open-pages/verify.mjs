@@ -186,9 +186,10 @@ if (process.env.OPEN_PAGE_REAL_MODEL) {
   assert.equal(reply.code, 200, "Real model response status " + reply.status);
   const chat = reply.data;
   assert.match(chat.answer, /OPEN_PAGE_OK/);
+  const renewed = await issue(session.resumeToken);
   const stream = await api.post(platform + "/api/v1/interactions/chat/stream", {
     timeout: 45_000,
-    headers: headers(session.token),
+    headers: headers(renewed.token),
     data: { conversationId: chat.conversationId, modelName, mode: "llm_chat", query: "Reply with exactly STREAM_OK.", stream: true },
   });
   assert.ok(stream.ok());

@@ -87,3 +87,12 @@ OC01 和 OC22 增加了基于原生 `session.text.delta` 的限速文本预览�
 从留存工作区独立取回原始项目及测试源码，在无网络、只读容器中执行 `python3 -B -m unittest discover -v -s tests`，23 项全部通过，耗时 2.903 秒。测试原始输出与源码哈希保存在服务器 `/mnt/disk01/ros-opencode-v245-phase2-audit/replay-924d2efd`。历史任务仍为取消。原归档按 `TEST` 分类排除了测试源码。候选代码在请求 `SOURCE` 时同时交付符合完整性条件的测试源码，保留独立的文件类型和实现源码要求。
 
 当前 Worker 的用户命名空间探针在原有无网络、只读和无特权设置下返回 `Operation not permitted`。宿主机内核 4.18 未提供 Landlock。候选代码已要求 OpenCode 模型回环代理使用每个 Worker 独立的凭证。这一控制仍需与子进程身份、进程可见性、凭证继承隔离和依赖源策略组合，才能启用原生 Shell。原生 Subagent 调度、审批和提问恢复，以及同条件四组对照仍待真模型端到端验收。
+
+
+### 第二阶段候选浏览器执行
+
+独立候选环境为 `/mnt/disk01/ros5`。服务端构建的 API SHA-256 为 `a1d98c9ad83df9a0b0b80ddc55a41515351e4b84e2c538b22cd72c0960a3ca56`，候选 Worker 镜像为 `sha256:6beb40c285bab7414c41a43c067213469de465435cb7e1bc5988af0a400759cf`，Linux Worker 定向测试 9 项通过。实际分配的容器使用 `network=none`、2 CPU、3 GiB 内存及 256 PID 上限。
+
+首个候选浏览器任务因配置仍指向已停用的旧 Broker 和恢复服务而未分配到 Worker。候选已改用本环境 Broker 和独立恢复服务，并保留候选配置与应用包备份。通过 Chromium 在工作台重新提交后，`native-595d26d2d1ff41830fc4747ff88c96fef75bba5ca356950b469871282794709e` 获得原生 Session `ses_e02a5678dc9bbf33250df96d45ecba95`。候选网关 12 次请求全部返回 HTTP 429，无确认 Token，无 Python 执行回执和归档，任务以 `FAILED` 结束。浏览器截图、工作台记录和相关标识位于 `/mnt/disk01/ros5/opencode-phase2-candidate/browser-20261209132006`。
+
+OC01、OC06、OC22 已取得候选浏览器经 Java、Broker 和 Executor 启动锁定版本 Worker 的回执。真实文本增量、重连回放与最终交付仍待有效模型流。OC04 和 OC07 的通用 Shell 安全执行与原生子任务调度未验收。OC12、OC14、OC15 的运行中断、审批和表单场景仍待验收。同条件四组对照尚未完成。生产阶段未切换。

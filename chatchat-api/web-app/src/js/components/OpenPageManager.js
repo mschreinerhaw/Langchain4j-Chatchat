@@ -47,7 +47,18 @@ export default {
     const portalInput = ref(null);
     const copyFields = { secret: secretInput, appId: appIdInput, token: tokenInput, portal: portalInput };
     const user = computed(() => users.value.find(item => item.id === draft.value?.userId));
-    const roles = computed(() => tenantRoles.value.filter(role => user.value?.roleIds?.includes(role.id)));
+    const roles = computed(() => {
+      const now = Date.now();
+      const assigned = new Set(user.value?.roleIds ?? []);
+      return tenantRoles.value.map(role => {
+        let unavailable = "";
+        if (role.status?.toLowerCase() !== "enabled") unavailable = "已停用";
+        else if (role.effectiveAt && Date.parse(role.effectiveAt) > now) unavailable = "尚未生效";
+        else if (role.expiresAt && Date.parse(role.expiresAt) <= now) unavailable = "已到期";
+        else if (user.value && !assigned.has(role.id)) unavailable = "未分配给当前用户";
+        return { ...role, unavailable, selectable: Boolean(user.value) && !unavailable };
+      });
+    });
     const permissions = computed(() => allowed.value.filter(permission => user.value?.permissionCodes?.includes(permission)));
     const platform = window.location.origin;
     const tokenExample = computed(() => [

@@ -126,13 +126,15 @@
             </div>
             <div class="open-page-authorization-groups">
               <fieldset class="open-page-fieldset">
-                <legend>关联角色组</legend>
+                <legend>本地租户角色组</legend>
+                <p v-if="roles.length && !draft.userId" class="open-page-field-empty">选择本地用户后可勾选其已分配的角色组。</p>
                 <div v-if="roles.length" class="open-page-choices">
-                  <label v-for="role in roles" :key="role.id" class="open-page-choice">
-                    <input v-model="draft.roleIds" type="checkbox" :value="role.id" /><span>{{ role.roleName }}</span>
+                  <label v-for="role in roles" :key="role.id" class="open-page-choice" :class="{ 'open-page-choice-disabled': !role.selectable }">
+                    <input v-model="draft.roleIds" type="checkbox" :value="role.id" :disabled="!role.selectable" />
+                    <span>{{ role.roleName }}<small v-if="role.unavailable">{{ role.unavailable }}</small></span>
                   </label>
                 </div>
-                <p v-else class="open-page-field-empty">{{ draft.userId ? '当前用户暂无可选角色组。' : '选择本地用户后显示其角色组。' }}</p>
+                <p v-else class="open-page-field-empty">{{ tenantLoading ? '正在加载角色组…' : draft.tenantId ? '当前租户暂无角色组。' : '请选择本地租户。' }}</p>
               </fieldset>
               <fieldset class="open-page-fieldset">
                 <legend>授权范围</legend>

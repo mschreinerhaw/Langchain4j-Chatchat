@@ -160,6 +160,9 @@
 .open-page-choices { display: grid; gap: 2px; max-height: 242px; overflow: auto; }
 .open-page-choice { display: flex; align-items: flex-start; gap: 8px; padding: 6px; border-radius: 5px; cursor: pointer; }
 .open-page-choice:hover { background: var(--open-soft); }
+.open-page-choice-disabled { cursor: default; }
+.open-page-choice-disabled:hover { background: transparent; }
+.open-page-choice small { display: block; color: var(--open-muted); font-size: 11px; }
 .open-page-choice span { min-width: 0; }
 .open-page-choice code { display: block; margin-top: 1px; color: var(--open-muted); font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
 .open-page-choice input { width: 16px; height: 16px; min-width: 16px; min-height: 16px; flex: none; margin: 2px 0 0; padding: 0; accent-color: var(--open-accent); }

@@ -6,7 +6,7 @@ import { apiRequest } from "../services/api.js";
 
 vi.mock("../services/api.js", () => ({ apiRequest: vi.fn() }));
 
-it("labels tenants using the auth API and loads the current tenant's assigned role groups", async () => {
+it("shows all role groups in the selected tenant and allows only the user's assigned active roles", async () => {
   const responses = {
     "/enterprise/open-pages": [],
     "/enterprise/open-pages/permissions": ["workspace:access"],
@@ -15,12 +15,13 @@ it("labels tenants using the auth API and loads the current tenant's assigned ro
       { id: "current", tenantName: "当前租户", current: true },
     ],
     "/enterprise/users?tenantId=current": [
-      { id: "local", username: "member", status: "enabled", roleIds: ["assigned"], permissionCodes: ["workspace:access"] },
+      { id: "local", username: "member", status: "enabled", roleIds: ["assigned", "expired"], permissionCodes: ["workspace:access"] },
       { id: "protected", username: "root", status: "enabled", protectedAccount: true },
     ],
     "/enterprise/roles?tenantId=current": [
-      { id: "assigned", roleName: "已关联角色组" },
-      { id: "unassigned", roleName: "未关联角色组" },
+      { id: "assigned", roleName: "已关联角色组", status: "enabled" },
+      { id: "unassigned", roleName: "未关联角色组", status: "enabled" },
+      { id: "expired", roleName: "到期角色组", status: "enabled", expiresAt: "2000-01-01T00:00:00Z" },
     ],
     "/enterprise/users?tenantId=other": [],
     "/enterprise/roles?tenantId=other": [],
@@ -41,10 +42,15 @@ it("labels tenants using the auth API and loads the current tenant's assigned ro
     expect([...tenant.options].slice(1).map(option => option.textContent)).toEqual(["其他租户", "当前租户"]);
     const user = select("本地用户");
     expect([...user.options].map(option => option.value)).toEqual(["", "local"]);
+    const checkbox = id => host.querySelector(`input[type=checkbox][value="${id}"]`);
+    expect(checkbox("assigned").disabled).toBe(true);
+    expect(checkbox("unassigned")).not.toBeNull();
     user.value = "local";
     user.dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(host.textContent).toContain("已关联角色组"));
-    expect(host.textContent).not.toContain("未关联角色组");
+    await vi.waitFor(() => expect(checkbox("assigned").disabled).toBe(false));
+    expect(checkbox("unassigned").disabled).toBe(true);
+    expect(checkbox("unassigned").closest("label").textContent).toContain("未分配给当前用户");
+    expect(checkbox("expired").disabled).toBe(true);
     tenant.value = "other";
     tenant.dispatchEvent(new Event("change", { bubbles: true }));
     await vi.waitFor(() => expect(select("本地用户").textContent).toContain("暂无可用用户"));

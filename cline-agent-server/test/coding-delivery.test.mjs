@@ -52,3 +52,14 @@ test('missing content is distinguished from an unsafe candidate or unrelated dat
  await symlink(join(root,'raw.json'),join(root,'output/result/link.json'));
  await assert.rejects(discoverCodingDelivery(root,['RESULT','REPORT'],[]),/Linked Coding artifact denied/);
 });
+
+test('source delivery includes new tests without treating tests as implementation',async t=>{
+ const {root,put}=await setup(t);
+ await put('tests/test_unit.py','assert True');
+ await assert.rejects(discoverCodingDelivery(root,['SOURCE'],[]),{code:'CODING_ARTIFACT_REQUIRED'});
+ await put('src/core.py','def answer(): return None');
+ assert.deepEqual(await discoverCodingDelivery(root,['SOURCE'],[]),[
+  {path:'src/core.py',type:'SOURCE'},
+  {path:'tests/test_unit.py',type:'TEST'},
+ ]);
+});

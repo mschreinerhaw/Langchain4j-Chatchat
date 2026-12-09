@@ -3,9 +3,13 @@
 import http from 'node:http';
 import {readFileSync} from 'node:fs';
 import {permitsNativeBrokerRequest} from './task-contract.mjs';
+import {acceptsOpenCodeLocalAuthorization} from './opencode-local-auth.mjs';
 const config=JSON.parse(readFileSync(process.env.CLINE_SERVER_CONFIG,'utf8'));
 const proxy=http.createServer((req,res)=>{
  if(!permitsNativeBrokerRequest(config,req.method,req.url)){res.writeHead(403);res.end();return;}
+ if(config.engineType==='OPENCODE'&&!acceptsOpenCodeLocalAuthorization(req.headers.authorization)){
+  res.writeHead(401);res.end();return;
+ }
  const headers={...req.headers,host:'broker.local'};
  if(config.engineType==='OPENCODE')headers.authorization='Bearer '+config.apiKey;
  const upstream=http.request({socketPath:'/run/runtime-os/coding-node/bridge/broker.sock',path:req.url,method:req.method,headers},reply=>{

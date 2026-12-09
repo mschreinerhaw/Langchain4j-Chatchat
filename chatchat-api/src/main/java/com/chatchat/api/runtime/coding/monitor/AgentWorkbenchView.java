@@ -12,7 +12,7 @@ public final class AgentWorkbenchView {
     private static final int LIMIT = 8192;
     private static final Set<String> LOCAL_TOOLS = Set.of(
         "read_files", "list_files", "search_files", "search_codebase", "editor", "apply_patch", "execute_command", "run_commands",
-        "runtime_python_execute", "read", "edit", "glob", "grep");
+        "runtime_python_execute", "read", "write", "edit", "glob", "grep");
     private AgentWorkbenchView() {}
 
     public static boolean publicText(JsonNode event) {

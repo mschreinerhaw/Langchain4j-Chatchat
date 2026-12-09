@@ -44,7 +44,8 @@ export async function codingDeliveryInventory(workspace,requestedTypes,{skipInva
    const info=await lstat(join(workspace,local));
    if(info.isDirectory()){await walk(local,depth+1);continue;}
    const type=artifactType(local,types);
-   if(!types.has(type))continue;
+   // Tests are part of a source delivery, but do not fulfill a request for implementation source on their own.
+   if(!types.has(type)&&!(type==='TEST'&&types.has('SOURCE')))continue;
    if(info.isSymbolicLink()||info.isFile()&&info.nlink!==1){
     if(skipInvalid)continue;
     throw Error('Linked Coding artifact denied: '+local);

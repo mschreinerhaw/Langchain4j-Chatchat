@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { startOpenCodeNative } from '../../coding-agent-node/src/opencode-native-process.js';
 import { OpenCodeSessionApi, OPENCODE_VERSION } from '../../coding-agent-node/src/opencode-session-api.js';
 import { openCodeSessionScope } from './opencode-events.mjs';
+import { openCodeLocalCredential } from './opencode-local-auth.mjs';
 
 const python = fileURLToPath(new URL('./opencode-python.mjs', import.meta.url));
 const modelProvider = 'runtime';
@@ -72,7 +73,8 @@ export async function openCodeWorker(config, session) {
   await chown(configFile, 0, coreUid);
   const lifecycle = new AbortController();
   const native = await startOpenCodeNative({ executable: '/opt/runtime-os/opencode/opencode',
-    workspace: session.workspace, profile, configFile, uid: coreUid, signal: lifecycle.signal });
+    workspace: session.workspace, profile, configFile, localCredential: openCodeLocalCredential,
+    uid: coreUid, signal: lifecycle.signal });
   const api = new OpenCodeSessionApi(native.request);
   const close = async () => {
     lifecycle.abort();

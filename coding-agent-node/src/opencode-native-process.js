@@ -10,7 +10,7 @@ const execFileAsync = promisify(execFile);
 
 // Called from an isolated Worker. The executor owns the mounts, limits and
 // writable profile. Native startup output contains the private API password.
-export async function startOpenCodeNative({ executable, workspace, profile, signal, uid, configFile }) {
+export async function startOpenCodeNative({ executable, workspace, profile, signal, uid, configFile, localCredential }) {
   if (![executable, workspace, profile].every(path => typeof path === 'string' && isAbsolute(path)))
     throw new TypeError('OpenCode requires absolute Worker paths');
   const location = relative(workspace, profile);
@@ -26,7 +26,11 @@ export async function startOpenCodeNative({ executable, workspace, profile, sign
   if (configFile !== undefined) {
     if (!isAbsolute(configFile)) throw new TypeError('OpenCode config path must be absolute');
     env.OPENCODE_CONFIG = configFile;
-    env.RUNTIME_OPENCODE_LOCAL = 'worker-local';
+  }
+  if (localCredential !== undefined) {
+    if (typeof localCredential !== 'string' || !/^[a-f0-9]{64}$/.test(localCredential))
+      throw new TypeError('Invalid OpenCode local model credential');
+    env.RUNTIME_OPENCODE_LOCAL = localCredential;
   }
   if (process.platform === 'win32') {
     env.SystemRoot = process.env.SystemRoot;

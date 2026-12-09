@@ -90,6 +90,9 @@ async function prepare(c,b,resolvedImage){
  privateConfig.runtimeImage=resolvedImage;
  if(c.engineType==='OPENCODE'){
   privateConfig.engineType='OPENCODE';
+  privateConfig.openCodeAgent=isNativeAnalysis(c)?'runtime-analysis'
+   :isInterpretationPlanning(c)||c.nodeArtifactContract?'runtime-planning'
+    :c.openCodeAttachments?'runtime-attachments':'runtime-coding';
   delete privateConfig.mcpServers;
  }
  if(runtime.python){privateConfig.coreUid=runtime.uid;privateConfig.coreGid=runtime.uid;privateConfig.observeCommands=true;}

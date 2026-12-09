@@ -774,6 +774,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         if(recoverCoding)grant.put("resumeCodingSession",previousSession);
         if(kind!=null)grant.put("nativeTaskKind",kind);
+        if(CodingEngineType.fromContext(c.runtimeContext())==CodingEngineType.OPENCODE&&"GENERIC".equals(kind)
+                &&nodeArtifactContract==null&&Boolean.TRUE.equals(c.runtimeContext().get("nativeHasUserAttachments")))
+            grant.put("openCodeAttachments",true);
         if(com.chatchat.common.runtime.coding.ReportPresentation.composable(c.runtimeContext()))
             grant.put("composableReport",true);
         if(analysis){
@@ -1088,7 +1091,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         return type.startsWith("tool.") || Set.of("command.started","command.completed",
             "analysis.starter.initialized","analysis.framework.finished","native.node.validation",
             "delivery.previewed","delivery.sealed","delivery.evidence_binding.checked","s3.delivery.uploaded",
-            "turn.completed","core.ready","context.configured","evidence.checked").contains(type);
+            "turn.completed","core.ready","context.configured","evidence.checked","agent.child.session").contains(type);
     }
     private static boolean pythonCommand(JsonNode payload) {
         var command = payload.path("command");
@@ -1112,7 +1115,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if("core".equals(channel)){
             var view=com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.observation(event);
             if(!view.isEmpty())projected.put("workbench",view);
-            if("native.event".equals(type)&&view.containsKey("text"))normalized="AGENT_PUBLIC_TEXT";
+            if("native.event".equals(type)&&view.containsKey("text"))
+                normalized=Boolean.TRUE.equals(view.get("textPreview"))?"AGENT_PUBLIC_TEXT_PREVIEW":"AGENT_PUBLIC_TEXT";
         }
         if(channel.equals("provider")&&type.equals("model.request.rejected")){
             group="model-admission";telemetryId=event.path("eventId").asText();

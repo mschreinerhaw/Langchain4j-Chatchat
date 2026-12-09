@@ -17,8 +17,13 @@ public final class AgentWorkbenchView {
 
     public static boolean publicText(JsonNode event) {
         var agent = event.path("payload").path("event");
-        return "text".equals(agent.path("contentType").asText())
-            && "content_end".equals(agent.path("type").asText()) && agent.path("text").isTextual();
+        String type = agent.path("type").asText();
+        return "text".equals(agent.path("contentType").asText()) && agent.path("text").isTextual()
+            && ("content_end".equals(type) || "content_preview".equals(type) && validTextPart(agent));
+    }
+
+    private static boolean validTextPart(JsonNode agent) {
+        return agent.path("part").asText().matches("ses_[A-Za-z0-9_-]{1,128}:msg_[A-Za-z0-9_-]{1,128}:[0-9]{1,16}");
     }
 
     public static Map<String, Object> observation(JsonNode event) {
@@ -26,11 +31,27 @@ public final class AgentWorkbenchView {
         var payload = event.path("payload");
         switch (event.path("eventType").asText()) {
             case "native.event" -> {
-                if (publicText(event)) copyText(body, "text", payload.path("event").path("text"));
+                if (publicText(event)) {
+                    var agent = payload.path("event");
+                    copyText(body, "text", agent.path("text"));
+                    if (validTextPart(agent)) {
+                        body.put("textPart", agent.path("part").asText());
+                        body.put("textPreview", "content_preview".equals(agent.path("type").asText()));
+                    }
+                }
             }
             case "turn.completed" -> {
                 copyText(body, "text", payload.path("text"));
                 copyText(body, "reason", payload.path("reason"));
+            }
+            case "agent.child.session" -> {
+                if (!payload.path("nativeSessionId").asText().matches("ses_[A-Za-z0-9_-]{1,128}")) break;
+                String state = payload.path("state").asText();
+                if (!Set.of("created", "running", "completed", "failed", "cancelled").contains(state)) break;
+                body.put("nativeSessionId", payload.path("nativeSessionId").asText());
+                if (payload.path("parentSessionId").asText().matches("ses_[A-Za-z0-9_-]{1,128}"))
+                    body.put("parentSessionId", payload.path("parentSessionId").asText());
+                body.put("state", state);
             }
             case "context.configured" -> {
                 if (payload.path("contextWindow").isIntegralNumber()) body.put("contextWindow", payload.path("contextWindow").asLong());
@@ -45,6 +66,8 @@ public final class AgentWorkbenchView {
             case "tool.started", "tool.completed", "tool.failed" -> {
                 String tool = payload.path("toolName").asText();
                 if (!LOCAL_TOOLS.contains(tool)) break;
+                if (payload.path("nativeSessionId").asText().matches("ses_[A-Za-z0-9_-]{1,128}"))
+                    body.put("nativeSessionId", payload.path("nativeSessionId").asText());
                 var input = payload.path("input");
                 var paths = new ArrayList<String>();
                 for (String field : List.of("path", "filePath", "file_path", "directory")) addPath(paths, input.path(field));

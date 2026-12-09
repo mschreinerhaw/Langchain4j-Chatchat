@@ -24,7 +24,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
  const safePath = value => typeof value === 'string' && /^[\p{L}\p{N}_ .@()+-]+(?:\/[\p{L}\p{N}_ .@()+-]+)*$/u.test(value)
   && !value.split('/').some(part => part.trim().startsWith('.'));
  const observable = row => row.workbench?.text || row.tool || row.toolCallId ||
-  /^(skill\.|turn\.completed|delivery\.|s3\.delivery|native\.coding\.recovery|runtime\.phase)/.test(row.nativeEventType || '') ||
+  /^(skill\.|turn\.completed|delivery\.|s3\.delivery|native\.coding\.recovery|runtime\.phase|agent\.child\.session)/.test(row.nativeEventType || '') ||
   ['ERROR_OCCURRED','FILE_CHANGED','TASK_STARTED','TASK_FINISHED','TASK_COMPLETED','TASK_FAILED','TASK_CANCELLED'].includes(row.type);
  let detail, rows, artifacts, visible = false, timer, generation = 0, viewId = 0, objectUrl;
  let tabs, active, diff, selectedText, files, newestSnapshot, terminalCache;
@@ -135,15 +135,28 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    prompt.append(el('strong', '用户'), el('p', detail.userTask || detail.name));
    items.push(prompt);
   }
+  const toolKey = row => (row.workbench?.nativeSessionId || row.sessionId) + ':' + row.toolCallId;
   const starts = new Map(events.filter(row => row.nativeEventType === 'tool.started' && row.toolCallId)
-   .map(row => [row.sessionId + ':' + row.toolCallId,row]));
+   .map(row => [toolKey(row),row]));
   const modelInputs = new Map();
   for (const receipt of orderedReceipts(detail?.modelReceipts))
    for (const input of values(receipt.requestContext?.toolResults)) {
     const key = receipt.nativeSessionId + ':' + input.callId;
     if(!modelInputs.has(key))modelInputs.set(key,{input,requestId:receipt.requestId});
    }
-  const exhibit = events.filter(observable);
+  const exhibit = [];
+  const textSlots = new Map();
+  for (const row of events.filter(observable)) {
+   const part = row.workbench?.textPart;
+   if (!part) { exhibit.push(row); continue; }
+   const slot = textSlots.get(part);
+   if (slot === undefined) {
+    textSlots.set(part, exhibit.length);
+    exhibit.push(row);
+   } else if (exhibit[slot].workbench.textPreview || !row.workbench.textPreview) {
+    exhibit[slot] = row;
+   }
+  }
   const patchFiles = [];
   for (const row of exhibit) {
    const view = row.workbench || {};
@@ -155,6 +168,11 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
     card = el('article', undefined, 'wb-message');
     const engine=detail?.engineType==='OPENCODE'?'OpenCode':detail?.engineType==='CLINE'?'Cline':'Agent';
     card.append(el('strong', label==='turn.completed'?engine+' · 原生回合完成':engine), el('p', view.text));
+   } else if (label === 'agent.child.session' && view.nativeSessionId) {
+    card = el('article', undefined, 'wb-card');
+    const state = {created:'已创建',running:'执行中',completed:'已完成',failed:'失败',cancelled:'已取消'}[view.state];
+    card.append(el('strong', '子会话 · ' + state), el('p', view.nativeSessionId, 'wb-muted'));
+    if (view.parentSessionId) card.append(el('p', '父会话 ' + view.parentSessionId, 'wb-muted'));
    } else {
     const toolTitle = row.tool || (row.toolCallId ? '工具' : undefined);
     const title = label === 'turn.completed' ? '原生回合完成' :
@@ -164,7 +182,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
        TASK_CANCELLED:'任务取消',ERROR_OCCURRED:'执行异常',FILE_CHANGED:'文件变更'}[row.type] || row.summary || label);
     card = el('article', undefined, 'wb-card');
     card.append(el('strong', title || '运行事件'));
-    const call = starts.get(row.sessionId + ':' + row.toolCallId);
+    const call = starts.get(toolKey(row));
     const details = {...(call?.workbench || {}), ...view};
     if (row.toolCallId) card.append(el('p','Tool Call ID · '+row.toolCallId,'wb-muted'));
     if (row.resultBytes!=null) card.append(el('small','Core 工具输出 '+count(row.resultBytes)+' B','wb-muted'));

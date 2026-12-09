@@ -20,6 +20,7 @@ import {nativeRecoveryTaskId,relocateCodingHistory} from './native-coding-recove
 import {discoverCodingDelivery} from './coding-delivery.mjs';
 import {evidenceServerName,evidenceToolName,startEvidenceMcp} from './analysis-evidence-mcp.mjs';
 import {openCodeWorker} from './opencode-worker.mjs';
+import {openCodeTextEvents} from './opencode-events.mjs';
 
 const config=JSON.parse(readFileSync(process.env.CLINE_SERVER_CONFIG,'utf8'));
 if(config.coreUid!==undefined&&(!Number.isSafeInteger(config.coreUid)||config.coreUid<1000||config.coreGid!==config.coreUid||process.getuid?.()!==0))throw Error('Explicit non-root Core identity requires a trusted Host supervisor');
@@ -504,27 +505,37 @@ const server=http.createServer(async(req,res)=>{
    s.taskId=randomUUID();const response={taskId:s.taskId,status:'accepted'};Object.defineProperty(s.commands,key,{value:{hash:digest(b),response},enumerable:true});status(s,'running');emit(s,'task.accepted',{messageId:key});send(res,202,response);
    if(s.openCode){
     const tool = config.toolPermissions.includes('python_execute')
-      ? '\nTo execute Python use the local runtime_python execute tool with a workspace-relative .py file. Put analysis outputs under output/result and output/chart upon request.'
+      ? '\nTo execute Python use the local runtime_python execute tool with a workspace-relative .py file.'
+        +(config.analysisMetadataPath?' Put analysis outputs under output/result and output/chart upon request.':'')
       : '';
     const toolNames=new Map();
+    const textEvents=openCodeTextEvents((type,payload)=>emit(s,type,payload));
     s.openCode.turn(key,b.text+tool,event=>{
      if(s.status!=='running')return;
-     if(event.type==='session.text.ended'&&typeof event.data.text==='string')
-      emit(s,'native.event',{type:'agent_event',event:{type:'content_end',contentType:'text',text:event.data.text.slice(0,8192)}});
+     textEvents(event);
+     const {sessionID}=event.data;
+     if(sessionID!==s.openCode.id){
+      const lifecycle={
+       'session.created':'created','session.forked':'created','session.execution.started':'running',
+       'session.execution.succeeded':'completed','session.execution.failed':'failed','session.execution.interrupted':'cancelled',
+      }[event.type];
+      if(lifecycle)emit(s,'agent.child.session',{nativeSessionId:sessionID,parentSessionId:event.data.parentID,state:lifecycle});
+     }
+     const callKey=sessionID+':'+event.data.id;
      if(event.type==='session.tool.input.started'&&typeof event.data.name==='string'&&toolNames.size<1024)
-      toolNames.set(event.data.id,{name:event.data.name});
-     const invocation=toolNames.get(event.data.id),toolName=invocation?.name;
+      toolNames.set(callKey,{name:event.data.name});
+     const invocation=toolNames.get(callKey),toolName=invocation?.name;
      if(toolName&&event.type==='session.tool.called'){
       if(toolName==='runtime_python_execute'){
        invocation.path=event.data.input?.path;invocation.startedAt=Date.now();
       }
-      emit(s,'tool.started',{toolName,toolCallId:event.data.id,input:event.data.input});
+      emit(s,'tool.started',{toolName,toolCallId:event.data.id,nativeSessionId:sessionID,input:event.data.input});
      }
      if(toolName&&['session.tool.success','session.tool.failed'].includes(event.type)){
       const output=event.data.content?.filter(item=>item.type==='text').map(item=>item.text).join('\n');
-      emit(s,event.type==='session.tool.success'?'tool.completed':'tool.failed',{toolName,toolCallId:event.data.id,output:output?.slice(0,16384)});
+      emit(s,event.type==='session.tool.success'?'tool.completed':'tool.failed',{toolName,toolCallId:event.data.id,nativeSessionId:sessionID,output:output?.slice(0,16384)});
       if(invocation.startedAt&&output?.length<=256*1024)recordOpenCodePython(s,invocation,output);
-      toolNames.delete(event.data.id);
+      toolNames.delete(callKey);
      }
      if(event.type==='session.skill.activated')
       emit(s,'skills.loaded',{name:event.data.name});

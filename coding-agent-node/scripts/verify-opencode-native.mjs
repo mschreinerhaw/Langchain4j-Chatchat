@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { OpenCodeSessionApi } from '../src/opencode-session-api.js';
 import { startOpenCodeNative } from '../src/opencode-native-process.js';
+import { openCodeSessionScope } from '../../cline-agent-server/src/opencode-events.mjs';
 
 const executable = process.argv[2];
 if (!executable) throw new Error('Pass the path to the OpenCode v2.4.5 executable');
@@ -36,6 +37,28 @@ try {
     }
     const events = await api.subscribe(signal);
     assert.equal((await events.next()).value.type, 'server.connected');
+    const inScope = openCodeSessionScope(sessionId);
+    const unrelated = (await api.create({ title: 'Unrelated protocol test' }, signal)).data;
+    const child = (await api.create({ parentID: sessionId, title: 'Child protocol test' }, signal)).data;
+    assert.equal(child.parentID, sessionId);
+    const observedSessions = new Map();
+    while (observedSessions.size < 2) {
+      const {value: event, done} = await events.next();
+      assert.equal(done, false);
+      const eventSession = event.data?.sessionID;
+      const accepted = inScope(event);
+      if (event.type === 'session.created' && [unrelated.id, child.id].includes(eventSession))
+        observedSessions.set(eventSession, accepted);
+    }
+    assert.equal(observedSessions.get(unrelated.id), false);
+    assert.equal(observedSessions.get(child.id), true);
+    await api.call('/api/session/' + unrelated.id + '/shell', {
+      method: 'POST', body: { command: 'printf opencode-native-shell' }, signal,
+    });
+    await api.wait(unrelated.id, signal);
+    const [shell] = await Array.fromAsync(api.history(unrelated.id, signal, { type: 'shell', limit: 1 }));
+    assert.equal(shell.type, 'shell');
+    assert.match(JSON.stringify(shell.output), /opencode-native-shell/);
     for (let attempt = 0; attempt < 2; attempt++) {
       const queued = await api.prompt(sessionId, { id: messageId, text: 'Protocol probe', resume: false }, signal);
       assert.equal(queued.data.id, messageId);
@@ -62,7 +85,7 @@ try {
   await withServer(async (api, signal) => {
     assert.equal((await api.status(sessionId, signal)).data.id, sessionId);
   });
-  process.stdout.write('OpenCode native Session, scoped SSE, Skill activation, idempotence, transcript pagination and restart persistence passed.\n');
+  process.stdout.write('OpenCode native Session, scoped SSE, direct Shell, Skill activation, idempotence, transcript pagination and restart persistence passed.\n');
 } finally {
   await rm(root, { recursive: true, force: true });
 }

@@ -35,4 +35,16 @@ class AgentWorkbenchViewTest {
             """);
         assertThat(AgentWorkbenchView.observation(mcp)).isEmpty();
     }
+
+    @Test void projectsOnlyIdentifiablePublicPreviews() throws Exception {
+        var event = json.readTree("""
+            {"eventType":"native.event","payload":{"event":{"type":"content_preview","contentType":"text",
+             "part":"ses_parent:msg_answer:0","text":"Preview"}}}
+            """);
+        assertThat(AgentWorkbenchView.observation(event)).containsEntry("textPart","ses_parent:msg_answer:0")
+            .containsEntry("textPreview",true).containsEntry("text","Preview");
+        var metadata=(com.fasterxml.jackson.databind.node.ObjectNode)event.path("payload").path("event");
+        metadata.remove("part");
+        assertThat(AgentWorkbenchView.publicText(event)).isFalse();
+    }
 }

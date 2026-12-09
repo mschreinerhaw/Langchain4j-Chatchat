@@ -4,11 +4,17 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startOpenCodeNative } from '../../coding-agent-node/src/opencode-native-process.js';
 import { OpenCodeSessionApi, OPENCODE_VERSION } from '../../coding-agent-node/src/opencode-session-api.js';
+import { openCodeSessionScope } from './opencode-events.mjs';
 
 const python = fileURLToPath(new URL('./opencode-python.mjs', import.meta.url));
 const modelProvider = 'runtime';
-const agent = 'runtime-analysis';
 const answerLimit = 32768;
+const agents = {
+  'runtime-coding': 'Implement and verify changes in the authorized task workspace',
+  'runtime-attachments': 'Work with the authorized files supplied for this task',
+  'runtime-analysis': 'Analyze the frozen datasets supplied by Runtime OS',
+  'runtime-planning': 'Prepare the requested plan or structured proposal',
+};
 
 export async function readOpenCodeTurnText(api, sessionId, promptId, signal) {
   let text = '';
@@ -29,6 +35,8 @@ export async function openCodeWorker(config, session) {
       config.workspaces.project !== '/workspace' || !config.deliveryBinding)
     throw Error('OpenCode requires the restricted Native Silo Worker');
   const { coreUid, model, modelOptions = {} } = config;
+  const agent = config.openCodeAgent ?? 'runtime-analysis';
+  if (!Object.hasOwn(agents, agent)) throw Error('Unknown OpenCode Agent profile');
   const { contextWindow, maxOutputTokens } = modelOptions;
   if (![contextWindow, maxOutputTokens].every(Number.isSafeInteger) ||
       maxOutputTokens < 1 || contextWindow <= maxOutputTokens)
@@ -53,8 +61,9 @@ export async function openCodeWorker(config, session) {
       models: { [model]: { limit: { context: contextWindow, output: maxOutputTokens } } } } },
     default_agent: agent,
     permissions,
-    agents: { [agent]: { mode: 'primary', description: 'Runtime OS analysis in the authorized task workspace',
-      permissions } },
+    // Keep the profile used by persisted sessions available on continuation.
+    agents: Object.fromEntries(Object.entries(agents).map(([id, description]) =>
+      [id, { mode: 'primary', description, permissions }])),
     ...(config.toolPermissions.includes('python_execute') ? {
       mcp: { servers: { runtime_python: { type: 'local', command: [process.execPath, python],
         cwd: '/workspace', codemode: false, protocol: 'legacy', timeout: { execution: 130000 } } } },
@@ -91,14 +100,16 @@ export async function openCodeWorker(config, session) {
         const observer = new AbortController();
         const signal = AbortSignal.any([lifecycle.signal, observer.signal]);
         const stream = await api.subscribe(signal);
+        const inScope = openCodeSessionScope(id);
         const answerParts = [];
         let answerLength = 0;
         const events = (async () => {
           for await (const event of stream) {
-            if (event.data?.sessionID !== id) continue;
+            if (!inScope(event)) continue;
             // The native history can store completed text separately from the
             // message record. Capture only native text from this serialized turn.
-            if (event.type === 'session.text.ended' && typeof event.data.text === 'string' && answerLength < answerLimit) {
+            if (event.data.sessionID === id && event.type === 'session.text.ended'
+                && typeof event.data.text === 'string' && answerLength < answerLimit) {
               const part = event.data.text.slice(0, answerLimit - answerLength);
               if (part) {
                 answerParts.push(part);

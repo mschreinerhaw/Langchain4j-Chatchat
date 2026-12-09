@@ -64,3 +64,17 @@ T01 已有直接问答基线。T03 已验证单个 Python 程序的生产执行�
 按本轮确认，真实 Web 测试使用 18100。会话分页修复使用生产原 Worker 镜像构建，仅替换平台的两个适配器脚本，候选镜像为 `sha256:82a4d38b7334868da5248fd2fb3f687d29360edc4483937638208107bf7c7abf`。切换前确认没有存活的 OpenCode Worker。仅切换 OpenCode 镜像引用并重启对应 Executor，健康检查确认资源限制仍有效。全能力发布继续以逐项对照及安全验收为门槛。
 
 旧镜像仍保留，回滚使用服务器审核目录中的 `rollout-transcript.py rollback`，恢复原 Executor 配置和受限 Worker 镜像。备份包含受保护引用，存放在服务器私有目录。
+
+## 第二阶段第一批候选
+
+候选以 `16f0c142b` 为基线。Worker 按签名任务选择通用 Coding、授权附件、冻结数据分析或结构化计划的原生 Agent 配置。历史 Session 继续使用自身绑定的 Agent。普通问答仍走直接模型路径。附件标记来自 Java 提交时已经确认的文件引用，标记没有附带新增工具权限。
+
+OC01 和 OC22 增加了基于原生 `session.text.delta` 的限速文本预览。预览按原生 Session、消息及段序号替换，最终以原生 `session.text.ended` 覆盖。候选保留现有事件证据链，预览记录的归档开销尚未量化。OC07 增加了对已由原生事件证明父子关系的后代 Session 的观察。独立 Session 事件被过滤。子 Session 输出不会作为主回合最终答案。测试通过实际 OpenCode v2.4.5 Server 创建关联子 Session 和独立 Session，确认原生 SSE 识别及过滤；该探针没有调用模型。 [锁定版本 Session 建立和权限继承](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/plugin/skill/opencode/api/session/index.md) · [锁定版本原生事件 Schema](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/schema/src/session-event.ts)
+
+原生 Shell 和 Subagent 调度权限尚未开放。当前容器的 `network=none` 可隔离外部网络，但原生服务和进程共用 Worker 内部权限域。依赖安装还没有受管的包源路径。开放通用命令前，需要验证子进程的控制面访问、工作区保护、资源回收和构建依赖来源。企业业务 MCP 仍受 Java 授权、参数验证和冻结交付约束。本批候选没有改动这条链路。
+
+在无网络、只读容器中，锁定版 OpenCode 的原生 Shell API 已真实执行 `printf`，输出可从原生 Shell 消息读取。这证明该版本提供可用的 Shell 执行入口。V02 的平台模型调用、实时终端显示和安全专项回归仍未通过。
+
+18100 实际执行用于基线验证。普通问答任务 `2d515277-fb49-47bf-8d36-7fed8f4a2039` 已完成，网关收到 1 次模型请求，供应商回执为 152 Token，首 Token 415 ms，供数文件数为 0。候选需要单独验证 Web 在原生任务结束前显示正文、重连时替换预览，以及会话等待和恢复；当前生产基线的真实模型任务不能作为候选通过证明。
+
+生产 18100 的 OpenCode 项目任务 `native-924d2efd2e990a8004281d030b46d51d70906aae5d4fd0851db16466e1e19f98` 使用原生 Session `ses_67e2829216317e2eee1ed289ac1043f1`。审批范围内使用 `qwen3.8-omni-flash`，供应商回执记录 13 次请求和 107,105 Token。Python 有 3 条成功退出回执。任务在测试等待窗口结束后由本次验收发起取消，Executor 确认已停止。已部分归档，10 份源码、JSON 或 PNG 文件的下载与登记 SHA-256 相符。生成的测试摘要报告 23 项通过，这是模型产物中的记录；本轮未在独立进程重跑测试。V03 尚未以正常完成验收。V19 留有生产取消和部分归档基线。

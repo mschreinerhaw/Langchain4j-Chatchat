@@ -101,6 +101,8 @@ public final class NativeCodingTasks {
         }
         var runtimeContext=new LinkedHashMap<>(capabilities);
         runtimeContext.putIfAbsent(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
+        if (files != null && !files.isEmpty() && frozen.isEmpty() && usesOpenCode(selected))
+            runtimeContext.put("nativeHasUserAttachments", true);
         boolean analysis=CodingRuntimeContext.isNativeAnalysis(runtimeContext);
         List<String> deliverables;
         if(artifactTypes!=null&&!artifactTypes.isEmpty()){

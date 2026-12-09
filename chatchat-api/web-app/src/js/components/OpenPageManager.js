@@ -1,10 +1,30 @@
 import { computed, onMounted, ref } from "vue";
+import { ArrowLeft, ChevronRight, CodeXml, Copy, KeyRound, LayoutPanelTop, PanelTop, Plus, Settings2, ShieldCheck, X } from "@lucide/vue";
 import { apiRequest } from "../../services/api";
+import "../../styles/components/open-page-manager.css";
 
 const path = "/enterprise/open-pages";
+const workspaceLabels = { zhice: "智能对话", business: "业务工作空间" };
+const permissionLabels = {
+  "account:self:read": "读取当前账户",
+  workspace: "工作空间",
+  "workspace:access": "访问工作空间",
+  "workspace:api:access": "读取与配置工作空间",
+  "workspace:zhice:access": "访问灵动智策工作空间",
+  "workspace:business:access": "访问业务工作空间",
+  "workspace:chat": "访问智能对话",
+  "workspace:chat:interact": "提交对话和分析",
+  "workspace:chat:conversation": "管理会话记录",
+  "workspace:business:knowledge": "检索业务知识",
+  "capability:data-science": "使用数据科学",
+  "capability:data-science:images": "上传及分析图片",
+  "capability:library": "访问资源库",
+  "capability:mcp:query": "查询 MCP 数据",
+};
 
 export default {
   name: "OpenPageManager",
+  components: { ArrowLeft, ChevronRight, CodeXml, Copy, KeyRound, LayoutPanelTop, PanelTop, Plus, Settings2, ShieldCheck, X },
   setup() {
     const applications = ref([]);
     const tenants = ref([]);
@@ -17,6 +37,15 @@ export default {
     const issued = ref("");
     const busy = ref(false);
     const error = ref("");
+    const panel = ref("settings");
+    const tenantLoading = ref(false);
+    const copied = ref("");
+    const copyNotice = ref("");
+    const secretInput = ref(null);
+    const appIdInput = ref(null);
+    const tokenInput = ref(null);
+    const portalInput = ref(null);
+    const copyFields = { secret: secretInput, appId: appIdInput, token: tokenInput, portal: portalInput };
     const user = computed(() => users.value.find(item => item.id === draft.value?.userId));
     const roles = computed(() => tenantRoles.value.filter(role => user.value?.roleIds.includes(role.id)));
     const permissions = computed(() => allowed.value.filter(permission => user.value?.permissionCodes.includes(permission)));
@@ -57,13 +86,18 @@ export default {
       users.value = [];
       tenantRoles.value = [];
       if (!id) return;
-      const query = "?tenantId=" + encodeURIComponent(id);
-      const [accounts, allRoles] = await Promise.all([
-        apiRequest("/enterprise/users" + query), apiRequest("/enterprise/roles" + query),
-      ]);
-      if (draft.value?.tenantId !== id) return;
-      users.value = accounts.filter(item => !item.protectedAccount && item.status === "enabled");
-      tenantRoles.value = allRoles;
+      tenantLoading.value = true;
+      try {
+        const query = "?tenantId=" + encodeURIComponent(id);
+        const [accounts, allRoles] = await Promise.all([
+          apiRequest("/enterprise/users" + query), apiRequest("/enterprise/roles" + query),
+        ]);
+        if (draft.value?.tenantId !== id) return;
+        users.value = accounts.filter(item => !item.protectedAccount && item.status === "enabled");
+        tenantRoles.value = allRoles;
+      } finally {
+        tenantLoading.value = false;
+      }
     }
     function selectUser() {
       draft.value.roleIds = [];
@@ -76,16 +110,48 @@ export default {
     }
     function edit(application = null) {
       return run(async () => {
+        panel.value = "settings";
         selected.value = application;
         issued.value = "";
+        copied.value = "";
+        copyNotice.value = "";
         code.value = application?.code || "";
-        draft.value = application ? structuredClone(JSON.parse(JSON.stringify(application.settings))) : {
+        draft.value = application ? editSettings(application.settings) : {
           name: "", workspace: "zhice", page: "chat", tenantId: tenants.value[0]?.id || "", userId: "",
           roleIds: [], permissionCodes: [], portalOrigin: "", ttlSeconds: 120, enabled: false,
           layout: { hideNavigation: true, hideSidebar: false, hideLogout: true },
         };
         await loadTenant(draft.value.tenantId);
       });
+    }
+    function editSettings(settings) {
+      return { ...settings, roleIds: [...settings.roleIds], permissionCodes: [...settings.permissionCodes],
+        layout: { ...settings.layout } };
+    }
+    function closeEditor() {
+      draft.value = null;
+      selected.value = null;
+      issued.value = "";
+      copied.value = "";
+      copyNotice.value = "";
+      error.value = "";
+    }
+    async function copyValue(key) {
+      const field = copyFields[key].value;
+      if (!field?.value) return;
+      copied.value = "";
+      let success = false;
+      try {
+        await navigator.clipboard.writeText(field.value);
+        success = true;
+      } catch {
+        field.focus();
+        field.select();
+        try { success = document.execCommand?.("copy") === true; }
+        catch { /* Keep the text selected for manual copy. */ }
+      }
+      copied.value = success ? key : "";
+      copyNotice.value = success ? "已复制到剪贴板。" : "已选中文字，请使用系统复制快捷键。";
     }
     function save() {
       return run(async () => {
@@ -97,7 +163,8 @@ export default {
         });
         selected.value = result.application || result;
         issued.value = result.appSecret || "";
-        draft.value = { ...settings };
+        draft.value = editSettings(selected.value.settings);
+        if (!existing) panel.value = "integration";
         await reload();
       });
     }
@@ -108,6 +175,7 @@ export default {
         });
         selected.value = result.application || result;
         issued.value = result.appSecret || "";
+        if (name === "disable") draft.value.enabled = false;
         await reload();
       });
     }
@@ -119,6 +187,9 @@ export default {
       allowed.value = availablePermissions;
     }));
     return { applications, tenants, users, draft, code, selected, issued, busy, error, roles, permissions,
-      tokenExample, portalExample, edit, save, action, selectTenant, selectUser };
+      panel, tenantLoading, copied, copyNotice, secretInput, appIdInput, tokenInput, portalInput,
+      workspaceName: value => workspaceLabels[value] || value,
+      permissionName: value => permissionLabels[value] || value,
+      tokenExample, portalExample, edit, save, action, selectTenant, selectUser, closeEditor, copyValue };
   },
 };

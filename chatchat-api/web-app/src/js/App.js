@@ -207,7 +207,7 @@ export default {
       iframeBusy: false,
       iframeAttempt: null,
       iframePending: null,
-      iframeNonce: null,
+      iframeActive: null,
       iframeRenewal: null,
       activeView: authSession ? viewFromHash() || DEFAULT_VIEW : DEFAULT_VIEW,
       userId: sessionUser.username || sessionUser.id || USER_ID,
@@ -714,7 +714,7 @@ export default {
         transport = iframeTransport(provider);
         if (!transport) throw new Error("此认证源未授权 iframe 接入");
         nonce = portalNonce();
-        this.iframePending = { transport, nonce };
+        this.iframePending = { origin: transport.origin, code: transport.code, nonce };
         this.iframeStatus = "正在获取登录凭证";
         const credential = await receivePortalToken(provider, attempt.signal, {
           transport, nonce, type: renew ? "lingdong:refresh-required" : "lingdong:login-ready"
@@ -729,9 +729,7 @@ export default {
           throw new Error("第三方用户已切换，请重新加载此页面");
         }
         this.iframeLayout = provider.embed;
-        this.iframeNonce = nonce;
-        this.iframeOrigin = transport.origin;
-        this.iframeProvider = provider.code;
+        this.iframeActive = this.iframePending;
         storeAuthSession(candidate);
         const session = candidate;
         candidate = null;
@@ -762,13 +760,14 @@ export default {
       }
     },
     async handleIframeMessage(event) {
-      const active = { transport: { peer: window.parent, origin: this.iframeOrigin, code: this.iframeProvider },
-        nonce: this.iframeNonce };
-      const match = [active, this.iframePending].find(connection => connection?.nonce
-        && matchesPortalMessage(connection.transport, event, "lingdong:logout", connection.nonce));
+      const peer = window.parent;
+      const match = [this.iframeActive, this.iframePending].find(connection => connection?.nonce
+        && matchesPortalMessage({ peer, origin: connection.origin, code: connection.code },
+          event, "lingdong:logout", connection.nonce));
       if (!match) return;
-      const { transport, nonce } = match;
-      this.iframeNonce = null;
+      const { origin, code, nonce } = match;
+      const transport = { peer, origin, code };
+      this.iframeActive = null;
       this.iframePending = null;
       try {
         await this.handleLogout();
@@ -816,7 +815,7 @@ export default {
       if (this.portalIframe) {
         this.iframeAttempt?.abort();
         window.clearTimeout(this.iframeRenewal);
-        this.iframeNonce = null;
+        this.iframeActive = null;
         this.iframeStatus = "会话已退出";
         this.handleUnauthenticated({ rememberView: false });
         return token ? logoutExternal(token) : Promise.resolve();

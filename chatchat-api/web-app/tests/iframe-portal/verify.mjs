@@ -37,10 +37,13 @@ const role = await send("/roles", "POST", {
   tenantId: admin.user.tenantId, roleCode: fixturePrefix, roleName: "iframe fixture " + fixturePrefix
 }, admin.token);
 const permissions = await send("/permissions", "GET", undefined, admin.token);
-const profile = permissions.find(permission => permission.permissionCode === "account:self:read");
-assert.ok(profile);
+const permissionIds = ["account:self:read", "workspace:chat:conversation", "capability:data-science:images"].map(code => {
+  const permission = permissions.find(candidate => candidate.permissionCode === code);
+  assert.ok(permission, code);
+  return permission.id;
+});
 await send("/roles/" + role.id + "/authorization", "PUT", {
-  permissionIds: [profile.id], orgScopes: [], agentIds: []
+  permissionIds, orgScopes: [], agentIds: []
 }, admin.token);
 const config = {
   name: "Isolated iframe verification", protocol: "SESSION_TOKEN", identityPath: "identity.id",
@@ -110,7 +113,8 @@ for (const [name, [engine, launchOptions]] of Object.entries(engines)) {
   try {
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     const page = await context.newPage();
-    page.on("pageerror", error => console.error(name + " browser error:", error.message));
+    const pageErrors = [];
+    page.on("pageerror", error => pageErrors.push(error.message));
     const suffix = "?platform=" + encodeURIComponent(platform) + "&provider=" + encodeURIComponent(provider);
     await page.goto(otherPortal + suffix);
     await page.click("#enter");
@@ -121,17 +125,38 @@ for (const [name, [engine, launchOptions]] of Object.entries(engines)) {
     page.on("response", async response => {
       if (!response.url().endsWith("/auth/external") || response.request().method() !== "POST") return;
       const payload = await response.json().catch(() => null);
-      if (payload?.data?.user) exchanged.push(payload.data.user.id);
+      if (payload?.data?.user) exchanged.push(payload.data);
     });
     const status = page.locator("#status");
     await page.click("#enter");
     await page.waitForFunction(() => document.querySelector("#status").value === "lingdong:login-success");
-    assert.equal(exchanged.at(-1), users["portal-user-a"].id);
+    assert.equal(exchanged.at(-1)?.user.id, users["portal-user-a"].id);
     assert.equal(context.pages().length, 1);
     const frame = page.frames().find(candidate => candidate.url().startsWith(entry));
     assert.equal(await frame.evaluate(() => {
       try { return Boolean(localStorage.getItem("chatchat.auth.session")); } catch { return false; }
     }), false);
+    const results = await frame.evaluate(async ({ token, user }) => {
+      const headers = { Authorization: "Bearer " + token };
+      const created = await fetch("/api/v1/conversations", {
+        method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.username, tenantId: user.tenantId, title: "iframe fixture history" })
+      }).then(response => response.json());
+      const history = await fetch("/api/v1/conversations/user/" + encodeURIComponent(user.username) + "/summaries",
+        { headers }).then(response => response.json());
+      const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XgowAAAAASUVORK5CYII="),
+        character => character.charCodeAt(0));
+      const form = new FormData();
+      form.set("file", new File([png], "iframe-fixture.png", { type: "image/png" }));
+      const upload = await fetch("/api/v1/images/upload", { method: "POST", headers, body: form }).then(response => response.json());
+      return {
+        created: created.code, listed: history.data?.some(item => item.id === created.data?.id), uploaded: upload.code,
+        createMessage: created.message, historyMessage: history.message, uploadMessage: upload.message
+      };
+    }, exchanged.at(-1));
+    assert.equal(results.created, 200, results.createMessage);
+    assert.equal(results.listed, true, results.historyMessage);
+    assert.equal(results.uploaded, 200, results.uploadMessage);
     await page.waitForResponse(response => response.url().endsWith("/auth/external") && response.ok(), { timeout: 35_000 });
     await page.waitForFunction(() => document.querySelector("#status").value === "lingdong:login-success");
     assert.equal(exchanged.length, 2);
@@ -145,7 +170,7 @@ for (const [name, [engine, launchOptions]] of Object.entries(engines)) {
     await page.selectOption("#identity", "portal-user-b");
     await page.click("#enter");
     await page.waitForFunction(() => document.querySelector("#status").value === "lingdong:login-success");
-    assert.equal(exchanged.at(-1), users["portal-user-b"].id);
+    assert.equal(exchanged.at(-1)?.user.id, users["portal-user-b"].id);
     assert.equal(await status.textContent(), "lingdong:login-success");
     const legacyEntry = entry.replace("&embed=iframe", "");
     const popupCredential = await fixtureToken("portal-user-b");
@@ -164,7 +189,8 @@ for (const [name, [engine, launchOptions]] of Object.entries(engines)) {
     ]);
     await popup.waitForURL(url => !url.searchParams.has("externalProvider") && url.origin === platform);
     await popup.close();
-    console.log(name + " browser authentication, reload, renewal, logout and user switch passed");
+    assert.deepEqual(pageErrors, [], name + " unexpected page errors");
+    console.log(name + " authentication, reload, renewal, logout, user switch, popup, history and image upload passed");
   } finally {
     await browser.close();
   }

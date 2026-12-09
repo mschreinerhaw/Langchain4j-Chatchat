@@ -249,6 +249,7 @@ export default {
     return {
       settings, section, selectSection, health, tenants, policy, savePolicy, policyLabels, protocolLabels, protocolDescriptions, auditLabels,
       editor, editorSection, editSource, closeEditor, sourceCode, provider, draft, newCode, tenantId, credential,
+      platformOrigin: window.location.origin,
       ticketParams, ticketHeaders, testResult, connection, testConnection, versions, historyRevision, selectedVersion,
       busy, error, notice, run, refresh, refreshAudit, saveDraft, test, publish, activate, canPublish, draftChanged, events
     };

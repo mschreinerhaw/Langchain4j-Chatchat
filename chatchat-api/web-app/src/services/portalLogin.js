@@ -37,7 +37,7 @@ export function receivePortalToken(provider, signal, options = {}) {
   if (!transport.peer || !transport.origin) {
     return Promise.reject(new Error("请从对接系统门户打开此登录入口"));
   }
-  const nonce = options.nonce || window.crypto.randomUUID();
+  const nonce = options.nonce || window.crypto.randomUUID?.() || portalNonce();
   return new Promise((resolve, reject) => {
     function cleanup() {
       window.clearTimeout(timeout);

@@ -1,7 +1,7 @@
 # iframe 门户隔离验收
 
 1. 在独立网络部署待测平台。使用独立数据库和测试管理员。平台和门户使用不同的 HTTPS Origin。
-2. 运行 `python server.py --cert portal.crt --key portal.key`。证书须涵盖实际校验域名。若通过容器运行，使用 `--bind` 指定容器监听地址并将发布端口限制在测试网络。
+2. HTTPS 用例运行 `python server.py --cert portal.crt --key portal.key`，证书须涵盖实际校验域名。HTTP 用例运行 `python server.py`，并用带 `http://` 的测试地址设置下方变量。若通过容器运行，使用 `--bind` 指定容器监听地址并将发布端口限制在测试网络。
 3. 在待测平台通过 `CHATCHAT_AUTH_TRUSTED_ENDPOINTS` 为校验域名和端口配置测试服务固定 IP，并将签发 CA 加入测试 JVM 信任库。
 4. 用同一个门户端点提供两个 HTTPS Origin。将一个配置为授权门户，另一个用于检查浏览器拒绝嵌入。
 5. 在 web-app 目录安装项目依赖以及 Playwright 对应的 Chromium 和 Firefox。设置以下变量后运行 `node tests/iframe-portal/verify.mjs`。

@@ -7,6 +7,7 @@ import org.apache.http.config.ConnectionConfig;
 import org.apache.http.config.MessageConstraints;
 import org.apache.http.config.RegistryBuilder;
 import org.apache.http.conn.socket.ConnectionSocketFactory;
+import org.apache.http.conn.socket.PlainConnectionSocketFactory;
 import org.apache.http.conn.ssl.SSLConnectionSocketFactory;
 import org.apache.http.entity.ByteArrayEntity;
 import org.apache.http.impl.client.HttpClients;
@@ -49,7 +50,14 @@ class AuthEndpointClient {
     }
 
     URI trustedUri(String url) {
-        URI uri = httpsUri(url);
+        return requirePin(httpsUri(url));
+    }
+
+    URI trustedSessionUri(String url) {
+        return requirePin(endpointUri(url, true));
+    }
+
+    private URI requirePin(URI uri) {
         if (!pins.containsKey(authority(uri))) {
             throw new IllegalArgumentException("认证端点未列入部署信任清单");
         }
@@ -57,6 +65,10 @@ class AuthEndpointClient {
     }
 
     static URI httpsUri(String value) {
+        return endpointUri(value, false);
+    }
+
+    private static URI endpointUri(String value, boolean allowHttp) {
         if (value == null || value.length() > 2048) {
             throw new IllegalArgumentException("认证端点无效");
         }
@@ -66,9 +78,12 @@ class AuthEndpointClient {
         } catch (IllegalArgumentException invalid) {
             throw new IllegalArgumentException("认证端点格式无效");
         }
-        if (!"https".equals(uri.getScheme()) || uri.getHost() == null || !validHost(uri.getHost())
+        boolean http = allowHttp && "http".equals(uri.getScheme());
+        if ((!http && !"https".equals(uri.getScheme())) || uri.getHost() == null
+            || !(validHost(uri.getHost()) || http && ipv4Host(uri.getHost()))
             || uri.getRawUserInfo() != null || uri.getRawFragment() != null || uri.getPort() == 0 || uri.getPort() > 65535) {
-            throw new IllegalArgumentException("认证端点须使用受信任的 HTTPS 域名");
+            throw new IllegalArgumentException(allowHttp ? "会话校验地址须使用已登记的 HTTP 或 HTTPS 端点"
+                : "认证端点须使用受信任的 HTTPS 域名");
         }
         return uri;
     }
@@ -82,7 +97,14 @@ class AuthEndpointClient {
     }
 
     Response request(URI uri, String method, Map<String, String> headers, byte[] body, int timeout) {
-        trustedUri(uri.toString());
+        return execute(trustedUri(uri.toString()), method, headers, body, timeout);
+    }
+
+    Response requestSession(URI uri, String method, Map<String, String> headers, int timeout) {
+        return execute(trustedSessionUri(uri.toString()), method, headers, null, timeout);
+    }
+
+    private Response execute(URI uri, String method, Map<String, String> headers, byte[] body, int timeout) {
         if (!concurrentRequests.tryAcquire()) throw new AuthDependencyUnavailable("认证端点请求繁忙");
         try {
             return requestPinned(uri, method, headers, body, timeout);
@@ -94,6 +116,7 @@ class AuthEndpointClient {
     private Response requestPinned(URI uri, String method, Map<String, String> headers, byte[] body, int timeout) {
         InetAddress address = pins.get(authority(uri));
         var sockets = RegistryBuilder.<ConnectionSocketFactory>create()
+            .register("http", PlainConnectionSocketFactory.getSocketFactory())
             .register("https", SSLConnectionSocketFactory.getSystemSocketFactory()).build();
         try (var manager = new PoolingHttpClientConnectionManager(sockets, host -> {
             if (!host.equalsIgnoreCase(uri.getHost())) throw new UnknownHostException("Unpinned authentication host");
@@ -138,7 +161,12 @@ class AuthEndpointClient {
     }
 
     private static String authority(URI uri) {
-        return uri.getHost().toLowerCase(Locale.ROOT) + ":" + (uri.getPort() == -1 ? 443 : uri.getPort());
+        int port = uri.getPort() == -1 ? ("http".equals(uri.getScheme()) ? 80 : 443) : uri.getPort();
+        return uri.getScheme() + "://" + uri.getHost().toLowerCase(Locale.ROOT) + ":" + port;
+    }
+
+    static boolean ipv4Host(String host) {
+        return host.matches("(?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){3}");
     }
 
     private static Map<String, InetAddress> parsePins(String configured) {
@@ -146,14 +174,17 @@ class AuthEndpointClient {
         for (String entry : configured.split(",")) {
             if (entry.isBlank()) continue;
             String[] pair = entry.strip().split("=", -1);
-            if (pair.length != 2) throw new IllegalArgumentException("认证端点信任清单须使用 域名[:端口]=IP");
-            URI endpoint = httpsUri("https://" + pair[0]);
+            if (pair.length != 2) throw new IllegalArgumentException("认证端点信任清单须使用 [协议://]主机[:端口]=IP");
+            URI endpoint = endpointUri(pair[0].contains("://") ? pair[0] : "https://" + pair[0], true);
             if (!endpoint.getRawPath().isEmpty() || endpoint.getRawQuery() != null) {
                 throw new IllegalArgumentException("认证端点信任清单须使用 域名[:端口]=IP");
             }
             InetAddress address = address(pair[1]);
+            if (ipv4Host(endpoint.getHost()) && !endpoint.getHost().equals(address.getHostAddress())) {
+                throw new IllegalArgumentException("HTTP IP 端点须与信任清单中的固定 IP 一致");
+            }
             if (result.putIfAbsent(authority(endpoint), address) != null) {
-                throw new IllegalArgumentException("认证端点信任清单不能重复配置域名及端口");
+                throw new IllegalArgumentException("认证端点信任清单不能重复配置协议、主机和端口");
             }
         }
         return Map.copyOf(result);

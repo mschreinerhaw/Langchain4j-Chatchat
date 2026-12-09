@@ -138,24 +138,24 @@
           <label class="auth-field">超时（毫秒）<input v-model.number="draft.ticket.timeoutMillis" type="number" min="100" max="5000" required /></label>
         </template>
         <template v-if="draft.protocol === 'SESSION_TOKEN'">
-          <label class="auth-field auth-field-wide">会话校验 HTTPS 地址
+          <label class="auth-field auth-field-wide">会话校验 HTTP / HTTPS 地址
             <input v-model.trim="draft.sessionToken.endpoint" type="url" required />
           </label>
           <label class="auth-field">请求方式<select v-model="draft.sessionToken.method"><option>GET</option><option>POST</option></select></label>
           <label class="auth-field">Token 请求头<input v-model.trim="draft.sessionToken.headerName" required /></label>
           <label class="auth-field">请求头前缀<input v-model.trim="draft.sessionToken.headerScheme" placeholder="留空直接传 Token" /></label>
-          <label class="auth-field auth-field-wide">对接系统门户 HTTPS 来源（可选）
+          <label class="auth-field auth-field-wide">对接系统门户 HTTP / HTTPS 来源（可选）
             <input v-model.trim="draft.sessionToken.portalOrigin" type="url" placeholder="https://portal.example.com" />
           </label>
           <fieldset class="auth-field-wide">
             <legend>iframe 嵌入</legend>
-            <label><input v-model="draft.sessionToken.embed.enabled" type="checkbox" /> 允许上述 HTTPS 门户嵌入</label>
+            <label><input v-model="draft.sessionToken.embed.enabled" type="checkbox" /> 允许上述门户嵌入</label>
             <template v-if="draft.sessionToken.embed.enabled">
               <label><input v-model="draft.sessionToken.embed.hideNavigation" type="checkbox" /> 隐藏平台导航</label>
               <label><input v-model="draft.sessionToken.embed.hideSidebar" type="checkbox" /> 隐藏侧边栏</label>
               <label><input v-model="draft.sessionToken.embed.hideLogout" type="checkbox" /> 隐藏退出按钮</label>
               <p>发布后使用以下地址嵌入。门户须通过 postMessage 传递会话凭证。</p>
-              <code>&lt;iframe src="https://ai.example.com/index.html?externalProvider={{ encodeURIComponent(sourceCode) }}&amp;embed=iframe"&gt;&lt;/iframe&gt;</code>
+              <code>&lt;iframe src="{{ platformOrigin }}/index.html?externalProvider={{ encodeURIComponent(sourceCode) }}&amp;embed=iframe"&gt;&lt;/iframe&gt;</code>
             </template>
           </fieldset>
         </template>

@@ -44,6 +44,18 @@ describe("portal session handoff", () => {
     expect(window.location.hash).toBe("#/login");
   });
 
+  it("uses a random challenge on an HTTP origin without randomUUID", async () => {
+    const crypto = window.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    const source = { ...provider, portalOrigin: "http://192.0.2.75:18080" };
+    const receive = receivePortalToken(source, new AbortController().signal);
+    const [ready, origin] = post.mock.calls[0];
+    expect(ready.nonce).toMatch(/^[a-f0-9]{32}$/);
+    expect(origin).toBe(source.portalOrigin);
+    callback(origin, { ...ready, type: "lingdong:session-token", token: "opaque-fixture-token" });
+    await expect(receive).resolves.toBe("opaque-fixture-token");
+  });
+
   it("stops accepting the token when canceled", async () => {
     const controller = new AbortController();
     const receive = receivePortalToken(provider, controller.signal);

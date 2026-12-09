@@ -59,9 +59,13 @@ class AgentChatModeHandlerTest {
         var handler=new AgentChatModeHandler(null,orchestrator,catalog,mock(AgentToolPolicyResolver.class),null,role,null);
         withGovernedRoute(handler);
         var request=InteractionRequest.builder().skillId("research").query("Compare news and prices").build();var context=InteractionContext.builder().requestId("request").build();
-        when(role.exploreResources(request,context)).thenReturn(
+        var analysisContext = context.toBuilder()
+            .taskType(com.chatchat.common.runtime.capability.ProblemAnalysisPlan.TaskType.DATA_ANALYSIS).build();
+        when(role.exploreResources(request, analysisContext)).thenReturn(
             com.chatchat.chat.interaction.model.InteractionResponse.builder().answer("research").metadata(Map.of()).build());
-        handler.handle(request,context);verify(role).exploreResources(request,context);org.mockito.Mockito.verifyNoInteractions(orchestrator);
+        handler.handle(request, context);
+        verify(role).exploreResources(request, analysisContext);
+        org.mockito.Mockito.verifyNoInteractions(orchestrator);
     }
     @Test void explicitQuestionAttachmentsReachCodingWithoutUnrelatedToolAcquisition() {
         var catalog = mock(SkillCatalogService.class);
@@ -177,7 +181,7 @@ class AgentChatModeHandlerTest {
         assertThat(response.getAnswer()).isEqualTo("专业分析返回");
         verify(orchestrator).executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             anyInt(), any(), anyBoolean(), org.mockito.ArgumentMatchers.argThat(attributes ->
-                !attributes.containsKey("taskType")
+                "DATA_ANALYSIS".equals(attributes.get("taskType"))
                     && !attributes.containsKey("problemAnalysisPlan") && !attributes.containsKey("capabilityPlan")));
         org.mockito.Mockito.verifyNoInteractions(guidance);
     }

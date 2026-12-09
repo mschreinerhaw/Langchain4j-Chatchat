@@ -57,9 +57,10 @@ public final class InteractionWorkflowCoordinator {
             }
             if (route.attachments()) TaskRouter.selectAttachments(request, context);
             else TaskRouter.withoutAttachments(request);
+            var analysisContext = context.toBuilder().taskType(ProblemAnalysisPlan.TaskType.DATA_ANALYSIS).build();
             var response = AgentToolPolicyResolver.hasSelectedCapabilities(request, skill)
-                ? executeGoverned(execution, request, context, skill, governed)
-                : execution.complete(execution.call("AUTHORIZED_RESOURCES", () -> governed.execute(context, null)),
+                ? executeGoverned(execution, request, analysisContext, skill, governed)
+                : execution.complete(execution.call("AUTHORIZED_RESOURCES", () -> governed.execute(analysisContext, null)),
                     WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME, route.reason()));
             preserveAttachmentHistory(response, currentAttachments);
             return DirectAnswerWorkflow.record(request, response, route, reply.modelReceipt());

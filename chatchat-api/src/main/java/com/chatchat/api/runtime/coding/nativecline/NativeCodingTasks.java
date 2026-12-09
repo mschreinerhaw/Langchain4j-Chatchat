@@ -104,6 +104,8 @@ public final class NativeCodingTasks {
         if (files != null && !files.isEmpty() && frozen.isEmpty() && usesOpenCode(selected)
                 && CodingRuntimeContext.supportsUserAttachmentMarker(runtimeContext))
             runtimeContext.put(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS, true);
+        if(VisualReportMode.active(runtimeContext))
+            runtimeContext.put("reportPresentation",ReportPresentation.read(runtimeContext));
         boolean analysis=CodingRuntimeContext.isNativeAnalysis(runtimeContext);
         List<String> deliverables;
         if(artifactTypes!=null&&!artifactTypes.isEmpty()){
@@ -275,7 +277,7 @@ public final class NativeCodingTasks {
     public void copyDeliveryAsset(KernelDataScope scope,String task,String assetId,java.io.OutputStream output)throws java.io.IOException{
         assets.copyTask(scope,task,assetId,output);
     }
-    private static boolean sealedArtifact(UserAssetService.File file){
+    static boolean sealedArtifact(UserAssetService.File file){
         return file.sourceRef()!=null&&file.sourceRef().startsWith("coding-node:");
     }
     public static boolean downloadableNativeHtml(CodingTaskContract contract,UserAssetService.File file){
@@ -398,7 +400,7 @@ public final class NativeCodingTasks {
         var partial=tasks.privateState(scope,task,NativeS3CodingAdapter.PARTIAL_DELIVERY);
         if(partial!=null&&!"NOT_ARCHIVED".equals(partial.path("status").asText()))
             result.put("formalArtifactDeliveryStatus",partial.path("status").asText());
-        if(outcome.status()==CodingTaskOutcome.Status.COMPLETED&&visualReports!=null){
+        if(Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(outcome.status())&&visualReports!=null){
             var rows=result.get("results") instanceof List<?> values?values:List.of();
             try{
                 visualReports.project(scope,task,tasks.contract(scope,task).runtimeContext(),rows,files)

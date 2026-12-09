@@ -5,22 +5,34 @@ import java.util.*;
 /** Presentation only. No data, tools, model identity or executable rendering configuration. */
 public final class ReportPresentation {
     private ReportPresentation() { }
+    public enum OutputMode { MARKDOWN_PNG, HTML_PNG, HTML_JS }
+
+    public static OutputMode outputMode(Map<String,?> attributes) {
+        return OutputMode.valueOf((String) read(attributes).get("chartOutputMode"));
+    }
+
     public static boolean composable(Map<String,?> attributes) {
         return attributes != null && attributes.get("reportPresentation") instanceof Map<?,?> presentation
-            && "composable".equals(presentation.get("renderer"));
+            && "composable".equals(presentation.get("renderer")) && outputMode(attributes)==OutputMode.HTML_JS;
     }
     public static Map<String,Object> read(Map<String,?> attributes) {
         Object raw=attributes==null?null:attributes.get("reportPresentation");
         if(raw==null)return defaults();
         if(!(raw instanceof Map<?,?> map))throw new IllegalArgumentException("reportPresentation must be an object");
-        if(!Set.of("strategy","template","density","autoCharts","autoImages","styleProfile","scenario","renderer").containsAll(map.keySet()))
+        if(!Set.of("strategy","template","density","autoCharts","autoImages","styleProfile","scenario","renderer","chartOutputMode").containsAll(map.keySet()))
             throw new IllegalArgumentException("Unknown report presentation option");
         var result=new LinkedHashMap<String,Object>(defaults());
         map.forEach((key,value)->result.put((String)key,value));
+        Object explicitMode=map.get("chartOutputMode");
+        if(!map.containsKey("chartOutputMode") && "composable".equals(map.get("renderer")))
+            result.put("chartOutputMode",OutputMode.HTML_JS.name());
+        choice(result,"chartOutputMode",Set.of("MARKDOWN_PNG","HTML_PNG","HTML_JS"));
+
         choice(result,"strategy",Set.of("auto","template","concise"));
         choice(result,"template",Set.of("briefing","evidence-first"));
         choice(result,"density",Set.of("comfortable","compact"));
         if(result.containsKey("renderer"))choice(result,"renderer",Set.of("composable"));
+        if(explicitMode!=null && !"HTML_JS".equals(explicitMode))result.remove("renderer");
         for(String key:List.of("styleProfile","scenario"))if(result.containsKey(key)&&(!(result.get(key) instanceof String profile)
             ||!profile.matches("[a-z][a-z0-9-]{0,63}")))throw new IllegalArgumentException("Invalid report "+key);
         for(String key:List.of("autoCharts","autoImages"))if(!(result.get(key) instanceof Boolean))
@@ -31,7 +43,7 @@ public final class ReportPresentation {
         if(!(value.get(key) instanceof String choice)||!choices.contains(choice))throw new IllegalArgumentException("Invalid report "+key);
     }
     public static Map<String,Object> defaults(){return Map.of("strategy","auto","template","briefing",
-        "density","comfortable","autoCharts",true,"autoImages",true);}
+        "density","comfortable","autoCharts",true,"autoImages",true,"chartOutputMode",OutputMode.MARKDOWN_PNG.name());}
     public static String instruction(Map<String,?> attributes) {
         return """
 

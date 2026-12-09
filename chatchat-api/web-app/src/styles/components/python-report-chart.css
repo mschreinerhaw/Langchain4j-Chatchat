@@ -56,3 +56,9 @@
     height: 340px;
   }
 }
+
+.inline-chart-zoom { display: block; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.inline-chart-actions img { display: block; max-width: 100%; height: auto; object-fit: contain; }
+.inline-chart-actions dialog { max-width: 95vw; max-height: 95dvh; padding: 1rem; }
+.inline-chart-actions dialog img { max-height: 82dvh; }
+.inline-chart-actions dialog::backdrop { background: rgb(0 0 0 / 65%); }

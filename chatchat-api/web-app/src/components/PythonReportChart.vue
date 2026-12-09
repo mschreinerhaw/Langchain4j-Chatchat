@@ -14,8 +14,18 @@
     <p v-else-if="loading" role="status">正在加载图表…</p>
     <p v-else-if="empty" role="status">此图表暂无可绘制数据。</p>
     <button v-else-if="!imageUrl && !frameDocument" type="button" @click="load">加载图表</button>
+    <div v-if="imageUrl && inlineImage && !error" class="inline-chart-actions">
+      <button type="button" class="inline-chart-zoom" aria-label="放大图表" @click="imageDialog.showModal()">
+        <img :src="imageUrl" :alt="chartDisplayTitle(chart.title)" loading="lazy" @error="error = '图表无法显示'" />
+      </button>
+      <a :href="imageUrl" :download="chart.artifact.fileName">下载图片</a>
+      <dialog ref="imageDialog" aria-label="图表预览">
+        <form method="dialog"><button type="submit">关闭预览</button></form>
+        <img :src="imageUrl" :alt="chartDisplayTitle(chart.title)" />
+      </dialog>
+    </div>
     <img
-      v-if="imageUrl"
+      v-else-if="imageUrl && !inlineImage"
       :src="imageUrl"
       :alt="chartDisplayTitle(chart.title)"
       loading="lazy"

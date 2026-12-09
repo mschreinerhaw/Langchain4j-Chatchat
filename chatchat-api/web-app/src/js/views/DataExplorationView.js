@@ -1,3 +1,4 @@
+import NativeMarkdownReport from '../../components/NativeMarkdownReport.vue';
 import HtmlReportFrame from '../../components/HtmlReportFrame.vue';
 import {reportExcerpt} from '../utils/reportExcerpt';
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue';
@@ -20,7 +21,7 @@ import {reportPresentation} from '../utils/reportLayout';
 import {chartDisplayTitle} from '../utils/chartDisplayTitle';
 
 export default {
-  name:'DataExplorationView',components:{HtmlReportFrame,PythonReportChart,ReportMarkdown,PromptComposer,ExplorationChain,ExplorationDataTable,ExplorationActivityPanel,AppConfirmDialog,
+  name:'DataExplorationView',components:{NativeMarkdownReport,HtmlReportFrame,PythonReportChart,ReportMarkdown,PromptComposer,ExplorationChain,ExplorationDataTable,ExplorationActivityPanel,AppConfirmDialog,
     ChevronDown,RefreshCw,Save,PanelLeftOpen,Maximize2,Table2,Info,X,Plus,LoaderCircle,Check,ChevronRight,Ellipsis,Pencil,Trash2,Square},
   props:{workspaceContext:{type:Object,default:null}},
   setup(props){

@@ -140,6 +140,10 @@ public final class LightCodingMonitorController {
                 &&outcome.executionControl().executorStopped()
                 &&com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks.supportsContinuation(contract));
             if(contract.objective().deliverables()!=null)result.put("artifactTypes",contract.objective().deliverables());
+            if(contract.runtimeContext().get("reportPresentation") instanceof Map<?,?> presentation
+                    && presentation.get("chartOutputMode") instanceof String mode
+                    && contract.objective().deliverables().contains("REPORT"))
+                result.put("chartOutputMode",mode);
             boolean nativeTask=com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.supports(contract);
             if(com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.textDelivery(contract)){
                 result.put("deliveryMode","TEXT");
@@ -147,8 +151,14 @@ public final class LightCodingMonitorController {
                 result.put("nativeTurnCompleted",tasks.privateState(scope,taskId,
                     com.chatchat.api.runtime.coding.nativecline.NativeS3CodingAdapter.TEXT_COMPLETION)!=null);
             }
+            if(outcome.resultDatasetRef()!=null){
+                var reportValidation=tasks.privateState(scope,taskId,"native-s3:report-validation");
+                if(reportValidation!=null)result.put("reportValidation",reportValidation);
+            }
             if(!result.containsKey("formalArtifactDeliveryStatus"))
-                result.put("formalArtifactDeliveryStatus",outcome.status()==CodingTaskOutcome.Status.COMPLETED
+                result.put("formalArtifactDeliveryStatus",outcome.resultDatasetRef()!=null
+                    &&outcome.status()==CodingTaskOutcome.Status.PARTIAL?"PARTIAL_ARCHIVE":
+                    outcome.status()==CodingTaskOutcome.Status.COMPLETED
                     &&outcome.resultDatasetRef()!=null?"ARCHIVED":outcome.status().terminal()?"NOT_ARCHIVED":"PENDING");
             var partial=tasks.privateState(scope,taskId,
                 com.chatchat.api.runtime.coding.nativecline.NativeS3CodingAdapter.PARTIAL_DELIVERY);

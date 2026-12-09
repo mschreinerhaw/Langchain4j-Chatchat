@@ -3,7 +3,7 @@ import { createApp, h, nextTick, reactive } from "vue";
 import { it, expect, afterEach, vi } from "vitest";
 import PythonVisualReport from "./PythonVisualReport.vue";
 import { reviewArchivedVisualReport } from "../js/utils/pythonVisualReport.js";
-vi.mock("../js/utils/pythonVisualReport.js", () => ({ reviewArchivedVisualReport: vi.fn() }));
+vi.mock("../js/utils/pythonVisualReport.js", () => ({ reviewArchivedVisualReport: vi.fn(), downloadMarkdownReport: vi.fn() }));
 vi.mock("./PythonReportChart.vue", () => ({
   default: {
     props: ["chart"],
@@ -243,4 +243,19 @@ it("renders archived Markdown once when structured sections are unavailable", as
   await nextTick();
   expect([...host.querySelectorAll(".report-narrative")].map(node => node.textContent.trim()))
     .toEqual(["Report fallback narrative"]);
+});
+
+it("places authorized Markdown PNGs between the corresponding paragraphs and renders formulas", async () => {
+  host = document.createElement("div");
+  document.body.append(host);
+  const markdown = "# Findings\n\nFirst paragraph.\n\n![Chart A](charts/a.png)\n\nSecond paragraph.\n\n![Chart B](charts/b.png)\n\n![Foreign](../other.png)\n\n$s^2$\n\n$$\nx^2\n$$\n\n<script>alert(1)</script>";
+  const images = {"charts/a.png": {id:"a"}, "charts/b.png": {id:"b"}};
+  app = createApp({ render: () => h(PythonVisualReport, { report: { markdown, markdownReport: { entryFileId:"report", images } } }) });
+  app.mount(host);
+  await nextTick();
+  expect(host.textContent).toMatch(/First paragraph\.[\s\S]*Chart A[\s\S]*Second paragraph\.[\s\S]*Chart B/);
+  expect(host.textContent).toContain("图片不可用 · Foreign");
+  expect(host.querySelectorAll(".chart-stub")).toHaveLength(2);
+  expect(host.querySelectorAll("math")).toHaveLength(2);
+  expect(host.querySelector("script,iframe")).toBeNull();
 });

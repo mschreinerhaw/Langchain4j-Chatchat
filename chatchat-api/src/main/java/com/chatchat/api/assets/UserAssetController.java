@@ -63,6 +63,22 @@ public class UserAssetController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success(
             java.util.Map.of("report",NativeHtmlReport.descriptor(bundle.entry()),"files",bundle.files())));
     }
+    @GetMapping("/{id}/markdown-zip")
+    public ResponseEntity<byte[]> markdownZip(HttpServletRequest request,@PathVariable("id") String id) throws java.io.IOException {
+        var owner=owner(request);
+        var entry=assets.get(owner,id);
+        if(!"ARTIFACT".equals(entry.kind()) || entry.taskId()==null
+                || !entry.fileName().toLowerCase(java.util.Locale.ROOT).endsWith(".md")
+                || entry.sourceRef()==null || !entry.sourceRef().startsWith("coding-node:"))
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN,"Not a sealed Markdown report");
+        var bytes=new java.io.ByteArrayOutputStream();
+        try(var zip=new java.util.zip.ZipOutputStream(bytes)){
+            com.chatchat.api.runtime.coding.nativecline.NativeMarkdownReport.writeZip(assets,owner,entry,zip);
+        }
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/zip")).cacheControl(CacheControl.noStore())
+            .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=report.zip")
+            .header("X-Content-Type-Options","nosniff").body(bytes.toByteArray());
+    }
     @DeleteMapping("/{id}") public ApiResponse<?> delete(HttpServletRequest request,@PathVariable("id") String id){
         var owner=owner(request);var file=assets.get(owner,id);
         if(file.taskId()==null || file.taskId().isBlank()){

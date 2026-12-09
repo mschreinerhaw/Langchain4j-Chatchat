@@ -168,7 +168,7 @@ def check_report(report, report_files, result, issue):
             issue("JAVASCRIPT_SYNTAX_INVALID", "Correct invalid inline or packaged JavaScript")
 
 
-def check(workspace, browser_receipt=None):
+def check(workspace, browser_receipt=None, report_format="html", require_result=True):
     issues = {}
 
     def issue(code, hint):
@@ -218,13 +218,15 @@ def check(workspace, browser_receipt=None):
 
     report_files = inventory(workspace / "output/report")
     result_files = inventory(workspace / "output/result")
-    reports = sorted(path for path in report_files if path.suffix.lower() == ".html")
+    report_extension = ".md" if report_format == "markdown-png" else ".html"
+    companions = COMPANIONS if report_format == "html" else {".png"}
+    reports = sorted(path for path in report_files if path.suffix.lower() == report_extension)
     results = sorted(path for path in result_files if path.suffix.lower() == ".json")
     if len(reports) != 1:
-        issue("REPORT_COUNT_INVALID", "Put exactly one HTML report in output/report/")
-    if len(results) != 1:
+        issue("REPORT_COUNT_INVALID", f"Put exactly one {report_extension} report in output/report/")
+    if len(results) > 1 or require_result and not results:
         issue("RESULT_COUNT_INVALID", "Put exactly one structured JSON result in output/result/")
-    if any(p.suffix.lower() not in COMPANIONS for p in report_files.difference(reports)):
+    if any(p.suffix.lower() not in companions for p in report_files.difference(reports)):
         issue("EXTRA_REPORT_FILES", "Move drafts and unsupported files outside the report directory")
     if result_files.difference(results):
         issue("EXTRA_RESULT_FILES", "Move auxiliary files outside the result directory")
@@ -241,7 +243,9 @@ def check(workspace, browser_receipt=None):
         structural = runtime["validate_analysis"]({"artifacts": artifacts, "documents": documents, "inputs": inputs})
         for error in structural:
             issue(error["code"], error["repairHint"])
-        if not declarations:
+        if not results:
+            pass
+        elif not declarations:
             issue("RESULT_SCHEMA_UNAVAILABLE", "Use the schema in the authorized task inventory")
         else:
             schema_file = next((p for p in declarations if p.name == "result-schema.json"), declarations[0])
@@ -263,8 +267,9 @@ def check(workspace, browser_receipt=None):
             reference_result = json.loads(results[0].read_text(encoding="utf-8"), parse_float=Decimal)
         except (OSError, ValueError, RecursionError):
             issue("INVALID_JSON", "Correct malformed or duplicate JSON fields")
-    for report in reports:
-        check_report(report, report_files, reference_result, issue)
+    if report_extension == ".html":
+        for report in reports:
+            check_report(report, report_files, reference_result, issue)
     browser = "NOT_RUN"
     if browser_receipt is not None:
         receipt = json.loads(browser_receipt.read_text(encoding="utf-8"))
@@ -284,7 +289,9 @@ def check(workspace, browser_receipt=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser-receipt", type=Path, help="Existing authorized browser evidence for the current HTML hash")
+    parser.add_argument("--report-format", choices=("markdown-png", "html-png", "html"), default="html")
+    parser.add_argument("--report-only", action="store_true", help="The signed task does not require a structured result")
     args = parser.parse_args()
-    receipt = check(Path.cwd().resolve(), args.browser_receipt)
+    receipt = check(Path.cwd().resolve(), args.browser_receipt, args.report_format, not args.report_only)
     print(json.dumps(receipt, ensure_ascii=False))
     raise SystemExit(0 if receipt["status"] == "PASSED" else 1)

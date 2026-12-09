@@ -155,6 +155,8 @@ public final class NativeSiloTaskService {
                     ||!studio.equals(input.getOrDefault("studio",Map.of()))
                     ||sourceOnly!=Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))
                     ||composable!=ReportPresentation.composable(contract.runtimeContext())
+                    ||VisualReportMode.active(capabilities) && !ReportPresentation.read(capabilities)
+                        .equals(ReportPresentation.read(contract.runtimeContext()))
                     ||!Objects.equals(capabilities.get("publishedTemplate"),contract.runtimeContext().get("publishedTemplate"))
                     ||!Objects.equals(capabilities.get(NativeExecutionCatalog.CONTEXT),contract.runtimeContext().get(NativeExecutionCatalog.CONTEXT))
                     ||!Objects.equals(capabilities.get(CodingRuntimeContext.NATIVE_BUSINESS_NODE),

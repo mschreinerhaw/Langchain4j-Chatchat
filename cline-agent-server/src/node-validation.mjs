@@ -44,7 +44,7 @@ export async function snapshotArtifact(workspace,artifactPath,limit=128*1024,inc
  }finally{await Promise.allSettled(handles.reverse().map(handle=>handle.close()));}
 }
 
-export async function validateSnapshot(contractVersion,bytes,{python='python3',inputs={},artifacts,documents,rules}={}){
+export async function validateSnapshot(contractVersion,bytes,{python='python3',inputs={},artifacts,documents,rules,normalizeInterpretation=false}={}){
  return new Promise((resolve,reject)=>{
   const child=spawn(python,['-I',script],{stdio:['pipe','pipe','ignore'],timeout:5000,windowsHide:true});
   let size=0;const output=[];
@@ -59,7 +59,7 @@ export async function validateSnapshot(contractVersion,bytes,{python='python3',i
    try{resolve(JSON.parse(Buffer.concat(output).toString('utf8')));}catch(error){reject(error);}
   });
   // Keep the byte representation exact. Python rejects invalid UTF-8 before parsing.
-  child.stdin.end(JSON.stringify({contractVersion,artifactBase64:bytes.toString('base64'),inputs,artifacts,documents,rules}));
+  child.stdin.end(JSON.stringify({contractVersion,artifactBase64:bytes.toString('base64'),inputs,artifacts,documents,rules,normalizeInterpretation}));
  });
 }
 

@@ -12,6 +12,9 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class NativeInterpretationPlanEnhancementTest {
     @Test
@@ -64,6 +67,20 @@ class NativeInterpretationPlanEnhancementTest {
         var legacy = NativeInterpretationPlanEnhancement.interpretationContext(context);
         assertThat(legacy.toString()).isEqualTo(
             "{\"contractVersion\":\"interpretation-plan-enhancement.v3\",\"query\":\"Review account balances\"}");
+    }
+
+    @Test
+    void onlyUsesTheNormalizedViewForTheSealedArtifactHash() throws Exception {
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        var durable = mock(com.chatchat.agents.runtime.coding.DurableCodingTaskService.class);
+        var tasks = new NativeCodingTasks(null, null, null, null, null, null, durable);
+        var state = new ObjectMapper().readTree(
+            "{\"sha256\":\"original\",\"plan\":{\"user_intent\":\"Compare\",\"required_data\":[]}}");
+        when(durable.privateState(scope, "task", NativeS3CodingAdapter.NORMALIZED_INTERPRETATION)).thenReturn(state);
+        assertThat(tasks.normalizedInterpretation(scope, "task", "original")).isEqualTo(state.path("plan"));
+        assertThatThrownBy(() -> tasks.normalizedInterpretation(scope, "task", "different"))
+            .isInstanceOf(SecurityException.class);
+        assertThat(tasks.normalizedInterpretation(scope, "historical-task", "original")).isNull();
     }
 
     @Test

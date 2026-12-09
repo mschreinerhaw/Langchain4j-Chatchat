@@ -2,6 +2,7 @@
 import base64
 import json
 import posixpath
+import re
 import sys
 from html.parser import HTMLParser
 from urllib.parse import unquote, urlsplit
@@ -23,6 +24,62 @@ def reject_constant(value):
 def decode(value):
     content = base64.b64decode(value, validate=True).decode("utf-8")
     return json.loads(content, object_pairs_hook=unique, parse_constant=reject_constant)
+
+
+
+def interpretation_projection(payload, legacy):
+    text = base64.b64decode(payload, validate=True).decode("utf-8-sig").strip()
+    fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```", text, re.IGNORECASE)
+    value = json.loads(fenced[1] if fenced else text, object_pairs_hook=unique, parse_constant=reject_constant)
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    if not isinstance(value, dict):
+        raise ValueError("Expected one interpretation object")
+    wrappers = [value[k] for k in ("plan", "interpretation_plan", "interpretationPlan", "result") if k in value]
+    if wrappers:
+        if len(wrappers) != 1 or not isinstance(wrappers[0], dict) or any(
+            k in value for k in ("user_intent", "userIntent", "businessObjective",
+                                 "business_objective", "required_data", "requiredData")
+        ):
+            raise ValueError("Ambiguous interpretation wrapper")
+        value = wrappers[0]
+
+    result = {}
+    def read(*names):
+        fields = [value[key] for key in names if key in value]
+        if len(fields) > 1 and any(field != fields[0] for field in fields[1:]):
+            raise ValueError("Conflicting interpretation fields")
+        return fields[0] if fields else None
+
+    intent = read("user_intent", "userIntent", "businessObjective", "business_objective")
+    if intent is not None:
+        result["user_intent"] = intent
+    needed = read("required_data", "requiredData")
+    if needed is not None:
+        result["required_data"] = [needed] if isinstance(needed, str) else needed
+    if legacy:
+        keywords = read("asset_keywords", "assetKeywords")
+        if keywords is not None:
+            result["asset_keywords"] = [keywords] if isinstance(keywords, str) else keywords
+    requirement = read("analysis_requirement", "analysisRequirement")
+    if isinstance(requirement, dict):
+        # Only carry descriptive text. Instructions, tool inputs and other objects
+        # never become part of the explanation consumed by the Java planner.
+        fragments = []
+        for key in ("objective", "scope", "deliverables"):
+            item = requirement.get(key)
+            if isinstance(item, list):
+                fragments.extend(text for text in item if isinstance(text, str) and text.strip())
+            elif isinstance(item, str) and item.strip():
+                fragments.append(item)
+        requirement = fragments
+    if isinstance(requirement, (str, list)) and requirement:
+        result["analysis_requirement"] = requirement
+    if not legacy and "interaction" in value:
+        result["interaction"] = value["interaction"]
+    if len(json.dumps(result, ensure_ascii=True)) > 16000:
+        raise ValueError("Interpretation projection too large")
+    return result
 
 
 def catalog(request, manifest_name):
@@ -146,9 +203,13 @@ def validate(request):
         return isinstance(value, list) and len(value) <= 64 and all(map(text, value))
 
     try:
-        value = decode(request["artifactBase64"])
+        if request.get("normalizeInterpretation") and request["contractVersion"] in ("interpretation.v1", "interpretation.v2"):
+            value = interpretation_projection(request["artifactBase64"], request["contractVersion"] == "interpretation.v1")
+            request["_normalizedInterpretation"] = value
+        else:
+            value = decode(request["artifactBase64"])
     except (ValueError, RecursionError):
-        issue("INVALID_JSON", "$", "Expected one JSON object with unique keys", "Repair JSON syntax in the current artifact")
+        issue("INVALID_JSON", "$", "Expected one JSON object with unique, unambiguous fields", "Repair JSON syntax in the current artifact")
         return errors
     if not isinstance(value, dict):
         issue("INVALID_TYPE", "$", "Expected an object", "Use the node contract's object structure")
@@ -286,6 +347,8 @@ def main():
     receipt = {"valid": not errors, "nodeType": nodes[request["contractVersion"]],
                "contractVersion": request["contractVersion"], "validatorVersion": "1.0.0",
                "errors": errors, "warnings": []}
+    if not errors and "_normalizedInterpretation" in request:
+        receipt["normalizedInterpretation"] = request["_normalizedInterpretation"]
     if not errors and request["contractVersion"] == "parameter-binding.v1":
         for index, row in enumerate(decode(request["artifactBase64"])["parameterProtocols"]):
             if row["unresolved_parameters"]:

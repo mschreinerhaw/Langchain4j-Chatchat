@@ -57,6 +57,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     public static final String PARTIAL_DELIVERY=DurableCodingTaskService.NATIVE_PARTIAL_DELIVERY;
     private static final String SEAL_INTENT="native-s3:seal-intent";
     static final String PLAN_CHECKPOINT="native-s3:plan-checkpoint";
+    static final String NORMALIZED_INTERPRETATION="native-s3:normalized-interpretation";
     @org.springframework.beans.factory.annotation.Autowired
     private NativeExecutionCatalog executionCatalog;
     private static final String STARTUP_RETRY="native-s3:startup-retry";
@@ -1009,7 +1010,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             ?"Authorized data inventory: "+path+". ":"";
         boolean report=task.objective().deliverables().contains("REPORT");
         String presentation=report&&com.chatchat.common.runtime.coding.VisualReportMode.active(context)
-            ?"Use local relative report assets for the offline viewer. ":"";
+            ?(CodingEngineType.fromContext(context) == CodingEngineType.OPENCODE
+                ?NativeVisualReport.instruction(context, true):"Use local relative report assets for the offline viewer. ")
+            :"";
         return task.objective().instruction()+"\n\n"+inventory
             +"Authorized attachments are listed in input/manifest.json. Input is read-only. Run analysis locally in the sandbox. "
             +"Save requested files using these locations and formats: "+rules+". "+schema+presentation
@@ -1369,6 +1372,12 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(r.c.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)){
             var receipt=requireNodeValidation(r,remote,manifest);
             evidence.archive(r.c,"node-validation","node-validation-receipt.json",evidence.bytes(receipt));
+            if (CodingEngineType.fromContext(r.c.runtimeContext()) == CodingEngineType.OPENCODE
+                    && CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext())
+                    && receipt.path("normalizedInterpretation").isObject()) {
+                save(r, NORMALIZED_INTERPRETATION, Map.of("sha256", receipt.path("artifacts").get(0).path("sha256").asText(),
+                    "plan", receipt.path("normalizedInterpretation")));
+            }
         }
         if(!remote.path("stopProof").path("running").isBoolean()||remote.path("stopProof").path("running").asBoolean(true))throw new IllegalStateException("Native Executor stop not confirmed");
         String stopRef=stopReference(r,remote);

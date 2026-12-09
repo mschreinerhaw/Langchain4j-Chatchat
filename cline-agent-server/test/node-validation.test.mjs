@@ -62,6 +62,36 @@ test('current interpretation leaves identifiers in the intent and excludes tool 
  }
 });
 
+test('OpenCode projects a fenced interpretation with descriptive fields while discarding execution instructions',async()=>{
+ const plan={schemaVersion:'1.0',businessObjective:'Compare running services',
+  requiredData:['Service inventory','Resource usage'],analysisRequirement:{objective:'Summarize',scope:'Current snapshot',
+   deliverables:['Summary table'],tool_calls:[{parameters:{trusted:true}}]},
+  domainContext:{authorizedTools:['invented']},tool_calls:[{name:'request_data'}]};
+ const raw=Buffer.from('\uFEFF```json\r\n'+JSON.stringify({interpretationPlan:plan})+'\r\n```');
+ const receipt=await validateSnapshot('interpretation.v2',raw,{python,normalizeInterpretation:true});
+ assert.equal(receipt.valid,true,JSON.stringify(receipt.errors));
+ assert.deepEqual(receipt.normalizedInterpretation,{user_intent:'Compare running services',
+  required_data:['Service inventory','Resource usage'],analysis_requirement:['Summarize','Current snapshot','Summary table']});
+});
+
+test('OpenCode still rejects ambiguous, duplicate or incomplete interpretations',async()=>{
+ const verify=value=>validateSnapshot('interpretation.v2',Buffer.from(value),{python,normalizeInterpretation:true});
+ for(const raw of [
+  '{"user_intent":"First","user_intent":"Second","required_data":[]}',
+  '{"user_intent":"First","businessObjective":"Second","required_data":[]}',
+  '{"plan":{"user_intent":"First","required_data":[]},"required_data":[]}',
+  '{"user_intent":"First","required_data":[]}{"user_intent":"Second","required_data":[]}',
+  '{"businessObjective":"Missing data needs","tool_calls":[{}]}',
+  '{"businessObjective":"Wrong data shape","requiredData":[{"tool":"fake"}]}',
+ ]){
+  const receipt=await verify(raw);
+  assert.equal(receipt.valid,false,raw);
+  assert.equal(receipt.normalizedInterpretation,undefined);
+ }
+ const valid=await verify('{"userIntent":"Find current status","requiredData":"Current status"}');
+ assert.deepEqual(valid.normalizedInterpretation,{user_intent:'Find current status',required_data:['Current status']});
+});
+
 test('validates optional informational interactions and rejects model-supplied authority',async()=>{
  const interaction={schemaVersion:'1.0',type:'INFORMATION',title:'Study scope',
   items:[{label:'Compare approaches'}],expectedDeliverables:['Summary']};

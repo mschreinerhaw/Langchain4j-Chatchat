@@ -234,6 +234,14 @@ public final class NativeCodingTasks {
         return tasks.privateState(scope, task, NativeS3CodingAdapter.PLAN_CHECKPOINT);
     }
 
+    JsonNode normalizedInterpretation(KernelDataScope scope, String task, String sha256) {
+        var normalized = tasks.privateState(scope, task, NativeS3CodingAdapter.NORMALIZED_INTERPRETATION);
+        if (normalized == null) return null;
+        if (!sha256.equals(normalized.path("sha256").asText()) || !normalized.path("plan").isObject())
+            throw new SecurityException("Normalized interpretation does not match the sealed plan");
+        return normalized.path("plan");
+    }
+
     JsonNode directExecution(KernelDataScope scope, String task) {
         return tasks.privateState(scope, task, NativeExecutionCatalog.DIRECT_RESULT);
     }

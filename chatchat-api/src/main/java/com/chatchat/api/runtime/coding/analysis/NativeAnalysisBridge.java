@@ -529,8 +529,10 @@ public final class NativeAnalysisBridge {
                     +"Inspect it when useful and adapt a writable workspace copy if it fits the task.";
             if (documentAnswer) {
                 instruction += "\nThe supplied snapshots are document excerpts. Read their text and answer the question "
-                    + "in the user's language. Save exactly one report at output/report/answer.md. "
-                    + "Keep that directory limited to this Markdown file. Finish the turn after saving it. "
+                    + "in the user's language. "
+                    + (visual ? "Save exactly one HTML entry at output/report/answer.html. Keep any local assets beside the entry. "
+                        : "Save exactly one report at output/report/answer.md and keep the report directory limited to this Markdown file. ")
+                    + "Finish the turn after saving the report. "
                     + "Cite the exact reportCitation values for the excerpts used and explain any missing details.";
             } else if (programBinding == null)
                 instruction += "\nThe supplied data-supply manifest contains the authorized analysis program discovery receipt. "
@@ -564,7 +566,7 @@ public final class NativeAnalysisBridge {
                 instruction += "\nUse the authorized snapshots and document excerpts already frozen by Runtime. "
                     + "Report any evidence gaps in the result.";
             }
-            if (documentAnswer) {
+            if (documentAnswer && !visual) {
                 capabilitySnapshot.keySet().removeAll(Set.of("reportMode", "reportPresentation"));
             }
             capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_TASK_KIND,

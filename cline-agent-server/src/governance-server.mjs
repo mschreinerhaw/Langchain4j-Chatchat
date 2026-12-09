@@ -97,7 +97,8 @@ async function validateOpenCodeArtifact(r,native){
   const turn={sessionId:native.sessionId,nativeSessionId:native.nativeSessionId,epoch:native.epoch,taskId:native.taskId};
   const artifact=await snapshotArtifact(workspace,nodeArtifactPaths[contract.nodeArtifactContract]);
   const inputs=await frozenValidationInputs(workspace,r.nodeValidationInputs,contract.nodeArtifactContract);
-  const validation=await validateSnapshot(contract.nodeArtifactContract,artifact.bytes,{inputs});
+  const validation=await validateSnapshot(contract.nodeArtifactContract,artifact.bytes,{inputs,
+   normalizeInterpretation:isInterpretationPlanning(contract)});
   const {data:current}=await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status');
   if(!live(r)||current.status!=='turn_completed'||!matchesSubmittedTurn(turn,current))return;
   if(!validation.valid){

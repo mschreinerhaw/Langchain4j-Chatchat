@@ -204,7 +204,9 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
             throw new SecurityException("Native plan delivery integrity check failed");
         }
         String status = tasks.directExecution(scope, taskId) == null ? "DELIVERED" : JAVA_EXECUTION_COMPLETED;
-        return new Result(status, taskId, artifact.sha256(), new String(content, StandardCharsets.UTF_8), calls, tokens, legacy);
+        var normalized = tasks.normalizedInterpretation(scope, taskId, artifact.sha256());
+        String plan = normalized == null ? new String(content, StandardCharsets.UTF_8) : normalized.toString();
+        return new Result(status, taskId, artifact.sha256(), plan, calls, tokens, legacy);
     }
     @Override
     public java.util.Map<String, Object> analyzeJavaExecution(com.chatchat.common.kernel.KernelDataScope scope,

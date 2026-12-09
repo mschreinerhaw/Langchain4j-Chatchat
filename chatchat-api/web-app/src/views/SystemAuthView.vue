@@ -16,6 +16,7 @@
         <button v-if="settings?.policy" type="button" :aria-pressed="section === 'policy'" @click="selectSection('policy')"><SlidersHorizontal :size="16" aria-hidden="true" />登录策略</button>
         <button type="button" :aria-pressed="section === 'mapping'" @click="selectSection('mapping')"><UsersRound :size="16" aria-hidden="true" />外部账号映射</button>
         <button v-if="settings?.policy" type="button" :aria-pressed="section === 'audit'" @click="selectSection('audit')"><ClipboardList :size="16" aria-hidden="true" />认证审计</button>
+        <button v-if="settings?.policy" type="button" :aria-pressed="section === 'open-pages'" @click="selectSection('open-pages')">页面开放管理</button>
       </nav>
 
       <p v-if="error" class="auth-feedback" data-tone="danger" role="alert">{{ error }}</p>
@@ -23,6 +24,7 @@
       <div v-if="!settings && !error" class="auth-card auth-empty" role="status">正在加载认证配置…</div>
 
       <ExternalAccountMapping v-if="section === 'mapping' && settings" :providers="settings.providers" />
+      <OpenPageManager v-if="section === 'open-pages' && settings?.policy" />
 
       <section v-if="section === 'sources' && settings && !editor" class="auth-card">
         <header class="auth-card-heading">
@@ -138,15 +140,26 @@
           <label class="auth-field">超时（毫秒）<input v-model.number="draft.ticket.timeoutMillis" type="number" min="100" max="5000" required /></label>
         </template>
         <template v-if="draft.protocol === 'SESSION_TOKEN'">
-          <label class="auth-field auth-field-wide">会话校验 HTTPS 地址
+          <label class="auth-field auth-field-wide">会话校验 HTTP / HTTPS 地址
             <input v-model.trim="draft.sessionToken.endpoint" type="url" required />
           </label>
           <label class="auth-field">请求方式<select v-model="draft.sessionToken.method"><option>GET</option><option>POST</option></select></label>
           <label class="auth-field">Token 请求头<input v-model.trim="draft.sessionToken.headerName" required /></label>
           <label class="auth-field">请求头前缀<input v-model.trim="draft.sessionToken.headerScheme" placeholder="留空直接传 Token" /></label>
-          <label class="auth-field auth-field-wide">对接系统门户 HTTPS 来源（可选）
+          <label class="auth-field auth-field-wide">对接系统门户 HTTP / HTTPS 来源（可选）
             <input v-model.trim="draft.sessionToken.portalOrigin" type="url" placeholder="https://portal.example.com" />
           </label>
+          <fieldset class="auth-field-wide">
+            <legend>iframe 嵌入</legend>
+            <label><input v-model="draft.sessionToken.embed.enabled" type="checkbox" /> 允许上述门户嵌入</label>
+            <template v-if="draft.sessionToken.embed.enabled">
+              <label><input v-model="draft.sessionToken.embed.hideNavigation" type="checkbox" /> 隐藏平台导航</label>
+              <label><input v-model="draft.sessionToken.embed.hideSidebar" type="checkbox" /> 隐藏侧边栏</label>
+              <label><input v-model="draft.sessionToken.embed.hideLogout" type="checkbox" /> 隐藏退出按钮</label>
+              <p>发布后使用以下地址嵌入。门户须通过 postMessage 传递会话凭证。</p>
+              <code>&lt;iframe src="{{ platformOrigin }}/index.html?externalProvider={{ encodeURIComponent(sourceCode) }}&amp;embed=iframe"&gt;&lt;/iframe&gt;</code>
+            </template>
+          </fieldset>
         </template>
         <template v-if="draft.protocol === 'OIDC'">
           <label class="auth-field auth-field-wide">授权 HTTPS 地址<input v-model.trim="draft.oidc.authorizationEndpoint" type="url" required /></label>

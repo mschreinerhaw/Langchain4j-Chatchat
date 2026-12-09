@@ -1,9 +1,14 @@
 <template>
-  <LoginView v-if="!authSession || portalProviderCode !== null" :portal-provider-code="portalProviderCode"
+  <section v-if="portalIframe && !authSession" class="portal-frame-status">
+    <p role="status">{{ iframeError || iframeStatus }}</p>
+    <button v-if="iframeError" type="button" :disabled="iframeBusy" @click="connectIframe()">重试门户登录</button>
+  </section>
+  <LoginView v-else-if="!authSession || (!portalIframe && portalProviderCode !== null)" :portal-provider-code="portalProviderCode"
              @login-success="handleLoginSuccess" @cancel-portal-login="cancelPortalLogin" />
   <AssistantLayout
     v-else
     :class="{ 'workspace-business': chatView === 'businessHome' }"
+    :embed-layout="iframeLayout"
     :active-view="activeView"
     :active-conversation-id="activeHistoryId"
     :history-error="historyError"

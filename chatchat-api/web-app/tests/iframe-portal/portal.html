@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>第三方 iframe 联调门户</title>
+<h1>第三方 iframe 联调门户</h1>
+<label>用户 <select id="identity"><option>portal-user-a</option><option>portal-user-b</option><option>unbound</option></select></label>
+<label><input id="admission" type="checkbox" checked>允许 AI 访问</label>
+<button id="enter">进入灵动智策</button>
+<button id="expire">使第三方会话失效</button>
+<button id="logout">退出第三方会话</button>
+<output id="status" aria-live="polite"></output>
+<iframe id="ai" title="灵动智策" width="100%" height="720" hidden></iframe>
+<script type="module" src="/portal.js"></script>
+</html>

@@ -33,7 +33,8 @@ class ApiAuthenticationFilterTest {
 
     @BeforeEach
     void setUp() {
-        filter = new ApiAuthenticationFilter(adminService, tokenService, new ObjectMapper());
+        filter = new ApiAuthenticationFilter(adminService, tokenService, new ObjectMapper(),
+            org.mockito.Mockito.mock(com.chatchat.api.enterprise.OpenPageService.class));
     }
 
     @Test

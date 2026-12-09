@@ -1,6 +1,7 @@
 package com.chatchat.api.enterprise;
 
 import com.chatchat.common.audit.AuditQueryProperties;
+import com.chatchat.api.config.RequestCorrelationFilter;
 import com.chatchat.enterprise.entity.audit.SysAuditLog;
 import com.chatchat.enterprise.repository.audit.SysAuditLogRepository;
 import com.chatchat.enterprise.service.EnterpriseAdminService;
@@ -29,6 +30,9 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class LoginAuditService {
+    public static final String EXTERNAL_MODE_ATTRIBUTE = "chatchat.auth.externalMode";
+    public static final String VALIDATED_PORTAL_ATTRIBUTE = "chatchat.auth.validatedPortal";
+    public static final String EXCHANGE_MILLIS_ATTRIBUTE = "chatchat.auth.exchangeMillis";
 
     private static final List<String> LOGIN_ACTIONS = List.of("login", "embed-login", "agent-api-token-authenticate", "external-login", "emergency-login", "oidc-logout", "external-unavailable");
     private static final List<String> CLIENT_IP_HEADERS = List.of(
@@ -123,6 +127,12 @@ public class LoginAuditService {
         detail.put("forwardedFor", header(request, "X-Forwarded-For"));
         detail.put("realIp", header(request, "X-Real-IP"));
         detail.put("remoteAddr", request == null ? null : request.getRemoteAddr());
+        if (request != null && request.getAttribute(EXTERNAL_MODE_ATTRIBUTE) != null) {
+            detail.put("accessMode", request.getAttribute(EXTERNAL_MODE_ATTRIBUTE));
+            detail.put("portalOrigin", request.getAttribute(VALIDATED_PORTAL_ATTRIBUTE));
+            detail.put("exchangeMillis", request.getAttribute(EXCHANGE_MILLIS_ATTRIBUTE));
+            detail.put("requestId", request.getAttribute(RequestCorrelationFilter.REQUEST_ID_ATTRIBUTE));
+        }
         if (reason != null && !reason.isBlank()) {
             detail.put("reason", reason);
         }

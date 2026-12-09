@@ -313,7 +313,7 @@ public class ExternalAuthStore {
         return Instant.now().getEpochSecond();
     }
 
-    private static String hash(String value) {
+    public static String hash(String value) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(value.getBytes(StandardCharsets.UTF_8)));

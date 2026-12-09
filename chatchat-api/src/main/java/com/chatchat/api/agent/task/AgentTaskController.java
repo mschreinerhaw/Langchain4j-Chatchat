@@ -98,14 +98,17 @@ public class AgentTaskController {
             }
             String requestedAgentId = firstText(request.getSkillId(), request.getAgentId());
             String currentUserId = authenticatedUserId;
-            if (currentUserId != null && !enterpriseAdminService.hasAllAgentAccess(currentUserId)) {
+            var openPage = servletRequest.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE)
+                instanceof com.chatchat.api.enterprise.OpenPageService.Access scope ? scope : null;
+            if (currentUserId != null && (openPage != null || !enterpriseAdminService.hasAllAgentAccess(currentUserId))) {
                 if (requestedAgentId == null) return ApiResponse.badRequest("Select an authorized published Agent");
                 if (!skillCatalogService.isPublished(requestedAgentId))
                     return ApiResponse.badRequest("Select an authorized published Agent");
             }
             if (requestedAgentId != null
                 && currentUserId != null
-                && !enterpriseAdminService.canAccessAgent(currentUserId, requestedAgentId)) {
+                && !(openPage == null ? enterpriseAdminService.canAccessAgent(currentUserId, requestedAgentId)
+                    : com.chatchat.api.enterprise.OpenPageService.allowsAgent(enterpriseAdminService, openPage, requestedAgentId))) {
                 return ApiResponse.badRequest("Current role is not allowed to use this Agent");
             }
             if ((request.getUserId() == null || request.getUserId().isBlank()) && currentUsername(servletRequest) != null) {

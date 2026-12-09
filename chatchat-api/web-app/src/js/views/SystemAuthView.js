@@ -2,12 +2,13 @@ import { ArrowLeft, ClipboardList, KeyRound, Plus, RotateCw, ShieldCheck, Slider
 import "../../styles/pages/system-auth.css";
 import { computed, onMounted, ref } from "vue";
 import ExternalAccountMapping from "../../components/ExternalAccountMapping.vue";
+import OpenPageManager from "../../components/OpenPageManager.vue";
 import { apiRequest } from "../../services/api";
 import { beginOidc, finishOidc, takeOidcCallback } from "../../services/oidcBrowser";
 
 export default {
   name: "SystemAuthView",
-  components: { ArrowLeft, ClipboardList, ExternalAccountMapping, KeyRound, Plus, RotateCw, ShieldCheck, SlidersHorizontal, UsersRound },
+  components: { ArrowLeft, ClipboardList, ExternalAccountMapping, KeyRound, OpenPageManager, Plus, RotateCw, ShieldCheck, SlidersHorizontal, UsersRound },
   setup() {
     const base = "/enterprise/auth-management";
     const ticketDefaults = { endpoint: "", method: "POST", parameter: "ticket", clientId: "", secretRef: "",
@@ -15,12 +16,14 @@ export default {
     const oidcDefaults = { authorizationEndpoint: "", tokenEndpoint: "", redirectUri: "", clientId: "",
       secretRef: "", scopes: "openid", userInfoEndpoint: "", timeoutMillis: 3000 };
     const sessionDefaults = { endpoint: "", method: "GET", headerName: "Authorization", headerScheme: "Bearer",
-      activePath: "", issuerPath: "", audiencePath: "", expiresAtPath: "", timeoutMillis: 3000, localSessionSeconds: 120, portalOrigin: "" };
+      activePath: "", issuerPath: "", audiencePath: "", expiresAtPath: "", timeoutMillis: 3000, localSessionSeconds: 120, portalOrigin: "",
+      embed: { enabled: false, hideNavigation: true, hideSidebar: false, hideLogout: true } };
     const config = () => ({
       name: "", protocol: "SESSION_TOKEN", issuer: "", audience: "", tokenType: "lingdong-login+jwt",
       publicKey: "", identityPath: "sub", admissionPath: "aiAccess", autoProvision: false,
       displayNamePath: null, emailPath: null, syncProfile: false, jwksUrl: "",
-      ticket: { ...ticketDefaults }, oidc: { ...oidcDefaults }, sessionToken: { ...sessionDefaults }
+      ticket: { ...ticketDefaults }, oidc: { ...oidcDefaults },
+      sessionToken: { ...sessionDefaults, embed: { ...sessionDefaults.embed } }
     });
     const settings = ref(null);
     const section = ref("sources");
@@ -122,7 +125,8 @@ export default {
       draft.value = { ...config(), ...saved, jwksUrl: saved?.jwksUrl || "",
         ticket: { ...ticketDefaults, ...saved?.ticket, requestFormat: saved?.ticket?.requestFormat || "FORM" },
         oidc: { ...oidcDefaults, ...saved?.oidc, userInfoEndpoint: saved?.oidc?.userInfoEndpoint || "" },
-        sessionToken: { ...sessionDefaults, ...saved?.sessionToken } };
+        sessionToken: { ...sessionDefaults, ...saved?.sessionToken,
+          embed: { ...sessionDefaults.embed, ...saved?.sessionToken?.embed } } };
       ticketParams.value = saved?.ticket?.requestParameters ? JSON.stringify(saved.ticket.requestParameters, null, 2) : "";
       ticketHeaders.value = saved?.ticket?.requestHeaders ? JSON.stringify(saved.ticket.requestHeaders, null, 2) : "";
       savedPayload.value = draftSnapshot();
@@ -246,6 +250,7 @@ export default {
     return {
       settings, section, selectSection, health, tenants, policy, savePolicy, policyLabels, protocolLabels, protocolDescriptions, auditLabels,
       editor, editorSection, editSource, closeEditor, sourceCode, provider, draft, newCode, tenantId, credential,
+      platformOrigin: window.location.origin,
       ticketParams, ticketHeaders, testResult, connection, testConnection, versions, historyRevision, selectedVersion,
       busy, error, notice, run, refresh, refreshAudit, saveDraft, test, publish, activate, canPublish, draftChanged, events
     };

@@ -27,7 +27,9 @@
 
 ## 认证端点与密钥
 
-通过 CHATCHAT_AUTH_TRUSTED_ENDPOINTS 登记允许访问的认证端点，格式为以逗号分隔的「域名[:端口]=IP」。只使用实际认证系统的 HTTPS 接口和部署网络内已批准的 IP。端点的路径、协议参数、签发方、受众及身份映射由页面发布生效。信任清单是部署网络边界，在 JVM 启动时装载。出站请求使用固定 IP 建立连接，同时以域名验证 TLS 证书。重定向会被拒绝。对于内部 CA，由部署方将 CA 加入 JVM 信任库。
+通过 CHATCHAT_AUTH_TRUSTED_ENDPOINTS 登记允许访问的认证端点，每个条目采用「[协议://]主机[:端口]=IP」，多个条目以逗号分隔。使用部署网络内已批准的固定 IP。端点的路径、协议参数、签发方、受众及身份映射由页面发布生效。信任清单在 JVM 启动时装载。出站请求使用固定 IP 建立连接，HTTPS 连接同时以域名验证 TLS 证书。重定向会被拒绝。对于内部 CA，由部署方将 CA 加入 JVM 信任库。
+
+会话 Token 校验也支持 HTTP。HTTP 端点必须显式登记协议，例如 `http://auth.partner.example:8080=192.0.2.30`。使用 IPv4 地址时，端点地址必须等于固定 IP，例如 `http://192.0.2.30:8080=192.0.2.30`。旧的无协议登记继续表示 HTTPS。协议、主机及端口分别匹配，固定 IP 和禁止重定向的限制同时适用于 HTTP。HTTP 会以明文传输会话凭证，应在受控内网使用。Ticket、远程 JWKS 和 OIDC 继续使用 HTTPS。
 
 通过 CHATCHAT_AUTH_CLIENT_SECRET_DIRECTORY 指向只读挂载的密钥目录。管理页录入密钥文件名引用，密钥内容从该目录读取。文件更新后的新请求读取新内容。普通配置、历史记录和审计保存引用或事件。配置中的固定参数和自定义请求头仅用于非敏感值。
 
@@ -45,13 +47,28 @@
 
 ## 使用对接系统账号进入灵动智策
 
-对于会话 Token 来源，在认证配置填写对接系统门户的完整 HTTPS 来源，例如 https://portal.example.com，然后发布。对接门户在用户点击入口时，用 window.open 打开 https://ai.example.com/index.html?externalProvider=认证源编码。在示例中，ai.example.com 是灵动智策部署地址。两个页面都需要保留浏览器的 opener 关系，门户应在用户点击前注册 message 监听。
+对于会话 Token 来源，在认证配置填写对接系统门户的完整 HTTP 或 HTTPS 来源，例如 https://portal.example.com，然后发布。对接门户在用户点击入口时，用 window.open 打开灵动智策实际入口并附上 `externalProvider=认证源编码`。两个页面都需要保留浏览器的 opener 关系，门户应在用户点击前注册 message 监听。
 
 1. 灵动智策登录页向配置的门户来源发送 lingdong:login-ready 消息，携带 providerCode 和一次性 nonce。
 2. 门户验证消息来源是灵动智策的准确 origin，且 event.source 是这次打开的窗口。将原有登录流程取得的有效会话 Token 通过 lingdong:session-token 消息回传到该窗口，附上相同的 providerCode 和 nonce，并设置准确的目标 origin。
 3. 灵动智策验证发送窗口、来源、认证源及 nonce，再交给服务端通过已配置的 HTTPS 接口校验 Token、取得稳定身份和 AI 准入结果。随后使用绑定的本地账号建立会话，并按本地角色加载权限。此入口在隔离环境使用模拟门户验证，IBOR 生产门户仍需按正式接口接入。
 
-门户和校验接口可以使用不同的 HTTPS 源地址。门户地址用于浏览器来源校验，后端校验地址仍受部署信任清单约束。浏览器地址栏只携带认证源编码。OIDC 来源沿用其授权码登录按钮。
+门户和校验接口分别配置协议和地址。门户地址用于浏览器来源校验，后端校验地址受部署信任清单约束。浏览器地址栏只携带认证源编码。OIDC 来源沿用其授权码登录按钮。
+
+## 在第三方门户嵌入 iframe
+
+1. 在会话 Token 认证源中填写门户的完整 HTTP 或 HTTPS Origin，启用 iframe 嵌入并选择导航、侧边栏和退出按钮设置。完成凭证验证并发布草稿，再启用 MIXED 或 EXTERNAL 登录策略。
+2. 门户加载 `https://ai.example.com/index.html?externalProvider=partner-demo&embed=iframe`。使用认证源编码替换 `partner-demo`。门户在创建 iframe 前注册消息监听。
+3. 初次加载与刷新接收 `lingdong:login-ready`，会话需要续期时接收 `lingdong:refresh-required`。每次都校验平台的准确 Origin、iframe 当前的 `contentWindow`、认证源编码及 nonce 格式。向该窗口回复 `lingdong:session-token`，原样带回本次 nonce 和第三方会话凭证。
+4. 平台返回 `lingdong:login-success`、`lingdong:login-error` 或 `lingdong:session-expired`，消息携带认证源编码及本次 nonce。门户退出时，向同一窗口发送 `lingdong:logout`，携带最近一次成功登录的 nonce，等待 `lingdong:logout-success` 后移除 iframe。切换用户需建立新 iframe。
+
+iframe 本地凭证保存在页面内存。刷新后重新握手。正常续期将保留当前工作空间和页面，兑换出的用户或租户发生变化时结束当前会话。门户通过现有登录系统获取凭证，URL 和生命周期回执均无需携带任何 Token。
+
+应用的 iframe 入口响应携带 `Content-Security-Policy: frame-ancestors` 和 `Cache-Control: no-store`。检查所有代理向浏览器透传该策略。普通平台入口保留同源嵌入策略。HTTP 门户可以使用 HTTP 平台入口。HTTPS 门户须加载 HTTPS 平台入口，浏览器会拦截嵌入的 HTTP 页面。平台业务 API 经由 iframe 内的同源请求调用。
+
+可运行的父页面、浏览器脚本和 HTTPS 校验接口示例位于 `chatchat-api/web-app/tests/iframe-portal/`。示例仅用于独立测试环境，身份和准入开关由测试页面控制。部署时将示例与平台部署在不同 Origin，为测试校验端点单独设置可信 IP 和 JVM 信任链。客户接入时由门户自身现有的已登录会话签发凭证。
+
+iframe 配置复用现有已版本化的认证源 JSON。历史配置缺少 `sessionToken.embed` 字段时按未启用处理。此功能无需新增数据库列。回退前可在当前版本发布关闭 iframe 的配置或停用对应认证源，以撤销已签发会话。
 
 ## IBOR 对接待确认
 

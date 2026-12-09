@@ -1,6 +1,7 @@
 package com.chatchat.api.security;
 
 import com.chatchat.api.config.RequestCorrelationFilter;
+import com.chatchat.api.enterprise.OpenPageService;
 import com.chatchat.common.response.ApiResponse;
 import com.chatchat.enterprise.service.EnterpriseAdminService;
 import com.chatchat.enterprise.service.AgentApiTokenService;
@@ -42,6 +43,7 @@ public class ApiAuthenticationFilter extends OncePerRequestFilter {
     private final EnterpriseAdminService adminService;
     private final AgentApiTokenService agentApiTokenService;
     private final ObjectMapper objectMapper;
+    private final OpenPageService openPages;
 
     /**
      * Returns whether should not filter.
@@ -55,6 +57,8 @@ public class ApiAuthenticationFilter extends OncePerRequestFilter {
         return "OPTIONS".equalsIgnoreCase(request.getMethod())
             || !path.startsWith(API_PREFIX)
             || LOGIN_PATH.equals(path)
+            || ("GET".equals(request.getMethod()) && path.matches("/api/v1/open-pages/options/[a-z][a-z0-9-]{0,62}"))
+            || ("POST".equals(request.getMethod()) && "/api/v1/open-pages/token".equals(path))
             || ("GET".equals(request.getMethod()) && ("/api/v1/enterprise/auth/options".equals(path)
                 || path.matches("/api/v1/enterprise/auth/oidc/callback/[a-z][a-z0-9-]{0,62}")))
             || ("POST".equals(request.getMethod()) && ("/api/v1/enterprise/auth/external".equals(path)
@@ -82,7 +86,20 @@ public class ApiAuthenticationFilter extends OncePerRequestFilter {
         String token = resolveBearerToken(request.getHeader(HttpHeaders.AUTHORIZATION));
         EnterpriseAdminService.UserView user;
         try {
-            if (agentApiTokenService.looksLikeApiToken(token)) {
+            if (token.startsWith(OpenPageService.TOKEN_PREFIX)) {
+                response.setHeader("Cache-Control", "no-store");
+                var access = openPages.authenticate(token);
+                if (!OpenPageRoutes.allows(access, request.getMethod(), applicationPath(request),
+                        request.getHeader(com.chatchat.api.workspace.WorkspaceOriginService.HEADER))) {
+                    response.setStatus(HttpStatus.FORBIDDEN.value());
+                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                    objectMapper.writeValue(response.getWriter(), ApiResponse.error(403, "该接口不在开放页面授权范围内"));
+                    return;
+                }
+                user = access.user();
+                request.setAttribute(OpenPageService.REQUEST_SCOPE, access);
+                request.setAttribute(AUTHENTICATION_TYPE, "open_page");
+            } else if (agentApiTokenService.looksLikeApiToken(token)) {
                 String path = applicationPath(request);
                 if (!isAgentApiInvocationPath(path, request.getMethod())) {
                     writeUnauthorized(request, response, "Agent API Token 只能用于已发布 Agent 的问答接口");

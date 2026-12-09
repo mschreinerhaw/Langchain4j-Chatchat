@@ -1,12 +1,14 @@
 ﻿const API_BASE = "/api/v1";
 const AUTH_SESSION_KEY = "chatchat.auth.session";
 import { workspaceHeaders } from "../js/utils/workspaceContext";
+import { requestedIframe } from "./portalLogin.js";
 export const AUTH_REQUIRED_EVENT = "chatchat:auth-required";
 let lastAuthRequiredEventAt = 0;
 const BATCH_UPLOAD_MAX_FILES = 5;
 const BATCH_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
 const WORKBENCH_REQUEST_REUSE_MS = 5000;
 const workbenchRequests = new Map();
+let iframeSession = null;
 
 export const fetchWorkspaces = () => apiRequest("/workspaces");
 export const fetchWorkspaceCatalog = () => apiRequest("/workspaces/catalog");
@@ -19,6 +21,7 @@ export const saveWorkspaceRegistration = (id, payload) => apiRequest(`/enterpris
 export const setDefaultWorkspace = (workspaceId) => apiRequest("/enterprise/workspaces/default", { method: "PUT", body: JSON.stringify({ workspaceId }) });
 
 export function getStoredAuthSession() {
+  if (requestedIframe()) return iframeSession;
   try {
     return JSON.parse(localStorage.getItem(AUTH_SESSION_KEY) || "null");
   } catch (error) {
@@ -27,10 +30,19 @@ export function getStoredAuthSession() {
 }
 
 export function storeAuthSession(session) {
+  if (requestedIframe()) {
+    iframeSession = session;
+    return;
+  }
   localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
 }
 
 export function clearAuthSession() {
+  if (requestedIframe()) {
+    iframeSession = null;
+    workbenchRequests.clear();
+    return;
+  }
   localStorage.removeItem(AUTH_SESSION_KEY);
 }
 
@@ -1595,13 +1607,26 @@ export function fetchLoginOptions() {
   return apiRequest("/enterprise/auth/options", { cache: "no-store" });
 }
 
+export function fetchOpenPage(code) {
+  return apiRequest("/open-pages/options/" + encodeURIComponent(code), { cache: "no-store" });
+}
+
+export async function openPageSession(token, signal) {
+  const result = await apiRequest("/open-pages/session", { headers: { Authorization: "Bearer " + token }, signal });
+  return { ...result, token, embedded: true };
+}
+
+export function logoutOpenPage(token) {
+  return apiRequest("/open-pages/logout", { method: "POST", headers: { Authorization: "Bearer " + token }, keepalive: true });
+}
+
 export async function loginExternal(payload, signal) {
   const session = await apiRequest("/enterprise/auth/external", {
     method: "POST",
     body: JSON.stringify(payload),
     signal
   });
-  if (session?.token && !signal?.aborted) storeAuthSession(session);
+  if (session?.token && !signal?.aborted && payload.mode !== "iframe") storeAuthSession(session);
   return session;
 }
 
@@ -2160,7 +2185,7 @@ function isInfrastructureFailure(message) {
 }
 
 function notifyAuthRequiredIfNeeded(response, payload, path = "", requestToken) {
-  if (!isAuthFailure(response, payload) || ["/enterprise/auth/login", "/enterprise/auth/external", "/enterprise/auth/oidc/start", "/enterprise/auth/oidc/finish", "/enterprise/auth/options"].includes(path)) {
+  if (!isAuthFailure(response, payload) || ["/enterprise/auth/login", "/enterprise/auth/external", "/enterprise/auth/oidc/start", "/enterprise/auth/oidc/finish", "/enterprise/auth/options", "/open-pages/session", "/open-pages/logout"].includes(path)) {
     return;
   }
   // An old in-flight request must never clear a newer login session.

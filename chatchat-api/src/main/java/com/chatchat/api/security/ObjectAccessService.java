@@ -29,6 +29,7 @@ public class ObjectAccessService {
     public Set<String> ownerAliases(HttpServletRequest request) {
         Set<String> aliases = new LinkedHashSet<>();
         if (user(request) != null) aliases.add(user(request));
+        if (request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE) != null) return aliases;
         String username = attribute(request, ApiAuthenticationFilter.CURRENT_USERNAME);
         // Legacy username owners must never collide with another principal's stable ID.
         if (username != null && (username.equals(user(request)) || jdbc.queryForList(
@@ -36,6 +37,7 @@ public class ObjectAccessService {
         return aliases;
     }
     public boolean canManageTasks(HttpServletRequest request) {
+        if (request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE) != null) return false;
         return user(request) != null && identities.hasPermission(user(request), "platform:tasks:all");
     }
     public void requireUser(HttpServletRequest request, String requested) {

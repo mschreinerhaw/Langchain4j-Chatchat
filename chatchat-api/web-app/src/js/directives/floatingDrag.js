@@ -28,7 +28,11 @@ function removePointerListeners(state) {
 
 function savePosition(state) {
   const rect = state.element.getBoundingClientRect();
-  window.localStorage.setItem(state.storageKey, JSON.stringify({ left: rect.left, top: rect.top }));
+  try {
+    window.localStorage.setItem(state.storageKey, JSON.stringify({ left: rect.left, top: rect.top }));
+  } catch {
+    // Keep the live position when the browser blocks embedded storage.
+  }
 }
 
 function restorePosition(state) {
@@ -39,8 +43,8 @@ function restorePosition(state) {
     }
     const rect = state.element.getBoundingClientRect();
     applyPosition(state.element, boundedPosition(stored.left, stored.top, rect.width, rect.height, state.margin));
-  } catch (error) {
-    window.localStorage.removeItem(state.storageKey);
+  } catch {
+    // Keep the default position when the stored preference is unavailable.
   }
 }
 

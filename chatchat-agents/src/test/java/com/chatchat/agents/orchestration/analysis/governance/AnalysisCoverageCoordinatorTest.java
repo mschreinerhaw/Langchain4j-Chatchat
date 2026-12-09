@@ -85,8 +85,8 @@ class AnalysisCoverageCoordinatorTest {
             .containsEntry("codingOwnedReportEvidenceReferences",row.get("evidenceReferences"));
     }
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"verified","unknown","empty-authority"})
-    void acceptsOnlyReferencesInTheRuntimeVerifiedEvidenceReceipt(String mode) {
+    @org.junit.jupiter.params.provider.ValueSource(strings={"verified","unknown","empty-authority","missing","malformed"})
+    void deliversReportAndPromotesOnlyRuntimeVerifiedReferences(String mode) {
         var evidence=mock(AnalysisEvidenceCoordinator.class);
         when(evidence.project(any(),any())).thenReturn(new AnalysisEvidenceCoordinator.Projection(List.of(
             new AnalysisEvidenceCoordinator.Dataset("source",Map.of(),List.of(Map.of("value",1)))),List.of()));
@@ -94,21 +94,39 @@ class AnalysisCoverageCoordinatorTest {
         var coding=mock(AnalysisCodingPort.class);
         when(coding.executePrimaryAnalysis(any(),any(),any())).thenAnswer(call->{
             Map<String,AnalysisEvidenceCoordinator.Dataset> sources=call.getArgument(1);
-            var cited="unknown".equals(mode)?List.of("source",document,"unverified"):List.of("source",document);
+            var cited = switch (mode) {
+                case "unknown" -> List.of("source", document, "unverified");
+                case "missing" -> List.of();
+                case "malformed" -> List.of("source", Map.of("reference", document));
+                default -> List.of("source", document);
+            };
             sources.put("result",new AnalysisEvidenceCoordinator.Dataset("result",Map.of(),List.of(Map.of(
                 "reportMarkdown","# Report\nSupported by the dataset and scoped document.","evidenceReferences",cited,"limitations",List.of()))));
             return Map.of("resultAvailable",true,"datasetReference","result","authorizedDatasetReferences",List.of("source"),
-                "authorizedEvidenceReferences","empty-authority".equals(mode)?List.of():List.of("source",document));
+                "authorizedEvidenceReferences","empty-authority".equals(mode)?List.of():List.of("source",document),
+                "runtimeSnapshotCitations",List.of(Map.of("datasetReference","source"),Map.of("datasetReference","unverified")));
         });
         var coordinator=coordinator(evidence);coordinator.setCodingPort(coding);
         var base=request(new LinkedHashMap<>());
         var request=new AnalysisCoverageCoordinator.Request(null,"Analyze",base.result(),Map.of("taskType","DATA_ANALYSIS"),
             base.metadata(),base.cancellationCheck(),base.cancellationGuard(),base.isolationScope(),base.summaryProtocol());
-        if("verified".equals(mode)) {
-            coordinator.analyze(request);
-            assertThat(base.metadata()).containsEntry("codingOwnedReportEvidenceReferences",List.of("source",document));
-        } else assertThatThrownBy(()->coordinator.analyze(request)).isInstanceOf(SecurityException.class)
-            .hasMessageContaining("outside its authorized immutable inputs");
+        var coverage = coordinator.analyze(request);
+        var expectedReferences = switch (mode) {
+            case "missing", "empty-authority" -> List.of();
+            case "malformed" -> List.of("source");
+            default -> List.of("source", document);
+        };
+        assertThat(base.metadata()).containsEntry("modelNativeReportDraft", "# Report\nSupported by the dataset and scoped document.")
+            .containsEntry("codingOwnedReportEvidenceReferences", expectedReferences)
+            .containsEntry("runtimeSnapshotCitations", expectedReferences.isEmpty() ? List.of()
+                : List.of(Map.of("datasetReference", "source")));
+        assertThat(coverage.summaryResults()).singleElement().satisfies(summary ->
+            assertThat(summary.evidence()).containsEntry("datasetReferences", expectedReferences));
+        if (!"verified".equals(mode)) {
+            assertThat(coverage.evidenceTraceComplete()).isFalse();
+            assertThat(base.metadata()).containsEntry("codingOwnedReportLimitations",
+                List.of("报告引用未能全部核对，相关结论未经独立验证。"));
+        }
     }
     @Test void deliversDistinctDuplicateReferencesToCodingWithoutOverwritingEitherSource() {
         var evidence=mock(AnalysisEvidenceCoordinator.class);
@@ -326,7 +344,7 @@ class AnalysisCoverageCoordinatorTest {
         org.mockito.Mockito.verifyNoInteractions(model);
     }
 
-    @Test void dataAnalysisRejectsEvidenceReferencesOutsideTheAuthorizedSnapshot() {
+    @Test void dataAnalysisDeliversReportWithOnlyOutOfScopeReferencesWithoutPublishingEvidence() {
         var evidence = mock(AnalysisEvidenceCoordinator.class);
         when(evidence.project(any(), any())).thenReturn(new AnalysisEvidenceCoordinator.Projection(List.of(
             new AnalysisEvidenceCoordinator.Dataset("authorized-source", Map.of(), List.of(Map.of("value", 1)))), List.of()));
@@ -350,11 +368,12 @@ class AnalysisCoverageCoordinatorTest {
         var metadata = new LinkedHashMap<String,Object>();
         var base = request(metadata);
 
-        assertThatThrownBy(() -> coordinator.analyze(new AnalysisCoverageCoordinator.Request(null, "Question", base.result(),
+        var coverage = coordinator.analyze(new AnalysisCoverageCoordinator.Request(null, "Question", base.result(),
             Map.of("workflowFamily", "DATA_ANALYSIS"), metadata, () -> false, () -> {},
-            base.isolationScope(), base.summaryProtocol())))
-            .isInstanceOf(SecurityException.class)
-            .hasMessageContaining("outside its authorized immutable inputs");
+            base.isolationScope(), base.summaryProtocol()));
+        assertThat(coverage.evidenceTraceComplete()).isFalse();
+        assertThat(metadata).containsEntry("modelNativeReportDraft", "Unsupported conclusion")
+            .containsEntry("codingOwnedReportEvidenceReferences", List.of());
     }
     @Test void legacyModeCannotBypassNativeCodingWhenThereAreNoInitialDatasets() {
         var evidence = mock(AnalysisEvidenceCoordinator.class);

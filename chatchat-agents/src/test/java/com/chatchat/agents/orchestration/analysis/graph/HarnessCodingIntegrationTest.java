@@ -111,11 +111,12 @@ class HarnessCodingIntegrationTest {
         verifyNoInteractions(model, coding);
     }
 
-    @Test void reportCannotCiteAnUndeliveredReferenceAndCanBeCorrectedAtANewAdmission() {
+    @Test void undeliveredReferenceIsNotPromotedAndCanBeCorrectedInALaterReport() {
         returnsReport("COMPLETE", List.of("undelivered"), "Unverified result");
-        assertThatThrownBy(this::analyze).isInstanceOf(SecurityException.class)
-            .hasMessageContaining("outside its authorized immutable inputs");
-        assertThat(metadata).doesNotContainKey("modelNativeReportDraft");
+        analyze();
+        assertThat(metadata).containsEntry("modelNativeReportDraft", "Unverified result")
+            .containsEntry("codingOwnedReportEvidenceReferences", List.of())
+            .containsEntry("recordAnalysisEvidenceTraceComplete", false);
         returnsReport("COMPLETE", List.of("source"), "Corrected result");
         analyze();
         assertThat(metadata).containsEntry("codingOwnedReportEvidenceReferences", List.of("source"))

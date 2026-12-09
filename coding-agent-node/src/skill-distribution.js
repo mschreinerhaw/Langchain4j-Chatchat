@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 const root = new URL('../skills/', import.meta.url);
 const definitions = JSON.parse(readFileSync(new URL('catalog.json', root), 'utf8'));
 const alternateReportSkills = new Set(['builtin:report-generation','builtin:runtime-report-delivery']);
+const interactiveReportSkills = new Set([...alternateReportSkills, 'builtin:html-image-assets',
+  'builtin:echarts-resource-delivery', 'builtin:report-designer']);
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export function safeResourcePath(path) {
   if (typeof path !== 'string' || path.length > 512
@@ -16,7 +18,9 @@ export function safeResourcePath(path) {
 export function taskSkillPackages(context = {}) {
   const policy = context.professionalReports ?? {};
   const enabled = policy.enabled ?? process.env.CLINE_PROFESSIONAL_REPORTS === 'true';
-  const packages = definitions.filter(c => c.enabled !== false && (!c.analysisFramework || context.analysisFramework === true)
+  const mode = context.chartOutputMode ?? context.reportPresentation?.chartOutputMode;
+  const staticReport = mode === "MARKDOWN_PNG" || mode === "HTML_PNG";
+  const packages = definitions.filter(c => (!staticReport || !interactiveReportSkills.has(c.id)) && c.enabled !== false && (!c.analysisFramework || context.analysisFramework === true)
     && (context.nativeTaskKind !== 'DATA_ANALYSIS' || context.composableReport === true || !alternateReportSkills.has(c.id))
     && (!c.professionalReport || enabled
       || (context.composableReport === true && c.id === 'builtin:report-designer'))

@@ -14,6 +14,20 @@ export async function reviewArchivedVisualReport(report,signal){
   return reviewed;
 }
 
+export async function downloadMarkdownReport(id) {
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(id || "")) throw new Error("报告引用无效");
+  const auth = getStoredAuthSession();
+  const headers = { ...(auth?.token ? { Authorization: `Bearer ${auth.token}` } : {}), ...workspaceHeaders() };
+  const response = await fetch(`/api/v1/interactions/user-assets/${encodeURIComponent(id)}/markdown-zip`, { headers });
+  if (!response.ok) throw new Error("报告打包失败");
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "report.zip";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export async function readReportArtifact(asset,signal){
   if(!/^[A-Za-z0-9_-]{1,100}$/.test(asset?.fileId||'') || !(asset.size>0&&asset.size<=8*1024*1024))throw new Error('图表文件引用无效');
   const auth=getStoredAuthSession();

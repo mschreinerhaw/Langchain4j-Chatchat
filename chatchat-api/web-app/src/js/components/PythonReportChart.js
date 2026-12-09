@@ -11,7 +11,7 @@ import {
 
 export default defineComponent({
   name: "PythonReportChart",
-  props: { chart: { type: Object, required: true }, presentation: { type: String, default: '' }, compact:{type:Boolean,default:false} },
+  props: { chart: { type: Object, required: true }, presentation: { type: String, default: '' }, compact:{type:Boolean,default:false}, inlineImage:{type:Boolean,default:false} },
   emits: ["status","ready","point-select"],
   setup(componentProps, { expose: exposeComponent, emit: emitEvent }) {
     exposeComponent();
@@ -19,6 +19,7 @@ export default defineComponent({
     const emit = emitEvent;
     const container = ref(null),
       frame = ref(null),
+      imageDialog = ref(null),
       imageUrl = ref(""),
       frameDocument = ref(""),
       loading = ref(false),
@@ -57,6 +58,7 @@ export default defineComponent({
       clearTimeout(renderTimeout);
       if (imageUrl.value) URL.revokeObjectURL(imageUrl.value);
       imageUrl.value = "";
+      imageDialog.value?.close?.();
       frameDocument.value = "";
       figure = null;
       originalFigure=null;
@@ -205,6 +207,7 @@ export default defineComponent({
       container,
       frame,
       imageUrl,
+      imageDialog,
       frameDocument,
       loading,
       error,

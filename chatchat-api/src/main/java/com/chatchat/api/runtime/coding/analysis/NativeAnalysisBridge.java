@@ -398,7 +398,11 @@ public final class NativeAnalysisBridge {
                     throw new IllegalArgumentException("Source context cannot be frozen", invalid);
                 }
             }
-            var frozenSchema=schema==null?Map.<String,Object>of():schema;
+            var submittedSchema=schema==null?Map.<String,Object>of():schema;
+            Map<String,Object> frozenSchema=!visual && submittedSchema.isEmpty()
+                ? Map.of("type","object","properties",Map.of("reportMarkdown",Map.of("type","string")),
+                    "required",List.of("reportMarkdown"),"additionalProperties",true)
+                : submittedSchema;
             var programs = NativePublishedAnalysisPrograms.discover(programLibrary, scope, snapshotTask,
                 Objects.toString(context.runtimeAttributes().get("authorizationAgentId"), null), context.query(), analysisSdkVersion,
                 programInputs, files.size() + 4 <= SiloCodingWorkspaceService.MAX_INPUT_FILES);
@@ -510,12 +514,18 @@ public final class NativeAnalysisBridge {
             }
             if(instruction.length()>16000){byte[] data=instruction.getBytes(java.nio.charset.StandardCharsets.UTF_8);var file=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.DATASET,snapshotTask,scope.runId(),"native-original-objective:"+UserAssetService.hash(data),"original-task-objective.txt","text/plain",data);files.add(file.id());instruction="Read original-task-objective.txt from the supplied files for the full original user objective.";}
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
-            var types=directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
+            var types=!visual ? List.of("RESULT")
+                : directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
+            if(!visual)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or optional chart files; honor explicit requests in the user objective.";
             String model=Objects.toString(context.metadata().get("modelName"),null);
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
             capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_TASK_KIND,
                 com.chatchat.common.runtime.coding.CodingRuntimeContext.DATA_ANALYSIS);
+            if(!visual){
+                capabilitySnapshot.remove("reportMode");
+                capabilitySnapshot.remove("reportPresentation");
+            }
             capabilitySnapshot.put("analysisMetadataPath", metadataPath);
             if(planningOrigin!=null)
                 capabilitySnapshot.put(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN, planningOrigin);
@@ -541,6 +551,18 @@ public final class NativeAnalysisBridge {
                 throw new java.util.concurrent.CancellationException("Parent task cancelled");
             var submitted = directAnalysis ? coding.reattachAnalysis(scope, snapshotTask).orElse(null) : null;
             if (submitted == null) {
+                if (!inventory.isEmpty() && !capabilitySnapshot.containsKey(NativePublishedTemplate.CONTEXT)) {
+                    var reportEvidence=inventory.stream().map(item->Map.of("datasetReference",item.get("datasetReference"),
+                        "sha256",item.get("sha256"),"path",item.get("path"),"rowCount",item.get("rowCount"),
+                        "inputStatus",item.get("inputStatus"),"citation",Objects.toString(item.get("reportCitation"),""))).toList();
+                    byte[] indexBytes=json.valueToTree(reportEvidence).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    String hash=UserAssetService.hash(indexBytes);
+                    var indexAsset=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.CONTEXT,
+                        snapshotTask,scope.runId(),"native-report-evidence-index:"+hash,
+                        "report-evidence-index.json","application/json",indexBytes);
+                    capabilitySnapshot.put(CodingRuntimeContext.REPORT_EVIDENCE_INDEX,
+                        Map.of("assetId",indexAsset.id(),"sha256",hash,"size",indexAsset.size()));
+                }
                 submitted = coding.submit(scope,request,files,instruction,model,types,
                     types.contains("RESULT") ? frozenSchema : Map.of(),capabilitySnapshot);
             }
@@ -560,7 +582,7 @@ public final class NativeAnalysisBridge {
             if ("CANCELLED".equals(result.get("status")) && Boolean.TRUE.equals(result.get("terminal"))) {
                 throw new java.util.concurrent.CancellationException("Native analysis cancelled");
             }
-            if (directAnalysis && "COMPLETED".equals(result.get("status"))
+            if (directAnalysis && Set.of("COMPLETED","PARTIAL").contains(result.get("status"))
                     && result.get("results") instanceof List<?> rowsFromReport && rowsFromReport.size() == 1
                     && rowsFromReport.get(0) instanceof Map<?, ?> reportRow && !reportRow.containsKey("analysisStatus")) {
                 var display = new LinkedHashMap<>(json.convertValue(reportRow,
@@ -570,7 +592,7 @@ public final class NativeAnalysisBridge {
                         markdown.contains(item.get("datasetReference").toString())
                         || item.get("reportCitation") instanceof String citation && markdown.contains(citation))
                     .map(item -> item.get("datasetReference")).toList());
-                display.put("analysisStatus", !Boolean.TRUE.equals(context.metadata().get("javaTemplateDataAvailable"))
+                display.put("analysisStatus", "PARTIAL".equals(result.get("status")) ? "PARTIAL" : !Boolean.TRUE.equals(context.metadata().get("javaTemplateDataAvailable"))
                     ? "INPUT_REQUIRED" : Boolean.TRUE.equals(context.metadata().get("javaTemplateDataComplete")) ? "COMPLETE" : "PARTIAL");
                 result.put("results", List.of(display));
             }

@@ -1,0 +1,5 @@
+.native-markdown-report { min-width: 0; }
+.report-body { overflow-wrap: anywhere; }
+.report-body :deep(pre) { overflow-x: auto; }
+.report-body :deep(table) { display: block; overflow-x: auto; border-collapse: collapse; }
+.report-body :deep(th), .report-body :deep(td) { border: 1px solid #d6dce4; padding: .35rem .6rem; }

@@ -27,7 +27,9 @@ export function validDeliveryRules(rules){
   if(!companions||typeof companions!=='object'||Array.isArray(companions))return false;
   const used=new Set(rule.formats);
   for(const [type,formats] of Object.entries(companions)){
-   if(rule.type!=='REPORT'||!rule.formats.includes('html')||!['CHART','AUXILIARY'].includes(type)
+   const markdown = rule.formats.length === 1 && rule.formats[0] === 'md';
+   if(rule.type!=='REPORT'||!(rule.formats.includes('html')||markdown)||!['CHART','AUXILIARY'].includes(type)
+      ||markdown && (type!=='CHART'||!Array.isArray(formats)||formats.some(ext=>ext!=='png'))
       ||!extensions(formats)||formats.some(ext=>used.has(ext)))return false;
    for(const ext of formats)used.add(ext);
   }
@@ -141,7 +143,7 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
   if(inventory.primary.length<rule.minCount||inventory.primary.length>rule.maxCount)
    throw Error(rule.minCount===1&&rule.maxCount===1?'Deliver exactly one '+rule.type+' file in '+path+'/'
     :'Deliver '+rule.minCount+' to '+rule.maxCount+' '+rule.type+' files in '+path+'/');
-  if(inventory.companions.length&&!inventory.primary.some(a=>/\.html$/i.test(a.path)))
+  if(inventory.companions.length && rule.formats.includes("html") && !inventory.primary.some(a=>/\.html$/i.test(a.path)))
    throw Error('Report companion files require an HTML report');
   files.push(...inventory.primary,...inventory.companions);
  }

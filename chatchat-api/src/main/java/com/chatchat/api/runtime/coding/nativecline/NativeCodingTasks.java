@@ -98,6 +98,8 @@ public final class NativeCodingTasks {
         }
         var runtimeContext=new LinkedHashMap<>(capabilities);
         runtimeContext.putIfAbsent(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
+        if(VisualReportMode.active(runtimeContext))
+            runtimeContext.put("reportPresentation",ReportPresentation.read(runtimeContext));
         boolean analysis=CodingRuntimeContext.isNativeAnalysis(runtimeContext);
         List<String> deliverables;
         if(artifactTypes!=null&&!artifactTypes.isEmpty()){
@@ -254,7 +256,7 @@ public final class NativeCodingTasks {
     public void copyDeliveryAsset(KernelDataScope scope,String task,String assetId,java.io.OutputStream output)throws java.io.IOException{
         assets.copyTask(scope,task,assetId,output);
     }
-    private static boolean sealedArtifact(UserAssetService.File file){
+    static boolean sealedArtifact(UserAssetService.File file){
         return file.sourceRef()!=null&&file.sourceRef().startsWith("coding-node:");
     }
     public static boolean downloadableNativeHtml(CodingTaskContract contract,UserAssetService.File file){
@@ -373,7 +375,7 @@ public final class NativeCodingTasks {
                     && rows.get(0) instanceof Map<?,?> row && row.get("text") instanceof String answer)
                 result.put("answer",answer);
         }
-        if(outcome.status()==CodingTaskOutcome.Status.COMPLETED&&visualReports!=null){
+        if(Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(outcome.status())&&visualReports!=null){
             var rows=result.get("results") instanceof List<?> values?values:List.of();
             try{
                 visualReports.project(scope,task,tasks.contract(scope,task).runtimeContext(),rows,files)

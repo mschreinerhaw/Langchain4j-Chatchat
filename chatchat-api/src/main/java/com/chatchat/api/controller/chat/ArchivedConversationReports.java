@@ -41,7 +41,7 @@ class ArchivedConversationReports {
                 ? new LinkedHashMap<>() : new LinkedHashMap<>(message.getUiResponse());
             var visual = new LinkedHashMap<String, Object>();
             if (ui.get("visualReport") instanceof Map<?, ?> existing) {
-                if (existing.get("htmlReport") instanceof Map<?, ?>) continue;
+                if (existing.get("htmlReport") instanceof Map<?, ?> || existing.get("markdownReport") instanceof Map<?, ?>) continue;
                 existing.forEach((key, value) -> { if (key instanceof String name) visual.put(name, value); });
             }
             try {

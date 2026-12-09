@@ -33,7 +33,18 @@ Define numerator, denominator, units, population and time window before calculat
 
 ## Charts and delivery
 
-Use Matplotlib with a noninteractive backend for static charts. Choose line charts for trends, bars for category comparisons, histograms/box plots for distributions, and pie charts only for a small, nonnegative part-to-whole distribution. Label titles, axes, units, legends and dates. Use the environment's configured Chinese fonts; do not download fonts at runtime. Close figures after saving and avoid huge images.
+For static PNG reports, use `scripts/static_charts.py` when starting a new figure.
+Resolve its path from the staged Skill directory and import it in your existing analysis program.
+Call `chart_canvas(title, xlabel=..., ylabel=...)` as a context manager and use
+`save_png(fig, report_directory / "charts" / filename)` before leaving it.
+Use the preconfigured fonts and verified computed values. Skip empty series before plotting.
+
+Use Matplotlib's `plot`, `bar`, `barh`, `pie` (with wedge width for a donut),
+`scatter`, `imshow`, `hist` and `boxplot` for their corresponding data types.
+For a combined chart, overlay comparable series with an explicit legend and units.
+Use `matplotlib.ticker.FuncFormatter` where values need scaled units or percent labels.
+
+For Markdown + PNG, write the Markdown findings and include verified local PNG references at the relevant passages. For HTML + PNG, use simple static HTML and the same PNG pipeline. With chart automation off, draw only explicitly requested figures. If an optional chart fails, retain the findings and describe the gap. Use Matplotlib with a noninteractive backend for static charts. Choose line charts for trends, bars for category comparisons, histograms/box plots for distributions, and pie charts only for a small, nonnegative part-to-whole distribution. Label titles, axes, units, legends and dates. Use the environment's configured Chinese fonts; do not download fonts at runtime. Close figures after saving and avoid huge images.
 
 For an uneven composition such as InnoDB Buffer Pool usage, prefer horizontal bars for comparing the smaller categories or a 100% stacked bar for showing the whole. If a pie or donut is useful, omit all on-slice text when adjacent labels or percentages collide. Use a legend or adjacent table with each category, count or size, and share calculated from the same denominator. Place the legend or table below the chart when the display slot is narrow. Keep small and zero categories visible in the table. Never merge or drop categories solely to fit labels.
 

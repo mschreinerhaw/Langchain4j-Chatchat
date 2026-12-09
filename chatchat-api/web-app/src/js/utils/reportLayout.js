@@ -4,6 +4,7 @@ export const defaultReportPresentation = Object.freeze({
   strategy: "auto",
   template: "briefing",
   density: "comfortable",
+  chartOutputMode: "MARKDOWN_PNG",
   autoCharts: true,
   autoImages: true,
   styleProfile: "financial-auto",
@@ -12,6 +13,7 @@ export const defaultReportPresentation = Object.freeze({
 export function reportPresentation(value = {}) {
   const clean = { ...defaultReportPresentation };
   for (const [key, choices] of Object.entries({
+    chartOutputMode: ["MARKDOWN_PNG", "HTML_PNG", "HTML_JS"],
     strategy: ["auto", "template", "concise"],
     template: ["briefing", "evidence-first"],
     density: ["comfortable", "compact"],

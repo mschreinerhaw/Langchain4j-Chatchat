@@ -67,7 +67,9 @@ observed value, source and units separately.
 The profile is saved under `work/data-exploration.json` for local programs. It can
 contain protected values. Inspect model-readable catalog fields and approved projection
 files through the native reader. Ask for an authorized projection if more observation is
-needed. Existing `check-delivery.py` can check schema and report/result bindings.
+needed. Use `check-delivery.py --report-format markdown-png` for Markdown or
+`--report-format html-png` for static HTML. Add `--report-only` when the signed task
+has no RESULT. Runtime validates the archived Markdown image references.
 
 Separate the unit, observation time, aggregation interval and cumulative basis.
 Confirm the field meaning from authorized evidence. A sample alone does not
@@ -98,6 +100,6 @@ Use explicit paths when a directory contains drafts in an eligible format.
 The selection helper checks paths, formats and the requested structure, then
 writes the inventory.
 
-[Offline HTML and interactive charts](references/offline-report.md) use the existing Quarto template and local Plotly with results from any analysis program.
+For tasks selecting HTML + JS or explicitly requesting interactive HTML, [offline HTML and interactive charts](references/offline-report.md) use the existing Quarto template and local Plotly with results from any analysis program.
 
 The [database version and evidence guide](references/database-operations.md) describes sampling, missing values and version-specific diagnostics.

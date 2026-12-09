@@ -716,6 +716,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(kind!=null)grant.put("nativeTaskKind",kind);
         if(com.chatchat.common.runtime.coding.ReportPresentation.composable(c.runtimeContext()))
             grant.put("composableReport",true);
+        if(com.chatchat.common.runtime.coding.VisualReportMode.active(c.runtimeContext()))
+            grant.put("chartOutputMode",com.chatchat.common.runtime.coding.ReportPresentation.outputMode(c.runtimeContext()).name());
         if(analysis){
             if(c.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES) instanceof List<?> rules){
                 grant.put("deliveryRules",rules);
@@ -880,7 +882,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         return r.c.objective().instruction()+"\n\nRuntime delivery contract (not analysis instructions): Read the authorized original files at these real workspace paths: "+ws.inputs().stream().map(SiloCodingWorkspaceService.Input::path).toList()
             +". Runtime Internet admission: "+r.c.runtimeContext().getOrDefault("internetAvailability",Map.of("status","NOT_ADMITTED"))+"; authorized optional Runtime MCP tools: "+r.c.authorization().allowedTools().stream().filter(t->t.equals("agent_skill_read")||com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS.contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.NATIVE_TOOLS.contains(t)).map(t->"runtime__"+t).toList()+". An unavailable capability is an evidence gap, not an empty public dataset; direct worker networking is not granted. input/ is read-only. Choose meaningful source names and any project structure. Use native tools and local Python when computation is needed; no remote Sandbox. Process the full authorized files locally. Keep large input and intermediate tables on disk and use bounded excerpts and computed summaries when inspecting them. Inspect real execution errors and repair your own code. Do not invent data or evidence. "
-            +NativeVisualReport.instruction(r.c.runtimeContext())
+            +NativeVisualReport.instruction(r.c.runtimeContext(), r.c.runtimeContext().containsKey(CodingRuntimeContext.DELIVERY_RULES))
             +(!com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())
                 &&frozen.get("artifactTypes") instanceof List<?> requested&&requested.contains("REPORT")
                 ?"\nVisual report mode is off. Deliver plain Markdown text and tables supported by the data. Do not generate HTML, figures, or links to local artifacts.\n":"")
@@ -923,12 +925,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         String inventory=context.get("analysisMetadataPath") instanceof String path
             ?"Authorized data inventory: "+path+". ":"";
         boolean report=task.objective().deliverables().contains("REPORT");
-        String presentation=report&&com.chatchat.common.runtime.coding.VisualReportMode.active(context)
-            ?"Use local relative report assets for the offline viewer. ":"";
+        String presentation=report?NativeVisualReport.instruction(context,true):"";
         return task.objective().instruction()+"\n\n"+inventory
             +"Authorized attachments are listed in input/manifest.json. Input is read-only. Run analysis locally in the sandbox. "
-            +"Save requested files using these locations and formats: "+rules+". "+schema+presentation
-            +(report?"Report language: "+NativeReportLanguage.instruction(language)+". ":"");
+            +"Save requested files using these locations and formats: "+rules+". "+schema
+            +(report?"Report language: "+NativeReportLanguage.instruction(language)+". ":"")+presentation;
     }
     private long cursor(Run r,String channel){var n=state(r,"native-s3:read:"+channel);return n==null?0:n.path("sequence").asLong();}
     private boolean pollWhileActive(Run r){
@@ -1296,6 +1297,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(priority)log.info("Native analysis artifacts received runId={} taskId={} sessionId={} version={}",r.c.scope().runId(),r.c.taskId(),session,version);
         }
         ws=workspace.get(r.c.scope(),r.c.taskId());if("RECEIVED_PENDING_BUSINESS_VALIDATION".equals(ws.status())){var verifying=ws;ws=guarded(r,()->workspace.verifyDeliveryIntegrity(r.c.scope(),r.c.taskId(),verifying.epoch()));}
+        if ("DELIVERY_VALIDATED_PENDING_SEAL".equals(ws.status())) {
+            String rejection=validateReportReferences(r,ws);
+            if(rejection!=null)throw new DeliveryRejected(rejection);
+        }
         var meta=upload.path("evidence");byte[] journal=workspace.transferEvidence(r.c.scope(),r.c.taskId(),ws.epoch(),"evidence",meta.path("objectVersion").asText(),meta.path("size").asLong());
         if(!UserAssetService.hash(journal).equals(meta.path("sha256").asText()))throw new IllegalStateException("Native Silo journal hash differs");
         // A validated analysis can transfer its immutable delivery before replaying the monitor backlog.
@@ -1310,7 +1315,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         guarded(r,()->{
             if(!"COMPLETED".equals(stateBeforeCommit.status()))workspace.finalizeSealed(r.c.scope(),r.c.taskId(),stateBeforeCommit.epoch(),stateBeforeCommit.deliveryHash(),journal,
                 ignored->new SiloCodingWorkspaceService.StopObservation(finalRemote.path("stopProof").path("containerId").asText(),true,"NATIVE_EXECUTOR_OBSERVATION"));
-            commit(r,stopRef);if(outcome(r).status()!=Status.COMPLETED)throw new IllegalStateException("Runtime stop/deadline prevents delivery completion");return null;
+            commit(r,stopRef);if(!Set.of(Status.COMPLETED,Status.PARTIAL).contains(outcome(r).status()))throw new IllegalStateException("Runtime stop/deadline prevents delivery completion");return null;
         });
         try{client(r).accept(grant,session,evidence.hash(manifest),true,outcome(r).validationRecordRef());}catch(RuntimeException ackUnknown){evidence.archive(r.c,"node-acceptance-ack","node-acceptance-ack.json",evidence.bytes(Map.of("acknowledgement","UNKNOWN","runtimeAcceptanceCommitted",true)));}return true;
     }
@@ -1439,9 +1444,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             return "Delivery files do not match the frozen artifact contract. Check the declared directories, formats and counts.";
         var frozen=inputs.requireAuthorized(r.c);var types=new HashSet<String>();preview.path("artifacts").forEach(a->types.add(a.path("type").asText()));
         if(!types.containsAll((List<?>)frozen.get("artifactTypes")))return "Missing declared artifact types: "+frozen.get("artifactTypes");
-        if(r.c.objective().deliverables().contains("REPORT")&&com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())
-                && !NativeVisualReport.hasSupportedDelivery(preview.path("artifacts")))
-            return "Deliver one HTML report or a Markdown report with the supported findings and data limitations.";
+        if(r.c.objective().deliverables().contains("REPORT")&&com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())){
+            var problem=validateVisualReport(r,preview);
+            if(problem!=null)return problem;
+        }
         var schema=(Map<String,Object>)frozen.getOrDefault("resultSchema",Map.of());if(!types.contains("RESULT")||schema.isEmpty())return null;
         var b=state(r,BINDING);
         var diagnostics=new ArrayList<String>();
@@ -1453,6 +1459,89 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(diagnostics.size()<3)diagnostics.add(path+" - "+diagnostic);
         }
         return "RESULT validation failed. " + String.join(" | ",diagnostics);
+    }
+
+    private String validateReportReferences(Run run, SiloCodingWorkspaceService.State delivery) {
+        if (!(run.c.runtimeContext().get(CodingRuntimeContext.REPORT_EVIDENCE_INDEX) instanceof Map<?, ?> index))
+            return null;
+        byte[] proof = evidence.assets.readTask(run.c.scope(), run.c.taskId(), index.get("assetId").toString());
+        if (proof.length != ((Number) index.get("size")).longValue()
+                || !UserAssetService.hash(proof).equals(index.get("sha256")))
+            throw new SecurityException("Native report evidence index integrity check failed");
+        try {
+            var reader = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+            var sources = reader.readTree(proof);
+            var admission = new NativeReportEvidenceAdmission(sources);
+            for (var source : sources) {
+                String path = source.path("path").asText();
+                String sha256 = source.path("sha256").asText();
+                if (delivery.inputs().stream().noneMatch(input -> sha256.equals(input.sha256())
+                        && (path.isEmpty() ? input.path().endsWith(".jsonl") : path.equals(input.path()))))
+                    throw new SecurityException("Native report evidence location differs from the frozen input");
+            }
+            var artifacts = delivery.delivery().artifacts();
+            for (int i = 0; i < artifacts.size(); i++) {
+                var artifact = artifacts.get(i);
+                if (!Set.of("REPORT", "RESULT").contains(artifact.type())) continue;
+                byte[] body = evidence.assets.readTask(run.c.scope(), run.c.taskId(), delivery.assetIds().get(i));
+                String rejection = "REPORT".equals(artifact.type())
+                    ? admission.checkReport(new String(body, StandardCharsets.UTF_8))
+                    : admission.checkResult(reader.readTree(body));
+                if (rejection != null) return artifact.path() + " - " + rejection;
+            }
+            return null;
+        } catch (java.io.IOException invalid) {
+            throw new IllegalStateException("Cannot read verified Native report evidence", invalid);
+        }
+    }
+
+    private String validateVisualReport(Run r,JsonNode preview){
+        var artifacts=preview.path("artifacts");
+        var presentation=r.c.runtimeContext().get("reportPresentation");
+        // Older running contracts keep their original accepted formats.
+        if(!(presentation instanceof Map<?,?> options)||!options.containsKey("chartOutputMode"))
+            return NativeVisualReport.hasSupportedDelivery(artifacts)?null:"Deliver the REPORT declared by the frozen task.";
+        var mode=com.chatchat.common.runtime.coding.ReportPresentation.outputMode(r.c.runtimeContext());
+        String extension=mode==com.chatchat.common.runtime.coding.ReportPresentation.OutputMode.MARKDOWN_PNG?".md":".html";
+        var reports=new ArrayList<JsonNode>();
+        artifacts.forEach(file->{if("REPORT".equals(file.path("type").asText()))reports.add(file);});
+        if(reports.size()!=1||!reports.get(0).path("path").asText().toLowerCase(Locale.ROOT).endsWith(extension))
+            return "Deliver exactly one "+extension+" REPORT for the selected report output mode.";
+        boolean markdown=mode==com.chatchat.common.runtime.coding.ReportPresentation.OutputMode.MARKDOWN_PNG;
+        if(mode==com.chatchat.common.runtime.coding.ReportPresentation.OutputMode.HTML_JS)return null;
+        var entry=reports.get(0);
+        String path=entry.path("path").asText();
+        if(markdown && entry.path("size").asLong()>NativeMarkdownReport.MAX_REPORT_BYTES)
+            return "Markdown REPORT exceeds the preview limit.";
+        var binding=state(r,BINDING);
+        String grant=binding.path("grant").asText(), session=binding.path("sessionId").asText();
+        var node=client(r);
+        try {
+            var charts=new LinkedHashMap<String,JsonNode>();
+            for(var artifact:artifacts)if("CHART".equals(artifact.path("type").asText()))
+                charts.put(artifact.path("path").asText(),artifact);
+            if(markdown){
+                var bytes=node.previewContent(grant,session,preview,path);
+                for(String reference:NativeMarkdownReport.references(bytes)){
+                    String target=NativeMarkdownReport.resolveImage(path,reference);
+                    if(!charts.containsKey(target))
+                        return "Include the referenced PNG as CHART in the report delivery, or remove an unavailable optional figure: "+reference;
+                }
+            }
+            if(charts.size()>64)return "The static report exceeds the 64-image limit.";
+            for(var chart:charts.entrySet()){
+                if(!chart.getKey().toLowerCase(Locale.ROOT).endsWith(".png")
+                        ||chart.getValue().path("size").asLong()>NativeMarkdownReport.MAX_IMAGE_BYTES)
+                    return "Deliver a bounded PNG for this chart: "+chart.getKey();
+                maintainLease(r);
+                NativeMarkdownReport.validateImage(node.previewContent(grant,session,preview,chart.getKey()));
+            }
+            save(r,"native-s3:report-validation",Map.of("pngCount",charts.size(),"status","PASSED"));
+        }catch(IllegalArgumentException rejected){
+            return rejected.getMessage();
+        }
+        return null;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -1678,8 +1767,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 item, List.of(r.c.inputSnapshotRef(), result)));
         }
         String bundle=evidence.bundle(r.c,bundleRefs);
-        var prior=outcome(r);var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);var proposed=new CodingTaskOutcome(prior.schemaVersion(),prior.taskId(),prior.scope(),prior.contractSha256(),Status.COMPLETED,prior.revision()+1,prior.lastEventSequence()+1,prior.createdAt(),at,prior.startedAt(),at,false,null,
-            "Native delivery completed; Silo versions and SHA-256 verified",List.of("Delivery/structural acceptance only; business meaning is not evaluated by Runtime"),prior.inputSnapshotRef(),code,stopRef,result,validation,bundle,ValidationStatus.INCONCLUSIVE,
+        boolean partial=com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())
+            &&NativeMarkdownReport.isPartial(report);
+        var prior=outcome(r);var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);var proposed=new CodingTaskOutcome(prior.schemaVersion(),prior.taskId(),prior.scope(),prior.contractSha256(),partial?Status.PARTIAL:Status.COMPLETED,prior.revision()+1,prior.lastEventSequence()+1,prior.createdAt(),at,prior.startedAt(),at,false,partial?CodingErrorCode.OUTPUT_CONTRACT_VIOLATION:null,
+            partial?"Native report archived with missing required figures":"Native delivery completed; Silo versions and SHA-256 verified",List.of("Delivery/structural acceptance only; business meaning is not evaluated by Runtime"),prior.inputSnapshotRef(),code,stopRef,result,validation,bundle,ValidationStatus.INCONCLUSIVE,
             new Reproducibility(ReproducibilityLevel.CONDITIONAL,List.of("Model generation is not deterministic"),List.of(r.c.environmentRef())),prior.usage(),new ExecutionControl(null,null,true,false),prior.parentTaskId(),prior.supersedesTaskId(),Map.of());
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposed);
     }

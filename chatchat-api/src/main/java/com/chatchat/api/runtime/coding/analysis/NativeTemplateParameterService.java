@@ -224,7 +224,10 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                         instruction = templateCatalog
                             ? "Read input/data/" + (files.size() + 1) + "/SKILL.md and input/data/" + files.size()
                                 + "/" + inputName + ". Follow the skill and deliver only its RESULT."
-                                + (openCode ? " Read the listed Catalog pages directly with read. After saving the JSON, finish the turn for platform validation." : "")
+                                + (openCode ? " Read the Catalog pages directly. Only copy templateId values from pages"
+                                    + " with catalogType=template. Workflow entries are already configured and never selectable."
+                                    + " Omit a capability when no authorized template matches."
+                                    + " After saving the JSON, finish the turn for platform validation." : "")
                             : "Read the supplied SKILL.md and " + inputName
                                 + ". Follow the skill and deliver only its RESULT.";
                     }

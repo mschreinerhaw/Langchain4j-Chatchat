@@ -15,6 +15,7 @@ const headers = token => token ? { Authorization: "Bearer " + token } : {};
 
 async function call(path, method = "GET", data, token) {
   const response = await api.fetch(platform + "/api/v1" + path, { method, data, headers: headers(token) });
+  assert.match(response.headers()["content-type"] || "", /application\/json/, method + " " + path + " HTTP " + response.status());
   const body = await response.json();
   return { status: response.status(), code: body.code, data: body.data, message: body.message };
 }
@@ -65,6 +66,9 @@ assert.ok(conversation.id);
 assert.equal((await call("/conversations/" + conversation.id, "GET", undefined, b.token)).status, 403);
 assert.equal((await call("/workspaces/permissions/manifest", "GET", undefined, a.token)).status, 403);
 assert.equal((await call("/enterprise/users", "GET", undefined, a.token)).status, 403);
+assert.equal((await call("/interactions/chat", "POST", {
+  conversationId: conversation.id, mode: "tool_direct", toolName: "fixture-denied", query: "fixture",
+}, a.token)).code, 403);
 if (process.env.OPEN_PAGE_TEST_ASSETS === "1") {
   const bytes = Buffer.from("sample,value\none,1\n");
   const created = await api.post(platform + "/api/v1/interactions/user-assets", {
@@ -173,10 +177,34 @@ try {
   await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
 }
 
+if (process.env.OPEN_PAGE_REAL_MODEL) {
+  const session = await issue();
+  const modelName = process.env.OPEN_PAGE_REAL_MODEL;
+  const reply = await call("/interactions/chat", "POST", {
+    mode: "llm_chat", modelName, query: "Reply with exactly OPEN_PAGE_OK and nothing else.",
+  }, session.token);
+  assert.equal(reply.code, 200, "Real model response status " + reply.status);
+  const chat = reply.data;
+  assert.match(chat.answer, /OPEN_PAGE_OK/);
+  const stream = await api.post(platform + "/api/v1/interactions/chat/stream", {
+    timeout: 45_000,
+    headers: headers(session.token),
+    data: { conversationId: chat.conversationId, modelName, mode: "llm_chat", query: "Reply with exactly STREAM_OK.", stream: true },
+  });
+  assert.ok(stream.ok());
+  assert.match(stream.headers()["content-type"], /text\/event-stream/);
+  const events = await stream.text();
+  assert.match(events, /event:\s*delta/);
+  assert.match(events, /event:\s*done/);
+  assert.doesNotMatch(events, /event:\s*error/);
+  console.log("Real model conversation and streaming verified under the open-page access token");
+}
+
+const beforeReset = await issue();
 const reset = await ok("/enterprise/open-pages/" + code + "/reset-secret", "POST", {
   revision: managed.application.revision,
 }, admin.token);
-assert.equal((await call("/open-pages/session", "GET", undefined, renewal.token)).status, 401);
+assert.equal((await call("/open-pages/session", "GET", undefined, beforeReset.token)).status, 401);
 assert.equal((await call("/open-pages/token", "POST", { appId, appSecret: secret })).status, 401);
 secret = reset.appSecret;
 const last = await issue();

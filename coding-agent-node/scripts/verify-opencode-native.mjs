@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { OpenCodeSessionApi } from '../src/opencode-session-api.js';
 import { startOpenCodeNative } from '../src/opencode-native-process.js';
-import { openCodeSessionScope } from '../../cline-agent-server/src/opencode-events.mjs';
+import { openCodeSessionScope, restoreOpenCodeSessionScope } from '../../cline-agent-server/src/opencode-events.mjs';
 
 const executable = process.argv[2];
 if (!executable) throw new Error('Pass the path to the OpenCode v2.4.5 executable');
@@ -15,6 +15,8 @@ const workspace = join(root, 'workspace');
 const skillName = 'python-data-analysis';
 const sessionId = 'ses_' + randomBytes(16).toString('hex');
 const messageId = 'msg_' + randomBytes(16).toString('hex');
+let persistedChild;
+let unrelatedSession;
 
 async function withServer(test) {
   const signal = AbortSignal.timeout(12000);
@@ -41,6 +43,8 @@ try {
     const unrelated = (await api.create({ title: 'Unrelated protocol test' }, signal)).data;
     const child = (await api.create({ parentID: sessionId, title: 'Child protocol test' }, signal)).data;
     assert.equal(child.parentID, sessionId);
+    persistedChild = child.id;
+    unrelatedSession = unrelated.id;
     const observedSessions = new Map();
     while (observedSessions.size < 2) {
       const {value: event, done} = await events.next();
@@ -84,6 +88,9 @@ try {
   });
   await withServer(async (api, signal) => {
     assert.equal((await api.status(sessionId, signal)).data.id, sessionId);
+    const recovered = await restoreOpenCodeSessionScope(api, sessionId, signal);
+    assert.equal(recovered({ type: 'session.text.delta', data: { sessionID: persistedChild } }), true);
+    assert.equal(recovered({ type: 'session.text.delta', data: { sessionID: unrelatedSession } }), false);
   });
   process.stdout.write('OpenCode native Session, scoped SSE, direct Shell, Skill activation, idempotence, transcript pagination and restart persistence passed.\n');
 } finally {

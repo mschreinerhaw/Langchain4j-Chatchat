@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startOpenCodeNative } from '../../coding-agent-node/src/opencode-native-process.js';
 import { OpenCodeSessionApi, OPENCODE_VERSION } from '../../coding-agent-node/src/opencode-session-api.js';
-import { openCodeSessionScope } from './opencode-events.mjs';
+import { openCodeSessionScope, restoreOpenCodeSessionScope } from './opencode-events.mjs';
 import { openCodeLocalCredential } from './opencode-local-auth.mjs';
 
 const python = fileURLToPath(new URL('./opencode-python.mjs', import.meta.url));
@@ -96,13 +96,15 @@ export async function openCodeWorker(config, session) {
       await api.cancel(id, signal);
       await api.wait(id, signal);
     }
+    const inScope = session.resumeNativeTaskId
+      ? await restoreOpenCodeSessionScope(api, id, signal)
+      : openCodeSessionScope(id);
     return { id, version: OPENCODE_VERSION, close,
       async turn(messageId, text, emit) {
         const promptId = 'msg_' + createHash('sha256').update(id + '\0' + messageId).digest('hex').slice(0, 32);
         const observer = new AbortController();
         const signal = AbortSignal.any([lifecycle.signal, observer.signal]);
         const stream = await api.subscribe(signal);
-        const inScope = openCodeSessionScope(id);
         const answerParts = [];
         let answerLength = 0;
         const events = (async () => {

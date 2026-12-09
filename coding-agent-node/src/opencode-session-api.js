@@ -32,6 +32,14 @@ export class OpenCodeSessionApi {
 
   create(body, signal) { return this.call('/api/session', { method: 'POST', body, signal }); }
   status(id, signal) { return this.call(this.sessionPath(id), { signal }); }
+  async children(id, limit, signal) {
+    this.sessionPath(id);
+    const query = new URLSearchParams({ parentID: id, limit: String(limit) });
+    const { data } = await this.call('/api/session?' + query, { signal });
+    if (!Array.isArray(data) || data.length > limit || data.some(child => child?.parentID !== id))
+      throw new Error('Invalid OpenCode child Session page');
+    return data;
+  }
   async *history(id, signal, { type, limit = 100 } = {}) {
     const path = this.sessionPath(id) + '/message';
     const params = new URLSearchParams({ order: 'desc', limit: String(limit) });

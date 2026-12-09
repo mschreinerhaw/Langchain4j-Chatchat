@@ -2,6 +2,7 @@ const sessionId = /^ses_[A-Za-z0-9_-]{1,128}$/;
 const messageId = /^msg_[A-Za-z0-9_-]{1,128}$/;
 const previewLimit = 8192;
 const intervalMs = 750;
+const maxSessions = 256;
 
 // Native text deltas are volatile; the text end is authoritative on replay.
 export function openCodeTextEvents(emit) {
@@ -29,12 +30,28 @@ export function openCodeTextEvents(emit) {
   };
 }
 
-export function openCodeSessionScope(root) {
-  const sessions = new Set([root]);
+export function openCodeSessionScope(root, descendants = []) {
+  const sessions = new Set([root, ...descendants]);
   return ({ type, data }) => {
     if (!sessionId.test(data?.sessionID ?? '')) return false;
     if (!sessions.has(data.sessionID) && ['session.created', 'session.forked'].includes(type)
-        && sessions.has(data.parentID) && sessions.size < 256) sessions.add(data.sessionID);
+        && sessions.has(data.parentID) && sessions.size < maxSessions) sessions.add(data.sessionID);
     return sessions.has(data.sessionID);
   };
+}
+
+
+export async function restoreOpenCodeSessionScope(api, root, signal) {
+  const sessions = new Set([root]);
+  for (const parent of sessions) {
+    const remaining = maxSessions - sessions.size;
+    if (!remaining) break;
+    for (const child of await api.children(parent, remaining, signal)) {
+      if (!sessionId.test(child?.id ?? '') || child.parentID !== parent || sessions.has(child.id))
+        throw new Error('Invalid OpenCode Session ancestry');
+      sessions.add(child.id);
+    }
+  }
+  sessions.delete(root);
+  return openCodeSessionScope(root, sessions);
 }

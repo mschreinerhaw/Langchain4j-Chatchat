@@ -13,10 +13,10 @@ Java 负责授权和调度，生产 OpenCode Worker 通过受控模型代理连�
 | OC01 基础模型交互 | Session prompt、turn events | 部分接入。直接问答已有生产回执。OpenCode 只把文本结束事件投影到监控 | 分开验证直接问答与原生流式回合 |
 | OC02 文件操作 | read、edit、write、patch | 部分接入。Worker 权限映射包含 read 和 edit，输入快照有只读存储约束。历史已交付程序与产物 | 核对 write、patch 和目录遍历的实际权限动作与 Web 文件变更 |
 | OC03 代码检索 | glob、grep、read | 已配置。按平台授权启用 glob 和 grep | 用同一多文件项目复测定位、搜索结果及调用记录 |
-| OC04 终端 | shell、shell events、PTY | 现行 Worker 权限表未开放原生 shell。Python 由本地受控工具执行 | 评审受限 Shell 权限与远程执行、依赖网络和实时输出的边界 |
+| OC04 终端 | shell、shell events、PTY | Worker 未开放原生 Shell。用户命名空间方案在现有策略下实测失败。独立探针已确认原生 Shell 入口接受指定的可执行文件 | 验证独立命令执行环境、凭证隔离、依赖网络和实时输出 |
 | OC05 代码开发 | 编辑工具、shell、测试及修复由 Agent 循环执行 | 部分接入。有 Python 交付历史证据。通用应用构建及依赖安装未验收 | 在同一受限环境比较独立 Python 工程与 Web 工程 |
-| OC06 Agent | agent 配置、Session agent API | 部分接入。平台固定 runtime-analysis。原生协议探针已执行 Agent 切换 | 允许受治理的 Agent 配置选择，验证模型、工具和继承权限 |
-| OC07 Subagent | subagent tool、子 Session | 现行权限映射未启用。Worker 的事件订阅消费者只接受绑定 Session ID | 验证父子关系、子任务预算、取消与工作区写入边界后接入 |
+| OC06 Agent | agent 配置、Session agent API | 候选按签名任务类型选择受治理的 Agent 配置。原生协议已验证切换，浏览器已启动候选任务 | 用有效模型验证各配置的输出和继承权限 |
+| OC07 Subagent | subagent tool、子 Session | 候选支持观测已核验的后代 Session，并在原生服务重启后恢复归属。模型调度权限尚未启用 | 验证模型主动调度、子任务预算、取消和工作区写入边界 |
 | OC08 Skills | skill 发现及激活、原生 Skill 目录 | 部分接入。有原生发现、激活和 Worker 转发事件的证据 | 复测系统、用户、项目三层优先级及引用资源 |
 | OC09 Commands | Session command API、命令配置 | 平台没有对应入口 | 用受治理的原生命令运行并确认参数和会话归属 |
 | OC10 Plugins | 原生插件、事件和工具扩展 | 未验收第三方插件接入，平台 Worker 配置未提供托管的插件清单 | 建立来源校验、隔离执行和插件生命周期测试 |
@@ -96,3 +96,14 @@ OC01 和 OC22 增加了基于原生 `session.text.delta` 的限速文本预览�
 首个候选浏览器任务因配置仍指向已停用的旧 Broker 和恢复服务而未分配到 Worker。候选已改用本环境 Broker 和独立恢复服务，并保留候选配置与应用包备份。通过 Chromium 在工作台重新提交后，`native-595d26d2d1ff41830fc4747ff88c96fef75bba5ca356950b469871282794709e` 获得原生 Session `ses_e02a5678dc9bbf33250df96d45ecba95`。候选网关 12 次请求全部返回 HTTP 429，无确认 Token，无 Python 执行回执和归档，任务以 `FAILED` 结束。浏览器截图、工作台记录和相关标识位于 `/mnt/disk01/ros5/opencode-phase2-candidate/browser-20261209132006`。
 
 OC01、OC06、OC22 已取得候选浏览器经 Java、Broker 和 Executor 启动锁定版本 Worker 的回执。真实文本增量、重连回放与最终交付仍待有效模型流。OC04 和 OC07 的通用 Shell 安全执行与原生子任务调度未验收。OC12、OC14、OC15 的运行中断、审批和表单场景仍待验收。同条件四组对照尚未完成。生产阶段未切换。
+
+
+### 候选复测与 Shell 入口验证
+
+真实浏览器复测任务 `native-bdea6f6fc987bfa99021cca82b4cb5aa12d44e6b98f5c2594db4d35516a9090e` 获得原生 Session `ses_95e245568f547598a9c905b7ca6bb2f7`，供应商账本 12 项均为 HTTP 429。无确认 Token、Python 回执或归档。证据保存在 `/mnt/disk01/ros5/opencode-phase2-candidate/browser-20261209132515`。通用 Coding、附件和业务分析的真模型输出验收仍依赖候选网关恢复。
+
+候选 OpenCode 的归属过滤在 Worker 存活期保留，并在续问或恢复时重建。服务重启后，仅从原生 API 接收父 ID 已核验的后代 Session。锁定版本在无网络、只读容器中通过了同一 Session 重启、已知子 Session 保留和无关 Session 拒绝的协议测试。该证据覆盖 OC07 和 OC12 的归属恢复；真实模型主动调度及运行中恢复仍待验收。候选 Worker 镜像为 `sha256:9cb4d5449f7ef3c37aec7bc4c3bd61d0a9d21b17175dfd90413d9e6ffcccc4dc`，探针记录在候选目录 `scope-regression/protocol-evidence.txt`。
+
+候选 Docker 使用 cgroup v1、默认 seccomp 和 `no-new-privileges`。Worker 根文件系统只读、网络为 none，保留 Worker 控制所需的 SETUID、SETGID、CHOWN、KILL 和 DAC_OVERRIDE，OpenCode 以 UID/GID 10001 启动。工作区位于独立的容量受限 ext4。宿主机为 4.18，LSM 为 capability、yama、SELinux 和 BPF，用户命名空间方案在现行 Worker 策略下实测失败。
+
+在专用只读探针镜像中，锁定版原生 Shell API 确实调用了由 `SHELL` 指定的可执行文件，并把它输出的标记返回原生消息。探针输出位于候选目录 `scope-regression/shell-entry-evidence.txt`。这验证了保留原生 Shell 入口的接入点。独立执行面、凭证分离、取消收敛和依赖安装仍需验收。候选和生产 Agent 的 Shell 权限均未开启。 [锁定版 Shell 选择机制](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell/select.ts)

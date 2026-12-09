@@ -107,3 +107,5 @@ OC01、OC06、OC22 已取得候选浏览器经 Java、Broker 和 Executor 启动
 候选 Docker 使用 cgroup v1、默认 seccomp 和 `no-new-privileges`。Worker 根文件系统只读、网络为 none，保留 Worker 控制所需的 SETUID、SETGID、CHOWN、KILL 和 DAC_OVERRIDE，OpenCode 以 UID/GID 10001 启动。工作区位于独立的容量受限 ext4。宿主机为 4.18，LSM 为 capability、yama、SELinux 和 BPF，用户命名空间方案在现行 Worker 策略下实测失败。
 
 在专用只读探针镜像中，锁定版原生 Shell API 确实调用了由 `SHELL` 指定的可执行文件，并把它输出的标记返回原生消息。探针输出位于候选目录 `scope-regression/shell-entry-evidence.txt`。这验证了保留原生 Shell 入口的接入点。独立执行面、凭证分离、取消收敛和依赖安装仍需验收。候选和生产 Agent 的 Shell 权限均未开启。 [锁定版 Shell 选择机制](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/shell/select.ts)
+
+独立候选工作台提交的普通问答任务 `cf2359aa-ca15-4e63-9ffe-1d6eb20ef587` 在 Java 日志中以 `llm_chat` 启动。浏览器未提交 Coding Worker 任务。该问答在模型阶段以 `FAILED` 结束，未得到有效答案。截图及脱敏任务事件保存在候选目录 `chat-browser-20261209133304`。

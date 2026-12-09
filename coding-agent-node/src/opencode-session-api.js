@@ -32,7 +32,23 @@ export class OpenCodeSessionApi {
 
   create(body, signal) { return this.call('/api/session', { method: 'POST', body, signal }); }
   status(id, signal) { return this.call(this.sessionPath(id), { signal }); }
-  history(id, signal) { return this.call(this.sessionPath(id) + '/message', { signal }); }
+  async *history(id, signal, { type, limit = 100 } = {}) {
+    const path = this.sessionPath(id) + '/message';
+    const params = new URLSearchParams({ order: 'desc', limit: String(limit) });
+    if (type) params.set('type', type);
+    const cursors = new Set();
+    for (;;) {
+      const page = await this.call(path + '?' + params, { signal });
+      if (!Array.isArray(page?.data)) throw new Error('Invalid OpenCode transcript page');
+      yield* page.data;
+      const cursor = page.cursor?.next;
+      if (!cursor) return;
+      if (typeof cursor !== 'string' || cursors.has(cursor)) throw new Error('Invalid OpenCode transcript cursor');
+      cursors.add(cursor);
+      params.delete('order');
+      params.set('cursor', cursor);
+    }
+  }
   message(id, messageId, signal) {
     if (typeof messageId !== 'string' || !/^msg_[A-Za-z0-9_-]{1,128}$/.test(messageId))
       throw new TypeError('Invalid OpenCode message ID');

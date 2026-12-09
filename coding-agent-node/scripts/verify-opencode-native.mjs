@@ -49,13 +49,20 @@ try {
     for await (const event of events) {
       if (event.data?.sessionID === sessionId) break;
     }
-    await api.history(sessionId, signal);
+    for (const agent of ['plan', 'build', 'plan']) {
+      await api.call('/api/session/' + sessionId + '/agent', { method: 'POST', body: { agent }, signal });
+    }
+    const messages = [];
+    for await (const message of api.history(sessionId, signal, { type: 'agent-switched', limit: 1 })) {
+      messages.push(message.agent);
+    }
+    assert.deepEqual(messages.slice(0, 3), ['plan', 'build', 'plan']);
     assert.deepEqual(await api.cancel(sessionId, signal), { interrupted: false });
   });
   await withServer(async (api, signal) => {
     assert.equal((await api.status(sessionId, signal)).data.id, sessionId);
   });
-  process.stdout.write('OpenCode native Session, scoped SSE, platform Skill activation, idempotence and restart persistence passed.\n');
+  process.stdout.write('OpenCode native Session, scoped SSE, Skill activation, idempotence, transcript pagination and restart persistence passed.\n');
 } finally {
   await rm(root, { recursive: true, force: true });
 }

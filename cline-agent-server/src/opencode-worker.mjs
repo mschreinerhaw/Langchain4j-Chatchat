@@ -8,6 +8,21 @@ import { OpenCodeSessionApi, OPENCODE_VERSION } from '../../coding-agent-node/sr
 const python = fileURLToPath(new URL('./opencode-python.mjs', import.meta.url));
 const modelProvider = 'runtime';
 const agent = 'runtime-analysis';
+const answerLimit = 32768;
+
+export async function readOpenCodeTurnText(api, sessionId, promptId, signal) {
+  let text = '';
+  for await (const message of api.history(sessionId, signal)) {
+    if (message.type === 'user') {
+      if (message.id !== promptId) throw Error('OpenCode transcript contains a newer user message');
+      return text;
+    }
+    if (message.type !== 'assistant') continue;
+    const segment = message.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
+    if (segment) text = (text ? segment + '\n' + text : segment).slice(0, answerLimit);
+  }
+  throw Error('OpenCode turn is absent from native history');
+}
 
 export async function openCodeWorker(config, session) {
   if (process.platform !== 'linux' || process.getuid?.() !== 0 || config.coreUid !== 10001 ||
@@ -62,8 +77,10 @@ export async function openCodeWorker(config, session) {
     if (bound?.data?.id !== id || bound.data.model?.id !== model || bound.data.model?.providerID !== modelProvider)
       throw Error('OpenCode Session binding differs');
     if (session.resumeNativeTaskId && !session.userContinuation) {
-      const history = (await api.history(id, signal)).data;
-      if (!Array.isArray(history) || !history.some(message => message.type === 'user'))
+      const history = api.history(id, signal, { type: 'user', limit: 1 });
+      const latest = await history.next();
+      await history.return();
+      if (latest.done || latest.value?.type !== 'user')
         throw Error('OpenCode interrupted Session has no persistently bound prompt');
       await api.cancel(id, signal);
       await api.wait(id, signal);
@@ -81,8 +98,8 @@ export async function openCodeWorker(config, session) {
             if (event.data?.sessionID !== id) continue;
             // The native history can store completed text separately from the
             // message record. Capture only native text from this serialized turn.
-            if (event.type === 'session.text.ended' && typeof event.data.text === 'string' && answerLength < 32768) {
-              const part = event.data.text.slice(0, 32768 - answerLength);
+            if (event.type === 'session.text.ended' && typeof event.data.text === 'string' && answerLength < answerLimit) {
+              const part = event.data.text.slice(0, answerLimit - answerLength);
               if (part) {
                 answerParts.push(part);
                 answerLength += part.length + 1;
@@ -101,13 +118,8 @@ export async function openCodeWorker(config, session) {
           const info = (await api.status(id, signal)).data;
           if (delivered.data?.id !== promptId || delivered.data?.type !== 'user' || info?.outcome !== 'succeeded')
             throw Error('OpenCode did not complete the bound turn');
-          const history = (await api.history(id, signal)).data;
-          const current = history.findIndex(message => message.id === promptId);
-          if (current === -1) throw Error('OpenCode turn is absent from native history');
-          const historyText = history.slice(current + 1).filter(message => message.type === 'assistant')
-            .flatMap(message => message.content.filter(part => part.type === 'text').map(part => part.text))
-            .join('\n').slice(0, 32768);
-          return answerParts.length ? answerParts.join('\n') : historyText;
+          const historyText = await readOpenCodeTurnText(api, id, promptId, signal);
+          return historyText || answerParts.join('\n');
         } finally {
           observer.abort();
           await events.catch(() => {});

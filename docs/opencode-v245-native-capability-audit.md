@@ -1,0 +1,66 @@
+# OpenCode v2.4.5 原生能力审计
+
+本次审计以生产 API 提交 `c8152ee975b27f2eee6a8c4956b5881a0224e391` 和生产 Executor 配置中的 OpenCode Worker 为基线。Worker 镜像为 `sha256:e6391e6007a58fadb171e125a5976d5c6345a3108e2c9cb30b46a521a656ec3e`。在独立容器中运行该镜像的程序，版本回执为 `opencode v2.4.5`。上游标签对应提交 `891bb1ba27226896e237752663fa4d9e5067ed1d`。镜像标签记录 Linux x64 发布包 SHA-256 `51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff`，镜像构建时校验发布包。上游 SDK 包 `@opencode/sdk` 在该标签为 v2.4.5。Runtime OS 通过 Worker 内部的原生 Server HTTP API 通信，未引入该 SDK 作为依赖。本文以锁定标签为准。 [上游发布](https://github.com/anomalyco/opencode/releases/tag/v2.4.5) · [锁定版本 SDK](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/sdk/package.json)
+
+Java 负责授权和调度，生产 OpenCode Worker 通过受控模型代理连接供应商。OpenCode 保留自己的 Session、工具循环及模型上下文。普通问答的直接模型路径仍由 Java 路由。业务 MCP 继续由 Java 授权取数，再交付冻结数据。通用 MCP 是单独的接入缺口。
+
+## 能力矩阵
+
+状态反映平台当前接入情况。源码命中与原生 API 探针用于定位差异，完整接入需要对应 Web、运行结果和安全证据。权限表中的拒绝属于现行策略，单独记录审批状态。
+
+| 编号 | v2.4.5 原生入口 | Runtime OS 现状和证据 | 下一项验收或整改 |
+| --- | --- | --- | --- |
+| OC01 基础模型交互 | Session prompt、turn events | 部分接入。直接问答已有生产回执。OpenCode 只把文本结束事件投影到监控 | 分开验证直接问答与原生流式回合 |
+| OC02 文件操作 | read、edit、write、patch | 部分接入。Worker 权限映射包含 read 和 edit，输入快照有只读存储约束。历史已交付程序与产物 | 核对 write、patch 和目录遍历的实际权限动作与 Web 文件变更 |
+| OC03 代码检索 | glob、grep、read | 已配置。按平台授权启用 glob 和 grep | 用同一多文件项目复测定位、搜索结果及调用记录 |
+| OC04 终端 | shell、shell events、PTY | 现行 Worker 权限表未开放原生 shell。Python 由本地受控工具执行 | 评审受限 Shell 权限与远程执行、依赖网络和实时输出的边界 |
+| OC05 代码开发 | 编辑工具、shell、测试及修复由 Agent 循环执行 | 部分接入。有 Python 交付历史证据。通用应用构建及依赖安装未验收 | 在同一受限环境比较独立 Python 工程与 Web 工程 |
+| OC06 Agent | agent 配置、Session agent API | 部分接入。平台固定 runtime-analysis。原生协议探针已执行 Agent 切换 | 允许受治理的 Agent 配置选择，验证模型、工具和继承权限 |
+| OC07 Subagent | subagent tool、子 Session | 现行权限映射未启用。Worker 的事件订阅消费者只接受绑定 Session ID | 验证父子关系、子任务预算、取消与工作区写入边界后接入 |
+| OC08 Skills | skill 发现及激活、原生 Skill 目录 | 部分接入。有原生发现、激活和 Worker 转发事件的证据 | 复测系统、用户、项目三层优先级及引用资源 |
+| OC09 Commands | Session command API、命令配置 | 平台没有对应入口 | 用受治理的原生命令运行并确认参数和会话归属 |
+| OC10 Plugins | 原生插件、事件和工具扩展 | 未验收第三方插件接入，平台 Worker 配置未提供托管的插件清单 | 建立来源校验、隔离执行和插件生命周期测试 |
+| OC11 MCP | MCP Server 配置、工具注册 | 部分接入。已有受控本地 Python MCP；业务 MCP 走 Java；通用授权 MCP 缺少平台配置链路 | 验证单独的通用服务授权，网络范围和业务数据边界分别测 |
+| OC12 Session | create、message、prompt、interrupt、fork | 部分接入。探针验证同 ID 重启、原生游标跨页。本次修复回合结果读取。原生分支没有 Web 接入 | 回归跨 Worker 执行中断、旧 Worker 停止确认和原生分支 |
+| OC13 上下文 | compaction、原生上下文 | 原生循环保留。平台配置模型上下文和输出上限，压缩、恢复和指标缺少证据 | 对照长会话压缩前后上下文及实际供应商用量 |
+| OC14 权限 | 原生 permissions、审批 API | 部分接入。Worker 由拒绝默认规则和明确授权动作组成；未桥接原生审批 | 用户身份、Session、请求 ID 三重校验后投递审批并记录回执 |
+| OC15 用户交互 | question、form | 已有平台交互机制，OpenCode 原生表单尚未桥接 | 用一次真实原生提问和回复验证原 Session 继续执行 |
+| OC16 任务控制 | interrupt、wait、Session 持久化 | 部分接入。有取消和中断恢复历史证据。探针确认原生 idle 中断回执 | 同权限对照取消进程、超时以及交付的部分产物 |
+| OC17 模型 | provider、model、Session model API | 部分接入。配置为 Runtime 模型代理，校验模型 ID、上下文及输出预算 | 逐模型验证参数、缓存统计及供应商回执 |
+| OC18 多任务 | 多 Session、每 Session 生命周期 | 生产 OpenCode 有独立 Worker 受限存储。单 Worker 是既有部署安排 | 在开放并发前测试独立磁盘限额、并发释放及队列 |
+| OC19 Git | Shell、项目 VCS、worktree | 未验收平台 Git 工作流，通用 Shell 尚未开放 | 使用隔离的本地仓库验证状态、差异及分支操作 |
+| OC20 撤销恢复 | 原生 revert、snapshot | 未接入平台 Web 交互 | 核对回滚前后文件哈希、会话历史及归档版本 |
+| OC21 项目配置 | 原生配置、项目指令 | 部分接入。平台生成受保护配置，并分发原生 Skill 目录 | 验证项目配置的正常优先级和权限覆写拒绝 |
+| OC22 事件 | /api/event、文本、工具、压缩与表单事件 | 已订阅主 Session SSE，文本目前只投影结束事件 | 支持可见文本增量，按事件类型区分实时与可回放证据 |
+| OC23 附件 | Prompt 文件及相关输入、附件协议 | 部分接入。平台通过授权工作区交付文件；Worker prompt 提交 text | 对照文件和支持模型的原生图片附件，验证授权一致 |
+| OC24 语言工具 | 对应版本的语言服务及项目工具 | 待验证。当前平台未提供可确认的 LSP 配置和诊断证据 | 核对实际工具注册、语言依赖及诊断 |
+| OC25 其他扩展 | 原生 Server 外的桌面、TUI、实验功能 | 待逐项识别。桌面权限和表单的用户交互不能用 API 存在代替验收 | 分别标记客户端专属、实验性和稳定能力 |
+
+入口依据。 [Server API](https://opencode.ai/docs/build/api) · [Tools](https://opencode.ai/docs/tools/) · [Agents](https://opencode.ai/docs/agents/) · [配置](https://opencode.ai/docs/config/) · [权限](https://opencode.ai/docs/permissions/) · [锁定版本 Session API](https://github.com/anomalyco/opencode/tree/v2.4.5/packages/core/src/plugin/skill/opencode/api/session)
+
+## 已修复的集成缺陷
+
+原生消息 API 有分页，指定首屏排序后，后续请求使用不透明游标。Worker 此前只取第一页，按消息数组位置查找绑定请求。长回合或长历史下，绑定请求可能不在该页，Worker 会报任务消息缺失。Worker 也优先返回临时订阅收到的文本片段，订阅缺片时可能交付不完整。
+
+候选代码从最新记录倒序按游标读取，读到当前绑定的用户消息即停止，再按原顺序交付该回合的文本。遇到更新的用户回合会报错，避免错误关联。回合文本优先使用原生持久化内容。恢复时用原生类型过滤检查已持久化的用户消息。原生 Session 继续负责历史、工具回执和上下文。 [锁定版本消息分页契约](https://github.com/anomalyco/opencode/blob/v2.4.5/packages/core/src/plugin/skill/opencode/api/session/message.md)
+
+## 测试证据与发布门禁
+
+| 分组 | 本轮证据 | 可得结论 |
+| --- | --- | --- |
+| A 原生 CLI | 以生产 Worker 原镜像运行 `opencode --version` | 版本身份已验证。模型驱动 CLI 场景待测 |
+| B 原生 Server | 同一 Worker 镜像派生只读、无网络测试容器，实际执行原生 Session、幂等提交、Skill 激活、Agent 切换、每页一条的消息翻页和 Server 重启 | 原生协议检查通过。测试未调用模型 |
+| C 平台 Worker | 46 项 Linux 回归无跳过，覆盖跨页取回绑定回合、文本顺序、权限边界、Skill 分发及恢复控制 | 候选 Worker 定向回归通过 |
+| D Web 普通问答 | 生产基线任务 `f0dadee1-ce6c-4623-a17f-12d6e9525818`，模型 `qwen3.8-omni-flash`，模型网关请求 1 次、220 Token、首 Token 714 ms | 验证普通问答及监控入口。该任务走直接模型路径 |
+| D Web OpenCode | 18100 真实任务 `native-20d2e2e79b0245e5082c7a8d54deb031914b1b823bd392005dea74442f2a45a6`，Session `ses_2a4ea02d42dc9d9b2cf1f97fe3d36566` | 同一模型真实调用 8 次、32,683 Token，Python 执行 1 次。Python、JSON、PNG 下载 SHA-256 与归档一致，样例总和独立核验通过 |
+| D Web OpenCode 续问 | 18100 候选 Worker 续问 `native-aaf0ba6e99d3db986b976aedd5b8df50d66908bb618d1f226ad6ccd09a419a7e` | 新 Worker `e58098c2-ccb7-46ad-a43f-7d3c19a7b530` 从同一原生 Session 接续，执行代次变更。模型调用 5 次、40,602 Token，Python 复核脚本 `recheck.py` 退出码为 0，Markdown 报告已下载并核对 SHA-256 |
+
+复测命令 `node --test cline-agent-server/test/opencode-transcript.test.mjs coding-agent-node/test/engine-adapter.test.js`。原生 Linux 检查使用 `node coding-agent-node/scripts/verify-opencode-native.mjs /opt/runtime-os/opencode/opencode`。检查程序要求固定版本的原生二进制。服务器证据位于 `/mnt/disk01/ros-opencode-v245-audit-20261209`。
+
+T01 已有直接问答基线。T03 已验证单个 Python 程序的生产执行和交付。该任务未选择附件，也未读取业务数据。登记了一个 48 字节的授权范围文件 `authorized-input-scope.json`。T08 和 T09 有原生协议证据。完成态跨 Worker 续问已在生产复验。T16 的运行中断恢复、T23 对既有源文件的修改与文件哈希校验，以及其余场景的四组同条件对照尚未完成。首次执行与续问的任务内容和历史不同，两轮 Token 总数只是观测值。平台附加开销与原生差值尚无对照数据。
+
+发布时固定上游版本、Worker 镜像、模型、授权、预算及初始工作区。相同任务在原生 CLI、Server 和 Runtime OS 执行，记录供应商回执，使用真实 Web 验证用户交互。高随机性任务各执行三轮。按通过的适用稳定能力数除以适用稳定能力总数统计覆盖率。待验证项留在总数内。分别记录四项指标，包括原生能力覆盖率、同条件原生到平台的已证实退化、平台附加模型调用与耗时、安全与权限回归。Cline 可用相同证据结构，对照其自身稳定版本。
+
+按本轮确认，真实 Web 测试使用 18100。会话分页修复使用生产原 Worker 镜像构建，仅替换平台的两个适配器脚本，候选镜像为 `sha256:82a4d38b7334868da5248fd2fb3f687d29360edc4483937638208107bf7c7abf`。切换前确认没有存活的 OpenCode Worker。仅切换 OpenCode 镜像引用并重启对应 Executor，健康检查确认资源限制仍有效。全能力发布继续以逐项对照及安全验收为门槛。
+
+旧镜像仍保留，回滚使用服务器审核目录中的 `rollout-transcript.py rollback`，恢复原 Executor 配置和受限 Worker 镜像。备份包含受保护引用，存放在服务器私有目录。

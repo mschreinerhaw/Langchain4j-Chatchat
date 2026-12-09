@@ -84,7 +84,7 @@ test('OpenCode planner exposes signed local file tools and excludes command and 
  assert.deepEqual(request.tools.map(tool=>tool.function.name),['read','glob','grep','edit','write','apply_patch']);
 });
 
-for(const type of ['asset-search.v1','catalog-selection.v1','parameter-binding.v1']){
+for(const type of ['asset-search.v1','asset-selection.v1','catalog-selection.v1','parameter-binding.v1']){
  test('OpenCode '+type+' proposals expose only signed local file tools',()=>{
  const contract={nativeTaskKind:'GENERIC',nodeArtifactContract:type,engineType:'OPENCODE',
   toolPermissions:['read_files','editor']};

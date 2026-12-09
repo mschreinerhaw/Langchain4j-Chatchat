@@ -36,7 +36,7 @@ export function nativeWorkerAnalysisProfile(contract){
 export const isInterpretationPlanning=c=>c.nativeTaskKind==='INTERPRETATION_PLANNING';
 export const validatesOpenCodeArtifact=c=>c.engineType==='OPENCODE'
  &&(isInterpretationPlanning(c)&&['interpretation.v1','interpretation.v2'].includes(c.nodeArtifactContract)
-    ||c.nativeTaskKind==='GENERIC'&&['asset-search.v1','catalog-selection.v1','parameter-binding.v1'].includes(c.nodeArtifactContract));
+    ||c.nativeTaskKind==='GENERIC'&&['asset-search.v1','asset-selection.v1','catalog-selection.v1','parameter-binding.v1'].includes(c.nodeArtifactContract));
 
 const PLAN_SUBMIT_DESCRIPTION='Call this after saving output/interpretation_plan.json to submit it for Runtime validation. '
  +'The host already created the delivery manifest; leave it alone. Use the successful write receipt as verification. '

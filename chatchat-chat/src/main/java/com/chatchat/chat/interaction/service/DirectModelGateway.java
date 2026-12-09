@@ -46,6 +46,10 @@ public final class DirectModelGateway {
             Ask Runtime to route this turn only if the user needs to inspect supplied files, access actual business
             data, run a program, modify an engineering workspace or deliver a file. A request to explain a concept,
             answer from text/history, or show example code inline should be answered normally without this function.
+            Use MCP_ANALYSIS to inspect the actual state of an external system or analyze its real records,
+            even if code is then needed to process them. The Coding workspace cannot access external systems.
+            Use CODING for standalone execution or code delivery that can finish with the supplied inputs
+            and no external data. Use FILE_ANALYSIS for analysis limited to supplied files.
             Attached files and tools used on previous turns are not evidence that the current question requires them.
             """,
         "parameters", Map.of("type", "object", "additionalProperties", false,

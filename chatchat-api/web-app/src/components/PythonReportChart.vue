@@ -20,7 +20,10 @@
       </button>
       <a :href="imageUrl" :download="chart.artifact.fileName">下载图片</a>
       <dialog ref="imageDialog" aria-label="图表预览">
-        <form method="dialog"><button type="submit">关闭预览</button></form>
+        <form method="dialog">
+          <button type="button" @click="fullScreen">全屏</button>
+          <button type="submit">关闭预览</button>
+        </form>
         <img :src="imageUrl" :alt="chartDisplayTitle(chart.title)" />
       </dialog>
     </div>

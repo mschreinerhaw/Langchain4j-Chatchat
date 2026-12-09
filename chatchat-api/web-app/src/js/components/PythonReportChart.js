@@ -101,6 +101,12 @@ export default defineComponent({
         }
       }
     }
+    function fullScreen() {
+      const image = imageDialog.value?.querySelector("img");
+      void image?.requestFullscreen?.().catch(() => {
+        // The modal remains available if fullscreen is blocked by the browser.
+      });
+    }
     function sendFigure() {
       if (!figure) return;
       if(frame.value)delete frame.value.dataset.pdfImage;
@@ -208,6 +214,7 @@ export default defineComponent({
       frame,
       imageUrl,
       imageDialog,
+      fullScreen,
       frameDocument,
       loading,
       error,

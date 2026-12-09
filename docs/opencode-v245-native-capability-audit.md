@@ -128,3 +128,5 @@ OC01、OC06、OC22 已取得候选浏览器经 Java、Broker 和 Executor 启动
 18100 普通知识问答任务 `c855b1b1-351a-42a0-916a-08d7207b4f40` 成功。浏览器呈现答案，账本记录 `ANSWER_DELTA`，前端未提交 Coding Worker 任务。该结果覆盖直接模型问答的增量输出。候选 OpenCode 原生文本增量和断线重连仍待候选浏览器验收。
 
 18100 取消场景任务 `native-34df35f44b9fb8fedc816e250a5f29e0a69ec08ef3b5ec51afcac1677612be5a` 未进入预期的受控 Python 等待窗口，浏览器脚本没有发出取消请求。实际终态为 `COMPLETED/ARCHIVED`，该次不计为取消或部分归档通过。
+
+复测任务 `native-9ef0171d1a9519e8b5f44400f1b1f94fcd35862f205214312cd904b9cf6cf9c3` 在 18100 取得原生 Session 后取消，正式终态为 `CANCELLED`。Broker 确认 Worker `0214ed03-7584-42d6-bdc0-1fe55247e0f9` 已停止，停止证明记录 `running=false`、`allocationFenced=true`。取消发生于首个模型请求之前，无业务产物，部分归档仍待带产物的取消场景。

@@ -126,3 +126,5 @@ OC01、OC06、OC22 已取得候选浏览器经 Java、Broker 和 Executor 启动
 18100 浏览器上传并选择合成 JSON 附件后，新任务 `native-4e72501c17d5c95f9187541e3cc1925c046ff915df7be99bf905081015ff0ced` 完成并归档。授权交付副本与个人上传文件 SHA-256 一致。源码、JSON、PNG 下载哈希核对通过，Python 执行一次，8 次模型请求共 40,634 Token。独立确认记录的合计及重算结果均为 10。
 
 18100 普通知识问答任务 `c855b1b1-351a-42a0-916a-08d7207b4f40` 成功。浏览器呈现答案，账本记录 `ANSWER_DELTA`，前端未提交 Coding Worker 任务。该结果覆盖直接模型问答的增量输出。候选 OpenCode 原生文本增量和断线重连仍待候选浏览器验收。
+
+18100 取消场景任务 `native-34df35f44b9fb8fedc816e250a5f29e0a69ec08ef3b5ec51afcac1677612be5a` 未进入预期的受控 Python 等待窗口，浏览器脚本没有发出取消请求。实际终态为 `COMPLETED/ARCHIVED`，该次不计为取消或部分归档通过。

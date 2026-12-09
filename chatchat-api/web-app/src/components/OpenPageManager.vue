@@ -113,7 +113,7 @@
                 <span>本地租户</span>
                 <select v-model="draft.tenantId" :disabled="tenantLoading" required @change="selectTenant">
                   <option value="" disabled>选择租户</option>
-                  <option v-for="tenant in tenants" :key="tenant.id" :value="tenant.id">{{ tenant.name }}</option>
+                  <option v-for="tenant in tenants" :key="tenant.id" :value="tenant.id">{{ tenant.tenantName || tenant.id }}</option>
                 </select>
               </label>
               <label class="auth-field">
@@ -126,13 +126,13 @@
             </div>
             <div class="open-page-authorization-groups">
               <fieldset class="open-page-fieldset">
-                <legend>关联角色</legend>
+                <legend>关联角色组</legend>
                 <div v-if="roles.length" class="open-page-choices">
                   <label v-for="role in roles" :key="role.id" class="open-page-choice">
                     <input v-model="draft.roleIds" type="checkbox" :value="role.id" /><span>{{ role.roleName }}</span>
                   </label>
                 </div>
-                <p v-else class="open-page-field-empty">{{ draft.userId ? '当前用户暂无可选角色。' : '选择本地用户后显示其角色。' }}</p>
+                <p v-else class="open-page-field-empty">{{ draft.userId ? '当前用户暂无可选角色组。' : '选择本地用户后显示其角色组。' }}</p>
               </fieldset>
               <fieldset class="open-page-fieldset">
                 <legend>授权范围</legend>

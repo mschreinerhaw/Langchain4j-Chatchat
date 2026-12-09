@@ -47,8 +47,8 @@ export default {
     const portalInput = ref(null);
     const copyFields = { secret: secretInput, appId: appIdInput, token: tokenInput, portal: portalInput };
     const user = computed(() => users.value.find(item => item.id === draft.value?.userId));
-    const roles = computed(() => tenantRoles.value.filter(role => user.value?.roleIds.includes(role.id)));
-    const permissions = computed(() => allowed.value.filter(permission => user.value?.permissionCodes.includes(permission)));
+    const roles = computed(() => tenantRoles.value.filter(role => user.value?.roleIds?.includes(role.id)));
+    const permissions = computed(() => allowed.value.filter(permission => user.value?.permissionCodes?.includes(permission)));
     const platform = window.location.origin;
     const tokenExample = computed(() => [
       "POST " + platform + "/api/v1/open-pages/token",
@@ -117,7 +117,8 @@ export default {
         copyNotice.value = "";
         code.value = application?.code || "";
         draft.value = application ? editSettings(application.settings) : {
-          name: "", workspace: "zhice", page: "chat", tenantId: tenants.value[0]?.id || "", userId: "",
+          name: "", workspace: "zhice", page: "chat",
+          tenantId: (tenants.value.find(tenant => tenant.current) ?? tenants.value[0])?.id || "", userId: "",
           roleIds: [], permissionCodes: [], portalOrigin: "", ttlSeconds: 120, enabled: false,
           layout: { hideNavigation: true, hideSidebar: false, hideLogout: true },
         };

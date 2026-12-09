@@ -9,5 +9,5 @@ export function availableReasoning(efforts, remembered) {
   const options=reasoningOptions(efforts);
   if (!options.length) return '';
   if (remembered) return options.some(option=>option.value===remembered) ? remembered : 'off';
-  return efforts.includes('medium') ? 'medium' : options[0].value;
+  return efforts.includes('low') ? 'low' : options[0].value;
 }

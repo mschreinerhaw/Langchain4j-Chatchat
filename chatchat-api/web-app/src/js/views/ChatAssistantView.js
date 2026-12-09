@@ -928,6 +928,7 @@ function normalizeExecutionStep(step = {}, index = 0) {
   return {
     ...(Object.prototype.hasOwnProperty.call(step, 'businessProgress') ? { businessProgress: step.businessProgress } : {}),
     ...(step.stageReview ? { stageReview: step.stageReview } : {}),
+    ...(step.modelProgress ? { modelProgress: step.modelProgress } : {}),
     id: step.id || step.eventId || `step-${index}`,
     title: step.title || step.label || "\u6267\u884c\u6b65\u9aa4",
     detail: step.detail || step.description || step.message || "",
@@ -1168,6 +1169,14 @@ function agentEventToExecutionStep(event = {}) {
     phaseOrder: eventOrderValue(event),
     latencyMs: event.latencyMs
   };
+
+  if (type === 'MODEL_PROGRESS' && ['REQUEST_SENT', 'GENERATING', 'PUBLIC_SUMMARY', 'NATIVE_PREPARING',
+    'NATIVE_TOOL', 'NATIVE_WRITING', 'NATIVE_DELIVERY'].includes(payload.phase)) {
+    return {...base, title: '模型输出', status: 'active', modelProgress: {
+      phase: payload.phase,
+      text: payload.phase === 'PUBLIC_SUMMARY' && typeof payload.text === 'string' ? payload.text.slice(0, 8192) : ''
+    }};
+  }
 
   if (type === 'STAGE_OUTPUT' || type === 'STAGE_REVIEW') {
     return {...base, title: '', status: 'done', stageReview: {
@@ -2477,8 +2486,8 @@ export default {
         return { waitingConfirmation: true };
       }
 
-      if (eventStatus === "CANCELLED") {
-        const message = eventPayload.message || "Agent task cancelled";
+      if (terminalUiStatus(event) === "cancelled") {
+        const message = "当前任务已取消。";
         assistantMessage.content = message;
         await refreshSteps();
         assistantMessage.streaming = false;
@@ -4017,8 +4026,8 @@ export default {
         finalContent = "已完成执行计划，等待权限确认后继续。";
         assistantMessage.status = "waiting";
         finalStatus = "pending";
-      } else if (eventStatus === "CANCELLED") {
-        finalContent = response.message || "Agent task cancelled";
+      } else if (terminalUiStatus(event) === "cancelled") {
+        finalContent = "当前任务已取消。";
         assistantMessage.status = "cancelled";
         finalStatus = "cancelled";
       } else if (eventType === "ERROR" || eventStatus === "FAILED") {

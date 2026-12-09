@@ -517,17 +517,20 @@ export default {
           current: activity?.current ?? (current === REVIEW_STAGES.indexOf(card.stage) + 1)});
       }
       const running = this.isExecutionRunning(message);
+      const waitingForNextStage = running && stages.size === 1 && !this.messageHasRenderableContent(message);
       const ordered = [...stages.values()].sort((left, right) => left.order - right.order);
       const finishedAt = new Date(message.executionSnapshot?.finishedAt || message.finishedAt || 0).getTime();
       return ordered.map((stage, index) => {
         const activityRunning = running && stage.current && !stage.state && !stage.interactionOpen;
+        const understandingThinking = waitingForNextStage && stage.stage === 'UNDERSTAND'
+          && !stage.interactionOpen && (!stage.state || stage.state === 'APPROVED');
         const startedAt = stage.startedAt || new Date(stage.occurredAt || 0).getTime();
         const next = ordered[index + 1];
         const nextStartedAt = next?.startedAt || new Date(next?.occurredAt || 0).getTime();
         const stoppedAt = stage.reviewAt || stage.interactionOpenedAt || nextStartedAt
           || (!running && finishedAt) || stage.lastActivityAt;
         const end = activityRunning ? this.runtimeClock : stoppedAt;
-        return {...stage, activityRunning,
+        return {...stage, activityRunning, understandingThinking,
           elapsed: startedAt > 0 && (activityRunning || end > startedAt)
             ? this.stageElapsedLabel(Math.max(0, end - startedAt)) : ''};
       });
@@ -583,6 +586,28 @@ export default {
     },
     messageHasRenderableContent(message = {}) {
       return !!String(message.content || "").trim() || !!this.extractUiResponse(message)?.answer;
+    },
+    modelProgress(message) {
+      const events = (message.steps || []).map(step => step.modelProgress).filter(Boolean);
+      const lastRequest = events.findLastIndex(event => ['REQUEST_SENT', 'NATIVE_PREPARING'].includes(event.phase));
+      const current = events.slice(Math.max(0, lastRequest));
+      const phase = current.at(-1)?.phase;
+      const thinkingInStage = ['REQUEST_SENT', 'GENERATING', 'PUBLIC_SUMMARY'].includes(phase)
+        && this.conversationStages(message).some(stage => stage.understandingThinking);
+      return {
+        present: current.length > 0,
+        active: current.length > 0 && message.streaming && !message.content && !message.executionTerminal
+          && !thinkingInStage,
+        label: {
+          REQUEST_SENT: '等待模型开始输出…',
+          GENERATING: '模型正在生成答复…',
+          NATIVE_PREPARING: '正在准备执行环境…',
+          NATIVE_TOOL: '正在执行任务步骤…',
+          NATIVE_WRITING: '正在写入文件…',
+          NATIVE_DELIVERY: '正在校验并归档文件…'
+        }[phase] || '模型正在生成答复…',
+        summary: current.filter(event => event.phase === 'PUBLIC_SUMMARY').map(event => event.text).join('').slice(0, 8192)
+      };
     },
     hasDeliveryContent(message) {
       return this.messageHasRenderableContent(message) || this.messageUiArtifact(message) || this.messageVisualReport(message);

@@ -285,8 +285,19 @@
             /><small class="model-field-hint">默认 4096。<template v-if="form.codingEngine === 'CLINE'">可输入 -1 表示不限制。</template></small></label>
             <label v-if="form.type === 'chat'" class="feature-form-field"
               ><span>模型上下文窗口（Token）</span
-              ><input v-model.number="form.contextWindowTokens" type="number" min="1" step="1" placeholder="未配置"
+              ><input v-model.number="form.contextWindowTokens" type="number" min="2" step="1"
             /></label>
+            <label v-if="form.type === 'chat'" class="feature-form-field">
+              <span>上下文初始值档位</span>
+              <select v-model="tokenPreset" name="tokenPreset" @change="applyTokenPreset()">
+                <option v-for="level in reasoningLevels" :key="level.value" :value="level.value">{{ level.label }}</option>
+              </select>
+              <small class="model-field-hint">以低档为起点，可按服务端实际限制调整。</small>
+            </label>
+            <div v-if="form.type === 'chat'" class="feature-form-field">
+              <button type="button" class="feature-button" :disabled="saving" @click="applyTokenPreset(true)">同步 Token 初始值</button>
+              <small class="model-field-hint">同步两个 Token 字段，保存并发布后生效。</small>
+            </div>
             <label v-if="form.type === 'chat'" class="feature-form-field"
               ><span>最大重试次数</span
               ><input v-model.number="form.maxRetries" type="number" min="0"
@@ -328,7 +339,7 @@
               </label>
             </div>
           </template>
-          <p v-if="reasoningSupported" class="model-form-hint">发布后生效。默认选中档（medium），中档不可用时选择第一个可用档位。</p>
+          <p v-if="reasoningSupported" class="model-form-hint">发布后生效。默认选低档（low），低档不可用时选择第一个可用档位。</p>
           <p v-else class="model-form-hint">思考强度适用于 OpenAI 兼容协议的聊天模型。</p>
         </div>
         <div v-if="form.type === 'chat'" class="model-form-section">

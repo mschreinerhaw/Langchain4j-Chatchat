@@ -60,10 +60,14 @@
               <span v-if="stage.elapsed && !stage.latestActivity" class="chat-stage-elapsed" role="timer"
                 aria-label="步骤耗时">{{ stage.elapsed }}</span>
             </header>
+            <div v-if="stage.understandingThinking" class="chat-stage-thinking" role="status">
+              <span class="workbench-spinner" aria-hidden="true"></span>
+              模型正在思考…
+            </div>
             <details v-if="stage.latestActivity" class="chat-stage-activity-details">
               <summary :aria-label="`${stage.title}执行动态：${stage.latestActivity.title}`">
                 <span class="chat-stage-activity-icon" role="img" :aria-label="stage.activityRunning ? '进行中' : stage.latestActivity.statusLabel">
-                  <span v-if="stage.activityRunning" class="workbench-spinner" aria-hidden="true"></span>
+                  <span v-if="stage.activityRunning && !stage.understandingThinking" class="workbench-spinner" aria-hidden="true"></span>
                   <Check v-else-if="stage.latestActivity.state === 'done'" :size="14" :stroke-width="2.5" class="chat-stage-activity-check" aria-hidden="true" />
                   <span v-else class="chat-stage-activity-dot" aria-hidden="true"></span>
                 </span>
@@ -210,9 +214,8 @@
             <p v-else-if="stage.state === 'STOPPED'" class="chat-stage-choice-label">已选择否，可继续更正需求</p>
           </article>
         </section>
-        <template v-if="shouldShowSteps(message) || (!businessCanvas && message.role === 'assistant' && message.streaming)">
-          <component :is="stageActivityTargets.has(message.id) || stageReplayTargets.has(message.id) ? 'details' : 'div'" class="chat-stage-technical">
-            <summary v-if="stageActivityTargets.has(message.id) || stageReplayTargets.has(message.id)">技术详情</summary>
+        <template v-if="!modelProgress(message).present && !stageActivityTargets.has(message.id) && !stageReplayTargets.has(message.id)
+          && (shouldShowSteps(message) || (!businessCanvas && message.role === 'assistant' && message.streaming))">
           <section v-for="workbench in [executionWorkbench(message)]" :key="`workbench-${message.id}`"
             class="runtime-execution-panel task-workbench" :class="[workbench.status, {collapsed: !executionStepsExpanded(message)}]"
             aria-label="任务执行工作台">
@@ -238,7 +241,7 @@
               <div v-if="workbench.alerts.length || workbench.reason" class="workbench-alerts" role="alert">
                 <p v-if="workbench.reason">{{ workbench.reason }}</p><p v-for="alert in workbench.alerts" :key="alert">{{ alert }}</p>
               </div>
-              <section v-if="!stageActivityTargets.has(message.id)" class="workbench-activity" aria-label="实时执行动态">
+              <section class="workbench-activity" aria-label="实时执行动态">
                 <header><h4><span :class="workbenchIsRunning(workbench) ? 'workbench-spinner' : ['workbench-live-dot', workbench.status]" aria-hidden="true"></span>实时执行动态</h4><small>最新活动：{{ workbench.latestActivityLabel }}</small></header>
                 <p class="workbench-current"><strong>{{ workbench.status === 'unconfirmed' ? '最后已知活动：' : '' }}{{ workbench.currentActivity }}</strong><small>{{ workbench.transportLabel }} · {{ workbench.currentEvidenceLabel }}</small></p>
                 <div v-if="workbench.visibleActivities.length" v-follow-activity="activityRevision(workbench)"
@@ -269,7 +272,18 @@
               </details>
             </div>
           </section>
-          </component>
+        </template>
+        <template v-if="message.role === 'assistant'">
+          <div v-for="progress in [modelProgress(message)]" v-show="progress.active || progress.summary"
+            :key="`model-progress-${message.id}`" class="chat-model-progress">
+            <p v-if="progress.active" role="status"><span class="workbench-spinner" aria-hidden="true"></span>
+              {{ progress.label }}
+            </p>
+            <div v-if="progress.summary" class="chat-model-summary">
+              <span>思考摘要</span>
+              <p>{{ progress.summary }}</p>
+            </div>
+          </div>
         </template>
         <div v-if="hasDeliveryContent(message)" class="message-delivery-content">
         <EnterpriseUiArtifactRenderer

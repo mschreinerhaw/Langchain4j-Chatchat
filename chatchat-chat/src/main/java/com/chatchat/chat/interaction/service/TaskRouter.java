@@ -62,7 +62,8 @@ public final class TaskRouter {
     }
 
     public static boolean needsClassification(InteractionRequest request, InteractionContext context, SkillDefinition skill) {
-        return !availableAttachments(request, context).isEmpty() || skill != null;
+        return !availableAttachments(request, context).isEmpty() || skill != null
+            || Boolean.TRUE.equals(input(request).get("documentWorkflow"));
     }
 
     public static Route direct() {
@@ -74,6 +75,10 @@ public final class TaskRouter {
         boolean files = hasAttachments(request) || plan != null && plan.fileAnalysis() != null;
         return new Route(Type.MCP_ANALYSIS, files, true, true, reportRequested(request),
             plan == null ? "EXPLICIT_TOOL" : "ACCEPTED_PLAN", 0, 0);
+    }
+
+    static void reportRoute(InteractionRequest request, Route route) {
+        if (request.getRouteObserver() != null) request.getRouteObserver().accept(route);
     }
 
     public static boolean reportRequested(InteractionRequest request) {

@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 
 import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ;
 import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT;
+import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.STOP;
 
 @Service
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
@@ -53,11 +54,25 @@ public class IndependentNativeCoding implements IndependentCodingPort {
             ? skill.modelName() : request.getModelName();
         String instruction = request.getQuery() + "\nPerform requested coding work inside the authorized workspace. "
             + "Save a Markdown report of the result and its limitations. Include any source files you create in delivery.";
-        return identity.as(scope, Set.of(READ, SUBMIT), () -> {
+        var progress = InteractionExecution.modelProgress(request);
+        progress.accept(Map.of("phase", "NATIVE_PREPARING"));
+        return identity.as(scope, Set.of(READ, SUBMIT, STOP), () -> {
             var task = coding.submit(scope, "conversation-coding-v1", ids, instruction, model, List.of("REPORT"), Map.of());
+            var codingTask = Map.of("runId", run, "taskId", task.taskId());
+            progress.accept(Map.of("phase", "NATIVE_PREPARING", "codingRunId", run, "codingTaskId", task.taskId()));
+            var lastPhase = new java.util.concurrent.atomic.AtomicReference<String>();
             var result = coding.await(scope, task.taskId(), () -> {
                 InteractionExecution.checkCancellation(request);
                 return false;
+            }, event -> {
+                String phase = switch (Objects.toString(event.get("summary"), "")) {
+                    case "MODEL_REQUEST_STARTED" -> "GENERATING";
+                    case "TOOL_STARTED", "COMMAND_STARTED" -> "NATIVE_TOOL";
+                    case "FILE_CHANGED" -> "NATIVE_WRITING";
+                    case "ARTIFACT_UPLOADED", "ARTIFACT_SEALED" -> "NATIVE_DELIVERY";
+                    default -> null;
+                };
+                if (phase != null && !phase.equals(lastPhase.getAndSet(phase))) progress.accept(Map.of("phase", phase));
             });
             if (!"COMPLETED".equals(result.get("status")))
                 throw new IllegalStateException("代码任务未完成。请查看任务运行记录。");
@@ -66,6 +81,7 @@ public class IndependentNativeCoding implements IndependentCodingPort {
             if (answer.isBlank()) throw new IllegalStateException("代码任务未取得可显示的结果。请查看任务运行记录。");
             var metadata = new LinkedHashMap<String,Object>();
             metadata.put("codingTaskId", task.taskId());
+            metadata.put("codingTask", codingTask);
             metadata.put("executionEngine", coding.usesOpenCode(model) ? "OPENCODE" : "CLINE");
             if (result.get("artifacts") != null) metadata.put("codingArtifacts", result.get("artifacts"));
             return InteractionResponse.builder().answer(answer).metadata(metadata).toolTraces(List.of()).build();

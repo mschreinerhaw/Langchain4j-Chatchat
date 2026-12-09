@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 
 /** Model permissions remain on the normal Runtime path. Only a published mapping can add provider parameters. */
 @Service
-public class CodingReasoningPolicy {
+public class CodingReasoningPolicy implements com.chatchat.chat.interaction.service.DirectModelReasoningPort {
     private final CodingAnalysisProperties settings;
     private final ModelResourceRegistry models;
     private final ObjectProvider<NativeS3Settings> nativeSettings;
@@ -25,6 +25,23 @@ public class CodingReasoningPolicy {
         this.settings = settings;
         this.models = models;
         this.nativeSettings = nativeSettings;
+    }
+
+    @Override
+    public Map<String,Object> options(String model, String requested) {
+        var profile = profile(model);
+        var selected = freeze(requested, model, 0, 0);
+        var effort = selected.get("effective");
+        if (effort == null) {
+            return "qwen-thinking".equals(profile.parameter()) && CodingReasoning.OFF.equals(requested)
+                ? Map.of("enable_thinking", false) : Map.of();
+        }
+        return switch (java.util.Objects.toString(profile.parameter(), "standard")) {
+            case "qwen-thinking" -> Map.of("reasoning_effort", effort, "enable_thinking", !"none".equals(effort));
+            case "deepseek-thinking" -> Map.of("reasoning_effort", effort, "thinking", Map.of("type", "enabled"));
+            case "hunyuan-template" -> Map.of("chat_template_kwargs", Map.of("reasoning_effort", effort));
+            default -> Map.of("reasoning_effort", effort);
+        };
     }
 
     public List<String> options(String model) {
@@ -85,7 +102,7 @@ public class CodingReasoningPolicy {
         if (requested == null) {
             if (levels.isEmpty()) return Map.of("requested",CodingReasoning.OFF,"source","model-default");
             if (profile.parameter() == null) return Map.of();
-            requested = levels.containsKey("medium") ? "medium"
+            requested = levels.containsKey("low") ? "low"
                 : CodingReasoning.LEVELS.stream().filter(levels::containsKey).findFirst().orElseThrow();
             frozen.put("source","model-default");
         }

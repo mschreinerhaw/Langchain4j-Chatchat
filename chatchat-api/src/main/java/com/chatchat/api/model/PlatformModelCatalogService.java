@@ -38,6 +38,10 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
 
     @Override public synchronized void run(ApplicationArguments args) { initialize(); }
 
+    // Platform starting limits for a new chat model, using the low preset.
+    private static final int DEFAULT_CONTEXT_WINDOW_TOKENS = 32768;
+    private static final int DEFAULT_MAX_OUTPUT_TOKENS = 4096;
+
     public record ModelView(String name, String alias, String description, String type, String providerModel, String baseUrl,
                             String protocol, Integer dimension, Integer timeout, Integer maxTokens,
                             Integer maxRetries, boolean enabled, boolean defaultModel,
@@ -135,6 +139,8 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 CodingEngineType.fromSnapshot(rs.getString("coding_engine"))));
     }
 
+    private record SavedModelSettings(String cipher, Integer contextWindow, Integer maxOutput, String engine) { }
+
     @Transactional
     public synchronized ModelView save(ModelDraft draft) {
         initialize();
@@ -164,10 +170,31 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
             throw new IllegalArgumentException("Embedding dimension must be positive");
         }
         Integer dimension = "embedding".equals(type) ? draft.dimension() : null;
-        String oldCipher = jdbc.query("SELECT api_key_cipher FROM platform_model_config WHERE model_type=? AND name=?",
-            rs -> rs.next() ? rs.getString(1) : null, type, name);
+        var previous = jdbc.query("SELECT api_key_cipher, context_window_tokens, max_tokens, coding_engine "
+                + "FROM platform_model_config WHERE model_type=? AND name=?",
+            rs -> rs.next() ? new SavedModelSettings(rs.getString(1), rs.getObject(2, Integer.class),
+                rs.getObject(3, Integer.class), rs.getString(4)) : null, type, name);
+        Integer contextWindow = draft.contextWindowTokens();
+        Integer maxOutput = draft.maxTokens();
+        if ("chat".equals(type)) {
+            if (previous != null) {
+                if (contextWindow == null) contextWindow = previous.contextWindow();
+                if (maxOutput == null) maxOutput = previous.maxOutput();
+            }
+            if (contextWindow == null) {
+                var fileModel = fileConfig.getChatModels().get(name);
+                contextWindow = fileModel == null ? null : fileModel.getContextWindowTokens();
+            }
+            if (contextWindow == null) contextWindow = DEFAULT_CONTEXT_WINDOW_TOKENS;
+            boolean openCode = draft.codingEngine() == CodingEngineType.OPENCODE
+                || draft.codingEngine() == null && previous != null && "OPENCODE".equals(previous.engine());
+            if (maxOutput == null || (maxOutput == -1 && openCode))
+                maxOutput = Math.min(DEFAULT_MAX_OUTPUT_TOKENS, contextWindow / 2);
+            if (contextWindow < 2 || maxOutput == 0 || maxOutput < -1 || maxOutput >= contextWindow)
+                throw new IllegalArgumentException("上下文窗口必须大于最大输出 Token");
+        }
         String cipher = draft.apiKey() == null || draft.apiKey().isBlank()
-            ? oldCipher : InternalSecretCipher.encrypt(draft.apiKey().trim(), cryptoKey());
+            ? previous == null ? null : previous.cipher() : InternalSecretCipher.encrypt(draft.apiKey().trim(), cryptoKey());
         boolean makeDefault = Boolean.TRUE.equals(draft.defaultModel());
         if (makeDefault && Boolean.FALSE.equals(draft.enabled())) {
             throw new IllegalArgumentException("Disabled model cannot be the default");
@@ -184,7 +211,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 + "WHERE model_type=? AND name=?",
             optionalText(draft.alias()), optionalText(draft.description()),
             text(draft.providerModel(), name), url, text(draft.protocol(), "auto"), dimension,
-            draft.timeout(), requestTimeoutSeconds, draft.maxTokens(), draft.maxRetries(),
+            draft.timeout(), requestTimeoutSeconds, maxOutput, draft.maxRetries(),
             cipher, !Boolean.FALSE.equals(draft.enabled()), makeDefault, now, type, name);
         if (updated == 0) {
             jdbc.update("INSERT INTO platform_model_config (model_type,name,alias,description,provider_model,base_url,protocol,"
@@ -192,11 +219,11 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                     + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 type, name, optionalText(draft.alias()), optionalText(draft.description()),
                 text(draft.providerModel(), name), url, text(draft.protocol(), "auto"),
-                dimension, draft.timeout(), requestTimeoutSeconds, draft.maxTokens(), draft.maxRetries(), cipher,
+                dimension, draft.timeout(), requestTimeoutSeconds, maxOutput, draft.maxRetries(), cipher,
                 !Boolean.FALSE.equals(draft.enabled()), makeDefault,
                 "user", now);
         }
-        if("chat".equals(type))jdbc.update("UPDATE platform_model_config SET context_window_tokens=? WHERE model_type=? AND name=?",draft.contextWindowTokens(),type,name);
+        if("chat".equals(type))jdbc.update("UPDATE platform_model_config SET context_window_tokens=? WHERE model_type=? AND name=?",contextWindow,type,name);
         if ("chat".equals(type) && draft.codingEngine() != null)
             jdbc.update("UPDATE platform_model_config SET coding_engine=? WHERE model_type=? AND name=?",
                 draft.codingEngine().name(), type, name);

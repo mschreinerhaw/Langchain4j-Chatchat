@@ -84,14 +84,16 @@ public final class LightCodingMonitorController {
     private com.chatchat.chat.task.core.AgentTaskService interactionTasks;
 
     @GetMapping("/interaction-routing")
-    public ApiResponse<?> interactionRouting(HttpServletRequest request) {
+    public ApiResponse<?> interactionRouting(HttpServletRequest request,
+            @RequestParam(name="active", defaultValue="false") boolean active) {
         String tenant = attribute(request, ApiAuthenticationFilter.CURRENT_TENANT_ID);
         String user = attribute(request, ApiAuthenticationFilter.CURRENT_USER_ID);
         var owners = new java.util.LinkedHashSet<String>();
         owners.add(user);
         var loginName = Objects.toString(request.getAttribute(ApiAuthenticationFilter.CURRENT_USERNAME), "");
         if (!loginName.isBlank()) owners.add(loginName);
-        return ApiResponse.success(interactionTasks.recentOwnedRouting(tenant, owners));
+        return ApiResponse.success(active ? interactionTasks.activeOwnedRouting(tenant, owners)
+            : interactionTasks.recentOwnedRouting(tenant, owners));
     }
 
     private static void dimensions(String... values){

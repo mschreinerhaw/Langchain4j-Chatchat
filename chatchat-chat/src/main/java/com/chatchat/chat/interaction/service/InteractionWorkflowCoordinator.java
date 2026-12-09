@@ -65,9 +65,11 @@ public final class InteractionWorkflowCoordinator {
             preserveAttachmentHistory(response, currentAttachments);
             return DirectAnswerWorkflow.record(request, response, route, reply.modelReceipt());
         }
+        var route = TaskRouter.selected(request, context);
+        TaskRouter.reportRoute(request, route);
         var response = executeGoverned(execution, request, context, skill, governed);
         if (response.getMetadata().containsKey("taskRoute")) return response;
-        return DirectAnswerWorkflow.record(request, response, TaskRouter.selected(request, context), java.util.Map.of());
+        return DirectAnswerWorkflow.record(request, response, route, java.util.Map.of());
     }
 
     private InteractionResponse executeGoverned(InteractionExecution execution, InteractionRequest request,

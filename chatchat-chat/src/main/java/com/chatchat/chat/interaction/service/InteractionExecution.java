@@ -84,6 +84,11 @@ public final class InteractionExecution {
         return response;
     }
 
+    public static java.util.function.Consumer<Map<String,String>> modelProgress(InteractionRequest request) {
+        var sink = request.getModelProgressObserver();
+        return sink == null ? ignored -> { } : sink;
+    }
+
     public static final String ANSWER_DELTA = "__interactionAnswerDelta";
 
     @SuppressWarnings("unchecked")

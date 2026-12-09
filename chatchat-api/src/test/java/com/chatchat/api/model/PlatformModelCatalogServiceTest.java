@@ -88,7 +88,10 @@ class PlatformModelCatalogServiceTest {
             """;
         var cline = com.chatchat.common.runtime.coding.CodingEngineType.CLINE;
         var opencode = com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE;
-        assertThat(service.save(json.readValue(draft.formatted("legacy", ""), draftType)).codingEngine()).isEqualTo(cline);
+        var initial = service.save(json.readValue(draft.formatted("legacy", ""), draftType));
+        assertThat(initial.codingEngine()).isEqualTo(cline);
+        assertThat(initial.contextWindowTokens()).isEqualTo(32768);
+        assertThat(initial.maxTokens()).isEqualTo(4096);
         service.publish("chat", "legacy");
         service.save(json.readValue(draft.formatted("candidate", ""), draftType));
         service.publish("chat", "candidate");
@@ -99,6 +102,14 @@ class PlatformModelCatalogServiceTest {
         assertThat(oldConfig.getCodingEngine()).isEqualTo(cline);
         assertThat(service.resolveChatModel("candidate").config().getCodingEngine()).isEqualTo(opencode);
         assertThat(service.resolveChatModel("legacy").config().getCodingEngine()).isEqualTo(cline);
+        var edited = service.save(json.readValue(draft.formatted("candidate",
+            ",\"codingEngine\":\"OPENCODE\",\"contextWindowTokens\":65536,\"maxTokens\":8192"), draftType));
+        assertThat(edited.contextWindowTokens()).isEqualTo(65536);
+        assertThat(edited.maxTokens()).isEqualTo(8192);
+        assertThat(service.resolveChatModel("candidate").config().getContextWindowTokens()).isEqualTo(32768);
+        service.publish("chat", "candidate");
+        assertThat(service.resolveChatModel("candidate").config().getContextWindowTokens()).isEqualTo(65536);
+        assertThat(service.resolveChatModel("candidate").config().getMaxTokens()).isEqualTo(8192);
     }
 
     @Test

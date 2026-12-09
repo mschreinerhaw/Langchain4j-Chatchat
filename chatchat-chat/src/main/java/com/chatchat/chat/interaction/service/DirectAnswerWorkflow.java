@@ -27,7 +27,9 @@ public class DirectAnswerWorkflow {
     }
 
     public DirectModelGateway.Reply route(InteractionRequest request, InteractionContext context, SkillDefinition skill) {
-        return gateway.submit(request, context, skill, TaskRouter.needsClassification(request, context, skill));
+        var reply = gateway.submit(request, context, skill, TaskRouter.needsClassification(request, context, skill));
+        TaskRouter.reportRoute(request, reply.route());
+        return reply;
     }
 
     public InteractionResponse answerText(InteractionRequest request, InteractionContext context, SkillDefinition skill) {

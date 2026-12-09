@@ -45,6 +45,33 @@ class DirectModelGatewayTest {
     }
 
     @Test
+    void streamsPublishedSummaryAndAnswerWithoutForwardingRawReasoning() throws Exception {
+        var packets = List.of(
+            JSON.writeValueAsString(Map.of("choices", List.of(Map.of("delta",
+                Map.of("reasoning_content", "internal computation", "reasoning_summary", "Public summary"))))),
+            JSON.writeValueAsString(Map.of("choices", List.of(Map.of("delta", Map.of("content", "<thi"))))),
+            JSON.writeValueAsString(Map.of("choices", List.of(Map.of("delta", Map.of("content", "nk>private</th"))))),
+            JSON.writeValueAsString(Map.of("choices", List.of(Map.of("delta", Map.of("content", "ink>Public answer"),
+                "finish_reason", "stop")))));
+        var sent = new AtomicReference<String>();
+        var progress = new ArrayList<Map<String,String>>();
+        var answer = new ArrayList<String>();
+        try (var fixture = new Fixture(packets, sent)) {
+            org.springframework.test.util.ReflectionTestUtils.setField(fixture.gateway, "reasoning",
+                (DirectModelReasoningPort) (model, selection) -> Map.of("reasoning_effort", selection));
+            var request = InteractionRequest.builder().query("Explain the rule").modelProgressObserver(progress::add)
+                .toolInput(Map.of("codingReasoningEffort", "low",
+                    InteractionExecution.ANSWER_DELTA, (java.util.function.Consumer<String>) answer::add)).build();
+            var reply = fixture.gateway.submit(request, InteractionContext.builder().build(), null, false);
+            assertThat(progress).containsExactly(Map.of("phase", "REQUEST_SENT"), Map.of("phase", "GENERATING"),
+                Map.of("phase", "PUBLIC_SUMMARY", "text", "Public summary"));
+            assertThat(answer).containsExactly("Public answer");
+            assertThat(reply.response().getAnswer()).isEqualTo("Public answer");
+            assertThat(JSON.readTree(sent.get()).path("reasoning_effort").asText()).isEqualTo("low");
+        }
+    }
+
+    @Test
     void treatsModelToolCallAsRouteProposalAndDoesNotSendFileBytesDuringClassification() throws Exception {
         var call = Map.of("choices", List.of(Map.of("finish_reason", "tool_calls", "delta", Map.of("tool_calls", List.of(
             Map.of("index", 0, "function", Map.of("name", "request_runtime_route", "arguments",

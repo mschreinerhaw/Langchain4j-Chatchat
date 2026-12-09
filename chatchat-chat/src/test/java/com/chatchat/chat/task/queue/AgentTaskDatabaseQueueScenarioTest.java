@@ -27,6 +27,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -62,6 +63,24 @@ class AgentTaskDatabaseQueueScenarioTest {
         properties.setWorkerCapabilities("dag-v2,conditional-edge-v1");
         properties.setRetryBaseDelayMs(100);
         properties.setRetryMaxDelayMs(500);
+    }
+
+    @Test
+    void activeRoutingQueriesOnlyOwnedActiveTasksBeforeLimitingResults() {
+        var active = task("visible", "routing-tenant");
+        active.setStatus("RUNNING");
+        active.setCanonicalState("EXECUTING");
+        var finished = task("finished", "routing-tenant");
+        finished.setStatus("COMPLETED");
+        finished.setCanonicalState("SUCCEEDED");
+        var otherOwner = task("other-user", "routing-tenant");
+        otherOwner.setUserId("other");
+        var otherTenant = task("other-tenant", "separate-tenant");
+        taskRepository.saveAllAndFlush(List.of(active, finished, otherOwner, otherTenant));
+
+        var rows = taskRepository.findActiveOwned("routing-tenant", Set.of("user"), List.of("EXECUTING", "SUBMITTED"),
+            org.springframework.data.domain.PageRequest.of(0, 1));
+        assertThat(rows).extracting(AgentTaskLatestEntity::getTaskId).containsExactly("visible");
     }
 
     @Test

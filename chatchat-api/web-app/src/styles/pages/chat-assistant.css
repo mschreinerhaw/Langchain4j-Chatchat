@@ -6668,16 +6668,18 @@
   gap: 0.65rem;
 }
 
-.chat-stage-event time,
-.chat-stage-technical > summary {
+.chat-stage-event time {
   color: #52657c;
   font-size: 0.8125rem;
 }
 
-.chat-stage-technical > summary {
-  width: fit-content;
-  margin: 0.65rem 0;
-  cursor: pointer;
+.chat-stage-thinking {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.4rem;
+  color: #52657c;
+  font-size: 0.8125rem;
 }
 
 .chat-stage-result h4,
@@ -7065,4 +7067,28 @@
   .chat-stage-decline-hint {
     flex-basis: 100%;
   }
+}
+
+.chat-model-progress {
+  margin: 0.75rem 0;
+  color: #52657c;
+  font-size: 0.875rem;
+}
+
+.chat-model-progress > p {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+}
+
+.chat-model-summary {
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid #dce5ef;
+}
+
+.chat-model-summary p {
+  margin: 0.35rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

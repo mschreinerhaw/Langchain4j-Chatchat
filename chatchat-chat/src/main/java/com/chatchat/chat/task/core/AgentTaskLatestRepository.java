@@ -26,6 +26,15 @@ public interface AgentTaskLatestRepository extends JpaRepository<AgentTaskLatest
     Page<AgentTaskLatestEntity> searchOwned(@Param("tenant") String tenant, @Param("owners") java.util.Set<String> owners,
         @Param("session") String session, @Param("keyword") String keyword, @Param("status") String status, Pageable pageable);
 
+    @Query("""
+        select t from AgentTaskLatestEntity t
+        where t.tenantId = :tenant and t.userId in :owners
+          and t.canonicalState in :states
+        order by t.updateTime desc, t.taskId desc
+        """)
+    List<AgentTaskLatestEntity> findActiveOwned(@Param("tenant") String tenant, @Param("owners") java.util.Set<String> owners,
+        @Param("states") List<String> states, Pageable pageable);
+
     Optional<AgentTaskLatestEntity> findByTenantIdAndIdempotencyKey(String tenantId, String idempotencyKey);
 
     Optional<AgentTaskLatestEntity> findByExecutionAttemptId(String executionAttemptId);

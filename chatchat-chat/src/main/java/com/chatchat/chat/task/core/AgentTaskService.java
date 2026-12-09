@@ -1255,9 +1255,29 @@ public class AgentTaskService {
                     interactionRequest.getMode());
 
                 attachExecutionContext(interactionRequest, question.getTaskId());
+                interactionRequest.setRouteObserver(route -> {
+                    var event = copyEvent(question, ROUTE_SELECTED, "RUNNING", writePayload(Map.of("taskRoute", route)));
+                    event.setParentEventId(question.getEventId());
+                    try {
+                        eventStore.appendAll(List.of(event));
+                    } catch (RuntimeException unavailable) {
+                        log.debug("Live route telemetry unavailable for taskId={}", question.getTaskId(), unavailable);
+                    }
+                });
                 var chatDeltas = new StringBuilder();
                 var lastDeltaAt = new long[]{0L};
-                if (interactionRequest.getCollaborationMode() == AgentStageReview.CollaborationMode.AUTOMATIC) {
+                if (interactionRequest.getCollaborationMode() != AgentStageReview.CollaborationMode.STEP_BY_STEP) {
+                    interactionRequest.setModelProgressObserver(value -> {
+                        if (!isCancelled(question.getTaskId())) {
+                            var event = copyEvent(question, "MODEL_PROGRESS", "RUNNING", writePayload(value));
+                            event.setParentEventId(question.getEventId());
+                            try {
+                                eventStore.appendAll(List.of(event));
+                            } catch (RuntimeException unavailable) {
+                                log.debug("Model progress unavailable for taskId={}", question.getTaskId(), unavailable);
+                            }
+                        }
+                    });
                     interactionRequest.getToolInput().put(com.chatchat.chat.interaction.service.InteractionExecution.ANSWER_DELTA,
                         (java.util.function.Consumer<String>) value -> {
                             chatDeltas.append(value);
@@ -1803,12 +1823,39 @@ public class AgentTaskService {
     private Map<String, Object> routingTelemetry(InteractionResponse response) {
         if (response.getMetadata() == null || !response.getMetadata().containsKey("taskRoute")) return Map.of();
         var telemetry = new LinkedHashMap<String,Object>();
-        for (String key : List.of("taskRoute", "executionEngine", "modelReceipt", "routingModelReceipt",
+        for (String key : List.of("taskRoute", "executionEngine", "modelReceipt", "routingModelReceipt", "codingTask",
                 "mcpCalls", "dataSupplyFiles", "dataSupplyBytes", "sandboxStarts", "duplicateAssetRegistrations")) {
             var value = response.getMetadata().get(key);
             if (value != null) telemetry.put(key, value);
         }
         return telemetry;
+    }
+
+    private static final String ROUTE_SELECTED = "ROUTE_SELECTED";
+    private static final List<String> ACTIVE_ROUTING_STATES = java.util.Arrays.stream(AgentExecutionState.values())
+        .filter(state -> !state.terminal()).map(Enum::name).toList();
+
+    public List<Map<String,Object>> activeOwnedRouting(String tenant, Set<String> owners) {
+        if (owners.isEmpty()) return List.of();
+        return latestRepository.findActiveOwned(requireTenant(tenant), owners, ACTIVE_ROUTING_STATES, PageRequest.of(0, 8))
+            .stream().map(AgentTaskResponse::from).<Map<String,Object>>map(item -> {
+                var row = new LinkedHashMap<String,Object>();
+                row.put("taskId", item.taskId());
+                row.put("question", Objects.toString(item.question(), ""));
+                row.put("status", item.canonicalState());
+                row.put("createdAt", item.createTime());
+                eventStore.findFirstByTaskAndType(tenant, item.sessionId(), item.taskId(), ROUTE_SELECTED)
+                    .filter(event -> Objects.equals(event.getAttemptId(), item.attemptId()))
+                    .ifPresent(event -> {
+                        try {
+                            var routing = objectMapper.readTree(event.getPayload());
+                            if (routing != null && routing.path("taskRoute").isObject()) row.put("routing", routing);
+                        } catch (JsonProcessingException invalid) {
+                            log.debug("Malformed active routing telemetry taskId={}", item.taskId());
+                        }
+                    });
+                return row;
+            }).toList();
     }
 
     public List<Map<String,Object>> recentOwnedRouting(String tenant, Set<String> owners) {

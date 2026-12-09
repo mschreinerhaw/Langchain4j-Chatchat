@@ -147,6 +147,8 @@ describe('model request timeout form',()=>{
       const root=app.mount(host);const view=root.$.subTree.component.proxy;
       view.openCreate();
       expect(view.form.maxTokens).toBe(4096);
+      expect(view.form.contextWindowTokens).toBe(32768);
+      expect(view.tokenPreset).toBe("low");
       for(const codingEngine of ['CLINE','OPENCODE']){
         view.openEdit({name:'test',type:'chat',codingEngine,maxTokens:null});
         expect(view.form.maxTokens).toBe(4096);
@@ -161,6 +163,19 @@ describe('model request timeout form',()=>{
       expect(view.form.maxTokens).toBe(4096);
       view.openEdit({name:'configured',type:'chat',codingEngine:'OPENCODE',maxTokens:8192});
       expect(view.form.maxTokens).toBe(8192);
+      view.openEdit({name:'configured',type:'chat',codingEngine:'OPENCODE',
+        contextWindowTokens:120000,maxTokens:8192});
+      await nextTick();
+      expect(view.form.contextWindowTokens).toBe(120000);
+      const preset=host.querySelector('select[name="tokenPreset"]');
+      preset.value='high';
+      preset.dispatchEvent(new Event('change'));
+      expect(view.form.contextWindowTokens).toBe(131072);
+      expect(view.form.maxTokens).toBe(8192);
+      [...host.querySelectorAll('button')].find(button => button.textContent === '同步 Token 初始值').click();
+      expect(view.form.maxTokens).toBe(4096);
+      await view.save();
+      expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({contextWindowTokens:131072,maxTokens:4096});
     }finally{app.unmount();savePlatformModel.mockClear();}
   });
   it('defaults to 300 seconds, reloads per-model values, rejects invalid input and saves seconds',async()=>{

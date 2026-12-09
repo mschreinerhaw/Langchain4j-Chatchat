@@ -40,6 +40,7 @@ public final class DirectModelGateway {
     private static final String ROUTE_TOOL = "request_runtime_route";
     private static final int MAX_RESPONSE_CHARS = 1_048_576;
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration DEFAULT_FIRST_TOKEN_TIMEOUT = Duration.ofSeconds(30);
     private static final Map<String,Object> ROUTE_SPEC = Map.of("type", "function", "function", Map.of(
         "name", ROUTE_TOOL,
         "description", """
@@ -62,6 +63,8 @@ public final class DirectModelGateway {
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DirectConversationHistoryPolicy historyPolicy;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DirectModelReasoningPort reasoning;
     private final HttpClient direct = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(CONNECT_TIMEOUT).build();
 
     public DirectModelGateway(ModelResourceRegistry models, ObjectMapper json) {
@@ -92,6 +95,12 @@ public final class DirectModelGateway {
         packets.put("stream_options", Map.of("include_usage", true));
         if (config.getMaxTokens() > 0) packets.put("max_tokens", config.getMaxTokens());
         if (classify) packets.put("tools", List.of(ROUTE_SPEC));
+        if (reasoning != null) packets.putAll(reasoning.options(selected,
+            com.chatchat.common.runtime.coding.CodingReasoning.requested(request.getToolInput())));
+        var progress = InteractionExecution.modelProgress(request);
+        progress.accept(Map.of("phase", "REQUEST_SENT"));
+        var firstTokenTimeout = config.getFirstTokenTimeoutSeconds() == null
+            ? DEFAULT_FIRST_TOKEN_TIMEOUT : config.firstTokenTimeout();
 
         var start = System.nanoTime();
         var body = new AtomicReference<InputStream>();
@@ -118,7 +127,7 @@ public final class DirectModelGateway {
                     throw new IllegalStateException("模型网关请求失败（HTTP " + response.statusCode() + "）。");
                 }
                 return consume(input, response.headers().firstValue("Content-Type").orElse(""), firstToken,
-                    classify ? null : InteractionExecution.answerDelta(request));
+                    classify ? null : InteractionExecution.answerDelta(request), progress);
             } catch (IOException failure) {
                 throw new IllegalStateException("读取模型响应失败。", failure);
             }
@@ -128,8 +137,9 @@ public final class DirectModelGateway {
             while (true) {
                 InteractionExecution.checkCancellation(request);
                 Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
-                if (exceeded(elapsed, config.requestTimeout())
-                        || firstToken.get() == 0 && exceeded(elapsed, config.firstTokenTimeout()))
+                if (firstToken.get() == 0 && exceeded(elapsed, firstTokenTimeout))
+                    throw new IllegalStateException("模型长时间未开始输出，请重试。");
+                if (exceeded(elapsed, config.requestTimeout()))
                     throw new IllegalStateException("等待模型响应超时。");
                 try {
                     output = result.get(250, TimeUnit.MILLISECONDS);
@@ -248,12 +258,17 @@ public final class DirectModelGateway {
     private record StreamReply(String answer, String routeArguments, Map<String,Long> usage) {}
 
     private StreamReply consume(InputStream input, String contentType, java.util.concurrent.atomic.AtomicLong first,
-                                java.util.function.Consumer<String> delta) throws IOException {
+                                java.util.function.Consumer<String> delta,
+                                java.util.function.Consumer<Map<String,String>> progress) throws IOException {
         if (!contentType.contains("text/event-stream")) throw new IllegalStateException("模型网关没有返回流式响应。");
         var answer = new StringBuilder();
+        var visible = new VisibleAnswer();
         var arguments = new StringBuilder();
         var usage = new LinkedHashMap<String,Long>();
         boolean finished = false;
+        int summaryLength = 0;
+        long lastSummary = 0;
+        var summary = new StringBuilder();
         var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
         for (String line; (line = reader.readLine()) != null;) {
             if (!line.startsWith("data:")) continue;
@@ -268,11 +283,31 @@ public final class DirectModelGateway {
             var choice = packet.path("choices").path(0);
             if (choice.hasNonNull("finish_reason")) finished = true;
             var chunk = choice.path("delta");
+            var publicSummary = chunk.path("reasoning_summary");
+            boolean reasoningStarted = java.util.List.of("reasoning_content", "reasoning", "reasoning_text")
+                .stream().anyMatch(key -> chunk.path(key).isTextual() && !chunk.path(key).asText().isBlank());
+            if ((reasoningStarted || publicSummary.isTextual()) && first.compareAndSet(0, System.nanoTime()))
+                progress.accept(Map.of("phase", "GENERATING"));
+            if (publicSummary.isTextual() && summaryLength < 8192) {
+                var fragment = publicSummary.asText();
+                int accepted = Math.min(8192 - summaryLength, fragment.length());
+                summary.append(fragment, 0, accepted);
+                summaryLength += accepted;
+                long now = System.nanoTime();
+                if (summary.length() > 0 && now - lastSummary >= TimeUnit.MILLISECONDS.toNanos(250)) {
+                    progress.accept(Map.of("phase", "PUBLIC_SUMMARY", "text", summary.toString()));
+                    summary.setLength(0);
+                    lastSummary = now;
+                }
+            }
             String text = chunk.path("content").asText("");
             if (!text.isEmpty()) {
                 first.compareAndSet(0, System.nanoTime());
-                append(answer, text);
-                if (delta != null) delta.accept(text);
+                String fragment = visible.accept(text);
+                if (!fragment.isEmpty()) {
+                    append(answer, fragment);
+                    if (delta != null) delta.accept(fragment);
+                }
             }
             for (JsonNode candidate : chunk.path("tool_calls")) {
                 var function = candidate.path("function");
@@ -282,8 +317,47 @@ public final class DirectModelGateway {
                 append(arguments, function.path("arguments").asText(""));
             }
         }
+        String tail = visible.finish();
+        if (!tail.isEmpty()) {
+            append(answer, tail);
+            if (delta != null) delta.accept(tail);
+        }
+        if (!summary.isEmpty()) progress.accept(Map.of("phase", "PUBLIC_SUMMARY", "text", summary.toString()));
         if (!finished) throw new IllegalStateException("模型响应在完成前断开。");
         return new StreamReply(answer.toString(), arguments.toString(), Map.copyOf(usage));
+    }
+
+    // Compatibility servers sometimes put tagged reasoning into the answer field.
+    private static final class VisibleAnswer {
+        private boolean hidden;
+        private String pending = "";
+
+        String accept(String fragment) {
+            String input = pending + fragment;
+            pending = "";
+            var output = new StringBuilder();
+            int available = 0;
+            while (available < input.length()) {
+                String marker = hidden ? "</think>" : "<think>";
+                int left = input.length() - available;
+                if (input.charAt(available) == '<' && input.regionMatches(true, available, marker, 0, Math.min(left, marker.length()))) {
+                    if (left < marker.length()) {
+                        pending = input.substring(available);
+                        break;
+                    }
+                    hidden = !hidden;
+                    available += marker.length();
+                } else {
+                    if (!hidden) output.append(input.charAt(available));
+                    available++;
+                }
+            }
+            return output.toString();
+        }
+
+        String finish() {
+            return hidden ? "" : pending;
+        }
     }
 
     private static void append(StringBuilder text, String increment) {

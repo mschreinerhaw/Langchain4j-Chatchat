@@ -66,6 +66,32 @@ it('renders a persisted informational interaction as inert text without opening 
   }
 });
 
+it('renders live public summaries and native file activity without reopening technical details', async () => {
+  const message = reactive({id:'live-public', role:'assistant', streaming:true, status:'running',
+    steps:[]});
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(ChatMessageListVue, {messages:[message]})});
+  const publish = (sequence, phase, text = '') => {
+    message.steps = mergeExecutionSteps(message.steps, [{eventId:`progress-${sequence}`,
+      sequence, type:'MODEL_PROGRESS', payload:{phase, text}}]);
+    return nextTick();
+  };
+  try {
+    app.mount(host);
+    await publish(1, 'REQUEST_SENT');
+    expect(host.querySelector('.chat-model-progress').textContent).toContain('等待模型开始输出');
+    await publish(2, 'PUBLIC_SUMMARY', '已梳理计算规则');
+    expect(host.querySelector('.chat-model-summary').textContent).toContain('已梳理计算规则');
+    await publish(3, 'NATIVE_PREPARING');
+    await publish(4, 'NATIVE_WRITING');
+    expect(host.querySelector('.chat-model-progress').textContent).toContain('正在写入文件');
+    expect(host.querySelector('.chat-model-summary')).toBeNull();
+    expect(host.textContent).not.toContain('技术详情');
+  } finally {
+    app.unmount();
+  }
+});
+
 it('keeps a live summary while phase events are collapsed and preserves the event history after failure', async () => {
   const attemptId = 'live-attempt';
   const message = reactive({id: 'live', role: 'assistant', taskId: 'task', status: 'running',
@@ -93,7 +119,8 @@ it('keeps a live summary while phase events are collapsed and preserves the even
     expect(plan.querySelector('h4').textContent).toBe('计划生成');
     expect(plan.textContent).toContain('正在理解需求并生成解释计划');
     expect(plan.closest('details')).toBeNull();
-    expect(host.querySelector('.chat-stage-technical').open).toBe(false);
+    expect(host.textContent).not.toContain('技术详情');
+    expect(host.querySelector('.task-workbench')).toBeNull();
     const planDetails = plan.querySelector('.chat-stage-activity-details');
     const planSummary = planDetails.querySelector('summary');
     expect(planDetails.open).toBe(false);
@@ -147,6 +174,7 @@ it('keeps a live summary while phase events are collapsed and preserves the even
     expect(exploration.querySelector('.chat-stage-markdown').textContent).toContain('检索结果已保存。');
     expect(plan.textContent).toContain('已确认检索范围。');
     expect(host.querySelector('.chat-stage-results .workbench-spinner')).toBeNull();
+    expect(host.querySelector('.task-workbench')).toBeNull();
   } finally {
     app.unmount();
   }
@@ -377,6 +405,52 @@ it('lets the user edit the current requirement within the confirmation card', as
   }
 });
 
+it('shows thinking during understanding until the next stage, an answer, or a terminal state', async () => {
+  const attemptId = 'understanding-attempt';
+  const question = {id: 'question', role: 'user', content: '本轮问题'};
+  const message = reactive({id: 'understanding', role: 'assistant', taskId: 'task', status: 'running',
+    streaming: true, executionSnapshot: {attemptId}, steps: []});
+  const event = (sequence, type, payload) => ({
+    eventId: `understanding-${sequence}`, sequence, type, attemptId, payload
+  });
+  const output = event(1, 'STAGE_OUTPUT', {stage: 'UNDERSTAND', index: 0, text: question.content});
+  const pending = event(2, 'STAGE_REVIEW', {stage: 'UNDERSTAND', state: 'PENDING'});
+  const approved = event(3, 'STAGE_REVIEW', {stage: 'UNDERSTAND', state: 'APPROVED'});
+  const generating = event(4, 'MODEL_PROGRESS', {phase: 'GENERATING'});
+  const plan = event(5, 'STAGE_OUTPUT', {stage: 'PLAN', index: 0, text: '分析计划'});
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(ChatMessageListVue, {messages: [question, message]})});
+  const indicator = () => host.querySelector('.chat-stage-thinking[role="status"]');
+  const showEvents = async (...events) => {
+    message.steps = mergeExecutionSteps([], [output, ...events]);
+    await nextTick();
+  };
+  try {
+    app.mount(host);
+    await showEvents();
+    expect(indicator()?.textContent).toContain('模型正在思考');
+
+    await showEvents(pending);
+    expect(indicator()).toBeNull();
+    await showEvents(pending, approved, generating);
+    expect(indicator()?.querySelector('.workbench-spinner')).not.toBeNull();
+    expect(host.querySelector('.chat-model-progress [role="status"]')).toBeNull();
+
+    message.content = '开始输出答案';
+    await nextTick();
+    expect(indicator()).toBeNull();
+    message.content = '';
+    await showEvents(pending, approved, generating, plan);
+    expect(indicator()).toBeNull();
+
+    message.status = 'cancelled';
+    await showEvents(pending, approved);
+    expect(indicator()).toBeNull();
+  } finally {
+    app.unmount();
+  }
+});
+
 it('replays a buffered plan gradually and shows the interpretation only in the plan card', async () => {
   vi.useFakeTimers();
   const attemptId = 'legacy-interpretation';
@@ -491,16 +565,17 @@ it('renders five numbered business steps and keeps technical recovery receipts o
     expect(host.textContent).not.toMatch(/Cline|Python|RECOVERY_RECONCILED|BUDGET_UPDATED/);
     message.steps=mergeExecutionSteps(message.steps,[event('EXECUTION_FINISHED',23,'FAILED'),event('BUDGET_UPDATED',24)]);
     await nextTick();
-    expect(host.querySelector('.workbench-status').textContent).toBe('进行中');
+    expect(host.querySelector('.task-workbench')).toBeNull();
     expect(host.querySelector('.workbench-alerts')).toBeNull();
     const timeline=host.querySelector('.chat-stage-results');
     expect(timeline.textContent).toContain('本步未完成');
     expect(timeline.textContent).not.toMatch(/执行失败|输入文件不可读/);
     expect(timeline.querySelector('[role="alert"]')).toBeNull();
     message.status='failed';await nextTick();
-    expect(host.textContent).toContain('执行失败');expect(host.textContent).toContain('输入文件不可读');
+    expect(timeline.textContent).toContain('执行失败');
+    expect(timeline.textContent).toContain('输入文件不可读');
+    expect(host.querySelector('.task-workbench')).toBeNull();
     expect(host.querySelector('.thinking-message')).toBeNull();
-    expect(host.querySelectorAll('.workbench-phase-strip > li')[3].className).toContain('error');
     expect(host.querySelector('.chat-stage-results')).toBe(timeline);
     expect(host.querySelector('[aria-label="实时执行动态"]')).toBeNull();
     expect(host.querySelector('.runtime-progress-track')).toBeNull();

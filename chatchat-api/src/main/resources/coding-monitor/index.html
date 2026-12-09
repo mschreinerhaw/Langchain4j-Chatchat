@@ -1,9 +1,26 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Coding 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=task-dialog-1"><script src="/monitor/workbench.js?v=workbench-2" defer></script><script src="/monitor/app.js?v=interaction-routing-1" defer></script></head>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Runtime OS 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=platform-tasks-1"><script src="/monitor/workbench.js?v=workbench-2" defer></script><script src="/monitor/app.js?v=platform-tasks-1" defer></script></head>
 <body><header class="top"><div><strong>Coding 任务监控</strong><span class="muted">内部 · 任务管理 · <span id="account"></span></span></div><div><button id="logout" hidden>退出登录</button></div></header>
 <main><p id="notice" role="status" aria-live="polite"></p>
 <section id="login" class="login panel"><h1>登录内部账户</h1><p class="muted">使用 Runtime OS 账户查看授权范围内的任务。</p><form id="login-form"><label>用户名<input name="username" autocomplete="username" required></label><label>密码<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button></form></section>
 <section id="list" hidden><div class="heading"><div><h1>任务</h1><p class="muted">执行状态、当前动作和模型用量</p></div><div class="list-heading-actions"><button id="new-task" class="primary" type="button" hidden>新建任务</button> <button id="refresh">刷新</button></div></div>
+<nav id="monitor-task-views" class="detail-tabs" aria-label="任务列表" hidden>
+<button id="view-platform-tasks" type="button" aria-pressed="true" aria-controls="platform-task-list">平台任务</button>
+<button id="view-coding-tasks" type="button" aria-pressed="false" aria-controls="coding-task-list">Coding 执行任务</button>
+</nav>
+<section id="platform-task-list" hidden>
+<form id="platform-task-filter" class="panel platform-task-filter">
+<label>任务名称或 ID<input name="keyword" type="search" maxlength="256"></label>
+<button type="submit">搜索</button>
+</form>
+<div class="panel table-wrap">
+<table class="platform-tasks-table"><thead><tr><th>任务 / Task ID</th><th>提交用户</th><th>创建时间</th><th>状态</th><th>耗时</th></tr></thead>
+<tbody id="platform-task-rows"></tbody></table>
+<p id="platform-task-empty" hidden>当前筛选范围内没有平台任务。</p>
+</div>
+<nav class="pager"><button id="platform-task-previous" type="button">上一页</button><span id="platform-task-page"></span><button id="platform-task-next" type="button">下一页</button></nav>
+</section>
+<div id="coding-task-list">
 <section id="task-metrics" class="panel" aria-label="关键运行指标">
 <div class="metric-controls"><label>指标时段<select id="metric-period"><option value="1">今日</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select></label>
 <label>模型<select id="metric-model"><option value="">全部</option></select></label>
@@ -11,16 +28,25 @@
 <label>Skill 版本<select id="metric-skill"><option value="">全部</option></select></label></div>
 <div id="metric-cards" class="metric-grid"></div>
 </section>
-<details id="interaction-routing" class="panel fold" hidden>
-<summary>会话任务路由</summary>
-<div class="table-wrap"><table><thead><tr><th>任务</th><th>类型 / 路由原因</th><th>执行方式</th>
-<th>路由耗时 / 请求</th><th>模型请求 / Token</th><th>首 Token / 总耗时</th><th>MCP / Sandbox</th><th>供数 / 重复登记</th>
+<details id="interaction-routing" class="panel fold" open hidden>
+<summary>会话任务路由 <span class="muted">当前活动任务</span></summary>
+<div class="table-wrap"><table class="routing-table"><thead><tr><th scope="col">任务</th><th scope="col">当前状态</th>
+<th scope="col">类型 / 路由原因</th><th scope="col">路由耗时 / 模型请求</th>
 </tr></thead><tbody id="interaction-routing-rows"></tbody></table></div>
 </details>
 <details id="nodes-panel" class="panel fold" hidden><summary>Nodes</summary><div id="nodes"></div></details>
 <form id="filters" class="filters panel"><label>任务名称<input name="name" placeholder="搜索任务名称"></label><label>状态<select name="status"><option value="">全部</option><option value="CREATED">已创建</option><option value="RUNNING">执行中</option><option value="COMPLETED">已完成</option><option value="PARTIAL">部分完成</option><option value="FAILED">失败</option><option value="CANCELLED">已取消</option><option value="BUDGET_EXCEEDED">超时 / 资源限制</option></select></label><label>创建时间从<input type="datetime-local" name="from"></label><label>到<input type="datetime-local" name="to"></label><button>筛选</button></form>
 <div id="stop-toolbar" class="heading stop-toolbar"><div><button id="stop-selected" class="danger" disabled>停止所选任务</button> <button id="stop-page" class="danger" disabled>停止本页任务</button> <span id="selection-count" class="muted">未选择任务</span> <button id="clear-metric" hidden></button></div><span id="stop-result" role="status" aria-live="polite"></span></div>
-<div class="panel table-wrap"><table><thead><tr><th><input id="select-all" type="checkbox" aria-label="选择本页可停止任务"></th><th>任务 / Task ID</th><th class="submitter">提交用户</th><th>执行引擎</th><th>创建 / 开始时间</th><th>状态 / 当前动作</th><th>最近错误</th><th>模型请求</th><th>Token</th><th>时长</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table><p id="empty" hidden>当前筛选范围内没有任务。</p></div><nav class="pager"><button id="previous">上一页</button><span id="page"></span><button id="next">下一页</button></nav></section>
+<div class="panel table-wrap"><table class="task-list-table"><thead><tr><th><input id="select-all" type="checkbox" aria-label="选择本页可停止任务"></th><th>任务 / Task ID</th><th class="submitter">提交用户</th><th>执行引擎</th><th>创建 / 开始时间</th><th>状态 / 当前动作</th><th>最近错误</th><th>模型请求</th><th>Token</th><th>时长</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table><p id="empty" hidden>当前筛选范围内没有任务。</p></div><nav class="pager"><button id="previous">上一页</button><span id="page"></span><button id="next">下一页</button></nav></div></section>
+<section id="platform-task-detail" hidden>
+<button id="platform-task-back" type="button">← 任务列表</button>
+<div id="platform-task-overview" class="panel"></div>
+<details id="platform-task-timeline" class="panel fold">
+<summary>执行时间线</summary>
+<ol id="platform-task-events" class="platform-task-events"></ol>
+<button id="platform-task-more" type="button" hidden>加载后续事件</button>
+</details>
+</section>
 <section id="detail" hidden><button id="back">← 任务列表</button><div id="overview" class="panel"></div>
 <div class="detail-tabs" role="tablist" aria-label="任务详情">
 <button id="tab-process" type="button" role="tab" aria-controls="pane-process" aria-selected="true">执行过程</button>

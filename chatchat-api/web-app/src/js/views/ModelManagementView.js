@@ -36,6 +36,7 @@ const reasoningLevels = [
 ];
 const defaultReasoning = () => ({enabled:true,parameter:'standard',levels:{...defaultReasoningLevels}});
 const defaultMaxOutputTokens = 4096;
+const contextByEffort = { minimal: 16384, low: 32768, medium: 65536, high: 131072, xhigh: 200000 };
 const effectiveMaxOutputTokens = (value, engine) =>
   value == null || value === "" || (engine === "OPENCODE" && value === -1)
     ? defaultMaxOutputTokens
@@ -51,7 +52,7 @@ const emptyForm = () => ({
   dimension: 1024,
   requestTimeoutSeconds: 300,
   maxTokens: defaultMaxOutputTokens,
-  contextWindowTokens: null,
+  contextWindowTokens: contextByEffort.low,
   codingEngine: "CLINE",
   maxRetries: 3,
   apiKey: "",
@@ -100,6 +101,7 @@ export default {
     form: emptyForm(),
     reasoningFormats,
     reasoningLevels,
+    tokenPreset: "low",
     message: "",
     error: false,
     publishingKey: "",
@@ -250,6 +252,7 @@ export default {
       }
     },
     openCreate() {
+      this.tokenPreset = "low";
       this.form = emptyForm();
       this.message = "";
       this.isNew = true;
@@ -268,6 +271,7 @@ export default {
       this.form.codingReasoning={enabled:true,parameter:id,levels:{...format.levels}};
     },
     openEdit(model) {
+      this.tokenPreset = "low";
       this.form = { ...emptyForm(), ...model, requestTimeoutSeconds: model.requestTimeoutSeconds ?? 300, apiKey: "" };
       this.form.codingEngine = model.codingEngine ?? "CLINE";
       this.applyOutputTokenDefault();
@@ -281,12 +285,27 @@ export default {
       this.editing = true;
     },
     applyOutputTokenDefault() {
-      if (this.form.type === "chat")
-        this.form.maxTokens = effectiveMaxOutputTokens(this.form.maxTokens, this.form.codingEngine);
+      if (this.form.type !== "chat") return;
+      if (this.form.contextWindowTokens == null || this.form.contextWindowTokens === "")
+        this.applyTokenPreset();
+      const original = this.form.maxTokens;
+      const output = effectiveMaxOutputTokens(original, this.form.codingEngine);
+      this.form.maxTokens = output === original ? output
+        : Math.min(output, Math.floor(this.form.contextWindowTokens / 2));
+    },
+    applyTokenPreset(includeOutput = false) {
+      this.form.contextWindowTokens = contextByEffort[this.tokenPreset];
+      if (includeOutput) this.form.maxTokens = defaultMaxOutputTokens;
     },
     async save() {
       if (this.saving) return;
       this.applyOutputTokenDefault();
+      if (this.form.type === "chat" && (!Number.isInteger(this.form.contextWindowTokens)
+          || this.form.contextWindowTokens <= Math.max(1, this.form.maxTokens))) {
+        this.message = "上下文窗口必须是大于最大输出 Token 的整数";
+        this.error = true;
+        return;
+      }
       if (this.form.type === "chat" && !(this.form.codingEngine === "CLINE" && this.form.maxTokens === -1)
           && (!Number.isInteger(this.form.maxTokens) || this.form.maxTokens < 1)) {
         this.message = "最大输出 Token 必须是正整数";

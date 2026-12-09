@@ -72,9 +72,9 @@ class CodingReasoningPolicyTest {
             "reasoning",policy.freeze(null,"model",1,0));
         CodingRuntimeContext.validate(context);
         assertThat(policy.options("model")).containsExactly("low","medium","xhigh");
-        assertThat(CodingReasoning.requestedFromContext(context)).isEqualTo("medium");
+        assertThat(CodingReasoning.requestedFromContext(context)).isEqualTo("low");
         assertThat(CodingReasoning.submittedFromContext(context)).isNull();
-        assertThat(CodingReasoning.effective(context)).isEqualTo("high");
+        assertThat(CodingReasoning.effective(context)).isEqualTo("low");
         var planning = policy.freezePlanningDefault("model");
         assertThat(planning).containsExactlyInAnyOrderEntriesOf(Map.of("requested", "low", "effective", "low",
             "parameter", "deepseek-thinking", "source", "model-default"));

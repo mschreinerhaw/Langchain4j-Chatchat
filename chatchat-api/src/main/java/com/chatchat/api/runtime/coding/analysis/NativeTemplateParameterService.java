@@ -202,6 +202,7 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                     if (catalog) {
                         descriptors = publishCatalog(ownerScope, task, requestId, inputData, files, templateCatalog);
                     }
+                    boolean openCode = (parameters || templateCatalog) && coding.usesOpenCode(modelName);
                     String instruction;
                     if (parameters) {
                         var templateInput = new LinkedHashMap<>(inputData);
@@ -217,11 +218,13 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                             + " which parameters are unresolved."
                             + temporalReference(skillName, question)
                             + " Write output/" + PARAMETER_RESULT + " with the Native editor, relative to /workspace."
-                            + " Use submit_and_exit to validate the saved JSON.";
+                            + (openCode ? " Finish the turn after saving the JSON for platform validation."
+                                : " Use submit_and_exit to validate the saved JSON.");
                     } else {
                         instruction = templateCatalog
                             ? "Read input/data/" + (files.size() + 1) + "/SKILL.md and input/data/" + files.size()
                                 + "/" + inputName + ". Follow the skill and deliver only its RESULT."
+                                + (openCode ? " Read the listed Catalog pages directly with read. After saving the JSON, finish the turn for platform validation." : "")
                             : "Read the supplied SKILL.md and " + inputName
                                 + ". Follow the skill and deliver only its RESULT.";
                     }

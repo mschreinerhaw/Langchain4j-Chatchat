@@ -14,7 +14,7 @@ Return one parameter proposal for that template using its published ID. Extract 
 - Supply dates only when the question establishes them. A request for current information alone supplies no date. Use the temporal reference only for explicit relative dates.
 - Keep published IDs and field names. Include the single entry even if all its parameters are unresolved.
 - Use the Native editor to save one RESULT at `output/template-parameters.json` relative to `/workspace`. The absolute path is `/workspace/output/template-parameters.json`. Use only the parameterProtocols key at the top level. Put protocol_version on each entry. Each argument contains value, source, and evidence. Leave arguments empty for a template with no supported values.
-- After the editor confirms the write, call `submit_and_exit`. It runs the trusted structure check on the saved JSON. If the artifact is missing, save it at the exact workspace-relative path. Correct any reported fields and submit again. Keep genuine missing inputs in `unresolved_parameters`.
+- After the editor confirms the write, call `submit_and_exit` when it is available. Otherwise, end the turn after saving the file for platform validation. It runs the trusted structure check on the saved JSON. If the artifact is missing, save it at the exact workspace-relative path. Correct any reported fields and submit again. Keep genuine missing inputs in `unresolved_parameters`.
 
 ```json
 {"parameterProtocols":[{"protocol_version":"template_parameter_protocol_v2","template_id":"published-template-id","arguments":{},"unresolved_parameters":[]}]}

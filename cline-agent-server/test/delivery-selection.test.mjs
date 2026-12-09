@@ -84,14 +84,16 @@ test('OpenCode planner exposes signed local file tools and excludes command and 
  assert.deepEqual(request.tools.map(tool=>tool.function.name),['read','glob','grep','edit','write','apply_patch']);
 });
 
-test('OpenCode search-term proposals expose only signed local file tools',()=>{
- const contract={nativeTaskKind:'GENERIC',nodeArtifactContract:'asset-search.v1',engineType:'OPENCODE',
+for(const type of ['asset-search.v1','catalog-selection.v1','parameter-binding.v1']){
+ test('OpenCode '+type+' proposals expose only signed local file tools',()=>{
+ const contract={nativeTaskKind:'GENERIC',nodeArtifactContract:type,engineType:'OPENCODE',
   toolPermissions:['read_files','editor']};
  const request={tools:['read','write','bash','python_execute','document_search']
   .map(name=>({type:'function',function:{name}}))};
  restrictPlanningModelTools(contract,request);
  assert.deepEqual(request.tools.map(tool=>tool.function.name),['read','write']);
-});
+ });
+}
 
 test('parameter binding writes its workspace artifact and uses trusted submission in both model protocols',()=>{
  const contract={nativeTaskKind:'GENERIC',nodeArtifactContract:'parameter-binding.v1',

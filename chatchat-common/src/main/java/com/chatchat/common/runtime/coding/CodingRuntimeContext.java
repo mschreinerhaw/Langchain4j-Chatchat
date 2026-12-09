@@ -8,6 +8,7 @@ public final class CodingRuntimeContext {
     private CodingRuntimeContext() { }
     public static final String INTERPRETATION_PLANNING = "INTERPRETATION_PLANNING";
     public static final String NATIVE_TASK_KIND = "nativeTaskKind";
+    public static final String NATIVE_USER_ATTACHMENTS = "nativeHasUserAttachments";
     public static final String NATIVE_FROZEN_REPLAY = "nativeFrozenReplay";
     public static final String NATIVE_BUSINESS_NODE = "nativeBusinessNode";
     public static final String NODE_ARTIFACT_CONTRACT = "nodeArtifactContract";
@@ -45,10 +46,20 @@ public final class CodingRuntimeContext {
             : context.get("analysisMetadataPath") instanceof String;
     }
 
+    public static boolean supportsUserAttachmentMarker(Map<String, Object> context) {
+        return "GENERIC".equals(context.get(NATIVE_TASK_KIND))
+            && !context.containsKey(NATIVE_BUSINESS_NODE) && !context.containsKey(NODE_ARTIFACT_CONTRACT)
+            && !context.containsKey(NATIVE_FROZEN_REPLAY) && !context.containsKey(SOURCE_ONLY_WORKSPACE);
+    }
+
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_USER_ATTACHMENTS, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective")::contains), "Unknown Coding context field");
+        if (value.containsKey(NATIVE_USER_ATTACHMENTS))
+            CodingProtocol.require(Boolean.TRUE.equals(value.get(NATIVE_USER_ATTACHMENTS))
+                && supportsUserAttachmentMarker(value),
+                "Native attachment marker requires a generic user task");
         if(value.containsKey("nativeUserObjective"))
             CodingProtocol.require(isNativeAnalysis(value)&&value.get("nativeUserObjective") instanceof String objective
                 &&!objective.isBlank()&&objective.length()<=32_768, "Invalid Native analysis user objective");

@@ -6,6 +6,20 @@ import static com.chatchat.common.runtime.coding.CodingContractTestSupport.*;
 import static org.assertj.core.api.Assertions.*;
 
 class CodingRuntimeContextTest {
+    @Test void attachmentMarkerIsOnlyAcceptedForUserTasks() {
+        var context = new HashMap<String, Object>(Map.of("schemaVersion", "runtime_os.coding.context.v1",
+            "consistency", "TASK_SNAPSHOT", CodingRuntimeContext.NATIVE_TASK_KIND, "GENERIC",
+            CodingRuntimeContext.NATIVE_USER_ATTACHMENTS, true));
+        assertThat(CodingRuntimeContext.validate(context)).containsEntry(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS, true);
+        context.put(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS, "true");
+        assertThatThrownBy(() -> CodingRuntimeContext.validate(context)).isInstanceOf(CodingContractException.class);
+        context.put(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS, true);
+        context.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.DATA_ANALYSIS);
+        context.put(CodingRuntimeContext.DELIVERY_RULES, List.of(Map.of("type", "REPORT")));
+        assertThatThrownBy(() -> CodingRuntimeContext.validate(context)).isInstanceOf(CodingContractException.class);
+        context.remove(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS);
+        assertThat(CodingRuntimeContext.validate(context)).containsKey(CodingRuntimeContext.DELIVERY_RULES);
+    }
     @Test void nativeAnalysisKeepsTheOriginalUserObjectiveForMonitoring() {
         var context=new HashMap<String,Object>(Map.of("schemaVersion","runtime_os.coding.context.v1","consistency","TASK_SNAPSHOT",CodingRuntimeContext.NATIVE_TASK_KIND,
             CodingRuntimeContext.DATA_ANALYSIS,"nativeUserObjective","Analyze the authorized sample",

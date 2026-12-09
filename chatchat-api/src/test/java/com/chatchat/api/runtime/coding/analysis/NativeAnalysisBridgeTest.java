@@ -27,6 +27,23 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
+    @Test void bindsReportOnlyMarkdownToCitedFrozenInputsWithoutReplacingExplicitEvidence() {
+        var inventory = List.of(
+            Map.<String, Object>of("datasetReference", "source-a", "reportCitation", "[snapshot-a]"),
+            Map.<String, Object>of("datasetReference", "source-b", "reportCitation", "[snapshot-b]"));
+        var report = new LinkedHashMap<String, Object>(Map.of("reportMarkdown", "Finding [snapshot-a]."));
+        NativeAnalysisBridge.bindReportEvidence(report, inventory, false);
+        assertThat(report).containsEntry("evidenceReferences", List.of("source-a"));
+
+        var unknown = new LinkedHashMap<String, Object>(Map.of("reportMarkdown", "Finding [outside]."));
+        NativeAnalysisBridge.bindReportEvidence(unknown, inventory, false);
+        assertThat(unknown).containsEntry("evidenceReferences", List.of());
+
+        report.put("evidenceReferences", List.of("outside"));
+        NativeAnalysisBridge.bindReportEvidence(report, inventory, false);
+        assertThat(report).containsEntry("evidenceReferences", List.of("outside"));
+    }
+
     @Test void preservesCommandOutputAndDistinguishesVerifiedEmptySqlFromFailureInTheCatalog() throws Exception {
         var assets = mock(UserAssetService.class);
         var coding = mock(NativeCodingTasks.class);

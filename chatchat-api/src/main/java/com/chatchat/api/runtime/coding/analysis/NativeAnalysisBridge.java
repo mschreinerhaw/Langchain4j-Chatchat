@@ -619,15 +619,11 @@ public final class NativeAnalysisBridge {
                     && result.get("results") instanceof List<?> rowsFromReport && rowsFromReport.size() == 1
                     && rowsFromReport.get(0) instanceof Map<?, ?> reportRow) {
                 boolean bindDirectReport = directAnalysis && !reportRow.containsKey("analysisStatus");
-                boolean bindDocumentReport = documentAnswer && !reportRow.containsKey("evidenceReferences");
-                if (bindDirectReport || bindDocumentReport) {
+                boolean bindReportEvidence = types.equals(List.of("REPORT")) && !reportRow.containsKey("evidenceReferences");
+                if (bindDirectReport || bindReportEvidence) {
                     var display = new LinkedHashMap<>(json.convertValue(reportRow,
                         new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
-                    String markdown = Objects.toString(display.get("reportMarkdown"), "");
-                    display.put("evidenceReferences", inventory.stream().filter(item ->
-                            item.get("reportCitation") instanceof String citation && markdown.contains(citation)
-                            || bindDirectReport && markdown.contains(item.get("datasetReference").toString()))
-                        .map(item -> item.get("datasetReference")).toList());
+                    if (bindReportEvidence) bindReportEvidence(display, inventory, bindDirectReport);
                     if (bindDirectReport) {
                         display.put("analysisStatus", !Boolean.TRUE.equals(context.metadata().get("javaTemplateDataAvailable"))
                             ? "INPUT_REQUIRED" : Boolean.TRUE.equals(context.metadata().get("javaTemplateDataComplete")) ? "COMPLETE" : "PARTIAL");
@@ -654,6 +650,18 @@ public final class NativeAnalysisBridge {
             }
             return result;
         });
+    }
+
+    static void bindReportEvidence(Map<String, Object> row, List<Map<String, Object>> inventory,
+                                   boolean allowDatasetReference) {
+        if (row.containsKey("evidenceReferences")) return;
+        String markdown = Objects.toString(row.get("reportMarkdown"), "");
+        row.put("evidenceReferences", inventory.stream()
+            .filter(item -> item.get("reportCitation") instanceof String citation && !citation.isBlank()
+                && markdown.contains(citation)
+                || allowDatasetReference && item.get("datasetReference") instanceof String reference
+                && !reference.isBlank() && markdown.contains(reference))
+            .map(item -> item.get("datasetReference")).distinct().toList());
     }
 
     private static List<String> citationFacts(long rowCount, Map<String, Object> statistics) {

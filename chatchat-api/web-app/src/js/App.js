@@ -1,4 +1,7 @@
-import { clearPortalRequest, requestedPortalProvider } from "../services/portalLogin";
+import {
+  clearPortalRequest, iframeTransport, matchesPortalMessage, portalNonce, receivePortalToken,
+  requestedIframe, requestedPortalProvider, sendPortalMessage,
+} from "../services/portalLogin";
 import SystemAuthView from "../views/SystemAuthView.vue";
 import AssistantLayout from "../components/AssistantLayout.vue";
 import RightPanel from "../components/RightPanel.vue";
@@ -20,10 +23,12 @@ import {
   fetchConversationHistoryPage,
   fetchCurrentEnterpriseUser,
   fetchEnterpriseMenus,
+  fetchLoginOptions,
   fetchTrendSemanticConfig,
   fetchWorkbenchShortcuts,
   getStoredAuthSession,
   killRuntimeTask,
+  loginExternal,
   removeUserFavorite,
   renameConversationHistory,
   storeAuthSession,
@@ -195,6 +200,15 @@ export default {
     return {
       authSession,
       portalProviderCode: requestedPortalProvider(),
+      portalIframe: requestedIframe(),
+      iframeLayout: null,
+      iframeStatus: "正在连接第三方系统",
+      iframeError: "",
+      iframeBusy: false,
+      iframeAttempt: null,
+      iframePending: null,
+      iframeNonce: null,
+      iframeRenewal: null,
       activeView: authSession ? viewFromHash() || DEFAULT_VIEW : DEFAULT_VIEW,
       userId: sessionUser.username || sessionUser.id || USER_ID,
       tenantId: resolveSessionTenantId(
@@ -356,6 +370,11 @@ export default {
     window.addEventListener("focus", this.refreshAuthSession);
     window.addEventListener(AUTH_REQUIRED_EVENT, this.handleAuthRequired);
     this.stopAgentTaskCancelledListener = onAgentTaskCancelled(this.handleAgentTaskCancelled);
+    if (this.portalIframe) {
+      window.addEventListener("message", this.handleIframeMessage);
+      this.connectIframe();
+      return;
+    }
     if (this.portalProviderCode) return;
     if (isAuthenticatedSession(this.authSession)) {
       this.loadTrendSemanticConfig();
@@ -372,6 +391,9 @@ export default {
     this.handleUnauthenticated();
   },
   beforeUnmount() {
+    window.removeEventListener("message", this.handleIframeMessage);
+    this.iframeAttempt?.abort();
+    window.clearTimeout(this.iframeRenewal);
     window.removeEventListener("hashchange", this.handleHashChange);
     window.removeEventListener("focus", this.refreshAuthSession);
     window.removeEventListener(AUTH_REQUIRED_EVENT, this.handleAuthRequired);
@@ -674,12 +696,93 @@ export default {
         // 认证失效由统一的 AUTH_REQUIRED_EVENT 处理；临时网络错误保留当前会话。
       }
     },
+    async connectIframe(renew = false) {
+      if (this.iframeBusy) return;
+      window.clearTimeout(this.iframeRenewal);
+      const previous = this.authSession;
+      this.iframeBusy = true;
+      this.iframeError = "";
+      this.iframeStatus = "正在连接第三方系统";
+      const attempt = new AbortController();
+      this.iframeAttempt = attempt;
+      let transport;
+      let nonce;
+      let candidate;
+      try {
+        const policy = await fetchLoginOptions();
+        const provider = policy.providers.find(source => source.code === requestedPortalProvider());
+        transport = iframeTransport(provider);
+        if (!transport) throw new Error("此认证源未授权 iframe 接入");
+        nonce = portalNonce();
+        this.iframePending = { transport, nonce };
+        this.iframeStatus = "正在获取登录凭证";
+        const credential = await receivePortalToken(provider, attempt.signal, {
+          transport, nonce, type: renew ? "lingdong:refresh-required" : "lingdong:login-ready"
+        });
+        this.iframeStatus = "正在验证身份";
+        candidate = await loginExternal({ providerCode: provider.code, credential, mode: "iframe", portalOrigin: transport.origin });
+        if (attempt.signal.aborted) return;
+        if (!isAuthenticatedSession(candidate) || !Number.isFinite(Date.parse(candidate.expiresAt))) {
+          throw new Error("第三方登录未返回有效会话");
+        }
+        if (previous && (previous.user.id !== candidate.user.id || previous.user.tenantId !== candidate.user.tenantId)) {
+          throw new Error("第三方用户已切换，请重新加载此页面");
+        }
+        this.iframeLayout = provider.embed;
+        this.iframeNonce = nonce;
+        this.iframeOrigin = transport.origin;
+        this.iframeProvider = provider.code;
+        storeAuthSession(candidate);
+        const session = candidate;
+        candidate = null;
+        if (previous) {
+          this.authSession = session;
+          logoutExternal(previous.token).catch(() => {});
+        } else {
+          this.iframeStatus = "正在初始化 AI 平台";
+          await this.handleLoginSuccess(session);
+        }
+        if (attempt.signal.aborted) return;
+        this.iframeStatus = "认证成功";
+        sendPortalMessage(transport, "lingdong:login-success", nonce);
+        this.iframeRenewal = window.setTimeout(() => this.connectIframe(true),
+          Math.max(1000, Date.parse(session.expiresAt) - Date.now() - 12_000));
+      } catch (error) {
+        if (attempt.signal.aborted) return;
+        this.iframeError = error.message || "第三方认证失败";
+        if (transport && nonce) sendPortalMessage(transport, renew ? "lingdong:session-expired" : "lingdong:login-error", nonce);
+        if (previous || this.authSession) await this.handleLogout().catch(() => {});
+      } finally {
+        if (candidate?.token) logoutExternal(candidate.token).catch(() => {});
+        if (this.iframeAttempt === attempt) {
+          this.iframeAttempt = null;
+          this.iframePending = null;
+          this.iframeBusy = false;
+        }
+      }
+    },
+    async handleIframeMessage(event) {
+      const active = { transport: { peer: window.parent, origin: this.iframeOrigin, code: this.iframeProvider },
+        nonce: this.iframeNonce };
+      const match = [active, this.iframePending].find(connection => connection?.nonce
+        && matchesPortalMessage(connection.transport, event, "lingdong:logout", connection.nonce));
+      if (!match) return;
+      const { transport, nonce } = match;
+      this.iframeNonce = null;
+      this.iframePending = null;
+      try {
+        await this.handleLogout();
+        sendPortalMessage(transport, "lingdong:logout-success", nonce);
+      } catch {
+        sendPortalMessage(transport, "lingdong:login-error", nonce);
+      }
+    },
     async handleLoginSuccess(session, selectedWorkspaceId = "") {
       if (!isAuthenticatedSession(session)) {
         this.handleUnauthenticated();
         return;
       }
-      if (this.portalProviderCode) {
+      if (this.portalProviderCode && !this.portalIframe) {
         clearPortalRequest();
         this.portalProviderCode = null;
       }
@@ -690,11 +793,11 @@ export default {
       this.tenantId = resolveSessionTenantId(session, this.userId);
       this.tenantName = sessionUser.tenantName || sessionUser.tenant_name || "";
       this.loadTrendSemanticConfig();
-      const requestedView = this.consumeRedirectView() || viewFromHash();
+      const requestedView = this.portalIframe ? viewFromHash() : this.consumeRedirectView() || viewFromHash();
       await this.loadWorkspaces(
         selectedWorkspaceId ? { selectedWorkspaceId, requestedView } : { requestedView }
       );
-      if (session?.embedded) {
+      if (session?.embedded || this.portalIframe) {
         this.stopIdleLogoutWatcher();
       } else {
         this.startIdleLogoutWatcher();
@@ -710,12 +813,24 @@ export default {
     },
     handleLogout() {
       const token = this.authSession?.token;
+      if (this.portalIframe) {
+        this.iframeAttempt?.abort();
+        window.clearTimeout(this.iframeRenewal);
+        this.iframeNonce = null;
+        this.iframeStatus = "会话已退出";
+        this.handleUnauthenticated({ rememberView: false });
+        return token ? logoutExternal(token) : Promise.resolve();
+      }
       if (token?.startsWith("ext_")) {
         logoutExternal(token).catch(() => {});
       }
       this.handleUnauthenticated({ rememberView: false });
     },
     handleAuthRequired() {
+      if (this.portalIframe) {
+        if (!this.iframeBusy) this.connectIframe(true);
+        return;
+      }
       this.handleUnauthenticated();
     },
     handleUnauthenticated({ rememberView = true } = {}) {
@@ -749,7 +864,7 @@ export default {
       this.todoActionLoadingIds = {};
       this.selectedConversation = null;
       this.activeHistoryId = "";
-      this.redirectToLogin(rememberView);
+      if (!this.portalIframe) this.redirectToLogin(rememberView);
     },
     handleHashChange() {
       if (!isAuthenticatedSession(this.authSession)) {

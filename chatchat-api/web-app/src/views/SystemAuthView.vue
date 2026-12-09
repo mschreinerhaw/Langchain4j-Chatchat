@@ -147,6 +147,17 @@
           <label class="auth-field auth-field-wide">对接系统门户 HTTPS 来源（可选）
             <input v-model.trim="draft.sessionToken.portalOrigin" type="url" placeholder="https://portal.example.com" />
           </label>
+          <fieldset class="auth-field-wide">
+            <legend>iframe 嵌入</legend>
+            <label><input v-model="draft.sessionToken.embed.enabled" type="checkbox" /> 允许上述 HTTPS 门户嵌入</label>
+            <template v-if="draft.sessionToken.embed.enabled">
+              <label><input v-model="draft.sessionToken.embed.hideNavigation" type="checkbox" /> 隐藏平台导航</label>
+              <label><input v-model="draft.sessionToken.embed.hideSidebar" type="checkbox" /> 隐藏侧边栏</label>
+              <label><input v-model="draft.sessionToken.embed.hideLogout" type="checkbox" /> 隐藏退出按钮</label>
+              <p>发布后使用以下地址嵌入。门户须通过 postMessage 传递会话凭证。</p>
+              <code>&lt;iframe src="https://ai.example.com/index.html?externalProvider={{ encodeURIComponent(sourceCode) }}&amp;embed=iframe"&gt;&lt;/iframe&gt;</code>
+            </template>
+          </fieldset>
         </template>
         <template v-if="draft.protocol === 'OIDC'">
           <label class="auth-field auth-field-wide">授权 HTTPS 地址<input v-model.trim="draft.oidc.authorizationEndpoint" type="url" required /></label>

@@ -53,6 +53,21 @@
 
 门户和校验接口可以使用不同的 HTTPS 源地址。门户地址用于浏览器来源校验，后端校验地址仍受部署信任清单约束。浏览器地址栏只携带认证源编码。OIDC 来源沿用其授权码登录按钮。
 
+## 在第三方门户嵌入 iframe
+
+1. 在会话 Token 认证源中填写门户的完整 HTTPS Origin，启用 iframe 嵌入并选择导航、侧边栏和退出按钮设置。完成凭证验证并发布草稿，再启用 MIXED 或 EXTERNAL 登录策略。
+2. 门户加载 `https://ai.example.com/index.html?externalProvider=partner-demo&embed=iframe`。使用认证源编码替换 `partner-demo`。门户在创建 iframe 前注册消息监听。
+3. 初次加载与刷新接收 `lingdong:login-ready`，会话需要续期时接收 `lingdong:refresh-required`。每次都校验平台的准确 Origin、iframe 当前的 `contentWindow`、认证源编码及 nonce 格式。向该窗口回复 `lingdong:session-token`，原样带回本次 nonce 和第三方会话凭证。
+4. 平台返回 `lingdong:login-success`、`lingdong:login-error` 或 `lingdong:session-expired`，消息携带认证源编码及本次 nonce。门户退出时，向同一窗口发送 `lingdong:logout`，携带最近一次成功登录的 nonce，等待 `lingdong:logout-success` 后移除 iframe。切换用户需建立新 iframe。
+
+iframe 本地凭证保存在页面内存。刷新后重新握手。正常续期将保留当前工作空间和页面，兑换出的用户或租户发生变化时结束当前会话。门户通过现有登录系统获取凭证，URL 和生命周期回执均无需携带任何 Token。
+
+应用的 iframe 入口响应携带 `Content-Security-Policy: frame-ancestors` 和 `Cache-Control: no-store`。检查所有代理向浏览器透传该策略。普通平台入口保留同源嵌入策略。门户和平台应使用 HTTPS。平台业务 API 经由 iframe 内的同源请求调用。
+
+可运行的父页面、浏览器脚本和 HTTPS 校验接口示例位于 `chatchat-api/web-app/tests/iframe-portal/`。示例仅用于独立测试环境，身份和准入开关由测试页面控制。部署时将示例与平台部署在不同 Origin，为测试校验端点单独设置可信 IP 和 JVM 信任链。客户接入时由门户自身现有的已登录会话签发凭证。
+
+iframe 配置复用现有已版本化的认证源 JSON。历史配置缺少 `sessionToken.embed` 字段时按未启用处理。此功能无需新增数据库列。回退前可在当前版本发布关闭 iframe 的配置或停用对应认证源，以撤销已签发会话。
+
 ## IBOR 对接待确认
 
 IBOR 已确认由其页面完成登录，并在后续请求头发送后端返回的会话 Token。灵动智策从 Token 兑换环节接入，IBOR 的账号及加密密码继续由 IBOR 自身登录接口处理。实际联调需要 IBOR 提供可供服务端验证会话的可信接口，以及稳定用户 ID 和针对灵动智策的 AI 准入结果。真实请求头和响应字段、IBOR 门户对上述交接约定的接入以及失效通知待确认。

@@ -15,12 +15,14 @@ export default {
     const oidcDefaults = { authorizationEndpoint: "", tokenEndpoint: "", redirectUri: "", clientId: "",
       secretRef: "", scopes: "openid", userInfoEndpoint: "", timeoutMillis: 3000 };
     const sessionDefaults = { endpoint: "", method: "GET", headerName: "Authorization", headerScheme: "Bearer",
-      activePath: "", issuerPath: "", audiencePath: "", expiresAtPath: "", timeoutMillis: 3000, localSessionSeconds: 120, portalOrigin: "" };
+      activePath: "", issuerPath: "", audiencePath: "", expiresAtPath: "", timeoutMillis: 3000, localSessionSeconds: 120, portalOrigin: "",
+      embed: { enabled: false, hideNavigation: true, hideSidebar: false, hideLogout: true } };
     const config = () => ({
       name: "", protocol: "SESSION_TOKEN", issuer: "", audience: "", tokenType: "lingdong-login+jwt",
       publicKey: "", identityPath: "sub", admissionPath: "aiAccess", autoProvision: false,
       displayNamePath: null, emailPath: null, syncProfile: false, jwksUrl: "",
-      ticket: { ...ticketDefaults }, oidc: { ...oidcDefaults }, sessionToken: { ...sessionDefaults }
+      ticket: { ...ticketDefaults }, oidc: { ...oidcDefaults },
+      sessionToken: { ...sessionDefaults, embed: { ...sessionDefaults.embed } }
     });
     const settings = ref(null);
     const section = ref("sources");
@@ -122,7 +124,8 @@ export default {
       draft.value = { ...config(), ...saved, jwksUrl: saved?.jwksUrl || "",
         ticket: { ...ticketDefaults, ...saved?.ticket, requestFormat: saved?.ticket?.requestFormat || "FORM" },
         oidc: { ...oidcDefaults, ...saved?.oidc, userInfoEndpoint: saved?.oidc?.userInfoEndpoint || "" },
-        sessionToken: { ...sessionDefaults, ...saved?.sessionToken } };
+        sessionToken: { ...sessionDefaults, ...saved?.sessionToken,
+          embed: { ...sessionDefaults.embed, ...saved?.sessionToken?.embed } } };
       ticketParams.value = saved?.ticket?.requestParameters ? JSON.stringify(saved.ticket.requestParameters, null, 2) : "";
       ticketHeaders.value = saved?.ticket?.requestHeaders ? JSON.stringify(saved.ticket.requestHeaders, null, 2) : "";
       savedPayload.value = draftSnapshot();

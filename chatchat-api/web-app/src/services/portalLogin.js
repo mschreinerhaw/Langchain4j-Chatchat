@@ -10,13 +10,34 @@ export function clearPortalRequest() {
   window.history.replaceState(window.history.state, "", url);
 }
 
-export function receivePortalToken(provider, signal) {
-  const opener = window.opener;
-  if (!opener || !provider?.portalOrigin) {
+export function requestedIframe() {
+  return typeof window !== "undefined" && new URL(window.location.href).searchParams.get("embed") === "iframe";
+}
+
+export function iframeTransport(provider) {
+  if (window.parent === window || !provider?.embed?.enabled || !provider.portalOrigin) return null;
+  return { peer: window.parent, origin: provider.portalOrigin, code: provider.code };
+}
+
+export function sendPortalMessage(transport, type, nonce) {
+  transport.peer.postMessage({ type, providerCode: transport.code, nonce }, transport.origin);
+}
+
+export function matchesPortalMessage(transport, event, type, nonce) {
+  return event.source === transport.peer && event.origin === transport.origin && event.data?.type === type
+    && event.data.providerCode === transport.code && event.data.nonce === nonce;
+}
+
+export function portalNonce() {
+  return Array.from(window.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function receivePortalToken(provider, signal, options = {}) {
+  const transport = options.transport || { peer: window.opener, origin: provider?.portalOrigin, code: provider?.code };
+  if (!transport.peer || !transport.origin) {
     return Promise.reject(new Error("请从对接系统门户打开此登录入口"));
   }
-  const nonce = window.crypto.randomUUID();
-  const origin = provider.portalOrigin;
+  const nonce = options.nonce || window.crypto.randomUUID();
   return new Promise((resolve, reject) => {
     function cleanup() {
       window.clearTimeout(timeout);
@@ -31,8 +52,7 @@ export function receivePortalToken(provider, signal) {
 
     function onMessage(event) {
       const data = event.data;
-      if (event.source !== opener || event.origin !== origin || data?.type !== "lingdong:session-token"
-        || data.providerCode !== provider.code || data.nonce !== nonce) return;
+      if (!matchesPortalMessage(transport, event, "lingdong:session-token", nonce)) return;
       if (typeof data.token !== "string" || !data.token || data.token.length > 4096) return;
       cleanup();
       resolve(data.token);
@@ -49,7 +69,7 @@ export function receivePortalToken(provider, signal) {
       return;
     }
     try {
-      opener.postMessage({ type: "lingdong:login-ready", providerCode: provider.code, nonce }, origin);
+      sendPortalMessage(transport, options.type || "lingdong:login-ready", nonce);
     } catch (error) {
       cleanup();
       reject(error);

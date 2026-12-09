@@ -62,7 +62,19 @@ public class ExternalAuthController {
     @PostMapping(path = "/auth/external", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ApiResponse<?> external(@RequestBody Credential input, HttpServletRequest request, HttpServletResponse response) {
         noStore(response);
-        return auditedExternal(input.providerCode(), request, () -> login.login(input.providerCode(), input.credential()));
+        boolean iframe = "iframe".equals(input.mode());
+        if (iframe) request.setAttribute(LoginAuditService.EXTERNAL_MODE_ATTRIBUTE, "iframe");
+        return auditedExternal(input.providerCode(), request, () -> {
+            long started = System.nanoTime();
+            try {
+                var session = login.login(input.providerCode(), input.credential(), input.mode(), input.portalOrigin());
+                if (iframe) request.setAttribute(LoginAuditService.VALIDATED_PORTAL_ATTRIBUTE, input.portalOrigin());
+                return session;
+            } finally {
+                if (iframe) request.setAttribute(LoginAuditService.EXCHANGE_MILLIS_ATTRIBUTE,
+                    java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+            }
+        });
     }
 
     @PostMapping(path = "/auth/oidc/start", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -355,7 +367,7 @@ public class ExternalAuthController {
     }
 
     public record TenantOption(String id, String tenantName, boolean current) {}
-    public record Credential(String providerCode, String credential) {
+    public record Credential(String providerCode, String credential, String mode, String portalOrigin) {
         @Override
         public String toString() {
             return "Credential";

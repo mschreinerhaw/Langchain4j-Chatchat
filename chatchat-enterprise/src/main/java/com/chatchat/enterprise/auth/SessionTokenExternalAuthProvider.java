@@ -37,7 +37,9 @@ final class SessionTokenExternalAuthProvider implements ExternalAuthProvider {
         if (session.headerScheme() != null && !session.headerScheme().matches("[a-zA-Z][a-zA-Z0-9_-]{0,31}")) {
             throw new IllegalArgumentException("会话 Token 请求头前缀无效");
         }
-        portalOrigin(session.portalOrigin());
+        if (portalOrigin(session.portalOrigin()) == null && session.embed() != null && session.embed().enabled()) {
+            throw new IllegalArgumentException("启用 iframe 接入时必须配置 HTTPS 门户来源");
+        }
         JwtExternalAuthProvider.validateMapping(config);
         validateOptionalPath(session.activePath());
         validateOptionalPath(session.expiresAtPath());

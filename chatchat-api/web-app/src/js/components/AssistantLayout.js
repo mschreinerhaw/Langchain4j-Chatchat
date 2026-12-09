@@ -13,6 +13,7 @@ export default {
     };
   },
   props: {
+    embedLayout: { type: Object, default: null },
     layoutType: { type: String, default: "assistant" },
     activeView: {
       type: String,

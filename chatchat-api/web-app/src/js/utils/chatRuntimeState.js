@@ -13,10 +13,6 @@ function now() {
   return Date.now();
 }
 
-function canUseLocalStorage() {
-  return typeof window !== "undefined" && !!window.localStorage;
-}
-
 function normalizeEntry(entry = {}) {
   const status = normalizeStatus(entry.status || "running");
   return {
@@ -57,7 +53,7 @@ export function isRuntimeStateTerminalStatus(status = "") {
 
 export function readChatRuntimeState(context = getWorkspaceContext()) {
   const storageKey = workspaceStorageKey(CHAT_RUNTIME_STATE_KEY, context);
-  if (context?.workspaceId === 'business' || !canUseLocalStorage() || !storageKey) {
+  if (context?.workspaceId === 'business' || typeof window === "undefined" || !storageKey) {
     return { version: CHAT_RUNTIME_STATE_VERSION, updatedAt: now(), entries: {} };
   }
   try {
@@ -82,7 +78,7 @@ export function readChatRuntimeState(context = getWorkspaceContext()) {
 
 function writeChatRuntimeState(state, context = getWorkspaceContext()) {
   const storageKey = workspaceStorageKey(CHAT_RUNTIME_STATE_KEY, context);
-  if (context?.workspaceId === 'business' || !canUseLocalStorage() || !storageKey) {
+  if (context?.workspaceId === 'business' || typeof window === "undefined" || !storageKey) {
     return;
   }
   try {

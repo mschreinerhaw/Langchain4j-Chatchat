@@ -52,7 +52,8 @@ public class ExternalLoginService {
                 Config config = active(provider).config();
                 String portalOrigin = "SESSION_TOKEN".equals(config.protocol()) && config.sessionToken() != null
                     ? SessionTokenExternalAuthProvider.portalOrigin(config.sessionToken().portalOrigin()) : null;
-                return new Source(provider.code(), config.name(), config.protocol(), portalOrigin);
+                return new Source(provider.code(), config.name(), config.protocol(), portalOrigin,
+                    portalOrigin == null ? null : config.sessionToken().embed());
             })
             .toList();
         return new LoginOptions(policy.permitsLocal(), policy.defaultProvider(), policy.landingPath(), sources);
@@ -249,9 +250,32 @@ public class ExternalLoginService {
     }
 
     public AuthResult login(String code, String credential) {
+        return login(code, credential, null, null);
+    }
+
+    public AuthResult login(String code, String credential, String mode, String portalOrigin) {
         Provider provider = currentSource(code, false);
         Config config = active(provider).config();
+        if (mode != null && (!"iframe".equals(mode) || !Objects.equals(iframeOrigin(config), portalOrigin)
+                || portalOrigin == null)) {
+            throw new Rejected("认证源未授权此 iframe 来源");
+        }
         return completeLogin(code, provider.activeRevision(), config, adapter(config).authenticate(config, credential));
+    }
+
+    public String iframeOrigin(String code) {
+        try {
+            return iframeOrigin(active(currentSource(code, false)).config());
+        } catch (Rejected | IllegalArgumentException denied) {
+            return null;
+        }
+    }
+
+    private static String iframeOrigin(Config config) {
+        var session = config.sessionToken();
+        if (!"SESSION_TOKEN".equals(config.protocol()) || session == null || session.embed() == null
+                || !session.embed().enabled()) return null;
+        return SessionTokenExternalAuthProvider.portalOrigin(session.portalOrigin());
     }
 
     private AuthResult completeLogin(String code, long revision, Config config, VerifiedIdentity verified) {
@@ -488,7 +512,7 @@ public class ExternalLoginService {
         audits.save(log);
     }
 
-    public record Source(String code, String name, String protocol, String portalOrigin) {}
+    public record Source(String code, String name, String protocol, String portalOrigin, ExternalAuthProvider.Embed embed) {}
     public record OidcStart(String authorizationUrl, String state) {
         @Override
         public String toString() {

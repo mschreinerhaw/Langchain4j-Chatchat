@@ -29,7 +29,16 @@ public interface ExternalAuthProvider {
 
     record SessionToken(String endpoint, String method, String headerName, String headerScheme,
                         String activePath, String issuerPath, String audiencePath, String expiresAtPath,
-                        Integer timeoutMillis, Integer localSessionSeconds, String portalOrigin) {}
+                        Integer timeoutMillis, Integer localSessionSeconds, String portalOrigin, Embed embed) {
+        public SessionToken(String endpoint, String method, String headerName, String headerScheme,
+                            String activePath, String issuerPath, String audiencePath, String expiresAtPath,
+                            Integer timeoutMillis, Integer localSessionSeconds, String portalOrigin) {
+            this(endpoint, method, headerName, headerScheme, activePath, issuerPath, audiencePath, expiresAtPath,
+                timeoutMillis, localSessionSeconds, portalOrigin, null);
+        }
+    }
+
+    record Embed(boolean enabled, boolean hideNavigation, boolean hideSidebar, boolean hideLogout) {}
 
     record ConnectionTest(boolean applicable, boolean reached, String message) {}
 

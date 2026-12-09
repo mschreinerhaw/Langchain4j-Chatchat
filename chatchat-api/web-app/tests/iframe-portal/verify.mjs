@@ -195,4 +195,23 @@ for (const [name, [engine, launchOptions]] of Object.entries(engines)) {
     await browser.close();
   }
 }
+
+const beforePublish = await send("/auth/external", "POST", payload);
+await send(source + "/draft", "PUT", {
+  tenantId: admin.user.tenantId, expectedRevision: 1,
+  config: { ...config, sessionToken: { ...config.sessionToken, embed: { ...config.sessionToken.embed, enabled: false } } }
+}, admin.token);
+assert.equal((await send(source + "/test", "POST", { revision: 2, credential: credentials }, admin.token)).passed, true);
+await send(source + "/publish", "POST", { revision: 2 }, admin.token);
+assert.equal((await api.get(entry)).headers()["x-frame-options"], "SAMEORIGIN");
+await send("/auth/me", "GET", undefined, beforePublish.token, 401);
+await send("/auth/external", "POST", payload, undefined, 401);
+const popupSession = await send("/auth/external", "POST", { providerCode: provider, credential: credentials });
+await send(source + "/active", "PUT", { revision: 1, enabled: true }, admin.token);
+assert.equal((await api.get(entry)).headers()["content-security-policy"], "frame-ancestors 'self' " + portal);
+await send("/auth/me", "GET", undefined, popupSession.token, 401);
+await send(source + "/active", "PUT", { revision: 1, enabled: false }, admin.token);
+assert.equal((await api.get(entry)).headers()["x-frame-options"], "SAMEORIGIN");
+await send("/auth/external", "POST", payload, undefined, 401);
+console.log("Published iframe disable, source rollback and session revocation passed");
 await api.dispose();

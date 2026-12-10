@@ -1010,10 +1010,15 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private String analysisInstruction(CodingTaskContract task,Map<String,Object> frozen){
         var context=task.runtimeContext();
         String schema="";
-        if(Boolean.TRUE.equals(context.get("analysisSchemaInInventory"))){
-            schema="The requested JSON schema is in the input inventory. ";
-        }else if(frozen.get("resultSchema") instanceof Map<?,?> legacy&&!legacy.isEmpty()){
-            schema="The RESULT must match this frozen schema: "+new String(evidence.bytes(legacy),StandardCharsets.UTF_8)+". ";
+        if(frozen.get("resultSchema") instanceof Map<?,?> resultSchema&&!resultSchema.isEmpty()){
+            var schemaJson = new String(evidence.bytes(resultSchema), StandardCharsets.UTF_8);
+            schema = schemaJson.length() <= 8000 || !Boolean.TRUE.equals(context.get("analysisSchemaInInventory"))
+                ? "The RESULT must match this frozen schema: " + schemaJson + ". "
+                : "Read resultSchema in the authorized input inventory before writing the RESULT. ";
+            schema += "If the schema disallows extra properties, keep chart descriptions and extra metrics in the report body, "
+                + "not as additional RESULT fields. Check the keys against the frozen schema before finalizing. ";
+        } else if (Boolean.TRUE.equals(context.get("analysisSchemaInInventory"))) {
+            schema = "Read resultSchema in the authorized input inventory before writing the RESULT. ";
         }
         String language=Objects.toString(context.get("analysisReportLanguage"),"AUTO");
         Object rules=context.getOrDefault(CodingRuntimeContext.DELIVERY_RULES,

@@ -44,6 +44,8 @@ final class OpenPageRoutes {
                 || path.matches("/api/v1/interactions/resources/agents(/" + ID + ")?"))) return true;
         if (!"business".equals(scope.settings().workspace()) || !permissions.contains("workspace:business:access"))
             return false;
+        if (permissions.contains("workspace:chat:conversation")
+            && ApiPermissionAuthorizationFilter.businessHistoryRoute(method, path)) return true;
         return switch (method) {
             case "GET" -> path.matches(BUSINESS_NOTES)
                 || (permissions.contains("capability:library") && path.equals("/api/v1/interactions/resources/skills"))

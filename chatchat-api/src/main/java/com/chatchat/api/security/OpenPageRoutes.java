@@ -45,7 +45,16 @@ final class OpenPageRoutes {
         if (!"business".equals(scope.settings().workspace()) || !permissions.contains("workspace:business:access"))
             return false;
         if (permissions.contains("workspace:chat:conversation")
-            && ApiPermissionAuthorizationFilter.businessHistoryRoute(method, path)) return true;
+            && (ApiPermissionAuthorizationFilter.businessHistoryRoute(method, path)
+                || "DELETE".equals(method) && path.matches("/api/v1/conversations/" + ID + "/messages/" + ID)
+                || "PATCH".equals(method) && path.matches("/api/v1/conversations/" + ID + "/messages/" + ID + "/visualization-preference")))
+            return true;
+        if ("POST".equals(method)) {
+            if (permissions.contains("capability:data-science:images")
+                && path.matches("/api/v1/interactions/user-assets/" + ID + "/image-analysis")) return true;
+            if (permissions.contains("workspace:chat:interact")
+                && path.matches("/api/v1/agent/tasks/" + ID + "/feedback")) return true;
+        }
         return switch (method) {
             case "GET" -> path.matches(BUSINESS_NOTES)
                 || (permissions.contains("capability:library") && path.equals("/api/v1/interactions/resources/skills"))

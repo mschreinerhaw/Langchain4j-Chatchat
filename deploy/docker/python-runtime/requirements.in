@@ -68,10 +68,14 @@ pure-sasl
 
 # ============================================================
 # Utilities
+
 # ============================================================
 python-dateutil
 pytz
 tenacity
+# DataFrame Markdown tables and Markdown rendering
+tabulate
+markdown
 
 # SQL Engineering
 jinja2

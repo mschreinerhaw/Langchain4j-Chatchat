@@ -64,7 +64,7 @@ RUN chmod a+r /usr/local/lib/python3.11/site-packages/analysis_sdk/*.py \
 
 # Keep fonts/config in the image, never download them inside an execution sandbox.
 COPY matplotlibrc /opt/chatchat/matplotlib/matplotlibrc
-COPY verify-fonts.py /opt/chatchat/verify-fonts.py
+COPY verify-fonts.py verify-report-runtime.py /opt/chatchat/
 COPY configure-fonts.py /opt/chatchat/configure-fonts.py
 RUN python /opt/chatchat/configure-fonts.py
 
@@ -86,6 +86,7 @@ WORKDIR /workspace
 
 USER runner:runner
 
-RUN python /opt/chatchat/verify-fonts.py
+RUN python /opt/chatchat/verify-fonts.py \
+    && /usr/local/bin/python3 -I -B /opt/chatchat/verify-report-runtime.py
 
 CMD ["python"]

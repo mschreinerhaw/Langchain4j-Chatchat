@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ title }}</title>
+<style>
+body {font: 16px/1.65 system-ui,sans-serif; max-width: 75rem; margin: auto; padding: 1rem}
+section {margin-block: 1.5rem}
+p {white-space: pre-line}
+figure {margin: 1rem 0}
+img {max-width: 100%; height: auto}
+.table {overflow-x: auto}
+table {border-collapse: collapse}
+th, td {padding: .35rem .6rem; border-bottom: 1px solid #d2dae4; text-align: start}
+</style>
+</head>
+<body>
+<main>
+<h1>{{ title }}</h1>
+{% for section in sections %}
+<section>
+<h2>{{ section.title }}</h2>
+{% for paragraph in section.paragraphs %}
+<p>{{ paragraph }}</p>
+{% endfor %}
+{% if section.table is not none %}
+<div class="table">{{ section.table | safe }}</div>
+{% endif %}
+{% for chart in section.charts %}
+<figure><img src="{{ chart.path }}" alt="{{ chart.caption }}"><figcaption>{{ chart.caption }}</figcaption></figure>
+{% endfor %}
+</section>
+{% endfor %}
+</main>
+</body>
+</html>

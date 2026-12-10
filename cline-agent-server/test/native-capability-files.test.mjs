@@ -97,8 +97,18 @@ test('an explicitly composable report stages its generator, schema and linked da
  const skill=index.find(entry=>entry.id==='builtin:report-generation');
  assert.ok(skill);
  const resources=events.find(e=>e.skillId===skill.id).files.filter(f=>f.path!=='SKILL.md');
- assert.deepEqual(resources.map(f=>f.path).sort(),['assets/report.css','schemas/report-descriptor.json','schemas/report.json','scripts/build_report.py','scripts/component_registry.py']);
+ assert.deepEqual(resources.map(f=>f.path).sort(),['assets/report.css','examples/report_example.py','references/catalog-report.md','schemas/report-descriptor.json','schemas/report.json','scripts/build_report.py','scripts/component_registry.py']);
  for(const f of resources)assert.equal(sha(await readFile(join(workspace,dirname(skill.path),f.path))),f.sourceSha256);
+});
+test('OpenCode can discover the report SDK for each selected output mode without enabling alternate renderers',async t=>{
+ for(const chartOutputMode of ['MARKDOWN_PNG','HTML_PNG','HTML_JS']){
+  const workspace=await root(t);
+  const index=await stageNativeSkills(workspace,[],undefined,{engineType:'OPENCODE',nativeTaskKind:'DATA_ANALYSIS',chartOutputMode});
+  const skill=index.find(entry=>entry.id==='builtin:report-generation');
+  assert.ok(skill);
+  assert.ok(!index.some(entry=>entry.id==='builtin:runtime-report-delivery'));
+  assert.match(await readFile(join(workspace,dirname(skill.path),'examples/report_example.py'),'utf8'),/from analysis_sdk.reporting import/);
+ }
 });
 test('framework Skills are scoped to the enabled analysis path and stage the executable starter',async t=>{
  const workspace=await root(t),events=[];

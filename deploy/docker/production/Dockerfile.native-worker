@@ -39,6 +39,7 @@ RUN --mount=type=bind,target=/build-context \
     sh /opt/chatchat/install-quarto.sh "$TARGETARCH" "${QUARTO_ARCHIVE:+/build-context/$QUARTO_ARCHIVE}" \
     && python -m pip install --no-cache-dir -c /opt/chatchat/requirements.lock kedro 'ibis-framework[duckdb]' \
     && python -m pip check
+COPY deploy/docker/python-runtime/verify-report-runtime.py /opt/chatchat/verify-report-runtime.py
 COPY deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
 RUN node /opt/runtime-os/coding-node/service/scripts/verify-runtime.mjs /opt/runtime-os/cline/runtime \
     && node /opt/runtime-os/coding-node/service/scripts/verify-bundled-skills.mjs \
@@ -48,6 +49,7 @@ RUN node /opt/runtime-os/coding-node/service/scripts/verify-runtime.mjs /opt/run
     && python -I -B -m analysis_sdk.bound_results --schema > /tmp/evidence-bound-results.schema.json \
     && cmp /tmp/evidence-bound-results.schema.json /opt/runtime-os/coding-node/coding-agent-node/skills/analysis-framework/references/evidence-bound-results.schema.json \
     && rm /tmp/evidence-bound-results.schema.json \
+    && /usr/local/bin/python3 -I -B /opt/chatchat/verify-report-runtime.py \
     && rg --version && chromium --version
 ENV CLINE_SERVER_CONFIG=/run/runtime-os/coding-node/config.json \
     HOME=/home/runner SHELL=/bin/bash CLINE_PYTHON_RUNTIME=1 \

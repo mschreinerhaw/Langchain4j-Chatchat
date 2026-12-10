@@ -742,7 +742,7 @@ async function allocate(r){
      if(isNativeAnalysis(r.contract)&&type==='skills.discovered'){
       for(const file of payload.files)disclosedSkillFiles.push({path:`.agents/skills/${payload.name}/${file.path}`,sha256:file.stagedSha256,size:file.size});
      }
-    },{nativeTaskKind:r.contract.nativeTaskKind,composableReport,chartOutputMode:r.contract.chartOutputMode,
+    },{engineType:r.contract.engineType,nativeTaskKind:r.contract.nativeTaskKind,composableReport,chartOutputMode:r.contract.chartOutputMode,
        nativeCoding:isNativeCoding(r.contract)&&!r.contract.chartOutputMode,
      analysisFramework});
     if(isNativeCoding(r.contract)){

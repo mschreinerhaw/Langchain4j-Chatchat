@@ -1,0 +1,18 @@
+# {{ title | md }}
+
+{% for section in sections %}
+## {{ section.title | md }}
+
+{% for paragraph in section.paragraphs %}
+{{ paragraph | md }}
+
+{% endfor %}
+{% if section.table is not none %}
+{{ section.table }}
+
+{% endif %}
+{% for chart in section.charts %}
+![{{ chart.caption | md }}]({{ chart.path }})
+
+{% endfor %}
+{% endfor %}

@@ -537,13 +537,13 @@
   {
     "id": "builtin:report-generation",
     "name": "report-generation",
-    "description": "Render composable reports from verified Native Runtime JSONL evidence, with optional trusted PDF output.",
-    "version": "1.4.0",
+    "description": "Render a single Markdown or explicitly requested HTML report with deterministic DataFrame tables, Chinese PNG charts and relative links.",
+    "version": "1.5.0",
     "origin": "SYSTEM_BUILTIN",
     "category": "Report",
     "displayName": "确定性报告生成",
     "source": "Runtime OS",
-    "sourceVersion": "1.4.0",
+    "sourceVersion": "1.5.0",
     "builtin": true,
     "enabled": true,
     "resources": [
@@ -571,6 +571,16 @@
         "path": "assets/report.css",
         "sha256": "d9520b37c87f57e8450b628417d5596688f7b51731c2bab51a2a1669cab8ff2e",
         "size": 966
+      },
+      {
+        "path": "examples/report_example.py",
+        "sha256": "a39f7a2e497079dcfa8f44d6efc9080cd8e06dd9e8600efed28f58cb4eb7e3a3",
+        "size": 783
+      },
+      {
+        "path": "references/catalog-report.md",
+        "sha256": "9252842a230645ecf3bc1a6daf0f24c714b47ef17568b9ed07651c82bf58c6e7",
+        "size": 6596
       }
     ]
   },

@@ -20,8 +20,9 @@ export function taskSkillPackages(context = {}) {
   const enabled = policy.enabled ?? process.env.CLINE_PROFESSIONAL_REPORTS === 'true';
   const mode = context.chartOutputMode ?? context.reportPresentation?.chartOutputMode;
   const staticReport = mode === "MARKDOWN_PNG" || mode === "HTML_PNG";
-  const packages = definitions.filter(c => (!staticReport || !interactiveReportSkills.has(c.id)) && c.enabled !== false && (!c.analysisFramework || context.analysisFramework === true)
-    && (context.nativeTaskKind !== 'DATA_ANALYSIS' || context.composableReport === true || !alternateReportSkills.has(c.id))
+  const reportSkill = c => context.engineType === 'OPENCODE' && mode && c.id === 'builtin:report-generation';
+  const packages = definitions.filter(c => (reportSkill(c) || !staticReport || !interactiveReportSkills.has(c.id)) && c.enabled !== false && (!c.analysisFramework || context.analysisFramework === true)
+    && (context.nativeTaskKind !== 'DATA_ANALYSIS' || context.composableReport === true || !alternateReportSkills.has(c.id) || reportSkill(c))
     && (!c.professionalReport || enabled
       || (context.composableReport === true && c.id === 'builtin:report-designer'))
     && (context.nativeTaskKind === 'INTERPRETATION_PLANNING'

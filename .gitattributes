@@ -82,3 +82,6 @@ coding-agent-node/skills/report-designer/assets/composable.css text eol=lf
 coding-agent-node/skills/report-designer/assets/report-charts.js text eol=lf
 
 coding-agent-node/skills/report-designer/scripts/reportkit.py text eol=lf
+
+coding-agent-node/skills/report-generation/examples/** text eol=lf
+coding-agent-node/skills/report-generation/references/** text eol=lf

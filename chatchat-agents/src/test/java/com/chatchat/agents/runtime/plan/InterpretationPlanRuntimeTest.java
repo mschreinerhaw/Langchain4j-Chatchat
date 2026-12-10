@@ -410,6 +410,10 @@ class InterpretationPlanRuntimeTest {
             Map.of("account", Map.of("type", "string"), "group", Map.of("type", "string")),
             "required", List.of("account", "group"));
         var noParameters = Map.of("type", "object", "properties", Map.of(), "required", List.of());
+        var missingId = Map.of("type", "object", "properties", Map.of("identifier",
+            Map.of("type", "string", "description", "Application identifier")), "required", List.of("identifier"));
+        var otherId = Map.of("type", "object", "properties", Map.of("identifier",
+            Map.of("type", "string", "description", "Cluster identifier")), "required", List.of("identifier"));
         var supplied = new ArrayList<List<Map<String, Object>>>();
         var registry = mock(ToolRegistry.class);
         when(registry.getAllToolNames()).thenReturn(Set.of("bound_query", "executor"));
@@ -419,6 +423,10 @@ class InterpretationPlanRuntimeTest {
             new InterpretationPlanOptimizer(registry), null, null, null, request -> {
                 supplied.add(request.templatesNeedingParameters());
                 String id = (String) request.templatesNeedingParameters().get(0).get("templateId");
+                if (List.of("missing-id", "compatible-id", "other-id").contains(id)) {
+                    return Map.of(id, Map.of("template_id", id, "protocol_version", "template_parameter_protocol_v2",
+                        "arguments", Map.of(), "unresolved_parameters", List.of("identifier")));
+                }
                 return "needs-group".equals(id) ? Map.of(id, Map.of("template_id", id,
                     "protocol_version", "template_parameter_protocol_v2",
                     "arguments", Map.of("group", Map.of("value", "team-9", "source", "user_query",
@@ -430,7 +438,10 @@ class InterpretationPlanRuntimeTest {
                 Map.of("templateId", "ready", "parameterSchema", noParameters),
                 Map.of("templateId", "needs-input", "parameterSchema", required),
                 Map.of("templateId", "needs-group", "parameterSchema", both),
-                Map.of("templateId", "already-bound", "parameterSchema", required))),
+                Map.of("templateId", "already-bound", "parameterSchema", required),
+                Map.of("templateId", "missing-id", "parameterSchema", missingId),
+                Map.of("templateId", "compatible-id", "parameterSchema", missingId),
+                Map.of("templateId", "other-id", "parameterSchema", otherId))),
             null, null, null, 1L, Map.of("publishedDataSupply", true, "localFactCheckEvidenceType", "template_discovery"));
         var step = new InterpretationPlan.Step(2, "mcp_tool", "executor", Map.of(), List.of(1), null, null);
         var args = new LinkedHashMap<String, Object>(Map.of("calls", List.of(
@@ -438,7 +449,10 @@ class InterpretationPlanRuntimeTest {
             Map.of("arguments", Map.of("templateId", "needs-input", "parameters", Map.of("account", "unverified"))),
             Map.of("arguments", Map.of("templateId", "needs-group", "parameters", Map.of("account", "acct-42"))),
             Map.of("arguments", Map.of("templateId", "needs-input")),
-            Map.of("arguments", Map.of("templateId", "already-bound", "parameters", Map.of("account", "acct-42"))))));
+            Map.of("arguments", Map.of("templateId", "already-bound", "parameters", Map.of("account", "acct-42"))),
+            Map.of("arguments", Map.of("templateId", "missing-id")),
+            Map.of("arguments", Map.of("templateId", "compatible-id")),
+            Map.of("arguments", Map.of("templateId", "other-id")))));
         var request = new InterpretationPlanRuntime.ExecutionRequest(simpleMcpPlan("executor"), registry, List.of("executor"),
             "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Show account acct-42 for team-9"));
         var method = InterpretationPlanRuntime.class.getDeclaredMethod("bridgeBatchTemplateInvocations",
@@ -448,7 +462,9 @@ class InterpretationPlanRuntimeTest {
 
         assertThat(supplied).containsExactly(
             List.of(Map.of("templateId", "needs-input", "parameterSchema", required)),
-            List.of(Map.of("templateId", "needs-group", "parameterSchema", group)));
+            List.of(Map.of("templateId", "needs-group", "parameterSchema", group)),
+            List.of(Map.of("templateId", "missing-id", "parameterSchema", missingId)),
+            List.of(Map.of("templateId", "other-id", "parameterSchema", otherId)));
         var calls = (List<Map<String, Object>>) args.get("calls");
         assertThat(calls.get(0)).doesNotContainKey("preflightErrorCode");
         assertThat(calls.get(1)).containsEntry("preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE");
@@ -456,6 +472,9 @@ class InterpretationPlanRuntimeTest {
             .containsEntry("parameters", Map.of("account", "acct-42", "group", "team-9"));
         assertThat(calls.get(3)).containsEntry("preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE");
         assertThat(calls.get(4)).doesNotContainKey("preflightErrorCode");
+        for (int index = 5; index < calls.size(); index++) {
+            assertThat(calls.get(index)).containsEntry("preflightErrorCode", "TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE");
+        }
     }
 
     @Test
@@ -470,7 +489,9 @@ class InterpretationPlanRuntimeTest {
         when(registry.getToolMetadata(executor)).thenReturn(ToolMetadata.builder().operationType("read_sql").build());
         var schema = Map.of("type", "object", "properties", Map.of("account", Map.of("type", "string")),
             "required", List.of("account"));
-        var ids = List.of("seed", "compatible", "rejects-first-value");
+        var missing = Map.of("type", "object", "properties", Map.of("reference", Map.of("type", "string")),
+            "required", List.of("reference"));
+        var ids = List.of("seed", "compatible", "rejects-first-value", "missing", "compatible-missing");
         var events = new ArrayList<String>();
         var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
             new InterpretationPlanOptimizer(registry), null, null, null, extraction -> {
@@ -478,6 +499,10 @@ class InterpretationPlanRuntimeTest {
                 String id = (String) descriptor.get("templateId");
                 assertThat(extraction.templatesNeedingParameters()).hasSize(1);
                 events.add("extract:" + id);
+                if (id.endsWith("missing")) {
+                    return Map.of(id, Map.of("template_id", id, "protocol_version", "template_parameter_protocol_v2",
+                        "arguments", Map.of(), "unresolved_parameters", List.of("reference")));
+                }
                 boolean correcting = "rejects-first-value".equals(id);
                 if (correcting) assertThat(descriptor).containsEntry("parameterFeedback", "INVALID_TOOL_ARGUMENTS");
                 String value = correcting ? "acct-44" : "acct-42";
@@ -488,6 +513,17 @@ class InterpretationPlanRuntimeTest {
                 var input = command.request().getToolInput().getParameters();
                 var batchCalls = (List<Map<String, Object>>) input.get("calls");
                 assertThat(batchCalls).hasSize(1);
+                var call = batchCalls.get(0);
+                if (call.get("preflightErrorCode") instanceof String code) {
+                    assertThat(code).isEqualTo("TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE");
+                    String id = (String) call.get("callId");
+                    events.add("blocked:" + id);
+                    var blocked = new ToolCallResult(id, executor, id, null, "BLOCKED", 0L, null, null,
+                        Map.of("code", code));
+                    var output = new ToolCallBatchResult("reviewed", "SEQUENTIAL", null, null, "FAILED",
+                        new ToolCallBatchResult.Summary(1, 0, 0, 1, 0, 0), List.of(blocked));
+                    return new ToolRuntimeExecution(ToolOutput.success(output), null, null, "success", Map.of());
+                }
                 var details = (Map<String, Object>) batchCalls.get(0).get("arguments");
                 String id = (String) details.get("templateId");
                 String value = (String) ((Map<?, ?>) details.get("parameters")).get("account");
@@ -503,7 +539,8 @@ class InterpretationPlanRuntimeTest {
                     .convertValue(output, Object.class)), null, null, "success", Map.of());
             });
         var selection = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", discoveryTool, true,
-            Map.of("stage", "template", "templates", ids.stream().map(id -> Map.of("templateId", id, "parameterSchema", schema)).toList()),
+            Map.of("stage", "template", "templates", ids.stream().map(id -> Map.of("templateId", id,
+                "parameterSchema", id.endsWith("missing") ? missing : schema)).toList()),
             null, null, null, 1L, Map.of("publishedDataSupply", true));
         var step = new InterpretationPlan.Step(2, "mcp_tool", executor, Map.of(), List.of(1), null, null);
         var request = new InterpretationPlanRuntime.ExecutionRequest(simpleMcpPlan(executor), registry, List.of(executor),
@@ -523,10 +560,11 @@ class InterpretationPlanRuntimeTest {
         var execution = (ToolRuntimeExecution) method.invoke(runtime, step, request, Map.of(1, selection), toolRequest);
 
         assertThat(events).containsExactly("extract:seed", "fetch:seed:acct-42", "fetch:compatible:acct-42",
-            "fetch:rejects-first-value:acct-42", "extract:rejects-first-value", "fetch:rejects-first-value:acct-44");
+            "fetch:rejects-first-value:acct-42", "extract:rejects-first-value", "fetch:rejects-first-value:acct-44",
+            "extract:missing", "blocked:missing", "blocked:compatible-missing");
         assertThat(execution.output().isSuccess()).isTrue();
         var batch = (ToolCallBatchResult) execution.output().getData();
-        assertThat(batch.summary()).isEqualTo(new ToolCallBatchResult.Summary(3, 3, 0, 0, 0, 4));
+        assertThat(batch.summary()).isEqualTo(new ToolCallBatchResult.Summary(5, 3, 0, 2, 0, 4));
         assertThat(batch.results()).extracting(ToolCallResult::callId).containsExactlyElementsOf(ids);
     }
 

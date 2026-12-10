@@ -4742,12 +4742,14 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
             invocations += result.summary().remoteToolInvocations();
             if (startedAt == null) startedAt = result.startedAt();
             var child = result.results().get(0);
-            String parameterError = templateAcquisitionParameterError(child);
+            var preparedCall = asStringMap(((List<?>) prepared.get("calls")).get(0));
+            // Only a remote argument rejection can add information. Preflight already used the full question.
+            String parameterError = preparedCall.containsKey("preflightErrorCode")
+                ? null : templateAcquisitionParameterError(child);
             if (parameterError != null) {
-                var preparedCalls = (List<?>) prepared.get("calls");
                 reuse.retry(parameterError);
                 var corrected = prepareTemplateAcquisition(step, request, completed, input, call, reuse);
-                var originalArguments = asStringMap(asStringMap(preparedCalls.get(0)).get("arguments")).get("parameters");
+                var originalArguments = asStringMap(preparedCall.get("arguments")).get("parameters");
                 var correctedCall = asStringMap(((List<?>) corrected.get("calls")).get(0));
                 Object correctedArguments = asStringMap(correctedCall.get("arguments")).get("parameters");
                 if (reuse.requestedThisCall && (correctedCall.containsKey("preflightErrorCode")
@@ -4869,6 +4871,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
 
     private final class TemplateParameterReuse {
         private final Map<Map<String, Object>, Map<String, Object>> verified = new LinkedHashMap<>();
+        private final Set<Map<String, Object>> unresolved = new LinkedHashSet<>();
         private final Set<Map<String, Object>> conflicting = new LinkedHashSet<>();
         private Map<Map<String, Object>, Map<String, Object>> captured = Map.of();
         private boolean requested;
@@ -4934,16 +4937,16 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
             });
             captured = evidence;
         }
+    }
 
-        private Map<String, Object> reusableParameterContract(Map<String, Object> schema, String name, Object field) {
-            var property = new LinkedHashMap<>(asStringMap(field));
-            for (String key : List.of("default", "defaultValue", "default_value", "example", "examples")) property.remove(key);
-            var contract = new LinkedHashMap<>(Map.<String, Object>of("name", name, "property", property));
-            for (String key : List.of("$defs", "definitions")) {
-                if (schema.containsKey(key)) contract.put(key, schema.get(key));
-            }
-            return contract;
+    private Map<String, Object> reusableParameterContract(Map<String, Object> schema, String name, Object field) {
+        var property = new LinkedHashMap<>(asStringMap(field));
+        for (String key : List.of("default", "defaultValue", "default_value", "example", "examples")) property.remove(key);
+        var contract = new LinkedHashMap<>(Map.<String, Object>of("name", name, "property", property));
+        for (String key : List.of("$defs", "definitions")) {
+            if (schema.containsKey(key)) contract.put(key, schema.get(key));
         }
+        return contract;
     }
 
     private boolean batchToolInput(Map<String, Object> input) {
@@ -5096,6 +5099,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         StepExecution selection = reviewedTemplateSelectionExecution(step, request == null ? null : request.plan(), completed);
         List<Map<String, Object>> bridgedCalls = new ArrayList<>();
         var proposals = new LinkedHashMap<Map<String, Object>, Map<String, Object>>();
+        var unresolvedContracts = reuse == null ? new LinkedHashSet<Map<String, Object>>() : reuse.unresolved;
         var evidenceContext = templateParameterEvidenceContext(request, completed);
         for (int index = 0; index < calls.size(); index++) {
             if (!(calls.get(index) instanceof Map<?, ?> rawCall)) {
@@ -5161,6 +5165,15 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                     if (reuse != null && reuse.retrying) {
                         needed.addAll(unboundTemplateParameterCandidates(schema, Map.of()));
                     }
+                    var missing = new LinkedHashSet<String>();
+                    var fields = asStringMap(schema.get("properties"));
+                    if (reuse == null || !reuse.retrying) {
+                        // The extractor receives the same original question for every template in this step.
+                        // Reuse only explicit misses for identical fields. Grounded values take precedence.
+                        needed.stream().filter(name -> unresolvedContracts.contains(
+                            reusableParameterContract(schema, name, fields.get(name)))).forEach(missing::add);
+                        needed.removeAll(missing);
+                    }
                     if (!needed.isEmpty()) {
                         var descriptor = parameterDescriptor(templateId, schema, needed);
                         if (reuse != null) {
@@ -5180,17 +5193,30 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                             bridgedCalls.add(call);
                             continue;
                         }
-                    }
-                    if (!reusedArguments.isEmpty()) {
-                        var combined = new LinkedHashMap<>(reusedArguments);
-                        List<String> unresolved = List.of();
-                        if (protocol != null) {
-                            combined.putAll(asStringMap(protocol.get("arguments")));
-                            unresolved = stringValues(protocol.get("unresolved_parameters"));
+                        if ((reuse == null || !reuse.retrying)
+                                && TemplateInvocationBridge.PROTOCOL_VERSION.equals(protocol.get("protocol_version"))) {
+                            var supplied = asStringMap(protocol.get("arguments"));
+                            stringValues(protocol.get("unresolved_parameters")).stream()
+                                .filter(name -> needed.contains(name) && !supplied.containsKey(name))
+                                .map(name -> reusableParameterContract(schema, name, fields.get(name)))
+                                .forEach(unresolvedContracts::add);
                         }
-                        protocol = Map.of("protocol_version", TemplateInvocationBridge.PROTOCOL_VERSION,
-                            "template_id", templateId, "step_id", step.id(), "arguments", combined,
-                            "unresolved_parameters", unresolved);
+                    }
+                    if (!reusedArguments.isEmpty() || !missing.isEmpty()) {
+                        var combined = new LinkedHashMap<>(reusedArguments);
+                        var merged = new LinkedHashMap<String,Object>();
+                        if (protocol != null) {
+                            merged.putAll(protocol);
+                            combined.putAll(asStringMap(protocol.get("arguments")));
+                            missing.addAll(stringValues(protocol.get("unresolved_parameters")));
+                        } else {
+                            merged.put("protocol_version", TemplateInvocationBridge.PROTOCOL_VERSION);
+                            merged.put("template_id", templateId);
+                            merged.put("step_id", step.id());
+                        }
+                        merged.put("arguments", combined);
+                        merged.put("unresolved_parameters", List.copyOf(missing));
+                        protocol = merged;
                     }
                     supplementary = protocol != null;
                 }

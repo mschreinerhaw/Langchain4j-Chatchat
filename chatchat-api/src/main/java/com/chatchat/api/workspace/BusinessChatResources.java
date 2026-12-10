@@ -1,6 +1,7 @@
 package com.chatchat.api.workspace;
 
 import com.chatchat.api.security.ObjectAccessService;
+import com.chatchat.api.enterprise.OpenPageService;
 import com.chatchat.chat.skills.catalog.SkillCatalogService;
 import com.chatchat.chat.skills.domain.application.DomainSkillService;
 import com.chatchat.chat.task.core.AgentTaskSubmitRequest;
@@ -44,11 +45,12 @@ public class BusinessChatResources {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "知识库访问未授权");
         }
         String tenant = access.tenant(request), user = access.user(request);
+        var roleKeys = request.getAttribute(OpenPageService.REQUEST_SCOPE) instanceof OpenPageService.Access
+            ? List.<String>of() : identities.authorizationRoleKeys(user);
         var categories = search.listLibrary("all", null, 1, 1,
-            SearchPermissionContext.of(tenant, user, identities.authorizationRoleKeys(user))).categories();
+            SearchPermissionContext.of(tenant, user, roleKeys)).categories();
         var candidates = categories.stream().map(c -> key(c.name())).collect(Collectors.toSet());
-        var allowed = authorization.explicitlyAllowedIds(ResourceAuthorizationPort.KNOWLEDGE_BASE,
-            tenant, user, Set.of(), candidates);
+        var allowed = allowedReferences(request, ResourceAuthorizationPort.KNOWLEDGE_BASE, candidates, null);
         var entries = categories.stream().filter(c -> allowed.contains(key(c.name())))
             .filter(c -> key(c.name()).contains(key(keyword)))
             .map(c -> new KnowledgeBase(key(c.name()), c.name(), c.count()))
@@ -79,8 +81,7 @@ public class BusinessChatResources {
         String tenant = access.tenant(servlet), user = access.user(servlet);
         var agent = agents.resolve(agentId);
         Object boundSkills = agent.workflowConfig() == null ? null : agent.workflowConfig().get("boundDomainSkillIds");
-        var allowedSkills = authorization.allowedIdsForAgent(ResourceAuthorizationPort.SKILL, tenant, user,
-            Set.of(), skillIds, agentId);
+        var allowedSkills = allowedReferences(servlet, ResourceAuthorizationPort.SKILL, skillIds, agentId);
         List<String> selectedSkills = skillIds.isEmpty() ? List.of() : skills.publishedOptions(tenant).stream()
             .filter(s -> skillIds.contains(s.getId()) && allowedSkills.contains(s.getId()) && !s.isPublicationDirty())
             .filter(s -> boundSkills instanceof Collection<?> bound && bound.contains(s.getId()))
@@ -91,8 +92,8 @@ public class BusinessChatResources {
             var bound = scopes.findByTenantIdAndSkillIdOrderByResourceTypeAscResourceIdAsc(tenant, agentId).stream()
                 .filter(s -> s.isEnabled() && "KNOWLEDGE_BASE".equals(s.getResourceType()))
                 .map(s -> key(s.getResourceId())).collect(Collectors.toSet());
-            if (!bound.containsAll(baseIds) || !authorization.explicitlyAllowedIdsForAgent(ResourceAuthorizationPort.KNOWLEDGE_BASE,
-                tenant, user, Set.of(), baseIds, agentId).containsAll(baseIds)) {
+            if (!bound.containsAll(baseIds) || !allowedReferences(servlet, ResourceAuthorizationPort.KNOWLEDGE_BASE,
+                baseIds, agentId).containsAll(baseIds)) {
                 throw new IllegalArgumentException("所选知识库未绑定给当前助手或已失去访问权限");
             }
         }
@@ -104,6 +105,18 @@ public class BusinessChatResources {
         }
         if (!documentIds.isEmpty()) addSelectedDocuments(context, documentIds, tenant, user, agentId);
         request.setQuery(request.getQuery() + context);
+    }
+
+    private Set<String> allowedReferences(HttpServletRequest request, String type, Set<String> candidates, String agent) {
+        if (request.getAttribute(OpenPageService.REQUEST_SCOPE) instanceof OpenPageService.Access scope) {
+            return authorization.allowedIdsInRoleScope(type, scope.settings().tenantId(), scope.settings().userId(),
+                Set.copyOf(scope.settings().roleIds()), candidates, agent);
+        }
+        if (ResourceAuthorizationPort.KNOWLEDGE_BASE.equals(type)) {
+            return authorization.explicitlyAllowedIdsForAgent(type, access.tenant(request), access.user(request),
+                Set.of(), candidates, agent);
+        }
+        return authorization.allowedIdsForAgent(type, access.tenant(request), access.user(request), Set.of(), candidates, agent);
     }
 
     private void addSelectedDocuments(StringJoiner context, Set<String> documentIds, String tenant, String user, String agent) {

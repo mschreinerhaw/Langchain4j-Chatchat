@@ -16,6 +16,12 @@ public interface ResourceAuthorizationPort {
     Set<String> allowedIds(String resourceType, String tenantId, String userId,
                            Set<String> roleIds, Set<String> candidateIds);
 
+    /** The role limit comes from a verified server-side delegation, never a request parameter. */
+    default Set<String> allowedIdsInRoleScope(String resourceType, String tenantId, String userId,
+                                             Set<String> roleLimit, Set<String> candidateIds, String agentId) {
+        return Set.of();
+    }
+
     default boolean hasConfiguredRules(String resourceType, String tenantId) { return false; }
 
     /** Candidates must already be publisher-declared catalog readers, never executors. */

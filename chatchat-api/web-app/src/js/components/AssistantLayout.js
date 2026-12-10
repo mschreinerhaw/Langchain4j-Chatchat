@@ -61,6 +61,7 @@ export default {
       type: Array,
       default: () => []
     },
+    openPageAccount: Boolean,
     userId: {
       type: String,
       default: ""

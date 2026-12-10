@@ -80,6 +80,21 @@ public class ResourceAuthorizationService implements ResourceAuthorizationPort {
     }
     private Set<String> evaluate(String resourceType,String tenantId,String userId,
                                  Set<String> candidateIds,String agentId,boolean catalogDefault){
+        return evaluate(resourceType, tenantId, userId, candidateIds, agentId, catalogDefault, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<String> allowedIdsInRoleScope(String type, String tenant, String user, Set<String> roleLimit,
+                                            Set<String> candidates, String agentId) {
+        if (roleLimit == null || roleLimit.isEmpty() || user == null) return Set.of();
+        var allowed = evaluate(type, tenant, user, candidates, agentId);
+        return evaluate(type, tenant, user, allowed, agentId, false, roleLimit);
+    }
+
+    private Set<String> evaluate(String resourceType, String tenantId, String userId,
+                                 Set<String> candidateIds, String agentId, boolean catalogDefault,
+                                 Set<String> roleLimit) {
         if (candidateIds == null || candidateIds.isEmpty()) return Set.of();
         if (tenantId == null || tenantId.isBlank() || resourceType == null || resourceType.isBlank()) return Set.of();
         SysUser user = userId == null ? null : users.findById(userId).orElse(null);
@@ -101,6 +116,7 @@ public class ResourceAuthorizationService implements ResourceAuthorizationPort {
                 }
             }
         }
+        if (roleLimit != null) activeRoleIds.retainAll(roleLimit);
         List<String> lookupIds = new ArrayList<>(candidateIds);
         lookupIds.add("*");
         List<ResourceGrant> rules = new ArrayList<>();

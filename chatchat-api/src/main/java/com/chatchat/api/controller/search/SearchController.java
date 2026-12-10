@@ -851,6 +851,10 @@ public class SearchController {
                                                                    String roles) {
         String authenticatedTenant = requestAttribute(request, ApiAuthenticationFilter.CURRENT_TENANT_ID);
         String authenticatedUser = requestAttribute(request, ApiAuthenticationFilter.CURRENT_USER_ID);
+        if (request != null && request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE)
+            instanceof com.chatchat.api.enterprise.OpenPageService.Access scope) {
+            return SearchPermissionContext.of(scope.settings().tenantId(), authenticatedUser, List.of());
+        }
         return SearchPermissionContext.of(
             authenticatedTenant == null ? tenantId : authenticatedTenant,
             authenticatedUser == null ? userId : authenticatedUser,

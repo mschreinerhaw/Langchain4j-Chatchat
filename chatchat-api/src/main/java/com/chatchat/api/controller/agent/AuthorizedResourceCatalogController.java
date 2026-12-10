@@ -50,7 +50,11 @@ public class AuthorizedResourceCatalogController {
         String user = Objects.toString(request.getAttribute(ApiAuthenticationFilter.CURRENT_USER_ID), "");
         var published = skills.publishedOptions(tenant);
         Set<String> candidates = published.stream().map(s -> s.getId()).collect(java.util.stream.Collectors.toSet());
-        var allowed = authorization.allowedIds(ResourceAuthorizationPort.SKILL, tenant, user, Set.of(), candidates);
+        var allowed = request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE)
+            instanceof com.chatchat.api.enterprise.OpenPageService.Access scope
+            ? authorization.allowedIdsInRoleScope(ResourceAuthorizationPort.SKILL, tenant, scope.settings().userId(),
+                Set.copyOf(scope.settings().roleIds()), candidates, null)
+            : authorization.allowedIds(ResourceAuthorizationPort.SKILL, tenant, user, Set.of(), candidates);
         var visible = published.stream().filter(s -> allowed.contains(s.getId())).toList();
         var requestedIds = new HashSet<>(Arrays.asList(ids.split(",")));
         var filtered = visible.stream().filter(s -> ids.isBlank() || requestedIds.contains(s.getId()))

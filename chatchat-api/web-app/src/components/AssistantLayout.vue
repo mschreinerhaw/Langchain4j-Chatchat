@@ -31,6 +31,7 @@
       :nav-items="navItems"
       :recent-conversations="recentConversations"
       :user-id="userId"
+      :open-page-account="openPageAccount"
       :show-conversation-history="layoutType === 'assistant'"
       @delete-conversation="$emit('delete-conversation', $event)"
       @delete-conversations="$emit('delete-conversations', $event)"

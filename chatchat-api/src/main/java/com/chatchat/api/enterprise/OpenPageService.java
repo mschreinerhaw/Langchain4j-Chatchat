@@ -196,7 +196,8 @@ public class OpenPageService {
         if (!codes.containsAll(settings.permissionCodes())) throw unauthorized();
         if (owner == null) return user;
         return new UserView(owner, user.tenantId(), user.tenantNo(), user.tenantName(), user.orgId(), owner,
-            settings.name(), null, null, user.status(), null, roleIds, settings.permissionCodes(),
+            user.displayName() == null || user.displayName().isBlank() ? user.username() : user.displayName(),
+            null, null, user.status(), null, roleIds, settings.permissionCodes(),
             user.createdAt(), user.updatedAt(), false, null);
     }
 

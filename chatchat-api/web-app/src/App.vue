@@ -30,7 +30,8 @@
         ? 'management'
         : currentWorkspace?.layoutType || 'assistant'
     "
-    :user-id="userId"
+    :user-id="openPageCode ? authSession.user.displayName : userId"
+    :open-page-account="Boolean(openPageCode)"
     @navigate="handleNavigate"
     @delete-conversation="deleteConversation"
     @delete-conversations="deleteConversations"

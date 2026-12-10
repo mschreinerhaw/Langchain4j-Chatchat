@@ -3,12 +3,12 @@ import { randomBytes } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { OpenCodeSessionApi } from '../src/opencode-session-api.js';
+import { OpenCodeSessionApi, OPENCODE_VERSION } from '../src/opencode-session-api.js';
 import { startOpenCodeNative } from '../src/opencode-native-process.js';
 import { openCodeSessionScope, restoreOpenCodeSessionScope } from '../../cline-agent-server/src/opencode-events.mjs';
 
 const executable = process.argv[2];
-if (!executable) throw new Error('Pass the path to the OpenCode v2.4.5 executable');
+if (!executable) throw new Error(`Pass the path to the OpenCode v${OPENCODE_VERSION} executable`);
 const bin = resolve(executable);
 const root = await mkdtemp(join(tmpdir(), 'runtime-opencode-native-'));
 const workspace = join(root, 'workspace');

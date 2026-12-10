@@ -13,13 +13,13 @@ docker image tag "$base" "$local_base"
 scratch=$(mktemp -d "${work_parent%/}/runtime-opencode-build.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 archive=opencode-linux-x64.tar.gz
-url="https://github.com/anomalyco/opencode/releases/download/v2.4.5/$archive"
+url="https://github.com/anomalyco/opencode/releases/download/v2.5.1/$archive"
 if [ -n "${OPENCODE_RELEASE_PROXY:-}" ]; then
     curl --noproxy '' --proxy "$OPENCODE_RELEASE_PROXY" -fLsS --connect-timeout 12 --max-time 300 -o "$scratch/$archive" "$url"
 else
     curl -fLsS --connect-timeout 12 --max-time 300 -o "$scratch/$archive" "$url"
 fi
-(cd "$scratch" && printf '%s  %s\n' 51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff "$archive" | sha256sum -c -)
+(cd "$scratch" && printf '%s  %s\n' 44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def "$archive" | sha256sum -c -)
 mkdir "$scratch/cline-agent-server" "$scratch/coding-agent-node"
 cp -R "$repo/cline-agent-server/src" "$scratch/cline-agent-server/"
 cp -R "$repo/coding-agent-node/src" "$repo/coding-agent-node/skills" "$scratch/coding-agent-node/"

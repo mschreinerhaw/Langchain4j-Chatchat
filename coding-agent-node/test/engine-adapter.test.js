@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CodingEngineRegistry } from '../dist/engine-adapter.js';
 import { OpenCodeEngine } from '../dist/opencode-engine.js';
+import { OPENCODE_VERSION } from '../dist/opencode-session-api.js';
 
 const contract = { taskId: 'task-1', scope: { tenantId: 'tenant', userId: 'user', runId: 'run' },
   runtimeContext: { model: { codingEngine: 'OPENCODE' } } };
@@ -24,7 +25,7 @@ test('OpenCode reuses the native Session, records scoped events, and settles thr
   const engine = new OpenCodeEngine({
     async acquire() {
       return {
-        engineVersion: '2.4.5',
+        engineVersion: OPENCODE_VERSION,
         nativeSessionId: id,
         prompt: { text: 'Continue the task' },
         async request(path, { method, body }) {
@@ -80,7 +81,7 @@ test('worker detach releases the observer without interrupting or settling the n
   const engine = new OpenCodeEngine({
     async acquire() {
       return {
-        engineVersion: '2.4.5',
+        engineVersion: OPENCODE_VERSION,
         nativeSessionId: id,
         prompt: { text: 'Continue the task' },
         async request(path, { body, signal }) {
@@ -120,7 +121,7 @@ test('user cancellation revokes the Worker when native interruption cannot confi
   const engine = new OpenCodeEngine({
     async acquire() {
       return {
-        engineVersion: '2.4.5',
+        engineVersion: OPENCODE_VERSION,
         nativeSessionId: id,
         prompt: { text: 'Continue the task' },
         async request(path, { body, signal }) {

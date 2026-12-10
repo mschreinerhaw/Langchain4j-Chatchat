@@ -251,7 +251,7 @@ public final class NativeSiloTaskService {
             new CodingTaskContract.Authorization(decision,tools,state.inputs().stream().map(SiloCodingWorkspaceService.Input::assetId).toList(),
                 List.of("native-task-input"),List.of("native-task-workspace"),CodingTaskContract.NetworkPolicy.NONE,List.of(),
                 (workspaceOnly || parameterBinding || openCodeLocalProposal)?List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE):List.of(CodingTaskContract.SideEffect.WORKSPACE_WRITE,CodingTaskContract.SideEffect.CODE_EXECUTION)),
-            budget,openCode?"native-runtime:opencode2.4.5-python3.11":"native-runtime:cline4.1.28-python3.11",profile,
+            budget,openCode?"native-runtime:opencode2.5.1-python3.11":"native-runtime:cline4.1.28-python3.11",profile,
             new CodingTaskContract.OutputContract(CodingTaskContract.ResultFormat.WORKSPACE_FILES,"native-delivery-result.v1","native-delivery-validation.v1",
                 text?List.of():List.of("delivery_manifest.json"),text?List.of("text/plain"):List.of("application/json","text/markdown","image/png","text/x-python"),
                 workspaceOnly?1:CodingProtocol.MAX_SAFE_INTEGER,workspaceReview?512*1024:budget.maxOutputBytes(),

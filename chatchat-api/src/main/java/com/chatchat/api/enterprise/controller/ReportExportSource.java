@@ -94,10 +94,13 @@ class ReportExportSource {
             && AgentExecutionState.fromWire(value.getCanonicalState()).terminal()).orElseThrow(ReportExportSource::missing);
         var latest = events.findLatestByTask(tenant, task.getSessionId(), task.getTaskId())
             .filter(event -> matchesAttempt(event, task.getExecutionAttemptId()));
-        String archive = events.findFirstByTaskAndType(tenant, task.getSessionId(), task.getTaskId(), "RESULT")
-            .filter(event -> matchesAttempt(event, task.getExecutionAttemptId()))
-            .map(this::markdownArchive).filter(id -> !id.isBlank())
-            .orElseGet(() -> latest.map(this::markdownArchive).orElse(""));
+        var answerEvent = events.findFirstByTaskAndType(tenant, task.getSessionId(), task.getTaskId(), "ANSWER")
+            .filter(event -> matchesAttempt(event, task.getExecutionAttemptId()));
+        String archive = latest.map(this::markdownArchive).filter(id -> !id.isBlank())
+            .or(() -> answerEvent.map(this::markdownArchive).filter(id -> !id.isBlank()))
+            .orElseGet(() -> events.findFirstByTaskAndType(tenant, task.getSessionId(), task.getTaskId(), "RESULT")
+                .filter(event -> matchesAttempt(event, task.getExecutionAttemptId()))
+                .map(this::markdownArchive).orElse(""));
         if (!archive.isBlank()) {
             var service = assets.getIfAvailable();
             if (service == null) throw missing();
@@ -107,8 +110,7 @@ class ReportExportSource {
         }
         String markdown = latest.map(this::answer).orElse("");
         if (markdown.isBlank()) {
-            markdown = events.findFirstByTaskAndType(tenant, task.getSessionId(), task.getTaskId(), "ANSWER")
-                .filter(event -> matchesAttempt(event, task.getExecutionAttemptId())).map(this::answer).orElse("");
+            markdown = answerEvent.map(this::answer).orElse("");
         }
         if (markdown == null || markdown.isBlank()) throw missing();
         return markdownDocument(markdown, List.of());
@@ -129,7 +131,7 @@ class ReportExportSource {
     }
 
     private String markdownArchive(AgentEvent event) {
-        if (event.getPayload() == null || !List.of("COMPLETE", "RESULT").contains(event.getType())) return "";
+        if (event.getPayload() == null || !List.of("COMPLETE", "ANSWER", "RESULT").contains(event.getType())) return "";
         try {
             var payload = json.readTree(event.getPayload());
             for (String pointer : List.of("/uiResponse/visualReport", "/executionResult/uiResponse/visualReport", "/visualReport")) {

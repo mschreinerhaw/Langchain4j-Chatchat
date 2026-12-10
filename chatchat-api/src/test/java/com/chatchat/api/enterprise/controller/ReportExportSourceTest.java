@@ -94,15 +94,20 @@ class ReportExportSourceTest {
         when(service.read(owner, entryId)).thenReturn(markdown);
         when(service.read(owner, "chart")).thenReturn(png);
         when(service.listPage(owner, null, "native-task", 100, 0)).thenReturn(List.of(entry, chart));
-        when(events.findFirstByTaskAndType("tenant-a", "conversation", "task", "RESULT")).thenReturn(Optional.of(
-            AgentEvent.builder().type("RESULT").attemptId("attempt").payload("""
-                {"uiResponse":{"visualReport":{"markdownReport":{"entryFileId":"%s"}}}}
-                """.formatted(entryId)).build()));
+        String reportPayload = """
+            {"uiResponse":{"visualReport":{"markdownReport":{"entryFileId":"%s"}}}}
+            """.formatted(entryId);
+        when(events.findFirstByTaskAndType("tenant-a", "conversation", "task", "ANSWER")).thenReturn(Optional.of(
+            AgentEvent.builder().type("ANSWER").attemptId("attempt").payload(reportPayload).build()));
         var report = sources.load(request("tenant-a", "owner"), reference);
         assertThat(report.files()).extracting(file -> file.path()).containsExactly("report.html", "charts/sales.png");
         assertThat(new String(Base64.getDecoder().decode(report.files().get(0).content()), StandardCharsets.UTF_8))
             .contains("<h1>Archived report</h1>", "src=\"charts/sales.png\"");
         assertThat(Base64.getDecoder().decode(report.files().get(1).content())).isEqualTo(png);
+        when(events.findFirstByTaskAndType("tenant-a", "conversation", "task", "ANSWER")).thenReturn(Optional.empty());
+        when(events.findFirstByTaskAndType("tenant-a", "conversation", "task", "RESULT")).thenReturn(Optional.of(
+            AgentEvent.builder().type("RESULT").attemptId("attempt").payload(reportPayload).build()));
+        assertThat(sources.load(request("tenant-a", "owner"), reference)).isEqualTo(report);
     }
 
     private static MockHttpServletRequest request(String tenant, String owner) {

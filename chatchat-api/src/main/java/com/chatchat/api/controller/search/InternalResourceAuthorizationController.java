@@ -43,6 +43,16 @@ public class InternalResourceAuthorizationController {
             .anyMatch(id -> id == null || id.isBlank())) {
             return ApiResponse.badRequest("Invalid candidateIds");
         }
+        if (com.chatchat.api.enterprise.OpenPageService.isRuntimeSession(request.userId())) {
+            Set<String> allowed = switch (request.resourceType()) {
+                case "AGENT_TOOL" -> agentTemplateTools == null ? Set.of()
+                    : agentTemplateTools.allowed(request.tenantId(), request.userId(), request.agentId(), request.candidateIds());
+                case ResourceAuthorizationPort.MCP_TOOL -> authorization.allowedIdsForAgent(
+                    request.resourceType(), request.tenantId(), request.userId(), Set.of(), request.candidateIds(), request.agentId());
+                default -> Set.of();
+            };
+            return ApiResponse.success(new ResourceAuthorizationResult(allowed));
+        }
         EnterpriseAdminService.UserView user;
         try {
             user = adminService.getUserView(request.userId());

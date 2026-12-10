@@ -14,12 +14,18 @@ public class AgentTemplateToolPolicy {
     private final SkillCatalogService agents;
     private final EnterpriseAdminService identities;
     private final ResourceAuthorizationPort permissions;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.api.enterprise.OpenPageService openPages;
 
     public Set<String> allowed(String tenant, String user, String agentId, Set<String> candidates) {
         if (agentId == null || agentId.isBlank()) return Set.of();
-        var principal = identities.getUserView(user);
-        if (!tenant.equals(principal.tenantId()) || !"enabled".equalsIgnoreCase(principal.status())
-            || !(identities.hasAllAgentAccess(user) || identities.canAccessAgent(user, agentId))) return Set.of();
+        if (com.chatchat.api.enterprise.OpenPageService.isRuntimeSession(user)) {
+            if (openPages == null || openPages.resolve(tenant, user, agentId).isEmpty()) return Set.of();
+        } else {
+            var principal = identities.getUserView(user);
+            if (!tenant.equals(principal.tenantId()) || !"enabled".equalsIgnoreCase(principal.status())
+                || !(identities.hasAllAgentAccess(user) || identities.canAccessAgent(user, agentId))) return Set.of();
+        }
         var agent = agents.resolve(agentId);
         if (!agentId.equals(agent.id()) || !"published".equalsIgnoreCase(agent.marketStatus())) return Set.of();
         Set<String> bound = new HashSet<>();

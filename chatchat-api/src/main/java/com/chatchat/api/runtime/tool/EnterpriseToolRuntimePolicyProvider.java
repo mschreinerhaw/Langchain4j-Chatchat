@@ -40,6 +40,8 @@ public class EnterpriseToolRuntimePolicyProvider implements ToolRuntimePolicyPro
     private final SysUserRepository userRepository;
     @Autowired(required = false)
     private ResourceAuthorizationPort resourceAuthorization;
+    @Autowired
+    private com.chatchat.api.enterprise.OpenPageService openPages;
 
     /**
      * Resolves the resolve.
@@ -71,7 +73,12 @@ public class EnterpriseToolRuntimePolicyProvider implements ToolRuntimePolicyPro
         }
 
         String requestedUserId = normalize(request.getUserId());
-        SysUser caller = resolveUser(requestedUserId);
+        Object agentId = request.getAttributes() == null ? null : request.getAttributes().get("authorizationAgentId");
+        boolean delegated = com.chatchat.api.enterprise.OpenPageService.isRuntimeSession(requestedUserId);
+        var subject = delegated && openPages != null
+            ? openPages.resolve(tenantId, requestedUserId, agentId == null ? null : String.valueOf(agentId)).orElse(null) : null;
+        if (delegated && subject == null) return denied("MCP tool is outside the portal application's authorized scope");
+        SysUser caller = resolveUser(subject == null ? requestedUserId : subject.userId());
         if (caller != null && !tenantId.equals(normalize(caller.getTenantId()))) {
             return denied("Authenticated user does not belong to request tenant");
         }
@@ -84,9 +91,11 @@ public class EnterpriseToolRuntimePolicyProvider implements ToolRuntimePolicyPro
             return denied("MCP scope tenant does not match caller tenant");
         }
         String userId = caller == null ? requestedUserId : normalize(caller.getId());
-        Set<String> roleIds = resolvedRoleIds(tenantId, caller);
-        attachCanonicalCallerContext(request, caller, roleIds);
-        if (caller != null && "enabled".equalsIgnoreCase(caller.getStatus())
+        Set<String> activeRoles = resolvedRoleIds(tenantId, caller);
+        Set<String> roleIds = new LinkedHashSet<>(activeRoles);
+        if (subject != null) roleIds.retainAll(subject.roleIds());
+        attachCanonicalCallerContext(request, delegated ? null : caller, roleIds);
+        if (!delegated && caller != null && "enabled".equalsIgnoreCase(caller.getStatus())
             && roleRepository.findByTenantIdOrderByRoleNameAsc(tenantId).stream()
                 .filter(role -> roleIds.contains(normalize(role.getId())))
                 .anyMatch(role -> McpAdministratorPolicy.isAdministratorRole(tenantId,
@@ -99,10 +108,10 @@ public class EnterpriseToolRuntimePolicyProvider implements ToolRuntimePolicyPro
         if (!managedMcpTool) {
             return null;
         }
-        Object agentId = request.getAttributes() == null ? null : request.getAttributes().get("authorizationAgentId");
+        String resourceUser = delegated ? requestedUserId : userId;
         if (resourceAuthorization != null && !(agentId == null
-            ? resourceAuthorization.allowedIds(ResourceAuthorizationPort.MCP_TOOL, tenantId, userId, roleIds, Set.of(toolName))
-            : resourceAuthorization.allowedIdsForAgent(ResourceAuthorizationPort.MCP_TOOL, tenantId, userId,
+            ? resourceAuthorization.allowedIds(ResourceAuthorizationPort.MCP_TOOL, tenantId, resourceUser, roleIds, Set.of(toolName))
+            : resourceAuthorization.allowedIdsForAgent(ResourceAuthorizationPort.MCP_TOOL, tenantId, resourceUser,
                 roleIds, Set.of(toolName), String.valueOf(agentId)))
             .contains(toolName)) {
             return denied("MCP tool denied by resource grant policy");
@@ -121,6 +130,14 @@ public class EnterpriseToolRuntimePolicyProvider implements ToolRuntimePolicyPro
                 "ROLE",
                 role
             ));
+        }
+        // Excluded roles must not contribute allows or cause an existing explicit deny to be ignored.
+        for (String role : activeRoles) {
+            if (!roleIds.contains(role)) {
+                toolPermissionRepository.findByTenantIdAndTargetTypeAndTargetIdAndEnabledTrueOrderByUpdatedAtDesc(
+                    tenantId, "ROLE", role).stream().filter(permission -> "deny".equalsIgnoreCase(permission.getEffect()))
+                    .forEach(matched::add);
+            }
         }
         matched.addAll(toolPermissionRepository.findByTenantIdAndTargetTypeAndTargetIdAndEnabledTrueOrderByUpdatedAtDesc(
             tenantId,

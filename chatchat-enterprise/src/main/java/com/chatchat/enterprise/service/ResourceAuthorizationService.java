@@ -26,6 +26,8 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class ResourceAuthorizationService implements ResourceAuthorizationPort {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<McpDelegation> mcpDelegations;
     @Override @Transactional(readOnly=true)
     public Set<String> readableMetadataIds(String tenantId,String userId,Set<String> candidates){
         return evaluate(MCP_TOOL,tenantId,userId,candidates,null,true);
@@ -57,6 +59,12 @@ public class ResourceAuthorizationService implements ResourceAuthorizationPort {
     @Transactional(readOnly = true)
     public Set<String> allowedIdsForAgent(String type, String tenantId, String userId,
                                           Set<String> ignoredCallerRoles, Set<String> candidates, String agentId) {
+        var delegation = MCP_TOOL.equals(type) && mcpDelegations != null ? mcpDelegations.getIfAvailable() : null;
+        if (delegation != null && delegation.isDelegated(userId)) {
+            return delegation.resolve(tenantId, userId, agentId)
+                .map(subject -> allowedIdsInRoleScope(type, tenantId, subject.userId(), subject.roleIds(), candidates, agentId))
+                .orElseGet(Set::of);
+        }
         return evaluate(type, tenantId, userId, candidates, agentId);
     }
 

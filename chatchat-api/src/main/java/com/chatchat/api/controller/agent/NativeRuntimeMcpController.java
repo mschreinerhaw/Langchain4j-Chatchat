@@ -72,12 +72,16 @@ public class NativeRuntimeMcpController {
         }
     }
     private void requireActive(CodingTaskContract c){
-        if(!enterprise.isActiveIdentity(c.scope().tenantId(),c.scope().userId()))
+        if(!(runtimeIdentity == null ? enterprise.isActiveIdentity(c.scope().tenantId(),c.scope().userId())
+            : runtimeIdentity.active(c.scope(), java.util.Objects.toString(c.runtimeContext().get("authorizationAgentId"), null))))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Runtime identity is unavailable or expired");
         var outcome=tasks.get(c.scope(),c.taskId());
         if(outcome.status().terminal()||outcome.executionControl().stopReason()!=null||!c.budget().deadlineAt().isAfter(java.time.Instant.now()))
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Task is closed");
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.api.runtime.coding.nativecline.NativeRuntimeIdentity runtimeIdentity;
     private String studioOperation(JsonNode grant, JsonNode rpc, String tool, Map<String,Object> arguments) {
         String nativeCall = rpc.path("params").path("_meta").path("runtimeNative").path("nativeToolCallId").asText();
         // RPC sequence numbers can restart when the MCP client reconnects.

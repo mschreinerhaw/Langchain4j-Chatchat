@@ -1,0 +1,26 @@
+{
+  "name": "guodu-workspace",
+  "version": "0.1.0",
+  "description": "Guodu Zhice Windows business workspace",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "build:web": "node build-web.cjs",
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "package:win": "npm run build:web && electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.guodu.zhice.workspace",
+    "productName": "国都智策",
+    "directories": {"output": "release"},
+    "files": ["*.cjs", "login/**/*", "workspace/**/*", "!build-web.cjs"],
+    "win": {"target": "nsis", "icon": "login/app.ico", "signExecutable": false},
+    "nsis": {"oneClick": false, "perMachine": false, "createDesktopShortcut": true},
+    "artifactName": "GuoduZhice-${version}-${arch}-setup.${ext}"
+  }
+}

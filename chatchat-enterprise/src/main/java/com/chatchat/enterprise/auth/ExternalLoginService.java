@@ -282,6 +282,19 @@ public class ExternalLoginService {
     }
 
     private AuthResult completeLogin(String code, long revision, Config config, VerifiedIdentity verified) {
+        return completeLogin(code, revision, config, verified, null);
+    }
+
+    /** Desktop credentials use an already configured external provider and an existing local binding. */
+    public AuthResult loginDesktop(String code, String credential, String username) {
+        if (!JwtExternalAuthProvider.validText(username, 128)) throw new Rejected("桌面登录身份无效");
+        Provider provider = currentSource(code, false);
+        Config config = active(provider).config();
+        if (OidcExternalAuthProvider.PROTOCOL.equals(config.protocol())) throw new Rejected("该认证源需要浏览器授权");
+        return completeLogin(code, provider.activeRevision(), config, adapter(config).authenticate(config, credential), username);
+    }
+
+    private AuthResult completeLogin(String code, long revision, Config config, VerifiedIdentity verified, String desktopUsername) {
         LoginOutcome outcome = transactions.execute(status -> {
             store.lockPolicy();
             Provider provider = currentSource(code, true);
@@ -289,7 +302,7 @@ public class ExternalLoginService {
                 throw new Rejected("认证配置已更新，请重新认证");
             }
             try {
-                return new LoginOutcome(openSession(provider, config, verified), null);
+                return new LoginOutcome(openSession(provider, config, verified, desktopUsername), null);
             } catch (Rejected denied) {
                 return new LoginOutcome(null, denied);
             }
@@ -298,7 +311,7 @@ public class ExternalLoginService {
         return outcome.session();
     }
 
-    private AuthResult openSession(Provider provider, Config config, VerifiedIdentity verified) {
+    private AuthResult openSession(Provider provider, Config config, VerifiedIdentity verified, String desktopUsername) {
         String code = provider.code();
         if (!acceptCredential(verified)) {
             throw new Rejected("外部凭证已使用或已过期，请重新认证");
@@ -307,7 +320,7 @@ public class ExternalLoginService {
             throw new Rejected("第三方会话已退出，请重新认证");
         }
         Identity binding = store.identity(code, verified.externalId());
-        if (binding == null && config.autoProvision()) {
+        if (binding == null && desktopUsername == null && config.autoProvision()) {
             SysUser user = new SysUser();
             user.setTenantId(provider.tenantId());
             user.setUsername("sso-" + UUID.randomUUID());
@@ -325,6 +338,9 @@ public class ExternalLoginService {
         }
         if (!users.isActiveIdentity(provider.tenantId(), binding.localUserId())) {
             throw new Rejected("关联的本地账号不可用");
+        }
+        if (desktopUsername != null && !desktopUsername.equals(users.getUserView(binding.localUserId()).username())) {
+            throw new Rejected("桌面登录身份无效");
         }
         return users.startExternalSession(binding, provider.tenantId(),
             config.syncProfile() ? verified.displayName() : null, config.syncProfile() ? verified.email() : null,

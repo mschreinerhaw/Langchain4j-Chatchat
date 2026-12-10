@@ -1,0 +1,26 @@
+:root {
+  color-scheme: light;
+  font: 15px/1.5 "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  color: #172d45;
+  background: #f4f7fb;
+}
+* { box-sizing: border-box; }
+body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 30px; }
+main { width: min(100%, 920px); display: grid; grid-template-columns: 32% 1fr; border: 1px solid #d7e0eb; border-radius: 16px; overflow: hidden; background: white; }
+aside { background: #163c62; color: white; padding: 42px 32px; }
+aside div { margin-top: 12px; font-size: 25px; font-weight: 700; }
+aside p { color: #d8e9fc; font-size: 16px; }
+section { padding: 28px 42px; }
+h1 { margin: 0 0 18px; font-size: 24px; }
+label { display: block; margin: 10px 0 4px; font-weight: 600; }
+input:not([type="checkbox"]), select { min-width: 0; width: 100%; min-height: 37px; padding: 6px 11px; color: inherit; font: inherit; background: #fff; border: 1px solid #b6c6d9; border-radius: 6px; }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid #2c72b3; outline-offset: 2px; }
+.row { display: flex; align-items: center; gap: 8px; }
+button { white-space: nowrap; cursor: pointer; border: 1px solid #326da4; border-radius: 6px; background: #326da4; color: #fff; font: inherit; padding: 6px 12px; min-height: 37px; }
+.secondary { background: #f1f6fc; color: #245b8a; }
+button:disabled { opacity: .6; cursor: wait; }
+.remember { margin-top: 14px; font-weight: 400; }
+#challenge { width: 135px; height: 38px; border-radius: 4px; }
+#status { min-height: 23px; margin: 9px 0; color: #a33632; }
+#status[data-success] { color: #26664b; }
+#submit { width: 100%; }

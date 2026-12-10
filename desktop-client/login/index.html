@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>国都智策 · 业务工作空间</title>
+  <link rel="stylesheet" href="login.css">
+  <script type="module" src="login.js"></script>
+</head>
+<body>
+  <main>
+    <aside>
+      <img src="app.ico" alt="" width="46" height="46">
+      <div>国都智策</div>
+      <p>业务工作空间</p>
+    </aside>
+    <section aria-labelledby="title">
+      <h1 id="title">登录工作空间</h1>
+      <form id="login">
+        <label for="server">服务地址</label>
+        <div class="row">
+          <input id="server" type="url" list="recent" placeholder="https://ai.company.example" required>
+          <datalist id="recent"></datalist>
+          <button type="button" id="connect" class="secondary">测试连接</button>
+        </div>
+        <label for="provider">认证来源</label>
+        <select id="provider" required disabled><option value="">请先测试连接</option></select>
+        <label for="username">用户名</label>
+        <input id="username" type="text" autocomplete="username" maxlength="128" required>
+        <label for="key">AccessKey</label>
+        <div class="row">
+          <input id="key" type="password" autocomplete="off" spellcheck="false" maxlength="16384" required>
+          <button type="button" id="visibility" class="secondary" aria-controls="key" aria-pressed="false">显示</button>
+        </div>
+        <label for="captcha">验证码</label>
+        <div class="row">
+          <input id="captcha" type="text" maxlength="12" autocomplete="off" required>
+          <img id="challenge" hidden alt="服务端验证码">
+          <button type="button" id="refresh" class="secondary">获取验证码</button>
+        </div>
+        <label class="remember"><input id="remember" type="checkbox" checked> 记住服务地址和用户名</label>
+        <p id="status" role="status" aria-live="polite"></p>
+        <button type="submit" id="submit">安全登录</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

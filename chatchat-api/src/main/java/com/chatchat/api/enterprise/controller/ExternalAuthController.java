@@ -52,11 +52,50 @@ public class ExternalAuthController {
 
     @Value("${chatchat.auth.emergency.allowed-addresses:}")
     private String emergencyAddresses;
+    @Value("${chatchat.auth.desktop.enabled:false}")
+    private boolean desktopEnabled;
+    private final DesktopLoginChallenge desktopChallenges = new DesktopLoginChallenge();
 
     @GetMapping("/auth/options")
     public ApiResponse<?> options(HttpServletResponse response) {
         noStore(response);
         return ApiResponse.success(login.loginOptions());
+    }
+
+    @PostMapping("/auth/desktop/challenge")
+    public ApiResponse<?> desktopChallenge(@RequestBody DesktopIdentity input, HttpServletResponse response) {
+        noStore(response);
+        requireDesktop(input.providerCode(), input.username());
+        return ApiResponse.success(desktopChallenges.create(input.providerCode(), input.username()));
+    }
+
+    @PostMapping("/auth/desktop/login")
+    public ApiResponse<?> desktopLogin(@RequestBody DesktopCredentials input, HttpServletRequest request,
+                                       HttpServletResponse response) {
+        noStore(response);
+        requireDesktop(input.providerCode(), input.username());
+        return auditedExternal(input.providerCode(), request, () -> {
+            if (!desktopChallenges.accept(input.challengeId(), input.providerCode(), input.username(), input.captcha()))
+                throw new Rejected("验证码无效或已过期，请刷新");
+            if (input.accessKey() == null || input.accessKey().isBlank() || input.accessKey().length() > 16384)
+                throw new Rejected("AccessKey 无效");
+            return login.loginDesktop(input.providerCode(), input.accessKey(), input.username());
+        });
+    }
+
+    private void requireDesktop(String providerCode, String username) {
+        if (!desktopEnabled) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        if (username == null || username.isBlank() || username.length() > 128
+            || login.loginOptions().providers().stream().noneMatch(provider ->
+                provider.code().equals(providerCode) && !"OIDC".equals(provider.protocol()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择已授权认证源并输入用户名");
+        }
+    }
+
+    public record DesktopIdentity(String providerCode, String username) {}
+    public record DesktopCredentials(String providerCode, String username, java.util.UUID challengeId,
+                                     String captcha, String accessKey) {
+        @Override public String toString() { return "DesktopCredentials[redacted]"; }
     }
 
     @PostMapping(path = "/auth/external", consumes = MediaType.APPLICATION_JSON_VALUE)

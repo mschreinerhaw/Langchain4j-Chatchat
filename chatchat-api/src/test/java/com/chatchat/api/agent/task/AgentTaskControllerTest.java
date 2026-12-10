@@ -1,5 +1,6 @@
 package com.chatchat.api.agent.task;
 
+import com.chatchat.api.enterprise.OpenPageService;
 import com.chatchat.api.security.ApiAuthenticationFilter;
 import com.chatchat.chat.task.event.AgentEvent;
 import com.chatchat.chat.task.event.AgentEventStore;
@@ -93,6 +94,27 @@ class AgentTaskControllerTest {
     void allowPublishedAgentsForSchedulerScenarios() {
         when(skillCatalogService.isPublished(any())).thenReturn(true);
         when(enterpriseAdminService.canAccessAgent(any(), any())).thenReturn(true);
+    }
+
+    @Test
+    void openPageCanSubmitDefaultModelChatWithoutAnAgentGrant() throws Exception {
+        when(skillCatalogService.isPublished("general")).thenReturn(false);
+        var owner = "open-04301393-c556-41d3-9378-811c866e847b";
+        var user = new EnterpriseAdminService.UserView(owner, "tenant-a", null, null, null, owner,
+            "Portal user", null, null, "enabled", null, List.of(), List.of("workspace:chat:interact"),
+            null, null, false);
+        var portal = new OpenPageService.Access("portal", null, user, null);
+        var request = post("/api/v1/agent/tasks")
+            .requestAttr(ApiAuthenticationFilter.CURRENT_TENANT_ID, "tenant-a")
+            .requestAttr(ApiAuthenticationFilter.CURRENT_USER_ID, owner)
+            .requestAttr(OpenPageService.REQUEST_SCOPE, portal)
+            .contentType(MediaType.APPLICATION_JSON);
+        mockMvc.perform(request.content("""
+            {"agentId":"general","mode":"llm_chat","query":"1+1?","availableTools":["ungranted"]}
+            """)).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
+        mockMvc.perform(request.content("""
+            {"agentId":"general","mode":"agent_chat","query":"1+1?"}
+            """)).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(400));
     }
 
     @Test

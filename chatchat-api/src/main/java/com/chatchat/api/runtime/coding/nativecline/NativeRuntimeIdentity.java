@@ -24,12 +24,16 @@ public class NativeRuntimeIdentity {
         if (!OpenPageService.isRuntimeSession(scope.userId()))
             return users.isActiveIdentity(scope.tenantId(), scope.userId());
         if (scope.runId() == null) return false;
-        return businessTasks.findByExecutionAttemptId(scope.runId())
-            .filter(task -> Objects.equals(scope.tenantId(), task.getTenantId())
-                && Objects.equals(scope.userId(), task.getUserId()))
-            .map(task -> task.getAgentId())
-            .filter(agent -> agentId == null || agentId.isBlank() || agentId.equals(agent))
-            .flatMap(agent -> pages.resolve(scope.tenantId(), scope.userId(), agent))
-            .isPresent();
+        var attempt = businessTasks.findByExecutionAttemptId(scope.runId()).orElse(null);
+        if (attempt != null && (!Objects.equals(scope.tenantId(), attempt.getTenantId())
+            || !Objects.equals(scope.userId(), attempt.getUserId()))) return false;
+        String boundAgent = attempt == null ? null : attempt.getAgentId();
+        if (boundAgent != null && agentId != null && !agentId.isBlank() && !agentId.equals(boundAgent)) return false;
+        String agent = boundAgent == null ? agentId : boundAgent;
+        if (agent != null && !agent.isBlank()) return pages.resolve(scope.tenantId(), scope.userId(), agent).isPresent();
+        // The caller already checked the contract owner. Some planning and analysis nodes use
+        // their own run identity; without an Agent binding they get no delegated MCP grants.
+        return pages.runtimeAccess(scope.tenantId(), scope.userId())
+            .filter(access -> access.user().permissionCodes().contains("workspace:chat:interact")).isPresent();
     }
 }

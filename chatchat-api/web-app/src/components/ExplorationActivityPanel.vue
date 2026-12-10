@@ -5,6 +5,7 @@
     <span class="analysis-activity-message">{{ businessAction }}</span>
     <time>{{ workbench.elapsedLabel }}</time>
   </section>
+  <OpenCodeActivityLog :rows="liveActivity" />
 </template>
 <script src="../js/components/ExplorationActivityPanel.js"></script>
 <style scoped src="../styles/components/exploration-activity-panel.css"></style>

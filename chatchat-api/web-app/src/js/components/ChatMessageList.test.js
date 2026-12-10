@@ -127,6 +127,36 @@ it('streams OpenCode analysis receipts and replaces draft text when the final pa
   }
 });
 
+it('places OpenCode activity in planning, exploration and independent task stages', async () => {
+  const attemptId = 'attempt-unified';
+  const message = reactive({id:'unified', role:'assistant', streaming:true, status:'running',
+    executionSnapshot:{attemptId}, steps: []});
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(ChatMessageListVue, {messages:[message]})});
+  const receipt = (sequence, nodeType, text, openCode = true) => ({
+    eventId:`unified-${sequence}`, sequence, attemptId, type:'RUNTIME_OBSERVATION',
+    payload:{metadata:{eventKind:'CODING_TRACE', nodeType, openCode,
+      taskId:'task-'+sequence, workerActivity:{normalizedType:'AGENT_PUBLIC_TEXT',publicText:text}}}
+  });
+  try {
+    app.mount(host);
+    message.steps = mergeExecutionSteps([], [
+      receipt(1,'INTERPRETATION','正在制定计划'),
+      receipt(2,'DATA_EXPLORATION','已读取授权目录'),
+      receipt(3,undefined,'已处理代码请求'),
+      receipt(4,undefined,'Cline output',false)
+    ],message.executionSnapshot);
+    await nextTick();
+    const stages = [...host.querySelectorAll('.chat-stage-result')];
+    expect(stages.map(stage=>stage.querySelector('h4').textContent)).toEqual(['计划生成','数据探索','OpenCode 执行']);
+    expect(stages.map(stage=>stage.querySelector('.chat-analysis-live').textContent))
+      .toEqual([expect.stringContaining('正在制定计划'),expect.stringContaining('已读取授权目录'),expect.stringContaining('已处理代码请求')]);
+    expect(host.textContent).not.toContain('Cline output');
+  } finally {
+    app.unmount();
+  }
+});
+
 it('keeps a live summary while phase events are collapsed and preserves the event history after failure', async () => {
   const attemptId = 'live-attempt';
   const message = reactive({id: 'live', role: 'assistant', taskId: 'task', status: 'running',

@@ -1,3 +1,4 @@
+import {requestWithNativeActivity} from '../../services/nativeActivityApi';
 ﻿import ChatMessageList from "../../components/ChatMessageList.vue";
 import PromptComposer from "../../components/PromptComposer.vue";
 import {userFacingTaskError} from '../utils/runtimeObservationPresentation.js';
@@ -36,7 +37,7 @@ import {
 import { isTerminalAgentEvent, terminalEventFromEvents, terminalEventForSnapshot,
   isTerminalAgentTaskSnapshot } from "../utils/agentTaskTerminalEvents";
 import { reportPresentation } from '../utils/reportLayout';
-import { runtimeObservationIdentity, runtimeObservationPresentation, businessEventPresentation, openCodeAnalysisReceipt } from "../utils/runtimeObservationPresentation";
+import { runtimeObservationIdentity, runtimeObservationPresentation, businessEventPresentation, openCodeReceipt } from "../utils/runtimeObservationPresentation";
 import { validateDocumentUploadSelection } from "../utils/documentUploadPolicy";
 import { exceedsChatTextLimit, chatTextFile, validateChatFiles, CHAT_FILE_ANALYSIS_OBJECTIVE } from '../utils/chatUserAssets';
 import {
@@ -1236,7 +1237,7 @@ function agentEventToExecutionStep(event = {}) {
     const presentation = runtimeObservationPresentation(runtimePayload);
     return {
       ...base,
-      openCodeActivity: openCodeAnalysisReceipt(event),
+      openCodeActivity: openCodeReceipt(event),
       title: presentation?.title || (source ? "\u5de5\u5177\u8fd4\u56de\u7ed3\u679c" : "\u5206\u6790\u4e2d"),
       toolName: presentation?.toolName || source,
       detail: compactText([
@@ -1967,10 +1968,11 @@ export default {
     }
   },
   methods: {
-    async suggestChatIdeas({draft,agentId,signal}){
+    async suggestChatIdeas({draft,agentId,signal,onActivity}){
       if(this.composerAttachments.some(file=>file.state!=='ready'))throw new Error('请先完成附件上传，或移除失败的附件。');
-      return apiRequest('/interactions/ideas',{method:'POST',workspaceContext:this.workspaceContext,signal,
-        body:JSON.stringify({draft,agentId:agentId||undefined,conversationId:this.conversationId||undefined,fileIds:this.composerAttachments.map(file=>file.asset.id)})});
+      return requestWithNativeActivity('/interactions/ideas',
+        {draft,agentId:agentId||undefined,conversationId:this.conversationId||undefined,fileIds:this.composerAttachments.map(file=>file.asset.id)},
+        {workspaceContext:this.workspaceContext,signal,onActivity});
     },
     async uploadComposerAttachment(item) {
       item.state='uploading';item.error='';
@@ -2345,6 +2347,10 @@ export default {
         const result = await sendInteractionMessageStream(requestPayload, {
           start: () => {
             ensureStreamingMessage();
+          },
+          activity: (event) => {
+            const message = ensureStreamingMessage();
+            message.steps = mergeExecutionSteps(message.steps, [event], message.executionSnapshot);
           },
           meta: (metadata) => {
             this.applyResponseMetadata(metadata, runContext);

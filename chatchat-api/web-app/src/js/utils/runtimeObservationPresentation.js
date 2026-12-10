@@ -295,6 +295,7 @@ function executionActivity(event, runtime, metadata) {
       : ['TOOL_RESULT','TOOL_COMPLETED','TOOL_CALL_COMPLETED'].includes(type) ? 'done' : 'active';
   } else return null;
   if (!identity) return null;
+  if (metadata.nodeType === 'DATA_EXPLORATION') phase = 2;
   return { id: `${owner}:${category}:${identity}`, operationId: operation || String(identity), kind: category, phase, state,
     observedAt, startedAt: planning ? 0 : moment(worker.startedAt), finishedAt: planning ? 0 : moment(worker.finishedAt),
     durationMs: !planning && typeof worker.durationMs === 'number' ? worker.durationMs : null,
@@ -448,13 +449,18 @@ const OPEN_CODE_ACTIVITY_LABELS = {
   ARTIFACT_UPLOADED: '产物已归档'
 };
 
-export function openCodeAnalysisReceipt(event) {
+export function openCodeReceipt(event) {
   const metadata = eventMetadata(event);
-  if (metadata.openCodeAnalysis !== true || metadata.nodeType !== 'DATA_ANALYSIS') return null;
+  if (metadata.openCode !== true && metadata.openCodeAnalysis !== true) return null;
   const receipt = workerReceipt(metadata);
   const type = receipt.normalizedType;
   const eventId = metadata.eventId || event.eventId || metadata.sequence || event.sequence || event.order;
-  const provenance = {attemptId: event.attemptId || metadata.attemptId};
+  const stage = metadata.reviewStage === 'UNDERSTAND' ? 'UNDERSTAND' : ({
+    INTERPRETATION: 'PLAN', CATALOG_SELECTION: 'PLAN', PARAMETER_BINDING: 'PLAN',
+    DATA_EXPLORATION: 'EXPLORE', DATA_ANALYSIS: 'ANALYZE'
+  }[metadata.nodeType] || 'EXECUTE');
+  const provenance = {attemptId: event.attemptId || metadata.attemptId, stage,
+    order: Number(event.sequence || event.order || metadata.sequence || 0)};
   if (typeof receipt.publicText === 'string' && ['AGENT_PUBLIC_TEXT', 'AGENT_PUBLIC_TEXT_PREVIEW'].includes(type)) {
     return {...provenance, id: `${metadata.taskId}:text:${receipt.publicTextPart || eventId}`,
       label: '模型输出', text: receipt.publicText, pending: type === 'AGENT_PUBLIC_TEXT_PREVIEW'};
@@ -469,10 +475,10 @@ export function openCodeAnalysisReceipt(event) {
   return {...provenance, id: `${metadata.taskId}:event:${eventId}`, label, text: details.filter(Boolean).join(' · ')};
 }
 
-export function openCodeAnalysisActivity(steps = []) {
+export function openCodeActivity(steps = []) {
   const rows = new Map();
   for (const step of [...steps].sort((a, b) => Number(a.sequence || a.order || 0) - Number(b.sequence || b.order || 0))) {
-    const row = step.openCodeActivity || openCodeAnalysisReceipt(step);
+    const row = step.openCodeActivity || openCodeReceipt(step);
     if (!row || row.pending && rows.has(row.id) && !rows.get(row.id).pending) continue;
     rows.set(row.id, row);
   }

@@ -7,6 +7,8 @@ import java.util.function.BooleanSupplier;
 
 /** Obtains template choices and parameter proposals before Runtime execution. */
 public interface ClineTemplateParameterPort {
+    String PROGRESS_OBSERVER = "nativeProposalProgressObserver";
+
     enum Selection { ALL_PUBLISHED, MATCHING_CANDIDATES }
 
     final class EvidencePublicationException extends RuntimeException {

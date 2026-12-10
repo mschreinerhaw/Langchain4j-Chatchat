@@ -26,6 +26,12 @@ public class ExplorationIdeaController {
     private final ObjectMapper json;
     private final com.chatchat.api.assistance.QuestionIdeaService ideas;
     public record Request(String workspaceId,String nodeId,String draft,String agentId,List<String> fileIds) {}
+    @GetMapping("/ideas/progress/{progressId}")
+    public ApiResponse<?> ideaProgress(HttpServletRequest http, @PathVariable("progressId") String progressId) {
+        workspaces.requireAvailable(http,"data-exploration");
+        return ApiResponse.success(ideas.progress(new UserAssetService.Owner(access.tenant(http), access.user(http)), progressId));
+    }
+
     @PostMapping("/ideas") public ApiResponse<?> ideas(HttpServletRequest http,@RequestBody Request body) throws Exception {
         workspaces.requireAvailable(http,"data-exploration");
         var owner=new UserAssetService.Owner(access.tenant(http),access.user(http));
@@ -50,7 +56,9 @@ public class ExplorationIdeaController {
             }
         }else if(body.nodeId()!=null&&!body.nodeId().isBlank())throw new IllegalArgumentException("请选择分析项目");
         if(body.fileIds()!=null)ids.addAll(body.fileIds());
-        return ApiResponse.success(ideas.generate(owner,alias,context,ids));
+        String progressId=http.getParameter("progressId");
+        return ApiResponse.success(progressId==null ? ideas.generate(owner,alias,context,ids)
+            : ideas.generate(owner,alias,context,ids,progressId));
     }
     private static String clip(String value,int limit){return value==null?"":value.substring(0,Math.min(limit,value.length()));}
 }

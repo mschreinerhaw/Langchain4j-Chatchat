@@ -95,15 +95,7 @@
                   </div>
               </div>
             </details>
-            <div v-if="stage.liveActivity?.length" v-follow-activity="stage.liveActivity"
-              class="chat-analysis-live" role="log" aria-label="OpenCode 执行动态" aria-live="polite"
-              aria-relevant="additions text" tabindex="0">
-              <ol>
-                <li v-for="activity in stage.liveActivity" :key="activity.id">
-                  <span>{{ activity.label }}</span><span v-if="activity.text" class="chat-analysis-live-text">{{ activity.text }}</span>
-                </li>
-              </ol>
-            </div>
+            <OpenCodeActivityLog :rows="stage.liveActivity" />
             <div v-if="stage.sections.length" role="log" aria-live="polite" aria-relevant="additions text" :aria-label="`${stage.title}成果`">
               <div class="chat-stage-markdown">
                 <template v-for="section in stage.sections" :key="section.key">

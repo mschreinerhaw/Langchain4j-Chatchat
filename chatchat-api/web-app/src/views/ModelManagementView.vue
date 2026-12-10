@@ -184,6 +184,7 @@
           <p v-if="compatibilityError" class="feature-alert error" role="alert">{{ compatibilityError }}</p>
           <p v-if="compatibilityBusy" role="status">正在读取或测试模型能力…</p>
           <p v-else-if="!compatibilityError && !compatibilityProfile?.testedAt && !Object.keys(compatibilityProfile?.capabilities || {}).length" class="model-form-hint">暂无测试记录。</p>
+          <OpenCodeActivityLog :rows="compatibilityActivity" />
           <p v-if="compatibilityProfile?.testedAt" class="model-form-hint">
             合成测试 · {{ new Date(compatibilityProfile.testedAt).toLocaleString() }} · {{ compatibilityProfile.contractVersion }}
           </p>

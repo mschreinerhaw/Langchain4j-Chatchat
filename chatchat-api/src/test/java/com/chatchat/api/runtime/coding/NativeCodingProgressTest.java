@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 
 class NativeCodingProgressTest {
-    @Test void forwardsOnlyPublicAssistantTextForOpenCodeAnalysis() {
+    @Test void forwardsOnlyPublicAssistantTextForOpenCode() {
         var scope = new KernelDataScope("tenant", "user", null, null, "parent-attempt", null, Map.of());
         var zero = new CodingTaskOutcome.Counters(0, 0, 0, 0, 0, 0, 0, "0");
         var usage = new CodingTaskOutcome.Usage("test-budget", "USD", zero, zero, false);
@@ -20,7 +20,7 @@ class NativeCodingProgressTest {
                     "result", "private-result"), "stdout", "private-stdout"));
         assertThat(NativeCodingProgress.trace(source).toString()).doesNotContain("Public update");
         var analysis = NativeCodingProgress.trace(source, true);
-        assertThat(analysis).containsEntry("openCodeAnalysis", true);
+        assertThat(analysis).containsEntry("openCode", true);
         assertThat(analysis.get("payload").toString()).contains("Public update", "ses_root:msg_turn:2")
             .doesNotContain("private-result", "private-stdout", "private summary");
     }

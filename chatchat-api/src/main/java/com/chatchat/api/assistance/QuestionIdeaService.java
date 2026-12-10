@@ -4,6 +4,7 @@ import com.chatchat.agents.runtime.coding.CodingTaskAccess.Action;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
+import com.chatchat.api.runtime.coding.nativecline.NativeActivityProgress;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -42,7 +43,8 @@ public class QuestionIdeaService {
     private final UserAssetService assets;
     private final ObjectMapper json;
     private final ExecutorService executor;
-    private final Map<GenerationKey, CompletableFuture<List<Idea>>> inFlight = new ConcurrentHashMap<>();
+    private final Map<GenerationKey, IdeaGeneration> inFlight = new ConcurrentHashMap<>();
+    private final NativeActivityProgress activity = new NativeActivityProgress();
 
     @Autowired
     public QuestionIdeaService(ObjectProvider<NativeCodingTasks> nativeTasks,
@@ -64,11 +66,21 @@ public class QuestionIdeaService {
     @PreDestroy
     void shutdown() {
         executor.shutdownNow();
-        inFlight.values().forEach(future -> future.cancel(false));
+        inFlight.values().forEach(generation -> generation.result.cancel(false));
     }
 
     public List<Idea> generate(UserAssetService.Owner owner, String model, Map<String, Object> context,
             Collection<String> assetIds) {
+        return generate(owner, model, context, assetIds, null);
+    }
+
+    public List<Map<String, Object>> progress(UserAssetService.Owner owner, String progressId) {
+        return activity.read(owner, progressId);
+    }
+
+    public List<Idea> generate(UserAssetService.Owner owner, String model, Map<String, Object> context,
+            Collection<String> assetIds, String progressId) {
+        NativeActivityProgress.validateRequestId(progressId);
         var coding = nativeTasks.getIfAvailable();
         var invocation = identity.getIfAvailable();
         if (coding == null || invocation == null) {
@@ -95,29 +107,37 @@ public class QuestionIdeaService {
         }
         String selectedModel = coding.resolveModel(model);
         var key = new GenerationKey(owner, selectedModel, UserAssetService.hash(input), List.copyOf(versions));
-        var generation = new CompletableFuture<List<Idea>>();
-        var existing = inFlight.putIfAbsent(key, generation);
-        if (existing != null) return awaitGeneration(existing);
-        try {
-            // The generation belongs to its authenticated scope, independently of any HTTP waiter.
-            executor.execute(() -> {
-                List<Idea> result;
-                try {
-                    result = generateOnce(coding, invocation, owner, selectedModel, input, List.copyOf(selected));
-                } catch (RuntimeException | Error failure) {
+        var created = new IdeaGeneration();
+        var existing = inFlight.putIfAbsent(key, created);
+        var generation = existing == null ? created : existing;
+        if (existing == null) {
+            try {
+                // Generation belongs to the authenticated owner, independently of HTTP waiters.
+                executor.execute(() -> {
+                    List<Idea> result;
+                    try {
+                        result = generateOnce(coding, invocation, owner, selectedModel, input,
+                            List.copyOf(selected), generation);
+                    } catch (RuntimeException | Error failure) {
+                        inFlight.remove(key, generation);
+                        generation.result.completeExceptionally(failure);
+                        return;
+                    }
                     inFlight.remove(key, generation);
-                    generation.completeExceptionally(failure);
-                    return;
-                }
+                    generation.result.complete(result);
+                });
+            } catch (RejectedExecutionException busy) {
                 inFlight.remove(key, generation);
-                generation.complete(result);
-            });
-        } catch (RejectedExecutionException busy) {
-            inFlight.remove(key, generation);
-            generation.completeExceptionally(new ResponseStatusException(
-                HttpStatus.SERVICE_UNAVAILABLE, "提问建议服务繁忙，请稍后重试", busy));
+                generation.result.completeExceptionally(new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE, "Idea generation is busy", busy));
+            }
         }
-        return awaitGeneration(generation);
+        var detach = activity.attach(owner, progressId, generation.activity);
+        try {
+            return awaitGeneration(generation.result);
+        } finally {
+            detach.run();
+        }
     }
 
     private List<Idea> awaitGeneration(CompletableFuture<List<Idea>> generation) {
@@ -134,7 +154,7 @@ public class QuestionIdeaService {
     }
 
     private List<Idea> generateOnce(NativeCodingTasks coding, CodingInvocationContext invocation,
-            UserAssetService.Owner owner, String model, byte[] context, List<String> selected) {
+            UserAssetService.Owner owner, String model, byte[] context, List<String> selected, IdeaGeneration generation) {
         String request = "question-ideas-" + UUID.randomUUID();
         var scope = new KernelDataScope(owner.tenant(), owner.user(), request, null, request, null, Map.of());
         return invocation.as(scope, Set.of(Action.READ, Action.SUBMIT, Action.STOP), () -> {
@@ -151,7 +171,9 @@ public class QuestionIdeaService {
                     + " as a JSON array of three objects with title and prompt strings, then submit it as the sole RESULT. "
                     + "Limit titles to 60 characters and prompts to 500 characters.";
                 var submitted = coding.submit(scope, "ideas", files, objective, model, List.of("RESULT"), Map.of());
-                var delivery = coding.await(scope, submitted.taskId(), Thread.currentThread()::isInterrupted);
+                var delivery = coding.usesOpenCode(model)
+                    ? coding.await(scope, submitted.taskId(), Thread.currentThread()::isInterrupted, generation.activity::observe)
+                    : coding.await(scope, submitted.taskId(), Thread.currentThread()::isInterrupted);
                 if (!"COMPLETED".equals(delivery.get("status")) || !(delivery.get("artifacts") instanceof List<?> artifacts))
                     throw unavailable();
                 var output = artifacts.stream().filter(UserAssetService.File.class::isInstance)
@@ -185,6 +207,11 @@ public class QuestionIdeaService {
 
     private static ResponseStatusException unavailable() {
         return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Cline 未交付通过校验的提问建议");
+    }
+
+    private static final class IdeaGeneration {
+        private final CompletableFuture<List<Idea>> result = new CompletableFuture<>();
+        private final NativeActivityProgress.Window activity = new NativeActivityProgress.Window();
     }
 
     private record AssetVersion(String id, String sha256) {}

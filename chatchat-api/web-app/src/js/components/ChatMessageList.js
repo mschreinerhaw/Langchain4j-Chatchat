@@ -1,3 +1,4 @@
+import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
 import MarkdownIt from "markdown-it";
 import { linkKnowledgeCitations, knowledgeCitationId } from "../utils/knowledgeCitations.js";
 import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, CornerDownLeft, FileDown, Trash2, X } from "@lucide/vue";
@@ -25,7 +26,7 @@ import { unwrapMarkdownDocument } from "../utils/markdownDocument.js";
 import { collapseRecordCoverageEvidenceHtml } from "../utils/recordCoverageEvidence.js";
 import { BUSINESS_STEPS, REVIEW_STAGES, businessEventPresentation, businessTaskProgress,
   executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards, userEventTimeline,
-  openCodeAnalysisActivity, publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
+  openCodeActivity, publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
 
 const markdown = new MarkdownIt({
   html: false,
@@ -149,6 +150,7 @@ export default {
     }
   },
   components: {
+    OpenCodeActivityLog,
     AssetDataPreview,
     KnowledgeCitationDialog,
     PythonVisualReport,
@@ -252,7 +254,7 @@ export default {
         const events = receipts.filter(receipt => !latestAttemptId || receipt.attemptId === attemptId)
           .map(receipt => receipt.step);
         const rows = userEventTimeline(events, {includePhaseEvents: true});
-        const liveActivity = openCodeAnalysisActivity(events);
+        const liveActivity = openCodeActivity(events);
         if (!rows.length && !liveActivity.length) continue;
         const progress = this.businessProgress(message);
         const terminal = message.executionTerminal || progress.terminal;
@@ -270,12 +272,16 @@ export default {
           group.lastActivityAt = Math.max(group.lastActivityAt || 0, row.lastObservedAt);
           if (!group.latestActivity || activity.sequence >= group.latestActivity.sequence) group.latestActivity = activity;
         }
-        if (liveActivity.length) {
-          const analysis = stages.get('ANALYZE') || {
-            stage: 'ANALYZE', attemptId, title: BUSINESS_STEPS[3], order: Infinity,
-            current: !terminal && progress.current === 4, rows: [], sections: []
-          };
-          stages.set('ANALYZE', {...analysis, liveActivity});
+        for (const receipt of liveActivity) {
+          const stage = receipt.stage;
+          if (!stages.has(stage)) {
+            const index = REVIEW_STAGES.indexOf(stage);
+            stages.set(stage, {stage, attemptId, title: BUSINESS_STEPS[index] || 'OpenCode 执行',
+              order: receipt.order, current: !terminal && (index < 0 || progress.current === index + 1),
+              rows: [], sections: []});
+          }
+          const group = stages.get(stage);
+          (group.liveActivity ||= []).push(receipt);
         }
         targets.set(message.id, stages);
       }

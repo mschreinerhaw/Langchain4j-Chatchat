@@ -410,7 +410,7 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                 "executorStopped", "observedAt", "timeBasis", "modelSource", "providerModel",
                 "durationMs", "firstTokenMs", "messageCount", "toolCount", "finishReason",
                 "usageSource", "inputTokens", "outputTokens", "totalTokens", "nodeType", "executedSteps", "successfulSteps", "failedSteps",
-                "openCodeAnalysis"));
+                "openCode", "openCodeAnalysis", "reviewStage"));
             if (metadata.get("payload") instanceof Map<?,?> worker) {
                 Map<String,Object> receipt = new LinkedHashMap<>();
                 copyExecutionFacts(receipt, worker, List.of("type", "timestamp", "stage", "tool", "modelCall",
@@ -419,8 +419,7 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                     "resultAvailable", "resultDatasetRef", "validationRecordRef", "evidenceBundleRef",
                     "normalizedType", "nativeEventType", "nativeEventId", "nativeOccurredAt", "requestId", "exitCode",
                     "validationState", "attempt", "terminal", "rowCount"));
-                if (Boolean.TRUE.equals(metadata.get("openCodeAnalysis"))
-                        && "DATA_ANALYSIS".equals(metadata.get("nodeType"))
+                if ((Boolean.TRUE.equals(metadata.get("openCode")) || Boolean.TRUE.equals(metadata.get("openCodeAnalysis")))
                         && ("AGENT_PUBLIC_TEXT".equals(worker.get("normalizedType"))
                             || "AGENT_PUBLIC_TEXT_PREVIEW".equals(worker.get("normalizedType")))
                         && worker.get("publicText") instanceof String text && text.length() <= 8_256) {

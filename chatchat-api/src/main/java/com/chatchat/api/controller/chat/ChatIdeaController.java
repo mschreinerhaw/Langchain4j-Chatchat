@@ -28,6 +28,12 @@ public class ChatIdeaController {
     private final EnterpriseAdminService identities;
     private final QuestionIdeaService ideas;
     public record Request(String conversationId,String draft,String agentId,List<String> fileIds) {}
+    @GetMapping("/ideas/progress/{progressId}")
+    public ApiResponse<?> ideaProgress(HttpServletRequest http, @PathVariable("progressId") String progressId) {
+        workspaces.requireAvailable(http,"zhice");
+        return ApiResponse.success(ideas.progress(new UserAssetService.Owner(access.tenant(http), access.user(http)), progressId));
+    }
+
     @PostMapping("/ideas") public ApiResponse<?> generate(HttpServletRequest http,@RequestBody Request body) throws Exception {
         workspaces.requireAvailable(http,"zhice");
         var owner=new UserAssetService.Owner(access.tenant(http),access.user(http));
@@ -63,6 +69,8 @@ public class ChatIdeaController {
             }
             Collections.reverse(history);context.put("conversation",Map.of("title",QuestionIdeaService.clip(conversation.getTitle(),200),"messages",history));
         }
-        return ApiResponse.success(ideas.generate(owner,alias,context,body.fileIds()==null?List.of():body.fileIds()));
+        String progressId=http.getParameter("progressId");
+        return ApiResponse.success(progressId==null ? ideas.generate(owner,alias,context,body.fileIds()==null?List.of():body.fileIds())
+            : ideas.generate(owner,alias,context,body.fileIds()==null?List.of():body.fileIds(),progressId));
     }
 }

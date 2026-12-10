@@ -6746,32 +6746,6 @@
   transform: rotate(90deg);
 }
 
-.chat-analysis-live {
-  max-height: 10rem;
-  overflow-y: auto;
-  margin: 4px 0 12px;
-  padding: 6px 10px;
-  color: var(--text-muted, #64748b);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.chat-analysis-live ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.chat-analysis-live li + li {
-  margin-top: 4px;
-}
-
-.chat-analysis-live-text {
-  margin-inline-start: 8px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .chat-stage-activity-history {
   margin: 0.3rem 0 0.75rem 0.4rem;
   padding-inline-start: 0.65rem;

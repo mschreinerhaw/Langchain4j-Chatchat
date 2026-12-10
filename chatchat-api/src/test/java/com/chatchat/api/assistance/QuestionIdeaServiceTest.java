@@ -122,6 +122,47 @@ class QuestionIdeaServiceTest {
         }
     }
 
+    @Test
+    void onlyTheAuthenticatedWaiterCanReadOpenCodeIdeaProgress() throws Exception {
+        stubDelivery();
+        when(tasks.usesOpenCode("model")).thenReturn(true);
+        var work = new LinkedBlockingQueue<Runnable>();
+        var service = service(work::add);
+        String progressId = "progress-abcdef012345";
+        var observed = new java.util.concurrent.CountDownLatch(1);
+        var finish = new java.util.concurrent.CountDownLatch(1);
+        when(tasks.await(any(), eq("native-ideas"), any(), any())).thenAnswer(call -> {
+            java.util.function.Consumer<Map<String, Object>> progress = call.getArgument(3);
+            progress.accept(Map.of("openCode", true, "eventKind", "CODING_TRACE", "payload",
+                Map.of("normalizedType", "AGENT_PUBLIC_TEXT", "publicText", "Checking context")));
+            observed.countDown();
+            assertThat(finish.await(5, TimeUnit.SECONDS)).isTrue();
+            return tasks.await(call.getArgument(0), "native-ideas", call.getArgument(2));
+        });
+        var generation = new FutureTask<>(() -> service.generate(owner, "model", Map.of(), List.of(), progressId));
+        var caller = new Thread(generation);
+        caller.start();
+        Thread worker = null;
+        try {
+            var job = work.poll(5, TimeUnit.SECONDS);
+            assertThat(job).isNotNull();
+            awaitCallerWaiting(caller);
+            worker = new Thread(job);
+            worker.start();
+            assertThat(observed.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(service.progress(owner, progressId).toString()).contains("Checking context");
+            assertThat(service.progress(new UserAssetService.Owner("other-tenant", owner.user()), progressId)).isEmpty();
+            assertThat(service.progress(new UserAssetService.Owner(owner.tenant(), "other-user"), progressId)).isEmpty();
+            finish.countDown();
+            assertThat(generation.get(5, TimeUnit.SECONDS)).hasSize(1);
+            assertThat(service.progress(owner, progressId)).isEmpty();
+        } finally {
+            finish.countDown();
+            caller.interrupt();
+            if (worker != null) worker.join(5_000);
+        }
+    }
+
     private static void awaitCallerWaiting(Thread caller) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (caller.isAlive() && caller.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {

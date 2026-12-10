@@ -4,7 +4,7 @@ import {mkdtemp,readFile,readdir,writeFile,mkdir,symlink,rm} from 'node:fs/promi
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,
+import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,nativeReportSkillContext,
  nativeCodingSkillIndex,nativeCodingSkillContext} from '../src/native-capability-files.mjs';
 import {isNativeCoding,publishedTemplatePermission} from '../src/task-contract.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -108,6 +108,11 @@ test('OpenCode can discover the report SDK for each selected output mode without
   assert.ok(skill);
   assert.ok(!index.some(entry=>entry.id==='builtin:runtime-report-delivery'));
   assert.match(await readFile(join(workspace,dirname(skill.path),'examples/report_example.py'),'utf8'),/from analysis_sdk.reporting import/);
+  const hint=nativeReportSkillContext(index,chartOutputMode);
+  assert.ok(hint.includes(skill.path));
+  assert.match(hint,chartOutputMode==='MARKDOWN_PNG'?/single Markdown \(\.md\)/:/single HTML \(\.html\)/);
+  assert.ok(!hint.includes('from analysis_sdk.reporting import'));
+  assert.equal(nativeReportSkillContext([],chartOutputMode),'');
  }
 });
 test('framework Skills are scoped to the enabled analysis path and stage the executable starter',async t=>{

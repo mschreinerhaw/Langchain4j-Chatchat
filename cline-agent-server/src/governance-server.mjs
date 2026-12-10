@@ -1,7 +1,7 @@
 import {resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} from './runtime-model.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
-import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,
+import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,nativeReportSkillContext,
  nativeCodingSkillIndex,nativeCodingSkillContext} from './native-capability-files.mjs';
 import http from 'node:http';
 import {Readable} from 'node:stream';
@@ -1081,6 +1081,9 @@ const server=http.createServer(async(req,res)=>{
      save(r);
     }
    }
+   if(typeof value.text==='string'&&r.contract.engineType==='OPENCODE'&&r.contract.nativeTaskKind==='DATA_ANALYSIS'
+      &&r.analysisTurn?.executionStage==='PRIMARY_ANALYSIS')
+    value.text+=nativeReportSkillContext(r.nativeSkillIndex,r.contract.chartOutputMode);
    // Analysis discovers its staged project Skills through the native loader.
    if(typeof value.text==='string'&&!isNativeAnalysis(r.contract)){
     if(!isNativeCoding(r.contract))value.text+=nativeSkillDiscoveryContext(r.nativeSkillIndex);

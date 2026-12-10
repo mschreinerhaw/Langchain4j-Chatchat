@@ -52,7 +52,10 @@ public final class NativeVisualReport {
         Map<?,?> row=rows.size()==1&&rows.get(0) instanceof Map<?,?> value?value:Map.of();
         Map<?,?> raw=row.get("visualReport") instanceof Map<?,?> value?value:Map.of();
         String markdown=Objects.toString(row.get("reportMarkdown"),"");
-        if(markdown.isBlank())for(var file:admitted)if(file.fileName().toLowerCase(Locale.ROOT).endsWith(".md")&&file.size()<=512000){markdown=new String(assets.readTask(scope,task,file.id()),StandardCharsets.UTF_8);break;}
+        var markdownFile = admitted.stream().filter(file -> file.fileName().toLowerCase(Locale.ROOT).endsWith(".md")
+            && file.size() <= 512000).findFirst();
+        if(markdown.isBlank() && markdownFile.isPresent())
+            markdown = new String(assets.readTask(scope, task, markdownFile.get().id()), StandardCharsets.UTF_8);
         var html=admitted.stream().filter(f->f.fileName().toLowerCase(Locale.ROOT).endsWith(".html")).toList();
         Map<String,Object> htmlDescriptor = null;
         String htmlTitle = null;
@@ -82,7 +85,7 @@ public final class NativeVisualReport {
                 charts.add(Map.of("id",id,"title",title,"kind",kind,"caption",Objects.toString(declared.get("caption"),""),"artifact",Map.of("fileId",file.id(),"fileName",file.fileName(),"sha256",file.sha256(),"size",file.size(),"mediaType",kind.equals("png")?"image/png":kind.equals("svg")?"image/svg+xml":"application/json")));
             }catch(Exception invalid){charts.add(Map.of("id",id,"title",title,"kind","unavailable","renderError","CHART_ARTIFACT_REJECTED"));warnings.add("图表文件未通过格式或完整性校验："+file.fileName());}
         }
-        if(htmlDescriptor == null && charts.isEmpty() && raw.isEmpty())return Optional.empty();
+        if(htmlDescriptor == null && charts.isEmpty() && raw.isEmpty() && markdownFile.isEmpty())return Optional.empty();
         var title=Pattern.compile("(?m)^#{1,6}\\s+(.{1,240})$").matcher(markdown);
         var report=new LinkedHashMap<String,Object>();report.put("schemaVersion",VisualReportMode.SCHEMA);report.put("reportMode","visual");report.put("title",htmlTitle != null ? htmlTitle : (title.find()?title.group(1):"图文报告"));report.put("summary","");report.put("markdown",markdown);
         report.put("status",warnings.isEmpty()?"SUCCESS":"PARTIAL");report.put("presentation",ReportPresentation.read(context));report.put("metrics",List.of());report.put("tables",List.of());report.put("charts",charts);

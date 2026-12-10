@@ -142,9 +142,10 @@ final class NativeMcpTemporalDispatch {
                 throw reject("Native tool workflow binding changed");
             var scope = new KernelDataScope(invocation.tenantId(), invocation.userId(), null, null, invocation.runId(), null, Map.of());
             identity.as(scope, Set.of(READ, WORKER, EVIDENCE), () -> {
-                if (!enterprise.isActiveIdentity(scope.tenantId(), scope.userId()))
-                    throw reject("Runtime identity is unavailable or expired");
                 var task = tasks.contract(scope, invocation.taskId());
+                if (!(runtimeIdentity == null ? enterprise.isActiveIdentity(scope.tenantId(), scope.userId())
+                    : runtimeIdentity.active(scope, java.util.Objects.toString(task.runtimeContext().get("authorizationAgentId"), null))))
+                    throw reject("Runtime identity is unavailable or expired");
                 String key = stateKey(invocation);
                 var state = tasks.privateState(scope, task.taskId(), key);
                 requireSameRequest(invocation, state);
@@ -173,6 +174,9 @@ final class NativeMcpTemporalDispatch {
             });
         };
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private NativeRuntimeIdentity runtimeIdentity;
 
     private static String stateKey(NativeMcpWorkflow.Invocation invocation) {
         if (invocation.receiptId() == null || !invocation.receiptId().matches("[a-f0-9]{64}"))

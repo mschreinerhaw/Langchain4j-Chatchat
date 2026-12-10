@@ -53,7 +53,7 @@ const emptyForm = () => ({
   requestTimeoutSeconds: 300,
   maxTokens: defaultMaxOutputTokens,
   contextWindowTokens: contextByEffort.low,
-  codingEngine: "CLINE",
+  codingEngine: "OPENCODE",
   maxRetries: 3,
   apiKey: "",
   enabled: true,

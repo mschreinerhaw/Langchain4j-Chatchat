@@ -28,6 +28,8 @@ public class CapabilityAccessService {
     private final SkillCatalogService agents;
     private final EnterpriseAdminService users;
     private final ToolRuntimeService executor;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.api.enterprise.OpenPageService openPages;
     public CapabilityAccessService(McpRuntimeAccessService mcp, CapabilitySnapshotStore snapshots, ToolRegistry tools,
         EnterpriseToolRuntimePolicyProvider policy, ResourceAuthorizationPort grants, SkillCatalogService agents,
         EnterpriseAdminService users, ToolRuntimeService executor) {
@@ -93,6 +95,12 @@ public class CapabilityAccessService {
     private SkillDefinition agent(Scope scope) {
         if (scope.agentId() == null || scope.agentId().isBlank()) return null;
         SkillDefinition agent = agents.resolve(scope.agentId());
+        if (com.chatchat.api.enterprise.OpenPageService.isRuntimeSession(scope.userId())) {
+            if (!scope.agentId().equals(agent.id()) || !"published".equalsIgnoreCase(agent.marketStatus())
+                || openPages == null || openPages.resolve(scope.tenantId(), scope.userId(), scope.agentId()).isEmpty())
+                throw new RuntimeScopeAccessDeniedException("Agent is outside the portal application's authorized scope");
+            return agent;
+        }
         if (!scope.agentId().equals(agent.id()) || (!users.hasAllAgentAccess(scope.userId())
             && (!"published".equalsIgnoreCase(agent.marketStatus()) || !users.canAccessAgent(scope.userId(), agent.id()))))
             throw new RuntimeScopeAccessDeniedException("Agent is outside caller's authorized scope");

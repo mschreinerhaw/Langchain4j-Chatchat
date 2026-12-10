@@ -1,0 +1,58 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>业务工作空间 · 嵌入验证</title>
+  <link rel="stylesheet" href="/portal.css">
+  <script type="module" src="/portal.js"></script>
+</head>
+<body>
+  <header>
+    <h1>业务工作空间 <span>嵌入验证</span></h1>
+    <div class="controls">
+      <span id="connection-name" class="connection-name" hidden></span>
+      <output id="status" aria-live="polite">正在加载</output>
+      <button id="configure" type="button" hidden>连接配置</button>
+      <button id="logout" hidden>退出验证</button>
+    </div>
+  </header>
+  <main>
+    <section id="login" hidden>
+      <h2>打开业务工作空间</h2>
+      <form>
+        <label for="access-key">门户验证口令</label>
+        <input id="access-key" type="password" required autocomplete="current-password">
+        <button type="submit">进入工作空间</button>
+      </form>
+    </section>
+    <iframe id="workspace" title="灵动智策业务工作空间" hidden></iframe>
+  </main>
+  <dialog id="connections" aria-labelledby="connection-heading">
+    <div class="dialog-heading">
+      <h2 id="connection-heading">连接配置</h2>
+      <button id="close-config" type="button">关闭</button>
+    </div>
+    <div class="connection-picker">
+      <label for="saved-connection">已保存连接</label>
+      <select id="saved-connection"></select>
+      <button id="open-connection" type="button">打开所选环境</button>
+    </div>
+    <form id="connection-form">
+      <div class="connection-fields">
+        <label>连接名称<input name="name" maxlength="60" required placeholder="例如 测试环境"></label>
+        <label>平台地址<input name="platform" type="url" required placeholder="http://192.168.195.221:18100"></label>
+        <label>开放应用编码<input name="code" maxlength="63" required></label>
+        <label>App ID<input name="appId" maxlength="64" required></label>
+        <label class="secret-field">App Secret<input name="appSecret" type="password" maxlength="256" autocomplete="new-password"></label>
+      </div>
+      <p class="connection-help">将本门户地址 <strong id="portal-origin"></strong> 添加到平台应用的允许嵌入来源。编辑同一应用时，密钥留空表示沿用已保存值。</p>
+      <div class="connection-actions">
+        <button id="test-connection" type="button">测试连接</button>
+        <button id="save-connection" type="submit">保存并连接</button>
+      </div>
+    </form>
+    <output id="connection-status" aria-live="polite"></output>
+  </dialog>
+</body>
+</html>

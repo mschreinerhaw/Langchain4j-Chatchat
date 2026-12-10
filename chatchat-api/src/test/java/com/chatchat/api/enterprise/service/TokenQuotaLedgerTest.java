@@ -86,6 +86,34 @@ class TokenQuotaLedgerTest {
     }
 
     @Test
+    void portalRunsChargeTheBoundUserWithoutSharingRunOwnership() {
+        var pages = mock(com.chatchat.api.enterprise.OpenPageService.class);
+        var access = mock(com.chatchat.api.enterprise.OpenPageService.Access.class);
+        var settings = mock(com.chatchat.api.enterprise.OpenPageService.Settings.class);
+        var portalUser = mock(com.chatchat.enterprise.service.EnterpriseAdminService.UserView.class);
+        when(access.settings()).thenReturn(settings);
+        when(access.user()).thenReturn(portalUser);
+        when(settings.userId()).thenReturn(first.userId());
+        when(settings.roleIds()).thenReturn(List.of(ROLE_ID));
+        when(portalUser.permissionCodes()).thenReturn(List.of("workspace:chat:interact"));
+        var portal = new KernelDataScope(TENANT, "open-" + UUID.randomUUID(), null, null, "portal-run", null, Map.of());
+        var other = new KernelDataScope(TENANT, "open-" + UUID.randomUUID(), null, null, "portal-run", null, Map.of());
+        when(pages.runtimeAccess(TENANT, portal.userId())).thenReturn(Optional.of(access));
+        when(pages.runtimeAccess(TENANT, other.userId())).thenReturn(Optional.of(access));
+        org.springframework.test.util.ReflectionTestUtils.setField(ledger, "openPages", pages);
+        inTransaction(() -> ledger.configure(TENANT, USER, first.userId(), 100L, false));
+        assertThat(inTransaction(() -> ledger.reserve(portal, "task", "receipt", 50, 30L))).isEqualTo(ADMITTED);
+        assertThat(ledger.pool(TENANT, USER, first.userId()).reserved()).isEqualTo(80L);
+        assertThatThrownBy(() -> inTransaction(() -> ledger.reserve(other, "task", "other", 10, 10L)))
+            .isInstanceOf(SecurityException.class);
+        when(pages.runtimeAccess(TENANT, portal.userId())).thenReturn(Optional.empty());
+        inTransaction(() -> { ledger.settleNative(portal, "task", "receipt", 65L, false); return null; });
+        assertThat(ledger.pool(TENANT, USER, first.userId()).spent()).isEqualTo(65L);
+        assertThatThrownBy(() -> inTransaction(() -> ledger.reserve(portal, "task", "later", 10, 10L)))
+            .isInstanceOf(SecurityException.class);
+    }
+
+    @Test
     void concurrentUsersCannotOverspendTheSameRoleAndUnknownUsageRemainsReserved() throws Exception {
         inTransaction(() -> ledger.configure(TENANT, ROLE, ROLE_ID, 1000L, false));
         inTransaction(() -> ledger.configure(TENANT, USER, first.userId(), 900L, false));

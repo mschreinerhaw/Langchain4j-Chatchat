@@ -57,7 +57,8 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
         String method = request.getMethod();
         if (request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE) instanceof
                 com.chatchat.api.enterprise.OpenPageService.Access scope) {
-            if (path.equals("/api/v1/open-pages/session") || path.equals("/api/v1/open-pages/logout")) {
+            if (path.equals("/api/v1/open-pages/session") || path.equals("/api/v1/open-pages/logout")
+                || OpenPageRoutes.workspaceFeature(scope, method, path)) {
                 filterChain.doFilter(request, response);
                 return;
             }

@@ -6,6 +6,13 @@ import {workerBind,workerContainerSpec} from './docker-engine.mjs';
 
 export const reject=(message,status=403)=>Object.assign(Error(message),{status});
 export const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export function tenantAllowsTaskOwner(tenant, contract) {
+ if(tenant.users.includes(contract.userId))return true;
+ if(contract.version!==2)return false;
+ if(tenant.dynamicUsers===true)return true;
+ return tenant.openPageSessions===true&&!!contract.runtimeModel
+   &&contract.userId.startsWith('open-')&&uuid.test(contract.userId.slice(5));
+}
 export function workerRuntime(cfg){
  if(cfg.workerRuntime===undefined||cfg.workerRuntime==='cline-standalone')return {uid:1000,home:'/home/cline',python:false};
  if(cfg.workerRuntime==='cline-python311')return {uid:10001,supervisorUid:0,home:'/home/runner',python:true};
@@ -37,7 +44,7 @@ export function taskGrant(token,cfg,allowExpired=false,reconciliationOnly=false)
  if(c.engineType==='OPENCODE'&&!/^sha256:[a-f0-9]{64}$/.test(cfg.openCodeWorkerImage??''))
   throw reject('The OpenCode Worker profile is unavailable on this Executor',503);
  if(c.version===2&&(!workerRuntime(cfg).python||cfg.enableNativeSilo!==true))throw reject('Native Silo profile is not enabled on this Executor');
- if(!t||!(t.users.includes(c.userId)||c.version===2&&t.dynamicUsers===true)||!Object.hasOwn(t.workspaces,c.workspaceRef)||!(c.runtimeModel?cfg.dynamicModels===true&&t.dynamicModels===true:t.models.includes(c.modelProfile))||!c.toolPermissions.every(x=>t.tools.includes(x)||studioMcpPermission(c,t,x)||publishedTemplatePermission(c,t,x))||!c.dataPermissions.every(x=>t.datasets.includes(x)))throw reject('Executor task policy denied');
+ if(!t||!tenantAllowsTaskOwner(t,c)||!Object.hasOwn(t.workspaces,c.workspaceRef)||!(c.runtimeModel?cfg.dynamicModels===true&&t.dynamicModels===true:t.models.includes(c.modelProfile))||!c.toolPermissions.every(x=>t.tools.includes(x)||studioMcpPermission(c,t,x)||publishedTemplatePermission(c,t,x))||!c.dataPermissions.every(x=>t.datasets.includes(x)))throw reject('Executor task policy denied');
  return c;
 }
 export function identity(c,cfg){const owner=createHash('sha256').update(JSON.stringify([c.tenantId,c.userId,c.taskId,c.sessionId])).digest('hex');return {name:'cline-p331-'+owner.slice(0,40),owner,contractHash:contractHash(c)};}

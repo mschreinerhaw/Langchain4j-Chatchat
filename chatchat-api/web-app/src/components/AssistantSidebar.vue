@@ -232,7 +232,7 @@
           <div class="user-avatar">{{ userAvatarLabel }}</div>
           <div class="user-copy">
             <strong>{{ displayUserId }}</strong>
-            <span>用户ID</span>
+            <span>{{ openPageAccount ? "门户访问" : "用户ID" }}</span>
           </div>
           <ChevronDown class="user-account-chevron" :size="15" aria-hidden="true" />
         </summary>

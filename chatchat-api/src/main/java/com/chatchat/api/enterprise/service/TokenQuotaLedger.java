@@ -1,6 +1,7 @@
 package com.chatchat.api.enterprise.service;
 
 import com.chatchat.common.kernel.KernelDataScope;
+import com.chatchat.api.enterprise.OpenPageService;
 import com.chatchat.enterprise.repository.identity.SysRoleRepository;
 import com.chatchat.enterprise.repository.identity.SysUserRepository;
 import com.chatchat.enterprise.repository.identity.SysUserRoleRepository;
@@ -25,6 +26,8 @@ public class TokenQuotaLedger {
     private final SysUserRepository users;
     private final SysRoleRepository roles;
     private final SysUserRoleRepository memberships;
+    @org.springframework.beans.factory.annotation.Autowired
+    private OpenPageService openPages;
 
     public static String nativeReceiptId(String sessionId, String requestId) {
         return "native-" + com.chatchat.api.assets.UserAssetService.hash(
@@ -53,6 +56,12 @@ public class TokenQuotaLedger {
             create table if not exists enterprise_token_binding (
               tenant_id varchar(64) not null, run_id varchar(256) not null, user_id varchar(64) not null,
               role_id varchar(64) not null, primary key(tenant_id,run_id)
+            )
+            """);
+        jdbc.execute("""
+            create table if not exists enterprise_token_delegation (
+              tenant_id varchar(64) not null, run_id varchar(256) not null, owner_id varchar(64) not null,
+              billed_user_id varchar(64) not null, primary key(tenant_id,run_id)
             )
             """);
         jdbc.execute("""
@@ -95,7 +104,7 @@ public class TokenQuotaLedger {
     @Transactional
     public void bind(KernelDataScope scope) {
         lockTenant(scope.tenantId());
-        binding(scope);
+        binding(billingScope(scope, true));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -116,6 +125,7 @@ public class TokenQuotaLedger {
                 || inputBound > Integer.MAX_VALUE || outputBound != null && (outputBound < 1 || outputBound > Integer.MAX_VALUE))
             throw new IllegalArgumentException("Invalid model reservation");
         lockTenant(scope.tenantId());
+        scope = billingScope(scope, true);
         var prior = charge(scope.tenantId(), requestId);
         if (prior != null) {
             requireChargeScope(prior, scope, taskId);
@@ -170,6 +180,7 @@ public class TokenQuotaLedger {
     }
 
     public Map<String,Object> monitorSettlement(KernelDataScope scope,String taskId) {
+        scope = billingScope(scope, false);
         return jdbc.queryForMap("""
             select count(*) as "settledRequests", sum(actual_tokens) as "settledTokens"
             from enterprise_token_charge where tenant_id=? and user_id=? and run_id=? and task_id=? and state='SETTLED'
@@ -186,6 +197,7 @@ public class TokenQuotaLedger {
                               boolean neverDispatched, boolean fenceLateAdmission) {
         if (providerTokens != null && providerTokens < 0) throw new IllegalArgumentException("Invalid model usage");
         lockTenant(scope.tenantId());
+        scope = billingScope(scope, false);
         var prior = charge(scope.tenantId(), requestId);
         if (prior == null) {
             if (fenceLateAdmission && neverDispatched && providerTokens == null) {
@@ -251,6 +263,40 @@ public class TokenQuotaLedger {
             from enterprise_token_charge where tenant_id=? and %s=? and %s=?
             """.formatted(owner, period), (row, index) -> new Pool(config.limit(), config.period(), row.getLong(1), row.getLong(2)),
             tenant, principal, config.period());
+    }
+
+    private KernelDataScope billingScope(KernelDataScope scope, boolean admit) {
+        if (!OpenPageService.isRuntimeSession(scope.userId())) return scope;
+        var stored = jdbc.query("""
+            select owner_id,billed_user_id from enterprise_token_delegation where tenant_id=? and run_id=?
+            """, (row, index) -> Map.entry(row.getString(1), row.getString(2)), scope.tenantId(), scope.runId())
+            .stream().findFirst().orElse(null);
+        if (stored != null && !scope.userId().equals(stored.getKey()))
+            throw new SecurityException("Billing run is outside the portal session");
+        if (!admit && stored == null) return scope;
+        String billed;
+        if (admit) {
+            var access = openPages == null ? null : openPages.runtimeAccess(scope.tenantId(), scope.userId()).orElse(null);
+            if (access == null || !access.user().permissionCodes().contains("workspace:chat:interact"))
+                throw new SecurityException("Portal billing identity is unavailable");
+            billed = access.settings().userId();
+            var billingRole = users.findById(billed).filter(user -> scope.tenantId().equals(user.getTenantId()))
+                .orElseThrow(() -> new SecurityException("Billing user is outside tenant")).getTokenBillingRoleId();
+            if (billingRole != null && !billingRole.isBlank() && !access.settings().roleIds().contains(billingRole))
+                throw new SecurityException("Billing role is outside the open application");
+            if (stored == null) {
+                jdbc.update("""
+                    insert into enterprise_token_delegation(tenant_id,run_id,owner_id,billed_user_id)
+                    values(?,?,?,?)
+                    """, scope.tenantId(), scope.runId(), scope.userId(), billed);
+            } else if (!billed.equals(stored.getValue())) {
+                throw new SecurityException("Billing principal changed");
+            }
+        } else {
+            billed = stored.getValue();
+        }
+        return new KernelDataScope(scope.tenantId(), billed, scope.requestId(), scope.conversationId(), scope.runId(),
+            scope.environment(), scope.attributes());
     }
 
     private Binding binding(KernelDataScope scope) {

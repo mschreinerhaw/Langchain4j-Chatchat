@@ -5,11 +5,19 @@ import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,rmSync,rmdirSync} from '
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {signContract} from '../src/task-contract.mjs';
-import {validateCreate,taskGrant,buildSpec,verifyOwned,assertAnchors} from '../src/worker-executor-policy.mjs';
+import {validateCreate,taskGrant,buildSpec,verifyOwned,assertAnchors,tenantAllowsTaskOwner} from '../src/worker-executor-policy.mjs';
 import {WorkerExecutorClient} from '../src/worker-executor-client.mjs';
 const key='k'.repeat(64),cfg={signingKey:key,ownershipKey:'o'.repeat(64),instanceId:'executor-review',workerImage:'sha256:'+'a'.repeat(64),hostWorkersRoot:'/isolated/workers',resources:{memoryBytes:2147483648,nanoCpus:2000000000,pidsLimit:256,cpuSet:'8,9'},tenants:{alpha:{users:['alice'],workspaces:{project:'/trusted/template'},models:['model'],tools:['read_files'],datasets:['dataset']}}};
 const contract={version:1,tenantId:'alpha',userId:'alice',sessionId:'session',taskId:'task',workspaceRef:'project',modelProfile:'model',toolPermissions:['read_files'],dataPermissions:['dataset'],networkPolicy:'broker-only',budgetPolicy:{status:'DEFERRED_STAGE_2_REVIEW'},expiresAt:Date.now()+3600000};
 const request=()=>({workerId:randomUUID(),resourceProfile:'standard',apiToken:'a'.repeat(64),brokerToken:'b'.repeat(64),editTool:'editor'});
+test('open-page admission allows only signed-profile portal owners in an opted-in tenant',()=>{
+ const portal={version:2,userId:'open-'+randomUUID(),runtimeModel:{logicalName:'model',providerModel:'provider'}};
+ const restricted={users:['alice'],openPageSessions:true};
+ assert.equal(tenantAllowsTaskOwner(restricted,portal),true);
+ assert.equal(tenantAllowsTaskOwner({users:['alice']},portal),false);
+ for(const changed of [{version:1},{runtimeModel:null},{userId:randomUUID()},{userId:'open-imitation'}])
+  assert.equal(tenantAllowsTaskOwner(restricted,{...portal,...changed}),false);
+});
 test('Executor refuses every caller-controlled Docker parameter',()=>{
  for(const [field,value] of Object.entries({image:'alpine',Image:'alpine',root:'/',HostConfig:{Privileged:true},mounts:['/:/host'],network:'host',pidMode:'host',devices:['/dev/kvm'],Cmd:['sh'],labels:{owner:'other'},dockerPath:'/containers/create',cpuSet:'0-127',memoryBytes:0,privileged:true,namespace:'host'}))assert.throws(()=>validateCreate({...request(),[field]:value}),{status:403},field);
  for(const resourceProfile of ['unlimited','../standard','STANDARD'])assert.throws(()=>validateCreate({...request(),resourceProfile}),{status:403});

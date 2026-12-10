@@ -33,7 +33,7 @@ import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
-public class OpenPageService {
+public class OpenPageService implements com.chatchat.common.retrieval.ResourceAuthorizationPort.McpDelegation {
     public static final String TOKEN_PREFIX = "page_";
     public static final String REQUEST_SCOPE = "chatchat.openPageScope";
     private static final long RESUME_SECONDS = 24 * 60 * 60;
@@ -171,10 +171,52 @@ public class OpenPageService {
             }, ExternalAuthStore.hash(token), Instant.now().getEpochSecond()).stream().findFirst().orElseThrow(OpenPageService::unauthorized);
     }
 
+    public static boolean isRuntimeSession(String owner) {
+        return owner != null && owner.matches("open-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+    }
+
+    @Override
+    public boolean isDelegated(String owner) {
+        return isRuntimeSession(owner);
+    }
+
+    @Override
+    public java.util.Optional<Subject> resolve(String tenant, String owner, String agent) {
+        return runtimeAccess(tenant, owner)
+            .filter(access -> access.user().permissionCodes().contains("workspace:chat:interact"))
+            .filter(access -> agent != null && !agent.isBlank() && allowsAgent(identities, access, agent))
+            .map(access -> new Subject(access.settings().userId(), Set.copyOf(access.settings().roleIds())));
+    }
+
+    /** Internal use after checking the task's persisted owner. Browser/API authorization still requires a token. */
+    public java.util.Optional<Access> runtimeAccess(String tenant, String owner) {
+        if (!isRuntimeSession(owner) || tenant == null) return java.util.Optional.empty();
+        try {
+            return jdbc.query("""
+                select s.resume_until,a.* from sys_open_page_session s
+                join sys_open_page_app a on a.app_code=s.app_code and a.revision=s.revision
+                where s.session_id=? and s.resume_until>?
+                """, (rs, row) -> {
+                    var app = app(rs, row);
+                    var settings = app.settings();
+                    if (!settings.enabled() || !tenant.equals(settings.tenantId())) throw unauthorized();
+                    return new Access(app.code(), settings, effective(settings, owner),
+                        Instant.ofEpochSecond(rs.getLong("resume_until")));
+                }, owner, Instant.now().getEpochSecond()).stream().findFirst();
+        } catch (ResponseStatusException | IllegalArgumentException denied) {
+            return java.util.Optional.empty();
+        }
+    }
+
     @Transactional
-    public void revoke(String token) {
-        if (validSecret(token, TOKEN_PREFIX)) jdbc.update("delete from sys_open_page_session where token_hash=?",
-            ExternalAuthStore.hash(token));
+    public void revoke(String token, boolean preserveHistory) {
+        if (!validSecret(token, TOKEN_PREFIX)) return;
+        String hash = ExternalAuthStore.hash(token);
+        if (preserveHistory) {
+            jdbc.update("update sys_open_page_session set expires_at=0 where token_hash=?", hash);
+        } else {
+            jdbc.update("delete from sys_open_page_session where token_hash=?", hash);
+        }
     }
 
     private UserView effective(Settings settings, String owner) {
@@ -196,7 +238,8 @@ public class OpenPageService {
         if (!codes.containsAll(settings.permissionCodes())) throw unauthorized();
         if (owner == null) return user;
         return new UserView(owner, user.tenantId(), user.tenantNo(), user.tenantName(), user.orgId(), owner,
-            settings.name(), null, null, user.status(), null, roleIds, settings.permissionCodes(),
+            user.displayName() == null || user.displayName().isBlank() ? user.username() : user.displayName(),
+            null, null, user.status(), null, roleIds, settings.permissionCodes(),
             user.createdAt(), user.updatedAt(), false, null);
     }
 

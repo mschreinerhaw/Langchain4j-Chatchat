@@ -72,6 +72,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private final JdbcTemplate jdbc;
     private final McpLicenseEntitlementPort license;
     private final EnterpriseAdminService enterprise;
+    @org.springframework.beans.factory.annotation.Autowired
+    private NativeRuntimeIdentity runtimeIdentity;
     private final TokenQuotaLedger quota;
     private final String owner="native-s3-java-"+UUID.randomUUID();
     // HttpClient wraps interrupted IO; Java shutdown must not cancel a live Native session.
@@ -95,7 +97,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private static String key(KernelDataScope s,String task){return s.tenantId()+"\0"+s.userId()+"\0"+s.runId()+"\0"+task;}
     private <T>T worker(KernelDataScope s,Supplier<T> action){return identity.as(s,Set.of(READ,WORKER,EVIDENCE,STOP,SUBMIT,RECOVER),action);}
     @Override public CodingTaskOutcome submit(CodingTaskContract c){
-        if(!activeIdentity(c.scope()))throw new SecurityException("Runtime identity is unavailable or expired");
+        if(!activeIdentity(c))throw new SecurityException("Runtime identity is unavailable or expired");
         inputs.requireAuthorized(c);settings.profile((String)inputs.requireAuthorized(c).get("selectedModel"));
         if(!license.codingDispatchEntitlement().licenseValid())throw new SecurityException("Coding dispatch entitlement required");
         try{var existing=tasks.get(c.scope(),c.taskId());if(existing.status().terminal())return existing;}
@@ -291,19 +293,27 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private void save(Run r,String key,Object value){var old=tasks.privateState(r.c.scope(),r.c.taskId(),key);tasks.privateState(r.c.scope(),r.c.taskId(),r.lease,key,old,json.valueToTree(value));}
     private void execute(CodingTaskContract c){execute(c,null);}
     boolean activeIdentity(KernelDataScope scope){
-        return enterprise.isActiveIdentity(scope.tenantId(),scope.userId());
+        return runtimeIdentity == null ? enterprise.isActiveIdentity(scope.tenantId(),scope.userId())
+            : runtimeIdentity.active(scope, null);
+    }
+    boolean activeIdentity(CodingTaskContract task) {
+        return runtimeIdentity == null ? activeIdentity(task.scope()) : runtimeIdentity.active(task.scope(),
+            Objects.toString(task.runtimeContext().get("authorizationAgentId"), null));
     }
     boolean permitsBasicReport(KernelDataScope scope,String task){
         if(!activeIdentity(scope)||!license.codingDispatchEntitlement().licenseValid())return false;
         Object agent=tasks.contract(scope,task).runtimeContext().get("authorizationAgentId");
-        if(agent instanceof String id&&!id.isBlank()&&!enterprise.canAccessAgent(scope.userId(),id))return false;
+        if(agent instanceof String id&&!id.isBlank()
+            && !(com.chatchat.api.enterprise.OpenPageService.isRuntimeSession(scope.userId())
+                ? runtimeIdentity != null && runtimeIdentity.active(scope, id)
+                : enterprise.canAccessAgent(scope.userId(),id)))return false;
         var denied=tasks.privateState(scope,task,"native-s3:disclosure-denied");
         return (denied==null||denied.isNull())&&tasks.nativeTelemetry(scope,task,"model-admission").stream()
             .noneMatch(entry->"RUNTIME_MODEL_AUTHORIZATION_REJECTED".equals(entry.path("code").asText()));
     }
 
     private boolean stopForInactiveIdentity(Run run){
-        if(activeIdentity(run.c.scope()))return false;
+        if(activeIdentity(run.c))return false;
         String reason="Runtime identity is unavailable or expired";
         guarded(run,()->{
             save(run,"native-s3:disclosure-denied",true);
@@ -1000,10 +1010,15 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private String analysisInstruction(CodingTaskContract task,Map<String,Object> frozen){
         var context=task.runtimeContext();
         String schema="";
-        if(Boolean.TRUE.equals(context.get("analysisSchemaInInventory"))){
-            schema="The requested JSON schema is in the input inventory. ";
-        }else if(frozen.get("resultSchema") instanceof Map<?,?> legacy&&!legacy.isEmpty()){
-            schema="The RESULT must match this frozen schema: "+new String(evidence.bytes(legacy),StandardCharsets.UTF_8)+". ";
+        if(frozen.get("resultSchema") instanceof Map<?,?> resultSchema&&!resultSchema.isEmpty()){
+            var schemaJson = new String(evidence.bytes(resultSchema), StandardCharsets.UTF_8);
+            schema = schemaJson.length() <= 8000 || !Boolean.TRUE.equals(context.get("analysisSchemaInInventory"))
+                ? "The RESULT must match this frozen schema: " + schemaJson + ". "
+                : "Read resultSchema in the authorized input inventory before writing the RESULT. ";
+            schema += "If the schema disallows extra properties, keep chart descriptions and extra metrics in the report body, "
+                + "not as additional RESULT fields. Check the keys against the frozen schema before finalizing. ";
+        } else if (Boolean.TRUE.equals(context.get("analysisSchemaInInventory"))) {
+            schema = "Read resultSchema in the authorized input inventory before writing the RESULT. ";
         }
         String language=Objects.toString(context.get("analysisReportLanguage"),"AUTO");
         Object rules=context.getOrDefault(CodingRuntimeContext.DELIVERY_RULES,

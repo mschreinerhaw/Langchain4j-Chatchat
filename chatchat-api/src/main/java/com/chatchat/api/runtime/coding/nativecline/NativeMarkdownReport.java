@@ -26,6 +26,9 @@ public final class NativeMarkdownReport {
 
     private NativeMarkdownReport() {}
 
+    public record ImageFile(String path, byte[] bytes) {}
+    public record Bundle(byte[] markdown, List<ImageFile> images) {}
+
     static boolean isPartial(String markdown) {
         return markdown.lines().findFirst().orElse("").equals("<!-- runtime-report-status: partial -->");
     }
@@ -80,6 +83,16 @@ public final class NativeMarkdownReport {
 
     public static void writeZip(UserAssetService assets, UserAssetService.Owner owner,
                                 UserAssetService.File entry, ZipOutputStream zip) throws IOException {
+        var bundle = load(assets, owner, entry);
+        add(zip, "report.md", bundle.markdown());
+        for (var image : bundle.images())
+            add(zip, image.path(), image.bytes());
+    }
+
+    public static Bundle load(UserAssetService assets, UserAssetService.Owner owner, UserAssetService.File entry) {
+        if (!"ARTIFACT".equals(entry.kind()) || !NativeCodingTasks.sealedArtifact(entry)
+                || !entry.fileName().toLowerCase(Locale.ROOT).endsWith(".md"))
+            throw new IllegalArgumentException("Expected a sealed Markdown report");
         byte[] markdown = verifiedBytes(assets, owner, entry, MAX_REPORT_BYTES);
         var expected = references(markdown);
         var inventory = new java.util.HashMap<String,UserAssetService.File>();
@@ -96,7 +109,7 @@ public final class NativeMarkdownReport {
             }
         }
         long total = markdown.length;
-        var images = new ArrayList<byte[]>();
+        var images = new ArrayList<ImageFile>();
         for (String reference : expected) {
             resolveImage(NativeHtmlReport.path(entry), reference);
             var image = inventory.get(reference);
@@ -104,10 +117,9 @@ public final class NativeMarkdownReport {
                 throw new IllegalArgumentException("Missing report image or report bundle exceeds its size limit");
             byte[] bytes = verifiedBytes(assets,owner,image,MAX_IMAGE_BYTES);
             validateImage(bytes);
-            images.add(bytes);
+            images.add(new ImageFile(reference, bytes));
         }
-        add(zip, "report.md", markdown);
-        for (int i=0; i<expected.size(); i++) add(zip,expected.get(i),images.get(i));
+        return new Bundle(markdown, List.copyOf(images));
     }
 
     private static byte[] verifiedBytes(UserAssetService assets, UserAssetService.Owner owner,

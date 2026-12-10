@@ -88,12 +88,18 @@ class PlatformModelCatalogServiceTest {
             """;
         var cline = com.chatchat.common.runtime.coding.CodingEngineType.CLINE;
         var opencode = com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE;
-        var initial = service.save(json.readValue(draft.formatted("legacy", ""), draftType));
-        assertThat(initial.codingEngine()).isEqualTo(cline);
+        var initial = service.save(json.readValue(draft.formatted("default-engine", ",\"maxTokens\":-1"), draftType));
+        assertThat(initial.codingEngine()).isEqualTo(opencode);
         assertThat(initial.contextWindowTokens()).isEqualTo(32768);
         assertThat(initial.maxTokens()).isEqualTo(4096);
-        service.publish("chat", "legacy");
-        service.save(json.readValue(draft.formatted("candidate", ""), draftType));
+        service.publish("chat", "default-engine");
+        assertThat(service.resolveChatModel("default-engine").config().getCodingEngine()).isEqualTo(opencode);
+        var explicit = service.save(json.readValue(draft.formatted("candidate", ",\"codingEngine\":\"CLINE\",\"maxTokens\":-1"), draftType));
+        assertThat(explicit.codingEngine()).isEqualTo(cline);
+        assertThat(explicit.maxTokens()).isEqualTo(-1);
+        var omittedOnEdit = service.save(json.readValue(draft.formatted("candidate", ""), draftType));
+        assertThat(omittedOnEdit.codingEngine()).isEqualTo(cline);
+        assertThat(omittedOnEdit.maxTokens()).isEqualTo(-1);
         service.publish("chat", "candidate");
         service.save(json.readValue(draft.formatted("candidate", ",\"codingEngine\":\"OPENCODE\""), draftType));
         var oldConfig = service.resolveChatModel("candidate").config();
@@ -101,7 +107,7 @@ class PlatformModelCatalogServiceTest {
         service.publish("chat", "candidate");
         assertThat(oldConfig.getCodingEngine()).isEqualTo(cline);
         assertThat(service.resolveChatModel("candidate").config().getCodingEngine()).isEqualTo(opencode);
-        assertThat(service.resolveChatModel("legacy").config().getCodingEngine()).isEqualTo(cline);
+        assertThat(service.resolveChatModel("default-engine").config().getCodingEngine()).isEqualTo(opencode);
         var edited = service.save(json.readValue(draft.formatted("candidate",
             ",\"codingEngine\":\"OPENCODE\",\"contextWindowTokens\":65536,\"maxTokens\":8192"), draftType));
         assertThat(edited.contextWindowTokens()).isEqualTo(65536);

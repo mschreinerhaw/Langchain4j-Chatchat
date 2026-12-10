@@ -680,7 +680,7 @@ export default {
       return "";
     },
     async refreshAuthSession() {
-      if (this.portalProviderCode || !isAuthenticatedSession(this.authSession)) return;
+      if (this.openPageCode || this.portalProviderCode || !isAuthenticatedSession(this.authSession)) return;
       const requestedSession = this.authSession;
       try {
         const user = await fetchCurrentEnterpriseUser();

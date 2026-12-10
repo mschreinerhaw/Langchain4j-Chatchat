@@ -176,7 +176,11 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 rs.getObject(3, Integer.class), rs.getString(4)) : null, type, name);
         Integer contextWindow = draft.contextWindowTokens();
         Integer maxOutput = draft.maxTokens();
+        CodingEngineType engine = draft.codingEngine();
         if ("chat".equals(type)) {
+            if (engine == null) {
+                engine = previous == null ? CodingEngineType.OPENCODE : CodingEngineType.fromSnapshot(previous.engine());
+            }
             if (previous != null) {
                 if (contextWindow == null) contextWindow = previous.contextWindow();
                 if (maxOutput == null) maxOutput = previous.maxOutput();
@@ -186,9 +190,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 contextWindow = fileModel == null ? null : fileModel.getContextWindowTokens();
             }
             if (contextWindow == null) contextWindow = DEFAULT_CONTEXT_WINDOW_TOKENS;
-            boolean openCode = draft.codingEngine() == CodingEngineType.OPENCODE
-                || draft.codingEngine() == null && previous != null && "OPENCODE".equals(previous.engine());
-            if (maxOutput == null || (maxOutput == -1 && openCode))
+            if (maxOutput == null || (maxOutput == -1 && engine == CodingEngineType.OPENCODE))
                 maxOutput = Math.min(DEFAULT_MAX_OUTPUT_TOKENS, contextWindow / 2);
             if (contextWindow < 2 || maxOutput == 0 || maxOutput < -1 || maxOutput >= contextWindow)
                 throw new IllegalArgumentException("上下文窗口必须大于最大输出 Token");
@@ -223,10 +225,9 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 !Boolean.FALSE.equals(draft.enabled()), makeDefault,
                 "user", now);
         }
-        if("chat".equals(type))jdbc.update("UPDATE platform_model_config SET context_window_tokens=? WHERE model_type=? AND name=?",contextWindow,type,name);
-        if ("chat".equals(type) && draft.codingEngine() != null)
-            jdbc.update("UPDATE platform_model_config SET coding_engine=? WHERE model_type=? AND name=?",
-                draft.codingEngine().name(), type, name);
+        if ("chat".equals(type))
+            jdbc.update("UPDATE platform_model_config SET context_window_tokens=?,coding_engine=? WHERE model_type=? AND name=?",
+                contextWindow, engine.name(), type, name);
         if (reasoning != null)
             jdbc.update("UPDATE platform_model_config SET coding_reasoning=? WHERE model_type=? AND name=?",
                 encodeReasoning(reasoning),type,name);

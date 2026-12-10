@@ -26,6 +26,8 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class ResourceAuthorizationService implements ResourceAuthorizationPort {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<McpDelegation> mcpDelegations;
     @Override @Transactional(readOnly=true)
     public Set<String> readableMetadataIds(String tenantId,String userId,Set<String> candidates){
         return evaluate(MCP_TOOL,tenantId,userId,candidates,null,true);
@@ -57,6 +59,12 @@ public class ResourceAuthorizationService implements ResourceAuthorizationPort {
     @Transactional(readOnly = true)
     public Set<String> allowedIdsForAgent(String type, String tenantId, String userId,
                                           Set<String> ignoredCallerRoles, Set<String> candidates, String agentId) {
+        var delegation = MCP_TOOL.equals(type) && mcpDelegations != null ? mcpDelegations.getIfAvailable() : null;
+        if (delegation != null && delegation.isDelegated(userId)) {
+            return delegation.resolve(tenantId, userId, agentId)
+                .map(subject -> allowedIdsInRoleScope(type, tenantId, subject.userId(), subject.roleIds(), candidates, agentId))
+                .orElseGet(Set::of);
+        }
         return evaluate(type, tenantId, userId, candidates, agentId);
     }
 
@@ -80,6 +88,21 @@ public class ResourceAuthorizationService implements ResourceAuthorizationPort {
     }
     private Set<String> evaluate(String resourceType,String tenantId,String userId,
                                  Set<String> candidateIds,String agentId,boolean catalogDefault){
+        return evaluate(resourceType, tenantId, userId, candidateIds, agentId, catalogDefault, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<String> allowedIdsInRoleScope(String type, String tenant, String user, Set<String> roleLimit,
+                                            Set<String> candidates, String agentId) {
+        if (roleLimit == null || roleLimit.isEmpty() || user == null) return Set.of();
+        var allowed = evaluate(type, tenant, user, candidates, agentId);
+        return evaluate(type, tenant, user, allowed, agentId, false, roleLimit);
+    }
+
+    private Set<String> evaluate(String resourceType, String tenantId, String userId,
+                                 Set<String> candidateIds, String agentId, boolean catalogDefault,
+                                 Set<String> roleLimit) {
         if (candidateIds == null || candidateIds.isEmpty()) return Set.of();
         if (tenantId == null || tenantId.isBlank() || resourceType == null || resourceType.isBlank()) return Set.of();
         SysUser user = userId == null ? null : users.findById(userId).orElse(null);
@@ -101,6 +124,7 @@ public class ResourceAuthorizationService implements ResourceAuthorizationPort {
                 }
             }
         }
+        if (roleLimit != null) activeRoleIds.retainAll(roleLimit);
         List<String> lookupIds = new ArrayList<>(candidateIds);
         lookupIds.add("*");
         List<ResourceGrant> rules = new ArrayList<>();

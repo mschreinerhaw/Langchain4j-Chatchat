@@ -13,8 +13,21 @@ public interface ResourceAuthorizationPort {
     String TEMPLATE = "TEMPLATE";
     String DATA_RESOURCE = "DATA_RESOURCE";
 
+    /** Resolves the restricted authorization subject of a server-owned MCP execution session. */
+    interface McpDelegation {
+        record Subject(String userId, Set<String> roleIds) {}
+        boolean isDelegated(String ownerId);
+        java.util.Optional<Subject> resolve(String tenantId, String ownerId, String agentId);
+    }
+
     Set<String> allowedIds(String resourceType, String tenantId, String userId,
                            Set<String> roleIds, Set<String> candidateIds);
+
+    /** The role limit comes from a verified server-side delegation, never a request parameter. */
+    default Set<String> allowedIdsInRoleScope(String resourceType, String tenantId, String userId,
+                                             Set<String> roleLimit, Set<String> candidateIds, String agentId) {
+        return Set.of();
+    }
 
     default boolean hasConfiguredRules(String resourceType, String tenantId) { return false; }
 

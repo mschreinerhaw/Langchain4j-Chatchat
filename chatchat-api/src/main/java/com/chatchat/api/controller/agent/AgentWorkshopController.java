@@ -616,6 +616,11 @@ public class AgentWorkshopController {
     }
 
     private boolean canCurrentUserViewAgent(HttpServletRequest request, String agentId, String marketStatus) {
+        if (request != null && request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE)
+            instanceof com.chatchat.api.enterprise.OpenPageService.Access scope) {
+            return "published".equalsIgnoreCase(marketStatus)
+                && com.chatchat.api.enterprise.OpenPageService.allowsAgent(enterpriseAdminService, scope, agentId);
+        }
         String currentUserId = currentUserId(request);
         if (currentUserId == null) {
             return true;
@@ -630,6 +635,13 @@ public class AgentWorkshopController {
     }
 
     private AgentVisibility agentVisibility(HttpServletRequest request) {
+        if (request != null && request.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE)
+            instanceof com.chatchat.api.enterprise.OpenPageService.Access scope) {
+            return AgentVisibility.restricted(skillCatalogService.list().stream()
+                .map(SkillDefinition::id)
+                .filter(id -> com.chatchat.api.enterprise.OpenPageService.allowsAgent(enterpriseAdminService, scope, id))
+                .collect(java.util.stream.Collectors.toSet()));
+        }
         String currentUserId = currentUserId(request);
         EnterpriseAdminService.UserView currentUser = currentUserView(request);
         if (currentUserId == null

@@ -100,12 +100,14 @@ public class AgentTaskController {
             String currentUserId = authenticatedUserId;
             var openPage = servletRequest.getAttribute(com.chatchat.api.enterprise.OpenPageService.REQUEST_SCOPE)
                 instanceof com.chatchat.api.enterprise.OpenPageService.Access scope ? scope : null;
-            if (currentUserId != null && (openPage != null || !enterpriseAdminService.hasAllAgentAccess(currentUserId))) {
+            boolean openPagePlainChat = openPage != null && isOpenPagePlainChat(request, openPage);
+            if (currentUserId != null && !openPagePlainChat
+                && (openPage != null || !enterpriseAdminService.hasAllAgentAccess(currentUserId))) {
                 if (requestedAgentId == null) return ApiResponse.badRequest("Select an authorized published Agent");
                 if (!skillCatalogService.isPublished(requestedAgentId))
                     return ApiResponse.badRequest("Select an authorized published Agent");
             }
-            if (requestedAgentId != null
+            if (!openPagePlainChat && requestedAgentId != null
                 && currentUserId != null
                 && !(openPage == null ? enterpriseAdminService.canAccessAgent(currentUserId, requestedAgentId)
                     : com.chatchat.api.enterprise.OpenPageService.allowsAgent(enterpriseAdminService, openPage, requestedAgentId))) {
@@ -113,6 +115,9 @@ public class AgentTaskController {
             }
             if ((request.getUserId() == null || request.getUserId().isBlank()) && currentUsername(servletRequest) != null) {
                 request.setUserId(currentUsername(servletRequest));
+            }
+            if (openPagePlainChat) {
+                request.setAvailableTools(List.of());
             }
             if (request.getToolInput() != null && request.getToolInput().containsKey("businessReferences")) {
                 businessResources.apply(servletRequest, request, requestedAgentId);
@@ -123,6 +128,17 @@ public class AgentTaskController {
         } catch (Exception e) {
             return ApiResponse.internalError("Agent task submission failed: " + e.getMessage());
         }
+    }
+
+    private static boolean isOpenPagePlainChat(AgentTaskSubmitRequest request,
+            com.chatchat.api.enterprise.OpenPageService.Access scope) {
+        return "llm_chat".equalsIgnoreCase(request.getMode())
+            && generalChatId(request.getAgentId()) && generalChatId(request.getSkillId())
+            && scope.user().permissionCodes().contains("workspace:chat:interact");
+    }
+
+    private static boolean generalChatId(String id) {
+        return id == null || id.isBlank() || "general".equals(id);
     }
 
     /**

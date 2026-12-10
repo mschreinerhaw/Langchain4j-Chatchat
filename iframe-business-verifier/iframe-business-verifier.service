@@ -1,0 +1,22 @@
+[Unit]
+Description=Business workspace iframe verification portal
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=iframe-business-verifier
+StateDirectoryMode=0700
+WorkingDirectory=/opt/iframe-business-verifier/app
+EnvironmentFile=/opt/iframe-business-verifier/private.env
+ExecStart=/opt/iframe-business-verifier/node/bin/node /opt/iframe-business-verifier/app/server.mjs
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

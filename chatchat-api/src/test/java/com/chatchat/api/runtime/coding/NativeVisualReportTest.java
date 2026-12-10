@@ -47,6 +47,14 @@ class NativeVisualReportTest {
         assertThat(reports.project(scope,"task",Map.of(),rows,List.of(file("run")))).isEmpty();
         assertThat(reports.project(scope,"task",Map.of("reportMode","visual"),rows,List.of(file("foreign")))).isEmpty();verifyNoInteractions(assets);
     }
+
+    @Test void previewsAnArchivedMarkdownReportWithoutInventingCharts() {
+        var markdown = new UserAssetService.File("markdown-id", "ARTIFACT", "report.md", "text/markdown", "hash",
+            16, "AVAILABLE", "task", "run", "coding-node:v1:output/report.md", 1);
+        when(assets.readTask(scope, "task", "markdown-id")).thenReturn("# Actual report".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var report = reports.project(scope, "task", Map.of("reportMode", "visual"), List.of(), List.of(markdown)).orElseThrow();
+        assertThat(report).containsEntry("title", "Actual report").containsEntry("charts", List.of());
+    }
     @Test void corruptOrMissingChartPreservesTextWithExplicitPresentationFailure(){
         when(assets.readTask(scope,"task","chart-id")).thenThrow(new IllegalStateException("Fixture integrity mismatch"));
         var report=reports.project(scope,"task",Map.of("reportMode","visual"),rows,List.of(file("run"))).orElseThrow();

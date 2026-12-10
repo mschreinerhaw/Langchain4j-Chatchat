@@ -19,6 +19,8 @@
 
 续期时从同一个门户访问上下文取得原 `resumeToken` 并作为同名字段提交。成功续期替换原 Token，资源归属标识保持稳定，最长可恢复时间为 24 小时。向同一用户开启独立访问时省略 `resumeToken`。平台停用、修改应用或重置密钥将使原版本会话失效。
 
+门户如果需要在同一访问上下文重新登录后恢复历史，可由后端调用 `POST /api/v1/open-pages/logout?preserveHistory=true`，在 Authorization 请求头携带当前访问 Token。接口会立即使该访问 Token 失效。门户仍须结束自己的登录态，重新验证用户后，才能使用后端保存的续期凭证恢复同一访问上下文。常规退出接口会同时撤销续期凭证。
+
 ## 浏览器嵌入
 
 授权入口为 `/embed/{appCode}`，例如 `https://ai.example.com/embed/partner-chat`。管理员可在应用管理页面复制基于实际平台入口生成的 HTML 和消息示例。

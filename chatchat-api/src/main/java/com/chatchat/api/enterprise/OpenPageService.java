@@ -209,9 +209,14 @@ public class OpenPageService implements com.chatchat.common.retrieval.ResourceAu
     }
 
     @Transactional
-    public void revoke(String token) {
-        if (validSecret(token, TOKEN_PREFIX)) jdbc.update("delete from sys_open_page_session where token_hash=?",
-            ExternalAuthStore.hash(token));
+    public void revoke(String token, boolean preserveHistory) {
+        if (!validSecret(token, TOKEN_PREFIX)) return;
+        String hash = ExternalAuthStore.hash(token);
+        if (preserveHistory) {
+            jdbc.update("update sys_open_page_session set expires_at=0 where token_hash=?", hash);
+        } else {
+            jdbc.update("delete from sys_open_page_session where token_hash=?", hash);
+        }
     }
 
     private UserView effective(Settings settings, String owner) {

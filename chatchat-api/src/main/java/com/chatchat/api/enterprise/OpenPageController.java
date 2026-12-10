@@ -61,10 +61,11 @@ public class OpenPageController {
 
     @PostMapping("/api/v1/open-pages/logout")
     public ApiResponse<?> logout(HttpServletRequest request, HttpServletResponse response,
-                                @RequestHeader("Authorization") String header) {
+                                @RequestHeader("Authorization") String header,
+                                @RequestParam(name = "preserveHistory", defaultValue = "false") boolean preserveHistory) {
         noStore(response);
         scope(request);
-        if (header.startsWith("Bearer ")) pages.revoke(header.substring(7).trim());
+        if (header.startsWith("Bearer ")) pages.revoke(header.substring(7).trim(), preserveHistory);
         return ApiResponse.success(null);
     }
 

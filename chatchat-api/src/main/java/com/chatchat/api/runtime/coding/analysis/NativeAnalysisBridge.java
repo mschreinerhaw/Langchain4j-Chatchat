@@ -91,21 +91,23 @@ public final class NativeAnalysisBridge {
                         throw new SecurityException("Raw template evidence hash does not match the execution receipt");
                     raw = readJson(bytes);
                 }
-                List<Map<String, Object>> rows = null;
                 var envelope = "SUCCEEDED".equals(response.path("status").asText()) && raw != null
                     ? templateEvidenceEnvelope(raw) : null;
-                if (envelope != null) rows = acquiredRows(envelope, computed, ref, observed);
-                boolean successful = rows != null;
-                complete &= successful;
+                var acquired = envelope == null ? null : acquiredRows(envelope, computed, ref, observed);
+                boolean successful = acquired != null;
+                boolean sourceComplete = successful && acquired.complete();
+                var rows = successful ? acquired.rows() : List.<Map<String, Object>>of();
+                complete &= sourceComplete;
                 available |= successful;
-                receipt.put("acquisitionStatus", successful ? "SUCCESS" : "FAILED");
-                if (successful) receipt.put("rowCount", rows.size());
+                receipt.put("acquisitionStatus", sourceComplete ? "SUCCESS" : successful ? "PARTIAL" : "FAILED");
+                if (sourceComplete) receipt.put("rowCount", rows.size());
+                else if (successful) receipt.put("deliveredRowCount", rows.size());
                 if (!successful && "SUCCEEDED".equals(response.path("status").asText()))
                     receipt.put("projectionStatus", "UNVERIFIED_RESULT");
                 receipts.add(receipt);
                 var sourceContext = new LinkedHashMap<String, Object>();
-                sourceContext.put("sourceComplete", successful);
-                sourceContext.put("sourceVerifiedEmpty", successful && rows.isEmpty());
+                sourceContext.put("sourceComplete", sourceComplete);
+                sourceContext.put("sourceVerifiedEmpty", sourceComplete && rows.isEmpty());
                 sourceContext.put("sourceSha256", response.path("sha256").asText());
                 sourceContext.put("sourceTemplateId", invocation.path("template").asText());
                 sourceContext.put("executionReceipt", receipt);
@@ -139,27 +141,15 @@ public final class NativeAnalysisBridge {
                         if (!fields.isEmpty()) sourceContext.put("fieldDefinitions", fields);
                     }
                 }
-                if (!successful) {
-                    sourceContext.put("recordType", "DATA_SUPPLY_STATUS");
-                    rows = List.of();
-                }
+                if (!successful) sourceContext.put("recordType", "DATA_SUPPLY_STATUS");
                 if (stageReview != null) {
                     String section = "template-supply-" + receipts.size();
                     String title = invocation.path("template").asText("授权模板查询");
-                    var projected = raw == null ? null : templateEvidenceEnvelope(raw);
-                    boolean partialRows = !successful && "SUCCEEDED".equals(response.path("status").asText())
-                        && projected != null && "sql_result.v1".equals(projected.path("dataSchema").asText())
-                        && projected.at("/data/rows").isArray() && !projected.at("/data/rows").isEmpty();
-                    if (successful || partialRows) {
+                    if (successful) {
                         var table = new LinkedHashMap<String, Object>();
-                        if (partialRows) {
-                            table.put("rows", json.convertValue(projected.at("/data/rows"), List.class));
-                            table.put("columns", json.convertValue(projected.at("/data/columns"), List.class));
-                            table.put("truncated", true);
-                        } else {
-                            table.put("rows", rows);
-                            table.put("columns", sourceContext.getOrDefault("columns", List.of()));
-                        }
+                        table.put("rows", rows);
+                        table.put("columns", sourceContext.getOrDefault("columns", List.of()));
+                        if (!sourceComplete) table.put("truncated", true);
                         var previews = StageQueryProjection.project(title, table, false);
                         for (int index = 0; index < previews.size(); index++) {
                             stageReview.publishQueryResult(section + "-" + index, previews.get(index));
@@ -188,7 +178,8 @@ public final class NativeAnalysisBridge {
             metadata.put("javaTemplateDataAvailable", available);
             metadata.put("analysisCatalog", catalog);
             if (available && stageReview != null) {
-                long successful = receipts.stream().filter(receipt -> "SUCCESS".equals(receipt.get("acquisitionStatus"))).count();
+                long successful = receipts.stream().filter(receipt -> Set.of("SUCCESS", "PARTIAL")
+                    .contains(receipt.get("acquisitionStatus"))).count();
                 AgentStageReview.checkpoint(stageReview, AgentStageReview.Stage.EXPLORE, String.class,
                     () -> "已按授权模板取得 " + successful + " 项查询结果。"
                         + (datasetComplete ? "" : "\n已有结果可供分析，仍有部分数据缺失。"),
@@ -215,14 +206,21 @@ public final class NativeAnalysisBridge {
         }
     }
 
-    private List<Map<String, Object>> acquiredRows(com.fasterxml.jackson.databind.JsonNode envelope,
+    private record AcquiredRows(List<Map<String, Object>> rows, boolean complete) {}
+
+    private AcquiredRows acquiredRows(com.fasterxml.jackson.databind.JsonNode envelope,
             Map<String, Object> computed, String ref, Set<String> observed) {
         var data = envelope.path("data");
         if ("sql_result.v1".equals(envelope.path("dataSchema").asText())) {
             var records = data.path("rows");
-            if (!records.isArray() || !data.path("complete").asBoolean()
-                    || data.path("possiblyTruncated").asBoolean() || data.path("rowCount").asLong(-1) != records.size())
-                return null;
+            var completeness = data.path("complete");
+            boolean truncated = data.path("possiblyTruncated").asBoolean();
+            boolean complete = completeness.isBoolean() && completeness.booleanValue() && !truncated;
+            boolean explicitlyPartial = truncated || completeness.isBoolean() && !completeness.booleanValue();
+            long declaredRows = data.path("rowCount").asLong(-1);
+            if (!records.isArray() || declaredRows < records.size()
+                    || complete && declaredRows != records.size()
+                    || !complete && (!explicitlyPartial || records.isEmpty())) return null;
             var rows = new ArrayList<Map<String, Object>>();
             for (var row : records) {
                 if (!row.isObject()) return null;
@@ -232,8 +230,8 @@ public final class NativeAnalysisBridge {
             if (data.path("columns").isArray()) data.path("columns").forEach(column -> {
                 if (column.isTextual()) observed.add(column.asText());
             });
-            computed.put(ref, Map.of("row_count", rows.size()));
-            return rows;
+            if (complete) computed.put(ref, Map.of("row_count", rows.size()));
+            return new AcquiredRows(rows, complete);
         }
         if ("ssh_steps.v1".equals(envelope.path("dataSchema").asText())) {
             if (data.path("exitCode").asInt(-1) != 0 || !data.path("commandSuccess").asBoolean()
@@ -241,7 +239,7 @@ public final class NativeAnalysisBridge {
                 return null;
             observed.addAll(Set.of("stdout", "stderr", "exitCode"));
             Map<String, Object> commandOutput = json.convertValue(data, new com.fasterxml.jackson.core.type.TypeReference<>() {});
-            return List.of(commandOutput);
+            return new AcquiredRows(List.of(commandOutput), true);
         }
         return null;
     }

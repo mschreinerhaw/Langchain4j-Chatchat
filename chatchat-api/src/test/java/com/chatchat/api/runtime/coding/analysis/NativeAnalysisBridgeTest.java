@@ -120,8 +120,12 @@ class NativeAnalysisBridgeTest {
             "data", Map.of("complete", true, "rowCount", 0, "columns", List.of("trx_id"), "rows", List.of(),
                 "columnMetadata", List.of(Map.of("label", "trx_id", "typeName", "VARCHAR", "nullable", false,
                     "comment", "private comment"))));
+        var partial = Map.of("dataSchema", "sql_result.v1", "success", true, "data",
+            Map.of("complete", false, "possiblyTruncated", true, "rowCount", 1,
+                "columns", List.of("sample_id"), "rows", List.of(Map.of("sample_id", "partial-1"))));
         var receipts = new ArrayList<Map<String, Object>>();
-        for (var item : List.of(Map.entry("shell", shell), Map.entry("status", status), Map.entry("trx", trx))) {
+        for (var item : List.of(Map.entry("shell", shell), Map.entry("status", status), Map.entry("trx", trx),
+                Map.entry("partial", partial))) {
             byte[] raw = json.writeValueAsBytes(Map.of("schemaVersion", "mcp_analysis_payload.v1",
                 "data", Map.of("success", true, "data", item.getValue())));
             when(assets.readTask(scope, "planning", item.getKey())).thenReturn(raw);
@@ -151,7 +155,7 @@ class NativeAnalysisBridgeTest {
                 return file(name, content);
             });
         when(coding.taskIdentity(scope, "java-template-analysis-v1")).thenReturn("analysis");
-        when(capabilities.capture(eq(scope), eq("test-model"), anyMap(), anyMap(), eq(4), eq(2L))).thenReturn(Map.of());
+        when(capabilities.capture(eq(scope), eq("test-model"), anyMap(), anyMap(), eq(5), eq(3L))).thenReturn(Map.of());
         when(coding.submit(eq(scope), eq("java-template-analysis-v1"), anyList(), anyString(), eq("test-model"),
             eq(List.of("REPORT")), eq(Map.of()), anyMap())).thenReturn(new NativeCodingTasks.Submitted("analysis", "run", null));
         when(coding.awaitWithBasicReport(eq(scope), eq("analysis"), any(), any())).thenReturn(
@@ -173,7 +177,7 @@ class NativeAnalysisBridgeTest {
         verify(stage).publishQueryResult("template-supply-3-0",
             new com.chatchat.agents.runtime.stage.StageQueryResult("trx", List.of("trx_id"), List.of(), List.of(), 0, false));
         verify(stage).publish(com.chatchat.agents.runtime.stage.AgentStageReview.Stage.EXPLORE,
-            "template-supply-4-unavailable", "「failed」未返回可用结果。");
+            "template-supply-5-unavailable", "「failed」未返回可用结果。");
         var manifest = json.readTree(transferred.get("data-supply-manifest.json"));
         assertThat(manifest.path("schemaVersionKind").asText()).isEqualTo("SCHEMA");
         var catalog = manifest.path("analysisCatalog");
@@ -189,7 +193,13 @@ class NativeAnalysisBridgeTest {
         assertThat(semantics.at("/physicalType/typeName").asText()).isEqualTo("VARCHAR");
         assertThat(semantics.toString()).doesNotContain("private comment");
         assertThat(semantics.path("declaration").has("examples")).isFalse();
-        var failure = catalog.path("execution_receipts").get(3);
+        var partialReceipt = catalog.path("execution_receipts").get(3);
+        assertThat(partialReceipt.path("acquisitionStatus").asText()).isEqualTo("PARTIAL");
+        assertThat(partialReceipt.path("deliveredRowCount").asInt(-1)).isEqualTo(1);
+        assertThat(partialReceipt.has("rowCount")).isFalse();
+        assertThat(json.readTree(transferred.get("source-4.jsonl")).path("sample_id").asText()).isEqualTo("partial-1");
+        assertThat(catalog.path("computed_metrics").has("runtime-template:partial")).isFalse();
+        var failure = catalog.path("execution_receipts").get(4);
         assertThat(failure.path("acquisitionStatus").asText()).isEqualTo("FAILED");
         assertThat(failure.has("rowCount")).isFalse();
         assertThat(catalog.path("required_data").path("missing").isEmpty()).isTrue();

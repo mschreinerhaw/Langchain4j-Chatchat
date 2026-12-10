@@ -173,6 +173,7 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
     ||!Array.isArray(c.toolPermissions)
     ||c.toolPermissions.some(tool=>!['read_files','search_codebase','editor','apply_patch','run_commands','skills'].includes(tool))))return fail();
  if(c.deliveryRules!==undefined&&(c.nativeTaskKind!=='DATA_ANALYSIS'||!validDeliveryRules(c.deliveryRules)))return fail();
+ if(c.chartOutputMode!==undefined&&!["MARKDOWN_PNG","HTML_PNG","HTML_JS"].includes(c.chartOutputMode))return fail();
  if(c.composableReport!==undefined&&(c.composableReport!==true||c.version!==2||!c.s3||c.studioBudget!==undefined||isInterpretationPlanning(c)))return fail();
  if(c.analysisDelivery!==undefined&&(c.nativeTaskKind!==undefined||!c.analysisMetadataPath||!['plain','visual'].includes(c.analysisDelivery)))return fail();
  if(c.analysisModelBudget!==undefined&&(!(isNativeAnalysis(c)||isInterpretationPlanning(c))||c.analysisModelBudget!==true))return fail();

@@ -162,7 +162,15 @@
                 type="checkbox"
               />自动配图</label
             >
-            <small>根据真实分析选择内容与顺序；没有数据时不生成图表。设置用于后续报告。</small>
+            <label>图表输出 <span tabindex="0" aria-label="输出模式说明"
+              title="Markdown + PNG 适合大多数数据分析报告。HTML + PNG 使用 HTML 排版与静态图片。HTML + JS 支持交互，可能需要更多生成时间及模型资源。">ⓘ</span>
+              <select v-model="reportPresentation.chartOutputMode" :disabled="loading" aria-label="图表输出">
+                <option value="MARKDOWN_PNG">Markdown + PNG（推荐）</option>
+                <option value="HTML_PNG">HTML + PNG</option>
+                <option value="HTML_JS">HTML + JS</option>
+              </select>
+            </label>
+            <small>根据真实分析选择内容与顺序；默认采用 Markdown + PNG 图文展示方式，没有有效数据时不生成图表。设置用于后续报告。</small>
           </div>
         </details>
         <button v-if="showIdea" type="button" class="composer-idea-button" aria-label="提问灵感" :aria-expanded="ideasOpen" :disabled="loading || inputDisabled || attachments.some(f=>f.state!=='ready')" title="结合当前对话生成提问建议" @click="toggleIdeas"><LoaderCircle v-if="ideasLoading" :size="17" class="composer-idea-spinner" aria-hidden="true" /><Lightbulb v-else :size="17" stroke-width="1.9" /><span>{{ ideasLoading ? '思考中' : '灵感' }}</span></button>

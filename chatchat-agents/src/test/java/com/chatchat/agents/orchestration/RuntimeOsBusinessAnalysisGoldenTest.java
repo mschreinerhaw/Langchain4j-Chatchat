@@ -90,15 +90,19 @@ class RuntimeOsBusinessAnalysisGoldenTest {
     }
 
     @Test
-    void producerSemanticsCannotBeCitedOutsideTheAuthorizedSnapshot() {
+    void publishesReportWithoutPromotingProducerSemanticsAsAuthorizedEvidence() {
         var fixture = new Fixture("etf-analysis");
         fixture.publish("Issued shares increased by 120. The data does not establish cash flow.",
             List.of("etf_scale"), List.of("etf_scale", "fund_flow_producer_semantics"), List.of());
         var data = execution(List.of(dataset(1, "etf_scale", Map.of(
             "FUND_CODE", "512000", "CURRENT_SHARE", 1120, "PREVIOUS_SHARE", 1000))));
 
-        assertThatThrownBy(() -> fixture.analyze(data)).isInstanceOf(SecurityException.class)
-            .hasMessageContaining("cites data outside its authorized immutable inputs");
+        var coverage = fixture.analyze(data);
+        assertThat(coverage.evidenceTraceComplete()).isFalse();
+        assertThat(coverage.summaryResults()).singleElement().satisfies(summary -> {
+            assertThat(summary.content()).contains("Issued shares increased by 120");
+            assertThat(summary.evidence()).containsEntry("datasetReferences", List.of("etf_scale"));
+        });
         fixture.verifySingleDispatch();
     }
 

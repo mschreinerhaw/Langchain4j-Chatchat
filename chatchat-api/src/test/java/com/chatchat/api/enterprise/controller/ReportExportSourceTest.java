@@ -27,7 +27,7 @@ import static org.mockito.Mockito.*;
 
 class ReportExportSourceTest {
     @Test
-    void onlyTheOwnerCanRenderAnArchivedAssistantAnswerWithTheMatchingConversationId() {
+    void onlyTheOwnerCanRenderAnArchivedAssistantAnswerWithTheMatchingConversationId() throws Exception {
         var jdbc = new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:report-source;DB_CLOSE_DELAY=-1", "sa", ""));
         jdbc.execute("create table chat_session(session_id varchar(64),tenant_id varchar(64),user_id varchar(64))");
         jdbc.update("insert into chat_session values ('conversation','tenant-a','owner')");
@@ -74,6 +74,35 @@ class ReportExportSourceTest {
             .doesNotContain("<script>", "Browser substituted answer");
         assertThatThrownBy(() -> sources.load(request("tenant-a", "owner"),
             new ReportExportSource.Reference(null, "conversation", "prompt-1"))).isInstanceOf(ResponseStatusException.class);
+
+        var service = mock(UserAssetService.class);
+        var owner = new UserAssetService.Owner("tenant-a", "owner");
+        var entryId = "a".repeat(64);
+        var markdown = "# Archived report\n\n![Quarterly sales](charts/sales.png)".getBytes(StandardCharsets.UTF_8);
+        var pngOutput = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(20, 20,
+            java.awt.image.BufferedImage.TYPE_INT_RGB), "png", pngOutput);
+        byte[] png = pngOutput.toByteArray();
+        var entry = new UserAssetService.File(entryId, "ARTIFACT", "report.md", "text/markdown",
+            UserAssetService.hash(markdown), markdown.length, "AVAILABLE", "native-task", "run",
+            "coding-node:version:output/report/report.md", 1);
+        var chart = new UserAssetService.File("chart", "ARTIFACT", "sales.png", "image/png",
+            UserAssetService.hash(png), png.length, "AVAILABLE", "native-task", "run",
+            "coding-node:version:output/report/charts/sales.png", 1);
+        when(provider.getIfAvailable()).thenReturn(service);
+        when(service.get(owner, entryId)).thenReturn(entry);
+        when(service.read(owner, entryId)).thenReturn(markdown);
+        when(service.read(owner, "chart")).thenReturn(png);
+        when(service.listPage(owner, null, "native-task", 100, 0)).thenReturn(List.of(entry, chart));
+        when(events.findFirstByTaskAndType("tenant-a", "conversation", "task", "RESULT")).thenReturn(Optional.of(
+            AgentEvent.builder().type("RESULT").attemptId("attempt").payload("""
+                {"uiResponse":{"visualReport":{"markdownReport":{"entryFileId":"%s"}}}}
+                """.formatted(entryId)).build()));
+        var report = sources.load(request("tenant-a", "owner"), reference);
+        assertThat(report.files()).extracting(file -> file.path()).containsExactly("report.html", "charts/sales.png");
+        assertThat(new String(Base64.getDecoder().decode(report.files().get(0).content()), StandardCharsets.UTF_8))
+            .contains("<h1>Archived report</h1>", "src=\"charts/sales.png\"");
+        assertThat(Base64.getDecoder().decode(report.files().get(1).content())).isEqualTo(png);
     }
 
     private static MockHttpServletRequest request(String tenant, String owner) {

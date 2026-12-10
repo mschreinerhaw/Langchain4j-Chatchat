@@ -378,17 +378,25 @@ public final class AnalysisCoverageCoordinator {
             // A data-supply diagnostic has one textual presentation.
             request.metadata().remove("visualReport");
         }
-        List<String> cited = stringList(row.get("evidenceReferences"));
+        var declared = row.get("evidenceReferences") instanceof List<?> references ? references : List.of();
         List<String> limitations = stringList(row.get("limitations"));
         boolean evidenceAuthorizationDeclared = receipt.containsKey("authorizedEvidenceReferences");
         Set<String> authorized = new LinkedHashSet<>(stringList(receipt.get(evidenceAuthorizationDeclared
             ? "authorizedEvidenceReferences" : "authorizedDatasetReferences")));
         if (!evidenceAuthorizationDeclared && authorized.isEmpty())
             authorized.addAll(datasets.stream().map(AnalysisEvidenceCoordinator.Dataset::reference).toList());
-        if (cited.isEmpty() || !authorized.containsAll(cited))
-            throw new SecurityException("Primary Coding report cites data outside its authorized immutable inputs");
+        List<String> cited = declared.stream()
+            .filter(reference -> reference instanceof String && authorized.contains(reference))
+            .map(String.class::cast).distinct().toList();
+        boolean referencesVerified = !cited.isEmpty() && authorized.containsAll(declared);
+        if (!referencesVerified) {
+            var reportLimitations = new ArrayList<>(limitations);
+            reportLimitations.add("报告引用未能全部核对，相关结论未经独立验证。");
+            limitations = List.copyOf(reportLimitations);
+        }
         com.chatchat.agents.runtime.stage.AgentStageReview.publish(stageReview, analysisStage, "evidence-checked",
-            "已核对分析成果引用的 " + cited.size() + " 项证据，均来自本轮授权输入。");
+            referencesVerified ? "已核对报告引用的 " + cited.size() + " 项授权证据。"
+                : "报告可交付，引用未能全部核对。");
         var reportDataset = com.chatchat.agents.orchestration.analysis.report.ReturnedReportDataset.capture(
             resultReference, page.rows(), resultDataset.analysisContext());
         request.metadata().put("runtimeReturnedReportDatasets", List.of(reportDataset));
@@ -427,7 +435,8 @@ public final class AnalysisCoverageCoordinator {
         request.metadata().put("recordAnalysisReturnedRecordCount", count);
         request.metadata().put("recordAnalysisProcessedRecordCount", count);
         request.metadata().put("recordAnalysisCoverageComplete", availableComplete);
-        request.metadata().put("recordAnalysisEvidenceTraceComplete", availableComplete);
+        boolean evidenceTraceComplete = availableComplete && referencesVerified;
+        request.metadata().put("recordAnalysisEvidenceTraceComplete", evidenceTraceComplete);
         request.metadata().put("recordAnalysisSourceContentComplete", sourceCompleteness[0]);
         request.metadata().put("recordAnalysisProcessingMeaning", "CODING_AGENT_ANALYZED_AUTHORIZED_IMMUTABLE_SNAPSHOT");
         request.metadata().put("datasetCompletionSnapshot", Map.of(
@@ -442,7 +451,7 @@ public final class AnalysisCoverageCoordinator {
                 "limitations", limitations));
         return new CoverageBundle(
             "Coding Agent completed the analysis over the authorized immutable datasets; Runtime retained only control and publication metadata.",
-            "", List.of(), count, count, 1, false, availableComplete, sourceCompleteness[0], availableComplete,
+            "", List.of(), count, count, 1, false, availableComplete, sourceCompleteness[0], evidenceTraceComplete,
             0, List.of(summary), List.of(summary));
     }
 

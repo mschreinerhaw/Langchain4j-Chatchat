@@ -1,12 +1,42 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { request as requestHttp } from 'node:http';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { OPENCODE_VERSION } from './opencode-session-api.js';
 
 const execFileAsync = promisify(execFile);
+
+export function requestOpenCodeControl(origin, authorization, path, options) {
+  const url = new URL(path, origin);
+  if (!path.startsWith('/api/') || !url.pathname.startsWith('/api/') || url.origin !== origin)
+    throw new TypeError('OpenCode control requests require a local API path');
+  const headers = { ...options.headers, authorization };
+  if (options.method === 'POST' && !url.search &&
+      /^\/api\/experimental\/session\/ses_[A-Za-z0-9_-]{1,128}\/wait$/.test(url.pathname)) {
+    // This call sends its headers only when the native turn ends. The Worker
+    // lifecycle signal owns cancellation for the long poll.
+    return new Promise((resolve, reject) => {
+      const request = requestHttp(url, { method: 'POST', headers, signal: options.signal, agent: false }, response => {
+        const status = response.statusCode;
+        if (status < 200 || status > 599) {
+          response.destroy();
+          reject(new Error('Invalid OpenCode wait response'));
+          return;
+        }
+        const withoutBody = [204, 205, 304].includes(status);
+        if (withoutBody) response.resume();
+        resolve(new Response(withoutBody ? null : Readable.toWeb(response), { status }));
+      });
+      request.once('error', reject);
+      request.end();
+    });
+  }
+  return fetch(url, { ...options, redirect: 'error', headers });
+}
 
 // Called from an isolated Worker. The executor owns the mounts, limits and
 // writable profile. Native startup output contains the private API password.
@@ -81,10 +111,7 @@ export async function startOpenCodeNative({ executable, workspace, profile, sign
     const authorization = 'Basic ' + Buffer.from('opencode:' + password).toString('base64');
     return {
       request(path, options) {
-        const url = new URL(path, origin);
-        if (!path.startsWith('/api/') || !url.pathname.startsWith('/api/') || url.origin !== origin)
-          throw new TypeError('OpenCode control requests require a local API path');
-        return fetch(url, { ...options, redirect: 'error', headers: { ...options.headers, authorization } });
+        return requestOpenCodeControl(origin, authorization, path, options);
       },
       close,
     };

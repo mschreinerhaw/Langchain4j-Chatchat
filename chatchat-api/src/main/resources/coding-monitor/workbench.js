@@ -155,7 +155,10 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   const started = detail?.outcome?.startedAt && Date.parse(detail.outcome.startedAt);
   const end = detail?.outcome?.endedAt && Date.parse(detail.outcome.endedAt);
   const items = [
-   ['模型', last?.providerModel || last?.model || configured?.model],
+   ['Agent', detail?.engineType], ['模型', last?.providerModel || last?.model || configured?.model],
+   ['报告输出', ({MARKDOWN_PNG:'Markdown + PNG',HTML_PNG:'HTML + PNG',HTML_JS:'HTML + JS'})[detail?.chartOutputMode]],
+   ['报告归档', detail?.formalArtifactDeliveryStatus], ['产物校验', detail?.reportValidation?.status || detail?.outcome?.validationStatus],
+   ['已校验 PNG', count(detail?.reportValidation?.pngCount)], ['数据分析耗时', null], ['绘图耗时', null], ['报告编写耗时', null],
    ['Task ID', detail?.taskId], ['Session ID', detail?.coreSessionId || detail?.sessionId],
    ['Turn ID', detail?.observedRoundId],
    ['状态', detail?.outcome?.status], ['耗时', started ? Math.max(0, ((end || Date.now())-started)/1000).toFixed(1)+' s' : null],
@@ -234,11 +237,28 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    }
   }
   const patchFiles = [];
+  const pendingAnswers = new Map(), includedInFinal = new Set();
   for (const row of exhibit) {
+   const text = row.workbench?.text;
+   const session = row.workbench?.nativeSessionId || row.sessionId;
+   if (!session) continue;
+   if (row.nativeEventType === 'native.event' && text) {
+    const pending = pendingAnswers.get(session) || [];
+    pending.push(row);
+    pendingAnswers.set(session, pending);
+   } else if (row.nativeEventType === 'turn.completed') {
+    for (const part of pendingAnswers.get(session) || []) {
+     if (text?.includes(part.workbench.text)) includedInFinal.add(part);
+    }
+    pendingAnswers.delete(session);
+   }
+  }
+  for (const row of exhibit) {
+   if (includedInFinal.has(row)) continue;
    const view = row.workbench || {};
    const label = row.nativeEventType, when = clock(eventTime(row));
    const repeatedAnswer = label==='turn.completed' && exhibit.some(previous =>
-    previous.sequence<row.sequence && previous.workbench?.text===view.text);
+    !includedInFinal.has(previous) && previous.sequence<row.sequence && previous.workbench?.text===view.text);
    let card;
    if (view.text && (label === 'native.event' || label === 'turn.completed' && !repeatedAnswer)) {
     card = el('article', undefined, 'wb-message');

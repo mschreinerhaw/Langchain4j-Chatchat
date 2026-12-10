@@ -2,6 +2,7 @@ package com.chatchat.api.enterprise.controller;
 
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.nativecline.NativeHtmlReport;
+import com.chatchat.api.runtime.coding.nativecline.NativeMarkdownReport;
 import com.chatchat.api.security.ObjectAccessService;
 import com.chatchat.chat.conversation.service.ConversationService;
 import com.chatchat.chat.task.core.AgentExecutionState;
@@ -11,6 +12,7 @@ import com.chatchat.chat.task.event.AgentEventStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import org.commonmark.ext.gfm.tables.TablesExtension;
@@ -90,21 +92,54 @@ class ReportExportSource {
             tenant.equals(value.getTenantId()) && reference.conversationId().equals(value.getSessionId())
             && access.ownerAliases(request).contains(value.getUserId())
             && AgentExecutionState.fromWire(value.getCanonicalState()).terminal()).orElseThrow(ReportExportSource::missing);
-        String markdown = events.findLatestByTask(tenant, task.getSessionId(), task.getTaskId())
-            .filter(event -> matchesAttempt(event, task.getExecutionAttemptId())).map(this::answer).orElse("");
+        var latest = events.findLatestByTask(tenant, task.getSessionId(), task.getTaskId())
+            .filter(event -> matchesAttempt(event, task.getExecutionAttemptId()));
+        String archive = events.findFirstByTaskAndType(tenant, task.getSessionId(), task.getTaskId(), "RESULT")
+            .filter(event -> matchesAttempt(event, task.getExecutionAttemptId()))
+            .map(this::markdownArchive).filter(id -> !id.isBlank())
+            .orElseGet(() -> latest.map(this::markdownArchive).orElse(""));
+        if (!archive.isBlank()) {
+            var service = assets.getIfAvailable();
+            if (service == null) throw missing();
+            var owner = new UserAssetService.Owner(tenant, access.user(request));
+            var bundle = NativeMarkdownReport.load(service, owner, service.get(owner, archive));
+            return markdownDocument(new String(bundle.markdown(), StandardCharsets.UTF_8), bundle.images());
+        }
+        String markdown = latest.map(this::answer).orElse("");
         if (markdown.isBlank()) {
             markdown = events.findFirstByTaskAndType(tenant, task.getSessionId(), task.getTaskId(), "ANSWER")
                 .filter(event -> matchesAttempt(event, task.getExecutionAttemptId())).map(this::answer).orElse("");
         }
         if (markdown == null || markdown.isBlank()) throw missing();
+        return markdownDocument(markdown, List.of());
+    }
+
+    private Document markdownDocument(String markdown, List<NativeMarkdownReport.ImageFile> images) {
         if (markdown.length() > 500_000) throw new IllegalArgumentException("Report exceeds text limit");
         String html = """
             <!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>分析报告</title>
             <style>body{color:#233249;font:14px/1.65 sans-serif} h1,h2,h3{break-after:avoid}
             table{width:100%;border-collapse:collapse} th,td{border:1px solid #cbd5e1;padding:.35em .55em;overflow-wrap:anywhere}
-            th{background:#eef3f9} tr{break-inside:avoid} pre{background:#f3f6f9;padding:8px;white-space:pre-wrap}</style>
+            th{background:#eef3f9} tr{break-inside:avoid} img{max-width:100%;height:auto} pre{background:#f3f6f9;padding:8px;white-space:pre-wrap}</style>
             </head><body>""" + markdownRenderer.render(markdownParser.parse(markdown)) + "</body></html>";
-        return new Document("report.html", List.of(NativeHtmlReport.Resource.of("report.html", html.getBytes(StandardCharsets.UTF_8))));
+        var resources = new ArrayList<NativeHtmlReport.Resource>();
+        resources.add(NativeHtmlReport.Resource.of("report.html", html.getBytes(StandardCharsets.UTF_8)));
+        for (var image : images) resources.add(NativeHtmlReport.Resource.of(image.path(), image.bytes()));
+        return new Document("report.html", List.copyOf(resources));
+    }
+
+    private String markdownArchive(AgentEvent event) {
+        if (event.getPayload() == null || !List.of("COMPLETE", "RESULT").contains(event.getType())) return "";
+        try {
+            var payload = json.readTree(event.getPayload());
+            for (String pointer : List.of("/uiResponse/visualReport", "/executionResult/uiResponse/visualReport", "/visualReport")) {
+                String id = payload.at(pointer + "/markdownReport/entryFileId").asText("");
+                if (id.matches("[a-f0-9]{64}")) return id;
+            }
+            return "";
+        } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
+            throw new IllegalArgumentException("Stored report has invalid JSON", malformed);
+        }
     }
 
     private static boolean matchesAttempt(AgentEvent event, String attempt) {

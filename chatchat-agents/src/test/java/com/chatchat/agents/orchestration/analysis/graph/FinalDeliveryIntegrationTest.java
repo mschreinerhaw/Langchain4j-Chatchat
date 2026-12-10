@@ -94,12 +94,15 @@ class FinalDeliveryIntegrationTest {
             .hasMessageContaining("version binding");
     }
 
-    @Test void modelCannotChangeDeliveryTargetOrCiteAnotherScope() {
+    @Test void modelCannotChangeDeliveryTargetOrPromoteAnotherScopesEvidence() {
         var untrustedTarget = Map.of("target", "EXTERNAL", "authority", "MODEL");
         var admitted = admittedCodingReport(untrustedTarget, List.of("source"));
         assertThat(admitted).doesNotContainKey("modelPublicationRequest");
         assertThat(deliver(admitted).generated()).isTrue();
-        assertThatThrownBy(() -> admittedCodingReport(untrustedTarget, List.of("outside-scope")))
-            .isInstanceOf(SecurityException.class).hasMessageContaining("outside its authorized immutable inputs");
+        var unverified = admittedCodingReport(untrustedTarget, List.of("outside-scope"));
+        assertThat(unverified).doesNotContainKey("modelPublicationRequest")
+            .containsEntry("codingOwnedReportEvidenceReferences", List.of())
+            .containsEntry("recordAnalysisEvidenceTraceComplete", false);
+        assertThat(deliver(unverified).content()).isEqualTo(REPORT);
     }
 }

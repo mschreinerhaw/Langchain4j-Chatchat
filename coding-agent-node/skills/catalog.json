@@ -99,7 +99,8 @@
     "references": [
       "references/data-methods.md",
       "references/analysis-sdk.md",
-      "references/financial-reporting.md"
+      "references/financial-reporting.md",
+      "scripts/static_charts.py"
     ],
     "displayName": "Python 数据分析",
     "descriptionZh": "支持数据清洗、质量检查、统计分析、指标计算与可视化报告生成。",

@@ -426,7 +426,11 @@ public final class NativeAnalysisBridge {
                     throw new IllegalArgumentException("Source context cannot be frozen", invalid);
                 }
             }
-            var frozenSchema=schema==null?Map.<String,Object>of():schema;
+            var submittedSchema=schema==null?Map.<String,Object>of():schema;
+            Map<String,Object> frozenSchema=!visual && submittedSchema.isEmpty()
+                ? Map.of("type","object","properties",Map.of("reportMarkdown",Map.of("type","string")),
+                    "required",List.of("reportMarkdown"),"additionalProperties",true)
+                : submittedSchema;
             var programs = NativePublishedAnalysisPrograms.discover(programLibrary, scope, snapshotTask,
                 Objects.toString(context.runtimeAttributes().get("authorizationAgentId"), null), context.query(), analysisSdkVersion,
                 programInputs, files.size() + 4 <= SiloCodingWorkspaceService.MAX_INPUT_FILES);
@@ -558,19 +562,21 @@ public final class NativeAnalysisBridge {
             }
             if(instruction.length()>16000){byte[] data=instruction.getBytes(java.nio.charset.StandardCharsets.UTF_8);var file=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.DATASET,snapshotTask,scope.runId(),"native-original-objective:"+UserAssetService.hash(data),"original-task-objective.txt","text/plain",data);files.add(file.id());instruction="Read original-task-objective.txt from the supplied files for the full original user objective.";}
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
-            var types=directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
-            var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
+            var types=!visual ? List.of("RESULT")
+                : directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
+            if(!visual)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or optional chart files; honor explicit requests in the user objective.";            var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
             if (openCode) {
                 capabilitySnapshot.keySet().removeAll(Set.of("documentSearch", "internetSearch", "internetAvailability"));
                 instruction += "\nUse the authorized snapshots and document excerpts already frozen by Runtime. "
                     + "Report any evidence gaps in the result.";
             }
-            if (documentAnswer && !visual) {
-                capabilitySnapshot.keySet().removeAll(Set.of("reportMode", "reportPresentation"));
-            }
             capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_TASK_KIND,
                 com.chatchat.common.runtime.coding.CodingRuntimeContext.DATA_ANALYSIS);
+            if(!visual){
+                capabilitySnapshot.remove("reportMode");
+                capabilitySnapshot.remove("reportPresentation");
+            }
             capabilitySnapshot.put("analysisMetadataPath", metadataPath);
             if(planningOrigin!=null)
                 capabilitySnapshot.put(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN, planningOrigin);
@@ -615,21 +621,17 @@ public final class NativeAnalysisBridge {
             if ("CANCELLED".equals(result.get("status")) && Boolean.TRUE.equals(result.get("terminal"))) {
                 throw new java.util.concurrent.CancellationException("Native analysis cancelled");
             }
-            if ("COMPLETED".equals(result.get("status"))
+            if (Set.of("COMPLETED","PARTIAL").contains(result.get("status"))
                     && result.get("results") instanceof List<?> rowsFromReport && rowsFromReport.size() == 1
                     && rowsFromReport.get(0) instanceof Map<?, ?> reportRow) {
                 boolean bindDirectReport = directAnalysis && !reportRow.containsKey("analysisStatus");
-                boolean bindDocumentReport = documentAnswer && !reportRow.containsKey("evidenceReferences");
-                if (bindDirectReport || bindDocumentReport) {
+                boolean bindReportEvidence = types.equals(List.of("REPORT")) && !reportRow.containsKey("evidenceReferences");
+                if (bindDirectReport || bindReportEvidence) {
                     var display = new LinkedHashMap<>(json.convertValue(reportRow,
                         new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
-                    String markdown = Objects.toString(display.get("reportMarkdown"), "");
-                    display.put("evidenceReferences", inventory.stream().filter(item ->
-                            item.get("reportCitation") instanceof String citation && markdown.contains(citation)
-                            || bindDirectReport && markdown.contains(item.get("datasetReference").toString()))
-                        .map(item -> item.get("datasetReference")).toList());
+                    if (bindReportEvidence) bindReportEvidence(display, inventory, bindDirectReport);
                     if (bindDirectReport) {
-                        display.put("analysisStatus", !Boolean.TRUE.equals(context.metadata().get("javaTemplateDataAvailable"))
+                        display.put("analysisStatus", "PARTIAL".equals(result.get("status")) ? "PARTIAL" : !Boolean.TRUE.equals(context.metadata().get("javaTemplateDataAvailable"))
                             ? "INPUT_REQUIRED" : Boolean.TRUE.equals(context.metadata().get("javaTemplateDataComplete")) ? "COMPLETE" : "PARTIAL");
                     }
                     result.put("results", List.of(display));
@@ -654,6 +656,18 @@ public final class NativeAnalysisBridge {
             }
             return result;
         });
+    }
+
+    static void bindReportEvidence(Map<String, Object> row, List<Map<String, Object>> inventory,
+                                   boolean allowDatasetReference) {
+        if (row.containsKey("evidenceReferences")) return;
+        String markdown = Objects.toString(row.get("reportMarkdown"), "");
+        row.put("evidenceReferences", inventory.stream()
+            .filter(item -> item.get("reportCitation") instanceof String citation && !citation.isBlank()
+                && markdown.contains(citation)
+                || allowDatasetReference && item.get("datasetReference") instanceof String reference
+                && !reference.isBlank() && markdown.contains(reference))
+            .map(item -> item.get("datasetReference")).distinct().toList());
     }
 
     private static List<String> citationFacts(long rowCount, Map<String, Object> statistics) {

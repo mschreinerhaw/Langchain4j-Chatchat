@@ -63,6 +63,6 @@ class NativeVisualReportTest {
     }
     @Test void emptyOrNonQuantitativeEvidenceDoesNotInventCharts(){
         assertThat(reports.project(scope,"task",Map.of("reportMode","visual"),rows,List.of())).isEmpty();verifyNoInteractions(assets);
-        assertThat(NativeVisualReport.instruction(Map.of())).isEmpty();assertThat(NativeVisualReport.instruction(Map.of("reportMode","visual"))).contains("insufficient","false autoCharts/autoImages");
+        assertThat(NativeVisualReport.instruction(Map.of())).isEmpty();assertThat(NativeVisualReport.instruction(Map.of("reportMode","visual"))).contains("insufficient","autoCharts=false","autoImages controls illustrations");
     }
 }

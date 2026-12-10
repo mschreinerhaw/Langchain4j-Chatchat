@@ -201,11 +201,11 @@ it('opens chart scenes outside the compact composer and sends only the selected 
   app.unmount();mount();await nextTick();
   expect(picker().textContent).toContain('红涨绿跌');
 });
-it("uses the visual selection for only the next submission and clears it when switching conversations", async () => {
+it("defaults business conversations to plain answers and keeps the user's report choice", async () => {
   host = document.createElement("div");
   document.body.append(host);
   const sends = [],
-    props = reactive({ modelValue: "Analyze this dataset", conversationKey: "one" });
+    props = reactive({ modelValue: "Analyze this dataset", conversationKey: "one", businessReferencesEnabled: true });
   app = createApp({
     render: () => h(PromptComposer, { ...props, onSend: (value) => sends.push(value) }),
   });
@@ -214,25 +214,31 @@ it("uses the visual selection for only the next submission and clears it when sw
   const toggle = host.querySelector("[role=switch]");
   expect(toggle.textContent).toContain("图文报告");
   expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(host.querySelector(".report-layout-settings")).toBeNull();
+  host.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  expect(sends[0]).toMatchObject({ reportMode: "off", documentWorkflow: false });
+  expect(sends[0]).not.toHaveProperty("reportPresentation");
   toggle.click();
   await nextTick();
+  const format = host.querySelector('[aria-label="图表输出"]');
+  format.value = "HTML_PNG";
+  format.dispatchEvent(new Event("change"));
   host
     .querySelector("form")
     .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await nextTick();
-  expect(sends[0].reportMode).toBe("visual");
-  expect(toggle.getAttribute("aria-checked")).toBe("false");
-  expect(sends[0].documentWorkflow).toBe(false);
-  expect(sends[0]).not.toHaveProperty("webSearch");
-  host
-    .querySelector("form")
-    .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  await nextTick();
-  expect(sends[1].reportMode).toBe("off");
-  expect(sends[1]).not.toHaveProperty("reportPresentation");
-  toggle.click();
-  await nextTick();
+  expect(sends[1]).toMatchObject({ reportMode: "visual", reportPresentation: { chartOutputMode: "HTML_PNG" } });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(sends[1].documentWorkflow).toBe(false);
+  expect(sends[1]).not.toHaveProperty("webSearch");
   props.conversationKey = "two";
+  await nextTick();
+  host
+    .querySelector("form")
+    .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await nextTick();
+  expect(sends[2]).toMatchObject({ reportMode: "visual", reportPresentation: { chartOutputMode: "HTML_PNG" } });
+  toggle.click();
   await nextTick();
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   expect(toggle.classList.contains("active")).toBe(false);
@@ -240,16 +246,8 @@ it("uses the visual selection for only the next submission and clears it when sw
     .querySelector("form")
     .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await nextTick();
-  expect(sends[2].reportMode).toBe("off");
-  toggle.click();
-  await nextTick();
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
-  expect(toggle.classList.contains("active")).toBe(true);
-  host
-    .querySelector("form")
-    .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  await nextTick();
-  expect(sends[3].reportMode).toBe("visual");
+  expect(sends[3].reportMode).toBe("off");
+  expect(sends[3]).not.toHaveProperty("reportPresentation");
 });
 
 it("preserves the selection during execution alongside the document workflow badge", async () => {
@@ -304,6 +302,9 @@ it("preserves the selection during execution alongside the document workflow bad
   expect(toggle.textContent).toContain("已启用");
   props.loading = false;
   props.runningVisualReport = false;
+  await nextTick();
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  toggle.click();
   await nextTick();
   expect(toggle.getAttribute("aria-checked")).toBe("false");
 });

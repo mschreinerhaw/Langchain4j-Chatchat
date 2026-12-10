@@ -48,7 +48,7 @@ public final class NativeAnalysisBridge {
     public Optional<Map<String,Object>> snapshot(KernelDataScope scope,boolean visual){return identity.as(scope,Set.of(READ),()->coding.snapshot(scope,visual?"primary-data-analysis-visual-v1":"primary-data-analysis-v1"));}
     public Map<String,Object> primary(AnalysisCoverageCoordinator.Request context,Map<String,Dataset> sources,java.util.function.Consumer<Map<String,Object>> observer){
         var owner=context.isolationScope();var scope=new KernelDataScope(owner.tenantId(),owner.userId(),owner.requestId(),owner.conversationId(),owner.runId(),null,Map.of());
-        boolean visual=VisualReportMode.analysisRequested(context.runtimeAttributes());
+        boolean visual=VisualReportMode.active(context.runtimeAttributes());
         return execute(context,scope,visual?"primary-data-analysis-visual-v1":"primary-data-analysis-v1",context.query(),Map.of(),sources,observer,visual);
     }
     public Map<String, Object> analyzeJavaExecution(KernelDataScope scope, String planningTask, String query,
@@ -196,7 +196,7 @@ public final class NativeAnalysisBridge {
             }
             var context = new AnalysisCoverageCoordinator.Request(null, query, null, attributes, metadata, cancelled,
                 null, null, null);
-            boolean visual = VisualReportMode.analysisRequested(attributes);
+            boolean visual = VisualReportMode.active(attributes);
             String objective = query + "\nAnalyze the supplied data-supply-manifest.json and authorized JSONL snapshots. "
                 + "Use the analysisCatalog execution receipts and the computed metrics relevant to the question. "
                 + "Explain failed acquisition, missing fields and sampling limits in the report. "
@@ -534,9 +534,6 @@ public final class NativeAnalysisBridge {
             if (documentAnswer) {
                 instruction += "\nThe supplied snapshots are document excerpts. Read their text and answer the question "
                     + "in the user's language. "
-                    + (visual ? "Save exactly one HTML entry at output/report/answer.html. Keep any local assets beside the entry. "
-                        : "Save exactly one report at output/report/answer.md and keep the report directory limited to this Markdown file. ")
-                    + "Finish the turn after saving the report. "
                     + "Cite the exact reportCitation values for the excerpts used and explain any missing details.";
             } else if (programBinding == null)
                 instruction += "\nThe supplied data-supply manifest contains the authorized analysis program discovery receipt. "
@@ -564,7 +561,8 @@ public final class NativeAnalysisBridge {
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
             var types=!visual ? List.of("RESULT")
                 : directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
-            if(!visual)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or optional chart files; honor explicit requests in the user objective.";            var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
+            if(!visual)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or chart files.";
+            var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
             if (openCode) {
                 capabilitySnapshot.keySet().removeAll(Set.of("documentSearch", "internetSearch", "internetAvailability"));

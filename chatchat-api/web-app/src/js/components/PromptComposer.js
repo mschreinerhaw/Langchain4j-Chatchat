@@ -105,7 +105,7 @@ export default {
   ],
   data() {
     return {
-      reportMode: this.businessReferencesEnabled && !this.compact ? "visual" : "off",
+      reportMode: "off",
       toolsOpen: false,
       resourceExplorationApproved: false,
       rememberedReasoning: readWorkspaceDraft('coding-reasoning',this.workspaceContext || getWorkspaceContext()),
@@ -126,7 +126,7 @@ export default {
     },
     visualReportTitle() {
       if (this.showRunningVisualReport) return "当前任务已启用图文报告";
-      return this.reportMode === "visual" ? "本次发送将使用图文报告，点击取消" : "为本次发送开启图文报告";
+      return this.reportMode === "visual" ? "图文报告已开启，点击关闭" : "开启图文报告";
     },
     reportPreferenceKey(){return workspaceStorageKey('report-presentation',this.workspaceContext || getWorkspaceContext());},
     activeChartScenario() {
@@ -188,7 +188,6 @@ export default {
   watch: {
     selectedAgentId() { this.invalidateIdeas(); },
     conversationKey() {
-      this.reportMode = this.businessReferencesEnabled && !this.compact ? "visual" : "off";
       this.mention = null;
       this.selectedReferences = [];
       this.referenceError = "";
@@ -340,8 +339,7 @@ export default {
       ) {
         return;
       }
-      const reportMode = this.reportMode;
-      this.reportMode = this.businessReferencesEnabled && !this.compact ? "visual" : "off";
+      const reportMode = this.compact ? "off" : this.reportMode;
       const presentation = this.compact
         ? (this.chartScenario ? {styleProfile:this.chartScenario} : undefined)
         : (reportMode === "visual" ? reportPresentation(this.reportPresentation) : undefined);

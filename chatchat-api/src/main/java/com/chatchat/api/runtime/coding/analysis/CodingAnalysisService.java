@@ -320,7 +320,8 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
                 + "validate calculations and cross-file comparisons, and cite every original file used. "
                 + "Optional empty MCP observations are not measured data and must be disclosed as unavailable. ";
         var request = new LinkedHashMap<String,Object>();
-        boolean visual=VisualReportMode.analysisRequested(context.runtimeAttributes());
+        boolean visual=nativeS3Bridge != null ? VisualReportMode.active(context.runtimeAttributes())
+            : VisualReportMode.analysisRequested(context.runtimeAttributes());
         request.put("operation", "RUN_CODING");
         request.put("requestId", visual?"primary-data-analysis-visual-v1":"primary-data-analysis-v1");
         request.put("datasetReferences", List.copyOf(sources.keySet()));
@@ -397,7 +398,8 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
         var scope=new KernelDataScope(owner.tenantId(),owner.userId(),owner.requestId(),owner.conversationId(),owner.runId(),null,Map.of());
         if(nativeS3Bridge!=null){
             var selected=new LinkedHashMap<String,Dataset>();for(String ref:selectedReferences)selected.put(ref,sources.get(ref));
-            var result=nativeS3Bridge.execute(context,scope,requestId,instruction,rowSchema,selected,observer,VisualReportMode.analysisRequested(context.runtimeAttributes()));
+            var result=nativeS3Bridge.execute(context,scope,requestId,instruction,rowSchema,selected,observer,
+                VisualReportMode.active(context.runtimeAttributes()));
             if(result.get("datasetReference") instanceof String ref&&selected.containsKey(ref))sources.put(ref,selected.get(ref));
             return result;
         }

@@ -5,11 +5,14 @@ import com.chatchat.agents.orchestration.analysis.dataset.DatasetHandle;
 import com.chatchat.agents.orchestration.analysis.dataset.PagedDatasetHandle;
 import com.chatchat.agents.orchestration.analysis.governance.AnalysisCoverageCoordinator;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
+import com.chatchat.agents.runtime.tool.ToolRuntimeExecution;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
 import com.chatchat.api.runtime.coding.nativecline.NativeTaskCapabilities;
+import com.chatchat.api.runtime.coding.nativecline.NativeVisualReport;
 import com.chatchat.common.kernel.KernelDataScope;
+import com.chatchat.common.tool.ToolMetadata;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,6 +32,54 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
+    @ParameterizedTest
+    @CsvSource({"off, MARKDOWN_PNG, Deliver no separate report or chart files",
+        "visual, MARKDOWN_PNG, Write a UTF-8 Markdown REPORT",
+        "visual, HTML_PNG, Write one offline HTML REPORT"})
+    void documentAnswersFollowTheSelectedDelivery(String mode, String format, String expected) throws Exception {
+        var assets = mock(UserAssetService.class);
+        var coding = mock(NativeCodingTasks.class);
+        var capabilities = mock(NativeTaskCapabilities.class);
+        var bridge = new NativeAnalysisBridge(coding, assets, new CodingInvocationContext(), new ObjectMapper(),
+            new CodingAnalysisProperties());
+        ReflectionTestUtils.setField(bridge, "capabilities", capabilities);
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        var tool = new ToolRuntimeExecution(null, ToolMetadata.builder().dataType("DOCUMENT_SEARCH").build(),
+            null, null, Map.of());
+        var execution = new InterpretationPlanRuntime.ExecutionResult("COMPLETED", true, false, null, null,
+            List.of(new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "docs", true,
+                null, null, tool, null, 0)), Map.of(), 0L);
+        Map<String, Object> selection = Map.of("reportMode", mode,
+            "reportPresentation", Map.of("chartOutputMode", format));
+        var context = new AnalysisCoverageCoordinator.Request(null, "Summarize the document", execution, selection,
+            Map.of("modelName", "test-model"), null, null, null, null);
+        when(assets.storeSnapshot(any(), anyString(), anyString(), anyString(), anyString(), any(Path.class),
+            anyLong(), anyString())).thenAnswer(call -> file(call.getArgument(4), Files.readAllBytes(call.getArgument(5))));
+        when(assets.store(any(), any(), anyString(), anyString(), anyString(), anyString(), anyString(), any(byte[].class)))
+            .thenAnswer(call -> file(call.getArgument(5), call.getArgument(7)));
+        when(coding.taskIdentity(scope, "request")).thenReturn("task");
+        when(coding.usesOpenCode("test-model")).thenReturn(true);
+        when(capabilities.capture(eq(scope), eq("test-model"), eq(selection), anyMap(), eq(1), eq(1L)))
+            .thenReturn(selection);
+        boolean visual = "visual".equals(mode);
+        when(coding.submit(eq(scope), eq("request"), anyList(), anyString(), eq("test-model"),
+            eq(List.of(visual ? "REPORT" : "RESULT")), anyMap(), anyMap())).thenAnswer(call -> {
+                Map<String, Object> nativeContext = call.getArgument(7);
+                String instruction = call.getArgument(3);
+                assertThat(instruction).contains("The supplied snapshots are document excerpts.")
+                    .doesNotContain("output/report/answer.html", "output/report/answer.md");
+                assertThat(instruction + NativeVisualReport.instruction(nativeContext, true)).contains(expected);
+                if (!visual) assertThat(nativeContext).doesNotContainKeys("reportMode", "reportPresentation");
+                return new NativeCodingTasks.Submitted("task", "run", null);
+            });
+        when(coding.awaitWithBasicReport(eq(scope), eq("task"), any(), any()))
+            .thenReturn(new LinkedHashMap<>(Map.of("status", "COMPLETED")));
+        var docs = new Dataset("docs", Map.of(), List.of(Map.of("text", "Document content")));
+
+        assertThat(bridge.execute(context, scope, "request", context.query(), Map.of(), Map.of("docs", docs),
+            ignored -> {}, visual)).containsEntry("status", "COMPLETED");
+    }
+
     @Test void bindsReportOnlyMarkdownToCitedFrozenInputsWithoutReplacingExplicitEvidence() {
         var inventory = List.of(
             Map.<String, Object>of("datasetReference", "source-a", "reportCitation", "[snapshot-a]"),
@@ -105,10 +158,11 @@ class NativeAnalysisBridgeTest {
             new LinkedHashMap<>(Map.of("status", "COMPLETED", "results",
                 List.of(Map.of("reportMarkdown", "Snapshot report\n\nSource: runtime-template:shell")))));
         var metadata = new LinkedHashMap<String, Object>(Map.of("modelName", "test-model"));
+        var presentation = Map.<String, Object>of("reportMode", "visual");
 
         var stage = mock(com.chatchat.agents.runtime.stage.AgentStageReview.Session.class);
         var report = com.chatchat.agents.runtime.stage.AgentStageReview.withSession(stage, () ->
-            bridge.analyzeJavaExecution(scope, "planning", "Analyze", Map.of(), metadata, () -> false,
+            bridge.analyzeJavaExecution(scope, "planning", "Analyze", presentation, metadata, () -> false,
                 ignored -> {}, execution, checkpoint));
         verify(coding).submit(eq(scope), eq("java-template-analysis-v1"), anyList(),
             contains("/data-supply-manifest.json. Catalog file paths are relative to the workspace root."),
@@ -146,11 +200,11 @@ class NativeAnalysisBridgeTest {
         assertThat(json.valueToTree(report.get("results")).get(0)).isEqualTo(json.valueToTree(Map.of(
             "reportMarkdown", "Snapshot report\n\nSource: runtime-template:shell",
             "analysisStatus", "PARTIAL", "evidenceReferences", List.of("runtime-template:shell"))));
-        assertThat(json.readTree(transferred.get("data-supply-manifest.json")).has("resultSchema")).isFalse();
+        assertThat(manifest.has("resultSchema")).isFalse();
         assertThat(transferred).doesNotContainKey("report-evidence-index.json");
         when(coding.awaitWithBasicReport(eq(scope), eq("analysis"), any(), any()))
             .thenReturn(new LinkedHashMap<>(Map.of("status", "CANCELLED", "terminal", true)));
-        assertThatThrownBy(() -> bridge.analyzeJavaExecution(scope, "planning", "Analyze", Map.of(),
+        assertThatThrownBy(() -> bridge.analyzeJavaExecution(scope, "planning", "Analyze", presentation,
             new LinkedHashMap<>(Map.of("modelName", "test-model")), () -> false, ignored -> {}, execution, checkpoint))
             .isInstanceOf(java.util.concurrent.CancellationException.class);
     }
@@ -227,7 +281,8 @@ class NativeAnalysisBridgeTest {
                     .isEqualTo("[\"COMPLETE\",\"PARTIAL\",\"INPUT_REQUIRED\"]");
                 return new NativeCodingTasks.Submitted("task", "run", null);
             });
-        when(coding.awaitWithBasicReport(eq(scope), eq("task"), any(), any())).thenReturn(new LinkedHashMap<>());
+        when(coding.awaitWithBasicReport(eq(scope), eq("task"), any(), any()))
+            .thenReturn(new LinkedHashMap<>(Map.of("status", "COMPLETED")));
 
         var result = bridge.execute(context, scope, "request", "Analyze", CodingAnalysisService.primaryReportSchema(), sources, ignored -> {}, false);
 

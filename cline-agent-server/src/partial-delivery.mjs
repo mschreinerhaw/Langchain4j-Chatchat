@@ -27,7 +27,7 @@ function completePng(data) {
  return false;
 }
 
-export async function partialDelivery(workspace, types, baseline, inputs, events, executions) {
+export async function partialDelivery(workspace, types, baseline, inputs, events, executions, rules) {
  const written = new Map();
  const sourceHashes = new Map();
  const verifySource = ({path,sha256}) => {
@@ -57,7 +57,11 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
   if (!file.size || file.size > maxFile || total + file.size > maxTotal || files.length >= 32 ||
       original.get(file.path) === file.sha256 || inputHashes.has(file.sha256)) continue;
   const ext = extname(file.path).toLowerCase();
-  if (!['.py','.json','.png'].includes(ext)) continue;
+  if (!['.py','.json','.png','.md','.html'].includes(ext)) continue;
+  if (rules && !rules.some(rule=>file.path.startsWith(rule.directory+'/') &&
+      (rule.type===file.type && rule.formats.includes(ext.slice(1)) ||
+       rule.htmlCompanions[file.type]?.includes(ext.slice(1))))) continue;
+  if (['.md','.html'].includes(ext) && (file.type!=='REPORT'||!file.path.startsWith('output/report/'))) continue;
   const {artifact,bytes} = await snapshotArtifact(workspace,file.path,maxFile);
   if (artifact.sha256 !== file.sha256 || artifact.size !== file.size) throw Error('Stopped artifact changed');
   if (ext === '.py' && !sourceHashes.get(file.path)?.has(file.sha256)) continue;
@@ -68,6 +72,10 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
    } catch { continue; }
   }
   if (ext === '.png' && !completePng(bytes)) continue;
+  if (file.type==='REPORT') {
+   try { if (!utf8.decode(bytes).trim()) continue; }
+   catch { continue; }
+  }
   total += file.size;
   files.push(file);
  }

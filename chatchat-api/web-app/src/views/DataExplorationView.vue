@@ -19,8 +19,11 @@
           <div v-if="loading && !canvasNode" class="exploration-loading" role="status"><LoaderCircle :size="20" class="is-spinning" />正在恢复分析…</div>
           <HtmlReportFrame v-else-if="canvasNode?.receipt?.resultAvailable && report?.htmlReport" :key="canvasNode.id" :report="report.htmlReport">
             <template #fallback>
-              <section class="exploration-conclusion"><h2>分析结论</h2><p v-if="summary">{{ summary }}</p><button type="button" class="exploration-text-button" @click="showDialog(detailsDialog)">查看完整说明</button></section>
-              <ExplorationDataTable v-if="chartData" :table="chartData" />
+              <NativeMarkdownReport v-if="report.markdownReport" :report="report" />
+              <template v-else>
+                <section class="exploration-conclusion"><h2>分析结论</h2><p v-if="summary">{{ summary }}</p><button type="button" class="exploration-text-button" @click="showDialog(detailsDialog)">查看完整说明</button></section>
+                <ExplorationDataTable v-if="chartData" :table="chartData" />
+              </template>
             </template>
           </HtmlReportFrame>
           <NativeMarkdownReport v-else-if="canvasNode?.receipt?.resultAvailable && report?.markdownReport" :key="canvasNode.id" :report="report" />

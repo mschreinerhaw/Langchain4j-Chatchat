@@ -14,6 +14,10 @@ final class NativeDeliveryPolicy {
     private NativeDeliveryPolicy() {}
 
     static List<Map<String,Object>> freeze(List<String> types, Map<String,Object> context) {
+        return freeze(types,context,false);
+    }
+
+    static List<Map<String,Object>> freeze(List<String> types, Map<String,Object> context, boolean openCode) {
         boolean visual=VisualReportMode.active(context);
         var mode=ReportPresentation.outputMode(context);
         var rules=new ArrayList<Map<String,Object>>();
@@ -22,7 +26,7 @@ final class NativeDeliveryPolicy {
         for(String type:types){
             boolean visualReport=visual&&"REPORT".equals(type);
             List<String> formats=switch(type){
-                case "REPORT" -> visualReport ? List.of("md","html") : List.of("md");
+                case "REPORT" -> visualReport || openCode ? List.of("md","html") : List.of("md");
                 case "RESULT" -> List.of("json");
                 case "CHART" -> List.of("png","svg","json");
                 case "SOURCE" -> List.of("py","sql","js","ts","java","r","sh");
@@ -56,6 +60,11 @@ final class NativeDeliveryPolicy {
                     primary++;
                     htmlEntry|="html".equals(extension);
                     markdownEntry|="md".equals(extension);
+                }else if("REPORT".equals(rule.path("type").asText())&&"AUXILIARY".equals(type)
+                        && (contains(rule.path("formats"),extension)
+                         || contains(rule.path("htmlCompanions").path("CHART"),extension)
+                         || contains(rule.path("htmlCompanions").path("AUXILIARY"),extension))){
+                    // Original, non-primary report files stay available for download.
                 }else if(contains(rule.path("htmlCompanions").path(type),extension)){
                     companion=true;
                     nonPngCompanion|=!"CHART".equals(type)||!"png".equals(extension);

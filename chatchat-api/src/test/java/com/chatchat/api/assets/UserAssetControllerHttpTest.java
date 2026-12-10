@@ -75,6 +75,9 @@ class UserAssetControllerHttpTest {
     @Test void htmlBundleUsesOnlyOwnedSameTaskRunDeliveryResources()throws Exception{
         var alice=new UserAssetService.Owner("tenant","alice");
         var entry=assets.store(alice,UserAssetService.Kind.ARTIFACT,"task","run","coding-node:v1:output/site/report.html","report.html","text/html","<h1>Report</h1>".getBytes());
+        var alternate=assets.store(alice,UserAssetService.Kind.ARTIFACT,"task","run",
+            "coding-node:v1:output/site/extra.html","extra.html","text/html","<h1>Extra</h1>".getBytes());
+        mvc.perform(get(route+"/"+alternate.id()+"/content").header("X-Test-Principal","alice")).andExpect(status().isOk());
         assets.store(alice,UserAssetService.Kind.CODE,"task","run","coding-node:v1:output/site/app.js","app.js","text/javascript",new byte[]{65});
         assets.store(alice,UserAssetService.Kind.ARTIFACT,"task","foreign-run","coding-node:v1:output/secret.json","secret.json","application/json",new byte[]{66});
         assets.store(new UserAssetService.Owner("tenant","bob"),UserAssetService.Kind.ARTIFACT,"task","run","coding-node:v1:output/private.json","private.json","application/json",new byte[]{67});
@@ -87,6 +90,13 @@ class UserAssetControllerHttpTest {
             .andExpect(header().string("X-Content-Type-Options","nosniff"));
         mvc.perform(get(route+"/"+entry.id()+"/content").header("X-Test-Principal","bob")).andExpect(status().isNotFound());
         mvc.perform(get(route+"/"+entry.id()+"/report-bundle")).andExpect(status().isUnauthorized());
+        var stopped=assets.store(alice,UserAssetService.Kind.ARTIFACT,"task","run",
+            "coding-node-partial:s0:output/report/original.html","original.html","application/octet-stream","<h1>Recovered</h1>".getBytes());
+        mvc.perform(get(route+"/"+stopped.id()+"/content").header("X-Test-Principal","alice"))
+            .andExpect(status().isOk()).andExpect(content().contentType("application/octet-stream"))
+            .andExpect(header().string("X-Content-Type-Options","nosniff"));
+        mvc.perform(get(route+"/"+stopped.id()+"/content").header("X-Test-Principal","bob"))
+            .andExpect(status().isNotFound());
         var uploaded=assets.store(alice,UserAssetService.Kind.DOCUMENT,"","","upload","unregistered.html","text/html","<h1>Not a delivery</h1>".getBytes());
         mvc.perform(get(route+"/"+uploaded.id()+"/report-bundle").header("X-Test-Principal","alice")).andExpect(status().isForbidden());
         mvc.perform(get(route+"/"+uploaded.id()+"/content").header("X-Test-Principal","alice")).andExpect(status().isForbidden());

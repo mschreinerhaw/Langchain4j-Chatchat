@@ -2,6 +2,7 @@
 import {it,expect,vi} from 'vitest';
 import {createApp,h,nextTick} from 'vue';
 import HtmlReportFrame from '../../components/HtmlReportFrame.vue';
+import PythonVisualReport from '../../components/PythonVisualReport.vue';
 import {loadHtmlReport,loadOriginalHtmlReport} from '../utils/htmlReport';
 vi.mock('../utils/htmlReport',()=>({
  loadHtmlReport:vi.fn(async()=>'<html><body>Report</body></html>'),
@@ -63,4 +64,19 @@ it('uses the system palette in an embedded sandbox without removing delivered sc
   expect(frame.getAttribute('srcdoc')).toContain('<h1>Report</h1>');
   expect(frame.getAttribute('srcdoc')).toContain('document.title="Chart";');
  } finally { app.unmount();host.remove(); }
+});
+
+it('displays only the HTML report until it cannot load, then displays the archived Markdown',async()=>{
+ const report={htmlReport:{entryPath:'report.html',entryFileId:'html'},
+  markdown:'# Archived Markdown',markdownReport:{entryFileId:'md',images:{}}};
+ for(const available of [true,false]){
+  if(!available)loadHtmlReport.mockRejectedValueOnce(new Error('preview unavailable'));
+  const host=document.createElement('div');document.body.append(host);
+  const app=createApp({render:()=>h(PythonVisualReport,{report})});
+  try{
+   app.mount(host);await Promise.resolve();await nextTick();
+   expect(!!host.querySelector('iframe')).toBe(available);
+   expect(!!host.querySelector('.native-markdown-report')).toBe(!available);
+  }finally{app.unmount();host.remove();}
+ }
 });

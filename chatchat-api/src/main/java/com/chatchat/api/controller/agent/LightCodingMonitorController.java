@@ -154,6 +154,9 @@ public final class LightCodingMonitorController {
                 var reportValidation=tasks.privateState(scope,taskId,"native-s3:report-validation");
                 if(reportValidation!=null)result.put("reportValidation",reportValidation);
             }
+            var nativeTurn=tasks.privateState(scope,taskId,
+                com.chatchat.api.runtime.coding.nativecline.NativeS3CodingAdapter.NATIVE_TURN_COMPLETION);
+            if(nativeTurn!=null)result.put("nativeExecution",nativeTurn);
             if(!result.containsKey("formalArtifactDeliveryStatus"))
                 result.put("formalArtifactDeliveryStatus",outcome.resultDatasetRef()!=null
                     &&outcome.status()==CodingTaskOutcome.Status.PARTIAL?"PARTIAL_ARCHIVE":
@@ -367,7 +370,7 @@ public final class LightCodingMonitorController {
                 return reply
                     .contentType(MediaType.TEXT_PLAIN).contentLength(bytes.length).body(output->output.write(bytes));
             }
-            if(download&&file.hasHtmlContent()&&!file.sealedNativeArtifact())
+            if(download&&file.hasHtmlContent()&&!file.archivedNativeOriginal())
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
             if(!download&&file.size()>2L*1024*1024)throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"Preview is bounded; download the full artifact");
             String lower=file.fileName().toLowerCase(Locale.ROOT);

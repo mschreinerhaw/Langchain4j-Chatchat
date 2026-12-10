@@ -25,6 +25,30 @@ test('reject symlink artifacts even when the linked file exists',async t=>{
  }finally{await rm(root,{recursive:true,force:true});}
 });
 
+test('OpenCode selects a deterministic report and archives other signed originals', async () => {
+ const root=await mkdtemp(join(tmpdir(),'preferred-report-'));
+ const rule={directory:'output/report',type:'REPORT',formats:['md','html'],minCount:1,maxCount:1,
+  htmlCompanions:{CHART:['png'],AUXILIARY:['js']}};
+ try{
+  await mkdir(join(root,'output/report/charts'),{recursive:true});
+  const originals={'z.md':'# Extra','report.md':'# Preferred','analysis.html':'<p>HTML</p>',
+   'charts/first.png':'first chart','charts/second.png':'second chart','interactivity.js':'// kept'};
+  for(const [path,bytes] of Object.entries(originals))await writeFile(join(root,'output/report',path),bytes);
+  await assert.rejects(discoverContractDelivery(root,[rule]),/exactly one REPORT/);
+  for(const primary of ['analysis.html','report.md']){
+   const files=await discoverContractDelivery(root,[rule],undefined,true);
+   const result=await buildDeliveryManifest({workspace:root,binding,session,files});
+   assert.equal(result.artifacts.length,primary==='analysis.html'?6:5);
+   assert.deepEqual(files.filter(file=>file.type==='REPORT').map(file=>file.path),['output/report/'+primary]);
+   assert.equal(files.filter(file=>file.type==='CHART').length,2);
+   assert.ok(result.artifacts.every(file=>file.size===Buffer.byteLength(originals[file.path.slice(14)])));
+   if(primary==='analysis.html')await rm(join(root,'output/report',primary));
+  }
+  await writeFile(join(root,'output/report','unsafe.exe'),'not signed');
+  assert.ok(!(await discoverContractDelivery(root,[rule],undefined,true)).some(file=>file.path.endsWith('.exe')));
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
 test('signed visual report discovers either entry format and preserves the delivered bytes', async () => {
  const root = await mkdtemp(join(tmpdir(),'markdown-delivery-'));
  const rule = {directory:'output/report',type:'REPORT',formats:['md','html'],minCount:1,maxCount:1,

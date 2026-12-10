@@ -56,34 +56,44 @@ public final class NativeVisualReport {
         return "\nThe user enabled interactive HTML report delivery. Deliver exactly one HTML entry as REPORT whenever the available findings can be displayed in HTML. Interactive controls are optional. "+(hostSelection?"Put all referenced JS/CSS/data/image/font files next to the report or in its subdirectories inside the configured report directory.":"Include all referenced JS/CSS/data/image/font files in delivery_manifest.json.")+" Resolve local links relative to the HTML entry directory. The HTML is displayed directly in an opaque sandbox iframe. Use classic scripts (bundle modules first), relative local resource paths, inline scripts/styles or delivered files; no CDN, network requests, external embeds, forms, service workers, nested frames or navigation. Local fetch of delivered JSON/CSV/TXT resources is supported. Do not use dynamic module imports, web workers, absolute workspace URLs or browser authentication. Make the report responsive, readable and interactive where useful; include narrative, source attribution, limitations and actual results inside the HTML. Keep required structured artifacts and computation evidence. For generated chart images, use the advertised html-image-assets Skill and package its local responsive CSS and JavaScript. Fit charts to the report container without distorting them, stack them at narrow widths, and give dense multi-panel figures a full row. Check any interactive controls that the report uses. A text-only or tabular report can still be delivered as HTML. Do not generate a placeholder chart. When charts improve the actual analysis, generate real PNG/SVG or Plotly JSON files using your native tools and deliver them as CHART artifacts. Explain results inside the HTML and reference the actual local chart files. Choose source names, plots and structure yourself. With insufficient or non-numerical evidence, explain the gap instead of inventing charts. Do not fetch the same inputs again only for presentation. Optional charts are not mandatory for ordinary questions or empty data. Honor these presentation preferences (false autoCharts/autoImages disables optional plots/illustrations): "+ReportPresentation.read(context)+". Declared visualization scene: "+ReportPresentation.read(context).getOrDefault("scenario","unspecified")+". Selected style profile: "+ReportPresentation.read(context).getOrDefault("styleProfile","auto")+". The named profile is an output requirement, not a decorative hint. Resolve its definition from matching authorized Skill instructions and reference files before assigning semantic colors. Do not guess an intuitive positive/negative palette or silently replace the selected convention. If its definition is unavailable, use neutral colors and disclose the unresolved convention; describe the selected color convention and its actual data meaning. Apply the profile while generating PNG/SVG/Plotly; a browser cannot recolor a raster artifact. Styling does not authorize tools, financial interpretation or new data. The host registers delivered files for the authenticated report viewer; never use invented URLs or local paths as browser download URLs.\n";
     }
     public Optional<Map<String,Object>> project(KernelDataScope scope,String task,Map<String,Object> context,List<?> rows,List<UserAssetService.File> files){
-        if(!VisualReportMode.active(context))return Optional.empty();
         var admitted=files.stream().filter(f->"ARTIFACT".equals(f.kind())&&task.equals(f.taskId())&&Objects.equals(scope.runId(),f.runId())).toList();
+        if(!VisualReportMode.active(context)&&admitted.stream().noneMatch(file->file.sealedNativeArtifact()
+                &&file.sourceRef().contains(":output/report/")&&file.fileName().toLowerCase(Locale.ROOT).matches(".*\\.(md|html)$")))return Optional.empty();
         Map<?,?> row=rows.size()==1&&rows.get(0) instanceof Map<?,?> value?value:Map.of();
         Map<?,?> raw=row.get("visualReport") instanceof Map<?,?> value?value:Map.of();
         UserAssetService.File markdownEntry=null;
         String markdown=Objects.toString(row.get("reportMarkdown"),"");
-        var markdownEntries=admitted.stream().filter(file->file.fileName().toLowerCase(Locale.ROOT).endsWith(".md")
-            &&file.size()<=NativeMarkdownReport.MAX_REPORT_BYTES&&NativeCodingTasks.sealedArtifact(file)).toList();
-        if(markdownEntries.size()==1){
-            markdownEntry=markdownEntries.get(0);
-            markdown=new String(assets.readTask(scope,task,markdownEntry.id()),StandardCharsets.UTF_8);
+        var entries=admitted.stream().filter(NativeCodingTasks::sealedArtifact)
+            .sorted(Comparator.comparing((UserAssetService.File f)->!f.fileName().toLowerCase(Locale.ROOT).matches("report\\.(md|html)"))
+                .thenComparing(UserAssetService.File::sourceRef).thenComparing(UserAssetService.File::id)).toList();
+        for(var entry:entries){
+            if(!entry.fileName().toLowerCase(Locale.ROOT).endsWith(".md")||entry.size()>NativeMarkdownReport.MAX_REPORT_BYTES)continue;
+            try{
+                var content=new String(assets.readTask(scope,task,entry.id()),StandardCharsets.UTF_8);
+                if(content.isBlank())continue;
+                markdownEntry=entry;
+                markdown=content;
+                break;
+            }catch(RuntimeException unavailable){/* Try the next archived report. */}
         }
-        var html=admitted.stream().filter(f->f.fileName().toLowerCase(Locale.ROOT).endsWith(".html")).toList();
         Map<String,Object> htmlDescriptor = null;
         String htmlTitle = null;
-        if (html.size() == 1) {
-            var entry = html.get(0);
-            try {
-                htmlDescriptor = NativeHtmlReport.descriptor(entry);
-                if (entry.size() <= 8L * 1024 * 1024) {
-                    String content = new String(assets.readTask(scope, task, entry.id()), StandardCharsets.UTF_8);
-                    var pageTitle = Pattern.compile("(?is)<title(?:\\s[^>]*)?>([^<]{1,240})</title>").matcher(content);
-                    htmlTitle = pageTitle.find() ? org.springframework.web.util.HtmlUtils.htmlUnescape(pageTitle.group(1).trim()) : null;
-                }
-            } catch (RuntimeException unavailable) {
-                // The original-file endpoint checks access and integrity independently of title extraction.
-            }
+        Map<String,Object> originalHtml = null;
+        for(var entry:entries){
+            if(!entry.fileName().toLowerCase(Locale.ROOT).endsWith(".html"))continue;
+            try{
+                var descriptor=NativeHtmlReport.descriptor(entry);
+                if(originalHtml==null)originalHtml=descriptor;
+                if(entry.size()>8L*1024*1024)continue;
+                var content=new String(assets.readTask(scope,task,entry.id()),StandardCharsets.UTF_8);
+                if(content.isBlank())continue;
+                htmlDescriptor=NativeHtmlReport.descriptor(entry);
+                var title=Pattern.compile("(?is)<title(?:\\s[^>]*)?>([^<]{1,240})</title>").matcher(content);
+                if(title.find())htmlTitle=org.springframework.web.util.HtmlUtils.htmlUnescape(title.group(1).trim());
+                break;
+            }catch(RuntimeException unavailable){/* The raw download keeps its own integrity check. */}
         }
+        if (markdown.isBlank() && htmlDescriptor == null) htmlDescriptor=originalHtml;
         if (markdown.isBlank() && htmlDescriptor == null) return Optional.empty();
         var charts=new ArrayList<Map<String,Object>>();var warnings=new ArrayList<String>();
         for(var file:admitted){
@@ -105,17 +115,19 @@ public final class NativeVisualReport {
         var report=new LinkedHashMap<String,Object>();report.put("schemaVersion",VisualReportMode.SCHEMA);report.put("reportMode","visual");report.put("title",htmlTitle != null ? htmlTitle : (title.find()?title.group(1):"图文报告"));report.put("summary","");report.put("markdown",markdown);
         report.put("status",warnings.isEmpty()&&!NativeMarkdownReport.isPartial(markdown)?"SUCCESS":"PARTIAL");report.put("presentation",ReportPresentation.read(context));report.put("metrics",List.of());report.put("tables",List.of());report.put("charts",charts);
         if (htmlDescriptor != null) report.put("htmlReport", htmlDescriptor);
-        else if(markdownEntry!=null){
+        if(markdownEntry!=null){
             var images=new LinkedHashMap<String,Object>();
+            var references=NativeMarkdownReport.references(markdown.getBytes(StandardCharsets.UTF_8));
             var byId=new HashMap<String,UserAssetService.File>();
             for(var file:admitted)byId.put(file.id(),file);
             for(var chart:charts){
                 if(!"png".equals(chart.get("kind")) || !(chart.get("artifact") instanceof Map<?,?> artifact))continue;
                 var file=byId.get(artifact.get("fileId"));
                 String relative=NativeMarkdownReport.relativeImage(markdownEntry,file);
-                if(relative!=null)images.put(relative,chart);
+                if(relative!=null&&references.contains(relative))images.put(relative,chart);
             }
             report.put("markdownReport",Map.of("entryFileId",markdownEntry.id(),"images",images));
+            if(!images.keySet().containsAll(references))report.put("status","PARTIAL");
         }
         report.put("sections",markdown.isBlank() ? List.of() : List.of(Map.of("id","native-report-body","title","报告正文","narrative",markdown,"chartIds",charts.stream().map(c->c.get("id")).toList(),"tableIds",List.of())));
         report.put("dataSources",row.get("evidenceReferences") instanceof List<?> refs?refs:List.of());report.put("limitations",row.get("limitations") instanceof List<?> values?values:List.of());report.put("validation",Map.of("checks",List.of(),"warnings",warnings));report.put("validationScope","STRUCTURE_AND_OBJECT_INTEGRITY");report.put("businessValidationPassed",false);

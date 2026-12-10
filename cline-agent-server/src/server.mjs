@@ -462,7 +462,7 @@ const server=http.createServer(async(req,res)=>{
     }
    }else if(config.requireDeliverySelection===true){
     const rules=deliveryRulesFor(config);
-    try{files=rules?await discoverContractDelivery(s.workspace,rules):await readDeliverySelection(s.workspace);}
+    try{files=rules?await discoverContractDelivery(s.workspace,rules,undefined,config.engineType==='OPENCODE'):await readDeliverySelection(s.workspace);}
     catch(error){emit(s,'delivery.selection.invalid',{deliveryVersion:version,message:error.message,selectionSha256:error.selectionSha256??null,source:'HOST_DELIVERY_PROTOCOL'});return send(res,422,{code:'DELIVERY_SELECTION_INVALID',message:redact(error.message),selectionSha256:error.selectionSha256??null});}
    }
    let manifest;

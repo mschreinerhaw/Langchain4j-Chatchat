@@ -546,7 +546,7 @@ class NativeS3CodingAdapterTest {
         assertThat(manifest).isNull();
         assertThat(result.executionControl().executorStopped()).isTrue();
     }
-    @Test void nativeAnalysisArchivesAlternateReportBytesAndRecordsAnUnverifiedCitation()throws Exception{
+    @Test void nativeAnalysisArchivesAlternateReportBytesWithoutJudgingCitations()throws Exception{
         String task="native-analysis-unknown-reference";
         outputPath="output/report/check.html";
         outputType="REPORT";
@@ -560,8 +560,7 @@ class NativeS3CodingAdapterTest {
         assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
         assertThat(result.resultDatasetRef()).isNotBlank();
         assertThat(manifest.path("artifacts").get(0).path("sha256").asText()).isEqualTo(UserAssetService.hash(output));
-        assertThat(authorized(()->tasks.privateState(fixture.scope,task,"native-s3:report-evidence-review"))
-            .path("message").asText()).isEqualTo("REPORT_EVIDENCE_LOCATION_NOT_AUTHORIZED");
+        assertThat(authorized(()->tasks.privateState(fixture.scope,task,"native-s3:report-evidence-review"))).isNull();
         assertThat(messageCalls).hasValue(1);
     }
     private Map<String,Object> analysisReportRules(){

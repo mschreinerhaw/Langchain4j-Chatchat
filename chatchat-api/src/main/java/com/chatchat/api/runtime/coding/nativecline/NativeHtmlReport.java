@@ -27,7 +27,8 @@ public final class NativeHtmlReport {
             if(page.size()<100)break;
             if(offset>=10000)throw new IllegalArgumentException("Report inventory exceeds limit");
         }
-        var resources=resources(entry.taskId(),entry.runId(),inventory);
+        var previewFiles=inventory.stream().filter(file->file.id().equals(id)||!file.hasHtmlContent()).toList();
+        var resources=resources(entry.taskId(),entry.runId(),previewFiles);
         if(resources.stream().noneMatch(file->file.id().equals(id)))throw new SecurityException("Entry outside task delivery");
         var files=new ArrayList<Resource>();
         for(var file:resources){

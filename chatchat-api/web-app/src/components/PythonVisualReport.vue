@@ -1,7 +1,8 @@
 <template>
   <HtmlReportFrame v-if="report?.htmlReport" :report="report.htmlReport">
     <template #fallback>
-      <ReportRenderer :report="report" :fallback-markdown="fallbackMarkdown" />
+      <NativeMarkdownReport v-if="report.markdownReport" :report="report" />
+      <ReportRenderer v-else :report="report" :fallback-markdown="fallbackMarkdown" />
     </template>
   </HtmlReportFrame>
   <NativeMarkdownReport v-else-if="report?.markdownReport" :report="report" />

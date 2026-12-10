@@ -5,6 +5,22 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {partialDelivery} from '../src/partial-delivery.mjs';
 
+test('signed stopped report inventory preserves both originals and rejects input copies', {skip:process.platform!=='linux'}, async()=>{
+ const root=await mkdtemp(join(tmpdir(),'stopped-report-'));
+ try{
+  await mkdir(join(root,'output/report'),{recursive:true});
+  await writeFile(join(root,'output/report/report.md'),'# Valid Markdown');
+  await writeFile(join(root,'output/report/report.html'),'<p>Valid HTML</p>');
+  await writeFile(join(root,'output/report/empty.md'),'');
+  await symlink('report.md',join(root,'output/report/link.md'));
+  const rules=[{directory:'output/report',type:'REPORT',formats:['md','html'],htmlCompanions:{}}];
+  const found=await partialDelivery(root,['REPORT'],[],[],[],[],rules);
+  assert.deepEqual(found.map(a=>a.path),['output/report/report.html','output/report/report.md']);
+  const recovered=await partialDelivery(root,['REPORT'],[],[found[0].sha256],[],[],rules);
+  assert.deepEqual(recovered.map(a=>a.path),['output/report/report.md']);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
 test('stopped inventory requires intact output and corroborated source', {skip:process.platform!=='linux'}, async () => {
  const root=await mkdtemp(join(tmpdir(),'native-partial-'));
  try {

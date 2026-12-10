@@ -238,6 +238,8 @@ public class SiloCodingWorkspaceService {
             case "SOURCE","TEST" -> name.endsWith(".py")?"text/x-python":null;
             case "RESULT" -> name.endsWith(".json")?"application/json":null;
             case "CHART" -> name.endsWith(".png")?"image/png":null;
+            case "REPORT" -> path.startsWith("output/report/")&&(name.endsWith(".md")||name.endsWith(".html"))
+                ?"application/octet-stream":null;
             default -> null;
         };
         if(type==null||artifact.size()!=content.length||content.length==0||content.length>4*1024*1024

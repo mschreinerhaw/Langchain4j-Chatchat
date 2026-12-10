@@ -83,11 +83,11 @@ export async function selectContractPaths(workspace,rules,paths){
  return [...selected.values()];
 }
 
-export async function discoverContractDelivery(workspace,rules,selectionOverride){
+export async function discoverContractDelivery(workspace,rules,selectionOverride,selectReport=false){
  if(!validDeliveryRules(rules))throw Error('Invalid host delivery rules');
  const root=await realpath(workspace),files=[];
  let selection=selectionOverride;
- if(selection===undefined){
+ if(selection===undefined && !selectReport){
   try{selection=await readDeliverySelection(root);}
   catch(error){if(error.code!=='ENOENT')throw error;}
  }
@@ -102,8 +102,8 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
    for await(const entry of await opendir(full))await scan(path+'/'+entry.name,rule,inventory,depth+1);
    return;
   }
-  if(!stat.isFile()||!stat.size)throw Error('Delivery requires nonempty regular files');
-  inventoryFile(path,rule,inventory);
+  if(!stat.isFile()||!stat.size||stat.nlink!==1)throw Error('Delivery requires nonempty unlinked regular files');
+  if(!selectReport||rule.type!=='REPORT'||signedArtifactType(path,rule))inventoryFile(path,rule,inventory);
  }
  function inventoryFile(path,rule,inventory,selectedType){
   const type=signedArtifactType(path,rule);
@@ -120,7 +120,7 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
    const stat=await lstat(current);
    if(stat.isSymbolicLink())throw Error('Symlink delivery denied');
    if(index===segments.length-1){
-    if(!stat.isFile()||!stat.size)throw Error('Delivery requires nonempty regular files');
+    if(!stat.isFile()||!stat.size||stat.nlink!==1)throw Error('Delivery requires nonempty unlinked regular files');
    }else if(!stat.isDirectory())throw Error('Expected a regular directory in the selected artifact path');
   }
   inventoryFile(item.path,rule,inventory,item.type);
@@ -140,6 +140,20 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
    for(const item of selection.filter(item=>item.path.startsWith(path+'/')))await selectFile(item,rule,inventory);
   }else await scan(path,rule,inventory,0);
   if(inventory.primary.length===0)throw missingDeliverable(rule);
+  if(selectReport && rule.type==='REPORT' && rule.maxCount===1){
+   const extension='.html';
+   const rank=({path})=>path.toLowerCase().endsWith(extension)
+    ?(path.toLowerCase()===rule.directory+'/report'+extension?0:1):2;
+   inventory.primary.sort((a,b)=>rank(a)-rank(b)||(a.path<b.path?-1:a.path>b.path?1:0));
+   const extras=inventory.primary.splice(1);
+   files.push(...extras.map(item=>({...item,type:'AUXILIARY'})));
+   // Keep the other format's legal companions available as originals.
+   if(inventory.primary[0].path.toLowerCase().endsWith('.md')){
+    for(const item of inventory.companions)
+     if(item.type!=='CHART'||!/\.png$/i.test(item.path))files.push({...item,type:'AUXILIARY'});
+    inventory.companions=inventory.companions.filter(item=>item.type==='CHART'&&/\.png$/i.test(item.path));
+   }
+  }
   if(inventory.primary.length<rule.minCount||inventory.primary.length>rule.maxCount)
    throw Error(rule.minCount===1&&rule.maxCount===1?'Deliver exactly one '+rule.type+' file in '+path+'/'
     :'Deliver '+rule.minCount+' to '+rule.maxCount+' '+rule.type+' files in '+path+'/');

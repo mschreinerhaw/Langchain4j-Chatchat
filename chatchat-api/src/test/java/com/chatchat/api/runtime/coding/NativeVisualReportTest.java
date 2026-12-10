@@ -61,6 +61,20 @@ class NativeVisualReportTest {
         assertThat(report).containsEntry("status","PARTIAL");assertThat(report.get("markdown")).isEqualTo(rows.get(0).get("reportMarkdown"));
         assertThat(((List<Map<String,Object>>)report.get("charts")).get(0)).containsEntry("renderError","CHART_ARTIFACT_REJECTED").doesNotContainKey("artifact");
     }
+    @Test void unavailableHtmlFallsBackToArchivedMarkdown(){
+        var md = new UserAssetService.File("md", "ARTIFACT", "actual.md", "text/markdown", "hash",
+            32, "AVAILABLE", "task", "run", "coding-node:v1:output/report/actual.md", 1);
+        var html = new UserAssetService.File("alternate", "ARTIFACT", "other.html", "text/html", "hash",
+            12, "AVAILABLE", "task", "run", "coding-node:v1:output/report/other.html", 1);
+        when(assets.readTask(scope,"task","md")).thenReturn("# Actual\n![Chart](charts/missing.png)".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        when(assets.readTask(scope,"task","alternate")).thenThrow(new IllegalStateException("Preview unavailable"));
+        var result=reports.project(scope,"task",Map.of("reportMode","visual"),
+            List.of(Map.of("artifacts",List.of(Map.of("assetId","md","type","REPORT"),
+                Map.of("assetId","alternate","type","AUXILIARY")))),List.of(md,html)).orElseThrow();
+        assertThat(result).containsKey("markdownReport").doesNotContainKey("htmlReport").containsEntry("status","PARTIAL");
+        verify(assets).readTask(scope,"task","alternate");
+    }
+
     @Test void emptyOrNonQuantitativeEvidenceDoesNotInventCharts(){
         assertThat(reports.project(scope,"task",Map.of("reportMode","visual"),rows,List.of())).isEmpty();verifyNoInteractions(assets);
         assertThat(NativeVisualReport.instruction(Map.of())).isEmpty();assertThat(NativeVisualReport.instruction(Map.of("reportMode","visual"))).contains("insufficient","autoCharts=false","autoImages controls illustrations");

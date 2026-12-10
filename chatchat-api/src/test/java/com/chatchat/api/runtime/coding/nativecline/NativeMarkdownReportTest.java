@@ -35,6 +35,11 @@ class NativeMarkdownReportTest {
         assertThat(NativeDeliveryPolicy.accepts(markdown,mapper.valueToTree(List.of(htmlReport,image)))).isTrue();
         assertThat(NativeDeliveryPolicy.accepts(html,mapper.valueToTree(List.of(htmlReport,image)))).isTrue();
         assertThat(NativeDeliveryPolicy.accepts(markdown,mapper.valueToTree(List.of(report,htmlReport)))).isFalse();
+        var extra = Map.of("path","output/report/report.html","type","AUXILIARY");
+        assertThat(NativeDeliveryPolicy.accepts(markdown,mapper.valueToTree(List.of(report,extra,image)))).isTrue();
+        assertThat(NativeDeliveryPolicy.accepts(markdown,mapper.valueToTree(List.of(extra,image)))).isFalse();
+        assertThat(NativeDeliveryPolicy.accepts(markdown,mapper.valueToTree(List.of(report,
+            Map.of("path","output/report/untrusted.exe","type","AUXILIARY"))))).isFalse();
     }
 
     @Test void discoversRealMarkdownImageReferencesAndRejectsEscapingPaths() {

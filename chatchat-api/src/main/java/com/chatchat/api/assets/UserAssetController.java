@@ -47,7 +47,7 @@ public class UserAssetController {
     @GetMapping("/{id}/content") public ResponseEntity<byte[]> download(HttpServletRequest request,@PathVariable("id") String id){
         var owner=owner(request);var file=assets.get(owner,id);
         requirePublicContent(file);
-        if(file.hasHtmlContent()&&!file.sealedNativeArtifact())
+        if(file.hasHtmlContent()&&!file.archivedNativeOriginal())
             throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).cacheControl(CacheControl.noStore())
             .header("X-Content-Type-Options","nosniff").header(HttpHeaders.CONTENT_DISPOSITION,

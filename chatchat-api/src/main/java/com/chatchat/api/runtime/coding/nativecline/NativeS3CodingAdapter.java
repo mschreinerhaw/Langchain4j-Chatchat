@@ -1556,8 +1556,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var frozen=inputs.requireAuthorized(r.c);var types=new HashSet<String>();preview.path("artifacts").forEach(a->types.add(a.path("type").asText()));
         if(!types.containsAll((List<?>)frozen.get("artifactTypes")))return "Missing declared artifact types: "+frozen.get("artifactTypes");
         if(r.c.objective().deliverables().contains("REPORT")&&com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())){
-            if(!NativeVisualReport.hasSupportedDelivery(preview.path("artifacts")))
-                return "Deliver a supported report entry.";
             recordReportFormat(r,preview.path("artifacts"));
         }
         if (types.contains("REPORT") && CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext())) {

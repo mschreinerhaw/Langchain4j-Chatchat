@@ -41,6 +41,9 @@ public class UserAssetService {
         public boolean commandLog() {
             return "LOG".equals(kind)&&fileName.matches("command-[A-Za-z0-9_-]+-(?:stdout|stderr)\\.txt");
         }
+        public boolean sealedNativeArtifact() {
+            return sourceRef!=null&&sourceRef.startsWith("coding-node:");
+        }
         public boolean privateNativeJournal() {
             return "LOG".equals(kind)&&fileName.matches("native-(?:core|provider)-(?:events|receipt)\\.json");
         }

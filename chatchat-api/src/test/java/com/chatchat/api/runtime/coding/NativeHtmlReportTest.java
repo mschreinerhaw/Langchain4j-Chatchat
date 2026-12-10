@@ -26,14 +26,15 @@ class NativeHtmlReportTest {
         assertThat(NativeVisualReport.instruction(Map.of("reportMode","visual",
             "reportPresentation",Map.of("chartOutputMode","HTML_JS")))).contains("exactly one","HTML","no CDN","Local fetch");
     }
-    @Test void textOrHtmlCanBeDeliveredWithoutAnyCharts(){
-        var json=new ObjectMapper();
-        var markdown=Map.of("type","REPORT","path","output/available-findings.md");
-        var html=Map.of("type","REPORT","path","output/report.html");
-        var result=Map.of("type","RESULT","path","output/result.json");
-        assertThat(NativeVisualReport.hasSupportedDelivery(json.valueToTree(List.of(markdown,result)))).isTrue();
-        assertThat(NativeVisualReport.hasSupportedDelivery(json.valueToTree(List.of(html,result)))).isTrue();
-        assertThat(NativeVisualReport.hasSupportedDelivery(json.valueToTree(List.of(result)))).isFalse();
-        assertThat(NativeVisualReport.hasSupportedDelivery(json.valueToTree(List.of(html,html,markdown)))).isFalse();
+
+    @Test void reportBeyondInteractivePreviewBudgetStillExposesItsOriginalFile() {
+        var assets=mock(UserAssetService.class);
+        var scope=new KernelDataScope("t","u",null,null,"run",null,Map.of());
+        var entry=new UserAssetService.File("large","ARTIFACT","report.html","text/html","hash",
+            9L*1024*1024,"AVAILABLE","task","run","coding-node:v1:output/report/report.html",1);
+        var result=new NativeVisualReport(assets,new ObjectMapper())
+            .project(scope,"task",Map.of("reportMode","visual"),List.of(),List.of(entry)).orElseThrow();
+        assertThat(result).containsEntry("htmlReport",NativeHtmlReport.descriptor(entry));
+        verifyNoInteractions(assets);
     }
 }

@@ -264,27 +264,19 @@ public final class NativeCodingTasks {
         var partial=tasks.privateState(scope,task,NativeS3CodingAdapter.PARTIAL_DELIVERY);
         boolean stoppedFile=status.terminal()&&partial!=null&&java.util.stream.StreamSupport
             .stream(partial.path("assetIds").spliterator(),false).anyMatch(id->assetId.equals(id.asText()));
-        if(status!=CodingTaskOutcome.Status.COMPLETED&&!stoppedFile)
+        if(!Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(status)&&!stoppedFile)
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,"Task delivery is not complete");
         var file=assets.get(UserAssetService.Owner.of(scope),assetId);
         if(!task.equals(file.taskId())||!scope.runId().equals(file.runId())
                 ||!(sealedArtifact(file)||stoppedFile&&file.sourceRef()!=null&&file.sourceRef().startsWith("coding-node-partial:")))
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"Artifact is outside this task delivery");
-        if(file.hasHtmlContent()&&!downloadableNativeHtml(tasks.contract(scope,task),file))
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
         return file;
     }
     public void copyDeliveryAsset(KernelDataScope scope,String task,String assetId,java.io.OutputStream output)throws java.io.IOException{
         assets.copyTask(scope,task,assetId,output);
     }
     static boolean sealedArtifact(UserAssetService.File file){
-        return file.sourceRef()!=null&&file.sourceRef().startsWith("coding-node:");
-    }
-    public static boolean downloadableNativeHtml(CodingTaskContract contract,UserAssetService.File file){
-        var context=contract.runtimeContext();
-        return "GENERIC".equals(context.get(CodingRuntimeContext.NATIVE_TASK_KIND))
-            &&!context.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
-            &&!VisualReportMode.active(context)&&NativeSiloTaskService.supports(contract)&&sealedArtifact(file);
+        return file.sealedNativeArtifact();
     }
     public CodingTaskOutcome cancel(KernelDataScope scope,String task){return adapter.cancel(scope,task,"Authenticated caller cancelled Native task");}
     public CodingTaskOutcome resume(KernelDataScope scope,String task){return adapter.resume(scope,task);}

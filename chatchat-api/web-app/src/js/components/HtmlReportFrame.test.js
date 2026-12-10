@@ -2,8 +2,11 @@
 import {it,expect,vi} from 'vitest';
 import {createApp,h,nextTick} from 'vue';
 import HtmlReportFrame from '../../components/HtmlReportFrame.vue';
-import {loadHtmlReport} from '../utils/htmlReport';
-vi.mock('../utils/htmlReport',()=>({loadHtmlReport:vi.fn(async()=>'<html><body>Report</body></html>')}));
+import {loadHtmlReport,loadOriginalHtmlReport} from '../utils/htmlReport';
+vi.mock('../utils/htmlReport',()=>({
+ loadHtmlReport:vi.fn(async()=>'<html><body>Report</body></html>'),
+ loadOriginalHtmlReport:vi.fn()
+}));
 it('sizes the report from its own sandbox and rejects foreign or invalid height messages',async()=>{
  const host=document.createElement('div');document.body.append(host);
  const app=createApp({render:()=>h(HtmlReportFrame,{report:{entryPath:'report.html'}})});
@@ -32,6 +35,21 @@ it('shows the delivered fallback instead of a technical error when assembly fail
   expect(host.textContent).not.toContain('missing.js');
   expect(host.querySelector('iframe')).toBeNull();
  }finally{app.unmount();host.remove();}
+});
+it('shows verified original HTML as inert text even when report assembly fails',async()=>{
+ const original='<script>throw Error("report script")</script><p>Original text</p>';
+ const report={entryPath:'report.html',entryFileId:'sealed-report'};
+ loadHtmlReport.mockRejectedValueOnce(new Error('unavailable attachment'));
+ loadOriginalHtmlReport.mockResolvedValueOnce(original);
+ const host=document.createElement('div');document.body.append(host);
+ const app=createApp({render:()=>h(HtmlReportFrame,{report})});
+ try {
+  app.mount(host);await Promise.resolve();await nextTick();
+  host.querySelector('button').click();await Promise.resolve();await nextTick();
+  expect(loadOriginalHtmlReport).toHaveBeenCalledWith(report,expect.any(AbortSignal));
+  expect(host.querySelector('pre').textContent).toBe(original);
+  expect(host.querySelector('script,iframe')).toBeNull();
+ } finally { app.unmount();host.remove(); }
 });
 it('uses the system palette in an embedded sandbox without removing delivered scripts', async () => {
  loadHtmlReport.mockResolvedValueOnce('<html><body><h1>Report</h1><script>document.title="Chart";</script></body></html>');

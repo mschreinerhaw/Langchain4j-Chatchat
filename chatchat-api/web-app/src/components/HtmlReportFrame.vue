@@ -1,12 +1,19 @@
 <template>
   <section ref="viewer" class="html-report-viewer" aria-label="交互式分析报告">
-    <header v-if="document && !error" aria-label="报告操作"><button type="button" @click="fullscreen">全屏查看</button></header>
+    <header v-if="document || report.entryFileId" aria-label="报告操作">
+      <button v-if="document" type="button" @click="fullscreen">全屏查看</button>
+      <button v-if="report.entryFileId" type="button" :disabled="loadingSource" :aria-expanded="source !== null" @click="toggleSource">
+        {{ source === null ? '查看报告原文' : '收起报告原文' }}
+      </button>
+    </header>
     <p v-if="loading" role="status">正在加载分析报告…</p>
     <template v-else-if="error">
-      <p role="status">交互报告暂不可用，可查看已交付的文字和数据。</p>
+      <p role="status">部分交互或预览功能暂不可用，可查看报告原文。</p>
       <slot name="fallback" />
     </template>
-    <iframe v-else ref="frame" :srcdoc="frameDocument" :style="{height: frameHeight + 'px'}" title="交互式分析报告" sandbox="allow-scripts" referrerpolicy="no-referrer" credentialless allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'" />
+    <iframe v-if="document" ref="frame" :srcdoc="frameDocument" :style="{height: frameHeight + 'px'}" title="交互式分析报告" sandbox="allow-scripts" referrerpolicy="no-referrer" credentialless allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'" />
+    <p v-if="sourceError" role="status">{{ sourceError }}</p>
+    <pre v-if="source !== null" class="html-report-source">{{ source }}</pre>
   </section>
 </template>
 <script src="../js/components/HtmlReportFrame.js"></script>

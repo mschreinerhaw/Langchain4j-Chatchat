@@ -8,3 +8,4 @@
 .html-report-viewer:fullscreen{overflow:auto;background:#fff;padding:16px;box-sizing:border-box}
 .html-report-viewer:fullscreen header{position:sticky;top:0;background:#fff;z-index:1}
 .html-report-viewer [role=alert]{color:#b54735}
+.html-report-source{max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#f5f7fb;color:#24334b}

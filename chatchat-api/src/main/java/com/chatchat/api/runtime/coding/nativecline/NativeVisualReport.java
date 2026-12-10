@@ -4,7 +4,6 @@ import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.evidence.VisualReportArtifacts;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.runtime.coding.*;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -17,13 +16,6 @@ import org.springframework.stereotype.Component;
 public final class NativeVisualReport {
     private final UserAssetService assets;private final ObjectMapper json;
     public NativeVisualReport(UserAssetService assets,ObjectMapper json){this.assets=assets;this.json=json;}
-    public static boolean hasSupportedDelivery(JsonNode artifacts){
-        var reports=java.util.stream.StreamSupport.stream(artifacts.spliterator(),false)
-            .filter(a->"REPORT".equals(a.path("type").asText()))
-            .map(a->a.path("path").asText().toLowerCase(Locale.ROOT)).toList();
-        long html=reports.stream().filter(p->p.endsWith(".html")).count();
-        return html==1||html==0&&reports.stream().anyMatch(p->p.endsWith(".md"));
-    }
     public static String instruction(Map<String,Object> context){
         return instruction(context,false);
     }
@@ -79,15 +71,17 @@ public final class NativeVisualReport {
         var html=admitted.stream().filter(f->f.fileName().toLowerCase(Locale.ROOT).endsWith(".html")).toList();
         Map<String,Object> htmlDescriptor = null;
         String htmlTitle = null;
-        if (html.size() == 1 && html.get(0).size() <= 8L * 1024 * 1024) {
+        if (html.size() == 1) {
             var entry = html.get(0);
             try {
                 htmlDescriptor = NativeHtmlReport.descriptor(entry);
-                String content = new String(assets.readTask(scope, task, entry.id()), StandardCharsets.UTF_8);
-                var pageTitle = Pattern.compile("(?is)<title(?:\\s[^>]*)?>([^<]{1,240})</title>").matcher(content);
-                htmlTitle = pageTitle.find() ? org.springframework.web.util.HtmlUtils.htmlUnescape(pageTitle.group(1).trim()) : null;
+                if (entry.size() <= 8L * 1024 * 1024) {
+                    String content = new String(assets.readTask(scope, task, entry.id()), StandardCharsets.UTF_8);
+                    var pageTitle = Pattern.compile("(?is)<title(?:\\s[^>]*)?>([^<]{1,240})</title>").matcher(content);
+                    htmlTitle = pageTitle.find() ? org.springframework.web.util.HtmlUtils.htmlUnescape(pageTitle.group(1).trim()) : null;
+                }
             } catch (RuntimeException unavailable) {
-                htmlDescriptor = null;
+                // The original-file endpoint checks access and integrity independently of title extraction.
             }
         }
         if (markdown.isBlank() && htmlDescriptor == null) return Optional.empty();

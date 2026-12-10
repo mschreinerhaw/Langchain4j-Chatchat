@@ -8,7 +8,6 @@ import com.chatchat.api.runtime.coding.execution.CodingExecutionFeedbackService;
 import com.chatchat.api.runtime.coding.monitor.CodingMonitorProjection;
 import com.chatchat.api.runtime.coding.monitor.EvidenceAcceptanceMetrics;
 import com.chatchat.api.runtime.coding.monitor.CodingMonitorMetrics;
-import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
 import com.chatchat.api.security.ApiAuthenticationFilter;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.response.ApiResponse;
@@ -368,7 +367,7 @@ public final class LightCodingMonitorController {
                 return reply
                     .contentType(MediaType.TEXT_PLAIN).contentLength(bytes.length).body(output->output.write(bytes));
             }
-            if(download&&file.hasHtmlContent()&&!NativeCodingTasks.downloadableNativeHtml(tasks.contract(scope,taskId),file))
+            if(download&&file.hasHtmlContent()&&!file.sealedNativeArtifact())
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
             if(!download&&file.size()>2L*1024*1024)throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"Preview is bounded; download the full artifact");
             String lower=file.fileName().toLowerCase(Locale.ROOT);

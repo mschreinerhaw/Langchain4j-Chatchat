@@ -4,6 +4,14 @@ import {sha256} from '@noble/hashes/sha256';
 
 const mime=path=>({'js':'text/javascript','css':'text/css','json':'application/json','csv':'text/csv','txt':'text/plain','png':'image/png','jpg':'image/jpeg','jpeg':'image/jpeg','svg':'image/svg+xml','webp':'image/webp','gif':'image/gif','avif':'image/avif','woff':'font/woff','woff2':'font/woff2','html':'text/html'}[path.split('.').pop().toLowerCase()]||'application/octet-stream');
 const policy="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+export async function loadOriginalHtmlReport(descriptor, signal) {
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(descriptor?.entryFileId || '')) throw new Error('报告入口无效');
+  const auth = getStoredAuthSession();
+  const headers = { ...(auth?.token ? { Authorization: `Bearer ${auth.token}` } : {}), ...workspaceHeaders() };
+  const response = await fetch(`/api/v1/interactions/user-assets/${encodeURIComponent(descriptor.entryFileId)}/content`, { signal, headers });
+  if (!response.ok) throw new Error('无法读取已归档的报告原文');
+  return response.text();
+}
 export async function loadHtmlReport(descriptor,signal){
   if(!/^[A-Za-z0-9_-]{1,100}$/.test(descriptor?.entryFileId||''))throw new Error('报告入口无效');
   const auth=getStoredAuthSession();

@@ -1,10 +1,13 @@
 import {computed,inject,ref,watch,onBeforeUnmount} from 'vue';
-import {loadHtmlReport} from '../utils/htmlReport';
+import {loadHtmlReport,loadOriginalHtmlReport} from '../utils/htmlReport';
 import canvasTheme from '../../styles/components/embedded-report.css.txt?raw';
 export default {props:{report:{type:Object,required:true},embedded:Boolean},setup(props){
   const frame=ref(null),viewer=ref(null),frameHeight=ref(480);const document=ref(''),loading=ref(false),error=ref('');let controller;
+  const source=ref(null),sourceError=ref(''),loadingSource=ref(false);
+  let sourceRequest;
   const businessCanvasReport = inject('businessCanvasReport', null);
   watch(()=>props.report,async report=>{controller?.abort();const current=new AbortController();controller=current;document.value='';error.value='';loading.value=true;
+    sourceRequest?.abort();source.value=null;sourceError.value='';loadingSource.value=false;
     frameHeight.value=480;
     try{const html=await loadHtmlReport(report,current.signal);if(!current.signal.aborted)document.value=html;}
     catch(e){if(!current.signal.aborted)error.value=e.message||'报告暂时无法展示';}
@@ -24,5 +27,19 @@ export default {props:{report:{type:Object,required:true},embedded:Boolean},setu
     if(event.data?.type==='runtime-html-report-size'&&Number.isSafeInteger(event.data.height)&&event.data.height>0&&event.data.height<=200000)frameHeight.value=Math.max(240,event.data.height);
   };
   async function fullscreen(){try{await viewer.value?.requestFullscreen?.();}catch{/* The report remains available when fullscreen is declined. */}}
-  window.addEventListener('message',onMessage);onBeforeUnmount(()=>{controller?.abort();window.removeEventListener('message',onMessage);});return {document,frameDocument,loading,error,frame,viewer,frameHeight,fullscreen};
+  async function toggleSource() {
+    if (source.value !== null) { source.value=null;return; }
+    const request=new AbortController();
+    sourceRequest=request;loadingSource.value=true;sourceError.value='';
+    try {
+      const html=await loadOriginalHtmlReport(props.report,request.signal);
+      if (!request.signal.aborted) source.value=html;
+    } catch (failure) {
+      if (!request.signal.aborted) sourceError.value=failure.message;
+    } finally {
+      if (!request.signal.aborted) loadingSource.value=false;
+    }
+  }
+  window.addEventListener('message',onMessage);onBeforeUnmount(()=>{controller?.abort();sourceRequest?.abort();window.removeEventListener('message',onMessage);});
+  return {document,frameDocument,loading,error,frame,viewer,frameHeight,fullscreen,source,sourceError,loadingSource,toggleSource};
 }};

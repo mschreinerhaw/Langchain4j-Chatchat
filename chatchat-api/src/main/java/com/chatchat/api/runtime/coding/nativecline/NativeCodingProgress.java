@@ -36,6 +36,10 @@ public final class NativeCodingProgress {
             "payload",Map.of("metadata",trace(event)));
     }
     public static Map<String,Object> trace(CodingExecutionEvent event){
+        return trace(event, false);
+    }
+
+    public static Map<String,Object> trace(CodingExecutionEvent event, boolean openCodeAnalysis){
         var payload=new LinkedHashMap<String,Object>();
         for(String key:List.of("stage","normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","operationId","tool","toolCallId","requestId","model","providerModel","status","startedAt","finishedAt","durationMs","exitCode","nativeOccurredAt","argumentSha256","resultSha256","resultBytes","errorCode")){
             Object value=event.payload().get(key);
@@ -51,7 +55,18 @@ public final class NativeCodingProgress {
                 Object value=event.payload().get(key);
                 if(value instanceof Boolean||value instanceof Number||value instanceof String text&&text.length()<=128)payload.put(key,value);
             }
+        if (openCodeAnalysis && Set.of("AGENT_PUBLIC_TEXT", "AGENT_PUBLIC_TEXT_PREVIEW")
+                .contains(Objects.toString(payload.get("normalizedType"), ""))
+                && event.payload().get("workbench") instanceof Map<?, ?> workbench
+                && workbench.get("text") instanceof String text && !text.isBlank()) {
+            payload.put("publicText", com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(text));
+            if (workbench.get("textPart") instanceof String part
+                    && part.matches("ses_[A-Za-z0-9_-]{1,128}:msg_[A-Za-z0-9_-]{1,128}:[0-9]{1,16}")) {
+                payload.put("publicTextPart", part);
+            }
+        }
         var trace=new LinkedHashMap<String,Object>();
+        if (openCodeAnalysis) trace.put("openCodeAnalysis", true);
         trace.put("eventKind","CODING_TRACE");trace.put("eventId",event.eventId());trace.put("taskId",event.taskId());trace.put("runId",event.scope().runId());
         String operation=Objects.toString(payload.get("operationId"),event.operationId());
         trace.put("stepId",operation==null?event.taskId():operation);if(operation!=null)trace.put("operationId",operation);

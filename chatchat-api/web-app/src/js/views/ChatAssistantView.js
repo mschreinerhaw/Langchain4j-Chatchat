@@ -36,7 +36,7 @@ import {
 import { isTerminalAgentEvent, terminalEventFromEvents, terminalEventForSnapshot,
   isTerminalAgentTaskSnapshot } from "../utils/agentTaskTerminalEvents";
 import { reportPresentation } from '../utils/reportLayout';
-import { runtimeObservationIdentity, runtimeObservationPresentation, businessEventPresentation } from "../utils/runtimeObservationPresentation";
+import { runtimeObservationIdentity, runtimeObservationPresentation, businessEventPresentation, openCodeAnalysisReceipt } from "../utils/runtimeObservationPresentation";
 import { validateDocumentUploadSelection } from "../utils/documentUploadPolicy";
 import { exceedsChatTextLimit, chatTextFile, validateChatFiles, CHAT_FILE_ANALYSIS_OBJECTIVE } from '../utils/chatUserAssets';
 import {
@@ -927,6 +927,7 @@ function normalizeExecutionStep(step = {}, index = 0) {
   const status = String(step.status || "pending").toLowerCase();
   return {
     ...(Object.prototype.hasOwnProperty.call(step, 'businessProgress') ? { businessProgress: step.businessProgress } : {}),
+    ...(step.openCodeActivity ? {openCodeActivity: step.openCodeActivity} : {}),
     ...(step.stageReview ? { stageReview: step.stageReview } : {}),
     ...(step.modelProgress ? { modelProgress: step.modelProgress } : {}),
     id: step.id || step.eventId || `step-${index}`,
@@ -1235,6 +1236,7 @@ function agentEventToExecutionStep(event = {}) {
     const presentation = runtimeObservationPresentation(runtimePayload);
     return {
       ...base,
+      openCodeActivity: openCodeAnalysisReceipt(event),
       title: presentation?.title || (source ? "\u5de5\u5177\u8fd4\u56de\u7ed3\u679c" : "\u5206\u6790\u4e2d"),
       toolName: presentation?.toolName || source,
       detail: compactText([

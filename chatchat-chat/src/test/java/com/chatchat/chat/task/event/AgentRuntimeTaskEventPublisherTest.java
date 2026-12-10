@@ -490,6 +490,27 @@ class AgentRuntimeTaskEventPublisherTest {
         assertThat(worker.path("resultDatasetRef").asText()).isEqualTo("runtime-evidence:verified-result");
     }
 
+    @Test
+    void persistsOpenCodeAssistantTextForAnalysisReplay() throws Exception {
+        var latest = mock(AgentTaskLatestRepository.class);
+        var store = new InMemoryAgentEventStore();
+        var task = task("analysis-public-text");
+        when(latest.findById(task.getTaskId())).thenReturn(Optional.of(task));
+        var publisher = new AgentRuntimeTaskEventPublisher(latest, store, mock(AgentEventBus.class), objectMapper);
+        String text = "Public assistant update ".repeat(100);
+        var worker = Map.of("normalizedType", "AGENT_PUBLIC_TEXT_PREVIEW", "publicText", text,
+            "publicTextPart", "ses_root:msg_turn:2", "prompt", "private-prompt".repeat(12_000));
+        publisher.publish(AgentRunEvent.of(task.getTaskId(), AgentRunEventType.OBSERVATION_RECORDED,
+            "receipt", Map.of("metadata", Map.of("eventKind", "CODING_TRACE", "nodeType", "DATA_ANALYSIS",
+                "openCodeAnalysis", true, "payload", worker))));
+        var event = store.listByTask(task.getTenantId(), task.getSessionId(), task.getTaskId(), 10).get(0);
+        var metadata = objectMapper.readTree(event.getPayload()).path("payload").path("metadata");
+        assertThat(metadata.path("openCodeAnalysis").asBoolean()).isTrue();
+        assertThat(metadata.at("/workerActivity/publicText").asText()).isEqualTo(text);
+        assertThat(metadata.at("/workerActivity/publicTextPart").asText()).isEqualTo("ses_root:msg_turn:2");
+        assertThat(metadata.path("workerActivity").has("prompt")).isFalse();
+    }
+
     private AgentTaskLatestEntity task(String taskId) {
         AgentTaskLatestEntity task = new AgentTaskLatestEntity();
         task.setTaskId(taskId);

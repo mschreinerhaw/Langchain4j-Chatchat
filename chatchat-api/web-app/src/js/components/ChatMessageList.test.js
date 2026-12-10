@@ -92,6 +92,41 @@ it('renders live public summaries and native file activity without reopening tec
   }
 });
 
+it('streams OpenCode analysis receipts and replaces draft text when the final part arrives', async () => {
+  const attemptId = 'attempt-live';
+  const message = reactive({id:'native-live', role:'assistant', streaming:true, status:'running',
+    executionSnapshot:{attemptId}, steps:[]});
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(ChatMessageListVue, {messages:[message]})});
+  const receipt = (sequence, normalizedType, fields = {}, owner = attemptId) => ({
+    eventId:`native-${sequence}`, sequence, attemptId:owner, type:'RUNTIME_OBSERVATION',
+    payload:{metadata:{eventKind:'CODING_TRACE', nodeType:'DATA_ANALYSIS', openCodeAnalysis:true,
+      taskId:'analysis-task', eventId:`worker-${sequence}`, workerActivity:{normalizedType,...fields}}}
+  });
+  const append = async (...events) => {
+    message.steps = mergeExecutionSteps(message.steps, events, message.executionSnapshot);
+    await nextTick();
+  };
+  try {
+    app.mount(host);
+    await append(receipt(1,'TOOL_STARTED',{tool:'read'}), receipt(2,'TOOL_COMPLETED',{tool:'read',rowCount:3}),
+      receipt(3,'AGENT_PUBLIC_TEXT_PREVIEW',{publicTextPart:'my-part',publicText:'正在核对三条记录'}),
+      receipt(4,'AGENT_PUBLIC_TEXT',{publicText:'旧任务输出'},'another-attempt'));
+    const log = host.querySelector('.chat-analysis-live');
+    expect(log.closest('article').querySelector('h4').textContent).toBe('数据分析');
+    expect(log.textContent).toContain('正在执行工具');
+    expect(log.textContent).toContain('返回 3 行');
+    expect(log.textContent).toContain('正在核对三条记录');
+    expect(log.textContent).not.toContain('旧任务输出');
+    await append(receipt(5,'AGENT_PUBLIC_TEXT',{publicTextPart:'my-part',publicText:'已核对三条记录 <script>'}));
+    expect(log.textContent).not.toContain('正在核对三条记录');
+    expect(log.textContent).toContain('已核对三条记录 <script>');
+    expect(log.querySelector('script')).toBeNull();
+  } finally {
+    app.unmount();
+  }
+});
+
 it('keeps a live summary while phase events are collapsed and preserves the event history after failure', async () => {
   const attemptId = 'live-attempt';
   const message = reactive({id: 'live', role: 'assistant', taskId: 'task', status: 'running',

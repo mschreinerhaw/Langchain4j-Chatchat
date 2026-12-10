@@ -468,7 +468,10 @@ public final class NativeCodingTasks {
 
     private Map<String,Object> waitForDelivery(KernelDataScope scope,String task,BooleanSupplier cancelled,
             java.util.function.Consumer<Map<String,Object>> observer,boolean allowBasicReport){
-        var budget=tasks.contract(scope,task).budget();
+        var contract=tasks.contract(scope,task);
+        var budget=contract.budget();
+        boolean openCodeAnalysis=allowBasicReport
+            && CodingEngineType.fromContext(contract.runtimeContext())==CodingEngineType.OPENCODE;
         long cursor=0;
         for(;;){
             if(Thread.currentThread().isInterrupted() || cancelled.getAsBoolean())
@@ -476,7 +479,7 @@ public final class NativeCodingTasks {
             var outcome=adapter.get(scope,task);
             if(observer!=null){
                 try{for(int page=0;page<4;page++){
-                    var events=tasks.events(scope,task,cursor,128);for(var event:events){observer.accept(NativeCodingProgress.trace(event));cursor=event.sequence();}if(events.size()<128)break;
+                    var events=tasks.events(scope,task,cursor,128);for(var event:events){observer.accept(NativeCodingProgress.trace(event,openCodeAnalysis));cursor=event.sequence();}if(events.size()<128)break;
                 }}catch(CodingContractException compacted){if(compacted.error().code()!=CodingErrorCode.EVENT_CURSOR_EXPIRED)throw compacted;observer.accept(Map.of("eventKind","CODING_PROGRESS_HISTORY_COMPACTED","taskId",task,"eventCursor",outcome.lastEventSequence()));cursor=Math.max(cursor,outcome.lastEventSequence()-1);}
                 if(outcome.status().terminal()&&cursor<outcome.lastEventSequence())continue;
             }

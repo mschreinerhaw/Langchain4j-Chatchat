@@ -25,7 +25,7 @@ import { unwrapMarkdownDocument } from "../utils/markdownDocument.js";
 import { collapseRecordCoverageEvidenceHtml } from "../utils/recordCoverageEvidence.js";
 import { BUSINESS_STEPS, REVIEW_STAGES, businessEventPresentation, businessTaskProgress,
   executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards, userEventTimeline,
-  publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
+  openCodeAnalysisActivity, publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
 
 const markdown = new MarkdownIt({
   html: false,
@@ -245,14 +245,15 @@ export default {
       for (const message of this.messages) {
         if (message.role !== 'assistant' || !message.steps?.length) continue;
         const receipts = message.steps.map(step => ({step, attemptId: step.attemptId
-          || step.stageReview?.attemptId || businessEventPresentation(step)?.attemptId}));
+          || step.stageReview?.attemptId || step.openCodeActivity?.attemptId || businessEventPresentation(step)?.attemptId}));
         const latestAttemptId = receipts.findLast(receipt => receipt.attemptId)?.attemptId;
         const attemptId = message.executionSnapshot?.attemptId || message.attemptId
           || latestAttemptId;
         const events = receipts.filter(receipt => !latestAttemptId || receipt.attemptId === attemptId)
           .map(receipt => receipt.step);
         const rows = userEventTimeline(events, {includePhaseEvents: true});
-        if (!rows.length) continue;
+        const liveActivity = openCodeAnalysisActivity(events);
+        if (!rows.length && !liveActivity.length) continue;
         const progress = this.businessProgress(message);
         const terminal = message.executionTerminal || progress.terminal;
         const stages = new Map();
@@ -268,6 +269,13 @@ export default {
           if (row.startedAt && (!group.startedAt || row.startedAt < group.startedAt)) group.startedAt = row.startedAt;
           group.lastActivityAt = Math.max(group.lastActivityAt || 0, row.lastObservedAt);
           if (!group.latestActivity || activity.sequence >= group.latestActivity.sequence) group.latestActivity = activity;
+        }
+        if (liveActivity.length) {
+          const analysis = stages.get('ANALYZE') || {
+            stage: 'ANALYZE', attemptId, title: BUSINESS_STEPS[3], order: Infinity,
+            current: !terminal && progress.current === 4, rows: [], sections: []
+          };
+          stages.set('ANALYZE', {...analysis, liveActivity});
         }
         targets.set(message.id, stages);
       }

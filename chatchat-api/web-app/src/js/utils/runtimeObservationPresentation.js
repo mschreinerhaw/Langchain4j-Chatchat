@@ -434,6 +434,51 @@ const PHASE_EVENT_TITLES = {
   MODEL_RESPONSE_RECEIVED: '已收到模型响应'
 };
 
+const OPEN_CODE_ACTIVITY_LABELS = {
+  MODEL_REQUEST_STARTED: '正在请求模型',
+  MODEL_REQUEST_COMPLETED: '模型响应已返回',
+  TOOL_STARTED: '正在执行工具',
+  TOOL_COMPLETED: '工具已返回',
+  COMMAND_STARTED: '正在运行命令',
+  COMMAND_COMPLETED: '命令已结束',
+  ERROR_OCCURRED: '执行失败',
+  FILE_CHANGED: '文件已更新',
+  NODE_STRUCTURE_CHECK: '正在校验交付内容',
+  ARTIFACT_SEALED: '产物已封存',
+  ARTIFACT_UPLOADED: '产物已归档'
+};
+
+export function openCodeAnalysisReceipt(event) {
+  const metadata = eventMetadata(event);
+  if (metadata.openCodeAnalysis !== true || metadata.nodeType !== 'DATA_ANALYSIS') return null;
+  const receipt = workerReceipt(metadata);
+  const type = receipt.normalizedType;
+  const eventId = metadata.eventId || event.eventId || metadata.sequence || event.sequence || event.order;
+  const provenance = {attemptId: event.attemptId || metadata.attemptId};
+  if (typeof receipt.publicText === 'string' && ['AGENT_PUBLIC_TEXT', 'AGENT_PUBLIC_TEXT_PREVIEW'].includes(type)) {
+    return {...provenance, id: `${metadata.taskId}:text:${receipt.publicTextPart || eventId}`,
+      label: '模型输出', text: receipt.publicText, pending: type === 'AGENT_PUBLIC_TEXT_PREVIEW'};
+  }
+  const label = Object.hasOwn(OPEN_CODE_ACTIVITY_LABELS, type) ? OPEN_CODE_ACTIVITY_LABELS[type] : '';
+  if (!label) return null;
+  const tool = /^[a-z_][a-z0-9_.-]{0,100}$/i.test(receipt.tool || '') ? receipt.tool : '';
+  const details = [tool];
+  if (Number.isInteger(receipt.rowCount)) details.push(`返回 ${receipt.rowCount} 行`);
+  if (Number.isInteger(receipt.exitCode)) details.push(`退出码 ${receipt.exitCode}`);
+  if (Number.isFinite(receipt.durationMs)) details.push(`用时 ${executionDuration(receipt.durationMs)}`);
+  return {...provenance, id: `${metadata.taskId}:event:${eventId}`, label, text: details.filter(Boolean).join(' · ')};
+}
+
+export function openCodeAnalysisActivity(steps = []) {
+  const rows = new Map();
+  for (const step of [...steps].sort((a, b) => Number(a.sequence || a.order || 0) - Number(b.sequence || b.order || 0))) {
+    const row = step.openCodeActivity || openCodeAnalysisReceipt(step);
+    if (!row || row.pending && rows.has(row.id) && !rows.get(row.id).pending) continue;
+    rows.set(row.id, row);
+  }
+  return [...rows.values()];
+}
+
 /** Consecutive display aggregation only; retain every original event and operation identity. */
 export function userEventTimeline(events = [], { includePhaseEvents = false } = {}) {
   const rows=[],operations=new Map();

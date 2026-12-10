@@ -129,6 +129,16 @@ describe('model request timeout form',()=>{
     try{
       const root=app.mount(host);const view=root.$.subTree.component.proxy;
       const harness=()=>host.querySelector('select[name="codingEngine"]');
+      view.openCreate();await nextTick();
+      expect(harness().value).toBe('OPENCODE');
+      view.form.name='new-chat';
+      await view.save();
+      expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({name:'new-chat',codingEngine:'OPENCODE'});
+      view.openCreate();await nextTick();
+      view.form.name='new-cline';
+      harness().value='CLINE';harness().dispatchEvent(new Event('change'));
+      await view.save();
+      expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({name:'new-cline',codingEngine:'CLINE'});
       view.openEdit({name:'legacy',type:'chat',codingEngine:null});await nextTick();
       expect(harness().labels[0].textContent).toContain('Agent Harness');
       expect([...harness().options].map(option=>[option.value,option.textContent])).toEqual([['CLINE','Cline'],['OPENCODE','OpenCode']]);

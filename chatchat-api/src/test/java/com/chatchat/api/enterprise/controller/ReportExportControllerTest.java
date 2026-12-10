@@ -1,5 +1,6 @@
 package com.chatchat.api.enterprise.controller;
 
+import com.chatchat.api.enterprise.OpenPageService;
 import com.chatchat.api.security.ApiAuthenticationFilter;
 import com.chatchat.api.workspace.WorkspaceService;
 import com.chatchat.enterprise.entity.audit.SysAuditLog;
@@ -28,6 +29,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -41,6 +43,7 @@ class ReportExportControllerTest {
     private final ReportExportSource sources = mock(ReportExportSource.class);
     private final ReportPrintClient printer = mock(ReportPrintClient.class);
     private final EnterpriseAdminService identities = mock(EnterpriseAdminService.class);
+    private final OpenPageService openPages = mock(OpenPageService.class);
     private ReportExportController controller;
 
     @BeforeEach
@@ -49,7 +52,7 @@ class ReportExportControllerTest {
         jdbc.execute("create table sys_tenant(id varchar(64) primary key)");
         jdbc.update("insert into sys_tenant values ('tenant-a'), ('tenant-b')");
         controller = new ReportExportController(mock(WorkspaceService.class), roles, audits, jdbc, new ObjectMapper(),
-            sources, printer, identities);
+            sources, printer, identities, openPages);
         controller.initialize();
         var role = new SysRole();
         role.setId("reader");
@@ -122,6 +125,29 @@ class ReportExportControllerTest {
         assertThat(detail.path("requestId").asText()).isEqualTo(response.getHeaders().getFirst("X-Report-Export-Request-Id"));
         assertThat(detail.path("transferStatus").asText()).isEqualTo("UNCONFIRMED");
         assertThat(detail.path("sha256").asText()).isEqualTo(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+    }
+
+    @Test
+    void portalExportRechecksTheSameApplicationSessionAfterRendering() throws IOException {
+        var request = request("tenant-a", false, "reader");
+        var owner = "open-04301393-c556-41d3-9378-811c866e847b";
+        var user = new UserView(owner, "tenant-a", null, null, null, "portal", null, null, null, "enabled",
+            null, List.of("reader"), List.of(), null, null, false);
+        var access = new OpenPageService.Access("portal", null, user, null);
+        request.setAttribute(ApiAuthenticationFilter.CURRENT_USER_VIEW, user);
+        request.setAttribute(OpenPageService.REQUEST_SCOPE, access);
+        controller.save(request("tenant-a", true), new ReportExportController.Policy(false, "", Set.of("reader"), 0));
+        var reference = new ReportExportSource.Reference("report", null, null);
+        var source = new ReportExportSource.Document("index.html", List.of());
+        when(sources.load(request, reference)).thenReturn(source);
+        when(printer.print(source)).thenReturn(pages());
+        when(openPages.runtimeAccess("tenant-a", owner)).thenReturn(Optional.of(access), Optional.empty());
+
+        assertThat(controller.pdf(request, reference).getStatusCode().value()).isEqualTo(200);
+        assertThatThrownBy(() -> controller.pdf(request, reference))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                error -> assertThat(error.getStatusCode().value()).isEqualTo(403));
+        verifyNoInteractions(identities);
     }
 
     @Test

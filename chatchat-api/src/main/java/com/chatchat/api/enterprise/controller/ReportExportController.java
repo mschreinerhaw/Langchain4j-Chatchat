@@ -1,5 +1,6 @@
 package com.chatchat.api.enterprise.controller;
 
+import com.chatchat.api.enterprise.OpenPageService;
 import com.chatchat.api.security.ApiAuthenticationFilter;
 import com.chatchat.api.workspace.WorkspaceService;
 import com.chatchat.common.response.ApiResponse;
@@ -43,6 +44,7 @@ public class ReportExportController {
     private final ReportExportSource sources;
     private final ReportPrintClient printer;
     private final EnterpriseAdminService identities;
+    private final OpenPageService openPages;
     private final Semaphore renderSlots = new Semaphore(2, true);
 
     public record Policy(boolean watermarkEnabled, String watermark, Set<String> roleIds, long version) {}
@@ -155,8 +157,7 @@ public class ReportExportController {
             auditPdf(request, user, requestId, resource, policy, "denied", "POLICY_CHANGED", null, 0);
             throw new ResponseStatusException(HttpStatus.CONFLICT, "导出规则已更新，请重试");
         }
-        if (!identities.isActiveIdentity(user.tenantId(), user.id())
-                || !allowed(identities.getUserView(user.id()), updated)) {
+        if (!stillAllowed(request, user, updated)) {
             auditPdf(request, user, requestId, resource, policy, "denied", "IDENTITY_CHANGED", null, 0);
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "报告导出授权已失效");
         }
@@ -204,6 +205,17 @@ public class ReportExportController {
         return roles.findByTenantIdOrderByRoleNameAsc(user.tenantId()).stream()
             .anyMatch(role -> role.activeAt(now) && policy.roleIds().contains(role.getId())
                 && user.roleIds().contains(role.getId()));
+    }
+
+    private boolean stillAllowed(HttpServletRequest request, UserView user, Policy policy) {
+        if (request.getAttribute(OpenPageService.REQUEST_SCOPE) instanceof OpenPageService.Access original) {
+            return openPages.runtimeAccess(user.tenantId(), user.id())
+                .filter(current -> current.code().equals(original.code()))
+                .map(current -> allowed(current.user(), policy))
+                .orElse(false);
+        }
+        return identities.isActiveIdentity(user.tenantId(), user.id())
+            && allowed(identities.getUserView(user.id()), policy);
     }
 
     private void auditPdf(HttpServletRequest request, UserView user, String requestId, String reference, Policy policy,

@@ -15,7 +15,8 @@ import {
 } from "../utils/webReferences.js";
 import { selectCompleteMessageContent } from "../utils/messageContentSelection.js";
 import { answerPdfFileName, exportRenderedAnswerToPdf } from "../utils/answerPdfExport.js";
-import { apiRequest } from "../../services/api.js";
+import { apiRequest, getStoredAuthSession } from "../../services/api.js";
+import { requestedOpenPage } from "../../services/portalLogin.js";
 import AssetDataPreview from "../../components/AssetDataPreview.vue";
 import { enhanceResultTables as enhanceSharedResultTables } from "../utils/resultTableEnhancer.js";
 import { stripInternalDocumentRefs as stripInternalDisplayMetadata } from "../utils/internalDocumentRefs.js";
@@ -223,6 +224,7 @@ export default {
   },
   computed: {
     displayUserId() {
+      if (requestedOpenPage()) return getStoredAuthSession()?.user?.displayName || "门户用户";
       return this.userId || "default-user";
     },
     userAvatarLabel() {

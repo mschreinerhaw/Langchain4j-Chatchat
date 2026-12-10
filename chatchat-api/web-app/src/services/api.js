@@ -957,6 +957,7 @@ export function fetchWorkbenchShortcuts(filters = {}) {
 }
 
 export function recordUserActivity(payload) {
+  if (iframeSession?.code) return Promise.resolve();
   return apiRequest("/data/workbench/activities", {
     method: "POST",
     body: JSON.stringify(payload)

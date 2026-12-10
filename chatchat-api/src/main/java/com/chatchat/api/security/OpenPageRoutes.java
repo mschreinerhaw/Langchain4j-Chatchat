@@ -20,7 +20,7 @@ final class OpenPageRoutes {
                 || path.equals("/api/v1/interactions/modes")
                 || path.matches("/api/v1/agent/tasks/" + ID + "(/(result|events|events/stream|plan|plan-dag|plan/versions))?")
                 || path.equals("/api/v1/interactions/user-assets")
-                || path.matches("/api/v1/interactions/user-assets/(space|" + ID + "(/(rows|content|report-bundle))?)")
+                || path.matches("/api/v1/interactions/user-assets/(space|" + ID + "(/(rows|content|report-bundle|markdown-zip))?)")
                 || path.matches("/api/v1/ui-artifacts/" + ID + "(/resources/" + ID + ")?")
                 || path.equals("/api/v1/report-exports/capability")
                 || path.matches("/api/v1/workspaces/context/(CONVERSATION|TASK|UI_ARTIFACT)/" + ID);

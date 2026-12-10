@@ -10,6 +10,7 @@ import com.chatchat.chat.task.core.AgentTaskLatestEntity;
 import com.chatchat.chat.task.core.AgentTaskLatestRepository;
 import com.chatchat.chat.task.event.AgentEvent;
 import com.chatchat.chat.task.event.AgentEventStore;
+import com.chatchat.chat.uiartifact.UiArtifactService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -38,7 +39,8 @@ class ReportExportSourceTest {
         var tasks = mock(AgentTaskLatestRepository.class);
         var events = mock(AgentEventStore.class);
         var json = new ObjectMapper();
-        var sources = new ReportExportSource(provider, access, conversations, tasks, events, json);
+        var uiArtifacts = mock(UiArtifactService.class);
+        var sources = new ReportExportSource(provider, access, conversations, tasks, events, uiArtifacts, json);
         var answer = new Conversation.Message();
         answer.setId("answer-1");
         answer.setRole("assistant");
@@ -108,6 +110,15 @@ class ReportExportSourceTest {
         when(events.findFirstByTaskAndType("tenant-a", "conversation", "task", "RESULT")).thenReturn(Optional.of(
             AgentEvent.builder().type("RESULT").attemptId("attempt").payload(reportPayload).build()));
         assertThat(sources.load(request("tenant-a", "owner"), reference)).isEqualTo(report);
+        var artifactId = "ui_" + "a".repeat(32);
+        when(events.findLatestByTask("tenant-a", "conversation", "task")).thenReturn(Optional.of(
+            AgentEvent.builder().type("COMPLETE").attemptId("attempt").payload("""
+                {"uiArtifact":{"artifactId":"%s"}}
+                """.formatted(artifactId)).build()));
+        when(uiArtifacts.resource("tenant-a", artifactId, "visual-report")).thenReturn(Optional.of(
+            java.util.Map.of("markdownReport", java.util.Map.of("entryFileId", entryId))));
+        assertThat(sources.load(request("tenant-a", "owner"), reference)).isEqualTo(report);
+        verify(uiArtifacts).resource("tenant-a", artifactId, "visual-report");
     }
 
     private static MockHttpServletRequest request(String tenant, String owner) {

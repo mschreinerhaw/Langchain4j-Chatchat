@@ -9,6 +9,7 @@ import com.chatchat.chat.task.core.AgentExecutionState;
 import com.chatchat.chat.task.core.AgentTaskLatestRepository;
 import com.chatchat.chat.task.event.AgentEvent;
 import com.chatchat.chat.task.event.AgentEventStore;
+import com.chatchat.chat.uiartifact.UiArtifactService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
@@ -57,18 +58,20 @@ class ReportExportSource {
     private final ConversationService conversations;
     private final AgentTaskLatestRepository tasks;
     private final AgentEventStore events;
+    private final UiArtifactService uiArtifacts;
     private final ObjectMapper json;
     private final Parser markdownParser = Parser.builder().extensions(List.of(TablesExtension.create())).build();
     private final HtmlRenderer markdownRenderer = HtmlRenderer.builder()
         .extensions(List.of(TablesExtension.create())).escapeHtml(true).sanitizeUrls(true).build();
 
     ReportExportSource(ObjectProvider<UserAssetService> assets, ObjectAccessService access, ConversationService conversations,
-                       AgentTaskLatestRepository tasks, AgentEventStore events, ObjectMapper json) {
+                       AgentTaskLatestRepository tasks, AgentEventStore events, UiArtifactService uiArtifacts, ObjectMapper json) {
         this.assets = assets;
         this.access = access;
         this.conversations = conversations;
         this.tasks = tasks;
         this.events = events;
+        this.uiArtifacts = uiArtifacts;
         this.json = json;
     }
 
@@ -96,11 +99,11 @@ class ReportExportSource {
             .filter(event -> matchesAttempt(event, task.getExecutionAttemptId()));
         var answerEvent = events.findFirstByTaskAndType(tenant, task.getSessionId(), task.getTaskId(), "ANSWER")
             .filter(event -> matchesAttempt(event, task.getExecutionAttemptId()));
-        String archive = latest.map(this::markdownArchive).filter(id -> !id.isBlank())
-            .or(() -> answerEvent.map(this::markdownArchive).filter(id -> !id.isBlank()))
+        String archive = latest.map(event -> markdownArchive(tenant, event)).filter(id -> !id.isBlank())
+            .or(() -> answerEvent.map(event -> markdownArchive(tenant, event)).filter(id -> !id.isBlank()))
             .orElseGet(() -> events.findFirstByTaskAndType(tenant, task.getSessionId(), task.getTaskId(), "RESULT")
                 .filter(event -> matchesAttempt(event, task.getExecutionAttemptId()))
-                .map(this::markdownArchive).orElse(""));
+                .map(event -> markdownArchive(tenant, event)).orElse(""));
         if (!archive.isBlank()) {
             var service = assets.getIfAvailable();
             if (service == null) throw missing();
@@ -130,13 +133,20 @@ class ReportExportSource {
         return new Document("report.html", List.copyOf(resources));
     }
 
-    private String markdownArchive(AgentEvent event) {
+    private String markdownArchive(String tenant, AgentEvent event) {
         if (event.getPayload() == null || !List.of("COMPLETE", "ANSWER", "RESULT").contains(event.getType())) return "";
         try {
             var payload = json.readTree(event.getPayload());
             for (String pointer : List.of("/uiResponse/visualReport", "/executionResult/uiResponse/visualReport", "/visualReport")) {
                 String id = payload.at(pointer + "/markdownReport/entryFileId").asText("");
                 if (id.matches("[a-f0-9]{64}")) return id;
+            }
+            String artifact = payload.at("/uiArtifact/artifactId").asText(
+                payload.at("/uiResponse/uiArtifact/artifactId").asText(""));
+            if (artifact.matches("ui_[a-f0-9]{32}")) {
+                return uiArtifacts.resource(tenant, artifact, "visual-report")
+                    .map(report -> json.valueToTree(report).at("/markdownReport/entryFileId").asText(""))
+                    .filter(id -> id.matches("[a-f0-9]{64}")).orElse("");
             }
             return "";
         } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {

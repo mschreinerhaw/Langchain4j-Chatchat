@@ -143,8 +143,11 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
   if(inventory.primary.length<rule.minCount||inventory.primary.length>rule.maxCount)
    throw Error(rule.minCount===1&&rule.maxCount===1?'Deliver exactly one '+rule.type+' file in '+path+'/'
     :'Deliver '+rule.minCount+' to '+rule.maxCount+' '+rule.type+' files in '+path+'/');
-  if(inventory.companions.length && rule.formats.includes("html") && !inventory.primary.some(a=>/\.html$/i.test(a.path)))
-   throw Error('Report companion files require an HTML report');
+  if(inventory.companions.length && !inventory.primary.some(a=>/\.html$/i.test(a.path))){
+   const markdownWithPng=inventory.primary.some(a=>/\.md$/i.test(a.path))
+    &&inventory.companions.every(a=>a.type==='CHART'&&/\.png$/i.test(a.path));
+   if(!markdownWithPng)throw Error('Markdown reports support PNG chart companions only');
+  }
   files.push(...inventory.primary,...inventory.companions);
  }
  return files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);

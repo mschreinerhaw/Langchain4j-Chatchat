@@ -21,7 +21,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class NativeMarkdownReportTest {
-    @Test void signedRulesAllowOptionalPngsOnlyWithTheSelectedEntryFormat() {
+    @Test void signedRulesAcceptBothReportFormatsWithTheirPngCompanions() {
         var mapper = new ObjectMapper();
         var markdown = mapper.valueToTree(NativeDeliveryPolicy.freeze(List.of("REPORT"), Map.of("reportMode","visual")));
         var html = mapper.valueToTree(NativeDeliveryPolicy.freeze(List.of("REPORT"), Map.of("reportMode","visual",
@@ -30,9 +30,11 @@ class NativeMarkdownReportTest {
         var image = Map.of("path","output/report/charts/trend.png","type","CHART");
         assertThat(NativeDeliveryPolicy.accepts(markdown,mapper.valueToTree(List.of(report)))).isTrue();
         assertThat(NativeDeliveryPolicy.accepts(markdown,mapper.valueToTree(List.of(report,image)))).isTrue();
-        assertThat(NativeDeliveryPolicy.accepts(html,mapper.valueToTree(List.of(report,image)))).isFalse();
-        assertThat(NativeDeliveryPolicy.accepts(html,mapper.valueToTree(List.of(
-            Map.of("path","output/report/report.html","type","REPORT"),image)))).isTrue();
+        assertThat(NativeDeliveryPolicy.accepts(html,mapper.valueToTree(List.of(report,image)))).isTrue();
+        var htmlReport = Map.of("path","output/report/report.html","type","REPORT");
+        assertThat(NativeDeliveryPolicy.accepts(markdown,mapper.valueToTree(List.of(htmlReport,image)))).isTrue();
+        assertThat(NativeDeliveryPolicy.accepts(html,mapper.valueToTree(List.of(htmlReport,image)))).isTrue();
+        assertThat(NativeDeliveryPolicy.accepts(markdown,mapper.valueToTree(List.of(report,htmlReport)))).isFalse();
     }
 
     @Test void discoversRealMarkdownImageReferencesAndRejectsEscapingPaths() {

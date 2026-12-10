@@ -167,12 +167,20 @@ test('repeated unchanged errors terminate, and a substituted artifact cannot sea
  assert.equal(matchesNodeValidation({valid:true},contract,manifest),false);
 });
 
-test('analysis validation verifies JSON and local report references in the delivery inventory',async()=>{
+test('report attachment findings are advisory while invalid structured results still fail',async()=>{
  const report='output/report/report.html',result='output/result/result.json',chart='output/report/chart.png';
  const artifacts=[{path:report,type:'REPORT'},{path:result,type:'RESULT'}];
  const options={python,artifacts,documents:{[report]:Buffer.from('<img src="chart.png">').toString('base64'),[result]:encode({rows:1})}};
- const invalid=await validateSnapshot('data-analysis.v1',Buffer.alloc(0),options);
- assert.equal(invalid.errors[0].code,'REPORT_ATTACHMENT_MISSING');
+ const diagnostic=await validateSnapshot('data-analysis.v1',Buffer.alloc(0),options);
+ assert.equal(diagnostic.valid,true);
+ assert.deepEqual(diagnostic.errors,[]);
+ assert.equal(diagnostic.warnings[0].code,'REPORT_ATTACHMENT_MISSING');
  const valid=await validateSnapshot('data-analysis.v1',Buffer.alloc(0),{...options,artifacts:[...artifacts,{path:chart,type:'CHART'}]});
  assert.equal(valid.valid,true);
+ assert.deepEqual(valid.warnings,[]);
+ const invalid=await validateSnapshot('data-analysis.v1',Buffer.alloc(0),{
+  ...options,documents:{...options.documents,[result]:Buffer.from('not JSON').toString('base64')},
+ });
+ assert.equal(invalid.valid,false);
+ assert.equal(invalid.errors[0].code,'INVALID_JSON');
 });

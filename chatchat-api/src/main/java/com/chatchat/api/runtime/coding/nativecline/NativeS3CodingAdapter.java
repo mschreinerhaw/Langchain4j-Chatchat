@@ -1556,12 +1556,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var frozen=inputs.requireAuthorized(r.c);var types=new HashSet<String>();preview.path("artifacts").forEach(a->types.add(a.path("type").asText()));
         if(!types.containsAll((List<?>)frozen.get("artifactTypes")))return "Missing declared artifact types: "+frozen.get("artifactTypes");
         if(r.c.objective().deliverables().contains("REPORT")&&com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())){
-            var problem=validateVisualReport(r,preview);
-            if(problem!=null)return problem;
+            if(!NativeVisualReport.hasSupportedDelivery(preview.path("artifacts")))
+                return "Deliver a supported report entry.";
+            recordReportFormat(r,preview.path("artifacts"));
         }
         if (types.contains("REPORT") && CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext())) {
-            String rejection = validateReportEvidence(r, preview);
-            if (rejection != null) return rejection;
+            String finding = validateReportEvidence(r, preview);
+            if (finding != null) {
+                log.info("Native report evidence needs review taskId={}", r.c.taskId());
+                save(r,"native-s3:report-evidence-review",Map.of("status","NEEDS_REVIEW","message",finding));
+            }
         }
         var schema=(Map<String,Object>)frozen.getOrDefault("resultSchema",Map.of());if(!types.contains("RESULT")||schema.isEmpty())return null;
         var b=state(r,BINDING);
@@ -1610,52 +1614,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         return null;
     }
 
-    private String validateVisualReport(Run r,JsonNode preview){
-        var artifacts=preview.path("artifacts");
-        var presentation=r.c.runtimeContext().get("reportPresentation");
-        // Older running contracts keep their original accepted formats.
-        if(!(presentation instanceof Map<?,?> options)||!options.containsKey("chartOutputMode"))
-            return NativeVisualReport.hasSupportedDelivery(artifacts)?null:"Deliver the REPORT declared by the frozen task.";
-        var mode=com.chatchat.common.runtime.coding.ReportPresentation.outputMode(r.c.runtimeContext());
-        String extension=mode==com.chatchat.common.runtime.coding.ReportPresentation.OutputMode.MARKDOWN_PNG?".md":".html";
-        var reports=new ArrayList<JsonNode>();
-        artifacts.forEach(file->{if("REPORT".equals(file.path("type").asText()))reports.add(file);});
-        if(reports.size()!=1||!reports.get(0).path("path").asText().toLowerCase(Locale.ROOT).endsWith(extension))
-            return "Deliver exactly one "+extension+" REPORT for the selected report output mode.";
-        boolean markdown=mode==com.chatchat.common.runtime.coding.ReportPresentation.OutputMode.MARKDOWN_PNG;
-        if(mode==com.chatchat.common.runtime.coding.ReportPresentation.OutputMode.HTML_JS)return null;
-        var entry=reports.get(0);
-        String path=entry.path("path").asText();
-        if(markdown && entry.path("size").asLong()>NativeMarkdownReport.MAX_REPORT_BYTES)
-            return "Markdown REPORT exceeds the preview limit.";
-        var binding=state(r,BINDING);
-        String grant=binding.path("grant").asText(), session=binding.path("sessionId").asText();
-        var node=client(r);
-        try {
-            var charts=new LinkedHashMap<String,JsonNode>();
-            for(var artifact:artifacts)if("CHART".equals(artifact.path("type").asText()))
-                charts.put(artifact.path("path").asText(),artifact);
-            if(markdown){
-                var bytes=node.previewContent(grant,session,preview,path);
-                for(String reference:NativeMarkdownReport.references(bytes)){
-                    String target=NativeMarkdownReport.resolveImage(path,reference);
-                    if(!charts.containsKey(target))
-                        return "Include the referenced PNG as CHART in the report delivery, or remove an unavailable optional figure: "+reference;
-                }
-            }
-            if(charts.size()>64)return "The static report exceeds the 64-image limit.";
-            for(var chart:charts.entrySet()){
-                if(!chart.getKey().toLowerCase(Locale.ROOT).endsWith(".png")
-                        ||chart.getValue().path("size").asLong()>NativeMarkdownReport.MAX_IMAGE_BYTES)
-                    return "Deliver a bounded PNG for this chart: "+chart.getKey();
-                maintainLease(r);
-                NativeMarkdownReport.validateImage(node.previewContent(grant,session,preview,chart.getKey()));
-            }
-            save(r,"native-s3:report-validation",Map.of("pngCount",charts.size(),"status","PASSED"));
-        }catch(IllegalArgumentException rejected){
-            return rejected.getMessage();
+    private void recordReportFormat(Run run,JsonNode artifacts){
+        var mode=com.chatchat.common.runtime.coding.ReportPresentation.outputMode(run.c.runtimeContext());
+        boolean expectedMarkdown=mode==com.chatchat.common.runtime.coding.ReportPresentation.OutputMode.MARKDOWN_PNG;
+        for(var artifact:artifacts){
+            if(!"REPORT".equals(artifact.path("type").asText()))continue;
+            boolean markdown=artifact.path("path").asText().toLowerCase(Locale.ROOT).endsWith(".md");
+            if(markdown!=expectedMarkdown)
+                log.info("Native report format differs from preference taskId={} preference={} actual={}",
+                    run.c.taskId(),mode,markdown?"MARKDOWN":"HTML");
         }
-        return null;
     }
 
     @org.springframework.beans.factory.annotation.Autowired

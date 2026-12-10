@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,symlink,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {buildDeliveryManifest,discoverContractDelivery} from '../src/delivery-manifest.mjs';
+import {buildDeliveryManifest,discoverContractDelivery,selectContractPaths} from '../src/delivery-manifest.mjs';
 const binding={taskId:'task-1',runId:'run-2',tenantId:'tenant-3',inputSnapshotVersion:'snapshot-4',deliveryVersion:'delivery-5'};
 const session={id:'session',epoch:'epoch',status:'turn_completed',journal:{events:[{eventId:'1',epoch:'epoch',eventType:'tool.completed'},{eventId:'2',epoch:'epoch',eventType:'turn.completed'}]}};
 test('dynamic business project paths and native receipts; no fixed analysis.py',async()=>{
@@ -25,9 +25,9 @@ test('reject symlink artifacts even when the linked file exists',async t=>{
  }finally{await rm(root,{recursive:true,force:true});}
 });
 
-test('signed Markdown report discovers optional PNG companions without requiring HTML', async () => {
+test('signed visual report discovers either entry format and preserves the delivered bytes', async () => {
  const root = await mkdtemp(join(tmpdir(),'markdown-delivery-'));
- const rule = {directory:'output/report',type:'REPORT',formats:['md'],minCount:1,maxCount:1,
+ const rule = {directory:'output/report',type:'REPORT',formats:['md','html'],minCount:1,maxCount:1,
   htmlCompanions:{CHART:['png']}};
  try {
   await mkdir(join(root,'output/report/charts'),{recursive:true});
@@ -37,6 +37,14 @@ test('signed Markdown report discovers optional PNG companions without requiring
   assert.deepEqual(await discoverContractDelivery(root,[rule]),[
    {path:'output/report/charts/trend.png',type:'CHART'}, {path:'output/report/report.md',type:'REPORT'},
   ]);
+  await rm(join(root,'output/report/report.md'));
+  await writeFile(join(root,'output/report/answer.html'),'<h1>Report</h1>');
+  const selection=await selectContractPaths(root,[rule],['output/report/answer.html','output/report/charts/trend.png']);
+  const files=await discoverContractDelivery(root,[rule],selection);
+  const receipt=await buildDeliveryManifest({workspace:root,binding,session,files});
+  assert.equal(receipt.artifacts.find(file=>file.type==='REPORT').path,'output/report/answer.html');
+  assert.equal(receipt.artifacts.find(file=>file.type==='REPORT').size,15);
+  assert.equal(receipt.artifacts.find(file=>file.type==='CHART').sha256.length,64);
   await writeFile(join(root,'output/report/script.js'),'unexpected');
   await assert.rejects(discoverContractDelivery(root,[rule]),/Unsupported file format/);
  } finally { await rm(root,{recursive:true,force:true}); }

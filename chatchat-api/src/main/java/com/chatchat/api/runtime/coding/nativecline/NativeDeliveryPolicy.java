@@ -22,8 +22,7 @@ final class NativeDeliveryPolicy {
         for(String type:types){
             boolean visualReport=visual&&"REPORT".equals(type);
             List<String> formats=switch(type){
-                case "REPORT" -> visualReport && mode!=ReportPresentation.OutputMode.MARKDOWN_PNG
-                    ? List.of("html") : List.of("md");
+                case "REPORT" -> visualReport ? List.of("md","html") : List.of("md");
                 case "RESULT" -> List.of("json");
                 case "CHART" -> List.of("png","svg","json");
                 case "SOURCE" -> List.of("py","sql","js","ts","java","r","sh");
@@ -47,7 +46,7 @@ final class NativeDeliveryPolicy {
         for(var rule:rules){
             String directory=rule.path("directory").asText()+"/";
             int primary=0;
-            boolean entrySupportsCompanions=false,companion=false;
+            boolean htmlEntry=false,markdownEntry=false,companion=false,nonPngCompanion=false;
             for(var artifact:artifacts){
                 String path=artifact.path("path").asText();
                 if(!path.startsWith(directory))continue;
@@ -55,19 +54,18 @@ final class NativeDeliveryPolicy {
                 String extension=path.substring(path.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
                 if(type.equals(rule.path("type").asText())&&contains(rule.path("formats"),extension)){
                     primary++;
-                    entrySupportsCompanions|="html".equals(extension) || markdownOnly(rule.path("formats"));
+                    htmlEntry|="html".equals(extension);
+                    markdownEntry|="md".equals(extension);
                 }else if(contains(rule.path("htmlCompanions").path(type),extension)){
                     companion=true;
+                    nonPngCompanion|=!"CHART".equals(type)||!"png".equals(extension);
                 }else return false;
                 if(!claimed.add(path))return false;
             }
-            if(primary<rule.path("minCount").asInt()||primary>rule.path("maxCount").asInt()||companion&&!entrySupportsCompanions)return false;
+            if(primary<rule.path("minCount").asInt()||primary>rule.path("maxCount").asInt()
+                    ||companion&&!htmlEntry&&(!markdownEntry||nonPngCompanion))return false;
         }
         return claimed.size()==artifacts.size();
-    }
-
-    private static boolean markdownOnly(JsonNode formats) {
-        return formats.size()==1 && "md".equals(formats.path(0).asText());
     }
 
     private static boolean contains(JsonNode values,String value) {

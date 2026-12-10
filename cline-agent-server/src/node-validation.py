@@ -126,11 +126,13 @@ class ReportReferences(HTMLParser):
 
 def validate_analysis(request):
     errors = []
+    warnings = request.setdefault("_warnings", [])
     paths = {row["path"] for row in request["artifacts"]}
     documents = request["documents"]
 
     def issue(code, path, message, hint):
-        errors.append(dict(code=code, path=path, message=message, repairHint=hint))
+        findings = warnings if code.startswith("REPORT_") else errors
+        findings.append(dict(code=code, path=path, message=message, repairHint=hint))
 
     schema = {}
     for path, raw in request.get("inputs", {}).items():
@@ -346,7 +348,7 @@ def main():
     errors = validate(request)
     receipt = {"valid": not errors, "nodeType": nodes[request["contractVersion"]],
                "contractVersion": request["contractVersion"], "validatorVersion": "1.0.0",
-               "errors": errors, "warnings": []}
+               "errors": errors, "warnings": request.get("_warnings", [])[:32]}
     if not errors and "_normalizedInterpretation" in request:
         receipt["normalizedInterpretation"] = request["_normalizedInterpretation"]
     if not errors and request["contractVersion"] == "parameter-binding.v1":

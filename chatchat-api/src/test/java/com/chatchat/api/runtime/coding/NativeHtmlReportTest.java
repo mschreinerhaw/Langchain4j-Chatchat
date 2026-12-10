@@ -23,7 +23,8 @@ class NativeHtmlReportTest {
         var assets=mock(UserAssetService.class);when(assets.readTask(any(),eq("task"),eq("html"))).thenReturn("<title>Actual &amp; Dynamic Title</title>".getBytes(java.nio.charset.StandardCharsets.UTF_8));var report=new NativeVisualReport(assets,new ObjectMapper()).project(new KernelDataScope("t","u",null,null,"run",null,Map.of()),"task",Map.of("reportMode","visual"),List.of(),List.of(file("html","ARTIFACT","run","output/site/report.html"))).orElseThrow();
         assertThat(report).containsKey("htmlReport").containsEntry("markdown","").containsEntry("businessValidationPassed",false);
         assertThat((List<?>)report.get("charts")).isEmpty();assertThat(report).containsEntry("title","Actual & Dynamic Title");
-        assertThat(NativeVisualReport.instruction(Map.of("reportMode","visual"))).contains("exactly one","HTML","no CDN","Local fetch");
+        assertThat(NativeVisualReport.instruction(Map.of("reportMode","visual",
+            "reportPresentation",Map.of("chartOutputMode","HTML_JS")))).contains("exactly one","HTML","no CDN","Local fetch");
     }
     @Test void textOrHtmlCanBeDeliveredWithoutAnyCharts(){
         var json=new ObjectMapper();

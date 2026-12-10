@@ -546,14 +546,22 @@ class NativeS3CodingAdapterTest {
         assertThat(manifest).isNull();
         assertThat(result.executionControl().executorStopped()).isTrue();
     }
-    @Test void nativeAnalysisCannotPublishAReportWithAnUnknownSnapshot()throws Exception{
-        outputPath="output/report/check.md";
+    @Test void nativeAnalysisArchivesAlternateReportBytesAndRecordsAnUnverifiedCitation()throws Exception{
+        String task="native-analysis-unknown-reference";
+        outputPath="output/report/check.html";
         outputType="REPORT";
-        output=("See dataset://"+"f".repeat(64)+"#snapshot").getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        var result=runDelivery("native-analysis-unknown-reference",Map.of(),List.of("REPORT"),analysisReportRules());
-        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
-        assertThat(result.reasonCode()).isEqualTo(CodingErrorCode.OUTPUT_CONTRACT_VIOLATION);
-        assertThat(result.resultDatasetRef()).isNull();
+        output=("<p>See dataset://"+"f".repeat(64)+"#snapshot</p>").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var context=new LinkedHashMap<>(analysisReportRules());
+        context.put("reportMode","visual");
+        context.put("reportPresentation",Map.of("chartOutputMode","MARKDOWN_PNG"));
+        context.put(CodingRuntimeContext.DELIVERY_RULES,List.of(Map.of("directory","output/report","type","REPORT",
+            "formats",List.of("md","html"),"minCount",1,"maxCount",1,"htmlCompanions",Map.of("CHART",List.of("png")))));
+        var result=runDelivery(task,Map.of(),List.of("REPORT"),context);
+        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(result.resultDatasetRef()).isNotBlank();
+        assertThat(manifest.path("artifacts").get(0).path("sha256").asText()).isEqualTo(UserAssetService.hash(output));
+        assertThat(authorized(()->tasks.privateState(fixture.scope,task,"native-s3:report-evidence-review"))
+            .path("message").asText()).isEqualTo("REPORT_EVIDENCE_LOCATION_NOT_AUTHORIZED");
         assertThat(messageCalls).hasValue(1);
     }
     private Map<String,Object> analysisReportRules(){

@@ -178,13 +178,20 @@ public class ExplorationAgentBridge {
             if(root!=null) {
                 var original=root.path("metadata");
                 copyProgressFields(meta,original,List.of("eventKind","eventState","stage","codingEventType","taskId","operationId",
-                    "attemptId","observedAt","occurredAt","reasonCode","publicReason","errorMessage","executorStopped","executorConfirmed"));
+                    "attemptId","observedAt","occurredAt","reasonCode","publicReason","errorMessage","executorStopped","executorConfirmed",
+                    "openCode","openCodeAnalysis","nodeType","reviewStage"));
                 var worker=original.path("workerActivity").isObject()?original.path("workerActivity"):original.path("payload");
                 var activity=json.createObjectNode();
                 copyProgressFields(activity,original.path("payload"),List.of("normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","requestId","model","providerModel","nativeOccurredAt","tool","status","exitCode","toolCallId","operationId","startedAt","finishedAt","durationMs","toolDurationMs","planText","executionOrigin","admissionPending"));
                 copyProgressFields(activity,worker,List.of("normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","requestId","model","providerModel","nativeOccurredAt","type","tool","toolCallId","operationId","modelCall","scriptVersion","status",
                     "timestamp","startedAt","finishedAt","durationMs","toolDurationMs","planText","executionOrigin","reason","admissionPending",
-                    "executorStopped","exitCode","resultAvailable","resultDatasetRef","validationRecordRef","evidenceBundleRef"));
+                    "executorStopped","exitCode","resultAvailable","resultDatasetRef","validationRecordRef","evidenceBundleRef","rowCount"));
+                if ((meta.path("openCode").booleanValue() || meta.path("openCodeAnalysis").booleanValue())
+                        && Set.of("AGENT_PUBLIC_TEXT","AGENT_PUBLIC_TEXT_PREVIEW").contains(activity.path("normalizedType").asText())
+                        && worker.path("publicText").isTextual() && worker.path("publicText").textValue().length()<=8256) {
+                    activity.put("publicText",worker.path("publicText").textValue());
+                    copyProgressFields(activity,worker,List.of("publicTextPart"));
+                }
                 if(!activity.isEmpty())meta.set("workerActivity",activity);
             }
         } catch(java.io.IOException malformed) { /* Event identity/state still remain observable. */ }

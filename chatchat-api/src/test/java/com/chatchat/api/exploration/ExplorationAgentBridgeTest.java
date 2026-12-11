@@ -61,6 +61,22 @@ class ExplorationAgentBridgeTest {
    assertThat(completed.path("analysisEvents").size()).isEqualTo(120);
    verify(tasks,never()).submit(any());
  }
+ @Test void projectsOnlyPublicOpenCodeTextAndPreservesStageAndOutputIdentity(){
+   var openCode=AgentEvent.builder().sequence(1L).type("RUNTIME_OBSERVATION").payload("""
+     {"payload":{"metadata":{"eventKind":"CODING_TRACE","openCode":true,"nodeType":"DATA_ANALYSIS","workerActivity":{"normalizedType":"AGENT_PUBLIC_TEXT_PREVIEW","publicText":"Published model output","publicTextPart":"ses_1:msg_1:0","arguments":"internal arguments"}}}}
+     """).build();
+   var other=AgentEvent.builder().sequence(2L).type("RUNTIME_OBSERVATION").payload("""
+     {"metadata":{"eventKind":"CODING_TRACE","workerActivity":{"normalizedType":"AGENT_PUBLIC_TEXT","publicText":"Unmarked content"}}}
+     """).build();
+   when(tasks.listEvents("tenant","task",1000)).thenReturn(List.of(openCode,other));
+   var rows=bridge.snapshot(owner,"task").path("analysisEvents");
+   var metadata=rows.get(0).at("/payload/metadata");
+   assertThat(metadata.path("openCode").booleanValue()).isTrue();
+   assertThat(metadata.path("nodeType").textValue()).isEqualTo("DATA_ANALYSIS");
+   assertThat(metadata.at("/workerActivity/publicText").textValue()).isEqualTo("Published model output");
+   assertThat(metadata.at("/workerActivity/publicTextPart").textValue()).isEqualTo("ses_1:msg_1:0");
+   assertThat(rows.toString()).doesNotContain("internal arguments","Unmarked content");
+ }
  @Test void projectsStoppedExecutionAndArchiveIdentityWithoutCopyingBusinessData(){
    var event=AgentEvent.builder().sequence(1L).type("RUNTIME_OBSERVATION")
      .payload("{\"metadata\":{\"eventKind\":\"CODING_TRACE\",\"workerActivity\":{\"type\":\"TOOL_FINISHED\",\"tool\":\"python_execute\",\"operationId\":\"own\",\"executorStopped\":true,\"exitCode\":0,\"resultAvailable\":true,\"resultDatasetRef\":\"result\",\"validationRecordRef\":\"validation\",\"evidenceBundleRef\":\"bundle\",\"rows\":[{\"secret\":1}],\"source\":\"private\"}}}").build();

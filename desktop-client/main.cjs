@@ -146,21 +146,21 @@ app.whenReady().then(() => {
       } },
       { label: '打开最近下载所在目录', click: () => { if (lastDownload) shell.showItemInFolder(lastDownload); } },
       { label: '清除最近服务记录', click: () => { storage.clearProfiles(); trust.clear(); } },
-      { label: '关于国都智策', click: async () => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'info',
-          title: '关于国都智策',
-          message: `国都智策 ${app.getVersion()}`,
-          detail: `${copyright}\nVisit ${homepage}`,
-          buttons: ['关闭', '访问官网'],
-          defaultId: 0,
-          cancelId: 0,
-        });
-        if (response === 1) await shell.openExternal(homepage);
-      } },
       { role: 'quit', label: '退出客户端' }
     ] },
-    { label: '编辑', submenu: [{ role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }] }
+    { label: '编辑', submenu: [{ role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }] },
+    { label: '关于', click: async () => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'info',
+        title: '关于国都智策',
+        message: `国都智策 ${app.getVersion()}`,
+        detail: `${copyright}\nVisit ${homepage}`,
+        buttons: ['关闭', '访问官网'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (response === 1) await shell.openExternal(homepage);
+    } }
   ]));
   window.on('close', () => storage.saveBounds(window.getNormalBounds()));
   app.once('will-quit', () => storage.close());

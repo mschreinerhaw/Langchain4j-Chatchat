@@ -1,0 +1,88 @@
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import update
+
+
+class OfflineUpgradeTest(unittest.TestCase):
+    def test_site_file_stays_within_customer_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "native.json"
+            path.write_text("{}")
+            service = {"volumes": [
+                {"type": "bind", "source": str(root), "target": "/var/native"},
+            ]}
+            self.assertEqual(update.site_file(service, "/var/native/native.json", root), path)
+            path.unlink()
+            path.symlink_to("/etc/hosts")
+            with self.assertRaisesRegex(RuntimeError, "under"):
+                update.site_file(service, "/var/native/native.json", root)
+
+    def test_candidate_preserves_site_settings_and_pins_open_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = update.Update.__new__(update.Update)
+            app.root = root
+            app.file = root / "compose.json"
+            app.raw = {
+                "services": {
+                    "api": {"image": "old", "ports": ["18100:8080"], "environment": {"SITE": "retained"}},
+                    "worker1": {"image": "old", "environment": {}},
+                    "worker2": {"image": "old", "environment": {}},
+                    "frontend-worker": {"tmpfs": ["/tmp:size=256m", "/app/jobs:uid=1001,gid=1001,size=768m"]},
+                    "frontend-resource-hub": {"environment": {"HUB_TOKEN": "fixture-only"}},
+                    "gateway": {"volumes": []},
+                }
+            }
+            app.targets = {"api": {"reference": "local:new"}}
+            executor, gateway, studio = (root / name for name in ("executor.json", "gateway.json", "studio-executor.json"))
+            addresses = {executor: ("socket",), studio: ("socket",)}
+            configs = {
+                executor: {"workerImage": "previous", "localLimit": 2},
+                studio: {"workerImage": "previous"},
+                gateway: {"workerImage": "previous", "issuerKeys": {"tenant": "fixture"}, "executor": {}},
+            }
+            ids = {(("socket",), "native"): "new-native", (("socket",), "opencode"): "new-opencode"}
+            changes = app.changes(addresses, configs, ids)
+            services = json.loads(changes[app.file])["services"]
+            self.assertEqual(services["api"]["environment"]["SITE"], "retained")
+            self.assertEqual(services["api"]["ports"], ["18100:8080"])
+            self.assertEqual(services["api"]["pull_policy"], "never")
+            self.assertEqual(services["frontend-worker"]["tmpfs"][1], "/app/jobs:uid=10001,gid=10001,size=768m")
+            self.assertEqual(services["frontend-resource-hub"]["environment"]["WORKER_URL"], "http://frontend-worker:8081")
+            self.assertEqual(json.loads(changes[executor])["openCodeWorkerImage"], "new-opencode")
+            self.assertEqual(json.loads(changes[executor])["localLimit"], 2)
+            self.assertTrue(json.loads(changes[gateway])["enableOpenCode"])
+            self.assertNotIn("openCodeWorkerImage", json.loads(changes[studio]))
+            self.assertEqual(configs[executor]["workerImage"], "previous")
+
+    def test_migration_connection_uses_application_owner(self):
+        app = update.Update.__new__(update.Update)
+        app.db_container = "fixture-db"
+        self.assertEqual(app.db("live_runtime_api", "psql", as_owner=True),
+                         ("docker", "exec", "-i", "-e", "PGOPTIONS=-c role=chatchat_api",
+                          "fixture-db", "psql", "-U", "postgres", "-d", "live_runtime_api"))
+
+    def test_hash_mismatch_stops_package_and_atomic_write_preserves_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            payload = root / "payload.tar"
+            payload.write_bytes(b"verified")
+            payload.chmod(0o640)
+            digest = hashlib.sha256(payload.read_bytes()).hexdigest()
+            (root / "manifest.json").write_text(json.dumps({"files": {payload.name: digest}}))
+            with patch.object(update, "PACKAGE", root):
+                update.verify_payload()
+                update.atomic_write(payload, b"changed")
+                self.assertEqual(payload.stat().st_mode & 0o777, 0o640)
+                with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                    update.verify_payload()
+
+
+if __name__ == "__main__":
+    unittest.main()

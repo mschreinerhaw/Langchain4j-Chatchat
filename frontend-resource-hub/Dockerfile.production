@@ -7,7 +7,7 @@ COPY frontend-resource-hub/package*.json ./
 RUN --mount=type=cache,target=/root/.npm \
     --mount=type=secret,id=proxy_ca,target=/run/secrets/proxy-ca.pem,required=true \
     test -n "$HTTPS_PROXY" && NODE_EXTRA_CA_CERTS=/run/secrets/proxy-ca.pem npm ci --proxy="$HTTPS_PROXY" --https-proxy="$HTTPS_PROXY" --noproxy=localhost,127.0.0.1 --fetch-timeout=60000 --fetch-retries=2 --maxsockets=4 --loglevel=http --omit=dev --ignore-scripts --no-audit --no-fund
-COPY frontend-resource-hub/build.mjs frontend-resource-hub/catalog.mjs frontend-resource-hub/server.mjs frontend-resource-hub/worker.mjs ./
+COPY frontend-resource-hub/build.mjs frontend-resource-hub/catalog.mjs frontend-resource-hub/server.mjs frontend-resource-hub/worker.mjs frontend-resource-hub/report-print.mjs ./
 COPY frontend-resource-hub/acceptance.mjs frontend-resource-hub/offline-check.mjs frontend-resource-hub/verify-delivered.mjs ./
 COPY frontend-resource-hub/licenses/ ./licenses/
 COPY frontend-resource-hub/report-assets/ ./report-assets/

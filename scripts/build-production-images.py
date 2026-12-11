@@ -1,6 +1,7 @@
 """Build through the required TLS proxy, including tools that only support HTTP proxies."""
 import argparse
 import collections
+import os
 import pathlib
 import select
 import socket
@@ -24,6 +25,8 @@ def main():
     parser.add_argument('--tag', default='production-local')
     parser.add_argument('--output', default=str(ROOT.parent / 'target' / 'production-build'))
     parser.add_argument('--container-host', default='host.docker.internal')
+    parser.add_argument('--exec', dest='command', nargs=argparse.REMAINDER,
+                        help='Run a build command with the proxy relay environment')
     opts = parser.parse_args()
     upstream = urllib.parse.urlsplit(opts.proxy)
     if upstream.scheme != 'https' or not upstream.hostname or upstream.username:
@@ -86,6 +89,9 @@ def main():
         settings_file = pathlib.Path(tmp, 'settings.xml')
         ET.ElementTree(settings).write(settings_file, encoding='utf-8', xml_declaration=True)
         try:
+            if opts.command:
+                env = dict(os.environ, BUILD_HTTP_RELAY=proxy, BUILD_TLS_PROXY=opts.proxy)
+                return subprocess.run(opts.command, env=env, check=False).returncode
             for module in MODULES if opts.service == 'all' else [opts.service]:
                 command = ['docker', 'build', '--add-host', 'host.docker.internal:host-gateway']
                 for key in ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']:

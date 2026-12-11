@@ -57,7 +57,10 @@ public class IndependentNativeCoding implements IndependentCodingPort {
         var progress = InteractionExecution.modelProgress(request);
         progress.accept(Map.of("phase", "NATIVE_PREPARING"));
         return identity.as(scope, Set.of(READ, SUBMIT, STOP), () -> {
-            var task = coding.submit(scope, "conversation-coding-v1", ids, instruction, model, List.of("REPORT"), Map.of());
+            var task = request.getAnalysisDeadline() == null
+                ? coding.submit(scope, "conversation-coding-v1", ids, instruction, model, List.of("REPORT"), Map.of())
+                : coding.submit(scope, "conversation-coding-v1", ids, instruction, model, List.of("REPORT"), Map.of(),
+                    Map.of(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE, request.getAnalysisDeadline()));
             var codingTask = Map.of("runId", run, "taskId", task.taskId());
             progress.accept(Map.of("phase", "NATIVE_PREPARING", "codingRunId", run, "codingTaskId", task.taskId()));
             var lastPhase = new java.util.concurrent.atomic.AtomicReference<String>();
@@ -74,6 +77,11 @@ public class IndependentNativeCoding implements IndependentCodingPort {
                 };
                 if (phase != null && !phase.equals(lastPhase.getAndSet(phase))) progress.accept(Map.of("phase", phase));
             });
+            if ("DEADLINE_EXCEEDED".equals(result.get("reasonCode")) && Boolean.TRUE.equals(result.get("terminal"))
+                && !Boolean.TRUE.equals(result.get("reconciliationRequired"))
+                && !Boolean.TRUE.equals(result.get("cancellationRequested"))) {
+                return deadlineResponse(codingTask, result);
+            }
             if (!"COMPLETED".equals(result.get("status")))
                 throw new IllegalStateException("代码任务未完成。请查看任务运行记录。");
             String answer = result.get("results") instanceof List<?> rows && !rows.isEmpty() && rows.get(0) instanceof Map<?,?> row
@@ -86,5 +94,23 @@ public class IndependentNativeCoding implements IndependentCodingPort {
             if (result.get("artifacts") != null) metadata.put("codingArtifacts", result.get("artifacts"));
             return InteractionResponse.builder().answer(answer).metadata(metadata).toolTraces(List.of()).build();
         });
+    }
+
+    private InteractionResponse deadlineResponse(Map<String, String> codingTask, Map<String, Object> receipt) {
+        String report = receipt.get("results") instanceof List<?> rows && rows.size() == 1
+            && rows.get(0) instanceof Map<?, ?> row ? Objects.toString(row.get("reportMarkdown"), "") : "";
+        boolean recovered = !report.isBlank();
+        var outcome = new com.chatchat.common.runtime.capability.WorkflowOutcome(recovered
+            ? com.chatchat.common.runtime.capability.WorkflowOutcome.Type.PARTIAL_RESULT
+            : com.chatchat.common.runtime.capability.WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED,
+            "ANALYSIS_TIMEOUT", List.of(), List.of(), recovered);
+        var metadata = new LinkedHashMap<String, Object>();
+        metadata.put("codingTask", codingTask);
+        metadata.put("agent", Map.of("nativeAnalysisSettled", true, "nativeAnalysisReason", "DEADLINE_EXCEEDED"));
+        metadata.put(com.chatchat.common.runtime.capability.WorkflowOutcome.METADATA_KEY, outcome);
+        if (receipt.get("artifacts") != null) metadata.put("codingArtifacts", receipt.get("artifacts"));
+        return InteractionResponse.builder().metadata(metadata)
+            .answer(recovered ? "本次分析已达到执行时间上限。以下为已归档的报告。\n\n" + report : "")
+            .build();
     }
 }

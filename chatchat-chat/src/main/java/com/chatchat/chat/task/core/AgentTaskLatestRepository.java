@@ -62,6 +62,8 @@ public interface AgentTaskLatestRepository extends JpaRepository<AgentTaskLatest
         update AgentTaskLatestEntity t
         set t.status = 'CLAIMED', t.claimWorkerId = :workerId, t.claimToken = :claimToken,
             t.heartbeatAt = :now, t.leaseExpiresAt = :leaseExpiresAt,
+            t.analysisStartedAt = coalesce(t.analysisStartedAt, :now),
+            t.analysisDeadlineAt = coalesce(t.analysisDeadlineAt, :analysisDeadlineAt),
             t.attemptCount = coalesce(t.attemptCount, 0) + 1, t.updateTime = :now,
             t.revision = t.revision + 1
         where t.taskId = :taskId
@@ -73,7 +75,8 @@ public interface AgentTaskLatestRepository extends JpaRepository<AgentTaskLatest
                   @Param("workerId") String workerId,
                   @Param("claimToken") String claimToken,
                   @Param("now") Instant now,
-                  @Param("leaseExpiresAt") Instant leaseExpiresAt);
+                  @Param("leaseExpiresAt") Instant leaseExpiresAt,
+                  @Param("analysisDeadlineAt") Instant analysisDeadlineAt);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional

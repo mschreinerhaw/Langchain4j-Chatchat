@@ -600,6 +600,9 @@ public final class NativeAnalysisBridge {
                 throw new java.util.concurrent.CancellationException("Parent task cancelled");
             var submitted = directAnalysis ? coding.reattachAnalysis(scope, snapshotTask).orElse(null) : null;
             if (submitted == null) {
+                Object deadline = context.runtimeAttributes().get(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE);
+                if (deadline instanceof java.time.Instant inherited)
+                    capabilitySnapshot.put(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE, inherited);
                 submitted = coding.submit(scope,request,files,instruction,model,types,
                     types.contains("RESULT") ? frozenSchema : Map.of(),capabilitySnapshot);
             }
@@ -611,7 +614,16 @@ public final class NativeAnalysisBridge {
                 catch (RuntimeException unavailable) { failure.addSuppressed(unavailable); }
                 throw failure;
             }
-            var result=coding.awaitWithBasicReport(scope,submitted.taskId(),context.cancellationCheck(),event->{
+            var result=coding.awaitWithBasicReport(scope,submitted.taskId(),() -> {
+                try {
+                    return context.cancellationCheck().getAsBoolean();
+                } catch (com.chatchat.agents.orchestration.model.AgentDeadlineExceededException deadline) {
+                    // The signed Native budget owns deadline stop and partial archive. User cancellation still propagates.
+                    if (!(context.runtimeAttributes().get(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE)
+                        instanceof java.time.Instant)) throw deadline;
+                    return false;
+                }
+            },event->{
                 var progress=new LinkedHashMap<>(event);
                 progress.put("nodeType","DATA_ANALYSIS");
                 observer.accept(progress);

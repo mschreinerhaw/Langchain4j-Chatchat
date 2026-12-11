@@ -98,6 +98,12 @@ public class AgentTaskLatestEntity {
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
+    @Column(name = "analysis_started_at")
+    private Instant analysisStartedAt;
+
+    @Column(name = "analysis_deadline_at")
+    private Instant analysisDeadlineAt;
+
     @Column(name = "available_at")
     private Instant availableAt;
 

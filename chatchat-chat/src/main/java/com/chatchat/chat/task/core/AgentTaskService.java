@@ -1328,8 +1328,11 @@ public class AgentTaskService {
                 }
 
                 ExecutionResultContract resultContract = compileExecutionResult(response);
-                UiArtifactService.Presentation artifactPresentation =
-                    response.getMetadata() != null && "MODEL_GATEWAY".equals(response.getMetadata().get("executionEngine"))
+                var responseMetadata = asStringMap(response.getMetadata());
+                var fallbackReceipt = asStringMap(responseMetadata.get("analysisFallback"));
+                boolean inlineAnswer = "MODEL_GATEWAY".equals(responseMetadata.get("executionEngine"))
+                    || !fallbackReceipt.isEmpty() && !"RECOVERED".equals(fallbackReceipt.get("state"));
+                UiArtifactService.Presentation artifactPresentation = inlineAnswer
                     ? new UiArtifactService.Presentation(resultContract.uiResponseView(), null, false)
                     : uiArtifactPresentation(question, resultContract);
                 Map<String, Object> resultPayload = new LinkedHashMap<>(resultContract.payload(response));
@@ -1522,6 +1525,13 @@ public class AgentTaskService {
         toolInput.put("__executionAttemptNumber", identity.attemptNumber());
         toolInput.put("__agentCancellation", cancellationCheck);
         request.setToolInput(toolInput);
+        if (com.chatchat.chat.interaction.model.InteractionMode.from(request.getMode())
+            == com.chatchat.chat.interaction.model.InteractionMode.AGENT_CHAT && task != null) {
+            Instant deadline = task.getAnalysisDeadlineAt();
+            // Legacy queue records predate the first-claim clock. Their original admission bounds recovery.
+            if (deadline == null && task.getCreateTime() != null) deadline = task.getCreateTime().plus(properties.analysisMaxDuration());
+            request.setAnalysisDeadline(deadline);
+        }
     }
 
     /**
@@ -1821,10 +1831,10 @@ public class AgentTaskService {
     }
 
     private Map<String, Object> routingTelemetry(InteractionResponse response) {
-        if (response.getMetadata() == null || !response.getMetadata().containsKey("taskRoute")) return Map.of();
+        if (response.getMetadata() == null) return Map.of();
         var telemetry = new LinkedHashMap<String,Object>();
         for (String key : List.of("taskRoute", "executionEngine", "modelReceipt", "routingModelReceipt", "codingTask",
-                "mcpCalls", "dataSupplyFiles", "dataSupplyBytes", "sandboxStarts", "duplicateAssetRegistrations")) {
+                "mcpCalls", "dataSupplyFiles", "dataSupplyBytes", "sandboxStarts", "duplicateAssetRegistrations", "analysisFallback")) {
             var value = response.getMetadata().get(key);
             if (value != null) telemetry.put(key, value);
         }
@@ -2980,7 +2990,9 @@ public class AgentTaskService {
         boolean modelNativeV2 = com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.active(agentMetadata);
         boolean unpublishedV2 = modelNativeV2 && !("DELIVERED".equals(agentMetadata.get("publicationState"))
             && com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.finalDeclared(agentMetadata));
-        if (unpublishedV2) answer = "";
+        Map<String, Object> fallback = asStringMap(metadata.get("analysisFallback"));
+        boolean recoveredAnswer = "DELIVERED".equals(fallback.get("userAnswerStatus"));
+        if (unpublishedV2 && fallback.isEmpty()) answer = "";
         boolean fatalExecutionBlocked = booleanValue(firstPresent(
             agentMetadata.get("fatalExecutionBlocked"),
             agentMetadata.get("mandatoryWorkflowBlocked")
@@ -3002,7 +3014,7 @@ public class AgentTaskService {
             || "MODEL_BUDGET_EXHAUSTED".equals(explicitTerminalStatus);
         boolean nativeDeliveryFailed = "NATIVE_ANALYSIS_DELIVERY_FAILED".equals(
             normalizeStatus(firstTextValue(agentMetadata.get("stopReason"))));
-        String status = nativeDeliveryFailed ? "FAILED" : budgetExhausted
+        String status = recoveredAnswer ? "PARTIAL_SUCCESS" : !fallback.isEmpty() || nativeDeliveryFailed ? "FAILED" : budgetExhausted
             ? explicitTerminalStatus
             : workflowStatus != null ? workflowStatus
             : explicitTerminalStatus != null ? explicitTerminalStatus
@@ -3033,7 +3045,7 @@ public class AgentTaskService {
         };
         // Keep legacy public status consumers compatible; show execution facts rather than
         // treating the model's intentional non-publication as a report assembly failure.
-        if (unpublishedV2) {
+        if (unpublishedV2 && fallback.isEmpty()) {
             String reason = String.valueOf(agentMetadata.getOrDefault("executionStopReason", ""));
             String action = String.valueOf(asStringMap(agentMetadata.get("modelDecision")).getOrDefault("action", ""));
             displayAnswer = "MODEL_DECISION".equals(reason) && List.of("COMPLETE", "PARTIAL_COMPLETE").contains(action)
@@ -3043,6 +3055,7 @@ public class AgentTaskService {
             message = "Model analysis execution ended without publication: " + reason;
         }
         Map<String, Object> flags = new LinkedHashMap<>();
+        if (!fallback.isEmpty()) flags.put("analysisFallback", fallback);
         flags.put("hasAnswer", hasAnswer);
         flags.put("hasInsight", hasAnswer && !fatalExecutionBlocked
             && List.of("SUCCESS", "PARTIAL", "PARTIAL_SUCCESS").contains(status));

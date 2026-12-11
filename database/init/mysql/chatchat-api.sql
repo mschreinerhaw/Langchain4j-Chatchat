@@ -194,6 +194,8 @@
         feedback_useful bit,
         max_attempts integer,
         priority integer,
+        analysis_started_at datetime(6),
+        analysis_deadline_at datetime(6),
         available_at datetime(6),
         create_time datetime(6) not null,
         feedback_time datetime(6),

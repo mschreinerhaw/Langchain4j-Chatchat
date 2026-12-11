@@ -152,6 +152,36 @@ test('classifies a reset after HTTP 200 and reports SSE timing independently of 
   firstSseDataMs:60,lastSseDataMs:66,firstModelDeltaMs:66,firstTextDeltaMs:66,firstReasoningDeltaMs:null,
   firstToolDeltaMs:null,maxBodyGapMs:12,idleAfterLastBodyMs:265});
 });
+test('only confirmed terminal frames qualify a downstream close as a completed model response',()=>{
+ const choice=choice=>'data: '+JSON.stringify({choices:[choice]})+'\n\n';
+ const done='data: [DONE]\n\n';
+ const cases=[
+  {frames:[choice({index:0,finish_reason:'stop'})],body:{n:2},forwarded:true,expected:'FAILED'},
+  {frames:[choice({index:0,finish_reason:'tool_calls'})],forwarded:false,expected:'FAILED'},
+  {frames:[choice({index:0,finish_reason:'tool_calls'})],forwarded:true,expected:'SUCCEEDED'},
+  {frames:[choice({index:0,delta:{content:'output'}}),done],forwarded:true,expected:'SUCCEEDED'},
+  {frames:[done],forwarded:true,expected:'FAILED'},
+  {frames:['data: {"type":"response.completed","response":{"status":"completed"}}\n\n'],forwarded:true,expected:'SUCCEEDED'},
+  {frames:[choice({index:0,finish_reason:'stop'})],forwarded:true,code:'RUNTIME_TASK_STOPPED',expected:'FAILED'},
+  {frames:[choice({index:0,finish_reason:'stop'}),'data: {"error":{"message":"provider failure"}}\n\n'],
+    forwarded:true,expected:'FAILED'},
+ ];
+ for(const {frames,body={},forwarded,code='CORE_DISCONNECTED',expected} of cases){
+  const events=[];
+  const receipt=modelReceipt({model:'test',request:'{}',body,emit:(_type,event)=>events.push(event)});
+  receipt.headers();
+  for(const frame of frames){
+   const terminal=receipt.observe(Buffer.from(frame));
+   if(terminal&&forwarded)receipt.forwarded(terminal);
+  }
+  receipt.finish({httpStatus:200,errorType:'Error',errorCode:code});
+  const end=events.at(-1);
+  assert.equal(end.status,expected,JSON.stringify(frames));
+  assert.equal(end.downstreamClosedAfterCompletion,expected==='SUCCEEDED'?true:undefined);
+  assert.equal(end.errorCode,expected==='FAILED'?code:undefined);
+  assert.equal(end.usage,null);
+ }
+});
 test('distinguishes reasoning, visible output and tool deltas on Chat Completions',()=>{
  let time=0;
  const events=[];

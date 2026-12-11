@@ -21,6 +21,11 @@ public class AgentTaskProperties {
     private int keepAliveSeconds = 60;
     /** Legacy compatibility setting; Agent tasks do not impose an implicit Runtime deadline. */
     private long executionTimeoutMs = 0L;
+    private java.time.Duration analysisMaxDuration = java.time.Duration.ofHours(1);
+
+    public java.time.Duration analysisMaxDuration() {
+        return com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.boundedDuration(analysisMaxDuration);
+    }
     private int listLimit = 50;
     private int recoveryBatchSize = 200;
     private int confirmationWaitSeconds = 600;

@@ -45,6 +45,9 @@ public class InteractionRequest {
     private Boolean stream;
 
     @com.fasterxml.jackson.annotation.JsonIgnore
+    private java.time.Instant analysisDeadline;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private java.util.function.Consumer<com.chatchat.chat.interaction.service.TaskRouter.Route> routeObserver;
 
     @com.fasterxml.jackson.annotation.JsonIgnore

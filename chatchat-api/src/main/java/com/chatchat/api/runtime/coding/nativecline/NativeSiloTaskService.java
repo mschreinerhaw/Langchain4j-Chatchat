@@ -95,9 +95,8 @@ public final class NativeSiloTaskService {
         if (planning && (workspaceReview || !Set.of(CodingRuntimeContext.NATIVE_TASK_KIND, CodingReasoning.CONTEXT_KEY, NativeExecutionCatalog.CONTEXT, CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
                     .containsAll(capabilities.keySet()) || originalFileIds.size()!=1
                 || !List.of("RESULT").equals(artifactTypes) || !resultSchema.isEmpty()
-                || budget==null || (budget.hasDeadline()
-                    ? budget.maxModelCalls()<1 || budget.maxModelTokens()<1
-                    : budget.maxModelCalls()!=-1 || budget.maxModelTokens()!=-1)
+                || budget==null || !(budget.maxModelCalls()==-1 && budget.maxModelTokens()==-1
+                    || budget.hasDeadline() && budget.maxModelCalls()>0 && budget.maxModelTokens()>0)
                 || budget.maxCodeExecutions()!=0 || budget.maxOutputBytes()<1))
             throw new IllegalArgumentException("Native planning requires one frozen input and a bounded plan-only task");
         boolean workspaceOnly=workspaceReview||planning||sourceOnly;

@@ -33,6 +33,11 @@ public final class InteractionWorkflowCoordinator {
         if (context.problemAnalysisPlan() == null && !TaskRouter.explicitTool(request)) {
             var reply = execution.call("ROUTE_TASK", () -> direct.route(request, context, skill));
             var route = reply.route();
+            if (TaskRouter.publicWebSearch(route)) {
+                var response = execution.call("PUBLIC_WEB_SEARCH", () -> direct.executePublicSearch(request, context, skill, reply.publicQuery()));
+                return execution.complete(DirectAnswerWorkflow.record(request, response, route, reply.modelReceipt()),
+                    WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME, route.reason()));
+            }
             if (route.type() != TaskRouter.Type.MCP_ANALYSIS) {
                 var response = switch (route.type()) {
                     case CHAT -> reply.response();

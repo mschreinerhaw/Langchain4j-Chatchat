@@ -66,6 +66,18 @@ public final class TaskRouter {
             || Boolean.TRUE.equals(input(request).get("documentWorkflow"));
     }
 
+    public static boolean publicWebSearchRequested(InteractionRequest request, InteractionContext context) {
+        return Boolean.TRUE.equals(input(request).get("webSearch")) && availableAttachments(request, context).isEmpty();
+    }
+
+    static Route publicWebSearch(long routingMs, int routingRequests) {
+        return new Route(Type.MCP_ANALYSIS, false, true, false, false, "PUBLIC_WEB_SEARCH", routingMs, routingRequests);
+    }
+
+    public static boolean publicWebSearch(Route route) {
+        return "PUBLIC_WEB_SEARCH".equals(route.reason());
+    }
+
     public static Route direct() {
         return new Route(Type.CHAT, false, false, false, false, "DIRECT_MODEL", 0, 0);
     }

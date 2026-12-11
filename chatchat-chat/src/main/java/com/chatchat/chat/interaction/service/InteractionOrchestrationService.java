@@ -33,6 +33,7 @@ public class InteractionOrchestrationService {
     private final ConversationMemoryService memoryService;
     private final ImageUnderstandingService imageUnderstandingService;
     private final ConversationContextProperties contextProperties;
+    private final AnalysisAnswerFallback analysisFallback;
 
     /**
      * Creates a new InteractionOrchestrationService instance.
@@ -44,12 +45,21 @@ public class InteractionOrchestrationService {
     public InteractionOrchestrationService(List<InteractionModeHandler> modeHandlers,
                                            ConversationMemoryService memoryService,
                                            ImageUnderstandingService imageUnderstandingService,
-                                           ConversationContextProperties contextProperties) {
+                                           ConversationContextProperties contextProperties,
+                                           AnalysisAnswerFallback analysisFallback) {
         this.handlers = modeHandlers.stream()
             .collect(Collectors.toMap(InteractionModeHandler::mode, Function.identity()));
         this.memoryService = memoryService;
+        this.analysisFallback = analysisFallback;
         this.imageUnderstandingService = imageUnderstandingService;
         this.contextProperties = contextProperties == null ? new ConversationContextProperties() : contextProperties;
+    }
+
+    public InteractionOrchestrationService(List<InteractionModeHandler> modeHandlers,
+                                           ConversationMemoryService memoryService,
+                                           ImageUnderstandingService imageUnderstandingService,
+                                           ConversationContextProperties contextProperties) {
+        this(modeHandlers, memoryService, imageUnderstandingService, contextProperties, null);
     }
 
     public InteractionOrchestrationService(List<InteractionModeHandler> modeHandlers,
@@ -122,7 +132,8 @@ public class InteractionOrchestrationService {
         }
         InteractionResponse response = com.chatchat.agents.runtime.stage.AgentStageReview.checkpoint(review,
             com.chatchat.agents.runtime.stage.AgentStageReview.Stage.ANALYZE, InteractionResponse.class,
-            () -> InteractionExecution.measure(request,"HANDLER_EXECUTION",()->handler.handle(request, context)),
+            () -> InteractionExecution.measure(request, "HANDLER_EXECUTION",
+                () -> handle(request, context, handler, originalQuery)),
             this::reviewableAnswer);
 
         if (response == null) {
@@ -143,6 +154,9 @@ public class InteractionOrchestrationService {
         }
 
         if (response.getAnswer() != null && !response.getAnswer().isBlank()) {
+            if (response.getMetadata() != null && response.getMetadata().containsKey(AnalysisAnswerFallback.RECEIPT)) {
+                InteractionExecution.checkCancellation(request);
+            }
             memoryService.append(
                 conversationId,
                 "assistant",
@@ -166,9 +180,32 @@ public class InteractionOrchestrationService {
         return response;
     }
 
+    private InteractionResponse handle(InteractionRequest request, InteractionContext context,
+                                       InteractionModeHandler handler, String question) {
+        if (analysisFallback == null || context.mode() != InteractionMode.AGENT_CHAT) {
+            return handler.handle(request, context);
+        }
+        var sink = InteractionExecution.answerDelta(request);
+        var emitted = new java.util.concurrent.atomic.AtomicBoolean();
+        if (sink != null) request.getToolInput().put(InteractionExecution.ANSWER_DELTA,
+            (java.util.function.Consumer<String>) text -> { emitted.set(true); sink.accept(text); });
+        InteractionResponse response;
+        try {
+            response = handler.handle(request, context);
+        } catch (RuntimeException failure) {
+            if (emitted.get()) throw failure;
+            if (sink != null) request.getToolInput().put(InteractionExecution.ANSWER_DELTA, sink);
+            return analysisFallback.recover(request, context, question, null, failure);
+        } finally {
+            if (sink != null) request.getToolInput().put(InteractionExecution.ANSWER_DELTA, sink);
+        }
+        return emitted.get() ? response : analysisFallback.recover(request, context, question, response, null);
+    }
+
     private String reviewableAnswer(InteractionResponse response) {
         if (response == null || response.getAnswer() == null || response.getAnswer().isBlank()
             || response.getMetadata() == null) return null;
+        if (response.getMetadata().containsKey(AnalysisAnswerFallback.RECEIPT)) return publicStageAnswer(response);
         Object raw = response.getMetadata().get("workflowOutcome");
         Object type = raw instanceof com.chatchat.common.runtime.capability.WorkflowOutcome outcome ? outcome.type().name()
             : raw instanceof Map<?, ?> values ? values.get("type") : null;

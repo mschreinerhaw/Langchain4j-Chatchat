@@ -88,6 +88,11 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
   if(mode==='hold-no-delta'){res.write(': heartbeat\n\n');return;}
   res.write('data: '+JSON.stringify({choices:[{delta:{content:'fixture delta'}}]})+'\n\n');
   if(mode==='hold-idle')return;
+  if(mode==='hold-completed'){
+   res.write('data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"total_tokens":17}}\n\n');
+   res.write('data: [DONE]\n\n');
+   return;
+  }
   if(mode==='reset')activeProviderRequest={mode,interrupt:()=>res.destroy()};
   else res.end('data: [DONE]\n\n');
  });await listen(provider,{host:'127.0.0.1',port:0});
@@ -489,9 +494,17 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
    const empty=await until(async()=>(await receipts())[3]);
    assert.equal(empty.httpStatus,200);assert.equal(empty.errorCode,'CORE_DISCONNECTED');
    assert.equal(empty.responseTiming.firstModelDeltaMs,null);
+   const completed=modelRequest('hold-completed');
+   await until(()=>completed.state.text.includes('[DONE]'));
+   completed.client.destroy();await completed.result;await until(()=>activeProviderRequest.closed);
+   const closedAfterCompletion=await until(async()=>(await receipts())[4]);
+   assert.equal(closedAfterCompletion.status,'SUCCEEDED');
+   assert.equal(closedAfterCompletion.errorCode,undefined);
+   assert.equal(closedAfterCompletion.downstreamClosedAfterCompletion,true);
+   assert.equal(closedAfterCompletion.usage.totalTokens,17);
    await close(provider);
    assert.equal(await modelRequest('connect-failure').result,502);
-   const refused=await until(async()=>(await receipts())[4]);
+   const refused=await until(async()=>(await receipts())[5]);
    assert.equal(refused.failurePhase,'BEFORE_HEADERS');assert.equal(refused.errorCode,'UPSTREAM_CONNECTION_FAILURE');
   }
   const other=signContract({...contract,taskId:'other',deliveryBinding:{...contract.deliveryBinding,taskId:'other'}},cfg.signingKey);

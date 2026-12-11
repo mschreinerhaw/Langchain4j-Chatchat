@@ -643,7 +643,12 @@ async function broker(r,path){
     }
     res.writeHead(upstream.status,{'content-type':upstream.headers.get('content-type')??'application/json'});
     try{
-     for await(const chunk of upstream.body??[]){observation?.observe(chunk);if(!res.write(chunk))await once(res,'drain',{signal:upstreamSignal});}
+     for await(const chunk of upstream.body??[]){
+      const terminal=observation?.observe(chunk);
+      // Record completion only after Node writes the terminal frame to the downstream socket.
+      const onWrite=terminal?failure=>{if(!failure)observation.forwarded(terminal);}:undefined;
+      if(!res.write(chunk,onWrite))await once(res,'drain',{signal:upstreamSignal});
+     }
      observation?.finish({httpStatus:upstream.status,providerRequestId:upstream.headers.get('x-request-id')??upstream.headers.get('request-id')});res.end();
     }catch(e){observation?.finish({httpStatus:upstream.status,errorType:e.name??'UpstreamError',errorCode:modelFailure(e)});throw e;}
     }catch(e){

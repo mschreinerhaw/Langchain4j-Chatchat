@@ -144,6 +144,12 @@ public final class CapabilityWorkflowRuntime {
             return new WorkflowOutcome(WorkflowOutcome.Type.READY_TO_ANSWER, "RUNTIME_VERIFIED", List.of(), List.of(), true);
         if (Set.of("PARTIAL", "PARTIAL_SUCCESS").contains(status))
             return new WorkflowOutcome(WorkflowOutcome.Type.PARTIAL_RESULT, reason, List.of(), List.of(), content);
+        if (content && "MODEL_GATEWAY".equals(metadata.get("executionEngine"))
+            && metadata.get("taskRoute") instanceof TaskRouter.Route route && route.type() == TaskRouter.Type.CHAT
+            && metadata.get("modelReceipt") instanceof Map<?, ?> receipt
+            && receipt.get("requestCount") instanceof Number requests && requests.intValue() > 0) {
+            return new WorkflowOutcome(WorkflowOutcome.Type.READY_TO_ANSWER, "DIRECT_MODEL_ANSWER", List.of(), List.of(), true);
+        }
         // Legacy answer text without an evaluation is not a verification result.
         return new WorkflowOutcome(WorkflowOutcome.Type.INSUFFICIENT_EVIDENCE, "MISSING_RUNTIME_EVALUATION", List.of("evidence_verify"), List.of(), false);
     }

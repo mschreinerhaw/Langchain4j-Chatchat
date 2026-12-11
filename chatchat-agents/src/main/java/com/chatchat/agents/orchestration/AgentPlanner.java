@@ -120,7 +120,10 @@ public class AgentPlanner implements AgentPlanningPort {
         }
         var limits = port.limits();
         boolean userManaged = limits.userManaged();
-        if (!userManaged && context.remainingTimeMs().getAsLong() == 0)
+        java.time.Instant governedDeadline = request.runtimeAttributes().get(
+            com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE) instanceof java.time.Instant deadline
+                ? deadline : null;
+        if ((!userManaged || governedDeadline != null) && context.remainingTimeMs().getAsLong() == 0)
             return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
         var input = objectMapper.createObjectNode();
         var review = com.chatchat.agents.runtime.stage.AgentStageReview.current();
@@ -180,14 +183,15 @@ public class AgentPlanner implements AgentPlanningPort {
                 supplied.planJson(), 0, 0);
         } else {
             try {
-                long remainingMs = userManaged ? -1 : context.remainingTimeMs().getAsLong();
+                long remainingMs = userManaged && governedDeadline == null ? -1 : context.remainingTimeMs().getAsLong();
                 if (remainingMs == 0) {
                     reportNode(context, "INTERPRETATION", "TIMED_OUT");
                     return planningFailure(validation, "PARENT_DEADLINE_EXCEEDED", null, 0);
                 }
                 java.time.Instant deadline;
                 if (userManaged) {
-                    deadline = com.chatchat.common.runtime.coding.CodingTaskContract.Budget.USER_MANAGED_DEADLINE;
+                    deadline = governedDeadline == null
+                        ? com.chatchat.common.runtime.coding.CodingTaskContract.Budget.USER_MANAGED_DEADLINE : governedDeadline;
                 } else {
                     long duration = remainingMs < 0 ? limits.timeoutMs() : Math.min(remainingMs, limits.timeoutMs());
                     deadline = java.time.Instant.ofEpochMilli(startedAt).plusMillis(duration);

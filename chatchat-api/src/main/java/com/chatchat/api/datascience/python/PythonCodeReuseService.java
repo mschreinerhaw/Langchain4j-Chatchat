@@ -217,7 +217,7 @@ public class PythonCodeReuseService {
             if (accepted != null && com.chatchat.common.runtime.coding.CodingEngineType.fromContext(accepted.runtimeContext())
                     == com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE) {
                 result.put("openCodeEvents", events.stream()
-                    .map(event -> com.chatchat.api.runtime.coding.nativecline.NativeCodingProgress.eventView(event, true)).toList());
+                    .map(event -> com.chatchat.api.runtime.coding.nativecline.NativeCodingProgress.eventView(event, true, "DATA_ANALYSIS")).toList());
             }
             var executions=tasks.executionFeedback(scope,task);result.put("executions",executions);
             result.put("businessValidation","NOT_EVALUATED");

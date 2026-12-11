@@ -19,6 +19,22 @@ it('shows delivery facts for a restored completed file task without a retained a
 
  expect(api.executeExploration).not.toHaveBeenCalled();
 });
+it('shows live analysis output on the canvas until the same task delivers its report',async()=>{
+ const state=structuredClone(space);
+ state.nodes[0].receipt={agentTaskId:'task',status:'EXECUTING',terminal:false,resultAvailable:false,
+   analysisEvents:[{sequence:1,payload:{metadata:{openCode:true,nodeType:'DATA_ANALYSIS',taskId:'native',
+     analysisOutput:{text:'**已核对三条记录** <think>内部过程</think>',pending:true}}}}]};
+ const vm=await mount(state);
+ expect(host.querySelector('.analysis-live-preview strong')?.textContent).toBe('已核对三条记录');
+ expect(host.textContent).not.toContain('内部过程');
+ expect(host.querySelector('.exploration-empty-result')).toBeNull();
+ const delivered=structuredClone(state);
+ Object.assign(delivered.nodes[0].receipt,{status:'COMPLETED',terminal:true,resultAvailable:true,
+   visualReport:{summary:'正式结论：共三条记录。'}});
+ vm.space=delivered;await settle();
+ expect(host.querySelector('.analysis-live-preview')).toBeNull();
+ expect(host.querySelector('.exploration-scroll-region').textContent.split('正式结论：共三条记录。')).toHaveLength(2);
+});
 it('hydrates a failed files own archived stage once and keeps the failure visible',async()=>{
  vi.useFakeTimers();try{
  const state={...structuredClone(space),nodes:[{...node('root'),agentId:undefined,receipt:{taskId:'coding-task',status:'FAILED',terminal:true,resultAvailable:false}}]};

@@ -1,5 +1,6 @@
 import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
-import {openCodeActivity} from '../utils/runtimeObservationPresentation';
+import LiveAnalysisPreview from '../../components/LiveAnalysisPreview.vue';
+import {latestOpenCodeAnalysisOutput,openCodeActivity} from '../utils/runtimeObservationPresentation';
 import MarkdownIt from 'markdown-it';
 import { apiRequest, getStoredAuthSession } from '../../services/api';
 import { buildPythonLineDiff } from '../utils/pythonCodeDiff';
@@ -16,7 +17,7 @@ export function projectScriptPath(script,folders) {
   return result.join('/');
 }
 export default {
-  name:'PythonReusePanel',components:{PythonCodeDiff,ReportMarkdown,OpenCodeActivityLog},
+  name:'PythonReusePanel',components:{PythonCodeDiff,ReportMarkdown,OpenCodeActivityLog,LiveAnalysisPreview},
   props:{scripts:{type:Array,default:()=>[]},folders:{type:Array,default:()=>[]},skillIds:{type:Array,default:()=>[]},currentScriptId:String,assetId:String,modelName:String,workspaceContext:Object},emits:['applied'],
   data:()=>({selected:[],uploaded:[],dataFiles:[],dataIds:[],snippet:'',snippetPath:'helpers.py',entryPath:'',instruction:'',state:null,requestId:'',snapshotSha256:'',consent:false,preparing:false,executing:false,error:'',notice:'',operation:'',followLatest:true,applyPaths:[],timer:null,disposed:false,visible:false}),
   computed:{
@@ -25,6 +26,7 @@ export default {
     canExecute(){return this.consent&&!this.executing&&(!this.running||this.state?.recoveryRequired===true);},
     executions(){return this.state?.executions||[];},versions(){return this.state?.codeVersions||[];},
     liveActivity(){return openCodeActivity(this.state?.openCodeEvents || []);},
+    analysisPreview(){return this.running && !this.state?.resultAvailable ? latestOpenCodeAnalysisOutput(this.state?.openCodeEvents) : '';},
     progressEvents(){return (this.state?.events||[]).filter(e=>['TASK_CREATED','TASK_STARTED','CODE_COMMITTED','EXECUTION_STARTED','EXECUTION_FINISHED','VALIDATION_RECORDED','CANCELLATION_REQUESTED','TASK_FINISHED'].includes(e.type)||['CODE_READY','MODEL_STARTED'].includes(e.payload?.type)||e.payload?.tool==='python_execute'&&['TOOL_STARTED','TOOL_FINISHED'].includes(e.payload?.type));},
     diffs(){const version=this.versions.find(v=>v.operationId===this.operation)||this.versions.at(-1);return (version?.project?.files||[]).map(file=>{const source=this.state?.sources?.find(s=>s.path===file.path);return {...file,importable:source?.kind!=='SCRIPT',diff:buildPythonLineDiff(source?.content||'',file.content)};});},
     storageKey(){const auth=getStoredAuthSession();return `python-code-reuse:${auth?.user?.tenantId||''}:${auth?.user?.id||''}:${this.workspaceContext?.workspaceId||'data-science'}`;}

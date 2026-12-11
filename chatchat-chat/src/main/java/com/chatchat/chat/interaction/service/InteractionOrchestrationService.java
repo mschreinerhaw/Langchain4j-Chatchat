@@ -137,9 +137,9 @@ public class InteractionOrchestrationService {
             && com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.VERSION.equals(agentMetadata.get("modelAnalysisProtocol"));
         if (!modelNativeV2) response.setAnswer(UserFacingAnswerSanitizer.sanitize(response.getAnswer()));
         if (review != null && reviewableAnswer(response) != null) {
-            String answer = publicStageAnswer(response);
             com.chatchat.agents.runtime.stage.AgentStageReview.checkpoint(review,
-                com.chatchat.agents.runtime.stage.AgentStageReview.Stage.DELIVER, String.class, () -> answer, text -> text);
+                com.chatchat.agents.runtime.stage.AgentStageReview.Stage.DELIVER, Boolean.class, () -> true,
+                ready -> "分析成果已就绪，请确认交付。");
         }
 
         if (response.getAnswer() != null && !response.getAnswer().isBlank()) {

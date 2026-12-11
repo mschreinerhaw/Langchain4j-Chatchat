@@ -1,4 +1,5 @@
 import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
+import LiveAnalysisPreview from '../../components/LiveAnalysisPreview.vue';
 import MarkdownIt from "markdown-it";
 import { linkKnowledgeCitations, knowledgeCitationId } from "../utils/knowledgeCitations.js";
 import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, CornerDownLeft, FileDown, Trash2, X } from "@lucide/vue";
@@ -26,7 +27,7 @@ import { unwrapMarkdownDocument } from "../utils/markdownDocument.js";
 import { collapseRecordCoverageEvidenceHtml } from "../utils/recordCoverageEvidence.js";
 import { BUSINESS_STEPS, REVIEW_STAGES, businessEventPresentation, businessTaskProgress,
   executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards, userEventTimeline,
-  openCodeActivity, publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
+  latestOpenCodeAnalysisOutput, openCodeActivity, publicAnalysisPreviewText, publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
 
 const markdown = new MarkdownIt({
   html: false,
@@ -151,6 +152,7 @@ export default {
   },
   components: {
     OpenCodeActivityLog,
+    LiveAnalysisPreview,
     AssetDataPreview,
     KnowledgeCitationDialog,
     PythonVisualReport,
@@ -254,10 +256,12 @@ export default {
         const events = receipts.filter(receipt => !latestAttemptId || receipt.attemptId === attemptId)
           .map(receipt => receipt.step);
         const rows = userEventTimeline(events, {includePhaseEvents: true});
-        const liveActivity = openCodeActivity(events);
-        if (!rows.length && !liveActivity.length) continue;
         const progress = this.businessProgress(message);
         const terminal = message.executionTerminal || progress.terminal;
+        const running = !terminal && this.isExecutionRunning(message);
+        const liveActivity = running ? openCodeActivity(events) : [];
+        const liveOutput = running ? latestOpenCodeAnalysisOutput(events) : '';
+        if (!rows.length && !liveActivity.length && !liveOutput) continue;
         const stages = new Map();
         for (const row of rows) {
           const stage = REVIEW_STAGES[row.phase];
@@ -283,7 +287,7 @@ export default {
           const group = stages.get(stage);
           (group.liveActivity ||= []).push(receipt);
         }
-        targets.set(message.id, stages);
+        targets.set(message.id, {stages, liveOutput});
       }
       return targets;
     },
@@ -299,7 +303,15 @@ export default {
         const finalVisible = !message.streaming && this.hasDeliveryContent(message);
         const taskQuestion = message.taskTitle || question;
         const cards = stageReviewCards(message.steps, message.executionSnapshot?.attemptId, taskQuestion)
-          .filter(stage => stage.stage !== 'DELIVER' || !finalVisible);
+          .filter(stage => stage.stage !== 'DELIVER' || !finalVisible)
+          .map(stage => {
+            const answerPreview = publicAnalysisPreviewText(stage.sections.find(section => section.key === 'answer-preview')?.text);
+            const finalText = String(message.content || this.extractUiResponse(message)?.answer || '').trim();
+            const sections = stage.sections.filter(section => section.key !== 'answer-preview'
+              && !(finalVisible && finalText && stage.stage === 'ANALYZE' && !section.key
+                && section.text.trim() === finalText));
+            return {...stage, sections, answerPreview};
+          });
         if (cards.length) targets.set(message.id, {message, cards, question: taskQuestion,
           current: this.businessProgress(message).current});
       }
@@ -524,7 +536,7 @@ export default {
       });
     },
     conversationStages(message) {
-      const stages = new Map(this.stageActivityTargets.get(message.id));
+      const stages = new Map(this.stageActivityTargets.get(message.id)?.stages);
       const current = this.stageReplayTargets.get(message.id)?.current;
       for (const card of this.stageReviewCards(message)) {
         const activity = stages.get(card.stage);
@@ -603,6 +615,12 @@ export default {
     messageHasRenderableContent(message = {}) {
       return !!String(message.content || "").trim() || !!this.extractUiResponse(message)?.answer;
     },
+    analysisPreview(message) {
+      if (message.role !== 'assistant' || message.executionTerminal || this.hasDeliveryContent(message)
+          || this.businessProgress(message).terminal) return '';
+      return this.stageReplayTargets.get(message.id)?.cards.find(stage => stage.answerPreview)?.answerPreview
+        || this.stageActivityTargets.get(message.id)?.liveOutput || '';
+    },
     modelProgress(message) {
       const events = (message.steps || []).map(step => step.modelProgress).filter(Boolean);
       const lastRequest = events.findLastIndex(event => ['REQUEST_SENT', 'NATIVE_PREPARING'].includes(event.phase));
@@ -610,10 +628,12 @@ export default {
       const phase = current.at(-1)?.phase;
       const thinkingInStage = ['REQUEST_SENT', 'GENERATING', 'PUBLIC_SUMMARY'].includes(phase)
         && this.conversationStages(message).some(stage => stage.understandingThinking);
+      const liveStages = this.stageActivityTargets.get(message.id)?.stages;
+      const liveActivity = liveStages && [...liveStages.values()].some(stage => stage.liveActivity?.length);
       return {
         present: current.length > 0,
         active: current.length > 0 && message.streaming && !message.content && !message.executionTerminal
-          && !thinkingInStage,
+          && !thinkingInStage && !liveActivity && !this.analysisPreview(message),
         label: {
           REQUEST_SENT: '等待模型开始输出…',
           GENERATING: '模型正在生成答复…',
@@ -622,7 +642,8 @@ export default {
           NATIVE_WRITING: '正在写入文件…',
           NATIVE_DELIVERY: '正在校验并归档文件…'
         }[phase] || '模型正在生成答复…',
-        summary: current.filter(event => event.phase === 'PUBLIC_SUMMARY').map(event => event.text).join('').slice(0, 8192)
+        summary: !this.isExecutionRunning(message) || liveActivity || this.analysisPreview(message) ? ''
+          : current.filter(event => event.phase === 'PUBLIC_SUMMARY').map(event => event.text).join('').slice(0, 8192)
       };
     },
     hasDeliveryContent(message) {

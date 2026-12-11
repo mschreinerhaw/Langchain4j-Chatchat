@@ -1,0 +1,12 @@
+.analysis-live-preview {
+  margin-block: 12px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border, #d8e2ee);
+  overflow-wrap: anywhere;
+}
+
+.analysis-live-preview > p {
+  margin: 0 0 5px;
+  color: var(--text-muted, #64748b);
+  font-size: 12px;
+}

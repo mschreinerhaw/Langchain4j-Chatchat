@@ -1,6 +1,16 @@
 import { it, expect } from "vitest";
 import { boundMessagesForPersistence } from "./conversationPersistenceBudget";
 
+it("keeps the final result without retaining the rolling OpenCode activity", () => {
+  const [message] = boundMessagesForPersistence([{role: 'assistant', content: '正式成果', steps: [
+    {id: 'execution-event', openCodeActivity: {label: '正在执行工具', text: 'private preview'}},
+    {id: 'live-preview', openCodeActivity: {analysisOutput: true, text: 'partial draft'}},
+    {id: 'normal-status', title: '任务完成'}
+  ]}]);
+  expect(message.content).toBe('正式成果');
+  expect(message.steps).toEqual([{id: 'normal-status', title: '任务完成'}]);
+});
+
 it("retains the renderable report artifact when inline chart data exceeds the history budget", () => {
   const artifact = {
     contractVersion: "ui_artifact_ref_v1",

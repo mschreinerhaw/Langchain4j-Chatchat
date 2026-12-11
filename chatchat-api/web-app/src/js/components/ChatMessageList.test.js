@@ -116,12 +116,29 @@ it('streams OpenCode analysis receipts and replaces draft text when the final pa
     expect(log.closest('article').querySelector('h4').textContent).toBe('数据分析');
     expect(log.textContent).toContain('正在执行工具');
     expect(log.textContent).toContain('返回 3 行');
-    expect(log.textContent).toContain('正在核对三条记录');
-    expect(log.textContent).not.toContain('旧任务输出');
-    await append(receipt(5,'AGENT_PUBLIC_TEXT',{publicTextPart:'my-part',publicText:'已核对三条记录 <script>'}));
     expect(log.textContent).not.toContain('正在核对三条记录');
-    expect(log.textContent).toContain('已核对三条记录 <script>');
-    expect(log.querySelector('script')).toBeNull();
+    expect(host.querySelector('.analysis-live-preview').textContent).toContain('正在核对三条记录');
+    expect(log.textContent).not.toContain('旧任务输出');
+    const finalizedPart = receipt(5,'AGENT_PUBLIC_TEXT');
+    finalizedPart.payload.metadata.analysisOutput = {publicTextPart:'my-part',text:'已核对三条记录 <script>',pending:false};
+    await append(finalizedPart);
+    const preview = host.querySelector('.analysis-live-preview');
+    expect(preview.textContent).not.toContain('正在核对三条记录');
+    expect(preview.textContent).toContain('已核对三条记录 <script>');
+    expect(preview.querySelector('script')).toBeNull();
+    await append({eventId:'analysis-preview',sequence:6,attemptId,type:'STAGE_OUTPUT',
+      payload:{stage:'ANALYZE',section:'answer-preview',index:0,text:'复核完成：三条记录。'}});
+    expect(preview.textContent).toContain('复核完成：三条记录。');
+    expect(host.querySelector('.chat-stage-markdown')?.textContent || '').not.toContain('复核完成');
+    await append(...Array.from({length:12}, (_, index) => receipt(7+index,'TOOL_STARTED',{tool:`tool_${index}`})));
+    expect(log.querySelectorAll('li')).toHaveLength(8);
+    expect(log.textContent).not.toContain('tool_0');
+    expect(log.textContent).toContain('tool_11');
+    Object.assign(message,{content:'复核完成：三条记录。',streaming:false,status:'completed',executionTerminal:true});
+    await nextTick();
+    expect(host.querySelector('.analysis-live-preview')).toBeNull();
+    expect(host.querySelector('.chat-analysis-live')).toBeNull();
+    expect(host.textContent.split('复核完成：三条记录。')).toHaveLength(2);
   } finally {
     app.unmount();
   }

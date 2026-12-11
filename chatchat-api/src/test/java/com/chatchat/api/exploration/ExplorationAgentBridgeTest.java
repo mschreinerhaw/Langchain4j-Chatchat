@@ -63,7 +63,7 @@ class ExplorationAgentBridgeTest {
  }
  @Test void projectsOnlyPublicOpenCodeTextAndPreservesStageAndOutputIdentity(){
    var openCode=AgentEvent.builder().sequence(1L).type("RUNTIME_OBSERVATION").payload("""
-     {"payload":{"metadata":{"eventKind":"CODING_TRACE","openCode":true,"nodeType":"DATA_ANALYSIS","workerActivity":{"normalizedType":"AGENT_PUBLIC_TEXT_PREVIEW","publicText":"Published model output","publicTextPart":"ses_1:msg_1:0","arguments":"internal arguments"}}}}
+     {"payload":{"metadata":{"eventKind":"CODING_TRACE","openCode":true,"nodeType":"DATA_ANALYSIS","analysisOutput":{"text":"Published model output","publicTextPart":"ses_1:msg_1:0","pending":true,"arguments":"internal arguments"},"workerActivity":{"normalizedType":"AGENT_PUBLIC_TEXT_PREVIEW"}}}}
      """).build();
    var other=AgentEvent.builder().sequence(2L).type("RUNTIME_OBSERVATION").payload("""
      {"metadata":{"eventKind":"CODING_TRACE","workerActivity":{"normalizedType":"AGENT_PUBLIC_TEXT","publicText":"Unmarked content"}}}
@@ -73,8 +73,10 @@ class ExplorationAgentBridgeTest {
    var metadata=rows.get(0).at("/payload/metadata");
    assertThat(metadata.path("openCode").booleanValue()).isTrue();
    assertThat(metadata.path("nodeType").textValue()).isEqualTo("DATA_ANALYSIS");
-   assertThat(metadata.at("/workerActivity/publicText").textValue()).isEqualTo("Published model output");
-   assertThat(metadata.at("/workerActivity/publicTextPart").textValue()).isEqualTo("ses_1:msg_1:0");
+   assertThat(metadata.at("/analysisOutput/text").textValue()).isEqualTo("Published model output");
+   assertThat(metadata.at("/analysisOutput/publicTextPart").textValue()).isEqualTo("ses_1:msg_1:0");
+   assertThat(metadata.at("/analysisOutput/pending").asBoolean()).isTrue();
+   assertThat(metadata.at("/workerActivity/publicText").isMissingNode()).isTrue();
    assertThat(rows.toString()).doesNotContain("internal arguments","Unmarked content");
  }
  @Test void projectsStoppedExecutionAndArchiveIdentityWithoutCopyingBusinessData(){

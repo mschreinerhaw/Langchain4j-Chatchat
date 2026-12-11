@@ -180,6 +180,14 @@ public class ExplorationAgentBridge {
                 copyProgressFields(meta,original,List.of("eventKind","eventState","stage","codingEventType","taskId","operationId",
                     "attemptId","observedAt","occurredAt","reasonCode","publicReason","errorMessage","executorStopped","executorConfirmed",
                     "openCode","openCodeAnalysis","nodeType","reviewStage"));
+                var output=original.path("analysisOutput");
+                if ((meta.path("openCode").booleanValue() || meta.path("openCodeAnalysis").booleanValue())
+                        && output.path("text").isTextual() && output.path("text").textValue().length()<=8256) {
+                    var preview=meta.putObject("analysisOutput");
+                    preview.put("text",output.path("text").textValue());
+                    preview.put("pending",output.path("pending").booleanValue());
+                    copyProgressFields(preview,output,List.of("publicTextPart"));
+                }
                 var worker=original.path("workerActivity").isObject()?original.path("workerActivity"):original.path("payload");
                 var activity=json.createObjectNode();
                 copyProgressFields(activity,original.path("payload"),List.of("normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","requestId","model","providerModel","nativeOccurredAt","tool","status","exitCode","toolCallId","operationId","startedAt","finishedAt","durationMs","toolDurationMs","planText","executionOrigin","admissionPending"));

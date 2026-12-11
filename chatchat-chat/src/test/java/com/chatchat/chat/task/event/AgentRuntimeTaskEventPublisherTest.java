@@ -491,7 +491,7 @@ class AgentRuntimeTaskEventPublisherTest {
     }
 
     @Test
-    void persistsOpenCodeAssistantTextForAnalysisReplay() throws Exception {
+    void publishesOpenCodeAnalysisTextOnceAsAnAnalysisPreview() throws Exception {
         var latest = mock(AgentTaskLatestRepository.class);
         var store = new InMemoryAgentEventStore();
         var task = task("analysis-public-text");
@@ -506,9 +506,11 @@ class AgentRuntimeTaskEventPublisherTest {
         var event = store.listByTask(task.getTenantId(), task.getSessionId(), task.getTaskId(), 10).get(0);
         var metadata = objectMapper.readTree(event.getPayload()).path("payload").path("metadata");
         assertThat(metadata.path("openCodeAnalysis").asBoolean()).isTrue();
-        assertThat(metadata.at("/workerActivity/publicText").asText()).isEqualTo(text);
-        assertThat(metadata.at("/workerActivity/publicTextPart").asText()).isEqualTo("ses_root:msg_turn:2");
-        assertThat(metadata.path("workerActivity").has("prompt")).isFalse();
+        assertThat(metadata.at("/analysisOutput/text").asText()).isEqualTo(text);
+        assertThat(metadata.at("/analysisOutput/publicTextPart").asText()).isEqualTo("ses_root:msg_turn:2");
+        assertThat(metadata.at("/analysisOutput/pending").asBoolean()).isTrue();
+        assertThat(metadata.path("workerActivity").has("publicText")).isFalse();
+        assertThat(metadata.toString()).doesNotContain("private-prompt");
     }
 
     private AgentTaskLatestEntity task(String taskId) {

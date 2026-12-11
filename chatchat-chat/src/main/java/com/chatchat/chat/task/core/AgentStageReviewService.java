@@ -172,6 +172,9 @@ public class AgentStageReviewService {
 
             @Override
             public <T> T checkpoint(Stage stage, Class<T> type, Supplier<T> work, Function<T, String> presentation) {
+                if (stage == Stage.DELIVER && !pauseForReview) return work.get();
+                String section = stage == Stage.ANALYZE
+                    && com.chatchat.chat.interaction.model.InteractionResponse.class.equals(type) ? "answer-preview" : "";
                 String id = key(question.getTaskId(), question.getAttemptId(), stage);
                 var existing = checkpoints.findById(id).orElse(null);
                 if (existing != null && APPROVED.equals(existing.getStatus())) {
@@ -195,11 +198,13 @@ public class AgentStageReviewService {
                         saved.setResultJson(write(result));
                         checkpoints.save(saved);
                         if (!pauseForReview) {
-                            events.appendStageMilestone(outputEvents(question, stage, "", output));
+                            events.appendStageMilestone(outputEvents(question, stage, section, output));
                             return;
                         }
                         waitForReview(task);
-                        events.appendStageReview(stageEvents(question, stage, output, PENDING));
+                        var pending = new ArrayList<>(outputEvents(question, stage, section, output));
+                        pending.add(stageEvent(question, stage, PENDING));
+                        events.appendStageReview(pending);
                     });
                     if (!pauseForReview) return result;
                 }
@@ -293,7 +298,7 @@ public class AgentStageReviewService {
             task.setUpdateTime(now);
             if (proceed) task.setAttemptCount(Math.max(0, Objects.requireNonNullElse(task.getAttemptCount(), 0) - 1));
             AgentEvent envelope = taskEnvelope(task, attemptId);
-            var messages = stageEvents(envelope, stage, "", decision);
+            var messages = new ArrayList<>(List.of(stageEvent(envelope, stage, decision)));
             if (!proceed) {
                 messages.add(event(envelope, "STATUS", "CANCELLED", stage.name() + "-cancelled",
                     Map.of("message", "用户结束了分阶段执行。")));
@@ -367,14 +372,9 @@ public class AgentStageReviewService {
             .agentId(task.getAgentId()).sessionId(task.getSessionId()).build();
     }
 
-    private List<AgentEvent> stageEvents(AgentEvent task, Stage stage, String text, String status) {
-        List<AgentEvent> messages = new ArrayList<>();
-        if (PENDING.equals(status)) {
-            messages.addAll(outputEvents(task, stage, "", text));
-        }
-        messages.add(event(task, "STAGE_REVIEW", status, stage.name() + "-" + status,
-            Map.of("stage", stage.name(), "state", status)));
-        return messages;
+    private AgentEvent stageEvent(AgentEvent task, Stage stage, String status) {
+        return event(task, "STAGE_REVIEW", status, stage.name() + "-" + status,
+            Map.of("stage", stage.name(), "state", status));
     }
 
     private List<AgentEvent> outputEvents(AgentEvent task, Stage stage, String section, String text) {

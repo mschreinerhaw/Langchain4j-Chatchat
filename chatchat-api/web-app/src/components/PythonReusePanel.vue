@@ -25,10 +25,11 @@
       <button type="button" :disabled="!canExecute" @click="execute">{{ state.outcome||state.status==='PREPARING'?'继续原任务（不重置预算）':'确认并执行分析' }}</button>
       <button v-if="running && state.outcome" type="button" @click="cancel">请求取消</button><button type="button" @click="refresh">刷新真实状态</button>
       <p role="status"><span v-if="running" class="python-reuse-spinner" />{{ state.status }} · 已归档执行回执 {{ executions.length }} 条 · 成功 {{ executions.filter(e=>e.status==='SUCCEEDED'&&e.resultAvailable).length }} 条 · 失败 {{ executions.filter(e=>e.status!=='SUCCEEDED'||!e.resultAvailable).length }} 条</p>
-      <OpenCodeActivityLog :rows="liveActivity" />
-      <ol v-if="!liveActivity.length" class="python-reuse-events"><li v-for="event in progressEvents" :key="event.eventId">{{ event.occurredAt }} · {{ progressLabel(event) }}</li></ol>
+      <OpenCodeActivityLog v-if="running" :rows="liveActivity" />
+      <ol v-if="!state.openCodeEvents?.length" class="python-reuse-events"><li v-for="event in progressEvents" :key="event.eventId">{{ event.occurredAt }} · {{ progressLabel(event) }}</li></ol>
       <details v-for="execution in executions" :key="execution.executionId"><summary>{{ execution.script?.scriptVersion ? `v${execution.script.scriptVersion}` : execution.executionId }} · {{ execution.status }} · {{ execution.error?.diagnosticCode || execution.outputStatus }} · {{ execution.durationMs }} ms</summary><pre>{{ execution }}</pre><p>原始日志不可用时，仅展示脱敏诊断，不补造 Traceback。</p></details>
       <section v-if="state.resultAvailable"><h4>业务分析成果</h4><ReportMarkdown v-for="(row,index) in state.results||[]" :key="index" :content="row.reportMarkdown||''" :render-markdown="renderMarkdown" /><p>结构校验与业务正确性分开：业务独立校验状态 {{ state.businessValidation||'NOT_EVALUATED' }}</p></section>
+      <LiveAnalysisPreview v-else-if="analysisPreview" :content="analysisPreview" :render-markdown="renderMarkdown" />
       <section v-if="versions.length"><h4>代码成果与版本差异</h4><label>执行代码版本<select v-model="operation" @change="followLatest=false"><option v-for="version in versions" :key="version.operationId" :value="version.operationId">{{ version.script?.scriptVersion||version.operationId }} · {{ version.sha256 }}</option></select></label>
         <article v-for="file in diffs" :key="file.path"><label><input v-model="applyPaths" type="checkbox" :value="file.path" :disabled="(!file.diff.changed&&!file.importable)||running" />{{ file.path }} {{ file.diff.changed?'有变更':file.importable?'原代码完整保留（可导入）':'原代码完整保留' }}</label><PythonCodeDiff v-if="file.diff.changed" :diff="file.diff" :scope="file.path" /></article>
         <button type="button" :disabled="running||!applyPaths.length" @click="apply">确认差异并回写选中文件</button><p>回写会锁定并核对原文件版本；新增文件写入当前选中的 Python 环境。失败或冲突时不覆盖原工程。</p>

@@ -11,6 +11,50 @@ import { renderArtifactHtml, renderArtifactMarkdownHtml } from "../ui-artifact/r
 const markdown = new MarkdownIt({ breaks: true });
 const methods = ChatMessageList.methods;
 
+it('displays stdout before report files, updates the same file, and removes previews when the answer arrives', async () => {
+  const task = 'temporal-native-' + 'a'.repeat(64);
+  const message = reactive({id:'live-result', role:'assistant', status:'running', streaming:true, steps:[{
+    openCodeActivity:{taskId:task, runId:'run-id', stage:'ANALYZE', label:'tool', id:'receipt'}
+  }]});
+  let result={stdout:['rows: 42'],files:[]};
+  const fetch = vi.fn(async path => ({
+    ok: true, headers: new Headers(), json: async () => ({code:200,data:path.endsWith('/live-results') ? result : {}})
+  }));
+  vi.stubGlobal('fetch',fetch);
+  const host=document.createElement('div');
+  const app=createApp(ChatMessageListVue,{messages:[message]});
+  try {
+    const component=app.mount(host);
+    await component.refreshLiveResults();
+    await nextTick();
+    expect(fetch.mock.calls.some(([path])=>path.endsWith(`/runs/run-id/${task}/live-results`))).toBe(true);
+    expect(host.querySelector('.chat-live-results pre').textContent).toBe('rows: 42');
+    result={...result,files:[{path:'output/report/report.md',kind:'md',content:'# Ready now'}]};
+    await component.refreshLiveResults();
+    await nextTick();
+    expect(host.querySelector('.chat-live-results h1').textContent).toBe('Ready now');
+    result={...result,files:[{...result.files[0],content:'# Updated'}]};
+    await component.refreshLiveResults();
+    await nextTick();
+    expect([...host.querySelectorAll('.chat-live-results h1')].map(el=>el.textContent)).toEqual(['Updated']);
+    result={...result,files:[{path:'output/report/report.html',kind:'html',
+      content:'<h1>HTML ready</h1><script>fetch("https://outside.invalid")</script><img src="https://outside.invalid/chart.png">'}]};
+    await component.refreshLiveResults();
+    await nextTick();
+    const preview=host.querySelector('.chat-live-results iframe');
+    expect(preview.getAttribute('sandbox')).toBe('');
+    expect(preview.getAttribute('srcdoc')).toContain('<h1>HTML ready</h1>');
+    expect(preview.getAttribute('srcdoc')).not.toMatch(/<script|outside\.invalid/);
+    message.content='Final answer';
+    await nextTick();
+    expect(host.querySelector('.chat-live-results')).toBeNull();
+    expect(host.textContent).toContain('Final answer');
+  } finally {
+    app.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('submits a required clarification and renders the server state after replay', async () => {
   const base = {id:'input-answer', taskId:'task', role:'assistant', status:'running'};
   const interaction = { schemaVersion:'1.0', type:'TEXT_INPUT', title:'请选择要检查的时间范围',

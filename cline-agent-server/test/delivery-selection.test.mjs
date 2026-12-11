@@ -270,7 +270,7 @@ test('signed analysis kind controls admission even without a metadata path',()=>
  const planning={...grant,nativeTaskKind:'INTERPRETATION_PLANNING',analysisModelBudget:true,
   toolPermissions:['read_files','skills','editor','submit_and_exit']};
  assert.equal(verifyContract(signContract(planning,key),key).nativeTaskKind,'INTERPRETATION_PLANNING');
- for(const nodeArtifactContract of ['interpretation.v1','interpretation.v2']){
+ for(const nodeArtifactContract of ['interpretation.v1','interpretation.v2','interpretation.v3']){
   const signed=signContract({...planning,nodeArtifactContract},key);
   assert.equal(verifyContract(signed,key).nodeArtifactContract,nodeArtifactContract);
  }

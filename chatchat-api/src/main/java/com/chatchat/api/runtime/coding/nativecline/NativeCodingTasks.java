@@ -176,11 +176,18 @@ public final class NativeCodingTasks {
         if (!adapter.activeIdentity(scope)) throw new SecurityException("Runtime identity is unavailable or expired");
         settings.profile(model);
         String task = taskIdentity(scope, PLANNING_REQUEST);
+        var prepared = capture.findPrepared(scope, task);
+        if (prepared.isPresent()) {
+            var original = prepared.get();
+            return new Submitted(task, scope.runId(), adapter.submit(original));
+        }
         var capabilities = new LinkedHashMap<String, Object>();
         capabilities.put(CodingRuntimeContext.NATIVE_TASK_KIND, CodingRuntimeContext.INTERPRETATION_PLANNING);
-        boolean current = InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT
-            .equals(planningContext.path("contractVersion").asText());
-        capabilities.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT, current ? "interpretation.v2" : "interpretation.v1");
+        String version = planningContext.path("contractVersion").asText();
+        boolean lean = InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT.equals(version);
+        boolean narrative = InterpretationPlanEnhancementPort.NARRATIVE_INTERPRETATION_CONTRACT.equals(version);
+        capabilities.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,
+            lean ? "interpretation.v3" : narrative ? "interpretation.v2" : "interpretation.v1");
         Map<String, Object> catalog = nativeExecution
             ? executionCatalog.freeze(scope, planningContext) : Map.of();
         executionCatalog.requirePublishedExecution(planningContext, catalog);
@@ -190,7 +197,11 @@ public final class NativeCodingTasks {
         var budget = new CodingTaskContract.Budget("native-budget:" + task, planningDeadline,
             limits.modelCalls(), maxTokens, -1, 0, "unlimited", "USD", -1, 3L * 1024 * 1024 * 1024, limits.planBytes());
         String objective = "Read input/data/0/planning-context.json and write output/interpretation_plan.json. "
-            + (current
+            + (lean
+                ? "Return only user_intent (concise business objective) and asset_keywords (up to four literal asset names "
+                    + "or distinctive identifiers from the question, preserving spelling, spaces and punctuation). "
+                    + "Use [] when no asset is named. Leave record IDs and diagnostics to later steps. "
+                : narrative
                 ? "Use user_intent for the business objective and required_data for the data or evidence needed. "
                     + "Use agent and authorizedTools to understand the domain and available data. "
                     + "Describe data needs without binding tool inputs. Record identifiers such as customer numbers "
@@ -201,15 +212,14 @@ public final class NativeCodingTasks {
                     + "Use it for recommended directions and anticipated deliverables only. Omit it for simple questions. "
                 : "Use user_intent for the business objective, asset_keywords for literal terms from the question, "
                     + "and required_data for the data or evidence needed. Use empty arrays when a list has no entries. ")
-            + (planningContext.path("planningInputAvailable").asBoolean()
+            + (!lean && planningContext.path("planningInputAvailable").asBoolean()
                 ? "If an indispensable business detail is missing, interaction may instead be TEXT_INPUT, with schemaVersion '1.0' "
                     + "and a title asking one concise question. Never ask for credentials or authorization. "
                 : "")
-            + "Optionally include analysis_requirement for analysis objectives and scope. "
-            + "Use only these fields. "
+            + (lean ? "" : "Optionally include analysis_requirement. Use only the declared fields. ")
             + (settings.codingEngine(model)==CodingEngineType.OPENCODE
-                ? "Save the complete plan to output/interpretation_plan.json before ending the turn. The platform validates the saved file."
-                : "Call submit_and_exit to run the trusted Python structure check. For NODE_STRUCTURE_INVALID, edit only the reported fields and call submit_and_exit again.");
+                ? "End the turn after saving the JSON."
+                : "Call submit_and_exit after saving. If validation rejects a field, correct that field and submit again.");
         if (!validationBaseline) {
             var reasoning = reasoningPolicy.freezePlanningDefault(model);
             if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);
@@ -270,6 +280,69 @@ public final class NativeCodingTasks {
         });
     }
     public Map<String,Object> delivery(KernelDataScope scope,String task){return receipt(scope,task,adapter.get(scope,task));}
+
+    public Map<String,Object> liveResults(KernelDataScope scope,String task) {
+        var outcome = adapter.get(scope, task);
+        var contract = tasks.contract(scope, task);
+        if (CodingEngineType.fromContext(contract.runtimeContext()) != CodingEngineType.OPENCODE
+                || contract.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+                    && !CodingRuntimeContext.isNativeAnalysis(contract.runtimeContext())
+                || !canExposeLiveResults(outcome) || !adapter.permitsBasicReport(scope, task))
+            return Map.of("stdout", List.of(), "files", List.of(), "terminal", true);
+
+        var files = new ArrayList<Map<String,Object>>();
+        boolean filesAvailable = false;
+        if (!outcome.status().terminal()) {
+            try {
+                var candidates = adapter.liveDeliverables(scope, task);
+                if (candidates != null && candidates.isArray() && candidates.size() <= 12) {
+                    filesAvailable = true;
+                    for (var candidate : candidates) {
+                        previewFile(scope, candidate).ifPresent(files::add);
+                    }
+                }
+            } catch (NativeS3NodeClient.NodeException | IllegalStateException unavailable) {
+                // Published stdout is still available if the Worker cannot be reached.
+            }
+        }
+        var stdout = archivedExecutionOutput(scope, task);
+        var latest = adapter.get(scope, task);
+        if (!canExposeLiveResults(latest) || !adapter.permitsBasicReport(scope, task))
+            return Map.of("stdout", List.of(), "files", List.of(), "terminal", true);
+        return Map.of("stdout", stdout, "files", files, "filesAvailable", filesAvailable,
+            "terminal", latest.status().terminal());
+    }
+
+    private static boolean canExposeLiveResults(CodingTaskOutcome outcome) {
+        return !outcome.cancellationRequested()
+            && (!outcome.status().terminal() && outcome.executionControl().stopReason() == null
+                || outcome.status() == CodingTaskOutcome.Status.COMPLETED
+                || outcome.status() == CodingTaskOutcome.Status.PARTIAL || canExposeSupplyEvidence(outcome));
+    }
+
+    Optional<Map<String,Object>> previewFile(KernelDataScope scope, JsonNode candidate) {
+        String path = candidate.path("path").asText();
+        String kind = path.substring(path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        String type = candidate.path("type").asText();
+        long size = candidate.path("size").asLong();
+        if (!path.matches("output/(?:report|chart)/(?:[^/\\\\\\p{Cntrl}]+/)*[^/\\\\\\p{Cntrl}]+")
+                || path.length() > 512 || Arrays.stream(path.split("/")).anyMatch(part -> part.startsWith("."))
+                || size < 1 || size > 256 * 1024
+                || !(Set.of("md", "html").contains(kind) && "REPORT".equals(type) && path.startsWith("output/report/")
+                    || "png".equals(kind) && Set.of("CHART", "AUXILIARY").contains(type))) return Optional.empty();
+        String digest = candidate.path("sha256").asText();
+        String content = candidate.path("content").asText();
+        if (content.length() > ((size + 2) / 3) * 4) return Optional.empty();
+        try {
+            byte[] bytes = Base64.getDecoder().decode(content);
+            if (bytes.length != size || !UserAssetService.hash(bytes).equals(digest)) return Optional.empty();
+            assets.checkTaskPreviewDisclosure(scope, bytes);
+            return Optional.of(Map.of("path", path, "kind", kind, "sha256", digest,
+                "content", "png".equals(kind) ? content : new String(bytes, StandardCharsets.UTF_8)));
+        } catch (IllegalArgumentException | SecurityException | org.springframework.web.server.ResponseStatusException denied) {
+            return Optional.empty();
+        }
+    }
     public UserAssetService.File deliveryAsset(KernelDataScope scope,String task,String assetId){
         var status=adapter.get(scope,task).status();
         var partial=tasks.privateState(scope,task,NativeS3CodingAdapter.PARTIAL_DELIVERY);
@@ -290,6 +363,22 @@ public final class NativeCodingTasks {
         return file.sealedNativeArtifact();
     }
     public CodingTaskOutcome cancel(KernelDataScope scope,String task){return adapter.cancel(scope,task,"Authenticated caller cancelled Native task");}
+
+    public RuntimeException reconcileProposalWaitFailure(KernelDataScope scope, String task, RuntimeException failure) {
+        try {
+            var stopped = cancel(scope, task);
+            if (stopped.status().terminal() && stopped.executionControl().executorStopped()
+                    && !stopped.executionControl().reconciliationRequired()) return failure;
+        } catch (RuntimeException stopFailure) {
+            if (stopFailure != failure) failure.addSuppressed(stopFailure);
+        }
+        if (failure instanceof java.util.concurrent.CancellationException || failure instanceof SecurityException)
+            return failure;
+        var pending = new CodingContractException(CodingErrorCode.RECONCILIATION_REQUIRED,
+            "Native proposal stop is awaiting reconciliation");
+        pending.addSuppressed(failure);
+        return pending;
+    }
     public CodingTaskOutcome resume(KernelDataScope scope,String task){return adapter.resume(scope,task);}
     public static boolean supportsContinuation(CodingTaskContract task){
         var context=task.runtimeContext();
@@ -419,6 +508,21 @@ public final class NativeCodingTasks {
                 result.put("businessCompletionStatus", "PARTIAL");
             });
         }
+        if (!Boolean.TRUE.equals(result.get("resultAvailable")) && canExposeSupplyEvidence(outcome)
+                && outcome.executionControl().executorStopped() && adapter.permitsBasicReport(scope, task)) {
+            var output = archivedExecutionOutput(scope, task);
+            var report = stoppedCharts(scope, task, runtimeContext, partial, files);
+            if (!output.isEmpty() || report.isPresent()) {
+                StringBuilder markdown = new StringBuilder("## 阶段性成果\n\n"
+                    + "分析已终止，以下是本次执行保存的程序输出或图表。业务结论尚未完成核对。");
+                for (String text : output) {
+                    markdown.append("\n\n**Python stdout**\n\n");
+                    text.lines().forEach(line -> markdown.append("    ").append(line).append('\n'));
+                }
+                result.put("archivedExecutionOutput", markdown.toString());
+                report.ifPresent(value -> result.put("visualReport", value));
+            }
+        }
         if(Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(outcome.status())&&visualReports!=null){
             var rows=result.get("results") instanceof List<?> values?values:List.of();
             try{
@@ -432,6 +536,65 @@ public final class NativeCodingTasks {
         }
         return result;
     }
+    List<String> archivedExecutionOutput(KernelDataScope scope, String task) {
+        var previews = new LinkedHashSet<String>();
+        var receipts = tasks.nativeTelemetry(scope, task, "execution").stream()
+            .filter(row -> row.path("finishedAt").isTextual() && "SUCCEEDED".equals(row.path("status").asText())
+                && row.path("exitCode").asInt(-1) == 0 && !row.hasNonNull("exceptionSummary")
+                && row.path("stdoutAssetId").isTextual()
+                && com.chatchat.api.runtime.coding.monitor.CodingMonitorMetrics.pythonProcess(row.path("command")))
+            .sorted(Comparator.comparing((JsonNode row) -> row.path("finishedAt").asText()).reversed())
+            .limit(12).toList();
+        for (var receipt : receipts) {
+            var id = receipt.path("stdoutAssetId").asText();
+            try {
+                var file = assets.get(UserAssetService.Owner.of(scope), id);
+                if (!task.equals(file.taskId()) || !scope.runId().equals(file.runId())
+                        || !file.commandLog() || !file.fileName().equals("command-"
+                            + receipt.path("recordId").asText() + "-stdout.txt")
+                        || file.size() < 1 || file.size() > 256 * 1024
+                        || file.size() != receipt.path("stdout").path("size").asLong(-1)
+                        || !file.sha256().equals(receipt.path("stdout").path("sha256").asText())) continue;
+                byte[] bytes = assets.readTaskOutputForDelivery(scope, task, id);
+                if (bytes.length != file.size() || !UserAssetService.hash(bytes).equals(file.sha256())) continue;
+                String text = com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.redactText(
+                    new String(bytes, StandardCharsets.UTF_8)).replaceAll("[\\p{Cntrl}&&[^\\r\\n\\t]]", "").strip();
+                if (text.isEmpty()) continue;
+                previews.add(text.length() > 1600 ? text.substring(0, 1600) + "\n[输出已截断]" : text);
+                if (previews.size() == 4) break;
+            } catch (org.springframework.web.server.ResponseStatusException | IllegalStateException | SecurityException unavailable) {
+                // A missing or expired log cannot prevent another verified result from being shown.
+            }
+        }
+        return List.copyOf(previews);
+    }
+
+    Optional<Map<String,Object>> stoppedCharts(KernelDataScope scope, String task,
+            Map<String,Object> context, JsonNode partial, List<UserAssetService.File> files) {
+        if (visualReports == null || partial == null) return Optional.empty();
+        var ids = new HashSet<String>();
+        partial.path("assetIds").forEach(id -> ids.add(id.asText()));
+        var charts = files.stream()
+            .filter(file -> ids.contains(file.id()) && file.archivedNativeOriginal()
+                && task.equals(file.taskId()) && scope.runId().equals(file.runId())
+                && "image/png".equals(file.contentType()) && "AVAILABLE".equals(file.state()))
+            .toList();
+        if (charts.isEmpty()) return Optional.empty();
+        var visualContext = new LinkedHashMap<>(context);
+        visualContext.put("reportMode", "visual");
+        return visualReports.project(scope, task, visualContext,
+            List.of(Map.of("reportMarkdown", "# 阶段性图表")), charts).flatMap(projected -> {
+                if (!(projected.get("charts") instanceof List<?> items)
+                    || items.stream().noneMatch(item -> item instanceof Map<?,?> chart && "png".equals(chart.get("kind"))))
+                    return Optional.empty();
+                var result = new LinkedHashMap<>(projected);
+                result.put("status", "PARTIAL");
+                result.put("markdown", "");
+                result.put("sections", List.of());
+                return Optional.of(result);
+            });
+    }
+
     Optional<Map<String, Object>> recoverArchivedMarkdown(KernelDataScope scope, String task, JsonNode partial,
                                                                  List<UserAssetService.File> files) {
         var archivedIds = new HashSet<String>();

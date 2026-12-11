@@ -62,6 +62,18 @@ test('current interpretation leaves identifiers in the intent and excludes tool 
  }
 });
 
+test('lean interpretation requires just an intent and up to four keyword strings',async()=>{
+ const lean={user_intent:'Inspect the database engine on lab-db_42',asset_keywords:['lab-db_42']};
+ assert.equal((await run('interpretation.v3',lean)).valid,true);
+ assert.equal((await run('interpretation.v3',{...lean,asset_keywords:[]})).valid,true);
+ assert.equal((await run('interpretation.v3',{...lean,asset_keywords:['a','b','c','d','e']})).valid,false);
+ assert.equal((await run('interpretation.v3',{...lean,required_data:[]})).valid,false);
+ assert.equal((await run('interpretation.v3',{user_intent:lean.user_intent})).valid,false);
+ const fenced=Buffer.from('\uFEFF```json\n'+JSON.stringify(lean)+'\n```');
+ const receipt=await validateSnapshot('interpretation.v3',fenced,{python,normalizeInterpretation:true});
+ assert.deepEqual(receipt.normalizedInterpretation,lean);
+});
+
 test('OpenCode projects a fenced interpretation with descriptive fields while discarding execution instructions',async()=>{
  const plan={schemaVersion:'1.0',businessObjective:'Compare running services',
   requiredData:['Service inventory','Resource usage'],analysisRequirement:{objective:'Summarize',scope:'Current snapshot',

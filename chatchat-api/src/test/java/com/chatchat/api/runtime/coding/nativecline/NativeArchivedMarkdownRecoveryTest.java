@@ -25,6 +25,22 @@ class NativeArchivedMarkdownRecoveryTest {
     private final NativeCodingTasks coding = new NativeCodingTasks(null, adapter, null, null, assets, null, tasks);
 
     @Test
+    void previewsOnlyHashVerifiedDeliverablesAndChecksDisclosure() {
+        var mapper = new ObjectMapper();
+        byte[] bytes = "# Incremental result".getBytes(StandardCharsets.UTF_8);
+        var file = mapper.createObjectNode().put("path", "output/report/report.md").put("type", "REPORT")
+            .put("content", java.util.Base64.getEncoder().encodeToString(bytes))
+            .put("size", bytes.length).put("sha256", UserAssetService.hash(bytes));
+        assertThat(coding.previewFile(scope, file)).hasValueSatisfying(preview ->
+            assertThat(preview).containsEntry("content", "# Incremental result"));
+        org.mockito.Mockito.verify(assets).checkTaskPreviewDisclosure(scope, bytes);
+        assertThat(coding.previewFile(scope, file.deepCopy().put("path", "output/report/../input.md"))).isEmpty();
+        assertThat(coding.previewFile(scope, file.deepCopy().put("sha256", "bad"))).isEmpty();
+        org.mockito.Mockito.doThrow(new SecurityException()).when(assets).checkTaskPreviewDisclosure(scope, bytes);
+        assertThat(coding.previewFile(scope, file)).isEmpty();
+    }
+
+    @Test
     void reusesIntegrityCheckedMarkdownFromTheStoppedTask() {
         byte[] bytes = "# Prior analysis".getBytes(StandardCharsets.UTF_8);
         var entry = asset("report-id", "run", "report.md", UserAssetService.hash(bytes), bytes.length);
@@ -49,6 +65,55 @@ class NativeArchivedMarkdownRecoveryTest {
         var partial = new ObjectMapper().valueToTree(Map.of("assetIds", List.of(foreign.id())));
         assertThat(coding.recoverArchivedMarkdown(scope, "task", partial, List.of(foreign))).isEmpty();
         verifyNoInteractions(adapter, tasks, assets);
+    }
+
+    @Test
+    void recoversOnlySuccessfulTaskOwnedPythonStdoutAndRedactsIt() {
+        byte[] bytes = "holding amount: 42\nAuthorization: Bearer example-secret".getBytes(StandardCharsets.UTF_8);
+        var mapper = new ObjectMapper();
+        var finished = mapper.createObjectNode().put("finishedAt", "2026-12-11T07:28:00Z")
+            .put("recordId", "record").put("stdoutAssetId", "log").put("exitCode", 0).put("status", "SUCCEEDED");
+        finished.putObject("stdout").put("size", bytes.length).put("sha256", UserAssetService.hash(bytes));
+        finished.putObject("command").put("executable", "/usr/local/bin/python3")
+            .putArray("args").add("-I").add("-B").add("work/holdings.py");
+        var failed = finished.deepCopy().put("stdoutAssetId", "failed").put("exitCode", 1);
+        when(tasks.nativeTelemetry(scope, "task", "execution")).thenReturn(List.of(finished, failed));
+        var log = new UserAssetService.File("log", "LOG", "command-record-stdout.txt", "text/plain",
+            UserAssetService.hash(bytes), bytes.length, "AVAILABLE", "task", "run", "native-log", 0);
+        when(assets.get(UserAssetService.Owner.of(scope), "log")).thenReturn(log);
+        when(assets.readTaskOutputForDelivery(scope, "task", "log")).thenReturn(bytes);
+        assertThat(coding.archivedExecutionOutput(scope, "task"))
+            .singleElement().asString().contains("holding amount: 42", "[REDACTED]").doesNotContain("example-secret");
+        org.mockito.Mockito.verify(assets, org.mockito.Mockito.never())
+            .get(UserAssetService.Owner.of(scope), "failed");
+
+        when(assets.readTaskOutputForDelivery(scope, "task", "log")).thenReturn("corrupt".getBytes(StandardCharsets.UTF_8));
+        assertThat(coding.archivedExecutionOutput(scope, "task")).isEmpty();
+    }
+
+    @Test
+    void showsVerifiedStoppedPngWithoutAnyReportOrStdout() throws Exception {
+        var output = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(20, 20,
+            java.awt.image.BufferedImage.TYPE_INT_RGB), "png", output);
+        byte[] bytes = output.toByteArray();
+        var chart = new UserAssetService.File("chart", "ARTIFACT", "holdings.png", "image/png",
+            UserAssetService.hash(bytes), bytes.length, "AVAILABLE", "task", "run",
+            "coding-node-partial:session:output/report/charts/holdings.png", 0);
+        var foreign = new UserAssetService.File("foreign", "ARTIFACT", "foreign.png", "image/png",
+            chart.sha256(), chart.size(), "AVAILABLE", "task", "different-run", chart.sourceRef(), 0);
+        var mapper = new ObjectMapper();
+        var partial = mapper.valueToTree(Map.of("assetIds", List.of(chart.id(), foreign.id())));
+        org.springframework.test.util.ReflectionTestUtils.setField(coding, "visualReports", new NativeVisualReport(assets, mapper));
+        when(assets.readTask(scope, "task", "chart")).thenReturn(bytes);
+
+        var recovered = coding.stoppedCharts(scope, "task", Map.of(), partial, List.of(chart, foreign)).orElseThrow();
+        assertThat(recovered).containsEntry("status", "PARTIAL").containsEntry("markdown", "")
+            .containsEntry("businessValidationPassed", false);
+        assertThat((List<?>) recovered.get("charts")).hasSize(1);
+        org.mockito.Mockito.verify(assets, org.mockito.Mockito.never()).readTask(scope, "task", "foreign");
+        when(assets.readTask(scope, "task", "chart")).thenReturn(new byte[]{1, 2, 3});
+        assertThat(coding.stoppedCharts(scope, "task", Map.of(), partial, List.of(chart))).isEmpty();
     }
 
     private static UserAssetService.File asset(String id, String run, String name, String hash, long size) {

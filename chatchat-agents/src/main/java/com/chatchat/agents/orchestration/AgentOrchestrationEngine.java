@@ -1151,6 +1151,10 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                     com.chatchat.agents.orchestration.analysis.dataset.DataSupplyStatus.VERSION, "businessDataAvailable", true,
                     "rowCount", verifiedRows.longValue(), "deliveryComplete", Boolean.TRUE.equals(metadata.get("javaTemplateDataComplete"))));
             }
+            if (settled && report.get("archivedExecutionOutput") instanceof String output && !output.isBlank()) {
+                if (report.get("visualReport") instanceof Map<?, ?> visual) metadata.put("visualReport", visual);
+                return finishArchivedExecution(output, traces, metadata);
+            }
             if (markdown == null || markdown.isBlank() || !deliverable) {
                 metadata.put("executionStatus", "FAILED");
                 metadata.put("analysisGraphStatus", "FAILED");
@@ -2018,6 +2022,19 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         } catch (IllegalArgumentException ignored) {
             return Map.of();
         }
+    }
+
+    AgentOrchestrator.AgentExecutionResult finishArchivedExecution(String output,
+            List<InteractionToolTrace> traces, Map<String, Object> metadata) {
+        var reason = Objects.toString(metadata.get("nativeAnalysisReason"), "EXECUTION_FAILED");
+        metadata.put("executionStatus", "PARTIAL_SUCCESS");
+        metadata.put("analysisGraphStatus", "PARTIAL");
+        metadata.put("archivedExecutionOutputDelivered", true);
+        metadata.put("stopReason", "DEADLINE_EXCEEDED".equals(reason) ? "analysis_timeout" : "partial_native_output_recovered");
+        metadata.put(com.chatchat.common.runtime.capability.WorkflowOutcome.METADATA_KEY,
+            new com.chatchat.common.runtime.capability.WorkflowOutcome(
+                com.chatchat.common.runtime.capability.WorkflowOutcome.Type.PARTIAL_RESULT, reason, List.of(), List.of(), true));
+        return new AgentOrchestrator.AgentExecutionResult(output, List.copyOf(traces), metadata);
     }
 
     RecordCoverageBundle analyzeClaimAdmissionCoverage(ChatModel activeChatModel, String query,

@@ -264,8 +264,21 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                     var nativeProgress = (java.util.function.Consumer<Map<String, Object>>) sink;
                     observer = nativeProgress;
                 }
-                var result = observer == null ? coding.await(ownerScope, task, cancelled)
-                    : coding.await(ownerScope, task, cancelled, observer);
+                Map<String, Object> result;
+                try {
+                    result = observer == null ? coding.await(ownerScope, task, cancelled)
+                        : coding.await(ownerScope, task, cancelled, observer);
+                } catch (RuntimeException failure) {
+                    throw coding.reconcileProposalWaitFailure(ownerScope, task, failure);
+                }
+                if (Boolean.FALSE.equals(result.get("terminal")) || Boolean.TRUE.equals(result.get("reconciliationRequired")))
+                    throw new com.chatchat.common.runtime.coding.CodingContractException(
+                        com.chatchat.common.runtime.coding.CodingErrorCode.RECONCILIATION_REQUIRED,
+                        "Native proposal stop is awaiting reconciliation");
+                if (Boolean.TRUE.equals(result.get("cancellationRequested")) || "CANCELLED".equals(result.get("status")))
+                    throw new java.util.concurrent.CancellationException("Native proposal cancelled");
+                if ("AUTHORIZATION_DENIED".equals(result.get("reasonCode")))
+                    throw new SecurityException("Native proposal authorization rejected");
                 if ("EVIDENCE_COMMIT_FAILED".equals(result.get("reasonCode"))) {
                     throw new EvidencePublicationException();
                 }
@@ -283,6 +296,8 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                 return json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                     .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(bytes);
             } catch (org.springframework.web.server.ResponseStatusException unavailable) {
+                if (unavailable.getStatusCode().value() == 401 || unavailable.getStatusCode().value() == 403)
+                    throw new SecurityException("Native proposal authorization rejected", unavailable);
                 if (unavailable.getStatusCode().value() == 507) throw new EvidencePublicationException();
                 throw unavailable;
             } catch (IOException invalid) {

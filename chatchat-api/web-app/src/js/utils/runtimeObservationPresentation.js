@@ -461,7 +461,8 @@ export function openCodeReceipt(event) {
     INTERPRETATION: 'PLAN', CATALOG_SELECTION: 'PLAN', PARAMETER_BINDING: 'PLAN',
     DATA_EXPLORATION: 'EXPLORE', DATA_ANALYSIS: 'ANALYZE'
   }[metadata.nodeType] || 'EXECUTE');
-  const provenance = {attemptId: event.attemptId || metadata.attemptId, stage,
+  const provenance = {attemptId: event.attemptId || metadata.attemptId, stage, taskId: metadata.taskId,
+    runId: metadata.runId || event.runId,
     order: Number(event.sequence || event.order || metadata.sequence || 0)};
   const output = metadata.analysisOutput;
   if (typeof output?.text === 'string' && output.text.trim()) {

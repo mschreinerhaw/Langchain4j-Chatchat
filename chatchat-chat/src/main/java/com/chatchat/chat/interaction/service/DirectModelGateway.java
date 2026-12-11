@@ -225,7 +225,9 @@ public final class DirectModelGateway {
         receipt.put("elapsedMs", elapsed);
         if (firstToken.get() != 0) receipt.put("firstTokenMs", TimeUnit.NANOSECONDS.toMillis(firstToken.get()-start));
         receipt.put("usage", output.usage());
+        boolean currentFiles = classify && TaskRouter.hasAttachments(request);
         if (output.unsupportedToolCall()) {
+            if (currentFiles) return fileRouteFallback(request, context, elapsed, receipt);
             if (classify && AgentToolPolicyResolver.hasMcpBinding(skill)) {
                 LOG.info("Routing model requested an unsupported tool; handing off to governed planning requestId={}",
                     context.requestId());
@@ -236,11 +238,17 @@ public final class DirectModelGateway {
             throw new IllegalStateException("本轮无法使用所请求的工具，请选择已授权的助手或重新提问。");
         }
         String answer = output.answer().strip();
-        if (!output.routeArguments().isEmpty()) {
-            var route = proposedRoute(output.routeArguments(), request, context, elapsed);
-            String query = TaskRouter.publicWebSearch(route) ? publicSearchQuery(output.routeArguments()) : "";
-            return new Reply(route, null, Map.copyOf(receipt), query);
+        if (!output.routeArguments().isBlank()) {
+            try {
+                var route = proposedRoute(output.routeArguments(), request, context, elapsed);
+                String query = TaskRouter.publicWebSearch(route) ? publicSearchQuery(output.routeArguments()) : "";
+                return new Reply(route, null, Map.copyOf(receipt), query);
+            } catch (IllegalArgumentException invalidRoute) {
+                if (currentFiles) return fileRouteFallback(request, context, elapsed, receipt);
+                throw invalidRoute;
+            }
         }
+        if (currentFiles) return fileRouteFallback(request, context, elapsed, receipt);
         if (classify && TaskRouter.publicWebSearchRequested(request, context))
             return new Reply(TaskRouter.publicWebSearch(elapsed, 1), null, Map.copyOf(receipt));
         if (answer.isBlank()) throw new IllegalStateException("模型没有返回可显示的答复。");
@@ -254,6 +262,15 @@ public final class DirectModelGateway {
         return new Reply(route, InteractionResponse.builder().answer(answer).toolTraces(List.of())
             .metadata(Map.of("taskRoute", route, "executionEngine", "MODEL_GATEWAY", "modelReceipt", receipt,
                 "mcpCalls", 0, "dataSupplyFiles", 0, "dataSupplyBytes", 0, "sandboxStarts", 0)).build(), Map.copyOf(receipt));
+    }
+
+    private static Reply fileRouteFallback(InteractionRequest request, InteractionContext context, long elapsed,
+                                           Map<String, Object> receipt) {
+        // Routing prose is not grounded in the attachment. The existing file Runtime authorizes and reads it.
+        var route = new TaskRouter.Route(TaskRouter.Type.FILE_ANALYSIS, true, false, true,
+            TaskRouter.reportRequested(request), "CURRENT_ATTACHMENT_ROUTE_FALLBACK", elapsed, 1);
+        LOG.info("No usable model route for current attachments; using file analysis requestId={}", context.requestId());
+        return new Reply(route, null, Map.copyOf(receipt));
     }
 
     private static void checkAnalysisDeadline(InteractionRequest request) {
@@ -318,6 +335,7 @@ public final class DirectModelGateway {
     private TaskRouter.Route proposedRoute(String raw, InteractionRequest request, InteractionContext context, long elapsed) {
         try {
             var decision = json.readTree(raw);
+            if (decision == null || !decision.isObject()) throw new IllegalArgumentException("Invalid route proposal");
             if ("PUBLIC_WEB_SEARCH".equals(decision.path("type").asText())) {
                 if (TaskRouter.hasAttachments(request) || (decision.path("attachments").asBoolean(false)
                         && !TaskRouter.availableAttachments(request, context).isEmpty())) {

@@ -23,7 +23,8 @@ async function execute(path) {
     execFile('/usr/local/bin/python3', ['-I', '-B', file], {
       cwd: workspace, env: {
         PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
-        MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1',
+        MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', MATPLOTLIBRC: '/opt/chatchat/matplotlib',
+        OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1',
       },
       timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 128 * 1024,
     }, (error, stdout, stderr) => {

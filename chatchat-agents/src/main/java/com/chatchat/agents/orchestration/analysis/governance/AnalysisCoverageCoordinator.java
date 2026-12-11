@@ -353,6 +353,14 @@ public final class AnalysisCoverageCoordinator {
         if (reconciling)
             throw new IllegalStateException("CODING_RECONCILIATION_REQUIRED: taskId=" + receipt.get("taskId")
                 + "; preserve the existing operation identities; no replacement execution is authorized");
+        if (receipt.get("archivedExecutionOutput") instanceof String output && !output.isBlank()) {
+            request.metadata().put("archivedExecutionOutput", output);
+            request.metadata().put("nativeAnalysisStatus", receipt.getOrDefault("status", "UNKNOWN"));
+            request.metadata().put("nativeAnalysisReason", receipt.getOrDefault("reasonCode", "EXECUTION_FAILED"));
+            if (receipt.get("visualReport") instanceof Map<?, ?> report)
+                request.metadata().put("visualReport", report);
+            return CoverageBundle.empty();
+        }
         if (!Boolean.TRUE.equals(receipt.get("resultAvailable")))
             throw new IllegalStateException("PRIMARY_CODING_ANALYSIS_FAILED: status="
                 + receipt.getOrDefault("status", "UNKNOWN") + ", reason="

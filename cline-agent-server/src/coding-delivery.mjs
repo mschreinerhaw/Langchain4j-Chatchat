@@ -1,4 +1,5 @@
-import {lstat,readdir} from 'node:fs/promises';
+import {constants} from 'node:fs';
+import {lstat,open,readdir} from 'node:fs/promises';
 import {extname,join,posix} from 'node:path';
 import {deliveryPath} from './delivery-manifest.mjs';
 import {snapshotArtifact} from './node-validation.mjs';
@@ -32,17 +33,35 @@ function artifactType(path,types){
 
 // One bounded inventory before launch, and the same projection after native
 // completion. Core never supplies the binding, type, size or digest.
-export async function codingDeliveryInventory(workspace,requestedTypes,{skipInvalid=false}={}){
+export async function codingDeliveryInventory(workspace,requestedTypes,{skipInvalid=false,previewPath,maxFileBytes=fileLimit}={}){
  const types=new Set(requestedTypes),inventory=[];let entries=0,bytes=0;
- async function walk(path,depth){
+ async function walk(path,depth,held=null){
   if(depth>32)throw Error('Coding delivery directory depth exceeded');
-  for(const name of (await readdir(join(workspace,path))).sort()){
+  const current=held?'/proc/self/fd/'+held.fd:join(workspace,path);
+  let names;
+  try{names=await readdir(current);}
+  catch(err){if(previewPath&&['ENOENT','ENOTDIR','ELOOP'].includes(err.code))return;throw err;}
+  for(const name of names.sort()){
    if(++entries>entryLimit)throw Error('Coding delivery inventory limit exceeded');
    if(name.startsWith('.')||ignored.has(name.toLowerCase()))continue;
    const local=posix.join(path,name);
    try{deliveryPath(local);}catch{continue;}
-   const info=await lstat(join(workspace,local));
-   if(info.isDirectory()){await walk(local,depth+1);continue;}
+   if(previewPath&&!previewPath(local,true))continue;
+   let info;
+   const entry=join(current,name);
+   try{info=await lstat(entry);}
+   catch(err){if(previewPath&&['ENOENT','ENOTDIR','ELOOP'].includes(err.code))continue;throw err;}
+   if(info.isDirectory()){
+    if(!previewPath)await walk(local,depth+1);
+    else{
+     let child;
+     try{child=await open(entry,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);}
+     catch(err){if(['ENOENT','ENOTDIR','ELOOP'].includes(err.code))continue;throw err;}
+     try{await walk(local,depth+1,child);}finally{await child.close();}
+    }
+    continue;
+   }
+   if(previewPath&&!previewPath(local,false))continue;
    const type=artifactType(local,types);
    // Tests are part of a source delivery, but do not fulfill a request for implementation source on their own.
    if(!types.has(type)&&!(type==='TEST'&&types.has('SOURCE')))continue;
@@ -51,17 +70,23 @@ export async function codingDeliveryInventory(workspace,requestedTypes,{skipInva
     throw Error('Linked Coding artifact denied: '+local);
    }
    if(!info.isFile())continue;
-   if(inventory.length>=1000||info.size>fileLimit||bytes+info.size>totalLimit){
+   if(inventory.length>=1000||info.size>maxFileBytes||bytes+info.size>totalLimit){
     if(skipInvalid)continue;
     throw Error('Coding delivery size limit exceeded');
    }
-   const {artifact}=await snapshotArtifact(workspace,local,fileLimit,false);
+   let artifact;
+   try{({artifact}=await snapshotArtifact(workspace,local,maxFileBytes,false,Boolean(previewPath)));}
+   catch(err){if(previewPath&&['ENOENT','ENOTDIR','ELOOP','INVALID_ARTIFACT_FILE'].includes(err.code))continue;throw err;}
    bytes+=artifact.size;
    if(bytes>totalLimit)throw Error('Coding delivery size limit exceeded');
    inventory.push({...artifact,type});
   }
  }
- await walk('',0);
+ if(!previewPath)await walk('',0);
+ else{
+  const root=await open(workspace,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+  try{await walk('',0,root);}finally{await root.close();}
+ }
  return inventory.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
 }
 

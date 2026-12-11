@@ -865,6 +865,16 @@ const server=http.createServer(async(req,res)=>{
   if(parts[0]==='v1'&&parts[1]==='sessions'){if(parts[2]!==c.sessionId)throw error('Session not found',404);const observe=req.method==='GET'&&(parts.length===3||['status','operations',...(c.s3?['events','artifacts','receipts','executions','observations','partial-artifacts']:[])].includes(parts[3]));r=authorizeSession(c,records.get(parts[2]),observe||req.method==='POST'&&['cancel','revoke','reconcile',...(c.s3?['execution-content','partial-content']:[])].includes(parts[3]));}
   else if(parts[0]==='v1'&&parts[1]==='permissions')r=authorizeSession(c,records.get(c.sessionId));else throw error('Route not found',404);
   if(r.contract.s3&&parts[3]==='status'&&req.method==='GET')refreshRevocation(r);
+  if(r.contract.s3&&parts.length===4&&parts[3]==='live-deliverables'&&req.method==='GET'){
+   if(r.contract.engineType!=='OPENCODE'||!live(r)||!r.nativeSessionId)
+    return send(res,200,{sessionId:r.contract.sessionId,artifacts:[]});
+   const rules=deliveryRulesFor(r.contract);
+   const types=r.contract.codingDeliveryTypes??rules?.flatMap(rule=>[rule.type,...Object.keys(rule.htmlCompanions)]);
+   const artifacts=types&&Array.isArray(r.codingDeliveryBaseline)&&Array.isArray(r.codingDeliveryInputDigests)
+    ?await partialDelivery(join(cfg.workerRoot,r.workerId,'workspace'),types,r.codingDeliveryBaseline,
+       r.codingDeliveryInputDigests,[],[],rules,{preview:true}):[];
+   return send(res,200,{sessionId:r.contract.sessionId,artifacts:live(r)?artifacts:[]});
+  }
   if(r?.contract.s3&&parts.length===4&&
       (parts[3]==='partial-artifacts'&&req.method==='GET'||parts[3]==='partial-content'&&req.method==='POST')){
    const proof=r.stopProof;

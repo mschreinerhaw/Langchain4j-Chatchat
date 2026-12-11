@@ -459,6 +459,15 @@ final class InterpretationAnalysisSession {
     }
 
     Phase finalInitial() {
+        if (metadata.remove("archivedExecutionOutput") instanceof String output && !output.isBlank()) {
+            try {
+                host.runtimeGuard.checkCancelled(cancellationCheck);
+            } catch (com.chatchat.agents.orchestration.model.AgentDeadlineExceededException elapsed) {
+                // The stopped task already supplied its authorized closeout evidence.
+            }
+            completion = host.finishArchivedExecution(output, traces, metadata);
+            return END;
+        }
         host.checkCancelledUnlessBatchEvidence(cancellationCheck, firstResult, metadata);
         String stopReason = "evidence_sufficient";
         if (latestAugmentationDecision != null) {

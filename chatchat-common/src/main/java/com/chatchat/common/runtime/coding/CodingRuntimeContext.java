@@ -94,7 +94,7 @@ public final class CodingRuntimeContext {
             Object contract = value.get(NODE_ARTIFACT_CONTRACT);
             Object node = value.get(NATIVE_BUSINESS_NODE);
             CodingProtocol.require(!value.containsKey(NATIVE_EXECUTION_CATALOG)
-                && (isInterpretationPlanning(value) && ("interpretation.v1".equals(contract) || "interpretation.v2".equals(contract))
+                && (isInterpretationPlanning(value) && Set.of("interpretation.v1", "interpretation.v2", "interpretation.v3").contains(contract)
                     || isNativeAnalysis(value) && "data-analysis.v1".equals(contract)
                     || "GENERIC".equals(value.get(NATIVE_TASK_KIND)) && (
                         "PARAMETER_BINDING".equals(node) && "parameter-binding.v1".equals(contract)

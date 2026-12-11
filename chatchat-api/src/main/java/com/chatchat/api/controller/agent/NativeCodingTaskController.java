@@ -100,6 +100,13 @@ public final class NativeCodingTaskController {
         });
     }
     @GetMapping("/runs/{runId}/{taskId}/delivery") public ApiResponse<?> delivery(HttpServletRequest http,@PathVariable("runId")String run,@PathVariable("taskId")String task){var scope=scope(http,run);return identity.as(scope,Set.of(READ),()->ApiResponse.success(authorized(()->coding.delivery(scope,task))));}
+    @GetMapping("/runs/{runId}/{taskId}/live-results")
+    public ResponseEntity<?> liveResults(HttpServletRequest http,@PathVariable("runId")String run,
+            @PathVariable("taskId")String task) {
+        var scope=scope(http,run);
+        var result=identity.as(scope,Set.of(READ),()->authorized(()->coding.liveResults(scope,task)));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success(result));
+    }
     @GetMapping("/runs/{runId}/{taskId}/delivery/{assetId}/content")
     public ResponseEntity<StreamingResponseBody> deliveryContent(HttpServletRequest http,@PathVariable("runId")String run,
             @PathVariable("taskId")String task,@PathVariable("assetId")String assetId){

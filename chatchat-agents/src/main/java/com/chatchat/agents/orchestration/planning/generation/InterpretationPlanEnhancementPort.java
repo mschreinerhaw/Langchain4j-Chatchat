@@ -14,7 +14,8 @@ public interface InterpretationPlanEnhancementPort {
     String EXECUTION_TURN_COMPLETED = "EXECUTION_TURN_COMPLETED";
     String JAVA_EXECUTION_COMPLETED = "JAVA_EXECUTION_COMPLETED";
     String OUTPUT_PATH = "output/interpretation_plan.json";
-    String INTERPRETATION_CONTRACT = "interpretation-plan-enhancement.v4";
+    String INTERPRETATION_CONTRACT = "interpretation-plan-enhancement.v5";
+    String NARRATIVE_INTERPRETATION_CONTRACT = "interpretation-plan-enhancement.v4";
     String LEGACY_INTERPRETATION_CONTRACT = "interpretation-plan-enhancement.v3";
 
     static String analysisRequirement(JsonNode value) {

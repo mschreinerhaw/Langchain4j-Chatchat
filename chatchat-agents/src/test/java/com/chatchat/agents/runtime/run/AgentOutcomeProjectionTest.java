@@ -66,6 +66,20 @@ class AgentOutcomeProjectionTest {
     }
 
     @Test
+    void stoppedNativeAnalysisKeepsPartialUserDeliverySeparateFromTimeout() {
+        var metadata = Map.<String, Object>of("archivedExecutionOutputDelivered", true,
+            "nativeAnalysisStatus", "BUDGET_EXCEEDED", "nativeAnalysisReason", "DEADLINE_EXCEEDED",
+            "stopReason", "analysis_timeout");
+        var result = projection.enrich(metadata, "Partial execution output.");
+        assertThat(result).containsEntry("publicStatus", "PARTIAL_SUCCESS")
+            .containsEntry("answerStatus", "PARTIAL").containsEntry("nativeAnalysisStatus", "BUDGET_EXCEEDED")
+            .containsEntry("nativeAnalysisReason", "DEADLINE_EXCEEDED");
+        var cancelled = new java.util.LinkedHashMap<>(metadata);
+        cancelled.put("stopReason", "cancelled");
+        assertThat(projection.project(cancelled, "Partial execution output.").publicStatus()).isEqualTo("CANCELLED");
+    }
+
+    @Test
     void partialDataDeliveryCannotBecomeFullSuccess() {
         var metadata = Map.<String, Object>of("dataSupply",
             Map.of("businessDataAvailable", true, "deliveryComplete", false));

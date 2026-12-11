@@ -3,6 +3,7 @@ import {mkdir,mkdtemp,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import {crc32,deflateSync} from 'node:zlib';
 import {partialDelivery} from '../src/partial-delivery.mjs';
 
 test('signed stopped report inventory preserves both originals and rejects input copies', {skip:process.platform!=='linux'}, async()=>{
@@ -18,6 +19,43 @@ test('signed stopped report inventory preserves both originals and rejects input
   assert.deepEqual(found.map(a=>a.path),['output/report/report.html','output/report/report.md']);
   const recovered=await partialDelivery(root,['REPORT'],[],[found[0].sha256],[],[],rules);
   assert.deepEqual(recovered.map(a=>a.path),['output/report/report.md']);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('live preview exposes each completed file independently and excludes invalid or copied files', {skip:process.platform!=='linux'}, async()=>{
+ const root=await mkdtemp(join(tmpdir(),'live-report-'));
+ try{
+  await mkdir(join(root,'output/report/charts'),{recursive:true});
+  await mkdir(join(root,'input'));
+  const chunk=(type, data)=>{
+   const payload=Buffer.concat([Buffer.from(type),data]);
+   const result=Buffer.alloc(payload.length+8);
+   result.writeUInt32BE(data.length);
+   payload.copy(result,4);
+   result.writeUInt32BE(crc32(payload),result.length-4);
+   return result;
+  };
+  const chart=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),
+   chunk('IHDR',Buffer.from([0,0,0,1,0,0,0,1,8,0,0,0,0])),
+   chunk('IDAT',deflateSync(Buffer.from([0,0]))),chunk('IEND',Buffer.alloc(0))]);
+  await writeFile(join(root,'output/report/charts/partial.png'),chart.subarray(0,25));
+  await writeFile(join(root,'input/private.md'),'# private');
+  await symlink('../../input/private.md',join(root,'output/report/link.md'));
+  await writeFile(join(root,'output/report/report.md'),'# first result');
+  const rules=[{directory:'output/report',type:'REPORT',formats:['md','html'],htmlCompanions:{CHART:['png']}}];
+  const preview=(baseline=[],inputs=[])=>partialDelivery(root,['REPORT','CHART'],baseline,inputs,[],[],rules,{preview:true});
+  const first=await preview();
+  assert.deepEqual(first.map(file=>file.path),['output/report/report.md']);
+  assert.equal(Buffer.from(first[0].content,'base64').toString(),'# first result');
+  await writeFile(join(root,'output/report/charts/partial.png'),chart);
+  assert.deepEqual((await preview(first)).map(file=>file.path),['output/report/charts/partial.png']);
+  await writeFile(join(root,'output/report/second.html'),'<p>second result</p>');
+  await writeFile(join(root,'output/report/report.md'),'# revised result');
+  assert.deepEqual((await preview(first)).map(file=>file.path),
+   ['output/report/charts/partial.png','output/report/report.md','output/report/second.html']);
+  const copied=(await preview()).find(file=>file.path.endsWith('report.md'));
+  assert.deepEqual((await preview([],[copied.sha256])).map(file=>file.path),
+   ['output/report/charts/partial.png','output/report/second.html']);
  }finally{await rm(root,{recursive:true,force:true});}
 });
 

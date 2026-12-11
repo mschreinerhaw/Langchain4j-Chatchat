@@ -27,7 +27,7 @@ function completePng(data) {
  return false;
 }
 
-export async function partialDelivery(workspace, types, baseline, inputs, events, executions, rules) {
+export async function partialDelivery(workspace, types, baseline, inputs, events, executions, rules, {preview=false}={}) {
  const written = new Map();
  const sourceHashes = new Map();
  const verifySource = ({path,sha256}) => {
@@ -53,8 +53,14 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
  const inputHashes = new Set(inputs);
  let total = 0;
  const files = [];
- for (const file of await codingDeliveryInventory(workspace, types, {skipInvalid:true})) {
-  if (!file.size || file.size > maxFile || total + file.size > maxTotal || files.length >= 32 ||
+ const fileLimit = preview ? 256 * 1024 : maxFile;
+ const totalLimit = preview ? 1024 * 1024 : maxTotal;
+ const options = {skipInvalid:true, maxFileBytes:preview ? fileLimit : undefined};
+ if (preview) options.previewPath = (path, directoryAllowed) => path === 'output' && directoryAllowed
+  || /^(?:output\/(?:report|chart))(?:\/|$)/.test(path)
+    && (directoryAllowed || /\.(?:md|html|png)$/i.test(path));
+ for (const file of await codingDeliveryInventory(workspace, types, options)) {
+  if (!file.size || file.size > fileLimit || total + file.size > totalLimit || files.length >= (preview ? 12 : 32) ||
       original.get(file.path) === file.sha256 || inputHashes.has(file.sha256)) continue;
   const ext = extname(file.path).toLowerCase();
   if (!['.py','.json','.png','.md','.html'].includes(ext)) continue;
@@ -62,8 +68,16 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
       (rule.type===file.type && rule.formats.includes(ext.slice(1)) ||
        rule.htmlCompanions[file.type]?.includes(ext.slice(1))))) continue;
   if (['.md','.html'].includes(ext) && (file.type!=='REPORT'||!file.path.startsWith('output/report/'))) continue;
-  const {artifact,bytes} = await snapshotArtifact(workspace,file.path,maxFile);
-  if (artifact.sha256 !== file.sha256 || artifact.size !== file.size) throw Error('Stopped artifact changed');
+  let artifact,bytes;
+  try { ({artifact,bytes} = await snapshotArtifact(workspace,file.path,fileLimit,true,preview)); }
+  catch (error) {
+   if (preview && ['ENOENT','ENOTDIR','ELOOP','INVALID_ARTIFACT_FILE'].includes(error.code)) continue;
+   throw error;
+  }
+  if (artifact.sha256 !== file.sha256 || artifact.size !== file.size) {
+   if (preview) continue;
+   throw Error('Stopped artifact changed');
+  }
   if (ext === '.py' && !sourceHashes.get(file.path)?.has(file.sha256)) continue;
   if (ext === '.json') {
    try {
@@ -71,13 +85,13 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
     if (!parsed || typeof parsed !== 'object') continue;
    } catch { continue; }
   }
-  if (ext === '.png' && !completePng(bytes)) continue;
+  if (ext === '.png' && (!completePng(bytes) || preview && bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > 16_000_000)) continue;
   if (file.type==='REPORT') {
    try { if (!utf8.decode(bytes).trim()) continue; }
    catch { continue; }
   }
   total += file.size;
-  files.push(file);
+  files.push(preview ? {...file, content:bytes.toString('base64')} : file);
  }
  return files;
 }

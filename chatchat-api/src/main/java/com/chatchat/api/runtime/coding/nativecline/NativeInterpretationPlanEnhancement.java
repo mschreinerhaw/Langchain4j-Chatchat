@@ -82,13 +82,26 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
             return new Result("AUTHENTICATED_SCOPE_REQUIRED", null, null, null, 0, 0);
         }
         if (!request.deadline().isAfter(Instant.now())) return new Result("DEADLINE_EXCEEDED", null, null, null, 0, 0);
-        return identity.as(scope, EnumSet.of(CodingTaskAccess.Action.READ, CodingTaskAccess.Action.SUBMIT,
-            CodingTaskAccess.Action.STOP), () -> execute(request));
+        try {
+            return identity.as(scope, EnumSet.of(CodingTaskAccess.Action.READ, CodingTaskAccess.Action.SUBMIT,
+                CodingTaskAccess.Action.STOP), () -> execute(request));
+        } catch (org.springframework.web.server.ResponseStatusException rejected) {
+            if (rejected.getStatusCode().value() == 401 || rejected.getStatusCode().value() == 403)
+                throw new SecurityException("Native planning authorization rejected", rejected);
+            throw rejected;
+        }
     }
 
     static com.fasterxml.jackson.databind.node.ObjectNode interpretationContext(
             com.fasterxml.jackson.databind.JsonNode context) {
         var frozen = (com.fasterxml.jackson.databind.node.ObjectNode) context.deepCopy();
+        if (INTERPRETATION_CONTRACT.equals(frozen.path("contractVersion").asText())) {
+            frozen.retain("contractVersion", "query", "agent");
+            if (frozen.get("agent") instanceof com.fasterxml.jackson.databind.node.ObjectNode agent) {
+                agent.retain("agentId", "roleName");
+            }
+            return frozen;
+        }
         if (LEGACY_INTERPRETATION_CONTRACT.equals(frozen.path("contractVersion").asText())) {
             return frozen.retain("contractVersion", "query", "systemPrompt", "observations", "boundDocumentTags");
         }
@@ -162,9 +175,7 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
             outcome = tasks.get(scope, taskId);
             if (planningCancelled(request)) throw new CancellationException("Planning cancelled");
         } catch (RuntimeException stopped) {
-            try { tasks.cancel(scope, taskId); }
-            catch (RuntimeException cancelFailed) { stopped.addSuppressed(cancelFailed); }
-            throw stopped;
+            throw tasks.reconcileProposalWaitFailure(scope, taskId, stopped);
         }
         if (!outcome.status().terminal() || outcome.executionControl().reconciliationRequired()) {
             throw new com.chatchat.common.runtime.coding.CodingContractException(CodingErrorCode.RECONCILIATION_REQUIRED,

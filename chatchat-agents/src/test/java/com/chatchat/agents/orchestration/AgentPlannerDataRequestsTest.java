@@ -535,6 +535,49 @@ class AgentPlannerDataRequestsTest {
     }
 
     @Test
+    void bindsTheLeanInterpretationsLiteralKeywordsToPublishedAssetDiscovery() throws Exception {
+        String bridge = "mcp_chatchat_mcp_server_server_capability_query";
+        var registry = mock(ToolRegistry.class);
+        when(registry.getAllToolNames()).thenReturn(Set.of(bridge));
+        when(registry.hasTool(bridge)).thenReturn(true);
+        when(registry.getWorkflowRole(bridge)).thenReturn(ToolWorkflowRole.TEMPLATE_DISCOVERY);
+        when(registry.getToolMetadata(bridge)).thenReturn(ToolMetadata.builder().id(bridge).metadata(Map.of(
+            "mcpToolMeta", Map.of("assetType", "ssh_host", "authorizedAssetCatalog", true,
+                "inputSchema", Map.of("properties", Map.of("stage", Map.of("enum", List.of("asset", "template"))))),
+            ToolWorkflowContract.METADATA_KEY,
+            ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "mcp.ssh-template.v1", "intent+filters")
+        )).build());
+        var validation = new PlannerValidationContext(List.of(bridge), true, false, null, null, List.of(bridge),
+            "Inspect InnoDB on lab-db_42 for account 0001", Map.of(), null, List.of());
+        var mapper = new ObjectMapper();
+        var interpretation = mapper.readTree("""
+            {"user_intent":"Inspect the database engine on lab-db_42",
+             "asset_keywords":["lab-db_42","0001","imaginary host","lab-db_42"]}
+            """);
+        var planner = new AgentPlanner(registry, mapper);
+        var frozen = mapper.createObjectNode().put("contractVersion", "interpretation-plan-enhancement.v5");
+        assertThat(planner.reviewEnhancementCandidate(interpretation.toString(), frozen).status()).isEqualTo("PASSED");
+        assertThat(planner.reviewEnhancementCandidate(
+            "{\"user_intent\":\"Inspect\",\"required_data\":[]}", frozen).status()).isEqualTo("REJECTED");
+
+        var plan = planner.assembleInterpretation(interpretation, validation, List.of());
+        assertThat(plan.executionPlan()).containsEntry("interpretationPlanValid", true)
+            .containsEntry("plannerEnhancementAssetSearchKeywords", List.of("lab-db_42"));
+        assertThat(plan.interpretationPlan().steps()).filteredOn(step -> "asset".equals(step.input().get("stage")))
+            .singleElement().satisfies(step -> assertThat(step.input()).containsEntry("query", "lab-db_42")
+                .containsEntry("filters", Map.of("queryTerms", List.of("lab-db_42"))));
+        assertThat(plan.interpretationPlan().steps()).filteredOn(step -> "template".equals(step.input().get("stage")))
+            .singleElement().satisfies(step -> assertThat(step.input()).doesNotContainKey("filters"));
+        var noKeywords = planner.assembleInterpretation(mapper.readTree("""
+            {"user_intent":"Inspect the database engine","asset_keywords":[]}
+            """), validation, List.of());
+        assertThat(noKeywords.interpretationPlan().steps()).filteredOn(step -> "asset".equals(step.input().get("stage")))
+            .singleElement().satisfies(step -> assertThat(step.input()).doesNotContainKey("query"));
+        assertThat(noKeywords.interpretationPlan().steps()).filteredOn(step -> "template".equals(step.input().get("stage")))
+            .singleElement().satisfies(step -> assertThat(step.input()).containsEntry("query", validation.query()));
+    }
+
+    @Test
     void rejectsRequestsOutsideTheAuthorizedTools() {
         assertThat(planner.parseDecision("""
             {"tool_calls":[{"template_id":"unauthorized","parameters":{}}],

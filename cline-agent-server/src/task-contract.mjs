@@ -35,7 +35,7 @@ export function nativeWorkerAnalysisProfile(contract){
 }
 export const isInterpretationPlanning=c=>c.nativeTaskKind==='INTERPRETATION_PLANNING';
 export const validatesOpenCodeArtifact=c=>c.engineType==='OPENCODE'
- &&(isInterpretationPlanning(c)&&['interpretation.v1','interpretation.v2'].includes(c.nodeArtifactContract)
+ &&(isInterpretationPlanning(c)&&['interpretation.v1','interpretation.v2','interpretation.v3'].includes(c.nodeArtifactContract)
     ||c.nativeTaskKind==='GENERIC'&&['asset-search.v1','asset-selection.v1','catalog-selection.v1','parameter-binding.v1'].includes(c.nodeArtifactContract));
 
 const PLAN_SUBMIT_DESCRIPTION='Call this after saving output/interpretation_plan.json to submit it for Runtime validation. '
@@ -189,7 +189,7 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
     ||c.runtimeTools?.length))return fail();
  if(c.nodeArtifactContract!==undefined&&(!c.s3||c.version!==2||c.executionPhaseSupported
     ||!Array.isArray(c.toolPermissions)||(!completedOpenCodeArtifact&&!c.toolPermissions.includes('submit_and_exit'))
-    ||!(isInterpretationPlanning(c)?['interpretation.v1','interpretation.v2'].includes(c.nodeArtifactContract):c.nativeTaskKind==='DATA_ANALYSIS'
+    ||!(isInterpretationPlanning(c)?['interpretation.v1','interpretation.v2','interpretation.v3'].includes(c.nodeArtifactContract):c.nativeTaskKind==='DATA_ANALYSIS'
        ?c.nodeArtifactContract==='data-analysis.v1':c.nativeTaskKind==='GENERIC'
        &&['catalog-selection.v1','asset-selection.v1','asset-search.v1','parameter-binding.v1'].includes(c.nodeArtifactContract))))return fail();
  if(c.resumeArtifactSession!==undefined&&(!c.nodeArtifactContract||typeof c.resumeArtifactSession!=='string'

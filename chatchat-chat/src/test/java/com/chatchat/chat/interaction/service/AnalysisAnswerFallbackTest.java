@@ -94,7 +94,8 @@ class AnalysisAnswerFallbackTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
-        "NATIVE_PLAN_UNAVAILABLE", "INVALID_INTERPRETATION_PLAN", "CATALOG_UNAVAILABLE", "TEMPLATE_SELECTION_FAILED",
+        "NATIVE_PLAN_UNAVAILABLE", "NATIVE_UNAVAILABLE", "INVALID_INTERPRETATION_PLAN", "INVALID_INTERPRETATION",
+        "INVALID_INTERPRETATION_OR_CATALOG", "CATALOG_UNAVAILABLE", "CATALOG_SELECTION_UNAVAILABLE", "TEMPLATE_SELECTION_FAILED",
         "TEMPLATE_PARAMETER_EXTRACTION_FAILED", "MCP_UNAVAILABLE", "TIME_BUDGET_EXHAUSTED", "ADAPTER_UNAVAILABLE",
         "OUTPUT_CONTRACT_VIOLATION", "EVIDENCE_COMMIT_FAILED"
     })
@@ -105,6 +106,28 @@ class AnalysisAnswerFallbackTest {
         var original = failed(reason, Map.of());
         assertThat(service.recover(request, context, request.getQuery(), original, null).getAnswer())
             .contains("Provide a verified input.");
+        verify(gateway).submitFallback(any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void explainsTerminalPlanningFailureInStepModeAndKeepsPendingOrDeniedWorkBlocked() {
+        request.setCollaborationMode(com.chatchat.agents.runtime.stage.AgentStageReview.CollaborationMode.STEP_BY_STEP);
+        var waiting = failed("NATIVE_UNAVAILABLE", Map.of("planningAdmissionFailed", true, "confirmationRequired", true));
+        var denied = failed("NATIVE_UNAVAILABLE", Map.of("planningAdmissionFailed", true, "stopReason", "AUTHORIZATION_DENIED"));
+        var unreconciled = failed("NATIVE_UNAVAILABLE", Map.of("planningAdmissionFailed", true, "stopReason", "RECONCILIATION_REQUIRED"));
+        assertThat(service.recover(request, context, request.getQuery(), waiting, null)).isSameAs(waiting);
+        assertThat(service.recover(request, context, request.getQuery(), denied, null)).isSameAs(denied);
+        assertThat(service.recover(request, context, request.getQuery(), unreconciled, null)).isSameAs(unreconciled);
+        verifyNoInteractions(gateway, models);
+
+        when(models.defaultChatModel()).thenReturn("default-model");
+        when(gateway.submitFallback(any(), any(), any(), anyInt())).thenReturn(new DirectModelGateway.Reply(null,
+            InteractionResponse.builder().answer("The database observations are missing.").build(), Map.of()));
+        var stopped = failed("NATIVE_UNAVAILABLE", Map.of("planningAdmissionFailed", true));
+        var result = service.recover(request, context, request.getQuery(), stopped, null);
+        assertThat(result.getAnswer()).contains("The database observations are missing.");
+        assertThat(result.getMetadata().get(AnalysisAnswerFallback.RECEIPT).toString())
+            .contains("originalReason=NATIVE_UNAVAILABLE", "triggerStage=INTERPRETATION_PLAN", "userAnswerStatus=DELIVERED");
         verify(gateway).submitFallback(any(), any(), any(), anyInt());
     }
 

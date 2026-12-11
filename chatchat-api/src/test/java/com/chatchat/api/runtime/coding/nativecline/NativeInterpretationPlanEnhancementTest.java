@@ -70,6 +70,42 @@ class NativeInterpretationPlanEnhancementTest {
     }
 
     @Test
+    void onlySendsOriginalQuestionAndAgentIdentityToTheLeanInterpretation() throws Exception {
+        var mapper = new ObjectMapper();
+        var context = mapper.readTree("""
+            {"contractVersion":"interpretation-plan-enhancement.v5","query":"Inspect InnoDB on lab-db_42",
+             "agent":{"agentId":"ops","roleName":"Operations Assistant","businessDescription":"Long configuration"},
+             "systemPrompt":"Internal policy","observations":["Previous outputs"],"boundDocumentTags":["private"],
+             "authorizedTools":[{"name":"asset_query","description":"Large tool catalog"}],
+             "mandatoryTools":["asset_query"],"workflow":[{"tool":"asset_query"}],"planningInputAvailable":true}
+            """);
+        assertThat(NativeInterpretationPlanEnhancement.interpretationContext(context)).isEqualTo(mapper.readTree("""
+            {"contractVersion":"interpretation-plan-enhancement.v5","query":"Inspect InnoDB on lab-db_42",
+             "agent":{"agentId":"ops","roleName":"Operations Assistant"}}
+            """));
+        assertThat(context.has("authorizedTools")).isTrue();
+    }
+
+    @Test
+    void requiresConfirmedNativeStopBeforeAdmittingFallbackAfterAWaitFailure() {
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        var adapter = mock(NativeS3CodingAdapter.class);
+        var coding = new NativeCodingTasks(null, adapter, null, null, null, null, null);
+        var outage = new IllegalStateException("Native proposal transport unavailable");
+        var stopping = mock(CodingTaskOutcome.class);
+        when(stopping.status()).thenReturn(CodingTaskOutcome.Status.RUNNING);
+        when(adapter.cancel(scope, "task", "Authenticated caller cancelled Native task")).thenReturn(stopping);
+        var pending = coding.reconcileProposalWaitFailure(scope, "task", outage);
+        assertThat(pending).isInstanceOfSatisfying(
+            com.chatchat.common.runtime.coding.CodingContractException.class, blocked ->
+                assertThat(blocked.error().code()).isEqualTo(com.chatchat.common.runtime.coding.CodingErrorCode.RECONCILIATION_REQUIRED));
+        assertThat(pending.getSuppressed()).containsExactly(outage);
+        when(stopping.status()).thenReturn(CodingTaskOutcome.Status.FAILED);
+        when(stopping.executionControl()).thenReturn(new CodingTaskOutcome.ExecutionControl(null, null, true, false));
+        assertThat(coding.reconcileProposalWaitFailure(scope, "task", outage)).isSameAs(outage);
+    }
+
+    @Test
     void onlyUsesTheNormalizedViewForTheSealedArtifactHash() throws Exception {
         var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
         var durable = mock(com.chatchat.agents.runtime.coding.DurableCodingTaskService.class);

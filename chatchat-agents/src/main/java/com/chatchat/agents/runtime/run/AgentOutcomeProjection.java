@@ -34,6 +34,9 @@ public final class AgentOutcomeProjection {
             return new Outcome("CANCELLED", hasAnswer ? "PARTIAL" : "EMPTY", "CANCELLED",
                 "CANCELLED", CONTRACT_VERSION);
         }
+        if (hasAnswer && Boolean.TRUE.equals(values.get("archivedExecutionOutputDelivered"))) {
+            return new Outcome("COMPLETED", "PARTIAL", "PARTIAL_COMPLETE", "PARTIAL_SUCCESS", CONTRACT_VERSION);
+        }
         if (stopReason.contains("TIME_BUDGET") || stopReason.contains("TIMED_OUT")
                 || "RESOURCE_BUDGET_EXHAUSTED".equals(analysisStopReason)) {
             return new Outcome("COMPLETED", hasAnswer ? "PARTIAL" : "EMPTY", "BUDGET_EXHAUSTED",

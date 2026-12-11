@@ -313,6 +313,17 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             .noneMatch(entry->"RUNTIME_MODEL_AUTHORIZATION_REJECTED".equals(entry.path("code").asText()));
     }
 
+    JsonNode liveDeliverables(KernelDataScope scope,String task) {
+        var binding=tasks.privateState(scope,task,BINDING);
+        if(binding==null||!binding.path("sessionId").isTextual())return null;
+        String session=binding.path("sessionId").asText();
+        var response=settings.client(binding.path("nodeId").asText("default"))
+            .liveDeliverables(binding.path("grant").asText(),session);
+        if(!session.equals(response.path("sessionId").asText())
+                ||!binding.equals(tasks.privateState(scope,task,BINDING)))return null;
+        return response.path("artifacts");
+    }
+
     private boolean stopForInactiveIdentity(Run run){
         if(activeIdentity(run.c))return false;
         String reason="Runtime identity is unavailable or expired";

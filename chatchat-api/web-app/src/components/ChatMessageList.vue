@@ -286,6 +286,25 @@
             </div>
           </div>
         </template>
+        <section v-if="message.role === 'assistant' && liveResultItems(message)" class="analysis-live-preview chat-live-results"
+          aria-label="阶段性成果">
+          <h4>阶段性成果</h4>
+          <details v-for="output in [...liveResultItems(message).stdout].reverse()" :key="output" open>
+            <summary>Python 输出</summary>
+            <pre>{{ output }}</pre>
+          </details>
+          <article v-for="file in liveResultItems(message).files" :key="file.path">
+            <figure v-if="file.kind === 'png'">
+              <img :src="'data:image/png;base64,' + file.content" :alt="file.path.split('/').at(-1)" />
+              <figcaption>{{ file.path.split('/').at(-1) }}</figcaption>
+            </figure>
+            <div v-else-if="file.kind === 'md'" class="message-markdown" v-html="renderLiveReport(file.content)"></div>
+            <template v-else-if="file.kind === 'html'">
+              <iframe sandbox="" :title="file.path.split('/').at(-1)" :srcdoc="renderLiveHtml(file, liveResultItems(message).files)"></iframe>
+              <button type="button" @click="downloadLiveReport(file)">下载 {{ file.path.split('/').at(-1) }}</button>
+            </template>
+          </article>
+        </section>
         <div v-if="hasDeliveryContent(message) || analysisPreview(message)" class="message-delivery-content">
         <EnterpriseUiArtifactRenderer
           v-if="message.role === 'assistant' && messageUiArtifact(message) && !messageVisualReport(message)?.htmlReport"

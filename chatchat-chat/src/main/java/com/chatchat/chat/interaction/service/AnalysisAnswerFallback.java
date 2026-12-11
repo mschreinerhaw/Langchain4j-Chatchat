@@ -34,11 +34,14 @@ final class AnalysisAnswerFallback {
         WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED, WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED);
     private static final Map<String, String> STAGES = Map.ofEntries(
         Map.entry("MODEL_GATEWAY_UNAVAILABLE", "ROUTING_MODEL"),
+        Map.entry("NATIVE_UNAVAILABLE", "INTERPRETATION_PLAN"),
         Map.entry("NATIVE_PLANNING_UNAVAILABLE", "INTERPRETATION_PLAN"),
         Map.entry("NATIVE_PLAN_UNAVAILABLE", "INTERPRETATION_PLAN"),
         Map.entry("NATIVE_DELIVERY_UNVERIFIED", "INTERPRETATION_PLAN"),
         Map.entry("NATIVE_ARTIFACT_UNVERIFIED", "INTERPRETATION_PLAN"),
         Map.entry("INVALID_INTERPRETATION_PLAN", "INTERPRETATION_PLAN"),
+        Map.entry("INVALID_INTERPRETATION", "INTERPRETATION_PLAN"),
+        Map.entry("INVALID_INTERPRETATION_OR_CATALOG", "INTERPRETATION_PLAN"),
         Map.entry("WORKFLOW_ASSEMBLY_REJECTED", "WORKFLOW_ASSEMBLY"),
         Map.entry("PLANNING_EXECUTION_FAILED", "INTERPRETATION_PLAN"),
         Map.entry("DEADLINE_EXCEEDED", "INTERPRETATION_PLAN"),
@@ -47,6 +50,7 @@ final class AnalysisAnswerFallback {
         Map.entry("BUDGET_EXCEEDED", "INTERPRETATION_PLAN"),
         Map.entry("PARENT_BUDGET_UNAVAILABLE", "INTERPRETATION_PLAN"),
         Map.entry("CATALOG_UNAVAILABLE", "AUTHORIZED_CATALOG"),
+        Map.entry("CATALOG_SELECTION_UNAVAILABLE", "AUTHORIZED_CATALOG"),
         Map.entry("TEMPLATE_SELECTION_FAILED", "TEMPLATE_SELECTION"),
         Map.entry("TEMPLATE_PARAMETER_EXTRACTION_FAILED", "TEMPLATE_PARAMETERS"),
         Map.entry("BUSINESS_DATA_UNAVAILABLE", "DATA_ACQUISITION"),
@@ -81,8 +85,7 @@ final class AnalysisAnswerFallback {
     InteractionResponse recover(InteractionRequest request, InteractionContext context, String question,
                                 InteractionResponse original, RuntimeException failure) {
         InteractionExecution.checkCancellation(request);
-        if (request.getCollaborationMode() == CollaborationMode.STEP_BY_STEP || request.getUserId() == null
-            || request.getUserId().isBlank()) {
+        if (request.getUserId() == null || request.getUserId().isBlank()) {
             return unchanged(original, failure);
         }
         Map<String, Object> metadata = new LinkedHashMap<>(original == null || original.getMetadata() == null
@@ -96,6 +99,11 @@ final class AnalysisAnswerFallback {
         String code = failure == null
             ? resultCode(original, outcome, agent) : exceptionCode(request, failure);
         if (code == null) return unchanged(original, failure);
+        // A recorded terminal planning failure ends the analysis. A pending review never does.
+        if (request.getCollaborationMode() == CollaborationMode.STEP_BY_STEP
+            && (failure != null || outcome == null || !Boolean.TRUE.equals(agent.get("planningAdmissionFailed")))) {
+            return unchanged(original, failure);
+        }
 
         var receipt = new LinkedHashMap<String, Object>();
         receipt.put("originalStatus", outcome != null ? outcome.publicStatus() : "FAILED");
@@ -280,7 +288,9 @@ final class AnalysisAnswerFallback {
 
     private static String resultCode(InteractionResponse original, WorkflowOutcome outcome, Map<?, ?> agent) {
         if (outcome != null && (!ELIGIBLE_OUTCOMES.contains(outcome.type()) || outcome.usableResult())) return null;
-        if (Boolean.TRUE.equals(agent.get("confirmationRequired")) || agent.get("primaryCodingReceipt") instanceof Map<?, ?> receipt
+        if (Boolean.TRUE.equals(agent.get("confirmationRequired")) || restricted(agent.get("stopReason"))
+            || outcome != null && restricted(outcome.reason())
+            || agent.get("primaryCodingReceipt") instanceof Map<?, ?> receipt
             && (Boolean.TRUE.equals(receipt.get("reconciliationRequired")) || "CANCELLED".equals(receipt.get("status")))) {
             return null;
         }

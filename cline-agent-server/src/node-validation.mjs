@@ -10,11 +10,12 @@ const script=fileURLToPath(new URL('./node-validation.py',import.meta.url));
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 export const nodeArtifactPaths=Object.freeze({'interpretation.v1':'output/interpretation_plan.json',
  'interpretation.v2':'output/interpretation_plan.json',
+ 'interpretation.v3':'output/interpretation_plan.json',
  'catalog-selection.v1':'output/catalog-selection.json','asset-selection.v1':'output/asset-discovery.json',
  'asset-search.v1':'output/asset-discovery.json','parameter-binding.v1':'output/template-parameters.json'});
 
 // Follow neither the artifact nor its model-writable ancestors through a symlink.
-export async function snapshotArtifact(workspace,artifactPath,limit=128*1024,includeBytes=true){
+export async function snapshotArtifact(workspace,artifactPath,limit=128*1024,includeBytes=true,requireUnlinked=false){
  const handles=[];
  try{
   const path=handle=>'/proc/self/fd/'+handle.fd;
@@ -27,7 +28,7 @@ export async function snapshotArtifact(workspace,artifactPath,limit=128*1024,inc
   const file=await open(join(path(parent),name),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   handles.push(file);
   const stat=await file.stat();
-  if(!stat.isFile()||stat.size>limit)throw Object.assign(Error('Invalid artifact file'),{code:'INVALID_ARTIFACT_FILE'});
+  if(!stat.isFile()||stat.size>limit||requireUnlinked&&stat.nlink!==1)throw Object.assign(Error('Invalid artifact file'),{code:'INVALID_ARTIFACT_FILE'});
   const buffer=Buffer.alloc(Math.min(limit+1,64*1024));
   const hash=createHash('sha256'),chunks=[];
   let size=0;
@@ -64,7 +65,7 @@ export async function validateSnapshot(contractVersion,bytes,{python='python3',i
 }
 
 export async function frozenValidationInputs(workspace,files,contractVersion){
- if(['interpretation.v1','interpretation.v2'].includes(contractVersion))return {};
+ if(['interpretation.v1','interpretation.v2','interpretation.v3'].includes(contractVersion))return {};
  const wanted=contractVersion==='data-analysis.v1'?/^(?:data-supply-manifest|result-schema)\.json$/
   :contractVersion==='asset-search.v1'?/^discovery-input\.json$/
   :/^(?:catalog-manifest|discovery-input|template-input|template-catalog(?:-\d+)?|asset-catalog-\d+)\.json$/;

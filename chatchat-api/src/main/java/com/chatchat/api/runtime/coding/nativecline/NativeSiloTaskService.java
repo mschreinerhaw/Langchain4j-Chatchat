@@ -232,7 +232,8 @@ public final class NativeSiloTaskService {
         boolean openCodeLocalProposal = openCode && nodeContract instanceof String type
             && Set.of("asset-search.v1", "asset-selection.v1", "catalog-selection.v1", "parameter-binding.v1").contains(type);
         if (openCode) {
-            if (openCodeLocalProposal || planning && ("interpretation.v1".equals(nodeContract) || "interpretation.v2".equals(nodeContract))) {
+            if (openCodeLocalProposal || planning && nodeContract instanceof String type
+                    && Set.of("interpretation.v1", "interpretation.v2", "interpretation.v3").contains(type)) {
                 tools.remove("submit_and_exit");
                 tools.remove("run_commands");
             }

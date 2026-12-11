@@ -6650,6 +6650,50 @@
   .workbench-activity-list em { white-space:normal; max-width:90px; }
   .workbench-current { align-items:flex-start; flex-direction:column; }
 }
+.chat-live-results {
+  margin-block: 1rem;
+  padding-inline-start: 1rem;
+  border-inline-start: 2px solid #d6e2f0;
+}
+
+.chat-live-results h4 {
+  margin-block: 0 0.75rem;
+}
+
+.chat-live-results details,
+.chat-live-results article {
+  margin-block: 0.75rem;
+}
+
+.chat-live-results pre {
+  margin-block: 0.5rem 0;
+  max-block-size: 15rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-live-results figure {
+  margin: 0;
+}
+
+.chat-live-results img {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+.chat-live-results figcaption {
+  font-size: 0.875rem;
+}
+
+.chat-live-results iframe {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 16rem;
+  border: 1px solid #d6e2f0;
+}
+
 .chat-stage-results {
   display: grid;
   gap: 1.2rem;

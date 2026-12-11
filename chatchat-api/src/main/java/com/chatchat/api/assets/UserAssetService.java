@@ -334,6 +334,18 @@ public class UserAssetService {
             throw new SecurityException("Asset is outside the current task manifest");
         return read(owner,id);
     }
+    public byte[] readTaskOutputForDelivery(KernelDataScope scope, String task, String id) {
+        var owner = Owner.of(scope);
+        var file = get(owner, id);
+        if (!file.commandLog() || !file.fileName().endsWith("-stdout.txt"))
+            throw new SecurityException("Expected an archived task stdout");
+        byte[] bytes = readTask(scope, task, id);
+        checkDisclosure(owner, scope.runId(), bytes);
+        return bytes;
+    }
+    public void checkTaskPreviewDisclosure(KernelDataScope scope, byte[] bytes) {
+        checkDisclosure(Owner.of(scope), scope.runId(), bytes);
+    }
     public void copyTask(KernelDataScope scope,String task,String id,java.io.OutputStream output)throws java.io.IOException {
         Owner owner=Owner.of(scope);File file=get(owner,id);
         if(task==null || task.isBlank() || !task.equals(file.taskId()) || !Objects.equals(scope.runId(),file.runId()))throw new SecurityException("Asset is outside the current task manifest");

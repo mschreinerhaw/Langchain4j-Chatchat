@@ -27,10 +27,14 @@ def decode(value):
 
 
 
-def interpretation_projection(payload, legacy):
+def interpretation_json(payload):
     text = base64.b64decode(payload, validate=True).decode("utf-8-sig").strip()
     fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```", text, re.IGNORECASE)
-    value = json.loads(fenced[1] if fenced else text, object_pairs_hook=unique, parse_constant=reject_constant)
+    return json.loads(fenced[1] if fenced else text, object_pairs_hook=unique, parse_constant=reject_constant)
+
+
+def interpretation_projection(payload, legacy):
+    value = interpretation_json(payload)
     if isinstance(value, list) and len(value) == 1:
         value = value[0]
     if not isinstance(value, dict):
@@ -208,6 +212,9 @@ def validate(request):
         if request.get("normalizeInterpretation") and request["contractVersion"] in ("interpretation.v1", "interpretation.v2"):
             value = interpretation_projection(request["artifactBase64"], request["contractVersion"] == "interpretation.v1")
             request["_normalizedInterpretation"] = value
+        elif request.get("normalizeInterpretation") and request["contractVersion"] == "interpretation.v3":
+            value = interpretation_json(request["artifactBase64"])
+            request["_normalizedInterpretation"] = value
         else:
             value = decode(request["artifactBase64"])
     except (ValueError, RecursionError):
@@ -217,6 +224,16 @@ def validate(request):
         issue("INVALID_TYPE", "$", "Expected an object", "Use the node contract's object structure")
         return errors
     contract = request["contractVersion"]
+    if contract == "interpretation.v3":
+        if set(value) != {"user_intent", "asset_keywords"}:
+            issue("INVALID_FIELDS", "$", "Expected user_intent and asset_keywords only", "Keep exactly those two fields")
+        if not text(value.get("user_intent")):
+            issue("INVALID_TYPE", "$.user_intent", "Expected a concise business objective", "Describe the user's objective")
+        terms = value.get("asset_keywords")
+        if not text_list(terms) or len(terms) > 4 or any(len(term) > 128 for term in terms):
+            issue("INVALID_TYPE", "$.asset_keywords", "Expected up to four short asset names or identifiers",
+                  "Copy asset names from the question, or use an empty array")
+        return errors
     if contract in ("catalog-selection.v1", "asset-selection.v1", "asset-search.v1"):
         key, fields, ids = "queryTerms", {"queryTerms"}, None
         if contract == "catalog-selection.v1":
@@ -340,7 +357,8 @@ def validate(request):
 
 def main():
     request = json.load(sys.stdin)
-    nodes = {"interpretation.v1": "INTERPRETATION", "interpretation.v2": "INTERPRETATION", "catalog-selection.v1": "CATALOG_SELECTION",
+    nodes = {"interpretation.v1": "INTERPRETATION", "interpretation.v2": "INTERPRETATION",
+             "interpretation.v3": "INTERPRETATION", "catalog-selection.v1": "CATALOG_SELECTION",
              "asset-selection.v1": "CATALOG_SELECTION", "asset-search.v1": "CATALOG_SELECTION",
              "parameter-binding.v1": "PARAMETER_BINDING", "data-analysis.v1": "DATA_ANALYSIS"}
     if request["contractVersion"] not in nodes:

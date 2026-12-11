@@ -27,7 +27,7 @@ import { unwrapMarkdownDocument } from "../utils/markdownDocument.js";
 import { collapseRecordCoverageEvidenceHtml } from "../utils/recordCoverageEvidence.js";
 import { BUSINESS_STEPS, REVIEW_STAGES, businessEventPresentation, businessTaskProgress,
   executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards, userEventTimeline,
-  latestOpenCodeAnalysisOutput, openCodeActivity, publicAnalysisPreviewText, publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
+  latestOpenCodeAnalysisOutput, openCodeActivity, openCodeReceipt, publicAnalysisPreviewText, publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
 
 const markdown = new MarkdownIt({
   html: false,
@@ -35,6 +35,7 @@ const markdown = new MarkdownIt({
   typographer: true,
   breaks: true
 });
+const liveReportMarkdown = new MarkdownIt({html: false, linkify: false}).disable(['image', 'link', 'autolink']);
 const PythonVisualReport=defineAsyncComponent(()=>import("../../components/PythonVisualReport.vue"));
 const KnowledgeCitationDialog=defineAsyncComponent(()=>import("../../components/KnowledgeCitationDialog.vue"));
 const EnterpriseUiArtifactRenderer = defineAsyncComponent(() => import("../../components/EnterpriseUiArtifactRenderer.vue"));
@@ -214,6 +215,9 @@ export default {
       knowledgeCitation: '',
       runtimeClock: Date.now(),
       runtimeClockTimer: null,
+      liveResultsTimer: null,
+      liveResultsRequest: null,
+      liveResults: new Map(),
       stageReplayOffsets: new Map(),
       stageReplayTimer: null,
       stageQuestionDrafts: new Map(),
@@ -319,6 +323,10 @@ export default {
     }
   },
   watch: {
+    conversationId() {
+      this.liveResultsRequest?.abort();
+      this.liveResults.clear();
+    },
     stageReplayTargets: {
       immediate: true,
       handler() { this.advanceStageReplay(); }
@@ -333,8 +341,11 @@ export default {
           this.runtimeClock = Date.now();
         }
     }, 1_000);
+    this.liveResultsTimer = window.setInterval(() => this.refreshLiveResults(), 2_500);
   },
   beforeUnmount() {
+    window.clearInterval(this.liveResultsTimer);
+    this.liveResultsRequest?.abort();
     if (this.copiedResetTimer) {
       window.clearTimeout(this.copiedResetTimer);
     }
@@ -346,6 +357,96 @@ export default {
     if (this.stageReplayTimer !== null) clearTimeout(this.stageReplayTimer);
   },
   methods: {
+    liveResultsTarget(message) {
+      if (message.role !== 'assistant' || message.executionTerminal || this.hasDeliveryContent(message)
+          || !this.isExecutionRunning(message)) return null;
+      const attempt = message.executionSnapshot?.attemptId || message.attemptId
+        || message.steps?.findLast(step => step.attemptId)?.attemptId;
+      const step = message.steps?.findLast(step => {
+        const receipt = step.openCodeActivity || openCodeReceipt(step);
+        return receipt && ['ANALYZE', 'EXECUTE'].includes(receipt.stage)
+          && (!attempt || (step.attemptId || receipt.attemptId) === attempt)
+          && /^(?:temporal-)?native-[a-f0-9]{64}$/.test(receipt.taskId || '')
+          && /^[A-Za-z0-9_-]{1,128}$/.test(receipt.runId || '');
+      });
+      return step ? step.openCodeActivity || openCodeReceipt(step) : null;
+    },
+    async refreshLiveResults() {
+      if (this.liveResultsRequest) return;
+      const candidates = this.messages.flatMap(message => {
+        const target = this.liveResultsTarget(message);
+        return target ? [{message, target}] : [];
+      });
+      const visible = new Set(this.messages.filter(message => !this.hasDeliveryContent(message)
+        && !message.cancelled && !['cancelled', 'canceled', 'stopped'].includes(String(message.status || '').toLowerCase()))
+        .map(message => message.id));
+      for (const id of this.liveResults.keys()) if (!visible.has(id)) this.liveResults.delete(id);
+      if (!candidates.length) return;
+      const request = new AbortController();
+      this.liveResultsRequest = request;
+      try {
+        await Promise.all(candidates.map(async ({message, target}) => {
+          const current = this.liveResults.get(message.id);
+          if (current && current.taskId !== target.taskId) this.liveResults.delete(message.id);
+          if (current?.terminal && current.taskId === target.taskId) return;
+          try {
+            const result = await apiRequest(`/coding/tasks/runs/${target.runId}/${target.taskId}/live-results`,
+              {signal: request.signal, workspaceContext: this.workspaceContext, cache: 'no-store'});
+            const latest = this.messages.find(item => item.id === message.id);
+            if (!request.signal.aborted && latest && this.liveResultsTarget(latest)?.taskId === target.taskId) {
+              this.liveResults.set(message.id, {...result, taskId: target.taskId,
+                files: result.filesAvailable === false && current?.taskId === target.taskId
+                  ? current.files || [] : result.files});
+            }
+          } catch (error) {
+            if (!request.signal.aborted && [401, 403, 404].includes(error.status)) this.liveResults.delete(message.id);
+          }
+        }));
+      } finally {
+        if (this.liveResultsRequest === request) this.liveResultsRequest = null;
+      }
+    },
+    liveResultItems(message) {
+      if (this.hasDeliveryContent(message) || message.cancelled
+          || ['cancelled', 'canceled', 'stopped'].includes(String(message.status || '').toLowerCase())) return null;
+      const result = this.liveResults.get(message.id);
+      return result?.stdout?.length || result?.files?.length ? result : null;
+    },
+    renderLiveReport(content) {
+      return liveReportMarkdown.render(content);
+    },
+    renderLiveHtml(file, files) {
+      const template = document.createElement('template');
+      template.innerHTML = file.content;
+      const images = new Map(files.filter(item => item.kind === 'png').map(item => [item.path, item.content]));
+      template.content.querySelectorAll('base,meta,script,link,iframe,frame,object,embed,form,svg,math,template')
+        .forEach(element => element.remove());
+      for (const element of template.content.querySelectorAll('*')) {
+        const source = element.localName === 'img' ? element.getAttribute('src') : null;
+        for (const {name} of [...element.attributes]) {
+          if (name.startsWith('on') || ['src','srcset','href','ping','background','poster'].includes(name)) {
+            element.removeAttribute(name);
+          }
+        }
+        if (!source) continue;
+        try {
+          const resolved = new URL(source, `https://report.invalid/${file.path}`);
+          const image = resolved.origin === 'https://report.invalid'
+            && images.get(decodeURIComponent(resolved.pathname.slice(1)));
+          if (image) element.src = 'data:image/png;base64,' + image;
+        } catch { /* Unresolved images can still appear in the formal report. */ }
+      }
+      return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">${template.innerHTML}`;
+    },
+    downloadLiveReport(file) {
+      const url = URL.createObjectURL(new Blob([file.content], {type: 'application/octet-stream'}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = file.path.split('/').at(-1);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    },
     submitInteraction(message, stage, interaction, form) {
       const value = String(new FormData(form).get('value') || '').trim();
       if (!value || message.executionTerminal || message.interactionSubmitting) return;

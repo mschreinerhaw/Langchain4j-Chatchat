@@ -2,6 +2,7 @@ package com.chatchat.chat.interaction.service;
 
 import com.chatchat.chat.interaction.model.InteractionContext;
 import com.chatchat.chat.interaction.model.InteractionRequest;
+import com.chatchat.chat.interaction.model.InteractionResponse;
 import com.chatchat.chat.skills.model.SkillDefinition;
 import com.chatchat.common.config.ModelResourceRegistry;
 import com.chatchat.common.config.ModelsConfig;
@@ -92,6 +93,58 @@ class DirectModelGatewayTest {
     }
 
     @Test
+    void routesAnUploadedSpreadsheetToFileExecutionWhenTheModelOnlyExplainsItsRoutingDecision() throws Exception {
+        var packet = JSON.writeValueAsString(Map.of("choices", List.of(Map.of("finish_reason", "stop",
+            "delta", Map.of("content", "I should call request_runtime_route with FILE_ANALYSIS.")))));
+        var rendered = new ArrayList<String>();
+        var captured = new AtomicReference<String>();
+        try (var fixture = new Fixture(List.of(packet), captured)) {
+            var coding = mock(CodingAnswerPort.class);
+            var direct = new DirectAnswerWorkflow(coding);
+            org.springframework.test.util.ReflectionTestUtils.setField(direct, "gateway", fixture.gateway);
+            var request = InteractionRequest.builder().query("Analyze this spreadsheet")
+                .toolInput(Map.of("__userAssetIds", List.of("owned-spreadsheet"), "reportMode", "visual",
+                    InteractionExecution.ANSWER_DELTA, (java.util.function.Consumer<String>) rendered::add)).build();
+            when(coding.answer(org.mockito.ArgumentMatchers.eq(request), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(""))).thenAnswer(call -> {
+                    InteractionContext selected = call.getArgument(1);
+                    assertThat(selected.taskType()).isEqualTo(
+                        com.chatchat.common.runtime.capability.ProblemAnalysisPlan.TaskType.DATA_ANALYSIS);
+                    assertThat(TaskRouter.currentAttachments(request)).containsExactly("owned-spreadsheet");
+                    return InteractionResponse.builder().answer("Validated file result").metadata(Map.of()).build();
+                });
+            var response = new InteractionWorkflowCoordinator(null, direct, null)
+                .execute(request, InteractionContext.builder().build(), null,
+                    (planned, understanding) -> { throw new AssertionError("Do not enter MCP planning for file fallback"); });
+            assertThat(response.getAnswer()).isEqualTo("Validated file result");
+            var route = (TaskRouter.Route) response.getMetadata().get("taskRoute");
+            assertThat(route).isEqualTo(new TaskRouter.Route(TaskRouter.Type.FILE_ANALYSIS, true, false, true, true,
+                "CURRENT_ATTACHMENT_ROUTE_FALLBACK", route.routingMs(), 1));
+            assertThat(rendered).isEmpty();
+            assertThat(captured.get()).doesNotContain("owned-spreadsheet");
+            org.mockito.Mockito.verify(coding).answer(org.mockito.ArgumentMatchers.eq(request),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(""));
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"{", "null", "{\"type\":\"MCP_ANALYSIS\",\"attachments\":true,\"execution\":true}"})
+    void usesFileRouteOnlyWhenTheStructuredDecisionIsUnusable(String arguments) throws Exception {
+        var packet = JSON.writeValueAsString(Map.of("choices", List.of(Map.of("finish_reason", "tool_calls",
+            "delta", Map.of("tool_calls", List.of(Map.of("index", 0, "function", Map.of(
+                "name", "request_runtime_route", "arguments", arguments))))))));
+        try (var fixture = new Fixture(List.of(packet), new AtomicReference<>())) {
+            var request = InteractionRequest.builder().query("Use my supplied file")
+                .toolInput(Map.of("__userAssetIds", List.of("owned-spreadsheet"))).build();
+            var reply = fixture.gateway.submit(request, InteractionContext.builder().build(), null, true);
+            assertThat(reply.route().type()).isEqualTo(arguments.startsWith("{\"type\"")
+                ? TaskRouter.Type.MCP_ANALYSIS : TaskRouter.Type.FILE_ANALYSIS);
+            assertThat(reply.route().attachments()).isTrue();
+            assertThat(reply.response()).isNull();
+        }
+    }
+
+    @Test
     void preservesSearchTermsFromTheRoutingCallWithoutPuttingThemInTheModelReceipt() throws Exception {
         var routing = Map.of("type", "PUBLIC_WEB_SEARCH",
             "searchQuery", "central bank press releases");
@@ -119,8 +172,7 @@ class DirectModelGatewayTest {
         var skill = mock(SkillDefinition.class);
         when(skill.boundMcpToolNames()).thenReturn(List.of("configured_lookup"));
         try (var fixture = new Fixture(List.of(JSON.writeValueAsString(packet)), captured)) {
-            var request = InteractionRequest.builder().query("Find authorized examples")
-                .toolInput(Map.of("__userAssetIds", List.of("not-selected-by-the-model"))).build();
+            var request = InteractionRequest.builder().query("Find authorized examples").build();
             var reply = fixture.gateway.submit(request, InteractionContext.builder().build(), skill, true);
             assertThat(reply.route().type()).isEqualTo(TaskRouter.Type.MCP_ANALYSIS);
             assertThat(reply.route().reason()).isEqualTo("ROUTING_TOOL_CALL_REQUIRES_GOVERNED_PLAN");
@@ -128,7 +180,10 @@ class DirectModelGatewayTest {
             assertThat(reply.route().routingModelRequests()).isEqualTo(1);
             assertThat(reply.response()).isNull();
             assertThat(request.getToolName()).isNull();
-            assertThat(captured.get()).doesNotContain("foreign_lookup", "configured_lookup", "not-selected-by-the-model");
+            assertThat(captured.get()).doesNotContain("foreign_lookup", "configured_lookup");
+            request.setToolInput(Map.of("__userAssetIds", List.of("current-file")));
+            assertThat(fixture.gateway.submit(request, InteractionContext.builder().build(), skill, true).route().type())
+                .isEqualTo(TaskRouter.Type.FILE_ANALYSIS);
         }
     }
 

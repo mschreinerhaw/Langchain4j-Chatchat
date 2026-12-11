@@ -15,13 +15,24 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class InteractionOrchestrationServiceTest {
-    @Test void reportsPlanningFailureInTheOriginalConversation() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void reportsPlanningFailureInTheOriginalConversation(boolean returnedFailure) {
         var memory = mock(ConversationMemoryService.class);
         when(memory.ensureConversationId("default", "conversation-1", "user-1", null)).thenReturn("conversation-1");
         when(memory.summary("default", "conversation-1")).thenReturn(Optional.empty());
         var handler = mock(InteractionModeHandler.class);
         when(handler.mode()).thenReturn(InteractionMode.AGENT_CHAT);
-        when(handler.handle(any(), any())).thenThrow(new IllegalStateException("MODEL_GATEWAY_UNAVAILABLE"));
+        if (returnedFailure) {
+            var reason = "NATIVE_UNAVAILABLE";
+            when(handler.handle(any(), any())).thenReturn(InteractionResponse.builder().answer("No executable plan")
+                .metadata(Map.of("agent", Map.of("planningAdmissionFailed", true, "stopReason", reason),
+                    "workflowOutcome", new com.chatchat.common.runtime.capability.WorkflowOutcome(
+                        com.chatchat.common.runtime.capability.WorkflowOutcome.Type.FAILED, reason, List.of(), List.of(), false)))
+                .build());
+        } else {
+            when(handler.handle(any(), any())).thenThrow(new IllegalStateException("MODEL_GATEWAY_UNAVAILABLE"));
+        }
         var request = InteractionRequest.builder().conversationId("conversation-1").userId("user-1")
             .mode("agent_chat").query("What input is needed to calculate portfolio return?").build();
         var gateway = mock(DirectModelGateway.class);
@@ -32,6 +43,7 @@ class InteractionOrchestrationServiceTest {
         var response = new InteractionOrchestrationService(List.of(handler), memory, null,
             new ConversationContextProperties(), new AnalysisAnswerFallback(gateway, models)).chat(request);
         assertThat(response.getAnswer()).contains("Supply the start and end values.");
+        assertThat(response.getAnswer()).doesNotContain("No executable plan");
         assertThat(response.getMetadata().get("analysisFallback").toString()).contains("originalStatus=FAILED");
         org.mockito.Mockito.verify(memory).append(org.mockito.ArgumentMatchers.eq("conversation-1"),
             org.mockito.ArgumentMatchers.eq("assistant"), org.mockito.ArgumentMatchers.eq(response.getAnswer()),

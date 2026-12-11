@@ -158,6 +158,7 @@ public class NativeExecutionCatalog {
         });
         String version = input.path("contractVersion").asText();
         if (com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.INTERPRETATION_CONTRACT.equals(version)
+                || com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.NARRATIVE_INTERPRETATION_CONTRACT.equals(version)
                 || com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.LEGACY_INTERPRETATION_CONTRACT.equals(version)) {
             var configured = new java.util.HashSet<String>();
             input.path("mandatoryTools").forEach(tool -> configured.add(tool.asText()));

@@ -76,6 +76,31 @@ docker compose -f deploy/docker/production/compose.yaml ps -a
 
 主 compose 文件只启动预构建镜像。包含 init、资源限制、停止宽限期、日志轮转和持久化卷；业务入口只绑定宿主 127.0.0.1，通过 TLS 反向代理提供外部访问。使用 `compose stop` 保留数据。MCP 不自动挂载 Docker socket，需要宿主容器执行能力时，须按实际部署补充 socket/远程 daemon 与对应 GID 权限。
 
+## Temporal OpenCode 自动扩容
+
+在私有 API 配置中启用 `chatchat.runtime.coding.scheduler=temporal` 和
+`chatchat.runtime.coding.temporal.worker-enabled=true`，配置实际 Temporal 地址和
+namespace。每个分析 Worker 保持原有资源限制，Temporal Activity 并发应大于常驻
+OpenCode 节点的容量，使等待任务能在收到容量拒绝时发出扩容请求。
+
+- 在 Native 私有连接配置的 `nodes` 中登记备用节点的 `endpoint` 和
+  `recoveryEndpoint`，并将同一节点 ID 配置到 `elasticOpenCodeNodes`。其值为
+  API 容器内可写的绝对路径，指向部署时预建的空文件。宿主机控制器只读取该文件的
+  修改时间。给 API 单独挂载此需求目录，限制访问控制器配置及 Docker socket。
+- 每个备用节点使用独立的 Compose 项目，服务名为 `executor`、`broker` 和
+  `recovery`。使用预构建的固定镜像、独立的状态目录和有硬上限的 Worker 文件
+  系统。Worker 工作区路径在 Broker、Executor 和专用 Docker 守护进程内必须指向
+  同一挂载。宿主启动时应先挂载该文件系统，再恢复 Docker 服务。备用 Broker 需
+  能解析 Silo 签名 URL 中的主机名。若主 Broker 通过 `extra_hosts` 解析，应将
+  对应配置带入备用 Compose 项目。
+- 在宿主通过 systemd 运行 `python3 opencode-autoscale.py /受控目录/policy.json`。
+  策略需配置 `project`、`composeFile`、`demandFile`、`drainFile`、
+  `healthUrl`、`workerDaemon`、`executorId`、`minMemoryBytes` 和按挂载点
+  配置的 `minFreeBytes`。容量探针使用备用 Broker 的 `/health/live`，
+  Broker 的 `capacityDrainFile` 与控制器的 `drainFile` 共享同一个文件。
+  `idleSeconds` 默认为 3600。超过空闲阈值后，控制器先禁止接收新会话，再确认
+  无活动 Worker 或待交付会话，最后移除备用节点容器。状态与成果卷继续保留。
+
 ## 验证范围
 
 ```powershell

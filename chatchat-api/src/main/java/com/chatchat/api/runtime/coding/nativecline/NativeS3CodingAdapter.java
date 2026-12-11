@@ -557,6 +557,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private boolean ensureSession(Run r) throws InterruptedException {
         var binding=state(r,BINDING);
         String grant=binding.path("grant").asText(),session=binding.path("sessionId").asText();
+        if (!awaitElasticNode(r,binding)) return false;
         try {
             client(r).status(grant,session);
             return true;
@@ -582,8 +583,41 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             } catch (NativeS3NodeClient.NodeException rejected) {
                 if(finishRejectedAdmission(r,binding,rejected))return false;
                 if (rejected.status() != 429) throw rejected;
+                String node=binding.path("nodeId").asText("default");
                 if (r.control != null) r.control.heartbeat("WAITING_NATIVE_CAPACITY",
-                    binding.path("nodeId").asText("default"), session, binding.path("executionEpoch").asText());
+                    node, session, binding.path("executionEpoch").asText());
+                if ("NATIVE_CAPACITY_FULL".equals(rejected.protocolCode()) && r.control != null
+                        && CodingEngineType.fromContext(r.c.runtimeContext())==CodingEngineType.OPENCODE
+                        && !r.c.runtimeContext().containsKey("continuationParentTask")
+                        && state(r,"native-s3:message-intent")==null) {
+                    // The broker returns this admission 429 before persisting the session.
+                    // Routing and planning also need a slot before analysis can begin.
+                    // Never move a session after an ambiguous response or a submitted turn.
+                    String next=settings.overflowNode(node);
+                    if (!node.equals(next)) {
+                        binding=((ObjectNode)binding.deepCopy()).put("nodeId",next);
+                        save(r,BINDING,binding);
+                        if (!awaitElasticNode(r,binding)) return false;
+                        continue;
+                    }
+                }
+                Thread.sleep(3000);
+            }
+        }
+    }
+    private boolean awaitElasticNode(Run r,JsonNode binding) throws InterruptedException {
+        String node=binding.path("nodeId").asText("default");
+        if (!settings.elasticNode(node)) return true;
+        while (true) {
+            enforceDeadline(r);
+            if (stopRequested(r)) { stop(r,false,"Task stopped while waiting for its OpenCode node"); return false; }
+            maintainLease(r);
+            assertCurrent(r);
+            settings.requestElasticNode(node);
+            try { settings.client(node).requireNativeIdentity(); return true; }
+            catch (RuntimeException offline) {
+                if (r.control != null) r.control.heartbeat("WAITING_NATIVE_CAPACITY",node,
+                    binding.path("sessionId").asText(),binding.path("executionEpoch").asText());
                 Thread.sleep(3000);
             }
         }

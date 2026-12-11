@@ -34,6 +34,7 @@ import {frozenValidationInputs,matchesNodeValidation,nextValidationAttempt,nodeA
 
 const cfg=JSON.parse(readFileSync(process.env.CLINE_GOVERNANCE_CONFIG,'utf8'));
 const maxStructureRepairs=cfg.maxStructureRepairs??3;
+const draining=()=>typeof cfg.capacityDrainFile==='string'&&existsSync(cfg.capacityDrainFile);
 if(!Number.isInteger(maxStructureRepairs)||maxStructureRepairs<0||maxStructureRepairs>10)throw Error('Invalid maxStructureRepairs');
 if(!cfg.signingKey||cfg.signingKey.length<32||!cfg.workerImage?.startsWith('sha256:'))throw Error('Pinned image and private task issuer key required');
 if(cfg.executor&&cfg.dockerSocket)throw Error('Executor Gateway must not configure a Docker Socket');
@@ -825,9 +826,10 @@ const server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://control').pathname;
   if(path==='/health/live'){
    for(const r of records.values())refreshRevocation(r);const active=[...records.values()].filter(holdsCapacity);
+   const settling=[...records.values()].filter(r=>r.contract.s3&&r.provisioningAttempted&&!r.revoked&&!r.acceptance).length;
    let memoryBytes=0,cpuTimeNanos=0,available=!!executor;
    if(executor)for(const r of active)try{const m=await executor.metrics(grant(r),r.workerId);if(!Number.isSafeInteger(m.memoryBytes)||!Number.isSafeInteger(m.cpuTimeNanos)){available=false;continue;}memoryBytes+=m.memoryBytes;cpuTimeNanos+=m.cpuTimeNanos;}catch{available=false;}
-   return send(res,200,{live:true,engine:'cline-standalone',version:'4.1.28',legacySdkWorker:false,protocolVersion:1,capabilities:['native-s3-v2','message-receipts-v1'],releaseVersion:'1.0.0',enterpriseAcceptance:false,capacity:{maxWorkers:cfg.maxWorkers,activeWorkers:active.length},gatewayMemoryBytes:process.memoryUsage().rss,workerMemoryBytes:available?memoryBytes:null,workerCpuTimeNanos:available?cpuTimeNanos:null});
+   return send(res,200,{live:true,engine:'cline-standalone',version:'4.1.28',legacySdkWorker:false,protocolVersion:1,capabilities:['native-s3-v2','message-receipts-v1'],releaseVersion:'1.0.0',enterpriseAcceptance:false,capacity:{maxWorkers:cfg.maxWorkers,activeWorkers:active.length,settling,draining:draining()},gatewayMemoryBytes:process.memoryUsage().rss,workerMemoryBytes:available?memoryBytes:null,workerCpuTimeNanos:available?cpuTimeNanos:null});
   }
   const issuerGrant=(req.headers.authorization??'').replace(/^Bearer /,'');
   const c=granted(req,issuerGrant),tenant=Object.hasOwn(cfg.tenants,c.tenantId)?cfg.tenants[c.tenantId]:undefined;if(!tenant||!tenantAllowsTaskOwner(tenant,c)||!Object.hasOwn(tenant.workspaces,c.workspaceRef)||!(c.runtimeModel?typeof tenant.runtimeModelAuthority==='string':tenant.models.includes(c.modelProfile))||!c.dataPermissions.every(x=>tenant.datasets.includes(x))||!c.toolPermissions.every(x=>tenant.tools.includes(x)||studioMcpPermission(c,tenant,x)||publishedTemplatePermission(c,tenant,x)))throw error('Task policy not granted',403);
@@ -849,8 +851,9 @@ const server=http.createServer(async(req,res)=>{
     if(r.createKey!==key||(r.requestedEditTool??r.editTool)!==requestedEditTool)throw error('Create conflict',409);
     return send(res,200,publicState(r));
    }
+   if(draining())return send(res,429,{code:'NATIVE_CAPACITY_FULL'});
    for(const r of records.values())refreshRevocation(r);
-   const active=[...records.values()].filter(holdsCapacity);if(active.length>=cfg.maxWorkers||active.filter(x=>x.contract.tenantId===c.tenantId).length>=cfg.maxPerTenant)throw error('Worker capacity exhausted',429);
+   const active=[...records.values()].filter(holdsCapacity);if(active.length>=cfg.maxWorkers||active.filter(x=>x.contract.tenantId===c.tenantId).length>=cfg.maxPerTenant)return send(res,429,{code:'NATIVE_CAPACITY_FULL'});
    const slot=Array.from({length:cfg.maxWorkers},(_,i)=>i).find(i=>!active.some(x=>x.slot===i));
    if(c.continueCodingSession){
     const previous=records.get(c.continueCodingSession);

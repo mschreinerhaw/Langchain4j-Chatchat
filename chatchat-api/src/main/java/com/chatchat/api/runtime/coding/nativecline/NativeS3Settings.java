@@ -22,6 +22,38 @@ public final class NativeS3Settings {
     public final boolean dynamicModels;
     private final String defaultNodeId,openCodeNodeId;
     private final Map<String,NativeS3NodeClient> nodes,recovery;
+    private final Map<String,Path> elasticSignals;
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(NativeS3Settings.class);
+
+    boolean elasticNode(String id) { return elasticSignals.containsKey(id); }
+
+    void requestElasticNode(String id) {
+        var signal = elasticSignals.get(id);
+        if (signal == null) return;
+        try {
+            if (!Files.isRegularFile(signal,LinkOption.NOFOLLOW_LINKS))
+                throw new java.io.IOException("Elastic demand file is unavailable");
+            Files.getFileAttributeView(signal,java.nio.file.attribute.BasicFileAttributeView.class,LinkOption.NOFOLLOW_LINKS)
+                .setTimes(java.nio.file.attribute.FileTime.from(java.time.Instant.now()),null,null);
+        } catch (java.io.IOException unavailable) {
+            LOG.warn("OpenCode scale-out request unavailable for node {}",id);
+        }
+    }
+
+    String overflowNode(String current) {
+        for (String id : elasticSignals.keySet()) {
+            if (id.equals(current)) continue;
+            try {
+                var capacity = client(id).health().path("capacity");
+                if (!capacity.path("draining").asBoolean() && capacity.path("maxWorkers").asInt() > capacity.path("activeWorkers").asInt())
+                    return id;
+            } catch (RuntimeException unavailable) {
+                requestElasticNode(id);
+                return current;
+            }
+        }
+        return current;
+    }
     @Value("${chatchat.runtime.coding.temporal.node-id:}") private String localNodeId="";
     public String nodeId(){String id=localNodeId.isBlank()?defaultNodeId:localNodeId;if(!nodes.containsKey(id))throw new IllegalArgumentException("Unknown deployment-owned Native node");return id;}
     public String nodeId(CodingEngineType engine){
@@ -98,6 +130,19 @@ public final class NativeS3Settings {
                 ||!controls.containsKey(openCodeNodeId)))
             throw new IllegalArgumentException("A dedicated OpenCode node requires live and recovery endpoints");
         nodes=Map.copyOf(clients);recovery=Map.copyOf(controls);
+        var signals = new TreeMap<String,Path>();
+        config.path("elasticOpenCodeNodes").fields().forEachRemaining(entry -> {
+            String id = entry.getKey();
+            Path signal = Path.of(entry.getValue().asText());
+            if (openCodeNodeId == null || openCodeNodeId.equals(id) || defaultNodeId.equals(id)
+                    || !nodes.containsKey(id) || !recovery.containsKey(id)
+                    || !signal.isAbsolute() || !signal.normalize().equals(signal))
+                throw new IllegalArgumentException("Invalid dedicated OpenCode overflow node");
+            signals.put(id,signal);
+        });
+        if (signals.size()>8 || new HashSet<>(signals.values()).size()!=signals.size())
+            throw new IllegalArgumentException("Invalid OpenCode overflow pool");
+        elasticSignals=Collections.unmodifiableMap(signals);
     }
     public String profile(String model){if(dynamicModels){var descriptor=descriptor(model);try{return "runtime-"+HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest((descriptor.get("logicalName")+"\0"+descriptor.get("providerModel")).getBytes(java.nio.charset.StandardCharsets.UTF_8)));}catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}}var profile=profiles.get(model);if(profile==null)throw new IllegalArgumentException("Selected model is not published on this Native node");return profile;}
 }

@@ -225,6 +225,11 @@ public final class NativeS3NodeClient {
             var response=boundedResponse(builder.timeout(Duration.ofMillis(millis)).build(),12*1024*1024,32768);
             if(response.statusCode()<200||response.statusCode()>=300){
                 String code=null,feedback=null,candidate=null;
+                if(response.statusCode()==429 && idempotencyKey!=null && "/v1/sessions".equals(path))try{
+                    var receipt=json.readTree(response.body());
+                    if(receipt!=null && "NATIVE_CAPACITY_FULL".equals(receipt.path("code").asText()))
+                        code="NATIVE_CAPACITY_FULL";
+                }catch(IOException ignored){/* An unrecognized 429 cannot move a session. */}
                 if(response.statusCode()==422)try{
                     var receipt=json.readTree(response.body());
                     String actualCode=receipt==null?"":receipt.path("code").asText();

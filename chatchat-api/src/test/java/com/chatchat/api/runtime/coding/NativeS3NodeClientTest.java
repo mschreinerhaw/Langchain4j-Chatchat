@@ -52,6 +52,26 @@ class NativeS3NodeClientTest {
                 });
         }finally{server.stop(0);}
     }
+    @Test void onlyTheExplicitAdmissionReceiptPermitsCapacityOverflow()throws Exception{
+        var code=new AtomicReference<>("NATIVE_CAPACITY_FULL");
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/",exchange->{
+            byte[] body=json.writeValueAsBytes(Map.of("code",code.get()));
+            exchange.sendResponseHeaders(429,body.length);
+            try(var response=exchange.getResponseBody()){response.write(body);}
+        });server.start();
+        try{
+            var client=new NativeS3NodeClient(URI.create("http://127.0.0.1:"+server.getAddress().getPort()),json);
+            assertThatThrownBy(()->client.create("signed.grant",List.of(),"create-session"))
+                .isInstanceOfSatisfying(NativeS3NodeClient.NodeException.class,
+                    e->assertThat(e.protocolCode()).isEqualTo("NATIVE_CAPACITY_FULL"));
+            assertThatThrownBy(()->client.status("signed.grant","session"))
+                .isInstanceOfSatisfying(NativeS3NodeClient.NodeException.class,e->assertThat(e.protocolCode()).isNull());
+            code.set("PROVIDER_RATE_LIMIT");
+            assertThatThrownBy(()->client.create("signed.grant",List.of(),"create-session"))
+                .isInstanceOfSatisfying(NativeS3NodeClient.NodeException.class,e->assertThat(e.protocolCode()).isNull());
+        }finally{server.stop(0);}
+    }
     @Test void candidateContentCannotChangeAfterItsDeclaredHash()throws Exception{
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/",exchange->{

@@ -2,6 +2,7 @@ package com.chatchat.api.security;
 
 import com.chatchat.api.config.RequestCorrelationFilter;
 import com.chatchat.api.enterprise.OpenPageService;
+import com.chatchat.api.enterprise.controller.DesktopCaController;
 import com.chatchat.common.response.ApiResponse;
 import com.chatchat.enterprise.service.EnterpriseAdminService;
 import com.chatchat.enterprise.service.AgentApiTokenService;
@@ -63,6 +64,7 @@ public class ApiAuthenticationFilter extends OncePerRequestFilter {
             || ("POST".equals(request.getMethod()) && "/api/v1/open-pages/token".equals(path))
             || ("GET".equals(request.getMethod()) && ("/api/v1/enterprise/auth/options".equals(path)
                 || "/api/v1/enterprise/auth/desktop/options".equals(path)
+                || DesktopCaController.DOWNLOAD_PATH.equals(path)
                 || path.matches("/api/v1/enterprise/auth/oidc/callback/[a-z][a-z0-9-]{0,62}")))
             || ("POST".equals(request.getMethod()) && ("/api/v1/enterprise/auth/external".equals(path)
                 || "/api/v1/enterprise/auth/oidc/start".equals(path)

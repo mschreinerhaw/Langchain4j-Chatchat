@@ -46,6 +46,7 @@ import java.util.function.Supplier;
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/enterprise")
 public class ExternalAuthController {
+    private static final String LOCAL_DESKTOP_PROVIDER = "@local";
     private final ExternalLoginService login;
     private final EnterpriseAdminService users;
     private final LoginAuditService loginAudits;
@@ -66,10 +67,16 @@ public class ExternalAuthController {
     @GetMapping("/auth/desktop/options")
     public ApiResponse<?> desktopOptions(HttpServletResponse response) {
         noStore(response);
-        var sources = desktopEnabled ? login.loginOptions().providers().stream()
-            .filter(provider -> !"OIDC".equals(provider.protocol()))
-            .map(provider -> Map.of("code", provider.code(), "name", provider.name())).toList()
-            : List.of();
+        var sources = new java.util.ArrayList<Map<String, String>>();
+        if (desktopEnabled) {
+            var options = login.loginOptions();
+            if (options.localAllowed()) {
+                sources.add(Map.of("code", LOCAL_DESKTOP_PROVIDER, "name", "平台账号", "credentialType", "password"));
+            }
+            options.providers().stream().filter(provider -> !"OIDC".equals(provider.protocol()))
+                .map(provider -> Map.of("code", provider.code(), "name", provider.name(), "credentialType", "accessKey"))
+                .forEach(sources::add);
+        }
         return ApiResponse.success(Map.of("enabled", desktopEnabled, "providers", sources));
     }
 
@@ -85,6 +92,9 @@ public class ExternalAuthController {
                                        HttpServletResponse response) {
         noStore(response);
         requireDesktop(input.providerCode(), input.username());
+        if (LOCAL_DESKTOP_PROVIDER.equals(input.providerCode())) {
+            return desktopPasswordLogin(input, request);
+        }
         return auditedExternal(input.providerCode(), request, () -> {
             if (!desktopChallenges.accept(input.challengeId(), input.providerCode(), input.username(), input.captcha()))
                 throw new Rejected("验证码无效或已过期，请刷新");
@@ -96,10 +106,31 @@ public class ExternalAuthController {
 
     private void requireDesktop(String providerCode, String username) {
         if (!desktopEnabled) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        if (username == null || username.isBlank() || username.length() > 128
-            || login.loginOptions().providers().stream().noneMatch(provider ->
-                provider.code().equals(providerCode) && !"OIDC".equals(provider.protocol()))) {
+        var options = login.loginOptions();
+        boolean allowed = LOCAL_DESKTOP_PROVIDER.equals(providerCode) ? options.localAllowed()
+            : options.providers().stream().anyMatch(provider ->
+                provider.code().equals(providerCode) && !"OIDC".equals(provider.protocol()));
+        if (!allowed || username == null || username.isBlank() || username.length() > 128) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择已授权认证源并输入用户名");
+        }
+    }
+
+    private ApiResponse<?> desktopPasswordLogin(DesktopCredentials input, HttpServletRequest request) {
+        String username = input.username();
+        if (!desktopChallenges.accept(input.challengeId(), LOCAL_DESKTOP_PROVIDER, username, input.captcha())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "验证码无效或已过期，请刷新");
+        }
+        try {
+            if (users.isInternalLoginAccount(username) || input.accessKey() == null
+                || input.accessKey().isBlank() || input.accessKey().length() > 16384) {
+                throw new IllegalArgumentException("Invalid desktop credentials");
+            }
+            var session = users.login(username, input.accessKey());
+            loginAudits.recordSuccess("desktop-password-login", username, session, request);
+            return ApiResponse.success(session);
+        } catch (IllegalArgumentException denied) {
+            loginAudits.recordFailure("desktop-password-login", username, "用户名或密码无效", request);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名或密码无效");
         }
     }
 
@@ -239,6 +270,16 @@ public class ExternalAuthController {
     public ApiResponse<?> logout(@RequestHeader(value = "Authorization", required = false) String authorization) {
         if (authorization != null && authorization.startsWith("Bearer " + ExternalAuthStore.SESSION_PREFIX)) {
             login.logout(authorization.substring(7));
+        }
+        return ApiResponse.success(null);
+    }
+
+    @PostMapping("/auth/desktop/logout")
+    public ApiResponse<?> desktopLogout(@RequestHeader("Authorization") String authorization) {
+        if (authorization.startsWith("Bearer ")) {
+            String token = authorization.substring(7);
+            if (token.startsWith(ExternalAuthStore.SESSION_PREFIX)) login.logout(token);
+            else users.revokePasswordSession(token);
         }
         return ApiResponse.success(null);
     }

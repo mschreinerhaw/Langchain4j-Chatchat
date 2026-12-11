@@ -27,8 +27,9 @@ function createTransport(fetchRemote, expire) {
       });
       result = await response.json();
     } catch (failure) {
-      if (/CERT|TLS/.test(failure.cause?.code ?? ''))
-        throw new Error('无法验证服务证书，请检查证书、服务地址和企业 CA。');
+      if (failure.code === 'DESKTOP_CA_MISMATCH') throw failure;
+      if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(failure.cause?.code ?? ''))
+        throw Object.assign(new Error('无法验证服务证书，请检查服务地址和企业 CA。'), { code: 'DESKTOP_CERTIFICATE' });
       throw new Error('无法连接认证服务，请检查服务地址和网络。');
     }
     if (!response.ok || result.code !== 200)
@@ -40,7 +41,7 @@ function createTransport(fetchRemote, expire) {
       const origin = serverOrigin(value);
       const result = await json(origin, 'desktop/options');
       return { origin, enabled: result.enabled === true, providers: (result.providers ?? [])
-        .map(({ code, name }) => ({ code, name })) };
+        .map(({ code, name, credentialType }) => ({ code, name, credentialType })) };
     },
     challenge(value, { providerCode, username }) {
       return json(serverOrigin(value), 'desktop/challenge', { providerCode, username });
@@ -49,15 +50,18 @@ function createTransport(fetchRemote, expire) {
       if (session) throw new Error('请先退出当前会话。');
       const origin = serverOrigin(value);
       const result = await json(origin, 'desktop/login', { providerCode, username, challengeId, captcha, accessKey });
-      if (!result?.token?.startsWith('ext_') || result.user?.username !== username) throw new Error('服务器会话身份不匹配。');
+      const local = providerCode === '@local';
+      const token = result?.token;
+      if (typeof token !== 'string' || !token || (!local && !token.startsWith('ext_'))
+          || result.user?.username !== username) throw new Error('服务器会话身份不匹配。');
       const marker = 'ext_desktop_' + randomUUID();
-      session = { origin, token: result.token, marker };
+      session = { origin, token, marker, logoutPath: AUTH + (local ? 'desktop/logout' : 'external/logout') };
       return { token: marker, user: result.user };
     },
     async logout() {
       const current = session;
       session = undefined;
-      if (current) await fetchRemote(current.origin + AUTH + 'external/logout', {
+      if (current) await fetchRemote(current.origin + current.logoutPath, {
         method: 'POST', headers: { authorization: 'Bearer ' + current.token }, credentials: 'omit',
         redirect: 'error', signal: AbortSignal.timeout(5000)
       });
@@ -78,7 +82,8 @@ function createTransport(fetchRemote, expire) {
           headers.set(key, value);
       }
       if (offered === 'Bearer ' + current.marker) headers.set('authorization', 'Bearer ' + current.token);
-      const response = await fetchRemote(current.origin + path + url.search, {
+      const target = path === AUTH + 'external/logout' ? current.logoutPath : path;
+      const response = await fetchRemote(current.origin + target + url.search, {
         method: request.method, headers, body: request.body, duplex: 'half', redirect: 'error',
         credentials: 'omit', cache: 'no-store', signal: request.signal
       });

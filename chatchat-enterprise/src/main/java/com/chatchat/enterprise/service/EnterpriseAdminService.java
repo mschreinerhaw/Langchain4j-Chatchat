@@ -1678,10 +1678,12 @@ public class EnterpriseAdminService implements ApplicationRunner {
             .filter(entry -> userId.equals(entry.getValue()))
             .map(Map.Entry::getKey)
             .toList();
-        tokens.forEach(token -> {
-            activeTokens.remove(token);
-            activeTokenUsers.remove(token);
-        });
+        tokens.forEach(this::revokePasswordSession);
+    }
+
+    public void revokePasswordSession(String token) {
+        activeTokens.remove(token);
+        activeTokenUsers.remove(token);
     }
 
     private Optional<EmbedLoginToken> resolveUsableEmbedToken(String token) {

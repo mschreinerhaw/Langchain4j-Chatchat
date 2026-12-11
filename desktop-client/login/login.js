@@ -6,60 +6,113 @@ const [server, username, provider, key, captcha, challenge, status] =
 let profiles = [];
 let verifiedOrigin = '';
 let requestedChallenge;
-const message = (text = '', ok = false) => {
-  status.textContent = text;
-  status.toggleAttribute('data-success', ok);
+let sourceOptions = [];
+const connectionStatus = field('connection-status');
+const certificateSettings = field('certificate-settings');
+const connectButton = field('connect');
+const message = (text = '') => { status.textContent = text; };
+const connectionMessage = (state, text) => {
+  connectionStatus.textContent = text;
+  connectionStatus.dataset.state = state;
 };
 const invalidateChallenge = () => {
   requestedChallenge = undefined;
   challenge.hidden = true;
   challenge.removeAttribute('src');
   captcha.value = '';
+  field('refresh').textContent = '获取验证码';
 };
 
 function selectProfile() {
   const profile = profiles.find(item => item.origin === server.value.trim());
   username.value = profile?.username || '';
   verifiedOrigin = '';
-  provider.replaceChildren(new Option('请先测试连接', ''));
+  provider.replaceChildren(new Option('连接后自动加载', ''));
   provider.disabled = true;
-  key.value = '';
+  sourceOptions = [];
+  updateCredentialField();
   field('fingerprint').value = '';
+  certificateSettings.open = false;
+  certificateSettings.hidden = true;
   invalidateChallenge();
+  connectionMessage('idle', '未连接');
+  message();
 }
 
-async function run(button, operation) {
+async function run(button, operation, onError = message) {
   button.disabled = true;
-  message();
+  button.setAttribute('aria-busy', 'true');
   try { await operation(); }
-  catch (error) { message(String(error.message).replace(/^Error invoking remote method '[^']+': Error: /, '')); }
-  finally { button.disabled = false; }
+  catch (error) { onError(String(error.message).replace(/^Error invoking remote method '[^']+': Error: /, '')); }
+  finally {
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+  }
 }
 
 function identity() {
   return { providerCode: provider.value, username: username.value.trim() };
 }
 
-field('connect').onclick = event => run(event.currentTarget, async () => {
+function updateCredentialField() {
+  const source = sourceOptions.find(item => item.code === provider.value);
+  const label = source?.credentialType === 'password' ? '密码' : source ? 'AccessKey' : '登录凭据';
+  field('credential-label').textContent = label;
+  key.placeholder = '输入' + label;
+  key.autocomplete = source?.credentialType === 'password' ? 'current-password' : 'off';
+  key.value = '';
+}
+
+async function connectService() {
+  if (connectButton.disabled) return;
   const input = server.value.trim();
+  if (!server.reportValidity()) return;
   const fingerprint = field('fingerprint').value.trim();
-  if (fingerprint) await desktop.trust(input, fingerprint);
-  const connection = await desktop.options(input);
-  if (input !== server.value.trim()) return;
-  verifiedOrigin = connection.origin;
-  server.value = connection.origin;
-  provider.replaceChildren(...connection.providers.map(item => new Option(item.name, item.code)));
-  provider.disabled = connection.providers.length === 0;
-  const known = profiles.find(item => item.origin === connection.origin);
-  if (known && connection.providers.some(item => item.code === known.provider)) provider.value = known.provider;
-  const status = !connection.enabled ? '服务已连接。此环境尚未启用桌面登录。'
-    : provider.disabled ? '服务已连接。请联系管理员配置桌面认证来源。' : '已连接服务，请获取验证码。';
-  message(status, true);
-});
+  verifiedOrigin = '';
+  provider.replaceChildren(new Option('连接后自动加载', ''));
+  provider.disabled = true;
+  invalidateChallenge();
+  message();
+  connectionMessage('loading', '正在测试连接…');
+  await run(connectButton, async () => {
+    const connection = await desktop.options(input, fingerprint);
+    if (input !== server.value.trim()) return;
+    if (connection.certificateRequired) {
+      certificateSettings.hidden = false;
+      connectionMessage('error', '无法验证服务证书，请通过「企业自签证书」核验，或联系管理员。');
+      return;
+    }
+    certificateSettings.open = false;
+    certificateSettings.hidden = true;
+    field('fingerprint').value = '';
+    server.value = connection.origin;
+    if (!connection.enabled || !connection.providers.length) {
+      provider.replaceChildren(new Option('认证来源不可用', ''));
+      connectionMessage('limited', connection.enabled
+        ? '服务已连接，请联系管理员配置桌面认证来源。'
+        : '服务已连接，此环境尚未启用桌面登录。');
+      return;
+    }
+    verifiedOrigin = connection.origin;
+    sourceOptions = connection.providers;
+    provider.replaceChildren(...connection.providers.map(item => new Option(item.name, item.code)));
+    provider.disabled = false;
+    const known = profiles.find(item => item.origin === connection.origin);
+    if (known && connection.providers.some(item => item.code === known.provider)) provider.value = known.provider;
+    const value = key.value;
+    updateCredentialField();
+    key.value = value;
+    connectionMessage('ready', '已连接服务');
+  }, error => {
+    if (input === server.value.trim()) connectionMessage('error', error);
+  });
+}
+connectButton.onclick = () => { void connectService(); };
 field('refresh').onclick = event => run(event.currentTarget, async () => {
-  if (!verifiedOrigin || server.value.trim() !== verifiedOrigin || !username.value.trim() || !provider.value) {
-    return message('请先测试连接并填写用户名。');
-  }
+  message();
+  if (!verifiedOrigin || server.value.trim() !== verifiedOrigin) await connectService();
+  if (!verifiedOrigin) return;
+  if (!username.value.trim()) return message('请填写用户名。');
   invalidateChallenge();
   const scope = identity();
   const origin = verifiedOrigin;
@@ -68,10 +121,14 @@ field('refresh').onclick = event => run(event.currentTarget, async () => {
   requestedChallenge = result.id;
   challenge.src = 'data:image/png;base64,' + result.png;
   challenge.hidden = false;
+  field('refresh').textContent = '换一张';
   captcha.focus();
 });
 server.oninput = selectProfile;
-provider.onchange = invalidateChallenge;
+provider.onchange = () => {
+  updateCredentialField();
+  invalidateChallenge();
+};
 username.oninput = invalidateChallenge;
 field('visibility').onclick = event => {
   const visible = key.type === 'password';
@@ -82,6 +139,7 @@ field('visibility').onclick = event => {
 field('login').onsubmit = event => {
   event.preventDefault();
   void run(field('submit'), async () => {
+    message();
     if (!verifiedOrigin || !requestedChallenge) return message('请先获取验证码。');
     const credentials = { ...identity(), challengeId: requestedChallenge, captcha: captcha.value, accessKey: key.value };
     const origin = verifiedOrigin;
@@ -96,8 +154,9 @@ localStorage.removeItem('chatchat.auth.session');
 if (desktop) {
   profiles = await desktop.profiles();
   field('recent').replaceChildren(...profiles.map(item => new Option(item.origin, item.origin)));
-  if (profiles.length) {
+  if (profiles.length && !server.value) {
     server.value = profiles[0].origin;
     selectProfile();
+    void connectService();
   }
 } else message('请使用国都智策桌面应用打开此页面。');

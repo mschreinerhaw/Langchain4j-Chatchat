@@ -1,6 +1,6 @@
 {
   "name": "guodu-workspace",
-  "version": "0.1.1",
+  "version": "0.1.5",
   "description": "Guodu Zhice Windows business workspace",
   "private": true,
   "main": "main.cjs",

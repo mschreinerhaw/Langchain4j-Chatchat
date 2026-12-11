@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const { openStorage } = require('../storage.cjs');
 const { serverOrigin, createTransport } = require('../transport.cjs');
+const { createServerTrust } = require('../server-trust.cjs');
 
 test('online connection reports the desktop authentication policy without using a credential', async () => {
   const transport = createTransport(async (url, options) => {
@@ -22,6 +23,57 @@ test('connection profiles require a canonical HTTPS origin', () => {
   assert.equal(serverOrigin(' https://ai.example:8443/ '), 'https://ai.example:8443');
   for (const input of ['http://ai.example', 'file:///client.db', 'https://user:key@ai.example', 'https://ai.example/path',
     'https://ai.example/#key', 'https://ai.example/?token=value']) assert.throws(() => serverOrigin(input));
+});
+
+test('managed CA is retrieved once, scoped to the configured origin and saved only after login', async () => {
+  const managed = 'https://managed.example:18100';
+  const other = 'https://managed.example:18101';
+  const pin = 'A'.repeat(64);
+  const persisted = new Map();
+  const reads = [];
+  const requests = [];
+  const trust = createServerTrust({
+    getCa: origin => persisted.get(origin),
+    setCa: (origin, ca) => persisted.set(origin, ca)
+  }, {
+    pins: new Map([[managed, pin]]),
+    read: async (...args) => { reads.push(args); return 'test-ca'; },
+    fetch: async (url, options) => { requests.push({ url, options }); return Response.json({}); }
+  });
+  try {
+    await Promise.all([trust.fetch(managed, {}), trust.fetch(managed, {})]);
+    assert.deepEqual(reads, [[managed, pin]]);
+    assert.equal(persisted.size, 0);
+    const checked = trust.pendingCa(managed);
+    assert.ok(requests[0].options.dispatcher);
+    assert.equal(requests[0].options.dispatcher, requests[1].options.dispatcher);
+    await trust.fetch(other, {});
+    assert.equal(requests[2].options.dispatcher, undefined);
+    await assert.rejects(trust.enroll(managed, 'B'.repeat(64)));
+    await trust.saveAfterLogin(other, checked);
+    assert.equal(persisted.size, 0);
+    await trust.saveAfterLogin(managed, checked);
+    assert.equal(persisted.get(managed), 'test-ca');
+    assert.equal(trust.pendingCa(managed), undefined);
+  } finally {
+    trust.clear();
+  }
+});
+
+test('a managed CA enrollment failure blocks every application request and permits retry', async () => {
+  const origin = 'https://managed.example';
+  const mismatch = Object.assign(new Error('CA mismatch'), { code: 'DESKTOP_CA_MISMATCH' });
+  let reads = 0;
+  const trust = createServerTrust({ getCa: () => undefined }, {
+    pins: new Map([[origin, 'A'.repeat(64)]]),
+    read: async () => { reads++; throw mismatch; },
+    fetch: () => assert.fail('no application requests before CA is verified')
+  });
+  const transport = createTransport(trust.fetch);
+  await assert.rejects(transport.options(origin), mismatch);
+  await assert.rejects(transport.login(origin, { username: 'alice', accessKey: 'example-only' }), mismatch);
+  assert.equal(reads, 2);
+  assert.equal(trust.pendingCa(origin), undefined);
 });
 
 test('SQLite migration and reopen preserve settings and environment isolation', () => {
@@ -70,4 +122,24 @@ test('the Java token stays in the main transport and requests cannot follow redi
   await transport.forward(new Request(externalLogout, { method: 'POST', headers: req.headers }), externalLogout);
   assert.equal(expires, 1);
   assert.equal((await transport.forward(req, url)).status, 401);
+});
+
+test('platform passwords reuse the local session and revoke it via the desktop logout endpoint', async () => {
+  const calls = [];
+  const origin = 'https://desktop.example';
+  const transport = createTransport(async (url, options) => {
+    calls.push({ url, options });
+    return Response.json({ code: 200, data: url.endsWith('/desktop/login')
+      ? { token: 'local-server-token', user: { username: 'alice' } }
+      : null });
+  }, () => {});
+  const auth = await transport.login(origin, { providerCode: '@local', username: 'alice', accessKey: 'test-only' });
+  assert.notEqual(auth.token, 'local-server-token');
+  const logout = new URL('guodu://desk/api/v1/enterprise/auth/external/logout');
+  await transport.forward(new Request(logout, {
+    method: 'POST', headers: { authorization: 'Bearer ' + auth.token }
+  }), logout);
+  assert.equal(calls[1].url, origin + '/api/v1/enterprise/auth/desktop/logout');
+  assert.equal(calls[1].options.headers.get('authorization'), 'Bearer local-server-token');
+  assert.equal((await transport.forward(new Request(logout), logout)).status, 401);
 });

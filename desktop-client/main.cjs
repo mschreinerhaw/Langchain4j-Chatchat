@@ -5,7 +5,7 @@ const { extname, isAbsolute, join, relative, resolve } = require('node:path');
 const { getCACertificates, setDefaultCACertificates } = require('node:tls');
 const { openStorage } = require('./storage.cjs');
 const { createTransport, serverOrigin, DESKTOP_HOST } = require('./transport.cjs');
-const { readCa, serverFetch } = require('./server-trust.cjs');
+const { createServerTrust } = require('./server-trust.cjs');
 
 const ORIGIN = `guodu://${DESKTOP_HOST}`;
 const LOGIN = ORIGIN + '/login/index.html';
@@ -51,7 +51,8 @@ app.whenReady().then(() => {
     lastDownload = undefined;
     signIn();
   };
-  const transport = createTransport(serverFetch(storage), () => { void clearSessionView(); });
+  const trust = createServerTrust(storage);
+  const transport = createTransport(trust.fetch, () => { void clearSessionView(); });
   desktop.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   desktop.setPermissionCheckHandler(() => false);
   desktop.webRequest.onBeforeRequest((details, callback) => {
@@ -75,15 +76,26 @@ app.whenReady().then(() => {
   });
   for (const [name, handler] of Object.entries({
     profiles: () => storage.profiles(),
-    trust: async (_event, address, fingerprint) => {
+    options: async (_event, address, fingerprint) => {
       const origin = serverOrigin(address);
-      storage.setCa(origin, await readCa(origin, fingerprint));
+      if (fingerprint) await trust.enroll(origin, fingerprint);
+      try { return await transport.options(origin); }
+      catch (error) {
+        if (error.code === 'DESKTOP_CERTIFICATE' && !trust.isManaged(origin)) return { certificateRequired: true };
+        throw error;
+      }
     },
-    options: (_event, address) => transport.options(address),
     challenge: (_event, address, identity) => transport.challenge(address, identity),
     login: async (_event, address, credentials, remember) => {
-      const result = await transport.login(address, credentials);
-      if (remember) storage.remember(serverOrigin(address), credentials.username, credentials.providerCode);
+      const origin = serverOrigin(address);
+      const ca = trust.pendingCa(origin);
+      const result = await transport.login(origin, credentials);
+      try {
+        await trust.saveAfterLogin(origin, ca);
+        if (remember) storage.remember(origin, credentials.username, credentials.providerCode);
+      } catch (error) {
+        console.error('Could not save desktop connection settings', error.code);
+      }
       return result;
     }
   })) ipcMain.handle('desktop:' + name, (event, ...args) => {
@@ -132,7 +144,7 @@ app.whenReady().then(() => {
         }
       } },
       { label: '打开最近下载所在目录', click: () => { if (lastDownload) shell.showItemInFolder(lastDownload); } },
-      { label: '清除最近服务记录', click: () => storage.clearProfiles() },
+      { label: '清除最近服务记录', click: () => { storage.clearProfiles(); trust.clear(); } },
       { label: `国都智策 ${app.getVersion()}`, enabled: false },
       { role: 'quit', label: '退出客户端' }
     ] },

@@ -38,6 +38,14 @@ class ApiAuthenticationFilterTest {
     }
 
     @Test
+    void onlyGetCanDownloadThePublicDesktopCaWithoutAuthentication() {
+        String path = com.chatchat.api.enterprise.controller.DesktopCaController.DOWNLOAD_PATH;
+        assertThat(filter.shouldNotFilter(new MockHttpServletRequest("GET", path))).isTrue();
+        assertThat(filter.shouldNotFilter(new MockHttpServletRequest("POST", path))).isFalse();
+        assertThat(filter.shouldNotFilter(new MockHttpServletRequest("GET", path + "/other.pem"))).isFalse();
+    }
+
+    @Test
     void rejectsAgentApiTokenOnManagementEndpoint() throws Exception {
         MockHttpServletRequest request = request("GET", "/api/v1/enterprise/agent-api-tokens", "ccat_secret");
         MockHttpServletResponse response = new MockHttpServletResponse();

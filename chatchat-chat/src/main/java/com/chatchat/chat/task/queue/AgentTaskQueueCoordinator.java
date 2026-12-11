@@ -71,7 +71,8 @@ public class AgentTaskQueueCoordinator {
             }
             String token = UUID.randomUUID().toString();
             Instant expiresAt = now.plusMillis(Math.max(1_000L, properties.getWorkerLeaseMs()));
-            if (taskRepository.claimTask(candidate.getTaskId(), workerId, token, now, expiresAt) != 1) {
+            if (taskRepository.claimTask(candidate.getTaskId(), workerId, token, now, expiresAt,
+                now.plus(properties.analysisMaxDuration())) != 1) {
                 continue;
             }
             quota.setActiveRuns(activeClaims + 1);

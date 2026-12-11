@@ -15,8 +15,8 @@
             <button v-if="!taskRunning && !busy && showingPrevious" type="button" @click="continueFromCanvas">从已有成果重新探索</button><button v-else-if="!taskRunning && !busy && !active.receipt?.resultAvailable && !active.receipt?.terminal" type="button" @click="recover">恢复分析</button>
           </section>
           <ExplorationActivityPanel v-if="active" :key="active.id" :events="active.receipt?.analysisEvents || []" :receipt="active.receipt || {}" :running="['RUNNING','STOPPING'].includes(selectedState.code)" :status="active.receipt?.status || selectedState.code" :started-at="active.receipt?.analysisStartedAt" :finished-at="active.receipt?.analysisFinishedAt" />
-          <p v-if="summary && !report?.htmlReport && !report?.markdownReport" class="exploration-summary">{{ summary }}</p>
-          <div v-if="loading && !canvasNode" class="exploration-loading" role="status"><LoaderCircle :size="20" class="is-spinning" />正在恢复分析…</div>
+          <LiveAnalysisPreview v-if="analysisPreview" :content="analysisPreview" :render-markdown="renderMarkdown" />
+          <div v-else-if="loading && !canvasNode" class="exploration-loading" role="status"><LoaderCircle :size="20" class="is-spinning" />正在恢复分析…</div>
           <HtmlReportFrame v-else-if="canvasNode?.receipt?.resultAvailable && report?.htmlReport" :key="canvasNode.id" :report="report.htmlReport">
             <template #fallback>
               <NativeMarkdownReport v-if="report.markdownReport" :report="report" />

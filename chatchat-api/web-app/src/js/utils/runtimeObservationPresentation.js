@@ -1,3 +1,5 @@
+import {splitThinkBlocks} from './thinkBlocks.js';
+
 function upper(value) {
   return String(value || "").trim().toUpperCase();
 }
@@ -461,9 +463,15 @@ export function openCodeReceipt(event) {
   }[metadata.nodeType] || 'EXECUTE');
   const provenance = {attemptId: event.attemptId || metadata.attemptId, stage,
     order: Number(event.sequence || event.order || metadata.sequence || 0)};
+  const output = metadata.analysisOutput;
+  if (typeof output?.text === 'string' && output.text.trim()) {
+    return {...provenance, id: `${metadata.taskId}:text:${output.publicTextPart || eventId}`,
+      analysisOutput: true, text: output.text, pending: output.pending === true};
+  }
   if (typeof receipt.publicText === 'string' && ['AGENT_PUBLIC_TEXT', 'AGENT_PUBLIC_TEXT_PREVIEW'].includes(type)) {
     return {...provenance, id: `${metadata.taskId}:text:${receipt.publicTextPart || eventId}`,
-      label: '模型输出', text: receipt.publicText, pending: type === 'AGENT_PUBLIC_TEXT_PREVIEW'};
+      analysisOutput: stage === 'ANALYZE' || metadata.openCodeAnalysis === true,
+      label: '模型输出', text: publicAnalysisPreviewText(receipt.publicText), pending: type === 'AGENT_PUBLIC_TEXT_PREVIEW'};
   }
   const label = Object.hasOwn(OPEN_CODE_ACTIVITY_LABELS, type) ? OPEN_CODE_ACTIVITY_LABELS[type] : '';
   if (!label) return null;
@@ -475,7 +483,7 @@ export function openCodeReceipt(event) {
   return {...provenance, id: `${metadata.taskId}:event:${eventId}`, label, text: details.filter(Boolean).join(' · ')};
 }
 
-export function openCodeActivity(steps = []) {
+function openCodeRows(steps) {
   const rows = new Map();
   for (const step of [...steps].sort((a, b) => Number(a.sequence || a.order || 0) - Number(b.sequence || b.order || 0))) {
     const row = step.openCodeActivity || openCodeReceipt(step);
@@ -483,6 +491,18 @@ export function openCodeActivity(steps = []) {
     rows.set(row.id, row);
   }
   return [...rows.values()];
+}
+
+export function openCodeActivity(steps = []) {
+  return openCodeRows(steps).filter(row => !row.analysisOutput).slice(-32);
+}
+
+export function latestOpenCodeAnalysisOutput(steps = []) {
+  return publicAnalysisPreviewText(openCodeRows(steps).findLast(row => row.analysisOutput && row.text.trim())?.text);
+}
+
+export function publicAnalysisPreviewText(text) {
+  return splitThinkBlocks(text).filter(block => block.type === 'text').map(block => block.content).join('').trim();
 }
 
 /** Consecutive display aggregation only; retain every original event and operation identity. */

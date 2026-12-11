@@ -36,9 +36,15 @@ public final class NativeCodingProgress {
     }
 
     public static Map<String,Object> eventView(CodingExecutionEvent event, boolean openCode){
+        return eventView(event, openCode, null);
+    }
+
+    public static Map<String,Object> eventView(CodingExecutionEvent event, boolean openCode, String nodeType){
+        var metadata = new LinkedHashMap<>(trace(event, openCode));
+        if (nodeType != null) metadata.put("nodeType", nodeType);
         return Map.of("eventId",event.eventId(),"sequence",event.sequence(),"type","RUNTIME_OBSERVATION",
             "createTime",event.occurredAt().toString(),"runId",event.scope().runId(),
-            "payload",Map.of("metadata",trace(event, openCode)));
+            "payload",Map.of("metadata",Collections.unmodifiableMap(metadata)));
     }
     public static Map<String,Object> trace(CodingExecutionEvent event){
         return trace(event, false);

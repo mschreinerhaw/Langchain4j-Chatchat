@@ -385,8 +385,16 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                 && event.type() != AgentRunEventType.RUN_COMPLETED)) {
             return runtimePayload;
         }
+        Map<String, Object> summaryInput = runtimePayload;
+        if (runtimePayload.get("metadata") instanceof Map<?, ?> metadata
+                && metadata.get("payload") instanceof Map<?, ?> worker && isOpenCodeAnalysisOutput(metadata, worker)) {
+            var metadataWithoutOutput = new LinkedHashMap<>(metadata);
+            metadataWithoutOutput.remove("payload");
+            summaryInput = new LinkedHashMap<>(runtimePayload);
+            summaryInput.put("metadata", metadataWithoutOutput);
+        }
         Object summarized = ToolLogSummarizer.summarize(
-            runtimePayload,
+            summaryInput,
             MAX_PERSISTED_RUNTIME_PAYLOAD_CHARS
         );
         Map<String, Object> compacted = new LinkedHashMap<>();
@@ -404,6 +412,7 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
             Map<String,Object> facts = new LinkedHashMap<>();
             if (compacted.get("metadata") instanceof Map<?,?> existing)
                 existing.forEach((key,value) -> { if (key instanceof String name) facts.put(name,value); });
+            facts.remove("analysisOutput");
             copyExecutionFacts(facts, metadata, List.of("eventKind", "eventState", "stage", "type", "modelPhase",
                 "taskId", "runId", "attemptId", "stepId", "eventId", "sequence", "occurredAt", "codingEventType", "operationId", "toolCallId",
                 "operationAttempt", "reasonCode", "planningOwner", "requestId", "operationKind", "executorConfirmed",
@@ -423,8 +432,16 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                         && ("AGENT_PUBLIC_TEXT".equals(worker.get("normalizedType"))
                             || "AGENT_PUBLIC_TEXT_PREVIEW".equals(worker.get("normalizedType")))
                         && worker.get("publicText") instanceof String text && text.length() <= 8_256) {
-                    receipt.put("publicText", text);
-                    copyExecutionFacts(receipt, worker, List.of("publicTextPart"));
+                    if (isOpenCodeAnalysisOutput(metadata, worker)) {
+                        var output = new LinkedHashMap<String, Object>();
+                        output.put("text", text);
+                        output.put("pending", "AGENT_PUBLIC_TEXT_PREVIEW".equals(worker.get("normalizedType")));
+                        copyExecutionFacts(output, worker, List.of("publicTextPart"));
+                        facts.put("analysisOutput", output);
+                    } else {
+                        receipt.put("publicText", text);
+                        copyExecutionFacts(receipt, worker, List.of("publicTextPart"));
+                    }
                 }
                 if (!receipt.isEmpty()) facts.put("workerActivity", receipt);
             }
@@ -438,6 +455,13 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
             compacted.put("taskType", taskType);
         }
         return compacted;
+    }
+
+    private static boolean isOpenCodeAnalysisOutput(Map<?, ?> metadata, Map<?, ?> worker) {
+        return (Boolean.TRUE.equals(metadata.get("openCodeAnalysis"))
+                    || Boolean.TRUE.equals(metadata.get("openCode")) && "DATA_ANALYSIS".equals(metadata.get("nodeType")))
+            && ("AGENT_PUBLIC_TEXT".equals(worker.get("normalizedType"))
+                    || "AGENT_PUBLIC_TEXT_PREVIEW".equals(worker.get("normalizedType")));
     }
 
     private static void copyExecutionFacts(Map<String,Object> target, Map<?,?> source, List<String> keys) {

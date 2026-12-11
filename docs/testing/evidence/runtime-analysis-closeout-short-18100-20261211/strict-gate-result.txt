@@ -1,0 +1,32 @@
+﻿{
+  "passed": false,
+  "issues": [
+    "Missing passing availability evidence for T01",
+    "Missing passing availability evidence for T02",
+    "Missing passing availability evidence for T03",
+    "Missing passing availability evidence for T04",
+    "Missing passing availability evidence for T05",
+    "Missing passing availability evidence for T06",
+    "Missing passing availability evidence for T07",
+    "Missing passing availability evidence for T08",
+    "Missing passing availability evidence for T09",
+    "Missing passing availability evidence for T10",
+    "Missing passing availability evidence for T11",
+    "Missing passing availability evidence for T12",
+    "Missing passing availability evidence for T13",
+    "Missing passing availability evidence for T14",
+    "Missing passing availability evidence for T15",
+    "Missing passing availability evidence for T16",
+    "Missing passing availability evidence for T17",
+    "Missing passing availability evidence for T18",
+    "Missing passing availability evidence for T19",
+    "Missing passing availability evidence for T20",
+    "Missing passing availability evidence for T21",
+    "Missing passing availability evidence for T22",
+    "Missing passing availability evidence for T23",
+    "Missing passing availability evidence for T24",
+    "Missing passing availability evidence for T25",
+    "Long timeout must be a real OpenCode task in the isolated candidate environment",
+    "Long timeout must exercise the full 60-minute analysis limit"
+  ]
+}

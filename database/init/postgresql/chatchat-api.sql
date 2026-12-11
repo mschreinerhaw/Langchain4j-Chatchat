@@ -197,6 +197,8 @@
         feedback_useful boolean,
         max_attempts integer,
         priority integer,
+        analysis_started_at timestamp(6) with time zone,
+        analysis_deadline_at timestamp(6) with time zone,
         available_at timestamp(6) with time zone,
         create_time timestamp(6) with time zone not null,
         feedback_time timestamp(6) with time zone,

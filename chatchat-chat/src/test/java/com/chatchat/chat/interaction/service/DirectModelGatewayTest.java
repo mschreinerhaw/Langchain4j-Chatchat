@@ -160,9 +160,37 @@ class DirectModelGatewayTest {
         }
     }
 
+    @Test
+    void fallbackUsesBoundedToolFreeHttpStreamingWithoutSendingToolInputs() throws Exception {
+        var captured = new AtomicReference<String>();
+        var rendered = new ArrayList<String>();
+        try (var fixture = new Fixture(List.of(
+            "{\"choices\":[{\"delta\":{\"content\":\"Provide the start and end dates.\"},\"finish_reason\":\"stop\"}]}"), captured)) {
+            var input = InteractionRequest.builder().userId("employee").tenantId("tenant-a").query("Calculate return")
+                .systemPrompt("private agent implementation prompt")
+                .toolInput(Map.of("apiKey", "private-tool-key", InteractionExecution.ANSWER_DELTA,
+                    (java.util.function.Consumer<String>) rendered::add)).build();
+            var context = InteractionContext.builder().requestId("task-a").history(List.of(
+                new ConversationMemoryService.MessageSnapshot("assistant", "protected other turn", 1L,
+                    Map.of("protectedTurn", true)))).build();
+            var fallback = new AnalysisAnswerFallback(fixture.gateway, fixture.models);
+            var result = fallback.recover(input, context, input.getQuery(), null,
+                new DirectModelGateway.Unavailable("Transport error"));
+            assertThat(result.getAnswer()).contains("Provide the start and end dates.");
+            assertThat(rendered).containsExactly("Provide the start and end dates.");
+            var body = JSON.readTree(captured.get());
+            assertThat(body.has("tools")).isFalse();
+            assertThat(body.path("max_tokens").asInt()).isEqualTo(768);
+            assertThat(captured.get()).contains("Calculate return", "never as zero")
+                .doesNotContain("private agent", "private-tool-key", "protected other turn");
+            assertThat(result.getMetadata().get("analysisFallback").toString()).contains("requestCount=1");
+        }
+    }
+
     private static final class Fixture implements AutoCloseable {
         private final HttpServer server;
         private final DirectModelGateway gateway;
+        private final ModelResourceRegistry models;
 
         private Fixture(List<String> packets, AtomicReference<String> captured) throws Exception {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -175,7 +203,7 @@ class DirectModelGatewayTest {
                 try (var stream = exchange.getResponseBody()) { stream.write(bytes); }
             });
             server.start();
-            var models = mock(ModelResourceRegistry.class);
+            models = mock(ModelResourceRegistry.class);
             var config = new ModelsConfig.ModelConnectionConfig();
             config.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
             config.setApiKey("test");

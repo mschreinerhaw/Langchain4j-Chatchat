@@ -3,6 +3,7 @@ package com.chatchat.chat.task.core;
 import com.chatchat.agents.runtime.stage.AgentStageReview;
 import com.chatchat.agents.runtime.stage.AgentStageReview.Stage;
 import com.chatchat.agents.runtime.stage.StageQueryResult;
+import com.chatchat.chat.interaction.model.InteractionResponse;
 import com.chatchat.chat.interaction.service.ConversationContextProperties;
 import com.chatchat.chat.task.event.AgentEvent;
 import com.chatchat.chat.task.event.AgentEventStore;
@@ -106,6 +107,21 @@ class AgentStageReviewServiceTest {
         var journal = events.listByTask(job.getTenantId(), job.getSessionId(), job.getTaskId(), 10);
         assertThat(journal).hasSize(3);
         assertThat(journal.get(2).getPayload()).contains("APPLIED");
+    }
+
+    @Test
+    void automaticDeliveryDoesNotRepeatTheAnalysisPreview() throws Exception {
+        var job = task();
+        var session = reviews.session(job, "claim", AgentStageReview.CollaborationMode.AUTOMATIC);
+        var result = InteractionResponse.builder().answer("已核对三条记录。").build();
+        session.checkpoint(Stage.ANALYZE, InteractionResponse.class, () -> result, InteractionResponse::getAnswer);
+        assertThat(session.checkpoint(Stage.DELIVER, String.class, result::getAnswer, text -> text))
+            .isEqualTo(result.getAnswer());
+        var journal = events.listByTask(job.getTenantId(), job.getSessionId(), job.getTaskId(), 10);
+        assertThat(journal).hasSize(1);
+        var output = new ObjectMapper().readTree(journal.get(0).getPayload());
+        assertThat(output.path("section").asText()).isEqualTo("answer-preview");
+        assertThat(output.path("text").asText()).isEqualTo(result.getAnswer());
     }
 
     @Test

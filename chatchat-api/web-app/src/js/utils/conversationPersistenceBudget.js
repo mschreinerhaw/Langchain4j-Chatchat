@@ -122,7 +122,7 @@ export function compactMessageForPersistence(message = {}) {
     sources: compactPersistenceValue(message.sources || []),
     traces: compactPersistenceValue(message.traces || []),
     steps: compactPersistenceValue(Array.isArray(message.steps)
-      ? message.steps.filter(step => !step?.stageReview) : []),
+      ? message.steps.filter(step => !step?.stageReview && !step?.openCodeActivity) : []),
     visualizationSpec: message.visualizationSpec
       ? compactPersistenceValue(message.visualizationSpec, MAX_ANALYSIS_TREE_BYTES)
       : null,

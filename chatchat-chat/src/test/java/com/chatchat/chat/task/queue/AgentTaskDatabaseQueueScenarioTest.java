@@ -66,6 +66,27 @@ class AgentTaskDatabaseQueueScenarioTest {
     }
 
     @Test
+    void firstClaimStartsClockAndLeaseRecoveryKeepsItsDeadline() {
+        taskRepository.saveAndFlush(task("durable-clock", "deadline-tenant"));
+        assertThat(taskRepository.findById("durable-clock").orElseThrow().getAnalysisStartedAt()).isNull();
+        coordinator.claimAvailable("first-worker", 1);
+        var first = taskRepository.findById("durable-clock").orElseThrow();
+        assertThat(first.getAnalysisStartedAt()).isNotNull();
+        assertThat(java.time.Duration.between(first.getAnalysisStartedAt(), first.getAnalysisDeadlineAt()))
+            .isEqualTo(java.time.Duration.ofHours(1));
+        first.setLeaseExpiresAt(Instant.now().minusSeconds(1));
+        taskRepository.saveAndFlush(first);
+        assertThat(coordinator.recoverExpiredClaims()).isEqualTo(1);
+        var recovered = taskRepository.findById("durable-clock").orElseThrow();
+        recovered.setAvailableAt(Instant.now().minusSeconds(1));
+        taskRepository.saveAndFlush(recovered);
+        assertThat(coordinator.claimAvailable("second-worker", 1)).hasSize(1);
+        var next = taskRepository.findById("durable-clock").orElseThrow();
+        assertThat(next.getAnalysisStartedAt()).isEqualTo(first.getAnalysisStartedAt());
+        assertThat(next.getAnalysisDeadlineAt()).isEqualTo(first.getAnalysisDeadlineAt());
+    }
+
+    @Test
     void activeRoutingQueriesOnlyOwnedActiveTasksBeforeLimitingResults() {
         var active = task("visible", "routing-tenant");
         active.setStatus("RUNNING");

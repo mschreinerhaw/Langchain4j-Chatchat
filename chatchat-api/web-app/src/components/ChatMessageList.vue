@@ -165,7 +165,7 @@
                 </template>
               </div>
             </div>
-            <form v-if="stage.replayComplete && stage.sections.length && stage.state === 'PENDING' && !message.executionTerminal"
+            <form v-if="stage.replayComplete && (stage.sections.length || stage.answerPreview) && stage.state === 'PENDING' && !message.executionTerminal"
               class="chat-stage-confirmation" role="group"
               :aria-labelledby="`${message.id}-${stage.stage}-confirm-label`"
               :aria-describedby="`${message.id}-${stage.stage}-confirm-hint`"
@@ -286,9 +286,9 @@
             </div>
           </div>
         </template>
-        <div v-if="hasDeliveryContent(message)" class="message-delivery-content">
+        <div v-if="hasDeliveryContent(message) || analysisPreview(message)" class="message-delivery-content">
         <EnterpriseUiArtifactRenderer
-          v-if="message.role === 'assistant' && !message.streaming && messageUiArtifact(message) && !messageVisualReport(message)?.htmlReport"
+          v-if="message.role === 'assistant' && messageUiArtifact(message) && !messageVisualReport(message)?.htmlReport"
           :artifact="messageUiArtifact(message)"
           @click="handleMarkdownClick($event, message)"
           @drill-down="handleVisualizationDrillDown(message, $event)"
@@ -298,7 +298,7 @@
         />
         <PythonVisualReport
           v-else-if="
-            message.role === 'assistant' && !message.streaming && messageVisualReport(message)
+            message.role === 'assistant' && messageVisualReport(message)
           "
           :report="messageVisualReport(message)"
           :fallback-markdown="message.content || ''"
@@ -316,6 +316,9 @@
           @preference-change="handleVisualizationPreference(message, $event)"
           @click="handleMarkdownClick($event, message)"
         />
+        <LiveAnalysisPreview v-else-if="analysisPreview(message)" :content="analysisPreview(message)"
+          :render-markdown="content => renderMarkdown(content, message, true)"
+          @click="handleMarkdownClick($event, message)" />
         </div>
         </div>
         <section

@@ -15,6 +15,31 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class InteractionOrchestrationServiceTest {
+    @Test void reportsPlanningFailureInTheOriginalConversation() {
+        var memory = mock(ConversationMemoryService.class);
+        when(memory.ensureConversationId("default", "conversation-1", "user-1", null)).thenReturn("conversation-1");
+        when(memory.summary("default", "conversation-1")).thenReturn(Optional.empty());
+        var handler = mock(InteractionModeHandler.class);
+        when(handler.mode()).thenReturn(InteractionMode.AGENT_CHAT);
+        when(handler.handle(any(), any())).thenThrow(new IllegalStateException("MODEL_GATEWAY_UNAVAILABLE"));
+        var request = InteractionRequest.builder().conversationId("conversation-1").userId("user-1")
+            .mode("agent_chat").query("What input is needed to calculate portfolio return?").build();
+        var gateway = mock(DirectModelGateway.class);
+        var models = mock(com.chatchat.common.config.ModelResourceRegistry.class);
+        when(models.defaultChatModel()).thenReturn("platform-default");
+        when(gateway.submitFallback(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
+            new DirectModelGateway.Reply(null, InteractionResponse.builder().answer("Supply the start and end values.").build(), Map.of()));
+        var response = new InteractionOrchestrationService(List.of(handler), memory, null,
+            new ConversationContextProperties(), new AnalysisAnswerFallback(gateway, models)).chat(request);
+        assertThat(response.getAnswer()).contains("Supply the start and end values.");
+        assertThat(response.getMetadata().get("analysisFallback").toString()).contains("originalStatus=FAILED");
+        org.mockito.Mockito.verify(memory).append(org.mockito.ArgumentMatchers.eq("conversation-1"),
+            org.mockito.ArgumentMatchers.eq("assistant"), org.mockito.ArgumentMatchers.eq(response.getAnswer()),
+            any(), any(), any(), org.mockito.ArgumentMatchers.isNull());
+        assertThat(response.getAnswer()).isNotBlank();
+        assertThat(response.getConversationId()).isEqualTo("conversation-1");
+    }
+
     @Test void preservesModelNativeFinalCitationsAndPersistsTheSameTextWithoutRuntimeCleanup() {
         var memoryService = mock(ConversationMemoryService.class);
         when(memoryService.ensureConversationId("default",null,"user-1",null)).thenReturn("conversation-1");

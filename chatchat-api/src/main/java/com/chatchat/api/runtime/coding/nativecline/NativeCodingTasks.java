@@ -25,6 +25,12 @@ public final class NativeCodingTasks {
     private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.validation-baseline:false}")
     private boolean validationBaseline;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.agent.task.analysis-max-duration:PT1H}")
+    private Duration analysisMaxDuration = AnalysisExecutionDeadline.MAX_DURATION;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.agent.task.analysis-closeout-preparation:PT5M}")
+    private Duration closeoutPreparation = Duration.ofMinutes(5);
+    @org.springframework.beans.factory.annotation.Value("${chatchat.agent.task.analysis-stop-confirmation:PT35S}")
+    private Duration stopConfirmation = Duration.ofSeconds(35);
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.generic-max-model-calls:-1}")
     private long genericMaxModelCalls = -1;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.generic-max-model-tokens:-1}")
@@ -100,6 +106,8 @@ public final class NativeCodingTasks {
             original=List.of(metadata.id());
         }
         var runtimeContext=new LinkedHashMap<>(capabilities);
+        Instant inheritedDeadline = runtimeContext.remove(AnalysisExecutionDeadline.ATTRIBUTE) instanceof Instant inherited
+            ? inherited : null;
         runtimeContext.putIfAbsent(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
         if (files != null && !files.isEmpty() && frozen.isEmpty() && usesOpenCode(selected)
                 && CodingRuntimeContext.supportsUserAttachmentMarker(runtimeContext))
@@ -129,8 +137,10 @@ public final class NativeCodingTasks {
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
-        var deadline=maxDurationSeconds==null?CodingTaskContract.Budget.USER_MANAGED_DEADLINE:
-            Instant.now().plusSeconds(maxDurationSeconds).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        var deadline = analysis || inheritedDeadline != null
+            ? AnalysisExecutionDeadline.forNativeTask(Instant.now(), analysisMaxDuration, inheritedDeadline, maxDurationSeconds)
+            : maxDurationSeconds == null ? CodingTaskContract.Budget.USER_MANAGED_DEADLINE
+                : Instant.now().plusSeconds(maxDurationSeconds).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         boolean generic="GENERIC".equals(runtimeContext.get(CodingRuntimeContext.NATIVE_TASK_KIND))
             && !runtimeContext.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
             && !ReportPresentation.composable(runtimeContext);
@@ -176,7 +186,8 @@ public final class NativeCodingTasks {
         executionCatalog.requirePublishedExecution(planningContext, catalog);
         var input = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.CONTEXT, task, scope.runId(),
             "native-plan-context:" + task, "planning-context.json", "application/json", context);
-        var budget = new CodingTaskContract.Budget("native-budget:" + task, deadline,
+        var planningDeadline = AnalysisExecutionDeadline.forNativeTask(Instant.now(), analysisMaxDuration, deadline, null);
+        var budget = new CodingTaskContract.Budget("native-budget:" + task, planningDeadline,
             limits.modelCalls(), maxTokens, -1, 0, "unlimited", "USD", -1, 3L * 1024 * 1024 * 1024, limits.planBytes());
         String objective = "Read input/data/0/planning-context.json and write output/interpretation_plan.json. "
             + (current
@@ -338,9 +349,14 @@ public final class NativeCodingTasks {
         var result=new LinkedHashMap<String,Object>();result.put("operation","RUN_CODING");result.put("taskId",task);result.put("runId",scope.runId());result.put("status",outcome.status().name());result.put("terminal",outcome.status().terminal());result.put("validationStatus",outcome.validationStatus().name());result.put("businessValidationPassed",false);
         if(outcome.reasonCode()!=null)result.put("reasonCode",outcome.reasonCode().name());
         result.put("resultAvailable",outcome.resultDatasetRef()!=null);result.put("summary",outcome.summary());result.put("eventCursor",outcome.lastEventSequence());result.put("taskRevision",outcome.revision());result.put("cancellationRequested",outcome.cancellationRequested());result.put("reconciliationRequired",outcome.executionControl().reconciliationRequired());
+        var contractBudget = tasks.contract(scope, task).budget();
+        if (contractBudget.hasDeadline()) result.put("analysisDeadlineAt", contractBudget.deadlineAt().toString());
+        result.put("nativeStopConfirmed", outcome.status().terminal() && !outcome.executionControl().reconciliationRequired());
         result.put("analysisStartedAt",outcome.startedAt()==null?outcome.createdAt().toString():outcome.startedAt().toString());if(outcome.endedAt()!=null)result.put("analysisFinishedAt",outcome.endedAt().toString());result.put("usage",outcome.usage());result.put("stageSnapshotChecked",outcome.status().terminal());
-        boolean openCode=CodingEngineType.fromContext(tasks.contract(scope,task).runtimeContext())==CodingEngineType.OPENCODE;
-        try{result.put("analysisEvents",tasks.events(scope,task,Math.max(0,outcome.lastEventSequence()-256),256).stream().map(event->NativeCodingProgress.eventView(event,openCode)).toList());result.put("progressHistoryStatus",outcome.lastEventSequence()>256?"RECENT_WINDOW":"AVAILABLE");}
+        var runtimeContext=tasks.contract(scope,task).runtimeContext();
+        boolean openCode=CodingEngineType.fromContext(runtimeContext)==CodingEngineType.OPENCODE;
+        String node=CodingRuntimeContext.businessNode(runtimeContext);
+        try{result.put("analysisEvents",tasks.events(scope,task,Math.max(0,outcome.lastEventSequence()-256),256).stream().map(event->NativeCodingProgress.eventView(event,openCode,node)).toList());result.put("progressHistoryStatus",outcome.lastEventSequence()>256?"RECENT_WINDOW":"AVAILABLE");}
         catch(CodingContractException compacted){if(compacted.error().code()!=CodingErrorCode.EVENT_CURSOR_EXPIRED)throw compacted;result.put("analysisEvents",List.of());result.put("progressHistoryStatus","COMPACTED");}
         var files=new ArrayList<UserAssetService.File>();
         for(var kind:List.of(UserAssetService.Kind.CODE,UserAssetService.Kind.ARTIFACT))files.addAll(assets.list(UserAssetService.Owner.of(scope),kind,task,100).stream().filter(f->scope.runId().equals(f.runId())).toList());
@@ -393,6 +409,16 @@ public final class NativeCodingTasks {
         var partial=tasks.privateState(scope,task,NativeS3CodingAdapter.PARTIAL_DELIVERY);
         if(partial!=null&&!"NOT_ARCHIVED".equals(partial.path("status").asText()))
             result.put("formalArtifactDeliveryStatus",partial.path("status").asText());
+        if (outcome.resultDatasetRef() == null && canExposeSupplyEvidence(outcome)
+            && adapter.permitsBasicReport(scope, task) && partial != null) {
+            recoverArchivedMarkdown(scope, task, partial, files).ifPresent(report -> {
+                result.put("archivedMarkdownReport", true);
+                result.put("datasetReference", "native-archived-report:" + report.get("originalReportSha256"));
+                result.put("results", List.of(report));
+                result.put("resultAvailable", true);
+                result.put("businessCompletionStatus", "PARTIAL");
+            });
+        }
         if(Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(outcome.status())&&visualReports!=null){
             var rows=result.get("results") instanceof List<?> values?values:List.of();
             try{
@@ -406,6 +432,45 @@ public final class NativeCodingTasks {
         }
         return result;
     }
+    Optional<Map<String, Object>> recoverArchivedMarkdown(KernelDataScope scope, String task, JsonNode partial,
+                                                                 List<UserAssetService.File> files) {
+        var archivedIds = new HashSet<String>();
+        partial.path("assetIds").forEach(id -> archivedIds.add(id.asText()));
+        var candidates = files.stream()
+            .filter(file -> archivedIds.contains(file.id()) && file.archivedNativeOriginal() && !file.sealedNativeArtifact())
+            .filter(file -> task.equals(file.taskId()) && scope.runId().equals(file.runId()))
+            .filter(file -> file.size() > 0 && file.size() <= NativeMarkdownReport.MAX_REPORT_BYTES)
+            .filter(file -> !archivedMarkdownPath(file).isEmpty())
+            .sorted(Comparator.comparing((UserAssetService.File file) -> !"report.md".equalsIgnoreCase(file.fileName()))
+                .thenComparing(NativeCodingTasks::archivedMarkdownPath).thenComparing(UserAssetService.File::id))
+            .toList();
+        for (var entry : candidates) {
+            try {
+                var authorized = deliveryAsset(scope, task, entry.id());
+                String path = archivedMarkdownPath(authorized);
+                if (path.isEmpty()) continue;
+                byte[] bytes = assets.readTask(scope, task, authorized.id());
+                if (bytes.length != authorized.size() || !UserAssetService.hash(bytes).equals(authorized.sha256())) continue;
+                for (String reference : NativeMarkdownReport.references(bytes)) {
+                    NativeMarkdownReport.resolveImage(path, reference);
+                }
+                return Optional.of(Map.of("reportMarkdown", new String(bytes, StandardCharsets.UTF_8),
+                    "analysisStatus", "PARTIAL", "originalReportAssetId", authorized.id(),
+                    "originalReportSha256", authorized.sha256(), "businessEvaluated", false));
+            } catch (IllegalArgumentException | IllegalStateException unavailable) {
+                // Keep the original downloadable if Markdown presentation is unavailable.
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static String archivedMarkdownPath(UserAssetService.File file) {
+        String[] source = file.sourceRef() == null ? new String[0] : file.sourceRef().split(":", 3);
+        if (source.length != 3 || !"coding-node-partial".equals(source[0])) return "";
+        return source[2].matches("(?i)output/report/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.md")
+            ? source[2] : "";
+    }
+
     private static void applyBasicReport(Map<String,Object> result,NativeBasicReport.Delivered report){
         result.put("resultAvailable",true);
         result.put("resultLevel",NativeBasicReport.LEVEL);
@@ -473,6 +538,7 @@ public final class NativeCodingTasks {
         var budget=contract.budget();
         boolean openCode=CodingEngineType.fromContext(contract.runtimeContext())==CodingEngineType.OPENCODE;
         long cursor=0;
+        boolean closeoutPrepared = false;
         for(;;){
             if(Thread.currentThread().isInterrupted() || cancelled.getAsBoolean())
                 throw new java.util.concurrent.CancellationException("Parent Native wait stopped");
@@ -482,6 +548,23 @@ public final class NativeCodingTasks {
                     var events=tasks.events(scope,task,cursor,128);for(var event:events){observer.accept(NativeCodingProgress.trace(event,openCode));cursor=event.sequence();}if(events.size()<128)break;
                 }}catch(CodingContractException compacted){if(compacted.error().code()!=CodingErrorCode.EVENT_CURSOR_EXPIRED)throw compacted;observer.accept(Map.of("eventKind","CODING_PROGRESS_HISTORY_COMPACTED","taskId",task,"eventCursor",outcome.lastEventSequence()));cursor=Math.max(cursor,outcome.lastEventSequence()-1);}
                 if(outcome.status().terminal()&&cursor<outcome.lastEventSequence())continue;
+            }
+            long remaining = budget.hasDeadline() ? Duration.between(Instant.now(), budget.deadlineAt()).toMillis() : 500;
+            if (allowBasicReport && observer != null && budget.hasDeadline() && !closeoutPrepared
+                && remaining > 0 && remaining <= closeoutPreparation.toMillis() && !outcome.status().terminal()) {
+                closeoutPrepared = true;
+                var preparation = new LinkedHashMap<String, Object>();
+                preparation.put("eventKind", "ANALYSIS_CLOSEOUT_PREPARATION");
+                preparation.put("taskId", task);
+                preparation.put("nativeStatus", outcome.status().name());
+                preparation.put("eventCursor", cursor);
+                preparation.put("deadlineAt", budget.deadlineAt().toString());
+                preparation.put("preparedAt", Instant.now().toString());
+                if (basicReports != null && adapter.permitsBasicReport(scope, task)) {
+                    preparation.put("verifiedPreliminaryReportAvailable",
+                        basicReports.availableStage(tasks.contract(scope, task)).isPresent());
+                }
+                observer.accept(Map.copyOf(preparation));
             }
             if(outcome.status().terminal()){
                 if(allowBasicReport&&basicReports!=null&&NativeBasicReport.eligible(outcome)
@@ -495,10 +578,9 @@ public final class NativeCodingTasks {
                 }
                 return receipt(scope,task,outcome);
             }
-            long remaining=budget.hasDeadline()?Duration.between(Instant.now(),budget.deadlineAt()).toMillis():500;
             if(remaining<=0){
-                // Deadline is a stop request. A report must wait for authoritative reconciliation.
-                if(allowBasicReport&&remaining>-Duration.ofSeconds(35).toMillis()){
+                // The durable deadline initiates stop. Keep waiting briefly for authoritative reconciliation.
+                if (remaining > -stopConfirmation.toMillis()) {
                     try{Thread.sleep(500);}
                     catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new java.util.concurrent.CancellationException("Native wait interrupted");}
                     continue;

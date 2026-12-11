@@ -10,6 +10,7 @@ import PromptComposer from '../../components/PromptComposer.vue';
 import ExplorationChain from '../../components/ExplorationChain.vue';
 import ExplorationDataTable from '../../components/ExplorationDataTable.vue';
 import ExplorationActivityPanel from '../../components/ExplorationActivityPanel.vue';
+import LiveAnalysisPreview from '../../components/LiveAnalysisPreview.vue';
 import AppConfirmDialog from '../../components/AppConfirmDialog.vue';
 import {createExploration,listExplorations,getExploration,renameExploration,deleteExploration,prepareExploration,executeExploration,stopExploration,saveExplorationNode,explorationAgents,explorationNodeStatus,generateExplorationIdeas,uploadExplorationAttachment} from '../../services/explorationApi';
 import {validateChatFiles,chatTextFile,exceedsChatTextLimit,CHAT_FILE_ANALYSIS_OBJECTIVE} from '../utils/chatUserAssets';
@@ -17,11 +18,12 @@ import {workspaceStorageKey} from '../utils/workspaceContext';
 import {workspaceBusinessName,businessNodeTitle,explorationNodeState,explorationCanvasNode,reconcileExploration,explorationMetricDisplay} from '../utils/explorationWorkspace';
 import {explorationFigure} from '../utils/explorationPresentation';
 import {splitThinkBlocks} from '../utils/thinkBlocks';
+import {latestOpenCodeAnalysisOutput} from '../utils/runtimeObservationPresentation';
 import {reportPresentation} from '../utils/reportLayout';
 import {chartDisplayTitle} from '../utils/chartDisplayTitle';
 
 export default {
-  name:'DataExplorationView',components:{NativeMarkdownReport,HtmlReportFrame,PythonReportChart,ReportMarkdown,PromptComposer,ExplorationChain,ExplorationDataTable,ExplorationActivityPanel,AppConfirmDialog,
+  name:'DataExplorationView',components:{NativeMarkdownReport,HtmlReportFrame,PythonReportChart,ReportMarkdown,PromptComposer,ExplorationChain,ExplorationDataTable,ExplorationActivityPanel,LiveAnalysisPreview,AppConfirmDialog,
     ChevronDown,RefreshCw,Save,PanelLeftOpen,Maximize2,Table2,Info,X,Plus,LoaderCircle,Check,ChevronRight,Ellipsis,Pencil,Trash2,Square},
   props:{workspaceContext:{type:Object,default:null}},
   setup(props){
@@ -68,6 +70,8 @@ export default {
     const canvasState=computed(()=>explorationNodeState(canvasNode.value));
     const showingPrevious=computed(()=>!!canvasNode.value&&canvasNode.value.id!==activeId.value);
     const report=computed(()=>canvasNode.value?.receipt?.visualReport);
+    const analysisPreview=computed(()=>selectedState.value.code==='RUNNING' && !active.value?.receipt?.resultAvailable
+      ? latestOpenCodeAnalysisOutput(active.value?.receipt?.analysisEvents) : '');
     const metrics=computed(()=>report.value?.metrics||[]);
     function applySpace(value){space.value=reconcileExploration(space.value,value);}
 
@@ -269,7 +273,7 @@ export default {
       syncViewport();window.addEventListener('resize',syncViewport);
       try{await refreshList();if(spaces.value.length)await open(spaces.value.find(s=>s.id===selection().get('exploration'))?.id||spaces.value[0].id);}catch(e){error.value=e.message;}finally{loading.value=false;}});
     onBeforeUnmount(()=>{disposed=true;stopResize();clearTimeout(noticeTimer);clearTimeout(pollTimer);window.removeEventListener('resize',syncViewport);});
-    return {canvasNode,canvasState,selectedState,showingPrevious,metrics,explorationNodeState,explorationMetricDisplay,chartSelection,canContinueLegacy,
+    return {canvasNode,canvasState,selectedState,showingPrevious,metrics,analysisPreview,explorationNodeState,explorationMetricDisplay,chartSelection,canContinueLegacy,
       continueFromCanvas:()=>{if(canvasNode.value){selectNode(canvasNode.value);question.value='';workspaceElement.value?.querySelector('textarea')?.focus();}},
       stopTarget,stopping,stopAnalysis,projectMenu,projectAction,projectName,projectActionBusy,projectActionError,manageProject,cancelProjectAction,submitProjectAction,attachments,addFiles,retryFile,removeFile,suggestIdeas,agents,agentsLoading,selectedAgentId,agentAvailable,codingReasoningEfforts,selectAgent,taskRunning,spaces,space,selected,activeId,title,question,active,report,authoredReport,charts,currentChart,chartKey,chartData,chartTypes,compatibleTypes,effectiveChartType,heading,summary,
       loading,busy,refreshing,analyzing,saving,runningId,runningSpaceId,error,notice,hasData,sidebarWidth,sidebarCollapsed,collapsedBranches,resizing,contentStyle,

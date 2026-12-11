@@ -199,6 +199,9 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
  let frameLines=[],frameSize=0,discardFrame=false;
  let headersAt=null,firstBodyAt=null,lastBodyAt=null,firstDataAt=null,lastDataAt=null,firstModelDeltaAt=null;
  let firstTextAt=null,firstReasoningAt=null,lastReasoningAt=null,firstToolAt=null,maxBodyGapMs=null;
+ const completedChoices=new Set();
+ const expectedChoices=Number.isSafeInteger(body?.n)&&body.n>0?body.n:1;
+ let terminalFrame=null,terminalForwarded=null;
  const MAX=4*1024*1024;
  const advertised=new Set((Array.isArray(body?.tools)?body.tools:[]).map(tool=>tool?.function?.name??tool?.name));
  const evidenceTool=Array.isArray(body?.tools)&&body.tools.find(tool=>(tool?.function?.name??tool?.name)===evidenceToolName);
@@ -269,12 +272,31 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   if(text!=='')return;
   const data=discardFrame?'':frameLines.join('\n').trim();
   frameLines=[];frameSize=0;discardFrame=false;
-  if(!data||data==='[DONE]')return;
+  if(!data)return;
+  if(data==='[DONE]'){
+   if(firstDataAt!==null)terminalFrame='SSE_DONE';
+   return;
+  }
   try{
    const frame=JSON.parse(data);
    if(frame?.error&&typeof frame.error==='object'){
     streamError=gatewayRequestId?gatewayError(frame.error.code)??'UPSTREAM_STREAM_ERROR':'UPSTREAM_STREAM_ERROR';
     observedProviderError??=providerErrorDetails(frame,secrets);
+   }
+   if(frame.type==='response.failed'){
+    streamError??='UPSTREAM_STREAM_ERROR';
+    observedProviderError??=providerErrorDetails(frame,secrets);
+   }
+   if(['response.completed','response.incomplete'].includes(frame.type)&&frame.response?.status===frame.type.slice(9))
+    terminalFrame=frame.type;
+   if(Array.isArray(frame.choices)&&expectedChoices<=64){
+    for(const [ordinal,choice] of frame.choices.entries()){
+     const index=choice?.index??ordinal;
+     if(Number.isInteger(index)&&index>=0&&index<expectedChoices
+       &&['stop','length','content_filter','tool_calls','function_call'].includes(choice?.finish_reason))
+      completedChoices.add(index);
+    }
+    if(completedChoices.size===expectedChoices)terminalFrame='CHAT_FINISH_REASON';
    }
    firstDataAt??=now();lastDataAt=now();
    const deltas=Array.isArray(frame.choices)?frame.choices.map(choice=>choice?.delta):[];
@@ -309,6 +331,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   headersAt??=now();
   if(/^[A-Za-z0-9_-]{1,128}$/.test(gatewayId??'')){gatewayRequestId=gatewayId;gatewayHttpError=gatewayError(errorCode);}
  },observe(chunk){
+  const previousTerminal=terminalFrame;
   if(chunk.length){
    const arrived=now();
    firstBodyAt??=arrived;
@@ -321,6 +344,9 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   pending+=text;
   for(let newline;(newline=pending.indexOf('\n'))!==-1;){line(pending.slice(0,newline).replace(/\r$/,''));pending=pending.slice(newline+1);}
   if(pending.length>MAX){pending='';discardFrame=true;observationTruncated=true;}
+  return terminalFrame===previousTerminal?null:terminalFrame;
+ },forwarded(terminal){
+  terminalForwarded=terminal;
  },finish({httpStatus=null,providerRequestId=null,errorType=null,errorCode=null,providerDispatched=httpStatus!==null?true:null}={}){
   if(finished)return;finished=true;
   decoder.decode();
@@ -329,6 +355,9 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
    if(!usage)value(document);
    if(httpStatus>=400)observedProviderError??=providerErrorDetails(document,secrets);
   }catch{}
+  const downstreamClosedAfterCompletion=errorCode==='CORE_DISCONNECTED'&&terminalForwarded!==null
+   &&httpStatus>=200&&httpStatus<300&&!streamError;
+  if(downstreamClosedAfterCompletion){errorType=null;errorCode=null;}
   if(streamError&&!errorType){errorType='UpstreamStreamError';errorCode=streamError;}
   errorCode??=gatewayHttpError;
   const ended=now();
@@ -351,6 +380,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   emit('model.request.completed',{...reasoning,requestId,model,providerModel,providerRequestId,usageStatus,
    startedAt:new Date(started).toISOString(),finishedAt:new Date(ended).toISOString(),durationMs:Math.max(0,ended-started),
    httpStatus,status:errorType||httpStatus===null||httpStatus>=400?'FAILED':'SUCCEEDED',errorType,
+   ...(downstreamClosedAfterCompletion?{downstreamClosedAfterCompletion,terminalFrame:terminalForwarded}:{}),
    ...(gatewayRequestId?{gatewayRequestId}:{}),
    ...observedProviderError,
    ...(code?{errorCode:code,failurePhase:phase,transportErrorCode:errorCode}:{}),

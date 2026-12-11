@@ -165,7 +165,7 @@ it('places OpenCode activity in planning, exploration and independent task stage
     ],message.executionSnapshot);
     await nextTick();
     const stages = [...host.querySelectorAll('.chat-stage-result')];
-    expect(stages.map(stage=>stage.querySelector('h4').textContent)).toEqual(['计划生成','数据探索','OpenCode 执行']);
+    expect(stages.map(stage=>stage.querySelector('h4').textContent)).toEqual(['计划生成','数据探索','Agent执行']);
     expect(stages.map(stage=>stage.querySelector('.chat-analysis-live').textContent))
       .toEqual([expect.stringContaining('正在制定计划'),expect.stringContaining('已读取授权目录'),expect.stringContaining('已处理代码请求')]);
     expect(host.textContent).not.toContain('Cline output');

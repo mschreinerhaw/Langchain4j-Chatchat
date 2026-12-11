@@ -280,7 +280,7 @@ export default {
           const stage = receipt.stage;
           if (!stages.has(stage)) {
             const index = REVIEW_STAGES.indexOf(stage);
-            stages.set(stage, {stage, attemptId, title: BUSINESS_STEPS[index] || 'OpenCode 执行',
+            stages.set(stage, {stage, attemptId, title: BUSINESS_STEPS[index] || 'Agent执行',
               order: receipt.order, current: !terminal && (index < 0 || progress.current === index + 1),
               rows: [], sections: []});
           }

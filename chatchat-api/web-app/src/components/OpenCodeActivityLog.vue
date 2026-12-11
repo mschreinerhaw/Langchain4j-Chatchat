@@ -1,6 +1,6 @@
 <template>
   <div v-if="rows.length" ref="log" class="chat-analysis-live" role="log"
-    aria-label="OpenCode 执行动态" aria-live="polite" aria-relevant="additions text">
+    aria-label="Agent执行动态" aria-live="polite" aria-relevant="additions text">
     <ol>
       <li v-for="activity in latestRows" :key="activity.id">
         <span>{{ activity.label }}</span><span v-if="activity.text" class="chat-analysis-live-text">{{ activity.text }}</span>

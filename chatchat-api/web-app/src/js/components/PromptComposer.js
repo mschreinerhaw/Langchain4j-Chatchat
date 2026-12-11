@@ -1,3 +1,5 @@
+import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
+import {openCodeActivity} from '../utils/runtimeObservationPresentation';
 import { Bot, ChartColumn, FileText, Send, XCircle, Lightbulb, LoaderCircle, ChevronDown, X, Paperclip } from "@lucide/vue";
 import { exceedsChatTextLimit, pastedFiles } from "../utils/chatUserAssets";
 import { defaultReportPresentation, reportPresentation } from '../utils/reportLayout';
@@ -25,6 +27,7 @@ function savedChartScenario(scope) {
 export default {
   name: "PromptComposer",
   components: {
+    OpenCodeActivityLog,
     BusinessReferencePicker,
     Bot, ChartColumn, CodingReasoningSelect, ToolbarOptionPicker,
     FileText,
@@ -114,7 +117,7 @@ export default {
       chartScenario: this.compact ? savedChartScenario(this.workspaceContext || getWorkspaceContext()) : '',
       draft: this.modelValue,
       mention: null, selectedReferences: [], referenceError: "",
-      ideasOpen: false, ideaError: '', ideas: [], ideasLoading: false, ideaSerial: 0, ideaController: null,
+      ideasOpen: false, ideaActivity: [], ideaError: '', ideas: [], ideasLoading: false, ideaSerial: 0, ideaController: null,
     };
   },
   computed: {
@@ -278,12 +281,13 @@ export default {
     async generateIdeas(){
       if (this.ideasLoading) return;
       const controller=new AbortController();this.ideaController=controller;
-      const serial=++this.ideaSerial;this.ideasOpen=true;this.ideasLoading=true;this.ideaError='';this.ideas=[];
+      const serial=++this.ideaSerial;this.ideasOpen=true;this.ideasLoading=true;this.ideaError='';this.ideas=[];this.ideaActivity=[];
       let timer,onAbort;
       try{
         if(!this.ideaProvider)throw new Error('提问建议服务暂不可用，请稍后重试。');
         const result=await Promise.race([
-          this.ideaProvider({draft:this.draft,agentId:this.selectedAgentId,signal:controller.signal}),
+          this.ideaProvider({draft:this.draft,agentId:this.selectedAgentId,signal:controller.signal,
+            onActivity: events => { if (serial === this.ideaSerial) this.ideaActivity = openCodeActivity(events); }}),
           new Promise((_,reject)=>{
             onAbort=()=>reject(new Error('已取消建议生成'));
             controller.signal.addEventListener('abort',onAbort,{once:true});

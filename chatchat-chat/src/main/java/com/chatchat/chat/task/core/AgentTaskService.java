@@ -1264,6 +1264,17 @@ public class AgentTaskService {
                         log.debug("Live route telemetry unavailable for taskId={}", question.getTaskId(), unavailable);
                     }
                 });
+                interactionRequest.setNativeProgressObserver(receipt -> {
+                    if (isCancelled(question.getTaskId())) return;
+                    var event = copyEvent(question, "RUNTIME_OBSERVATION", "RUNNING",
+                        writePayload(Map.of("metadata", receipt)));
+                    event.setParentEventId(question.getEventId());
+                    try {
+                        eventStore.appendAll(List.of(event));
+                    } catch (RuntimeException unavailable) {
+                        log.debug("Native progress unavailable for taskId={}", question.getTaskId(), unavailable);
+                    }
+                });
                 var chatDeltas = new StringBuilder();
                 var lastDeltaAt = new long[]{0L};
                 if (interactionRequest.getCollaborationMode() != AgentStageReview.CollaborationMode.STEP_BY_STEP) {

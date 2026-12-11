@@ -126,6 +126,16 @@ public class InteractionController {
                 }
             });
         request.setToolInput(input);
+        request.setNativeProgressObserver(receipt -> {
+            try {
+                emitter.send(SseEmitter.event().name("activity")
+                    .data(Map.of("type", "RUNTIME_OBSERVATION", "eventId", receipt.get("eventId"),
+                        "sequence", receipt.get("sequence"), "payload", Map.of("metadata", receipt))));
+            } catch (java.io.IOException disconnected) {
+                cancelled.set(true);
+                throw new java.util.concurrent.CancellationException("Client disconnected");
+            }
+        });
         streamExecutor.execute(() -> {
             try {
                 emitter.send(SseEmitter.event()

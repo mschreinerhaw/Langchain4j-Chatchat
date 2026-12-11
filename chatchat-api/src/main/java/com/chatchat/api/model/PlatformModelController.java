@@ -60,6 +60,14 @@ public class PlatformModelController {
         return ApiResponse.success(value);
     }
 
+    @GetMapping("/compatibility/progress/{progressId}")
+    public ApiResponse<?> compatibilityProgress(HttpServletRequest request,
+            @org.springframework.web.bind.annotation.PathVariable("progressId") String progressId) {
+        var probe = probes.getIfAvailable();
+        if (probe == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Native runtime unavailable");
+        return ApiResponse.success(probe.progress(request, progressId));
+    }
+
     @PostMapping("/compatibility")
     public ApiResponse<?> testCompatibility(HttpServletRequest request, @RequestBody ModelIdentity identity) {
         if (identity == null || !"chat".equals(identity.type()) || identity.name() == null || identity.name().isBlank()) {

@@ -23,7 +23,8 @@ public final class NativeCodingProgress {
                 && Set.of("WAITING_MODEL", "RECOVERING_MODEL").contains(stage);
             boolean planningRead = TOOL_RECEIPTS.contains(type)
                 && PLANNING_READS.contains(Objects.toString(receipt.get("tool"), ""));
-            if (!recovery && !planningRead && !PLANNING_MILESTONES.contains(type)) return;
+            if (!Boolean.TRUE.equals(trace.get("openCode")) && !recovery && !planningRead
+                    && !PLANNING_MILESTONES.contains(type)) return;
             var scoped = new LinkedHashMap<>(trace);
             scoped.put("nodeType", node);
             progress.accept(Collections.unmodifiableMap(scoped));
@@ -31,11 +32,19 @@ public final class NativeCodingProgress {
     }
     /** Same journal envelope consumed by chat and exploration, including snapshots after refresh. */
     public static Map<String,Object> eventView(CodingExecutionEvent event){
+        return eventView(event, false);
+    }
+
+    public static Map<String,Object> eventView(CodingExecutionEvent event, boolean openCode){
         return Map.of("eventId",event.eventId(),"sequence",event.sequence(),"type","RUNTIME_OBSERVATION",
             "createTime",event.occurredAt().toString(),"runId",event.scope().runId(),
-            "payload",Map.of("metadata",trace(event)));
+            "payload",Map.of("metadata",trace(event, openCode)));
     }
     public static Map<String,Object> trace(CodingExecutionEvent event){
+        return trace(event, false);
+    }
+
+    public static Map<String,Object> trace(CodingExecutionEvent event, boolean openCode){
         var payload=new LinkedHashMap<String,Object>();
         for(String key:List.of("stage","normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","operationId","tool","toolCallId","requestId","model","providerModel","status","startedAt","finishedAt","durationMs","exitCode","nativeOccurredAt","argumentSha256","resultSha256","resultBytes","errorCode")){
             Object value=event.payload().get(key);
@@ -51,7 +60,18 @@ public final class NativeCodingProgress {
                 Object value=event.payload().get(key);
                 if(value instanceof Boolean||value instanceof Number||value instanceof String text&&text.length()<=128)payload.put(key,value);
             }
+        if (openCode && Set.of("AGENT_PUBLIC_TEXT", "AGENT_PUBLIC_TEXT_PREVIEW")
+                .contains(Objects.toString(payload.get("normalizedType"), ""))
+                && event.payload().get("workbench") instanceof Map<?, ?> workbench
+                && workbench.get("text") instanceof String text && !text.isBlank()) {
+            payload.put("publicText", com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(text));
+            if (workbench.get("textPart") instanceof String part
+                    && part.matches("ses_[A-Za-z0-9_-]{1,128}:msg_[A-Za-z0-9_-]{1,128}:[0-9]{1,16}")) {
+                payload.put("publicTextPart", part);
+            }
+        }
         var trace=new LinkedHashMap<String,Object>();
+        if (openCode) trace.put("openCode", true);
         trace.put("eventKind","CODING_TRACE");trace.put("eventId",event.eventId());trace.put("taskId",event.taskId());trace.put("runId",event.scope().runId());
         String operation=Objects.toString(payload.get("operationId"),event.operationId());
         trace.put("stepId",operation==null?event.taskId():operation);if(operation!=null)trace.put("operationId",operation);

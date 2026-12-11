@@ -222,6 +222,7 @@
       <header><div><strong><Lightbulb :size="17" />提问灵感</strong><p>结合当前上下文、输入与补充资料生成，选择后可继续修改。</p></div><button type="button" aria-label="关闭提问建议" @click="closeIdeas"><X :size="17" /></button></header>
       <p v-if="ideasLoading" role="status" aria-live="polite" class="composer-idea-status"><LoaderCircle :size="18" class="composer-idea-spinner" aria-hidden="true" /><span><strong>模型思考中</strong><br />已请求模型，正在结合当前情况生成建议，请稍候…</span></p>
       <p v-else-if="!ideaError && ideas.length" role="status" class="composer-idea-status">已生成 {{ ideas.length }} 条建议</p>
+      <OpenCodeActivityLog :rows="ideaActivity" />
       <p v-if="ideaError" class="composer-idea-error" role="alert">{{ ideaError }}</p>
       <button v-for="idea in ideas" :key="idea.title" type="button" class="composer-idea-option" @click="applyIdea(idea)"><strong>{{ idea.title }}</strong><span>{{ idea.prompt }}</span></button>
       <button v-if="!ideasLoading" type="button" class="composer-idea-refresh" @click="generateIdeas">{{ ideaError ? '重新生成' : '换一组建议' }}</button>

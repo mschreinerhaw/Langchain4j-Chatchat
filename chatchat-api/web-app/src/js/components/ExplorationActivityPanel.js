@@ -1,9 +1,10 @@
 import {computed,ref,watch,onBeforeUnmount} from 'vue';
 import {LoaderCircle} from '@lucide/vue';
-import {executionWorkbench} from '../utils/runtimeObservationPresentation';
+import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
+import {executionWorkbench,openCodeActivity} from '../utils/runtimeObservationPresentation';
 import {explorationLifecycleStatus} from '../utils/explorationWorkspace';
 export default {
-  name:'ExplorationActivityPanel',components:{LoaderCircle},
+  name:'ExplorationActivityPanel',components:{LoaderCircle,OpenCodeActivityLog},
   props:{events:{type:Array,default:()=>[]},receipt:{type:Object,default:()=>({})},running:Boolean,status:{type:String,default:''},startedAt:String,finishedAt:String},
   setup(props){
     const now=ref(Date.now());let timer;
@@ -16,6 +17,6 @@ export default {
       ANALYZING:'正在分析资料、整理发现…',EXECUTING:'正在计算和核对数据…',REPORTING:'正在整理分析报告…',
       DELIVERED:'分析报告已就绪',PARTIAL:'已有部分分析结果',INPUT_REQUIRED:'需要补充资料',FAILED:'本次分析未完成'
     }[explorationLifecycleStatus(props.events,props.receipt).code]||'正在分析资料、整理发现…'));
-    return {workbench,businessAction};
+    return {workbench,businessAction,liveActivity:computed(()=>openCodeActivity(props.events))};
   }
 };

@@ -1609,7 +1609,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             ? null : execution.attributes().get("originalUserQuery");
         String question = original instanceof String text && !text.isBlank() ? text : query;
         try {
-            var proposals = clineTemplateParameters.propose(scope, modelName, request.step().id(), question,
+            var proposals = clineTemplateParameters.propose(proposalProgressScope(scope), modelName, request.step().id(), question,
                 request.templatesNeedingParameters(), ClineTemplateParameterPort.Selection.ALL_PUBLISHED, cancelled);
             var result = new LinkedHashMap<String, Object>();
             var templateIds = request.templatesNeedingParameters().stream().map(template -> template.get("templateId")).toList();
@@ -1683,14 +1683,14 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         Map<String, Object> resolved;
         try {
             if (clineDiscovery == null) throw new IllegalStateException("Cline discovery is not available.");
-            var proposal = clineDiscovery.propose(scope, modelName, stepId, ClineDiscoveryPort.Stage.SEARCH_TERMS,
+            var proposal = clineDiscovery.propose(proposalProgressScope(scope), modelName, stepId, ClineDiscoveryPort.Stage.SEARCH_TERMS,
                 discovery, cancelled);
             if (assetSearch && ClineSearchInput.hasOnlyUnboundNumericTerms(proposal, constraints)) {
                 var correction = new LinkedHashMap<>(discovery);
                 correction.put("proposalFeedback", "The previous search terms were only numeric values without a bound "
                     + "asset identity. Propose the registered asset or capability to discover, leaving record values "
                     + "for the parameter stage. Represent each independently requested capability.");
-                proposal = clineDiscovery.propose(scope, modelName, stepId, ClineDiscoveryPort.Stage.SEARCH_TERMS,
+                proposal = clineDiscovery.propose(proposalProgressScope(scope), modelName, stepId, ClineDiscoveryPort.Stage.SEARCH_TERMS,
                     correction, cancelled);
                 if (ClineSearchInput.hasOnlyUnboundNumericTerms(proposal, constraints)) {
                     throw new IllegalStateException("CLINE_SEARCH_TERMS_UNAVAILABLE: No catalog capability identified.");
@@ -1722,6 +1722,20 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 + "\n\n- " + String.join("\n- ", terms));
         }
         return resolved;
+    }
+
+    private KernelDataScope proposalProgressScope(KernelDataScope scope) {
+        if (scope == null || scope.runId() == null) return scope;
+        var attributes = new LinkedHashMap<>(scope.attributes());
+        attributes.put(ClineTemplateParameterPort.PROGRESS_OBSERVER, (java.util.function.Consumer<Map<String, Object>>) event -> {
+            if (!Boolean.TRUE.equals(event.get("openCode"))) return;
+            var progress = new LinkedHashMap<>(event);
+            progress.put("nodeType", "DATA_EXPLORATION");
+            runResultAdapter.recordRuntimeObservation(scope.attributes(), AGENT_RUN_ID_ATTRIBUTE,
+                "OpenCode data exploration", "coding_agent", progress);
+        });
+        return new KernelDataScope(scope.tenantId(), scope.userId(), scope.requestId(), scope.conversationId(),
+            scope.runId(), scope.environment(), attributes);
     }
 
     private void publishExploration(String section, String text) {
@@ -2646,7 +2660,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 if (searchTerms.isEmpty()) searchTerms = stringList(resolved.get("queryTerms"));
                 if (!searchTerms.isEmpty()) input.put("assetSearchTerms", searchTerms);
                 if (catalogMode) input.put("catalogVersion", audit.get("catalogVersion"));
-                var proposal = clineDiscovery.propose(scope, modelName, execution.stepId(),
+                var proposal = clineDiscovery.propose(proposalProgressScope(scope), modelName, execution.stepId(),
                     ClineDiscoveryPort.Stage.CONFIRM_ASSETS, input, cancelled);
                 if (catalogMode) {
                     audit.put("deliveredAssetCount", descriptors.size());
@@ -2845,7 +2859,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 if (previous != null && !previous.equals(descriptor))
                     throw new IllegalArgumentException("Ambiguous template descriptor");
             }
-            var selected = clineTemplateParameters.selectTemplates(scope, modelName, execution.stepId(),
+            var selected = clineTemplateParameters.selectTemplates(proposalProgressScope(scope), modelName, execution.stepId(),
                     query, List.copyOf(descriptors.values()), catalogContext, cancelled).stream()
                 .map(template -> Objects.toString(template.get("templateId"), "")).toList();
             if (selected.isEmpty()) {

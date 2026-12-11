@@ -5,6 +5,7 @@ import com.chatchat.agents.runtime.coding.DurableCodingTaskService;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
+import com.chatchat.api.runtime.coding.nativecline.NativeActivityProgress;
 import com.chatchat.api.security.ObjectAccessService;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.runtime.coding.CodingTaskOutcome;
@@ -53,23 +54,45 @@ final class NativeModelCompatibilityProbe {
         this.json = json;
     }
 
-    JsonNode run(HttpServletRequest request, String model) {
+    private final NativeActivityProgress activity = new NativeActivityProgress();
+
+    private UserAssetService.Owner requireOwner(HttpServletRequest request) {
         String tenant = access.tenant(request);
         String user = access.user(request);
         if (tenant == null || user == null || !enterprise.hasPermission(user, "platform:models:manage")) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "需要模型配置管理权限");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Model configuration permission required");
         }
+        return new UserAssetService.Owner(tenant, user);
+    }
+
+    List<Map<String, Object>> progress(HttpServletRequest request, String progressId) {
+        return activity.read(requireOwner(request), progressId);
+    }
+
+    JsonNode run(HttpServletRequest request, String model) {
+        var owner = requireOwner(request);
         long publication = catalog.capabilityPublicationVersion(model);
         var connection = catalog.resolveChatModel(model);
         if (connection == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "已启用的发布模型不存在");
         String challenge = UUID.randomUUID().toString();
         String run = "model-compatibility-" + challenge;
-        var scope = new KernelDataScope(tenant, user, run, null, run, null, Map.of());
+        var scope = new KernelDataScope(owner.tenant(), owner.user(), run, null, run, null, Map.of());
         return identity.as(scope, Set.of(Action.READ, Action.SUBMIT, Action.STOP), () -> {
             String objective = "Write output/" + RESULT + " with one JSON object containing exactly the challenge field. "
                 + "Its value is the string " + challenge + ". Submit the file as the RESULT and finish with submit_and_exit.";
-            var submitted = coding.submit(scope, "compatibility", List.of(), objective, model, List.of("RESULT"), Map.of());
-            var delivery = coding.await(scope, submitted.taskId(), Thread.currentThread()::isInterrupted);
+            String progressId = request.getParameter("progressId");
+            var window = new NativeActivityProgress.Window();
+            var detach = activity.attach(owner, progressId, window);
+            Map<String, Object> delivery;
+            NativeCodingTasks.Submitted submitted;
+            try {
+                submitted = coding.submit(scope, "compatibility", List.of(), objective, model, List.of("RESULT"), Map.of());
+                delivery = progressId != null && coding.usesOpenCode(model)
+                    ? coding.await(scope, submitted.taskId(), Thread.currentThread()::isInterrupted, window::observe)
+                    : coding.await(scope, submitted.taskId(), Thread.currentThread()::isInterrupted);
+            } finally {
+                detach.run();
+            }
             var outcome = coding.get(scope, submitted.taskId());
             var usage = outcome.usage();
             var measured = usage.consumed();

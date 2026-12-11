@@ -409,7 +409,8 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                 "operationAttempt", "reasonCode", "planningOwner", "requestId", "operationKind", "executorConfirmed",
                 "executorStopped", "observedAt", "timeBasis", "modelSource", "providerModel",
                 "durationMs", "firstTokenMs", "messageCount", "toolCount", "finishReason",
-                "usageSource", "inputTokens", "outputTokens", "totalTokens", "nodeType", "executedSteps", "successfulSteps", "failedSteps"));
+                "usageSource", "inputTokens", "outputTokens", "totalTokens", "nodeType", "executedSteps", "successfulSteps", "failedSteps",
+                "openCode", "openCodeAnalysis", "reviewStage"));
             if (metadata.get("payload") instanceof Map<?,?> worker) {
                 Map<String,Object> receipt = new LinkedHashMap<>();
                 copyExecutionFacts(receipt, worker, List.of("type", "timestamp", "stage", "tool", "modelCall",
@@ -417,7 +418,14 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                     "admissionPending", "operationId", "toolCallId", "codeSha256", "status", "validationStatus", "reasonCode",
                     "resultAvailable", "resultDatasetRef", "validationRecordRef", "evidenceBundleRef",
                     "normalizedType", "nativeEventType", "nativeEventId", "nativeOccurredAt", "requestId", "exitCode",
-                    "validationState", "attempt", "terminal"));
+                    "validationState", "attempt", "terminal", "rowCount"));
+                if ((Boolean.TRUE.equals(metadata.get("openCode")) || Boolean.TRUE.equals(metadata.get("openCodeAnalysis")))
+                        && ("AGENT_PUBLIC_TEXT".equals(worker.get("normalizedType"))
+                            || "AGENT_PUBLIC_TEXT_PREVIEW".equals(worker.get("normalizedType")))
+                        && worker.get("publicText") instanceof String text && text.length() <= 8_256) {
+                    receipt.put("publicText", text);
+                    copyExecutionFacts(receipt, worker, List.of("publicTextPart"));
+                }
                 if (!receipt.isEmpty()) facts.put("workerActivity", receipt);
             }
             compacted.put("metadata", facts);

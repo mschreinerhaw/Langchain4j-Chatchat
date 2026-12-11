@@ -1,3 +1,4 @@
+import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
 import MarkdownIt from "markdown-it";
 import { linkKnowledgeCitations, knowledgeCitationId } from "../utils/knowledgeCitations.js";
 import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, CornerDownLeft, FileDown, Trash2, X } from "@lucide/vue";
@@ -25,7 +26,7 @@ import { unwrapMarkdownDocument } from "../utils/markdownDocument.js";
 import { collapseRecordCoverageEvidenceHtml } from "../utils/recordCoverageEvidence.js";
 import { BUSINESS_STEPS, REVIEW_STAGES, businessEventPresentation, businessTaskProgress,
   executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards, userEventTimeline,
-  publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
+  openCodeActivity, publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
 
 const markdown = new MarkdownIt({
   html: false,
@@ -149,6 +150,7 @@ export default {
     }
   },
   components: {
+    OpenCodeActivityLog,
     AssetDataPreview,
     KnowledgeCitationDialog,
     PythonVisualReport,
@@ -245,14 +247,15 @@ export default {
       for (const message of this.messages) {
         if (message.role !== 'assistant' || !message.steps?.length) continue;
         const receipts = message.steps.map(step => ({step, attemptId: step.attemptId
-          || step.stageReview?.attemptId || businessEventPresentation(step)?.attemptId}));
+          || step.stageReview?.attemptId || step.openCodeActivity?.attemptId || businessEventPresentation(step)?.attemptId}));
         const latestAttemptId = receipts.findLast(receipt => receipt.attemptId)?.attemptId;
         const attemptId = message.executionSnapshot?.attemptId || message.attemptId
           || latestAttemptId;
         const events = receipts.filter(receipt => !latestAttemptId || receipt.attemptId === attemptId)
           .map(receipt => receipt.step);
         const rows = userEventTimeline(events, {includePhaseEvents: true});
-        if (!rows.length) continue;
+        const liveActivity = openCodeActivity(events);
+        if (!rows.length && !liveActivity.length) continue;
         const progress = this.businessProgress(message);
         const terminal = message.executionTerminal || progress.terminal;
         const stages = new Map();
@@ -268,6 +271,17 @@ export default {
           if (row.startedAt && (!group.startedAt || row.startedAt < group.startedAt)) group.startedAt = row.startedAt;
           group.lastActivityAt = Math.max(group.lastActivityAt || 0, row.lastObservedAt);
           if (!group.latestActivity || activity.sequence >= group.latestActivity.sequence) group.latestActivity = activity;
+        }
+        for (const receipt of liveActivity) {
+          const stage = receipt.stage;
+          if (!stages.has(stage)) {
+            const index = REVIEW_STAGES.indexOf(stage);
+            stages.set(stage, {stage, attemptId, title: BUSINESS_STEPS[index] || 'OpenCode 执行',
+              order: receipt.order, current: !terminal && (index < 0 || progress.current === index + 1),
+              rows: [], sections: []});
+          }
+          const group = stages.get(stage);
+          (group.liveActivity ||= []).push(receipt);
         }
         targets.set(message.id, stages);
       }

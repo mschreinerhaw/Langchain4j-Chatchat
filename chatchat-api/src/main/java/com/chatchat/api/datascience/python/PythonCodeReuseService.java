@@ -214,6 +214,11 @@ public class PythonCodeReuseService {
                 &&accepted!=null&&accepted.budget().deadlineAt().isAfter(java.time.Instant.now())&&parentModels!=null&&parentModels.find(scope,task)==null);
             var events=tasks.events(scope,task,Math.max(0,outcome.lastEventSequence()-256),256);
             result.put("outcome",outcome);result.put("status",outcome.status().name());result.put("events",events);
+            if (accepted != null && com.chatchat.common.runtime.coding.CodingEngineType.fromContext(accepted.runtimeContext())
+                    == com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE) {
+                result.put("openCodeEvents", events.stream()
+                    .map(event -> com.chatchat.api.runtime.coding.nativecline.NativeCodingProgress.eventView(event, true)).toList());
+            }
             var executions=tasks.executionFeedback(scope,task);result.put("executions",executions);
             result.put("businessValidation","NOT_EVALUATED");
             var artifacts=new LinkedHashMap<String,Object>();

@@ -49,4 +49,7 @@ public class InteractionRequest {
 
     @com.fasterxml.jackson.annotation.JsonIgnore
     private java.util.function.Consumer<Map<String,String>> modelProgressObserver;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private java.util.function.Consumer<Map<String,Object>> nativeProgressObserver;
 }

@@ -9,6 +9,22 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 
 class NativeCodingProgressTest {
+    @Test void forwardsOnlyPublicAssistantTextForOpenCode() {
+        var scope = new KernelDataScope("tenant", "user", null, null, "parent-attempt", null, Map.of());
+        var zero = new CodingTaskOutcome.Counters(0, 0, 0, 0, 0, 0, 0, "0");
+        var usage = new CodingTaskOutcome.Usage("test-budget", "USD", zero, zero, false);
+        var source = new CodingExecutionEvent(CodingProtocol.VERSION, "native-event", "task", scope, 1, 1,
+            Instant.EPOCH, CodingExecutionEvent.Type.RECOVERY_RECONCILED, null, null, CodingTaskOutcome.Status.RUNNING,
+            null, List.of(), usage, "private summary", Map.of("normalizedType", "AGENT_PUBLIC_TEXT_PREVIEW",
+                "workbench", Map.of("text", "Public update", "textPart", "ses_root:msg_turn:2",
+                    "result", "private-result"), "stdout", "private-stdout"));
+        assertThat(NativeCodingProgress.trace(source).toString()).doesNotContain("Public update");
+        var analysis = NativeCodingProgress.trace(source, true);
+        assertThat(analysis).containsEntry("openCode", true);
+        assertThat(analysis.get("payload").toString()).contains("Public update", "ses_root:msg_turn:2")
+            .doesNotContain("private-result", "private-stdout", "private summary");
+    }
+
     @Test void preservesTheCommittedIdentityAndTimestampWithoutPublishingPrivateControlOrToolContent(){
         var at=Instant.parse("2026-11-11T10:00:26Z");
         var zero=new CodingTaskOutcome.Counters(0,0,0,0,0,0,0,"0");

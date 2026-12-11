@@ -1,3 +1,6 @@
+import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
+import {openCodeActivity} from '../utils/runtimeObservationPresentation';
+import {requestWithNativeActivity} from '../../services/nativeActivityApi';
 import {
   Cpu,
   Database,
@@ -69,6 +72,7 @@ const emptyProvider = () => ({id:"",name:"",kind:"TAVILY",endpoint:"",apiKey:"",
 export default {
   name: "ModelManagementView",
   components: {
+    OpenCodeActivityLog,
     AppPagination,
     AppConfirmDialog,
     Cpu,
@@ -107,6 +111,7 @@ export default {
     publishingKey: "",
     pendingDelete: null,
     compatibilityModel: null,
+    compatibilityActivity: [],
     compatibilityProfile: null,
     compatibilityBusy: false,
     compatibilityError: "",
@@ -208,6 +213,7 @@ export default {
       if (this.compatibilityBusy) return;
       this.compatibilityModel = model;
       this.compatibilityProfile = null;
+      this.compatibilityActivity = [];
       await this.loadCompatibility(false);
     },
     async loadCompatibility(run) {
@@ -217,9 +223,15 @@ export default {
       this.compatibilityError = "";
       try {
         const path = "/platform/models/compatibility";
-        this.compatibilityProfile = run
-          ? await apiRequest(path, { method: "POST", body: JSON.stringify({ type: model.type, name: model.name }) })
-          : await apiRequest(`${path}?name=${encodeURIComponent(model.name)}`);
+        if (run) {
+          this.compatibilityActivity = [];
+          this.compatibilityProfile = await requestWithNativeActivity(path, {type: model.type, name: model.name}, {
+            onActivity: model.codingEngine === 'OPENCODE'
+              ? events => { this.compatibilityActivity = openCodeActivity(events); } : undefined
+          });
+        } else {
+          this.compatibilityProfile = await apiRequest(`${path}?name=${encodeURIComponent(model.name)}`);
+        }
       } catch (failure) {
         this.compatibilityError = failure.message;
       } finally {

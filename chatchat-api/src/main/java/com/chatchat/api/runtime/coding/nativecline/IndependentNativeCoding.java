@@ -65,6 +65,9 @@ public class IndependentNativeCoding implements IndependentCodingPort {
                 InteractionExecution.checkCancellation(request);
                 return false;
             }, event -> {
+                if (Boolean.TRUE.equals(event.get("openCode")) && request.getNativeProgressObserver() != null) {
+                    request.getNativeProgressObserver().accept(event);
+                }
                 String phase = switch (Objects.toString(event.get("summary"), "")) {
                     case "MODEL_REQUEST_STARTED" -> "GENERATING";
                     case "TOOL_STARTED", "COMMAND_STARTED" -> "NATIVE_TOOL";

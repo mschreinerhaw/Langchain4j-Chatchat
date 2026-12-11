@@ -257,8 +257,15 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                         Map.of(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_BUSINESS_NODE, node,
                             com.chatchat.common.runtime.coding.CodingRuntimeContext.NODE_ARTIFACT_CONTRACT, contract)).taskId();
                 }
-                var result = progress == null ? coding.await(ownerScope, task, cancelled)
-                    : coding.await(ownerScope, task, cancelled, progress);
+                var observer = progress;
+                if (observer == null && scope.attributes().get(ClineTemplateParameterPort.PROGRESS_OBSERVER)
+                        instanceof java.util.function.Consumer<?> sink) {
+                    @SuppressWarnings("unchecked")
+                    var nativeProgress = (java.util.function.Consumer<Map<String, Object>>) sink;
+                    observer = nativeProgress;
+                }
+                var result = observer == null ? coding.await(ownerScope, task, cancelled)
+                    : coding.await(ownerScope, task, cancelled, observer);
                 if ("EVIDENCE_COMMIT_FAILED".equals(result.get("reasonCode"))) {
                     throw new EvidencePublicationException();
                 }

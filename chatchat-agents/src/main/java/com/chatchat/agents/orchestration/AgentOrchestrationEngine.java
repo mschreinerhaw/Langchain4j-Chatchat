@@ -735,7 +735,10 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         List<String> tools = availableTools == null ? List.of() : availableTools;
         Map<String, Object> deadlineSeed = new LinkedHashMap<>(
             runtimeAttributes == null ? Map.of() : runtimeAttributes);
-        if (agentPlanner.usesUserManagedPlanning()) {
+        Object governedDeadline = deadlineSeed.get(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE);
+        if (governedDeadline instanceof java.time.Instant deadline) {
+            deadlineSeed.put(AGENT_DEADLINE_AT_ATTRIBUTE, deadline.toEpochMilli());
+        } else if (agentPlanner.usesUserManagedPlanning()) {
             deadlineSeed.remove(AGENT_TIMEOUT_MS_ATTRIBUTE);
             deadlineSeed.remove(AGENT_DEADLINE_AT_ATTRIBUTE);
         } else if (runtimeGuard.runtimeLong(deadlineSeed.get(AGENT_TIMEOUT_MS_ATTRIBUTE), 0L) <= 0L
@@ -1110,7 +1113,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 stringValue(planningAudit.get("plannerEnhancementTaskId")), query, requestRuntimeAttributes, metadata,
                 cancellationCheck, event -> recordLifecyclePhase(requestRuntimeAttributes, metadata,
                     "data_analysis", "Native data analysis", event));
-            runtimeGuard.checkCancelled(cancellationCheck);
+            try {
+                runtimeGuard.checkCancelled(cancellationCheck);
+            } catch (AgentDeadlineExceededException elapsed) {
+                if (!(governedDeadline instanceof java.time.Instant)) throw elapsed;
+                // Native has already returned its stop/partial-delivery receipt. Preserve it for closeout.
+            }
             var row = report.get("results") instanceof List<?> rows && rows.size() == 1
                 && rows.get(0) instanceof Map<?, ?> result ? result : Map.of();
             String markdown = stringValue(row.get("reportMarkdown"));
@@ -1119,12 +1127,37 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 String title = stringValue(visual.get("title"));
                 markdown = title == null || title.isBlank() ? "Analysis report" : title;
             }
-            if (markdown == null || markdown.isBlank() || !"COMPLETED".equals(report.get("status"))) {
+            boolean settled = Boolean.TRUE.equals(report.get("terminal"))
+                && !Boolean.TRUE.equals(report.get("reconciliationRequired"))
+                && !Boolean.TRUE.equals(report.get("cancellationRequested"));
+            boolean verifiedBasicReport = settled && report.get("basicReportReceipt") instanceof Map<?, ?>
+                && "PASSED".equals(report.get("reportDeliveryStatus"));
+            boolean archivedMarkdown = settled && Boolean.TRUE.equals(report.get("archivedMarkdownReport"));
+            boolean deliverable = archivedMarkdown || "COMPLETED".equals(report.get("status"))
+                || settled && "PARTIAL".equals(report.get("status")) || verifiedBasicReport;
+            if (report.get("taskId") != null) {
+                metadata.put("nativeAnalysisTaskId", report.get("taskId"));
+                metadata.put("nativeAnalysisSettled", settled);
+            }
+            if (report.get("status") != null) metadata.put("nativeAnalysisStatus", report.get("status"));
+            if (report.get("reasonCode") != null) metadata.put("nativeAnalysisReason", report.get("reasonCode"));
+            if (report.get("analysisDeadlineAt") != null) metadata.put("analysisDeadlineAt", report.get("analysisDeadlineAt"));
+            if (report.get("formalArtifactDeliveryStatus") != null)
+                metadata.put("nativeArchiveStatus", report.get("formalArtifactDeliveryStatus"));
+            if (report.get("artifacts") instanceof List<?> artifacts) metadata.put("nativeArtifactCount", artifacts.size());
+            if (settled && report.get("deliveredRows") instanceof Number verifiedRows && verifiedRows.longValue() > 0
+                && !metadata.containsKey("dataSupply")) {
+                metadata.put("dataSupply", Map.of("schemaVersion",
+                    com.chatchat.agents.orchestration.analysis.dataset.DataSupplyStatus.VERSION, "businessDataAvailable", true,
+                    "rowCount", verifiedRows.longValue(), "deliveryComplete", Boolean.TRUE.equals(metadata.get("javaTemplateDataComplete"))));
+            }
+            if (markdown == null || markdown.isBlank() || !deliverable) {
                 metadata.put("executionStatus", "FAILED");
                 metadata.put("analysisGraphStatus", "FAILED");
                 metadata.put("analysisSynthesisBlocked", true);
                 metadata.put("interpretationPlanFinalResultProduced", false);
-                metadata.put("stopReason", "native_analysis_delivery_failed");
+                metadata.put("stopReason", "DEADLINE_EXCEEDED".equals(report.get("reasonCode"))
+                    ? "analysis_timeout" : "native_analysis_delivery_failed");
                 return answerFinalizer.finishExecution("Analysis report delivery failed.", traces, metadata, observations);
             }
             metadata.put("orchestrationExecutionMode", "JAVA_TEMPLATE_EXECUTION");
@@ -1134,11 +1167,18 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             if (report.containsKey("runtimeSnapshotCitations"))
                 metadata.put("runtimeSnapshotCitations", report.get("runtimeSnapshotCitations"));
             metadata.put("analysisResultDatasetReference", report.get("datasetReference"));
+            if ("DEADLINE_EXCEEDED".equals(report.get("reasonCode"))) {
+                markdown = "本次分析已达到执行时间上限。以下为已保存的阶段性报告。\n\n" + markdown;
+            }
             metadata.put("analyticalReport", markdown);
             var contract = com.chatchat.agents.orchestration.analysis.model.AnalysisReportContract.modelReport(markdown, 0, 0, 1);
             metadata.put("analysisReportContract", contract.toMap());
             if (report.containsKey("visualReport")) metadata.put("visualReport", report.get("visualReport"));
-            if (!Boolean.TRUE.equals(metadata.get("javaTemplateDataAvailable"))) {
+            if (archivedMarkdown || verifiedBasicReport || "PARTIAL".equals(report.get("status"))) {
+                metadata.put("executionStatus", "PARTIAL_SUCCESS");
+                metadata.put("stopReason", archivedMarkdown ? "archived_markdown_recovered"
+                    : verifiedBasicReport ? "verified_basic_report_recovered" : "partial_native_report_recovered");
+            } else if (!Boolean.TRUE.equals(metadata.get("javaTemplateDataAvailable"))) {
                 metadata.put("executionStatus", "FAILED");
                 metadata.put("stopReason", "template_data_unavailable");
             } else {

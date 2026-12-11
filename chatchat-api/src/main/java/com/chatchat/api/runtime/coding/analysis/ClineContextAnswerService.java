@@ -250,6 +250,21 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                     if ("TASK_CREATED".equals(event.get("codingEventType"))) phase(runId, "CLINE_SUBMITTING", "COMPLETED", inputKind);
                     runs.recordObservation(runId, new AgentObservation("coding", "coding_agent", "Coding task progress", event));
                 });
+            boolean timedOut = confirmedDeadline(receipt);
+            if (timedOut && (!Boolean.TRUE.equals(receipt.get("resultAvailable"))
+                    || Boolean.TRUE.equals(receipt.get("archivedMarkdownReport")))) {
+                InteractionExecution.checkCancellation(request);
+                String report = receipt.get("results") instanceof List<?> rows && rows.size() == 1
+                    && rows.get(0) instanceof Map<?, ?> row && Boolean.TRUE.equals(receipt.get("archivedMarkdownReport"))
+                    ? Objects.toString(row.get("reportMarkdown"), "") : "";
+                var response = InteractionResponse.builder().answer(report.isBlank() ? "" : partialReport(report))
+                    .metadata(Map.of("codingReceipt", receipt,
+                        "agent", Map.of("nativeAnalysisSettled", true, "nativeAnalysisReason", "DEADLINE_EXCEEDED"),
+                        WorkflowOutcome.METADATA_KEY, deadlineOutcome(!report.isBlank())))
+                    .toolTraces(List.of()).build();
+                runs.fail(runId, new IllegalStateException("ANALYSIS_TIMEOUT"));
+                return response;
+            }
             phase(runId, "RESULT_VALIDATING", "RUNNING", inputKind);
             if (!Boolean.TRUE.equals(receipt.get("resultAvailable"))) {
                 String summary=Objects.toString(receipt.get("summary"),"");
@@ -286,14 +301,15 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
             var responseMetadata = new LinkedHashMap<String,Object>(Map.<String,Object>of("handler", "ClineContextAnswerService", "workflow", "coding_owned_context_answer",
                     "javaAnalysisModelCalls", 0, "codingReceipt", receipt, "currentBusinessDataAcquired", false,
                     "attachmentReferences", authorizedReferences.stream().filter(ref->ref.startsWith("user-asset:")).toList(),
-                    WorkflowOutcome.METADATA_KEY, reportOutcome(rows.get(0))));
+                    WorkflowOutcome.METADATA_KEY, timedOut ? deadlineOutcome(true) : reportOutcome(rows.get(0))));
             if (withAttachments) responseMetadata.put("fileAnalysis", context.problemAnalysisPlan() == null
                 ? Map.of("inputs", input.get("files"), "toolDataDependency", "NONE") : context.problemAnalysisPlan());
             if (sqlIntent != null) responseMetadata.put("sqlIntent", sqlIntent.name());
             responseMetadata.put("codingRequestId", codingRequestId);
             if(receipt.containsKey("knowledgeCitations"))responseMetadata.put("knowledgeCitations",receipt.get("knowledgeCitations"));
             if(visual && receipt.get("visualReport") instanceof Map<?,?> reportView)responseMetadata.put("visualReport",reportView);
-            runs.complete(runId, AgentRunResult.builder().runId(runId).answer(report).metadata(responseMetadata).build());
+            if (timedOut) runs.fail(runId, new IllegalStateException("ANALYSIS_TIMEOUT"));
+            else runs.complete(runId, AgentRunResult.builder().runId(runId).answer(report).metadata(responseMetadata).build());
             var knowledgeSources=new LinkedHashMap<String,InteractionSource>();
             if(receipt.get("knowledgeCitations") instanceof List<?> entries)for(Object entry:entries)
                 if(entry instanceof Map<?,?> fields && fields.get("evidence_id") instanceof String ref) {
@@ -306,7 +322,8 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                     knowledgeSources.putIfAbsent(ref,InteractionSource.builder().rank(knowledgeSources.size()+1)
                         .source(label).snippet("[原文]("+ref+")").build());
                 }
-            return InteractionResponse.builder().answer(report).sources(List.copyOf(knowledgeSources.values()))
+            return InteractionResponse.builder().answer(timedOut ? partialReport(report) : report)
+                .sources(List.copyOf(knowledgeSources.values()))
                 .toolTraces(List.of()).metadata(responseMetadata).build();
         } catch (java.util.concurrent.CancellationException cancelled) {
             runs.cancel(runId, "Context Coding cancelled"); throw cancelled;
@@ -319,6 +336,23 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
             throw failure;
         } finally { sources.values().forEach(Dataset::close); }
     }
+    private static boolean confirmedDeadline(Map<String, Object> receipt) {
+        return "DEADLINE_EXCEEDED".equals(receipt.get("reasonCode"))
+            && Boolean.TRUE.equals(receipt.get("terminal"))
+            && Boolean.TRUE.equals(receipt.get("nativeStopConfirmed"))
+            && !Boolean.TRUE.equals(receipt.get("cancellationRequested"))
+            && !Boolean.TRUE.equals(receipt.get("reconciliationRequired"));
+    }
+
+    private static WorkflowOutcome deadlineOutcome(boolean usableReport) {
+        return new WorkflowOutcome(usableReport ? WorkflowOutcome.Type.PARTIAL_RESULT
+            : WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED, "ANALYSIS_TIMEOUT", List.of(), List.of(), usableReport);
+    }
+
+    private static String partialReport(String report) {
+        return "本次分析已达到执行时间上限。以下为已保存的阶段性报告。\n\n" + report;
+    }
+
     private void phase(String runId, String stage, String state, String inputKind) {
         runs.recordObservation(runId, new AgentObservation(inputKind.equals("SQL_SOURCE") ? "sql_analysis" : "context_analysis",
             "runtime", stage, Map.of("eventKind", inputKind.equals("USER_ATTACHMENTS") ? "FILE_ANALYSIS" : inputKind,

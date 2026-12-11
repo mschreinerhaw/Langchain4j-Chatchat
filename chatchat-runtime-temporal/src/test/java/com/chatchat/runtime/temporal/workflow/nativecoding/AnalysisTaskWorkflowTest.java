@@ -75,6 +75,35 @@ class AnalysisTaskWorkflowTest {
             }
         }
     }
+    @Test void elapsedDeadlineUsesTheControlQueueEvenWithoutAnAnalysisWorker() {
+        try (var env = TestWorkflowEnvironment.newInstance()) {
+            var worker = env.newWorker("native-deadline");
+            worker.registerWorkflowImplementationTypes(AnalysisTaskWorkflowImpl.class);
+            var stopped = new AtomicInteger();
+            env.newWorker("native-deadline.control").registerActivitiesImplementations(new NativeAnalysisActivity() {
+                public NativeAnalysisResult run(NativeAnalysisReference ref) {
+                    throw new AssertionError("No replacement analysis may be started during stop");
+                }
+                public NativeAnalysisResult stop(NativeAnalysisReference ref, String reason) {
+                    stopped.incrementAndGet();
+                    assertThat(reason).contains("timed out");
+                    return new NativeAnalysisResult(ref.taskId(), "BUDGET_EXCEEDED", "node", "session", "epoch");
+                }
+            });
+            env.start();
+            var workflow = env.getWorkflowClient().newWorkflowStub(AnalysisTaskWorkflow.class,
+                WorkflowOptions.newBuilder().setWorkflowId("deadline-analysis").setTaskQueue("native-deadline").build());
+            var ref = new NativeAnalysisReference("tenant", "user", "run", "task", "0".repeat(64),
+                env.currentTimeMillis() + 1500);
+            assertThatThrownBy(() -> workflow.execute(ref)).isInstanceOf(WorkflowFailedException.class);
+            assertThat(stopped).hasValue(1);
+            var history = env.getWorkflowClient().fetchHistory("deadline-analysis").getHistory().getEventsList();
+            assertThat(history.stream().filter(event -> event.hasActivityTaskScheduledEventAttributes())
+                .map(event -> event.getActivityTaskScheduledEventAttributes().getTaskQueue().getName()))
+                .contains("native-deadline.control");
+        }
+    }
+
     @Test void failedBusinessOutcomeCannotCompleteTheTemporalWorkflowSuccessfully(){
         try(var env=TestWorkflowEnvironment.newInstance()){
             var worker=env.newWorker("native-failed");worker.registerWorkflowImplementationTypes(AnalysisTaskWorkflowImpl.class);

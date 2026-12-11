@@ -242,8 +242,43 @@ class ClineContextAnswerServiceTest {
         result(" ", List.of("runtime-context:run"), 1);
         assertThatThrownBy(() -> service.answer(request(), context, skill, "")).hasMessageContaining("empty");
     }
+    @Test void confirmedDeadlineWithoutReportReturnsOutcomeForUnifiedFallback() {
+        when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenReturn(Map.of(
+            "resultAvailable", false, "status", "BUDGET_EXCEEDED", "reasonCode", "DEADLINE_EXCEEDED",
+            "terminal", true, "nativeStopConfirmed", true));
+        var response = service.answer(request(), context, skill, null);
+        var outcome = (com.chatchat.common.runtime.capability.WorkflowOutcome) response.getMetadata().get("workflowOutcome");
+        assertThat(response.getAnswer()).isEmpty();
+        assertThat(outcome.type().name()).isEqualTo("TIME_BUDGET_EXHAUSTED");
+        assertThat(outcome.reason()).isEqualTo("ANALYSIS_TIMEOUT");
+        assertThat(outcome.usableResult()).isFalse();
+        verify(runs).fail(eq("run"), any(IllegalStateException.class));
+    }
+
+    @Test void confirmedDeadlineReusesRuntimeVerifiedOriginalMarkdown() {
+        when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenReturn(Map.of(
+            "resultAvailable", true, "status", "BUDGET_EXCEEDED", "reasonCode", "DEADLINE_EXCEEDED",
+            "terminal", true, "nativeStopConfirmed", true, "archivedMarkdownReport", true,
+            "results", List.of(Map.of("reportMarkdown", "Computed total: 47.5"))));
+        var response = service.answer(request(), context, skill, null);
+        var outcome = (com.chatchat.common.runtime.capability.WorkflowOutcome) response.getMetadata().get("workflowOutcome");
+        assertThat(response.getAnswer()).contains("Computed total: 47.5");
+        assertThat(outcome.type().name()).isEqualTo("PARTIAL_RESULT");
+        assertThat(outcome.usableResult()).isTrue();
+        verify(runs).fail(eq("run"), any(IllegalStateException.class));
+    }
+
+    @Test void unsettledDeadlineCannotEnterUnifiedFallback() {
+        when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenReturn(Map.of(
+            "resultAvailable", false, "status", "BUDGET_EXCEEDED", "reasonCode", "DEADLINE_EXCEEDED",
+            "terminal", true, "nativeStopConfirmed", false, "reconciliationRequired", true));
+        assertThatThrownBy(() -> service.answer(request(), context, skill, null))
+            .isInstanceOf(IllegalStateException.class).hasMessageContaining("BUDGET_EXCEEDED");
+    }
+
     @Test void unavailableCodingDoesNotFallBackToAJavaAnswer() {
-        when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenReturn(Map.of("resultAvailable", false, "status", "FAILED"));
+        when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenReturn(Map.of("resultAvailable", false, "status", "FAILED",
+            "summary", "Coding unavailable"));
         assertThatThrownBy(() -> service.answer(request(), context, skill, "")).hasMessageContaining("unavailable");
         verifyNoInteractions(model);
     }

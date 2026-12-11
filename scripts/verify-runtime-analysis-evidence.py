@@ -1,4 +1,4 @@
-"""Check the recorded evidence before releasing an analysis-efficiency candidate."""
+"""Check recorded evidence before releasing a Runtime OS analysis candidate."""
 
 import argparse
 import hashlib
@@ -16,6 +16,8 @@ REGRESSIONS = (
 )
 CONDITIONS = ("promptSha256", "snapshotsSha256", "graderSha256", "model", "effectiveBudget")
 GROUPS = ("A", "B", "C", "D")
+AVAILABILITY_CASES = tuple(f"T{number:02d}" for number in range(1, 26))
+SIXTY_MINUTES_MS = 60 * 60 * 1000
 
 
 def digest(value):
@@ -81,12 +83,49 @@ def issues(report, directory):
             yield f"Group {group} has no independently accepted native report delivery"
 
 
+def availability_issues(report, directory, candidate):
+    if report.get("candidateRevision") != candidate:
+        yield "Availability evidence does not identify the candidate being released"
+    cases = report.get("cases")
+    cases = cases if isinstance(cases, dict) else {}
+    for name in AVAILABILITY_CASES:
+        row = cases.get(name)
+        if not isinstance(row, dict) or row.get("passed") is not True or not verified_record(row, directory):
+            yield f"Missing passing availability evidence for {name}"
+
+    run = report.get("realOpenCodeTimeout")
+    if not isinstance(run, dict) or not verified_record(run, directory):
+        yield "Missing verified real OpenCode timeout evidence"
+        return
+    if run.get("environment") != "isolated" or run.get("engine") != "OPENCODE" or not run.get("taskId"):
+        yield "Long timeout must be a real OpenCode task in the isolated candidate environment"
+    if (run.get("analysisBudgetMs") != SIXTY_MINUTES_MS
+            or type(run.get("analysisElapsedMs")) is not int
+            or run["analysisElapsedMs"] < SIXTY_MINUTES_MS):
+        yield "Long timeout must exercise the full 60-minute analysis limit"
+    if run.get("originalReason") not in ("ANALYSIS_TIMEOUT", "DEADLINE_EXCEEDED"):
+        yield "Long timeout must retain the original technical reason"
+    if any(run.get(key) is not True for key in (
+        "nativeStopConfirmed", "legalArtifactsPreserved", "markdownDelivered", "conversationReloadVerified",
+    )):
+        yield "Long timeout lacks stop, artifact preservation, Markdown, or conversation evidence"
+    if any(type(run.get(key)) is not int or run[key] != expected for key, expected in (
+        ("originalModelRequestsAfterStop", 0), ("mcpReplays", 0), ("replacementWorkerStarts", 0),
+        ("finalAnswerCount", 1),
+    )):
+        yield "Long timeout must have one final answer and zero model requests after stop, MCP replays, or replacement Workers"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
+    parser.add_argument("--availability", metavar="CANDIDATE_REVISION",
+                        help="Verify the P0 availability evidence for this exact candidate revision")
     args = parser.parse_args()
     report = json.loads(args.evidence.read_text(encoding="utf-8-sig"))
-    missing = list(issues(report, args.evidence.resolve().parent))
+    directory = args.evidence.resolve().parent
+    missing = list(availability_issues(report, directory, args.availability)
+                   if args.availability else issues(report, directory))
     print(json.dumps({"passed": not missing, "issues": missing}, indent=2))
     return bool(missing)
 

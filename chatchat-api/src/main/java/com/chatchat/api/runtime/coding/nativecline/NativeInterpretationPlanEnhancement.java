@@ -7,6 +7,8 @@ import com.chatchat.api.assets.SiloCodingWorkspaceService;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.common.runtime.coding.CodingTaskOutcome;
+import com.chatchat.common.runtime.coding.CodingTaskContract;
+import com.chatchat.common.runtime.coding.CodingErrorCode;
 import com.chatchat.common.runtime.coding.CodingLimit;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -128,6 +130,15 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         return output.append(json, start, json.length()).toString();
     }
 
+    private boolean planningCancelled(Request request) {
+        try {
+            return request.cancelled().getAsBoolean();
+        } catch (com.chatchat.agents.orchestration.model.AgentDeadlineExceededException elapsed) {
+            if (CodingTaskContract.Budget.USER_MANAGED_DEADLINE.equals(request.deadline())) throw elapsed;
+            return false;
+        }
+    }
+
     private Result execute(Request request) {
         var scope = request.scope();
         if (request.cancelled().getAsBoolean()) throw new CancellationException("Planning cancelled");
@@ -147,17 +158,17 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         String taskId = submitted.taskId();
         CodingTaskOutcome outcome;
         try {
-            tasks.await(scope, taskId, request.cancelled(), NativeCodingProgress.planning("INTERPRETATION", request.progress()));
+            tasks.await(scope, taskId, () -> planningCancelled(request), NativeCodingProgress.planning("INTERPRETATION", request.progress()));
             outcome = tasks.get(scope, taskId);
-            if (request.cancelled().getAsBoolean()) throw new CancellationException("Planning cancelled");
+            if (planningCancelled(request)) throw new CancellationException("Planning cancelled");
         } catch (RuntimeException stopped) {
             try { tasks.cancel(scope, taskId); }
             catch (RuntimeException cancelFailed) { stopped.addSuppressed(cancelFailed); }
             throw stopped;
         }
-        if (!outcome.status().terminal()) {
-            tasks.cancel(scope, taskId);
-            return new Result("NATIVE_DEADLINE_EXCEEDED", taskId, null, null, 0, -1);
+        if (!outcome.status().terminal() || outcome.executionControl().reconciliationRequired()) {
+            throw new com.chatchat.common.runtime.coding.CodingContractException(CodingErrorCode.RECONCILIATION_REQUIRED,
+                "Native planning stop is awaiting reconciliation");
         }
         long calls = outcome.usage().consumed().modelCalls();
         long tokens = outcome.usage().meteringComplete() ? outcome.usage().consumed().modelTokens() : -1;

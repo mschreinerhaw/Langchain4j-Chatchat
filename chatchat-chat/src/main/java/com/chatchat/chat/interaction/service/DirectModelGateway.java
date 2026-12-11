@@ -103,10 +103,14 @@ public final class DirectModelGateway {
         return submit(request, context, skill, false, evidence, Duration.ofSeconds(90), 2500, true);
     }
 
+    Reply submitFallback(InteractionRequest request, InteractionContext context, Duration timeout, int maxTokens) {
+        return submit(request, context, null, false, "", timeout, maxTokens, false);
+    }
+
     private Reply submit(InteractionRequest request, InteractionContext context, SkillDefinition skill, boolean classify,
                          String files, Duration timeout, int maxTokens, boolean publicSearchAnswer) {
         InteractionExecution.checkCancellation(request);
-
+        checkAnalysisDeadline(request);
         String selected = skill != null && skill.modelName() != null && !skill.modelName().isBlank()
             ? skill.modelName() : request.getModelName();
         if (selected == null || selected.isBlank()) selected = models.defaultChatModel();
@@ -178,7 +182,7 @@ public final class DirectModelGateway {
         try {
             while (true) {
                 InteractionExecution.checkCancellation(request);
-
+                checkAnalysisDeadline(request);
                 Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
                 if (firstToken.get() == 0 && exceeded(elapsed, firstTokenTimeout))
                     throw new Unavailable("模型长时间未开始输出，请重试。");
@@ -250,6 +254,12 @@ public final class DirectModelGateway {
         return new Reply(route, InteractionResponse.builder().answer(answer).toolTraces(List.of())
             .metadata(Map.of("taskRoute", route, "executionEngine", "MODEL_GATEWAY", "modelReceipt", receipt,
                 "mcpCalls", 0, "dataSupplyFiles", 0, "dataSupplyBytes", 0, "sandboxStarts", 0)).build(), Map.copyOf(receipt));
+    }
+
+    private static void checkAnalysisDeadline(InteractionRequest request) {
+        if (request.getAnalysisDeadline() != null && !java.time.Instant.now().isBefore(request.getAnalysisDeadline())) {
+            throw new com.chatchat.agents.orchestration.model.AgentDeadlineExceededException("Analysis execution deadline reached");
+        }
     }
 
     private List<Map<String,String>> messages(InteractionRequest request, InteractionContext context, SkillDefinition skill,

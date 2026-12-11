@@ -1,0 +1,22 @@
+{
+  "candidateRevision": "sha256:f1058dd1e9f9dfaffd1cfd449ceeab662d57dc6902413d198e296f917f3a3f60",
+  "cases": {},
+  "realOpenCodeTimeout": {
+    "environment": "production-18100",
+    "engine": "OPENCODE",
+    "analysisBudgetMs": 100000,
+    "analysisElapsedMs": 101411,
+    "originalReason": "DEADLINE_EXCEEDED",
+    "taskId": "d75a043b-eec7-4a17-a028-0340a9c99d85",
+    "evidencePath": "D100-progress.json",
+    "evidenceSha256": "e3f065d8bf1674748a2ff468c2f357cbd87c1dc4cdb3d66c9076ecef602599d7",
+    "originalModelRequestsAfterStop": 0,
+    "mcpReplays": 0,
+    "replacementWorkerStarts": 0,
+    "finalAnswerCount": 1,
+    "nativeStopConfirmed": true,
+    "legalArtifactsPreserved": true,
+    "markdownDelivered": true,
+    "conversationReloadVerified": true
+  }
+}

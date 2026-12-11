@@ -1,0 +1,162 @@
+{
+  "mode": "shortened-live-18100",
+  "requestedBudgetSeconds": 100,
+  "submittedAt": "2026-12-11T03:52:08.614337+00:00",
+  "inputSha256": "9efad5e4f6fff39dc9c489cee3e9f2da48313932bc8a2b7a85a9f5c31ad05288",
+  "taskId": "79bce10b-5cdc-4973-acd4-016fb5985fd2",
+  "sessionId": "1796961128849-e4f477ba6dc36",
+  "status": "PARTIAL",
+  "appStatus": "PARTIAL_SUCCESS",
+  "runtimeState": null,
+  "elapsedWallSeconds": 130.213,
+  "nativeRuns": {
+    "native-dc67e9fa3c60148d8670f32b21d845d779529c57f2463cebfa30ea9e1fd0e8c3": {
+      "runId": "att-1-8e85d87e-2430-4781-ab2f-2023f18d846f",
+      "node": "DATA_ANALYSIS",
+      "outcome": {
+        "status": "BUDGET_EXCEEDED",
+        "reasonCode": "DEADLINE_EXCEEDED",
+        "executionControl": {
+          "stopReason": "DEADLINE_EXCEEDED",
+          "stopRequestedAt": "2026-12-11T03:54:04.825Z",
+          "executorStopped": true,
+          "reconciliationRequired": false
+        },
+        "cancellationRequested": false,
+        "lastEventSequence": 64,
+        "startedAt": "2026-12-11T03:52:18.049Z",
+        "endedAt": "2026-12-11T03:54:05.118Z"
+      },
+      "deliveryKeys": [
+        "operation",
+        "taskId",
+        "runId",
+        "status",
+        "terminal",
+        "validationStatus",
+        "businessValidationPassed",
+        "reasonCode",
+        "resultAvailable",
+        "summary",
+        "eventCursor",
+        "taskRevision",
+        "cancellationRequested",
+        "reconciliationRequired",
+        "analysisDeadlineAt",
+        "nativeStopConfirmed",
+        "analysisStartedAt",
+        "analysisFinishedAt",
+        "usage",
+        "stageSnapshotChecked",
+        "analysisEvents",
+        "progressHistoryStatus",
+        "artifacts",
+        "dataSupplyEvidence"
+      ],
+      "deliveryFacts": {
+        "status": "BUDGET_EXCEEDED",
+        "reasonCode": "DEADLINE_EXCEEDED",
+        "nativeStopConfirmed": true,
+        "dataSupplyEvidence": {
+          "sha256": "8773088c3fe3d3aca62d18981ea2c2b81712df64d6486f6b37793b7d2798804f",
+          "level": "INPUT_SNAPSHOT_EVIDENCE",
+          "snapshotPersistedAt": "2026-12-11T03:52:17.429Z",
+          "sizeBytes": 9279,
+          "assetId": "14af929309867861be6d9ecb2f4982e6e51384d5bc0951bdaf46b6af67a341f1"
+        },
+        "eventCursor": 64,
+        "usage": {
+          "budgetId": "native-budget:native-dc67e9fa3c60148d8670f32b21d845d779529c57f2463cebfa30ea9e1fd0e8c3",
+          "costCurrency": "USD",
+          "consumed": {
+            "modelCalls": 5,
+            "modelTokens": 29053,
+            "toolCalls": 8,
+            "codeExecutions": 0,
+            "cpuMillis": 0,
+            "peakMemoryBytes": 0,
+            "outputBytes": 0,
+            "costAmount": "0"
+          },
+          "reserved": {
+            "modelCalls": 0,
+            "modelTokens": 0,
+            "toolCalls": 0,
+            "codeExecutions": 0,
+            "cpuMillis": 0,
+            "peakMemoryBytes": 0,
+            "outputBytes": 0,
+            "costAmount": "0"
+          },
+          "meteringComplete": false
+        }
+      },
+      "files": [],
+      "eventSequenceStableAfterStop": true
+    }
+  },
+  "eventCount": 101,
+  "time": "2026-12-11T03:54:18.827484+00:00",
+  "nativeTypes": [
+    "ERROR_OCCURRED",
+    "MODEL_REQUEST_COMPLETED",
+    "MODEL_REQUEST_STARTED",
+    "OBSERVATION",
+    "SESSION_TIMING",
+    "TOOL_COMPLETED",
+    "TOOL_STARTED"
+  ],
+  "liveLogSeen": true,
+  "resultKeys": [
+    "eventId",
+    "taskId",
+    "runId",
+    "executionId",
+    "attemptId",
+    "eventScope",
+    "tenantId",
+    "userId",
+    "agentId",
+    "sessionId",
+    "parentEventId",
+    "sequence",
+    "toolName",
+    "type",
+    "status",
+    "payload",
+    "latencyMs",
+    "errorCode",
+    "retryCount",
+    "createTime"
+  ],
+  "fallbackReceipts": [
+    {
+      "originalEngine": "",
+      "originalModel": "qwen3.8-27b",
+      "triggerStage": "ANALYSIS_EXECUTION",
+      "requestCount": 1,
+      "model": "deepseek-v4-pro",
+      "state": "ANSWERED",
+      "usage": {
+        "totalTokens": 789,
+        "inputTokens": 250,
+        "outputTokens": 539
+      },
+      "startedAt": "2026-12-11T03:54:05.627084773Z",
+      "originalStatus": "TIME_BUDGET_EXHAUSTED",
+      "originalReason": "ANALYSIS_TIMEOUT",
+      "contextSource": "QUESTION_AND_FILTERED_HISTORY",
+      "userAnswerStatus": "DELIVERED",
+      "finishedAt": "2026-12-11T03:54:15.308060691Z"
+    }
+  ],
+  "resultErrorCode": null,
+  "reasons": [],
+  "userVisibleCloseout": true,
+  "answerContainsExpectedSum": false,
+  "answerContainsScopeLimit": true,
+  "visibleDeliveryCount": 2,
+  "visibleAnswerSha256": "d32cba003e906a6a640c4589ac3fb51c2eccf74e88e64ed7fe63f2c22cabfb8f",
+  "reloadedSameAnswer": true,
+  "finishedAt": "2026-12-11T03:54:34.866527+00:00"
+}

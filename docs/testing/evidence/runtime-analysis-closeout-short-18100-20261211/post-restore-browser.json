@@ -1,0 +1,13 @@
+{
+  "C100": {
+    "taskId": "79bce10b-5cdc-4973-acd4-016fb5985fd2",
+    "sameAnswerCount": 1,
+    "matchesPriorRender": true
+  },
+  "D100": {
+    "taskId": "d75a043b-eec7-4a17-a028-0340a9c99d85",
+    "sameAnswerCount": 1,
+    "matchesPriorRender": true,
+    "sameDownloadedReportSha256": true
+  }
+}

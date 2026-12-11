@@ -13,6 +13,31 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class InteractionWorkflowCoordinatorTest {
+    @Test void publicWebSearchUsesTheGovernedResourceAnswer() {
+        var direct = mock(DirectAnswerWorkflow.class);
+        var governed = mock(InteractionWorkflowCoordinator.GovernedExecution.class);
+        var agent = mock(SkillDefinition.class);
+        var request = InteractionRequest.builder().query("Search the public web for current news")
+            .toolInput(Map.of("webSearch", true)).build();
+        var context = InteractionContext.builder().build();
+        when(direct.route(request, context, agent)).thenReturn(
+            new DirectModelGateway.Reply(TaskRouter.publicWebSearch(0, 0), null, Map.of(), "central bank releases"));
+        when(direct.executePublicSearch(request, context, agent, "central bank releases")).thenReturn(
+            InteractionResponse.builder().answer("Search results").build());
+        var result = new InteractionWorkflowCoordinator(mock(AgentToolPolicyResolver.class), direct, null)
+            .execute(request, context, agent, governed);
+        assertThat(result.getAnswer()).isEqualTo("Search results");
+        verify(direct).executePublicSearch(request, context, agent, "central bank releases");
+        verifyNoInteractions(governed);
+    }
+
+    @Test void publicWebSearchRejectsPrivateSearchTerms() {
+        assertThat(DirectAnswerWorkflow.safePublicQuery("人民银行 2026年12月 新闻发布")).isTrue();
+        assertThat(DirectAnswerWorkflow.safePublicQuery("client@example.net account 123456789")).isFalse();
+        assertThat(DirectAnswerWorkflow.safePublicQuery("token=private-key")).isFalse();
+        assertThat(DirectAnswerWorkflow.safePublicQuery("https://internal.local")).isFalse();
+    }
+
     @Test void compiledRequiredWorkflowStartsNativeWithDeterministicTaskType() {
         var policy = mock(AgentToolPolicyResolver.class);
         var direct = mock(DirectAnswerWorkflow.class);

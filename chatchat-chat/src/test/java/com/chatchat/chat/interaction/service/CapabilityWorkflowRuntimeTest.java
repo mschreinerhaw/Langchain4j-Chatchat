@@ -9,6 +9,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.*;
 
 class CapabilityWorkflowRuntimeTest {
+    @Test void verifiedGatewayTextIsADeliverableChatAnswer() {
+        var response = InteractionResponse.builder().answer("A normal text answer")
+            .metadata(Map.of("executionEngine", "MODEL_GATEWAY", "taskRoute", TaskRouter.direct(),
+                "modelReceipt", Map.of("requestCount", 1))).build();
+        CapabilityWorkflowRuntime.normalizeOutcome(response);
+        assertThat(((WorkflowOutcome) response.getMetadata().get(WorkflowOutcome.METADATA_KEY)).publicStatus())
+            .isEqualTo("SUCCESS");
+    }
+
     @Test
     void statusOnlyDiagnosticReportDoesNotCountAsSuccessfulAnalysis() {
         var response = InteractionResponse.builder().answer("Data unavailable")

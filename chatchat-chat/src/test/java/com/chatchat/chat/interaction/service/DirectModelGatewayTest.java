@@ -92,6 +92,26 @@ class DirectModelGatewayTest {
     }
 
     @Test
+    void preservesSearchTermsFromTheRoutingCallWithoutPuttingThemInTheModelReceipt() throws Exception {
+        var routing = Map.of("type", "PUBLIC_WEB_SEARCH",
+            "searchQuery", "central bank press releases");
+        var packet = Map.of("choices", List.of(Map.of("finish_reason", "tool_calls", "delta", Map.of("tool_calls", List.of(
+            Map.of("index", 0, "function", Map.of("name", "request_runtime_route", "arguments",
+                JSON.writeValueAsString(routing))))))));
+        var captured = new AtomicReference<String>();
+        try (var fixture = new Fixture(List.of(JSON.writeValueAsString(packet)), captured)) {
+            var request = InteractionRequest.builder().query("Search for recent releases").toolInput(Map.of("webSearch", true)).build();
+            var reply = fixture.gateway.submit(request, InteractionContext.builder().build(), null, true);
+            assertThat(reply.route().reason()).isEqualTo("PUBLIC_WEB_SEARCH");
+            assertThat(reply.publicQuery()).isEqualTo("central bank press releases");
+            assertThat(reply.response()).isNull();
+            assertThat(reply.modelReceipt()).doesNotContainValue(reply.publicQuery());
+            assertThat(JSON.readTree(captured.get()).path("tool_choice").path("function").path("name").asText())
+                .isEqualTo("request_runtime_route");
+        }
+    }
+
+    @Test
     void handsAnUnexpectedToolCallToGovernedPlanningForAnMcpBoundAgent() throws Exception {
         var packet = Map.of("choices", List.of(Map.of("finish_reason", "tool_calls", "delta", Map.of("tool_calls", List.of(
             Map.of("index", 0, "function", Map.of("name", "foreign_lookup", "arguments", "{\"untrusted\":true}")))))));

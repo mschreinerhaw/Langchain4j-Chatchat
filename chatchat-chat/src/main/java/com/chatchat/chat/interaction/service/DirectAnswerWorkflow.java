@@ -20,8 +20,6 @@ public class DirectAnswerWorkflow {
     @Autowired
     private DirectModelGateway gateway;
     @Autowired(required = false)
-    private DirectAttachmentPort attachments;
-    @Autowired(required = false)
     private IndependentCodingPort independentCoding;
     @Autowired(required = false)
     private PublicWebSearchPort publicSearch;
@@ -46,6 +44,9 @@ public class DirectAnswerWorkflow {
         InteractionExecution.checkCancellation(request);
         if (!safePublicQuery(query))
             return unavailableSearch("请提供可以公开检索的主题或关键词。", "PUBLIC_SEARCH_QUERY_REQUIRED");
+        if (coding.nativeResourceToolsAvailable())
+            return coding.answer(request, context.toBuilder().taskType(
+                com.chatchat.common.runtime.capability.ProblemAnalysisPlan.TaskType.QA).build(), skill, "");
         if (publicSearch == null)
             return unavailableSearch("联网搜索暂不可用，无法核实实时信息。", "PUBLIC_SEARCH_UNAVAILABLE");
         long started = System.currentTimeMillis();
@@ -126,18 +127,6 @@ public class DirectAnswerWorkflow {
                                             TaskRouter.Route route) {
         TaskRouter.selectAttachments(request, context);
         InteractionExecution.checkCancellation(request);
-        if (!route.execution() && attachments != null) {
-            var text = attachments.readText(request);
-            if (text.isPresent()) {
-                var material = text.get();
-                var response = gateway.submit(request, context, skill, false, material.text()).response();
-                var metadata = new LinkedHashMap<>(response.getMetadata());
-                metadata.put("dataSupplyFiles", material.fileCount());
-                metadata.put("dataSupplyBytes", material.bytes());
-                response.setMetadata(metadata);
-                return response;
-            }
-        }
         return execute(request, context.toBuilder().taskType(
             com.chatchat.common.runtime.capability.ProblemAnalysisPlan.TaskType.DATA_ANALYSIS).build(), skill);
     }

@@ -8,9 +8,15 @@ export const hasTaskDeadline=contract=>contract.userManagedDeadline!==true;
 export const contractHash=c=>createHash('sha256').update(JSON.stringify(c)).digest('hex');
 export function signContract(contract,key){const body=Buffer.from(JSON.stringify(contract)).toString('base64url');return body+'.'+createHmac('sha256',key).update(body).digest('base64url');}
 export const runtimeModelProfile=m=>'runtime-'+createHash('sha256').update(m.logicalName+'\0'+m.providerModel).digest('hex');
+export const openCodeResourceTools = ['web_search', 'web_fetch', 'document_search', 'market_search',
+ 'market_resolve_security', 'market_get_history', 'market_get_indicators', 'market_get_snapshot'];
+export const openCodeStudioTools = ['workspace_metadata','workspace_validate'];
+export const allowsOpenCodeRuntimeTool = (contract,tool) => contract.openCodeStudio === 'SQL'
+ ? openCodeStudioTools.includes(tool) : !contract.openCodeStudio && openCodeResourceTools.includes(tool);
 export function permitsNativeBrokerRequest(contract, method, path) {
  return contract.engineType!=='OPENCODE'||method==='POST'
-  &&['/model/v1/chat/completions','/model/v1/responses'].includes(path);
+  &&(['/model/v1/chat/completions','/model/v1/responses'].includes(path)
+    || path === '/mcp' && Array.isArray(contract.runtimeTools) && contract.runtimeTools.some(tool => allowsOpenCodeRuntimeTool(contract,tool)));
 }
 export function studioMcpPermission(contract,tenant,tool){
  if(!contract.studioBudget||tenant.mcp?.authMode!=='native-runtime')return false;
@@ -135,14 +141,18 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  if(c.engineType!==undefined&&(!['CLINE','OPENCODE'].includes(c.engineType)||c.version!==2))return fail();
  if(c.openCodeAttachments!==undefined&&(c.openCodeAttachments!==true||c.engineType!=='OPENCODE'
      ||c.nativeTaskKind!=='GENERIC'||c.nodeArtifactContract))return fail();
- if(c.engineType==='OPENCODE'&&(!c.s3||!c.runtimeModel||c.dataPermissions?.length||c.runtimeTools?.length
+ if(c.openCodeStudio!==undefined&&(c.engineType!=='OPENCODE'||!c.studioBudget||!['SQL','PYTHON'].includes(c.openCodeStudio)
+     ||c.toolPermissions?.includes('python_execute')))return fail();
+ if(c.engineType==='OPENCODE'&&c.studioBudget&&!c.openCodeStudio)return fail();
+ if(c.engineType==='OPENCODE'&&(!c.s3||!c.runtimeModel||c.dataPermissions?.length||c.runtimeTools!==undefined&&(!Array.isArray(c.runtimeTools)||c.runtimeTools.some(tool=>!allowsOpenCodeRuntimeTool(c,tool)))
+     ||c.runtimeTools?.length&&(isInterpretationPlanning(c)||c.nodeArtifactContract)
      ||c.resumeArtifactSession||c.publishedAnalysisProgram
      ||!Array.isArray(c.toolPermissions)
      ||!c.toolPermissions.every(tool=>['read_files','search_codebase','editor','apply_patch','skills','python_execute'].includes(tool))))return fail();
  if(c.version===2){
   if(c.modelAttemptId!==undefined&&(typeof c.modelAttemptId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(c.modelAttemptId)))return fail();
   if(c.runtimeModel!==undefined){const m=c.runtimeModel;if(!m||Array.isArray(m)||Object.keys(m).sort().join(',')!=='logicalName,providerModel'||!['logicalName','providerModel'].every(k=>typeof m[k]==='string'&&m[k].length>0&&m[k].length<=256&&!/[\x00-\x1f]/.test(m[k]))||c.modelProfile!==runtimeModelProfile(m))return fail();}
-  if(c.runtimeTools!==undefined&&(!Array.isArray(c.runtimeTools)||!c.runtimeTools.every(t=>['web_search','web_fetch','web_download','document_search','agent_skill_read','workspace_metadata','workspace_validate','execute_published_template'].includes(t))))return fail();
+  if(c.runtimeTools!==undefined&&(!Array.isArray(c.runtimeTools)||!c.runtimeTools.every(t=>['web_search','web_fetch','web_download','document_search','agent_skill_read','workspace_metadata','workspace_validate','execute_published_template',...openCodeResourceTools].includes(t))))return fail();
   const b=c.deliveryBinding;
   if(c.runtimeProfile!=='native-python-silo-v1'||!b||Array.isArray(b)||typeof b!=='object'
      ||Object.keys(b).sort().join(',')!=='inputSnapshotVersion,runId,taskId,tenantId'

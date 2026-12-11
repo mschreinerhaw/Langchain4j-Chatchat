@@ -25,7 +25,7 @@ For Runtime tabular snapshots, the delivered reader descriptor names the install
 
 ## Analysis
 
-For a Native Cline workspace with `analysis_sdk` installed, start with `AnalysisContext.from_task()`. Call `list_datasets()` to find exact references and statuses, then use `load_dataset()`, `profile()` and `query()` for verified input, column inspection, joins and aggregates. Use Polars for typed transformations and lazy computation over the loaded frames. Load [SDK usage and examples](references/analysis-sdk.md) for the specific operation. On an older image or for an input supplied under another transport protocol, use the reader from that protocol.
+The bundled `analysis_sdk` can load, profile and query verified snapshots through `AnalysisContext.from_task()`. OpenCode's `runtime_python_execute` tool runs a workspace script using the preinstalled environment, or accepts `{"module":"analysis_sdk","args":["--profile-all"]}` for the SDK CLI. Use [SDK usage and examples](references/analysis-sdk.md) when those helpers fit the requested analysis.
 
 Use SciPy or scikit-learn when the task calls for statistical tests or models and those packages are already installed in the selected environment. State assumptions, sample size, missing-value treatment and uncertainty. Distinguish descriptive correlation from causation and validate model results with held-out data where applicable.
 

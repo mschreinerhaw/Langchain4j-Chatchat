@@ -36,11 +36,8 @@ CHECKS = (
     ("daemon", "dockerd", ("--version",), "27.5.1"),
     ("opensearch", "/usr/share/opensearch/bin/opensearch-plugin", ("list",), "opensearch-analysis-ik"),
     ("opencode", "/opt/runtime-os/opencode/opencode", ("--version",), "2.5.1"),
-    ("opencode", "/usr/local/bin/python3", ("-I", "-B", "/opt/chatchat/verify-report-runtime.py"), ""),
-    ("opencode", "sh", ("-ec", "test $(command -v python) = /usr/local/bin/python; "
-        "python -c 'import pandas; assert \"42\" in pandas.DataFrame({\"x\":[42]}).to_markdown(index=False); "
-        "import duckdb, jinja2, markdown, matplotlib, numpy, openpyxl, PIL, polars, pyarrow, scipy, seaborn, tabulate, xlsxwriter; "
-        "import sys; print(sys.executable)'"), "/usr/local/bin/python"),
+    ("opencode", "node", ("/opt/runtime-os/coding-node/service/src/verify-opencode-python.mjs",),
+     "OpenCode Python tool verified"),
     ("native", "quarto", ("--version",), "1.11.9"),
     ("python", "/usr/local/bin/python3", ("-I", "-B", "/opt/chatchat/verify-fonts.py"), ""),
 )

@@ -14,6 +14,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -60,13 +62,13 @@ class PythonCodeAssistantServiceTest {
         when(plans.require(anyString(),anyString(),eq("python"),anyString(),anyString(),anyString(),eq("accepted")))
             .thenReturn(new com.chatchat.api.datascience.StudioCodePlanService.Ticket("accepted",null,"READY"));
         var running=mock(com.chatchat.common.runtime.coding.CodingTaskOutcome.class);when(running.status()).thenReturn(com.chatchat.common.runtime.coding.CodingTaskOutcome.Status.RUNNING);
-        when(workspace.submit(any(),anyString(),anyString(),eq("python"),eq("code-model"))).thenReturn(running);
+        when(workspace.submit(any(),anyString(),anyString(),eq("python"),eq("code-model"),anyMap(),isNull())).thenReturn(running);
         var request=new PythonCodeAssistantService.AssistRequest(action,"Fix current source","print(1)","","code-model",List.of(),"accepted");
         var body=new PythonCodeAssistantService.CodingAssistRequest(request,"stable-turn","main.py",List.of(java.util.Map.of("path","main.py","content","print(1)")));
         var alice=service.startCoding("tenant","alice",body);var bob=service.startCoding("tenant","bob",body);
         assertThat(alice.get("taskId")).isNotEqualTo(bob.get("taskId"));
         var scopes=ArgumentCaptor.forClass(com.chatchat.common.kernel.KernelDataScope.class);
-        verify(workspace,org.mockito.Mockito.times(2)).submit(scopes.capture(),anyString(),org.mockito.ArgumentMatchers.contains("main.py"),eq("python"),eq("code-model"));
+        verify(workspace,org.mockito.Mockito.times(2)).submit(scopes.capture(),anyString(),anyString(),eq("python"),eq("code-model"),org.mockito.ArgumentMatchers.argThat(input->"main.py".equals(input.get("entryPath"))),isNull());
         assertThat(scopes.getAllValues()).extracting(com.chatchat.common.kernel.KernelDataScope::userId).containsExactly("alice","bob");
         verify(codeModel,org.mockito.Mockito.never()).chat(anyString());
     }

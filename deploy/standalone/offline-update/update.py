@@ -300,6 +300,10 @@ class Update:
         hub_env.setdefault("WORKER_URL", "http://frontend-worker:8081")
         for name in ("api", "worker1", "worker2"):
             env = services[name]["environment"]
+            if executors and env.get("CHATCHAT_RUNTIME_CODING_UNIFIED_ENABLED", "").lower() == "true":
+                properties = json.loads(env.get("SPRING_APPLICATION_JSON") or "{}")
+                properties["chatchat.runtime.coding.unified.open-code-enabled"] = True
+                env["SPRING_APPLICATION_JSON"] = json.dumps(properties, separators=(",", ":"))
             if hub_env.get("HUB_TOKEN"):
                 env.setdefault("CHATCHAT_REPORT_EXPORT_RENDERER_URL",
                                "http://frontend-resource-hub:8080/api/v1/report-pdf")

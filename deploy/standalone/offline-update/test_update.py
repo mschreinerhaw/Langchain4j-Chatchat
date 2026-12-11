@@ -31,7 +31,8 @@ class OfflineUpgradeTest(unittest.TestCase):
             app.file = root / "compose.json"
             app.raw = {
                 "services": {
-                    "api": {"image": "old", "ports": ["18100:8080"], "environment": {"SITE": "retained"}},
+                    "api": {"image": "old", "ports": ["18100:8080"], "environment": {"SITE": "retained", "CHATCHAT_RUNTIME_CODING_UNIFIED_ENABLED": "true",
+                             "SPRING_APPLICATION_JSON": json.dumps({"site.override": "retained"})}},
                     "worker1": {"image": "old", "environment": {}},
                     "worker2": {"image": "old", "environment": {}},
                     "frontend-worker": {"tmpfs": ["/tmp:size=256m", "/app/jobs:uid=1001,gid=1001,size=768m"]},
@@ -51,6 +52,10 @@ class OfflineUpgradeTest(unittest.TestCase):
             changes = app.changes(addresses, configs, ids)
             services = json.loads(changes[app.file])["services"]
             self.assertEqual(services["api"]["environment"]["SITE"], "retained")
+            properties = json.loads(services["api"]["environment"]["SPRING_APPLICATION_JSON"])
+            self.assertEqual(properties["site.override"], "retained")
+            self.assertIs(properties["chatchat.runtime.coding.unified.open-code-enabled"], True)
+            self.assertNotIn("SPRING_APPLICATION_JSON", services["worker2"]["environment"])
             self.assertEqual(services["api"]["ports"], ["18100:8080"])
             self.assertEqual(services["api"]["pull_policy"], "never")
             self.assertEqual(services["frontend-worker"]["tmpfs"][1], "/app/jobs:uid=10001,gid=10001,size=768m")

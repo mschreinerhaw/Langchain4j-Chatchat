@@ -16,15 +16,14 @@ import static org.mockito.Mockito.when;
 
 class InteractionOrchestrationServiceTest {
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void reportsPlanningFailureInTheOriginalConversation(boolean returnedFailure) {
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"MODEL_GATEWAY_UNAVAILABLE", "NATIVE_UNAVAILABLE", "PLANNER_RESPONSE_INCOMPLETE"})
+    void reportsPlanningFailureInTheOriginalConversation(String reason) {
         var memory = mock(ConversationMemoryService.class);
         when(memory.ensureConversationId("default", "conversation-1", "user-1", null)).thenReturn("conversation-1");
         when(memory.summary("default", "conversation-1")).thenReturn(Optional.empty());
         var handler = mock(InteractionModeHandler.class);
         when(handler.mode()).thenReturn(InteractionMode.AGENT_CHAT);
-        if (returnedFailure) {
-            var reason = "NATIVE_UNAVAILABLE";
+        if (!"MODEL_GATEWAY_UNAVAILABLE".equals(reason)) {
             when(handler.handle(any(), any())).thenReturn(InteractionResponse.builder().answer("No executable plan")
                 .metadata(Map.of("agent", Map.of("planningAdmissionFailed", true, "stopReason", reason),
                     "workflowOutcome", new com.chatchat.common.runtime.capability.WorkflowOutcome(
@@ -44,7 +43,7 @@ class InteractionOrchestrationServiceTest {
             new ConversationContextProperties(), new AnalysisAnswerFallback(gateway, models)).chat(request);
         assertThat(response.getAnswer()).contains("Supply the start and end values.");
         assertThat(response.getAnswer()).doesNotContain("No executable plan");
-        assertThat(response.getMetadata().get("analysisFallback").toString()).contains("originalStatus=FAILED");
+        assertThat(response.getMetadata().get("analysisFallback").toString()).contains("originalStatus=FAILED", "originalReason=" + reason);
         org.mockito.Mockito.verify(memory).append(org.mockito.ArgumentMatchers.eq("conversation-1"),
             org.mockito.ArgumentMatchers.eq("assistant"), org.mockito.ArgumentMatchers.eq(response.getAnswer()),
             any(), any(), any(), org.mockito.ArgumentMatchers.isNull());

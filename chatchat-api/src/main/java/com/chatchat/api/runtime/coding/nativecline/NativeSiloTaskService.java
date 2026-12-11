@@ -24,11 +24,16 @@ import org.springframework.stereotype.Service;
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 @ConditionalOnProperty(prefix="chatchat.coding",name="enabled",havingValue="true")
 public final class NativeSiloTaskService {
+    public static boolean openCodeRuntimeTool(String tool) {
+        return Set.of("web_search", "web_fetch", "document_search").contains(tool)
+            || com.chatchat.api.runtime.coding.knowledge.CodingMarketAccess.TOOLS.contains(tool);
+    }
     public static boolean textDelivery(CodingTaskContract contract) {
         return supports(contract) && List.of("TEXT").equals(contract.objective().deliverables());
     }
     static final String FROZEN_REPLAY = CodingRuntimeContext.NATIVE_FROZEN_REPLAY;
     public static final String PROFILE="runtime-coding:native-python-silo:v1";
+    public static final List<String> STUDIO_TOOLS=List.of("workspace_metadata","workspace_validate");
     public static final String STUDIO_PROFILE="runtime-coding:native-studio:v1";
     public static boolean studio(CodingTaskContract contract){return contract.metadataRefs().contains(STUDIO_PROFILE);}
     private static final String INPUT_TYPE="CODING_NATIVE_SILO_INPUT";
@@ -202,6 +207,7 @@ public final class NativeSiloTaskService {
                 && settings.codingEngine(selectedModel) == CodingEngineType.OPENCODE)
             effectiveModel.put("codingEngine", CodingEngineType.OPENCODE.name());
         runtime.put("model",effectiveModel);CodingRuntimeContext.validate(runtime);
+        boolean openCode = CodingEngineType.fromContext(runtime) == CodingEngineType.OPENCODE;
         var tools=new ArrayList<String>(TOOLS);
         var profiles=new ArrayList<>(List.of(PROFILE));
         Object nodeContract = runtime.get(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT);
@@ -213,22 +219,33 @@ public final class NativeSiloTaskService {
             tools.remove("run_commands");
             if(studio.get("schema") instanceof Map<?,?> schema && schema.containsKey("discoveryId")){
                 profiles.add(com.chatchat.api.datascience.sql.SqlWorkspaceMetadataTools.PROFILE);
-                tools.addAll(List.of("workspace_metadata","workspace_validate","runtime__workspace_metadata","runtime__workspace_validate",
+                tools.addAll(STUDIO_TOOLS);
+                if (!openCode) tools.addAll(List.of("runtime__workspace_metadata","runtime__workspace_validate",
                     "tenant_data__workspace_metadata","tenant_data__workspace_validate"));
             }
         }
-        if(runtime.get("skills") instanceof Map<?,?> catalog && catalog.get("skills") instanceof List<?> cards
+        if(!openCode && runtime.get("skills") instanceof Map<?,?> catalog && catalog.get("skills") instanceof List<?> cards
                 && cards.stream().anyMatch(card->card instanceof Map<?,?> m&&"ON_DEMAND".equals(m.get("version")))) {
             tools.add("agent_skill_read");tools.add("runtime__agent_skill_read");
         }
-        if(runtime.containsKey("internetSearch")){tools.addAll(com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS);tools.add("runtime__*");}
-        if(runtime.containsKey("documentSearch")){tools.add("document_search");tools.add("runtime__document_search");}
+        if(runtime.containsKey("internetSearch")){
+            if (openCode) tools.addAll(List.of("web_search", "web_fetch"));
+            else {
+                tools.addAll(com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS);
+                tools.add("runtime__*");
+            }
+        }
+        if(runtime.containsKey("documentSearch")){
+            tools.add("document_search");
+            if (!openCode) tools.add("runtime__document_search");
+        }
+        if(openCode && runtime.containsKey("marketSearch"))
+            tools.addAll(com.chatchat.api.runtime.coding.knowledge.CodingMarketAccess.TOOLS.stream().sorted().toList());
         if(!workspaceReview&&runtime.containsKey("publishedTemplate")){
             tools.add("execute_published_template");
             tools.add("tenant_data__execute_published_template");
             tools.add("runtime__execute_published_template");
         }
-        boolean openCode = CodingEngineType.fromContext(runtime) == CodingEngineType.OPENCODE;
         boolean openCodeLocalProposal = openCode && nodeContract instanceof String type
             && Set.of("asset-search.v1", "asset-selection.v1", "catalog-selection.v1", "parameter-binding.v1").contains(type);
         if (openCode) {
@@ -237,13 +254,19 @@ public final class NativeSiloTaskService {
                 tools.remove("submit_and_exit");
                 tools.remove("run_commands");
             }
-            else if (workspaceOnly || nodeContract != null)
+            else if (workspaceOnly && !workspaceReview || nodeContract != null)
                 throw new IllegalArgumentException("This OpenCode task requires an unavailable Native capability");
             if (runtime.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
-                    || !tools.stream().allMatch(TOOLS::contains))
+                    || !tools.stream().allMatch(tool -> TOOLS.contains(tool)
+                        || !planning && nodeContract == null && openCodeRuntimeTool(tool)
+                        || workspaceReview && STUDIO_TOOLS.contains(tool)))
                 throw new IllegalArgumentException("This OpenCode task requires an unavailable Native capability");
             if (tools.remove("run_commands") && !text) tools.add("python_execute");
             if (text) tools.removeAll(List.of("editor", "apply_patch"));
+            if (runtime.containsKey(CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT)) {
+                if (!text) throw new IllegalArgumentException("Native dialog must use text delivery");
+                tools.clear();
+            }
         }
         var contract=new CodingTaskContract(CodingProtocol.WORKSPACE_VERSION,task,scope,
             new CodingTaskContract.Objective(instruction,artifactTypes,List.of(profile)),

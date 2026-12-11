@@ -24,6 +24,35 @@ class DirectModelGatewayTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
+    void strictOpenCodeModeUsesNativeTextForRoutingAndRecovery() {
+        var models = mock(ModelResourceRegistry.class);
+        var port = mock(NativeModelTurnPort.class);
+        var gateway = new DirectModelGateway(models, JSON);
+        var request = InteractionRequest.builder().modelName("published").query("Analyze the workbook")
+            .toolInput(Map.of("__userAssetIds", List.of("owned-workbook"))).build();
+        var context = InteractionContext.builder().build();
+        org.springframework.test.util.ReflectionTestUtils.setField(gateway, "nativeDialogEnabled", true);
+        assertThatThrownBy(() -> gateway.submit(request, context, null, true))
+            .isInstanceOf(DirectModelGateway.Unavailable.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(gateway, "nativeDialog", port);
+        when(port.run(org.mockito.ArgumentMatchers.eq(request), org.mockito.ArgumentMatchers.eq(context),
+            org.mockito.ArgumentMatchers.eq("published"), org.mockito.ArgumentMatchers.anyList(),
+            org.mockito.ArgumentMatchers.eq("route"), org.mockito.ArgumentMatchers.eq(java.time.Duration.ZERO),
+            org.mockito.ArgumentMatchers.eq(0))).thenReturn(new NativeModelTurnPort.Turn(
+                "{\"runtimeRoute\":{\"type\":\"FILE_ANALYSIS\",\"attachments\":true,\"execution\":false}}", Map.of("requestCount", 1)));
+        when(port.run(org.mockito.ArgumentMatchers.eq(request), org.mockito.ArgumentMatchers.eq(context),
+            org.mockito.ArgumentMatchers.eq("published"), org.mockito.ArgumentMatchers.anyList(),
+            org.mockito.ArgumentMatchers.eq("recovery"), org.mockito.ArgumentMatchers.eq(java.time.Duration.ofSeconds(12)),
+            org.mockito.ArgumentMatchers.eq(768))).thenReturn(new NativeModelTurnPort.Turn("Upload the verified source.",
+                Map.of("requestCount", 1)));
+        assertThat(gateway.submit(request, context, null, true).route().type()).isEqualTo(TaskRouter.Type.FILE_ANALYSIS);
+        var recovered = gateway.submitFallback(request, context, java.time.Duration.ofSeconds(12), 768);
+        assertThat(recovered.response().getAnswer()).isEqualTo("Upload the verified source.");
+        assertThat(recovered.response().getMetadata()).containsEntry("executionEngine", "OPENCODE");
+        org.mockito.Mockito.verifyNoInteractions(models);
+    }
+
+    @Test
     void usesOneStreamingModelRequestAndNoToolOrAttachmentForPlainText() throws Exception {
         var response = List.of(
             "{\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}",
@@ -93,6 +122,25 @@ class DirectModelGatewayTest {
     }
 
     @Test
+    void usesTheNativeFileWorkflowEvenWhenTheClassifierSuggestsTextOnly() throws Exception {
+        var coding = mock(CodingAnswerPort.class);
+        var workflow = new DirectAnswerWorkflow(coding);
+        var request = InteractionRequest.builder().query("Analyze the attachment")
+            .toolInput(Map.of("__userAssetIds", List.of("owned-file"))).build();
+        var context = InteractionContext.builder().build();
+        var route = new TaskRouter.Route(TaskRouter.Type.FILE_ANALYSIS, true, false, false, false, "fixture", 0, 0);
+        var expected = InteractionResponse.builder().answer("Analyzed by the file workflow").build();
+        when(coding.answer(org.mockito.ArgumentMatchers.eq(request), org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(""))).thenAnswer(call -> {
+                InteractionContext routed = call.getArgument(1);
+                assertThat(routed.taskType())
+                    .isEqualTo(com.chatchat.common.runtime.capability.ProblemAnalysisPlan.TaskType.DATA_ANALYSIS);
+                return expected;
+            });
+        assertThat(workflow.analyzeFiles(request, context, null, route)).isSameAs(expected);
+    }
+
+    @Test
     void routesAnUploadedSpreadsheetToFileExecutionWhenTheModelOnlyExplainsItsRoutingDecision() throws Exception {
         var packet = JSON.writeValueAsString(Map.of("choices", List.of(Map.of("finish_reason", "stop",
             "delta", Map.of("content", "I should call request_runtime_route with FILE_ANALYSIS.")))));
@@ -141,6 +189,30 @@ class DirectModelGatewayTest {
                 ? TaskRouter.Type.MCP_ANALYSIS : TaskRouter.Type.FILE_ANALYSIS);
             assertThat(reply.route().attachments()).isTrue();
             assertThat(reply.response()).isNull();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"FILE_ANALYSIS", "MCP_ANALYSIS"})
+    void asksForMissingAttachmentWithoutStartingExecution(String type) throws Exception {
+        var arguments = JSON.writeValueAsString(Map.of("type", type, "attachments", true, "execution", true));
+        var packet = JSON.writeValueAsString(Map.of("choices", List.of(Map.of("finish_reason", "tool_calls",
+            "delta", Map.of("tool_calls", List.of(Map.of("index", 0, "function", Map.of(
+                "name", "request_runtime_route", "arguments", arguments))))))));
+        try (var fixture = new Fixture(List.of(packet), new AtomicReference<>())) {
+            var coding = mock(CodingAnswerPort.class);
+            var direct = new DirectAnswerWorkflow(coding);
+            org.springframework.test.util.ReflectionTestUtils.setField(direct, "gateway", fixture.gateway);
+            var request = InteractionRequest.builder().query("Analyze the named report").build();
+            var skill = org.mockito.Mockito.mock(SkillDefinition.class);
+            var response = new InteractionWorkflowCoordinator(null, direct, null)
+                .execute(request, InteractionContext.builder().build(), skill,
+                    (planned, understanding) -> { throw new AssertionError("No MCP calls for missing input"); });
+            assertThat(response.getAnswer()).contains("上传").contains("附件");
+            var outcome = (com.chatchat.common.runtime.capability.WorkflowOutcome) response.getMetadata().get("workflowOutcome");
+            assertThat(outcome.publicStatus()).isEqualTo("INPUT_REQUIRED");
+            assertThat(((TaskRouter.Route) response.getMetadata().get("taskRoute")).routingModelRequests()).isEqualTo(1);
+            org.mockito.Mockito.verifyNoInteractions(coding);
         }
     }
 

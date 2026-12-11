@@ -102,7 +102,7 @@ public class RoleChatModeHandler implements InteractionModeHandler {
         var skillContext = skillAnalysisContexts == null ? Map.<String, Object>of()
             : InteractionExecution.measure(request,"SKILL_INDEX_PREPARATION",()->skillAnalysisContexts.prepare(request, skill, effectiveScope.roles(), context));
         // Role-chat applies domain skills as context; it never starts a competing analysis runtime.
-        com.chatchat.common.knowledge.runtime.KnowledgeContext knowledge = codingAnswers.knowledgeExplorationAvailable()
+        com.chatchat.common.knowledge.runtime.KnowledgeContext knowledge = codingAnswers.nativeResourceToolsAvailable() || codingAnswers.knowledgeExplorationAvailable()
             ? com.chatchat.common.knowledge.runtime.KnowledgeContext.empty("cline_exploration", 0)
             : retrieveKnowledge(request, skill, effectiveScope);
         List<String> configuredDomainSkillIds = configuredDomainSkillIds(skill);
@@ -110,7 +110,8 @@ public class RoleChatModeHandler implements InteractionModeHandler {
             request, skill, effectiveScope.roles(), configuredDomainSkillIds);
         // Selection of analytical methods belongs to Coding; Runtime only supplies authorized Skills.
         String prompt = InteractionExecution.measure(request,"CLINE_REFERENCE_CONTEXT",()->buildPrompt(request, context, skill, knowledge, domainSkills));
-        prompt += com.chatchat.agents.runtime.context.SkillAnalysisContext.prompt(skillContext, "REPORT");
+        if (!codingAnswers.nativeResourceToolsAvailable())
+            prompt += com.chatchat.agents.runtime.context.SkillAnalysisContext.prompt(skillContext, "REPORT");
 
         long startedAt = System.currentTimeMillis();
         log.info("roleChatModelRequest requestId={} conversationId={} skillId={} modelName={} promptChars={} knowledgeUsed={}",

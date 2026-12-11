@@ -64,6 +64,9 @@ class InteractionWorkflowCoordinatorTest {
         var agent=mock(SkillDefinition.class);when(agent.boundMcpToolNames()).thenReturn(List.of());
         var request=InteractionRequest.builder().query("understand and analyze uploaded originals").toolInput(Map.of("__userAssetIds",List.of("a".repeat(64)))).build();
         var context=InteractionContext.builder().build();
+        var route = new TaskRouter.Route(TaskRouter.Type.FILE_ANALYSIS, true, false, false, false, "FILE_ANALYSIS", 0, 1);
+        when(direct.route(request, context, agent)).thenReturn(new DirectModelGateway.Reply(route, null, Map.of()));
+        when(direct.analyzeFiles(request, context, agent, route)).thenCallRealMethod();
         when(direct.execute(eq(request),any(),eq(agent))).thenAnswer(call->{
             InteractionContext planned=call.getArgument(1);
             assertThat(planned.problemAnalysisPlan()).isNull();
@@ -188,6 +191,36 @@ class InteractionWorkflowCoordinatorTest {
 
     @Test void invalidNativeModelConfigurationIsAnOperationalFailure() {
         assertNativeOutcome(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME, WorkflowOutcome.Type.FAILED, "FAILED");
+    }
+
+    @Test void mcpToolBindingCannotBeBypassedByTheDirectRouter() {
+        var skill = mock(SkillDefinition.class);
+        when(skill.boundMcpToolNames()).thenReturn(List.of("catalog_tool"));
+        var request = InteractionRequest.builder().query("What can you do?").build();
+        var context = InteractionContext.builder().build();
+        var policy = mock(AgentToolPolicyResolver.class);
+        when(policy.planningSnapshot(request, skill))
+            .thenReturn(WorkflowEntryPlan.of(WorkflowEntryPlan.Owner.PROBLEM_ANALYSIS, "MCP_INTERPRETATION"));
+        var direct = mock(DirectAnswerWorkflow.class);
+        var governed = mock(InteractionWorkflowCoordinator.GovernedExecution.class);
+        when(governed.execute(context, null)).thenReturn(InteractionResponse.builder().answer("Interpretation response")
+            .metadata(Map.of()).build());
+        var response = new InteractionWorkflowCoordinator(policy, direct, null).execute(request, context, skill, governed);
+        assertThat(response.getAnswer()).isEqualTo("Interpretation response");
+        var route = (TaskRouter.Route) response.getMetadata().get("taskRoute");
+        assertThat(route.reason()).isEqualTo("AGENT_MCP_BINDING_REQUIRES_INTERPRETATION");
+        org.mockito.Mockito.verifyNoInteractions(direct);
+        org.mockito.Mockito.verify(governed).execute(context, null);
+    }
+
+    @Test void planningClarificationRemainsInputRequiredThroughWorkflowProjection() {
+        var response = InteractionResponse.builder().answer("Supply the database alias")
+            .metadata(Map.of("agent", Map.of("planningAdmissionFailed", true,
+                "executionStatus", "INPUT_REQUIRED", "stopReason", WorkflowOutcome.TASK_CLASSIFICATION_CLARIFICATION))).build();
+        CapabilityWorkflowRuntime.normalizeOutcome(response);
+        var outcome = (WorkflowOutcome) response.getMetadata().get(WorkflowOutcome.METADATA_KEY);
+        assertThat(outcome.type()).isEqualTo(WorkflowOutcome.Type.INPUT_REQUIRED);
+        assertThat(outcome.publicStatus()).isEqualTo("INPUT_REQUIRED");
     }
 
     @Test void nativePlanningBudgetKeepsItsPublicStateThroughWorkflowProjection() {

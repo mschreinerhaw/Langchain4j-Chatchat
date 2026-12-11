@@ -66,7 +66,7 @@ class NativeRuntimeMcpControllerTest {
     @Test void referenceAllocationDoesNotLoadSkillContentAndClineCanExplicitlyReadIt()throws Exception{
         var evidence=mock(NativeS3Evidence.class);when(evidence.bytes(any())).thenAnswer(call->json.writeValueAsBytes(call.getArgument(0)));
         mvc=standaloneSetup(new NativeRuntimeMcpController(settings,json,new CodingInvocationContext(),tasks,internet,skills,evidence,enterprise,quota)).setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(json)).build();
-        when(contract.authorization().allowedTools()).thenReturn(List.of("agent_skill_read"));
+        when(contract.authorization().allowedTools()).thenReturn(List.of("skills","agent_skill_read"));
         when(contract.runtimeContext()).thenReturn(Map.of("skills",Map.of("skills",List.of(Map.of("id","method","version","ON_DEMAND","name","Method")))));
         mvc.perform(post("/internal/runtime/native-coding/skills").header("Authorization","Bearer "+token))
             .andExpect(status().isOk()).andExpect(jsonPath("$.packages[0].version").value("ON_DEMAND"));
@@ -75,6 +75,26 @@ class NativeRuntimeMcpControllerTest {
         request(token,"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"agent_skill_read\",\"arguments\":{\"skillId\":\"method\",\"path\":\"SKILL.md\"}}}")
             .andExpect(status().isOk()).andExpect(jsonPath("$.result.isError").value(false));
         verify(skills).read(eq(contract),any(),eq("method"),eq("SKILL.md"));
+    }
+    @Test void openCodeReceivesOnlyTheSelectedSkillPackageThroughTheSignedTask() throws Exception {
+        when(contract.runtimeContext()).thenReturn(Map.of(
+            "model", Map.of("codingEngine", "OPENCODE"),
+            "skills", Map.of("skills", List.of(Map.of("id", "selected", "version", "ON_DEMAND", "name", "Selected")))));
+        var path = "/internal/runtime/native-coding/skills";
+        mvc.perform(post(path).header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.packages.length()").value(0));
+        verifyNoInteractions(skills);
+        when(contract.authorization().allowedTools()).thenReturn(List.of("skills"));
+        when(skills.read(eq(contract), any(), eq("selected"), eq(""))).thenReturn(Map.of(
+            "instructions", "NATIVE_SKILL_BODY", "version", "v2", "contentSha256", "a".repeat(64),
+            "resources", List.of(Map.of("path", "references/example.md"))));
+        when(skills.read(eq(contract), any(), eq("selected"), eq("references/example.md"))).thenReturn(Map.of(
+            "path", "references/example.md", "content", "example", "sha256", "b".repeat(64), "encoding", "utf8"));
+        mvc.perform(post(path).header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.packages.length()").value(1))
+            .andExpect(jsonPath("$.packages[0].version").value("v2"))
+            .andExpect(jsonPath("$.packages[0].files[0].content").value("NATIVE_SKILL_BODY"))
+            .andExpect(jsonPath("$.packages[0].files[1].path").value("references/example.md"));
     }
     ResultActions request(String bearer,String body)throws Exception{return mvc.perform(post("/internal/runtime/native-coding/mcp").header("Authorization","Bearer "+bearer).contentType("application/json").content(body));}
     @Test void reusedMcpMessageNumberDoesNotCollideWithDifferentStudioArguments() throws Exception {
@@ -106,6 +126,20 @@ class NativeRuntimeMcpControllerTest {
         when(outcome.status()).thenReturn(CodingTaskOutcome.Status.CANCELLED);
         request(token,"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"document_search\",\"arguments\":{\"query\":\"terms\"}}}").andExpect(status().isConflict());
         verify(documents,times(1)).read(any(),anyString(),any());
+    }
+    @Test void openCodeSqlStudioAdvertisesCollectedMetadataAndRejectsLiveOperations() throws Exception {
+        when(contract.metadataRefs()).thenReturn(List.of(NativeSiloTaskService.PROFILE,NativeSiloTaskService.STUDIO_PROFILE));
+        when(contract.authorization().allowedTools()).thenReturn(List.of("workspace_metadata","workspace_validate"));
+        when(contract.runtimeContext()).thenReturn(Map.of("model",Map.of("codingEngine","OPENCODE")));
+        request(token,"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+            .andExpect(status().isOk()).andExpect(jsonPath("$.result.tools.length()").value(2))
+            .andExpect(jsonPath("$.result.tools[0].name").value("workspace_metadata"));
+        for (String operation : List.of("REFRESH","VERIFY_LIVE_SCHEMA")) {
+            request(token,json.writeValueAsString(Map.of("jsonrpc","2.0","id",2,"method","tools/call",
+                "params",Map.of("name","workspace_metadata","arguments",Map.of("operation",operation)))))
+                .andExpect(status().isForbidden());
+        }
+        verify(tasks,never()).ownership(any(),anyString());
     }
     @Test void invalidAndExpiredTaskCapabilitiesCannotReachAnyRuntimeTool()throws Exception{
         request("invalid","{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").andExpect(status().isUnauthorized());

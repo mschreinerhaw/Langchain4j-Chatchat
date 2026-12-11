@@ -6,6 +6,7 @@ import com.chatchat.chat.interaction.model.InteractionResponse;
 import com.chatchat.chat.skills.model.SkillDefinition;
 import com.chatchat.common.config.ModelResourceRegistry;
 import com.chatchat.common.config.ModelsConfig;
+import com.chatchat.common.runtime.capability.WorkflowOutcome;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.BufferedReader;
@@ -73,6 +74,10 @@ public final class DirectModelGateway {
     private DirectConversationHistoryPolicy historyPolicy;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DirectModelReasoningPort reasoning;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.open-code-dialog-enabled:${chatchat.runtime.coding.unified.enabled:false}}")
+    private boolean nativeDialogEnabled;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NativeModelTurnPort nativeDialog;
     private final HttpClient direct = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(CONNECT_TIMEOUT).build();
 
     public DirectModelGateway(ModelResourceRegistry models, ObjectMapper json) {
@@ -114,6 +119,8 @@ public final class DirectModelGateway {
         String selected = skill != null && skill.modelName() != null && !skill.modelName().isBlank()
             ? skill.modelName() : request.getModelName();
         if (selected == null || selected.isBlank()) selected = models.defaultChatModel();
+        if (nativeDialogEnabled)
+            return submitNative(request, context, skill, classify, files, timeout, maxTokens, publicSearchAnswer, selected);
         ModelsConfig.ResolvedModelConnection connection;
         try {
             connection = models.require(selected);
@@ -225,6 +232,53 @@ public final class DirectModelGateway {
         receipt.put("elapsedMs", elapsed);
         if (firstToken.get() != 0) receipt.put("firstTokenMs", TimeUnit.NANOSECONDS.toMillis(firstToken.get()-start));
         receipt.put("usage", output.usage());
+        return completeReply(request, context, skill, classify, output, elapsed, receipt, "MODEL_GATEWAY");
+    }
+
+    private Reply submitNative(InteractionRequest request, InteractionContext context, SkillDefinition skill,
+                               boolean classify, String files, Duration timeout, int maxTokens,
+                               boolean publicSearchAnswer, String selected) {
+        if (nativeDialog == null) throw new Unavailable("OpenCode text execution is unavailable");
+        var messages = messages(request, context, skill, false, files, publicSearchAnswer);
+        if (classify) {
+            var system = messages.get(0).get("content") + "\nClassify this turn using the routing policy. "
+                + "When a route is needed, reply with only a JSON object containing one key, runtimeRoute, "
+                + "whose value is the routing arguments object. Do not call any tool. "
+                + "Otherwise answer normally. Attachments available: "
+                + !TaskRouter.availableAttachments(request, context).isEmpty()
+                + ". Public search enabled: " + TaskRouter.publicWebSearchRequested(request, context)
+                + ".\nRouting policy: " + encode(ROUTE_SPEC);
+            messages.set(0, Map.of("role", "system", "content", system));
+        }
+        String purpose = classify ? "route" : publicSearchAnswer ? "search" : maxTokens > 0 ? "recovery" : "answer";
+        long start = System.nanoTime();
+        var turn = nativeDialog.run(request, context, selected, messages, purpose, timeout, maxTokens);
+        String answer = turn.answer().strip();
+        String arguments = "";
+        if (classify) {
+            String candidateText = answer;
+            if (answer.startsWith("```json\n") && answer.endsWith("\n```"))
+                candidateText = answer.substring(8, answer.length() - 4).strip();
+            if (candidateText.startsWith("{") && candidateText.endsWith("}")) {
+                try {
+                    var envelope = json.readTree(candidateText);
+                    if (envelope != null && envelope.isObject() && envelope.size() == 1
+                            && envelope.path("runtimeRoute").isObject()) {
+                        arguments = envelope.path("runtimeRoute").toString();
+                    }
+                } catch (IOException invalid) {
+                    // Quoted prose and invalid candidates continue through existing route validation.
+                }
+            }
+        }
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        var output = new StreamReply(answer, arguments, false, Map.of());
+        return completeReply(request, context, skill, classify, output, elapsed, turn.receipt(), "OPENCODE");
+    }
+
+    private Reply completeReply(InteractionRequest request, InteractionContext context, SkillDefinition skill,
+                                boolean classify, StreamReply output, long elapsed, Map<String, Object> receipt,
+                                String engine) {
         boolean currentFiles = classify && TaskRouter.hasAttachments(request);
         if (output.unsupportedToolCall()) {
             if (currentFiles) return fileRouteFallback(request, context, elapsed, receipt);
@@ -241,6 +295,16 @@ public final class DirectModelGateway {
         if (!output.routeArguments().isBlank()) {
             try {
                 var route = proposedRoute(output.routeArguments(), request, context, elapsed);
+                if (route.attachments() && TaskRouter.availableAttachments(request, context).isEmpty()) {
+                    var clarification = new TaskRouter.Route(TaskRouter.Type.CHAT, false, false, false, false,
+                        "ATTACHMENT_REQUIRED", elapsed, 1);
+                    var outcome = new WorkflowOutcome(WorkflowOutcome.Type.INPUT_REQUIRED,
+                        WorkflowOutcome.TASK_CLASSIFICATION_CLARIFICATION, List.of(), List.of(), false);
+                    var response = InteractionResponse.builder()
+                        .answer("请上传要分析的报告，或选择本轮要使用的附件后再发送。")
+                        .toolTraces(List.of()).metadata(Map.of(WorkflowOutcome.METADATA_KEY, outcome)).build();
+                    return new Reply(clarification, response, Map.copyOf(receipt));
+                }
                 String query = TaskRouter.publicWebSearch(route) ? publicSearchQuery(output.routeArguments()) : "";
                 return new Reply(route, null, Map.copyOf(receipt), query);
             } catch (IllegalArgumentException invalidRoute) {
@@ -252,7 +316,7 @@ public final class DirectModelGateway {
         if (classify && TaskRouter.publicWebSearchRequested(request, context))
             return new Reply(TaskRouter.publicWebSearch(elapsed, 1), null, Map.copyOf(receipt));
         if (answer.isBlank()) throw new IllegalStateException("模型没有返回可显示的答复。");
-        if (classify) {
+        if (classify || "OPENCODE".equals(engine)) {
             var delta = InteractionExecution.answerDelta(request);
             if (delta != null) delta.accept(answer);
         }
@@ -260,7 +324,7 @@ public final class DirectModelGateway {
             ? new TaskRouter.Route(TaskRouter.Type.CHAT, false, false, false, false, "ANSWERED_WITHOUT_TOOLS", elapsed, 0)
             : TaskRouter.direct();
         return new Reply(route, InteractionResponse.builder().answer(answer).toolTraces(List.of())
-            .metadata(Map.of("taskRoute", route, "executionEngine", "MODEL_GATEWAY", "modelReceipt", receipt,
+            .metadata(Map.of("taskRoute", route, "executionEngine", engine, "modelReceipt", receipt,
                 "mcpCalls", 0, "dataSupplyFiles", 0, "dataSupplyBytes", 0, "sandboxStarts", 0)).build(), Map.copyOf(receipt));
     }
 
@@ -348,7 +412,6 @@ public final class DirectModelGateway {
             if (type == TaskRouter.Type.CHAT || !decision.path("attachments").isBoolean() || !decision.path("execution").isBoolean())
                 throw new IllegalArgumentException("无效的执行请求。");
             boolean usesAttachments = type == TaskRouter.Type.FILE_ANALYSIS || decision.path("attachments").asBoolean();
-            if (usesAttachments && TaskRouter.availableAttachments(request, context).isEmpty()) throw new IllegalArgumentException("请为本轮选择要分析的附件。");
             return new TaskRouter.Route(type, usesAttachments, type == TaskRouter.Type.MCP_ANALYSIS,
                 type != TaskRouter.Type.FILE_ANALYSIS || decision.path("execution").asBoolean(),
                 TaskRouter.reportRequested(request), "CURRENT_TURN_REQUIRES_" + type, elapsed, 1);

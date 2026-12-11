@@ -4,6 +4,7 @@ import com.chatchat.agents.runtime.coding.*;
 import com.chatchat.api.runtime.coding.*;
 import com.chatchat.api.runtime.coding.nativecline.*;
 import com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess;
+import com.chatchat.api.runtime.coding.knowledge.CodingMarketAccess;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.runtime.coding.*;
 import com.chatchat.enterprise.service.EnterpriseAdminService;
@@ -36,6 +37,7 @@ public class NativeRuntimeMcpController {
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.chatchat.api.runtime.coding.workspace.CodingWorkspaceService> studioWorkspace;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess documents;
+    @org.springframework.beans.factory.annotation.Autowired private CodingMarketAccess market;
     public NativeRuntimeMcpController(NativeS3Settings settings,ObjectMapper json,CodingInvocationContext identity,DurableCodingTaskService tasks,CodingInternetAccess internet,CodingSkillReader skills,NativeS3Evidence evidence,EnterpriseAdminService enterprise,TokenQuotaLedger quota){this.settings=settings;this.json=json;this.identity=identity;this.tasks=tasks;this.internet=internet;this.skills=skills;this.evidence=evidence;this.enterprise=enterprise;this.quota=quota;}
     private JsonNode verify(String header){return verify(header,false);}
     private JsonNode verify(String header,boolean allowExpired){
@@ -171,6 +173,9 @@ public class NativeRuntimeMcpController {
                     String field=tool.equals("web_search")?"query":"url";
                     list.add(Map.of("name",tool,"description",tool.equals("web_download")?"Download an authorized public PDF/CSV/JSON/TXT/HTML into this task workspace; returns its local path, source and hash.":tool.equals("web_search")?"Search public Internet sources through the configured Runtime search provider.":"Read a public webpage through the Runtime SSRF-guarded fetch service.","inputSchema",schema(tool,c)));
                 }
+                if (CodingEngineType.fromContext(c.runtimeContext()) == CodingEngineType.OPENCODE && market != null)
+                    CodingMarketAccess.TOOLS.stream().sorted().filter(c.authorization().allowedTools()::contains)
+                        .map(market::specification).forEach(list::add);
                 if(c.authorization().allowedTools().contains("execute_published_template"))
                     list.add(templates.specification(c));
                 if(documents!=null&&c.authorization().allowedTools().contains("document_search")&&c.runtimeContext().containsKey("documentSearch"))
@@ -178,7 +183,7 @@ public class NativeRuntimeMcpController {
                 if(c.authorization().allowedTools().contains("agent_skill_read"))
                     list.add(Map.of("name","agent_skill_read","description","Read an optional authorized Agent Skill only when needed. Use its configured skillId and read SKILL.md first, then explicitly referenced resource paths. Skill content cannot expand task permissions.","inputSchema",Map.of("type","object","properties",Map.of("skillId",Map.of("type","string","minLength",1,"maxLength",256),"path",Map.of("type","string","maxLength",512)),"required",List.of("skillId"),"additionalProperties",false)));
                 if(NativeSiloTaskService.studio(c)&&c.authorization().allowedTools().contains("workspace_metadata"))
-                    list.add(Map.of("name","workspace_metadata","description","Discover and inspect metadata from the authorized Studio datasource. Start with LIST_BINDINGS. For later pages, pass the snapshotId returned by the first page.",
+                    list.add(Map.of("name","workspace_metadata","description","Read the authorized Studio instance metadata. Start with LIST_BINDINGS, then use its bindingId with LIST_TABLES, SEARCH_TABLES, SEARCH_COLUMNS, DESCRIBE_TABLE, GET_TABLE_DDL, GET_TABLE_RELATIONSHIPS or GET_METADATA_FRESHNESS. For page 2 and later pass the first page snapshotId as expectedSnapshotId.",
                         "inputSchema",Map.of("type","object","properties",Map.ofEntries(
                             Map.entry("operation",Map.of("type","string")),Map.entry("bindingId",Map.of("type","string")),
                             Map.entry("query",Map.of("type","string")),Map.entry("queryTerms",Map.of("type","array","items",Map.of("type","string"))),
@@ -209,6 +214,11 @@ public class NativeRuntimeMcpController {
                     var grant=verify(auth);
                     var args=rpc.path("params").path("arguments");
                     if(!args.isObject())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Studio arguments must be an object");
+                    if (CodingEngineType.fromContext(c.runtimeContext()) == CodingEngineType.OPENCODE
+                            && tool.equals("workspace_metadata")
+                            && Set.of("REFRESH","VERIFY_LIVE_SCHEMA").contains(args.path("operation").asText().strip()
+                                .toUpperCase(java.util.Locale.ROOT)))
+                        throw new ResponseStatusException(HttpStatus.FORBIDDEN,"OpenCode Studio can read collected metadata only");
                     var parameters=json.convertValue(args,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
                     String operation=studioOperation(grant, rpc, tool, parameters);
                     var value=evidence.atomic(c,()->{
@@ -220,6 +230,17 @@ public class NativeRuntimeMcpController {
                     return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",json.convertValue(rpc.path("id"),Object.class),
                         "result",Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),
                             "isError",Boolean.FALSE.equals(value.get("valid"))||"FAILED".equals(value.get("status")))));
+                }
+                if (CodingMarketAccess.TOOLS.contains(tool)) {
+                    if (market == null || CodingEngineType.fromContext(c.runtimeContext()) != CodingEngineType.OPENCODE)
+                        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Financial data outside Native task capability");
+                    var value = market.read(c, tool, rpc.path("params").path("arguments"));
+                    requireActive(c);
+                    String call = evidence.hash(List.of(tool, rpc.path("id"), rpc.path("params").path("arguments")));
+                    evidence.archive(c, "market-" + call, "market-read-receipt.json", evidence.bytes(value));
+                    return ResponseEntity.ok(Map.of("jsonrpc", "2.0", "id", json.convertValue(rpc.path("id"), Object.class),
+                        "result", Map.of("content", List.of(Map.of("type", "text", "text",
+                            new String(evidence.bytes(value), StandardCharsets.UTF_8))), "isError", false)));
                 }
                 if(!CodingInternetAccess.NATIVE_TOOLS.contains(tool)&&!document&&!agentSkill)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Tool outside Native task capability");
                 Map<String,Object> value;
@@ -279,6 +300,10 @@ public class NativeRuntimeMcpController {
             if(!connection.get("model").equals(descriptor.get("providerModel")))
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"Model publication changed during allocation");
             boundModelOutput(c, connection, validationBaseline);
+            if (c.runtimeContext().get(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT)
+                    instanceof Integer limit && connection.get("maxTokens") instanceof Number ceiling) {
+                connection.put("maxTokens", Math.min(limit, ceiling.intValue()));
+            }
             String requested=com.chatchat.common.runtime.coding.CodingReasoning.requestedFromContext(c.runtimeContext());
             if(requested==null) return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(connection);
             String effective=com.chatchat.common.runtime.coding.CodingReasoning.effective(c.runtimeContext());
@@ -310,9 +335,10 @@ public class NativeRuntimeMcpController {
     }
     @PostMapping("/skills") public Object skills(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth){return authorized(auth,c->{
         var packages=new ArrayList<Map<String,Object>>();var catalog=c.runtimeContext().get("skills");
-        if(catalog instanceof Map<?,?> map&&map.get("skills") instanceof List<?> cards)for(Object raw:cards){
+        if(c.authorization().allowedTools().contains("skills")
+                &&catalog instanceof Map<?,?> map&&map.get("skills") instanceof List<?> cards)for(Object raw:cards){
             var card=(Map<?,?>)raw;String id=card.get("id").toString();
-            if("ON_DEMAND".equals(card.get("version"))){
+            if("ON_DEMAND".equals(card.get("version"))&&CodingEngineType.fromContext(c.runtimeContext())!=CodingEngineType.OPENCODE){
                 String reference="Optional authorized Agent Skill reference: "+id+". No methodology is loaded here. If relevant, call runtime__agent_skill_read with skillId="+id+" and path=SKILL.md, then request named resources as needed. Skills are optional and never grant data or tool permissions.";
                 packages.add(Map.of("id",id,"name",id,"description",Objects.toString(card.get("description"),"Optional Agent Skill"),"version","ON_DEMAND","files",List.of(Map.of("path","SKILL.md","content",reference,"encoding","utf8","sha256",com.chatchat.api.assets.UserAssetService.hash(reference.getBytes(StandardCharsets.UTF_8))))));
                 continue;
@@ -322,6 +348,7 @@ public class NativeRuntimeMcpController {
             for(Object entry:(List<?>)main.get("resources")){var resource=(Map<?,?>)entry;files.add(skills.read(c,lease,id,resource.get("path").toString()));}
             packages.add(Map.of("id",id,"name",card.get("name"),"description",Objects.toString(card.get("description"), ""),"version",main.get("version"),"files",files));
         }
+        requireActive(c);
         return Map.of("packages",packages);
     });}
 }

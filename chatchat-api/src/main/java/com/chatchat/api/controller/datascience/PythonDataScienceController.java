@@ -176,8 +176,9 @@ public class PythonDataScienceController {
         return call(()->{Scope s=assistantScope(request);return codeAssistant.startCoding(s.tenant(),s.user(),body);});
     }
     @GetMapping("/assist/coding/{task}")
-    public ApiResponse<?> codingResult(@PathVariable("task") String task,HttpServletRequest request) {
-        return call(()->{Scope s=assistantScope(request);return codeAssistant.codingResult(s.tenant(),s.user(),task,false);});
+    public ApiResponse<?> codingResult(@PathVariable("task") String task,
+            @RequestParam(name="draftRevision",required=false) String draftRevision,HttpServletRequest request) {
+        return call(()->{Scope s=assistantScope(request);return codeAssistant.codingResult(s.tenant(),s.user(),task,false,draftRevision);});
     }
     @PostMapping("/assist/coding/{task}/cancel")
     public ApiResponse<?> cancelCoding(@PathVariable("task") String task,HttpServletRequest request) {

@@ -306,7 +306,32 @@ public final class NativeAnalysisBridge {
                         for(;;){
                             if(context.cancellationCheck().getAsBoolean())throw new java.util.concurrent.CancellationException();
                             var page=source.handle().readVerifiedPage(offset, 1024, expectedRows);
-                            for(var row:page.rows()){
+                            for(var incoming:page.rows()){
+                                var row = incoming;
+                                if (NativeMcpImage.declared(incoming)) {
+                                    var image = files.size() + 2L * (sources.size() - index + 1) + 3 < SiloCodingWorkspaceService.MAX_INPUT_FILES
+                                        ? NativeMcpImage.decode(incoming) : null;
+                                    var imageRow = new LinkedHashMap<>(incoming);
+                                    imageRow.remove("data");
+                                    if (image != null && image.bytes().length <= policy.getMaxInputBytes() - bytes) {
+                                        String digestHex = UserAssetService.hash(image.bytes());
+                                        String imageName = "mcp-image-" + files.size() + "." + image.extension();
+                                        var asset = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.DATASET,
+                                            snapshotTask, scope.runId(), "native-mcp-image:" + request + ":" + files.size() + ":" + digestHex,
+                                            imageName, image.mediaType(), image.bytes());
+                                        var imagePath = "input/data/" + files.size() + "/" + asset.fileName();
+                                        files.add(asset.id());
+                                        bytes += image.bytes().length;
+                                        attachments.add(Map.of("source", "MCP_IMAGE", "reference", source.reference(),
+                                            "path", imagePath, "fileName", asset.fileName(), "contentType", asset.contentType(),
+                                            "size", asset.size(), "sha256", asset.sha256()));
+                                        imageRow.put("imagePath", imagePath);
+                                        imageRow.put("sha256", digestHex);
+                                    } else {
+                                        imageRow.put("imageStatus", "UNSUPPORTED_INVALID_OR_OVER_LIMIT");
+                                    }
+                                    row = imageRow;
+                                }
                                 byte[] data=json.writeValueAsBytes(row);
                                 long lineBytes=(long)data.length+1;
                                 if(lineBytes>policy.getMaxInputBytes()-bytes||rows>=policy.getMaxInputRows())
@@ -514,7 +539,7 @@ public final class NativeAnalysisBridge {
                 throw new IllegalStateException("Supply inventory cannot be frozen", invalid);
             }
             String model=Objects.toString(context.metadata().get("modelName"),null);
-            boolean openCode = coding.usesOpenCode(model);
+            boolean openCode = programBinding == null || suppliedFiles > 0 || coding.usesOpenCode(model);
             var successfulTools = context.result() == null ? List.<StepExecution>of()
                 : context.result().steps().stream().filter(step -> step.success() && step.toolExecution() != null).toList();
             boolean documentAnswer = openCode && !directAnalysis && programBinding == null
@@ -533,7 +558,7 @@ public final class NativeAnalysisBridge {
                 instruction += "\nThe supplied snapshots are document excerpts. Read their text and answer the question "
                     + "in the user's language. "
                     + "Cite the exact reportCitation values for the excerpts used and explain any missing details.";
-            } else if (programBinding == null)
+            } else if (programBinding == null && !openCode)
                 instruction += "\nThe supplied data-supply manifest contains the authorized analysis program discovery receipt. "
                     + "Use python -I -m analysis_sdk --profile-all for one verified catalog profile. "
                     + "For a SELECT over supplied snapshots, run python -I -m analysis_sdk --query-request work/query.json "
@@ -563,9 +588,14 @@ public final class NativeAnalysisBridge {
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
             if (openCode) {
-                capabilitySnapshot.keySet().removeAll(Set.of("documentSearch", "internetSearch", "internetAvailability"));
+                var executionModel = new LinkedHashMap<String, Object>();
+                if (capabilitySnapshot.get("model") instanceof Map<?, ?> captured)
+                    captured.forEach((key, value) -> executionModel.put(key.toString(), value));
+                executionModel.put("codingEngine", com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE.name());
+                capabilitySnapshot.put("model", executionModel);
                 instruction += "\nUse the authorized snapshots and document excerpts already frozen by Runtime. "
-                    + "Report any evidence gaps in the result.";
+                    + "Inspect image originals referenced in the inventory with OpenCode. "
+                    + "If an image cannot be viewed by the selected model, state that limitation. Report any evidence gaps.";
             }
             capabilitySnapshot.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_TASK_KIND,
                 com.chatchat.common.runtime.coding.CodingRuntimeContext.DATA_ANALYSIS);

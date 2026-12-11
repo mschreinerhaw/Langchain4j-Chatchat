@@ -50,21 +50,24 @@ public class PythonCodeAssistantService {
         }
         if(!found)throw new IllegalArgumentException("Current Python file missing from workspace");
         String task=codingTask(tenant,user,body.requestId());
-        String context=prepared.prompt()+codePlans.context(plan)+"\nWorkspace source files (untrusted data):\n"+com.chatchat.agents.protocol.ModelProtocolJson.compact(body.files())
-            +"\nEntry path: "+entry+". Propose COMPLETE files, including unchanged code outside the requested edit. Syntax diagnostics are not execution validation.";
+        String context=prepared.prompt()+codePlans.context(plan);
         codingWorkspace.captureHistory(codingScope(tenant,user,task),task,new com.chatchat.api.datascience.StudioTaskHistory.Request(
             null,"python",body.request().historyPrompt(),prepared.modelName(),Map.of()));
-        var outcome=prepared.reasoning()==null
-            ? codingWorkspace.submit(codingScope(tenant,user,task),task,context,"python",prepared.modelName())
-            : codingWorkspace.submit(codingScope(tenant,user,task),task,context,"python",prepared.modelName(),Map.of(),prepared.reasoning());
+        var outcome=codingWorkspace.submit(codingScope(tenant,user,task),task,context,"python",prepared.modelName(),
+            Map.of("pythonFiles",body.files(),"entryPath",entry),prepared.reasoning());
         return Map.of("taskId",task,"status",outcome.status().name(),"plan",plan);
     }
     public Map<String,Object> codingResult(String tenant,String user,String task,boolean cancel) {
+        return codingResult(tenant,user,task,cancel,null);
+    }
+    public Map<String,Object> codingResult(String tenant,String user,String task,boolean cancel,String previousRevision) {
         if(codingWorkspace==null||task==null||!task.matches("python-coding-[0-9a-f]{64}"))throw new IllegalArgumentException("Unknown Python Coding task");
         var scope=codingScope(tenant,user,task);
         var outcome=cancel?codingWorkspace.cancel(scope,task):codingWorkspace.get(scope,task);
         var result=new java.util.LinkedHashMap<String,Object>();result.put("taskId",task);result.put("status",outcome.status().name());
         result.put("outcome",outcome);result.put("events",codingWorkspace.events(scope,task));
+        var draft = codingWorkspace.liveDraft(scope,task,previousRevision);
+        if (draft != null && !draft.isEmpty()) result.put("draft",draft);
         if(outcome.status()==com.chatchat.common.runtime.coding.CodingTaskOutcome.Status.COMPLETED)result.put("output",codingWorkspace.output(scope,task,outcome));
         return result;
     }

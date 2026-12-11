@@ -109,7 +109,8 @@ public final class NativeCodingTasks {
         Instant inheritedDeadline = runtimeContext.remove(AnalysisExecutionDeadline.ATTRIBUTE) instanceof Instant inherited
             ? inherited : null;
         runtimeContext.putIfAbsent(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
-        if (files != null && !files.isEmpty() && frozen.isEmpty() && usesOpenCode(selected)
+        boolean openCode = CodingEngineType.fromContext(runtimeContext) == CodingEngineType.OPENCODE || usesOpenCode(selected);
+        if (files != null && !files.isEmpty() && frozen.isEmpty() && openCode
                 && CodingRuntimeContext.supportsUserAttachmentMarker(runtimeContext))
             runtimeContext.put(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS, true);
         if(VisualReportMode.active(runtimeContext))
@@ -133,7 +134,7 @@ public final class NativeCodingTasks {
         if(analysis){
             if(runtimeContext.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM))
                 runtimeContext.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"data-analysis.v1");
-            runtimeContext.put(CodingRuntimeContext.DELIVERY_RULES,NativeDeliveryPolicy.freeze(deliverables,runtimeContext,usesOpenCode(selected)));
+            runtimeContext.put(CodingRuntimeContext.DELIVERY_RULES,NativeDeliveryPolicy.freeze(deliverables,runtimeContext,openCode));
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
@@ -249,7 +250,26 @@ public final class NativeCodingTasks {
             +"-studio.output.v1 with files [{path,content}] and notes. Never execute the proposed code or access a database directly."
             +(metadata
                 ?" Use Runtime workspace_metadata and workspace_validate to verify authorized physical fields and business definitions; do not invent evidence.":"");
-        var contract=capture.capture(scope,task,List.of(input.id()),objective,selected,budget,
+        var files = new ArrayList<>(List.of(input.id()));
+        if (usesOpenCode(selected) && "sql".equals(profile)) {
+            objective = "Read the authorized SQL Studio task in input/data/0/studio-context.txt. "
+                +"Explore the collected metadata through the authorized Studio tools when available. Do not access the database directly. "
+                +"For a metadata question, reply in plain text with your findings. "
+                +"When SQL source is requested, save complete .sql files under work/studio/ and summarize the proposal. "
+                +"Runtime collects and validates the source files.";
+        }
+        if (usesOpenCode(selected) && "python".equals(profile)) {
+            Object original = ((Map<?,?>)studio.get("schema")).get("pythonFiles");
+            if (!(original instanceof List<?>)) throw new IllegalArgumentException("Python Studio workspace files are required");
+            byte[] source = com.chatchat.agents.protocol.ModelProtocolJson.compact(original).getBytes(StandardCharsets.UTF_8);
+            var sourceAsset = assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.CONTEXT,task,scope.runId(),
+                "studio-python-files:"+task,"studio-files.json","application/json",source);
+            files.add(sourceAsset.id());
+            objective = "Read the authorized Studio request in input/data/0/studio-context.txt. "
+                +"Use native file tools to inspect and edit Python source under work/studio/. Preserve unrelated code. "
+                +"Write new Python files there if needed. End with a short summary. Runtime collects changed files for review.";
+        }
+        var contract=capture.capture(scope,task,files,objective,selected,budget,
             Map.of("profile","artifact-integrity-v1"),List.of("RESULT"),Map.of(),capabilities,studio);
         return adapter.submit(contract);
     }
@@ -268,6 +288,16 @@ public final class NativeCodingTasks {
 
     JsonNode directExecution(KernelDataScope scope, String task) {
         return tasks.privateState(scope, task, NativeExecutionCatalog.DIRECT_RESULT);
+    }
+
+    public Map<String,Object> studioDraft(KernelDataScope scope,String task,String previousRevision) {
+        identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
+        var contract = tasks.contract(scope,task);
+        if (!NativeSiloTaskService.studio(contract)) return Map.of();
+        var draft = tasks.privateState(scope,task,NativeS3CodingAdapter.STUDIO_DRAFT);
+        if (draft == null || !draft.hasNonNull("assetId") || draft.path("revision").asText().equals(previousRevision))
+            return Map.of();
+        return adapter.readStudioDraft(scope,task,draft.path("assetId").asText());
     }
 
     public CodingTaskOutcome get(KernelDataScope scope,String task){return adapter.get(scope,task);}

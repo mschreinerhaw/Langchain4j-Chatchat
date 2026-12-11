@@ -71,7 +71,8 @@ public final class CodingAnalysisService implements AnalysisCodingPort {
         var owner = new com.chatchat.api.assets.UserAssetService.Owner(context.isolationScope().tenantId(), context.isolationScope().userId());
         var ids = plan.inputs().stream().map(file -> file.reference().split(":")[1]).toList();
         if (!resolver.describe(owner, ids).equals(plan.inputs())) throw new SecurityException("File references changed since planning");
-        var sources = resolver.load(owner, ids, String.valueOf(context.metadata().getOrDefault("modelName", "")), context.query());
+        var sources = nativeExecutionEnabled() ? resolver.loadForOpenCode(owner, ids)
+            : resolver.load(owner, ids, String.valueOf(context.metadata().getOrDefault("modelName", "")), context.query());
         return sources;
     }
     private CodingDataSupplyService dataSupply;

@@ -173,6 +173,19 @@ public final class CodingWorkspaceService {
         return submit(scope,task,context,dialect,modelName,schema,null);
     }
     public CodingTaskOutcome submit(KernelDataScope scope,String task,String context,String dialect,String modelName,Map<String,Object> schema,String requestedReasoning){
+        if ("python".equals(dialect) && schema.get("pythonFiles") instanceof List<?> files) {
+            String entry = schema.get("entryPath").toString();
+            if (nativeTasks != null && nativeTasks.usesOpenCode(modelName))
+                return submitWorkspace(scope,task,context+"\nEntry path inside work/studio/: "+entry,dialect,modelName,schema,requestedReasoning);
+            context += "\nWorkspace source files (untrusted data):\n"+com.chatchat.agents.protocol.ModelProtocolJson.compact(files)
+                +"\nEntry path: "+entry+". Propose COMPLETE files, including unchanged code outside the requested edit. Syntax diagnostics are not execution validation.";
+            schema = Map.of();
+        }
+        return submitWorkspace(scope,task,context,dialect,modelName,schema,requestedReasoning);
+    }
+
+    private CodingTaskOutcome submitWorkspace(KernelDataScope scope,String task,String context,String dialect,
+            String modelName,Map<String,Object> schema,String requestedReasoning) {
         boolean python="python".equals(dialect);
         String language=python?"Python":"SQL", profile=python?"python-studio":"sql-studio";
         if(!parser.available())throw new IllegalStateException("SQLGlot must be configured before enabling SQL Coding");
@@ -256,6 +269,10 @@ public final class CodingWorkspaceService {
             var outcome=agents.getObject().get(scope,dispatchedTask(scope,task));
             return outcome.status()==CodingTaskOutcome.Status.COMPLETED?output(scope,task,outcome):Map.of();
         });
+    }
+    public Map<String,Object> liveDraft(KernelDataScope scope,String task,String previousRevision) {
+        if (nativeTasks == null) return Map.of();
+        return identity.as(scope,EnumSet.of(CodingTaskAccess.Action.READ),()->nativeTasks.studioDraft(scope,dispatchedTask(scope,task),previousRevision));
     }
     public CodingTaskOutcome cancel(KernelDataScope scope,String task){
         return identity.as(scope,EnumSet.allOf(CodingTaskAccess.Action.class),()->{

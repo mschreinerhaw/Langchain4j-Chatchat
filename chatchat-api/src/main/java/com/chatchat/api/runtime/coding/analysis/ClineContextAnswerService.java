@@ -36,6 +36,10 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
     private LocalMarketWorkflow localMarketWorkflow;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.chatchat.api.runtime.coding.knowledge.KnowledgeDisclosureGuard memoryProvenance;
+    @Override public boolean nativeResourceToolsAvailable() {
+        var coding = codingServices.get();
+        return coding != null && coding.nativeExecutionEnabled();
+    }
     @Override public boolean knowledgeExplorationAvailable(){return knowledgeTools!=null && knowledgeTools.getIfAvailable()!=null && codingServices.get()!=null;}
 
     @Override public List<com.chatchat.common.runtime.capability.ProblemAnalysisPlan.FileInput> describeFiles(InteractionRequest request) {
@@ -94,6 +98,11 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                         == com.chatchat.common.runtime.capability.ProblemAnalysisPlan.ToolDataDependency.REQUIRED))
             return ProblemAnalysisContracts.sqlDataRequired(context.problemAnalysisPlan());
         CodingAnalysisService coding=codingServices.get();
+        if (withAttachments && (coding == null || !coding.nativeExecutionEnabled())) {
+            throw new com.chatchat.common.runtime.coding.CodingContractException(
+                com.chatchat.common.runtime.coding.CodingErrorCode.ADAPTER_UNAVAILABLE,
+                "The native OpenCode attachment runtime is unavailable");
+        }
         if(coding==null)throw new IllegalStateException("Cline analysis service must be enabled for this task");
         String alias = agent == null || agent.modelName() == null || agent.modelName().isBlank() ? request.getModelName() : agent.modelName();
         var model = models.resolveChatModel(alias);
@@ -176,7 +185,8 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
             Map.of("eventKind", "SQL_INTENT_IDENTIFIED", "sqlIntent", sqlIntent == null ? "UNCLASSIFIED" : sqlIntent.name(),
                 "sourceKind", "SQL_SOURCE", "sourceCharacters", sqlSource.length(), "sqlExecuted", false)));
         sources.put(reference, new Dataset(reference, contextMetadata(inputKind), List.of(input)));
-        boolean marketWorkflow=localMarketWorkflow!=null&&localMarketWorkflow.requested(request.getQuery());
+        boolean marketWorkflow=!withAttachments&&localMarketWorkflow!=null&&!coding.nativeExecutionEnabled()
+            &&localMarketWorkflow.requested(request.getQuery());
         if(marketWorkflow){phase(runId,"LOCAL_MARKET_LOADING","RUNNING");sources.putAll(localMarketWorkflow.supply(request.getTenantId(),request.getUserId(),agent==null?null:agent.id(),request.getQuery()));phase(runId,"LOCAL_MARKET_LOADING","COMPLETED");}
         if (withAttachments) {
             phase(runId, "FILE_REFERENCES_PREPARING", "RUNNING");
@@ -189,8 +199,8 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
             if(resolver==null)throw new IllegalStateException("User assets must be enabled for attachments");
             var raw=(List<?>)internal.get(com.chatchat.api.assets.AssetAnalysisInputs.IDS);
             if(raw.stream().anyMatch(id->!(id instanceof String)))throw new IllegalArgumentException("Invalid attachment IDs");
-            sources.putAll(resolver.load(new com.chatchat.api.assets.UserAssetService.Owner(request.getTenantId(),request.getUserId()),
-                raw.stream().map(String.class::cast).toList(),alias,request.getQuery()));
+            sources.putAll(resolver.loadForOpenCode(new com.chatchat.api.assets.UserAssetService.Owner(request.getTenantId(),request.getUserId()),
+                raw.stream().map(String.class::cast).toList()));
         }
         if (withAttachments) phase(runId, "FILE_REFERENCES_PREPARING", "COMPLETED");
         sources.put(reference, new Dataset(reference, contextMetadata(inputKind), List.of(input)));
@@ -216,13 +226,15 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                 + "never claim syntax validation without a parser receipt. State unavailable validation explicitly. "
                 + "Context input locator: " + json.writeValueAsString(Map.of("reference", reference));
         } catch (java.io.IOException error) { throw new IllegalArgumentException("Cannot encode task context", error); }
+        if (Boolean.TRUE.equals(internal.get("webSearch")) && !withAttachments && coding.nativeExecutionEnabled())
+            instruction += "\nThe user requested public web search. Use an available authorized search tool, "
+                + "choose public search terms, cite consulted sources, and state any search limitations.";
         if(withAttachments) instruction="Analyze the user's explicitly attached original files as the configured assistant. "
             + com.chatchat.api.assets.AssetAnalysisInputs.INSTRUCTION
             + "Use the analysis materials only for objective, constraints and explicitly supplied reference documents. "
             + "Prior conversation conclusions are not current file evidence. Produce exactly one report row with "
             + "reportMarkdown, evidenceReferences and limitations. Cite exact delivered dataset references actually used, "
-            + "including at least one user-asset reference. Use report_submit for a text-only answer when authorized; "
-            + "use actual Python execution for calculations and inspect its result with artifact_read. Review before delivery. "
+            + "including at least one user-asset reference. Use the native file tools for text and the provided Python tool for calculations. "
             + "Read the complete user objective from the immutable context input " + reference + ". "
             + "SQL over attached files may use in-memory SQLite with explicit table mappings. Never connect to an external source. ";
         boolean conditionalVisual=(taskType==null||coding.nativeExecutionEnabled()&&taskType!=com.chatchat.common.runtime.capability.ProblemAnalysisPlan.TaskType.DATA_ANALYSIS)&&com.chatchat.common.runtime.coding.VisualReportMode.active(attrs);

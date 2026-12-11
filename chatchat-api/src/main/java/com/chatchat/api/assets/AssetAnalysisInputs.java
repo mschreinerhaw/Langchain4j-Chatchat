@@ -70,6 +70,13 @@ public class AssetAnalysisInputs implements com.chatchat.chat.interaction.servic
         return load(owner,ids,null,null);
     }
     public Map<String,Dataset> load(UserAssetService.Owner owner,List<String> ids,String modelName,String question) {
+        return load(owner, ids, modelName, question, true);
+    }
+    public Map<String,Dataset> loadForOpenCode(UserAssetService.Owner owner, List<String> ids) {
+        return load(owner, ids, null, null, false);
+    }
+    private Map<String,Dataset> load(UserAssetService.Owner owner, List<String> ids, String modelName, String question,
+                                     boolean legacyImageInterpretation) {
         var result=new LinkedHashMap<String,Dataset>();
         // Validate every owner/size before reading any object or invoking a model.
         for(var file:validate(owner,ids)) {
@@ -89,7 +96,7 @@ public class AssetAnalysisInputs implements com.chatchat.chat.interaction.servic
             String ref="user-asset:"+file.id()+":"+file.sha256();
             result.put(ref,new Dataset(ref,Map.of("representation","BASE64_ORIGINAL_FILE_CHUNKS",
                 "sourceSha256",file.sha256(),"sourceComplete",true),rows));
-            if(file.contentType().startsWith("image/")) {
+            if(legacyImageInterpretation && file.contentType().startsWith("image/")) {
                 var vision=images==null?null:images.getIfAvailable();
                 if(vision==null)throw new IllegalStateException("Image understanding is unavailable");
                 var view=vision.toAnalysisView(vision.analyzeStoredBytes(file.id(),owner.tenant(),owner.user(),file.fileName(),

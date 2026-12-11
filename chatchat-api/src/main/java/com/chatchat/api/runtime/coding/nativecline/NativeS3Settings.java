@@ -31,6 +31,7 @@ public final class NativeS3Settings {
     public NativeS3NodeClient recovery(String id){var selected=recovery.get(id);if(selected==null)throw new IllegalStateException("Independent Native stop control is not configured");return selected;}
     public Set<String> nodeIds(){return nodes.keySet();}
     public boolean hasLiveNode(String id){return nodes.containsKey(id);}
+    @Value("${chatchat.runtime.coding.unified.open-code-vision-models:}") private String openCodeVisionModels = "";
     private com.chatchat.api.model.PlatformModelCatalogService catalog;
     @org.springframework.beans.factory.annotation.Autowired public void setCatalog(com.chatchat.api.model.PlatformModelCatalogService value){catalog=value;}
     public String defaultModel(){return dynamicModels?Objects.requireNonNull(catalog.defaultChatModel(),"No published default model"):defaultModel;}
@@ -65,6 +66,8 @@ public final class NativeS3Settings {
             if (output < 1 || output >= effectiveContext)
                 throw new IllegalArgumentException("OpenCode requires a context window larger than its maximum output");
             connection.put("contextWindow", effectiveContext);
+            if (Arrays.stream(openCodeVisionModels.split(",")).map(String::strip).anyMatch(model::equals))
+                connection.put("imageInput", true);
             connection.put("maxTokens", output);
         } else if (context != null) {
             connection.put("contextWindow", context);

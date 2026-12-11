@@ -116,6 +116,12 @@ final class McpAnalysisPayloadResultAnalysisAdapter implements RuntimeResultAnal
             resultKind == McpResultKind.UNDECLARED ? "HEURISTIC_COMPATIBILITY" : "DECLARED_RESULT_KIND");
         boolean governedBodyPresent = hasCanonicalBody(governedData);
         List<Candidate> candidates = canonicalCandidates(governedData, "$.data");
+        var media = imageContent(governedData);
+        if (!media.isEmpty()) {
+            var mixed = new ArrayList<>(candidates);
+            mixed.add(new Candidate("$.data.imageContent", media, List.of()));
+            candidates = deduplicate(mixed);
+        }
         if (candidates.isEmpty() && resultKind == McpResultKind.RAW_RECORDS
                 && "SUCCESS".equals(string(envelope.get("status")))
                 && Boolean.TRUE.equals(map(envelope.get("completeness")).get("complete"))
@@ -274,6 +280,14 @@ final class McpAnalysisPayloadResultAnalysisAdapter implements RuntimeResultAnal
         return structuredDataProjector.projectForAnalysis(Map.of("body", body)).stream()
             .map(dataset -> new Candidate("$.data.data" + dataset.path().substring(1), dataset.rows(), List.of()))
             .toList();
+    }
+
+    private List<Map<String, Object>> imageContent(Object value) {
+        Object normalized = normalizeJson(value);
+        Object content = normalized instanceof Collection<?> ? normalized : map(normalized).get("content");
+        Collection<?> items = content instanceof Collection<?> list ? list : List.of(map(normalized));
+        return items.stream().map(this::map).filter(item -> "image".equals(item.get("type"))
+            && item.get("mimeType") instanceof String && item.get("data") instanceof String).toList();
     }
 
     private List<Candidate> canonicalCandidates(Object value, String path) {

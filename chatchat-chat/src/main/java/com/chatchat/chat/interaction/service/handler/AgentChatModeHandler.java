@@ -256,6 +256,8 @@ public class AgentChatModeHandler implements InteractionModeHandler {
         runtimeAttributes.put(com.chatchat.agents.runtime.context.SkillAnalysisContext.ATTRIBUTE, skillContext);
         systemPrompt += com.chatchat.agents.runtime.context.SkillAnalysisContext.prompt(skillContext, "AGENT_RUN");
         runtimeAttributes.put("authorizationAgentId", resolvedSkillId);
+        if (request.getToolInput() != null && Boolean.TRUE.equals(request.getToolInput().get("resourceExplorationApproved")))
+            runtimeAttributes.put("resourceExplorationApproved", true);
         if (request.getAnalysisDeadline() != null) {
             runtimeAttributes.put(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE, request.getAnalysisDeadline());
         }

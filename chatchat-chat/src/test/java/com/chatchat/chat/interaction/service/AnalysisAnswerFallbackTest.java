@@ -57,6 +57,47 @@ class AnalysisAnswerFallbackTest {
     }
 
     @Test
+    void recoversFromTypedNativeAdmissionFailureButNotAnUnrelated503() {
+        var unavailable = new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "Native engine unavailable",
+            new CodingContractException(CodingErrorCode.ADAPTER_UNAVAILABLE, "Native engine unavailable"));
+        var unrelated = new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "Unknown execution state");
+        assertThatThrownBy(() -> service.recover(request, context, request.getQuery(), null, unrelated)).isSameAs(unrelated);
+        when(models.defaultChatModel()).thenReturn("default-model");
+        when(gateway.submitFallback(any(), any(), any(), anyInt())).thenReturn(new DirectModelGateway.Reply(null,
+            InteractionResponse.builder().answer("A report upload is needed.").build(), Map.of()));
+        var result = service.recover(request, context, request.getQuery(), null, unavailable);
+        assertThat(result.getAnswer()).contains("A report upload is needed.");
+        assertThat(result.getMetadata().get(AnalysisAnswerFallback.RECEIPT).toString())
+            .contains("originalStatus=FAILED", "originalReason=ADAPTER_UNAVAILABLE", "triggerStage=WORKER_STARTUP");
+    }
+
+    @Test
+    void noEvidenceFromAnAuthorizedQueryStillReceivesALimitedAnswer() {
+        when(models.defaultChatModel()).thenReturn("default-model");
+        when(gateway.submitFallback(any(), any(), any(), anyInt())).thenReturn(new DirectModelGateway.Reply(null,
+            InteractionResponse.builder().answer("Provide the exact authorized instance name to check its health.").build(), Map.of()));
+        var result = service.recover(request, context, request.getQuery(), failed("no_evidence", Map.of()), null);
+        assertThat(result.getAnswer()).contains("Provide the exact authorized instance name");
+        assertThat(result.getMetadata().get(AnalysisAnswerFallback.RECEIPT).toString())
+            .contains("originalStatus=FAILED", "triggerCode=NO_EVIDENCE", "triggerStage=DATA_ACQUISITION", "userAnswerStatus=DELIVERED");
+        verify(gateway).submitFallback(any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void doesNotTreatMissingAuthorizationOrPendingConfirmationAsARecoverablePlanningFailure() {
+        var denied = failed("AUTHORIZATION_REQUIRED", Map.of("planningAdmissionFailed", true));
+        assertThat(service.recover(request, context, request.getQuery(), denied, null)).isSameAs(denied);
+        var waiting = failed("PLANNER_RESPONSE_INCOMPLETE", Map.of("planningAdmissionFailed", true));
+        var metadata = new java.util.LinkedHashMap<>(waiting.getMetadata());
+        metadata.put("confirmationRequired", true);
+        waiting.setMetadata(metadata);
+        assertThat(service.recover(request, context, request.getQuery(), waiting, null)).isSameAs(waiting);
+        verifyNoInteractions(gateway, models);
+    }
+
+    @Test
     void keepsPublishedFinalAnswerWithoutStartingAModel() {
         var original = failed("NATIVE_ANALYSIS_DELIVERY_FAILED", Map.of(
             "nativeAnalysisSettled", true, "modelAnalysisProtocol", "model_native_analysis.v2",

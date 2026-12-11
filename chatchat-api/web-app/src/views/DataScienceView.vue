@@ -699,6 +699,13 @@
                 {{ aiCodingProgress.outcome.usage.consumed.toolCalls }} 次</span
               >
             </div>
+            <details v-if="aiCodingProgress?.draft?.files?.length && !aiSuggestion" class="studio-ai-draft">
+              <summary>Agent ?? ? {{ aiCodingProgress.draft.files.length }} ???</summary>
+              <details v-for="file in aiCodingProgress.draft.files" :key="file.path">
+                <summary>{{ file.path }}</summary>
+                <pre>{{ file.content }}</pre>
+              </details>
+            </details>
             <div class="studio-ai-context"
               ><FileCode2 :size="12" /><span :title="form.fileName">{{ form.fileName }}</span
               ><span>{{ aiSkillIds.length }} 个 Skill</span></div

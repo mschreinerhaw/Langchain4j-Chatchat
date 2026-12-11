@@ -18,3 +18,4 @@ COPY coding-agent-node/src/ /opt/runtime-os/coding-node/coding-agent-node/src/
 COPY coding-agent-node/skills/ /opt/runtime-os/coding-node/coding-agent-node/skills/
 RUN chmod -R a+rX /opt/runtime-os/coding-node/service/src /opt/runtime-os/coding-node/coding-agent-node
 USER 10001:10001
+RUN node /opt/runtime-os/coding-node/service/src/verify-opencode-python.mjs

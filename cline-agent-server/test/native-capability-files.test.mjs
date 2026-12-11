@@ -74,9 +74,9 @@ test('interpretation planning stages the lightweight Skill without archived-plan
  assert.ok(skill);
  assert.deepEqual(events.find(e=>e.skillId===skill.id)?.files.map(f=>f.path),['SKILL.md']);
  const instructions=await readFile(join(workspace,skill.path),'utf8');
- assert.match(instructions,/submit_and_exit/);
- assert.doesNotMatch(instructions,/tool_calls|template_id|planned_mcp_call_count/);
- assert.match(instructions,/required_data/);
+ assert.match(instructions,/frozen output contract/);
+ assert.match(instructions,/empty keyword list/);
+ assert.doesNotMatch(instructions,/submit_and_exit|tool_calls|template_id|planned_mcp_call_count/);
  assert.doesNotMatch(instructions,/check_plan\.py|JSON Schema/);
 });
 test('data acquisition stages the verified snapshot helper for Native analysis',async t=>{

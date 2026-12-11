@@ -14,6 +14,8 @@ public class NativeTaskCapabilities {
     private final CodingInternetAccess internet;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess documents;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.api.runtime.coding.knowledge.CodingMarketAccess market;
     private final NativeS3Settings settings;
     private final com.chatchat.chat.skills.release.AgentReleaseService releases;
     private final com.chatchat.common.retrieval.SkillExecutionScopePort scopes;
@@ -48,6 +50,13 @@ public class NativeTaskCapabilities {
             value.put("reportMode","visual");value.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.read(attributes));
         }
         String agent=Objects.toString(attributes.get("authorizationAgentId"),"");
+        if (Boolean.TRUE.equals(attributes.get("contextOnlyAnswer"))
+                && attributes.get("nativeOriginalAssetIds") instanceof List<?> ids && !ids.isEmpty())
+            return CodingRuntimeContext.validate(value);
+        if (market != null) {
+            var marketPolicy = market.snapshot(scope, agent, Boolean.TRUE.equals(attributes.get("resourceExplorationApproved")));
+            if (!marketPolicy.isEmpty()) value.put("marketSearch", marketPolicy);
+        }
         if(documents!=null){var documentPolicy=documents.snapshot(scope,agent,Boolean.TRUE.equals(attributes.get("resourceExplorationApproved")));if(!documentPolicy.isEmpty())value.put("documentSearch",documentPolicy);}
         var policy=internet.snapshot(scope,agent,model,Boolean.TRUE.equals(attributes.get("resourceExplorationApproved")));
         if(!policy.isEmpty())value.put("internetSearch",policy);

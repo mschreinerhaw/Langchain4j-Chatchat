@@ -58,7 +58,7 @@ export async function stageNativeSkills(workspace,packages=[],observe=()=>{},con
    files.push({path:f.path,sourceSha256,stagedSha256:hash(bytes),size:bytes.length});
    await parents(root,folder+'/'+f.path);await writeFile(join(root,folder,f.path),bytes,{flag:'wx',mode:f.path.startsWith('scripts/')?0o555:0o444});
   }
-  observe('skills.discovered',{skillId:pkg.id,name,version:pkg.version,source:pkg.source,bytes:size,files,discovery:'CLINE_NATIVE_PROJECT_SKILLS'});
+  observe('skills.discovered',{skillId:pkg.id,name,version:pkg.version,source:pkg.source,bytes:size,files,discovery:context.engineType==='OPENCODE'?'OPENCODE_NATIVE_PROJECT_SKILLS':'CLINE_NATIVE_PROJECT_SKILLS'});
   index.push({id:pkg.id,name,description:pkg.description||pkg.name,version:pkg.version,source:pkg.source,path:folder+'/SKILL.md',manual});
  }
  return index;

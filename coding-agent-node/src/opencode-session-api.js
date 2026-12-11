@@ -17,8 +17,13 @@ export class OpenCodeSessionApi {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!response.ok) {
-      await response.body?.cancel();
-      throw Object.assign(new Error(`OpenCode native API returned HTTP ${response.status}`), { nativeStatus: response.status });
+      const invalidPrompt = response.status === 400 && method === 'POST' && path.endsWith('/prompt');
+      const detail = invalidPrompt ? await response.json().catch(() => null) : null;
+      if (!invalidPrompt) await response.body?.cancel();
+      throw Object.assign(new Error(`OpenCode native API returned HTTP ${response.status}`), {
+        nativeStatus: response.status,
+        imageAdmissionRejected: detail?._tag === 'InvalidRequestError' && detail.field === 'files',
+      });
     }
     if (stream) {
       if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {

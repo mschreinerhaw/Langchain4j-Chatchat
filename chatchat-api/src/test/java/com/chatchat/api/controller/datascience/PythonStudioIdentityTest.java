@@ -17,11 +17,11 @@ class PythonStudioIdentityTest {
         request.setAttribute(ApiAuthenticationFilter.CURRENT_USER_ID,"account-id");
         request.setAttribute(ApiAuthenticationFilter.CURRENT_USERNAME,"display-name");
         controller.startCoding(null,request);
-        controller.codingResult("task",request);
+        controller.codingResult("task","draft-revision",request);
         controller.cancelCoding("task",request);
         controller.resumeCoding("task",request);
         verify(assistant).startCoding("tenant","account-id",null);
-        verify(assistant).codingResult("tenant","account-id","task",false);
+        verify(assistant).codingResult("tenant","account-id","task",false,"draft-revision");
         verify(assistant).codingResult("tenant","account-id","task",true);
         verify(assistant).resumeCoding("tenant","account-id","task");
         request.removeAttribute(ApiAuthenticationFilter.CURRENT_USER_ID);

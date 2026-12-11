@@ -115,19 +115,20 @@ public final class CapabilityWorkflowRuntime {
         boolean content = response.getAnswer() != null && !response.getAnswer().isBlank();
         if (Set.of("CANCELLED", "KILLED", "TIMEOUT_CANCELLED", "REJECTED").contains(status))
             return new WorkflowOutcome(WorkflowOutcome.Type.CANCELLED, reason, List.of(), List.of(), false);
+        if (Boolean.TRUE.equals(metadata.get("confirmationRequired")) || Boolean.TRUE.equals(agent.get("confirmationRequired")))
+            return new WorkflowOutcome(WorkflowOutcome.Type.CONFIRMATION_REQUIRED, "CONFIRMATION_REQUIRED", List.of(), List.of(), false);
         if (Boolean.TRUE.equals(agent.get("planningAdmissionFailed"))) {
             String planningStatus = String.valueOf(agent.get("executionStatus"));
             var type = switch (planningStatus) {
                 case "MODEL_BUDGET_EXHAUSTED" -> WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED;
                 case "TIME_BUDGET_EXHAUSTED" -> WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED;
+                case "INPUT_REQUIRED" -> WorkflowOutcome.Type.INPUT_REQUIRED;
                 default -> WorkflowOutcome.Type.FAILED;
             };
             return new WorkflowOutcome(type, reason, List.of(), List.of(), false);
         }
         if (Set.of("TIME_BUDGET_EXHAUSTED", "MODEL_BUDGET_EXHAUSTED").contains(status))
             return new WorkflowOutcome(WorkflowOutcome.Type.valueOf(status), reason, List.of(), List.of(), content);
-        if (Boolean.TRUE.equals(metadata.get("confirmationRequired")) || Boolean.TRUE.equals(agent.get("confirmationRequired")))
-            return new WorkflowOutcome(WorkflowOutcome.Type.CONFIRMATION_REQUIRED, "CONFIRMATION_REQUIRED", List.of(), List.of(), false);
         if ("NO_EXECUTABLE_PLAN".equalsIgnoreCase(reason))
             return new WorkflowOutcome(WorkflowOutcome.Type.NO_EXECUTABLE_PLAN, reason, List.of(), List.of(), false);
         if ("FAILED".equals(status))
@@ -144,7 +145,7 @@ public final class CapabilityWorkflowRuntime {
             return new WorkflowOutcome(WorkflowOutcome.Type.READY_TO_ANSWER, "RUNTIME_VERIFIED", List.of(), List.of(), true);
         if (Set.of("PARTIAL", "PARTIAL_SUCCESS").contains(status))
             return new WorkflowOutcome(WorkflowOutcome.Type.PARTIAL_RESULT, reason, List.of(), List.of(), content);
-        if (content && "MODEL_GATEWAY".equals(metadata.get("executionEngine"))
+        if (content && Set.of("MODEL_GATEWAY", "OPENCODE").contains(String.valueOf(metadata.get("executionEngine")))
             && metadata.get("taskRoute") instanceof TaskRouter.Route route && route.type() == TaskRouter.Type.CHAT
             && metadata.get("modelReceipt") instanceof Map<?, ?> receipt
             && receipt.get("requestCount") instanceof Number requests && requests.intValue() > 0) {

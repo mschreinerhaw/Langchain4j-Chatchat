@@ -30,6 +30,14 @@ public final class InteractionWorkflowCoordinator {
                                        GovernedExecution governed) {
         var execution = new InteractionExecution(request);
         var currentAttachments = TaskRouter.currentAttachments(request);
+        if (context.problemAnalysisPlan() == null && AgentToolPolicyResolver.hasMcpBinding(skill)) {
+            var route = new TaskRouter.Route(TaskRouter.Type.MCP_ANALYSIS, !currentAttachments.isEmpty(),
+                true, true, TaskRouter.reportRequested(request), "AGENT_MCP_BINDING_REQUIRES_INTERPRETATION", 0, 0);
+            TaskRouter.reportRoute(request, route);
+            var response = executeGoverned(execution, request, context, skill, governed);
+            preserveAttachmentHistory(response, currentAttachments);
+            return DirectAnswerWorkflow.record(request, response, route, java.util.Map.of());
+        }
         if (context.problemAnalysisPlan() == null && !TaskRouter.explicitTool(request)) {
             var reply = execution.call("ROUTE_TASK", () -> direct.route(request, context, skill));
             var route = reply.route();
@@ -73,7 +81,7 @@ public final class InteractionWorkflowCoordinator {
         var route = TaskRouter.selected(request, context);
         TaskRouter.reportRoute(request, route);
         var response = executeGoverned(execution, request, context, skill, governed);
-        if (response.getMetadata().containsKey("taskRoute")) return response;
+        if (response.getMetadata() != null && response.getMetadata().containsKey("taskRoute")) return response;
         return DirectAnswerWorkflow.record(request, response, route, java.util.Map.of());
     }
 
@@ -148,7 +156,8 @@ public final class InteractionWorkflowCoordinator {
 
     private void preserveAttachmentHistory(InteractionResponse response, java.util.List<String> current) {
         if (current.isEmpty()) return;
-        var metadata = new java.util.LinkedHashMap<String, Object>(response.getMetadata());
+        var metadata = new java.util.LinkedHashMap<String, Object>(
+            response.getMetadata() == null ? java.util.Map.of() : response.getMetadata());
         metadata.put("turnAttachmentIds", current);
         response.setMetadata(metadata);
     }

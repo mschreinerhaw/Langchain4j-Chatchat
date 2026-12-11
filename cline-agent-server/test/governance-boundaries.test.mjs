@@ -47,6 +47,16 @@ test('an explicit OpenCode grant cannot allocate a Cline Worker or reuse its sig
  assert.equal(permitsNativeBrokerRequest(openCode,'POST','/mcp'),false);
  assert.equal(permitsNativeBrokerRequest(openCode,'GET','/model/v1/chat/completions'),false);
  assert.equal(permitsNativeBrokerRequest(existing,'POST','/mcp'),true);
+ const sqlStudio={...openCode,openCodeStudio:'SQL',studioBudget:{modelCalls:-1,modelTokens:-1},
+  runtimeTools:['workspace_metadata','workspace_validate']};
+ assert.equal(verifyContract(signContract(sqlStudio,key),key).openCodeStudio,'SQL');
+ assert.equal(permitsNativeBrokerRequest(sqlStudio,'POST','/mcp'),true);
+ const pythonStudio={...sqlStudio,openCodeStudio:'PYTHON',runtimeTools:[]};
+ assert.equal(verifyContract(signContract(pythonStudio,key),key).openCodeStudio,'PYTHON');
+ assert.equal(permitsNativeBrokerRequest(pythonStudio,'POST','/mcp'),false);
+ for(const delta of [{openCodeStudio:'PYTHON'},{studioBudget:undefined},{runtimeTools:['web_search']},
+  {toolPermissions:['python_execute']},{engineType:'CLINE'}])
+  assert.throws(()=>verifyContract(signContract({...sqlStudio,...delta},key),key),{status:401});
 });
 test('enabled OpenCode allocation uses the distinct pinned image and readonly scoped mounts',()=>{
  const workerId='d39e34fe-c648-4828-a360-deafa48faf9f';

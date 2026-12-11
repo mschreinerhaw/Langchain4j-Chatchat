@@ -8,6 +8,7 @@ public final class CodingRuntimeContext {
     private CodingRuntimeContext() { }
     public static final String INTERPRETATION_PLANNING = "INTERPRETATION_PLANNING";
     public static final String NATIVE_TASK_KIND = "nativeTaskKind";
+    public static final String NATIVE_DIALOG_OUTPUT_LIMIT = "nativeDialogOutputLimit";
     public static final String NATIVE_USER_ATTACHMENTS = "nativeHasUserAttachments";
     public static final String NATIVE_FROZEN_REPLAY = "nativeFrozenReplay";
     public static final String NATIVE_BUSINESS_NODE = "nativeBusinessNode";
@@ -55,7 +56,11 @@ public final class CodingRuntimeContext {
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_USER_ATTACHMENTS, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "marketSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_DIALOG_OUTPUT_LIMIT, NATIVE_USER_ATTACHMENTS, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective")::contains), "Unknown Coding context field");
+        if (value.containsKey(NATIVE_DIALOG_OUTPUT_LIMIT))
+            CodingProtocol.require(value.get(NATIVE_DIALOG_OUTPUT_LIMIT) instanceof Integer limit && limit > 0 && limit <= 4096
+                && "GENERIC".equals(value.get(NATIVE_TASK_KIND)) && CodingEngineType.fromContext(value) == CodingEngineType.OPENCODE,
+                "Native text dialog requires a bounded OpenCode output");
         if (value.containsKey(NATIVE_USER_ATTACHMENTS))
             CodingProtocol.require(Boolean.TRUE.equals(value.get(NATIVE_USER_ATTACHMENTS))
                 && supportsUserAttachmentMarker(value),
@@ -76,7 +81,7 @@ public final class CodingRuntimeContext {
         if(value.containsKey(NATIVE_FROZEN_REPLAY))
             CodingProtocol.require("GENERIC".equals(value.get(NATIVE_TASK_KIND))
                 && value.get(NATIVE_FROZEN_REPLAY) instanceof String catalog && catalog.startsWith("input/")&&catalog.endsWith(".json")
-                && value.keySet().stream().noneMatch(Set.of("internetSearch","documentSearch","publishedTemplate","skills",
+                && value.keySet().stream().noneMatch(Set.of("internetSearch","documentSearch","marketSearch","publishedTemplate","skills",
                     NATIVE_EXECUTION_CATALOG,NATIVE_BUSINESS_NODE,NODE_ARTIFACT_CONTRACT,"analysisMetadataPath")::contains),
                 "Frozen replay accepts only frozen inputs and local Native tools");
         if (value.containsKey(PUBLISHED_ANALYSIS_PROGRAM)) {
@@ -107,7 +112,7 @@ public final class CodingRuntimeContext {
                 && value.get(NATIVE_BUSINESS_NODE) instanceof String node
                 && Set.of("CATALOG_SELECTION", "PARAMETER_BINDING").contains(node)
                 && !value.containsKey("publishedTemplate") && !value.containsKey("internetSearch")
-                && !value.containsKey("documentSearch"), "Invalid Native business node");
+                && !value.containsKey("documentSearch") && !value.containsKey("marketSearch"), "Invalid Native business node");
         }
         if (value.containsKey(NATIVE_EXECUTION_CATALOG)) {
             CodingProtocol.require(isInterpretationPlanning(value)
@@ -176,6 +181,14 @@ public final class CodingRuntimeContext {
                 &&"mcp_chatchat_mcp_server_document_search".equals(p.get("toolName"))
                 &&p.get("agentId") instanceof String agent&&!agent.isBlank()&&agent.length()<=256
                 &&p.get("explicitlyRequested") instanceof Boolean,"Invalid document capability");
+        }
+        if (value.containsKey("marketSearch")) {
+            CodingProtocol.require(!isInterpretationPlanning(value) && !value.containsKey(SOURCE_ONLY_WORKSPACE)
+                && value.get("marketSearch") instanceof Map<?, ?> profile
+                && profile.keySet().equals(Set.of("schemaVersion", "agentId", "explicitlyRequested"))
+                && "runtime_os.market_search.v1".equals(profile.get("schemaVersion"))
+                && profile.get("agentId") instanceof String agent && !agent.isBlank() && agent.length() <= 256
+                && profile.get("explicitlyRequested") instanceof Boolean, "Invalid financial data capability");
         }
         if(value.containsKey("internetAvailability")){
             CodingProtocol.require(value.get("internetAvailability") instanceof Map<?,?>,"Internet availability status required");

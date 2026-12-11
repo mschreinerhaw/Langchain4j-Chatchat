@@ -88,7 +88,10 @@ public class InteractionOrchestrationService {
     public InteractionResponse chat(InteractionRequest request) {
         InteractionRequestGuard.validate(request, contextProperties);
 
-        InteractionMode mode = InteractionMode.from(request.getMode());
+        InteractionMode configuredMode = InteractionMode.from(request.getMode());
+        InteractionMode mode = configuredMode == InteractionMode.ROLE_CHAT && skills != null
+            && AgentToolPolicyResolver.hasMcpBinding(skills.resolve(request.getSkillId()))
+                ? InteractionMode.AGENT_CHAT : configuredMode;
         InteractionModeHandler handler = handlers.get(mode);
         if (handler == null) {
             throw new IllegalArgumentException("No handler configured for mode: " + mode.code());
@@ -179,6 +182,9 @@ public class InteractionOrchestrationService {
             requestId, mode.code(), conversationId);
         return response;
     }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.chatchat.chat.skills.catalog.SkillCatalogService skills;
 
     private InteractionResponse handle(InteractionRequest request, InteractionContext context,
                                        InteractionModeHandler handler, String question) {

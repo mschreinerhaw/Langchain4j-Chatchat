@@ -52,8 +52,9 @@ export function validateCreate(body){
  exact(body,['workerId','resourceProfile','apiToken','brokerToken','editTool','modelLimits','modelRouteSha256']);
  if(!uuid.test(body.workerId)||body.resourceProfile!=='standard'||!['editor','apply_patch'].includes(body.editTool)||![body.apiToken,body.brokerToken].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)))throw reject('Invalid fixed Worker capability request');
  if(body.modelLimits!==undefined){
-  exact(body.modelLimits,['contextWindow','maxOutputTokens']);
-  if(!Object.values(body.modelLimits).every(x=>Number.isSafeInteger(x)&&x>0)||
+  exact(body.modelLimits,['contextWindow','maxOutputTokens','imageInput']);
+  if((body.modelLimits.imageInput!==undefined&&body.modelLimits.imageInput!==true)||
+     !Object.entries(body.modelLimits).filter(([key])=>key!=='imageInput').every(([,value])=>Number.isSafeInteger(value)&&value>0)||
      (body.modelLimits.contextWindow??Infinity)<=(body.modelLimits.maxOutputTokens??0))throw reject('Invalid Worker model limits');
  }
  if(body.modelRouteSha256!==undefined&&(typeof body.modelRouteSha256!=='string'||!(/^[a-f0-9]{64}$/).test(body.modelRouteSha256)))
@@ -81,7 +82,8 @@ export function buildSpec(c,body,cfg){
  spec.HostConfig.NanoCpus=cfg.resources.nanoCpus;spec.HostConfig.PidsLimit=cfg.resources.pidsLimit;
  const normalized={workerId:body.workerId,resourceProfile:body.resourceProfile,apiToken:body.apiToken,brokerToken:body.brokerToken,editTool:body.editTool,
   ...(body.modelRouteSha256?{modelRouteSha256:body.modelRouteSha256}:{}),
-  ...(body.modelLimits?{modelLimits:{contextWindow:body.modelLimits.contextWindow,maxOutputTokens:body.modelLimits.maxOutputTokens}}:{})};
+  ...(body.modelLimits?{modelLimits:{contextWindow:body.modelLimits.contextWindow,maxOutputTokens:body.modelLimits.maxOutputTokens,
+   ...(body.modelLimits.imageInput===true?{imageInput:true}:{})}}:{})};
  spec.Labels={...spec.Labels,'cline.executor':cfg.instanceId,'cline.owner':i.owner,'cline.contract':i.contractHash,'cline.ownership':ownership,'cline.request':createHash('sha256').update(JSON.stringify(normalized)).digest('hex')};
  return {spec,...i};
 }

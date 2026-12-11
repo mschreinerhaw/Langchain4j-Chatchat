@@ -28,10 +28,11 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 final class AnalysisAnswerFallback {
     static final String RECEIPT = "analysisFallback";
-    private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(12);
+    private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(45);
     private static final int MAX_OUTPUT_TOKENS = 768;
     private static final Set<WorkflowOutcome.Type> ELIGIBLE_OUTCOMES = Set.of(WorkflowOutcome.Type.FAILED,
-        WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED, WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED);
+        WorkflowOutcome.Type.TIME_BUDGET_EXHAUSTED, WorkflowOutcome.Type.MODEL_BUDGET_EXHAUSTED,
+        WorkflowOutcome.Type.NO_EXECUTABLE_PLAN);
     private static final Map<String, String> STAGES = Map.ofEntries(
         Map.entry("MODEL_GATEWAY_UNAVAILABLE", "ROUTING_MODEL"),
         Map.entry("NATIVE_UNAVAILABLE", "INTERPRETATION_PLAN"),
@@ -43,6 +44,8 @@ final class AnalysisAnswerFallback {
         Map.entry("INVALID_INTERPRETATION", "INTERPRETATION_PLAN"),
         Map.entry("INVALID_INTERPRETATION_OR_CATALOG", "INTERPRETATION_PLAN"),
         Map.entry("WORKFLOW_ASSEMBLY_REJECTED", "WORKFLOW_ASSEMBLY"),
+        Map.entry("NO_EXECUTABLE_PLAN", "INTERPRETATION_PLAN"),
+        Map.entry("NO_COMPATIBLE_COMPOSITE_PROVIDER", "WORKFLOW_ASSEMBLY"),
         Map.entry("PLANNING_EXECUTION_FAILED", "INTERPRETATION_PLAN"),
         Map.entry("DEADLINE_EXCEEDED", "INTERPRETATION_PLAN"),
         Map.entry("PARENT_DEADLINE_EXCEEDED", "INTERPRETATION_PLAN"),
@@ -54,6 +57,7 @@ final class AnalysisAnswerFallback {
         Map.entry("TEMPLATE_SELECTION_FAILED", "TEMPLATE_SELECTION"),
         Map.entry("TEMPLATE_PARAMETER_EXTRACTION_FAILED", "TEMPLATE_PARAMETERS"),
         Map.entry("BUSINESS_DATA_UNAVAILABLE", "DATA_ACQUISITION"),
+        Map.entry("NO_EVIDENCE", "DATA_ACQUISITION"),
         Map.entry("DATA_ACQUISITION_UNKNOWN_OR_FAILED", "DATA_ACQUISITION"),
         Map.entry("MCP_UNAVAILABLE", "DATA_ACQUISITION"),
         Map.entry("ADAPTER_UNAVAILABLE", "WORKER_STARTUP"),
@@ -96,6 +100,7 @@ final class AnalysisAnswerFallback {
             values.forEach((key, value) -> { if (key instanceof String name) agent.put(name, value); });
         }
         WorkflowOutcome outcome = metadata.get(WorkflowOutcome.METADATA_KEY) instanceof WorkflowOutcome value ? value : null;
+        if (Boolean.TRUE.equals(metadata.get("confirmationRequired"))) return unchanged(original, failure);
         String code = failure == null
             ? resultCode(original, outcome, agent) : exceptionCode(request, failure);
         if (code == null) return unchanged(original, failure);
@@ -107,7 +112,9 @@ final class AnalysisAnswerFallback {
 
         var receipt = new LinkedHashMap<String, Object>();
         receipt.put("originalStatus", outcome != null ? outcome.publicStatus() : "FAILED");
-        receipt.put("originalReason", code);
+        receipt.put("originalReason", outcome != null ? outcome.reason() :
+            Objects.toString(agent.get("stopReason"), code));
+        receipt.put("triggerCode", code);
         receipt.put("triggerStage", STAGES.get(code));
         receipt.put("startedAt", Instant.now().toString());
         receipt.put("originalModel", Objects.toString(agent.get("modelName"), Objects.toString(request.getModelName(), "")));
@@ -305,10 +312,13 @@ final class AnalysisAnswerFallback {
                 && (restricted(trace.getRuntimeMetadata().get("errorCode"))
                     || "DENY".equals(trace.getRuntimeMetadata().get("policyDecision"))))) return null;
         String code = normalizeCode(outcome == null ? agent.get("stopReason") : outcome.reason());
-        if ("EXECUTION_FAILED".equals(code) && Boolean.TRUE.equals(agent.get("planningAdmissionFailed"))) {
+        if (STAGES.containsKey(code)) return code;
+        // The planner has explicitly stopped. New planner reason codes still use the same recovery path.
+        if (Boolean.TRUE.equals(agent.get("planningAdmissionFailed"))
+                && (outcome == null || outcome.type() != WorkflowOutcome.Type.NO_EXECUTABLE_PLAN)) {
             return "PLANNING_EXECUTION_FAILED";
         }
-        return STAGES.containsKey(code) ? code : null;
+        return null;
     }
 
     private static String exceptionCode(InteractionRequest request, RuntimeException failure) {
@@ -344,7 +354,12 @@ final class AnalysisAnswerFallback {
         String detail = Objects.toString(value, "").toUpperCase(Locale.ROOT);
         return detail.contains("DENIED") || detail.contains("UNAUTHORIZED") || detail.contains("FORBIDDEN")
             || detail.contains("RECONCILIATION_REQUIRED") || detail.contains("CANCEL")
-            || detail.contains("EXECUTION_OUTCOME_UNKNOWN") || detail.contains("无权")
+            || detail.contains("EXECUTION_OUTCOME_UNKNOWN") || detail.contains("AUTHENTICATED_SCOPE_REQUIRED")
+            || detail.contains("NOT_AUTHORIZED") || detail.contains("AUTHORIZATION_REQUIRED")
+            || detail.contains("PERMISSION_REQUIRED") || detail.contains("REVIEW_REQUIRED")
+            || detail.contains("IDENTITY_UNAVAILABLE") || detail.contains("IDENTITY_EXPIRED")
+            || detail.contains("ENTITLEMENT_REQUIRED") || detail.contains("LICENSE_REQUIRED")
+            || detail.contains("AUTHORIZED_TEMPLATE_RELEASE_UNAVAILABLE") || detail.contains("无权")
             || detail.contains("未授权") || detail.contains("授权拒绝") || detail.contains("权限不足");
     }
 

@@ -86,6 +86,7 @@ class ClineContextAnswerServiceTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"FILE_NOT_FOUND","ACCESS_DENIED","OBJECT_READ_FAILED"})
     void filePreparationFailuresTerminateTheRunBeforeAnyCodingSubmission(String reason) {
+        when(coding.nativeExecutionEnabled()).thenReturn(true);
         var store=new com.chatchat.agents.runtime.store.InMemoryAgentRunStore();
         var service=new ClineContextAnswerService(coding,models,new ObjectMapper(),store);
         var assets=mock(com.chatchat.api.assets.UserAssetService.class);
@@ -99,7 +100,8 @@ class ClineContextAnswerServiceTest {
         assertThatThrownBy(()->service.answer(request,context,null,"")).hasMessageContaining(reason);
         assertThat(store.find("run").orElseThrow().status().name()).isEqualTo("FAILED");
         assertThat(store.observations("run")).anySatisfy(observation -> assertThat(observation.metadata()).containsEntry("stage","FILE_REFERENCES_PREPARING"));
-        verifyNoInteractions(coding);
+        verify(coding).nativeExecutionEnabled();
+        verifyNoMoreInteractions(coding);
     }
     final CodingAnalysisService coding = mock(CodingAnalysisService.class);
     final AgentChatModelResolver models = mock(AgentChatModelResolver.class);
@@ -116,6 +118,9 @@ class ClineContextAnswerServiceTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"false,false","false,true","true,false"})
     void attachedOriginalsUseTheParentRunCancellationAndAuthorizedEvidence(boolean sql,boolean visual) {
+        when(coding.nativeExecutionEnabled()).thenReturn(true);
+        var market = mock(LocalMarketWorkflow.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "localMarketWorkflow", market);
         var assets=mock(com.chatchat.api.assets.UserAssetService.class);
         var inputs=new com.chatchat.api.assets.AssetAnalysisInputs(assets);
         var beans=new org.springframework.beans.factory.support.DefaultListableBeanFactory();beans.registerSingleton("inputs",inputs);
@@ -125,6 +130,7 @@ class ClineContextAnswerServiceTest {
         when(assets.get(any(),eq(id))).thenReturn(new com.chatchat.api.assets.UserAssetService.File(id,"DOCUMENT","input.csv","text/csv",hash,bytes.length,"AVAILABLE","","","upload",1));
         when(assets.read(any(),eq(id))).thenReturn(bytes);
         var request=request();request.setToolInput(Map.of("__agentRunId","run","__userAssetIds",List.of(id),"reportMode",visual?"visual":"off"));
+        request.setQuery("Analyze stock prices in this attached file only");
         var planned = context;
         if (sql) {
             request.setQuery("SELECT SUM(amount) FROM input_csv");
@@ -146,7 +152,7 @@ class ClineContextAnswerServiceTest {
                 var schema=(Map<?,?>)task.get("outputSchema");
                 assertThat(((Map<?,?>)schema.get("properties")).containsKey("visualReport")).isTrue();
                 assertThat(((List<?>)schema.get("required")).contains("visualReport")).isFalse();
-                assertThat(task.get("instruction").toString()).contains("OMIT visualReport","ONLY if the actual request requires calculations");
+                assertThat(task.get("instruction").toString()).doesNotContain("OMIT visualReport");
             }
             assertThat(sources.get(ref).handle().readPage(0,1).rows().get(0)).containsEntry("sha256",hash);
             sources.put("result",new Dataset("result",Map.of(),List.of(Map.of("reportMarkdown","3.75","evidenceReferences",List.of(ref)))));
@@ -154,6 +160,7 @@ class ClineContextAnswerServiceTest {
         });
         assertThat(service.answer(request,planned,skill,"").getAnswer()).isEqualTo("3.75");
         verify(runs).complete(eq("run"),any());
+        verifyNoInteractions(market);
     }
 
     void result(String report, List<String> refs, int count) {

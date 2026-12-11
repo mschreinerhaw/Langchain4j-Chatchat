@@ -11,6 +11,15 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class McpAnalysisPayloadResultAnalysisAdapterTest {
+    @Test void preservesTypedImagesAlongsideGovernedRows() {
+        var image = Map.<String,Object>of("type", "image", "mimeType", "image/png", "data", "aW1hZ2U=");
+        var row = Map.<String,Object>of("id", 5);
+        var result = new McpAnalysisPayloadResultAnalysisAdapter().adapt(new AnalysisRequest("mcp",
+            Map.of("schemaVersion", McpAnalysisPayload.SCHEMA_VERSION, "status", "SUCCESS",
+                "resultKind", "RAW_RECORDS", "data", Map.of("records", List.of(row), "content", List.of(image))), 1000));
+        assertThat(result.datasets()).flatExtracting(dataset -> dataset.records())
+            .containsExactlyInAnyOrder(row, image);
+    }
     @Test void httpJsonTextKeepsLargeIntegersAndDecimalPrecision() {
         String body = "{\"records\":[{\"id\":9007199254740993,\"amount\":0.1234567890123456789}]}";
         var result = new McpAnalysisPayloadResultAnalysisAdapter().adapt(new AnalysisRequest("http",

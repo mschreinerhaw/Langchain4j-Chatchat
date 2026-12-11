@@ -29,6 +29,17 @@ describe('shared Python Coding task lifecycle',()=>{
     expect(apiRequest.mock.calls.map(call=>call[0])).not.toContain('/data-science/python/scripts');
     expect(JSON.parse(apiRequest.mock.calls[1][1].body).request.planId).toBe('accepted-plan');
   });
+  it('retains the live draft when the next status response sends only progress',async()=>{
+    const draft={revision:'a'.repeat(64),files:[{path:'main.py',content:'print(2)'}]};
+    apiRequest.mockResolvedValueOnce({enabled:true}).mockResolvedValueOnce({taskId:'bound-task'})
+      .mockResolvedValueOnce({status:'RUNNING',draft})
+      .mockResolvedValueOnce({status:'COMPLETED',output:{files:draft.files}});
+    const onProgress=vi.fn();
+    const result=await runPythonCoding(request,{...context,onProgress});
+    expect(apiRequest.mock.calls[3][0]).toBe('/data-science/python/assist/coding/bound-task?draftRevision='+draft.revision);
+    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({status:'COMPLETED',draft}));
+    expect(result.files).toEqual(draft.files);
+  });
   it('never falls back to a second unbudgeted generation after an accepted Coding failure',async()=>{
     apiRequest.mockResolvedValueOnce({enabled:true}).mockResolvedValueOnce({taskId:'bound-task'})
       .mockResolvedValueOnce({status:'FAILED',outcome:{summary:'Runtime failure'}});

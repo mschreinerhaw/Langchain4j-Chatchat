@@ -17,6 +17,20 @@ class DirectAnswerWorkflowTest {
         assertThat(new DirectAnswerWorkflow(coding).execute(request, context, skill)).isSameAs(response);
         verify(coding).answer(request, context, skill, "");
     }
+    @Test void publicSearchUsesNativeToolsWhenTheNativeAnswerPathIsEnabled() {
+        var coding = mock(CodingAnswerPort.class);
+        var request = InteractionRequest.builder().query("Find the central bank release").build();
+        var context = InteractionContext.builder().build();
+        var skill = mock(SkillDefinition.class);
+        var response = InteractionResponse.builder().answer("Native search results").build();
+        when(coding.nativeResourceToolsAvailable()).thenReturn(true);
+        when(coding.answer(eq(request), any(), eq(skill), eq(""))).thenReturn(response);
+
+        assertThat(new DirectAnswerWorkflow(coding).executePublicSearch(request, context, skill, "central bank release"))
+            .isSameAs(response);
+        verify(coding).answer(eq(request), argThat(planned -> planned.taskType()
+            == com.chatchat.common.runtime.capability.ProblemAnalysisPlan.TaskType.QA), eq(skill), eq(""));
+    }
     @Test void cancellationPreventsDelegation() {
         var coding = mock(CodingAnswerPort.class);
         var request = InteractionRequest.builder().toolInput(java.util.Map.of(

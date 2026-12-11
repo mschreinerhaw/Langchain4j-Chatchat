@@ -7,6 +7,7 @@ import {readFileSync,writeFileSync,mkdirSync,existsSync,readdirSync,realpathSync
 import {join,resolve} from 'node:path';
 import {randomUUID,createHash,timingSafeEqual} from 'node:crypto';
 import {Journal} from './journal.mjs';
+import {initializePythonStudio, studioSourceDraft, writeStudioProposal} from './python-studio.mjs';
 import {verifyWorkspaceAccess} from './workspace-access.mjs';
 import {initializeWorkspace} from './workspace-initialize.mjs';
 import {loadNative,startHostBridge} from './host-bridge.mjs';
@@ -127,6 +128,7 @@ async function startWorker(s){
  initializeWorkspace(s.workspace,{uid:config.coreUid,gid:config.coreGid});
  verifyWorkspaceAccess(s.workspace,{uid:config.coreUid,gid:config.coreGid});
  if(config.engineType==='OPENCODE'){
+  if(config.openCodeStudio==='PYTHON')s.studioBaseline=await initializePythonStudio(s.workspace,config.coreUid);
   s.openCode=await openCodeWorker(config,s);
   if(s.status!=='starting'){await s.openCode.close();return;}
   s.nativeSessionId=s.openCode.id;s.workerReady=true;status(s,'idle');
@@ -450,7 +452,7 @@ const server=http.createServer(async(req,res)=>{
    const version=b.deliveryVersion??s.delivery?.deliveryVersion??config.deliveryBinding.deliveryVersion;
    if(typeof version!=='string'||!version.match(/^[A-Za-z0-9_-]{1,96}$/))return send(res,400,{code:'INVALID_DELIVERY_VERSION'});
    if(!preview&&s.delivery&&version!==s.delivery.deliveryVersion)return send(res,409,{code:'SEAL_DELIVERY_VERSION_MISMATCH'});
-   let files=b.files;
+   let files=config.openCodeStudio ? [{path:'output/studio-proposal.json',type:'RESULT'}] : b.files;
    if(config.codingDeliveryTypes){
     try{files=await discoverCodingDelivery(s.workspace,config.codingDeliveryTypes,s.codingDeliveryBaseline,s.codingDeliveryInputDigests);}
     catch(error){
@@ -460,7 +462,7 @@ const server=http.createServer(async(req,res)=>{
      if(error.code)return send(res,503,{code:'CODING_DELIVERY_INVENTORY_UNAVAILABLE'});
      return send(res,409,{code:'CODING_DELIVERY_INVENTORY_FAILED',message:redact(error.message)});
     }
-   }else if(config.requireDeliverySelection===true){
+   }else if(!config.openCodeStudio&&config.requireDeliverySelection===true){
     const rules=deliveryRulesFor(config);
     try{files=rules?await discoverContractDelivery(s.workspace,rules,undefined,config.engineType==='OPENCODE'):await readDeliverySelection(s.workspace);}
     catch(error){emit(s,'delivery.selection.invalid',{deliveryVersion:version,message:error.message,selectionSha256:error.selectionSha256??null,source:'HOST_DELIVERY_PROTOCOL'});return send(res,422,{code:'DELIVERY_SELECTION_INVALID',message:redact(error.message),selectionSha256:error.selectionSha256??null});}
@@ -504,13 +506,22 @@ const server=http.createServer(async(req,res)=>{
    if(s.delivery){emit(s,'delivery.revision.started',{previousDeliveryVersion:s.delivery.deliveryVersion});s.delivery=null;}
    s.taskId=randomUUID();const response={taskId:s.taskId,status:'accepted'};Object.defineProperty(s.commands,key,{value:{hash:digest(b),response},enumerable:true});status(s,'running');emit(s,'task.accepted',{messageId:key});send(res,202,response);
    if(s.openCode){
-    const tool = config.toolPermissions.includes('python_execute')
-      ? '\nTo execute Python use the local runtime_python execute tool with a workspace-relative .py file.'
-        +(config.analysisMetadataPath?' Put analysis outputs under output/result and output/chart upon request.':'')
+    const deliveryHint = config.analysisMetadataPath
+      ? '\nPut requested analysis results under output/result and charts under output/chart.'
       : '';
+    let studioDraft=Promise.resolve();
+    const publishDraft=async()=>{
+     const files=await studioSourceDraft(s.workspace,s.studioBaseline,'.py');
+     const revision=digest(files);
+     if(s.status==='running'&&revision!==s.studioRevision){
+      s.studioRevision=revision;
+      emit(s,'studio.draft.updated',{revision,files});
+     }
+     return files;
+    };
     const toolNames=new Map();
     const textEvents=openCodeTextEvents((type,payload)=>emit(s,type,payload));
-    s.openCode.turn(key,b.text+tool,event=>{
+    s.openCode.turn(key,b.text+deliveryHint,event=>{
      if(s.status!=='running')return;
      textEvents(event);
      const {sessionID}=event.data;
@@ -535,11 +546,21 @@ const server=http.createServer(async(req,res)=>{
       const output=event.data.content?.filter(item=>item.type==='text').map(item=>item.text).join('\n');
       emit(s,event.type==='session.tool.success'?'tool.completed':'tool.failed',{toolName,toolCallId:event.data.id,nativeSessionId:sessionID,output:output?.slice(0,16384)});
       if(invocation.startedAt&&output?.length<=256*1024)recordOpenCodePython(s,invocation,output);
+      if(config.openCodeStudio==='PYTHON'&&event.type==='session.tool.success'&&['edit','write','patch'].includes(toolName))
+       studioDraft=studioDraft.then(publishDraft).catch(()=>{});
       toolNames.delete(callKey);
      }
      if(event.type==='session.skill.activated')
       emit(s,'skills.loaded',{name:event.data.name});
-    }).then(text=>{
+    }).then(async text=>{
+     if(s.status!=='running')return;
+     if(config.openCodeStudio){
+      await studioDraft;
+      const python=config.openCodeStudio==='PYTHON';
+      const files=python?await publishDraft():await studioSourceDraft(s.workspace,new Map(),'.sql');
+      if(s.status!=='running')return;
+      await writeStudioProposal(s.workspace,files,text,python?'python':'sql');
+     }
      if(s.status!=='running')return;
      status(s,'turn_completed');emit(s,'turn.completed',{reason:'completed',text,deliveryValidated:false});
     }).catch(error=>failure(s,error));

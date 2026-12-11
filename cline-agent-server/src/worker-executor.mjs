@@ -50,6 +50,9 @@ async function prepare(c,b,resolvedImage){
  for(const name of ['workspace','state','bridge'])mkdirSync(join(root,name),{mode:0o700});
  const template=cfg.tenants[c.tenantId].workspaces[c.workspaceRef];tree(template);cpSync(template,join(root,'workspace'),{recursive:true,dereference:false});
  if(runtime.python&&!existsSync(join(root,'workspace/input')))mkdirSync(join(root,'workspace/input'),{mode:0o700});
+ if(c.openCodeStudio){
+  for(const directory of ['output',c.openCodeStudio==='SQL'?'work/studio':'work'])mkdirSync(join(root,'workspace',directory),{recursive:true,mode:0o700});
+ }
  const rules=deliveryRulesFor(c);
  for(const {directory} of rules??[])
   mkdirSync(join(root,'workspace',directory),{recursive:true,mode:0o700});
@@ -90,10 +93,12 @@ async function prepare(c,b,resolvedImage){
  privateConfig.runtimeImage=resolvedImage;
  if(c.engineType==='OPENCODE'){
   privateConfig.engineType='OPENCODE';
+  if(c.openCodeStudio)privateConfig.openCodeStudio=c.openCodeStudio;
   privateConfig.openCodeAgent=isNativeAnalysis(c)?'runtime-analysis'
    :isInterpretationPlanning(c)||c.nodeArtifactContract?'runtime-planning'
     :c.openCodeAttachments?'runtime-attachments':'runtime-coding';
   delete privateConfig.mcpServers;
+  if (c.runtimeTools?.length) privateConfig.runtimeTools = c.runtimeTools;
  }
  if(runtime.python){privateConfig.coreUid=runtime.uid;privateConfig.coreGid=runtime.uid;privateConfig.observeCommands=true;}
  const p=join(root,'config.json'),mode=runtime.python?0o400:0o440;writeFileSync(p,JSON.stringify(privateConfig),{mode});chmodSync(p,mode);chownSync(p,0,runtime.python?0:runtime.uid);assertAnchors(cfg.workersRoot,b.workerId);

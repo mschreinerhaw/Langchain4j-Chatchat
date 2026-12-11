@@ -1,7 +1,7 @@
 import {resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} from './runtime-model.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
-import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,nativeReportSkillContext,
+import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,
  nativeCodingSkillIndex,nativeCodingSkillContext} from './native-capability-files.mjs';
 import http from 'node:http';
 import {Readable} from 'node:stream';
@@ -9,7 +9,7 @@ import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash,randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
-import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,validatesOpenCodeArtifact,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest} from './task-contract.mjs';
+import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,validatesOpenCodeArtifact,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest,openCodeResourceTools} from './task-contract.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
 import {Journal} from './journal.mjs';
@@ -477,16 +477,19 @@ async function broker(r,path){
    }
    if(await proxyFrontend(req,res,cfg.frontendHub,r,{save}))return;
    if(req.url==='/mcp'){
-    if(!tenant.mcp)throw error('MCP not granted',403);
+    if(!tenant.mcp||(r.contract.engineType==='OPENCODE'&&tenant.mcp.authMode!=='native-runtime'))
+     throw error('MCP not granted',403);
     if(req.method!=='POST')return send(res,405,{code:'STATELESS_MCP_POST_ONLY'});
     requestBody=await body(req);
     if(requestBody.method==='tools/call'){
      const name=requestBody.params?.name;
      const studioTool=r.contract.studioBudget&&tenant.mcp.authMode==='native-runtime'&&['workspace_metadata','workspace_validate'].includes(name);
      const templateTool=publishedTemplatePermission(r.contract,tenant,name);
-    if((!studioTool&&!templateTool&&!tenant.mcp.tools.includes(name))||(tenant.mcp.authMode==='native-runtime'?!r.contract.runtimeTools?.includes(name):!r.contract.dataPermissions.includes(requestBody.params?.arguments?.datasetId)))throw error('Dataset or tool not granted',403);
+     const openCodeResource=r.contract.engineType==='OPENCODE'&&tenant.mcp.authMode==='native-runtime'
+      &&openCodeResourceTools.includes(name);
+     if((!studioTool&&!templateTool&&!openCodeResource&&!tenant.mcp.tools.includes(name))||(tenant.mcp.authMode==='native-runtime'?!r.contract.runtimeTools?.includes(name):!r.contract.dataPermissions.includes(requestBody.params?.arguments?.datasetId)))throw error('Dataset or tool not granted',403);
      event(r,'mcp.authorized',{tool:name,datasetId:requestBody.params?.arguments?.datasetId});
-     if(cfg.operations&&!studioTool&&!templateTool){
+     if(cfg.operations&&!studioTool&&!templateTool&&!openCodeResource){
       const context=requestBody.params?._meta?.runtimeNative;
       if(!r.nativeSessionId||!context||context.epoch!==r.nativeEpoch)throw error('Native operation context required',409);
       const session='/v1/sessions/'+r.nativeSessionId;
@@ -629,6 +632,8 @@ async function broker(r,path){
     if(req.url==='/mcp'&&tenant.mcp.authMode==='native-runtime'){
      const chunks=[];let size=0;for await(const chunk of upstream.body??[]){size+=chunk.length;if(size>2*1024*1024){controller.abort();throw Error('Runtime MCP response byte budget exceeded');}chunks.push(chunk);}const bytes=Buffer.concat(chunks);if(!bytes.length){res.writeHead(upstream.status);return res.end();}if(!live(r))throw error('Task lease inactive',403);
      const value=runtimeMcpReply(bytes,upstream.status);
+     if(requestBody.method==='tools/list'&&r.contract.engineType==='OPENCODE'&&Array.isArray(value.result?.tools))
+      value.result.tools=value.result.tools.filter(tool=>r.contract.runtimeTools?.includes(tool?.name));
      if(requestBody.method==='tools/call'&&requestBody.params.name==='web_download'&&upstream.ok&&value.result&&!value.result.isError){
       const result=JSON.parse(value.result.content[0].text);value.result.content[0].text=JSON.stringify(await stageNativeDownload(join(cfg.workerRoot,r.workerId,'workspace'),result,{uid:workerRuntime(cfg).uid}));event(r,'internet.download.completed',JSON.parse(value.result.content[0].text));
      }
@@ -682,7 +687,8 @@ async function allocate(r){
   const profile=r.modelConnection??cfg.modelProfiles[r.contract.modelProfile]??{};
   if(r.contract.analysisMetadataPath||r.contract.engineType==='OPENCODE')r.modelRouteSha256=observationModelRoute(profile);
   const modelLimits={...(profile.contextWindow?{contextWindow:profile.contextWindow}:{}),
-   ...(profile.maxTokens>0?{maxOutputTokens:profile.maxTokens}:{})};
+   ...(profile.maxTokens>0?{maxOutputTokens:profile.maxTokens}:{}),
+   ...(profile.imageInput===true?{imageInput:true}:{})};
   const modelOptions=Object.keys(modelLimits).length?{modelLimits}:{};
   stage='worker_allocation';
   if(executor){
@@ -1098,11 +1104,8 @@ const server=http.createServer(async(req,res)=>{
      save(r);
     }
    }
-   if(typeof value.text==='string'&&r.contract.engineType==='OPENCODE'&&r.contract.nativeTaskKind==='DATA_ANALYSIS'
-      &&r.analysisTurn?.executionStage==='PRIMARY_ANALYSIS')
-    value.text+=nativeReportSkillContext(r.nativeSkillIndex,r.contract.chartOutputMode);
-   // Analysis discovers its staged project Skills through the native loader.
-   if(typeof value.text==='string'&&!isNativeAnalysis(r.contract)){
+      // Analysis discovers its staged project Skills through the native loader.
+   if(typeof value.text==='string'&&r.contract.engineType!=='OPENCODE'&&!isNativeAnalysis(r.contract)){
     if(!isNativeCoding(r.contract))value.text+=nativeSkillDiscoveryContext(r.nativeSkillIndex);
     else if(!r.contract.resumeCodingSession&&!r.contract.continueCodingSession&&r.contract.toolPermissions.includes('skills')&&!value.continuation&&!value.interactionId
       &&value.text.trim()&&r.codingSkillIndex?.length){

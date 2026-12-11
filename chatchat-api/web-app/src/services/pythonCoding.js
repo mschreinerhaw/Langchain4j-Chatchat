@@ -21,9 +21,12 @@ export async function runPythonCoding(request,context) {
 }
 async function waitForCoding(started,request,context) {
   const deadline=Date.now()+11*60*1000;
+  let draft;
   while(Date.now()<deadline) {
-    const state=await apiRequest(`${base}/${encodeURIComponent(started.taskId)}`);
-    context.onProgress?.(state);
+    const query=draft?.revision?`?draftRevision=${encodeURIComponent(draft.revision)}`:'';
+    const state=await apiRequest(`${base}/${encodeURIComponent(started.taskId)}${query}`);
+    draft=state.draft??draft;
+    context.onProgress?.(draft?{...state,draft}:state);
     if(state.status==='COMPLETED') {
       const files=state.output?.files;
       if(!files?.length)throw new Error('Coding task completed without reviewed source files');

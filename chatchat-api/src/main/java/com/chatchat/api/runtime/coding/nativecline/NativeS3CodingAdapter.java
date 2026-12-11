@@ -108,7 +108,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 && (!openCodeEnabled || !settings.dynamicModels))
             throw new org.springframework.web.server.ResponseStatusException(
                 org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
-                "The selected Coding Agent engine is unavailable on the isolated Native Worker");
+                "ADAPTER_UNAVAILABLE: The selected Coding Agent engine is unavailable on the isolated Native Worker",
+                new CodingContractException(CodingErrorCode.ADAPTER_UNAVAILABLE,
+                    "The selected Coding Agent engine is unavailable on the isolated Native Worker"));
         quota.bind(c.scope());
         if(dispatch!=null){dispatch.start(c);return tasks.submit(c);}
         settings.client.requireNativeIdentity();
@@ -741,10 +743,13 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         grant.put("modelProfile",settings.profile(frozen.get("selectedModel").toString()));if(settings.dynamicModels)grant.put("runtimeModel",settings.descriptor(frozen.get("selectedModel").toString()));grant.put("budgetPolicy",Map.of("status","DEFERRED_STAGE_2_REVIEW"));
         if(NativeSiloTaskService.studio(c)){
             var used=outcome(r).usage().consumed();
+            if (openCode) grant.put("openCodeStudio", "python".equals(((Map<?,?>)frozen.get("studio")).get("dialect"))
+                ? "PYTHON" : "SQL");
             grant.put("studioBudget",Map.of("modelCalls",remaining(c.budget().maxModelCalls(),used.modelCalls()),
                 "modelTokens",remaining(c.budget().maxModelTokens(),used.modelTokens())));
         }
-        grant.put("toolPermissions",c.authorization().allowedTools());grant.put("dataPermissions",List.of());grant.put("networkPolicy","broker-only");grant.put("expiresAt",c.budget().deadlineAt().toEpochMilli());grant.put("runtimeProfile","native-python-silo-v1");
+        grant.put("toolPermissions",openCode ? c.authorization().allowedTools().stream()
+            .filter(tool -> !NativeSiloTaskService.openCodeRuntimeTool(tool) && !NativeSiloTaskService.STUDIO_TOOLS.contains(tool)).toList() : c.authorization().allowedTools());grant.put("dataPermissions",List.of());grant.put("networkPolicy","broker-only");grant.put("expiresAt",c.budget().deadlineAt().toEpochMilli());grant.put("runtimeProfile","native-python-silo-v1");
         if(!c.budget().hasDeadline())grant.put("userManagedDeadline",true);
         grant.put("deliveryBinding",Map.of("tenantId",c.scope().tenantId(),"taskId",c.taskId(),"runId",c.scope().runId(),"inputSnapshotVersion",ws.snapshotVersion()));
         String analysisDelivery="";
@@ -813,7 +818,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 grant.put("analysisDelivery",analysisDelivery);
             }
         }
-        grant.put("runtimeTools",c.authorization().allowedTools().stream().filter(t->Set.of("agent_skill_read","workspace_metadata","workspace_validate","execute_published_template").contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS.contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.NATIVE_TOOLS.contains(t)).toList());
+        grant.put("runtimeTools",c.authorization().allowedTools().stream().filter(t->openCode ? NativeSiloTaskService.openCodeRuntimeTool(t) || NativeSiloTaskService.studio(c) && NativeSiloTaskService.STUDIO_TOOLS.contains(t)
+            : Set.of("agent_skill_read","workspace_metadata","workspace_validate","execute_published_template").contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS.contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.NATIVE_TOOLS.contains(t)).toList());
         grant.put("s3",Map.of("origin",policy.get("origin"),"inputPrefix",policy.get("inputPrefix"),"outputPrefix",policy.get("outputPrefix"),"inputManifestSha256",client(r).inputManifestHash(files)));
         String node=openCode&&priorStage!=null?priorStage.path("nodeId").asText("default"):nodeFor(c);
         ObjectNode binding=json.valueToTree(Map.of("sessionId",session,"grant",client(r).signGrant(grant,settings.issuerKey),"transportEpoch",ws.epoch(),"nodeId",node,"executionEpoch",UUID.randomUUID().toString(),"workflowId",r.control==null?"":r.control.workflowId(),"fencingToken",r.lease.fencingToken(),"analysisDelivery",analysisDelivery,"analysisModelBudget",analysisModelBudget));
@@ -969,6 +975,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     + "On NODE_STRUCTURE_INVALID, repair only the reported fields and submit again. Keep the host delivery manifest intact.";
             return r.c.objective().instruction()+submission+draftRecoveryInstruction(r);
         }
+        if (NativeSiloTaskService.studio(r.c)
+                && CodingEngineType.fromContext(r.c.runtimeContext()) == CodingEngineType.OPENCODE)
+            return r.c.objective().instruction()+"\nKeep input/ read-only. End the native turn when the draft is ready.";
         if(NativeSiloTaskService.studio(r.c))return r.c.objective().instruction()
             +"\nKeep input/ read-only. Create delivery_manifest.json with schemaVersion coding_node_delivery_selection.v1 "
             +"and artifacts [{path:\"output/studio-proposal.json\",type:\"RESULT\"}]. Runtime validates proposed files before review. "
@@ -1073,7 +1082,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var b=state(r,BINDING);long after=cursor(r,channel);for(int page=0;page<maxPages;page++){
             if(yieldOnStop&&stopRequested(r))return false;
             maintainLease(r);
-            int limit=maxPages==1?32:128;
+            int limit="core".equals(channel)&&NativeSiloTaskService.studio(r.c)?16:maxPages==1?32:128;
             String grant=b.path("grant").asText(),session=b.path("sessionId").asText();
             var response=channel.equals("core")?client(r).observations(grant,session,after,limit):client(r).receipts(grant,session,after,limit);
             var events=response.path("events");if(events.isEmpty())return true;
@@ -1129,7 +1138,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         return type.startsWith("tool.") || Set.of("command.started","command.completed",
             "analysis.starter.initialized","analysis.framework.finished","native.node.validation",
             "delivery.previewed","delivery.sealed","delivery.evidence_binding.checked","s3.delivery.uploaded",
-            "turn.completed","core.ready","context.configured","evidence.checked","agent.child.session").contains(type);
+            "turn.completed","core.ready","context.configured","evidence.checked","agent.child.session","studio.draft.updated").contains(type);
     }
     private static boolean pythonCommand(JsonNode payload) {
         var command = payload.path("command");
@@ -1150,6 +1159,24 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var projected=new LinkedHashMap<String,Object>();projected.put("nativeEventType",type);projected.put("sessionId",state(r,BINDING).path("sessionId").asText());projected.put("detailAssetId",rawAsset);var execution=state(r,BINDING);for(String field:List.of("nodeId","workerId","executionEpoch","workflowId","fencingToken"))if(execution.has(field))projected.put(field,json.convertValue(execution.get(field),Object.class));
         if(r.c.scope().attributes().get("traceId") instanceof String traceId)projected.put("traceId",traceId);
         String normalized="OBSERVATION",summary=type;
+        if ("core".equals(channel) && "studio.draft.updated".equals(type) && NativeSiloTaskService.studio(r.c)
+                && CodingEngineType.fromContext(r.c.runtimeContext()) == CodingEngineType.OPENCODE) {
+            var ack = state(r, "native-s3:message-ack");
+            if (ack != null && ack.hasNonNull("taskId") && ack.path("taskId").equals(event.path("taskId"))
+                    && execution.path("receiptSessionId").equals(event.path("sessionId"))
+                    && execution.path("receiptEpoch").equals(event.path("epoch"))
+                    && p.path("files").isArray() && p.path("files").size() <= 32
+                    && p.path("revision").asText().matches("[0-9a-f]{64}")) {
+                var latest = state(r, STUDIO_DRAFT);
+                if (!stopRequested(r) && (latest == null || event.path("eventId").asLong() > latest.path("eventId").asLong()))
+                    save(r, STUDIO_DRAFT, Map.of("assetId",rawAsset,"eventId",event.path("eventId").asLong(),
+                        "revision",p.path("revision").asText()));
+                projected.put("revision",p.path("revision").asText());
+                projected.put("changedFiles",p.path("files").size());
+                normalized = "FILE_CHANGED";
+                summary = "Python Studio draft updated";
+            }
+        }
         if("core".equals(channel)){
             var view=com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.observation(event);
             if(!view.isEmpty())projected.put("workbench",view);
@@ -1213,7 +1240,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 projected.put("resultBytes",evidence.bytes(p.get("output")).length);
             }
             // These metadata callbacks reserve their calls in the same Runtime journal before dispatch.
-            if(NativeSiloTaskService.studio(r.c)&&tool.matches("(?:runtime__|tenant_data__)?workspace_(?:metadata|validate)"))
+            if(NativeSiloTaskService.studio(r.c)&&tool.matches("(?:runtime_resources_|runtime__|tenant_data__)?workspace_(?:metadata|validate)"))
                 operation=null;
             normalized=type.equals("tool.failed")?"ERROR_OCCURRED":type.equals("tool.started")?"TOOL_STARTED":Set.of("editor","apply_patch").contains(tool)?"FILE_CHANGED":"TOOL_COMPLETED";summary=tool;
         }else if(pythonCommand){
@@ -1688,6 +1715,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             return "INVALID_JSON - correct the JSON syntax and keep a single document";
         }catch(IllegalArgumentException mismatch){
             return mismatch.getMessage();
+        }
+    }
+    static final String STUDIO_DRAFT="native-s3:studio-draft";
+
+    Map<String,Object> readStudioDraft(KernelDataScope scope,String task,String assetId) {
+        try {
+            var payload = json.readTree(evidence.assets.readTask(scope,task,assetId)).path("payload");
+            return Map.of("revision",payload.path("revision").asText(),"files",payload.path("files"));
+        } catch (java.io.IOException invalid) {
+            throw new IllegalStateException("Invalid archived Studio draft",invalid);
         }
     }
     private static final String STUDIO_PROPOSAL="output/studio-proposal.json";

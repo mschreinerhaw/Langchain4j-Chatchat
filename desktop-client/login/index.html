@@ -23,6 +23,11 @@
           <datalist id="recent"></datalist>
           <button type="button" id="connect" class="secondary">测试连接</button>
         </div>
+        <details>
+          <summary>企业自签证书</summary>
+          <label for="fingerprint">CA SHA-256 指纹</label>
+          <input id="fingerprint" autocomplete="off" spellcheck="false" maxlength="100" placeholder="首次连接时填写管理员提供的指纹">
+        </details>
         <label for="provider">认证来源</label>
         <select id="provider" required disabled><option value="">请先测试连接</option></select>
         <label for="username">用户名</label>

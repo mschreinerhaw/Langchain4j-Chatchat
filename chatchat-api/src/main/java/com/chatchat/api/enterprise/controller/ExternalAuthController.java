@@ -38,6 +38,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.StringJoiner;
 import java.util.function.Supplier;
 
@@ -60,6 +61,16 @@ public class ExternalAuthController {
     public ApiResponse<?> options(HttpServletResponse response) {
         noStore(response);
         return ApiResponse.success(login.loginOptions());
+    }
+
+    @GetMapping("/auth/desktop/options")
+    public ApiResponse<?> desktopOptions(HttpServletResponse response) {
+        noStore(response);
+        var sources = desktopEnabled ? login.loginOptions().providers().stream()
+            .filter(provider -> !"OIDC".equals(provider.protocol()))
+            .map(provider -> Map.of("code", provider.code(), "name", provider.name())).toList()
+            : List.of();
+        return ApiResponse.success(Map.of("enabled", desktopEnabled, "providers", sources));
     }
 
     @PostMapping("/auth/desktop/challenge")

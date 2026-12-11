@@ -6,6 +6,18 @@ const { test } = require('node:test');
 const { openStorage } = require('../storage.cjs');
 const { serverOrigin, createTransport } = require('../transport.cjs');
 
+test('online connection reports the desktop authentication policy without using a credential', async () => {
+  const transport = createTransport(async (url, options) => {
+    assert.equal(url, 'https://stage.example/api/v1/enterprise/auth/desktop/options');
+    assert.equal(options.method, 'GET');
+    assert.equal(options.body, undefined);
+    return Response.json({ code: 200, data: { enabled: false, providers: [] } });
+  });
+  assert.deepEqual(await transport.options('https://stage.example'), {
+    origin: 'https://stage.example', enabled: false, providers: []
+  });
+});
+
 test('connection profiles require a canonical HTTPS origin', () => {
   assert.equal(serverOrigin(' https://ai.example:8443/ '), 'https://ai.example:8443');
   for (const input of ['http://ai.example', 'file:///client.db', 'https://user:key@ai.example', 'https://ai.example/path',

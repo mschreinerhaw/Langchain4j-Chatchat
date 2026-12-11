@@ -24,6 +24,7 @@ function selectProfile() {
   provider.replaceChildren(new Option('请先测试连接', ''));
   provider.disabled = true;
   key.value = '';
+  field('fingerprint').value = '';
   invalidateChallenge();
 }
 
@@ -41,6 +42,8 @@ function identity() {
 
 field('connect').onclick = event => run(event.currentTarget, async () => {
   const input = server.value.trim();
+  const fingerprint = field('fingerprint').value.trim();
+  if (fingerprint) await desktop.trust(input, fingerprint);
   const connection = await desktop.options(input);
   if (input !== server.value.trim()) return;
   verifiedOrigin = connection.origin;
@@ -49,7 +52,9 @@ field('connect').onclick = event => run(event.currentTarget, async () => {
   provider.disabled = connection.providers.length === 0;
   const known = profiles.find(item => item.origin === connection.origin);
   if (known && connection.providers.some(item => item.code === known.provider)) provider.value = known.provider;
-  message(provider.disabled ? '服务可达。当前环境没有已启用的桌面认证来源。' : '已连接服务，请获取验证码。', true);
+  const status = !connection.enabled ? '服务已连接。此环境尚未启用桌面登录。'
+    : provider.disabled ? '服务已连接。请联系管理员配置桌面认证来源。' : '已连接服务，请获取验证码。';
+  message(status, true);
 });
 field('refresh').onclick = event => run(event.currentTarget, async () => {
   if (!verifiedOrigin || server.value.trim() !== verifiedOrigin || !username.value.trim() || !provider.value) {

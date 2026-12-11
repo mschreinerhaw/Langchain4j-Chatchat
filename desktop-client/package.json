@@ -1,6 +1,6 @@
 {
   "name": "guodu-workspace",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Guodu Zhice Windows business workspace",
   "private": true,
   "main": "main.cjs",
@@ -17,10 +17,33 @@
   "build": {
     "appId": "com.guodu.zhice.workspace",
     "productName": "国都智策",
-    "directories": {"output": "release"},
-    "files": ["*.cjs", "login/**/*", "workspace/**/*", "!build-web.cjs"],
-    "win": {"target": "nsis", "icon": "login/app.ico", "signExecutable": false},
-    "nsis": {"oneClick": false, "perMachine": false, "createDesktopShortcut": true},
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "*.cjs",
+      "login/**/*",
+      "workspace/**/*",
+      "!build-web.cjs"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "login/app.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "menuCategory": "国都智策",
+      "include": "installer.nsh",
+      "uninstallerIcon": "login/app.ico",
+      "uninstallDisplayName": "国都智策 · Windows 客户端"
+    },
     "artifactName": "GuoduZhice-${version}-${arch}-setup.${ext}"
+  },
+  "dependencies": {
+    "undici": "8.14.1"
   }
 }

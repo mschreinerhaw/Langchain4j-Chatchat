@@ -38,8 +38,8 @@ function createTransport(fetchRemote, expire) {
   return {
     async options(value) {
       const origin = serverOrigin(value);
-      const result = await json(origin, 'options');
-      return { origin, providers: (result.providers ?? []).filter(provider => provider.protocol !== 'OIDC')
+      const result = await json(origin, 'desktop/options');
+      return { origin, enabled: result.enabled === true, providers: (result.providers ?? [])
         .map(({ code, name }) => ({ code, name })) };
     },
     challenge(value, { providerCode, username }) {

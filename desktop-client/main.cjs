@@ -5,6 +5,7 @@ const { extname, isAbsolute, join, relative, resolve } = require('node:path');
 const { getCACertificates, setDefaultCACertificates } = require('node:tls');
 const { openStorage } = require('./storage.cjs');
 const { createTransport, serverOrigin, DESKTOP_HOST } = require('./transport.cjs');
+const { readCa, serverFetch } = require('./server-trust.cjs');
 
 const ORIGIN = `guodu://${DESKTOP_HOST}`;
 const LOGIN = ORIGIN + '/login/index.html';
@@ -50,7 +51,7 @@ app.whenReady().then(() => {
     lastDownload = undefined;
     signIn();
   };
-  const transport = createTransport(fetch, () => { void clearSessionView(); });
+  const transport = createTransport(serverFetch(storage), () => { void clearSessionView(); });
   desktop.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   desktop.setPermissionCheckHandler(() => false);
   desktop.webRequest.onBeforeRequest((details, callback) => {
@@ -74,6 +75,10 @@ app.whenReady().then(() => {
   });
   for (const [name, handler] of Object.entries({
     profiles: () => storage.profiles(),
+    trust: async (_event, address, fingerprint) => {
+      const origin = serverOrigin(address);
+      storage.setCa(origin, await readCa(origin, fingerprint));
+    },
     options: (_event, address) => transport.options(address),
     challenge: (_event, address, identity) => transport.challenge(address, identity),
     login: async (_event, address, credentials, remember) => {

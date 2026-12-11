@@ -1,7 +1,9 @@
 {
   "name": "guodu-workspace",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Guodu Zhice Windows business workspace",
+  "homepage": "https://www.apexsoft.com.cn",
+  "copyright": "Copyright (c)2026 ApexSoft.All Rights Reserved.",
   "private": true,
   "main": "main.cjs",
   "scripts": {
@@ -17,6 +19,7 @@
   "build": {
     "appId": "com.guodu.zhice.workspace",
     "productName": "国都智策",
+    "copyright": "Copyright (c)2026 ApexSoft.All Rights Reserved.",
     "directories": {
       "output": "release"
     },

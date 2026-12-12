@@ -11,6 +11,34 @@ import { renderArtifactHtml, renderArtifactMarkdownHtml } from "../ui-artifact/r
 const markdown = new MarkdownIt({ breaks: true });
 const methods = ChatMessageList.methods;
 
+it('reopens authorized archived outputs for a failed native turn with a final summary', async () => {
+  const taskId = 'native-' + 'a'.repeat(64);
+  const runId = 'checked-run';
+  const artifact = {id:'b'.repeat(64), kind:'ARTIFACT', state:'AVAILABLE', taskId, runId,
+    fileName:'report.md', contentType:'text/markdown'};
+  const message = {id:'failed-run', role:'assistant', status:'failed', executionTerminal:true,
+    content:'The run stopped.', steps:[{openCodeActivity:{taskId, runId, stage:'ANALYZE'}}]};
+  const fetch = vi.fn(async () => ({
+    ok:true, headers:new Headers(), json:async () => ({code:200,data:{terminal:true,files:[],
+      archivedFiles:[artifact,{...artifact,id:'c'.repeat(64),runId:'foreign-run',fileName:'foreign.md'}]}})
+  }));
+  vi.stubGlobal('fetch',fetch);
+  const host=document.createElement('div');
+  const app=createApp(ChatMessageListVue,{messages:[message]});
+  try {
+    const component=app.mount(host);
+    await component.refreshLiveResults();
+    await nextTick();
+    expect(host.querySelector('.chat-archived-results').textContent).toContain('report.md');
+    expect(host.querySelector('.chat-archived-results').textContent).not.toContain('foreign.md');
+    expect(host.querySelector('.chat-live-results')).toBeNull();
+    expect(fetch.mock.calls.some(([path])=>path.endsWith(`/runs/${runId}/${taskId}/live-results`))).toBe(true);
+  } finally {
+    app.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('displays stdout before report files, updates the same file, and removes previews when the answer arrives', async () => {
   const task = 'temporal-native-' + 'a'.repeat(64);
   const message = reactive({id:'live-result', role:'assistant', status:'running', streaming:true, steps:[{

@@ -220,6 +220,8 @@ export default {
       liveResultsTimer: null,
       liveResultsRequest: null,
       liveResults: new Map(),
+      archivedResultPreview: null,
+      archivedResultError: null,
       stageReplayOffsets: new Map(),
       stageReplayTimer: null,
       stageQuestionDrafts: new Map(),
@@ -348,6 +350,7 @@ export default {
   beforeUnmount() {
     window.clearInterval(this.liveResultsTimer);
     this.liveResultsRequest?.abort();
+    this.clearArchivedResultPreview();
     if (this.copiedResetTimer) {
       window.clearTimeout(this.copiedResetTimer);
     }
@@ -359,8 +362,16 @@ export default {
     if (this.stageReplayTimer !== null) clearTimeout(this.stageReplayTimer);
   },
   methods: {
-    liveResultsTarget(message) {
-      if (message.role !== 'assistant' || message.executionTerminal || !this.isExecutionRunning(message)) return null;
+    liveResultsTarget(message, includeArchived = false) {
+      if (message.role !== 'assistant') return null;
+      if (message.executionTerminal || !this.isExecutionRunning(message)) {
+        const status = String(message.status || '').toLowerCase();
+        const recoverable = ['failed', 'error', 'partial', 'partial_success', 'cancelled', 'canceled', 'stopped',
+          'killed', 'timeout', 'timed_out', 'timeout_cancelled', 'time_budget_exhausted', 'budget_exceeded',
+          'model_budget_exhausted', 'no_presentable_result'].includes(status);
+        if (!includeArchived || (!recoverable && !message.cancelled)
+          || this.messageVisualReport(message) || this.messageUiArtifact(message)) return null;
+      }
       const attempt = message.executionSnapshot?.attemptId || message.attemptId
         || message.steps?.findLast(step => step.attemptId)?.attemptId;
       const step = message.steps?.findLast(step => {
@@ -375,13 +386,18 @@ export default {
     async refreshLiveResults() {
       if (this.liveResultsRequest) return;
       const candidates = this.messages.flatMap(message => {
-        const target = this.liveResultsTarget(message);
+        const target = this.liveResultsTarget(message, true);
         return target ? [{message, target}] : [];
       });
-      const visible = new Set(this.messages.filter(message => (!this.hasDeliveryContent(message) || this.liveResultsTarget(message))
-        && !message.cancelled && !['cancelled', 'canceled', 'stopped'].includes(String(message.status || '').toLowerCase()))
-        .map(message => message.id));
+      const visible = new Set(candidates.map(({message}) => message.id));
+      for (const message of this.messages) {
+        if (!this.hasDeliveryContent(message) && !message.cancelled
+          && !['cancelled', 'canceled', 'stopped'].includes(String(message.status || '').toLowerCase())) {
+          visible.add(message.id);
+        }
+      }
       for (const id of this.liveResults.keys()) if (!visible.has(id)) this.liveResults.delete(id);
+      if (this.archivedResultPreview && !visible.has(this.archivedResultPreview.messageId)) this.clearArchivedResultPreview();
       if (!candidates.length) return;
       const request = new AbortController();
       this.liveResultsRequest = request;
@@ -394,8 +410,9 @@ export default {
             const result = await apiRequest(`/coding/tasks/runs/${target.runId}/${target.taskId}/live-results`,
               {signal: request.signal, workspaceContext: this.workspaceContext, cache: 'no-store'});
             const latest = this.messages.find(item => item.id === message.id);
-            if (!request.signal.aborted && latest && this.liveResultsTarget(latest)?.taskId === target.taskId) {
+            if (!request.signal.aborted && latest && this.liveResultsTarget(latest, true)?.taskId === target.taskId) {
               this.liveResults.set(message.id, {...result, taskId: target.taskId,
+                runId: target.runId,
                 questions: result.questions ?? (current?.taskId === target.taskId ? current.questions : []),
                 files: result.filesAvailable === false && current?.taskId === target.taskId
                   ? current.files || [] : result.files});
@@ -425,10 +442,57 @@ export default {
       void this.refreshLiveResults();
     },
     liveResultItems(message) {
-      if (this.hasDeliveryContent(message) || message.cancelled
+      if (this.hasDeliveryContent(message) || message.cancelled || this.archivedResultItems(message).length
           || ['cancelled', 'canceled', 'stopped'].includes(String(message.status || '').toLowerCase())) return null;
       const result = this.liveResults.get(message.id);
       return result?.stdout?.length || result?.files?.length ? result : null;
+    },
+    archivedResultItems(message) {
+      if (this.isExecutionRunning(message)) return [];
+      const target = this.liveResultsTarget(message, true);
+      const result = this.liveResults.get(message.id);
+      if (!target || !result?.terminal || result.taskId !== target.taskId || result.runId !== target.runId) return [];
+      return (result.archivedFiles || []).filter(file => file.state === 'AVAILABLE' && file.kind === 'ARTIFACT'
+        && file.taskId === target.taskId && file.runId === target.runId && /^[a-f0-9]{64}$/.test(file.id || ''));
+    },
+    clearArchivedResultPreview() {
+      if (this.archivedResultPreview?.url) URL.revokeObjectURL(this.archivedResultPreview.url);
+      this.archivedResultPreview = null;
+    },
+    async openArchivedResult(message, artifact, preview = false) {
+      if (!this.archivedResultItems(message).some(file => file.id === artifact.id)) return;
+      this.archivedResultError = null;
+      try {
+        const blob = await apiRequest(
+          `/coding/tasks/runs/${artifact.runId}/${artifact.taskId}/delivery/${artifact.id}/content`,
+          {responseType: 'blob', workspaceContext: this.workspaceContext, cache: 'no-store'}
+        );
+        const latest = this.messages.find(item => item.id === message.id);
+        if (!latest || !this.archivedResultItems(latest).some(file => file.id === artifact.id)) return;
+        if (preview) {
+          this.clearArchivedResultPreview();
+          if (artifact.contentType === 'image/png' && blob.type === 'image/png' && blob.size >= 24) {
+            const header = new DataView(await blob.slice(0, 24).arrayBuffer());
+            const width = header.getUint32(16);
+            const height = header.getUint32(20);
+            if (header.getUint32(0) !== 0x89504e47 || !width || !height || width * height > 16_000_000) {
+              throw new Error('Invalid archived PNG preview');
+            }
+            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, url: URL.createObjectURL(blob)};
+          } else if (/\.md$/i.test(artifact.fileName) && blob.size <= 256 * 1024) {
+            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, markdown: await blob.text()};
+          }
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = artifact.fileName;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {
+        this.archivedResultError = message.id;
+      }
     },
     renderLiveReport(content) {
       return liveReportMarkdown.render(content);

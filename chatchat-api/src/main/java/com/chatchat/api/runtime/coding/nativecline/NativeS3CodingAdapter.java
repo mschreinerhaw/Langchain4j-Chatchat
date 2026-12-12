@@ -1270,8 +1270,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         return poll(r,"core",true)&&poll(r,"provider",true)&&!stopRequested(r);
     }
 
-    private static boolean prioritizeAnalysisDelivery(CodingTaskContract contract,JsonNode remote,boolean sealing){
-        return CodingRuntimeContext.isNativeAnalysis(contract.runtimeContext())
+    static boolean prioritizeAnalysisDelivery(CodingTaskContract contract,JsonNode remote,boolean sealing){
+        var context=contract.runtimeContext();
+        return (CodingRuntimeContext.isNativeAnalysis(context)||Boolean.TRUE.equals(context.get(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS)))
             &&(sealing||remote.hasNonNull("delivery")||remote.path("nodeValidation").path("valid").asBoolean());
     }
     private boolean stopRequested(Run r){
@@ -1329,6 +1330,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 }
                 boolean publicText="native.event".equals(type)
                     &&com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.publicText(event);
+                if(archivedCore&&publicText&&"content_preview".equals(event.path("payload").path("event").path("type").asText()))
+                    continue;
                 if(!publicText&&Set.of("native.event","model.text.delta","model.usage").contains(type)){
                     if(!archivedCore)unprojected.add(event);
                     continue;

@@ -440,14 +440,17 @@ public final class NativeCodingTasks {
         }
     }
     public UserAssetService.File deliveryAsset(KernelDataScope scope,String task,String assetId){
-        var status=adapter.get(scope,task).status();
+        var outcome=adapter.get(scope,task);
         var file=assets.get(UserAssetService.Owner.of(scope),assetId);
+        boolean delivered=Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(outcome.status());
         boolean incremental=file.incrementalNativeArtifact()&&adapter.permitsBasicReport(scope,task);
-        if(!incremental&&!Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(status))
+        boolean recovered=outcome.status().terminal()&&outcome.executionControl().executorStopped()
+                &&!outcome.executionControl().reconciliationRequired()&&"AVAILABLE".equals(file.state())
+                &&sealedArtifact(file)&&adapter.permitsBasicReport(scope,task);
+        if(!incremental&&!delivered&&!recovered)
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,"Task delivery is not complete");
         if(!task.equals(file.taskId())||!scope.runId().equals(file.runId())
-                ||!(incremental||sealedArtifact(file)
-                    &&Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(status)))
+                ||!(incremental||recovered||delivered&&sealedArtifact(file)))
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"Artifact is outside this task delivery");
         return file;
     }

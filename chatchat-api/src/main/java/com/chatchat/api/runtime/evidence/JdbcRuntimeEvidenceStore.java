@@ -25,7 +25,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Immutable facts plus a durable revision-driven controller journal. All mutations serialize on the owner partition. */
 @Component
-public class JdbcRuntimeEvidenceStore implements EvidenceStorePort, AnalysisProgressPort, RuntimeExecutionCheckpointPort {
+public class JdbcRuntimeEvidenceStore implements EvidenceStorePort, AnalysisProgressPort, AtomicRuntimeExecutionCheckpointPort {
     private static final int MAX_BYTES = 2 * 1024 * 1024;
     private static final int PAYLOAD_CLEANUP_PAGE_SIZE = 32;
     private record PayloadCleanupPage(String lastId, int removed, boolean hasMore) {}
@@ -84,6 +84,22 @@ public class JdbcRuntimeEvidenceStore implements EvidenceStorePort, AnalysisProg
             if (!Objects.equals(current, expectedJson)) return false;
             writeExecutionCheckpointLocked(scope, key, current, nextJson);
             return true;
+        });
+    }
+
+    @Override public Map<String,String> executionCheckpointPage(KernelDataScope scope, String prefix, String after, int limit) {
+        if (prefix == null || !prefix.endsWith(":") || after == null || !after.startsWith(prefix) || limit < 1 || limit > 256)
+            throw new IllegalArgumentException("Execution checkpoint page bounds are invalid");
+        String pattern = prefix.replace("!","!!").replace("%","!%").replace("_","!_")+"%";
+        return locked(scope, () -> {
+            List<String> keys = jdbc.queryForList(
+                "select entry_id from runtime_evidence_entry where partition_id=? and entry_kind='EXEC_CHECKPOINT' "
+                    + "and entry_id>? and entry_id like ? escape '!' order by entry_id limit ?",
+                String.class, partition(scope), after, pattern, limit);
+            var result = new LinkedHashMap<String,String>();
+            for (String key:keys)
+                result.put(key,readExecutionCheckpointLocked(scope,key).orElseThrow());
+            return Collections.unmodifiableMap(result);
         });
     }
 
@@ -494,7 +510,7 @@ public class JdbcRuntimeEvidenceStore implements EvidenceStorePort, AnalysisProg
      * The original partition lock and REQUIRES_NEW transaction remain the
      * authority; nested work in this scope joins it rather than self-deadlocking.
      */
-    public <T>T atomicExecutionCheckpoints(KernelDataScope scope,Supplier<T> action){
+    @Override public <T>T atomicExecutionCheckpoints(KernelDataScope scope,Supplier<T> action){
         return locked(scope,()->{String prior=atomicExecutionPartition.get();atomicExecutionPartition.set(partition(scope));
             try{return action.get();}finally{if(prior==null)atomicExecutionPartition.remove();else atomicExecutionPartition.set(prior);}
         });

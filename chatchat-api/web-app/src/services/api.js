@@ -58,6 +58,12 @@ export async function apiRequest(path, options = {}) {
     }
   });
 
+  if (options.responseType === "blob" && response.ok) {
+    if (response.headers.get("content-type")?.split(";")[0] !== "application/octet-stream")
+      throw new Error("????????????");
+    return response.blob();
+  }
+
   if (options.responseType === "pdf" && response.ok
       && response.headers.get("content-type")?.split(";")[0] === "application/pdf") {
     return response.blob();

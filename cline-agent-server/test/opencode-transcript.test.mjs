@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenCodeSessionApi } from '../../coding-agent-node/src/opencode-session-api.js';
 import { permitsNativeBrokerRequest } from '../src/task-contract.mjs';
-import { nativeImageAttachments, readOpenCodeTurnText } from '../src/opencode-worker.mjs';
+import { nativeImageAttachments, openCodeWorkerPermissions, readOpenCodeTurnText, runOpenCodeTurn } from '../src/opencode-worker.mjs';
 
 test('native image prompts use only bounded files from the verified input inventory', async t => {
   const root = await mkdtemp(join(tmpdir(), 'native-image-test-'));
@@ -63,6 +63,14 @@ test('OpenCode reads the bound turn across cursor pages and preserves native tex
   ]);
 });
 
+test('OpenCode preserves long native text and the final conclusion', async () => {
+  const api = new OpenCodeSessionApi(() => Response.json({
+    data: [assistant('Final: verified total is 5050.'), assistant('x'.repeat(40000)), user('msg_bound')],
+  }));
+  const answer = await readOpenCodeTurnText(api, 'ses_test', 'msg_bound');
+  assert.equal(answer,'x'.repeat(40000) + '\nFinal: verified total is 5050.');
+});
+
 test('OpenCode does not attribute text to an older prompt when another user turn exists', async () => {
   const api = new OpenCodeSessionApi(() => Response.json({
     data: [assistant('new reply'), user('msg_other'), user('msg_bound')],
@@ -76,4 +84,73 @@ test('OpenCode identifies a file admission rejection without exposing native err
   }, { status: 400 }));
   await assert.rejects(api.prompt('ses_test', { text: 'Read the image' }), error =>
     error.nativeStatus === 400 && error.imageAdmissionRejected && !error.message.includes('unpublished'));
+});
+
+
+test('OpenCode native completion survives an interrupted activity stream', async () => {
+  const emitted = [];
+  const prompts = [];
+  const activity = {type: 'session.text.ended', data: {sessionID: 'ses_test', text: 'early text'}};
+  const api = {
+    async *subscribe() { yield activity; throw Error('event transport disconnected'); },
+    async prompt(id, prompt) { prompts.push(prompt); return {data: {id: prompt.id, sessionID: id}}; },
+    async wait(_id, signal) {
+      await new Promise(resolve => setImmediate(resolve));
+      signal.throwIfAborted();
+    },
+    async message() { return {data: user('msg_test')}; },
+    async status() { return {data: {outcome: 'succeeded'}}; },
+    async *history() { yield assistant('confirmed native answer'); yield user('msg_test'); },
+  };
+  const answer = await runOpenCodeTurn(api, 'ses_test', 'msg_test',
+    {text: 'Compute from the attached data', imageAttachments: []},
+    () => true, event => emitted.push(event), new AbortController().signal, () => {});
+  assert.equal(answer, 'confirmed native answer');
+  assert.deepEqual(prompts, [{id: 'msg_test', text: 'Compute from the attached data'}]);
+  assert.deepEqual(emitted, [activity]);
+});
+
+test('OpenCode still requires native success when event subscription is unavailable', async () => {
+  const api = {
+    async subscribe() { throw Error('observation unavailable'); },
+    async prompt(id, prompt) { return {data: {id: prompt.id, sessionID: id}}; },
+    async wait() {},
+    async message() { return {data: user('msg_test')}; },
+    async status() { return {data: {outcome: 'failed'}}; },
+  };
+  await assert.rejects(runOpenCodeTurn(api, 'ses_test', 'msg_test', {text: 'Analyze', imageAttachments: []},
+    () => true, () => {}, new AbortController().signal, () => {}), /did not complete the bound turn/);
+});
+
+test('an authorized native child inherits only the parent read capabilities', () => {
+  const config = {toolPermissions: ['read_files', 'editor', 'python_execute', 'search_codebase', 'skills']};
+  const {profiles,permissions} = openCodeWorkerPermissions(config, 'runtime-analysis');
+  assert.deepEqual(permissions.filter(rule => rule.action === 'subagent'),
+    [{action:'subagent',resource:'runtime-explore',effect:'allow'}]);
+  assert.deepEqual(profiles['runtime-explore'].permissions.map(({action,effect}) => [action,effect]),
+    [['*','deny'], ['read','allow'], ['glob','allow'], ['grep','allow'], ['skill','allow']]);
+  for (const [profile,options] of [
+    ['runtime-planning',config], ['runtime-coding',{...config,openCodeStudio:true}],
+    ['runtime-analysis',{toolPermissions:[]}],
+  ]) assert.equal(openCodeWorkerPermissions(options,profile).profiles['runtime-explore'], undefined);
+});
+
+test('native completion waits for the child and the native parent follow-up', async () => {
+  const waits = [];
+  const api = {
+    async *subscribe() {},
+    async prompt(id, prompt) { return {data: {id: prompt.id, sessionID: id}}; },
+    async wait(id) { waits.push(id); },
+    async children() {
+      return [{id:'ses_child',time:{busy:10,...(waits.includes('ses_child') ? {idle:12} : {})}}];
+    },
+    async message() { return {data: user('msg_test')}; },
+    async status() { return {data: {outcome: 'succeeded'}}; },
+    async *history() { yield assistant('child evidence included'); yield user('msg_test'); },
+  };
+  const answer = await runOpenCodeTurn(api, 'ses_test', 'msg_test',
+    {text:'Review authorized data',imageAttachments:[],waitForSubagents:true},
+    () => true, () => {}, new AbortController().signal, () => {});
+  assert.equal(answer, 'child evidence included');
+  assert.deepEqual(waits, ['ses_test','ses_child','ses_test']);
 });

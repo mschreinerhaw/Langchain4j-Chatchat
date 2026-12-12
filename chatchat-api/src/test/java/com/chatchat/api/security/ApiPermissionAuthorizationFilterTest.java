@@ -199,4 +199,12 @@ class ApiPermissionAuthorizationFilterTest {
             "enabled", null, List.of("role-1"), permissionCodes, Instant.now(), Instant.now(), false
         );
     }
+    @Test void nativeChatPermissionsApplyOnlyToLiveReadAndQuestionReply() {
+        String task = "/api/v1/coding/tasks/runs/session/temporal-native-" + "a".repeat(64);
+        assertThat(ApiPermissionAuthorizationFilter.callerTaskRoute("GET",task+"/live-results")).isTrue();
+        assertThat(ApiPermissionAuthorizationFilter.callerTaskRoute("POST",task+"/questions")).isTrue();
+        assertThat(ApiPermissionAuthorizationFilter.callerTaskRoute("GET",task+"/questions")).isFalse();
+        assertThat(ApiPermissionAuthorizationFilter.callerTaskRoute("POST",task+"/follow-up")).isFalse();
+        assertThat(ApiPermissionAuthorizationFilter.callerTaskRoute("POST",task+"/questions/other")).isFalse();
+    }
 }

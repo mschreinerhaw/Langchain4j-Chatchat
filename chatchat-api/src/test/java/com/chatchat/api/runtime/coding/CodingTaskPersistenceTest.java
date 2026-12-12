@@ -146,8 +146,46 @@ class CodingTaskPersistenceTest {
         assertThatThrownBy(()->code.commit(contract("task",10),operation,source,"0".repeat(64))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(()->code.commit(contract("task",10),operation,"different",null)).isInstanceOf(RuntimeException.class);
     }
+    @Test void nativeDialogueCanAcceptOverSixtyFourTurnsAndReadTheOriginalHistory() {
+        var dialogue = scope("tenant","owner","dialog-"+"b".repeat(64));
+        var ledger = service(evidence,dialogue);
+        var base = contract("dialogue",0);
+        var trials = new ArrayList<CodingTaskContract>();
+        for (int turn=0;turn<66;turn++) {
+            String id = "native-dialogue-"+turn;
+            var context=Map.<String,Object>of("schemaVersion","runtime_os.coding.context.v1","consistency","TASK_SNAPSHOT",
+                "model",Map.of("codingEngine","OPENCODE"),CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC",
+                CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT,768,CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256,"a".repeat(64));
+            var budget=new CodingTaskContract.Budget("native-budget:"+id,base.budget().deadlineAt(),
+                1,1000,0,0,"unlimited","USD",-1,1024,1000);
+            var next=new CodingTaskContract(base.schemaVersion(),id,dialogue,base.objective(),base.inputSnapshotRef(),
+                base.metadataRefs(),base.workspaceRef(),base.authorization(),budget,base.environmentRef(),
+                base.validationPlanRef(),base.outputContract(),context);
+            trials.add(next);
+            evidence.atomicExecutionCheckpoints(dialogue,()->{
+                ledger.makeDialogueCapacity(next);
+                return ledger.submit(next);
+            });
+            var cancelled=ledger.cancel(dialogue,id,"Synthetic user stop before dispatch");
+            ledger.finishStoppedWithoutExecution(dialogue,id,cancelled.revision());
+        }
+        var restarted = service(store(new JdbcTemplate(dataSource)),dialogue);
+        assertThat(restarted.taskIds(dialogue)).hasSize(66);
+        assertThat(restarted.taskOutcomes(dialogue)).hasSizeLessThan(64);
+        var first=trials.get(0);
+        assertThat(restarted.contract(dialogue,first.taskId())).isEqualTo(first);
+        assertThat(restarted.submit(first).status()).isEqualTo(Status.CANCELLED);
+        assertThat(restarted.events(dialogue,first.taskId(),0,10)).hasSize(3);
+        assertThat(restarted.cancel(dialogue,first.taskId(),"Idempotent historical stop").status()).isEqualTo(Status.CANCELLED);
+        var intruder=scope("tenant","another-user",dialogue.runId());
+        assertThatThrownBy(()->service(evidence,intruder).get(intruder,first.taskId()))
+            .isInstanceOf(CodingContractException.class);
+    }
+
     @TempDir Path disk;
     DriverManagerDataSource dataSource;
+    JdbcTemplate postgresSetup;
+    String postgresSchema;
     JdbcTemplate jdbc;
     JdbcRuntimeEvidenceStore evidence;
     DurableCodingTaskService service;
@@ -160,12 +198,34 @@ class CodingTaskPersistenceTest {
 
     @BeforeEach void setup() {
         workers=Executors.newFixedThreadPool(8); timer=Executors.newSingleThreadScheduledExecutor();
-        connect("jdbc:h2:mem:coding-"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=10000",true);
+        String postgres = System.getenv("RUNTIME_CODING_TEST_POSTGRES_URL");
+        if (postgres == null || postgres.isBlank()) {
+            connect("jdbc:h2:mem:coding-"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=10000",true);
+            return;
+        }
+        String user = System.getenv("RUNTIME_CODING_TEST_POSTGRES_USER");
+        String password = System.getenv("RUNTIME_CODING_TEST_POSTGRES_PASSWORD");
+        postgresSetup = new JdbcTemplate(new DriverManagerDataSource(postgres,user,password));
+        postgresSchema = "coding_acceptance_"+UUID.randomUUID().toString().replace("-","");
+        postgresSetup.execute("create schema "+postgresSchema);
+        dataSource = new DriverManagerDataSource(postgres+(postgres.contains("?")?"&":"?")+"currentSchema="+postgresSchema,user,password);
+        var migration = new org.springframework.core.io.FileSystemResource(
+            "../database/migration/postgresql/V20261009_05__runtime_evidence_revision_gate.sql");
+        new ResourceDatabasePopulator(migration).execute(dataSource);
+        initializeStore();
     }
-    @AfterEach void shutdown() { timer.shutdownNow(); workers.shutdownNow(); }
+    @AfterEach void shutdown() {
+        timer.shutdownNow();
+        workers.shutdownNow();
+        if (postgresSetup!=null && postgresSchema!=null)
+            postgresSetup.execute("drop schema if exists "+postgresSchema+" cascade");
+    }
     void connect(String url,boolean create) {
         dataSource=new DriverManagerDataSource(url,"sa","");
         if(create)new ResourceDatabasePopulator(new ClassPathResource("runtime-evidence-schema.sql")).execute(dataSource);
+        initializeStore();
+    }
+    private void initializeStore() {
         jdbc=new JdbcTemplate(dataSource); evidence=store(jdbc); service=service(evidence);
     }
     JdbcRuntimeEvidenceStore store(JdbcTemplate template) {
@@ -330,6 +390,61 @@ class CodingTaskPersistenceTest {
         var restarted = service(store(new JdbcTemplate(dataSource)));
         assertThat(restarted.startedCodeOperations(scope, "task")).containsExactly("z-earlier", "a-later");
         assertThat(restarted.events(scope,"task",0,10)).hasSize(10);
+    }
+
+    @Test void nativeObservationLedgerPagesBeyondTheFormerHotLimitAfterRestart() {
+        String task = "native-operations";
+        var base = contract(task,10);
+        var old = base.budget();
+        var budget = new CodingTaskContract.Budget(old.budgetId(),old.deadlineAt(),
+            -1,-1,-1,-1,"unlimited",old.costCurrency(),-1,old.maxMemoryBytes(),old.maxOutputBytes());
+        var nativeContract = new CodingTaskContract(base.schemaVersion(),task,scope,base.objective(),
+            base.inputSnapshotRef(),List.of("runtime-coding:native-python-silo:v1"),base.workspaceRef(),
+            base.authorization(),budget,base.environmentRef(),base.validationPlanRef(),base.outputContract());
+        service.submit(nativeContract);
+        var lease = claim(task,"native-worker");
+        register("receipt:fixture");
+        var current = service.get(scope,task);
+        String telemetryText = "a".repeat(900_000);
+        DurableCodingTaskService.NativeObservation last = null;
+        for (int sequence=1;sequence<=8200;sequence++) {
+            var telemetry = sequence<=75 ? json.createObjectNode()
+                .put("number",sequence).put("text",telemetryText) : null;
+            last = new DurableCodingTaskService.NativeObservation("core",sequence,Integer.toString(sequence),
+                intent,"receipt:fixture","TOOL_FINISHED","Synthetic observation",Map.of(),null,
+                telemetry==null?null:"execution",telemetry==null?null:Integer.toString(sequence),telemetry);
+            if (sequence == 511) {
+                var previous = current;
+                var interrupted = last;
+                assertThatThrownBy(()->evidence.atomicExecutionCheckpoints(scope,()->{
+                    service.recordNativeObservation(scope,task,lease,previous.revision(),interrupted);
+                    throw new IllegalStateException("Test interruption before checkpoint commit");
+                })).hasMessage("Test interruption before checkpoint commit");
+                assertThat(service.get(scope,task)).isEqualTo(previous);
+            }
+            current = service.recordNativeObservation(scope,task,lease,current.revision(),last);
+        }
+        var restarted = service(store(new JdbcTemplate(dataSource)));
+        assertThat(restarted.recordNativeObservation(scope,task,lease,0,last)).isEqualTo(current);
+        long cursor = 0;
+        int received = 0;
+        for (var page = restarted.events(scope,task,cursor,256); !page.isEmpty();
+                page = restarted.events(scope,task,cursor,256)) {
+            for (var event:page) assertThat(event.sequence()).isEqualTo(++cursor);
+            received += page.size();
+        }
+        assertThat(received).isEqualTo(8202);
+        assertThat(cursor).isEqualTo(current.lastEventSequence());
+        var receipts = restarted.nativeTelemetry(scope,task,"execution");
+        assertThat(receipts).hasSize(75);
+        assertThat(receipts.stream().mapToLong(receipt->receipt.path("text").asText().length()).sum())
+            .isGreaterThan(64L*1024*1024);
+        assertThat(receipts).allSatisfy(receipt->assertThat(receipt.path("text").asText()).isEqualTo(telemetryText));
+        for (var other : List.of(scope("tenant","other",scope.runId()),scope("other","owner",scope.runId()))) {
+            var outsider=service(store(new JdbcTemplate(dataSource)),other);
+            code(()->outsider.events(other,task,0,1), NOT_FOUND);
+            code(()->outsider.nativeTelemetry(other,task,"execution"), NOT_FOUND);
+        }
     }
 
     @Test void workerProgressSurvivesReconnectWithoutGrantingExecutionAuthority() throws Exception {

@@ -108,34 +108,26 @@ public class InteractionController {
                 return emitter;
             }
         }
-        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        var disconnected = new java.util.concurrent.atomic.AtomicBoolean();
+        var durableDialog = new java.util.concurrent.atomic.AtomicBoolean();
         var streamed = new java.util.concurrent.atomic.AtomicBoolean();
-        emitter.onCompletion(() -> cancelled.set(true));
-        emitter.onTimeout(() -> cancelled.set(true));
-        emitter.onError(failure -> cancelled.set(true));
+        emitter.onCompletion(() -> disconnected.set(true));
+        emitter.onTimeout(() -> disconnected.set(true));
+        emitter.onError(failure -> disconnected.set(true));
+        request.setNativeDialogCommitted(() -> durableDialog.set(true));
         var input = new java.util.LinkedHashMap<>(request.getToolInput() == null ? Map.of() : request.getToolInput());
-        input.put("__agentCancellation", (java.util.function.BooleanSupplier) cancelled::get);
+        input.put("__agentCancellation", (java.util.function.BooleanSupplier) () -> disconnected.get() && !durableDialog.get());
         input.put(com.chatchat.chat.interaction.service.InteractionExecution.ANSWER_DELTA,
             (java.util.function.Consumer<String>) chunk -> {
-                try {
-                    emitter.send(SseEmitter.event().name("delta").data(Map.of("content", chunk)));
+                if (sendWhileConnected(emitter,SseEmitter.event().name("delta").data(Map.of("content", chunk)),
+                        disconnected,durableDialog)) {
                     streamed.set(true);
-                } catch (java.io.IOException disconnected) {
-                    cancelled.set(true);
-                    throw new java.util.concurrent.CancellationException("Client disconnected");
                 }
             });
         request.setToolInput(input);
-        request.setNativeProgressObserver(receipt -> {
-            try {
-                emitter.send(SseEmitter.event().name("activity")
-                    .data(Map.of("type", "RUNTIME_OBSERVATION", "eventId", receipt.get("eventId"),
-                        "sequence", receipt.get("sequence"), "payload", Map.of("metadata", receipt))));
-            } catch (java.io.IOException disconnected) {
-                cancelled.set(true);
-                throw new java.util.concurrent.CancellationException("Client disconnected");
-            }
-        });
+        request.setNativeProgressObserver(receipt -> sendWhileConnected(emitter,SseEmitter.event().name("activity")
+            .data(Map.of("type", "RUNTIME_OBSERVATION", "eventId", receipt.get("eventId"),
+                "sequence", receipt.get("sequence"), "payload", Map.of("metadata", receipt))),disconnected,durableDialog));
         streamExecutor.execute(() -> {
             try {
                 emitter.send(SseEmitter.event()
@@ -143,6 +135,10 @@ public class InteractionController {
                     .data(Map.of("timestamp", System.currentTimeMillis())));
 
                 InteractionResponse response = orchestrationService.chat(request);
+                if (disconnected.get()) {
+                    emitter.complete();
+                    return;
+                }
                 List<?> toolTraces = safeToolTraces(response);
                 emitter.send(SseEmitter.event()
                     .name("meta")
@@ -175,6 +171,20 @@ public class InteractionController {
             }
         });
         return emitter;
+    }
+
+    static boolean sendWhileConnected(SseEmitter emitter, SseEmitter.SseEventBuilder event,
+            java.util.concurrent.atomic.AtomicBoolean disconnected, java.util.concurrent.atomic.AtomicBoolean durableDialog) {
+        if (!disconnected.get()) {
+            try {
+                emitter.send(event);
+                return true;
+            } catch (java.io.IOException | IllegalStateException closed) {
+                disconnected.set(true);
+            }
+        }
+        if (!durableDialog.get()) throw new java.util.concurrent.CancellationException("Client disconnected");
+        return false;
     }
 
     @PreDestroy

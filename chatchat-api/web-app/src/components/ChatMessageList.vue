@@ -286,6 +286,8 @@
             </div>
           </div>
         </template>
+        <NativeQuestionForm v-for="question in nativeQuestions(message)" :key="question.id"
+          :question="question" :respond="reply => answerNativeQuestion(message, reply)" />
         <section v-if="message.role === 'assistant' && liveResultItems(message)" class="analysis-live-preview chat-live-results"
           aria-label="阶段性成果">
           <h4>阶段性成果</h4>

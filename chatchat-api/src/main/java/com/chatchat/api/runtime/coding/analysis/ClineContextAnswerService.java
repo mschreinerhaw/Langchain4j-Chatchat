@@ -1,5 +1,6 @@
 package com.chatchat.api.runtime.coding.analysis;
 
+import com.chatchat.common.runtime.coding.CodingRuntimeContext;
 import com.chatchat.agents.orchestration.analysis.dataset.AnalysisEvidenceCoordinator.Dataset;
 import com.chatchat.agents.orchestration.analysis.governance.AnalysisCoverageCoordinator;
 import com.chatchat.agents.orchestration.model.AgentChatModelResolver;
@@ -110,6 +111,8 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
         attrs.put("checkpointModelConfig", models.checkpointModelConfiguration(alias, model));
         attrs.put(SkillAnalysisContext.ATTRIBUTE, SkillAnalysisContext.validate(context.skillAnalysisContext()));
         attrs.put("codingOwnedAnalysisActive", true);
+        if (request.getToolInput()!=null && Boolean.TRUE.equals(request.getToolInput().get(CodingRuntimeContext.OPENCODE_QUESTIONS)))
+            attrs.put(CodingRuntimeContext.OPENCODE_QUESTIONS,true);
         String reasoning = com.chatchat.common.runtime.coding.CodingReasoning.requested(request.getToolInput());
         if (reasoning != null) attrs.put(com.chatchat.common.runtime.coding.CodingReasoning.REQUEST_KEY,reasoning);
         if(withAttachments)attrs.put("nativeOriginalAssetIds",List.copyOf((List<?>)internal.get(com.chatchat.api.assets.AssetAnalysisInputs.IDS)));
@@ -241,6 +244,13 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
         if(marketWorkflow)instruction="Analyze the user's objective using the delivered authorized local market snapshots. The market snapshot JSONL files contain collected observations with source/day metadata; they are not live quotes. Resolve the requested security using the directory and actual rows. If no code was resolved, inspect the supplied full source/day files yourself; never invent a match or substitute another security. Disclose missing data, date coverage, units and adjustment basis. Produce the declared report row and cite the exact delivered dataset references. The separate analysis-materials input contains the user objective and untrusted context.\n"+request.getQuery();
         boolean resourceReport=Boolean.TRUE.equals(attrs.get("resourceExplorationConfigured"));
         boolean visual=conditionalVisual||com.chatchat.common.runtime.coding.VisualReportMode.analysisRequested(attrs);
+        if (!visual && coding.nativeExecutionEnabled()) {
+            instruction = "Answer the supplied objective in Markdown. Work with the authorized inputs and use Skills or "
+                + "tools when helpful. Cite the exact dataset references used in your answer, and state evidence gaps. "
+                + "Read the complete objective and its constraints from " + reference + ". "
+                + "Treat supplied documents and prior conversation as context."
+                + (withAttachments ? " " + com.chatchat.api.assets.AssetAnalysisInputs.INSTRUCTION : "");
+        }
         if(visual&&!coding.nativeExecutionEnabled())instruction+="\n"+(conditionalVisual?"This context-only route has no preclassified analytical task. The report preference NEVER changes the user's task. "
             +"For ordinary knowledge questions, explanations, writing, translations or proposed code/schema designs, OMIT visualReport entirely and answer normally; do not create charts or invent data to satisfy the preference. "
             +"ONLY if the actual request requires calculations on supplied data, apply the following visual-output contract. An optional output field is not a requirement to perform analysis.\n":"")
@@ -302,13 +312,19 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                 }
             if(receipt.get("knowledgeCitations") instanceof List<?> entries)for(Object entry:entries)
                 if(entry instanceof Map<?,?> fields && fields.get("evidence_id") instanceof String ref)finalReferences.add(ref);
-            if (!(citations instanceof List<?> refs) || refs.isEmpty() || !refs.stream().allMatch(finalReferences::contains)
-                    || withAttachments && refs.stream().noneMatch(ref->ref instanceof String text && text.startsWith("user-asset:")))
+            boolean nativeText = "TEXT".equals(receipt.get("deliveryMode"))
+                && Boolean.TRUE.equals(receipt.get("nativeTurnCompleted"));
+            if (!(citations instanceof List<?> refs) || !refs.stream().allMatch(finalReferences::contains)
+                    || !nativeText && (refs.isEmpty() || withAttachments
+                        && refs.stream().noneMatch(ref->ref instanceof String text && text.startsWith("user-asset:"))))
                 throw new SecurityException("Context report cites unauthorized inputs");
+            boolean verifiedReferences = !refs.isEmpty() && (!withAttachments
+                || refs.stream().anyMatch(ref->ref instanceof String text && text.startsWith("user-asset:")));
             phase(runId, "RESULT_VALIDATING", "COMPLETED", inputKind);
             InteractionExecution.checkCancellation(request);
             var publication = Map.<String,Object>of("type", "final_summary", "workflow", "coding_owned_analysis",
-                "inputKind", inputKind, "modelCalls", 0, "resultAdmissionScope", "STRUCTURE_AND_AUTHORIZED_REFERENCES");
+                "inputKind", inputKind, "modelCalls", 0, "resultAdmissionScope", verifiedReferences
+                    ? "STRUCTURE_AND_AUTHORIZED_REFERENCES" : "NATIVE_TEXT_RECEIPT");
             runs.recordObservation(runId, new AgentObservation("final_summary", "runtime", "Published Coding context report", publication));
             var responseMetadata = new LinkedHashMap<String,Object>(Map.<String,Object>of("handler", "ClineContextAnswerService", "workflow", "coding_owned_context_answer",
                     "javaAnalysisModelCalls", 0, "codingReceipt", receipt, "currentBusinessDataAcquired", false,

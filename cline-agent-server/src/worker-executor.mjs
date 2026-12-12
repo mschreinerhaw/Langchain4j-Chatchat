@@ -94,7 +94,9 @@ async function prepare(c,b,resolvedImage){
  if(c.engineType==='OPENCODE'){
   privateConfig.engineType='OPENCODE';
   if(c.openCodeStudio)privateConfig.openCodeStudio=c.openCodeStudio;
-  privateConfig.openCodeAgent=isNativeAnalysis(c)?'runtime-analysis'
+  if(c.nativeAnalysisText===true)privateConfig.nativeAnalysisText=true;
+  if(c.openCodeQuestions===true)privateConfig.openCodeQuestions=true;
+ privateConfig.openCodeAgent=isNativeAnalysis(c)?'runtime-analysis'
    :isInterpretationPlanning(c)||c.nodeArtifactContract?'runtime-planning'
     :c.openCodeAttachments?'runtime-attachments':'runtime-coding';
   delete privateConfig.mcpServers;

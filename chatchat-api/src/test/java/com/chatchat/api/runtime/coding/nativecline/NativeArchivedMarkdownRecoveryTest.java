@@ -44,26 +44,24 @@ class NativeArchivedMarkdownRecoveryTest {
     void reusesIntegrityCheckedMarkdownFromTheStoppedTask() {
         byte[] bytes = "# Prior analysis".getBytes(StandardCharsets.UTF_8);
         var entry = asset("report-id", "run", "report.md", UserAssetService.hash(bytes), bytes.length);
-        var partial = new ObjectMapper().valueToTree(Map.of("assetIds", List.of(entry.id())));
         var outcome = mock(CodingTaskOutcome.class);
         when(outcome.status()).thenReturn(CodingTaskOutcome.Status.FAILED);
         when(adapter.get(scope, "task")).thenReturn(outcome);
-        when(tasks.privateState(scope, "task", NativeS3CodingAdapter.PARTIAL_DELIVERY)).thenReturn(partial);
+        when(adapter.permitsBasicReport(scope, "task")).thenReturn(true);
         when(assets.get(UserAssetService.Owner.of(scope), entry.id())).thenReturn(entry);
         when(assets.readTask(scope, "task", entry.id())).thenReturn(bytes);
-        assertThat(coding.recoverArchivedMarkdown(scope, "task", partial, List.of(entry))).hasValueSatisfying(report ->
+        assertThat(coding.recoverArchivedMarkdown(scope, "task", List.of(entry))).hasValueSatisfying(report ->
             assertThat(report).containsEntry("reportMarkdown", "# Prior analysis")
                 .containsEntry("analysisStatus", "PARTIAL").containsEntry("originalReportAssetId", entry.id()));
 
         when(assets.readTask(scope, "task", entry.id())).thenReturn("# Different text".getBytes(StandardCharsets.UTF_8));
-        assertThat(coding.recoverArchivedMarkdown(scope, "task", partial, List.of(entry))).isEmpty();
+        assertThat(coding.recoverArchivedMarkdown(scope, "task", List.of(entry))).isEmpty();
     }
 
     @Test
     void refusesAnArchiveOutsideTheCurrentRunBeforeReadingBytes() {
         var foreign = asset("other-id", "other-run", "report.md", "digest", 10);
-        var partial = new ObjectMapper().valueToTree(Map.of("assetIds", List.of(foreign.id())));
-        assertThat(coding.recoverArchivedMarkdown(scope, "task", partial, List.of(foreign))).isEmpty();
+        assertThat(coding.recoverArchivedMarkdown(scope, "task", List.of(foreign))).isEmpty();
         verifyNoInteractions(adapter, tasks, assets);
     }
 
@@ -103,17 +101,28 @@ class NativeArchivedMarkdownRecoveryTest {
         var foreign = new UserAssetService.File("foreign", "ARTIFACT", "foreign.png", "image/png",
             chart.sha256(), chart.size(), "AVAILABLE", "task", "different-run", chart.sourceRef(), 0);
         var mapper = new ObjectMapper();
-        var partial = mapper.valueToTree(Map.of("assetIds", List.of(chart.id(), foreign.id())));
         org.springframework.test.util.ReflectionTestUtils.setField(coding, "visualReports", new NativeVisualReport(assets, mapper));
         when(assets.readTask(scope, "task", "chart")).thenReturn(bytes);
 
-        var recovered = coding.stoppedCharts(scope, "task", Map.of(), partial, List.of(chart, foreign)).orElseThrow();
+        var recovered = coding.stoppedCharts(scope, "task", Map.of(), List.of(chart, foreign)).orElseThrow();
         assertThat(recovered).containsEntry("status", "PARTIAL").containsEntry("markdown", "")
             .containsEntry("businessValidationPassed", false);
         assertThat((List<?>) recovered.get("charts")).hasSize(1);
         org.mockito.Mockito.verify(assets, org.mockito.Mockito.never()).readTask(scope, "task", "foreign");
         when(assets.readTask(scope, "task", "chart")).thenReturn(new byte[]{1, 2, 3});
-        assertThat(coding.stoppedCharts(scope, "task", Map.of(), partial, List.of(chart))).isEmpty();
+        assertThat(coding.stoppedCharts(scope, "task", Map.of(), List.of(chart))).isEmpty();
+    }
+
+    @Test
+    void prefersSealedFileForTheSamePathAndBytesAndKeepsOtherVersions() {
+        var original = asset("original", "run", "report.md", "same", 10);
+        var changed = asset("changed", "run", "report.md", "changed", 11);
+        var sealed = new UserAssetService.File("sealed", "ARTIFACT", "report.md", "text/markdown", "same", 10,
+            "AVAILABLE", "task", "run", "coding-node:v1:output/report/report.md", 2);
+        var otherPath = new UserAssetService.File("other", "ARTIFACT", "report.md", "text/markdown", "same", 10,
+            "AVAILABLE", "task", "run", "coding-node:v1:output/report/alternate/report.md", 3);
+        var files = List.of(original, changed, sealed, otherPath, original);
+        assertThat(NativeCodingTasks.preferredArtifactVersions(files)).containsExactly(sealed, changed, otherPath);
     }
 
     private static UserAssetService.File asset(String id, String run, String name, String hash, long size) {

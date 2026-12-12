@@ -76,6 +76,18 @@ docker compose -f deploy/docker/production/compose.yaml ps -a
 
 主 compose 文件只启动预构建镜像。包含 init、资源限制、停止宽限期、日志轮转和持久化卷；业务入口只绑定宿主 127.0.0.1，通过 TLS 反向代理提供外部访问。使用 `compose stop` 保留数据。MCP 不自动挂载 Docker socket，需要宿主容器执行能力时，须按实际部署补充 socket/远程 daemon 与对应 GID 权限。
 
+## 共享空间管理
+
+先应用 `V20261212_01__shared_spaces.sql`，并启用现有资产存储。配置
+`chatchat.assets.admin-access-key-file` 和 `chatchat.assets.admin-secret-key-file`，
+指向 API 用户可读取的 Silo 管理员凭据文件。生产 Compose 已挂载这两个 Secret。
+通过 HTTPS 打开「权限管理 → 空间管理」，具有权限管理权限的用户再用 Silo 管理员账号登录。
+反向代理应覆盖 `X-Forwarded-Proto`，让 API 能核验 HTTPS。
+
+共享空间成员仅使用企业账号，从「用户空间 → 共享空间」访问获授权的文件。
+文件仍存入启用了版本化的资产桶。空间、成员、配额及文件可见性由数据库维护。
+文件移入回收站或空间归档后保留原版本，回收站文件仍计入配额。
+
 ## Temporal OpenCode 自动扩容
 
 在私有 API 配置中启用 `chatchat.runtime.coding.scheduler=temporal` 和

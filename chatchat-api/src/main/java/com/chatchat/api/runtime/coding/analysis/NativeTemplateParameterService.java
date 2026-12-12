@@ -188,7 +188,8 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                     && inputData.get("catalogVersion") instanceof String;
                 if (catalog && descriptors.length > 4 * 1024 * 1024) throw new ClineDiscoveryPort.CatalogLimitException();
                 if (!catalog && descriptors.length > MAX_BYTES) throw new IllegalArgumentException("Parameter task input too large");
-                String requestId = skillName + (parameters ? "-question-file-v2-" : "-")
+                String requestId = skillName + (parameters ? "-question-file-v2-"
+                    : templateCatalog ? "-" : "-discovery-input-v2-")
                     + stepId + "-" + UserAssetService.hash(descriptors);
                 var existing = coding.snapshot(ownerScope, requestId);
                 String task = coding.taskIdentity(ownerScope, requestId);
@@ -202,7 +203,7 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                     if (catalog) {
                         descriptors = publishCatalog(ownerScope, task, requestId, inputData, files, templateCatalog);
                     }
-                    boolean openCode = (parameters || templateCatalog) && coding.usesOpenCode(modelName);
+                    boolean openCode = coding.usesOpenCode(modelName);
                     String instruction;
                     if (parameters) {
                         var templateInput = new LinkedHashMap<>(inputData);
@@ -228,8 +229,11 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                                     + " with catalogType=template. Workflow entries are already configured and never selectable."
                                     + " Omit a capability when no authorized template matches."
                                     + " After saving the JSON, finish the turn for platform validation." : "")
-                            : "Read the supplied SKILL.md and " + inputName
-                                + ". Follow the skill and deliver only its RESULT.";
+                            : "Read input/data/" + (files.size() + 1) + "/SKILL.md and input/data/" + files.size()
+                                + "/" + inputName + ". Follow the skill and read any catalog pages at the paths"
+                                + " listed in the manifest, relative to /workspace."
+                                + " Save only output/" + outputName + "."
+                                + (openCode ? " Finish the turn after saving the JSON for platform validation." : "");
                     }
                     var input = assets.store(owner, UserAssetService.Kind.CONTEXT, task, scope.runId(),
                         requestId + ":input", inputName, "application/json", descriptors);

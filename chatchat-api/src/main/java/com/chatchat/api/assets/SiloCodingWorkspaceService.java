@@ -79,8 +79,15 @@ public class SiloCodingWorkspaceService {
         return create(scope,task,fileIds,List.of());
     }
     public State create(KernelDataScope scope,String task,List<String> fileIds,List<FrozenInput> frozen){
+        return create(scope,task,fileIds,frozen,false);
+    }
+    /** The authenticated native dialogue has an immutable empty file inventory. */
+    public State createTextDialogue(KernelDataScope scope,String task){
+        return create(scope,task,List.of(),List.of(),true);
+    }
+    private State create(KernelDataScope scope,String task,List<String> fileIds,List<FrozenInput> frozen,boolean textDialogue){
         owner(scope);key(task);
-        if(fileIds==null||fileIds.isEmpty()||fileIds.size()>MAX_INPUT_FILES||new HashSet<>(fileIds).size()!=fileIds.size())throw new IllegalArgumentException("Explicit unique authorized inputs required");
+        if(fileIds==null||!textDialogue&&fileIds.isEmpty()||fileIds.size()>MAX_INPUT_FILES||new HashSet<>(fileIds).size()!=fileIds.size())throw new IllegalArgumentException("Explicit unique authorized inputs required");
         if(!frozen.isEmpty()&&(!fileIds.equals(frozen.stream().map(FrozenInput::assetId).toList())
                 ||frozen.stream().map(f->f.path().toLowerCase(Locale.ROOT)).distinct().count()!=frozen.size()
                 ||frozen.stream().anyMatch(f->frozen.stream().anyMatch(other->
@@ -231,6 +238,21 @@ public class SiloCodingWorkspaceService {
                 ||stop.containerId()==null||!stop.containerId().matches("[a-f0-9]{64}")
                 ||session==null||!session.matches("[A-Za-z0-9_-]{1,128}"))
             throw new SecurityException("Stopped artifact has no matching execution fence");
+        return archiveOriginal(scope,task,artifact,content);
+    }
+
+    public UserAssetService.File archiveRunningArtifact(KernelDataScope scope,String task,String epoch,String session,
+            Artifact artifact,byte[] content){
+        var state=get(scope,task);
+        if(!state.epoch().equals(epoch)||!"RUNNING".equals(state.status())
+                ||session==null||!session.matches("[A-Za-z0-9_-]{1,128}"))
+            throw new SecurityException("Stage artifact has no matching running allocation");
+        assets.checkTaskPreviewDisclosure(scope,content);
+        return archiveOriginal(scope,task,artifact,content);
+    }
+
+    private UserAssetService.File archiveOriginal(KernelDataScope scope,String task,
+            Artifact artifact,byte[] content){
         var path=deliveryPath(artifact.path());
         var basename=path.substring(path.lastIndexOf('/')+1);
         var name=basename.toLowerCase(Locale.ROOT);
@@ -247,7 +269,7 @@ public class SiloCodingWorkspaceService {
             throw new IllegalArgumentException("Stopped artifact integrity or media type differs");
         var kind=type.equals("text/x-python")?UserAssetService.Kind.CODE:UserAssetService.Kind.ARTIFACT;
         return assets.store(UserAssetService.Owner.of(scope),kind,task,scope.runId(),
-            "coding-node-partial:"+session+":"+path,basename,type,content);
+            "coding-node-partial:task:"+path,basename,type,content);
     }
     @FunctionalInterface public interface StopVerifier { StopObservation observe(State task); }
     /** Generic Runtime acceptance: immutable objects, delivery identity and

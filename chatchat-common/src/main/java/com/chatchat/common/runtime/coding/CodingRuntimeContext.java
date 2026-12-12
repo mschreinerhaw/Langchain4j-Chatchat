@@ -8,6 +8,9 @@ public final class CodingRuntimeContext {
     private CodingRuntimeContext() { }
     public static final String INTERPRETATION_PLANNING = "INTERPRETATION_PLANNING";
     public static final String NATIVE_TASK_KIND = "nativeTaskKind";
+    public static final String OPENCODE_QUESTIONS = "openCodeQuestions";
+    public static final String NATIVE_ANALYSIS_TEXT = "nativeAnalysisText";
+    public static final String NATIVE_DIALOG_USER_SHA256 = "nativeDialogUserSha256";
     public static final String NATIVE_DIALOG_OUTPUT_LIMIT = "nativeDialogOutputLimit";
     public static final String NATIVE_USER_ATTACHMENTS = "nativeHasUserAttachments";
     public static final String NATIVE_FROZEN_REPLAY = "nativeFrozenReplay";
@@ -56,9 +59,23 @@ public final class CodingRuntimeContext {
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "marketSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_DIALOG_OUTPUT_LIMIT, NATIVE_USER_ATTACHMENTS, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "marketSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_DIALOG_OUTPUT_LIMIT, NATIVE_DIALOG_USER_SHA256, OPENCODE_QUESTIONS, NATIVE_ANALYSIS_TEXT, NATIVE_USER_ATTACHMENTS, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective")::contains), "Unknown Coding context field");
+        if (value.containsKey(NATIVE_DIALOG_USER_SHA256))
+            CodingProtocol.require(value.containsKey(NATIVE_DIALOG_OUTPUT_LIMIT)
+                && value.get(NATIVE_DIALOG_USER_SHA256) instanceof String hash && hash.matches("[a-f0-9]{64}"),
+                "Invalid Native dialogue request digest");
+        if (value.containsKey(OPENCODE_QUESTIONS))
+            CodingProtocol.require(Boolean.TRUE.equals(value.get(OPENCODE_QUESTIONS))
+                && isNativeAnalysis(value) && value.containsKey("analysisMetadataPath")
+                && !value.containsKey(NODE_ARTIFACT_CONTRACT) && CodingEngineType.fromContext(value)==CodingEngineType.OPENCODE,
+                "OpenCode question forms require an interactive analysis task");
+        if (value.containsKey(NATIVE_ANALYSIS_TEXT))
+            CodingProtocol.require(Boolean.TRUE.equals(value.get(NATIVE_ANALYSIS_TEXT))
+                && DATA_ANALYSIS.equals(value.get(NATIVE_TASK_KIND)) && value.containsKey("analysisMetadataPath")
+                && !value.containsKey(DELIVERY_RULES) && !value.containsKey(NODE_ARTIFACT_CONTRACT)
+                && CodingEngineType.fromContext(value)==CodingEngineType.OPENCODE, "Invalid Native analysis text delivery");
         if (value.containsKey(NATIVE_DIALOG_OUTPUT_LIMIT))
-            CodingProtocol.require(value.get(NATIVE_DIALOG_OUTPUT_LIMIT) instanceof Integer limit && limit > 0 && limit <= 4096
+            CodingProtocol.require(value.get(NATIVE_DIALOG_OUTPUT_LIMIT) instanceof Integer limit && limit >= 0
                 && "GENERIC".equals(value.get(NATIVE_TASK_KIND)) && CodingEngineType.fromContext(value) == CodingEngineType.OPENCODE,
                 "Native text dialog requires a bounded OpenCode output");
         if (value.containsKey(NATIVE_USER_ATTACHMENTS))
@@ -138,7 +155,7 @@ public final class CodingRuntimeContext {
         if(value.containsKey(NATIVE_TASK_KIND)) {
             CodingProtocol.require(value.get(NATIVE_TASK_KIND) instanceof String kind&&Set.of(DATA_ANALYSIS,"GENERIC",INTERPRETATION_PLANNING).contains(kind),
                 "Unknown Native task kind");
-            CodingProtocol.require(DATA_ANALYSIS.equals(value.get(NATIVE_TASK_KIND))==value.containsKey(DELIVERY_RULES),
+            CodingProtocol.require(DATA_ANALYSIS.equals(value.get(NATIVE_TASK_KIND))==(value.containsKey(DELIVERY_RULES)||value.containsKey(NATIVE_ANALYSIS_TEXT)),
                 "Native analysis requires frozen delivery rules");
         }
         if(value.containsKey(DELIVERY_RULES)) {

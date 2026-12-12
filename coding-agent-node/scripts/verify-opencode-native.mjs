@@ -21,7 +21,9 @@ let unrelatedSession;
 
 async function withServer(test) {
   const signal = AbortSignal.timeout(12000);
-  const native = await startOpenCodeNative({ executable: bin, workspace, profile: join(root, 'profile'), signal });
+  const native = await startOpenCodeNative({
+    executable: bin, workspace, profile: join(root, 'profile'), localCredential: 'a'.repeat(64), signal,
+  });
   try {
     await test(new OpenCodeSessionApi(native.request), signal);
   } finally {
@@ -57,8 +59,9 @@ try {
     }
     assert.equal(observedSessions.get(unrelated.id), false);
     assert.equal(observedSessions.get(child.id), true);
+    await api.setShellEnvironment(unrelated.id, {PATH:'/usr/local/bin:/usr/bin:/bin',LANG:'C.UTF-8'}, signal);
     await api.call('/api/session/' + unrelated.id + '/shell', {
-      method: 'POST', body: { command: 'printf opencode-native-shell' }, signal,
+      method: 'POST', body: { command: 'test -z "$RUNTIME_OPENCODE_LOCAL" && printf opencode-native-shell' }, signal,
     });
     await api.wait(unrelated.id, signal);
     const [shell] = await Array.fromAsync(api.history(unrelated.id, signal, { type: 'shell', limit: 1 }));
@@ -112,7 +115,7 @@ try {
     assert.equal(recovered({ type: 'session.text.delta', data: { sessionID: persistedFork } }), false);
     assert.equal(recovered({ type: 'session.text.delta', data: { sessionID: unrelatedSession } }), false);
   });
-  process.stdout.write('OpenCode native Session, scoped SSE, fork isolation, direct Shell, Skill activation, idempotence, transcript pagination and restart persistence passed.\n');
+  process.stdout.write('OpenCode native Session, scoped SSE, fork isolation, direct Shell environment, Skill activation, idempotence, transcript pagination and restart persistence passed.\n');
 } finally {
   await rm(root, { recursive: true, force: true });
 }

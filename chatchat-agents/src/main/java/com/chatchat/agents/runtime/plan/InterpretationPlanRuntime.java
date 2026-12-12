@@ -702,7 +702,11 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
             recordStateUpdate(executableRequest, completed, remaining, waveResults, failed);
             if (failed != null) {
                 String failurePolicy = dependencyFailurePolicy(executablePlan, failed.stepId());
-                if ("replan".equals(failurePolicy)) {
+                // The approved DAG cannot repair a rejected local asset proposal. Keep its
+                // diagnostic and block dependent requests without rerunning the whole plan.
+                boolean rejectedAssetProposal = isAssetDiscoveryExecution(failed)
+                    && "CLINE_CONFIRMATION_FAILED".equals(failed.metadata().get("candidateSelectionErrorCode"));
+                if ("replan".equals(failurePolicy) && !rejectedAssetProposal) {
                     return withDiagnosticRun(ExecutionResult.failed(
                         "DAG_REWRITE_REQUESTED", failed.errorMessage(), executions,
                         Map.of("failedStepId", failed.stepId(), "failedTool", failed.toolName(),

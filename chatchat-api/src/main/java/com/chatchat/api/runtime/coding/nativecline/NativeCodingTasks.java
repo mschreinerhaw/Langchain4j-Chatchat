@@ -134,7 +134,9 @@ public final class NativeCodingTasks {
         if(analysis){
             if(runtimeContext.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM))
                 runtimeContext.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"data-analysis.v1");
-            runtimeContext.put(CodingRuntimeContext.DELIVERY_RULES,NativeDeliveryPolicy.freeze(deliverables,runtimeContext,openCode));
+            if (deliverables.equals(List.of("TEXT")) && openCode && schema.isEmpty())
+                runtimeContext.put(CodingRuntimeContext.NATIVE_ANALYSIS_TEXT,true);
+            else runtimeContext.put(CodingRuntimeContext.DELIVERY_RULES,NativeDeliveryPolicy.freeze(deliverables,runtimeContext,openCode));
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
@@ -160,7 +162,8 @@ public final class NativeCodingTasks {
                     "Preliminary report preparation unavailable taskId={} errorType={}",task,unavailable.getClass().getSimpleName());
             }
         }
-        if(runtimeContext.get("continuationParentTask") instanceof String parent)
+        if(runtimeContext.get("continuationParentTask") instanceof String parent
+                && !runtimeContext.containsKey(CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256))
             capture.reserveContinuation(scope,parent,task);
         return new Submitted(task,scope.runId(),adapter.submit(contract));
     }
@@ -317,8 +320,13 @@ public final class NativeCodingTasks {
         if (CodingEngineType.fromContext(contract.runtimeContext()) != CodingEngineType.OPENCODE
                 || contract.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
                     && !CodingRuntimeContext.isNativeAnalysis(contract.runtimeContext())
-                || !canExposeLiveResults(outcome) || !adapter.permitsBasicReport(scope, task))
+                || !adapter.permitsBasicReport(scope, task))
             return Map.of("stdout", List.of(), "files", List.of(), "terminal", true);
+
+        var archived = archivedArtifactVersions(scope, task);
+        if (!canExposeLiveResults(outcome))
+            return Map.of("stdout", List.of(), "files", List.of(), "archivedFiles", archived,
+                "terminal", outcome.status().terminal());
 
         var files = new ArrayList<Map<String,Object>>();
         boolean filesAvailable = false;
@@ -335,12 +343,68 @@ public final class NativeCodingTasks {
                 // Published stdout is still available if the Worker cannot be reached.
             }
         }
+        var displayedPaths=new HashSet<String>();
+        files.forEach(file->displayedPaths.add(file.get("path").toString()));
+        long previewBytes=0;
+        for(var file:archived){
+            if(files.size()>=12||previewBytes+file.size()>1024*1024)break;
+            String path=file.sourceRef().split(":",3)[2];
+            if(!path.matches("output/(?:report|chart)/.+\\.(?:md|html|png)")||file.size()>256*1024
+                    ||!displayedPaths.add(path))continue;
+            try{
+                byte[] bytes=assets.readTask(scope,task,file.id());
+                var item=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                    .put("path",path).put("type",path.endsWith(".png")?"CHART":"REPORT")
+                    .put("size",file.size()).put("sha256",file.sha256())
+                    .put("content",Base64.getEncoder().encodeToString(bytes));
+                previewFile(scope,item).ifPresent(files::add);
+                previewBytes+=file.size();
+            }catch(RuntimeException unavailable){/* Keep the immutable files available for later reads. */}
+        }
         var stdout = archivedExecutionOutput(scope, task);
         var latest = adapter.get(scope, task);
-        if (!canExposeLiveResults(latest) || !adapter.permitsBasicReport(scope, task))
+        if (!adapter.permitsBasicReport(scope, task))
             return Map.of("stdout", List.of(), "files", List.of(), "terminal", true);
-        return Map.of("stdout", stdout, "files", files, "filesAvailable", filesAvailable,
-            "terminal", latest.status().terminal());
+        if (!canExposeLiveResults(latest))
+            return Map.of("stdout", List.of(), "files", List.of(), "archivedFiles", archived,
+                "terminal", latest.status().terminal());
+        var result = new LinkedHashMap<String,Object>(Map.of("stdout", stdout, "files", files,
+            "archivedFiles", archived, "filesAvailable", filesAvailable, "terminal", latest.status().terminal()));
+        if (!latest.status().terminal()
+                && Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS))) {
+            try {
+                var forms = adapter.questions(scope,task,null);
+                if (forms.isArray() && !forms.isEmpty()) assets.checkTaskPreviewDisclosure(scope,forms.toString().getBytes(StandardCharsets.UTF_8));
+                result.put("questions",forms);
+            } catch (NativeS3NodeClient.NodeException unavailable) {
+                if (Set.of(403,404,409).contains(unavailable.status())) result.put("questions",List.of());
+            } catch (IllegalStateException unavailable) {
+                // Keep the previous display while the worker observation reconnects.
+            } catch (SecurityException | org.springframework.web.server.ResponseStatusException denied) {
+                result.put("questions",List.of());
+            }
+        }
+        return result;
+    }
+
+    public Object answerQuestion(KernelDataScope scope,String task,String form,boolean dismiss,Map<String,Object> answer) {
+        identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
+        if (form == null || !form.matches("frm_[A-Za-z0-9_-]{1,128}") || dismiss && answer != null
+                || !dismiss && (answer == null || answer.isEmpty() || answer.size() > 12))
+            throw new IllegalArgumentException("Invalid OpenCode question response");
+        if (!Boolean.TRUE.equals(tasks.contract(scope,task).runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS)))
+            throw new IllegalStateException("OpenCode question is no longer active");
+        if (dismiss) {
+            // OpenCode cancels the whole turn when a form is dismissed. Use the
+            // existing authenticated task stop so Runtime records the user intent.
+            var questions = adapter.questions(scope,task,null);
+            if (!questions.isArray() || java.util.stream.StreamSupport.stream(questions.spliterator(),false)
+                    .noneMatch(question -> form.equals(question.path("id").asText())))
+                throw new IllegalStateException("OpenCode question is no longer active");
+            cancel(scope,task);
+            return Map.of("id",form,"status","DISMISSED");
+        }
+        return adapter.questions(scope,task,Map.of("id",form,"dismiss",false,"answer",answer));
     }
 
     private static boolean canExposeLiveResults(CodingTaskOutcome outcome) {
@@ -375,16 +439,21 @@ public final class NativeCodingTasks {
     }
     public UserAssetService.File deliveryAsset(KernelDataScope scope,String task,String assetId){
         var status=adapter.get(scope,task).status();
-        var partial=tasks.privateState(scope,task,NativeS3CodingAdapter.PARTIAL_DELIVERY);
-        boolean stoppedFile=status.terminal()&&partial!=null&&java.util.stream.StreamSupport
-            .stream(partial.path("assetIds").spliterator(),false).anyMatch(id->assetId.equals(id.asText()));
-        if(!Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(status)&&!stoppedFile)
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,"Task delivery is not complete");
         var file=assets.get(UserAssetService.Owner.of(scope),assetId);
+        boolean incremental=file.incrementalNativeArtifact()&&adapter.permitsBasicReport(scope,task);
+        if(!incremental&&!Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(status))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,"Task delivery is not complete");
         if(!task.equals(file.taskId())||!scope.runId().equals(file.runId())
-                ||!(sealedArtifact(file)||stoppedFile&&file.sourceRef()!=null&&file.sourceRef().startsWith("coding-node-partial:")))
+                ||!(incremental||sealedArtifact(file)
+                    &&Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(status)))
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"Artifact is outside this task delivery");
         return file;
+    }
+
+    private List<UserAssetService.File> archivedArtifactVersions(KernelDataScope scope,String task){
+        return java.util.stream.Stream.of(UserAssetService.Kind.ARTIFACT,UserAssetService.Kind.CODE)
+            .flatMap(kind->assets.list(UserAssetService.Owner.of(scope),kind,task,100).stream())
+            .filter(file->scope.runId().equals(file.runId())&&file.incrementalNativeArtifact()).toList();
     }
     public void copyDeliveryAsset(KernelDataScope scope,String task,String assetId,java.io.OutputStream output)throws java.io.IOException{
         assets.copyTask(scope,task,assetId,output);
@@ -425,7 +494,33 @@ public final class NativeCodingTasks {
                 .containsAll(task.authorization().allowedTools());
     }
 
+    /** Reuse the existing fenced continuation path for a conversation-scoped text turn. */
+    Submitted dialogTurn(KernelDataScope scope, String key, String latest, java.util.function.Supplier<String> initial,
+                         String model, Map<String,Object> properties, int duration) {
+        identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
+        identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
+        String current = taskIdentity(scope,key);
+        var existing = capture.findPrepared(scope,current);
+        if (existing.isPresent()) {
+            var contract = existing.get();
+            if (!Objects.equals(contract.runtimeContext().get(CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256),
+                    properties.get(CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256)))
+                throw new IllegalArgumentException("The Native dialogue request already has a different user message");
+            return new Submitted(current,scope.runId(),adapter.submit(contract));
+        }
+        var parent = adapter.completedDialogTask(scope);
+        if (parent == null)
+            return submit(scope,key,List.of(),initial.get(),model,List.of("TEXT"),Map.of(),properties,duration);
+        return submitFollowUp(scope,parent,key,latest,List.of("TEXT"),duration,true,properties);
+    }
+
     public Submitted followUp(KernelDataScope scope,String parentTask,String requestId,String instruction,List<String> deliverables,Integer maxDurationSeconds){
+        return submitFollowUp(scope,parentTask,requestId,instruction,deliverables,maxDurationSeconds,false,Map.of());
+    }
+
+    private Submitted submitFollowUp(KernelDataScope scope,String parentTask,String requestId,String instruction,
+                                     List<String> deliverables,Integer maxDurationSeconds,boolean dialog,
+                                     Map<String,Object> properties){
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
         if(requestId==null||!requestId.matches("[A-Za-z0-9_-]{8,64}")||instruction==null||instruction.isBlank()||instruction.length()>24000)
@@ -443,6 +538,10 @@ public final class NativeCodingTasks {
             throw new IllegalStateException("This turn predates the recoverable session checkpoint");
         var frozen=capture.continuationInputs(parent);
         var settings=capture.requireAuthorized(parent);
+        if (dialog && (!NativeSiloTaskService.textDelivery(parent)
+                || !context.containsKey(CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT)
+                || CodingEngineType.fromContext(context)!=CodingEngineType.OPENCODE))
+            throw new SecurityException("Native dialogue continuation requires an authorized OpenCode text session");
         var childContext=new LinkedHashMap<String,Object>();
         if(context.get(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN) instanceof String origin){
             executionCatalog.requireContinuationSources(scope,origin);
@@ -452,10 +551,11 @@ public final class NativeCodingTasks {
             }
             childContext.put(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
         }else childContext.putAll(context);
+        if (dialog) childContext.putAll(properties);
         childContext.put("continuationParentTask",parentTask);
         childContext.put("continuationSourceSession",binding.path("sessionId").asText());
         if(deliverables==null||deliverables.isEmpty())deliverables=parent.objective().deliverables();
-        String stableTurn="turn-"+UserAssetService.hash((parentTask+"\0"+requestId).getBytes(StandardCharsets.UTF_8));
+        String stableTurn=dialog?requestId:"turn-"+UserAssetService.hash((parentTask+"\0"+requestId).getBytes(StandardCharsets.UTF_8));
         return submit(scope,stableTurn,frozen.stream().map(com.chatchat.api.assets.SiloCodingWorkspaceService.FrozenInput::assetId).toList(),
             instruction,settings.get("selectedModel").toString(),deliverables,Map.of(),childContext,maxDurationSeconds,frozen);
     }
@@ -478,8 +578,13 @@ public final class NativeCodingTasks {
         try{result.put("analysisEvents",tasks.events(scope,task,Math.max(0,outcome.lastEventSequence()-256),256).stream().map(event->NativeCodingProgress.eventView(event,openCode,node)).toList());result.put("progressHistoryStatus",outcome.lastEventSequence()>256?"RECENT_WINDOW":"AVAILABLE");}
         catch(CodingContractException compacted){if(compacted.error().code()!=CodingErrorCode.EVENT_CURSOR_EXPIRED)throw compacted;result.put("analysisEvents",List.of());result.put("progressHistoryStatus","COMPACTED");}
         var files=new ArrayList<UserAssetService.File>();
-        for(var kind:List.of(UserAssetService.Kind.CODE,UserAssetService.Kind.ARTIFACT))files.addAll(assets.list(UserAssetService.Owner.of(scope),kind,task,100).stream().filter(f->scope.runId().equals(f.runId())).toList());
-        result.put("artifacts",files);
+        boolean canReadArchives=adapter.permitsBasicReport(scope,task);
+        for(var kind:List.of(UserAssetService.Kind.CODE,UserAssetService.Kind.ARTIFACT))
+            files.addAll(assets.list(UserAssetService.Owner.of(scope),kind,task,100).stream()
+                .filter(f->scope.runId().equals(f.runId())&&(!f.incrementalNativeArtifact()||canReadArchives)).toList());
+        result.put("artifacts",preferredArtifactVersions(files));
+        if(files.stream().anyMatch(UserAssetService.File::incrementalNativeArtifact))
+            result.put("artifactArchiveStatus","ARCHIVED_ORIGINALS_AVAILABLE");
         if(basicReports!=null&&canExposeStage(outcome)&&adapter.permitsBasicReport(scope,task)){
             var contract=tasks.contract(scope,task);
             basicReports.availableStage(contract).ifPresent(stage->{
@@ -529,8 +634,8 @@ public final class NativeCodingTasks {
         if(partial!=null&&!"NOT_ARCHIVED".equals(partial.path("status").asText()))
             result.put("formalArtifactDeliveryStatus",partial.path("status").asText());
         if (outcome.resultDatasetRef() == null && canExposeSupplyEvidence(outcome)
-            && adapter.permitsBasicReport(scope, task) && partial != null) {
-            recoverArchivedMarkdown(scope, task, partial, files).ifPresent(report -> {
+            && canReadArchives) {
+            recoverArchivedMarkdown(scope, task, files).ifPresent(report -> {
                 result.put("archivedMarkdownReport", true);
                 result.put("datasetReference", "native-archived-report:" + report.get("originalReportSha256"));
                 result.put("results", List.of(report));
@@ -541,7 +646,7 @@ public final class NativeCodingTasks {
         if (!Boolean.TRUE.equals(result.get("resultAvailable")) && canExposeSupplyEvidence(outcome)
                 && outcome.executionControl().executorStopped() && adapter.permitsBasicReport(scope, task)) {
             var output = archivedExecutionOutput(scope, task);
-            var report = stoppedCharts(scope, task, runtimeContext, partial, files);
+            var report = stoppedCharts(scope, task, runtimeContext, files);
             if (!output.isEmpty() || report.isPresent()) {
                 StringBuilder markdown = new StringBuilder("## 阶段性成果\n\n"
                     + "分析已终止，以下是本次执行保存的程序输出或图表。业务结论尚未完成核对。");
@@ -565,6 +670,27 @@ public final class NativeCodingTasks {
             }
         }
         return result;
+    }
+
+    static List<UserAssetService.File> preferredArtifactVersions(List<UserAssetService.File> files) {
+        var selected = new LinkedHashMap<List<String>, UserAssetService.File>();
+        for (var file : files) {
+            String path = nativeArtifactPath(file);
+            var key = path.isEmpty() ? List.of(file.id())
+                : List.of(file.taskId(), file.runId(), path, file.sha256());
+            selected.merge(key, file, (first, next) -> {
+                if (sealedArtifact(first) != sealedArtifact(next)) return sealedArtifact(first) ? first : next;
+                return first.createdAt() >= next.createdAt() ? first : next;
+            });
+        }
+        return List.copyOf(selected.values());
+    }
+
+    private static String nativeArtifactPath(UserAssetService.File file) {
+        if (!"AVAILABLE".equals(file.state()) || file.taskId() == null || file.runId() == null
+                || file.sha256() == null || !(sealedArtifact(file) || file.incrementalNativeArtifact())) return "";
+        String[] source = file.sourceRef().split(":", 3);
+        return source.length == 3 ? source[2] : "";
     }
     List<String> archivedExecutionOutput(KernelDataScope scope, String task) {
         var previews = new LinkedHashSet<String>();
@@ -600,12 +726,10 @@ public final class NativeCodingTasks {
     }
 
     Optional<Map<String,Object>> stoppedCharts(KernelDataScope scope, String task,
-            Map<String,Object> context, JsonNode partial, List<UserAssetService.File> files) {
-        if (visualReports == null || partial == null) return Optional.empty();
-        var ids = new HashSet<String>();
-        partial.path("assetIds").forEach(id -> ids.add(id.asText()));
+            Map<String,Object> context, List<UserAssetService.File> files) {
+        if (visualReports == null) return Optional.empty();
         var charts = files.stream()
-            .filter(file -> ids.contains(file.id()) && file.archivedNativeOriginal()
+            .filter(file -> file.incrementalNativeArtifact()
                 && task.equals(file.taskId()) && scope.runId().equals(file.runId())
                 && "image/png".equals(file.contentType()) && "AVAILABLE".equals(file.state()))
             .toList();
@@ -625,17 +749,17 @@ public final class NativeCodingTasks {
             });
     }
 
-    Optional<Map<String, Object>> recoverArchivedMarkdown(KernelDataScope scope, String task, JsonNode partial,
+    Optional<Map<String, Object>> recoverArchivedMarkdown(KernelDataScope scope, String task,
                                                                  List<UserAssetService.File> files) {
-        var archivedIds = new HashSet<String>();
-        partial.path("assetIds").forEach(id -> archivedIds.add(id.asText()));
         var candidates = files.stream()
-            .filter(file -> archivedIds.contains(file.id()) && file.archivedNativeOriginal() && !file.sealedNativeArtifact())
+            .filter(UserAssetService.File::incrementalNativeArtifact)
             .filter(file -> task.equals(file.taskId()) && scope.runId().equals(file.runId()))
             .filter(file -> file.size() > 0 && file.size() <= NativeMarkdownReport.MAX_REPORT_BYTES)
             .filter(file -> !archivedMarkdownPath(file).isEmpty())
             .sorted(Comparator.comparing((UserAssetService.File file) -> !"report.md".equalsIgnoreCase(file.fileName()))
-                .thenComparing(NativeCodingTasks::archivedMarkdownPath).thenComparing(UserAssetService.File::id))
+                .thenComparing(NativeCodingTasks::archivedMarkdownPath)
+                .thenComparing(Comparator.comparingLong(UserAssetService.File::createdAt).reversed())
+                .thenComparing(UserAssetService.File::id))
             .toList();
         for (var entry : candidates) {
             try {

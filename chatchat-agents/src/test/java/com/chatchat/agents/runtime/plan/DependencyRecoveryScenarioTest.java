@@ -18,8 +18,10 @@ import static org.mockito.Mockito.*;
 /** Exercises the scheduler-to-refinement boundary with opaque capability names. */
 class DependencyRecoveryScenarioTest {
     @ParameterizedTest
-    @CsvSource({"stop,false,false", "replan,true,false", "stop,false,true", "replan,true,true"})
-    void failedPredecessorDoesNotExecuteDependentAndHonorsRecoveryContract(String policy, boolean replan, boolean semanticRejection) {
+    @CsvSource({"stop,false,false,false", "replan,true,false,false", "stop,false,true,false",
+        "replan,true,true,false", "replan,false,true,true"})
+    void failedPredecessorDoesNotExecuteDependentAndHonorsRecoveryContract(String policy, boolean replan,
+            boolean semanticRejection, boolean rejectedAssetProposal) {
         ToolRegistry registry = mock(ToolRegistry.class);
         when(registry.getAllToolNames()).thenReturn(java.util.Set.of("opaque_lookup", "opaque_detail"));
         when(registry.hasTool(any())).thenReturn(true);
@@ -47,7 +49,10 @@ class DependencyRecoveryScenarioTest {
             new InterpretationPlan.Review(new InterpretationPlan.SelfCheck(0.8, 0.1, true, List.of()), List.of()));
         var runtime = new InterpretationPlanRuntime(tools, new InterpretationPlanValidator(),
             new InterpretationPlanOptimizer(registry), null,
-            review -> InterpretationPlanRuntime.StepReview.rejected("candidate does not satisfy current scope",
+            review -> rejectedAssetProposal ? InterpretationPlanRuntime.StepReview.accepted("asset proposal rejected",
+                Map.of("selectedAssetIds", List.of(), "candidateSelectionErrorCode", "CLINE_CONFIRMATION_FAILED",
+                    "candidateSelectionError", "proposal did not pass its structured contract"))
+                : InterpretationPlanRuntime.StepReview.rejected("candidate does not satisfy current scope",
                 Map.of("selectedAssetIds", List.of(), "rejectedAssetIds", List.of("candidate"))), null);
         var result = runtime.execute(new InterpretationPlanRuntime.ExecutionRequest(plan, registry,
             List.of("opaque_lookup", "opaque_detail"), "tenant", "request", "conversation", "user", Map.of()));

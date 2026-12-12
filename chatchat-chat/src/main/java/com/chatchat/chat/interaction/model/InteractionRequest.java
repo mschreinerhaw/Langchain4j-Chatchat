@@ -55,4 +55,7 @@ public class InteractionRequest {
 
     @com.fasterxml.jackson.annotation.JsonIgnore
     private java.util.function.Consumer<Map<String,Object>> nativeProgressObserver;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Runnable nativeDialogCommitted;
 }

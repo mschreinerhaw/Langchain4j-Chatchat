@@ -38,6 +38,8 @@ final class OpenPageRoutes {
 
     static boolean workspaceFeature(Access scope, String method, String path) {
         var permissions = scope.user().permissionCodes();
+        if (permissions.contains("workspace:chat:interact")
+            && ApiPermissionAuthorizationFilter.nativeChatTaskRoute(method,path)) return true;
         if ("GET".equals(method) && permissions.contains("workspace:chat:interact")
             && (path.equals("/api/v1/ui-display/trend-semantics")
                 || path.equals("/api/v1/agent/tasks/runtime/todos")

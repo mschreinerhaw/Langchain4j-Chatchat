@@ -104,6 +104,7 @@ const SystemUsersView = asyncView(() => import("../views/SystemUsersView.vue"));
 const SystemOrganizationsView = asyncView(() => import("../views/SystemOrganizationsView.vue"));
 const PermissionConsoleView = asyncView(() => import("../views/PermissionConsoleView.vue"));
 const SystemLoginAuditView = asyncView(() => import("../views/PermissionAuditView.vue"));
+const SharedSpaceView = asyncView(() => import("../views/SharedSpaceView.vue"));
 const ReportWatermarkView = asyncView(() => import("../views/ReportWatermarkView.vue"));
 const WorkspaceSettingsView = asyncView(() => import("../views/WorkspaceSettingsView.vue"));
 const ModelManagementView = asyncView(() => import("../views/ModelManagementView.vue"));
@@ -146,6 +147,7 @@ const views = {
   systemLogins: SystemLoginAuditView,
   systemAuth: SystemAuthView,
   systemReportWatermark: ReportWatermarkView,
+  systemSpaces: SharedSpaceView,
   systemResources: PermissionConsoleView,
   toolPublications: asyncView(() => import("../views/ToolPublicationsView.vue")),
   toolCategories: asyncView(() => import("../views/ToolCategoriesView.vue")),

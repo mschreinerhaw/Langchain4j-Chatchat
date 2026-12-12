@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,readFile,rm,symlink,writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
-import {relocateCodingHistory,stageCodingRecovery,verifyCodingRecoveryBinding} from '../src/native-coding-recovery.mjs';
+import {backupStoppedOpenCodeDatabase,relocateCodingHistory,replacesStoppedDialogChild,stageCodingRecovery,verifyCodingRecoveryBinding} from '../src/native-coding-recovery.mjs';
 
 async function fixture(t){
  const root=await mkdtemp(join(tmpdir(),'coding-recovery-'));
@@ -110,6 +110,15 @@ test('historical Cline continuation compares model snapshot values across serial
   runtimeModel:{providerModel:'different',logicalName:'saved'}}}),/binding/);
 });
 
+async function nativeSQLiteFixture(path,text){
+ const {DatabaseSync}=await import('node:sqlite');
+ const database=new DatabaseSync(path);
+ try{
+  database.exec('CREATE TABLE fixture (value TEXT)');
+  database.prepare('INSERT INTO fixture VALUES (?)').run(text);
+ }finally{database.close();}
+}
+
 test('OpenCode continuation carries the original database but excludes the Profile configuration', {skip:process.platform!=='linux'}, async t=>{
  const {root,old,next,previous,current}=await fixture(t);
  const digest='a'.repeat(64), nativeId='ses_bound_history';
@@ -125,7 +134,7 @@ test('OpenCode continuation carries the original database but excludes the Profi
  await writeFile(join(oldState,'events.jsonl'),JSON.stringify({eventId:'10',eventType:'turn.completed',
   sessionId:previous.nativeSessionId,taskId,epoch,payload:{reason:'completed'}})+'\n');
  await mkdir(join(oldState,'opencode/data/opencode'),{recursive:true});
- await writeFile(join(oldState,'opencode/data/opencode/opencode.db'),'original database');
+ await nativeSQLiteFixture(join(oldState,'opencode/data/opencode/opencode.db'),'original database');
  await writeFile(join(oldState,'opencode/data/opencode/auth.json'),'profile-only data');
  assert.throws(()=>verifyCodingRecoveryBinding(previous,{...current,modelRouteSha256:'c'.repeat(64)}),/binding/);
  assert.throws(()=>verifyCodingRecoveryBinding(previous,{...current,contract:{...current.contract,engineType:'CLINE'}}),/binding/);
@@ -133,8 +142,36 @@ test('OpenCode continuation carries the original database but excludes the Profi
  assert.equal(recovered.nativeTaskId,nativeId);
  assert.equal(recovered.mode,'USER_CONTINUATION');
  const profile=join(next,'state/coding-recovery/data/opencode');
- assert.equal(await readFile(join(profile,'opencode.db'),'utf8'),'original database');
+ const {DatabaseSync}=await import('node:sqlite');
+ const recoveredDatabase=new DatabaseSync(join(profile,'opencode.db'),{readOnly:true});
+ try{assert.equal(recoveredDatabase.prepare('SELECT value FROM fixture').get().value,'original database');}
+ finally{recoveredDatabase.close();}
  await assert.rejects(readFile(join(profile,'auth.json')),{code:'ENOENT'});
+});
+
+test('a text dialogue can continue after a graceful stop without a delivery manifest', {skip:process.platform!=='linux'}, async t=>{
+ const {root,old,previous,current}=await fixture(t);
+ const digest='a'.repeat(64);
+ Object.assign(previous,{workerState:'STOPPED',modelRouteSha256:digest,revoked:true,workerTerminationReason:'cancel'});
+ current.modelRouteSha256=digest;
+ for(const bundle of [previous,current])
+  Object.assign(bundle.contract,{engineType:'OPENCODE',toolPermissions:[],continuationInputSha256:digest});
+ delete current.contract.resumeCodingSession;
+ Object.assign(current.contract,{taskId:'dialog-child',continueCodingSession:'prior'});
+ const oldState=join(old,'state',previous.nativeSessionId),taskId=randomUUID(),epoch=randomUUID();
+ const nativeSessionId='ses_dialog_history';
+ await writeFile(join(oldState,'session.json'),JSON.stringify({id:previous.nativeSessionId,workspaceRef:'project',
+  status:'cancelled',taskId,epoch,nativeSessionId}));
+ const journal=join(oldState,'events.jsonl');
+ await writeFile(journal,'');
+ await assert.rejects(stageCodingRecovery(root,previous,current,process.getuid()),/Missing original Native completion receipt/);
+ await writeFile(journal,JSON.stringify({eventId:'10',eventType:'turn.completed',
+  sessionId:previous.nativeSessionId,taskId,epoch,payload:{reason:'completed'}})+'\n');
+ await mkdir(join(oldState,'opencode/data/opencode'),{recursive:true});
+ await nativeSQLiteFixture(join(oldState,'opencode/data/opencode/opencode.db'),'dialog database');
+ const recovery=await stageCodingRecovery(root,previous,current,process.getuid());
+ assert.equal(recovery.nativeTaskId,nativeSessionId);
+ assert.equal(recovery.mode,'USER_CONTINUATION');
 });
 
 test('a completed Java analysis is eligible only as a fenced source with local tools', async t=>{
@@ -205,4 +242,40 @@ test('recovery relocates the SQLite transcript index for the same native task', 
   assert.equal(address.get(task).messages_path,newPath);
   assert.equal(address.get('other').messages_path,oldPath);
  }finally{verified.close();}
+});
+
+test('only a signed replacement of the same physically stopped dialogue child may reuse its checkpoint',()=>{
+ const base={tenantId:'tenant',userId:'user',deliveryBinding:{runId:'dialog'},engineType:'OPENCODE',toolPermissions:[]};
+ const parent={contract:{...base,sessionId:'parent'},continuationChild:'failed-task'};
+ const previous={contract:{...base,taskId:'failed-task',continueCodingSession:'parent'},
+  revoked:true,workerState:'STOPPED',containerId:'container',
+  stopProof:{running:false,allocationFenced:true,containerId:'container'}};
+ const next={...base,taskId:'new-task',openCodeDialogReplacesTask:'failed-task',continueCodingSession:'parent'};
+ assert.equal(replacesStoppedDialogChild(parent,previous,next),true);
+ assert.equal(replacesStoppedDialogChild(parent,previous,{...next,openCodeDialogReplacesTask:'another'}),false);
+ assert.equal(replacesStoppedDialogChild(parent,previous,{...next,userId:'other'}),false);
+ assert.equal(replacesStoppedDialogChild(parent,{...previous,stopProof:{...previous.stopProof,allocationFenced:false}},next),false);
+ assert.equal(replacesStoppedDialogChild(parent,{...previous,workerState:'RUNNING'},next),false);
+});
+
+test('a stopped SQLite checkpoint includes committed WAL content and excludes credentials', {skip:process.platform!=='linux'},async t=>{
+ const {root}=await fixture(t);
+ const profile=join(root,'snapshot-profile'), files=join(profile,'data/opencode');
+ await mkdir(files,{recursive:true});
+ const {DatabaseSync}=await import('node:sqlite');
+ const sourceFile=join(root,'source.db');
+ const source=new DatabaseSync(sourceFile);
+ try{
+  source.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE fixture(value TEXT); INSERT INTO fixture VALUES ('retained')");
+  await writeFile(join(files,'opencode.db'),await readFile(sourceFile));
+  await writeFile(join(files,'opencode.db-wal'),await readFile(sourceFile+'-wal'));
+ }finally{source.close();}
+ await writeFile(join(files,'auth.json'),'synthetic credential');
+ const recovered=join(root,'recovered.db');
+ const receipt=await backupStoppedOpenCodeDatabase(profile,recovered,1024*1024);
+ assert.match(receipt.sha256,/^[a-f0-9]{64}$/);
+ const check=new DatabaseSync(recovered,{readOnly:true});
+ try{assert.equal(check.prepare('SELECT value FROM fixture').get().value,'retained');}
+ finally{check.close();}
+ await assert.rejects(backupStoppedOpenCodeDatabase(profile,recovered,1024*1024),{code:'EEXIST'});
 });

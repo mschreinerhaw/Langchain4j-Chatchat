@@ -52,3 +52,19 @@ CREATE TABLE IF NOT EXISTS runtime_user_asset_location (
     folder_id VARCHAR(64) NOT NULL,
     PRIMARY KEY(workspace_id,source,source_id)
 );
+
+CREATE TABLE IF NOT EXISTS runtime_shared_space (
+    id VARCHAR(36) PRIMARY KEY,
+    tenant_id VARCHAR(128) NOT NULL,
+    workspace_id VARCHAR(64) NOT NULL UNIQUE REFERENCES runtime_user_workspace(id),
+    name VARCHAR(100) NOT NULL,
+    archived BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE (tenant_id, name)
+);
+CREATE TABLE IF NOT EXISTS runtime_shared_space_member (
+    space_id VARCHAR(36) NOT NULL REFERENCES runtime_shared_space(id),
+    user_id VARCHAR(128) NOT NULL,
+    access_level VARCHAR(10) NOT NULL CHECK (access_level IN ('READER','EDITOR')),
+    PRIMARY KEY (space_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS runtime_shared_space_member_user_idx ON runtime_shared_space_member (user_id);

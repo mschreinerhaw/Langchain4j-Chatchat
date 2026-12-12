@@ -55,6 +55,46 @@ it('displays stdout before report files, updates the same file, and removes prev
   }
 });
 
+it('shows an active native question after refresh and submits the answer to the same task', async () => {
+  const task = 'temporal-native-' + 'b'.repeat(64);
+  const message = reactive({id:'native-question',role:'assistant',status:'running',streaming:true,
+    content:'Interim findings are available.',steps:[{
+    openCodeActivity:{taskId:task,runId:'run-id',stage:'ANALYZE',label:'tool',id:'receipt'}
+  }]});
+  const question = {id:'frm_period',fields:[{key:'q0',title:'Period',description:'Which period?',
+    type:'string',options:[{value:'Morning',label:'Morning'}]}]};
+  let questions = [question];
+  const fetch = vi.fn(async (path,request) => {
+    const submission = path.endsWith('/questions');
+    if (submission) questions = [];
+    return {ok:true,headers:new Headers(),json:async()=>({code:200,data:submission
+      ? {id:question.id,status:'ANSWERED'} : {stdout:[],files:[],questions}})};
+  });
+  vi.stubGlobal('fetch',fetch);
+  const host = document.createElement('div');
+  const app = createApp(ChatMessageListVue,{messages:[message]});
+  try {
+    const component = app.mount(host);
+    await component.refreshLiveResults();
+    await nextTick();
+    const form = host.querySelector('.chat-native-question');
+    expect(form.textContent).toContain('Which period?');
+    const field = form.querySelector('input[type=text]');
+    field.value = 'Yesterday';
+    field.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(form.querySelector('button[type=submit]').disabled).toBe(false);
+    form.dispatchEvent(new Event('submit',{cancelable:true}));
+    await vi.waitFor(() => expect(host.querySelector('.chat-native-question')).toBeNull());
+    const [path,request] = fetch.mock.calls.find(([path])=>path.endsWith('/questions'));
+    expect(path).toContain('/runs/run-id/'+task+'/questions');
+    expect(JSON.parse(request.body)).toEqual({id:question.id,dismiss:false,answer:{q0:'Yesterday'}});
+  } finally {
+    app.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('submits a required clarification and renders the server state after replay', async () => {
   const base = {id:'input-answer', taskId:'task', role:'assistant', status:'running'};
   const interaction = { schemaVersion:'1.0', type:'TEXT_INPUT', title:'请选择要检查的时间范围',

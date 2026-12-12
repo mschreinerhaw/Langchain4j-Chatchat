@@ -37,6 +37,9 @@ export class OpenCodeSessionApi {
 
   create(body, signal) { return this.call('/api/session', { method: 'POST', body, signal }); }
   status(id, signal) { return this.call(this.sessionPath(id), { signal }); }
+  setShellEnvironment(id, variables, signal) {
+    return this.call(this.sessionPath(id) + '/environment', { method: 'PUT', body: { variables }, signal });
+  }
   async children(id, limit, signal) {
     this.sessionPath(id);
     const query = new URLSearchParams({ parentID: id, limit: String(limit) });

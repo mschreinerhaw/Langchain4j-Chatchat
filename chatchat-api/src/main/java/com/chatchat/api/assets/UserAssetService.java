@@ -45,7 +45,10 @@ public class UserAssetService {
             return sourceRef!=null&&sourceRef.startsWith("coding-node:");
         }
         public boolean archivedNativeOriginal() {
-            return sealedNativeArtifact() || "ARTIFACT".equals(kind) && taskId!=null && runId!=null
+            return sealedNativeArtifact() || incrementalNativeArtifact() && "ARTIFACT".equals(kind);
+        }
+        public boolean incrementalNativeArtifact() {
+            return "AVAILABLE".equals(state)&&taskId!=null&&runId!=null
                 && sourceRef!=null&&sourceRef.startsWith("coding-node-partial:");
         }
         public boolean privateNativeJournal() {

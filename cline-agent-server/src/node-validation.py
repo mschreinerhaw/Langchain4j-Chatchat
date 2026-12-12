@@ -254,7 +254,18 @@ def validate(request):
                 if type(value.get("financial_data_required")) is not bool:
                     issue("FINANCIAL_DATA_DECISION_REQUIRED", "$.financial_data_required",
                           "Expected a boolean evidence decision", "Use true or false according to the retrieval Skill")
-        if value.keys() - fields or not text_list(value.get(key)):
+        if contract == "asset-selection.v1" and value.keys() - fields:
+            issue("UNEXPECTED_SELECTION_FIELDS", "$", "Unexpected proposal fields",
+                  "Use selectedAssetIds and optional selectionStatus only")
+        if contract == "asset-selection.v1" and key not in value:
+            issue("SELECTION_IDS_REQUIRED", "$." + key, "Selection IDs field is missing",
+                  "Supply an array of catalog IDs, or an empty array for an unmatched target")
+        elif contract == "asset-selection.v1" and not text_list(value.get(key)):
+            proposed_ids = value[key]
+            received = type(proposed_ids).__name__ if not isinstance(proposed_ids, list) else "invalid list items or size"
+            issue("INVALID_SELECTION_IDS", "$." + key, "Expected a bounded list of nonempty strings; received " + received,
+                  "Use up to 64 strings copied from the catalog")
+        elif contract != "asset-selection.v1" and (value.keys() - fields or not text_list(value.get(key))):
             issue("INVALID_SELECTION", "$." + key, "Expected a list of bounded nonempty strings", "Use only the selection fields declared in the Skill")
         else:
             seen = set()

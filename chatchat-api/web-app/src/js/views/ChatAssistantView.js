@@ -2201,6 +2201,7 @@ export default {
         imageAnalysisIds,
         availableTools: [],
         toolInput: {
+          openCodeQuestions: true,
           clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           agentName: payload?.agentName || "",
           ...(this.businessMode && payload?.businessReferences ? { businessReferences: payload.businessReferences } : {}),

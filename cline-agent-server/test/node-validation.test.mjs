@@ -153,6 +153,16 @@ test('asset selection rejects IDs outside the supplied catalog',async()=>{
  const inputs={'input/data/0/discovery-input.json':encode({candidates:[{assetId:'listed'}]})};
  assert.equal((await run('asset-selection.v1',{selectedAssetIds:['other']},inputs)).errors[0].code,'CATALOG_REFERENCE_INVALID');
  assert.equal((await run('asset-selection.v1',{selectedAssetIds:[],selectionStatus:'TARGET_NOT_FOUND'},inputs)).valid,true);
+ const missing=await run('asset-selection.v1',{selectionStatus:'TARGET_NOT_FOUND'},inputs);
+ assert.equal(missing.errors[0].code,'SELECTION_IDS_REQUIRED');
+ assert.equal(missing.errors[0].path,'$.selectedAssetIds');
+ const shape=await run('asset-selection.v1',{selectedAssetIds:{id:'hidden value'}},inputs);
+ assert.equal(shape.errors[0].code,'INVALID_SELECTION_IDS');
+ assert.match(shape.errors[0].message,/received dict/);
+ assert.doesNotMatch(JSON.stringify(shape.errors),/hidden value/);
+ const extra=await run('asset-selection.v1',{selectedAssetIds:['listed'],unexpected:'hidden value'},inputs);
+ assert.equal(extra.errors[0].code,'UNEXPECTED_SELECTION_FIELDS');
+ assert.doesNotMatch(JSON.stringify(extra.errors),/hidden value|unexpected"/);
 });
 
 test('binding preserves legal business gaps and rejects wrong parameter types',async()=>{

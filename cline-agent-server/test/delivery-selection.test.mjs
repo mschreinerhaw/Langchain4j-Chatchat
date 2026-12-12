@@ -7,6 +7,7 @@ import {buildDeliveryManifest,discoverAnalysisDelivery,discoverContractDelivery,
 import {compactPlanningReadHistory,isNativeAnalysis,matchesPlanningSubmission,nativeWorkerAnalysisProfile,restrictPlanningModelTools,signContract,verifyContract} from '../src/task-contract.mjs';
 
 test('planning compacts earlier frozen reads while preserving the draft and current repair context',()=>{
+ const contract={engineType:'CLINE',nativeTaskKind:'INTERPRETATION_PLANNING'};
  const path='/workspace/input/data/0/planning-context.json';
  const call=(id,name,args)=>({role:'assistant',tool_calls:[{id,function:{name,arguments:JSON.stringify(args)}}]});
  const oldRead=call('read','read_files',{files:[{path}]});
@@ -17,20 +18,23 @@ test('planning compacts earlier frozen reads while preserving the draft and curr
  const newerRead=call('new-read','read_files',{files:[{path}]});
  const newResult={...result('new-read'),content:'Current repair input. '+source};
  const request={messages:[oldRead,result('read'),edit,receipt,newerRead,newResult]};
- compactPlanningReadHistory(request,true);
+ const original=structuredClone(request);
+ compactPlanningReadHistory({...contract,engineType:'OPENCODE'},request,true);
+ assert.deepEqual(request,original);
+ compactPlanningReadHistory(contract,request,true);
  assert.match(request.messages[1].content,/immutable contents remain available/);
  assert.equal(request.messages[1].tool_call_id,'read');
  assert.deepEqual(request.messages.slice(2),[edit,receipt,newerRead,newResult]);
  const beforeWrite={messages:[oldRead,result('read')]};
- compactPlanningReadHistory(beforeWrite,false);
+ compactPlanningReadHistory(contract,beforeWrite,false);
  assert.equal(beforeWrite.messages[1].content,source);
  const repeat={messages:[oldRead,result('read'),newerRead,result('new-read')]};
- compactPlanningReadHistory(repeat,false);
+ compactPlanningReadHistory(contract,repeat,false);
  assert.match(repeat.messages[1].content,/more recent/);
  assert.equal(repeat.messages[3].content,source);
  const otherRange=call('other','read_files',{files:[{path,start_line:3,end_line:5}]});
  const ranges={messages:[oldRead,result('read'),otherRange,result('other')]};
- compactPlanningReadHistory(ranges,false);
+ compactPlanningReadHistory(contract,ranges,false);
  assert.equal(ranges.messages[1].content,source);
 });
 
@@ -75,23 +79,26 @@ test('planning advertises only signed tool capabilities in both model protocols'
  assert.deepEqual(generic.tool_choice,chat('run_commands'));
 });
 
-test('OpenCode planner exposes signed local file tools and excludes command and MCP tools',()=>{
+test('OpenCode planner leaves the native tool request intact',()=>{
  const contract={nativeTaskKind:'INTERPRETATION_PLANNING',engineType:'OPENCODE',
   toolPermissions:['read_files','search_codebase','editor','apply_patch']};
  const request={tools:['read','glob','grep','edit','write','apply_patch','bash','skill','runtime_mcp']
   .map(name=>({type:'function',function:{name}}))};
+ request.tool_choice={type:'function',function:{name:'read'}};
+ const original=structuredClone(request);
  restrictPlanningModelTools(contract,request);
- assert.deepEqual(request.tools.map(tool=>tool.function.name),['read','glob','grep','edit','write','apply_patch']);
+ assert.deepEqual(request,original);
 });
 
 for(const type of ['asset-search.v1','asset-selection.v1','catalog-selection.v1','parameter-binding.v1']){
- test('OpenCode '+type+' proposals expose only signed local file tools',()=>{
+ test('OpenCode '+type+' proposals preserve the native tool request',()=>{
  const contract={nativeTaskKind:'GENERIC',nodeArtifactContract:type,engineType:'OPENCODE',
   toolPermissions:['read_files','editor']};
  const request={tools:['read','write','bash','python_execute','document_search']
   .map(name=>({type:'function',function:{name}}))};
+ const original=structuredClone(request);
  restrictPlanningModelTools(contract,request);
- assert.deepEqual(request.tools.map(tool=>tool.function.name),['read','write']);
+ assert.deepEqual(request,original);
  });
 }
 

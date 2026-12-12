@@ -550,6 +550,8 @@ public final class NativeAnalysisBridge {
                         || output != null && output.getMetadata() != null && McpResultKind.DOCUMENT.name().equalsIgnoreCase(
                             String.valueOf(output.getMetadata().get(McpServiceResult.RESULT_KIND_KEY)));
                 });
+            boolean nativeText = openCode && !visual && !directAnalysis && programBinding == null
+                && (documentAnswer || Boolean.TRUE.equals(context.runtimeAttributes().get("contextOnlyAnswer")));
             String instruction=objective;
             if(discovery.containsKey("workspaceSourcePath"))
                 instruction += "\nThe catalog lists owner-published source at analysisPrograms.workspaceSourcePath. "
@@ -568,8 +570,9 @@ public final class NativeAnalysisBridge {
                 instruction += "\n" + """
                     Each verified snapshot may declare reportCitation in the data-supply inventory.
                     Use these citations for the findings they support. Explain any limitations in the report.
-                    Keep evidenceReferences as the exact datasetReference values from the same inventory.
                     """;
+                if (!nativeText)
+                    instruction += "Keep evidenceReferences as the exact datasetReference values from the same inventory.";
             }
             if(context.runtimeAttributes().get(com.chatchat.chat.interaction.model.InteractionContext.EXPLORATION_PARENT_CONTEXT)
                     instanceof String parentContext && !parentContext.isBlank()){
@@ -582,9 +585,10 @@ public final class NativeAnalysisBridge {
             }
             if(instruction.length()>16000){byte[] data=instruction.getBytes(java.nio.charset.StandardCharsets.UTF_8);var file=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.DATASET,snapshotTask,scope.runId(),"native-original-objective:"+UserAssetService.hash(data),"original-task-objective.txt","text/plain",data);files.add(file.id());instruction="Read original-task-objective.txt from the supplied files for the full original user objective.";}
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
-            var types=!visual ? List.of("RESULT")
+            if (nativeText) instruction += "\nGive the analysis in your final Markdown reply.";
+            var types=nativeText ? List.of("TEXT") : !visual ? List.of("RESULT")
                 : directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
-            if(!visual)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or chart files.";
+            if(!visual&&!nativeText)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or chart files.";
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
             if (openCode) {
@@ -604,6 +608,9 @@ public final class NativeAnalysisBridge {
                 capabilitySnapshot.remove("reportPresentation");
             }
             capabilitySnapshot.put("analysisMetadataPath", metadataPath);
+            if (openCode && programBinding == null && scope.conversationId() != null && !scope.conversationId().isBlank()
+                    && Boolean.TRUE.equals(context.runtimeAttributes().get(CodingRuntimeContext.OPENCODE_QUESTIONS)))
+                capabilitySnapshot.put(CodingRuntimeContext.OPENCODE_QUESTIONS,true);
             if(planningOrigin!=null)
                 capabilitySnapshot.put(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN, planningOrigin);
             if (context.query() != null && !context.query().isBlank())
@@ -658,6 +665,13 @@ public final class NativeAnalysisBridge {
             });
             if ("CANCELLED".equals(result.get("status")) && Boolean.TRUE.equals(result.get("terminal"))) {
                 throw new java.util.concurrent.CancellationException("Native analysis cancelled");
+            }
+            if (nativeText && "COMPLETED".equals(result.get("status"))
+                    && result.get("answer") instanceof String answer && !answer.isBlank()) {
+                var display = new LinkedHashMap<String,Object>();
+                display.put("reportMarkdown",answer);
+                bindReportEvidence(display,inventory,true);
+                result.put("results",List.of(display));
             }
             if (Set.of("COMPLETED","PARTIAL").contains(result.get("status"))
                     && result.get("results") instanceof List<?> rowsFromReport && rowsFromReport.size() == 1

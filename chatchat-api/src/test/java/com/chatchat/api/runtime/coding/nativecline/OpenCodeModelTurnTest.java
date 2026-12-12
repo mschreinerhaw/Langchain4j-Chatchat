@@ -51,4 +51,36 @@ class OpenCodeModelTurnTest {
         assertThat(turn.run(request, context, "published", prompt, "recovery", Duration.ofSeconds(12), 768).answer())
             .isEqualTo("Verified");
     }
+
+    @Test
+    void sendsOnlyTheCurrentTurnToTheSameConversationScope() {
+        when(identity.as(any(), anySet(), any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(2)).get());
+        when(tasks.resolveModel("published")).thenReturn("published");
+        var runs = new java.util.ArrayList<String>();
+        var keys = new java.util.ArrayList<String>();
+        when(tasks.dialogTurn(any(), anyString(), anyString(), any(), eq("published"), anyMap(), eq(12)))
+            .thenAnswer(call -> {
+                KernelDataScope scope = call.getArgument(0);
+                runs.add(scope.runId());
+                keys.add(call.getArgument(1));
+                String objective = call.getArgument(2);
+                Supplier<String> bootstrap = call.getArgument(3);
+                assertThat(objective).contains("current question").doesNotContain("old assistant text");
+                assertThat(bootstrap.get()).contains("old assistant text");
+                return new NativeCodingTasks.Submitted("native-dialog", scope.runId(), null);
+            });
+        when(tasks.await(any(), eq("native-dialog"), any(), any())).thenReturn(
+            Map.of("status", "COMPLETED", "nativeTurnCompleted", true, "answer", "Verified"));
+        var prompt = List.of(Map.of("role", "system", "content", "Answer clearly"),
+            Map.of("role", "assistant", "content", "old assistant text"),
+            Map.of("role", "user", "content", "current question"));
+        for (String requestId : List.of("request-a", "request-b")) {
+            var current = InteractionContext.builder().requestId(requestId).conversationId("session-a").build();
+            assertThat(turn.run(request, current, "published", prompt, "answer", Duration.ofSeconds(12), 768).answer())
+                .isEqualTo("Verified");
+        }
+        assertThat(runs).hasSize(2).containsOnly(runs.get(0));
+        assertThat(keys).doesNotHaveDuplicates();
+        verify(tasks, never()).submit(any(), anyString(), anyList(), anyString(), anyString(), anyList(), anyMap(), anyMap(), anyInt());
+    }
 }

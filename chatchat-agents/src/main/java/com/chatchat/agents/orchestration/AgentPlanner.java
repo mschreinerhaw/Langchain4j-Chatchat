@@ -997,11 +997,25 @@ public class AgentPlanner implements AgentPlanningPort {
             var normalized = text.toLowerCase(Locale.ROOT);
             if (!text.isEmpty() && text.length() <= 128 && original.contains(normalized)
                     && (!lean || !text.matches("\\p{Nd}+"))) {
-                keywords.add(text);
+                keywords.add(lean ? preserveNamedInstance(query, text) : text);
                 if (keywords.size() == 8) break;
             }
         }
         return List.copyOf(keywords);
+    }
+
+    private static String preserveNamedInstance(String question, String keyword) {
+        var matches = Pattern.compile(Pattern.quote(keyword)
+            + "[\\p{L}\\p{N}.-]*_\\p{Nd}+(?![\\p{L}\\p{N}_])",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(question);
+        String instance = null;
+        while (matches.find()) {
+            String value = matches.group();
+            if (value.length() > 128) continue;
+            if (instance != null && !instance.equalsIgnoreCase(value)) return keyword;
+            instance = value;
+        }
+        return instance == null ? keyword : instance;
     }
 
     private InterpretationPlan bindAssetSearchKeywords(InterpretationPlan plan, List<String> keywords, String inheritedQuestion) {

@@ -413,6 +413,15 @@ const server=http.createServer(async(req,res)=>{
    for(const e of events)res.write(`id: ${e.eventId}\nevent: ${e.eventType}\ndata: ${JSON.stringify(e)}\n\n`);
    s.subscribers.add(res);const heartbeat=setInterval(()=>res.write(': heartbeat\n\n'),15000);req.on('close',()=>{clearInterval(heartbeat);s.subscribers.delete(res);});return;
   }
+  if(parts[3]==='questions'&&parts.length===4&&['GET','POST'].includes(method)){
+   const questions=s.openCode?.questions;
+   if(!questions)return send(res,404,{code:'NATIVE_QUESTIONS_UNAVAILABLE'});
+   if(method==='POST'&&!['running','turn_completed'].includes(s.status))
+    return send(res,409,{code:'NATIVE_QUESTION_TASK_STOPPED'});
+   const signal=AbortSignal.timeout(4000);
+   const data=method==='GET'?await questions.list(signal):await questions.respond(await body(req),signal);
+   return send(res,200,{data});
+  }
   if(parts[3]==='messages'&&method==='GET'){
    const events=[];
    for(const event of s.journal.readAfter())if(event.eventType==='native.event'&&event.payload.type==='agent_event')events.push(event);
@@ -506,7 +515,7 @@ const server=http.createServer(async(req,res)=>{
    if(s.delivery){emit(s,'delivery.revision.started',{previousDeliveryVersion:s.delivery.deliveryVersion});s.delivery=null;}
    s.taskId=randomUUID();const response={taskId:s.taskId,status:'accepted'};Object.defineProperty(s.commands,key,{value:{hash:digest(b),response},enumerable:true});status(s,'running');emit(s,'task.accepted',{messageId:key});send(res,202,response);
    if(s.openCode){
-    const deliveryHint = config.analysisMetadataPath
+    const deliveryHint = config.analysisMetadataPath && !config.nativeAnalysisText
       ? '\nPut requested analysis results under output/result and charts under output/chart.'
       : '';
     let studioDraft=Promise.resolve();
@@ -579,11 +588,11 @@ const server=http.createServer(async(req,res)=>{
   if(parts[3]==='cancel'&&method==='POST'){
    if(['sealing','sealed'].includes(s.status))return send(res,409,{code:'DELIVERY_SEAL_ALREADY_STARTED'});
    if(s.status==='cancelled')return send(res,200,{status:'cancelled'});if(s.status==='cancelling')return send(res,202,{status:'cancelling'});
-   if(!s.worker&&!s.recoveredCompletion)return send(res,409,{code:'NO_OWNED_WORKER'});send(res,202,{status:'cancelling'});cancel(s).catch(e=>failure(s,e));return;
+   if(!s.worker&&!s.openCode&&!s.recoveredCompletion)return send(res,409,{code:'NO_OWNED_WORKER'});send(res,202,{status:'cancelling'});cancel(s).catch(e=>failure(s,e));return;
   }
   send(res,404,{code:'NOT_FOUND'});
  }catch(error){if(!res.headersSent)send(res,error.status??500,{code:'REQUEST_FAILED',message:redact(error.message)});else res.end();}
 });
 server.listen(config.socketPath?{path:config.socketPath}:{port:config.port??18326,host:config.host??'127.0.0.1'},()=>console.log(JSON.stringify({event:'listening',transport:config.socketPath?'private-unix-socket':'http',port:config.port??18326,upstream:'v4.1.28',mode:'single-worker'})));
-async function shutdown(){server.close();for(const s of sessions.values())if(s.worker?.exitCode===null&&!['cancelled','sealed'].includes(s.status))await cancel(s,{hostShutdown:true});process.exit(0);}
+async function shutdown(){server.close();for(const s of sessions.values())if((s.openCode||s.worker?.exitCode===null)&&!['cancelled','sealed'].includes(s.status))await cancel(s,{hostShutdown:true});process.exit(0);}
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);

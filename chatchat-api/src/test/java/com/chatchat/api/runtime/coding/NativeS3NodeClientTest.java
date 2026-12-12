@@ -72,6 +72,24 @@ class NativeS3NodeClientTest {
                 .isInstanceOfSatisfying(NativeS3NodeClient.NodeException.class,e->assertThat(e.protocolCode()).isNull());
         }finally{server.stop(0);}
     }
+    @Test void aLostCheckpointIsAnExplicitCreateRejection() throws Exception {
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/",exchange->{
+            byte[] body=json.writeValueAsBytes(Map.of("code","NATIVE_CHECKPOINT_UNAVAILABLE"));
+            exchange.sendResponseHeaders(409,body.length);
+            try(var response=exchange.getResponseBody()){response.write(body);}
+        });server.start();
+        try{
+            var client=new NativeS3NodeClient(URI.create("http://127.0.0.1:"+server.getAddress().getPort()),json);
+            assertThatThrownBy(()->client.create("signed.grant",List.of(),"create-session"))
+                .isInstanceOfSatisfying(NativeS3NodeClient.NodeException.class,rejected->
+                    assertThat(rejected.protocolCode()).isEqualTo("NATIVE_CHECKPOINT_UNAVAILABLE"));
+            assertThatThrownBy(()->client.status("signed.grant","session"))
+                .isInstanceOfSatisfying(NativeS3NodeClient.NodeException.class,rejected->
+                    assertThat(rejected.protocolCode()).isNull());
+        }finally{server.stop(0);}
+    }
+
     @Test void candidateContentCannotChangeAfterItsDeclaredHash()throws Exception{
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/",exchange->{

@@ -548,11 +548,11 @@ class AgentPlannerDataRequestsTest {
             ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "mcp.ssh-template.v1", "intent+filters")
         )).build());
         var validation = new PlannerValidationContext(List.of(bridge), true, false, null, null, List.of(bridge),
-            "Inspect InnoDB on lab-db_42 for account 0001", Map.of(), null, List.of());
+            "检查 LiveData测试库_223 的 InnoDB 运行情况和账号 0001", Map.of(), null, List.of());
         var mapper = new ObjectMapper();
         var interpretation = mapper.readTree("""
-            {"user_intent":"Inspect the database engine on lab-db_42",
-             "asset_keywords":["lab-db_42","0001","imaginary host","lab-db_42"]}
+            {"user_intent":"检查数据库运行情况",
+             "asset_keywords":["LiveData","0001","imaginary host","LiveData测试库_223"]}
             """);
         var planner = new AgentPlanner(registry, mapper);
         var frozen = mapper.createObjectNode().put("contractVersion", "interpretation-plan-enhancement.v5");
@@ -562,10 +562,10 @@ class AgentPlannerDataRequestsTest {
 
         var plan = planner.assembleInterpretation(interpretation, validation, List.of());
         assertThat(plan.executionPlan()).containsEntry("interpretationPlanValid", true)
-            .containsEntry("plannerEnhancementAssetSearchKeywords", List.of("lab-db_42"));
+            .containsEntry("plannerEnhancementAssetSearchKeywords", List.of("LiveData测试库_223"));
         assertThat(plan.interpretationPlan().steps()).filteredOn(step -> "asset".equals(step.input().get("stage")))
-            .singleElement().satisfies(step -> assertThat(step.input()).containsEntry("query", "lab-db_42")
-                .containsEntry("filters", Map.of("queryTerms", List.of("lab-db_42"))));
+            .singleElement().satisfies(step -> assertThat(step.input()).containsEntry("query", "LiveData测试库_223")
+                .containsEntry("filters", Map.of("queryTerms", List.of("LiveData测试库_223"))));
         assertThat(plan.interpretationPlan().steps()).filteredOn(step -> "template".equals(step.input().get("stage")))
             .singleElement().satisfies(step -> assertThat(step.input()).doesNotContainKey("filters"));
         var noKeywords = planner.assembleInterpretation(mapper.readTree("""

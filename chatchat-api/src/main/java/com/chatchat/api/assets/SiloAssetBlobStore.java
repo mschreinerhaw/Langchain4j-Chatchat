@@ -38,6 +38,26 @@ public final class SiloAssetBlobStore implements AssetBlobStore, AutoCloseable {
             return result;
         } catch (IOException e) { throw new IllegalStateException("Asset credential file unavailable", e); }
     }
+    public boolean verifyAdministrator(AssetStorageProperties settings, String access, String password) {
+        if (access == null || password == null || access.length() > 256 || password.length() > 1024) return false;
+        try {
+            String configuredAccess = secret(settings.getAdminAccessKeyFile(), null);
+            String configuredPassword = secret(settings.getAdminSecretKeyFile(), null);
+            if (!(sameSecret(configuredAccess,access) & sameSecret(configuredPassword,password))) return false;
+            var admin = MinioClient.builder().endpoint(settings.getEndpoint()).region(settings.getRegion())
+                .credentials(access,password).httpClient(http).build();
+            if (!admin.bucketExists(BucketExistsArgs.builder().bucket(bucket).build()))
+                throw new IllegalStateException("Shared asset bucket unavailable");
+            return true;
+        } catch (Exception unavailable) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "无法验证 Silo 管理员连接");
+        }
+    }
+    private static boolean sameSecret(String first, String second) {
+        return java.security.MessageDigest.isEqual(first.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            second.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
     @Override public Stored put(String key, byte[] bytes, String type, String hash) {
         return putStream(key, new ByteArrayInputStream(bytes), bytes.length, type, hash);
     }

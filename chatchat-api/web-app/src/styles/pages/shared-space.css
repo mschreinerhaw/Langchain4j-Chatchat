@@ -1,0 +1,30 @@
+.shared-space-login, .shared-space-list, .shared-space-detail {
+  border: 1px solid var(--border-color, #dbe4ef);
+  border-radius: 12px;
+  background: var(--surface-bg, #fff);
+  padding: 18px;
+}
+.shared-space-login { display: grid; gap: 16px; max-width: 420px; }
+.shared-space-login h2, .shared-space-title h2 { margin: 0; }
+.shared-space-login button { justify-self: start; }
+.shared-space-layout { display: grid; gap: 16px; grid-template-columns: minmax(175px, 240px) minmax(0, 1fr); }
+.shared-space-list { display: flex; flex-direction: column; gap: 8px; }
+.shared-space-detail { min-width: 0; }
+.shared-space-title, .shared-space-fields, .shared-space-row-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.shared-space-title { justify-content: space-between; }
+.shared-space-fields { align-items: end; margin-block: 12px; }
+.shared-space-fields label, .shared-space-login label { display: grid; gap: 5px; }
+.shared-space-fields input:not([type=checkbox]), .shared-space-fields select, .shared-space-login input {
+  border: 1px solid var(--border-color, #dbe4ef); background: inherit; color: inherit;
+  border-radius: 7px; padding: 8px 10px; min-height: 36px;
+}
+.shared-space-row {
+  display: grid; gap: 4px; padding: 10px; text-align: left; color: inherit;
+  background: transparent; border: 1px solid transparent; border-radius: 7px; overflow-wrap: anywhere;
+}
+.shared-space-row:hover, .shared-space-row.selected { background: var(--hover-bg, #eff5fc); border-color: #c6d6eb; }
+.shared-space-row small { opacity: .75; }
+.shared-space-row-actions { margin-block: 6px; }
+@media (max-width: 780px) { .shared-space-layout { grid-template-columns: 1fr; } }

@@ -6,11 +6,12 @@ import { startOpenCodeNative } from '../../coding-agent-node/src/opencode-native
 import { OpenCodeSessionApi, OPENCODE_VERSION } from '../../coding-agent-node/src/opencode-session-api.js';
 import { openCodeSessionScope, restoreOpenCodeSessionScope } from './opencode-events.mjs';
 import { allowsOpenCodeRuntimeTool } from './task-contract.mjs';
+import { openCodeQuestions } from './opencode-questions.mjs';
 import { openCodeLocalCredential } from './opencode-local-auth.mjs';
 
 const python = fileURLToPath(new URL('./opencode-python.mjs', import.meta.url));
 const modelProvider = 'runtime';
-const answerLimit = 32768;
+const exploreAgent = 'runtime-explore';
 const agents = {
   'runtime-coding': 'Implement and verify changes in the authorized task workspace',
   'runtime-attachments': 'Work with the authorized files supplied for this task',
@@ -54,17 +55,104 @@ export async function nativeImageAttachments(workspace) {
 }
 
 export async function readOpenCodeTurnText(api, sessionId, promptId, signal) {
-  let text = '';
+  const segments = [];
   for await (const message of api.history(sessionId, signal)) {
     if (message.type === 'user') {
       if (message.id !== promptId) throw Error('OpenCode transcript contains a newer user message');
-      return text;
+      return segments.reverse().join('\n');
     }
     if (message.type !== 'assistant') continue;
     const segment = message.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
-    if (segment) text = (text ? segment + '\n' + text : segment).slice(0, answerLimit);
+    if (segment) segments.push(segment);
   }
   throw Error('OpenCode turn is absent from native history');
+}
+
+export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, emit, signal, onQueued) {
+  const observer = new AbortController();
+  const observationSignal = AbortSignal.any([signal, observer.signal]);
+  const observedText = [];
+  // Live activity is optional. The native wait and transcript own completion.
+  const events = (async () => {
+    const stream = await api.subscribe(observationSignal);
+    for await (const event of stream) {
+      if (!inScope(event)) continue;
+      // The native history can store completed text separately from the
+      // message record. Capture only native text from this serialized turn.
+      if (event.data.sessionID === id && event.type === 'session.text.ended'
+          && typeof event.data.text === 'string' && event.data.text) {
+        observedText.push(event.data.text);
+      }
+      emit(event);
+    }
+  })().catch(() => {});
+  try {
+    const { text, imageAttachments, imageInput } = promptInput;
+    const hasImages = imageAttachments.length > 0;
+    const unavailable = '\nImage content is unavailable in this turn. State that limitation and analyze the remaining authorized data.';
+    const prompt = { id: promptId, text: hasImages && imageInput !== true ? text + unavailable : text,
+      ...(hasImages && imageInput === true ? { files: imageAttachments } : {}) };
+    let queued;
+    try {
+      queued = await api.prompt(id, prompt, signal);
+    } catch (error) {
+      if (!prompt.files || !error.imageAdmissionRejected) throw error;
+      queued = await api.prompt(id, { id: promptId, text: text + unavailable }, signal);
+    }
+    onQueued();
+    if (queued.data?.id !== promptId || queued.data?.sessionID !== id) throw Error('Unbound OpenCode message');
+    await api.wait(id, signal);
+    if (promptInput.waitForSubagents) {
+      // A parent can go idle while its children are still working. Only OpenCode
+      // resumes the parent when they finish, so keep the native session available.
+      for (;;) {
+        const children = await api.children(id, 255, signal);
+        if (children.length === 255) throw Error('OpenCode child Session inventory exceeds the Worker limit');
+        const active = children.filter(({ time }) => (time?.busy ?? time?.created ?? 0) > (time?.idle ?? 0));
+        if (active.length === 0) break;
+        await Promise.all(active.map(child => api.wait(child.id, signal)));
+        await api.wait(id, signal);
+      }
+    }
+    const delivered = await api.message(id, promptId, signal);
+    const info = (await api.status(id, signal)).data;
+    if (delivered.data?.id !== promptId || delivered.data?.type !== 'user' || info?.outcome !== 'succeeded')
+      throw Error('OpenCode did not complete the bound turn');
+    const historyText = await readOpenCodeTurnText(api, id, promptId, signal);
+    return historyText || observedText.join('\n');
+  } finally {
+    observer.abort();
+    await events;
+  }
+}
+
+export function openCodeWorkerPermissions(config, agent) {
+  const allow = (action, resource = '*') => ({ action, resource, effect: 'allow' });
+  const deny = (action, resource = '*') => ({ action, resource, effect: 'deny' });
+  const resources = (config.runtimeTools ?? []).filter(tool => allowsOpenCodeRuntimeTool(config,tool));
+  const codeMode = agent === 'runtime-analysis' && config.openCodeQuestions === true && resources.length > 0;
+  const canExplore = agent !== 'runtime-planning' && !config.openCodeStudio &&
+    config.toolPermissions.includes('read_files') && config.toolPermissions.includes('python_execute');
+  const nativeReadTools = [['read_files','read'], ['search_codebase','glob'], ['search_codebase','grep'], ['skills','skill']]
+    .filter(([capability]) => config.toolPermissions.includes(capability)).map(([,action]) => allow(action));
+  const permissions = [deny('*'),
+    ...resources.map(tool => allow('runtime_resources_' + tool)),
+    ...nativeReadTools,
+    ...(config.openCodeQuestions === true ? [allow('question')] : []),
+    ...(codeMode ? [allow('execute'), deny('webfetch')] : []),
+    ...(canExplore ? [allow('subagent', exploreAgent)] : []),
+    ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
+    ...(config.toolPermissions.includes('editor') ? [allow('edit', config.openCodeStudio ? 'work/studio/*' : '*')] : []),
+    deny('edit', 'input/*'), deny('edit', '.agents/*'), deny('edit', '.opencode/*'), deny('edit', 'opencode.json*'),
+  ];
+  const profiles = Object.fromEntries(Object.entries(agents).map(([id, description]) =>
+    [id, { mode: 'primary', description, permissions }]));
+  if (canExplore) profiles[exploreAgent] = {
+    mode: 'subagent',
+    description: 'Review the authorized task workspace and summarize relevant evidence.',
+    permissions: [deny('*'), ...nativeReadTools],
+  };
+  return { permissions, profiles, resources, codeMode };
 }
 
 export async function openCodeWorker(config, session) {
@@ -85,17 +173,7 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const allow = (action, resource = '*') => ({ action, resource, effect: 'allow' });
-  const deny = (action, resource = '*') => ({ action, resource, effect: 'deny' });
-  const resources = (config.runtimeTools ?? []).filter(tool => allowsOpenCodeRuntimeTool(config,tool));
-  const permissions = [deny('*'),
-    ...resources.map(tool => allow('runtime_resources_' + tool)),
-    ...[['read_files','read'],['search_codebase','glob'],['search_codebase','grep'],
-      ['skills','skill'],['python_execute','runtime_python_execute']]
-      .filter(([capability]) => config.toolPermissions.includes(capability)).map(([,action]) => allow(action)),
-    ...(config.toolPermissions.includes('editor') ? [allow('edit', config.openCodeStudio ? 'work/studio/*' : '*')] : []),
-    deny('edit', 'input/*'), deny('edit', '.agents/*'), deny('edit', '.opencode/*'), deny('edit', 'opencode.json*'),
-  ];
+  const { permissions, profiles, resources, codeMode } = openCodeWorkerPermissions(config, agent);
   await writeFile(configFile, JSON.stringify({
     providers: { [modelProvider]: { name: 'Runtime model broker', env: ['RUNTIME_OPENCODE_LOCAL'],
       package: '@opencode/ai/providers/openai-compatible',
@@ -105,15 +183,14 @@ export async function openCodeWorker(config, session) {
     default_agent: agent,
     permissions,
     // Keep the profile used by persisted sessions available on continuation.
-    agents: Object.fromEntries(Object.entries(agents).map(([id, description]) =>
-      [id, { mode: 'primary', description, permissions }])),
+    agents: profiles,
     mcp: { servers: {
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {
         type: 'local', command: [process.execPath, python], cwd: '/workspace', codemode: false,
         protocol: 'legacy', timeout: { execution: 130000 },
       } } : {}),
       ...(resources.length ? { runtime_resources: {
-        type: 'remote', url: 'http://127.0.0.1:18329/mcp', protocol: 'legacy', codemode: false, pool: false,
+        type: 'remote', url: 'http://127.0.0.1:18329/mcp', protocol: 'legacy', codemode: codeMode, pool: false,
         headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
       } } : {}),
     } },
@@ -132,9 +209,17 @@ export async function openCodeWorker(config, session) {
     const id = session.resumeNativeTaskId ?? 'ses_' + createHash('sha256').update(session.id).digest('hex').slice(0, 32);
     const signal = AbortSignal.timeout(15000);
     const bound = session.resumeNativeTaskId ? await api.status(id, signal)
-      : await api.create({ id, agent, model: { id: model, providerID: modelProvider } }, signal);
+      : await api.create({ id, agent, model: { id: model, providerID: modelProvider },
+        ...(config.toolPermissions.length === 0 ? {title:'Runtime OS conversation'} : {}) }, signal);
     if (bound?.data?.id !== id || bound.data.model?.id !== model || bound.data.model?.providerID !== modelProvider)
       throw Error('OpenCode Session binding differs');
+    // The model broker credential lives in the native service environment.
+    // Native shell children receive their own runtime environment instead.
+    await api.setShellEnvironment(id, {
+      PATH:'/usr/local/bin:/usr/bin:/bin', HOME:'/workspace/work', LANG:'C.UTF-8',
+      PYTHONDONTWRITEBYTECODE:'1', MPLBACKEND:'Agg', MPLCONFIGDIR:'/tmp/matplotlib',
+      MATPLOTLIBRC:'/opt/chatchat/matplotlib',
+    }, signal);
     if (session.resumeNativeTaskId && !session.userContinuation) {
       const history = api.history(id, signal, { type: 'user', limit: 1 });
       const latest = await history.next();
@@ -149,56 +234,13 @@ export async function openCodeWorker(config, session) {
       : openCodeSessionScope(id);
     let attached = false;
     return { id, version: OPENCODE_VERSION, close,
+      ...(config.openCodeQuestions === true ? { questions: openCodeQuestions(api, id) } : {}),
       async turn(messageId, text, emit) {
         const promptId = 'msg_' + createHash('sha256').update(id + '\0' + messageId).digest('hex').slice(0, 32);
-        const observer = new AbortController();
-        const signal = AbortSignal.any([lifecycle.signal, observer.signal]);
-        const stream = await api.subscribe(signal);
-        const answerParts = [];
-        let answerLength = 0;
-        const events = (async () => {
-          for await (const event of stream) {
-            if (!inScope(event)) continue;
-            // The native history can store completed text separately from the
-            // message record. Capture only native text from this serialized turn.
-            if (event.data.sessionID === id && event.type === 'session.text.ended'
-                && typeof event.data.text === 'string' && answerLength < answerLimit) {
-              const part = event.data.text.slice(0, answerLimit - answerLength);
-              if (part) {
-                answerParts.push(part);
-                answerLength += part.length + 1;
-              }
-            }
-            emit(event);
-          }
-          if (!signal.aborted) throw Error('OpenCode native event stream lost');
-        })();
-        void events.catch(() => {});
-        try {
-          const hasImages = !attached && imageAttachments.length > 0;
-          const unavailable = '\nImage content is unavailable in this turn. State that limitation and analyze the remaining authorized data.';
-          const prompt = { id: promptId, text: hasImages && imageInput !== true ? text + unavailable : text,
-            ...(hasImages && imageInput === true ? { files: imageAttachments } : {}) };
-          let queued;
-          try {
-            queued = await api.prompt(id, prompt, signal);
-          } catch (error) {
-            if (!prompt.files || !error.imageAdmissionRejected) throw error;
-            queued = await api.prompt(id, { id: promptId, text: text + unavailable }, signal);
-          }
-          attached = true;
-          if (queued.data?.id !== promptId || queued.data?.sessionID !== id) throw Error('Unbound OpenCode message');
-          await Promise.race([api.wait(id, signal), events]);
-          const delivered = await api.message(id, promptId, signal);
-          const info = (await api.status(id, signal)).data;
-          if (delivered.data?.id !== promptId || delivered.data?.type !== 'user' || info?.outcome !== 'succeeded')
-            throw Error('OpenCode did not complete the bound turn');
-          const historyText = await readOpenCodeTurnText(api, id, promptId, signal);
-          return historyText || answerParts.join('\n');
-        } finally {
-          observer.abort();
-          await events.catch(() => {});
-        }
+        return runOpenCodeTurn(api, id, promptId, {
+          text, imageAttachments: attached ? [] : imageAttachments, imageInput,
+          waitForSubagents: Object.hasOwn(profiles, exploreAgent),
+        }, inScope, emit, lifecycle.signal, () => { attached = true; });
       },
     };
   } catch (error) {

@@ -77,6 +77,11 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
             return;
         }
+        if (path.equals("/api/v1/shared-spaces") || path.startsWith("/api/v1/shared-spaces/")) {
+            // The controller enforces tenant, member role and elevated Silo management scope.
+            filterChain.doFilter(request, response);
+            return;
+        }
         String tokenPoolPath = "/api/v1/permission-center/token-pools/(USER|ROLE)/[^/]+";
         if (("GET".equals(method) || "PUT".equals(method)) && path.matches(tokenPoolPath)
                 || "GET".equals(method) && path.matches(tokenPoolPath + "/changes")) {
@@ -185,7 +190,14 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
         return adminService.getUserView(String.valueOf(userId)).permissionCodes();
     }
 
+    static boolean nativeChatTaskRoute(String method, String path) {
+        String task = "/api/v1/coding/tasks/runs/[A-Za-z0-9_-]{1,128}/(?:temporal-)?native-[a-f0-9]{64}";
+        return "GET".equals(method) && path.matches(task + "/live-results")
+            || "POST".equals(method) && path.matches(task + "/questions");
+    }
+
     static boolean callerTaskRoute(String method, String path) {
+        if (nativeChatTaskRoute(method,path)) return true;
         if("GET".equals(method) && path.matches("/api/v1/agent/knowledge/citations/[0-9a-f]{64}"))return true;
         String root = "/api/v1/agent/tasks";
         String id = "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}";

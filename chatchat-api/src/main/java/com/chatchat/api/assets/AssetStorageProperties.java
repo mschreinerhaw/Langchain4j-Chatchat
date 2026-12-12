@@ -14,8 +14,15 @@ public class AssetStorageProperties {
     private String secretKey;
     private String accessKeyFile;
     private String secretKeyFile;
+    private String adminAccessKeyFile;
+    private String adminSecretKeyFile;
     private String bucket = "runtime-assets";
     private String region = "us-east-1";
     private long maxFileBytes = 64L * 1024 * 1024;
     private long userQuotaBytes = 2L * 1024 * 1024 * 1024;
+
+    public boolean adminLoginConfigured() {
+        return adminAccessKeyFile != null && !adminAccessKeyFile.isBlank()
+            && adminSecretKeyFile != null && !adminSecretKeyFile.isBlank();
+    }
 }

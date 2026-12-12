@@ -26,7 +26,7 @@ import {verifyIssuedContract,issuerKey} from './task-issuer.mjs';
 import {matchNativeMcpInvocation,hasMatchingExecutionIntent} from './native-mcp-invocation.mjs';
 import {executionMcpTool,verifyExecutionPhase,executionToolSpecification,matchesExecutionRound} from './execution-phase.mjs';
 import {executionRecords,executionContent} from './command-evidence.mjs';
-import {stageCodingRecovery} from './native-coding-recovery.mjs';
+import {replacesStoppedDialogChild,stageCodingRecovery} from './native-coding-recovery.mjs';
 import {codingDeliveryInventory} from './coding-delivery.mjs';
 import {partialDelivery} from './partial-delivery.mjs';
 import {deliveryRulesFor,hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
@@ -67,6 +67,9 @@ function observationJournal(r){
  return journal;
 }
 const error=(message,status=400)=>Object.assign(Error(message),{status});
+const checkpointUnavailable=()=>Object.assign(
+ error('Verified OpenCode Session checkpoint unavailable',409),{protocolCode:'NATIVE_CHECKPOINT_UNAVAILABLE'});
+
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 function save(r,flush=false){
  const dir=join(cfg.stateRoot,'workers',r.workerId),temp=join(dir,'registry.tmp');
@@ -542,7 +545,7 @@ async function broker(r,path){
     if(r.execution&&!r.execution.roundId)await recoverAcceptedExecutionRound(r);
     restrictPlanningModelTools(r.contract,requestBody,r.execution?.roundId
      &&r.execution.phase.expiresAt>Date.now()?mcpPrefix+executionMcpTool:undefined);
-    if(planning)compactPlanningReadHistory(requestBody,
+    if(planning)compactPlanningReadHistory(r.contract,requestBody,
      existsSync(join(cfg.workerRoot,r.workerId,'workspace',interpretationPlanArtifact.path)));
     applyPublishedModelLimit(requestBody,profile,req.url.endsWith('/responses'));
     applyPublishedReasoning(requestBody,profile,req.url.endsWith('/responses'));
@@ -727,7 +730,13 @@ async function allocate(r){
      if(continuation&&previous.continuationChild!==r.contract.taskId)
       throw error('Previous Coding turn is not linked to this continuation',409);
      const stopProof=await executor.revoke(grant(previous));
-     const recovery=await stageCodingRecovery(cfg.workerRoot,{...previous,stopProof},r,workerRuntime(cfg).uid);
+     let recovery;
+     try {
+      recovery=await stageCodingRecovery(cfg.workerRoot,{...previous,stopProof},r,workerRuntime(cfg).uid);
+     } catch(failure) {
+      if(r.contract.engineType==='OPENCODE')throw checkpointUnavailable();
+      throw failure;
+     }
      if(r.contract.codingDeliveryTypes){
       if(continuation)r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),r.contract.codingDeliveryTypes);
       else {
@@ -811,7 +820,8 @@ async function allocate(r){
  }catch(e){
   const status=e?.status;
   r.startFailure={stage,...(Number.isInteger(status)&&status>=400&&status<=599?{httpStatus:status}:{}),
-   ...(['WORKER_IMAGE_MISSING','WORKER_MOUNT_SOURCE_MISSING','WORKER_EXITED_BEFORE_READY'].includes(e?.executorCode)?{code:e.executorCode}:{}),
+   ...(e?.protocolCode==='NATIVE_CHECKPOINT_UNAVAILABLE'?{code:e.protocolCode}:
+    ['WORKER_IMAGE_MISSING','WORKER_MOUNT_SOURCE_MISSING','WORKER_EXITED_BEFORE_READY'].includes(e?.executorCode)?{code:e.executorCode}:{}),
    ...(Number.isInteger(e?.exitCode)?{exitCode:e.exitCode}:{})};
   r.revoked=true;r.workerState='START_FAILED';r.taskState='FAILED';
   event(r,'worker.start_failed',{reason:'Worker provisioning or native startup failed',...r.startFailure});
@@ -857,12 +867,19 @@ const server=http.createServer(async(req,res)=>{
    const slot=Array.from({length:cfg.maxWorkers},(_,i)=>i).find(i=>!active.some(x=>x.slot===i));
    if(c.continueCodingSession){
     const previous=records.get(c.continueCodingSession);
+    if(!previous&&c.engineType==='OPENCODE')throw checkpointUnavailable();
     if(!previous||previous.contract.tenantId!==c.tenantId||previous.contract.userId!==c.userId
         ||previous.contract.deliveryBinding?.runId!==c.deliveryBinding?.runId
         ||previous.contract.continuationInputSha256!==c.continuationInputSha256
-        ||previous.workerState!=='STOPPED'||previous.stopProof?.running!==false
-        ||previous.continuationChild&&previous.continuationChild!==c.taskId)
+        ||previous.workerState!=='STOPPED'||previous.stopProof?.running!==false)
      throw error('Completed continuation parent unavailable',409);
+    if(previous.continuationChild&&previous.continuationChild!==c.taskId){
+     const children=[...records.values()].filter(item=>item.contract.taskId===previous.continuationChild
+      && item.contract.continueCodingSession===previous.contract.sessionId
+      && item.contract.tenantId===c.tenantId && item.contract.userId===c.userId);
+     if(!children.length||children.some(child=>!replacesStoppedDialogChild(previous,child,c)))
+      throw error('Continuation already has a child Session',409);
+    }
     previous.continuationChild=c.taskId;save(previous);
    }
    const editTool=b.editTool===undefined&&cfg.nativePlanningUsePatch===true&&isInterpretationPlanning(c)
@@ -873,6 +890,8 @@ const server=http.createServer(async(req,res)=>{
   const parts=path.split('/').filter(Boolean);let r;
   if(parts[0]==='v1'&&parts[1]==='sessions'){if(parts[2]!==c.sessionId)throw error('Session not found',404);const observe=req.method==='GET'&&(parts.length===3||['status','operations',...(c.s3?['events','artifacts','receipts','executions','observations','partial-artifacts']:[])].includes(parts[3]));r=authorizeSession(c,records.get(parts[2]),observe||req.method==='POST'&&['cancel','revoke','reconcile',...(c.s3?['execution-content','partial-content']:[])].includes(parts[3]));}
   else if(parts[0]==='v1'&&parts[1]==='permissions')r=authorizeSession(c,records.get(c.sessionId));else throw error('Route not found',404);
+  if(parts[3]==='questions'&&(!r.contract.openCodeQuestions||parts.length!==4||!['GET','POST'].includes(req.method)))
+   throw error('Route not found',404);
   if(r.contract.s3&&parts[3]==='status'&&req.method==='GET')refreshRevocation(r);
   if(r.contract.s3&&parts.length===4&&parts[3]==='live-deliverables'&&req.method==='GET'){
    if(r.contract.engineType!=='OPENCODE'||!live(r)||!r.nativeSessionId)
@@ -1087,7 +1106,7 @@ const server=http.createServer(async(req,res)=>{
   if(!r.nativeSessionId||['RECOVERABLE','START_FAILED','STOPPED','STOPPING'].includes(r.workerState))throw error('Native worker unavailable',409);
   if(cfg.operations&&!r.operationSession&&(parts[3]==='messages'||parts[1]==='permissions'))throw error('Durable operation session not ready',409);
   const route=parts[1]==='permissions'?path:'/v1/sessions/'+r.nativeSessionId+(parts[3]?'/'+parts[3]:'');
-  if(parts[1]==='sessions'&&!['status','messages','events','diff','artifacts',...(r.contract.s3?['delivery-preview','delivery-content','message-receipt']:[])].includes(parts[3]))throw error('Route not found',404);
+  if(parts[1]==='sessions'&&!['status','messages','events','diff','artifacts','questions',...(r.contract.s3?['delivery-preview','delivery-content','message-receipt']:[])].includes(parts[3]))throw error('Route not found',404);
   const value=req.method==='POST'?await body(req):undefined;
   if(cfg.operations&&parts[1]==='permissions'&&req.method==='POST'&&value.decision==='approve'){
    const native=(await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status')).data;
@@ -1155,7 +1174,7 @@ const server=http.createServer(async(req,res)=>{
   if(!streams.has(r.workerId))streams.set(r.workerId,new Set());streams.get(r.workerId).add(res);
   const expiry=hasTaskDeadline(r.contract)?setTimeout(()=>res.end(),Math.max(1,r.contract.expiresAt-Date.now())):undefined;
   expiry?.unref();res.on('close',()=>{clearTimeout(expiry);streams.get(r.workerId).delete(res);reply.destroy();});reply.pipe(res);
- }catch(e){if(!res.headersSent)send(res,e.status??503,{code:e.status?'REQUEST_REJECTED':'CONTROL_UNAVAILABLE',message:e.status?e.message:'Worker control unavailable'});else res.destroy();}
+ }catch(e){if(!res.headersSent)send(res,e.status??503,{code:e.protocolCode==='NATIVE_CHECKPOINT_UNAVAILABLE'?e.protocolCode:e.status?'REQUEST_REJECTED':'CONTROL_UNAVAILABLE',message:e.status?e.message:'Worker control unavailable'});else res.destroy();}
 });
 const ticker=setInterval(()=>{for(const r of records.values())if(expired(r.contract)&&(r.contract.s3?!r.revoked&&!r.acceptance&&r.workerState!=='STOPPING':!['STOPPED','START_FAILED','RECOVERABLE','STOPPING'].includes(r.workerState)))void stop(r,'lease-expired');},500);ticker.unref();
 if(cfg.s3?.autoApproveAuthorizedTools){

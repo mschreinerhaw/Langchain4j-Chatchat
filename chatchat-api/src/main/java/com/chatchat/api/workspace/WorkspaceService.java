@@ -26,6 +26,8 @@ public class WorkspaceService {
     private final McpLicenseEntitlementPort license;
     private final ObjectMapper mapper;
     private final com.chatchat.enterprise.repository.audit.SysAuditLogRepository audits;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.assets.enabled:false}")
+    private boolean assetsEnabled;
 
     public record Available(String workspaceId, String name, String icon, String description,
         String entryPage, String layoutType, boolean defaultWorkspace, int configVersion) {}
@@ -87,12 +89,18 @@ public class WorkspaceService {
         boolean reportManager = "permissions".equals(id) && identity.permissionCodes().contains("system:permission-center:manage");
         if (reportManager && pages.stream().noneMatch(page -> "systemReportWatermark".equals(page.id())))
             pages.add(new WorkspaceManifest.Page("systemReportWatermark", "systemReportWatermark", "systemReportWatermark", Map.of()));
+        boolean spaceManager = reportManager && scope == null && assetsEnabled;
+        if (spaceManager && pages.stream().noneMatch(page -> "systemSpaces".equals(page.id())))
+            pages.add(new WorkspaceManifest.Page("systemSpaces", "systemSpaces", "systemSpaces", Map.of()));
         boolean authManager = "permissions".equals(id)
             && identity.permissionCodes().contains(com.chatchat.enterprise.auth.ExternalLoginService.MANAGE_PERMISSION);
         if (authManager && pages.stream().noneMatch(page -> "systemAuth".equals(page.id())))
             pages.add(new WorkspaceManifest.Page("systemAuth", "systemAuth", "systemAuth", Map.of()));
         Set<String> pageMenus = new HashSet<>(); pages.forEach(page -> pageMenus.add(page.menuCode()));
         var menus = new ArrayList<>(project(authorized, pageMenus));
+        if (spaceManager)
+            menus.add(new EnterpriseAdminService.MenuNode("systemSpaces", "空间管理",
+                "/index.html#/w/permissions/systemSpaces", "folder", "menu", List.of()));
         if (reportManager)
             menus.add(new EnterpriseAdminService.MenuNode("systemReportWatermark", "报告水印",
                 "/index.html#/w/permissions/systemReportWatermark", "shield", "menu", List.of()));

@@ -3,7 +3,9 @@ package com.chatchat.agents.runtime.coding;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.runtime.coding.*;
 import com.chatchat.common.runtime.coding.CodingTaskOutcome.*;
+import com.chatchat.common.runtime.evidence.AtomicRuntimeExecutionCheckpointPort;
 import com.chatchat.common.runtime.evidence.RuntimeExecutionCheckpointPort;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import org.springframework.scheduling.TaskScheduler;
@@ -21,11 +23,16 @@ import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.*;
 public final class DurableCodingTaskService implements CodingAgentSPI {
     public static final String CHECKPOINT_KEY = "coding.tasks.v1";
     public static final String NATIVE_MODEL_WAIT = "native-s3:model-wait";
+    private static final String DIALOGUE_ARCHIVE_INDEX = "coding.dialogue.archive.index.v1";
     private static final String AUTOMATIC_MODEL_RESUMES = "native-s3:automatic-model-resumes";
     public static final String ENFORCEMENT_LIMITATION = "A2 enforces cumulative admission reservations only; "
         + "model/process hard limits, instantaneous memory and disk enforcement require execution-node adapters.";
+    private static final int EVENT_PAGE_SIZE = 256;
+    private static final int HOT_EVENTS = 2 * EVENT_PAGE_SIZE;
+    private static final TypeReference<List<CodingExecutionEvent>> EVENT_PAGE = new TypeReference<>() {};
     private static final int MAX_TASKS = 64, MAX_OPERATIONS = 256, EVENT_HISTORY = 8192;
     private static final Set<String> NATIVE_TELEMETRY_GROUPS=Set.of("model","model-admission","execution","repair","evidence-flow");
+    private static final Set<String> ARCHIVED_TELEMETRY_GROUPS=Set.of("model","model-admission","execution","evidence-flow");
     private final RuntimeExecutionCheckpointPort store;
     private final ObjectMapper json;
     private final Clock clock;
@@ -59,6 +66,12 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
 
     @Override public CodingTaskOutcome submit(CodingTaskContract contract) {
         Objects.requireNonNull(contract, "contract"); access.require(contract.scope(), SUBMIT);
+        var archived = archivedJournal(contract.scope(),contract.taskId());
+        if (archived.isPresent()) {
+            var outcome = task(archived.get(),contract.taskId()).outcome;
+            require(CodingCanonicalHash.sha256(contract).equals(outcome.contractSha256()),TASK_ID_CONFLICT,"Task ID has another contract");
+            return outcome;
+        }
         var committed=mutate(contract.scope(), SUBMIT, journal -> {
             CodingJournal.Task existing = journal.tasks.get(contract.taskId());
             String hash = CodingCanonicalHash.sha256(contract);
@@ -83,32 +96,67 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     }
 
     @Override public CodingTaskOutcome get(KernelDataScope scope, String taskId) {
-        return task(read(scope, READ), taskId).outcome;
+        return task(readTask(scope,taskId,READ),taskId).outcome;
     }
 
     public List<String> taskIds(KernelDataScope scope) {
-        return List.copyOf(read(scope, READ).tasks.keySet());
+        var journal = read(scope, READ);
+        var indexed = new LinkedHashSet<String>();
+        if (dialogueScope(scope))
+            indexed.addAll(decodeDialogueIndex(store.readExecutionCheckpoint(scope,DIALOGUE_ARCHIVE_INDEX).orElse(null)));
+        indexed.addAll(journal.tasks.keySet());
+        return List.copyOf(indexed);
+    }
+
+    /** Outcomes retained in the active journal for admission and recovery. */
+    public List<CodingTaskOutcome> taskOutcomes(KernelDataScope scope) {
+        return read(scope, READ).tasks.values().stream().map(task -> task.outcome).toList();
     }
 
     public CodingTaskContract contract(KernelDataScope scope, String taskId) {
-        return task(read(scope, READ), taskId).contract;
+        return task(readTask(scope,taskId,READ),taskId).contract;
     }
 
     public com.fasterxml.jackson.databind.JsonNode privateState(KernelDataScope scope, String taskId, String key) {
-        var value = task(read(scope, READ), taskId).privateState.get(key);
+        var value = task(readTask(scope,taskId,READ),taskId).privateState.get(key);
         return value == null ? null : value.deepCopy();
     }
     /** Read only the explicitly published Native telemetry groups; never the
      * private grant, control token or continuation binding. */
     public List<com.fasterxml.jackson.databind.JsonNode> nativeTelemetry(KernelDataScope scope,String taskId,String group){
+        access.require(scope,READ);
         require(NATIVE_TELEMETRY_GROUPS.contains(group),CONTRACT_INVALID,"Unknown Native telemetry group");
+        if (ARCHIVED_TELEMETRY_GROUPS.contains(group) && store instanceof AtomicRuntimeExecutionCheckpointPort atomic)
+            return atomic.atomicExecutionCheckpoints(scope,()->readNativeTelemetry(scope,taskId,group,atomic));
+        return readNativeTelemetry(scope,taskId,group,null);
+    }
+
+    private List<com.fasterxml.jackson.databind.JsonNode> readNativeTelemetry(KernelDataScope scope,String taskId,String group,
+            AtomicRuntimeExecutionCheckpointPort atomic) {
         String prefix="native-s3:"+group+":";
-        return task(read(scope,READ),taskId).privateState.entrySet().stream().filter(e->e.getKey().startsWith(prefix))
-            .<com.fasterxml.jackson.databind.JsonNode>map(e->e.getValue().deepCopy()).toList();
+        var telemetry = new LinkedHashMap<String,com.fasterxml.jackson.databind.JsonNode>();
+        task(readTask(scope,taskId,READ),taskId).privateState.forEach((key,value)->{
+            if (key.startsWith(prefix)) telemetry.put(key,value.deepCopy());
+        });
+        if (atomic!=null) {
+            String checkpointPrefix=telemetryCheckpointPrefix(taskId)+prefix;
+            String after=checkpointPrefix;
+            for (var page=atomic.executionCheckpointPage(scope,checkpointPrefix,after,64); !page.isEmpty();
+                    page=atomic.executionCheckpointPage(scope,checkpointPrefix,after,64)) {
+                for (var entry:page.entrySet()) {
+                    after=entry.getKey();
+                    try { telemetry.put(prefix+after.substring(checkpointPrefix.length()),json.readTree(entry.getValue())); }
+                    catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+                        throw new IllegalStateException("Native telemetry could not be read",error);
+                    }
+                }
+            }
+        }
+        return List.copyOf(telemetry.values());
     }
     /** Find the last observed file edit before the rerun using one journal snapshot. */
     public long latestNativeEditBefore(KernelDataScope scope,String taskId,long endSequence){
-        var state=task(read(scope,WORKER),taskId).privateState;
+        var state=task(readTask(scope,taskId,WORKER),taskId).privateState;
         long latest=0;
         for(var entry:state.entrySet()){
             if(!entry.getKey().startsWith("native-s3:edit:"))continue;
@@ -238,7 +286,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
         return value==null?CodingScript.LEGACY_FILE:value.fileName();
     }
     public List<ExecutionFeedback> executionFeedback(KernelDataScope scope,String taskId){
-        var task=task(read(scope,READ),taskId);
+        var task=task(readTask(scope,taskId,READ),taskId);
         return task.operations.entrySet().stream().filter(e->e.getValue().kind==CodingJournal.OperationKind.CODE)
             .sorted(Comparator.comparingLong(e->e.getValue().startSequence))
             .map(e->task.privateState.get("feedback:"+e.getKey())).filter(Objects::nonNull)
@@ -279,7 +327,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     }
 
     public com.fasterxml.jackson.databind.JsonNode sdkCheckpoint(KernelDataScope scope, String taskId) {
-        var task = task(read(scope, READ), taskId);
+        var task = task(readTask(scope,taskId,READ),taskId);
         var saved = task.sdkCheckpoint;
         if (saved == null || unresolved(task) || saved.path("operationCount").asInt(-1) != task.operations.size())
             return null; // A crash beyond this boundary requires receipt reconciliation, never replay.
@@ -309,7 +357,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     /** Only the next stopped MODEL receipt may be consumed by the restored SDK transport. */
     public com.fasterxml.jackson.databind.JsonNode sdkCheckpointForModelReceipt(KernelDataScope scope,String taskId,
             Set<String> verifiedResponses) {
-        var task=task(read(scope,READ),taskId);var saved=task.sdkCheckpoint;
+        var task=task(readTask(scope,taskId,READ),taskId);var saved=task.sdkCheckpoint;
         if(saved==null||unresolved(task)||!saved.path("operationIds").isArray())return null;
         var covered=new HashSet<String>();saved.path("operationIds").forEach(v->covered.add(v.asText()));
         if(covered.size()!=saved.path("operationCount").asInt(-1)||!task.operations.keySet().containsAll(covered))return null;
@@ -325,7 +373,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     }
 
     public boolean modelCheckpointMatches(KernelDataScope scope,String taskId,String operationId,long ordinal) {
-        var task=task(read(scope,READ),taskId);var binding=task.privateState.get("model-checkpoint:"+operationId);
+        var task=task(readTask(scope,taskId,READ),taskId);var binding=task.privateState.get("model-checkpoint:"+operationId);
         return binding!=null&&task.sdkCheckpoint!=null&&binding.path("checkpointOrdinal").asLong(-1)==ordinal
             && checkpointHash(task.sdkCheckpoint).equals(binding.path("checkpointSha256").asText());
     }
@@ -339,7 +387,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     /** Resume a closed response-less MODEL request only. Never rebase unknown code/tool side effects. */
     public com.fasterxml.jackson.databind.JsonNode sdkCheckpointAfterLocalModelStops(KernelDataScope scope,String taskId,
             Set<String> stoppedWithoutResponse) {
-        var task=task(read(scope,READ),taskId);var saved=task.sdkCheckpoint;
+        var task=task(readTask(scope,taskId,READ),taskId);var saved=task.sdkCheckpoint;
         if(saved==null || unresolved(task) || !saved.path("operationIds").isArray())return null;
         var covered=new HashSet<String>();saved.path("operationIds").forEach(v->covered.add(v.asText()));
         if(covered.size()!=saved.path("operationCount").asInt(-1) || !task.operations.keySet().containsAll(covered))return null;
@@ -397,7 +445,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     /** Same owner lock/transaction as leases, budget reservations and stop requests. */
     public void saveSdkCheckpoint(KernelDataScope scope, String taskId, CodingJournal.Lease lease,
             com.fasterxml.jackson.databind.JsonNode checkpoint) {
-        var contract=task(read(scope,WORKER),taskId).contract;
+        var contract=task(readTask(scope,taskId,WORKER),taskId).contract;
         boolean metadata=contract.metadataRefs().contains("runtime-coding:sql-metadata-tools:v1")
             && contract.outputContract().resultFormat()==CodingTaskContract.ResultFormat.WORKSPACE_FILES;
         // Versioned analysis carries the complete input dictionary and reviewed reports
@@ -454,10 +502,10 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
 
     /** A stopped operation is still an external call and must not be replayed by a fresh SDK session. */
     public boolean hasStartedOperations(KernelDataScope scope, String taskId) {
-        return task(read(scope, READ), taskId).operations.values().stream().anyMatch(op -> op.startIntent);
+        return task(readTask(scope,taskId,READ),taskId).operations.values().stream().anyMatch(op -> op.startIntent);
     }
     public long startedDataRounds(KernelDataScope scope, String taskId) {
-        return task(read(scope, READ), taskId).operations.values().stream().filter(op -> op.startIntent
+        return task(readTask(scope,taskId,READ),taskId).operations.values().stream().filter(op -> op.startIntent
             && op.executionHandle != null && op.executionHandle.startsWith("runtime-data:")).count();
     }
 
@@ -630,7 +678,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     /** Read-only projection of committed native bindings; no secondary index can hide a dispatch. */
     public Map<String, com.fasterxml.jackson.databind.JsonNode> nativeOperationStates(KernelDataScope scope, String taskId) {
         var result = new LinkedHashMap<String, com.fasterxml.jackson.databind.JsonNode>();
-        task(read(scope, READ), taskId).privateState.forEach((key, value) -> {
+        task(readTask(scope,taskId,READ),taskId).privateState.forEach((key, value) -> {
             if (key.matches("native:cline-[0-9a-f]{64}")) result.put(key.substring(7), value.deepCopy());
         });
         return Collections.unmodifiableMap(result);
@@ -761,7 +809,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     public CodingTaskOutcome reconcileStopped(KernelDataScope scope, String taskId, CodingJournal.Lease lease,
         long expectedRevision, String operationId, String proofRef) {
         access.require(scope,WORKER); bounded(proofRef,"proofRef");
-        var prior=task(read(scope,WORKER),taskId); var op=operation(prior,operationId);
+        var prior=task(readTask(scope,taskId,WORKER),taskId); var op=operation(prior,operationId);
         require(op.startIntent,CONTRACT_INVALID,"No start intent to reconcile");
         require(executionProof!=null && executionProof.confirmsStopped(scope,taskId,operationId,op.executionHandle,proofRef),
             EXECUTION_OUTCOME_UNKNOWN,"No verified execution-node stop confirmation is available");
@@ -861,14 +909,34 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     private List<CodingExecutionEvent> events(KernelDataScope scope,String taskId,long afterSequence,int limit,
                                               CodingTaskAccess reader) {
         require(afterSequence>=0 && limit>0 && limit<=256,CONTRACT_INVALID,"Invalid event cursor or limit");
-        var task=task(read(scope,READ,reader),taskId);
+        var task=task(readTask(scope,taskId,READ,reader),taskId);
         long first=task.events.isEmpty() ? task.outcome.lastEventSequence()+1 : task.events.get(0).sequence();
-        require(afterSequence>=first-1,EVENT_CURSOR_EXPIRED,"Event history was compacted; earliestSequence="+first+"; read authoritative snapshot");
         require(afterSequence<=task.outcome.lastEventSequence(),CONTRACT_INVALID,"Event cursor is ahead of task");
-        return task.events.stream().filter(event->event.sequence()>afterSequence).limit(limit).toList();
+        if (afterSequence>=first-1)
+            return task.events.stream().filter(event->event.sequence()>afterSequence).limit(limit).toList();
+        var result=new ArrayList<CodingExecutionEvent>(limit);
+        long cursor=afterSequence;
+        while (cursor<first-1 && result.size()<limit) {
+            long page=cursor/EVENT_PAGE_SIZE;
+            long next=cursor+1;
+            var archived=store.readExecutionCheckpoint(scope,eventPageKey(taskId,page))
+                .map(this::decodeEventPage).orElse(List.of());
+            var items=archived.stream().filter(event->event.sequence()>=next).limit(limit-result.size()).toList();
+            require(!items.isEmpty() && items.get(0).sequence()==next,EVENT_CURSOR_EXPIRED,
+                "Event history was compacted before durable paging; earliest hot sequence="+first);
+            for (var event:items) {
+                require(event.sequence()==cursor+1 && taskId.equals(event.taskId()) && event.sequence()<first,
+                    INVALID_STATE_TRANSITION,"Durable event page does not match the task cursor");
+                result.add(event);
+                cursor=event.sequence();
+            }
+        }
+        if (result.size()<limit)
+            result.addAll(task.events.stream().limit(limit-result.size()).toList());
+        return List.copyOf(result);
     }
 
-    public CodingJournal.Lease ownership(KernelDataScope scope,String taskId) { return task(read(scope,READ),taskId).lease; }
+    public CodingJournal.Lease ownership(KernelDataScope scope,String taskId) { return task(readTask(scope,taskId,READ),taskId).lease; }
 
     /** Worker reports are durable observations; they never establish execution, usage or validation facts. */
     public CodingTaskOutcome recordWorkerProgress(KernelDataScope scope, String taskId,
@@ -914,7 +982,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
 
     /** Read-only A2 binding: C may publish only operations whose stop proof was accepted by A2. */
     public Optional<VerifiedOperation> verifiedOperation(KernelDataScope scope,String taskId,String operationId) {
-        var task=task(read(scope,READ),taskId);
+        var task=task(readTask(scope,taskId,READ),taskId);
         var op=task.operations.get(operationId);
         return op==null || !op.startIntent || op.stopProofRef==null ? Optional.empty()
             : Optional.of(new VerifiedOperation(operationId,op.startingFencingToken,op.executionHandle,op.stopProofRef));
@@ -923,7 +991,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
 
     /** Actual started model identities, including their original fence, for receipt projections. */
     public List<StartedModelOperation> startedModelOperations(KernelDataScope scope,String taskId) {
-        return task(read(scope,READ),taskId).operations.entrySet().stream()
+        return task(readTask(scope,taskId,READ),taskId).operations.entrySet().stream()
             .filter(entry->entry.getValue().kind==CodingJournal.OperationKind.MODEL && entry.getValue().startIntent
                 && entry.getKey().matches("model-[1-9][0-9]*"))
             .map(entry->new StartedModelOperation(entry.getKey(),entry.getValue().startingFencingToken))
@@ -933,14 +1001,14 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
 
     /** Read-only unknown starts for cancellation and reconciliation; never authorizes replay. */
     public List<String> unresolvedOperations(KernelDataScope scope,String taskId) {
-        var task=task(read(scope,READ),taskId);
+        var task=task(readTask(scope,taskId,READ),taskId);
         return task.operations.entrySet().stream()
             .filter(entry->entry.getValue().startIntent && entry.getValue().stopProofRef==null)
             .map(Map.Entry::getKey).toList();
     }
     /** Read-only operation identities for evidence-only recovery; never authorizes a new dispatch. */
     public List<String> startedCodeOperations(KernelDataScope scope,String taskId) {
-        var task=task(read(scope,READ),taskId);
+        var task=task(readTask(scope,taskId,READ),taskId);
         var starts = new HashMap<String, Long>();
         for (var entry : task.operations.entrySet()) {
             var operation = entry.getValue();
@@ -957,7 +1025,15 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
         return starts.entrySet().stream().sorted(Map.Entry.comparingByValue())
             .map(Map.Entry::getKey).toList();
     }
-    public Counters budgetUsage(KernelDataScope scope,String budgetId) { return account(read(scope,READ),budgetId); }
+    public Counters budgetUsage(KernelDataScope scope,String budgetId) {
+        var journal = read(scope,READ);
+        if (!journal.budgets.containsKey(budgetId) && budgetId.startsWith("native-budget:")) {
+            String taskId = budgetId.substring("native-budget:".length());
+            var archived = archivedJournal(scope,taskId);
+            if (archived.isPresent()) return account(archived.get(),budgetId);
+        }
+        return account(journal,budgetId);
+    }
 
     /** Archive a collector-verified asset index; a later failed execution never removes earlier results. */
     public void preserveDeliverable(KernelDataScope scope,String taskId,CodingJournal.Lease lease,
@@ -984,7 +1060,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     public Map<String,Object> budgetSnapshot(KernelDataScope scope,String taskId,long contextTokens,
             CodingCompletionBudget policy) {
         require(contextTokens>=0,CONTRACT_INVALID,"Context estimate must be nonnegative");
-        var journal=read(scope,READ);var task=task(journal,taskId);var budget=task.contract.budget();
+        var journal=readTask(scope,taskId,READ);var task=task(journal,taskId);var budget=task.contract.budget();
         var charged=account(journal,budget.budgetId());
         long tokens=com.chatchat.common.runtime.coding.CodingLimit.remaining(budget.maxModelTokens(),charged.modelTokens());
         long calls=com.chatchat.common.runtime.coding.CodingLimit.remaining(budget.maxModelCalls(),charged.modelCalls());
@@ -1050,19 +1126,98 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
         access.require(scope,action);
         stableScope(scope);
         var priorRevisions=new HashMap<String,Long>();var priorSequences=new HashMap<String,Long>();
-        String result=store.mutateExecutionCheckpoint(scope,CHECKPOINT_KEY,current->{
-            access.require(scope,action); var journal=decode(current);
-            priorRevisions.clear();priorSequences.clear();
-            for(var entry:journal.tasks.entrySet()){priorRevisions.put(entry.getKey(),entry.getValue().outcome.revision());priorSequences.put(entry.getKey(),entry.getValue().outcome.lastEventSequence());}
-            mutation.accept(journal); return encode(journal);
-        });
+        var archivedPages=new LinkedHashMap<String,String>();
+        var telemetry=new LinkedHashMap<String,String>();
+        var appended=new HashMap<String,List<CodingExecutionEvent>>();
+        java.util.function.Supplier<String> persist=()->{
+            String snapshot=store.mutateExecutionCheckpoint(scope,CHECKPOINT_KEY,current->{
+                access.require(scope,action); var journal=decode(current);
+                priorRevisions.clear();priorSequences.clear();archivedPages.clear();appended.clear();telemetry.clear();
+                for(var entry:journal.tasks.entrySet()){
+                    priorRevisions.put(entry.getKey(),entry.getValue().outcome.revision());
+                    priorSequences.put(entry.getKey(),entry.getValue().outcome.lastEventSequence());
+                }
+                mutation.accept(journal);
+                if (store instanceof AtomicRuntimeExecutionCheckpointPort) {
+                    for (var entry:journal.tasks.entrySet()) {
+                        var task=entry.getValue();
+                        spillTelemetry(task,telemetry);
+                        if (task.events.size()<=HOT_EVENTS) continue;
+                        long prior=priorSequences.getOrDefault(entry.getKey(),0L);
+                        var newEvents=task.events.stream().filter(event->event.sequence()>prior).toList();
+                        if (!newEvents.isEmpty()) appended.put(entry.getKey(),newEvents);
+                        spillEvents(task,archivedPages);
+                    }
+                }
+                return encode(journal);
+            });
+            for (var page:archivedPages.entrySet())
+                require(store.compareAndSetExecutionCheckpoint(scope,page.getKey(),null,page.getValue())
+                    || store.readExecutionCheckpoint(scope,page.getKey()).filter(page.getValue()::equals).isPresent(),
+                    TASK_ID_CONFLICT,"Immutable Coding event page differs");
+            telemetry.forEach((key,value)->store.mutateExecutionCheckpoint(scope,key,previous->value));
+            return snapshot;
+        };
+        String result=store instanceof AtomicRuntimeExecutionCheckpointPort atomic
+            ? atomic.atomicExecutionCheckpoints(scope,persist) : persist.get();
         var journal=decode(result);
         if(projectionListener!=null)for(var entry:journal.tasks.entrySet())if(!Objects.equals(priorRevisions.get(entry.getKey()),entry.getValue().outcome.revision())){
-            long after=priorSequences.getOrDefault(entry.getKey(),0L);project(entry.getValue(),entry.getValue().events.stream().filter(event->event.sequence()>after).toList());
+            long after=priorSequences.getOrDefault(entry.getKey(),0L);
+            var events=appended.get(entry.getKey());
+            project(entry.getValue(),events==null
+                ? entry.getValue().events.stream().filter(event->event.sequence()>after).toList() : events);
         }
         return journal;
     }
+    private static String eventPageKey(String taskId,long page) {
+        return "coding.events.v1:"+taskId+":"+page;
+    }
+
+    private static String telemetryCheckpointPrefix(String taskId) {
+        return "coding.telemetry.v1:"+taskId.length()+":"+taskId+":";
+    }
+
+    private static void spillTelemetry(CodingJournal.Task task,Map<String,String> checkpoints) {
+        task.privateState.entrySet().removeIf(entry->{
+            if (ARCHIVED_TELEMETRY_GROUPS.stream().noneMatch(group->entry.getKey().startsWith("native-s3:"+group+":")))
+                return false;
+            checkpoints.put(telemetryCheckpointPrefix(task.contract.taskId())+entry.getKey(),entry.getValue().toString());
+            return true;
+        });
+    }
+
+    private void spillEvents(CodingJournal.Task task,Map<String,String> pages) {
+        while (task.events.size()>HOT_EVENTS) {
+            long first=task.events.get(0).sequence();
+            long page=(first-1)/EVENT_PAGE_SIZE;
+            int count=(int)((page+1)*EVENT_PAGE_SIZE-first+1);
+            var events=task.events.subList(0,count);
+            try { pages.put(eventPageKey(task.contract.taskId(),page),json.writeValueAsString(events)); }
+            catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+                throw new IllegalStateException("Coding event page could not be serialized",error);
+            }
+            events.clear();
+        }
+    }
+
+    private List<CodingExecutionEvent> decodeEventPage(String page) {
+        try { return json.readValue(page,EVENT_PAGE); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException("Coding event page could not be read",error);
+        }
+    }
+
     private CodingJournal.Task mutateTask(KernelDataScope scope,String taskId,CodingTaskAccess.Action action,Consumer<CodingJournal.Task> mutation) {
+        access.require(scope,action);
+        var archived = archivedJournal(scope,taskId);
+        if (archived.isPresent()) {
+            var journal = archived.get();
+            String before = encode(journal);
+            var terminal = task(journal,taskId);
+            mutation.accept(terminal);
+            require(before.equals(encode(journal)),INVALID_STATE_TRANSITION,"Archived native dialogue is immutable");
+            return terminal;
+        }
         long[] before={0};
         var committed=task(mutate(scope,action,journal->{
             var current=task(journal,taskId);before[0]=current.outcome.lastEventSequence();mutation.accept(current);
@@ -1077,6 +1232,78 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
         }
         return committed;
     }
+    private static String dialogueArchiveKey(String taskId) {
+        return "coding.dialogue.archive:" + taskId;
+    }
+
+    private Optional<CodingJournal> archivedJournal(KernelDataScope scope,String taskId) {
+        if (!dialogueScope(scope)) return Optional.empty();
+        return store.readExecutionCheckpoint(scope,dialogueArchiveKey(taskId)).map(this::decode);
+    }
+
+    /** Called under the same owner transaction that admits the next native dialogue turn. */
+    public void makeDialogueCapacity(CodingTaskContract next) {
+        var scope = next.scope();
+        access.require(scope,SUBMIT);
+        require(next.runtimeContext().containsKey(CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256)
+            && dialogueScope(scope),CONTRACT_INVALID,"Native dialogue scope required");
+        String previous = store.readExecutionCheckpoint(scope,CHECKPOINT_KEY).orElse(null);
+        var current = decode(previous);
+        if (current.tasks.size() < MAX_TASKS) return;
+        // Retain the continuation head and recent stopped attempts in the hot journal.
+        var settled = current.tasks.values().stream()
+            .filter(task -> task.outcome.status().terminal()
+                && task.outcome.executionControl().executorStopped()
+                && !task.outcome.executionControl().reconciliationRequired() && !unresolved(task))
+            .sorted(Comparator.comparing((CodingJournal.Task task) -> task.outcome.endedAt()).reversed()
+                .thenComparing(task -> task.contract.taskId(),Comparator.reverseOrder()))
+            .toList();
+        var candidates = settled.stream().skip(8)
+            .filter(task -> task.contract.runtimeContext().containsKey(CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256)
+                && !Objects.equals(task.contract.taskId(),next.runtimeContext().get("continuationParentTask"))
+                && task.contract.budget().budgetId().equals("native-budget:"+task.contract.taskId())
+                && current.tasks.values().stream().filter(other ->
+                    other.contract.budget().budgetId().equals(task.contract.budget().budgetId())).count()==1)
+            .limit(16).toList();
+        if (candidates.isEmpty()) return;
+        String index = store.readExecutionCheckpoint(scope,DIALOGUE_ARCHIVE_INDEX).orElse(null);
+        var archived = decodeDialogueIndex(index);
+        for (var terminal : candidates) {
+            String taskId = terminal.contract.taskId();
+            var snapshot = new CodingJournal();
+            snapshot.tasks.put(taskId,terminal);
+            snapshot.budgets.put(terminal.contract.budget().budgetId(),terminal.contract.budget());
+            String archive = encode(snapshot);
+            var key = dialogueArchiveKey(taskId);
+            require(store.compareAndSetExecutionCheckpoint(scope,key,null,archive)
+                || store.readExecutionCheckpoint(scope,key).filter(archive::equals).isPresent(),
+                TASK_ID_CONFLICT,"Native dialogue archive differs");
+            current.tasks.remove(taskId);
+            current.budgets.remove(terminal.contract.budget().budgetId());
+            archived.add(taskId);
+        }
+        require(store.compareAndSetExecutionCheckpoint(scope,DIALOGUE_ARCHIVE_INDEX,index,String.join("\n",archived))
+            && store.compareAndSetExecutionCheckpoint(scope,CHECKPOINT_KEY,previous,encode(current)),
+            INVALID_STATE_TRANSITION,"Native dialogue journal changed while archiving settled turns");
+    }
+
+    private static boolean dialogueScope(KernelDataScope scope) {
+        return scope.runId() != null && scope.runId().matches("dialog-[a-f0-9]{64}");
+    }
+
+    private static Set<String> decodeDialogueIndex(String index) {
+        return index == null ? new LinkedHashSet<>() : new LinkedHashSet<>(index.lines().toList());
+    }
+
+    private CodingJournal readTask(KernelDataScope scope,String taskId,CodingTaskAccess.Action action) {
+        return readTask(scope,taskId,action,access);
+    }
+
+    private CodingJournal readTask(KernelDataScope scope,String taskId,CodingTaskAccess.Action action,CodingTaskAccess reader) {
+        var journal = read(scope,action,reader);
+        return journal.tasks.containsKey(taskId) ? journal : archivedJournal(scope,taskId).orElse(journal);
+    }
+
     private CodingJournal read(KernelDataScope scope,CodingTaskAccess.Action action) {
         return read(scope, action, access);
     }
@@ -1167,7 +1394,7 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
             next.validationStatus(),next.reproducibility(),next.usage(),next.executionControl(),next.parentTaskId(),next.supersedesTaskId(),next.perArtifactCompleteness());
         task.outcome.validateSuccessor(next); next.validateAgainst(task.contract); task.outcome=next;
         task.events.add(event(task,type,operationId,refs));
-        if(task.events.size()>EVENT_HISTORY)task.events.remove(0);
+        if (!(store instanceof AtomicRuntimeExecutionCheckpointPort) && task.events.size()>EVENT_HISTORY) task.events.remove(0);
     }
     private static CodingExecutionEvent event(CodingJournal.Task task,CodingExecutionEvent.Type type,String operation,List<String> refs) {
         var out=task.outcome;

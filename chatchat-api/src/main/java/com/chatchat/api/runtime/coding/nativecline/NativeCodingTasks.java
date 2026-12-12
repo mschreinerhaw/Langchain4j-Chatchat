@@ -134,7 +134,9 @@ public final class NativeCodingTasks {
         if(analysis){
             if(runtimeContext.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM))
                 runtimeContext.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"data-analysis.v1");
-            runtimeContext.put(CodingRuntimeContext.DELIVERY_RULES,NativeDeliveryPolicy.freeze(deliverables,runtimeContext,openCode));
+            if (deliverables.equals(List.of("TEXT")) && openCode && schema.isEmpty())
+                runtimeContext.put(CodingRuntimeContext.NATIVE_ANALYSIS_TEXT,true);
+            else runtimeContext.put(CodingRuntimeContext.DELIVERY_RULES,NativeDeliveryPolicy.freeze(deliverables,runtimeContext,openCode));
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
@@ -160,7 +162,8 @@ public final class NativeCodingTasks {
                     "Preliminary report preparation unavailable taskId={} errorType={}",task,unavailable.getClass().getSimpleName());
             }
         }
-        if(runtimeContext.get("continuationParentTask") instanceof String parent)
+        if(runtimeContext.get("continuationParentTask") instanceof String parent
+                && !runtimeContext.containsKey(CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256))
             capture.reserveContinuation(scope,parent,task);
         return new Submitted(task,scope.runId(),adapter.submit(contract));
     }
@@ -339,8 +342,43 @@ public final class NativeCodingTasks {
         var latest = adapter.get(scope, task);
         if (!canExposeLiveResults(latest) || !adapter.permitsBasicReport(scope, task))
             return Map.of("stdout", List.of(), "files", List.of(), "terminal", true);
-        return Map.of("stdout", stdout, "files", files, "filesAvailable", filesAvailable,
-            "terminal", latest.status().terminal());
+        var result = new LinkedHashMap<String,Object>(Map.of("stdout", stdout, "files", files,
+            "filesAvailable", filesAvailable, "terminal", latest.status().terminal()));
+        if (!latest.status().terminal()
+                && Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS))) {
+            try {
+                var forms = adapter.questions(scope,task,null);
+                if (forms.isArray() && !forms.isEmpty()) assets.checkTaskPreviewDisclosure(scope,forms.toString().getBytes(StandardCharsets.UTF_8));
+                result.put("questions",forms);
+            } catch (NativeS3NodeClient.NodeException unavailable) {
+                if (Set.of(403,404,409).contains(unavailable.status())) result.put("questions",List.of());
+            } catch (IllegalStateException unavailable) {
+                // Keep the previous display while the worker observation reconnects.
+            } catch (SecurityException | org.springframework.web.server.ResponseStatusException denied) {
+                result.put("questions",List.of());
+            }
+        }
+        return result;
+    }
+
+    public Object answerQuestion(KernelDataScope scope,String task,String form,boolean dismiss,Map<String,Object> answer) {
+        identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
+        if (form == null || !form.matches("frm_[A-Za-z0-9_-]{1,128}") || dismiss && answer != null
+                || !dismiss && (answer == null || answer.isEmpty() || answer.size() > 12))
+            throw new IllegalArgumentException("Invalid OpenCode question response");
+        if (!Boolean.TRUE.equals(tasks.contract(scope,task).runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS)))
+            throw new IllegalStateException("OpenCode question is no longer active");
+        if (dismiss) {
+            // OpenCode cancels the whole turn when a form is dismissed. Use the
+            // existing authenticated task stop so Runtime records the user intent.
+            var questions = adapter.questions(scope,task,null);
+            if (!questions.isArray() || java.util.stream.StreamSupport.stream(questions.spliterator(),false)
+                    .noneMatch(question -> form.equals(question.path("id").asText())))
+                throw new IllegalStateException("OpenCode question is no longer active");
+            cancel(scope,task);
+            return Map.of("id",form,"status","DISMISSED");
+        }
+        return adapter.questions(scope,task,Map.of("id",form,"dismiss",false,"answer",answer));
     }
 
     private static boolean canExposeLiveResults(CodingTaskOutcome outcome) {
@@ -425,7 +463,33 @@ public final class NativeCodingTasks {
                 .containsAll(task.authorization().allowedTools());
     }
 
+    /** Reuse the existing fenced continuation path for a conversation-scoped text turn. */
+    Submitted dialogTurn(KernelDataScope scope, String key, String latest, java.util.function.Supplier<String> initial,
+                         String model, Map<String,Object> properties, int duration) {
+        identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
+        identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
+        String current = taskIdentity(scope,key);
+        var existing = capture.findPrepared(scope,current);
+        if (existing.isPresent()) {
+            var contract = existing.get();
+            if (!Objects.equals(contract.runtimeContext().get(CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256),
+                    properties.get(CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256)))
+                throw new IllegalArgumentException("The Native dialogue request already has a different user message");
+            return new Submitted(current,scope.runId(),adapter.submit(contract));
+        }
+        var parent = adapter.completedDialogTask(scope);
+        if (parent == null)
+            return submit(scope,key,List.of(),initial.get(),model,List.of("TEXT"),Map.of(),properties,duration);
+        return submitFollowUp(scope,parent,key,latest,List.of("TEXT"),duration,true,properties);
+    }
+
     public Submitted followUp(KernelDataScope scope,String parentTask,String requestId,String instruction,List<String> deliverables,Integer maxDurationSeconds){
+        return submitFollowUp(scope,parentTask,requestId,instruction,deliverables,maxDurationSeconds,false,Map.of());
+    }
+
+    private Submitted submitFollowUp(KernelDataScope scope,String parentTask,String requestId,String instruction,
+                                     List<String> deliverables,Integer maxDurationSeconds,boolean dialog,
+                                     Map<String,Object> properties){
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
         if(requestId==null||!requestId.matches("[A-Za-z0-9_-]{8,64}")||instruction==null||instruction.isBlank()||instruction.length()>24000)
@@ -443,6 +507,10 @@ public final class NativeCodingTasks {
             throw new IllegalStateException("This turn predates the recoverable session checkpoint");
         var frozen=capture.continuationInputs(parent);
         var settings=capture.requireAuthorized(parent);
+        if (dialog && (!NativeSiloTaskService.textDelivery(parent)
+                || !context.containsKey(CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT)
+                || CodingEngineType.fromContext(context)!=CodingEngineType.OPENCODE))
+            throw new SecurityException("Native dialogue continuation requires an authorized OpenCode text session");
         var childContext=new LinkedHashMap<String,Object>();
         if(context.get(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN) instanceof String origin){
             executionCatalog.requireContinuationSources(scope,origin);
@@ -452,10 +520,11 @@ public final class NativeCodingTasks {
             }
             childContext.put(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
         }else childContext.putAll(context);
+        if (dialog) childContext.putAll(properties);
         childContext.put("continuationParentTask",parentTask);
         childContext.put("continuationSourceSession",binding.path("sessionId").asText());
         if(deliverables==null||deliverables.isEmpty())deliverables=parent.objective().deliverables();
-        String stableTurn="turn-"+UserAssetService.hash((parentTask+"\0"+requestId).getBytes(StandardCharsets.UTF_8));
+        String stableTurn=dialog?requestId:"turn-"+UserAssetService.hash((parentTask+"\0"+requestId).getBytes(StandardCharsets.UTF_8));
         return submit(scope,stableTurn,frozen.stream().map(com.chatchat.api.assets.SiloCodingWorkspaceService.FrozenInput::assetId).toList(),
             instruction,settings.get("selectedModel").toString(),deliverables,Map.of(),childContext,maxDurationSeconds,frozen);
     }

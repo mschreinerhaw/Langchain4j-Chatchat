@@ -250,7 +250,12 @@ public final class DirectModelGateway {
                 + ".\nRouting policy: " + encode(ROUTE_SPEC);
             messages.set(0, Map.of("role", "system", "content", system));
         }
-        String purpose = classify ? "route" : publicSearchAnswer ? "search" : maxTokens > 0 ? "recovery" : "answer";
+        boolean ordinary = files.isEmpty() && TaskRouter.availableAttachments(request, context).isEmpty()
+            && (context.history() == null || context.history().stream().noneMatch(DirectModelGateway::protectedHistory))
+            && (historyPolicy == null || !historyPolicy.hasResourceHistory(
+                request.getTenantId(), request.getUserId(), context.conversationId()));
+        String purpose = classify ? "route" : publicSearchAnswer ? "search" : maxTokens > 0 ? "recovery"
+            : ordinary ? "answer" : "context";
         long start = System.nanoTime();
         var turn = nativeDialog.run(request, context, selected, messages, purpose, timeout, maxTokens);
         String answer = turn.answer().strip();

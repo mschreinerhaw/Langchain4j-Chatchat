@@ -79,8 +79,15 @@ public class SiloCodingWorkspaceService {
         return create(scope,task,fileIds,List.of());
     }
     public State create(KernelDataScope scope,String task,List<String> fileIds,List<FrozenInput> frozen){
+        return create(scope,task,fileIds,frozen,false);
+    }
+    /** The authenticated native dialogue has an immutable empty file inventory. */
+    public State createTextDialogue(KernelDataScope scope,String task){
+        return create(scope,task,List.of(),List.of(),true);
+    }
+    private State create(KernelDataScope scope,String task,List<String> fileIds,List<FrozenInput> frozen,boolean textDialogue){
         owner(scope);key(task);
-        if(fileIds==null||fileIds.isEmpty()||fileIds.size()>MAX_INPUT_FILES||new HashSet<>(fileIds).size()!=fileIds.size())throw new IllegalArgumentException("Explicit unique authorized inputs required");
+        if(fileIds==null||!textDialogue&&fileIds.isEmpty()||fileIds.size()>MAX_INPUT_FILES||new HashSet<>(fileIds).size()!=fileIds.size())throw new IllegalArgumentException("Explicit unique authorized inputs required");
         if(!frozen.isEmpty()&&(!fileIds.equals(frozen.stream().map(FrozenInput::assetId).toList())
                 ||frozen.stream().map(f->f.path().toLowerCase(Locale.ROOT)).distinct().count()!=frozen.size()
                 ||frozen.stream().anyMatch(f->frozen.stream().anyMatch(other->

@@ -1,0 +1,123 @@
+<template>
+  <section class="permission-console shared-space-console">
+    <header class="permission-page-heading">
+      <div>
+        <nav aria-label="面包屑">{{ admin ? '权限管理 / 空间管理' : '用户空间 / 共享空间' }}</nav>
+        <h1>{{ admin ? '空间管理' : '共享空间' }}</h1>
+        <p>{{ admin ? '管理共享空间、成员权限、存储配额和文件。' : '查看已分配给你的共享文件。' }}</p>
+      </div>
+      <button v-if="!admin" class="ghost-button" type="button" @click="$emit('back')">返回用户空间</button>
+      <button v-else-if="authorized" class="ghost-button" type="button" :disabled="busy" @click="logout">退出 Silo</button>
+    </header>
+    <p v-if="error" class="permission-notice error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="permission-notice" role="status">{{ notice }}</p>
+    <p v-if="loading" role="status">正在读取空间信息…</p>
+    <form v-else-if="admin && !authorized" class="shared-space-login" @submit.prevent="login">
+      <h2>Silo 管理员登录</h2>
+      <label>管理员账号<input v-model="credentials.accessKey" required autocomplete="username" maxlength="256" /></label>
+      <label>管理员密码<input v-model="credentials.secretKey" required type="password" autocomplete="current-password" maxlength="1024" /></label>
+      <button class="permission-primary" :disabled="busy" type="submit">登录</button>
+    </form>
+    <template v-else>
+      <nav v-if="admin" class="permission-category-tabs" aria-label="空间管理类别">
+        <button :class="{ active: area === 'spaces' }" type="button" @click="area = 'spaces'">共享空间</button>
+        <button :class="{ active: area === 'quotas' }" type="button" @click="area = 'quotas'">用户配额</button>
+      </nav>
+      <form v-if="area === 'quotas'" class="shared-space-fields" @submit.prevent="savePersonal">
+        <label>用户
+          <select v-model="quotaUser" :disabled="busy" @change="readPersonal">
+            <option value="">选择用户</option>
+            <option v-for="user in users" :key="user.id" :value="user.id">{{ user.name }}</option>
+          </select>
+        </label>
+        <template v-if="personal">
+          <label>配额（MiB）<input v-model.number="personal.limit" type="number" min="1" required /></label>
+          <span>已使用 {{ size(personal.usedBytes) }}</span>
+          <button class="permission-primary" type="submit" :disabled="busy">保存配额</button>
+        </template>
+      </form>
+      <div v-else class="shared-space-layout">
+        <aside class="shared-space-list" aria-label="共享空间列表">
+          <button v-if="admin" class="permission-primary" type="button" :disabled="busy" @click="startCreate">新建空间</button>
+          <p v-if="!spaces.length">暂无共享空间</p>
+          <button v-for="space in spaces" :key="space.id" type="button" class="shared-space-row"
+            :class="{ selected: selected?.id === space.id }" :disabled="busy" @click="selectSpace(space)">
+            <strong>{{ space.name }}</strong>
+            <small>{{ space.archived ? '已归档' : size(space.usedBytes) + ' / ' + size(space.quotaBytes) }}</small>
+          </button>
+        </aside>
+        <div class="shared-space-detail">
+          <form v-if="admin && editing" class="shared-space-fields" @submit.prevent="saveSpace">
+            <label>空间名称<input v-model.trim="editing.name" maxlength="100" required /></label>
+            <label>配额（MiB）<input v-model.number="editing.limit" type="number" min="1" required /></label>
+            <label v-if="selected"><span><input v-model="editing.archived" type="checkbox" /> 归档空间</span></label>
+            <button class="permission-primary" :disabled="busy" type="submit">保存空间</button>
+            <button class="ghost-button" type="button" @click="editing = null">取消</button>
+          </form>
+          <template v-if="selected">
+            <div class="shared-space-title">
+              <h2>{{ selected.name }}</h2>
+              <button v-if="admin && !editing" class="ghost-button" type="button" @click="startEdit">编辑空间</button>
+            </div>
+            <nav class="permission-category-tabs" aria-label="空间详情">
+              <button :class="{ active: tab === 'files' }" type="button" :disabled="busy" @click="switchTab('files')">文件</button>
+              <button v-if="canEdit" :class="{ active: tab === 'trash' }" type="button" :disabled="busy" @click="switchTab('trash')">回收站</button>
+              <button v-if="admin" :class="{ active: tab === 'members' }" type="button" :disabled="busy" @click="switchTab('members')">成员</button>
+            </nav>
+            <template v-if="tab === 'members'">
+              <form class="shared-space-fields" @submit.prevent="assign">
+                <label>用户<select v-model="memberUser" required>
+                  <option value="">选择用户</option>
+                  <option v-for="user in users" :key="user.id" :value="user.id">{{ user.name }}</option>
+                </select></label>
+                <label>权限<select v-model="memberAccess"><option value="READER">只读</option><option value="EDITOR">可编辑文件</option></select></label>
+                <button class="permission-primary" :disabled="busy" type="submit">保存授权</button>
+              </form>
+              <div class="permission-table-wrap">
+                <table class="permission-table">
+                  <thead><tr><th>成员</th><th>权限</th><th>操作</th></tr></thead>
+                  <tbody><tr v-for="member in members" :key="member.userId">
+                    <td>{{ users.find(user => user.id === member.userId)?.name || member.userId }}</td>
+                    <td>{{ member.access === 'EDITOR' ? '可编辑文件' : '只读' }}</td>
+                    <td><button type="button" class="ghost-button" :disabled="busy" @click="revoke(member)">撤销授权</button></td>
+                  </tr><tr v-if="!members.length"><td colspan="3">暂无成员</td></tr></tbody>
+                </table>
+              </div>
+            </template>
+            <template v-else>
+              <div v-if="canEdit && tab === 'files'" class="permission-toolbar">
+                <button class="permission-primary" type="button" :disabled="busy" @click="fileInput.click()">上传文件</button>
+                <input ref="fileInput" type="file" hidden @change="upload" />
+              </div>
+              <p v-if="tab === 'trash'">回收站文件仍计入存储配额，可恢复后继续使用。</p>
+              <div class="permission-table-wrap">
+                <table class="permission-table">
+                  <thead><tr><th>文件</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
+                  <tbody><tr v-for="file in files" :key="file.id">
+                    <td :title="'SHA-256 ' + file.sha256">{{ file.name }}</td>
+                    <td>{{ size(file.size) }}</td><td>{{ new Date(file.createdAt).toLocaleString('zh-CN') }}</td>
+                    <td><div class="shared-space-row-actions">
+                      <button v-if="tab === 'files'" class="ghost-button" type="button" :disabled="busy" @click="download(file)">下载</button>
+                      <button v-if="canEdit" class="ghost-button" type="button" :disabled="busy" @click="changeFile(file)">
+                        {{ tab === 'trash' ? '恢复' : '移入回收站' }}
+                      </button>
+                    </div></td>
+                  </tr><tr v-if="!files.length"><td colspan="4">暂无文件</td></tr></tbody>
+                </table>
+              </div>
+              <div class="shared-space-row-actions">
+                <button type="button" class="ghost-button" :disabled="busy || page === 1" @click="changePage(-1)">上一页</button>
+                <span>第 {{ page }} 页</span>
+                <button type="button" class="ghost-button" :disabled="busy || files.length < 25" @click="changePage(1)">下一页</button>
+              </div>
+            </template>
+          </template>
+          <p v-else-if="!editing">请选择共享空间。</p>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
+
+<script src="../js/views/SharedSpaceView.js"></script>
+<style scoped src="../styles/pages/shared-space.css"></style>

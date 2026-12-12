@@ -1,0 +1,63 @@
+{
+  "date": "2026-12-12",
+  "timeZone": "Asia/Shanghai",
+  "sourceBase": "45acd4f7f",
+  "engineVersion": "2.5.1",
+  "engineImage": "sha256:a95a45554a1f73f9e73fb98ead9d8b85742832599e2ca0488c2c15ccd69505cb",
+  "environment": {
+    "kernel": "4.18.0-553.el8_10.x86_64",
+    "selinux": "Disabled",
+    "workerProbe": {
+      "uid": 10001,
+      "effectiveCapabilities": "0000000000000000",
+      "noNewPrivileges": 1,
+      "seccompMode": 2,
+      "unprivilegedNestedUserNamespace": "Operation not permitted"
+    }
+  },
+  "coldRecovery": {
+    "taskId": "synthetic-cold-recovery",
+    "nativeSessionId": "ses_cold_recovery_probe",
+    "provider": "synthetic loopback",
+    "checkpointSize": 417792,
+    "checkpointSha256": "f0a61fea561f6e0188a5a8753bed0e02653f7216291ca060a75b59280d6e4d54",
+    "artifactSha256": "bb4693ec0d970b6fb846127fb64f043ccd2c8906ccfcc6dade2ac03ef6ec607e",
+    "sourceVolumeRemoved": true,
+    "newContainerRetainedOriginalSession": true,
+    "providerRequestsByPhase": [
+      1,
+      1
+    ],
+    "deploymentScope": "Separate stopped source and recovery volumes on one authorized test host"
+  },
+  "nativeShell": {
+    "taskId": "synthetic-oci-shell",
+    "nativeSessionId": "ses_isolated_oci_shell",
+    "entrypoint": "OpenCode native Shell API",
+    "isolatedNamespaces": [
+      "mnt",
+      "pid",
+      "net"
+    ],
+    "authorizationInputReadonly": true,
+    "outputWritable": true,
+    "nativeControlCredentialAvailable": false,
+    "nativePrivateFileVisible": false,
+    "dockerSocketVisible": false,
+    "scope": "Temporary native OpenCode and independent OCI Shell containers; no production Shell permission change",
+    "nativeLoopbackConnectBlocked": true
+  },
+  "ledger": {
+    "scope": "Real H2 JDBC persistence using synthetic task and tool receipts",
+    "persistedTasks": 66,
+    "paginatedNativeObservations": 1050,
+    "observationsAfterRestart": true,
+    "duplicateLatestObservationIdempotent": true
+  },
+  "pending": [
+    "production Shell lifecycle and complete security gate",
+    "automatic durable Silo backup and alternate node routing after permanent volume loss",
+    "candidate Web and actual provider acceptance",
+    "actual 60-minute acceptance"
+  ]
+}

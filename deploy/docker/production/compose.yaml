@@ -30,6 +30,9 @@ services:
       SPRING_CONFIG_IMPORT: classpath:datasource-postgresql.yml,optional:configtree:/run/secrets/
       CHATCHAT_API_POSTGRESQL_URL: jdbc:postgresql://postgresql:5432/live_runtime_api
       CHATCHAT_API_POSTGRESQL_USERNAME: chatchat_api
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      CHATCHAT_ASSETS_ADMINACCESSKEYFILE: /run/secrets/silo_root_user
+      CHATCHAT_ASSETS_ADMINSECRETKEYFILE: /run/secrets/silo_root_password
       CHATCHAT_MCP_GRPC_HOST: mcp
       CHATCHAT_MCP_GRPC_PORT: '9091'
       CHATCHAT_MCP_CENTER_BASE_URL: http://mcp:8090
@@ -44,6 +47,8 @@ services:
       NO_PROXY: localhost,127.0.0.1,api,mcp,news,cline,postgresql,temporal-postgresql,temporal,redis,silo,opensearch,frontend-resource-hub,frontend-preview-worker
       no_proxy: localhost,127.0.0.1,api,mcp,news,cline,postgresql,temporal-postgresql,temporal,redis,silo,opensearch,frontend-resource-hub,frontend-preview-worker
     secrets:
+    - silo_root_user
+    - silo_root_password
     - source: postgresql_api_password
       target: CHATCHAT_API_POSTGRESQL_PASSWORD
     - source: opensearch_admin_password

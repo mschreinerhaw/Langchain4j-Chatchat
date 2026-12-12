@@ -91,7 +91,13 @@ public final class NativeSiloTaskService {
             List<SiloCodingWorkspaceService.FrozenInput> frozen){
         identity.require(scope,CodingTaskAccess.Action.SUBMIT);
         identity.require(scope,CodingTaskAccess.Action.READ);
-        if((capabilities.containsKey(FROZEN_REPLAY)||capabilities.containsKey("continuationParentTask"))==frozen.isEmpty())
+        boolean replay = capabilities.containsKey(FROZEN_REPLAY);
+        boolean continuation = capabilities.containsKey("continuationParentTask");
+        // A verified dialogue checkpoint has no input objects to reopen or replace.
+        boolean emptyDialogContinuation = continuation && originalFileIds.isEmpty() && frozen.isEmpty() && !replay
+            && capabilities.containsKey(CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256)
+            && List.of("TEXT").equals(artifactTypes) && CodingEngineType.fromContext(capabilities)==CodingEngineType.OPENCODE;
+        if ((replay || continuation) == frozen.isEmpty() && !emptyDialogContinuation)
             throw new IllegalArgumentException("Replay requires a complete frozen inventory");
         boolean workspaceReview=!studio.isEmpty();
         boolean planning=CodingRuntimeContext.isInterpretationPlanning(capabilities);
@@ -116,8 +122,9 @@ public final class NativeSiloTaskService {
         String profile=Objects.toString(verification.get("profile"),"");
         if(!verification.equals(Map.of("profile","artifact-integrity-v1")))throw new IllegalArgumentException("Only generic artifact integrity verification is supported");
         boolean text=List.of("TEXT").equals(artifactTypes);
+        boolean analysisText = text && Boolean.TRUE.equals(capabilities.get(CodingRuntimeContext.NATIVE_ANALYSIS_TEXT));
         if(text && (workspaceOnly || composable || VisualReportMode.active(capabilities)
-                || !"GENERIC".equals(capabilities.get(CodingRuntimeContext.NATIVE_TASK_KIND))
+                || !analysisText && !"GENERIC".equals(capabilities.get(CodingRuntimeContext.NATIVE_TASK_KIND))
                 || capabilities.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
                 || capabilities.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE) || !resultSchema.isEmpty()))
             throw new IllegalArgumentException("TEXT requires a generic task without an artifact contract or result schema");
@@ -184,7 +191,11 @@ public final class NativeSiloTaskService {
         }
         // Existing owner checks happen inside Silo create before reading any
         // object. Original bytes/names/types are retained, not converted to rows.
-        var state=frozen.isEmpty()?workspace.create(scope,task,files):workspace.create(scope,task,files,frozen);
+        boolean emptyDialogue = text && files.isEmpty()
+            && capabilities.containsKey(CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT)
+            && CodingEngineType.fromContext(capabilities)==CodingEngineType.OPENCODE;
+        var state=emptyDialogue ? workspace.createTextDialogue(scope,task)
+            : frozen.isEmpty()?workspace.create(scope,task,files):workspace.create(scope,task,files,frozen);
         if(composable&&state.inputs().stream().filter(file->file.path().endsWith("/data-supply-manifest.json")).count()!=1)
             throw new IllegalArgumentException("The composable renderer requires exactly one frozen data supply Catalog");
         String decision="native-silo-owner-inputs:"+task,work="native-silo-workspace:"+task;
@@ -261,8 +272,8 @@ public final class NativeSiloTaskService {
                         || !planning && nodeContract == null && openCodeRuntimeTool(tool)
                         || workspaceReview && STUDIO_TOOLS.contains(tool)))
                 throw new IllegalArgumentException("This OpenCode task requires an unavailable Native capability");
-            if (tools.remove("run_commands") && !text) tools.add("python_execute");
-            if (text) tools.removeAll(List.of("editor", "apply_patch"));
+            if (tools.remove("run_commands") && (!text || analysisText)) tools.add("python_execute");
+            if (text && !analysisText) tools.removeAll(List.of("editor", "apply_patch"));
             if (runtime.containsKey(CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT)) {
                 if (!text) throw new IllegalArgumentException("Native dialog must use text delivery");
                 tools.clear();

@@ -4,6 +4,7 @@ export const permissionSections = [
   { id: "systemUsers", label: "用户管理", icon: "users" },
   { id: "systemOrganizations", label: "组织管理", icon: "organization" },
   { id: "systemRoles", label: "角色权限", icon: "shield" },
+  { id: "systemSpaces", label: "????", icon: "folder" },
   { id: "systemResources", label: "资源授权", icon: "key" },
   { id: "systemLogins", label: "安全审计", icon: "tasks" },
   { id: "systemReportWatermark", label: "报告水印", icon: "shield" },

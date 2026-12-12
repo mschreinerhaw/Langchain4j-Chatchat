@@ -301,7 +301,7 @@ public class NativeRuntimeMcpController {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"Model publication changed during allocation");
             boundModelOutput(c, connection, validationBaseline);
             if (c.runtimeContext().get(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT)
-                    instanceof Integer limit && connection.get("maxTokens") instanceof Number ceiling) {
+                    instanceof Integer limit && limit > 0 && connection.get("maxTokens") instanceof Number ceiling) {
                 connection.put("maxTokens", Math.min(limit, ceiling.intValue()));
             }
             String requested=com.chatchat.common.runtime.coding.CodingReasoning.requestedFromContext(c.runtimeContext());

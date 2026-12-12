@@ -114,6 +114,38 @@ class NativeS3CodingAdapterTest {
         assertThat(messageCalls).hasValue(1);
     }
 
+    @Test void concurrentFirstDialogueTurnsAcceptExactlyOneTask() throws Exception {
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var ready = new java.util.concurrent.CyclicBarrier(2);
+        java.util.function.Function<String,Boolean> submit = task -> authorized(() -> {
+            var contract = capture.capture(fixture.scope,task,List.of(),"A question","published-model",
+                new CodingTaskContract.Budget(task,Instant.now().plusSeconds(90)
+                    .truncatedTo(java.time.temporal.ChronoUnit.MILLIS),-1,-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024),
+                Map.of("profile","artifact-integrity-v1"),List.of("TEXT"),Map.of(),
+                Map.of("model",Map.of("codingEngine","OPENCODE"),CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC",
+                    CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT,768,CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256,"a".repeat(64)));
+            try { ready.await(10,java.util.concurrent.TimeUnit.SECONDS); }
+            catch (Exception failure) { throw new IllegalStateException(failure); }
+            try {
+                CodingTaskOutcome outcome = org.springframework.test.util.ReflectionTestUtils.invokeMethod(adapter,"admitDialog",contract);
+                assertThat(outcome.status()).isEqualTo(CodingTaskOutcome.Status.CREATED);
+                return true;
+            } catch (IllegalStateException rejected) {
+                assertThat(rejected.getMessage()).contains("Another OpenCode turn");
+                return false;
+            }
+        });
+        try {
+            var left = pool.submit(() -> submit.apply("native-dialog-left"));
+            var right = pool.submit(() -> submit.apply("native-dialog-right"));
+            assertThat(List.of(left.get(15,java.util.concurrent.TimeUnit.SECONDS),
+                right.get(15,java.util.concurrent.TimeUnit.SECONDS))).containsExactlyInAnyOrder(true,false);
+            assertThat(authorized(() -> tasks.taskOutcomes(fixture.scope))).hasSize(1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     @Test void acceptsBoundNativeTextWithoutRequestingAnArtifactDelivery(){
         nativeCompletionText="The native answer";
         String task="native-text-completion";

@@ -147,6 +147,9 @@ public final class NativeS3NodeClient {
     public JsonNode continueTurn(String grant,String session,String text,String idempotencyKey,JsonNode continuation){
         return request(path(session,"messages"),grant,Map.of("text",text,"continuation",continuation),idempotencyKey);
     }
+    public JsonNode questions(String grant,String session,Map<String,Object> response) {
+        return request(path(session,"questions"),grant,response,null,4500);
+    }
     public JsonNode cancel(String grant,String session){return request(path(session,"cancel"),grant,Map.of(),null);}
     public JsonNode preview(String grant,String session,String version){return request(path(session,"delivery-preview"),grant,Map.of("deliveryVersion",version),null);}
     public byte[] previewContent(String grant,String session,JsonNode preview,String artifactPath){
@@ -230,6 +233,11 @@ public final class NativeS3NodeClient {
                     if(receipt!=null && "NATIVE_CAPACITY_FULL".equals(receipt.path("code").asText()))
                         code="NATIVE_CAPACITY_FULL";
                 }catch(IOException ignored){/* An unrecognized 429 cannot move a session. */}
+                if(response.statusCode()==409 && "/v1/sessions".equals(path))try{
+                    var receipt=json.readTree(response.body());
+                    if(receipt!=null && "NATIVE_CHECKPOINT_UNAVAILABLE".equals(receipt.path("code").asText()))
+                        code="NATIVE_CHECKPOINT_UNAVAILABLE";
+                }catch(IOException ignored){/* Unrecognized conflicts retain their original status. */}
                 if(response.statusCode()==422)try{
                     var receipt=json.readTree(response.body());
                     String actualCode=receipt==null?"":receipt.path("code").asText();

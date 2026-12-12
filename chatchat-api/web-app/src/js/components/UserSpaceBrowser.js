@@ -22,6 +22,7 @@ import {
   Sparkles,
   X,
 } from "@lucide/vue";
+import SharedSpaceView from "../../views/SharedSpaceView.vue";
 import AppNotice from "../../components/AppNotice.vue";
 import AssetDataPreview from "../../components/AssetDataPreview.vue";
 import AppConfirmDialog from "../../components/AppConfirmDialog.vue";
@@ -39,6 +40,7 @@ import {
 export default defineComponent({
   name: "UserSpaceBrowser",
   components: {
+    SharedSpaceView,
     AssetDataPreview,
     FolderPlus,
     FileCode2,
@@ -79,6 +81,7 @@ export default defineComponent({
     "open-python-draft",
   ],
   setup(componentProps, { expose: exposeComponent, emit: emitEvent }) {
+    const showSharedSpaces = ref(false);
     exposeComponent();
     const props = componentProps;
     const emit = emitEvent;
@@ -637,6 +640,7 @@ export default defineComponent({
       resolveConfirm(false);
     });
     return {
+      showSharedSpaces,
       ref,
       folderTrail,
       canAnalyze,

@@ -2,6 +2,7 @@ package com.chatchat.api.controller.agent;
 
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks;
+import com.chatchat.api.runtime.coding.nativecline.NativeS3NodeClient;
 import com.chatchat.api.security.ApiAuthenticationFilter;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.response.ApiResponse;
@@ -107,6 +108,36 @@ public final class NativeCodingTaskController {
         var result=identity.as(scope,Set.of(READ),()->authorized(()->coding.liveResults(scope,task)));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success(result));
     }
+    public record QuestionReply(String id,boolean dismiss,Map<String,Object> answer) {}
+
+    @PostMapping("/runs/{runId}/{taskId}/questions")
+    public ApiResponse<?> answerQuestion(HttpServletRequest http,@PathVariable("runId")String run,
+            @PathVariable("taskId")String task,@RequestBody QuestionReply reply) {
+        var scope=scope(http,run);
+        return identity.as(scope,reply.dismiss() ? Set.of(READ,SUBMIT,STOP) : Set.of(READ,SUBMIT),()->{
+            try {
+                return ApiResponse.success(authorized(()->coding.answerQuestion(
+                    scope,task,reply.id(),reply.dismiss(),reply.answer())));
+            } catch (SecurityException denied) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,"OpenCode question access denied");
+            } catch (IllegalArgumentException invalid) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid OpenCode answer");
+            } catch (NativeS3NodeClient.NodeException rejected) {
+                var status = switch (rejected.status()) {
+                    case 400 -> HttpStatus.BAD_REQUEST;
+                    case 403 -> HttpStatus.FORBIDDEN;
+                    case 404, 409 -> HttpStatus.CONFLICT;
+                    default -> HttpStatus.SERVICE_UNAVAILABLE;
+                };
+                throw new ResponseStatusException(status,"OpenCode question response unavailable");
+            } catch (NativeS3NodeClient.TransportException uncertain) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"OpenCode response acknowledgement unavailable");
+            } catch (IllegalStateException unavailable) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"OpenCode question is no longer available");
+            }
+        });
+    }
+
     @GetMapping("/runs/{runId}/{taskId}/delivery/{assetId}/content")
     public ResponseEntity<StreamingResponseBody> deliveryContent(HttpServletRequest http,@PathVariable("runId")String run,
             @PathVariable("taskId")String task,@PathVariable("assetId")String assetId){

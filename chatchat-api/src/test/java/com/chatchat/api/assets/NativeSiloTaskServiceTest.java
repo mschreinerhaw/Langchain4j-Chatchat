@@ -71,6 +71,21 @@ class NativeSiloTaskServiceTest {
             return null;
         });
     }
+    @Test void nativeTextAnalysisCanReadAndComputeWithinTheAuthorizedWorkspace() {
+        authorized(() -> {
+            var contract = service.capture(fixture.scope,"native-text-analysis",List.of(original),objective,
+                "fixed-model",budget(-1),Map.of("profile","artifact-integrity-v1"),List.of("TEXT"),Map.of(),
+                Map.of("model",Map.of("codingEngine","OPENCODE"),CodingRuntimeContext.NATIVE_TASK_KIND,"DATA_ANALYSIS",
+                    CodingRuntimeContext.NATIVE_ANALYSIS_TEXT,true,
+                    "analysisMetadataPath","input/data/0/data-supply-manifest.json"));
+            assertThat(NativeSiloTaskService.textDelivery(contract)).isTrue();
+            assertThat(contract.authorization().allowedTools()).contains("read_files","editor","python_execute")
+                .doesNotContain("run_commands");
+            assertThat(contract.authorization().networkPolicy()).isEqualTo(CodingTaskContract.NetworkPolicy.NONE);
+            return null;
+        });
+    }
+
     @Test void parameterBindingGrantsEditorAndTrustedSubmissionWithoutShellExecution(){
         authorized(()->{
             var contract=service.capture(fixture.scope,"parameter-binding",List.of(original),objective,"fixed-model",budget(-1),

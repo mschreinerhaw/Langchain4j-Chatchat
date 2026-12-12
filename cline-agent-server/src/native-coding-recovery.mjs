@@ -1,5 +1,5 @@
-import {chown,lstat,mkdir,readdir,rename,rm,writeFile} from 'node:fs/promises';
-import {dirname,join} from 'node:path';
+import {chmod,chown,lstat,mkdir,mkdtemp,readdir,rename,rm,writeFile} from 'node:fs/promises';
+import {basename,dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {snapshotArtifact} from './node-validation.mjs';
@@ -30,6 +30,18 @@ export async function relocateCodingHistory(data,priorHostSessionId,nativeTaskId
  }finally{database.close();}
 }
 
+export function replacesStoppedDialogChild(parent, child, next) {
+ const prior=child?.contract;
+ return Boolean(prior && next.openCodeDialogReplacesTask===parent.continuationChild
+  && prior.taskId===parent.continuationChild && prior.engineType==='OPENCODE'
+  && prior.continueCodingSession===parent.contract.sessionId && prior.toolPermissions?.length===0
+  && prior.tenantId===next.tenantId && prior.userId===next.userId
+  && prior.deliveryBinding.runId===next.deliveryBinding.runId
+  && child.revoked && child.workerState==='STOPPED'
+  && child.stopProof?.allocationFenced===true && child.stopProof.running===false
+  && child.stopProof.containerId===child.containerId && child.containerId);
+}
+
 export function verifyCodingRecoveryBinding(previous,current){
  const prior=previous?.contract,next=current.contract;
  const continuation=next.continueCodingSession!==undefined;
@@ -58,6 +70,42 @@ export function verifyCodingRecoveryBinding(previous,current){
     ||!(continuation?['toolPermissions','dataPermissions','runtimeTools']:['toolPermissions','dataPermissions','runtimeTools','codingDeliveryTypes']).every(key=>
      JSON.stringify([...(prior[key]??[])].sort())===JSON.stringify([...(next[key]??[])].sort())))
   throw fail('Native recovery binding or stop proof differs');
+}
+
+// Callers fence the source Worker before copying. SQLite folds the WAL into
+// one consistent checkpoint without modifying the original native profile.
+export async function backupStoppedOpenCodeDatabase(profile,destination,limit){
+ const dbPath='data/opencode/opencode.db';
+ const staging=await mkdtemp(join(dirname(destination),'.opencode-sqlite-'));
+ let created=false;
+ try{
+  let remaining=limit;
+  for(const path of [dbPath,dbPath+'-wal']){
+   let file;
+   try{file=await snapshotArtifact(profile,path,remaining,true,true);}
+   catch(error){
+    if(path.endsWith('-wal')&&error.code==='ENOENT')continue;
+    throw error;
+   }
+   remaining-=file.artifact.size;
+   await writeFile(join(staging,basename(path)),file.bytes,{mode:0o600,flag:'wx'});
+  }
+  const {DatabaseSync,backup}=await import('node:sqlite');
+  const database=new DatabaseSync(join(staging,'opencode.db'),{readOnly:true,allowExtension:false});
+  try{
+   database.exec('PRAGMA trusted_schema=OFF');
+   const check=database.prepare('PRAGMA quick_check(1)').get();
+   if(check?.quick_check!=='ok')throw fail('OpenCode checkpoint integrity check failed');
+   await writeFile(destination,Buffer.alloc(0),{mode:0o600,flag:'wx'});
+   created=true;
+   await backup(database,destination);
+  }finally{database.close();}
+  await chmod(destination,0o600);
+  return (await snapshotArtifact(dirname(destination),basename(destination),limit,false,true)).artifact;
+ }catch(error){
+  if(created)await rm(destination,{force:true});
+  throw error;
+ }finally{await rm(staging,{recursive:true,force:true});}
 }
 
 // Both workspace anchors belong to the Executor. The source Worker is fenced
@@ -144,13 +192,13 @@ export async function stageCodingRecovery(workerRoot,previous,current,uid){
     if(!(await lstat(join(profile,path))).isDirectory())throw fail('Invalid OpenCode recovery profile');
     const target=join(history,path);await mkdir(target,{mode:0o700});await chown(target,uid,uid);
    }
-   await copy(profile,'data/opencode/opencode.db',history,0o600);
-   const wal='data/opencode/opencode.db-wal';
-   const walInfo=await lstat(join(profile,wal)).catch(error=>{if(error.code!=='ENOENT')throw error;});
-   if(walInfo){
-    if(!walInfo.isFile()||walInfo.nlink!==1)throw fail('Invalid OpenCode recovery journal');
-    await copy(profile,wal,history,0o600);
-   }
+   const path='data/opencode/opencode.db', target=join(history,path);
+   if(++entries>maxEntries)throw fail('Native recovery entry limit exceeded');
+   const snapshot=await backupStoppedOpenCodeDatabase(profile,target,maxBytes-bytes);
+   await chown(target,uid,uid);
+   bytes+=snapshot.size;
+   files++;
+   hashes.update(JSON.stringify([path,snapshot.size,snapshot.sha256]));
   }else{
   await mkdir(join(history,'db'),{recursive:true,mode:0o700});
   await mkdir(join(history,'sessions',nativeTaskId),{recursive:true,mode:0o700});

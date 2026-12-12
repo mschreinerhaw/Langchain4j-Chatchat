@@ -54,11 +54,8 @@ const EDITOR_LIMIT_GUIDANCE=' Each old_text or new_text field is limited to '
  +NATIVE_EDITOR_TEXT_LIMIT+' UTF-16 code units. For longer artifacts, use multiple bounded edits.';
 export function restrictPlanningModelTools(contract,request,executionTool){
  const parameterBinding=contract.nodeArtifactContract==='parameter-binding.v1';
- if((!isInterpretationPlanning(contract)&&!parameterBinding&&!validatesOpenCodeArtifact(contract))||!Array.isArray(request.tools))return;
- const nativeNames={read_files:['read'],search_codebase:['glob','grep'],editor:['edit','write'],
-  apply_patch:['apply_patch'],skills:['skill']};
- const allowed=new Set(contract.engineType==='OPENCODE'
-  ?contract.toolPermissions.flatMap(permission=>nativeNames[permission]??[]):contract.toolPermissions);
+ if(contract.engineType==='OPENCODE'||(!isInterpretationPlanning(contract)&&!parameterBinding)||!Array.isArray(request.tools))return;
+ const allowed=new Set(contract.toolPermissions);
  if(parameterBinding)allowed.delete('run_commands');
  if(executionTool){allowed.delete("submit_and_exit");allowed.add(executionTool);}
  const functionName=tool=>tool?.type==='function'?(tool.function?.name??tool.name):undefined;
@@ -77,8 +74,8 @@ export function restrictPlanningModelTools(contract,request,executionTool){
  if(typeof request.tool_choice==='object'&&request.tool_choice!==null&&!allowed.has(functionName(request.tool_choice)))
   request.tool_choice='auto';
 }
-export function compactPlanningReadHistory(request,draftExists){
- if(!Array.isArray(request.messages))return;
+export function compactPlanningReadHistory(contract,request,draftExists){
+ if(contract.engineType==='OPENCODE'||!Array.isArray(request.messages))return;
  const frozenInput='input/data/0/planning-context.json';
  const inWorkspace=(actual,expected)=>actual===expected||actual==='/workspace/'+expected;
  const reads=new Map();
@@ -176,7 +173,12 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  }
  if(c.nativeTaskKind!==undefined&&(c.version!==2||!c.s3||c.studioBudget!==undefined
     ||!['DATA_ANALYSIS','GENERIC','INTERPRETATION_PLANNING'].includes(c.nativeTaskKind)
-    ||(c.nativeTaskKind==='DATA_ANALYSIS')!==(c.deliveryRules!==undefined)))return fail();
+    ||(c.nativeTaskKind==='DATA_ANALYSIS')!==(c.deliveryRules!==undefined||c.nativeAnalysisText===true)))return fail();
+ if(c.openCodeQuestions!==undefined&&(c.openCodeQuestions!==true||c.engineType!=='OPENCODE'
+    ||c.nativeTaskKind!=='DATA_ANALYSIS'||!c.analysisMetadataPath||c.nodeArtifactContract||c.openCodeStudio))return fail();
+ if(c.nativeAnalysisText!==undefined&&(c.nativeAnalysisText!==true||c.engineType!=='OPENCODE'
+    ||c.nativeTaskKind!=='DATA_ANALYSIS'||!c.analysisMetadataPath||c.deliveryRules!==undefined
+    ||c.nodeArtifactContract||c.composableReport||c.chartOutputMode))return fail();
  if(c.frozenReplay!==undefined&&(c.frozenReplay!==true||c.version!==2||!c.s3||c.nativeTaskKind!=='GENERIC'
     ||c.nodeArtifactContract||c.analysisMetadataPath||c.publishedAnalysisProgram||c.composableReport
     ||c.runtimeTools?.length||!Array.isArray(c.dataPermissions)||c.dataPermissions.length
@@ -208,6 +210,10 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
     ||typeof c.resumeCodingSession!=='string'||!identifier.test(c.resumeCodingSession)||c.resumeCodingSession===c.sessionId
     ||!Array.isArray(c.toolPermissions)||!c.toolPermissions.every(t=>['read_files','search_codebase','editor','apply_patch','skills',
         c.engineType==='OPENCODE'?'python_execute':'run_commands'].includes(t))))return fail();
+ if(c.openCodeDialogReplacesTask!==undefined&&(c.engineType!=='OPENCODE'
+    ||!c.continueCodingSession||!Array.isArray(c.toolPermissions)||c.toolPermissions.length
+    ||typeof c.openCodeDialogReplacesTask!=='string'||!identifier.test(c.openCodeDialogReplacesTask)
+    ||c.openCodeDialogReplacesTask===c.taskId))return fail();
  if(c.resumeCodingBudget!==undefined&&(c.resumeCodingBudget!==true||!c.resumeCodingSession||c.codingModelBudget!==true))return fail();
  if(c.continuationInputSha256!==undefined&&(!c.s3||!(isNativeCoding(c)||isLocalAnalysisContinuationSource(c))
     ||!/^[a-f0-9]{64}$/.test(c.continuationInputSha256)))return fail();

@@ -33,7 +33,7 @@ import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
     @ParameterizedTest
-    @CsvSource({"off, MARKDOWN_PNG, Deliver no separate report or chart files",
+    @CsvSource({"off, MARKDOWN_PNG, final Markdown reply",
         "visual, MARKDOWN_PNG, Write a UTF-8 Markdown REPORT",
         "visual, HTML_PNG, Write one offline HTML REPORT"})
     void documentAnswersFollowTheSelectedDelivery(String mode, String format, String expected) throws Exception {
@@ -63,7 +63,7 @@ class NativeAnalysisBridgeTest {
             .thenReturn(selection);
         boolean visual = "visual".equals(mode);
         when(coding.submit(eq(scope), eq("request"), anyList(), anyString(), eq("test-model"),
-            eq(List.of(visual ? "REPORT" : "RESULT")), anyMap(), anyMap())).thenAnswer(call -> {
+            eq(List.of(visual ? "REPORT" : "TEXT")), anyMap(), anyMap())).thenAnswer(call -> {
                 Map<String, Object> nativeContext = call.getArgument(7);
                 String instruction = call.getArgument(3);
                 assertThat(instruction).contains("The supplied snapshots are document excerpts.")
@@ -73,11 +73,16 @@ class NativeAnalysisBridgeTest {
                 return new NativeCodingTasks.Submitted("task", "run", null);
             });
         when(coding.awaitWithBasicReport(eq(scope), eq("task"), any(), any()))
-            .thenReturn(new LinkedHashMap<>(Map.of("status", "COMPLETED")));
+            .thenReturn(new LinkedHashMap<>(visual ? Map.of("status", "COMPLETED")
+                : Map.of("status", "COMPLETED", "answer", "Document findings.", "datasetReference", "report")));
         var docs = new Dataset("docs", Map.of(), List.of(Map.of("text", "Document content")));
-
-        assertThat(bridge.execute(context, scope, "request", context.query(), Map.of(), Map.of("docs", docs),
-            ignored -> {}, visual)).containsEntry("status", "COMPLETED");
+        var sources = new LinkedHashMap<>(Map.of("docs", docs));
+        var receipt = bridge.execute(context, scope, "request", context.query(), Map.of(), sources,
+            ignored -> {}, visual);
+        assertThat(receipt).containsEntry("status", "COMPLETED");
+        if (!visual)
+            assertThat(sources.get("report").handle().readPage(0, 2).rows()).containsExactly(
+                Map.of("reportMarkdown", "Document findings.", "evidenceReferences", List.of()));
     }
 
     @Test void bindsReportOnlyMarkdownToCitedFrozenInputsWithoutReplacingExplicitEvidence() {

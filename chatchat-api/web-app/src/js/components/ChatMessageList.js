@@ -1,3 +1,4 @@
+import NativeQuestionForm from '../../components/NativeQuestionForm.vue';
 import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
 import LiveAnalysisPreview from '../../components/LiveAnalysisPreview.vue';
 import MarkdownIt from "markdown-it";
@@ -152,6 +153,7 @@ export default {
     }
   },
   components: {
+    NativeQuestionForm,
     OpenCodeActivityLog,
     LiveAnalysisPreview,
     AssetDataPreview,
@@ -358,8 +360,7 @@ export default {
   },
   methods: {
     liveResultsTarget(message) {
-      if (message.role !== 'assistant' || message.executionTerminal || this.hasDeliveryContent(message)
-          || !this.isExecutionRunning(message)) return null;
+      if (message.role !== 'assistant' || message.executionTerminal || !this.isExecutionRunning(message)) return null;
       const attempt = message.executionSnapshot?.attemptId || message.attemptId
         || message.steps?.findLast(step => step.attemptId)?.attemptId;
       const step = message.steps?.findLast(step => {
@@ -377,7 +378,7 @@ export default {
         const target = this.liveResultsTarget(message);
         return target ? [{message, target}] : [];
       });
-      const visible = new Set(this.messages.filter(message => !this.hasDeliveryContent(message)
+      const visible = new Set(this.messages.filter(message => (!this.hasDeliveryContent(message) || this.liveResultsTarget(message))
         && !message.cancelled && !['cancelled', 'canceled', 'stopped'].includes(String(message.status || '').toLowerCase()))
         .map(message => message.id));
       for (const id of this.liveResults.keys()) if (!visible.has(id)) this.liveResults.delete(id);
@@ -395,6 +396,7 @@ export default {
             const latest = this.messages.find(item => item.id === message.id);
             if (!request.signal.aborted && latest && this.liveResultsTarget(latest)?.taskId === target.taskId) {
               this.liveResults.set(message.id, {...result, taskId: target.taskId,
+                questions: result.questions ?? (current?.taskId === target.taskId ? current.questions : []),
                 files: result.filesAvailable === false && current?.taskId === target.taskId
                   ? current.files || [] : result.files});
             }
@@ -405,6 +407,22 @@ export default {
       } finally {
         if (this.liveResultsRequest === request) this.liveResultsRequest = null;
       }
+    },
+    nativeQuestions(message) {
+      const target = this.liveResultsTarget(message);
+      const result = this.liveResults.get(message.id);
+      return target && result?.taskId === target.taskId && !result.terminal ? result.questions || [] : [];
+    },
+    async answerNativeQuestion(message, reply) {
+      const target = this.liveResultsTarget(message);
+      if (!target || !this.nativeQuestions(message).some(question => question.id === reply.id))
+        throw Object.assign(new Error('Question no longer active'), {status:409});
+      const acknowledged = await apiRequest(`/coding/tasks/runs/${target.runId}/${target.taskId}/questions`, {
+        method:'POST',body:JSON.stringify(reply),workspaceContext:this.workspaceContext,
+      });
+      if (acknowledged?.id !== reply.id || acknowledged.status !== (reply.dismiss ? 'DISMISSED' : 'ANSWERED'))
+        throw new Error('Question response acknowledgement unavailable');
+      void this.refreshLiveResults();
     },
     liveResultItems(message) {
       if (this.hasDeliveryContent(message) || message.cancelled

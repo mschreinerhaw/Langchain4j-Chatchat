@@ -1,5 +1,6 @@
 <template>
-  <section
+  <SharedSpaceView v-if="showSharedSpaces" :admin="false" @back="showSharedSpaces = false" />
+  <section v-else
     class="user-space-browser"
     aria-label="用户空间文件浏览器"
     @dragover="dragOver"
@@ -10,7 +11,8 @@
         ><span class="space-eyebrow">数据车间 / 用户空间</span><h1>用户空间</h1
         ><p>按用途整理文件、脚本与分析资料，在开发和对话中引用。</p></div
       ><div class="space-actions"
-        ><button
+        ><button class="ghost-button" type="button" @click="showSharedSpaces = true">????</button>
+        <button
           class="ghost-button"
           :disabled="busy"
           @click="

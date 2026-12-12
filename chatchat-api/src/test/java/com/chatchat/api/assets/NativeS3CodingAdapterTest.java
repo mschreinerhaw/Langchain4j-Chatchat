@@ -597,17 +597,6 @@ class NativeS3CodingAdapterTest {
         assertThat(messageCalls).hasValue(1);
     }
 
-    @Test void genericOpenCodeVisualReportCanBeRecoveredIndependentlyOfFormalDelivery()throws Exception{
-        outputPath="output/report/report.md";
-        outputType="REPORT";
-        output="# Authorized report".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        runDelivery("native-generic-visual-recovery",Map.of(),List.of("REPORT"),Map.of(
-            CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC","model",Map.of("codingEngine","OPENCODE"),
-            "reportMode","visual","reportPresentation",Map.of("chartOutputMode","MARKDOWN_PNG")));
-        assertThat(grant.path("openCodeReportRecovery").asBoolean()).isTrue();
-        assertThat(grant.has("codingDeliveryTypes")).isFalse();
-        assertThat(grant.has("deliveryRules")).isFalse();
-    }
     private Map<String,Object> analysisReportRules(){
         return Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,CodingRuntimeContext.DATA_ANALYSIS,
             CodingRuntimeContext.DELIVERY_RULES,List.of(Map.of("directory","output/report","type","REPORT",

@@ -527,7 +527,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     if("STOPPED".equals(workerState))throw new IllegalStateException(WORKER_STOPPED_WITHOUT_DELIVERY);
                 }
                 String nativeStatus=remote.path("native").path("status").asText();
-                if(!sealing&&Set.of("running","awaiting_permission").contains(nativeStatus)&&"READY".equals(workerState)
+                if(!sealing&&Set.of("RUNNING","WAITING_APPROVAL").contains(workerState)
                         &&CodingEngineType.fromContext(c.runtimeContext())==CodingEngineType.OPENCODE
                         &&!NativeSiloTaskService.textDelivery(c)
                         &&!c.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT))

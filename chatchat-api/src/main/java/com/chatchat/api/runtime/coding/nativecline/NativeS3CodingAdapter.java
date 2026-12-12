@@ -700,7 +700,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             assertCurrent(r);
             try {
                 // Each retry signs fresh URLs for the same frozen object versions.
-                client(r).create(grant, inputCapabilities(r.c), "create-" + session);
+                if(binding.hasNonNull("siloRecoverySha256")){
+                    var snapshot=continuationCheckpoint(r.c).orElseThrow(()->
+                        new IllegalStateException("Authorized continuation checkpoint is unavailable"));
+                    if(!binding.path("siloRecoverySha256").asText().equals(snapshot.sha256()))
+                        throw new SecurityException("Continuation checkpoint generation changed");
+                    client(r).create(grant,inputCapabilities(r.c),"create-"+session,
+                        recoveryCheckpoints.restoreCapabilities(snapshot));
+                }else client(r).create(grant,inputCapabilities(r.c),"create-"+session);
                 return true;
             } catch (NativeS3NodeClient.NodeException rejected) {
                 if(finishRejectedAdmission(r,binding,rejected))return false;
@@ -936,6 +943,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             grant.put("continuationInputSha256",client(r).continuationInputHash(files));
         if(!recoverCoding&&c.runtimeContext().get("continuationSourceSession") instanceof String parentSession){
             grant.put("continueCodingSession",parentSession);
+            continuationCheckpoint(c).ifPresent(snapshot->grant.put("siloRecoverySha256",snapshot.sha256()));
             if (c.runtimeContext().containsKey(CodingRuntimeContext.NATIVE_DIALOG_USER_SHA256))
                 stoppedDialogContinuation(c,parentSession).ifPresent(previous ->
                     grant.put("openCodeDialogReplacesTask",previous));
@@ -1004,9 +1012,20 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         if(budgetResume)binding.put("resumedCodingBudget",true);
         if(recoverCoding)binding.put("codingRecoveryFrom",previousSession);
+        if(grant.containsKey("siloRecoverySha256"))binding.put("siloRecoverySha256",grant.get("siloRecoverySha256").toString());
         if(grant.containsKey("continuationInputSha256"))binding.put("continuationInputSha256",grant.get("continuationInputSha256").toString());
         return binding;
     }
+    private Optional<NativeOpenCodeCheckpointStore.RestorePlan> continuationCheckpoint(CodingTaskContract c){
+        if(recoveryCheckpoints==null||CodingEngineType.fromContext(c.runtimeContext())!=CodingEngineType.OPENCODE
+                ||!(c.runtimeContext().get("continuationParentTask") instanceof String parent)
+                ||!(c.runtimeContext().get("continuationSourceSession") instanceof String session))return Optional.empty();
+        var outcome=tasks.get(c.scope(),parent);
+        if(outcome.status()!=Status.COMPLETED||!outcome.executionControl().executorStopped()
+                ||outcome.executionControl().reconciliationRequired())return Optional.empty();
+        return recoveryCheckpoints.restorePlan(tasks.contract(c.scope(),parent),session);
+    }
+
     private List<NativeS3NodeClient.Input> inputCapabilities(CodingTaskContract task) {
         return inputs.inputCapabilities(task).stream().map(capability -> {
             var input = capability.input();

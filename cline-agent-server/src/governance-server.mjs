@@ -1,3 +1,4 @@
+import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
 import {resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} from './runtime-model.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
@@ -746,7 +747,19 @@ async function allocate(r){
      const stopProof=await executor.revoke(grant(previous));
      let recovery;
      try {
-      recovery=await stageCodingRecovery(cfg.workerRoot,{...previous,stopProof},r,workerRuntime(cfg).uid);
+      if(r.contract.siloRecoverySha256){
+       const controller=new AbortController();
+       if(!calls.has(r.workerId))calls.set(r.workerId,new Set());
+       calls.get(r.workerId).add(controller);
+       try{
+        recovery=await stageSiloRecovery(cfg.workerRoot,{...previous,stopProof},r,workerRuntime(cfg).uid,cfg.s3,
+         {signal:AbortSignal.any([taskSignal(r.contract,controller),AbortSignal.timeout(120000)])});
+       }finally{
+        calls.get(r.workerId).delete(controller);
+        delete r.siloRecovery;
+        save(r);
+       }
+      }else recovery=await stageCodingRecovery(cfg.workerRoot,{...previous,stopProof},r,workerRuntime(cfg).uid);
      } catch(failure) {
       if(r.contract.engineType==='OPENCODE')throw checkpointUnavailable();
       throw failure;
@@ -860,10 +873,14 @@ const server=http.createServer(async(req,res)=>{
   if(path==='/v1/sessions'&&req.method==='POST'){
    if(c.engineType==='OPENCODE'&&(!executor||cfg.enableOpenCode!==true))
     throw error('The OpenCode Worker transport is unavailable on this Native node',503);
-   const b=await body(req),key=req.headers['idempotency-key'];if(!key||Object.keys(b).some(k=>!['editTool',...(c.s3?['inputs']:[])].includes(k))||b.editTool&&!['editor','apply_patch'].includes(b.editTool))throw error('Invalid create request');
+   const b=await body(req,c.siloRecoverySha256?8*1024*1024:undefined),key=req.headers['idempotency-key'];if(!key||Object.keys(b).some(k=>!['editTool',...(c.s3?['inputs']:[]),...(c.siloRecoverySha256?['recoveryCheckpoint']:[])].includes(k))||b.editTool&&!['editor','apply_patch'].includes(b.editTool))throw error('Invalid create request');
    if((isNativeAnalysis(c)||isInterpretationPlanning(c))&&!executor)throw error('Analysis requires a restricted Native Executor',409);
    if((c.analysisModelBudget||c.codingModelBudget)&&typeof tenant.runtimeModelAuthority!=='string')throw error('Native task budget requires Runtime model admission',403);
    if(c.s3)validateS3Inputs(c,b.inputs,cfg.s3);
+   if(c.siloRecoverySha256){
+    if(process.env.OPENCODE_PRIVATE_CHECKPOINTS!=='true')throw checkpointUnavailable();
+    validateSiloRecovery(b.recoveryCheckpoint,c,cfg.s3);
+   }
    if(c.continuationInputSha256&&jsonHash(b.inputs.toSorted((a,b)=>a.path<b.path?-1:a.path>b.path?1:0)
       .map(({path,size,sha256})=>({path,size,sha256})))!==c.continuationInputSha256)
     throw error('Continuation input content does not match its authorized inventory',403);
@@ -898,7 +915,7 @@ const server=http.createServer(async(req,res)=>{
    }
    const editTool=b.editTool===undefined&&cfg.nativePlanningUsePatch===true&&isInterpretationPlanning(c)
     &&c.toolPermissions.includes('apply_patch')?'apply_patch':requestedEditTool;
-   r={contract:c,contractHash:contractHash(c),workerId:randomUUID(),slot,workerState:'CREATED',taskState:'CREATED',revoked:false,createKey:key,editTool,requestedEditTool,apiToken:randomBytes(32).toString('hex'),brokerToken:randomBytes(32).toString('hex'),...(c.runtimeModel||tenant.mcp?.authMode==='native-runtime'?{issuerGrant}:{}),...(c.s3?{s3Inputs:b.inputs}: {})};
+   r={contract:c,contractHash:contractHash(c),workerId:randomUUID(),slot,workerState:'CREATED',taskState:'CREATED',revoked:false,createKey:key,editTool,requestedEditTool,apiToken:randomBytes(32).toString('hex'),brokerToken:randomBytes(32).toString('hex'),...(c.runtimeModel||tenant.mcp?.authMode==='native-runtime'?{issuerGrant}:{}),...(c.s3?{s3Inputs:b.inputs}: {}),...(c.siloRecoverySha256?{siloRecovery:b.recoveryCheckpoint}:{})};
    mkdirSync(join(cfg.stateRoot,'workers',r.workerId),{recursive:true,mode:0o700});records.set(c.sessionId,r);save(r);event(r,'worker.created');send(res,201,publicState(r));void allocate(r);return;
   }
   const parts=path.split('/').filter(Boolean);let r;

@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Optional;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -85,6 +87,39 @@ final class NativeOpenCodeCheckpointStore {
                 "database",database,"directories",List.copyOf(workspaceDirectories),"files",List.copyOf(workspaceFiles)),
                 List.of(stopRef,contract.inputSnapshotRef()));
     }
+
+    Optional<RestorePlan> restorePlan(CodingTaskContract prior,String session) {
+        return evidence.payload(prior,evidence.reference(prior,TYPE,session)).map(payload->{
+            if(!prior.taskId().equals(payload.get("taskId"))||!session.equals(payload.get("sessionId"))
+                    ||!Integer.valueOf(1).equals(payload.get("schemaVersion")))
+                throw new SecurityException("Silo checkpoint continuation binding differs");
+            byte[] manifest=evidence.bytes(payload);
+            return new RestorePlan(UserAssetService.hash(manifest), Base64.getEncoder().encodeToString(manifest),payload);
+        });
+    }
+
+    Map<String,Object> restoreCapabilities(RestorePlan plan) {
+        var urls=new ArrayList<String>();
+        appendCapabilities(urls,plan.payload().get("database"));
+        if(!(plan.payload().get("files") instanceof List<?> files))
+            throw new IllegalStateException("Silo checkpoint files unavailable");
+        for(var file:files)appendCapabilities(urls,file);
+        return Map.of("manifest",plan.manifest(),"urls",urls);
+    }
+
+    private void appendCapabilities(List<String> urls,Object value) {
+        if(!(value instanceof Map<?,?> entry)||!(entry.get("chunks") instanceof List<?> chunks))
+            throw new IllegalStateException("Silo checkpoint immutable objects unavailable");
+        for(var item:chunks){
+            if(!(item instanceof Map<?,?> chunk)||!(chunk.get("key") instanceof String key)
+                    ||!key.matches("native-checkpoints/[a-f0-9]{64}/[a-f0-9]{64}/(?:sqlite|file-[0-9]+)/[0-9]+")
+                    ||!(chunk.get("version") instanceof String version)||version.isBlank()||"null".equals(version))
+                throw new SecurityException("Invalid Silo checkpoint object identity");
+            urls.add(silo.presignRead(key,version,300));
+        }
+    }
+
+    record RestorePlan(String sha256,String manifest,Map<String,Object> payload){}
 
     private PersistedEntry persist(NativeS3NodeClient node,String grant,String session,String databaseHash,
             String prefix,int index,Entry entry){

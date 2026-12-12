@@ -83,6 +83,10 @@ public final class NativeS3NodeClient {
         }catch(java.security.GeneralSecurityException failure){throw new IllegalStateException("Grant signing unavailable",failure);}
     }
     public JsonNode create(String grant,List<Input> inputs,String idempotencyKey){return request("/v1/sessions",grant,Map.of("inputs",inputs),idempotencyKey);}
+    JsonNode create(String grant,List<Input> inputs,String idempotencyKey,Map<String,Object> checkpoint){
+        return request("/v1/sessions",grant,Map.of("inputs",inputs,"recoveryCheckpoint",checkpoint),idempotencyKey);
+    }
+
     public void requireNativeIdentity(){health();}
     public JsonNode health(){
         try{

@@ -220,6 +220,8 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  if(c.resumeCodingBudget!==undefined&&(c.resumeCodingBudget!==true||!c.resumeCodingSession||c.codingModelBudget!==true))return fail();
  if(c.continuationInputSha256!==undefined&&(!c.s3||!(isNativeCoding(c)||isLocalAnalysisContinuationSource(c))
     ||!/^[a-f0-9]{64}$/.test(c.continuationInputSha256)))return fail();
+ if(c.siloRecoverySha256!==undefined&&(c.engineType!=='OPENCODE'||!c.continueCodingSession
+    ||typeof c.siloRecoverySha256!=='string'||!/^[a-f0-9]{64}$/.test(c.siloRecoverySha256)))return fail();
  if(c.continueCodingSession!==undefined&&(!isNativeCoding(c)||!c.continuationInputSha256||c.resumeCodingSession||c.resumeArtifactSession
     ||c.nodeArtifactContract||c.publishedAnalysisProgram||c.runtimeTools?.length||c.dataPermissions?.length
     ||typeof c.continueCodingSession!=='string'||!identifier.test(c.continueCodingSession)||c.continueCodingSession===c.sessionId

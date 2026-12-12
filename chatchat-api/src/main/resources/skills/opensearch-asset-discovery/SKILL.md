@@ -10,3 +10,9 @@ Read `discovery-input.json` for the question, stage and authorized context.
 - **CONFIRM_ASSETS** ? compare the requested identity with candidate names and display names, checking explicit type and environment. Use `assetSearchTerms` as hints and inspect all listed catalog files in bounded reads. Ranking helps locate a candidate. Confirm only unambiguous identities, copying their exact authorized IDs into `selectedAssetIds`. For catalog files, also return `selectionStatus`: MATCHED, TARGET_NOT_FOUND or AMBIGUOUS_TARGET. Leave the ID array empty for unmatched outcomes.
 
 Save one RESULT in `output/asset-discovery.json`. Runtime performs the search and rechecks authorization and selected identities.
+
+For confirmation, the file is one JSON object with exactly two keys. Use
+`{"selectedAssetIds":["<exact assetId from catalog>"],"selectionStatus":"MATCHED"}`
+for a unique match, or `{"selectedAssetIds":[],"selectionStatus":"TARGET_NOT_FOUND"}`
+when the target is absent. For ambiguity use `AMBIGUOUS_TARGET` and an empty list.
+Keep explanations, asset names and catalog objects out of the file.

@@ -188,6 +188,7 @@ class NativeTemplateParameterServiceTest {
         var service = new NativeTemplateParameterService(coding, assets, new CodingInvocationContext(), json, "");
         var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
         var captured = new LinkedHashMap<String, byte[]>();
+        when(coding.usesOpenCode("model")).thenReturn(true);
         when(coding.snapshot(eq(scope), anyString())).thenReturn(Optional.empty());
         when(coding.taskIdentity(eq(scope), anyString())).thenReturn("task");
         when(assets.store(any(), any(), eq("task"), eq("run"), anyString(), anyString(), anyString(), any(byte[].class)))
@@ -231,7 +232,12 @@ class NativeTemplateParameterServiceTest {
         }
         assertThat(ids).hasSize(150).contains("asset-149");
         verify(coding).submit(eq(scope), anyString(), argThat(files -> files.size() == 6),
-            anyString(), eq("model"), anyList(), anyMap(), anyMap());
+            argThat(prompt -> prompt.contains("input/data/5/SKILL.md")
+                && prompt.contains("input/data/4/discovery-input.json")
+                && prompt.contains("output/asset-discovery.json")
+                && prompt.contains("Finish the turn after saving the JSON")
+                && !prompt.contains("submit_and_exit")),
+            eq("model"), anyList(), anyMap(), anyMap());
     }
 
     @Test void rejectsTamperedOrAmbiguousNativeProposalsBeforeAdmission() {

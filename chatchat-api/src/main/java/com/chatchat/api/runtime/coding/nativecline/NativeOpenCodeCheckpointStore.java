@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -81,11 +82,22 @@ final class NativeOpenCodeCheckpointStore {
         var workspaceFiles=new ArrayList<PersistedEntry>();
         for(int index=0;index<entries.size();index++)
             workspaceFiles.add(persist(node,grant,session,sqlite.sha256(),prefix,index,entries.get(index)));
-        return evidence.register(contract,TYPE,session,Map.of(
+        var manifest=new LinkedHashMap<String,Object>(Map.of(
                 "schemaVersion",1,"generation",generation,"taskId",contract.taskId(),"sessionId",session,
                 "nativeSessionId",nativeSession,"workerId",worker,"containerId",container,
-                "database",database,"directories",List.copyOf(workspaceDirectories),"files",List.copyOf(workspaceFiles)),
-                List.of(stopRef,contract.inputSnapshotRef()));
+                "database",database,"directories",List.copyOf(workspaceDirectories),"files",List.copyOf(workspaceFiles)));
+        if(checkpoint.has("portable")){
+            var portable=checkpoint.path("portable");
+            if(!portable.isObject()||!contract.scope().tenantId().equals(portable.path("tenantId").asText())
+                    ||!contract.scope().userId().equals(portable.path("userId").asText())
+                    ||!contract.scope().runId().equals(portable.path("runId").asText())
+                    ||!portable.path("hostSessionId").asText().matches("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+                    ||!portable.path("inputSha256").asText().matches("[a-f0-9]{64}")
+                    ||!portable.path("modelRouteSha256").asText().matches("[a-f0-9]{64}"))
+                throw new SecurityException("Portable OpenCode checkpoint owner or fence binding differs");
+            manifest.put("portable",portable.deepCopy());
+        }
+        return evidence.register(contract,TYPE,session,manifest,List.of(stopRef,contract.inputSnapshotRef()));
     }
 
     Optional<RestorePlan> restorePlan(CodingTaskContract prior,String session) {
@@ -119,7 +131,9 @@ final class NativeOpenCodeCheckpointStore {
         }
     }
 
-    record RestorePlan(String sha256,String manifest,Map<String,Object> payload){}
+    record RestorePlan(String sha256,String manifest,Map<String,Object> payload){
+        boolean portable(){return payload.get("portable") instanceof Map<?,?>;}
+    }
 
     private PersistedEntry persist(NativeS3NodeClient node,String grant,String session,String databaseHash,
             String prefix,int index,Entry entry){

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {validateSiloRecovery} from '../src/opencode-silo-recovery.mjs';
+import {stageSiloRecovery,validateSiloRecovery} from '../src/opencode-silo-recovery.mjs';
 
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const origin='https://silo.example';
@@ -41,4 +41,30 @@ test('rejects input overlay, escaping paths and unauthorized object prefixes bef
  }
  const {grant,recipe}=fixture(m=>{m.database.chunks[0].key='private/'+key;});
  assert.throws(()=>validateSiloRecovery(recipe,grant,config),{status:409});
+});
+
+test('portable Silo recovery binds the former allocation and the current owner',()=>{
+ const {grant,recipe}=fixture(m=>{
+  m.taskId='old-task';
+  m.containerId=sha('old-container');
+  m.workerId='11111111-1111-1111-1111-111111111111';
+  m.portable={tenantId:'tenant',userId:'owner',runId:'dialog',inputSha256:sha('inputs'),
+   hostSessionId:'22222222-2222-2222-2222-222222222222',modelRouteSha256:sha('route')};
+ });
+ Object.assign(grant,{tenantId:'tenant',userId:'owner',taskId:'new-task',continuationInputSha256:sha('inputs'),
+  deliveryBinding:{runId:'dialog'}});
+ const plan=validateSiloRecovery(recipe,grant,config);
+ assert.equal(plan.portable.hostSessionId,'22222222-2222-2222-2222-222222222222');
+ for(const change of [{userId:'other'},{tenantId:'other'},{deliveryBinding:{runId:'other'}},
+                       {continuationInputSha256:sha('other')},{taskId:'old-task'}])
+  assert.throws(()=>validateSiloRecovery(recipe,{...grant,...change},config),{status:409});
+ return assert.rejects(stageSiloRecovery('unopened-worker-root',null,{
+  contract:grant,siloRecovery:recipe,modelRouteSha256:sha('other-route')
+ },10001,config),{status:409});
+});
+
+test('legacy checkpoint cannot restore without the original fenced registry',async()=>{
+ const {grant,recipe}=fixture();
+ await assert.rejects(stageSiloRecovery('unopened-worker-root',null,{contract:grant,siloRecovery:recipe},
+  10001,config),{status:409});
 });

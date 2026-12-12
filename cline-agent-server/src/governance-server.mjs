@@ -741,11 +741,12 @@ async function allocate(r){
      stage='coding_recovery';
      const continuation=r.contract.continueCodingSession;
      const previous=records.get(continuation??r.contract.resumeCodingSession);
-     if(!previous||(!continuation&&(!previous.revoked||previous.delivery||previous.sealProgress)))
+     if((!previous&&!r.contract.siloRecoverySha256)
+        ||(previous&&!continuation&&(!previous.revoked||previous.delivery||previous.sealProgress)))
       throw error('Previous Coding session cannot be resumed',409);
-     if(continuation&&previous.continuationChild!==r.contract.taskId)
+     if(continuation&&previous&&previous.continuationChild!==r.contract.taskId)
       throw error('Previous Coding turn is not linked to this continuation',409);
-     const stopProof=await executor.revoke(grant(previous));
+     const stopped=previous?{...previous,stopProof:await executor.revoke(grant(previous))}:null;
      let recovery;
      try {
       if(r.contract.siloRecoverySha256){
@@ -753,14 +754,14 @@ async function allocate(r){
        if(!calls.has(r.workerId))calls.set(r.workerId,new Set());
        calls.get(r.workerId).add(controller);
        try{
-        recovery=await stageSiloRecovery(cfg.workerRoot,{...previous,stopProof},r,workerRuntime(cfg).uid,cfg.s3,
+        recovery=await stageSiloRecovery(cfg.workerRoot,stopped,r,workerRuntime(cfg).uid,cfg.s3,
          {signal:AbortSignal.any([taskSignal(r.contract,controller),AbortSignal.timeout(120000)])});
        }finally{
         calls.get(r.workerId).delete(controller);
         delete r.siloRecovery;
         save(r);
        }
-      }else recovery=await stageCodingRecovery(cfg.workerRoot,{...previous,stopProof},r,workerRuntime(cfg).uid);
+      }else recovery=await stageCodingRecovery(cfg.workerRoot,stopped,r,workerRuntime(cfg).uid);
      } catch(failure) {
       if(r.contract.engineType==='OPENCODE')throw checkpointUnavailable();
       throw failure;
@@ -878,10 +879,8 @@ const server=http.createServer(async(req,res)=>{
    if((isNativeAnalysis(c)||isInterpretationPlanning(c))&&!executor)throw error('Analysis requires a restricted Native Executor',409);
    if((c.analysisModelBudget||c.codingModelBudget)&&typeof tenant.runtimeModelAuthority!=='string')throw error('Native task budget requires Runtime model admission',403);
    if(c.s3)validateS3Inputs(c,b.inputs,cfg.s3);
-   if(c.siloRecoverySha256){
-    if(process.env.OPENCODE_PRIVATE_CHECKPOINTS!=='true')throw checkpointUnavailable();
-    validateSiloRecovery(b.recoveryCheckpoint,c,cfg.s3);
-   }
+   if(c.siloRecoverySha256&&process.env.OPENCODE_PRIVATE_CHECKPOINTS!=='true')throw checkpointUnavailable();
+   const recovery=c.siloRecoverySha256?validateSiloRecovery(b.recoveryCheckpoint,c,cfg.s3):null;
    if(c.continuationInputSha256&&jsonHash(b.inputs.toSorted((a,b)=>a.path<b.path?-1:a.path>b.path?1:0)
       .map(({path,size,sha256})=>({path,size,sha256})))!==c.continuationInputSha256)
     throw error('Continuation input content does not match its authorized inventory',403);
@@ -899,20 +898,29 @@ const server=http.createServer(async(req,res)=>{
    const slot=Array.from({length:cfg.maxWorkers},(_,i)=>i).find(i=>!active.some(x=>x.slot===i));
    if(c.continueCodingSession){
     const previous=records.get(c.continueCodingSession);
-    if(!previous&&c.engineType==='OPENCODE')throw checkpointUnavailable();
-    if(!previous||previous.contract.tenantId!==c.tenantId||previous.contract.userId!==c.userId
-        ||previous.contract.deliveryBinding?.runId!==c.deliveryBinding?.runId
-        ||previous.contract.continuationInputSha256!==c.continuationInputSha256
-        ||previous.workerState!=='STOPPED'||previous.stopProof?.running!==false)
-     throw error('Completed continuation parent unavailable',409);
-    if(previous.continuationChild&&previous.continuationChild!==c.taskId){
-     const children=[...records.values()].filter(item=>item.contract.taskId===previous.continuationChild
-      && item.contract.continueCodingSession===previous.contract.sessionId
-      && item.contract.tenantId===c.tenantId && item.contract.userId===c.userId);
-     if(!children.length||children.some(child=>!replacesStoppedDialogChild(previous,child,c)))
+    if(!previous){
+     if(!recovery?.portable)throw checkpointUnavailable();
+     if([...records.values()].some(item=>item.contract.continueCodingSession===c.continueCodingSession
+       &&item.contract.tenantId===c.tenantId&&item.contract.userId===c.userId
+       &&item.contract.deliveryBinding?.runId===c.deliveryBinding.runId
+       &&(item.contract.taskId!==c.openCodeDialogReplacesTask||!item.revoked
+        ||item.workerState!=='STOPPED'||item.stopProof?.allocationFenced!==true)))
       throw error('Continuation already has a child Session',409);
+    }else{
+     if(previous.contract.tenantId!==c.tenantId||previous.contract.userId!==c.userId
+         ||previous.contract.deliveryBinding?.runId!==c.deliveryBinding?.runId
+         ||previous.contract.continuationInputSha256!==c.continuationInputSha256
+         ||previous.workerState!=='STOPPED'||previous.stopProof?.running!==false)
+      throw error('Completed continuation parent unavailable',409);
+     if(previous.continuationChild&&previous.continuationChild!==c.taskId){
+      const children=[...records.values()].filter(item=>item.contract.taskId===previous.continuationChild
+       && item.contract.continueCodingSession===previous.contract.sessionId
+       && item.contract.tenantId===c.tenantId && item.contract.userId===c.userId);
+      if(!children.length||children.some(child=>!replacesStoppedDialogChild(previous,child,c)))
+       throw error('Continuation already has a child Session',409);
+     }
+     previous.continuationChild=c.taskId;save(previous);
     }
-    previous.continuationChild=c.taskId;save(previous);
    }
    const editTool=b.editTool===undefined&&cfg.nativePlanningUsePatch===true&&isInterpretationPlanning(c)
     &&c.toolPermissions.includes('apply_patch')?'apply_patch':requestedEditTool;
@@ -950,7 +958,11 @@ const server=http.createServer(async(req,res)=>{
      await checkpointCaptures.get(r.workerId);
     }
     verifyStoppedCheckpoint(r);
-    return send(res,200,r.openCodeCheckpoint);
+    const portable=r.contract.continuationInputSha256&&r.modelRouteSha256&&r.nativeSessionId
+     ?{tenantId:r.contract.tenantId,userId:r.contract.userId,runId:r.contract.deliveryBinding.runId,
+       hostSessionId:r.nativeSessionId,inputSha256:r.contract.continuationInputSha256,modelRouteSha256:r.modelRouteSha256}
+     :null;
+    return send(res,200,{...r.openCodeCheckpoint,...(portable?{portable}:{})});
    }
    verifyStoppedCheckpoint(r);
    if(!r.openCodeCheckpoint)throw error('No frozen OpenCode checkpoint',409);

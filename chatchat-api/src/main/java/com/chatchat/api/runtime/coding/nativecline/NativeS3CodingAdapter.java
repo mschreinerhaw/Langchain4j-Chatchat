@@ -260,6 +260,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             var binding=tasks.privateState(contract.scope(),parent,BINDING);
             if(binding==null||!binding.path("sessionId").asText().equals(contract.runtimeContext().get("continuationSourceSession")))
                 throw new IllegalStateException("Continuation Native node binding unavailable");
+            if(continuationCheckpoint(contract).filter(NativeOpenCodeCheckpointStore.RestorePlan::portable).isPresent())
+                return settings.nodeId(CodingEngineType.OPENCODE);
             return binding.path("nodeId").asText("default");
         }
         return settings.nodeId(CodingEngineType.fromContext(contract.runtimeContext()));

@@ -7,6 +7,7 @@ import {objectCapability,storageGrant} from './s3-task-transport.mjs';
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const isHash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const CHUNK=1024*1024;
+const workerId=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 const fail=()=>Object.assign(Error('Silo checkpoint integrity or recovery binding differs'),{status:409});
 
 function workspacePath(path){
@@ -26,6 +27,13 @@ export function validateSiloRecovery(recipe,contract,config){
     ||!isHash(manifest.generation)||!/^ses_[A-Za-z0-9_-]{1,128}$/.test(manifest.nativeSessionId??'')
     ||!Array.isArray(manifest.files)||!Array.isArray(manifest.directories)
     ||manifest.files.length+manifest.directories.length>20000)throw fail();
+ const portable=manifest.portable;
+ if(portable!==undefined&&(!portable||portable.tenantId!==contract.tenantId
+    ||portable.userId!==contract.userId||portable.runId!==contract.deliveryBinding?.runId
+    ||!isHash(portable.inputSha256)||portable.inputSha256!==contract.continuationInputSha256
+    ||!isHash(portable.modelRouteSha256)||!workerId(portable.hostSessionId)
+    ||!workerId(manifest.workerId)||!isHash(manifest.containerId)
+    ||typeof manifest.taskId!=='string'||!manifest.taskId||manifest.taskId===contract.taskId))throw fail();
  const prefix='/'+bucket+'/native-checkpoints/';
  const seen=new Set();
  let next=0,total=0,scope;
@@ -57,16 +65,17 @@ export function validateSiloRecovery(recipe,contract,config){
  const db=object(manifest.database,-1);
  const files=manifest.files.map(object);
  if(next!==recipe.urls.length)throw fail();
- return {manifest,db,files,directories,total};
+ return {manifest,portable,db,files,directories,total};
 }
 
 export async function stageSiloRecovery(workerRoot,previous,current,uid,config,{signal,fetcher=fetch}={}){
- verifyCodingRecoveryBinding(previous,current);
- const inventory=validateSiloRecovery(current.siloRecovery,current.contract,config);
- const {manifest,db,files,directories,total}=inventory;
- if(manifest.taskId!==previous.contract.taskId||manifest.workerId!==previous.workerId
-    ||manifest.containerId!==previous.containerId
-    ||previous.openCodeCheckpoint?.nativeSessionId!==manifest.nativeSessionId)throw fail();
+ const {manifest,portable,db,files,directories,total}=validateSiloRecovery(current.siloRecovery,current.contract,config);
+ if(previous){
+  verifyCodingRecoveryBinding(previous,current);
+  if(manifest.taskId!==previous.contract.taskId||manifest.workerId!==previous.workerId
+     ||manifest.containerId!==previous.containerId
+     ||previous.openCodeCheckpoint?.nativeSessionId!==manifest.nativeSessionId)throw fail();
+ }else if(!portable||portable.modelRouteSha256!==current.modelRouteSha256||manifest.workerId===current.workerId)throw fail();
  const destination=join(workerRoot,current.workerId),workspace=join(destination,'workspace'),state=join(destination,'state');
  for(const anchor of [workerRoot,destination,workspace,state])if(!(await lstat(anchor)).isDirectory())throw fail();
  const staging=await mkdtemp(join(destination,'.silo-recovery-'));
@@ -120,7 +129,7 @@ export async function stageSiloRecovery(workerRoot,previous,current,uid,config,{
   for(const name of await readdir(recoveredWorkspace))await rename(join(recoveredWorkspace,name),join(workspace,name));
   await rename(history,join(state,'coding-recovery'));
   return {mode:'USER_CONTINUATION',source:'PRIVATE_SILO',generation:manifest.generation,
-   nativeTaskId:manifest.nativeSessionId,priorHostSessionId:previous.nativeSessionId,
+   nativeTaskId:manifest.nativeSessionId,priorHostSessionId:previous?.nativeSessionId??portable.hostSessionId,
    files:files.length+1,bytes:total,sha256:current.contract.siloRecoverySha256};
  }finally{await rm(staging,{recursive:true,force:true});}
 }

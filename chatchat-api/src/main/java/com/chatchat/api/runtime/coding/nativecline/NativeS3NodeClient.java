@@ -176,6 +176,9 @@ public final class NativeS3NodeClient {
     JsonNode liveDeliverables(String grant,String session) {
         return request(path(session,"live-deliverables"),grant,null,null,2500);
     }
+    JsonNode stageDeliverables(String grant,String session) {
+        return request(path(session,"live-deliverables")+"?stage=true",grant,null,null,2500);
+    }
     byte[] partialContent(String grant,String session,String artifact){
         var response=request(path(session,"partial-content"),grant,Map.of("path",artifact),null);
         if(!artifact.equals(response.path("path").asText())||!response.path("data").isTextual())

@@ -320,8 +320,13 @@ public final class NativeCodingTasks {
         if (CodingEngineType.fromContext(contract.runtimeContext()) != CodingEngineType.OPENCODE
                 || contract.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
                     && !CodingRuntimeContext.isNativeAnalysis(contract.runtimeContext())
-                || !canExposeLiveResults(outcome) || !adapter.permitsBasicReport(scope, task))
+                || !adapter.permitsBasicReport(scope, task))
             return Map.of("stdout", List.of(), "files", List.of(), "terminal", true);
+
+        var archived = archivedArtifactVersions(scope, task);
+        if (!canExposeLiveResults(outcome))
+            return Map.of("stdout", List.of(), "files", List.of(), "archivedFiles", archived,
+                "terminal", outcome.status().terminal());
 
         var files = new ArrayList<Map<String,Object>>();
         boolean filesAvailable = false;
@@ -338,12 +343,33 @@ public final class NativeCodingTasks {
                 // Published stdout is still available if the Worker cannot be reached.
             }
         }
+        var displayedPaths=new HashSet<String>();
+        files.forEach(file->displayedPaths.add(file.get("path").toString()));
+        long previewBytes=0;
+        for(var file:archived){
+            if(files.size()>=12||previewBytes+file.size()>1024*1024)break;
+            String path=file.sourceRef().split(":",3)[2];
+            if(!path.matches("output/(?:report|chart)/.+\\.(?:md|html|png)")||file.size()>256*1024
+                    ||!displayedPaths.add(path))continue;
+            try{
+                byte[] bytes=assets.readTask(scope,task,file.id());
+                var item=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                    .put("path",path).put("type",path.endsWith(".png")?"CHART":"REPORT")
+                    .put("size",file.size()).put("sha256",file.sha256())
+                    .put("content",Base64.getEncoder().encodeToString(bytes));
+                previewFile(scope,item).ifPresent(files::add);
+                previewBytes+=file.size();
+            }catch(RuntimeException unavailable){/* Keep the immutable files available for later reads. */}
+        }
         var stdout = archivedExecutionOutput(scope, task);
         var latest = adapter.get(scope, task);
-        if (!canExposeLiveResults(latest) || !adapter.permitsBasicReport(scope, task))
+        if (!adapter.permitsBasicReport(scope, task))
             return Map.of("stdout", List.of(), "files", List.of(), "terminal", true);
+        if (!canExposeLiveResults(latest))
+            return Map.of("stdout", List.of(), "files", List.of(), "archivedFiles", archived,
+                "terminal", latest.status().terminal());
         var result = new LinkedHashMap<String,Object>(Map.of("stdout", stdout, "files", files,
-            "filesAvailable", filesAvailable, "terminal", latest.status().terminal()));
+            "archivedFiles", archived, "filesAvailable", filesAvailable, "terminal", latest.status().terminal()));
         if (!latest.status().terminal()
                 && Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS))) {
             try {
@@ -413,16 +439,21 @@ public final class NativeCodingTasks {
     }
     public UserAssetService.File deliveryAsset(KernelDataScope scope,String task,String assetId){
         var status=adapter.get(scope,task).status();
-        var partial=tasks.privateState(scope,task,NativeS3CodingAdapter.PARTIAL_DELIVERY);
-        boolean stoppedFile=status.terminal()&&partial!=null&&java.util.stream.StreamSupport
-            .stream(partial.path("assetIds").spliterator(),false).anyMatch(id->assetId.equals(id.asText()));
-        if(!Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(status)&&!stoppedFile)
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,"Task delivery is not complete");
         var file=assets.get(UserAssetService.Owner.of(scope),assetId);
+        boolean incremental=file.incrementalNativeArtifact()&&adapter.permitsBasicReport(scope,task);
+        if(!incremental&&!Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(status))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,"Task delivery is not complete");
         if(!task.equals(file.taskId())||!scope.runId().equals(file.runId())
-                ||!(sealedArtifact(file)||stoppedFile&&file.sourceRef()!=null&&file.sourceRef().startsWith("coding-node-partial:")))
+                ||!(incremental||sealedArtifact(file)
+                    &&Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(status)))
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"Artifact is outside this task delivery");
         return file;
+    }
+
+    private List<UserAssetService.File> archivedArtifactVersions(KernelDataScope scope,String task){
+        return java.util.stream.Stream.of(UserAssetService.Kind.ARTIFACT,UserAssetService.Kind.CODE)
+            .flatMap(kind->assets.list(UserAssetService.Owner.of(scope),kind,task,100).stream())
+            .filter(file->scope.runId().equals(file.runId())&&file.incrementalNativeArtifact()).toList();
     }
     public void copyDeliveryAsset(KernelDataScope scope,String task,String assetId,java.io.OutputStream output)throws java.io.IOException{
         assets.copyTask(scope,task,assetId,output);
@@ -547,8 +578,13 @@ public final class NativeCodingTasks {
         try{result.put("analysisEvents",tasks.events(scope,task,Math.max(0,outcome.lastEventSequence()-256),256).stream().map(event->NativeCodingProgress.eventView(event,openCode,node)).toList());result.put("progressHistoryStatus",outcome.lastEventSequence()>256?"RECENT_WINDOW":"AVAILABLE");}
         catch(CodingContractException compacted){if(compacted.error().code()!=CodingErrorCode.EVENT_CURSOR_EXPIRED)throw compacted;result.put("analysisEvents",List.of());result.put("progressHistoryStatus","COMPACTED");}
         var files=new ArrayList<UserAssetService.File>();
-        for(var kind:List.of(UserAssetService.Kind.CODE,UserAssetService.Kind.ARTIFACT))files.addAll(assets.list(UserAssetService.Owner.of(scope),kind,task,100).stream().filter(f->scope.runId().equals(f.runId())).toList());
+        boolean canReadArchives=adapter.permitsBasicReport(scope,task);
+        for(var kind:List.of(UserAssetService.Kind.CODE,UserAssetService.Kind.ARTIFACT))
+            files.addAll(assets.list(UserAssetService.Owner.of(scope),kind,task,100).stream()
+                .filter(f->scope.runId().equals(f.runId())&&(!f.incrementalNativeArtifact()||canReadArchives)).toList());
         result.put("artifacts",files);
+        if(files.stream().anyMatch(UserAssetService.File::incrementalNativeArtifact))
+            result.put("artifactArchiveStatus","ARCHIVED_ORIGINALS_AVAILABLE");
         if(basicReports!=null&&canExposeStage(outcome)&&adapter.permitsBasicReport(scope,task)){
             var contract=tasks.contract(scope,task);
             basicReports.availableStage(contract).ifPresent(stage->{

@@ -217,6 +217,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         final CodingJournal.Lease lease;
         final NativeExecutionControl control;
         Instant renewAt;
+        Instant nextArtifactSample=Instant.EPOCH;
+        Map<String,String> sampledArtifacts=Map.of();
+        final Set<String> archivedSamples=new HashSet<>();
 
         Run(CodingTaskContract c,CodingJournal.Lease lease,NativeExecutionControl control){
             this.c=c;
@@ -362,14 +365,60 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
 
     JsonNode liveDeliverables(KernelDataScope scope,String task) {
+        return liveDeliverables(scope,task,false);
+    }
+
+    private JsonNode liveDeliverables(KernelDataScope scope,String task,boolean stage){
         var binding=tasks.privateState(scope,task,BINDING);
         if(binding==null||!binding.path("sessionId").isTextual())return null;
         String session=binding.path("sessionId").asText();
-        var response=settings.client(binding.path("nodeId").asText("default"))
-            .liveDeliverables(binding.path("grant").asText(),session);
+        var node=settings.client(binding.path("nodeId").asText("default"));
+        var response=stage?node.stageDeliverables(binding.path("grant").asText(),session)
+            :node.liveDeliverables(binding.path("grant").asText(),session);
         if(!session.equals(response.path("sessionId").asText())
                 ||!binding.equals(tasks.privateState(scope,task,BINDING)))return null;
         return response.path("artifacts");
+    }
+
+    private void archiveStableArtifacts(Run r,JsonNode binding){
+        if(Instant.now().isBefore(r.nextArtifactSample))return;
+        r.nextArtifactSample=Instant.now().plusSeconds(3);
+        var scope=r.c.scope();
+        var task=r.c.taskId();
+        try {
+            if(stopRequested(r)||!permitsBasicReport(scope,task))return;
+            var candidates=liveDeliverables(scope,task,true);
+            var previous=r.sampledArtifacts;
+            var current=new HashMap<String,String>();
+            r.sampledArtifacts=current;
+            if(candidates==null||!candidates.isArray()||candidates.size()>12)return;
+            String session=binding.path("sessionId").asText();
+            for(var candidate:candidates){
+                var artifact=new SiloCodingWorkspaceService.Artifact(candidate.path("path").asText(),
+                    candidate.path("type").asText(),candidate.path("size").asLong(),candidate.path("sha256").asText());
+                String sampleKey=session+"\0"+artifact.path();
+                current.put(sampleKey,artifact.sha256());
+                String version=sampleKey+"\0"+artifact.sha256();
+                if(!artifact.sha256().equals(previous.get(sampleKey))||r.archivedSamples.contains(version))continue;
+                String encoded=candidate.path("content").asText();
+                if(artifact.size()<1||artifact.size()>256*1024||encoded.length()>((artifact.size()+2)/3)*4)continue;
+                byte[] content=Base64.getDecoder().decode(encoded);
+                try{
+                    guarded(r,()->{
+                        if(!binding.equals(state(r,BINDING))||stopRequested(r))
+                            throw new IllegalStateException("Artifact allocation changed");
+                        return workspace.archiveRunningArtifact(scope,task,binding.path("transportEpoch").asText(),
+                            session,artifact,content);
+                    });
+                    r.archivedSamples.add(version);
+                }catch(RuntimeException rejected){
+                    log.debug("Native stage artifact unavailable for task {} ({})",task,rejected.getClass().getSimpleName());
+                }
+            }
+        }catch(RuntimeException rejected){
+            r.sampledArtifacts=Map.of();
+            log.debug("Native stage inventory unavailable for task {} ({})",task,rejected.getClass().getSimpleName());
+        }
     }
 
     JsonNode questions(KernelDataScope scope,String task,Map<String,Object> response) {
@@ -478,6 +527,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     if("STOPPED".equals(workerState))throw new IllegalStateException(WORKER_STOPPED_WITHOUT_DELIVERY);
                 }
                 String nativeStatus=remote.path("native").path("status").asText();
+                if(!sealing&&Set.of("running","awaiting_permission").contains(nativeStatus)&&"READY".equals(workerState)
+                        &&CodingEngineType.fromContext(c.runtimeContext())==CodingEngineType.OPENCODE
+                        &&!NativeSiloTaskService.textDelivery(c)
+                        &&!c.runtimeContext().containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT))
+                    archiveStableArtifacts(run,activeBinding);
                 if (CodingRuntimeContext.isNativeAnalysis(run.c.runtimeContext())
                         && "turn_completed".equals(nativeStatus) && !stopRequested(run)
                         && state(run,ANALYSIS_COMPLETION)==null) {
@@ -917,8 +971,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(com.chatchat.common.runtime.coding.VisualReportMode.active(c.runtimeContext()))
             grant.put("chartOutputMode",com.chatchat.common.runtime.coding.ReportPresentation.outputMode(c.runtimeContext()).name());
         if(openCode&&"GENERIC".equals(kind)&&nodeArtifactContract==null&&!codingDelivery
-                &&grant.containsKey("chartOutputMode")&&c.objective().deliverables().contains("REPORT"))
+                &&grant.containsKey("chartOutputMode")&&c.objective().deliverables().contains("REPORT")){
             grant.put("openCodeReportRecovery",true);
+            if(c.objective().deliverables().contains("RESULT"))grant.put("openCodeReportResultRecovery",true);
+        }
         if(Boolean.TRUE.equals(c.runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS)))
             grant.put("openCodeQuestions",true);
         if(Boolean.TRUE.equals(c.runtimeContext().get(CodingRuntimeContext.NATIVE_ANALYSIS_TEXT)))
@@ -2187,8 +2243,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 maintainLease(r);
                 try{
                     byte[] content=client(r).partialContent(grant,session,artifact.path());
-                    var file=guarded(r,()->workspace.archiveStoppedArtifact(r.c.scope(),r.c.taskId(),
-                        binding.path("transportEpoch").asText(),session,artifact,content,observations));
+                    Supplier<UserAssetService.File> publish=()->guarded(r,()->workspace.archiveStoppedArtifact(
+                        r.c.scope(),r.c.taskId(),binding.path("transportEpoch").asText(),session,artifact,content,observations));
+                    UserAssetService.File file;
+                    try{file=publish.get();}
+                    catch(RuntimeException transientFailure){
+                        if(!retryableDeliveryFailure(transientFailure))throw transientFailure;
+                        file=publish.get();
+                    }
                     files.add(file.id());
                 }catch(RuntimeException unavailable){
                     incomplete=true;

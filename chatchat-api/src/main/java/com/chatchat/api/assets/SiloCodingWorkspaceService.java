@@ -238,6 +238,21 @@ public class SiloCodingWorkspaceService {
                 ||stop.containerId()==null||!stop.containerId().matches("[a-f0-9]{64}")
                 ||session==null||!session.matches("[A-Za-z0-9_-]{1,128}"))
             throw new SecurityException("Stopped artifact has no matching execution fence");
+        return archiveOriginal(scope,task,session,artifact,content);
+    }
+
+    public UserAssetService.File archiveRunningArtifact(KernelDataScope scope,String task,String epoch,String session,
+            Artifact artifact,byte[] content){
+        var state=get(scope,task);
+        if(!state.epoch().equals(epoch)||!"RUNNING".equals(state.status())
+                ||session==null||!session.matches("[A-Za-z0-9_-]{1,128}"))
+            throw new SecurityException("Stage artifact has no matching running allocation");
+        assets.checkTaskPreviewDisclosure(scope,content);
+        return archiveOriginal(scope,task,session,artifact,content);
+    }
+
+    private UserAssetService.File archiveOriginal(KernelDataScope scope,String task,String session,
+            Artifact artifact,byte[] content){
         var path=deliveryPath(artifact.path());
         var basename=path.substring(path.lastIndexOf('/')+1);
         var name=basename.toLowerCase(Locale.ROOT);

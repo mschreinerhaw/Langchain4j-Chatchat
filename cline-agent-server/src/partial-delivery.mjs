@@ -8,7 +8,9 @@ import {deliveryRulesFor} from './delivery-manifest.mjs';
 export function partialDeliveryPolicy(contract) {
  const rules=deliveryRulesFor(contract)??(contract.openCodeReportRecovery===true
   ?[{directory:'output/report',type:'REPORT',formats:['md','html'],htmlCompanions:{CHART:['png']}},
-    {directory:'output/chart',type:'CHART',formats:['png'],htmlCompanions:{}}]
+    {directory:'output/chart',type:'CHART',formats:['png'],htmlCompanions:{}},
+    ...(contract.openCodeReportResultRecovery===true
+      ?[{directory:'output/result',type:'RESULT',formats:['json'],htmlCompanions:{}}]:[])]
   :null);
  return {rules,types:contract.codingDeliveryTypes??(rules
   ?[...new Set(rules.flatMap(rule=>[rule.type,...Object.keys(rule.htmlCompanions)]))]
@@ -38,7 +40,7 @@ function completePng(data) {
  return false;
 }
 
-export async function partialDelivery(workspace, types, baseline, inputs, events, executions, rules, {preview=false}={}) {
+export async function partialDelivery(workspace, types, baseline, inputs, events, executions, rules, {preview=false,staging=false}={}) {
  const written = new Map();
  const sourceHashes = new Map();
  const verifySource = ({path,sha256}) => {
@@ -69,7 +71,11 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
  const options = {skipInvalid:true, maxFileBytes:preview ? fileLimit : undefined};
  if (preview) options.previewPath = (path, directoryAllowed) => path === 'output' && directoryAllowed
   || /^(?:output\/(?:report|chart))(?:\/|$)/.test(path)
-    && (directoryAllowed || /\.(?:md|html|png)$/i.test(path));
+    && (directoryAllowed || /\.(?:md|html|png)$/i.test(path))
+  || staging && types.includes('RESULT') && /^output\/result(?:\/|$)/.test(path)
+    && (directoryAllowed || /\.json$/i.test(path))
+  || staging && types.includes('SOURCE') && /^src(?:\/|$)/.test(path)
+    && (directoryAllowed || /\.py$/i.test(path));
  for (const file of await codingDeliveryInventory(workspace, types, options)) {
   if (!file.size || file.size > fileLimit || total + file.size > totalLimit || files.length >= (preview ? 12 : 32) ||
       original.get(file.path) === file.sha256 || inputHashes.has(file.sha256)) continue;

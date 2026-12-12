@@ -69,6 +69,28 @@ class SiloCodingWorkspaceServiceTest {
         assertThatThrownBy(()->service.inputCapabilities(scope,"text-task",captured.epoch()))
             .isInstanceOf(IllegalStateException.class);
     }
+    @Test void runningArtifactVersionsRemainReadableAndStopReusesTheSameVersion(){
+        var state=create();
+        byte[] first="# First".getBytes(StandardCharsets.UTF_8);
+        byte[] next="# Second".getBytes(StandardCharsets.UTF_8);
+        var initial=new Artifact("output/report/report.md","REPORT",first.length,UserAssetService.hash(first));
+        var changed=new Artifact(initial.path(),initial.type(),next.length,UserAssetService.hash(next));
+        assertThatThrownBy(()->service.archiveRunningArtifact(scope,"task-a","old-epoch","session",initial,first))
+            .isInstanceOf(SecurityException.class);
+        var firstFile=service.archiveRunningArtifact(scope,"task-a",state.epoch(),"session",initial,first);
+        var nextFile=service.archiveRunningArtifact(scope,"task-a",state.epoch(),"session",changed,next);
+        assertThat(firstFile.id()).isNotEqualTo(nextFile.id());
+        assertThatThrownBy(()->service.archiveRunningArtifact(scope,"task-a",state.epoch(),"session",initial,next))
+            .isInstanceOf(IllegalArgumentException.class);
+        service.cancel(scope,"task-a",state.epoch());
+        var stopped=new StopObservation("a".repeat(64),true,"NATIVE_EXECUTOR_OBSERVATION");
+        assertThat(service.archiveStoppedArtifact(scope,"task-a",state.epoch(),"session",changed,next,stopped).id())
+            .isEqualTo(nextFile.id());
+        assertThatThrownBy(()->service.archiveRunningArtifact(scope,"task-a",state.epoch(),"session",changed,next))
+            .isInstanceOf(SecurityException.class);
+        assertThat(assets.readTask(scope,"task-a",firstFile.id())).isEqualTo(first);
+        assertThat(assets.readTask(scope,"task-a",nextFile.id())).isEqualTo(next);
+    }
     @Test void pagedSnapshotKeepsExactBytesThroughTaskInputPublication(
             @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)throws Exception{
         var file=directory.resolve("snapshot.jsonl");

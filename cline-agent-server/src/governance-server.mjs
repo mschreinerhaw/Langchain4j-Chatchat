@@ -909,9 +909,13 @@ const server=http.createServer(async(req,res)=>{
    if(r.contract.engineType!=='OPENCODE'||!live(r)||!r.nativeSessionId)
     return send(res,200,{sessionId:r.contract.sessionId,artifacts:[]});
    const {rules,types}=partialDeliveryPolicy(r.contract);
+   const stages=new URL(req.url,'http://control').searchParams.get('stage')==='true';
+   const journalStages=stages&&types?.includes('SOURCE');
+   const root=join(cfg.workerRoot,r.workerId);
    const artifacts=types&&Array.isArray(r.codingDeliveryBaseline)&&Array.isArray(r.codingDeliveryInputDigests)
-    ?await partialDelivery(join(cfg.workerRoot,r.workerId,'workspace'),types,r.codingDeliveryBaseline,
-       r.codingDeliveryInputDigests,[],[],rules,{preview:true}):[];
+    ?await partialDelivery(join(root,'workspace'),types,r.codingDeliveryBaseline,r.codingDeliveryInputDigests,
+       journalStages?observationJournal(r).readAfter():[],
+       journalStages?executionRecords({dir:join(root,'state',r.nativeSessionId)}):[],rules,{preview:true,staging:stages}):[];
    return send(res,200,{sessionId:r.contract.sessionId,artifacts:live(r)?artifacts:[]});
   }
   if(r?.contract.s3&&parts.length===4&&

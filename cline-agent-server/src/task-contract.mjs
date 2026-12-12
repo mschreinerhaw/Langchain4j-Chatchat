@@ -188,6 +188,7 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  if(c.chartOutputMode!==undefined&&!["MARKDOWN_PNG","HTML_PNG","HTML_JS"].includes(c.chartOutputMode))return fail();
  if(c.openCodeReportRecovery!==undefined&&(c.openCodeReportRecovery!==true||c.engineType!=='OPENCODE'
     ||c.nativeTaskKind!=='GENERIC'||c.nodeArtifactContract||!c.chartOutputMode||c.codingDeliveryTypes))return fail();
+ if(c.openCodeReportResultRecovery!==undefined&&(c.openCodeReportResultRecovery!==true||c.openCodeReportRecovery!==true))return fail();
  if(c.composableReport!==undefined&&(c.composableReport!==true||c.version!==2||!c.s3||c.studioBudget!==undefined||isInterpretationPlanning(c)))return fail();
  if(c.analysisDelivery!==undefined&&(c.nativeTaskKind!==undefined||!c.analysisMetadataPath||!['plain','visual'].includes(c.analysisDelivery)))return fail();
  if(c.analysisModelBudget!==undefined&&(!(isNativeAnalysis(c)||isInterpretationPlanning(c))||c.analysisModelBudget!==true))return fail();

@@ -13,6 +13,29 @@ test('visual OpenCode recovery has a separate, limited footprint from formal del
  assert.deepEqual(policy.types,['REPORT','CHART']);
  assert.deepEqual(policy.rules.map(rule=>rule.directory),['output/report','output/chart']);
  assert.deepEqual(policy.rules[0].htmlCompanions,{CHART:['png']});
+ const results=partialDeliveryPolicy({...generic,openCodeReportRecovery:true,openCodeReportResultRecovery:true});
+ assert.deepEqual(results.types,['REPORT','CHART','RESULT']);
+ assert.deepEqual(results.rules[2].directory,'output/result');
+});
+
+test('stage reads include authorized JSON and verified source only', {skip:process.platform!=='linux'}, async()=>{
+ const root=await mkdtemp(join(tmpdir(),'stage-artifacts-'));
+ try{
+  await mkdir(join(root,'output/result'),{recursive:true});
+  await mkdir(join(root,'src'));
+  await writeFile(join(root,'output/result/report.json'),'{"count":3}');
+  await writeFile(join(root,'output/result/unwritten.json'),'{"count":');
+  await writeFile(join(root,'src/calculation.py'),'print(3)');
+  const types=['RESULT','SOURCE'];
+  const inventory=await partialDelivery(root,types,[],[],[],[],null,{preview:true,staging:true});
+  assert.deepEqual(inventory.map(file=>file.path),['output/result/report.json']);
+  const events=[
+   {eventType:'tool.started',payload:{toolName:'write',toolCallId:'c1',input:{path:'/workspace/src/calculation.py',content:'print(3)'}}},
+   {eventType:'tool.completed',payload:{toolName:'write',toolCallId:'c1'}}
+  ];
+  assert.deepEqual((await partialDelivery(root,types,[],[],events,[],null,{preview:true,staging:true}))
+   .map(file=>file.path),['output/result/report.json','src/calculation.py']);
+ }finally{await rm(root,{recursive:true,force:true});}
 });
 
 test('signed stopped report inventory preserves both originals and rejects input copies', {skip:process.platform!=='linux'}, async()=>{

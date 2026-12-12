@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {timingSafeEqual} from 'node:crypto';
 import {DockerEngine} from './docker-engine.mjs';
 import {verifyExecutorDaemon} from './executor-daemon-policy.mjs';
-import {deliveryRulesFor,interpretationPlanArtifact,writeDeliveryManifest} from './delivery-manifest.mjs';
+import {confinedReportRules,deliveryRulesFor,interpretationPlanArtifact,writeDeliveryManifest} from './delivery-manifest.mjs';
 import {nodeArtifactPaths} from './node-validation.mjs';
 import {isInterpretationPlanning,isNativeAnalysis,nativeWorkerAnalysisProfile} from './task-contract.mjs';
 import {evidenceToolName} from './analysis-evidence-mcp.mjs';
@@ -64,7 +64,7 @@ async function prepare(c,b,resolvedImage){
  if(c.openCodeStudio){
   for(const directory of ['output',c.openCodeStudio==='SQL'?'work/studio':'work'])mkdirSync(join(root,'workspace',directory),{recursive:true,mode:0o700});
  }
- const rules=deliveryRulesFor(c);
+ const rules=deliveryRulesFor(c)??confinedReportRules(c);
  for(const {directory} of rules??[])
   mkdirSync(join(root,'workspace',directory),{recursive:true,mode:0o700});
  if(isInterpretationPlanning(c)||nodeArtifactPaths[c.nodeArtifactContract]){

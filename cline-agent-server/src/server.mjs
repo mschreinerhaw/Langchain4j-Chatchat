@@ -493,7 +493,10 @@ const server=http.createServer(async(req,res)=>{
    // immutable Silo versions and its current run fence before formal acceptance.
    if((config.codingDeliveryTypes||deliveryRulesFor(config))&&!preview&&s.delivery&&JSON.stringify(s.delivery.artifacts)!==JSON.stringify(manifest.artifacts))
     return send(res,409,{code:'DELIVERY_CONTENT_CHANGED_SINCE_PREVIEW'});
-   s.delivery=preview&&config.codingDeliveryTypes?manifest:await writeDeliveryManifest(s.workspace,manifest);
+   // A confined OpenCode workspace has a protected root. The Silo path
+   // consumes the host manifest from session state rather than a workspace file.
+   s.delivery=config.openCodeOciShell===true||(preview&&config.codingDeliveryTypes)
+    ?manifest:await writeDeliveryManifest(s.workspace,manifest);
    persist(s);
    emit(s,preview?'delivery.previewed':'delivery.prepared',{artifacts:manifest.artifacts,deliveryVersion:version,acceptanceStatus:manifest.acceptanceStatus});
    return send(res,200,manifest);

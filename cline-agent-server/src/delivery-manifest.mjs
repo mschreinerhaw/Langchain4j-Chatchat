@@ -46,6 +46,12 @@ function legacyRules(mode){
  ];
 }
 export const deliveryRulesFor=contract=>contract.deliveryRules??(contract.analysisDelivery?legacyRules(contract.analysisDelivery):null);
+export function confinedReportRules(contract){
+ if(contract.openCodeOciShell!==true||contract.openCodeReportRecovery!==true)return null;
+ const [report,result]=legacyRules('visual');
+ if(contract.chartOutputMode!=='HTML_JS')report.htmlCompanions={CHART:['png']};
+ return contract.openCodeReportResultRecovery===true?[report,result]:[report];
+}
 export const discoverAnalysisDelivery=(workspace,mode)=>discoverContractDelivery(workspace,legacyRules(mode));
 
 function signedArtifactType(path,rule){

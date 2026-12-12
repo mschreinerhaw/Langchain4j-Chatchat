@@ -1009,10 +1009,13 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         grant.put("runtimeTools",c.authorization().allowedTools().stream().filter(t->openCode ? NativeSiloTaskService.openCodeRuntimeTool(t) || NativeSiloTaskService.studio(c) && NativeSiloTaskService.STUDIO_TOOLS.contains(t)
             : Set.of("agent_skill_read","workspace_metadata","workspace_validate","execute_published_template").contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS.contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.NATIVE_TOOLS.contains(t)).toList());
         grant.put("s3",Map.of("origin",policy.get("origin"),"inputPrefix",policy.get("inputPrefix"),"outputPrefix",policy.get("outputPrefix"),"inputManifestSha256",client(r).inputManifestHash(files)));
+        boolean hostReportDelivery=Boolean.TRUE.equals(grant.get("openCodeOciShell"))
+            &&Boolean.TRUE.equals(grant.get("openCodeReportRecovery"));
         String node=openCode&&priorStage!=null?priorStage.path("nodeId").asText("default"):nodeFor(c);
         ObjectNode binding=json.valueToTree(Map.of("sessionId",session,"grant",client(r).signGrant(grant,settings.issuerKey),"transportEpoch",ws.epoch(),"nodeId",node,"executionEpoch",UUID.randomUUID().toString(),"workflowId",r.control==null?"":r.control.workflowId(),"fencingToken",r.lease.fencingToken(),"analysisDelivery",analysisDelivery,"analysisModelBudget",analysisModelBudget));
         if(codingModelBudget)binding.put("codingModelBudget",true);
         if(codingDelivery)binding.put("codingDelivery",true);
+        if(hostReportDelivery)binding.put("hostReportDelivery",true);
         if(grant.containsKey("codingModelStageCalls")){
             binding.put("codingModelStageCalls",stageLimit);
             binding.put("codingModelStageSize",stageSize);
@@ -1202,11 +1205,17 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             +(!com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())
                 &&frozen.get("artifactTypes") instanceof List<?> requested&&requested.contains("REPORT")
                 ?"\nVisual report mode is off. Deliver plain Markdown text and tables supported by the data. Do not generate HTML, figures, or links to local artifacts.\n":"")
-            +deliveryInstruction(frozen)
+            +deliveryInstruction(frozen,state(r,BINDING).path("hostReportDelivery").asBoolean())
             +" Run and inspect your project and actual deliverables before ending the turn. Runtime, not the Agent, verifies hashes, object versions and acceptance.";
     }
     private String deliveryInstruction(Map<String,Object> frozen){
-        return "Deliver the requested artifact types: "+frozen.get("artifactTypes")+". Create delivery_manifest.json with schemaVersion coding_node_delivery_selection.v1 and artifacts [{path,type}]. Each path is relative to /workspace and identifies an existing file you choose. Use uppercase type names: SOURCE, REPORT, RESULT, CHART, TEST, AUXILIARY. Do not include input/, logs/, evidence/, .git/ or the selection manifest itself."
+        return deliveryInstruction(frozen,false);
+    }
+    private String deliveryInstruction(Map<String,Object> frozen,boolean hostReportDelivery){
+        String instructions=hostReportDelivery
+            ?" Write the report and its relative chart files under output/report. If a RESULT is requested, write its JSON under output/result. Runtime discovers the files and creates the delivery manifest."
+            :" Create delivery_manifest.json with schemaVersion coding_node_delivery_selection.v1 and artifacts [{path,type}]. Each path is relative to /workspace and identifies an existing file you choose. Use uppercase type names: SOURCE, REPORT, CHART, RESULT, TEST, AUXILIARY. Do not include input/, logs/, evidence/, .git/ or the selection manifest itself.";
+        return "Deliver the requested artifact types: "+frozen.get("artifactTypes")+"."+instructions
             +(frozen.get("resultSchema") instanceof Map<?,?> schema&&!schema.isEmpty()
                 ?" The declared RESULT JSON must match this structural schema (an object or an array of matching objects): "+new String(evidence.bytes(schema),StandardCharsets.UTF_8)+".":"");
     }

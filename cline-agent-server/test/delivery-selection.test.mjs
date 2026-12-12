@@ -3,8 +3,28 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rename,rm,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {buildDeliveryManifest,discoverAnalysisDelivery,discoverContractDelivery,readDeliverySelection,selectContractPaths} from '../src/delivery-manifest.mjs';
+import {buildDeliveryManifest,confinedReportRules,discoverAnalysisDelivery,discoverContractDelivery,readDeliverySelection,selectContractPaths} from '../src/delivery-manifest.mjs';
 import {compactPlanningReadHistory,isNativeAnalysis,matchesPlanningSubmission,nativeWorkerAnalysisProfile,restrictPlanningModelTools,signContract,verifyContract} from '../src/task-contract.mjs';
+
+test('confined standalone reports are selected without a workspace manifest',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'confined-report-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ await mkdir(join(root,'output/report/charts'),{recursive:true});
+ await mkdir(join(root,'output/result'),{recursive:true});
+ await writeFile(join(root,'output/report/REPORT.md'),'# Report\n![](charts/orders.png)\n');
+ await writeFile(join(root,'output/report/charts/orders.png'),'png contents');
+ await writeFile(join(root,'output/result/metrics.json'),'{"total":549}');
+ const contract={openCodeOciShell:true,openCodeReportRecovery:true,openCodeReportResultRecovery:true,chartOutputMode:'STATIC_PNG'};
+ const rules=confinedReportRules(contract);
+ assert.equal(confinedReportRules({...contract,openCodeOciShell:false}),null);
+ assert.deepEqual(await discoverContractDelivery(root,rules,undefined,true),[
+  {path:'output/report/REPORT.md',type:'REPORT'},
+  {path:'output/report/charts/orders.png',type:'CHART'},
+  {path:'output/result/metrics.json',type:'RESULT'},
+ ]);
+ assert.deepEqual((await discoverContractDelivery(root,confinedReportRules({...contract,openCodeReportResultRecovery:false}),undefined,true)).map(a=>a.type),['REPORT','CHART']);
+ await assert.rejects(readFile(join(root,'delivery_manifest.json')),error=>error.code==='ENOENT');
+});
 
 test('planning compacts earlier frozen reads while preserving the draft and current repair context',()=>{
  const contract={engineType:'CLINE',nativeTaskKind:'INTERPRETATION_PLANNING'};

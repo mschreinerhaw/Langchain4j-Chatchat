@@ -1,3 +1,4 @@
+import {ociShellMount,shellReservation} from './oci-shell-executor.mjs';
 import {createHash,createHmac} from 'node:crypto';
 import {lstatSync,realpathSync,statfsSync,statSync} from 'node:fs';
 import {dirname,join,resolve,sep,posix} from 'node:path';
@@ -43,6 +44,8 @@ export function taskGrant(token,cfg,allowExpired=false,reconciliationOnly=false)
  if(reconciliationOnly)return c;
  if(c.engineType==='OPENCODE'&&!/^sha256:[a-f0-9]{64}$/.test(cfg.openCodeWorkerImage??''))
   throw reject('The OpenCode Worker profile is unavailable on this Executor',503);
+ if(c.openCodeOciShell===true&&(!cfg.ociShell||t?.openCodeOciShell!==true))
+  throw reject('The task has no authorized OCI Shell profile',403);
  if(c.version===2&&(!workerRuntime(cfg).python||cfg.enableNativeSilo!==true))throw reject('Native Silo profile is not enabled on this Executor');
  if(!t||!tenantAllowsTaskOwner(t,c)||!Object.hasOwn(t.workspaces,c.workspaceRef)||!(c.runtimeModel?cfg.dynamicModels===true&&t.dynamicModels===true:t.models.includes(c.modelProfile))||!c.toolPermissions.every(x=>t.tools.includes(x)||studioMcpPermission(c,t,x)||publishedTemplatePermission(c,t,x))||!c.dataPermissions.every(x=>t.datasets.includes(x)))throw reject('Executor task policy denied');
  return c;
@@ -80,6 +83,13 @@ export function buildSpec(c,body,cfg){
   spec.HostConfig.Mounts.push(workerBind(posix.join(cfg.hostWorkersRoot,body.workerId,'workspace/input'),'/workspace/input',true));
  }
  spec.HostConfig.NanoCpus=cfg.resources.nanoCpus;spec.HostConfig.PidsLimit=cfg.resources.pidsLimit;
+ if(c.openCodeOciShell===true){
+  const {worker}=shellReservation(cfg.ociShell,cfg.resources);
+  Object.assign(spec.HostConfig,{Memory:worker.memoryBytes,MemorySwap:worker.memoryBytes,
+   NanoCpus:worker.nanoCpus,PidsLimit:worker.pidsLimit});
+  spec.HostConfig.Mounts.push(workerBind(posix.join(cfg.hostWorkersRoot,body.workerId,'shell'),ociShellMount,true));
+ }
+
  const normalized={workerId:body.workerId,resourceProfile:body.resourceProfile,apiToken:body.apiToken,brokerToken:body.brokerToken,editTool:body.editTool,
   ...(body.modelRouteSha256?{modelRouteSha256:body.modelRouteSha256}:{}),
   ...(body.modelLimits?{modelLimits:{contextWindow:body.modelLimits.contextWindow,maxOutputTokens:body.modelLimits.maxOutputTokens,

@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+import {createConnection} from 'node:net';
+import {once} from 'node:events';
+import {frames,maxRequestBytes,shellEnvironment,writeBytes} from './oci-shell-wire.mjs';
+
+const shellSocket='/run/runtime-os/oci-shell/execution.sock';
+const connection=createConnection({path:shellSocket,allowHalfOpen:true});
+const signalStatus={SIGINT:130,SIGTERM:143,SIGHUP:129};
+let stdin;
+try{
+ for(const [name,status] of Object.entries(signalStatus)){
+  process.once(name,()=>{process.exitCode=status;connection.destroy();process.stdin.pause();});
+ }
+ await once(connection,'connect');
+ const environment=Object.fromEntries(shellEnvironment.filter(key=>process.env[key]!==undefined)
+  .map(key=>[key,process.env[key]]));
+ const request=Buffer.from(JSON.stringify({argv:process.argv.slice(2),cwd:process.cwd(),environment})+'\n');
+ if(request.length>maxRequestBytes)throw Error('Shell arguments exceed transport limit');
+ await writeBytes(connection,request);
+ stdin=process.stdin.pipe(connection);
+ let exit;
+ for await(const {channel,bytes} of frames(connection)){
+  if(channel===3){if(exit!==undefined)throw Error('Duplicate Shell exit status');exit=bytes[0];continue;}
+  if(exit!==undefined)throw Error('Shell output follows its exit status');
+  await writeBytes(channel===1?process.stdout:process.stderr,bytes);
+ }
+ process.exitCode??=exit??125;
+}catch{
+ process.stderr.write('Confined Shell execution unavailable\n');
+ process.exitCode??=125;
+}finally{
+ if(stdin)process.stdin.unpipe(connection);
+ connection.destroy();
+ process.stdin.pause();
+}

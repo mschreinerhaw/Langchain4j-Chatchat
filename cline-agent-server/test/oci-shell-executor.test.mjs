@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import {mkdir,mkdtemp,chmod,chown,open,rm,writeFile} from 'node:fs/promises';
+import {createConnection} from 'node:net';
+import {once} from 'node:events';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {test} from 'node:test';
+import {DockerEngine} from '../src/docker-engine.mjs';
+import {frames} from '../src/oci-shell-wire.mjs';
+import {OciShellExecutor,shellReservation,shellSpec} from '../src/oci-shell-executor.mjs';
+
+const workerId='1137169e-c223-4e30-a6d3-da77136406df';
+const owner='a'.repeat(64);
+const workerContainer='b'.repeat(64);
+const policy={image:'sha256:'+'c'.repeat(64),memoryBytes:128*1024*1024,nanoCpus:200_000_000,pidsLimit:32};
+const resources={memoryBytes:512*1024*1024,nanoCpus:700_000_000,pidsLimit:96,cpuSet:''};
+test('OCI Shell reserves resources out of the original task allocation',()=>{
+ const reserved=shellReservation(policy,resources);
+ for(const key of ['memoryBytes','nanoCpus','pidsLimit'])assert.equal(reserved.shell[key]+reserved.worker[key],resources[key]);
+ assert.throws(()=>shellReservation({...policy,memoryBytes:resources.memoryBytes},resources),{status:503});
+});
+test('OCI Shell mounts one task and no native service credentials',()=>{
+ const spec=shellSpec({image:policy.image,mountRoot:'/candidate/'+workerId,workerId,workerContainer,owner,
+  cwd:'/workspace/work',argv:['-c','printf "hello world"'],environment:{LANG:'C.UTF-8'},uid:10001,
+  executor:'test',resources:shellReservation(policy,resources).shell,limits:resources});
+ assert.equal(spec.User,'10001:10001');
+ assert.equal(spec.HostConfig.NetworkMode,'none');
+ assert.equal(spec.HostConfig.ReadonlyRootfs,true);
+ assert.deepEqual(spec.HostConfig.CapDrop,['ALL']);
+ assert.deepEqual(spec.HostConfig.SecurityOpt,['no-new-privileges']);
+ assert.deepEqual(spec.HostConfig.Mounts.map(({Target,ReadOnly})=>[Target,ReadOnly]),
+  [['/workspace',true],['/workspace/work',false],['/workspace/output',false]]);
+ assert.equal(spec.HostConfig.Memory,spec.HostConfig.MemorySwap);
+ assert.deepEqual(spec.Cmd,['-c','printf "hello world"']);
+ assert.equal(spec.Entrypoint[1],'-i');
+});
+
+const dockerProbe=process.env.RUNTIME_OCI_SHELL_TEST_ROOT;
+test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel', {skip:!dockerProbe,timeout:65000},async()=>{
+ const image=process.env.RUNTIME_OCI_SHELL_TEST_IMAGE;
+ const root=await mkdtemp(join(dockerProbe,'oci-test-'));
+ const worker=join(root,workerId);
+ const workspace=join(worker,'workspace');
+ await mkdir(join(workspace,'work'),{recursive:true});
+ await mkdir(join(workspace,'input'));
+ await mkdir(join(workspace,'output'));
+ await mkdir(join(worker,'shell'));
+ await chmod(root,0o755);await chmod(worker,0o755);await chmod(workspace,0o755);
+ for(const name of ['work','output'])await chown(join(workspace,name),10001,10001);
+ await writeFile(join(workspace,'input','fixture.txt'),'authorized\n');
+ const docker=new DockerEngine(process.env.RUNTIME_OCI_SHELL_TEST_DOCKER??'/var/run/docker.sock');
+ const executor='oci-test-'+root.split('/').at(-1);
+ const cfg={workersRoot:root,hostWorkersRoot:root,instanceId:executor,resources,ociShell:{...policy,image}};
+ let parent,exitAudit;
+ const supervisor=new OciShellExecutor({docker,cfg,uid:10001,serial:action=>action(),
+  audit:(name,data)=>{if(name==='oci-shell.completed')exitAudit=data;}});
+ async function connect(command,options={}){
+  const directory=await open(join(worker,'shell'),'r');
+  const socket=createConnection({path:'/proc/self/fd/'+directory.fd+'/execution.sock',allowHalfOpen:true});
+  socket.on('error',()=>{});
+  try{await once(socket,'connect');}
+  finally{await directory.close();}
+  socket.write(JSON.stringify({argv:['-c',command],cwd:'/workspace/work',
+   environment:options.env??{TERM:'xterm-fixture'}})+'\n');
+  if(options.stdin!==undefined)socket.end(options.stdin);
+  return socket;
+ }
+ try{
+  parent=await docker.create(executor,{Image:image,User:'10001:10001',Entrypoint:['node'],
+   Cmd:['-e','setInterval(()=>{},1000)'],HostConfig:{NetworkMode:'none',ReadonlyRootfs:true,CapDrop:['ALL']}});
+  await docker.call('POST','/containers/'+parent+'/start');
+  await supervisor.activate({taskId:'test-task',sessionId:'test-session',expiresAt:Date.now()+45000},workerId,owner,parent);
+  const command='read -r line; printf "%s:%s:%s" "$PWD" "$line" "$TERM"; printf "stderr" >&2; '+
+   'test -z "$RUNTIME_OPENCODE_LOCAL" && test ! -e /var/run/docker.sock && '+
+   'test "$(cat /workspace/input/fixture.txt)" = authorized && '+
+   'test ! -w /workspace/input && printf yes > /workspace/output/proof.txt && exit 7';
+  const io=await connect(command,{stdin:'stdin fixture\n'});
+  const outputs={1:[],2:[],3:[]};
+  for await(const {channel,bytes} of frames(io))outputs[channel].push(bytes);
+  assert.equal(Buffer.concat(outputs[1]).toString(),'/workspace/work:stdin fixture:xterm-fixture');
+  assert.equal(Buffer.concat(outputs[2]).toString(),'stderr');
+  assert.deepEqual([...Buffer.concat(outputs[3])],[7]);
+  assert.equal(exitAudit.exitCode,7);
+  assert.equal((await supervisor.ownedContainers(workerId)).length,0);
+  const aborted=await connect('sleep 60');
+  let containers=[];
+  for(let i=0;i<50&&containers.length===0;i++){containers=await supervisor.ownedContainers(workerId);if(!containers.length)await delay(100);}
+  assert.equal(containers.length,1);
+  aborted.destroy();
+  await supervisor.close(workerId);
+  assert.equal((await supervisor.ownedContainers(workerId)).length,0);
+
+  await supervisor.activate({taskId:'test-task',sessionId:'test-session',expiresAt:Date.now()+45000},workerId,owner,parent);
+  const interrupted=await connect('sleep 60');
+  containers=[];
+  for(let i=0;i<50;i++){
+   containers=(await supervisor.ownedContainers(workerId)).filter(c=>c.State==='running');
+   if(containers.length)break;
+   await delay(100);
+  }
+  assert.equal(containers.length,1);
+  await docker.call('POST','/containers/'+parent+'/kill?signal=SIGKILL');
+  await supervisor.sweep();
+  assert.equal((await supervisor.ownedContainers(workerId)).length,0);
+  interrupted.destroy();
+ }finally{
+  await supervisor.close(workerId);
+  if(parent)await docker.call('DELETE','/containers/'+parent+'?force=1');
+  await rm(root,{recursive:true,force:true});
+ }
+});

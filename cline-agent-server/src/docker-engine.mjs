@@ -9,6 +9,21 @@ export class DockerEngine {
    });res.on('error',reject);
   });req.setTimeout(30000,()=>req.destroy(Error('Docker control deadline')));req.on('error',reject);req.end(body?JSON.stringify(body):undefined);
  });}
+ attach(id){return new Promise((resolve,reject)=>{
+  if(!/^[a-f0-9]{64}$/.test(id)){reject(Error('Invalid confined execution identity'));return;}
+  const req=http.request({socketPath:this.socketPath,method:'POST',
+   path:'/v1.45/containers/'+id+'/attach?stream=1&stdin=1&stdout=1&stderr=1',
+   headers:{Connection:'Upgrade',Upgrade:'tcp','Content-Length':'0'}});
+  req.once('upgrade',(res,socket,head)=>{
+   socket.setTimeout(0);
+   if(head.length)socket.unshift(head);
+   resolve(socket);
+  });
+  req.once('response',res=>{res.resume();reject(Error('Docker did not establish a confined stream'));});
+  req.once('error',reject);
+  req.setTimeout(10000,()=>req.destroy(Error('Docker attach deadline')));
+  req.end();
+ });}
  async create(name,options){return (await this.call('POST','/containers/create?name='+encodeURIComponent(name),options)).Id;}
  inspect(id){return this.call('GET','/containers/'+id+'/json');}
  async stop(id){try{await this.call('POST','/containers/'+id+'/stop?t=8');}catch(e){if(e.dockerStatus!==304)throw e;}const info=await this.inspect(id);if(info.State.Running)throw Error('Container stop not confirmed');return {containerId:id,running:false,exitCode:info.State.ExitCode,finishedAt:info.State.FinishedAt};}

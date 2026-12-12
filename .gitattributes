@@ -85,3 +85,6 @@ coding-agent-node/skills/report-designer/scripts/reportkit.py text eol=lf
 
 coding-agent-node/skills/report-generation/examples/** text eol=lf
 coding-agent-node/skills/report-generation/references/** text eol=lf
+
+# Native Linux Shell entrypoint is executed through its shebang.
+cline-agent-server/src/oci-shell-client.mjs text eol=lf

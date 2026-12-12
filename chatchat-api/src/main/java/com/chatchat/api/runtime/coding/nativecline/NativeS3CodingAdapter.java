@@ -70,6 +70,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private final NativeS3Evidence evidence;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private NativeOpenCodeCheckpointStore recoveryCheckpoints;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.open-code-oci-shell:false}")
+    private boolean openCodeOciShell;
+
 
     private final CodingInvocationContext identity;
     private final ObjectMapper json;
@@ -999,6 +1002,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 grant.put("analysisDelivery",analysisDelivery);
             }
         }
+        if(openCodeOciShell&&openCode&&nodeArtifactContract==null&&!planning&&!NativeSiloTaskService.studio(c)
+                &&!c.runtimeContext().containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
+                &&c.authorization().allowedTools().contains("python_execute"))
+            grant.put("openCodeOciShell",true);
         grant.put("runtimeTools",c.authorization().allowedTools().stream().filter(t->openCode ? NativeSiloTaskService.openCodeRuntimeTool(t) || NativeSiloTaskService.studio(c) && NativeSiloTaskService.STUDIO_TOOLS.contains(t)
             : Set.of("agent_skill_read","workspace_metadata","workspace_validate","execute_published_template").contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS.contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.NATIVE_TOOLS.contains(t)).toList());
         grant.put("s3",Map.of("origin",policy.get("origin"),"inputPrefix",policy.get("inputPrefix"),"outputPrefix",policy.get("outputPrefix"),"inputManifestSha256",client(r).inputManifestHash(files)));

@@ -16,6 +16,7 @@ COPY licenses/ /opt/runtime-os/licenses/
 COPY cline-agent-server/src/ /opt/runtime-os/coding-node/service/src/
 COPY coding-agent-node/src/ /opt/runtime-os/coding-node/coding-agent-node/src/
 COPY coding-agent-node/skills/ /opt/runtime-os/coding-node/coding-agent-node/skills/
-RUN chmod -R a+rX /opt/runtime-os/coding-node/service/src /opt/runtime-os/coding-node/coding-agent-node
+RUN chmod -R a+rX /opt/runtime-os/coding-node/service/src /opt/runtime-os/coding-node/coding-agent-node \
+    && chmod 0555 /opt/runtime-os/coding-node/service/src/oci-shell-client.mjs
 USER 10001:10001
 RUN node /opt/runtime-os/coding-node/service/src/verify-opencode-python.mjs

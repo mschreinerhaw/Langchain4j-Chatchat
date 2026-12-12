@@ -136,6 +136,9 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  let c;try{c=JSON.parse(Buffer.from(parts[0],'base64url').toString());}catch{return fail();}
  if(![1,2].includes(c.version)||!['tenantId','userId','taskId','sessionId','workspaceRef','modelProfile'].every(k=>typeof c[k]==='string'&&identifier.test(c[k])))return fail();
  if(c.engineType!==undefined&&(!['CLINE','OPENCODE'].includes(c.engineType)||c.version!==2))return fail();
+ if(c.openCodeOciShell!==undefined&&(c.openCodeOciShell!==true||c.engineType!=='OPENCODE'
+     ||!c.toolPermissions?.includes('python_execute')||c.nodeArtifactContract||c.openCodeStudio
+     ||isInterpretationPlanning(c)))return fail();
  if(c.openCodeAttachments!==undefined&&(c.openCodeAttachments!==true||c.engineType!=='OPENCODE'
      ||c.nativeTaskKind!=='GENERIC'||c.nodeArtifactContract))return fail();
  if(c.openCodeStudio!==undefined&&(c.engineType!=='OPENCODE'||!c.studioBudget||!['SQL','PYTHON'].includes(c.openCodeStudio)

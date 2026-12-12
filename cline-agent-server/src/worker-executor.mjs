@@ -1,3 +1,4 @@
+import {OciShellExecutor,shellReservation} from './oci-shell-executor.mjs';
 import {executionMcpTool} from './execution-phase.mjs';
 import http from 'node:http';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,cpSync,chmodSync,chownSync,existsSync,unlinkSync,openSync,closeSync,fsyncSync} from 'node:fs';
@@ -30,6 +31,14 @@ const journal=join(cfg.controlRoot,'executor-audit.jsonl');
 function audit(action,detail={}){const fd=openSync(journal,'a',0o600);try{writeFileSync(fd,JSON.stringify({at:new Date().toISOString(),action,...detail})+'\n');fsyncSync(fd);}finally{closeSync(fd);}}
 let tail=Promise.resolve(),pending=0;
 function serial(action){if(pending>=32)throw reject('Executor queue capacity',429);pending++;const current=tail.then(action).finally(()=>pending--);tail=current.catch(()=>{});return current;}
+const ociShell=cfg.ociShell?new OciShellExecutor({docker,cfg,uid:runtime.uid,serial,audit}):null;
+if(ociShell){
+ shellReservation(cfg.ociShell,cfg.resources);
+ if(!runtime.python||!resourceSupport)throw Error('Confined Shell requires the admitted resource-limited Python Worker profile');
+ await resolvePinnedWorkerImage(cfg.ociShell.image);
+ const sweep=()=>{void serial(()=>ociShell.sweep()).catch(error=>audit('oci-shell.sweep-failed',{type:error.name}));};
+ setInterval(sweep,10000).unref();
+}
 function tree(path,visit){const s=safeTree(path);if(s.isDirectory())for(const name of readdirSync(path))tree(join(path,name),visit);visit?.(path,s);}
 function view(info,c,id){verifyOwned(info,c,id,cfg);return {Id:info.Id,workerId:id,Config:{Labels:info.Config.Labels},State:Object.fromEntries(['Status','Running','ExitCode','StartedAt','FinishedAt'].map(k=>[k,info.State[k]])),resources:{enforced:!!resourceSupport,requested:cfg.resources,configured:{memoryBytes:info.HostConfig.Memory,nanoCpus:info.HostConfig.NanoCpus,pidsLimit:info.HostConfig.PidsLimit},productionReady:!!resourceSupport}};}
 async function owned(c,id){if(!uuid.test(id))throw reject('Invalid Worker ID');try{return verifyOwned(await docker.inspect(identity(c,cfg).name),c,id,cfg);}catch(e){if(e.dockerStatus===404)throw reject('Worker not found',404);throw e;}}
@@ -48,6 +57,8 @@ async function prepare(c,b,resolvedImage){
  const root=mountAnchor(cfg.workersRoot,b.workerId);if(existsSync(root))throw reject('UNKNOWN: prepared anchor without confirmed container; manual reconciliation required',409);
  mkdirSync(root,{mode:0o755});
  for(const name of ['workspace','state','bridge'])mkdirSync(join(root,name),{mode:0o700});
+ if(c.openCodeOciShell===true)mkdirSync(join(root,'shell'),{mode:0o755});
+
  const template=cfg.tenants[c.tenantId].workspaces[c.workspaceRef];tree(template);cpSync(template,join(root,'workspace'),{recursive:true,dereference:false});
  if(runtime.python&&!existsSync(join(root,'workspace/input')))mkdirSync(join(root,'workspace/input'),{mode:0o700});
  if(c.openCodeStudio){
@@ -65,6 +76,8 @@ async function prepare(c,b,resolvedImage){
   });
  }
  tree(join(root,'workspace'),p=>chownSync(p,runtime.uid,runtime.uid));
+ if(c.openCodeOciShell===true)protectShellWorkspace(b.workerId);
+
  for(const name of ['state','bridge'])chownSync(join(root,name),runtime.supervisorUid??runtime.uid,runtime.supervisorUid??runtime.uid);
  const privateConfig={operationContext:!!cfg.operationContext,requireSubmitAndExit:cfg.mcpServerName==='runtime',sourceRoot:'/opt/runtime-os/cline/runtime',distDir:'/opt/runtime-os/cline/runtime',stateDir:'/var/lib/runtime-os/coding-node',socketPath:'/run/runtime-os/coding-node/bridge/worker.sock',apiToken:b.apiToken,apiKey:b.brokerToken,model:c.runtimeModel?.providerModel??cfg.modelNames[c.modelProfile],baseUrl:'http://127.0.0.1:18329/model/v1',workspaces:{project:'/workspace'},toolPermissions:c.toolPermissions,
   ...(cfg.tenants[c.tenantId].mcp?{mcpServers:{[cfg.mcpServerName??'tenant_data']:{type:'streamableHttp',url:'http://127.0.0.1:18329/mcp',headers:{Authorization:'Bearer '+b.brokerToken},disabled:false,autoApprove:[]}}}:{})};
@@ -93,6 +106,7 @@ async function prepare(c,b,resolvedImage){
  privateConfig.runtimeImage=resolvedImage;
  if(c.engineType==='OPENCODE'){
   privateConfig.engineType='OPENCODE';
+  if(c.openCodeOciShell===true)privateConfig.openCodeOciShell=true;
   if(c.openCodeStudio)privateConfig.openCodeStudio=c.openCodeStudio;
   if(c.nativeAnalysisText===true)privateConfig.nativeAnalysisText=true;
   if(c.openCodeQuestions===true)privateConfig.openCodeQuestions=true;
@@ -104,6 +118,17 @@ async function prepare(c,b,resolvedImage){
  }
  if(runtime.python){privateConfig.coreUid=runtime.uid;privateConfig.coreGid=runtime.uid;privateConfig.observeCommands=true;}
  const p=join(root,'config.json'),mode=runtime.python?0o400:0o440;writeFileSync(p,JSON.stringify(privateConfig),{mode});chmodSync(p,mode);chownSync(p,0,runtime.python?0:runtime.uid);assertAnchors(cfg.workersRoot,b.workerId);
+}
+function protectShellWorkspace(id){
+ const workspace=join(mountAnchor(cfg.workersRoot,id),'workspace');
+ for(const name of ['work','output']){
+  const folder=join(workspace,name);
+  mkdirSync(folder,{recursive:true,mode:0o700});
+  if(!safeTree(folder).isDirectory())throw reject('Invalid Shell writable directory',409);
+  chownSync(folder,runtime.uid,runtime.uid);
+ }
+ chownSync(workspace,0,0);
+ chmodSync(workspace,0o755);
 }
 async function create(c,b){
  validateCreate(b);const built=buildSpec(c,b,cfg);let existing;
@@ -164,12 +189,19 @@ async function route(req,b){
    // durable task fence, including when the Gateway died before its response.
    durableMark(taskClosed(c),cfg.controlRoot);
    let info;try{info=await docker.inspect(identity(c,cfg).name);}catch(e){if(e.dockerStatus!==404)throw e;}
-   if(!info){audit('task.revoked.unallocated',{owner:identity(c,cfg).owner});return {running:false,neverAllocated:true,allocationFenced:true};}
+   if(!info){
+    const owner=identity(c,cfg).owner;
+    if(c.openCodeOciShell===true)await ociShell?.closeOwner(owner);
+    audit('task.revoked.unallocated',{owner});
+    return {running:false,neverAllocated:true,allocationFenced:true};
+   }
    const id=info.Config.Labels['cline.workerId'];verifyOwned(info,c,id,cfg);freezeAnchor(id);
    try{await docker.call('POST','/containers/'+info.Id+'/stop?t=8');}catch(e){if(e.dockerStatus!==304)throw e;}
    const final=await docker.inspect(info.Id);if(final.State.Running)throw reject('UNKNOWN: Worker stop not confirmed',503);
+   if(c.openCodeOciShell===true)await ociShell?.close(id);
    audit('task.revoked.stopped',{workerId:id,containerId:info.Id});
-   return {containerId:info.Id,running:false,exitCode:final.State.ExitCode,finishedAt:final.State.FinishedAt,allocationFenced:true};
+   return {containerId:info.Id,running:false,exitCode:final.State.ExitCode,finishedAt:final.State.FinishedAt,allocationFenced:true,
+    ...(c.openCodeOciShell===true&&ociShell?{ociShellContainersRemaining:0}: {})};
   });
  }
  const parts=url.pathname.split('/').filter(Boolean);if(parts[0]!=='internal'||parts[1]!=='workers')throw reject('No Docker/API forwarding capability',404);
@@ -182,26 +214,47 @@ async function route(req,b){
  if(req.method==='GET'&&action==='metrics'){
   exact(b,[]);const info=await owned(c,id);
   if(!info.State.Running)return {running:false,memoryBytes:0,cpuTimeNanos:0};
-  const stats=await docker.call('GET','/containers/'+info.Id+'/stats?stream=false&one-shot=true');
-  return {running:true,memoryBytes:stats.memory_stats?.usage??null,cpuTimeNanos:stats.cpu_stats?.cpu_usage?.total_usage??null};
+  async function measurements(containerId,kind){
+   const s=await docker.call('GET','/containers/'+containerId+'/stats?stream=false&one-shot=true');
+   return {kind,containerId,memoryBytes:s.memory_stats?.usage??null,cpuTimeNanos:s.cpu_stats?.cpu_usage?.total_usage??null};
+  }
+  const instances=[await measurements(info.Id,'WORKER')];
+  if(c.openCodeOciShell===true)
+   for(const shell of await ociShell.ownedContainers(id))
+    if(shell.State==='running')instances.push(await measurements(shell.Id,'OCI_SHELL'));
+  const sum=key=>instances.every(instance=>Number.isSafeInteger(instance[key]))
+   ?instances.reduce((value,instance)=>value+instance[key],0):null;
+  return {running:true,memoryBytes:sum('memoryBytes'),cpuTimeNanos:sum('cpuTimeNanos'),
+   ...(c.openCodeOciShell===true?{instances}:{})};
  }
  if(req.method==='POST'&&['start','stop','kill'].includes(action)){
   exact(b,[]);return serial(async()=>{const info=await owned(c,id);assertAnchors(cfg.workersRoot,id);
    if(action==='start'){
     if(existsSync(taskClosed(c))||existsSync(closed(id)))throw reject('Worker closed; late start rejected',409);
-    if(info.State.Running)return view(info,c,id);
+    if(info.State.Running){
+     if(c.openCodeOciShell===true)await ociShell.activate(c,id,identity(c,cfg).owner,info.Id);
+     return view(info,c,id);
+    }
     if(cfg.workerStorage||c.engineType==='OPENCODE')boundedWorkerStorage(cfg);
     if(info.State.StartedAt&&!info.State.StartedAt.startsWith('0001-'))throw reject('Worker restart is not an admitted capability',409);
-    await docker.call('POST','/containers/'+info.Id+'/start');audit('worker.started',{workerId:id,containerId:info.Id});return view(await docker.inspect(info.Id),c,id);
+    if(c.openCodeOciShell===true){
+     protectShellWorkspace(id);
+     await ociShell.activate(c,id,identity(c,cfg).owner,info.Id);
+    }
+    try{await docker.call('POST','/containers/'+info.Id+'/start');}
+    catch(error){if(c.openCodeOciShell===true)await ociShell.close(id);throw error;}
+    audit('worker.started',{workerId:id,containerId:info.Id});return view(await docker.inspect(info.Id),c,id);
    }
    freeze(c,id);
    if(action==='kill'&&info.State.Running)await docker.call('POST','/containers/'+info.Id+'/kill?signal=SIGKILL');
    else if(action==='stop')try{await docker.call('POST','/containers/'+info.Id+'/stop?t=8');}catch(e){if(e.dockerStatus!==304)throw e;}
    const final=await docker.inspect(info.Id);if(final.State.Running)throw reject('UNKNOWN: Worker stop not confirmed',503);
-   audit('worker.stopped',{workerId:id,containerId:info.Id,exitCode:final.State.ExitCode});return {containerId:info.Id,running:false,exitCode:final.State.ExitCode,finishedAt:final.State.FinishedAt};
+   if(c.openCodeOciShell===true)await ociShell?.close(id);
+   audit('worker.stopped',{workerId:id,containerId:info.Id,exitCode:final.State.ExitCode});return {containerId:info.Id,running:false,exitCode:final.State.ExitCode,finishedAt:final.State.FinishedAt,
+    ...(c.openCodeOciShell===true&&ociShell?{ociShellContainersRemaining:0}: {})};
   });
  }
- if(req.method==='DELETE'&&!action){exact(b,[]);return serial(async()=>{const info=await owned(c,id);if(info.State.Running||!existsSync(closed(id)))throw reject('Only confirmed closed Workers can be cleaned',409);freeze(c,id);await docker.call('DELETE','/containers/'+info.Id);audit('worker.removed',{workerId:id,containerId:info.Id});return {removed:true,workerId:id};});}
+ if(req.method==='DELETE'&&!action){exact(b,[]);return serial(async()=>{const info=await owned(c,id);if(info.State.Running||!existsSync(closed(id)))throw reject('Only confirmed closed Workers can be cleaned',409);freeze(c,id);if(c.openCodeOciShell===true)await ociShell?.close(id);await docker.call('DELETE','/containers/'+info.Id);audit('worker.removed',{workerId:id,containerId:info.Id});return {removed:true,workerId:id};});}
  throw reject('Method not granted',405);
 }
 const server=http.createServer(async(req,res)=>{let code=200,value;try{

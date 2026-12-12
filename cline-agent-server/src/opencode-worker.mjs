@@ -138,6 +138,7 @@ export function openCodeWorkerPermissions(config, agent) {
   const permissions = [deny('*'),
     ...resources.map(tool => allow('runtime_resources_' + tool)),
     ...nativeReadTools,
+    ...(config.openCodeOciShell===true&&agent!=='runtime-planning'?[allow('shell')]:[]),
     ...(config.openCodeQuestions === true ? [allow('question')] : []),
     ...(codeMode ? [allow('execute'), deny('webfetch')] : []),
     ...(canExplore ? [allow('subagent', exploreAgent)] : []),
@@ -181,6 +182,7 @@ export async function openCodeWorker(config, session) {
       models: { [model]: { limit: { context: contextWindow, output: maxOutputTokens },
         ...(imageInput === true ? { attachment: true, modalities: { input: ['text', 'image'], output: ['text'] } } : {}) } } } },
     default_agent: agent,
+    ...(config.openCodeOciShell===true?{shell:'/opt/runtime-os/coding-node/service/src/oci-shell-client.mjs'}:{}),
     permissions,
     // Keep the profile used by persisted sessions available on continuation.
     agents: profiles,

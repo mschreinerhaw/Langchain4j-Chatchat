@@ -471,14 +471,18 @@ export default {
         if (!latest || !this.archivedResultItems(latest).some(file => file.id === artifact.id)) return;
         if (preview) {
           this.clearArchivedResultPreview();
-          if (artifact.contentType === 'image/png' && blob.type === 'image/png' && blob.size >= 24) {
+          if (artifact.contentType === 'image/png') {
+            if (blob.size < 24 || blob.size > 4 * 1024 * 1024) throw new Error('Invalid archived PNG size');
             const header = new DataView(await blob.slice(0, 24).arrayBuffer());
             const width = header.getUint32(16);
             const height = header.getUint32(20);
-            if (header.getUint32(0) !== 0x89504e47 || !width || !height || width * height > 16_000_000) {
+            if (header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a
+              || header.getUint32(8) !== 13 || header.getUint32(12) !== 0x49484452
+              || !width || !height || width * height > 16_000_000) {
               throw new Error('Invalid archived PNG preview');
             }
-            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, url: URL.createObjectURL(blob)};
+            const image = new Blob([blob], {type: 'image/png'});
+            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, url: URL.createObjectURL(image)};
           } else if (/\.md$/i.test(artifact.fileName) && blob.size <= 256 * 1024) {
             this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, markdown: await blob.text()};
           }

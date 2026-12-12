@@ -582,7 +582,7 @@ public final class NativeCodingTasks {
         for(var kind:List.of(UserAssetService.Kind.CODE,UserAssetService.Kind.ARTIFACT))
             files.addAll(assets.list(UserAssetService.Owner.of(scope),kind,task,100).stream()
                 .filter(f->scope.runId().equals(f.runId())&&(!f.incrementalNativeArtifact()||canReadArchives)).toList());
-        result.put("artifacts",files);
+        result.put("artifacts",preferredArtifactVersions(files));
         if(files.stream().anyMatch(UserAssetService.File::incrementalNativeArtifact))
             result.put("artifactArchiveStatus","ARCHIVED_ORIGINALS_AVAILABLE");
         if(basicReports!=null&&canExposeStage(outcome)&&adapter.permitsBasicReport(scope,task)){
@@ -634,8 +634,8 @@ public final class NativeCodingTasks {
         if(partial!=null&&!"NOT_ARCHIVED".equals(partial.path("status").asText()))
             result.put("formalArtifactDeliveryStatus",partial.path("status").asText());
         if (outcome.resultDatasetRef() == null && canExposeSupplyEvidence(outcome)
-            && adapter.permitsBasicReport(scope, task) && partial != null) {
-            recoverArchivedMarkdown(scope, task, partial, files).ifPresent(report -> {
+            && canReadArchives) {
+            recoverArchivedMarkdown(scope, task, files).ifPresent(report -> {
                 result.put("archivedMarkdownReport", true);
                 result.put("datasetReference", "native-archived-report:" + report.get("originalReportSha256"));
                 result.put("results", List.of(report));
@@ -646,7 +646,7 @@ public final class NativeCodingTasks {
         if (!Boolean.TRUE.equals(result.get("resultAvailable")) && canExposeSupplyEvidence(outcome)
                 && outcome.executionControl().executorStopped() && adapter.permitsBasicReport(scope, task)) {
             var output = archivedExecutionOutput(scope, task);
-            var report = stoppedCharts(scope, task, runtimeContext, partial, files);
+            var report = stoppedCharts(scope, task, runtimeContext, files);
             if (!output.isEmpty() || report.isPresent()) {
                 StringBuilder markdown = new StringBuilder("## 阶段性成果\n\n"
                     + "分析已终止，以下是本次执行保存的程序输出或图表。业务结论尚未完成核对。");
@@ -670,6 +670,27 @@ public final class NativeCodingTasks {
             }
         }
         return result;
+    }
+
+    static List<UserAssetService.File> preferredArtifactVersions(List<UserAssetService.File> files) {
+        var selected = new LinkedHashMap<List<String>, UserAssetService.File>();
+        for (var file : files) {
+            String path = nativeArtifactPath(file);
+            var key = path.isEmpty() ? List.of(file.id())
+                : List.of(file.taskId(), file.runId(), path, file.sha256());
+            selected.merge(key, file, (first, next) -> {
+                if (sealedArtifact(first) != sealedArtifact(next)) return sealedArtifact(first) ? first : next;
+                return first.createdAt() >= next.createdAt() ? first : next;
+            });
+        }
+        return List.copyOf(selected.values());
+    }
+
+    private static String nativeArtifactPath(UserAssetService.File file) {
+        if (!"AVAILABLE".equals(file.state()) || file.taskId() == null || file.runId() == null
+                || file.sha256() == null || !(sealedArtifact(file) || file.incrementalNativeArtifact())) return "";
+        String[] source = file.sourceRef().split(":", 3);
+        return source.length == 3 ? source[2] : "";
     }
     List<String> archivedExecutionOutput(KernelDataScope scope, String task) {
         var previews = new LinkedHashSet<String>();
@@ -705,12 +726,10 @@ public final class NativeCodingTasks {
     }
 
     Optional<Map<String,Object>> stoppedCharts(KernelDataScope scope, String task,
-            Map<String,Object> context, JsonNode partial, List<UserAssetService.File> files) {
-        if (visualReports == null || partial == null) return Optional.empty();
-        var ids = new HashSet<String>();
-        partial.path("assetIds").forEach(id -> ids.add(id.asText()));
+            Map<String,Object> context, List<UserAssetService.File> files) {
+        if (visualReports == null) return Optional.empty();
         var charts = files.stream()
-            .filter(file -> ids.contains(file.id()) && file.archivedNativeOriginal()
+            .filter(file -> file.incrementalNativeArtifact()
                 && task.equals(file.taskId()) && scope.runId().equals(file.runId())
                 && "image/png".equals(file.contentType()) && "AVAILABLE".equals(file.state()))
             .toList();
@@ -730,17 +749,17 @@ public final class NativeCodingTasks {
             });
     }
 
-    Optional<Map<String, Object>> recoverArchivedMarkdown(KernelDataScope scope, String task, JsonNode partial,
+    Optional<Map<String, Object>> recoverArchivedMarkdown(KernelDataScope scope, String task,
                                                                  List<UserAssetService.File> files) {
-        var archivedIds = new HashSet<String>();
-        partial.path("assetIds").forEach(id -> archivedIds.add(id.asText()));
         var candidates = files.stream()
-            .filter(file -> archivedIds.contains(file.id()) && file.archivedNativeOriginal() && !file.sealedNativeArtifact())
+            .filter(UserAssetService.File::incrementalNativeArtifact)
             .filter(file -> task.equals(file.taskId()) && scope.runId().equals(file.runId()))
             .filter(file -> file.size() > 0 && file.size() <= NativeMarkdownReport.MAX_REPORT_BYTES)
             .filter(file -> !archivedMarkdownPath(file).isEmpty())
             .sorted(Comparator.comparing((UserAssetService.File file) -> !"report.md".equalsIgnoreCase(file.fileName()))
-                .thenComparing(NativeCodingTasks::archivedMarkdownPath).thenComparing(UserAssetService.File::id))
+                .thenComparing(NativeCodingTasks::archivedMarkdownPath)
+                .thenComparing(Comparator.comparingLong(UserAssetService.File::createdAt).reversed())
+                .thenComparing(UserAssetService.File::id))
             .toList();
         for (var entry : candidates) {
             try {

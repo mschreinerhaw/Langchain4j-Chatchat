@@ -1275,11 +1275,18 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         return poll(r,channel,yieldOnStop,maxPages,false);
     }
 
+    private boolean stopProjection(Run r){
+        // Large event pages must yield before committing another observation after the task deadline.
+        var budget=r.c.budget();
+        if(budget.hasDeadline()&&!Instant.now().isBefore(budget.deadlineAt()))enforceDeadline(r);
+        return stopRequested(r);
+    }
+
     private boolean poll(Run r,String channel,boolean yieldOnStop,int maxPages,boolean archivedCore){
-        if(yieldOnStop&&stopRequested(r))return false;
+        if(yieldOnStop&&stopProjection(r))return false;
         maintainLease(r);
         var b=state(r,BINDING);long after=cursor(r,channel);for(int page=0;page<maxPages;page++){
-            if(yieldOnStop&&stopRequested(r))return false;
+            if(yieldOnStop&&stopProjection(r))return false;
             maintainLease(r);
             int limit="core".equals(channel)&&NativeSiloTaskService.studio(r.c)?16:maxPages==1?32:128;
             String grant=b.path("grant").asText(),session=b.path("sessionId").asText();
@@ -1287,6 +1294,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             var events=response.path("events");if(events.isEmpty())return true;
             var unprojected=json.createArrayNode();
             for(var event:events){
+                if(yieldOnStop&&stopProjection(r))return false;
                 String type=event.path("eventType").asText();
                 if("core".equals(channel)&&"turn.completed".equals(type)){
                     var ack=state(r,"native-s3:message-ack");
@@ -1321,11 +1329,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 if(archivedCore&&!publicText&&!requiresSealedCoreProjection(type)&&!runtimeIdentity)continue;
                 if (archivedCore && Set.of("command.started", "command.completed").contains(type)
                         && !pythonCommand(event.path("payload"))) continue;
-                if(yieldOnStop&&stopRequested(r))return false;
                 maintainLease(r);
                 observe(r,channel,event,archivedCore);
             }
-            if(yieldOnStop&&stopRequested(r))return false;
+            if(yieldOnStop&&stopProjection(r))return false;
             if(!unprojected.isEmpty())evidence.archive(r.c,channel+"-events","native-"+channel+"-events.json",
                 evidence.bytes(Map.of("events",unprojected,"nextEventId",response.path("nextEventId"))));
             maintainLease(r);

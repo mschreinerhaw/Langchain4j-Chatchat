@@ -750,6 +750,35 @@ class NativeS3CodingAdapterTest {
         verify(nativeEvidence,never()).archive(any(),eq("core-event-2"),anyString(),any(byte[].class));
     }
 
+    @Test void expiredBudgetYieldsBeforeTheNextObservationInTheSamePage()throws Exception{
+        cancellationBacklog=true;
+        String task="native-deadline-backlog";
+        var deadline=Instant.now().plusSeconds(8).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        doAnswer(call->{
+            long remaining=Duration.between(Instant.now(),deadline).toMillis();
+            assertThat(remaining).isPositive();
+            Thread.sleep(remaining+30);
+            return call.callRealMethod();
+        }).when(nativeEvidence).archive(any(),eq("core-event-1"),anyString(),any(byte[].class));
+        String file=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes()).id();
+        var contract=authorized(()->capture.capture(fixture.scope,task,List.of(file),"Analyze input","published-model",
+            new CodingTaskContract.Budget("deadline-backlog",deadline,-1,-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024),
+            Map.of("profile","artifact-integrity-v1"),List.of("RESULT")));
+        authorized(()->adapter.submit(contract));
+
+        long waitUntil=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+        var result=authorized(()->tasks.get(fixture.scope,task));
+        while(!result.status().terminal()&&System.nanoTime()<waitUntil){
+            Thread.sleep(50);
+            result=authorized(()->tasks.get(fixture.scope,task));
+        }
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.BUDGET_EXCEEDED);
+        assertThat(result.reasonCode()).isEqualTo(CodingErrorCode.DEADLINE_EXCEEDED);
+        assertThat(result.executionControl().executorStopped()).isTrue();
+        verify(nativeEvidence).archive(any(),eq("core-event-1"),anyString(),any(byte[].class));
+        verify(nativeEvidence,never()).archive(any(),eq("core-event-2"),anyString(),any(byte[].class));
+    }
+
     @Test void validatedAnalysisRetriesUploadBeforeReplayingCoreWithoutResubmission()throws Exception{
         validatedAnalysisDelivery=true;
         outputPath="output/result/result.json";

@@ -101,6 +101,15 @@ public final class NativeCodingTaskController {
         });
     }
     @GetMapping("/runs/{runId}/{taskId}/delivery") public ApiResponse<?> delivery(HttpServletRequest http,@PathVariable("runId")String run,@PathVariable("taskId")String task){var scope=scope(http,run);return identity.as(scope,Set.of(READ),()->ApiResponse.success(authorized(()->coding.delivery(scope,task))));}
+    @PostMapping("/runs/{runId}/{taskId}/delivery/rearchive")
+    public ApiResponse<?> rearchive(HttpServletRequest request,@PathVariable("runId") String runId,@PathVariable("taskId") String taskId){
+        var scope=scope(request,runId);
+        return identity.as(scope,Set.of(READ,SUBMIT),()->{
+            try{return ApiResponse.success(authorized(()->coding.retryStoppedArchive(scope,taskId)));}
+            catch(SecurityException denied){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Artifact recovery denied",denied);}
+            catch(IllegalStateException conflict){throw new ResponseStatusException(HttpStatus.CONFLICT,"No verified stopped archive to recover",conflict);}
+        });
+    }
     @GetMapping("/runs/{runId}/{taskId}/live-results")
     public ResponseEntity<?> liveResults(HttpServletRequest http,@PathVariable("runId")String run,
             @PathVariable("taskId")String task) {

@@ -1,3 +1,4 @@
+import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool.mjs';
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
 import {resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} from './runtime-model.mjs';
@@ -984,6 +985,8 @@ const server=http.createServer(async(req,res)=>{
      const records=executionRecords({dir:join(root,'state',r.nativeSessionId)});
      const inventory=await partialDelivery(workspace,types,r.codingDeliveryBaseline,r.codingDeliveryInputDigests,
        observationJournal(r).readAfter(),records,rules);
+     try{await spoolStoppedArtifacts(workspace,join(cfg.stateRoot,'workers',r.workerId),inventory);}
+     catch(failure){event(r,'artifact.spool.unavailable',{reason:failure.code??'ARCHIVE_SPOOL_FAILED'});}
      checkpoint(r,{partialArtifacts:inventory});
     }
     return send(res,200,{sessionId:r.contract.sessionId,workerId:r.workerId,containerId:r.containerId,artifacts:r.partialArtifacts??[]});
@@ -991,8 +994,7 @@ const server=http.createServer(async(req,res)=>{
    const input=await body(req);
    const file=r.partialArtifacts?.find(item=>item.path===input?.path);
    if(!file)throw error('Artifact is outside the stopped inventory',404);
-   const {artifact,bytes}=await snapshotArtifact(workspace,file.path,file.size);
-   if(artifact.size!==file.size||artifact.sha256!==file.sha256)throw error('Stopped artifact integrity differs',409);
+   const bytes=await readStoppedArtifact(workspace,join(cfg.stateRoot,'workers',r.workerId),file);
    return send(res,200,{path:file.path,data:bytes.toString('base64')});
   }
   if(r?.contract.s3&&parts[3]==='observations'&&req.method==='GET'){

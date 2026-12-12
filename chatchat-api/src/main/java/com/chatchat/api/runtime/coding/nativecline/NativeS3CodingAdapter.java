@@ -2316,6 +2316,64 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             "status",files.isEmpty()?(incomplete?"PARTIAL_ARCHIVE_FAILED":"NOT_ARCHIVED"):"PARTIALLY_ARCHIVED",
             "sessionId",session,"assetIds",files,"archiveIncomplete",incomplete)));
     }
+    Map<String,Object> retryStoppedArchive(KernelDataScope scope,String task){
+        if(!permitsBasicReport(scope,task))throw new SecurityException("Artifact archive recovery denied");
+        var outcome=tasks.get(scope,task);
+        if(!outcome.status().terminal()||outcome.status()==Status.COMPLETED
+                ||!outcome.executionControl().executorStopped()||outcome.executionControl().reconciliationRequired())
+            throw new IllegalStateException("Artifact archive recovery requires a verified stopped task");
+        var contract=tasks.contract(scope,task);
+        var binding=tasks.privateState(scope,task,BINDING);
+        if(binding==null)throw new IllegalStateException("Original worker binding unavailable");
+        String session=binding.path("sessionId").asText(),grant=binding.path("grant").asText();
+        String proofRef=evidence.reference(contract,NativeS3ExecutionProofVerifier.STOP_TYPE,"recovery-stop-"+session);
+        var proof=evidence.payload(contract,proofRef).orElseThrow(()->new IllegalStateException("Original execution fence unavailable"));
+        String container=Objects.toString(proof.get("containerId"),"");
+        if(!Boolean.TRUE.equals(proof.get("workerStopped"))||!task.equals(proof.get("taskId"))
+                ||!session.equals(proof.get("sessionId"))||!container.matches("[a-f0-9]{64}"))
+            throw new SecurityException("Artifact recovery stop proof differs");
+        var node=settings.client(binding.path("nodeId").asText("default"));
+        var inventory=node.partialArtifacts(grant,session);
+        if(!session.equals(inventory.path("sessionId").asText())
+                ||!container.equals(inventory.path("containerId").asText())||!inventory.path("artifacts").isArray()
+                ||inventory.path("artifacts").size()>32)
+            throw new SecurityException("Artifact recovery inventory differs");
+        var observation=new SiloCodingWorkspaceService.StopObservation(container,true,"NATIVE_EXECUTOR_OBSERVATION");
+        var recovered=new ArrayList<Map<String,Object>>();
+        var deferred=new ArrayList<String>();
+        var missing=new ArrayList<String>();
+        long bytes=0;
+        for(var item:inventory.path("artifacts")){
+            var artifact=json.convertValue(item,SiloCodingWorkspaceService.Artifact.class);
+            bytes=Math.addExact(bytes,artifact.size());
+            if(artifact.size()<1||bytes>16*1024*1024)throw new SecurityException("Artifact recovery inventory exceeds bound");
+            if(!permitsBasicReport(scope,task)||!binding.equals(tasks.privateState(scope,task,BINDING)))
+                throw new SecurityException("Artifact recovery authorization changed");
+            try{
+                byte[] data=node.partialContent(grant,session,artifact.path());
+                var file=workspace.archiveStoppedArtifact(scope,task,binding.path("transportEpoch").asText(),
+                    session,artifact,data,observation);
+                recovered.add(Map.of("id",file.id(),"path",artifact.path(),"sha256",file.sha256()));
+            }catch(NativeS3NodeClient.NodeException unavailable){
+                if(unavailable.status()==410)missing.add(artifact.path());
+                else if(Set.of(408,429,500,502,503,504).contains(unavailable.status()))deferred.add(artifact.path());
+                else throw unavailable;
+            }catch(RuntimeException unavailable){
+                boolean storageDeferred=unavailable instanceof org.springframework.web.server.ResponseStatusException storage
+                    &&Set.of(503,507).contains(storage.getStatusCode().value());
+                if(!storageDeferred&&!retryableDeliveryFailure(unavailable))throw unavailable;
+                deferred.add(artifact.path());
+            }
+        }
+        String status=!deferred.isEmpty()?"RETRY_PENDING":!missing.isEmpty()?"ORIGINAL_UNRECOVERABLE":
+            recovered.isEmpty()?"NO_ELIGIBLE_ARTIFACTS":"ARCHIVED";
+        var details=Map.<String,Object>of("taskId",task,"sessionId",session,"status",status,
+            "artifacts",recovered,"pendingPaths",deferred,"unrecoverablePaths",missing);
+        if(!recovered.isEmpty())evidence.register(contract,"NATIVE_STOPPED_ARTIFACT_REARCHIVE",
+            evidence.hash(details),details,List.of(proofRef));
+        return details;
+    }
+
     private String startupFailure(Run r){
         var failure=state(r,STARTUP_FAILURE);
         return failure==null?null:failure.asText();

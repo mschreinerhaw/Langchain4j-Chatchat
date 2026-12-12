@@ -457,6 +457,11 @@ public final class NativeCodingTasks {
             .filter(file->scope.runId().equals(file.runId())
                 &&(file.incrementalNativeArtifact()||sealedArtifact(file))).toList());
     }
+    public Map<String,Object> retryStoppedArchive(KernelDataScope scope,String task){
+        identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
+        return adapter.retryStoppedArchive(scope,task);
+    }
+
     public void copyDeliveryAsset(KernelDataScope scope,String task,String assetId,java.io.OutputStream output)throws java.io.IOException{
         assets.copyTask(scope,task,assetId,output);
     }

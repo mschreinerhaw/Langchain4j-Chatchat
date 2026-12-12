@@ -1,3 +1,4 @@
+import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
 import {resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} from './runtime-model.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
@@ -81,6 +82,7 @@ function save(r,flush=false){
   try{fsyncSync(fd);}finally{closeSync(fd);}
  }
 }
+const checkpointCaptures=new Map();
 function checkpoint(r,delta){save({...r,...delta},true);Object.assign(r,delta);}
 function matchesSubmittedTurn(submission,native){
  return !!submission&&['sessionId','nativeSessionId','epoch','taskId']
@@ -253,8 +255,8 @@ function templateFiles(path,visit){const stat=lstatSync(path);if(stat.isSymbolic
 function send(res,status,value){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(value));}
 function granted(req,token){
  const path=new URL(req.url,'http://control').pathname;
- const allowedExpired=/^\/v1\/sessions\/[A-Za-z0-9_-]+\/(?:status|events|observations|receipts|executions|partial-artifacts)$/.test(path)&&req.method==='GET'
-  ||/^\/v1\/sessions\/[A-Za-z0-9_-]+\/(?:cancel|revoke|execution-content|partial-content)$/.test(path)&&req.method==='POST';
+ const allowedExpired=/^\/v1\/sessions\/[A-Za-z0-9_-]+\/(?:status|events|observations|receipts|executions|partial-artifacts|recovery-checkpoint)$/.test(path)&&req.method==='GET'
+  ||/^\/v1\/sessions\/[A-Za-z0-9_-]+\/(?:cancel|revoke|execution-content|partial-content|recovery-checkpoint-content)$/.test(path)&&req.method==='POST';
  return verifyIssuedContract(token,cfg,{allowExpired:allowedExpired});
 }
 function expired(c){return hasTaskDeadline(c)&&c.expiresAt<=Date.now();}
@@ -900,11 +902,45 @@ const server=http.createServer(async(req,res)=>{
    mkdirSync(join(cfg.stateRoot,'workers',r.workerId),{recursive:true,mode:0o700});records.set(c.sessionId,r);save(r);event(r,'worker.created');send(res,201,publicState(r));void allocate(r);return;
   }
   const parts=path.split('/').filter(Boolean);let r;
-  if(parts[0]==='v1'&&parts[1]==='sessions'){if(parts[2]!==c.sessionId)throw error('Session not found',404);const observe=req.method==='GET'&&(parts.length===3||['status','operations',...(c.s3?['events','artifacts','receipts','executions','observations','partial-artifacts']:[])].includes(parts[3]));r=authorizeSession(c,records.get(parts[2]),observe||req.method==='POST'&&['cancel','revoke','reconcile',...(c.s3?['execution-content','partial-content']:[])].includes(parts[3]));}
+  if(parts[0]==='v1'&&parts[1]==='sessions'){if(parts[2]!==c.sessionId)throw error('Session not found',404);const observe=req.method==='GET'&&(parts.length===3||['status','operations',...(c.s3?['events','artifacts','receipts','executions','observations','partial-artifacts','recovery-checkpoint']:[])].includes(parts[3]));r=authorizeSession(c,records.get(parts[2]),observe||req.method==='POST'&&['cancel','revoke','reconcile',...(c.s3?['execution-content','partial-content','recovery-checkpoint-content']:[])].includes(parts[3]));}
   else if(parts[0]==='v1'&&parts[1]==='permissions')r=authorizeSession(c,records.get(c.sessionId));else throw error('Route not found',404);
   if(parts[3]==='questions'&&(!r.contract.openCodeQuestions||parts.length!==4||!['GET','POST'].includes(req.method)))
    throw error('Route not found',404);
   if(r.contract.s3&&parts[3]==='status'&&req.method==='GET')refreshRevocation(r);
+  if(r.contract.s3&&parts.length===4&&
+     (parts[3]==='recovery-checkpoint'&&req.method==='GET'||parts[3]==='recovery-checkpoint-content'&&req.method==='POST')){
+   if(process.env.OPENCODE_PRIVATE_CHECKPOINTS!=='true')throw error('Route not found',404);
+   if(r.contract.engineType!=='OPENCODE'||r.workerState!=='STOPPED'||r.stopProof?.running!==false)
+    throw error('Stopped OpenCode Worker required',409);
+   const privateRoot=join(cfg.stateRoot,'workers',r.workerId);
+   if(parts[3]==='recovery-checkpoint'){
+    if(!r.openCodeCheckpoint){
+     if(!checkpointCaptures.has(r.workerId)){
+      const capture=(async()=>{
+       if(r.stopProof.allocationFenced!==true&&!r.checkpointStopProof){
+        if(!executor)throw error('Checkpoint allocation fence is unavailable',409);
+        const proof=await executor.revoke(grant(r));
+        if(proof.running!==false||proof.allocationFenced!==true||proof.containerId!==r.containerId)
+         throw error('Checkpoint allocation fence differs',409);
+        checkpoint(r,{checkpointStopProof:proof});
+       }
+       const metadata=await captureStoppedOpenCodeCheckpoint(cfg.workerRoot,privateRoot,r);
+       checkpoint(r,{openCodeCheckpoint:metadata});
+      })().finally(()=>checkpointCaptures.delete(r.workerId));
+      checkpointCaptures.set(r.workerId,capture);
+     }
+     await checkpointCaptures.get(r.workerId);
+    }
+    verifyStoppedCheckpoint(r);
+    return send(res,200,r.openCodeCheckpoint);
+   }
+   verifyStoppedCheckpoint(r);
+   if(!r.openCodeCheckpoint)throw error('No frozen OpenCode checkpoint',409);
+   const input=await body(req);
+   if(input?.sha256!==r.openCodeCheckpoint.sha256)throw error('Checkpoint hash differs',409);
+   return send(res,200,await readStoppedOpenCodeCheckpointChunk(privateRoot,r.openCodeCheckpoint,input.index,input.offset));
+  }
+
   if(r.contract.s3&&parts.length===4&&parts[3]==='live-deliverables'&&req.method==='GET'){
    if(r.contract.engineType!=='OPENCODE'||!live(r)||!r.nativeSessionId)
     return send(res,200,{sessionId:r.contract.sessionId,artifacts:[]});

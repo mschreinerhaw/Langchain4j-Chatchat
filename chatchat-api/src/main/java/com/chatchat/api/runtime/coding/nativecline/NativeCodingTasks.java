@@ -347,8 +347,9 @@ public final class NativeCodingTasks {
         files.forEach(file->displayedPaths.add(file.get("path").toString()));
         long previewBytes=0;
         for(var file:archived){
-            if(files.size()>=12||previewBytes+file.size()>1024*1024)break;
-            String path=file.sourceRef().split(":",3)[2];
+            if(files.size()>=12)break;
+            if(previewBytes+file.size()>1024*1024)continue;
+            String path=nativeArtifactPath(file);
             if(!path.matches("output/(?:report|chart)/.+\\.(?:md|html|png)")||file.size()>256*1024
                     ||!displayedPaths.add(path))continue;
             try{
@@ -451,9 +452,10 @@ public final class NativeCodingTasks {
     }
 
     private List<UserAssetService.File> archivedArtifactVersions(KernelDataScope scope,String task){
-        return java.util.stream.Stream.of(UserAssetService.Kind.ARTIFACT,UserAssetService.Kind.CODE)
+        return preferredArtifactVersions(java.util.stream.Stream.of(UserAssetService.Kind.ARTIFACT,UserAssetService.Kind.CODE)
             .flatMap(kind->assets.list(UserAssetService.Owner.of(scope),kind,task,100).stream())
-            .filter(file->scope.runId().equals(file.runId())&&file.incrementalNativeArtifact()).toList();
+            .filter(file->scope.runId().equals(file.runId())
+                &&(file.incrementalNativeArtifact()||sealedArtifact(file))).toList());
     }
     public void copyDeliveryAsset(KernelDataScope scope,String task,String assetId,java.io.OutputStream output)throws java.io.IOException{
         assets.copyTask(scope,task,assetId,output);
@@ -582,7 +584,8 @@ public final class NativeCodingTasks {
         for(var kind:List.of(UserAssetService.Kind.CODE,UserAssetService.Kind.ARTIFACT))
             files.addAll(assets.list(UserAssetService.Owner.of(scope),kind,task,100).stream()
                 .filter(f->scope.runId().equals(f.runId())&&(!f.incrementalNativeArtifact()||canReadArchives)).toList());
-        result.put("artifacts",preferredArtifactVersions(files));
+        var displayedArtifacts=preferredArtifactVersions(files);
+        result.put("artifacts",displayedArtifacts);
         if(files.stream().anyMatch(UserAssetService.File::incrementalNativeArtifact))
             result.put("artifactArchiveStatus","ARCHIVED_ORIGINALS_AVAILABLE");
         if(basicReports!=null&&canExposeStage(outcome)&&adapter.permitsBasicReport(scope,task)){
@@ -661,7 +664,7 @@ public final class NativeCodingTasks {
         if(Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(outcome.status())&&visualReports!=null){
             var rows=result.get("results") instanceof List<?> values?values:List.of();
             try{
-                visualReports.project(scope,task,tasks.contract(scope,task).runtimeContext(),rows,files)
+                visualReports.project(scope,task,tasks.contract(scope,task).runtimeContext(),rows,displayedArtifacts)
                     .ifPresent(report->result.put("visualReport",report));
             }catch(RuntimeException unavailable){
                 org.slf4j.LoggerFactory.getLogger(NativeCodingTasks.class).warn(
@@ -677,10 +680,11 @@ public final class NativeCodingTasks {
         for (var file : files) {
             String path = nativeArtifactPath(file);
             var key = path.isEmpty() ? List.of(file.id())
-                : List.of(file.taskId(), file.runId(), path, file.sha256());
+                : List.of(file.taskId(), file.runId(), path);
             selected.merge(key, file, (first, next) -> {
                 if (sealedArtifact(first) != sealedArtifact(next)) return sealedArtifact(first) ? first : next;
-                return first.createdAt() >= next.createdAt() ? first : next;
+                if (first.createdAt() != next.createdAt()) return first.createdAt() > next.createdAt() ? first : next;
+                return first.id().compareTo(next.id()) <= 0 ? first : next;
             });
         }
         return List.copyOf(selected.values());

@@ -68,6 +68,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private final SiloCodingWorkspaceService workspace;
     private final NativeS3Settings settings;
     private final NativeS3Evidence evidence;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private NativeOpenCodeCheckpointStore recoveryCheckpoints;
+
     private final CodingInvocationContext identity;
     private final ObjectMapper json;
     private final JdbcTemplate jdbc;
@@ -1648,6 +1651,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 ignored->new SiloCodingWorkspaceService.StopObservation(finalRemote.path("stopProof").path("containerId").asText(),true,"NATIVE_EXECUTOR_OBSERVATION"));
             commit(r,stopRef);if(!Set.of(Status.COMPLETED,Status.PARTIAL).contains(outcome(r).status()))throw new IllegalStateException("Runtime stop/deadline prevents delivery completion");return null;
         });
+        archiveRecoveryCheckpoint(r,stopRef);
         try{client(r).accept(grant,session,evidence.hash(manifest),true,outcome(r).validationRecordRef());}catch(RuntimeException ackUnknown){evidence.archive(r.c,"node-acceptance-ack","node-acceptance-ack.json",evidence.bytes(Map.of("acknowledgement","UNKNOWN","runtimeAcceptanceCommitted",true)));}return true;
     }
 
@@ -1993,6 +1997,19 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             tasks.reconcileStopped(r.c.scope(),r.c.taskId(),r.lease,outcome(r).revision(),operation,proof);
         }
     }
+    private void archiveRecoveryCheckpoint(Run r,String stopRef){
+        if(recoveryCheckpoints==null||CodingEngineType.fromContext(r.c.runtimeContext())!=CodingEngineType.OPENCODE
+                ||state(r,"native-s3:disclosure-denied")!=null)return;
+        var binding=state(r,BINDING);
+        if(binding==null)return;
+        try{
+            recoveryCheckpoints.archive(r.c,client(r),binding.path("grant").asText(),binding.path("sessionId").asText(),stopRef);
+        }catch(RuntimeException unavailable){
+            log.warn("OpenCode recovery checkpoint incomplete taskId={} sessionId={} errorType={}",
+                r.c.taskId(),binding.path("sessionId").asText(),unavailable.getClass().getSimpleName());
+        }
+    }
+
     private void archiveExecutions(Run r){
         var b=state(r,BINDING);var list=client(r).executions(b.path("grant").asText(),b.path("sessionId").asText());
         for(var record:list.path("executions")){
@@ -2102,6 +2119,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 prior.parentTaskId(),prior.supersedesTaskId(),Map.of()));
             return null;
         });
+        archiveRecoveryCheckpoint(r,stopRef);
     }
     private void commitStudio(Run r,SiloCodingWorkspaceService.State ws,List<Map<String,Object>> assets,String stopRef){
         if(assets.size()!=1||!STUDIO_PROPOSAL.equals(assets.get(0).get("path"))||!"RESULT".equals(assets.get(0).get("type")))
@@ -2176,7 +2194,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         // Finalize a durable stop while the verified proof and lease are current.
         // Optional historical telemetry can take longer than the control lease.
         if(stopped.executionControl().stopReason()!=null){
-            tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,stopped.revision(),startupFailure(r));return;
+            tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,stopped.revision(),startupFailure(r));
+            archiveRecoveryCheckpoint(r,proof);
+            return;
         }
         try{poll(r,"provider",false);poll(r,"core",false);}catch(RuntimeException unavailable){
             try{evidence.archive(r.c,"stop-telemetry-unavailable","stop-telemetry-unavailable.json",
@@ -2187,7 +2207,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         // Late observations can add starts whose completion was lost with the Worker.
         reconcile(r,proof);
         prior=outcome(r);if(prior.status().terminal())return;
-        if(prior.executionControl().stopReason()!=null){tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,prior.revision());return;}
+        if(prior.executionControl().stopReason()!=null){
+            tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,prior.revision());
+            archiveRecoveryCheckpoint(r,proof);
+            return;
+        }
         String failureSummary=reason;
         if(WORKER_STOPPED_WITHOUT_DELIVERY.equals(reason)){
             var latest=tasks.nativeTelemetry(r.c.scope(),r.c.taskId(),"model").stream()
@@ -2211,6 +2235,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 reason.startsWith("EVIDENCE_COMMIT_FAILED:")?CodingErrorCode.EVIDENCE_COMMIT_FAILED:CodingErrorCode.EXECUTION_FAILED,
             failureSummary.substring(0,Math.min(2048,failureSummary.length())),List.of(preserved?"Original artifacts archived; formal delivery incomplete":"Native run did not reach formal delivery"),prior.inputSnapshotRef(),null,proof,null,null,null,ValidationStatus.NOT_RUN,prior.reproducibility(),prior.usage(),new ExecutionControl(null,null,true,false),null,null,Map.of());
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposal);
+        archiveRecoveryCheckpoint(r,proof);
     }
     private boolean stopControlUnavailable(Run r,NativeS3NodeClient.NodeException failure){
         return Set.of(404,502,503,504).contains(failure.status())

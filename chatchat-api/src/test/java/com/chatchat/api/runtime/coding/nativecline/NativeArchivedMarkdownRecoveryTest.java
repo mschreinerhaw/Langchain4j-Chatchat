@@ -116,13 +116,15 @@ class NativeArchivedMarkdownRecoveryTest {
     @Test
     void prefersSealedFileForTheSamePathAndBytesAndKeepsOtherVersions() {
         var original = asset("original", "run", "report.md", "same", 10);
-        var changed = asset("changed", "run", "report.md", "changed", 11);
+        var changed = new UserAssetService.File("changed", "ARTIFACT", "report.md", "text/markdown", "changed", 11,
+            "AVAILABLE", "task", "run", "coding-node-partial:session:output/report/report.md", 4);
         var sealed = new UserAssetService.File("sealed", "ARTIFACT", "report.md", "text/markdown", "same", 10,
             "AVAILABLE", "task", "run", "coding-node:v1:output/report/report.md", 2);
         var otherPath = new UserAssetService.File("other", "ARTIFACT", "report.md", "text/markdown", "same", 10,
             "AVAILABLE", "task", "run", "coding-node:v1:output/report/alternate/report.md", 3);
-        var files = List.of(original, changed, sealed, otherPath, original);
-        assertThat(NativeCodingTasks.preferredArtifactVersions(files)).containsExactly(sealed, changed, otherPath);
+        assertThat(NativeCodingTasks.preferredArtifactVersions(List.of(original, changed, sealed, otherPath, original)))
+            .containsExactly(sealed, otherPath);
+        assertThat(NativeCodingTasks.preferredArtifactVersions(List.of(original, changed))).containsExactly(changed);
     }
 
     private static UserAssetService.File asset(String id, String run, String name, String hash, long size) {

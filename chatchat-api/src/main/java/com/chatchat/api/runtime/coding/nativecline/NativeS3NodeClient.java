@@ -170,6 +170,18 @@ public final class NativeS3NodeClient {
     }
     public JsonNode seal(String grant,String session,String version){return request(path(session,"delivery"),grant,Map.of("deliveryVersion",version),null);}
     public JsonNode upload(String grant,String session,JsonNode plan){return request(path(session,"upload"),grant,plan,null);}
+    JsonNode recoveryCheckpoint(String grant,String session){
+        return request(path(session,"recovery-checkpoint"),grant,null,null);
+    }
+    byte[] recoveryCheckpointChunk(String grant,String session,String sha256,int index,long offset,int length){
+        var reply=request(path(session,"recovery-checkpoint-content"),grant,Map.of("sha256",sha256,"index",index,"offset",offset),null);
+        if(!reply.path("index").isIntegralNumber()||reply.path("index").intValue()!=index
+                ||!reply.path("offset").isIntegralNumber()||reply.path("offset").longValue()!=offset
+                ||!reply.path("data").isTextual())throw new IllegalStateException("Recovery checkpoint reply differs");
+        byte[] bytes=Base64.getDecoder().decode(reply.path("data").textValue());
+        if(bytes.length!=length)throw new IllegalStateException("Recovery checkpoint length differs");
+        return bytes;
+    }
     JsonNode partialArtifacts(String grant,String session){
         return request(path(session,"partial-artifacts"),grant,null,null);
     }

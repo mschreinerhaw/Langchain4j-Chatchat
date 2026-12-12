@@ -21,6 +21,7 @@ import com.chatchat.agents.runtime.plan.persistence.InterpretationPlanStore;
 import com.chatchat.chat.interaction.model.InteractionRequest;
 import com.chatchat.chat.interaction.model.InteractionResponse;
 import com.chatchat.chat.interaction.service.InteractionOrchestrationService;
+import com.chatchat.chat.interaction.service.TaskRouter;
 import com.chatchat.chat.presentation.UserFacingContentSanitizer;
 import com.chatchat.chat.skills.catalog.SkillCatalogService;
 import com.chatchat.chat.skills.model.SkillDefinition;
@@ -1536,8 +1537,8 @@ public class AgentTaskService {
         toolInput.put("__executionAttemptNumber", identity.attemptNumber());
         toolInput.put("__agentCancellation", cancellationCheck);
         request.setToolInput(toolInput);
-        if (com.chatchat.chat.interaction.model.InteractionMode.from(request.getMode())
-            == com.chatchat.chat.interaction.model.InteractionMode.AGENT_CHAT && task != null) {
+        if (task != null && (com.chatchat.chat.interaction.model.InteractionMode.from(request.getMode())
+            == com.chatchat.chat.interaction.model.InteractionMode.AGENT_CHAT || TaskRouter.hasAttachments(request))) {
             Instant deadline = task.getAnalysisDeadlineAt();
             // Legacy queue records predate the first-claim clock. Their original admission bounds recovery.
             if (deadline == null && task.getCreateTime() != null) deadline = task.getCreateTime().plus(properties.analysisMaxDuration());

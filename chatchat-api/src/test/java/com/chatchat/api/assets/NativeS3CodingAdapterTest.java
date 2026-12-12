@@ -146,6 +146,23 @@ class NativeS3CodingAdapterTest {
         }
     }
 
+    @Test void authorizedOpenCodeAttachmentHasAnAnalysisDeadlineWithoutAnExplicitBudget() {
+        var handoff = mock(NativeS3CodingAdapter.class);
+        var facade = new NativeCodingTasks(capture, handoff, settings, identity, fixture.assets, null, tasks);
+        String file = fixture.assets.upload(fixture.owner, "input.csv", "value\n42\n".getBytes()).id();
+        var started = Instant.now();
+        authorized(() -> facade.submit(fixture.scope, "native-attachment-budget", List.of(file),
+            "Analyze this authorized file", "published-model", List.of("REPORT"), Map.of(),
+            Map.of("model", Map.of("codingEngine", "OPENCODE"))));
+        var signedInput = org.mockito.ArgumentCaptor.forClass(CodingTaskContract.class);
+        verify(handoff).submit(signedInput.capture());
+        var contract = signedInput.getValue();
+
+        assertThat(contract.runtimeContext()).containsEntry(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS, true);
+        assertThat(contract.budget().hasDeadline()).isTrue();
+        assertThat(Duration.between(started, contract.budget().deadlineAt()).toSeconds()).isBetween(3599L, 3600L);
+    }
+
     @Test void acceptsBoundNativeTextWithoutRequestingAnArtifactDelivery(){
         nativeCompletionText="The native answer";
         String task="native-text-completion";

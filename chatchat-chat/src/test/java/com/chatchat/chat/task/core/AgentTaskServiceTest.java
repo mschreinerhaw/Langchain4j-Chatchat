@@ -856,6 +856,27 @@ class AgentTaskServiceTest {
     }
 
     @Test
+    void attachmentChatInheritsThePersistedAnalysisDeadline() throws Exception {
+        var repository = mock(AgentTaskLatestRepository.class);
+        var task = waitingTask("attachment-chat");
+        var deadline = java.time.Instant.parse("2026-12-13T02:34:56Z");
+        task.setAnalysisDeadlineAt(deadline);
+        when(repository.findById("attachment-chat")).thenReturn(Optional.of(task));
+        var service = taskService(mock(AgentEventBus.class), mock(AgentEventStore.class), repository,
+            mock(TaskConfirmRepository.class), new ObjectMapper());
+        Method attach = AgentTaskService.class.getDeclaredMethod(
+            "attachCancellationCheck", InteractionRequest.class, String.class);
+        attach.setAccessible(true);
+        var request = new InteractionRequest();
+        request.setMode("llm_chat");
+        request.setToolInput(Map.of("__userAssetIds", List.of("authorized-file")));
+
+        attach.invoke(service, request, "attachment-chat");
+
+        assertThat(request.getAnalysisDeadline()).isEqualTo(deadline);
+    }
+
+    @Test
     void confirmationIsPersistedWithoutHoldingTheTenantWorker() throws Exception {
         AgentEventBus eventBus = mock(AgentEventBus.class);
         AgentEventStore eventStore = mock(AgentEventStore.class);

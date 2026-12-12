@@ -14,6 +14,20 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ClineContextAnswerServiceTest {
+    @Test void passesTheExistingAnalysisDeadlineToNativeExecution() {
+        var request = request();
+        var deadline = java.time.Instant.now().plusSeconds(300);
+        request.setAnalysisDeadline(deadline);
+        result("Answer", List.of("runtime-context:run"), 1);
+
+        service.answer(request, context, skill, "");
+
+        var invocation = org.mockito.ArgumentCaptor.forClass(AnalysisCoverageCoordinator.Request.class);
+        verify(coding).executeObserved(invocation.capture(), anyMap(), anyMap(), any());
+        assertThat(invocation.getValue().runtimeAttributes()).containsEntry(
+            com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE, deadline);
+    }
+
     @Test void ordinaryContextHandoffCannotReuseResourceTaintedMemoryOrSupplementalContext() {
         var guard=mock(com.chatchat.api.runtime.coding.knowledge.KnowledgeDisclosureGuard.class);
         when(guard.hasResourceHistory(anyString(),anyString(),eq("session"))).thenReturn(true);

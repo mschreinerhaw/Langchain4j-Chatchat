@@ -1,6 +1,7 @@
 package com.chatchat.api.runtime.coding.analysis;
 
 import com.chatchat.common.runtime.coding.CodingRuntimeContext;
+import com.chatchat.common.runtime.coding.AnalysisExecutionDeadline;
 import com.chatchat.agents.orchestration.analysis.dataset.AnalysisEvidenceCoordinator.Dataset;
 import com.chatchat.agents.orchestration.analysis.governance.AnalysisCoverageCoordinator;
 import com.chatchat.agents.orchestration.model.AgentChatModelResolver;
@@ -135,6 +136,8 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
         }
         for (String key : List.of("__agentRunId", "__agentCancellation", "__agentDeadlineAt"))
             if (internal.get(key) != null) attrs.put(key, internal.get(key));
+        if (request.getAnalysisDeadline() != null)
+            attrs.put(AnalysisExecutionDeadline.ATTRIBUTE, request.getAnalysisDeadline());
         var metadata = new LinkedHashMap<String,Object>();
         if (alias != null && !alias.isBlank()) metadata.put("modelName", alias);
         var scope = GovernanceIsolationScope.runtime(request.getTenantId(), request.getUserId(), runId,

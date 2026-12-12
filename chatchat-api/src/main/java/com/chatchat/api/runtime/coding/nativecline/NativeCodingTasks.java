@@ -110,8 +110,9 @@ public final class NativeCodingTasks {
             ? inherited : null;
         runtimeContext.putIfAbsent(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
         boolean openCode = CodingEngineType.fromContext(runtimeContext) == CodingEngineType.OPENCODE || usesOpenCode(selected);
-        if (files != null && !files.isEmpty() && frozen.isEmpty() && openCode
-                && CodingRuntimeContext.supportsUserAttachmentMarker(runtimeContext))
+        boolean userAttachmentTask = files != null && !files.isEmpty() && frozen.isEmpty() && openCode
+            && CodingRuntimeContext.supportsUserAttachmentMarker(runtimeContext);
+        if (userAttachmentTask)
             runtimeContext.put(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS, true);
         if(VisualReportMode.active(runtimeContext))
             runtimeContext.put("reportPresentation",ReportPresentation.read(runtimeContext));
@@ -140,7 +141,7 @@ public final class NativeCodingTasks {
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
-        var deadline = analysis || inheritedDeadline != null
+        var deadline = analysis || userAttachmentTask || inheritedDeadline != null
             ? AnalysisExecutionDeadline.forNativeTask(Instant.now(), analysisMaxDuration, inheritedDeadline, maxDurationSeconds)
             : maxDurationSeconds == null ? CodingTaskContract.Budget.USER_MANAGED_DEADLINE
                 : Instant.now().plusSeconds(maxDurationSeconds).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);

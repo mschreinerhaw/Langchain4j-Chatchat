@@ -84,7 +84,7 @@ class SiloCodingWorkspaceServiceTest {
             .isInstanceOf(IllegalArgumentException.class);
         service.cancel(scope,"task-a",state.epoch());
         var stopped=new StopObservation("a".repeat(64),true,"NATIVE_EXECUTOR_OBSERVATION");
-        assertThat(service.archiveStoppedArtifact(scope,"task-a",state.epoch(),"session",changed,next,stopped).id())
+        assertThat(service.archiveStoppedArtifact(scope,"task-a",state.epoch(),"replacement-session",changed,next,stopped).id())
             .isEqualTo(nextFile.id());
         assertThatThrownBy(()->service.archiveRunningArtifact(scope,"task-a",state.epoch(),"session",changed,next))
             .isInstanceOf(SecurityException.class);

@@ -916,6 +916,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             grant.put("composableReport",true);
         if(com.chatchat.common.runtime.coding.VisualReportMode.active(c.runtimeContext()))
             grant.put("chartOutputMode",com.chatchat.common.runtime.coding.ReportPresentation.outputMode(c.runtimeContext()).name());
+        if(openCode&&"GENERIC".equals(kind)&&nodeArtifactContract==null&&!codingDelivery
+                &&grant.containsKey("chartOutputMode")&&c.objective().deliverables().contains("REPORT"))
+            grant.put("openCodeReportRecovery",true);
         if(Boolean.TRUE.equals(c.runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS)))
             grant.put("openCodeQuestions",true);
         if(Boolean.TRUE.equals(c.runtimeContext().get(CodingRuntimeContext.NATIVE_ANALYSIS_TEXT)))

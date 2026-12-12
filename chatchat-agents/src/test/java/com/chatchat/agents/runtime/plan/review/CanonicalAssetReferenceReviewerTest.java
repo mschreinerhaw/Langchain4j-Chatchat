@@ -113,6 +113,19 @@ class CanonicalAssetReferenceReviewerTest {
             assertThat(CanonicalAssetReferenceReviewer.review(query,page)).as(query).isEmpty();
         assertThat(CanonicalAssetReferenceReviewer.review("inspect node-alpha status",page)).isPresent();
     }
+
+    @Test void trailingExecutionRestrictionsDoNotExcludeTheNamedAsset() {
+        var catalog = page(candidate("db223", "LiveData测试库_223"), candidate("db224", "LiveData测试库_224"));
+        String restrictions = "。如果当前权限或模板无法取得证据，请说明原因。请勿修改数据库、使用 SSH 或查互联网。";
+        assertThat(CanonicalAssetReferenceReviewer.review(
+            "请在授权的数据库实例中找到 LiveData测试库_223。只使用授权的只读 MySQL 诊断模板查询一项 InnoDB 指标 Innodb_buffer_pool_read_requests，并说明采集时间和证据来源"
+                + restrictions, catalog).orElseThrow().metadata())
+            .containsEntry("selectedAssetIds", List.of("db223"));
+        for (String query : List.of("请勿查询 LiveData测试库_223", "对比 LiveData测试库_223 和其他节点",
+                "查询 LiveData测试库_223 以外的库", "分析 LiveData测试库_223。请勿修改数据库或查询其他库")) {
+            assertThat(CanonicalAssetReferenceReviewer.review(query + restrictions, catalog)).as(query).isEmpty();
+        }
+    }
     @Test void duplicateIdsUnknownContractAndShortIncidentalLabelsAreDeferred() {
         assertThat(CanonicalAssetReferenceReviewer.review("inspect node-alpha",page(candidate("a","node-alpha"),candidate("a","node-alpha")))).isEmpty();
         assertThat(CanonicalAssetReferenceReviewer.review("inspect node-alpha",page(candidate("A","node-alpha"),candidate("a","node-beta")))).isEmpty();

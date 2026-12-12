@@ -169,6 +169,7 @@ class NativeS3CodingAdapterTest {
         assertThat(messageCalls).hasValue(1);
         assertThat(manifest).isNull();
         assertThat(grant.has("codingDeliveryTypes")).isFalse();
+        assertThat(grant.has("openCodeReportRecovery")).isFalse();
         assertThat(workspace.get(fixture.scope,task).assetIds()).isEmpty();
         assertThat(result.resultDatasetRef()).isNotBlank();
     }
@@ -594,6 +595,18 @@ class NativeS3CodingAdapterTest {
         assertThat(manifest.path("artifacts").get(0).path("sha256").asText()).isEqualTo(UserAssetService.hash(output));
         assertThat(authorized(()->tasks.privateState(fixture.scope,task,"native-s3:report-evidence-review"))).isNull();
         assertThat(messageCalls).hasValue(1);
+    }
+
+    @Test void genericOpenCodeVisualReportCanBeRecoveredIndependentlyOfFormalDelivery()throws Exception{
+        outputPath="output/report/report.md";
+        outputType="REPORT";
+        output="# Authorized report".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        runDelivery("native-generic-visual-recovery",Map.of(),List.of("REPORT"),Map.of(
+            CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC","model",Map.of("codingEngine","OPENCODE"),
+            "reportMode","visual","reportPresentation",Map.of("chartOutputMode","MARKDOWN_PNG")));
+        assertThat(grant.path("openCodeReportRecovery").asBoolean()).isTrue();
+        assertThat(grant.has("codingDeliveryTypes")).isFalse();
+        assertThat(grant.has("deliveryRules")).isFalse();
     }
     private Map<String,Object> analysisReportRules(){
         return Map.of(CodingRuntimeContext.NATIVE_TASK_KIND,CodingRuntimeContext.DATA_ANALYSIS,

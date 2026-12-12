@@ -4,7 +4,16 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {crc32,deflateSync} from 'node:zlib';
-import {partialDelivery} from '../src/partial-delivery.mjs';
+import {partialDelivery,partialDeliveryPolicy} from '../src/partial-delivery.mjs';
+
+test('visual OpenCode recovery has a separate, limited footprint from formal delivery',()=>{
+ const generic={nativeTaskKind:'GENERIC',engineType:'OPENCODE',chartOutputMode:'MARKDOWN_PNG'};
+ assert.equal(partialDeliveryPolicy(generic).types,undefined);
+ const policy=partialDeliveryPolicy({...generic,openCodeReportRecovery:true});
+ assert.deepEqual(policy.types,['REPORT','CHART']);
+ assert.deepEqual(policy.rules.map(rule=>rule.directory),['output/report','output/chart']);
+ assert.deepEqual(policy.rules[0].htmlCompanions,{CHART:['png']});
+});
 
 test('signed stopped report inventory preserves both originals and rejects input copies', {skip:process.platform!=='linux'}, async()=>{
  const root=await mkdtemp(join(tmpdir(),'stopped-report-'));

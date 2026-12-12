@@ -28,8 +28,8 @@ import {executionMcpTool,verifyExecutionPhase,executionToolSpecification,matches
 import {executionRecords,executionContent} from './command-evidence.mjs';
 import {replacesStoppedDialogChild,stageCodingRecovery} from './native-coding-recovery.mjs';
 import {codingDeliveryInventory} from './coding-delivery.mjs';
-import {partialDelivery} from './partial-delivery.mjs';
-import {deliveryRulesFor,hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
+import {partialDelivery,partialDeliveryPolicy} from './partial-delivery.mjs';
+import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
 import {frozenValidationInputs,matchesNodeValidation,nextValidationAttempt,nodeArtifactPaths,restoreNodeDraft,snapshotAnalysis,snapshotArtifact,validateSnapshot} from './node-validation.mjs';
 
 const cfg=JSON.parse(readFileSync(process.env.CLINE_GOVERNANCE_CONFIG,'utf8'));
@@ -106,8 +106,21 @@ async function validateOpenCodeArtifact(r,native){
   const {data:current}=await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status');
   if(!live(r)||current.status!=='turn_completed'||!matchesSubmittedTurn(turn,current))return;
   if(!validation.valid){
-   checkpoint(r,{nodeValidationTerminal:'OUTPUT_CONTRACT_VIOLATION: STRUCTURED_ARTIFACT_INVALID'});
-   event(r,'native.node.validation',{status:'FAILED',codes:validation.errors.map(issue=>issue.code)});
+   const terminal='OUTPUT_CONTRACT_VIOLATION: STRUCTURED_ARTIFACT_INVALID';
+   const rejectedAsset=contract.nodeArtifactContract==='asset-selection.v1';
+   if(rejectedAsset){
+    const manifest=Object.entries(inputs).find(([path])=>path.endsWith('/discovery-input.json'));
+    const catalog=manifest?JSON.parse(Buffer.from(manifest[1],'base64').toString('utf8')):null;
+    checkpoint(r,{nodeValidationTerminal:terminal,rejectedAssetProposal:{
+     artifact:artifact.artifact,rawBase64:artifact.bytes.toString('base64'),nativeSessionId:turn.nativeSessionId,
+     workerSessionId:turn.sessionId,inputSnapshotVersion:contract.deliveryBinding.inputSnapshotVersion,
+     catalogVersion:catalog?.catalogVersion??null,frozenInputs:r.nodeValidationInputs,
+     validation,action:'STOP_WITHOUT_ADMITTING_SELECTION'
+    }});
+   }else checkpoint(r,{nodeValidationTerminal:terminal});
+   event(r,'native.node.validation',{status:'FAILED',codes:validation.errors.map(issue=>issue.code),
+    ...(rejectedAsset?{contractVersion:contract.nodeArtifactContract,artifactSha256:artifact.artifact.sha256,
+     errors:validation.errors,action:'STOP_WITHOUT_ADMITTING_SELECTION'}:{})});
    return;
   }
   const artifacts=[artifact.artifact];
@@ -717,8 +730,7 @@ async function allocate(r){
    }
    if(workerRuntime(cfg).python&&!r.contract.publishedAnalysisProgram){
     stage='skills_and_assets';
-    const rules=deliveryRulesFor(r.contract);
-    const types=r.contract.codingDeliveryTypes??rules?.flatMap(rule=>[rule.type,...Object.keys(rule.htmlCompanions)]);
+    const {types}=partialDeliveryPolicy(r.contract);
     if(types&&!r.contract.resumeCodingSession&&!r.contract.continueCodingSession)
      r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),types);
     if(r.contract.resumeCodingSession||r.contract.continueCodingSession){
@@ -737,8 +749,8 @@ async function allocate(r){
       if(r.contract.engineType==='OPENCODE')throw checkpointUnavailable();
       throw failure;
      }
-     if(r.contract.codingDeliveryTypes){
-      if(continuation)r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),r.contract.codingDeliveryTypes);
+     if(r.contract.codingDeliveryTypes||r.contract.openCodeReportRecovery){
+      if(continuation)r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),types);
       else {
        if(!Array.isArray(previous.codingDeliveryBaseline))throw error('Original frozen Coding delivery baseline unavailable',409);
        r.codingDeliveryBaseline=previous.codingDeliveryBaseline;
@@ -896,8 +908,7 @@ const server=http.createServer(async(req,res)=>{
   if(r.contract.s3&&parts.length===4&&parts[3]==='live-deliverables'&&req.method==='GET'){
    if(r.contract.engineType!=='OPENCODE'||!live(r)||!r.nativeSessionId)
     return send(res,200,{sessionId:r.contract.sessionId,artifacts:[]});
-   const rules=deliveryRulesFor(r.contract);
-   const types=r.contract.codingDeliveryTypes??rules?.flatMap(rule=>[rule.type,...Object.keys(rule.htmlCompanions)]);
+   const {rules,types}=partialDeliveryPolicy(r.contract);
    const artifacts=types&&Array.isArray(r.codingDeliveryBaseline)&&Array.isArray(r.codingDeliveryInputDigests)
     ?await partialDelivery(join(cfg.workerRoot,r.workerId,'workspace'),types,r.codingDeliveryBaseline,
        r.codingDeliveryInputDigests,[],[],rules,{preview:true}):[];
@@ -911,8 +922,7 @@ const server=http.createServer(async(req,res)=>{
     throw error('Abnormal delivery requires the fenced original Worker to be stopped',409);
    const root=join(cfg.workerRoot,r.workerId),workspace=join(root,'workspace');
    if(parts[3]==='partial-artifacts'){
-    const rules=deliveryRulesFor(r.contract);
-    const types=r.contract.codingDeliveryTypes??rules?.flatMap(rule=>[rule.type,...Object.keys(rule.htmlCompanions)]);
+    const {rules,types}=partialDeliveryPolicy(r.contract);
     if(!r.partialArtifacts&&types&&Array.isArray(r.codingDeliveryBaseline)&&Array.isArray(r.codingDeliveryInputDigests)){
      const records=executionRecords({dir:join(root,'state',r.nativeSessionId)});
      const inventory=await partialDelivery(workspace,types,r.codingDeliveryBaseline,r.codingDeliveryInputDigests,

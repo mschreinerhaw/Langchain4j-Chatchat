@@ -15,6 +15,11 @@ public final class CanonicalAssetReferenceReviewer {
     // Preserve semantic admission for comparisons and inclusive/multiple scopes.
     private static final Pattern MULTI_TARGET_REFERENCE = Pattern.compile(
         "(?iu)(?:\\b(?:compare|comparison|versus|vs|both|either|all|every|including|other)\\b|比较|对比|所有|全部|各个|每个|以及|同时|还有)");
+    // These complete clauses restrict execution or explain missing evidence. They never name an asset.
+    private static final Pattern TRAILING_OPERATION_CONSTRAINT = Pattern.compile(
+        "(?:如果(?:当前)?权限或模板无法取得证据[,，]\\s*请说明原因"
+            + "|请勿(?:修改数据库|使用 ssh|查互联网)(?:\\s*[、,，或]\\s*(?:修改数据库|使用 ssh|查互联网))*)"
+            + "\\s*[。！？.!?]?$");
     private CanonicalAssetReferenceReviewer() {}
 
     /** Preserves literal spacing from the user's request before the catalog lookup. */
@@ -38,11 +43,21 @@ public final class CanonicalAssetReferenceReviewer {
     }
 
     public static Optional<InterpretationPlanRuntime.StepReview> review(String userQuery, Object output) {
-        String query = normalize(userQuery);
+        String query = targetReferenceText(normalize(userQuery));
         if (query.isEmpty() || QUALIFIED_REFERENCE.matcher(query).find()
             || MULTI_TARGET_REFERENCE.matcher(query).find()) return Optional.empty();
         return reviewMatching(output, (asset, field) -> literalReference(query, normalize(text(asset.get(field)))),
             "The request names one canonical authorized asset.");
+    }
+
+    private static String targetReferenceText(String query) {
+        while (true) {
+            var constraint = TRAILING_OPERATION_CONSTRAINT.matcher(query);
+            if (!constraint.find() || constraint.start() == 0) return query;
+            String prefix = query.substring(0, constraint.start()).stripTrailing();
+            if (prefix.isEmpty() || "。！？!?;；".indexOf(prefix.charAt(prefix.length() - 1)) < 0) return query;
+            query = prefix;
+        }
     }
 
     /** Verify the explicit target in the validated Cline plan against the authorized catalog. */

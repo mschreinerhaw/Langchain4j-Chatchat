@@ -3,6 +3,17 @@ import {extname} from 'node:path';
 import {crc32} from 'node:zlib';
 import {codingDeliveryInventory} from './coding-delivery.mjs';
 import {snapshotArtifact} from './node-validation.mjs';
+import {deliveryRulesFor} from './delivery-manifest.mjs';
+
+export function partialDeliveryPolicy(contract) {
+ const rules=deliveryRulesFor(contract)??(contract.openCodeReportRecovery===true
+  ?[{directory:'output/report',type:'REPORT',formats:['md','html'],htmlCompanions:{CHART:['png']}},
+    {directory:'output/chart',type:'CHART',formats:['png'],htmlCompanions:{}}]
+  :null);
+ return {rules,types:contract.codingDeliveryTypes??(rules
+  ?[...new Set(rules.flatMap(rule=>[rule.type,...Object.keys(rule.htmlCompanions)]))]
+  :undefined)};
+}
 
 const maxFile = 4 * 1024 * 1024;
 const maxTotal = 16 * 1024 * 1024;

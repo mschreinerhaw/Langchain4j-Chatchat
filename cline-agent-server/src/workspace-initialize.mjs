@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 
 // Called by the trusted supervisor before Core starts. /workspace/input is a
 // separate read-only mount; never chown/chmod it or loosen its permissions.
-export function initializeWorkspace(workspace,{uid,gid}={}) {
+export function initializeWorkspace(workspace,{uid,gid,rootOwned=false}={}) {
  if(uid===undefined)return;
  if(process.getuid?.()!==0||!Number.isSafeInteger(uid)||uid<1000||gid!==uid)throw Error('Invalid workspace initialization identity');
  const root=resolve(workspace),entries=[];
@@ -13,7 +13,11 @@ export function initializeWorkspace(workspace,{uid,gid}={}) {
   const s=lstatSync(path);
   if(s.isSymbolicLink()||(!s.isDirectory()&&!s.isFile())||(s.isFile()&&s.nlink!==1))throw Error('Unsafe workspace initialization entry');
   if(relative==='input')return;
-  entries.push({path,directory:s.isDirectory(),mode:s.isDirectory()?0o700:(relative.startsWith('.agents/')?s.mode&0o777:(s.mode&0o777)|0o600)});
+  if(rootOwned&&!relative){
+   if(!s.isDirectory()||s.uid!==0||(s.mode&0o022)!==0)throw Error('Confined Shell workspace requires a protected root');
+  }else{
+   entries.push({path,directory:s.isDirectory(),mode:s.isDirectory()?0o700:(relative.startsWith('.agents/')?s.mode&0o777:(s.mode&0o777)|0o600)});
+  }
   if(s.isDirectory())for(const name of readdirSync(path))scan(join(path,name),relative?relative+'/'+name:name);
  }
  // Validate the complete tree before changing ownership. No Core runs yet.

@@ -24,3 +24,19 @@ test('unsafe entries cannot cause ownership changes outside workspace',{skip},t=
  symlinkSync(outside,join(root,'escape'));assert.throws(()=>initializeWorkspace(root,{uid:10001,gid:10001}),/Unsafe/);
  assert.equal(statSync(root).uid,0);assert.equal(statSync(outside).uid,0);
 });
+test('confined Shell bootstrap keeps the bind mount root stable for Core',{skip},t=>{
+ const root=mkdtempSync(join(tmpdir(),'oci-workspace-init-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ chmodSync(root,0o755);
+ for(const dir of ['work','output','input'])mkdirSync(join(root,dir));
+ const core={uid:10001,gid:10001};
+ initializeWorkspace(root,{...core,rootOwned:true});
+ assert.equal(statSync(root).uid,0);
+ assert.equal(statSync(root).mode&0o777,0o755);
+ assert.equal(statSync(join(root,'input')).uid,0);
+ assert.throws(()=>verifyWorkspaceAccess(root,core),/ACCESS_DENIED/);
+ for(const dir of ['work','output'])verifyWorkspaceAccess(join(root,dir),core);
+ const shadow=spawnSync(process.execPath,['-e',"require('fs').renameSync(process.argv[1],process.argv[2])",
+  join(root,'output'),join(root,'replaced')],{...core,encoding:'utf8'});
+ assert.notEqual(shadow.status,0);
+});

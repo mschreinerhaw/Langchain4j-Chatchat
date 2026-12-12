@@ -125,8 +125,14 @@ function nativeEvent(s,event){
  }
 }
 async function startWorker(s){
- initializeWorkspace(s.workspace,{uid:config.coreUid,gid:config.coreGid});
- verifyWorkspaceAccess(s.workspace,{uid:config.coreUid,gid:config.coreGid});
+ const confined=config.engineType==='OPENCODE'&&config.openCodeOciShell===true;
+ const user={uid:config.coreUid,gid:config.coreGid};
+ initializeWorkspace(s.workspace,{...user,rootOwned:confined});
+ // Shell mounts work and output separately. Their root-owned parent stays
+ // protected so model processes cannot replace a host-side bind anchor.
+ if(confined){
+  for(const directory of ['work','output'])verifyWorkspaceAccess(join(s.workspace,directory),user);
+ }else verifyWorkspaceAccess(s.workspace,user);
  if(config.engineType==='OPENCODE'){
   if(config.openCodeStudio==='PYTHON')s.studioBaseline=await initializePythonStudio(s.workspace,config.coreUid);
   s.openCode=await openCodeWorker(config,s);

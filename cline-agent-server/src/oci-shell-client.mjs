@@ -5,6 +5,7 @@ import {frames,maxRequestBytes,shellEnvironment,writeBytes} from './oci-shell-wi
 
 const shellSocket='/run/runtime-os/oci-shell/execution.sock';
 const connection=createConnection({path:shellSocket,allowHalfOpen:true});
+connection.on('error',()=>{});
 const signalStatus={SIGINT:130,SIGTERM:143,SIGHUP:129};
 let stdin;
 try{

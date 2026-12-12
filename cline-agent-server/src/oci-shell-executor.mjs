@@ -77,7 +77,12 @@ export class OciShellExecutor {
    socket.on('error',()=>{});
    if(task.socket||task.closed){socket.destroy();return;}
    task.socket=socket;
-   task.running=this.execute(task,socket).catch(()=>socket.destroy()).finally(()=>{
+   task.running=this.execute(task,socket).catch(error=>{
+    const code=typeof error.code==='string'&&/^[A-Z0-9_]+$/.test(error.code)?error.code:undefined;
+    this.audit('oci-shell.execution-unavailable',{workerId,sessionId:contract.sessionId,taskId:contract.taskId,
+     status:error.status??error.dockerStatus??null,...(code?{code}:{})});
+    socket.destroy();
+   }).finally(()=>{
     task.socket=undefined;task.running=undefined;
    });
   });

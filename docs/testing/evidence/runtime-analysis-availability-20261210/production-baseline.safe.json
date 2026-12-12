@@ -1,0 +1,50 @@
+{
+  "candidateRevision": "sha256:3d649039b52b39672ad802cc42d3ae5e0064849324bdc44a46bec84ab7aa8f91",
+  "cases": {},
+  "baseline": {
+    "port": 18100,
+    "apiImage": "sha256:7d9528f3cfe2ba474ed8c784446eeaf82ab930aefca599c41c44f0ad7a84a0d6",
+    "market": {
+      "taskId": "c1e69bc9-067d-37ce-93dc-511c7194d25e",
+      "nativePlanTaskId": "native-f15ee1c3bb87686ec7c8a1a0fdaf9d26317c7b340464681204a1b9c9290c4bd1",
+      "state": "FAILED",
+      "reason": "NO_MATCHING_AUTHORIZED_CAPABILITY",
+      "rawEventsSha256": "ad70c85a2fad85145b14b140c021732b257ff293a50a245545827f9a445db8c3"
+    },
+    "warehouse": {
+      "taskId": "dc4580be-1c8e-3261-83e1-b19b445be19f",
+      "state": "FAILED",
+      "reason": "BUSINESS_DATA_UNAVAILABLE",
+      "route": "MCP_ANALYSIS",
+      "mcpDiscoveryAuthorized": true,
+      "templatesSelected": 2,
+      "nativePlanTaskId": "native-d1ab25490a7b1ad9f0bfc82911aa0b073ada94e4fb841b142bdffaffb991cccc",
+      "nativePlanStatus": "COMPLETED",
+      "nativePlanReconciliationRequired": false,
+      "nativePlanEventCount": 44,
+      "coreDisconnectedEventSequences": [
+        21,
+        23,
+        24,
+        26,
+        28
+      ],
+      "artifact": {
+        "name": "interpretation_plan.json",
+        "sizeBytes": 4723,
+        "sha256": "4e556a9e57fd5b169fe837e004dfb5dd48ce896e072adb18191e7795db15d06b",
+        "downloadSha256Matches": true
+      },
+      "conversationReadable": true,
+      "rawEventsSha256": "8e0c2ab42605fe21f4e89c02e51ce062e0383c286b4891e388d93705e5603d04"
+    }
+  },
+  "candidate": {
+    "codingEnabled": false,
+    "nativeUnifiedEnabled": false,
+    "assetsEnabled": false,
+    "dataSourceCount": 1,
+    "runtimeToolBindingCount": 0,
+    "candidateJarSha256": "faae6b73d45e77c2a357b6f1bee4ce840de8f964ecca36c72d29cd943b91354d"
+  }
+}

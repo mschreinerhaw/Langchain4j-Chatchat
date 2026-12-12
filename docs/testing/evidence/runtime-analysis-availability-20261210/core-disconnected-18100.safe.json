@@ -1,0 +1,75 @@
+{
+  "taskId": "553ada6c-518f-3fd1-b1db-0f0aa724fb4d",
+  "status": "PARTIAL_SUCCESS",
+  "attemptId": "att-1-831013f6-9f3f-4761-93bc-84abf6ee9af2",
+  "conversationReadable": true,
+  "native": [
+    {
+      "taskId": "native-f0aa628cdcae317bb2fd07c4b8b669524577ef6336c2d3ccfb51a83627bbfe69",
+      "status": "COMPLETED",
+      "reason": null,
+      "resultAvailable": true,
+      "terminal": true,
+      "reconciliationRequired": false,
+      "analysisEventCount": 46,
+      "artifacts": [
+        {
+          "fileName": "interpretation_plan.json",
+          "kind": "ARTIFACT",
+          "size": 4331,
+          "sha256": "25499e1a2785f0a5ec629c7f7e16e2dc0f2ad034e19475b573867f5480d99c2c",
+          "downloadSha256Matches": true
+        }
+      ]
+    }
+  ],
+  "brokerImage": "sha256:cfc4368bd37ba0ccfc47a9f3452dc29b230059c7d9857f5d3da640f5a6c9b34c",
+  "before": {
+    "nativeTaskId": "native-70c772dfed34efccf2b9426e67e97d9e3d18fa0c40a87b3e5410395ee8122e14",
+    "modelRequests": 7,
+    "providerEventsSha256": "17f10ab39604a654d14741382dae59247e2d52cf3932c1740967d8e8fb236a70",
+    "sealed": true,
+    "siloUploaded": true,
+    "closedAfterCompletion": 0,
+    "model": {
+      "hy3": 7
+    },
+    "status": {
+      "FAILED": 7
+    },
+    "errorCode": {
+      "CORE_DISCONNECTED": 7
+    },
+    "terminalFrame": {},
+    "usageStatus": {
+      "COMPLETE": 7
+    }
+  },
+  "after": {
+    "nativeTaskId": "native-f0aa628cdcae317bb2fd07c4b8b669524577ef6336c2d3ccfb51a83627bbfe69",
+    "modelRequests": 6,
+    "providerEventsSha256": "d6445a21680945e902e8f85bbea745ceb44b056742110cae728e15cb5daef014",
+    "sealed": true,
+    "siloUploaded": true,
+    "closedAfterCompletion": 6,
+    "model": {
+      "hy3": 6
+    },
+    "status": {
+      "SUCCEEDED": 6
+    },
+    "errorCode": {},
+    "terminalFrame": {
+      "SSE_DONE": 6
+    },
+    "usageStatus": {
+      "COMPLETE": 6
+    }
+  },
+  "outerReason": "BUSINESS_DATA_UNAVAILABLE",
+  "candidateTests": {
+    "passed": 30,
+    "testLogSha256": "cbad55ad9e579c11e70403f7d2b47e905d9226fa34c82c94dc5e1e3b878b0e18"
+  },
+  "apiTaskEventsSha256": "bec74a224dfb133952a2b290d8889a7c3ffb20053ca18193169d88c7b6718fff"
+}

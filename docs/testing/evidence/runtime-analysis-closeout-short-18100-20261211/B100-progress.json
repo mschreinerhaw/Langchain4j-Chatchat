@@ -1,0 +1,153 @@
+{
+  "mode": "shortened-live-18100",
+  "requestedBudgetSeconds": 100,
+  "submittedAt": "2026-12-11T03:50:31.414511+00:00",
+  "inputSha256": "9efad5e4f6fff39dc9c489cee3e9f2da48313932bc8a2b7a85a9f5c31ad05288",
+  "taskId": "cbbe3deb-b116-4302-930b-3a14e5098bbd",
+  "sessionId": "1796961031641-65d52af41a4e28",
+  "status": "PARTIAL",
+  "appStatus": "PARTIAL_SUCCESS",
+  "runtimeState": null,
+  "elapsedWallSeconds": 117.354,
+  "nativeRuns": {
+    "native-5ff80fe1059fcef369feb6af5fba3e1bc2890b64e85420492eec20014acee799": {
+      "runId": "att-1-9dd9a0ad-112d-4171-b18b-f5d38032d507",
+      "node": null,
+      "outcome": {
+        "status": "BUDGET_EXCEEDED",
+        "reasonCode": "DEADLINE_EXCEEDED",
+        "executionControl": {
+          "stopReason": "DEADLINE_EXCEEDED",
+          "stopRequestedAt": "2026-12-11T03:52:12.553Z",
+          "executorStopped": true,
+          "reconciliationRequired": false
+        },
+        "cancellationRequested": false,
+        "lastEventSequence": 34,
+        "startedAt": "2026-12-11T03:50:37.896Z",
+        "endedAt": "2026-12-11T03:52:13.031Z"
+      },
+      "deliveryKeys": [
+        "operation",
+        "taskId",
+        "runId",
+        "status",
+        "terminal",
+        "validationStatus",
+        "businessValidationPassed",
+        "reasonCode",
+        "resultAvailable",
+        "summary",
+        "eventCursor",
+        "taskRevision",
+        "cancellationRequested",
+        "reconciliationRequired",
+        "analysisDeadlineAt",
+        "nativeStopConfirmed",
+        "analysisStartedAt",
+        "analysisFinishedAt",
+        "usage",
+        "stageSnapshotChecked",
+        "analysisEvents",
+        "progressHistoryStatus",
+        "artifacts"
+      ],
+      "deliveryFacts": {
+        "status": "BUDGET_EXCEEDED",
+        "reasonCode": "DEADLINE_EXCEEDED",
+        "nativeStopConfirmed": true,
+        "eventCursor": 34,
+        "usage": {
+          "budgetId": "native-budget:native-5ff80fe1059fcef369feb6af5fba3e1bc2890b64e85420492eec20014acee799",
+          "costCurrency": "USD",
+          "consumed": {
+            "modelCalls": 4,
+            "modelTokens": 7321,
+            "toolCalls": 5,
+            "codeExecutions": 0,
+            "cpuMillis": 0,
+            "peakMemoryBytes": 0,
+            "outputBytes": 0,
+            "costAmount": "0"
+          },
+          "reserved": {
+            "modelCalls": 0,
+            "modelTokens": 0,
+            "toolCalls": 0,
+            "codeExecutions": 0,
+            "cpuMillis": 0,
+            "peakMemoryBytes": 0,
+            "outputBytes": 0,
+            "costAmount": "0"
+          },
+          "meteringComplete": false
+        }
+      },
+      "files": [],
+      "eventSequenceStableAfterStop": true
+    }
+  },
+  "eventCount": 65,
+  "time": "2026-12-11T03:52:28.768602+00:00",
+  "nativeTypes": [
+    "MODEL_REQUEST_COMPLETED",
+    "MODEL_REQUEST_STARTED",
+    "OBSERVATION",
+    "SESSION_TIMING",
+    "TOOL_COMPLETED",
+    "TOOL_STARTED"
+  ],
+  "liveLogSeen": true,
+  "resultKeys": [
+    "eventId",
+    "taskId",
+    "runId",
+    "executionId",
+    "attemptId",
+    "eventScope",
+    "tenantId",
+    "userId",
+    "agentId",
+    "sessionId",
+    "parentEventId",
+    "sequence",
+    "toolName",
+    "type",
+    "status",
+    "payload",
+    "latencyMs",
+    "errorCode",
+    "retryCount",
+    "createTime"
+  ],
+  "fallbackReceipts": [
+    {
+      "originalEngine": "",
+      "originalModel": "qwen3.8-27b",
+      "triggerStage": "ANALYSIS_EXECUTION",
+      "requestCount": 1,
+      "model": "deepseek-v4-pro",
+      "state": "ANSWERED",
+      "usage": {
+        "totalTokens": 1010,
+        "inputTokens": 271,
+        "outputTokens": 739
+      },
+      "startedAt": "2026-12-11T03:52:13.368097542Z",
+      "originalStatus": "TIME_BUDGET_EXHAUSTED",
+      "originalReason": "ANALYSIS_TIMEOUT",
+      "contextSource": "QUESTION_AND_FILTERED_HISTORY",
+      "userAnswerStatus": "DELIVERED",
+      "finishedAt": "2026-12-11T03:52:26.537189941Z"
+    }
+  ],
+  "resultErrorCode": null,
+  "reasons": [],
+  "userVisibleCloseout": true,
+  "answerContainsExpectedSum": false,
+  "answerContainsScopeLimit": true,
+  "visibleDeliveryCount": 2,
+  "visibleAnswerSha256": "ea2d834cf6231a025e1f2909488173935910048f1a1b113c842180bbfd1a586b",
+  "reloadedSameAnswer": true,
+  "finishedAt": "2026-12-11T03:52:43.791609+00:00"
+}

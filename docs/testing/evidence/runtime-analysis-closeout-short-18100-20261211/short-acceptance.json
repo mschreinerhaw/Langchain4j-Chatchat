@@ -1,0 +1,96 @@
+{
+  "candidateRevision": "sha256:f1058dd1e9f9dfaffd1cfd449ceeab662d57dc6902413d198e296f917f3a3f60",
+  "environment": "18100",
+  "openCodeVersion": "2.4.5",
+  "analysisBudgetSeconds": 100,
+  "observations": {
+    "B100": {
+      "taskId": "cbbe3deb-b116-4302-930b-3a14e5098bbd",
+      "nativeTaskId": "native-5ff80fe1059fcef369feb6af5fba3e1bc2890b64e85420492eec20014acee799",
+      "secondsFromDeadlineToStop": 0.89,
+      "secondsFromDeadlineToPresentation": 14.485,
+      "modelRequestsAfterStop": 0,
+      "nativeTasksObserved": 1,
+      "finalAnswers": 1,
+      "reportedNativeModelRequests": 4,
+      "originalAnalysisStatus": "BUDGET_EXCEEDED",
+      "fallbackReceipt": [
+        {
+          "originalEngine": "",
+          "originalModel": "qwen3.8-27b",
+          "triggerStage": "ANALYSIS_EXECUTION",
+          "requestCount": 1,
+          "model": "deepseek-v4-pro",
+          "state": "ANSWERED",
+          "usage": {
+            "totalTokens": 1010,
+            "inputTokens": 271,
+            "outputTokens": 739
+          },
+          "startedAt": "2026-12-11T03:52:13.368097542Z",
+          "originalStatus": "TIME_BUDGET_EXHAUSTED",
+          "originalReason": "ANALYSIS_TIMEOUT",
+          "contextSource": "QUESTION_AND_FILTERED_HISTORY",
+          "userAnswerStatus": "DELIVERED",
+          "finishedAt": "2026-12-11T03:52:26.537189941Z"
+        }
+      ],
+      "originalFiles": []
+    },
+    "C100": {
+      "taskId": "79bce10b-5cdc-4973-acd4-016fb5985fd2",
+      "nativeTaskId": "native-dc67e9fa3c60148d8670f32b21d845d779529c57f2463cebfa30ea9e1fd0e8c3",
+      "secondsFromDeadlineToStop": 15.882,
+      "secondsFromDeadlineToPresentation": 26.134,
+      "modelRequestsAfterStop": 0,
+      "nativeTasksObserved": 1,
+      "finalAnswers": 1,
+      "reportedNativeModelRequests": 5,
+      "originalAnalysisStatus": "BUDGET_EXCEEDED",
+      "fallbackReceipt": [
+        {
+          "originalEngine": "",
+          "originalModel": "qwen3.8-27b",
+          "triggerStage": "ANALYSIS_EXECUTION",
+          "requestCount": 1,
+          "model": "deepseek-v4-pro",
+          "state": "ANSWERED",
+          "usage": {
+            "totalTokens": 789,
+            "inputTokens": 250,
+            "outputTokens": 539
+          },
+          "startedAt": "2026-12-11T03:54:05.627084773Z",
+          "originalStatus": "TIME_BUDGET_EXHAUSTED",
+          "originalReason": "ANALYSIS_TIMEOUT",
+          "contextSource": "QUESTION_AND_FILTERED_HISTORY",
+          "userAnswerStatus": "DELIVERED",
+          "finishedAt": "2026-12-11T03:54:15.308060691Z"
+        }
+      ],
+      "originalFiles": []
+    },
+    "D100": {
+      "taskId": "d75a043b-eec7-4a17-a028-0340a9c99d85",
+      "nativeTaskId": "native-875e15fd1a9205d43ca3b66a65a5345d1d3cfb35b188ff88131f3b191bb3f130",
+      "secondsFromDeadlineToStop": 0.732,
+      "secondsFromDeadlineToPresentation": 1.412,
+      "modelRequestsAfterStop": 0,
+      "nativeTasksObserved": 1,
+      "finalAnswers": 1,
+      "reportedNativeModelRequests": 5,
+      "originalAnalysisStatus": "BUDGET_EXCEEDED",
+      "fallbackReceipt": [],
+      "originalFiles": [
+        {
+          "id": "f8e76c28f1c3f2ad5301cd7e0b74b84ac954f5fde46e22286f15d403d7664494",
+          "kind": "ARTIFACT",
+          "fileName": "report.md",
+          "sha256": "a8fb2588eb73799d4df24a9df8e7d0bd685f5851b1382c38b7f3d4713286866d",
+          "size": 563,
+          "downloadVerified": true
+        }
+      ]
+    }
+  }
+}

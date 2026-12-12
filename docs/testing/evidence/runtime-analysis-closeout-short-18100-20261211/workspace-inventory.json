@@ -1,0 +1,85 @@
+{
+  "baseline": {
+    "closedMarker": true,
+    "commandReceipts": [
+      {
+        "durationMs": 1411,
+        "exitCode": 0,
+        "finishedAt": "2026-12-11T03:38:32.005Z",
+        "recordId": "84a277db-2b53-4e01-8f7b-96f127b822b7",
+        "signal": null,
+        "startedAt": "2026-12-11T03:38:30.594Z",
+        "status": "SUCCEEDED"
+      }
+    ],
+    "files": {
+      "work/00_check_env.py": {
+        "bytes": 615,
+        "sha256": "f976f7fb05f7142a74a603b1e449fc6dd0842b58d7850ba5c96105533fc57325"
+      }
+    },
+    "inputSha256": "9efad5e4f6fff39dc9c489cee3e9f2da48313932bc8a2b7a85a9f5c31ad05288",
+    "lastWorkspaceSessionSnapshot": {
+      "id": "7730aa39-91f5-4b26-b888-48f4e847dcf8",
+      "nativeSessionId": "ses_448446caaa4f0c754edeb47a550261b8",
+      "status": "running"
+    },
+    "sampledAt": "2026-12-11T03:57:09.221153+00:00",
+    "workspaceId": "114c995e-f090-4092-a2c6-9c00d278d910"
+  },
+  "candidateAttachment": {
+    "closedMarker": true,
+    "commandReceipts": [],
+    "files": {},
+    "inputSha256": "9efad5e4f6fff39dc9c489cee3e9f2da48313932bc8a2b7a85a9f5c31ad05288",
+    "lastWorkspaceSessionSnapshot": {
+      "id": "5c54db02-de8a-4063-9ef9-be02e8fcfb90",
+      "nativeSessionId": "ses_fe57eff5d822e1ff915c6663b11c89c7",
+      "status": "running"
+    },
+    "sampledAt": "2026-12-11T03:57:09.227754+00:00",
+    "workspaceId": "68a5714f-2322-4108-89b9-41987b807b54"
+  },
+  "candidateFallback": {
+    "closedMarker": true,
+    "commandReceipts": [],
+    "files": {},
+    "inputSha256": "9efad5e4f6fff39dc9c489cee3e9f2da48313932bc8a2b7a85a9f5c31ad05288",
+    "lastWorkspaceSessionSnapshot": {
+      "id": "fe9a1ba9-de03-4634-a727-1b994a28b678",
+      "nativeSessionId": "ses_83ecca6bf6c97fa8f6452fc6da391acf",
+      "status": "running"
+    },
+    "sampledAt": "2026-12-11T03:57:09.230908+00:00",
+    "workspaceId": "7485f4f2-97bc-4813-bf94-814f7d9cf9e2"
+  },
+  "candidateReport": {
+    "closedMarker": true,
+    "commandReceipts": [
+      {
+        "durationMs": 196,
+        "exitCode": 0,
+        "finishedAt": "2026-12-11T03:55:05.970Z",
+        "recordId": "c661a08f-f21a-42f4-bfdc-ede792ec51f4",
+        "signal": null,
+        "startedAt": "2026-12-11T03:55:05.774Z",
+        "status": "SUCCEEDED"
+      }
+    ],
+    "files": {
+      "output/report/report.md": {
+        "bytes": 563,
+        "containsExpectedSum": true,
+        "sha256": "a8fb2588eb73799d4df24a9df8e7d0bd685f5851b1382c38b7f3d4713286866d"
+      }
+    },
+    "inputSha256": "9efad5e4f6fff39dc9c489cee3e9f2da48313932bc8a2b7a85a9f5c31ad05288",
+    "lastWorkspaceSessionSnapshot": {
+      "id": "f756cfbe-5dcb-4120-8207-ecc01c7f8a48",
+      "nativeSessionId": "ses_ca4874627696666a0b644aa522955861",
+      "status": "running"
+    },
+    "sampledAt": "2026-12-11T03:57:09.217311+00:00",
+    "workspaceId": "d4b9409b-dc12-4040-928f-93afb0491cdf"
+  }
+}

@@ -1,0 +1,102 @@
+[
+  {
+    "taskId": "6b00b612-cb86-4647-928f-a72c0cd77e92",
+    "status": "FAILED",
+    "canonical": "FAILED",
+    "startedAt": "2026-12-11T03:37:07.637082+00:00",
+    "deadlineAt": "2026-12-11T03:38:47.637082+00:00",
+    "budgetSeconds": 100.0,
+    "updatedAt": "2026-12-11T03:39:08.969015+00:00",
+    "claimReleased": true,
+    "answerPersisted": true
+  },
+  {
+    "taskId": "cbbe3deb-b116-4302-930b-3a14e5098bbd",
+    "status": "PARTIAL_SUCCESS",
+    "canonical": "PARTIAL",
+    "startedAt": "2026-12-11T03:50:32.140807+00:00",
+    "deadlineAt": "2026-12-11T03:52:12.140807+00:00",
+    "budgetSeconds": 100.0,
+    "updatedAt": "2026-12-11T03:52:26.625725+00:00",
+    "claimReleased": true,
+    "answerPersisted": true
+  },
+  {
+    "taskId": "79bce10b-5cdc-4973-acd4-016fb5985fd2",
+    "status": "PARTIAL_SUCCESS",
+    "canonical": "PARTIAL",
+    "startedAt": "2026-12-11T03:52:09.236452+00:00",
+    "deadlineAt": "2026-12-11T03:53:49.236452+00:00",
+    "budgetSeconds": 100.0,
+    "updatedAt": "2026-12-11T03:54:15.370287+00:00",
+    "claimReleased": true,
+    "answerPersisted": true
+  },
+  {
+    "taskId": "d75a043b-eec7-4a17-a028-0340a9c99d85",
+    "status": "PARTIAL_SUCCESS",
+    "canonical": "PARTIAL",
+    "startedAt": "2026-12-11T03:53:43.39592+00:00",
+    "deadlineAt": "2026-12-11T03:55:23.39592+00:00",
+    "budgetSeconds": 100.0,
+    "updatedAt": "2026-12-11T03:55:24.807506+00:00",
+    "claimReleased": true,
+    "answerPersisted": true
+  },
+  {
+    "nativeTaskId": "native-e2d56b0b06ffa069e5e878986367390aa6d1caab7ba5187eec742f73a6a71fb4",
+    "runId": "att-1-f6698b05-c156-4b0a-9db9-801324bfcb17",
+    "status": "BUDGET_EXCEEDED",
+    "createdAt": 1796960235126,
+    "endedAt": 1796960348184,
+    "engine": "OPENCODE",
+    "requests": 7,
+    "reason": "DEADLINE_EXCEEDED",
+    "pythonExecutions": 1,
+    "models": [
+      "qwen3.8-27b"
+    ]
+  },
+  {
+    "nativeTaskId": "native-5ff80fe1059fcef369feb6af5fba3e1bc2890b64e85420492eec20014acee799",
+    "runId": "att-1-9dd9a0ad-112d-4171-b18b-f5d38032d507",
+    "status": "BUDGET_EXCEEDED",
+    "createdAt": 1796961037834,
+    "endedAt": 1796961133031,
+    "engine": "OPENCODE",
+    "requests": 4,
+    "reason": "DEADLINE_EXCEEDED",
+    "pythonExecutions": null,
+    "models": [
+      "qwen3.8-27b"
+    ]
+  },
+  {
+    "nativeTaskId": "native-dc67e9fa3c60148d8670f32b21d845d779529c57f2463cebfa30ea9e1fd0e8c3",
+    "runId": "att-1-8e85d87e-2430-4781-ab2f-2023f18d846f",
+    "status": "BUDGET_EXCEEDED",
+    "createdAt": 1796961138024,
+    "endedAt": 1796961245118,
+    "engine": "OPENCODE",
+    "requests": 5,
+    "reason": "DEADLINE_EXCEEDED",
+    "pythonExecutions": null,
+    "models": [
+      "qwen3.8-27b"
+    ]
+  },
+  {
+    "nativeTaskId": "native-875e15fd1a9205d43ca3b66a65a5345d1d3cfb35b188ff88131f3b191bb3f130",
+    "runId": "att-1-2cf75999-88da-4f35-867f-9865d3030afe",
+    "status": "BUDGET_EXCEEDED",
+    "createdAt": 1796961228640,
+    "endedAt": 1796961324128,
+    "engine": "OPENCODE",
+    "requests": 5,
+    "reason": "DEADLINE_EXCEEDED",
+    "pythonExecutions": 1,
+    "models": [
+      "qwen3.8-27b"
+    ]
+  }
+]

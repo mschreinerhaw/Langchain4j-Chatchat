@@ -1,0 +1,28 @@
+{
+  "taskId": "79bce10b-5cdc-4973-acd4-016fb5985fd2",
+  "nativeTaskId": "native-dc67e9fa3c60148d8670f32b21d845d779529c57f2463cebfa30ea9e1fd0e8c3",
+  "summary": {
+    "sha256": "8773088c3fe3d3aca62d18981ea2c2b81712df64d6486f6b37793b7d2798804f",
+    "level": "INPUT_SNAPSHOT_EVIDENCE",
+    "snapshotPersistedAt": "2026-12-11T03:52:17.429Z",
+    "sizeBytes": 9279,
+    "assetId": "14af929309867861be6d9ecb2f4982e6e51384d5bc0951bdaf46b6af67a341f1"
+  },
+  "checks": [
+    {
+      "route": "/coding/tasks/runs/att-1-8e85d87e-2430-4781-ab2f-2023f18d846f/native-dc67e9fa3c60148d8670f32b21d845d779529c57f2463cebfa30ea9e1fd0e8c3/delivery/14af929309867861be6d9ecb2f4982e6e51384d5bc0951bdaf46b6af67a341f1/content",
+      "status": 409,
+      "errorType": "HTTPError"
+    },
+    {
+      "route": "/assets/14af929309867861be6d9ecb2f4982e6e51384d5bc0951bdaf46b6af67a341f1/content",
+      "status": 404,
+      "errorType": "HTTPError"
+    },
+    {
+      "route": "/interactions/user-assets/14af929309867861be6d9ecb2f4982e6e51384d5bc0951bdaf46b6af67a341f1/content",
+      "sizeMatches": true,
+      "sha256Matches": true
+    }
+  ]
+}

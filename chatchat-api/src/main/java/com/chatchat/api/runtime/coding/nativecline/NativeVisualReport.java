@@ -27,16 +27,17 @@ public final class NativeVisualReport {
             String format=mode==ReportPresentation.OutputMode.MARKDOWN_PNG
                 ? "Write a UTF-8 Markdown REPORT, with figures in the relevant paragraphs as ![description](charts/name.png)."
                 : "Write one offline HTML REPORT with local PNG images in the relevant paragraphs and simple responsive CSS. JavaScript is unnecessary.";
-            return "\n"+format+" Put the entry in output/report/ and PNG files below its directory. "
-                +(hostSelection?"Keep referenced files in the signed report directory. ":"Include each referenced PNG as CHART in the delivery selection when required. ")
-                +"Use the installed Python Sandbox Matplotlib and its configured fonts for static PNG charts. Reuse the python-data-analysis Skill's static_charts.py when useful. Reuse computed results and existing plotting code. "
-                +"Use real evidence; label units, time ranges and statistics. Check relative references before delivery. With insufficient data, explain the gap. "
-                +"Preserve structured results and evidence required by the task. Never invent data or produce placeholders. "
-                +"If an optional figure fails, keep the findings, explain the gap and remove the broken reference. If a required chart fails, report the incomplete delivery. "
+            return "\n"+format+" Keep the report and referenced PNG files under output/report/. "
+                +(hostSelection?"":"Include referenced PNGs as CHART in the delivery selection when required. ")
+                +"For charts, reuse computed results and the Python Matplotlib configuration or the python-data-analysis Skill. "
+                +"Label units, dates and statistics. Preserve required structured results and evidence. With insufficient data, disclose the gap and omit placeholders. "
+                +"Check chart references. Remove broken optional links and report any missing required figures. "
                 +(mode==ReportPresentation.OutputMode.MARKDOWN_PNG
                     ?"If a required figure remains unavailable, put <!-- runtime-report-status: partial --> on the first line and explain the missing figure in the report. ":"")
                 +"Resolve its definition from the matching visualization Skill before assigning semantic colors; use neutral colors if the definition is unavailable. "
-                +"autoCharts=false disables optional plots; explicit chart requests still apply. autoImages controls illustrations independently. Declared visualization scene: "+presentation.getOrDefault("scenario","unspecified")+". Selected style profile: "+presentation.getOrDefault("styleProfile","auto")+". Preferences: "+presentation+"\n";
+                +"autoCharts=false disables optional plots; explicit chart requests still apply. autoImages controls illustrations independently. Declared visualization scene: "+presentation.getOrDefault("scenario","unspecified")+". Selected style profile: "+presentation.getOrDefault("styleProfile","auto")+". Other preferences: "+presentation.entrySet().stream()
+                    .filter(entry->!Set.of("scenario","styleProfile","version").contains(entry.getKey()))
+                    .map(entry->entry.getKey()+"="+entry.getValue()).toList()+"\n";
         }
         if(ReportPresentation.composable(context))return """
 

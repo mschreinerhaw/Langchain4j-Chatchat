@@ -1955,7 +1955,7 @@ export default {
     selectedConversation: {
       immediate: true,
       handler(conversation) {
-        if (conversation) {
+        if (conversation && !conversation.detailsLoading && !conversation.detailLoadError) {
           this.restoreConversation(conversation);
         }
       }

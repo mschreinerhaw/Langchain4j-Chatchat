@@ -297,6 +297,22 @@ it('does not resume a Studio Coding history item through the Agent task endpoint
   expect(apiRequest).not.toHaveBeenCalled();
 });
 
+it('restores a running conversation only after its persisted messages load', () => {
+  const view = {restoreConversation: vi.fn()};
+  const select = ChatAssistantView.watch.selectedConversation.handler.bind(view);
+  const summary = {id: 'session', status: 'running'};
+  select({...summary, detailsLoading: true});
+  select({...summary, detailLoadError: 'History temporarily unavailable'});
+  expect(view.restoreConversation).not.toHaveBeenCalled();
+
+  const detail = {...summary, messages: [
+    {id: 'question', role: 'user', content: 'Review these files'},
+    {id: 'response', role: 'assistant', taskId: 'task', status: 'running'}
+  ]};
+  select(detail);
+  expect(view.restoreConversation).toHaveBeenCalledExactlyOnceWith(detail);
+});
+
 import ChatAssistantView, {
   collapseDuplicateAssistantResults,
   finalizeExecutionUi,

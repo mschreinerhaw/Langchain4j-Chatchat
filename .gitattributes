@@ -1,4 +1,7 @@
 *.sh text eol=lf
+deploy/docker/production/install-opencode-standby.py text eol=lf
+deploy/docker/production/opencode-autoscale.py text eol=lf
+deploy/docker/production/runtime-docker-run.py text eol=lf
 coding-agent-node/skills/report-designer/** -text whitespace=cr-at-eol
 coding-agent-node/skills/chart-designer/** -text whitespace=cr-at-eol
 coding-agent-node/skills/financial-report-analysis/** -text whitespace=cr-at-eol

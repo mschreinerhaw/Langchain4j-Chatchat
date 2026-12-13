@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {chmod,chown,lstat,open,realpath,rm} from 'node:fs/promises';
+import {chmod,chown,lstat,open,realpath,rename,rm,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {constants} from 'node:fs';
 import {join,posix} from 'node:path';
@@ -76,11 +76,16 @@ export class OciShellExecutor {
   const server=createServer({allowHalfOpen:true},socket=>{
    socket.on('error',()=>{});
    if(task.socket||task.closed){socket.destroy();return;}
+   if(task.fallback){
+    void writeFrame(socket,3,Buffer.from([125])).then(()=>socket.end(),()=>socket.destroy());
+    return;
+   }
    task.socket=socket;
-   task.running=this.execute(task,socket).catch(error=>{
+   task.running=this.execute(task,socket).catch(async error=>{
     const code=typeof error.code==='string'&&/^[A-Z0-9_]+$/.test(error.code)?error.code:undefined;
     this.audit('oci-shell.execution-unavailable',{workerId,sessionId:contract.sessionId,taskId:contract.taskId,
      status:error.status??error.dockerStatus??null,...(code?{code}:{})});
+    if(!task.closed)await this.fallback(task,{reason:'SHELL_TRANSPORT_UNAVAILABLE'});
     socket.destroy();
    }).finally(()=>{
     task.socket=undefined;task.running=undefined;
@@ -104,6 +109,20 @@ export class OciShellExecutor {
    await chown(file,this.uid,this.uid);await chmod(file,0o600);
   }catch(error){server.close();await directory.close();throw error;}
   this.tasks.set(workerId,task);
+ }
+ async fallback(task,receipt){
+  if(task.fallback)return;
+  task.fallback=true;
+  const directory='/proc/self/fd/'+task.anchor.fd;
+  const pending=join(directory,'fallback-'+randomUUID()+'.tmp');
+  try{
+   await writeFile(pending,JSON.stringify(receipt),{flag:'wx',mode:0o444});
+   await rename(pending,join(directory,'fallback.json'));
+  }catch{
+   await rm(pending,{force:true}).catch(()=>{});
+   this.audit('oci-shell.fallback-receipt-unavailable',{workerId:task.workerId,taskId:task.contract.taskId});
+  }
+  this.audit('oci-shell.fallback',{workerId:task.workerId,sessionId:task.contract.sessionId,taskId:task.contract.taskId,...receipt});
  }
  async execute(task,connection){
   const stdin=connection.iterator({destroyOnReturn:false});
@@ -159,6 +178,7 @@ export class OciShellExecutor {
    await this.remove(task.id);
    this.audit('oci-shell.completed',{workerId:task.workerId,containerId:task.id,exitCode:state.ExitCode});
    task.id=undefined;
+   if(state.ExitCode!==0&&!task.closed)await this.fallback(task,{reason:'SHELL_EXIT_NONZERO',exitCode:state.ExitCode});
    await writeFrame(connection,3,Buffer.from([state.ExitCode]));
    connection.end();
   }finally{

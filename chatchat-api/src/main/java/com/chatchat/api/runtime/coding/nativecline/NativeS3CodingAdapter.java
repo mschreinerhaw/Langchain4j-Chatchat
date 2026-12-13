@@ -12,7 +12,11 @@ import com.chatchat.enterprise.service.EnterpriseAdminService;
 import com.chatchat.api.enterprise.service.TokenQuotaLedger;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -72,7 +76,22 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private NativeOpenCodeCheckpointStore recoveryCheckpoints;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.open-code-oci-shell:false}")
     private boolean openCodeOciShell;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.open-code-oci-shell-switch-file:}")
+    private String openCodeOciShellSwitchFile = "";
 
+    static boolean openCodeShellAvailable(boolean enabled, String switchFile) {
+        if (!enabled || switchFile.isBlank()) return enabled;
+        try {
+            Path path = Path.of(switchFile);
+            if (!path.isAbsolute() || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false;
+            try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+                byte[] setting = input.readNBytes(17);
+                return setting.length <= 16 && "on".equals(new String(setting, StandardCharsets.US_ASCII).strip());
+            }
+        } catch (IOException | IllegalArgumentException | SecurityException unavailable) {
+            return false;
+        }
+    }
 
     private final CodingInvocationContext identity;
     private final ObjectMapper json;
@@ -1004,9 +1023,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 grant.put("analysisDelivery",analysisDelivery);
             }
         }
-        if(openCodeOciShell&&openCode&&nodeArtifactContract==null&&!planning&&!NativeSiloTaskService.studio(c)
+        if(openCode&&nodeArtifactContract==null&&!planning&&!NativeSiloTaskService.studio(c)
                 &&!c.runtimeContext().containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
-                &&c.authorization().allowedTools().contains("python_execute"))
+                &&c.authorization().allowedTools().contains("python_execute")
+                &&openCodeShellAvailable(openCodeOciShell,openCodeOciShellSwitchFile))
             grant.put("openCodeOciShell",true);
         grant.put("runtimeTools",c.authorization().allowedTools().stream().filter(t->openCode ? NativeSiloTaskService.openCodeRuntimeTool(t) || NativeSiloTaskService.studio(c) && NativeSiloTaskService.STUDIO_TOOLS.contains(t)
             : Set.of("agent_skill_read","workspace_metadata","workspace_validate","execute_published_template").contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingInternetAccess.NATIVE_TOOLS.contains(t)||com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.NATIVE_TOOLS.contains(t)).toList());

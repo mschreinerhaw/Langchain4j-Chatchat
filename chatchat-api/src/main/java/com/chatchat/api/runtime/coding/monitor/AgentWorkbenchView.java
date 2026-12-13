@@ -12,7 +12,7 @@ public final class AgentWorkbenchView {
     private static final int LIMIT = 8192;
     private static final Set<String> LOCAL_TOOLS = Set.of(
         "read_files", "list_files", "search_files", "search_codebase", "editor", "apply_patch", "execute_command", "run_commands",
-        "runtime_python_execute", "read", "write", "edit", "glob", "grep");
+        "runtime_python_execute", "shell", "bash", "read", "write", "edit", "glob", "grep");
     private AgentWorkbenchView() {}
 
     public static boolean publicText(JsonNode event) {
@@ -86,6 +86,8 @@ public final class AgentWorkbenchView {
                 }
                 if (!paths.isEmpty()) body.put("paths", paths.stream().distinct().limit(40).toList());
                 copyText(body, "error", payload.path("error"));
+                if (Set.of("shell", "bash").contains(tool) && payload.path("exitCode").isIntegralNumber())
+                    body.put("exitCode", payload.path("exitCode").asInt());
                 var output = payload.path("output");
                 if (output.isTextual() && !Set.of("read_files", "read").contains(tool)) copyText(body, "result", output);
                 if (output.isArray() && Set.of("editor", "apply_patch").contains(tool))

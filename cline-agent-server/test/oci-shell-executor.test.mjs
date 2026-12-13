@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdir,mkdtemp,chmod,chown,open,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,chmod,chown,open,readFile,rm,writeFile} from 'node:fs/promises';
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
 import {join} from 'node:path';
@@ -82,6 +82,16 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
   assert.deepEqual([...Buffer.concat(outputs[3])],[7]);
   assert.equal(exitAudit.exitCode,7);
   assert.equal((await supervisor.ownedContainers(workerId)).length,0);
+  const fallbackPath=join(worker,'shell','fallback.json');
+  assert.deepEqual(JSON.parse(await readFile(fallbackPath,'utf8')),{reason:'SHELL_EXIT_NONZERO',exitCode:7});
+  const skipped=await connect('printf must-not-run',{stdin:''});
+  const blocked=[];
+  for await(const frame of frames(skipped))blocked.push([frame.channel,...frame.bytes]);
+  assert.deepEqual(blocked,[[3,125]]);
+  assert.equal((await supervisor.ownedContainers(workerId)).length,0);
+  await supervisor.close(workerId);
+  await rm(fallbackPath);
+  await supervisor.activate({taskId:'cancel-test',sessionId:'cancel-session',expiresAt:Date.now()+45000},workerId,owner,parent);
   const aborted=await connect('sleep 60');
   let containers=[];
   for(let i=0;i<50&&containers.length===0;i++){containers=await supervisor.ownedContainers(workerId);if(!containers.length)await delay(100);}

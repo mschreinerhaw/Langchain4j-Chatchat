@@ -562,7 +562,17 @@ const server=http.createServer(async(req,res)=>{
      }
      if(toolName&&['session.tool.success','session.tool.failed'].includes(event.type)){
       const output=event.data.content?.filter(item=>item.type==='text').map(item=>item.text).join('\n');
-      emit(s,event.type==='session.tool.success'?'tool.completed':'tool.failed',{toolName,toolCallId:event.data.id,nativeSessionId:sessionID,output:output?.slice(0,16384)});
+      let fallback;
+      if(config.openCodeOciShell===true&&['shell','bash'].includes(toolName)){
+       try{
+        fallback=JSON.parse(readFileSync('/run/runtime-os/oci-shell/fallback.json','utf8'));
+       }catch{}
+      }
+      emit(s,event.type==='session.tool.failed'||fallback?'tool.failed':'tool.completed',{
+       toolName,toolCallId:event.data.id,nativeSessionId:sessionID,output:output?.slice(0,16384),
+       ...(fallback?{error:'OCI Shell 执行失败，本任务已回退到原生文件与 Python 工具',
+        ...(Number.isInteger(fallback.exitCode)?{exitCode:fallback.exitCode}:{})}:{}),
+      });
       if(invocation.startedAt&&output?.length<=256*1024)recordOpenCodePython(s,invocation,output);
       if(config.openCodeStudio==='PYTHON'&&event.type==='session.tool.success'&&['edit','write','patch'].includes(toolName))
        studioDraft=studioDraft.then(publishDraft).catch(()=>{});

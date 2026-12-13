@@ -43,10 +43,14 @@ class Standby:
         return data
 
     def active_allocations(self):
-        return self.command("docker", "--host", self.policy["workerDaemon"], "ps", "-a",
-                            "--filter", "label=cline.executor=" + self.policy["executorId"],
-                            "--filter", "status=created", "--filter", "status=running",
-                            "--filter", "status=paused", "--filter", "status=restarting", "-q")
+        for label in ("cline.executor", "runtime.oci-shell.executor"):
+            active = self.command("docker", "--host", self.policy["workerDaemon"], "ps", "-a",
+                                  "--filter", f"label={label}={self.policy['executorId']}",
+                                  "--filter", "status=created", "--filter", "status=running",
+                                  "--filter", "status=paused", "--filter", "status=restarting", "-q")
+            if active:
+                return active
+        return ""
 
     def requested(self, now):
         st = self.signal.lstat()

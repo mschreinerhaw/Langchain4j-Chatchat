@@ -116,6 +116,39 @@ OpenCode 节点的容量，使等待任务能在收到容量拒绝时发出扩�
   `idleSeconds` 默认为 3600。超过空闲阈值后，控制器先禁止接收新会话，再确认
   无活动 Worker 或待交付会话，最后移除备用节点容器。状态与成果卷继续保留。
 
+### 重建备用节点
+
+现有主节点采用独立专用 Docker 守护进程时，用同目录的
+`install-opencode-standby.py` 重建备用节点。安装器从可信主节点配置读取固定镜像和
+现有授权，分配独立的 Executor 凭据、状态目录和有硬上限的 ext4 文件系统。
+Java 容器应已将需求目录单独挂载为可写，其他备用节点配置保存在宿主机。
+以下示例使用 18100 的部署路径。
+
+```bash
+sudo python3 deploy/docker/production/install-opencode-standby.py \
+  --root /opt/ros18100-open-elastic \
+  --primary /opt/runtime-os/p18-d736e9f/open \
+  --storage /mnt/disk01/ros18100-open-elastic/storage.img \
+  --demand /mnt/disk01/runtime-os-recovery-6be0f7033/private/elastic-requests/opencode-elastic \
+  --project ros18100-opencode-elastic --port 18364 \
+  --docker-run-manifest /opt/ros21/recovery/docker-run/ros18100.json \
+  --java-connection /opt/ros21/config/native/source-20261118-stop-reconcile/native-coding-connection.json \
+  --java-endpoint http://host.docker.internal:18364 \
+  --java-demand /run/opencode-elastic/opencode-elastic
+```
+
+安装器会登记备用节点并保留 Java 配置备份，同时在现有 `docker run` 清单中登记
+备用工作区的同路径挂载。更新正在使用的专用 Docker 守护进程前，先备份启动清单、
+排空两个节点上的任务并停止 Java API 和执行控制服务。按更新后的清单重建专用
+Daemon 容器，确认 Daemon 内外可见同一个备用文件系统，再启动控制服务和 Java API。
+采用 Compose 启动专用 Daemon 时，需要在对应服务的 volumes 中添加同一挂载。
+重建专用 Daemon 后，Executor 应读取监督程序发布的进程绑定
+（`usePublishedDaemonBindings=true`），以校验新的守护进程身份。
+发布验收应先在主节点有活跃任务时提交第二个真实任务，核对需求信号、备用 Broker、
+任务节点绑定与交付，再验证空闲回收。宿主机重建时先恢复专用 Docker、固定镜像和
+主节点配置，再运行安装器。备份备用节点的私有配置、状态目录和存储镜像时，沿用原有
+权限和保留策略。安装过程中没有替换已有存储镜像。
+
 ## 验证范围
 
 ```powershell

@@ -56,3 +56,10 @@ class StandbyTest(unittest.TestCase):
         self.node.tick(4000)
         self.assertEqual(self.calls, [])
         self.assertFalse(self.node.state.exists())
+
+    def test_standalone_shell_container_prevents_reaping(self):
+        self.node.policy.update({"workerDaemon": "unix:///run/dedicated.sock", "executorId": "test-standby"})
+        del self.node.active_allocations
+        with patch.object(self.node, "command", side_effect=["", "shell-container"]) as command:
+            self.assertEqual(self.node.active_allocations(), "shell-container")
+        self.assertIn("label=runtime.oci-shell.executor=test-standby", command.call_args.args)

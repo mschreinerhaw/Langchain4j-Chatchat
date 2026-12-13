@@ -280,6 +280,10 @@ def native_config(native):
     fs = os.statvfs(root)
     if fs.f_frsize * fs.f_blocks > config["workerStorage"]["maxBytes"]:
         raise ValueError("OpenCode Worker filesystem exceeds the configured hard disk limit")
+    for standby in native.get("standby_mounts", []):
+        path = Path(standby)
+        if not path.is_absolute() or not path.is_mount():
+            raise ValueError(f"OpenCode standby filesystem must be mounted first: {standby}")
     images = [config[key] for key in ("workerImage", "openCodeWorkerImage")]
     if config.get("ociShell"):
         images.append(config["ociShell"]["image"])
@@ -338,6 +342,12 @@ def preflight(manifest):
         current = inspect("container", service["name"], missing=True)
         if current and current["Image"] != service["image"]:
             raise ValueError(f"Existing container uses a different image: {service['name']}")
+        if current and service["role"] == "daemon":
+            required = set((manifest.get("native") or {}).get("standby_mounts", []))
+            bound = {m["Destination"] for m in current["Mounts"]
+                     if m["Type"] == "bind" and m["RW"] and m["Source"] == m["Destination"]}
+            if not required <= bound:
+                raise ValueError("Recreate the dedicated Docker daemon with the registered standby mount")
         inspect("image", service["image"])
         for mount in service["mounts"]:
             if mount["Type"] == "volume":

@@ -73,6 +73,7 @@ docker inspect runtime-os-app-stage-api-1 --format '{{json .NetworkSettings.Netw
 3. 保存主机镜像和 Worker 镜像，记录 `docker image inspect --format '{{.Id}}' <镜像>` 得到的镜像 ID。保留原镜像归档时可通过 `docker image load -i <归档>` 恢复。重新编译生成不同镜像 ID 后，先审查更新相应清单与 Native Worker 配置。
 4. 恢复专用 Daemon 的私有配置、Executor 和 Broker 配置及 OpenCode 限额盘。确保限额盘已经挂载，再运行 `up`。迁移到新主机时，另行核对固定的专用 Docker Daemon ID、原网桥地址、路径、端口和 TLS 主机名。脚本不会重写这些配置。
 5. 首次安装空数据库使用项目的初始化流程。现网恢复应继续使用已有授权数据和数据库迁移制度。留存的容器启动清单不能代替恢复数据。
+6. 启用过 Temporal 自动扩容的环境，还需备份并恢复备用节点的私有配置、状态目录、专用存储和 systemd 单元。常驻服务启动后，按 [重建备用节点](README.md#重建备用节点) 恢复扩容服务，并验证主节点满载时能派发到备用节点。备用容器由宿主机控制器按需创建，空闲时从启动清单中看不到这些容器。
 
 ## 启动后验收
 

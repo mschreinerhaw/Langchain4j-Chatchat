@@ -7,8 +7,8 @@ const files=[{id:'artifact-1',taskId:'task',runId:'run',kind:'ARTIFACT',state:'A
  sourceRef:'coding-node-partial:task:output/report/report.md',size:3}];
 const path='/api/v1/coding/tasks/runs/run/task/delivery/artifact-1/content';
 
-async function serve(t,fetcher){
- const server=rollbackDownloads('http://legacy-java:8080',{fetcher});
+async function serve(t,fetcher,eventHistoryOrigin){
+ const server=rollbackDownloads('http://legacy-java:8080',{fetcher,eventHistoryOrigin});
  server.listen(0,'127.0.0.1');
  await once(server,'listening');
  t.after(()=>server.close());
@@ -47,4 +47,23 @@ test('the rollback component has no model or task submission surface',async t=>{
  assert.equal((await fetch(base+path,{method:'POST',headers:{Authorization:'Bearer reader'}})).status,405);
  assert.equal((await fetch(base+path)).status,401);
  assert.equal((await fetch(base+'/api/v1/coding/tasks',{method:'POST'})).status,404);
+});
+
+test('the event reader preserves pagination and authorization and cannot submit tasks',async t=>{
+ const route='/api/v1/coding-monitor/tasks/run/task/events';
+ const base=await serve(t,async(url,options)=>{
+  assert.equal(url.href,'http://current-reader:8080'+route+'?afterSequence=128&limit=32');
+  assert.equal(options.headers.authorization,'Bearer current-user');
+  assert.equal(options.redirect,'error');
+  return Response.json({data:{events:[{sequence:129}],nextSequence:129}});
+ },'http://current-reader:8080');
+ const headers={Authorization:'Bearer current-user'};
+ const reply=await fetch(base+route+'?afterSequence=128&limit=32',{headers});
+ assert.equal(reply.status,200);
+ assert.equal((await reply.json()).data.nextSequence,129);
+ assert.equal((await fetch(base+route+'?limit=2&limit=1',{headers})).status,400);
+ assert.equal((await fetch(base+route+'?upstream=override',{headers})).status,400);
+ assert.equal((await fetch(base+route,{method:'POST',headers})).status,405);
+ assert.equal((await fetch(base+route+'/stream',{headers})).status,404);
+ assert.equal((await fetch(base+route)).status,401);
 });

@@ -1,5 +1,5 @@
 ﻿import importlib.util
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -63,3 +63,17 @@ class StandbyTest(unittest.TestCase):
         with patch.object(self.node, "command", side_effect=["", "shell-container"]) as command:
             self.assertEqual(self.node.active_allocations(), "shell-container")
         self.assertIn("label=runtime.oci-shell.executor=test-standby", command.call_args.args)
+
+    def test_standby_can_start_and_remove_through_bash_without_compose(self):
+        self.node.script = PurePosixPath("/private/start-standby.sh")
+        self.node.requested = lambda now: True
+        self.node.broker_id = lambda: ""
+        with patch.object(self.node, "command") as command:
+            self.node.tick(100)
+            command.assert_called_once_with("bash", "/private/start-standby.sh", "start", timeout=120)
+        self.node.requested = lambda now: False
+        self.node.broker_id = lambda: "container-1"
+        self.node.idle_since = lambda broker, now: now - 3600
+        with patch.object(self.node, "command") as command:
+            self.node.tick(4000)
+            command.assert_called_once_with("bash", "/private/start-standby.sh", "remove", timeout=90)

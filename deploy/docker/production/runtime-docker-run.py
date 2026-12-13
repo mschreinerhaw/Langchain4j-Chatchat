@@ -162,7 +162,7 @@ def configured_mounts(service):
         yield "--mount", csv_option(fields)
 
 
-def run_args(service):
+def run_args(service, *, include_env=True):
     c, h = service["config"], service["host"]
     name, digest = service["name"], service["image"]
     if not NAME.fullmatch(name) or not DIGEST.fullmatch(digest):
@@ -250,7 +250,8 @@ def run_args(service):
         if health.get("Retries"):
             result.extend(("--health-retries", str(health["Retries"])))
     env = dict(pair.split("=", 1) for pair in c.get("Env") or [])
-    option(result, "--env", env)
+    if include_env:
+        option(result, "--env", env)
     entry = c.get("Entrypoint") or []
     result.extend(("--entrypoint", entry[0] if entry else ""))
     # A CLI entrypoint override clears the image CMD. Restore the actual argument vector explicitly.

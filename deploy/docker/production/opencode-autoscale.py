@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -22,7 +23,14 @@ class Standby:
         self.signal = Path(policy["demandFile"])
         self.drain = Path(policy["drainFile"])
         self.state = self.drain.with_name("idle.json")
-        self.compose = ["docker", "compose", "--file", policy["composeFile"], "--project-name", policy["project"]]
+        script = policy.get("runScript")
+        self.script = Path(script) if script else None
+        if self.script:
+            name = policy["brokerName"]
+            if not self.script.is_absolute() or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+                raise ValueError("Absolute standby script and a safe broker container name are required")
+        else:
+            self.compose = ["docker", "compose", "--file", policy["composeFile"], "--project-name", policy["project"]]
         self.services = ("executor", "broker", "recovery")
         self.idle_seconds = int(policy.get("idleSeconds", 3600))
         if self.idle_seconds < 3600:
@@ -32,6 +40,9 @@ class Standby:
         return subprocess.check_output(args, text=True, timeout=timeout).strip()
 
     def broker_id(self):
+        if self.script:
+            name = re.escape(self.policy["brokerName"])
+            return self.command("docker", "ps", "--filter", f"name=^/{name}$", "--no-trunc", "-q")
         return self.command(*self.compose, "ps", "--status", "running", "-q", "broker")
 
     def capacity(self):
@@ -83,7 +94,10 @@ class Standby:
             self.state.unlink(missing_ok=True)
             if wanted and self.available():
                 self.drain.unlink(missing_ok=True)
-                self.command(*self.compose, "up", "--detach", "--no-build", "--pull", "never", *self.services)
+                if self.script:
+                    self.command("bash", str(self.script), "start", timeout=120)
+                else:
+                    self.command(*self.compose, "up", "--detach", "--no-build", "--pull", "never", *self.services)
                 LOG.info("started standby %s", self.policy["project"])
             return
         capacity = self.capacity()
@@ -100,7 +114,10 @@ class Standby:
             if (not fence["draining"] or fence["activeWorkers"] or fence["settling"]
                     or self.active_allocations() or self.requested(time.time())):
                 return
-            self.command(*self.compose, "rm", "--stop", "--force", *self.services)
+            if self.script:
+                self.command("bash", str(self.script), "remove", timeout=90)
+            else:
+                self.command(*self.compose, "rm", "--stop", "--force", *self.services)
             self.state.unlink(missing_ok=True)
             LOG.info("destroyed idle standby %s", self.policy["project"])
         finally:

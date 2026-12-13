@@ -1,5 +1,7 @@
 # 用 docker run 启动 Runtime OS
 
+需要直接查看或执行每个容器的 `docker run -d` 命令时，参阅[逐容器启动文档](DOCKER-RUN-COMMANDS.zh-CN.md)。
+
 适用于已经保存 Runtime OS 配置、业务数据和镜像的 Linux Docker 主机。沿用 18100 的部署时可复用原容器名、网络名和端口。脚本依次执行 Docker CLI 的 `network create`、`run`、`start`、`inspect` 等命令，运行主机无需安装 Compose。
 
 ## 已部署的 18100

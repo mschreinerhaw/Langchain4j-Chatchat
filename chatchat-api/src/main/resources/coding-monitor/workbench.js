@@ -262,7 +262,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    let card;
    if (view.text && (label === 'native.event' || label === 'turn.completed' && !repeatedAnswer)) {
     card = el('article', undefined, 'wb-message');
-    const engine=detail?.engineType==='OPENCODE'?'OpenCode':detail?.engineType==='CLINE'?'Cline':'Agent';
+    const engine=detail?.engineType==='CLINE'?'Cline':'Agent';
     card.append(el('strong', label==='turn.completed'?engine+' · 原生回合完成':engine), renderAnswer(view.text));
    } else if (label === 'agent.child.session' && view.nativeSessionId) {
     card = el('article', undefined, 'wb-card');

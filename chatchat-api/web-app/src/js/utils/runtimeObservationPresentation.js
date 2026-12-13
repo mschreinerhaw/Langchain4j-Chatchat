@@ -207,8 +207,13 @@ export function userFacingTaskError(value) {
 export function publicPlanningError(value) {
   return String(value||'')
     .replace(/本次运行未取得可执行的\s*(?:Cline|OpenCode|执行服务)\s*计划。请查看任务运行记录。/gi,'本次运行未取得可执行的计划。请查看任务运行记录。')
+    .replace(/\bOpenCode(?= 会话检查点不可用)/gi,'Agent')
     .replace(/(?:Cline|OpenCode) 规划达到(预算|时间)上限，任务已停止。/gi,'计划生成达到$1上限，任务已停止。')
     .replace(/(?:Cline|OpenCode) 提交的执行计划未通过校验。/gi,'执行计划未通过校验。');
+}
+
+export function agentDisplayLabel(value) {
+  return String(value ?? '').replace(/\bOpenCode\b/gi, 'Agent');
 }
 function moment(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
@@ -439,7 +444,7 @@ const PHASE_EVENT_TITLES = {
 };
 
 const OPEN_CODE_ACTIVITY_LABELS = {
-  NATIVE_TURN_COMPLETED: 'OpenCode · 原生回合完成',
+  NATIVE_TURN_COMPLETED: 'Agent · 原生回合完成',
   MODEL_REQUEST_STARTED: '正在请求模型',
   MODEL_REQUEST_COMPLETED: '模型响应已返回',
   TOOL_STARTED: '正在执行工具',

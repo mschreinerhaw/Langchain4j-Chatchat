@@ -1,3 +1,5 @@
+import { agentDisplayLabel } from '../utils/runtimeObservationPresentation';
+
 export default {
   props: {rows: {type: Array, default: () => []}},
   computed: {latestRows() { return this.rows.slice(-8); }},
@@ -6,6 +8,7 @@ export default {
   },
   mounted() { this.scrollToLatest(); },
   methods: {
+    agentDisplayLabel,
     scrollToLatest() {
       const log = this.$refs.log;
       if (log) log.scrollTop = log.scrollHeight;

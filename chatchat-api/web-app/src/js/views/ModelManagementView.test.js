@@ -141,7 +141,7 @@ describe('model request timeout form',()=>{
       expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({name:'new-cline',codingEngine:'CLINE'});
       view.openEdit({name:'legacy',type:'chat',codingEngine:null});await nextTick();
       expect(harness().labels[0].textContent).toContain('Agent Harness');
-      expect([...harness().options].map(option=>[option.value,option.textContent])).toEqual([['CLINE','Cline'],['OPENCODE','OpenCode']]);
+      expect([...harness().options].map(option=>[option.value,option.textContent])).toEqual([['CLINE','Cline'],['OPENCODE','Agent']]);
       expect(harness().value).toBe('CLINE');
       harness().value='OPENCODE';harness().dispatchEvent(new Event('change'));
       await view.save();expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({name:'legacy',codingEngine:'OPENCODE'});

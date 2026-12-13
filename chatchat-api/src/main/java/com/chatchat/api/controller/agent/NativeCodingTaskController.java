@@ -128,9 +128,9 @@ public final class NativeCodingTaskController {
                 return ApiResponse.success(authorized(()->coding.answerQuestion(
                     scope,task,reply.id(),reply.dismiss(),reply.answer())));
             } catch (SecurityException denied) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,"OpenCode question access denied");
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Agent question access denied");
             } catch (IllegalArgumentException invalid) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid OpenCode answer");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid Agent answer");
             } catch (NativeS3NodeClient.NodeException rejected) {
                 var status = switch (rejected.status()) {
                     case 400 -> HttpStatus.BAD_REQUEST;
@@ -138,11 +138,11 @@ public final class NativeCodingTaskController {
                     case 404, 409 -> HttpStatus.CONFLICT;
                     default -> HttpStatus.SERVICE_UNAVAILABLE;
                 };
-                throw new ResponseStatusException(status,"OpenCode question response unavailable");
+                throw new ResponseStatusException(status,"Agent question response unavailable");
             } catch (NativeS3NodeClient.TransportException uncertain) {
-                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"OpenCode response acknowledgement unavailable");
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Agent response acknowledgement unavailable");
             } catch (IllegalStateException unavailable) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,"OpenCode question is no longer available");
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"Agent question is no longer available");
             }
         });
     }

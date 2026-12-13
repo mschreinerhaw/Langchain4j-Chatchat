@@ -10,7 +10,7 @@ for(const [content,id,title] of [['timeline','timeline-panel','执行时间线']
 }
 function textHeading(title){const summary=document.createElement('summary');summary.textContent=title;return summary;}
 const terminalStatuses=new Set(['COMPLETED','PARTIAL','FAILED','CANCELLED','BUDGET_EXCEEDED']);
-const engineName=engine=>({OPENCODE:'OpenCode',CLINE:'Cline'})[engine]||'未记录';
+const engineName=engine=>({OPENCODE:'Agent',CLINE:'Cline'})[engine]||'未记录';
 const taskKey=row=>row.runId+'\0'+row.taskId;
 const newRequestId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
 const canStop=row=>!candidate&&!terminalStatuses.has(row.status)&&!confirmedStops.has(taskKey(row));

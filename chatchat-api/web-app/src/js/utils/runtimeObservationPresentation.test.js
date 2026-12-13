@@ -4,9 +4,15 @@ import retriedStockTask from './fixtures/retried-stock-task.json';
 import {
   runtimeObservationIdentity,
   runtimeObservationPresentation, businessEventPresentation, businessTaskProgress, executionWorkbench, userEventTimeline, taskTimelineRows,
-  stageReviewCards
+  stageReviewCards, openCodeReceipt
 } from "./runtimeObservationPresentation.js";
 import { terminalEventForSnapshot } from './agentTaskTerminalEvents.js';
+
+it('labels a completed native turn as Agent in the conversation', () => {
+  const event = {eventId:'end', payload:{metadata:{openCode:true, nodeType:'DATA_ANALYSIS',
+    workerActivity:{nativeEventType:'turn.completed'}}}};
+  expect(openCodeReceipt(event)).toMatchObject({label:'Agent · 原生回合完成'});
+});
 
 it('replays streamed phase output and waits for the stage decision without opening MCP confirmation', () => {
   const attemptId = 'interactive-attempt';

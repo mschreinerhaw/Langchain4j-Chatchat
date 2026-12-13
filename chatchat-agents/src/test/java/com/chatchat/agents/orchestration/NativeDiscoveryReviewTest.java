@@ -78,6 +78,10 @@ class NativeDiscoveryReviewTest {
             "filters", Map.of("assetIds", List.of("catalog-asset")));
         var afterSelection = new InterpretationPlanRuntime.StepInputEnrichmentRequest(step, bound, Map.of(), execution);
         assertThat(engine.enrichPlanSearchInput(question, afterSelection, scope, "model", cancelled)).isEqualTo(bound);
+        var templateStage = Map.<String, Object>of("catalogMode", "AUTHORIZED_CATALOG", "stage", "template",
+            "filters", Map.of("assetIds", List.of("catalog-asset"), "queryTerms", List.of("runtime metrics")));
+        var templateRequest = new InterpretationPlanRuntime.StepInputEnrichmentRequest(step, templateStage, Map.of(), execution);
+        assertThat(engine.enrichPlanSearchInput(question, templateRequest, scope, "model", cancelled)).isEqualTo(templateStage);
         verify(discovery).propose(any(), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), eq(cancelled));
         verifyNoInteractions(legacyModel);
     }

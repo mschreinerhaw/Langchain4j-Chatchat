@@ -4772,7 +4772,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                     reuse.clearCapture();
                 }
             }
-            if (child.evidenceUsable() && "SUCCESS".equalsIgnoreCase(child.status())) reuse.accept();
+            if ("SUCCESS".equalsIgnoreCase(child.status())) reuse.accept();
             completedAt = result.completedAt();
             effective.add(asStringMap(((List<?>) prepared.get("calls")).get(0)));
             receipts.add(child.withSequence(receipts.size() + 1));
@@ -4925,10 +4925,10 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
             return available;
         }
 
-        private void capture(Map<String, Object> schema, TemplateInvocationBridge.BridgeResult result) {
+        private void capture(Map<String, Object> schema, Map<String, TemplateInvocationBridge.ParameterEvidence> parameters) {
             var fields = asStringMap(schema.get("properties"));
             var evidence = new LinkedHashMap<Map<String, Object>, Map<String, Object>>();
-            result.parameterEvidence().forEach((name, source) -> {
+            parameters.forEach((name, source) -> {
                 if (!TemplateInvocationBridge.USER_QUERY_SOURCE.equals(source.source())
                         || !(source.reference().get("quote") instanceof String quote) || !fields.containsKey(name)
                         || !userEditableTemplateParameter(name, asStringMap(fields.get(name)))) return;
@@ -5088,7 +5088,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
 
     @SuppressWarnings("unchecked")
     private void bridgeBatchTemplateInvocations(InterpretationPlan.Step step, ExecutionRequest request,
-            Map<Integer, StepExecution> completed, Map<String, Object> input, TemplateParameterReuse reuse) {
+            Map<Integer, StepExecution> completed, Map<String, Object> input, TemplateParameterReuse acquisitionReuse) {
         boolean governedDiscoveryAvailable = completed != null && completed.values().stream()
             .anyMatch(execution -> execution != null && execution.success()
                 && isTemplateDiscoveryExecution(execution));
@@ -5102,7 +5102,9 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         StepExecution selection = reviewedTemplateSelectionExecution(step, request == null ? null : request.plan(), completed);
         List<Map<String, Object>> bridgedCalls = new ArrayList<>();
         var proposals = new LinkedHashMap<Map<String, Object>, Map<String, Object>>();
-        var unresolvedContracts = reuse == null ? new LinkedHashSet<Map<String, Object>>() : reuse.unresolved;
+        boolean batchPreflight = acquisitionReuse == null;
+        var reuse = batchPreflight ? new TemplateParameterReuse() : acquisitionReuse;
+        var unresolvedContracts = reuse.unresolved;
         var evidenceContext = templateParameterEvidenceContext(request, completed);
         for (int index = 0; index < calls.size(); index++) {
             if (!(calls.get(index) instanceof Map<?, ?> rawCall)) {
@@ -5151,7 +5153,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 boolean supplementary = false;
                 if (protocol == null && executionTimeParameterBinding(selection)) {
                     var schema = templateParameterSchema(templateMetadata);
-                    var reused = reuse == null ? Map.<String, Object>of() : reuse.availableFor(schema);
+                    var reused = reuse.availableFor(schema);
                     var known = TEMPLATE_INVOCATION_BRIDGE.groundedTemplateParameters(templateId, templateMetadata,
                         asStringMap(arguments.get("parameters")), evidenceContext);
                     var reusedArguments = new LinkedHashMap<>(reused);
@@ -5159,18 +5161,18 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                     var covered = new LinkedHashSet<>(known.keySet());
                     covered.addAll(reusedArguments.keySet());
                     var needed = new LinkedHashSet<String>();
-                    if (reuse == null || !reuse.hasRequestedParameters() || reuse.retrying) {
+                    if (batchPreflight || !reuse.hasRequestedParameters() || reuse.retrying) {
                         needed.addAll(unboundTemplateParameterCandidates(schema,
-                            reuse != null && reuse.retrying ? Map.of() : known));
+                            reuse.retrying ? Map.of() : known));
                     }
                     needed.addAll(missingRequiredTemplateParameters(templateMetadata, Map.of("parameters", known)));
                     needed.removeAll(covered);
-                    if (reuse != null && reuse.retrying) {
+                    if (reuse.retrying) {
                         needed.addAll(unboundTemplateParameterCandidates(schema, Map.of()));
                     }
                     var missing = new LinkedHashSet<String>();
                     var fields = asStringMap(schema.get("properties"));
-                    if (reuse == null || !reuse.retrying) {
+                    if (!reuse.retrying) {
                         // The extractor receives the same original question for every template in this step.
                         // Reuse only explicit misses for identical fields. Grounded values take precedence.
                         needed.stream().filter(name -> unresolvedContracts.contains(
@@ -5179,14 +5181,12 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                     }
                     if (!needed.isEmpty()) {
                         var descriptor = parameterDescriptor(templateId, schema, needed);
-                        if (reuse != null) {
-                            reuse.requested = true;
-                            reuse.requestedThisCall = true;
-                            if (reuse.retrying) {
-                                var retryDescriptor = new LinkedHashMap<>(descriptor);
-                                retryDescriptor.put("parameterFeedback", reuse.feedback);
-                                descriptor = retryDescriptor;
-                            }
+                        reuse.requested = true;
+                        reuse.requestedThisCall = true;
+                        if (reuse.retrying) {
+                            var retryDescriptor = new LinkedHashMap<>(descriptor);
+                            retryDescriptor.put("parameterFeedback", reuse.feedback);
+                            descriptor = retryDescriptor;
                         }
                         protocol = proposals.computeIfAbsent(descriptor, candidate -> scopedParameterProtocol(
                             requestTemplateParameters(step, request, completed, candidate), templateId, step.id()));
@@ -5196,7 +5196,7 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                             bridgedCalls.add(call);
                             continue;
                         }
-                        if ((reuse == null || !reuse.retrying)
+                        if (!reuse.retrying
                                 && TemplateInvocationBridge.PROTOCOL_VERSION.equals(protocol.get("protocol_version"))) {
                             var supplied = asStringMap(protocol.get("arguments"));
                             stringValues(protocol.get("unresolved_parameters")).stream()
@@ -5232,6 +5232,12 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 if (!runtimeOwnedTemplateBatch(step, request == null ? null : request.plan(), completed)) {
                     throw ex;
                 }
+                if (executionTimeParameterBinding(selection) && !reuse.retrying && !ex.verifiedUserParameters().isEmpty()) {
+                    // A missing field blocks this invocation, while other fields have already
+                    // passed local validation and can be checked against the next template.
+                    reuse.capture(templateParameterSchema(templateMetadata), ex.verifiedUserParameters());
+                    reuse.accept();
+                }
                 call.put("preflightErrorCode", ex.code());
                 call.put("preflightMessage", ex.getMessage());
                 bridgedCalls.add(call);
@@ -5243,7 +5249,10 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 bridgedCalls.add(call);
                 continue;
             }
-            if (reuse != null) reuse.capture(templateParameterSchema(templateMetadata), bridged);
+            if (executionTimeParameterBinding(selection)) {
+                reuse.capture(templateParameterSchema(templateMetadata), bridged.parameterEvidence());
+                if (batchPreflight) reuse.accept();
+            }
             Map<String, Object> childInput = new LinkedHashMap<>(bridged.executorInput());
             childInput.remove(TemplateInvocationBridge.APPLIED_MARKER);
             if ("ssh_host".equals(templateMetadata.get("assetType"))) {

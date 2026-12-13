@@ -409,6 +409,11 @@ class InterpretationPlanRuntimeTest {
         var both = Map.of("type", "object", "properties",
             Map.of("account", Map.of("type", "string"), "group", Map.of("type", "string")),
             "required", List.of("account", "group"));
+        var partial = Map.of("type", "object", "properties",
+            Map.of("period", Map.of("type", "string"), "region", Map.of("type", "string")),
+            "required", List.of("period", "region"));
+        var period = Map.of("type", "object", "properties", Map.of("period", Map.of("type", "string")),
+            "required", List.of("period"));
         var noParameters = Map.of("type", "object", "properties", Map.of(), "required", List.of());
         var missingId = Map.of("type", "object", "properties", Map.of("identifier",
             Map.of("type", "string", "description", "Application identifier")), "required", List.of("identifier"));
@@ -427,6 +432,11 @@ class InterpretationPlanRuntimeTest {
                     return Map.of(id, Map.of("template_id", id, "protocol_version", "template_parameter_protocol_v2",
                         "arguments", Map.of(), "unresolved_parameters", List.of("identifier")));
                 }
+                if ("partial".equals(id)) {
+                    return Map.of(id, Map.of("template_id", id, "protocol_version", "template_parameter_protocol_v2",
+                        "arguments", Map.of("period", Map.of("value", "2026-Q4", "source", "user_query",
+                            "evidence", Map.of("quote", "2026-Q4"))), "unresolved_parameters", List.of("region")));
+                }
                 return "needs-group".equals(id) ? Map.of(id, Map.of("template_id", id,
                     "protocol_version", "template_parameter_protocol_v2",
                     "arguments", Map.of("group", Map.of("value", "team-9", "source", "user_query",
@@ -441,7 +451,10 @@ class InterpretationPlanRuntimeTest {
                 Map.of("templateId", "already-bound", "parameterSchema", required),
                 Map.of("templateId", "missing-id", "parameterSchema", missingId),
                 Map.of("templateId", "compatible-id", "parameterSchema", missingId),
-                Map.of("templateId", "other-id", "parameterSchema", otherId))),
+                Map.of("templateId", "other-id", "parameterSchema", otherId),
+                Map.of("templateId", "partial", "parameterSchema", partial),
+                Map.of("templateId", "same-period", "parameterSchema", period),
+                Map.of("templateId", "same-group", "parameterSchema", group))),
             null, null, null, 1L, Map.of("publishedDataSupply", true, "localFactCheckEvidenceType", "template_discovery"));
         var step = new InterpretationPlan.Step(2, "mcp_tool", "executor", Map.of(), List.of(1), null, null);
         var args = new LinkedHashMap<String, Object>(Map.of("calls", List.of(
@@ -452,9 +465,12 @@ class InterpretationPlanRuntimeTest {
             Map.of("arguments", Map.of("templateId", "already-bound", "parameters", Map.of("account", "acct-42"))),
             Map.of("arguments", Map.of("templateId", "missing-id")),
             Map.of("arguments", Map.of("templateId", "compatible-id")),
-            Map.of("arguments", Map.of("templateId", "other-id")))));
+            Map.of("arguments", Map.of("templateId", "other-id")),
+            Map.of("arguments", Map.of("templateId", "partial")),
+            Map.of("arguments", Map.of("templateId", "same-period")),
+            Map.of("arguments", Map.of("templateId", "same-group")))));
         var request = new InterpretationPlanRuntime.ExecutionRequest(simpleMcpPlan("executor"), registry, List.of("executor"),
-            "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Show account acct-42 for team-9"));
+            "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Show account acct-42 for team-9 in 2026-Q4"));
         var method = InterpretationPlanRuntime.class.getDeclaredMethod("bridgeBatchTemplateInvocations",
             InterpretationPlan.Step.class, InterpretationPlanRuntime.ExecutionRequest.class, Map.class, Map.class);
         method.setAccessible(true);
@@ -464,17 +480,23 @@ class InterpretationPlanRuntimeTest {
             List.of(Map.of("templateId", "needs-input", "parameterSchema", required)),
             List.of(Map.of("templateId", "needs-group", "parameterSchema", group)),
             List.of(Map.of("templateId", "missing-id", "parameterSchema", missingId)),
-            List.of(Map.of("templateId", "other-id", "parameterSchema", otherId)));
+            List.of(Map.of("templateId", "other-id", "parameterSchema", otherId)),
+            List.of(Map.of("templateId", "partial", "parameterSchema", partial)));
         var calls = (List<Map<String, Object>>) args.get("calls");
         assertThat(calls.get(0)).doesNotContainKey("preflightErrorCode");
         assertThat(calls.get(1)).containsEntry("preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE");
         assertThat((Map<String, Object>) calls.get(2).get("arguments"))
             .containsEntry("parameters", Map.of("account", "acct-42", "group", "team-9"));
-        assertThat(calls.get(3)).containsEntry("preflightErrorCode", "TEMPLATE_PARAMETERS_UNAVAILABLE");
+        assertThat((Map<String, Object>) calls.get(3).get("arguments"))
+            .containsEntry("parameters", Map.of("account", "acct-42"));
         assertThat(calls.get(4)).doesNotContainKey("preflightErrorCode");
-        for (int index = 5; index < calls.size(); index++) {
+        for (int index = 5; index <= 8; index++) {
             assertThat(calls.get(index)).containsEntry("preflightErrorCode", "TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE");
         }
+        assertThat((Map<String, Object>) calls.get(9).get("arguments"))
+            .containsEntry("parameters", Map.of("period", "2026-Q4"));
+        assertThat((Map<String, Object>) calls.get(10).get("arguments"))
+            .containsEntry("parameters", Map.of("group", "team-9"));
     }
 
     @Test

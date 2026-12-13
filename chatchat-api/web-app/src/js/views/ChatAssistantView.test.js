@@ -143,6 +143,12 @@ describe('read-only full event replay', () => {
   function context() {
     return { isActiveRun:()=>false, emitActiveConversationSnapshot:vi.fn() };
   }
+  it('keeps task-backed empty history messages available for result recovery', () => {
+    const stored = {id:'pending-artifact',role:'assistant',taskId:'archived-task',status:'completed',content:''};
+    expect(normalizeMessages([stored,{...stored,id:'no-task',taskId:''}], 'completed')).toEqual([
+      expect.objectContaining({id:'pending-artifact',taskId:'archived-task',executionTerminal:true,content:''})
+    ]);
+  });
   it('drains every page of a staged result before showing its review during polling', async () => {
     const attemptId = 'current';
     const output = Array.from({length: 95}, (_, index) => ({
@@ -194,6 +200,24 @@ describe('read-only full event replay', () => {
     expect(ctx.emitActiveConversationSnapshot).not.toHaveBeenCalled();
     expect(ctx.messages).not.toBe(visible);
     expect(ctx.messages[0]).toBe(message);
+  });
+  it('restores the original final answer and its citations into an empty completed message', async () => {
+    const attemptId = 'current';
+    const citation = {title:'Authorized source'};
+    apiRequest.mockResolvedValue({canonicalState:'SUCCEEDED', status:'SUCCESS', attemptId, lastEventSequence:2,
+      answerSummary:'Short summary'});
+    fetchAgentTaskEvents.mockResolvedValue([
+      {type:'ANSWER', status:'SUCCESS', attemptId:'old', sequence:1, payload:{answer:'Stale answer'}},
+      {type:'COMPLETE', status:'SUCCESS', attemptId, sequence:2,
+        payload:{uiResponse:{answer:'## Full native answer',citations:[citation]}}}
+    ]);
+    const message = {id:'history-answer',taskId:'task',steps:[],status:'completed',content:''};
+    const ctx = {...context(),messages:[message]};
+    await ChatAssistantView.methods.refreshAgentTaskSteps.call(ctx,'task','tenant',
+      {replayFromStart:true,historyReplayOnly:true},message);
+    expect(message).toMatchObject({content:'## Full native answer', sources:[citation], executionTerminal:true});
+    expect(ctx.messages).toHaveLength(1);
+    expect(submitAgentTask).not.toHaveBeenCalled();
   });
 });
 

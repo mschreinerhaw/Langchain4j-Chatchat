@@ -332,10 +332,11 @@
           <div v-else-if="archivedResultPreview?.messageId === message.id" class="message-markdown"
             v-html="renderLiveReport(archivedResultPreview.markdown)"></div>
         </section>
-        <div v-if="hasDeliveryContent(message) || analysisPreview(message)" class="message-delivery-content">
+        <div v-if="hasDeliveryContent(message) || recoveredNativeAnswer(message) || analysisPreview(message)"
+          class="message-delivery-content">
         <EnterpriseUiArtifactRenderer
-          v-if="message.role === 'assistant' && messageUiArtifact(message) && !messageVisualReport(message)?.htmlReport"
-          :artifact="messageUiArtifact(message)"
+          v-if="message.role === 'assistant' && messageRenderArtifact(message) && !messageVisualReport(message)?.htmlReport"
+          :artifact="messageRenderArtifact(message)"
           @click="handleMarkdownClick($event, message)"
           @drill-down="handleVisualizationDrillDown(message, $event)"
           :preferences="visualizationPreferences(message)"
@@ -352,16 +353,18 @@
         <ReportMarkdown
           v-else-if="messageHasRenderableContent(message)"
           class="message-markdown"
-          :content="message.content || ''"
+          :content="messageDisplayText(message)"
           :collapse-thinking="message.role === 'assistant'"
           :render-markdown="
-            (content) => renderMarkdown(content, message, content !== String(message.content || ''))
+            (content) => renderMarkdown(content, message, content !== messageDisplayText(message))
           "
           @drill-down="handleVisualizationDrillDown(message, $event)"
           :preferences="visualizationPreferences(message)"
           @preference-change="handleVisualizationPreference(message, $event)"
           @click="handleMarkdownClick($event, message)"
         />
+        <div v-else-if="recoveredNativeAnswer(message)" class="message-markdown native-recovered-answer"
+          v-html="renderLiveReport(recoveredNativeAnswer(message))"></div>
         <LiveAnalysisPreview v-else-if="analysisPreview(message)" :content="analysisPreview(message)"
           :render-markdown="content => renderMarkdown(content, message, true)"
           @click="handleMarkdownClick($event, message)" />

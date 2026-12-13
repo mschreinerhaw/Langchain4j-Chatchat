@@ -319,7 +319,8 @@ public final class LightCodingMonitorController {
                     mirroredInputs.add(original.id());
                 }
             }
-            var files = selected.values().stream().filter(file -> !mirroredInputs.contains(file.id())).toList();
+            var files = com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks.preferredArtifactVersions(
+                selected.values().stream().filter(file -> !mirroredInputs.contains(file.id())).toList());
             var inputs = files.stream().filter(file -> Set.of("DATASET", "CONTEXT").contains(file.kind())).toList();
             return ApiResponse.success(Map.of("files", files,
                 "dataSupplyFiles", inputs.size(), "dataSupplyBytes", inputs.stream().mapToLong(UserAssetService.File::size).sum(),

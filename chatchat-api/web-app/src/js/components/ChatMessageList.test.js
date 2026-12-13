@@ -75,6 +75,55 @@ it('previews the exact authorized JSON from a completed task alongside its answe
   }
 });
 
+it.each(['native-text', 'json-only'])('recovers a terminal %s delivery when the conversation has no answer', async (kind) => {
+  const taskId = 'temporal-native-' + 'a'.repeat(64);
+  const runId = 'run';
+  const file = {id:'b'.repeat(64), kind:'ARTIFACT', state:'AVAILABLE', taskId, runId, fileName:'result.json'};
+  const message = reactive({id:'terminal', role:'assistant', status:'empty', executionTerminal:true,
+    steps:[{openCodeActivity:{taskId, runId, stage:'ANALYZE'}}]});
+  const jsonOnly = kind === 'json-only';
+  const archived = jsonOnly ? [file] : [];
+  const original = '{"rows":3}';
+  const fetch = vi.fn(async path => ({
+    ok:true, headers:new Headers({'Content-Type':path.endsWith('/content') ? 'application/octet-stream' : 'application/json'}),
+    json:async () => ({code:200,data:{terminal:true,archivedFiles:archived,
+      finalText:jsonOnly ? '' : '## Finished with OpenCode'}}),
+    blob:async () => ({size:original.length,text:async () => original})
+  }));
+  vi.stubGlobal('fetch', fetch);
+  const host = document.createElement('div');
+  const app = createApp(ChatMessageListVue, {messages:[message]});
+  try {
+    const component = app.mount(host);
+    await component.refreshLiveResults();
+    await vi.waitFor(() => {
+      const preview = host.querySelector(jsonOnly ? '.chat-json-preview' : '.native-recovered-answer');
+      expect(preview?.textContent).toBe(jsonOnly ? original : 'Finished with OpenCode\n');
+    });
+    message.content = 'Published answer';
+    await nextTick();
+    expect(host.querySelector('.native-recovered-answer')).toBeNull();
+    expect(host.textContent).toContain('Published answer');
+  } finally {
+    app.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['# Native final answer', ''])('renders published Markdown without loading a duplicate artifact (%j)', (content) => {
+  const message = {id:'published',role:'assistant',status:'completed',content,
+    uiResponse:{answer:'# Native final answer',uiArtifact:{artifactId:'auxiliary',renderMode:'markdown'}}};
+  const host = document.createElement('div');
+  const app = createApp(ChatMessageListVue,{messages:[message]});
+  try {
+    app.mount(host);
+    expect(host.querySelector('.message-delivery-content h1').textContent).toBe('Native final answer');
+    expect(host.querySelector('.enterprise-ui-artifact')).toBeNull();
+  } finally {
+    app.unmount();
+  }
+});
+
 it('displays stdout before report files, updates the same file, and removes previews when the answer arrives', async () => {
   const task = 'temporal-native-' + 'a'.repeat(64);
   const message = reactive({id:'live-result', role:'assistant', status:'running', streaming:true, steps:[{

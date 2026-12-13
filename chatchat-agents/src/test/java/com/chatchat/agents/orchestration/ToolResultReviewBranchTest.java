@@ -117,22 +117,29 @@ class ToolResultReviewBranchTest {
         when(port.propose(any(), eq("model"), eq(1), eq(stage), any(), any()))
             .thenReturn(Map.of("selectedAssetIds", List.of("db-149"), "selectionStatus", "MATCHED"));
         String targetName = "fixture-target-node";
+        String originalQuestion = "Analyze " + targetName + ".";
         var candidates = java.util.stream.IntStream.range(0, 150)
-            .mapToObj(i -> Map.of("assetId", "db-" + i, "name", i == 149 ? targetName : "Example " + i, "assetType", "sql_datasource")).toList();
-        var output = Map.of("catalogMode", "AUTHORIZED_CATALOG", "catalogVersion", "v1",
+            .mapToObj(i -> Map.of("assetId", "db-" + i, "name", i == 149 ? targetName : "Example " + i,
+                "toolName", "logical-" + i, "assetType", "sql_datasource")).toList();
+        var output = Map.of("catalogMode", "AUTHORIZED_CATALOG", "catalogVersion", "v1", "assetType", "sql_datasource",
             "catalogComplete", complete, "authorizedAssetCount", 150, "assets", candidates);
         var engine = engine();
         engine.setClineDiscoveryPort(port);
         var result = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", "asset_query", true,
             output, null, null, null, 1L, Map.of("localFactCheckEvidenceType", "asset_discovery",
                 "resolvedInput", Map.of("filters", Map.of("assetName", targetName))));
-        var review = engine.reviewNativeDiscovery("Analyze " + targetName + ".", Map.of(), scope, "model", () -> false,
+        var review = engine.reviewNativeDiscovery("Summarized intent", Map.of("originalUserQuery", originalQuestion,
+                "plannerEnhancementAssetSearchKeywords", List.of(targetName)), scope, "model", () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, result, Map.of(), 1, 1));
         if (complete) {
             verify(port).propose(argThat(owner -> scope.tenantId().equals(owner.tenantId())
                     && scope.userId().equals(owner.userId()) && scope.runId().equals(owner.runId())), eq("model"), eq(1), eq(stage),
                 argThat(input -> input.get("candidates") instanceof List<?> delivered && delivered.size() == 150
-                    && delivered.get(149) instanceof Map<?, ?> card && targetName.equals(card.get("name"))), any());
+                    && delivered.get(149) instanceof Map<?, ?> card && targetName.equals(card.get("name"))
+                    && "logical-149".equals(card.get("logicalToolName"))
+                    && originalQuestion.equals(input.get("question"))
+                    && List.of(targetName).equals(input.get("assetSearchTerms"))
+                    && "sql_datasource".equals(input.get("catalogAssetType"))), any());
             assertThat(review.metadata()).containsEntry("selectionStatus", "MATCHED")
                 .containsEntry("deliveredAssetCount", 150).containsEntry("selectedAssetIds", List.of("db-149"));
         } else {

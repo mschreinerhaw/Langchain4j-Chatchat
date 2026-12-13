@@ -204,8 +204,9 @@ public final class NativeCodingTasks {
         String objective = "Read input/data/0/planning-context.json and write output/interpretation_plan.json. "
             + (lean
                 ? "Return only user_intent (concise business objective) and asset_keywords (up to four literal asset names "
-                    + "or distinctive identifiers from the question, preserving spelling, spaces and punctuation). "
-                    + "Use [] when no asset is named. Leave record IDs and diagnostics to later steps. "
+                    + "or instance identifiers from the question). Keep each full name and instance suffix as written. "
+                    + "Exclude surrounding asset-type words that are outside the name, operation names, diagnostic terms "
+                    + "and record parameters. Use [] when no asset is named. "
                 : narrative
                 ? "Use user_intent for the business objective and required_data for the data or evidence needed. "
                     + "Use agent and authorizedTools to understand the domain and available data. "
@@ -372,6 +373,14 @@ public final class NativeCodingTasks {
                 "terminal", latest.status().terminal());
         var result = new LinkedHashMap<String,Object>(Map.of("stdout", stdout, "files", files,
             "archivedFiles", archived, "filesAvailable", filesAvailable, "terminal", latest.status().terminal()));
+        if (latest.status() == CodingTaskOutcome.Status.COMPLETED && NativeSiloTaskService.textDelivery(contract)
+                && latest.resultDatasetRef() != null) {
+            var dataset = collector.registeredResult(scope, task, latest.resultDatasetRef());
+            var rows = dataset.handle().readPage(0, 1).rows();
+            if (!rows.isEmpty() && rows.get(0).get("text") instanceof String answer && !answer.isBlank()) {
+                result.put("finalText", com.chatchat.common.interaction.UserFacingAnswerSanitizer.sanitize(answer));
+            }
+        }
         if (!latest.status().terminal()
                 && Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS))) {
             try {
@@ -684,7 +693,7 @@ public final class NativeCodingTasks {
         return result;
     }
 
-    static List<UserAssetService.File> preferredArtifactVersions(List<UserAssetService.File> files) {
+    public static List<UserAssetService.File> preferredArtifactVersions(List<UserAssetService.File> files) {
         var selected = new LinkedHashMap<List<String>, UserAssetService.File>();
         for (var file : files) {
             String path = nativeArtifactPath(file);

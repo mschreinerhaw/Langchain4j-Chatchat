@@ -104,13 +104,25 @@ public final class TemplateInvocationBridge {
 
         ToolArgumentCompiler.CompilationResult compilation = argumentCompiler.compileTemplate(parameters, schema);
         if (!compilation.valid()) {
+            boolean onlyMissing = compilation.validationErrors().stream()
+                .allMatch(error -> "REQUIRED_PARAMETER_MISSING".equals(error.errorCode()));
             String code="INVALID_TOOL_ARGUMENTS";
-            if(compilation.validationErrors().stream().allMatch(error->"REQUIRED_PARAMETER_MISSING".equals(error.errorCode()))) {
-                if(parameterAudit.unresolved().stream().anyMatch(required::contains))code="TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE";
-                else if(!protocolApplied)code="TEMPLATE_PARAMETER_PROTOCOL_REQUIRED";
+            var reusableEvidence = new LinkedHashMap<String, ParameterEvidence>();
+            if (onlyMissing) {
+                if (parameterAudit.unresolved().stream().anyMatch(required::contains)) {
+                    code = "TEMPLATE_PARAMETER_PROTOCOL_INCOMPLETE";
+                } else if (!protocolApplied) {
+                    code = "TEMPLATE_PARAMETER_PROTOCOL_REQUIRED";
+                }
+                parameterAudit.evidence().forEach((name, evidence) -> {
+                    if (USER_QUERY_SOURCE.equals(evidence.source())
+                            && Objects.equals(compilation.parameters().get(name), evidence.verifiedValue())) {
+                        reusableEvidence.put(name, evidence);
+                    }
+                });
             }
             throw new TemplateBridgeException(code,code+": "+
-                compilation.structuredError(request.executorTool(),runtimeTemplateId),compilation.validationErrors());
+                compilation.structuredError(request.executorTool(),runtimeTemplateId),compilation.validationErrors(), reusableEvidence);
         }
         List<String> unresolvedWithoutDefault = parameterAudit.unresolved().stream()
             .filter(required::contains)
@@ -788,13 +800,21 @@ public final class TemplateInvocationBridge {
     public static final class TemplateBridgeException extends IllegalStateException {
         private final String code;
         private final List<ToolArgumentCompiler.ValidationError> validationErrors;
+        private final Map<String, ParameterEvidence> verifiedUserParameters;
 
         TemplateBridgeException(String code,
                                 String message,
                                 List<ToolArgumentCompiler.ValidationError> validationErrors) {
+            this(code, message, validationErrors, Map.of());
+        }
+
+        TemplateBridgeException(String code, String message,
+                                List<ToolArgumentCompiler.ValidationError> validationErrors,
+                                Map<String, ParameterEvidence> verifiedUserParameters) {
             super(message);
             this.code = code;
             this.validationErrors = validationErrors == null ? List.of() : List.copyOf(validationErrors);
+            this.verifiedUserParameters = Map.copyOf(verifiedUserParameters);
         }
 
         public String code() {
@@ -803,6 +823,10 @@ public final class TemplateInvocationBridge {
 
         public List<ToolArgumentCompiler.ValidationError> validationErrors() {
             return validationErrors;
+        }
+
+        public Map<String, ParameterEvidence> verifiedUserParameters() {
+            return verifiedUserParameters;
         }
     }
 }

@@ -368,8 +368,9 @@ export default {
         const status = String(message.status || '').toLowerCase();
         const recoverable = ['failed', 'error', 'partial', 'partial_success', 'cancelled', 'canceled', 'stopped',
           'killed', 'timeout', 'timed_out', 'timeout_cancelled', 'time_budget_exhausted', 'budget_exceeded',
-          'model_budget_exhausted', 'no_presentable_result'].includes(status);
-        if (!includeArchived || (!recoverable && !message.cancelled && !this.hasCompletedDelivery(message))) return null;
+          'model_budget_exhausted', 'no_presentable_result', 'empty'].includes(status);
+        if (!includeArchived || (!message.executionTerminal && !recoverable && !message.cancelled
+          && !this.hasCompletedDelivery(message))) return null;
       }
       const attempt = message.executionSnapshot?.attemptId || message.attemptId
         || message.steps?.findLast(step => step.attemptId)?.attemptId;
@@ -415,6 +416,11 @@ export default {
                 questions: result.questions ?? (current?.taskId === target.taskId ? current.questions : []),
                 files: result.filesAvailable === false && current?.taskId === target.taskId
                   ? current.files || [] : result.files});
+              if (result.terminal && !this.hasDeliveryContent(latest) && !this.archivedResultPreview) {
+                const json = this.archivedResultItems(latest).find(file =>
+                  this.isArchivedJson(file) && this.canPreviewArchivedResult(file));
+                if (json) void this.openArchivedResult(latest, json, true);
+              }
             }
           } catch (error) {
             if (!request.signal.aborted && [401, 403, 404].includes(error.status)) this.liveResults.delete(message.id);
@@ -444,7 +450,7 @@ export default {
       const running = this.isExecutionRunning(message);
       if ((!running && this.hasDeliveryContent(message))
           || this.messageUiArtifact(message) || this.messageVisualReport(message)
-          || message.cancelled || this.archivedResultItems(message).length
+          || message.cancelled || this.archivedResultItems(message).length || this.recoveredNativeAnswer(message)
           || ['cancelled', 'canceled', 'stopped'].includes(String(message.status || '').toLowerCase())) return null;
       const result = this.liveResults.get(message.id);
       if (running) {
@@ -458,14 +464,21 @@ export default {
       const target = this.liveResultsTarget(message, true);
       const result = this.liveResults.get(message.id);
       if (!target || !result?.terminal || result.taskId !== target.taskId || result.runId !== target.runId) return [];
-      const existingReport = this.hasCompletedDelivery(message) || this.messageVisualReport(message)
-        || this.messageUiArtifact(message);
+      const existingReport = (this.hasCompletedDelivery(message) && this.messageHasRenderableContent(message))
+        || this.messageVisualReport(message) || this.messageUiArtifact(message);
       return (result.archivedFiles || []).filter(file => file.state === 'AVAILABLE' && file.kind === 'ARTIFACT'
         && (!existingReport || this.isArchivedJson(file))
         && file.taskId === target.taskId && file.runId === target.runId && /^[a-f0-9]{64}$/.test(file.id || ''));
     },
     hasCompletedDelivery(message) {
       return ['completed', 'success', 'succeeded'].includes(String(message.status || '').toLowerCase());
+    },
+    recoveredNativeAnswer(message) {
+      if (this.isExecutionRunning(message) || this.hasDeliveryContent(message)) return '';
+      const target = this.liveResultsTarget(message, true);
+      const result = this.liveResults.get(message.id);
+      return target && result?.terminal && result.taskId === target.taskId && result.runId === target.runId
+        && typeof result.finalText === 'string' ? result.finalText : '';
     },
     isArchivedJson(artifact) {
       return /\.json$/i.test(artifact.fileName || '');
@@ -826,7 +839,10 @@ export default {
       return String(message.taskTitle || message.agentName || this.activeAgent?.name || '任务执行工作台').slice(0,120);
     },
     messageHasRenderableContent(message = {}) {
-      return !!String(message.content || "").trim() || !!this.extractUiResponse(message)?.answer;
+      return !!this.messageDisplayText(message).trim();
+    },
+    messageDisplayText(message = {}) {
+      return String(message.content || this.extractUiResponse(message)?.answer || "");
     },
     analysisPreview(message) {
       if (message.role !== 'assistant' || message.executionTerminal || this.hasDeliveryContent(message)
@@ -866,6 +882,10 @@ export default {
       const uiResponse = this.extractUiResponse(message) || {};
       const artifact = uiResponse.uiArtifact || message.uiArtifact || message.metadata?.uiArtifact;
       return artifact && typeof artifact === "object" && artifact.artifactId ? artifact : null;
+    },
+    messageRenderArtifact(message) {
+      const artifact = this.messageUiArtifact(message);
+      return artifact?.renderMode === 'markdown' && this.messageHasRenderableContent(message) ? null : artifact;
     },
     isExecutionRunning(message = {}) {
       const status = String(message.status || "").toLowerCase();

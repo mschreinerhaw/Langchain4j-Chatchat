@@ -1637,22 +1637,22 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         if ("AUTHORIZED_CATALOG".equals(request.input().get("catalogMode"))) {
             var filters = asMap(request.input().get("filters"));
             boolean identityBound = !stringList(filters.get("assetIds")).isEmpty();
-            if ("asset".equals(request.input().get("stage"))
-                    || !identityBound && !request.input().containsKey("templateIds")) {
-                boolean asset = ClineSearchInput.assetSearch(tool, metadata, request.input());
-                boolean hasTerms = !stringList(filters.get("queryTerms")).isEmpty()
-                    || !stringList(request.input().get("queryTerms")).isEmpty();
-                if (!asset || hasTerms || identityBound) return new LinkedHashMap<>(request.input());
-                var execution = request.executionRequest();
-                var attributes = execution == null || execution.attributes() == null
-                    ? Map.<String, Object>of() : execution.attributes();
-                Object original = attributes.get("originalUserQuery");
-                if (original instanceof String question && !question.isBlank()) query = question;
-                var interpretedTerms = stringList(attributes.get("plannerEnhancementAssetSearchKeywords"));
-                if (!interpretedTerms.isEmpty()) {
-                    return ClineSearchInput.apply(tool, metadata, request.input(), Map.of("queryTerms",
-                        interpretedTerms.stream().limit(ClineSearchInput.maximumTerms(metadata)).toList()), query);
-                }
+            if (identityBound || request.input().containsKey("templateIds")) {
+                return new LinkedHashMap<>(request.input());
+            }
+            boolean asset = ClineSearchInput.assetSearch(tool, metadata, request.input());
+            boolean hasTerms = !stringList(filters.get("queryTerms")).isEmpty()
+                || !stringList(request.input().get("queryTerms")).isEmpty();
+            if (!asset || hasTerms) return new LinkedHashMap<>(request.input());
+            var execution = request.executionRequest();
+            var attributes = execution == null || execution.attributes() == null
+                ? Map.<String, Object>of() : execution.attributes();
+            Object original = attributes.get("originalUserQuery");
+            if (original instanceof String question && !question.isBlank()) query = question;
+            var interpretedTerms = stringList(attributes.get("plannerEnhancementAssetSearchKeywords"));
+            if (!interpretedTerms.isEmpty()) {
+                return ClineSearchInput.apply(tool, metadata, request.input(), Map.of("queryTerms",
+                    interpretedTerms.stream().limit(ClineSearchInput.maximumTerms(metadata)).toList()), query);
             }
         }
         return searchInput(tool, request.input(), query, scope, modelName,
@@ -2673,13 +2673,14 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         ).asMap();
     }
 
-    private InterpretationPlanRuntime.StepReview reviewClineAssetDiscovery(String query,
+    private InterpretationPlanRuntime.StepReview reviewClineAssetDiscovery(String query, Map<String, Object> attributes,
             InterpretationPlanRuntime.StepExecution execution, KernelDataScope scope,
             String modelName, BooleanSupplier cancelled) {
-        List<Map<String, Object>> candidates = findCandidateMaps(execution.output(), "assets", 0);
-        Map<String, Object> catalog = asMap(com.chatchat.common.mcp.runtime.McpAnalysisPayload.canonicalData(execution.output()));
+        Object output = execution.output() instanceof String ? asMap(execution.output()) : execution.output();
+        Map<String, Object> catalog = asMap(com.chatchat.common.mcp.runtime.McpAnalysisPayload.canonicalData(output));
         if (!catalog.containsKey("catalogMode")) catalog = asMap(catalog.get("data"));
         boolean catalogMode = "AUTHORIZED_CATALOG".equals(catalog.get("catalogMode"));
+        List<Map<String, Object>> candidates = findCandidateMaps(catalogMode ? catalog : output, "assets", 0);
         var audit = new LinkedHashMap<String, Object>();
         if (catalogMode) {
             String version = Objects.toString(catalog.get("catalogVersion"), "");
@@ -2689,6 +2690,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             audit.put("phase", "ASSET_DISCOVERY");
             audit.put("catalogVersion", version);
             audit.put("catalogComplete", complete);
+            if (catalog.get("assetType") instanceof String type) audit.put("catalogAssetType", type);
             audit.put("authorizedAssetCount", total);
             audit.put("deliveredAssetCount", 0);
             audit.put("catalogDeliveryComplete", false);
@@ -2706,13 +2708,15 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 var identity = asMap(candidate.get("analysisIdentity"));
                 String type = stringValue(firstObject(asset, "assetType", "type"));
                 String description = stringValue(firstObject(asset, "description", "summary"));
-                var card = Map.<String, Object>of("assetId", id,
+                var card = new LinkedHashMap<>(Map.<String, Object>of("assetId", id,
                     "name", Objects.toString(firstObject(asset, "name", "assetName"), ""),
                     "displayName", Objects.toString(asset.get("displayName"), ""),
                     "type", Objects.toString(type != null ? type : firstObject(candidate, "assetType", "type"), ""),
                     "environment", Objects.toString(asset.get("environment"), ""),
                     "description", Objects.toString(description != null ? description
-                        : firstObject(identity, "toolDescription", "description"), ""));
+                        : firstObject(identity, "toolDescription", "description"), "")));
+                if (catalogMode && asset.get("toolName") instanceof String name && !name.isBlank())
+                    card.put("logicalToolName", name);
                 if (descriptors.putIfAbsent(id, card) != null) {
                     if (catalogMode) {
                         audit.put("catalogComplete", false);
@@ -2726,13 +2730,19 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 return assetSelectionFailure(audit, "CATALOG_INCOMPLETE");
             }
             if (!descriptors.isEmpty()) {
-                var input = new LinkedHashMap<String, Object>(Map.of("question", query,
+                String question = firstNonBlank(stringValue(attributes.get("originalUserQuery")), query);
+                var input = new LinkedHashMap<String, Object>(Map.of("question", question,
                     "tool", execution.toolName(), "candidates", List.copyOf(descriptors.values())));
                 var resolved = asMap(execution.metadata().get("resolvedInput"));
                 var searchTerms = stringList(asMap(resolved.get("filters")).get("queryTerms"));
                 if (searchTerms.isEmpty()) searchTerms = stringList(resolved.get("queryTerms"));
+                if (searchTerms.isEmpty() && catalogMode)
+                    searchTerms = stringList(attributes.get("plannerEnhancementAssetSearchKeywords"));
                 if (!searchTerms.isEmpty()) input.put("assetSearchTerms", searchTerms);
-                if (catalogMode) input.put("catalogVersion", audit.get("catalogVersion"));
+                if (catalogMode) {
+                    input.put("catalogVersion", audit.get("catalogVersion"));
+                    if (audit.containsKey("catalogAssetType")) input.put("catalogAssetType", audit.get("catalogAssetType"));
+                }
                 var proposal = clineDiscovery.propose(proposalProgressScope(scope), modelName, execution.stepId(),
                     ClineDiscoveryPort.Stage.CONFIRM_ASSETS, input, cancelled);
                 if (catalogMode) {
@@ -2829,7 +2839,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         if (execution.success() && clineDiscovery != null && scope != null
                 && ("asset_discovery".equals(evidenceType)
                     || discoveryResultRole(execution.toolName(), output) == ToolWorkflowRole.ASSET_DISCOVERY)) {
-            return reviewClineAssetDiscovery(query, execution, scope, modelName, cancelled);
+            return reviewClineAssetDiscovery(query, attributes == null ? Map.of() : attributes,
+                execution, scope, modelName, cancelled);
         }
         if (execution.success() && "template_discovery".equals(evidenceType) && scope != null) {
             var candidates = findCandidateMaps(output, "templates", 0);

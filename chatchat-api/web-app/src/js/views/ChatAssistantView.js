@@ -63,8 +63,6 @@ const MESSAGE_FEEDBACK_PAYLOADS = {
 const AGENT_TASK_POLL_TIMEOUT_MS = 5000;
 const AGENT_TASK_EVENT_LIMIT = 80;
 const AGENT_TASK_POLLING_STOPPED_CODE = "AGENT_TASK_POLLING_STOPPED";
-const RESULT_PRESENTATION_BUFFER_MS = 900;
-const REDUCED_MOTION_BUFFER_MS = 250;
 const RESTORE_RUNNING_WINDOW_MS = 10 * 60 * 1000;
 const MAX_VISUALIZATION_BLOCKS = 6;
 const MAX_IMAGE_UPLOAD_SIZE = 10 * 1024 * 1024;
@@ -148,7 +146,8 @@ export function normalizeMessages(messages, status = "") {
       if (!message || !message.role) {
         return false;
       }
-      return !!message.content || !!message.streaming || (allowEmptyAssistant && message.role === "assistant");
+      return !!message.content || !!message.streaming
+        || (message.role === "assistant" && (allowEmptyAssistant || !!message.taskId));
     })
     .map((message) => {
       const waitingConfirmation = isWaitingConfirmationMessage(message, status);
@@ -372,6 +371,7 @@ function stripStaleRunningMessages(messages = []) {
   return messages
     .filter((message) => {
       const staleEmptyAssistant = message?.role === "assistant"
+        && !message.taskId
         && !String(message.content || "").trim()
         && (message.streaming || message.status === "running" || message.status === "streaming" || message.restored);
       return !staleEmptyAssistant;
@@ -385,7 +385,7 @@ function stripStaleRunningMessages(messages = []) {
           ...message,
           streaming: false,
           status: String(message.content || "").trim() ? "completed" : "empty",
-          steps: []
+          steps: message.taskId ? message.steps : []
         };
       }
       return message;
@@ -1648,6 +1648,18 @@ function taskExecutionSnapshot(task = {}) {
     .map(key=>[key,task[key]??null]));
 }
 
+function restorePublishedAnswer(message, event, snapshot) {
+  if (String(message.content || "").trim()) return;
+  const response = normalizeResponsePayload(parseJsonPayload(event?.payload));
+  const answer = [response.answer, message.uiResponse?.answer, snapshot.answerSummary]
+    .find(value => typeof value === "string" && value.trim());
+  if (typeof answer === "string" && answer.trim()) message.content = answer;
+  message.uiResponse ??= response.uiResponse;
+  if (response.sources.length) message.sources = response.sources;
+  if (response.evidencePremises.length) message.evidencePremises = response.evidencePremises;
+  if (response.visualizationSpec) message.visualizationSpec = response.visualizationSpec;
+}
+
 function applyTaskSnapshot(message, task, runContext) {
   const previous = message.executionSnapshot;
   if (task.attemptNumber && previous?.attemptNumber > task.attemptNumber) return;
@@ -2550,7 +2562,6 @@ export default {
         assistantMessage.evidencePremises = runContext.lastResponse.evidencePremises;
         assistantMessage.knowledgeContext = runContext.lastResponse.knowledgeContext;
         await refreshSteps();
-        await this.bufferResultPresentation(assistantMessage, runContext);
         assistantMessage.content = finalContent;
         assistantMessage.streaming = false;
         assistantMessage.status = resultStatus;
@@ -2576,7 +2587,6 @@ export default {
       assistantMessage.evidencePremises = runContext.lastResponse.evidencePremises;
       assistantMessage.knowledgeContext = runContext.lastResponse.knowledgeContext;
       await refreshSteps();
-      await this.bufferResultPresentation(assistantMessage, runContext);
       assistantMessage.content = finalContent;
       assistantMessage.streaming = false;
       assistantMessage.status = "completed";
@@ -2585,22 +2595,6 @@ export default {
         this.scrollMessages();
       }
       this.emitActiveConversationSnapshot(query, "completed", runContext);
-    },
-    async bufferResultPresentation(assistantMessage, runContext) {
-      if (!assistantMessage) {
-        return;
-      }
-      assistantMessage.content = "";
-      assistantMessage.streaming = true;
-      assistantMessage.status = "finalizing";
-      assistantMessage.finalizingStartedAt = Date.now();
-      if (this.isActiveRun(runContext)) {
-        this.messages = [...runContext.messages];
-        this.scrollMessages();
-      }
-      const reducedMotion = typeof window !== "undefined"
-        && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-      await sleep(reducedMotion ? REDUCED_MOTION_BUFFER_MS : RESULT_PRESENTATION_BUFFER_MS);
     },
     async waitForAgentTaskResult(taskId, tenantId = "", onProgress = null, shouldContinue = null) {
       if (!taskId) {
@@ -2778,6 +2772,9 @@ export default {
         const drained = latestSequence >= Number(snapshot?.lastEventSequence || 0);
         const terminalEvent = drained ? terminalEventForSnapshot(events, snapshot) : null;
         if (terminalEvent) {
+          if (runContext?.historyReplayOnly && isTerminalAgentTaskSnapshot(snapshot)) {
+            restorePublishedAnswer(assistantMessage, terminalEvent, snapshot);
+          }
           Object.assign(assistantMessage, finalizeExecutionUi(assistantMessage, terminalUiStatus(terminalEvent)));
           if (runContext) runContext.status = assistantMessage.status;
           if (this.isActiveRun(runContext)) {
@@ -3959,11 +3956,11 @@ export default {
       try {
         const snapshot = await fetchAgentTaskSnapshot(taskId, this.effectiveTenantId());
         if (isTerminalAgentTaskSnapshot(snapshot)) {
-          await this.refreshAgentTaskSteps(
+          const terminalEvent = await this.refreshAgentTaskSteps(
             taskId, this.effectiveTenantId(), runContext, assistantMessage, query);
           const terminalStatus = terminalUiStatus({ type: "STATUS", status: snapshot.status || snapshot.canonicalState });
           Object.assign(assistantMessage, finalizeExecutionUi(assistantMessage, terminalStatus));
-          assistantMessage.content = assistantMessage.content || snapshot.answerSummary || "";
+          restorePublishedAnswer(assistantMessage, terminalEvent, snapshot);
           runContext.status = terminalStatus;
           if (this.isActiveRun(runContext)) {
             this.loading = false;
@@ -4027,7 +4024,6 @@ export default {
       const normalizedResponse = normalizeResponsePayload(response);
       let finalStatus = "completed";
       let finalContent = "";
-      let bufferPresentation = false;
 
       if (eventType === "NEEDS_CONFIRMATION" || eventStatus === "WAIT_CONFIRMATION") {
         this.applyResponseMetadata(response, runContext);
@@ -4052,12 +4048,10 @@ export default {
           : "本次执行已完成，并获取到部分工具结果或中间产物，但没有生成最终回答。");
         assistantMessage.status = resultStatus;
         finalStatus = resultStatus;
-        bufferPresentation = true;
       } else {
         this.applyResponseMetadata(response, runContext);
         finalContent = normalizedResponse.answer || response.answer || response.message || "后端没有返回有效回答，请检查模型服务或 Agent 配置后重试。";
         assistantMessage.status = "completed";
-        bufferPresentation = true;
       }
 
       assistantMessage.timestamp = response.timestamp || event?.createTime || Date.now();
@@ -4068,10 +4062,6 @@ export default {
       assistantMessage.uiResponse = runContext.lastResponse.uiResponse;
       assistantMessage.evidencePremises = runContext.lastResponse.evidencePremises;
       assistantMessage.knowledgeContext = runContext.lastResponse.knowledgeContext;
-      if (bufferPresentation) {
-        await this.bufferResultPresentation(assistantMessage, runContext);
-        assistantMessage.status = finalStatus;
-      }
       assistantMessage.content = finalContent;
       assistantMessage.streaming = false;
       if (this.isActiveRun(runContext)) {

@@ -1252,6 +1252,30 @@ class InterpretationPlanRuntimeTest {
     }
 
     @Test
+    void reportsUnmatchedAuthorizedAssetsWithoutPublishingThemAsData() throws Exception {
+        var tool = ToolMetadata.builder().id("asset_lookup").title("资产查询").operationType("read_sql").build();
+        var registry = mock(ToolRegistry.class);
+        when(registry.getWorkflowRole(tool.getId())).thenReturn(ToolWorkflowRole.ASSET_DISCOVERY);
+        var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
+            new InterpretationPlanOptimizer(registry), null, null, scriptedController(List.of(List.of(1))));
+        var catalog = Map.of("stage", "asset", "assets", List.of(Map.of("assetId", "asset-1")));
+        var step = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", tool.getId(), false,
+            catalog, null, new ToolRuntimeExecution(ToolOutput.success(catalog), tool, null, "success", Map.of()),
+            null, 1L, Map.of("candidateSelectionErrorCode", "TARGET_NOT_FOUND", "authorizedAssetCount", 1));
+        var request = new InterpretationPlanRuntime.ExecutionRequest(simpleMcpPlan(tool.getId()), registry,
+            List.of(tool.getId()), "tenant", "request", "conversation", "user", Map.of());
+        var review = mock(com.chatchat.agents.runtime.stage.AgentStageReview.Session.class);
+        var publish = InterpretationPlanRuntime.class.getDeclaredMethod("publishQueryStageResult",
+            com.chatchat.agents.runtime.stage.AgentStageReview.Session.class,
+            InterpretationPlanRuntime.ExecutionRequest.class, InterpretationPlanRuntime.StepExecution.class);
+        publish.setAccessible(true);
+        publish.invoke(runtime, review, request, step);
+        verify(review).publish(com.chatchat.agents.runtime.stage.AgentStageReview.Stage.EXPLORE,
+            "acquired-1-false", "「资产查询」已查询 1 个授权资产，未匹配到本轮目标，未执行依赖该资产的取数。请核对资产名称及当前助手的授权范围。");
+        verify(review, never()).publishQueryResult(any(), any());
+    }
+
+    @Test
     void emptyToolResultDoesNotFailModelDataEdgeIntoFinalAnswer() {
         ToolRegistry toolRegistry = mock(ToolRegistry.class);
         when(toolRegistry.hasTool("metadata_search")).thenReturn(true);
@@ -2428,7 +2452,7 @@ class InterpretationPlanRuntimeTest {
     }
 
     @Test
-    void nativeReviewBindsTheExactAuthorizedAssetFromTheValidatedPlan() {
+    void nativeReviewDoesNotBindAnAssetFromTheValidatedPlanBeforeModelSelection() {
         String tool = "mcp_chatchat_mcp_server_database_capability_query";
         var registry = mock(ToolRegistry.class);
         when(registry.hasTool(tool)).thenReturn(true);
@@ -2455,9 +2479,9 @@ class InterpretationPlanRuntimeTest {
         var result = runtime.execute(new InterpretationPlanRuntime.ExecutionRequest(plan, registry, List.of(tool),
             "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Read \"db alpha\" in DEV")));
 
-        assertThat(result.success()).as("%s %s", result.errorMessage(), result.steps().get(0).metadata()).isTrue();
-        assertThat(result.steps().get(0).metadata()).containsEntry("runtimeSelectedAssetIds", List.of("test-id"))
-            .containsEntry("toolResultReviewSkipped", true);
+        assertThat(result.success()).isFalse();
+        assertThat(result.steps().get(0).metadata()).containsEntry("toolResultReviewUnavailable", true)
+            .containsEntry("runtimeSelectedAssetIds", List.of());
     }
 
     @Test

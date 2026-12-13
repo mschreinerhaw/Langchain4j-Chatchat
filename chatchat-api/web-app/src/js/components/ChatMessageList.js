@@ -265,8 +265,8 @@ export default {
           .map(receipt => receipt.step);
         const rows = userEventTimeline(events, {includePhaseEvents: true});
         const progress = this.businessProgress(message);
-        const terminal = message.executionTerminal || progress.terminal;
-        const running = !terminal && this.isExecutionRunning(message);
+        const running = this.isExecutionRunning(message);
+        const terminal = message.executionTerminal || (!running && progress.terminal);
         const liveActivity = running ? openCodeActivity(events) : [];
         const liveOutput = running ? latestOpenCodeAnalysisOutput(events) : '';
         if (!rows.length && !liveActivity.length && !liveOutput) continue;
@@ -442,9 +442,16 @@ export default {
       void this.refreshLiveResults();
     },
     liveResultItems(message) {
-      if (this.hasDeliveryContent(message) || message.cancelled || this.archivedResultItems(message).length
+      const running = this.isExecutionRunning(message);
+      if ((!running && this.hasDeliveryContent(message))
+          || this.messageUiArtifact(message) || this.messageVisualReport(message)
+          || message.cancelled || this.archivedResultItems(message).length
           || ['cancelled', 'canceled', 'stopped'].includes(String(message.status || '').toLowerCase())) return null;
       const result = this.liveResults.get(message.id);
+      if (running) {
+        const target = this.liveResultsTarget(message);
+        if (!target || result?.taskId !== target.taskId || result.runId !== target.runId) return null;
+      }
       return result?.stdout?.length || result?.files?.length ? result : null;
     },
     archivedResultItems(message) {
@@ -734,15 +741,17 @@ export default {
       const running = this.isExecutionRunning(message);
       const waitingForNextStage = running && stages.size === 1 && !this.messageHasRenderableContent(message);
       const ordered = [...stages.values()].sort((left, right) => left.order - right.order);
+      const activeStage = ordered.findLast(stage => stage.current) || ordered.at(-1);
       const finishedAt = new Date(message.executionSnapshot?.finishedAt || message.finishedAt || 0).getTime();
       return ordered.map((stage, index) => {
-        const activityRunning = running && stage.current && !stage.state && !stage.interactionOpen;
+        const activityRunning = running && stage === activeStage && !stage.interactionOpen
+          && (!stage.state || stage.state === 'APPROVED');
         const understandingThinking = waitingForNextStage && stage.stage === 'UNDERSTAND'
           && !stage.interactionOpen && (!stage.state || stage.state === 'APPROVED');
         const startedAt = stage.startedAt || new Date(stage.occurredAt || 0).getTime();
         const next = ordered[index + 1];
         const nextStartedAt = next?.startedAt || new Date(next?.occurredAt || 0).getTime();
-        const stoppedAt = stage.reviewAt || stage.interactionOpenedAt || nextStartedAt
+        const stoppedAt = (stage.stage !== 'EXPLORE' && stage.reviewAt) || stage.interactionOpenedAt || nextStartedAt
           || (!running && finishedAt) || stage.lastActivityAt;
         const end = activityRunning ? this.runtimeClock : stoppedAt;
         return {...stage, activityRunning, understandingThinking,
@@ -804,7 +813,7 @@ export default {
     },
     analysisPreview(message) {
       if (message.role !== 'assistant' || message.executionTerminal || this.hasDeliveryContent(message)
-          || this.businessProgress(message).terminal) return '';
+          || !this.isExecutionRunning(message)) return '';
       return this.stageReplayTargets.get(message.id)?.cards.find(stage => stage.answerPreview)?.answerPreview
         || this.stageActivityTargets.get(message.id)?.liveOutput || '';
     },

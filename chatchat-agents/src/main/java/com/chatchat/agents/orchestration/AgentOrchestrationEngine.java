@@ -2810,6 +2810,11 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         Object output = execution.output() instanceof String ? asMap(execution.output()) : execution.output();
         var canonical = com.chatchat.common.mcp.runtime.McpAnalysisPayload.canonicalData(output);
         var evidenceType = execution.metadata().get("localFactCheckEvidenceType");
+        if (execution.success() && clineDiscovery != null && scope != null
+                && ("asset_discovery".equals(evidenceType)
+                    || discoveryResultRole(execution.toolName(), output) == ToolWorkflowRole.ASSET_DISCOVERY)) {
+            return reviewClineAssetDiscovery(query, execution, scope, modelName, cancelled);
+        }
         if (execution.success() && "template_discovery".equals(evidenceType) && scope != null) {
             var candidates = findCandidateMaps(output, "templates", 0);
             if (!candidates.isEmpty()) {
@@ -2839,20 +2844,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 return attachPublishedSupplyScope(execution.toolName(), catalog, candidates, review);
             }
         }
-        var fallback = InterpretationPlanRuntime.requireClineToolResultSelection(request);
-        if (!fallback.satisfied() && execution.success() && "asset_discovery".equals(evidenceType)) {
-            var input = asMap(execution.metadata().get("resolvedInput"));
-            var filters = asMap(input.get("filters"));
-            if (firstObject(filters, "assetId", "asset_id", "assetIds", "asset_ids",
-                    "assetName", "asset_name", "name") == null) {
-                var resolved = com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer.review(query, canonical);
-                if (resolved.isPresent()) return resolved.get();
-                if (clineDiscovery != null && scope != null && !findCandidateMaps(canonical, "assets", 0).isEmpty()) {
-                    return reviewClineAssetDiscovery(query, execution, scope, modelName, cancelled);
-                }
-            }
-        }
-        return fallback;
+        return InterpretationPlanRuntime.requireClineToolResultSelection(request);
     }
 
     private Map<String, Object> discoveryCatalogContext(InterpretationPlanRuntime.StepReviewRequest request,

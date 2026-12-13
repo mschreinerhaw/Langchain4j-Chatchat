@@ -75,6 +75,9 @@ it('displays stdout before report files, updates the same file, and removes prev
     expect(preview.getAttribute('srcdoc')).not.toMatch(/<script|outside\.invalid/);
     message.content='Final answer';
     await nextTick();
+    expect(host.querySelector('.chat-live-results iframe')).not.toBeNull();
+    Object.assign(message, {streaming:false, status:'completed'});
+    await nextTick();
     expect(host.querySelector('.chat-live-results')).toBeNull();
     expect(host.textContent).toContain('Final answer');
   } finally {
@@ -409,7 +412,9 @@ it('updates the folded stage timer once per second and freezes it at review or t
 
     await append('STAGE_REVIEW', {stage: 'PLAN', state: 'APPROVED'});
     await node('DATA_ACQUISITION', 'RUNNING');
+    await append('STAGE_REVIEW', {stage: 'EXPLORE', state: 'APPROVED'});
     const exploration = host.querySelectorAll('.chat-stage-result')[1];
+    expect(exploration.querySelector('summary .workbench-spinner')).not.toBeNull();
     const explorationTimer = exploration.querySelector('summary [role="timer"]');
     expect(explorationTimer.textContent).toBe('0 秒');
     await vi.advanceTimersByTimeAsync(62_000);

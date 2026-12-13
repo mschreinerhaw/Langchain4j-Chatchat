@@ -2395,6 +2395,13 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         boolean committed = step.success() && (nodeAttemptStore == null
             || Boolean.TRUE.equals(step.metadata().get("committedEvidence")));
         if (!committed) {
+            if (isAssetDiscoveryExecution(step) && "TARGET_NOT_FOUND".equals(step.metadata().get("candidateSelectionErrorCode"))) {
+                Integer count = integerValue(step.metadata().get("authorizedAssetCount"));
+                String catalog = count != null && count >= 0 ? "已查询 " + count + " 个授权资产" : "已查询授权资产";
+                review.publish(AgentStageReview.Stage.EXPLORE, section + "-false", "「" + title + "」"
+                    + catalog + "，未匹配到本轮目标，未执行依赖该资产的取数。请核对资产名称及当前助手的授权范围。");
+                return;
+            }
             review.publish(AgentStageReview.Stage.EXPLORE, section + "-false", "「" + title + "」未返回可用结果。");
             return;
         }
@@ -3061,14 +3068,6 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
     }
 
     public static StepReview requireClineToolResultSelection(StepReviewRequest request) {
-        var execution = request.execution();
-        if (execution.success()) {
-            Object output = com.chatchat.common.mcp.runtime.McpAnalysisPayload.canonicalData(
-                TOOL_PAYLOAD_NAVIGATOR.normalize(execution.output()));
-            var binding = com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer
-                .reviewPlanBinding(execution.metadata().get("resolvedInput"), output);
-            if (binding.isPresent()) return binding.get();
-        }
         return StepReview.rejected("CLINE_TOOL_RESULT_REVIEW_UNAVAILABLE",
             Map.of("toolResultReviewUnavailable", true, "completionRequiresCline", true));
     }

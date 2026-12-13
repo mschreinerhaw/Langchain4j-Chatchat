@@ -81,6 +81,10 @@ final class AnalysisAnswerFallback {
         information if required. Use Markdown text only. Do not claim to have run tools or generated a report.
         """;
 
+    private static final Map<String, String> SELECTION_GUIDANCE = Map.of(
+        "TARGET_NOT_FOUND", "本轮查询了当前助手的授权资产目录，但未匹配到目标，因此未执行该目标的业务查询。请核对资产名称或实例标识，或选用已获授权且绑定该资产的助手。",
+        "AMBIGUOUS_TARGET", "当前助手的授权目录中有多个可能匹配的资产，本轮未执行取数。请补充完整实例名称或资产标识。",
+        "NO_MATCHING_AUTHORIZED_TEMPLATE", "本轮未找到适用于该需求的授权查询模板。请选用绑定了适用模板的已授权助手，或联系管理员核对模板绑定。");
     private final DirectModelGateway gateway;
     private final ModelResourceRegistry models;
     private final Semaphore capacity = new Semaphore(4);
@@ -108,11 +112,14 @@ final class AnalysisAnswerFallback {
         String code = failure == null
             ? resultCode(original, outcome, agent) : exceptionCode(request, failure);
         if (code == null) return unchanged(original, failure);
+        var available = availableContext(agent);
+        boolean explainSelection = available.containsKey("selectionFailureCodes")
+            && !available.containsKey("verifiedSnapshotRows");
         // Step-by-step mode may recover after a terminal failure, never during a pending review.
         if (request.getCollaborationMode() == CollaborationMode.STEP_BY_STEP
             && (failure != null || outcome == null
                 || (!Boolean.TRUE.equals(agent.get("planningAdmissionFailed"))
-                    && AnalysisProtocolException.recognize(code) == null))) {
+                    && AnalysisProtocolException.recognize(code) == null && !explainSelection))) {
             return unchanged(original, failure);
         }
 
@@ -137,8 +144,15 @@ final class AnalysisAnswerFallback {
             receipt.put("state", "RECOVERED");
             receipt.put("contextSource", "PUBLISHED_NATIVE_ANSWER");
         } else {
-            var available = availableContext(agent);
-            answer = answer(request, context, question, available, receipt);
+            receipt.put("contextSource", available.isEmpty() ? "QUESTION_AND_FILTERED_HISTORY" : "VERIFIED_SUPPLY_SUMMARY");
+            if (!available.isEmpty()) receipt.put("reusedContext", available.keySet().stream().sorted().toList());
+            if (explainSelection) {
+                receipt.put("state", "DETERMINISTIC_SUMMARY");
+                receipt.put("selectionFailureCodes", available.get("selectionFailureCodes"));
+                answer = deterministicSummary(available);
+            } else {
+                answer = answer(request, context, question, available, receipt);
+            }
             if (answer == null && !available.isEmpty()) {
                 receipt.put("modelState", receipt.get("state"));
                 receipt.put("state", "DETERMINISTIC_SUMMARY");
@@ -165,8 +179,6 @@ final class AnalysisAnswerFallback {
 
     private String answer(InteractionRequest request, InteractionContext context, String question,
                           Map<String, Object> available, Map<String, Object> receipt) {
-        receipt.put("contextSource", available.isEmpty() ? "QUESTION_AND_FILTERED_HISTORY" : "VERIFIED_SUPPLY_SUMMARY");
-        if (!available.isEmpty()) receipt.put("reusedContext", available.keySet().stream().sorted().toList());
         if (!capacity.tryAcquire()) {
             receipt.put("state", "CAPACITY_EXHAUSTED");
             return null;
@@ -239,6 +251,9 @@ final class AnalysisAnswerFallback {
         if (available.get("missingParameters") instanceof List<?> missing) {
             text.append("\n请补充以下取数参数后继续分析 ").append(missing).append("。\n");
         }
+        if (available.get("selectionFailureCodes") instanceof List<?> failures) {
+            failures.forEach(code -> text.append("\n").append(SELECTION_GUIDANCE.get(code)).append("\n"));
+        }
         return text.toString();
     }
 
@@ -254,6 +269,11 @@ final class AnalysisAnswerFallback {
             facts.put("acquisitionComplete", Boolean.TRUE.equals(supply.get("deliveryComplete")));
         }
         if (supply.get("failures") instanceof List<?> failures) {
+            var selection = failures.stream().filter(Map.class::isInstance).map(Map.class::cast)
+                .filter(failure -> Boolean.TRUE.equals(failure.get("mcpDiscoverySucceeded")))
+                .map(failure -> failure.get("code")).filter(String.class::isInstance).map(String.class::cast)
+                .filter(SELECTION_GUIDANCE::containsKey).distinct().sorted().toList();
+            if (!selection.isEmpty()) facts.put("selectionFailureCodes", selection);
             var missing = failures.stream().filter(Map.class::isInstance).map(Map.class::cast)
                 .map(failure -> failure.get("missingParameters")).filter(List.class::isInstance)
                 .flatMap(value -> ((List<?>) value).stream())

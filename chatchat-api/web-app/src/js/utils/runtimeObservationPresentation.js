@@ -166,14 +166,15 @@ function systemProgress(metadata) {
   if (kind==='CODING_INPUT_PREPARING') return { phase:2, title:'正在准备分析快照', status:'active' };
   if (kind==='CODING_TASK_SUBMITTED') return { phase:3, title:'分析任务已提交', status:'active' };
   if (kind!=='CODING_TRACE') return null;
+  const exploring = metadata.nodeType === 'DATA_EXPLORATION';
   if (worker.normalizedType==='NODE_STRUCTURE_CHECK') {
     const state=upper(worker.validationState || worker.status);
-    if (state==='FAILED' && !worker.terminal) return { phase:3, title:'正在修复成果结构', status:'retrying' };
-    if (state==='FAILED' || state==='PLATFORM_ERROR') return { phase:3, title:'成果结构校验失败', status:'error' };
-    if (state==='PASSED') return { phase:4, title:'成果结构校验通过，等待归档', status:'active' };
+    if (state==='FAILED' && !worker.terminal) return { phase:exploring ? 2 : 3, title:'正在修复成果结构', status:'retrying' };
+    if (state==='FAILED' || state==='PLATFORM_ERROR') return { phase:exploring ? 2 : 3, title:'成果结构校验失败', status:'error' };
+    if (state==='PASSED') return { phase:exploring ? 2 : 4, title:exploring ? '取数提案已通过结构校验' : '成果结构校验通过，等待归档', status:'active' };
   }
-  if (worker.normalizedType==='ARTIFACT_SEALED') return { phase:4, title:'成果已封存，等待上传', status:'active' };
-  if (worker.normalizedType==='ARTIFACT_UPLOADED') return { phase:4, title:'成果已上传，等待运行时验收', status:'active' };
+  if (worker.normalizedType==='ARTIFACT_SEALED') return { phase:exploring ? 2 : 4, title:exploring ? '取数提案已封存' : '成果已封存，等待上传', status:'active' };
+  if (worker.normalizedType==='ARTIFACT_UPLOADED') return { phase:exploring ? 2 : 4, title:exploring ? '取数提案待校验' : '成果已上传，等待运行时验收', status:'active' };
   return null;
 }
 function businessState(state) {

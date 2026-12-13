@@ -20,7 +20,8 @@ public enum DataSupplyStatus {
     private static final Set<String> SELECTION_ERRORS = Set.of(
         "NO_MATCH", "NO_CANDIDATES", "NEEDS_INPUT", "MODEL_UNAVAILABLE", "INVALID_MODEL_RESPONSE",
         "INVALID_TEMPLATE_ID", "INVALID_ASSET_BINDING", "MODEL_SELECTION_INCOMPLETE",
-        "TEMPLATE_SELECTION_REQUIRED", "TEMPLATE_BATCH_LIMIT_EXCEEDED", "INCOMPLETE_TEMPLATE_PUBLICATION");
+        "TEMPLATE_SELECTION_REQUIRED", "TEMPLATE_BATCH_LIMIT_EXCEEDED", "INCOMPLETE_TEMPLATE_PUBLICATION",
+        "TARGET_NOT_FOUND", "AMBIGUOUS_TARGET", "NO_MATCHING_AUTHORIZED_TEMPLATE");
 
     public static boolean terminalAcquisitionFailure(Map<?, ?> metadata) {
         return Boolean.TRUE.equals(metadata.get("limitedReportAfterUnavailableSupply"))

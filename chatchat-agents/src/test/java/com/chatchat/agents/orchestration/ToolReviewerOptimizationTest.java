@@ -42,7 +42,7 @@ class ToolReviewerOptimizationTest {
         assertThat(review.metadata()).containsEntry("completionRequiresCline",true).doesNotContainKey("selectedTemplateIds");
         verifyNoInteractions(model);
     }
-    @Test void stagedBridgeResolvesAnExplicitCanonicalUserReferenceWithoutModelReview() {
+    @Test void stagedBridgeRequiresNativeSelectionEvenForAnExactUserReference() {
         ChatModel model=mock(ChatModel.class);ToolRegistry registry=mock(ToolRegistry.class);
         when(registry.getToolMetadata(TOOL)).thenReturn(ToolMetadata.builder().metadata(Map.of(ToolWorkflowContract.METADATA_KEY,
             ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY,"fixture","asset_query_result.v1"))).build());
@@ -53,11 +53,12 @@ class ToolReviewerOptimizationTest {
             Map.of("localFactCheckEvidenceType","asset_discovery"));
         var review=engine.reviewNativeDiscovery("分析 node-alpha 集群 的状态",Map.of(),null,null,()->false,
             new InterpretationPlanRuntime.StepReviewRequest(null,null,execution,Map.of(),1,1));
-        assertThat(review.metadata()).containsEntry("toolResultReviewMode",com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer.MODE);
-        assertThat(new com.chatchat.agents.runtime.plan.selection.EvidenceBasedAssetCandidateEvaluator().evaluate(output,review.metadata()).selectedIds())
-            .containsExactly("canonical-target");verifyNoInteractions(model);
+        assertThat(review.satisfied()).isFalse();
+        assertThat(review.metadata()).containsEntry("toolResultReviewUnavailable", true)
+            .doesNotContainKey("selectedAssetIds");
+        verifyNoInteractions(model);
     }
-    @Test void explicitCanonicalAssetSelectionAvoidsModelReviewButSoleUnselectedAssetDoesNot() {
+    @Test void neitherExplicitPlanFiltersNorASoleCandidateCanReplaceNativeSelection() {
         ChatModel model=mock(ChatModel.class);ToolRegistry registry=mock(ToolRegistry.class);
         when(registry.getToolMetadata(TOOL)).thenReturn(ToolMetadata.builder().metadata(Map.of(ToolWorkflowContract.METADATA_KEY,
             ToolWorkflowContract.declaration(ToolWorkflowRole.ASSET_DISCOVERY,"fixture","asset_query_result.v1"))).build());
@@ -68,9 +69,9 @@ class ToolReviewerOptimizationTest {
             Map.of("resolvedInput",Map.of("filters",Map.of("assetName","node-alpha"))));
         var review=engine.reviewNativeDiscovery("inspect the configured target",Map.of(),null,null,()->false,
             new InterpretationPlanRuntime.StepReviewRequest(null,null,execution,Map.of(),1,1));
-        assertThat(review.metadata()).containsEntry("toolResultReviewMode",com.chatchat.agents.runtime.plan.review.CanonicalAssetReferenceReviewer.MODE);
-        var projected=new com.chatchat.agents.runtime.plan.selection.EvidenceBasedAssetCandidateEvaluator().evaluate(output,review.metadata());
-        assertThat(projected.selectedIds()).containsExactly("canonical-target");verifyNoInteractions(model);
+        assertThat(review.satisfied()).isFalse();
+        assertThat(review.metadata()).containsEntry("toolResultReviewUnavailable", true)
+            .doesNotContainKey("selectedAssetIds");
         var ambiguous=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool",TOOL,true,
             Map.of("assets",List.of(Map.of("assetId","canonical-target"))),null,null,null,1L);
         var needsReview=engine.reviewNativeDiscovery("inspect another target",Map.of(),null,null,()->false,

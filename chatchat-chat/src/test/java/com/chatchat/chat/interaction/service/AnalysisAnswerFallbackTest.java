@@ -86,6 +86,22 @@ class AnalysisAnswerFallbackTest {
     }
 
     @Test
+    void recoversTheVerifiedAssetMismatchWithoutReplayingQueriesOrRequestingAModel() {
+        var evidence = Map.of("schemaVersion", "runtime_os.data_supply.v1", "status", "EXECUTION_FAILED",
+            "businessDataAvailable", false, "rowCount", 0, "failures", List.of(
+                Map.of("code", "TARGET_NOT_FOUND", "mcpDiscoverySucceeded", true)));
+        var result = service.recover(request, context, request.getQuery(),
+            failed("NO_EVIDENCE", Map.of("dataSupply", evidence)), null);
+
+        assertThat(result.getAnswer()).contains("未匹配到目标", "未执行该目标的业务查询", "已获授权且绑定该资产的助手")
+            .doesNotContain("0 行", "TARGET_NOT_FOUND");
+        assertThat(result.getMetadata().get(AnalysisAnswerFallback.RECEIPT).toString())
+            .contains("originalStatus=FAILED", "triggerCode=NO_EVIDENCE", "state=DETERMINISTIC_SUMMARY",
+                "selectionFailureCodes=[TARGET_NOT_FOUND]", "userAnswerStatus=DELIVERED", "requestCount=0");
+        verifyNoInteractions(gateway, models);
+    }
+
+    @Test
     void aPersistedLegacyProtocolFailureUsesTheSameRecoveryPathAfterWorkflowProjection() {
         when(models.defaultChatModel()).thenReturn("default-model");
         when(gateway.submitFallback(any(), any(), any(), anyInt())).thenReturn(new DirectModelGateway.Reply(null,

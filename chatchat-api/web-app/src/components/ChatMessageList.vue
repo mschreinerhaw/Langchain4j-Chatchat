@@ -57,12 +57,18 @@
             <header class="chat-stage-event">
               <h4>{{ stage.title }}</h4>
               <time v-if="stage.occurredAt">{{ formatTime(stage.occurredAt) }}</time>
-              <span v-if="stage.elapsed && !stage.latestActivity" class="chat-stage-elapsed" role="timer"
+              <span v-if="stage.elapsed && !stage.latestActivity && !(stage.activityRunning && stage.stage === 'EXPLORE')" class="chat-stage-elapsed" role="timer"
                 aria-label="步骤耗时">{{ stage.elapsed }}</span>
             </header>
             <div v-if="stage.understandingThinking" class="chat-stage-thinking" role="status">
               <span class="workbench-spinner" aria-hidden="true"></span>
               模型正在思考…
+            </div>
+            <div v-else-if="stage.stage === 'EXPLORE' && stage.activityRunning && !stage.latestActivity"
+              class="chat-stage-thinking" role="status">
+              <span class="workbench-spinner" aria-hidden="true"></span>
+              正在获取授权数据…
+              <span v-if="stage.elapsed" class="chat-stage-elapsed" role="timer" aria-label="步骤耗时">{{ stage.elapsed }}</span>
             </div>
             <details v-if="stage.latestActivity" class="chat-stage-activity-details">
               <summary :aria-label="`${stage.title}执行动态：${stage.latestActivity.title}`">
@@ -81,7 +87,7 @@
                     :class="activity.state" :role="activity.critical ? 'alert' : undefined">
                     <span class="chat-stage-activity-icon" role="img" :aria-label="activity.statusLabel">
                       <Check v-if="activity.state === 'done'" :size="14" :stroke-width="2.5" class="chat-stage-activity-check" aria-hidden="true" />
-                      <span v-else-if="stage.activityRunning && !stage.state && ['active', 'waiting', 'retrying'].includes(activity.state)"
+                      <span v-else-if="stage.activityRunning && ['active', 'waiting', 'retrying'].includes(activity.state)"
                         class="workbench-spinner" aria-hidden="true"></span>
                       <span v-else class="chat-stage-activity-dot" aria-hidden="true"></span>
                     </span>

@@ -58,10 +58,13 @@ class DataSupplyStatusTest {
             .contains("mcpDiscoverySucceeded=true","stage=SELECTION");
     }
     @Test void selectionFailureIsNotAnMcpExecutionFailureOrRetryPermission() {
-        var status=DataSupplyStatus.describe(failed("MODEL_UNAVAILABLE"),List.of(),List.of());
-        assertThat(status).containsEntry("status","SELECTION_FAILED")
-            .containsEntry("automaticRetryAuthorized",false).containsEntry("businessDataAvailable",false);
-        assertThat(status.get("failures").toString()).contains("mcpDiscoverySucceeded=true","stage=SELECTION");
+        for (String code : List.of("MODEL_UNAVAILABLE", "TARGET_NOT_FOUND", "AMBIGUOUS_TARGET",
+                "NO_MATCHING_AUTHORIZED_TEMPLATE")) {
+            var status = DataSupplyStatus.describe(failed(code), List.of(), List.of());
+            assertThat(status).containsEntry("status", "SELECTION_FAILED")
+                .containsEntry("automaticRetryAuthorized", false).containsEntry("businessDataAvailable", false);
+            assertThat(status.get("failures").toString()).contains("mcpDiscoverySucceeded=true", "stage=SELECTION");
+        }
     }
 
     @Test void bindingTimeoutRetainsItsCauseAndDoesNotAssertEmptyBusinessData() {

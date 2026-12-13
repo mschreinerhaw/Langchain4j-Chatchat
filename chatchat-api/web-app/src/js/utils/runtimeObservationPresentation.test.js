@@ -42,6 +42,8 @@ it('shows system workflow and report progress from the compacted task stream bef
   const analysis = event(2,{eventKind:'CODING_TASK_SUBMITTED',nodeType:'DATA_ANALYSIS',eventState:'RUNNING'});
   const repair = event(3,{eventKind:'CODING_TRACE',workerActivity:{normalizedType:'NODE_STRUCTURE_CHECK',validationState:'FAILED'}});
   const upload = event(4,{eventKind:'CODING_TRACE',workerActivity:{normalizedType:'ARTIFACT_UPLOADED'}});
+  const explorationProposal = event(5,{eventKind:'CODING_TRACE',nodeType:'DATA_EXPLORATION',
+    workerActivity:{normalizedType:'ARTIFACT_UPLOADED'}});
   const snapshot = {canonicalState:'EXECUTING'};
   const read = event(3,{eventKind:'CODING_TRACE',nodeType:'DATA_ANALYSIS',
     workerActivity:{normalizedType:'TOOL_STARTED',tool:'read_files',toolCallId:'read-analysis'}});
@@ -52,6 +54,9 @@ it('shows system workflow and report progress from the compacted task stream bef
   const progress = businessTaskProgress([acquisition,analysis,repair,upload],snapshot);
   expect(progress.steps[4]).toMatchObject({status:'active',detail:'成果已上传，等待运行时验收'});
   expect(progress.terminal).toBe(false);
+  expect(businessEventPresentation(explorationProposal)).toMatchObject({
+    index:2, detail:'取数提案待校验', terminal:false,
+  });
 });
 
 it('shows knowledge query analysis during data exploration', () => {

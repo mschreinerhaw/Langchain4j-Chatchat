@@ -10,7 +10,8 @@ const { copyright, homepage } = require('./package.json');
 
 const ORIGIN = `guodu://${DESKTOP_HOST}`;
 const LOGIN = ORIGIN + '/login/index.html';
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.ico': 'image/x-icon', '.wasm': 'application/wasm' };
 protocol.registerSchemesAsPrivileged([{ scheme: 'guodu', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);

@@ -79,7 +79,8 @@ async function connectService() {
     if (input !== server.value.trim()) return;
     if (connection.certificateRequired) {
       certificateSettings.hidden = false;
-      connectionMessage('error', '无法验证服务证书，请通过「企业自签证书」核验，或联系管理员。');
+      certificateSettings.open = true;
+      connectionMessage('error', '无法验证服务证书，请导入管理员提供的 CA 证书，或使用管理员提供的指纹。');
       return;
     }
     certificateSettings.open = false;
@@ -108,6 +109,13 @@ async function connectService() {
   });
 }
 connectButton.onclick = () => { void connectService(); };
+field('import-ca').onclick = event => run(event.currentTarget, async () => {
+  const address = server.value.trim();
+  if (!server.reportValidity()) return;
+  if (!await desktop.importCa(address) || address !== server.value.trim()) return;
+  field('fingerprint').value = '';
+  await connectService();
+});
 field('refresh').onclick = event => run(event.currentTarget, async () => {
   message();
   if (!verifiedOrigin || server.value.trim() !== verifiedOrigin) await connectService();

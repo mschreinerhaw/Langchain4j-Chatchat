@@ -30,6 +30,7 @@
           <p id="connection-status" class="connection-status" role="status" data-state="idle">未连接</p>
           <details id="certificate-settings" hidden>
             <summary>企业自签证书</summary>
+            <button type="button" id="import-ca" class="secondary">导入管理员提供的 CA 证书</button>
             <label for="fingerprint">CA SHA-256 指纹</label>
             <input id="fingerprint" autocomplete="off" spellcheck="false" maxlength="100" placeholder="请输入管理员提供的证书指纹">
           </details>

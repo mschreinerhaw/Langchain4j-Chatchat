@@ -4,22 +4,38 @@ const { isIP } = require('node:net');
 const { Agent, fetch: request } = require('undici');
 const { serverOrigin } = require('./transport.cjs');
 
-// Public root fingerprints delivered with the Windows release, scoped to HTTPS origins.
-const managedPins = new Map([
-  ['https://192.168.195.221:18100', '9EF9F5C6932BE8AFA07D8C85669127CAA6192368EEE58A411EA2457789FD1B7D']
-]);
 const fingerprint = text => String(text ?? '').trim().replaceAll(':', '').toUpperCase();
 const CA_DOWNLOAD_PATH = '/api/v1/enterprise/auth/desktop/ca.pem';
 const MAX_CA_BYTES = 16 * 1024;
 
-function verifiedRoot(pem, pin) {
-  const certificate = new X509Certificate(pem);
-  if (certificate.ca && fingerprint(certificate.fingerprint256) === pin
-      && certificate.checkIssued(certificate) && certificate.verify(certificate.publicKey)) {
-    return certificate.toString();
+function verifiedRoot(bytes, pin) {
+  const input = Buffer.from(bytes);
+  const text = input.toString('utf8').trim();
+  let certificate;
+  try {
+    if (!input.length || input.length > MAX_CA_BYTES) throw new Error();
+    if (text.startsWith('-----')) {
+      if (!/^-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----$/.test(text)) {
+        throw new Error();
+      }
+      certificate = new X509Certificate(text);
+    } else {
+      certificate = new X509Certificate(input);
+      if (!certificate.raw.equals(input)) throw new Error();
+    }
+    const now = Date.now();
+    if (!certificate.ca || !certificate.checkIssued(certificate) || !certificate.verify(certificate.publicKey)
+        || !(Date.parse(certificate.validFrom) <= now && now <= Date.parse(certificate.validTo))) {
+      throw new Error();
+    }
+  } catch {
+    throw Object.assign(new Error('请选择管理员提供的单张有效企业根 CA 公开证书。'),
+      { code: 'DESKTOP_INVALID_CA' });
   }
-  throw Object.assign(new Error('服务证书与受信任的企业 CA 指纹不符，请联系管理员。'),
-    { code: 'DESKTOP_CA_MISMATCH' });
+  if (pin && fingerprint(certificate.fingerprint256) !== pin) {
+    throw Object.assign(new Error('下载的证书与管理员提供的 CA 指纹不符。'), { code: 'DESKTOP_CA_MISMATCH' });
+  }
+  return certificate.toString();
 }
 
 async function downloadCa(address, expected) {
@@ -62,9 +78,8 @@ async function readCa(origin, expected, dial = connect) {
       try {
         for (let peer = socket.getPeerCertificate(true), depth = 0; peer?.raw && depth < 10; depth++) {
           const certificate = new X509Certificate(peer.raw);
-          if (certificate.ca && fingerprint(certificate.fingerprint256) === pin
-              && certificate.checkIssued(certificate) && certificate.verify(certificate.publicKey)) {
-            resolve(certificate.toString());
+          if (fingerprint(certificate.fingerprint256) === pin) {
+            resolve(verifiedRoot(peer.raw, pin));
             return;
           }
           peer = peer.issuerCertificate === peer ? null : peer.issuerCertificate;
@@ -77,12 +92,11 @@ async function readCa(origin, expected, dial = connect) {
   });
 }
 
-function createServerTrust(storage, { pins = managedPins, read = downloadCa, fetch = request } = {}) {
+function createServerTrust(storage, { read = downloadCa, fetch = request } = {}) {
   const agents = new Map();
   const pending = new Map();
 
-  function prepare(origin, pin) {
-    const lookup = read(origin, pin);
+  function stage(origin, lookup) {
     pending.set(origin, lookup);
     return lookup.catch(error => {
       if (pending.get(origin) === lookup) pending.delete(origin);
@@ -91,10 +105,14 @@ function createServerTrust(storage, { pins = managedPins, read = downloadCa, fet
   }
 
   return {
-    isManaged: origin => pins.has(origin),
     async enroll(origin, pin) {
-      if (pins.has(origin)) throw new Error('此服务的企业证书由安装包管理，请联系管理员。');
-      await prepare(origin, pin);
+      const address = serverOrigin(origin);
+      await stage(address, read(address, pin));
+    },
+    importCa(origin, bytes) {
+      const address = serverOrigin(origin);
+      const certificate = verifiedRoot(bytes);
+      pending.set(address, Promise.resolve(certificate));
     },
     pendingCa: origin => pending.get(origin),
     async saveAfterLogin(origin, lookup) {
@@ -111,10 +129,7 @@ function createServerTrust(storage, { pins = managedPins, read = downloadCa, fet
     },
     async fetch(url, options) {
       const origin = new URL(url).origin;
-      const pin = pins.get(origin);
-      let cached = storage.getCa(origin);
-      if (pin && cached && fingerprint(new X509Certificate(cached).fingerprint256) !== pin) cached = undefined;
-      const ca = await (pending.get(origin) ?? cached ?? (pin && prepare(origin, pin)));
+      const ca = await (pending.get(origin) ?? storage.getCa(origin));
       if (!ca) return fetch(url, options);
       let selected = agents.get(origin);
       if (selected?.ca !== ca) {
@@ -127,4 +142,4 @@ function createServerTrust(storage, { pins = managedPins, read = downloadCa, fet
   };
 }
 
-module.exports = { readCa, createServerTrust };
+module.exports = { readCa, createServerTrust, MAX_CA_BYTES };

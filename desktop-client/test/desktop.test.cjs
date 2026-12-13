@@ -3,6 +3,8 @@ const { mkdtempSync, rmSync, readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
+const { X509Certificate } = require('node:crypto');
+const { getCACertificates } = require('node:tls');
 const { openStorage } = require('../storage.cjs');
 const { serverOrigin, createTransport } = require('../transport.cjs');
 const { createServerTrust } = require('../server-trust.cjs');
@@ -25,7 +27,7 @@ test('connection profiles require a canonical HTTPS origin', () => {
     'https://ai.example/#key', 'https://ai.example/?token=value']) assert.throws(() => serverOrigin(input));
 });
 
-test('managed CA is retrieved once, scoped to the configured origin and saved only after login', async () => {
+test('private CA enrollment is explicit, scoped to the configured origin and saved only after login', async () => {
   const managed = 'https://managed.example:18100';
   const other = 'https://managed.example:18101';
   const pin = 'A'.repeat(64);
@@ -36,11 +38,14 @@ test('managed CA is retrieved once, scoped to the configured origin and saved on
     getCa: origin => persisted.get(origin),
     setCa: (origin, ca) => persisted.set(origin, ca)
   }, {
-    pins: new Map([[managed, pin]]),
     read: async (...args) => { reads.push(args); return 'test-ca'; },
     fetch: async (url, options) => { requests.push({ url, options }); return Response.json({}); }
   });
   try {
+    await trust.fetch(managed, {});
+    assert.equal(requests.shift().options.dispatcher, undefined);
+    assert.deepEqual(reads, []);
+    await trust.enroll(managed, pin);
     await Promise.all([trust.fetch(managed, {}), trust.fetch(managed, {})]);
     assert.deepEqual(reads, [[managed, pin]]);
     assert.equal(persisted.size, 0);
@@ -49,7 +54,6 @@ test('managed CA is retrieved once, scoped to the configured origin and saved on
     assert.equal(requests[0].options.dispatcher, requests[1].options.dispatcher);
     await trust.fetch(other, {});
     assert.equal(requests[2].options.dispatcher, undefined);
-    await assert.rejects(trust.enroll(managed, 'B'.repeat(64)));
     await trust.saveAfterLogin(other, checked);
     assert.equal(persisted.size, 0);
     await trust.saveAfterLogin(managed, checked);
@@ -60,20 +64,52 @@ test('managed CA is retrieved once, scoped to the configured origin and saved on
   }
 });
 
-test('a managed CA enrollment failure blocks every application request and permits retry', async () => {
+test('invalid CA material is discarded and explicit enrollment can be retried', async () => {
   const origin = 'https://managed.example';
   const mismatch = Object.assign(new Error('CA mismatch'), { code: 'DESKTOP_CA_MISMATCH' });
   let reads = 0;
   const trust = createServerTrust({ getCa: () => undefined }, {
-    pins: new Map([[origin, 'A'.repeat(64)]]),
     read: async () => { reads++; throw mismatch; },
-    fetch: () => assert.fail('no application requests before CA is verified')
+    fetch: () => assert.fail('enrollment cannot make authenticated application requests')
   });
-  const transport = createTransport(trust.fetch);
-  await assert.rejects(transport.options(origin), mismatch);
-  await assert.rejects(transport.login(origin, { username: 'alice', accessKey: 'example-only' }), mismatch);
+  assert.throws(() => trust.importCa(origin, Buffer.from('not a certificate')),
+    { code: 'DESKTOP_INVALID_CA' });
+  await assert.rejects(trust.enroll(origin, 'A'.repeat(64)), mismatch);
+  await assert.rejects(trust.enroll(origin, 'B'.repeat(64)), mismatch);
   assert.equal(reads, 2);
   assert.equal(trust.pendingCa(origin), undefined);
+});
+
+test('a public root imported from a file is saved only for the server that successfully logs in', async () => {
+  const now = Date.now();
+  const root = getCACertificates('bundled').map(pem => new X509Certificate(pem)).find(certificate =>
+    certificate.ca && certificate.checkIssued(certificate) && certificate.verify(certificate.publicKey)
+      && Date.parse(certificate.validFrom) <= now && now <= Date.parse(certificate.validTo));
+  assert.ok(root);
+  const persisted = new Map();
+  const fetches = [];
+  const trust = createServerTrust({
+    getCa: origin => persisted.get(origin),
+    setCa: (origin, ca) => persisted.set(origin, ca)
+  }, { fetch: async (url, options) => { fetches.push({ url, options }); return Response.json({}); } });
+  const site = 'https://customer.example:8443';
+  const other = 'https://customer.example:8444';
+  try {
+    assert.throws(() => trust.importCa(site, root.toString() + root.toString()), { code: 'DESKTOP_INVALID_CA' });
+    trust.importCa(site, root.raw);
+    const pending = trust.pendingCa(site);
+    await trust.fetch(site, {});
+    await trust.fetch(other, {});
+    assert.ok(fetches[0].options.dispatcher);
+    assert.equal(fetches[1].options.dispatcher, undefined);
+    await trust.saveAfterLogin(other, pending);
+    assert.equal(persisted.size, 0);
+    await trust.saveAfterLogin(site, pending);
+    assert.equal(persisted.get(site), root.toString());
+    assert.equal(trust.pendingCa(site), undefined);
+  } finally {
+    trust.clear();
+  }
 });
 
 test('SQLite migration and reopen preserve settings and environment isolation', () => {

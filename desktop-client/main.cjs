@@ -1,11 +1,11 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, screen, shell, session } = require('electron');
 const { mkdirSync } = require('node:fs');
-const { readFile } = require('node:fs/promises');
+const { open, readFile } = require('node:fs/promises');
 const { extname, isAbsolute, join, relative, resolve } = require('node:path');
 const { getCACertificates, setDefaultCACertificates } = require('node:tls');
 const { openStorage } = require('./storage.cjs');
 const { createTransport, serverOrigin, DESKTOP_HOST } = require('./transport.cjs');
-const { createServerTrust } = require('./server-trust.cjs');
+const { createServerTrust, MAX_CA_BYTES } = require('./server-trust.cjs');
 const { copyright, homepage } = require('./package.json');
 
 const ORIGIN = `guodu://${DESKTOP_HOST}`;
@@ -78,12 +78,35 @@ app.whenReady().then(() => {
   });
   for (const [name, handler] of Object.entries({
     profiles: () => storage.profiles(),
+    importCa: async (_event, address) => {
+      const origin = serverOrigin(address);
+      const selection = await dialog.showOpenDialog(window, {
+        title: '导入企业根 CA 证书',
+        properties: ['openFile'],
+        filters: [{ name: '公开根 CA 证书', extensions: ['pem', 'cer', 'crt', 'der'] }]
+      });
+      if (selection.canceled || selection.filePaths.length !== 1) return false;
+      const file = await open(selection.filePaths[0], 'r');
+      try {
+        const stat = await file.stat();
+        if (!stat.isFile() || stat.size < 1 || stat.size > MAX_CA_BYTES) {
+          throw new Error('请选择单张企业根 CA 公开证书。');
+        }
+        const bytes = Buffer.alloc(stat.size + 1);
+        const { bytesRead } = await file.read(bytes);
+        if (bytesRead !== stat.size) throw new Error('证书文件已变化，请重新选择。');
+        trust.importCa(origin, bytes.subarray(0, bytesRead));
+        return true;
+      } finally {
+        await file.close();
+      }
+    },
     options: async (_event, address, fingerprint) => {
       const origin = serverOrigin(address);
       if (fingerprint) await trust.enroll(origin, fingerprint);
       try { return await transport.options(origin); }
       catch (error) {
-        if (error.code === 'DESKTOP_CERTIFICATE' && !trust.isManaged(origin)) return { certificateRequired: true };
+        if (error.code === 'DESKTOP_CERTIFICATE') return { certificateRequired: true };
         throw error;
       }
     },

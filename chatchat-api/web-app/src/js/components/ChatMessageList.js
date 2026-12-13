@@ -485,6 +485,9 @@ export default {
         && (!existingReport || this.isArchivedJson(file))
         && file.taskId === target.taskId && file.runId === target.runId && /^[a-f0-9]{64}$/.test(file.id || ''));
     },
+    archivedResultFiles(message) {
+      return this.archivedResultItems(message).filter(file => !this.isArchivedJson(file));
+    },
     hasCompletedDelivery(message) {
       return ['completed', 'success', 'succeeded'].includes(String(message.status || '').toLowerCase());
     },
@@ -529,7 +532,7 @@ export default {
             if (blob.size > 256 * 1024) throw new Error('Archived result exceeds preview limits');
             const source = await blob.text();
             if (this.archivedJsonLoads.get(message.id) === load) {
-              this.archivedJsonPreviews.set(message.id, {fileId: artifact.id, name: artifact.fileName, source});
+              this.archivedJsonPreviews.set(message.id, {fileId: artifact.id, source});
             }
             return;
           }

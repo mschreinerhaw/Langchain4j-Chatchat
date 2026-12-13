@@ -1,8 +1,9 @@
 <template>
   <span v-if="!node.entries" class="json-value">{{ node.text }}</span>
-  <details v-else :open="open" @toggle="open = $event.currentTarget.open">
-    <summary>{{ node.entries.length }} {{ node.array ? '项' : '个字段' }}</summary>
-    <template v-if="open">
+  <component v-else :is="expanded ? 'div' : 'details'" :open="expanded ? undefined : open"
+    @toggle="open = $event.currentTarget.open">
+    <summary v-if="!expanded">展开内容</summary>
+    <template v-if="expanded || open">
       <dl>
         <div v-for="[key, child] in node.entries.slice(0, limit)" :key="key" class="json-entry">
           <dt>{{ key }}</dt>
@@ -11,7 +12,7 @@
       </dl>
       <button v-if="node.entries.length > limit" type="button" @click="limit += 50">显示更多</button>
     </template>
-  </details>
+  </component>
 </template>
 
 <script src="../js/components/JsonResultNode.js"></script>

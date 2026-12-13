@@ -1,12 +1,7 @@
 <template>
-  <section class="json-result" :aria-label="name">
+  <section class="json-result" aria-label="分析数据">
     <JsonResultNode v-if="document.node" :node="document.node" expanded />
-    <p v-else role="status">{{ document.message }}</p>
-    <details v-if="document.node">
-      <summary>查看 JSON 原文</summary>
-      <pre class="chat-json-preview">{{ source }}</pre>
-    </details>
-    <pre v-else class="chat-json-preview">{{ source }}</pre>
+    <p v-else role="status">暂时无法显示分析数据。</p>
   </section>
 </template>
 

@@ -78,12 +78,14 @@ it('automatically renders the authorized result.json alongside the final answer'
       record.open = true;
       record.dispatchEvent(new Event('toggle'));
       await nextTick();
-      expect(record.querySelector('dd').textContent).toBe('"<img src=x>"');
+      expect(record.querySelector('dd').textContent).toBe('<img src=x>');
     } else {
       expect(host.querySelector('.json-result [role="status"]')).not.toBeNull();
     }
     expect(host.querySelector('.json-result img')).toBeNull();
-    expect(host.querySelector('.chat-json-preview').textContent).toBe(original);
+    const results = host.querySelector('.chat-archived-results');
+    expect(results.textContent).not.toMatch(/result\.json|个字段|查看 JSON 原文|下载/);
+    expect(results.querySelector('ul, pre')).toBeNull();
     expect(host.textContent).toContain('Final answer');
     expect(fetch.mock.calls.some(([path]) => path.endsWith('/delivery/' + artifact.id + '/content'))).toBe(true);
   } finally {
@@ -115,8 +117,14 @@ it.each(['native-text', 'json-only', 'native-text-with-json', 'malformed-json'])
     const component = app.mount(host);
     await component.refreshLiveResults();
     await vi.waitFor(() => {
-      const preview = host.querySelector(jsonOnly ? '.chat-json-preview' : '.native-recovered-answer');
-      expect(preview?.textContent).toBe(jsonOnly ? original : 'Finished with OpenCode\n');
+      if (kind === 'malformed-json') {
+        expect(host.querySelector('.json-result [role="status"]')?.textContent).toBe('暂时无法显示分析数据。');
+      } else if (jsonOnly) {
+        expect(host.querySelector('.json-result dt')?.textContent).toBe('rows');
+        expect(host.querySelector('.json-result dd')?.textContent).toBe('3');
+      } else {
+        expect(host.querySelector('.native-recovered-answer')?.textContent).toBe('Finished with OpenCode\n');
+      }
     });
     if (kind === 'native-text-with-json') {
       await vi.waitFor(() => expect(host.querySelector('.json-result dt')?.textContent).toBe('rows'));
@@ -124,7 +132,8 @@ it.each(['native-text', 'json-only', 'native-text-with-json', 'malformed-json'])
       expect(component.archivedResultItems(message)).toEqual([file]);
     }
     if (kind === 'malformed-json') {
-      expect(host.querySelector('.json-result [role="status"]')?.textContent).toContain('无法解析');
+      expect(host.querySelector('.json-result pre')).toBeNull();
+      expect(host.querySelector('.json-result').textContent).not.toContain(original);
       expect(component.archivedResultItems(message)).toEqual([file]);
     }
     message.content = 'Published answer';

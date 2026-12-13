@@ -313,10 +313,11 @@
             </template>
           </article>
         </section>
-        <section v-if="archivedResultItems(message).length" class="analysis-live-preview chat-archived-results" aria-label="已归档成果">
-          <h4>已归档成果</h4>
-          <ul>
-            <li v-for="file in archivedResultItems(message)" :key="file.id">
+        <section v-if="archivedResultFiles(message).length || archivedJsonPreview(message) || archivedResultError === message.id"
+          class="analysis-live-preview chat-archived-results" aria-label="分析成果">
+          <h4>{{ archivedResultFiles(message).length ? '已归档成果' : '分析结果' }}</h4>
+          <ul v-if="archivedResultFiles(message).length">
+            <li v-for="file in archivedResultFiles(message)" :key="file.id">
               <span>{{ file.fileName }}</span>
               <button v-if="canPreviewArchivedResult(file)" type="button"
                 @click="openArchivedResult(message, file, true)">查看</button>
@@ -330,7 +331,7 @@
           <div v-else-if="archivedResultPreview?.messageId === message.id" class="message-markdown"
             v-html="renderLiveReport(archivedResultPreview.markdown)"></div>
           <JsonResultPreview v-if="archivedJsonPreview(message)" :key="archivedJsonPreview(message).fileId"
-            :name="archivedJsonPreview(message).name" :source="archivedJsonPreview(message).source" />
+            :source="archivedJsonPreview(message).source" />
         </section>
         <div v-if="hasDeliveryContent(message) || recoveredNativeAnswer(message) || analysisPreview(message)"
           class="message-delivery-content">

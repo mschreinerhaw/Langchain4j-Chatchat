@@ -10,6 +10,7 @@ import com.chatchat.agents.runtime.plan.execution.AgentPlanPipelineContinuation;
 import com.chatchat.agents.runtime.plan.execution.AgentPlanSuspendedException;
 import com.chatchat.agents.runtime.run.AgentRun;
 import com.chatchat.agents.runtime.store.AgentRunStore;
+import com.chatchat.common.runtime.analysis.execution.AnalysisProtocolException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -20,6 +21,22 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AgentRunLifecycleCoordinatorTest {
+
+    @Test
+    void protocolFailurePreservesTheDurableDiagnosticAndPublishesAStableReason() {
+        var store = new com.chatchat.agents.runtime.store.InMemoryAgentRunStore();
+        var request = AgentRunRequest.builder().runId("protocol-failure").build();
+        var result = new AgentRunLifecycleCoordinator(store, mock(AgentRunResultAdapter.class)).execute(request,
+            ignored -> { throw new AnalysisProtocolException(AnalysisProtocolException.Code.CODING_ANALYSIS_REQUIRED,
+                "internal handoff detail"); });
+
+        org.assertj.core.api.Assertions.assertThat(result.metadata())
+            .containsEntry(AnalysisProtocolException.METADATA_KEY, "CODING_ANALYSIS_REQUIRED")
+            .containsEntry("publicStatus", "FAILED");
+        org.assertj.core.api.Assertions.assertThat(result.errorMessage()).doesNotContain("internal handoff detail");
+        org.assertj.core.api.Assertions.assertThat(store.find(request.getRunId()).orElseThrow().errorMessage())
+            .contains("CODING_ANALYSIS_REQUIRED", "internal handoff detail");
+    }
 
     @Test
     void executionFailureClearsAStaleConfirmationFromAnEarlierAttempt() {

@@ -282,7 +282,8 @@ class AnalysisCoverageCoordinatorTest {
             org.mockito.Mockito.verify(coding,org.mockito.Mockito.times(1)).executePrimaryAnalysis(any(),any(),any());
     }
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"DATA_ANALYSIS","DOCUMENT","DIRECT_ANSWER","ASSET_GUIDANCE"})
+    @org.junit.jupiter.params.provider.NullAndEmptySource
+    @org.junit.jupiter.params.provider.ValueSource(strings={"DATA_ANALYSIS","DOCUMENT","DIRECT_ANSWER","ASSET_GUIDANCE","ACTION"})
     void dataAnalysisDelegatesTheWholeAnalysisToCodingWithoutCallingTheJavaModel(String family) {
         var evidence = mock(AnalysisEvidenceCoordinator.class);
         var datasets = List.of(
@@ -314,8 +315,11 @@ class AnalysisCoverageCoordinatorTest {
         var metadata = new LinkedHashMap<String,Object>();
         var base = request(metadata);
 
+        var attributes = new LinkedHashMap<String, Object>();
+        if (family != null) attributes.put("workflowFamily", family);
+        attributes.put("modelAnalysisProtocol", "model_native_analysis.v2");
         var coverage = coordinator.analyze(new AnalysisCoverageCoordinator.Request(model, "Question", base.result(),
-            Map.of("workflowFamily", family, "modelAnalysisProtocol", "model_native_analysis.v2"), metadata,
+            attributes, metadata,
             () -> false, () -> {}, base.isolationScope(), base.summaryProtocol()));
 
         assertThat(calls).hasValue(1);
@@ -384,8 +388,36 @@ class AnalysisCoverageCoordinatorTest {
         assertThatThrownBy(() -> coordinator.analyze(new AnalysisCoverageCoordinator.Request(model, "Question",
             base.result(), Map.of("modelAnalysisProtocol", "model_native_analysis.v2"), metadata, () -> false,
             () -> {}, base.isolationScope(), base.summaryProtocol())))
-            .hasMessage("CLINE_EVIDENCE_ANALYSIS_REQUIRED");
+            .hasMessage("EVIDENCE_ANALYSIS_REQUIRED");
         assertThat(metadata).doesNotContainKeys("publicationState", "modelAnalysisOutput", "modelDecision");
+        org.mockito.Mockito.verifyNoInteractions(model);
+    }
+
+    @Test void legacyAnalysisWithNoDataHandsOffOnlyTheSupplyStatusToNativeCoding() {
+        var evidence = mock(AnalysisEvidenceCoordinator.class);
+        when(evidence.project(any(), any())).thenReturn(new AnalysisEvidenceCoordinator.Projection(List.of(), List.of()));
+        var coding = mock(AnalysisCodingPort.class);
+        when(coding.executePrimaryAnalysis(any(), any(), any())).thenAnswer(call -> {
+            Map<String, AnalysisEvidenceCoordinator.Dataset> sources = call.getArgument(1);
+            assertThat(sources.values()).singleElement().satisfies(source ->
+                assertThat(source.analysisContext()).containsEntry("recordType", "DATA_SUPPLY_STATUS"));
+            return Map.of("status", "PARTIAL", "archivedExecutionOutput", "No authorized data was available.");
+        });
+        var model = mock(dev.langchain4j.model.chat.ChatModel.class);
+        var coordinator = coordinator(evidence);
+        coordinator.setCodingPort(coding);
+        var metadata = new LinkedHashMap<String, Object>();
+        var base = request(metadata);
+        var result = new InterpretationPlanRuntime.ExecutionResult(
+            "completed", true, false, null, null, List.of(), Map.of(), 1L);
+
+        coordinator.analyze(new AnalysisCoverageCoordinator.Request(model, "Question", result,
+            Map.of("modelAnalysisProtocol", "model_native_analysis.v2"), metadata, () -> false,
+            () -> {}, base.isolationScope(), base.summaryProtocol()));
+
+        assertThat(metadata).containsEntry("businessDataAvailable", false)
+            .containsEntry("archivedExecutionOutput", "No authorized data was available.");
+        org.mockito.Mockito.verify(coding).executePrimaryAnalysis(any(), any(), any());
         org.mockito.Mockito.verifyNoInteractions(model);
     }
 

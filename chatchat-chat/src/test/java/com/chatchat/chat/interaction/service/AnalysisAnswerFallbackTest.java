@@ -86,6 +86,56 @@ class AnalysisAnswerFallbackTest {
     }
 
     @Test
+    void aPersistedLegacyProtocolFailureUsesTheSameRecoveryPathAfterWorkflowProjection() {
+        when(models.defaultChatModel()).thenReturn("default-model");
+        when(gateway.submitFallback(any(), any(), any(), anyInt())).thenReturn(new DirectModelGateway.Reply(null,
+            InteractionResponse.builder().answer("Only verified evidence can support this analysis.").build(), Map.of()));
+        var original = InteractionResponse.builder().answer("CLINE_EVIDENCE_ANALYSIS_REQUIRED")
+            .metadata(Map.of("agent", Map.of("publicStatus", "FAILED", "stopReason", "failed",
+                "runtimeExecutionFailed", true, "errorMessage", "CLINE_EVIDENCE_ANALYSIS_REQUIRED"))).build();
+        CapabilityWorkflowRuntime.normalizeOutcome(original);
+
+        var recovered = service.recover(request, context, request.getQuery(), original, null);
+
+        assertThat(recovered.getAnswer()).contains("Only verified evidence").doesNotContain("CLINE_EVIDENCE_ANALYSIS_REQUIRED");
+        assertThat(recovered.getMetadata().get(AnalysisAnswerFallback.RECEIPT).toString())
+            .contains("originalStatus=FAILED", "triggerCode=EVIDENCE_ANALYSIS_REQUIRED",
+                "triggerStage=EVIDENCE_HANDOFF", "userAnswerStatus=DELIVERED");
+        verify(gateway).submitFallback(any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void refusesProtocolFallbackWhenTheUnderlyingFailureWasDeniedOrStillUnsettled() {
+        var denied = failed("EVIDENCE_ANALYSIS_REQUIRED", Map.of("errorCode", "AUTHORIZATION_DENIED"));
+        var unknown = failed("EVIDENCE_ANALYSIS_REQUIRED", Map.of("nativeAnalysisSettled", false));
+        var unreconciled = failed("EVIDENCE_ANALYSIS_REQUIRED", Map.of("primaryCodingReceipt",
+            Map.of("reconciliationRequired", true)));
+        assertThat(service.recover(request, context, request.getQuery(), denied, null)).isSameAs(denied);
+        assertThat(service.recover(request, context, request.getQuery(), unknown, null)).isSameAs(unknown);
+        assertThat(service.recover(request, context, request.getQuery(), unreconciled, null)).isSameAs(unreconciled);
+        verifyNoInteractions(gateway, models);
+    }
+
+    @Test
+    void stepByStepRecoversATerminalHandoffButNeverAWaitingReview() {
+        request.setCollaborationMode(com.chatchat.agents.runtime.stage.AgentStageReview.CollaborationMode.STEP_BY_STEP);
+        var waiting = failed("CODING_ANALYSIS_REQUIRED", Map.of("confirmationRequired", true));
+        assertThat(service.recover(request, context, request.getQuery(), waiting, null)).isSameAs(waiting);
+        verifyNoInteractions(gateway, models);
+
+        when(models.defaultChatModel()).thenReturn("default-model");
+        when(gateway.submitFallback(any(), any(), any(), anyInt())).thenThrow(new DirectModelGateway.Unavailable("offline"));
+        var stopped = failed("CODING_ANALYSIS_REQUIRED", Map.of("dataSupply", Map.of(
+            "schemaVersion", "runtime_os.data_supply.v1", "businessDataAvailable", true,
+            "rowCount", 4, "deliveryComplete", false)));
+        var recovered = service.recover(request, context, request.getQuery(), stopped, null);
+
+        assertThat(recovered.getAnswer()).contains("4 行记录", "业务指标仍待计算").doesNotContain("CODING_ANALYSIS_REQUIRED");
+        assertThat(recovered.getMetadata().get(AnalysisAnswerFallback.RECEIPT).toString())
+            .contains("state=DETERMINISTIC_SUMMARY", "originalStatus=FAILED", "userAnswerStatus=DELIVERED");
+    }
+
+    @Test
     void doesNotTreatMissingAuthorizationOrPendingConfirmationAsARecoverablePlanningFailure() {
         var denied = failed("AUTHORIZATION_REQUIRED", Map.of("planningAdmissionFailed", true));
         assertThat(service.recover(request, context, request.getQuery(), denied, null)).isSameAs(denied);

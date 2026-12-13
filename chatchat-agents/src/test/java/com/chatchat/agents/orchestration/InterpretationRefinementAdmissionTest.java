@@ -129,6 +129,35 @@ class InterpretationRefinementAdmissionTest {
         verifyNoInteractions(host);
     }
 
+    @Test
+    void evidenceAdmittedByTheSharedAdapterSkipsLegacyExplorationWithoutAnIntentMarker() throws Exception {
+        var host = mock(AgentOrchestrationEngine.class);
+        var metadata = new LinkedHashMap<String, Object>();
+        var model = mock(ChatModel.class);
+        var result = new InterpretationPlanRuntime.ExecutionResult(
+            "completed", true, false, null, null, List.of(), Map.of(), 1L);
+        when(host.analyzeClaimAdmissionCoverage(eq(model), anyString(), eq(result), anyList(), anyMap(),
+            eq(metadata), any())).thenAnswer(call -> {
+                metadata.put("codingOwnedAnalysisActive", true);
+                return new AgentOrchestrationEngine.RecordCoverageBundle(
+                    "", "", List.of(), 1, 1, 1, false, true, true, true, 0, List.of(), List.of());
+            });
+        var session = new InterpretationAnalysisSession(host, null, model, "summarize authorized results", "", "t",
+            "r", "c", "u", List.of("lookup", "execute"), Map.of(),
+            new ArrayList<>(), new ArrayList<>(), metadata, List.of(), List.of(), 5, 10, () -> false);
+        set(session, "firstResult", result);
+        set(session, "planAttemptResults", List.of(result));
+
+        assertThat(session.initialAnalysis()).isEqualTo(FINAL_INITIAL);
+        assertThat(metadata).containsEntry("javaEvidenceExplorationSkipped", true)
+            .containsEntry("javaEvidenceAugmentationSkipped", true);
+        verify(host).analyzeClaimAdmissionCoverage(eq(model), anyString(), eq(result), anyList(), anyMap(),
+            eq(metadata), any());
+        verify(host, never()).analyzeInterpretationPlanEvidence(any(), anyString(), anyString(), any(), any(),
+            anyInt(), anyList(), anyMap(), anyMap(), any());
+        verify(host, never()).decideEvidenceAugmentation(anyList(), any(), anyBoolean(), anyBoolean(), anyMap());
+    }
+
     private InterpretationAnalysisSession querySession(AgentOrchestrationEngine host, Map<String, Object> metadata)
         throws Exception {
         var retrieval = new InterpretationPlan.Step(1, "mcp_tool", "evidence_lookup", Map.of(), List.of(), null, null);

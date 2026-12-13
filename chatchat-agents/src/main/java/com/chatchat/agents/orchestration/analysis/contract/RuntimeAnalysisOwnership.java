@@ -1,5 +1,6 @@
 package com.chatchat.agents.orchestration.analysis.contract;
 
+import com.chatchat.common.runtime.analysis.execution.AnalysisProtocolException;
 import java.util.Map;
 
 /** Shared routing and fail-closed boundary for the retired Java data-exploration path. */
@@ -24,7 +25,8 @@ public final class RuntimeAnalysisOwnership {
 
     public static void requireJavaExplorationAllowed(Map<String, Object> attributes, Map<String, Object> metadata) {
         if (codingOwnsAnalysis(attributes) || codingOwnsAnalysis(metadata)) {
-            throw new IllegalStateException("CODING_ANALYSIS_REQUIRED: delivered data analysis cannot enter Java model exploration");
+            throw new AnalysisProtocolException(AnalysisProtocolException.Code.CODING_ANALYSIS_REQUIRED,
+                "delivered data analysis cannot enter Java model exploration");
         }
     }
 }

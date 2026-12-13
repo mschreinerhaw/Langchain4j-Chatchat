@@ -8,6 +8,8 @@ import com.chatchat.agents.runtime.governance.GovernanceIsolationScope;
 import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
 import com.chatchat.agents.runtime.stage.AgentStageReview;
 import com.chatchat.agents.runtime.stage.StageQueryProjection;
+import com.chatchat.common.runtime.analysis.execution.AnalysisProtocolException;
+import com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent;
 import com.chatchat.common.runtime.summary.analysis.spi.DataAnalysisSummaryProtocol;
 import dev.langchain4j.model.chat.ChatModel;
 import java.util.*;
@@ -40,16 +42,21 @@ public final class AnalysisCoverageCoordinator {
     }
     public CoverageBundle analyze(Request request) {
         request.metadata().remove("visualReport");
-        // QA also uses this evidence coordinator. Enforce Python only for model-classified analysis.
-        boolean codingOwned = isDataAnalysis(request);
-        if (codingOwned)
-            request.metadata().put("analysisExecutionPolicy", "PYTHON_REQUIRED");
-        if (!codingOwned && com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.VERSION.equals(request.runtimeAttributes().get("modelAnalysisProtocol")))
-            request.metadata().put("modelAnalysisProtocol", com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.VERSION);
         request.metadata().put("analysisDatasetProjectionAttempted", true);
         AnalysisEvidenceCoordinator.Projection projection = evidenceCoordinator.project(
             request.result(), request.runtimeAttributes());
         request.metadata().put("analysisDatasetProjectionCompleted", true);
+        // Once acquisition yields admitted data, use the same native handoff even if
+        // an older caller omitted (or used a different name for) the workflow family.
+        boolean legacyAnalysis = ModelAnalysisIntent.VERSION.equals(request.runtimeAttributes().get("modelAnalysisProtocol"))
+            || ModelAnalysisIntent.active(request.metadata());
+        boolean codingOwned = isDataAnalysis(request) || !projection.datasets().isEmpty()
+            || legacyAnalysis && coding != null;
+        if (codingOwned) {
+            request.metadata().put("analysisExecutionPolicy", "PYTHON_REQUIRED");
+        } else if (legacyAnalysis) {
+            request.metadata().put("modelAnalysisProtocol", ModelAnalysisIntent.VERSION);
+        }
         List<AnalysisEvidenceCoordinator.Dataset> datasets = externalizeLargeDatasets(
             projection.datasets(), request);
         var filePlan = FileAnalysisDependencies.files(request.runtimeAttributes());
@@ -133,7 +140,7 @@ public final class AnalysisCoverageCoordinator {
         if (codingOwned) {
             return analyzeWithCoding(request, datasets);
         }
-        throw new IllegalStateException("CLINE_EVIDENCE_ANALYSIS_REQUIRED");
+        throw new AnalysisProtocolException(AnalysisProtocolException.Code.EVIDENCE_ANALYSIS_REQUIRED, "");
     }
     private boolean supplyStatus(AnalysisEvidenceCoordinator.Dataset dataset) {
         return "DATA_SUPPLY_STATUS".equals(dataset.analysisContext().get("recordType"));
@@ -276,7 +283,8 @@ public final class AnalysisCoverageCoordinator {
 
     private CoverageBundle analyzeWithCoding(Request request, List<AnalysisEvidenceCoordinator.Dataset> datasets) {
         if (coding == null)
-            throw new IllegalStateException("PYTHON_ANALYSIS_UNAVAILABLE: data analysis requires an enabled Coding Agent and Python Sandbox");
+            throw new AnalysisProtocolException(AnalysisProtocolException.Code.PYTHON_ANALYSIS_UNAVAILABLE,
+                "data analysis requires an enabled Coding Agent and Python Sandbox");
         request.cancellationGuard().run();
         var sources = new LinkedHashMap<String, AnalysisEvidenceCoordinator.Dataset>();
         for (var dataset : datasets) {

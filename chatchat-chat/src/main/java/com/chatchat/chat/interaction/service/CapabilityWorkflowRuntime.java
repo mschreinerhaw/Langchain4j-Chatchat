@@ -1,6 +1,7 @@
 package com.chatchat.chat.interaction.service;
 
 import com.chatchat.chat.interaction.model.InteractionResponse;
+import com.chatchat.common.runtime.analysis.execution.AnalysisProtocolException;
 import com.chatchat.common.runtime.capability.*;
 import java.util.*;
 import java.util.function.Supplier;
@@ -131,8 +132,11 @@ public final class CapabilityWorkflowRuntime {
             return new WorkflowOutcome(WorkflowOutcome.Type.valueOf(status), reason, List.of(), List.of(), content);
         if ("NO_EXECUTABLE_PLAN".equalsIgnoreCase(reason))
             return new WorkflowOutcome(WorkflowOutcome.Type.NO_EXECUTABLE_PLAN, reason, List.of(), List.of(), false);
-        if ("FAILED".equals(status))
-            return new WorkflowOutcome(WorkflowOutcome.Type.FAILED, reason, List.of(), List.of(), false);
+        if ("FAILED".equals(status)) {
+            var failure = AnalysisProtocolException.recognize(agent.get(AnalysisProtocolException.METADATA_KEY));
+            return new WorkflowOutcome(WorkflowOutcome.Type.FAILED,
+                failure == null ? reason : failure.name(), List.of(), List.of(), false);
+        }
         if (Boolean.TRUE.equals(agent.get("fatalExecutionBlocked")) || Boolean.TRUE.equals(agent.get("mandatoryWorkflowBlocked")))
             return new WorkflowOutcome(WorkflowOutcome.Type.INSUFFICIENT_EVIDENCE, "REQUIRED_CAPABILITY_BLOCKED", List.of("required_execution"), List.of(), false);
         if ("SUCCESS".equals(status) && family == com.chatchat.common.runtime.analysis.model.RuntimeWorkflowFamily.ACTION

@@ -6,6 +6,7 @@ import com.chatchat.chat.interaction.model.InteractionRequest;
 import com.chatchat.chat.interaction.model.InteractionResponse;
 import com.chatchat.common.config.ModelResourceRegistry;
 import com.chatchat.common.kernel.KernelViolationException;
+import com.chatchat.common.runtime.analysis.execution.AnalysisProtocolException;
 import com.chatchat.common.runtime.capability.WorkflowOutcome;
 import com.chatchat.common.runtime.coding.CodingContractException;
 import java.time.Duration;
@@ -65,6 +66,9 @@ final class AnalysisAnswerFallback {
         Map.entry("TIME_BUDGET_EXHAUSTED", "ANALYSIS_EXECUTION"),
         Map.entry("ANALYSIS_TIMEOUT", "ANALYSIS_EXECUTION"),
         Map.entry("DATA_ACQUISITION_FAILED", "DATA_ACQUISITION"),
+        Map.entry(AnalysisProtocolException.Code.EVIDENCE_ANALYSIS_REQUIRED.name(), "EVIDENCE_HANDOFF"),
+        Map.entry(AnalysisProtocolException.Code.CODING_ANALYSIS_REQUIRED.name(), "EVIDENCE_HANDOFF"),
+        Map.entry(AnalysisProtocolException.Code.PYTHON_ANALYSIS_UNAVAILABLE.name(), "NATIVE_ANALYSIS"),
         Map.entry("PRIMARY_CODING_ANALYSIS_FAILED", "NATIVE_ANALYSIS"),
         Map.entry("NATIVE_ANALYSIS_DELIVERY_FAILED", "DELIVERY"),
         Map.entry("OUTPUT_CONTRACT_VIOLATION", "DELIVERY"));
@@ -104,9 +108,11 @@ final class AnalysisAnswerFallback {
         String code = failure == null
             ? resultCode(original, outcome, agent) : exceptionCode(request, failure);
         if (code == null) return unchanged(original, failure);
-        // A recorded terminal planning failure ends the analysis. A pending review never does.
+        // Step-by-step mode may recover after a terminal failure, never during a pending review.
         if (request.getCollaborationMode() == CollaborationMode.STEP_BY_STEP
-            && (failure != null || outcome == null || !Boolean.TRUE.equals(agent.get("planningAdmissionFailed")))) {
+            && (failure != null || outcome == null
+                || (!Boolean.TRUE.equals(agent.get("planningAdmissionFailed"))
+                    && AnalysisProtocolException.recognize(code) == null))) {
             return unchanged(original, failure);
         }
 
@@ -296,6 +302,7 @@ final class AnalysisAnswerFallback {
     private static String resultCode(InteractionResponse original, WorkflowOutcome outcome, Map<?, ?> agent) {
         if (outcome != null && (!ELIGIBLE_OUTCOMES.contains(outcome.type()) || outcome.usableResult())) return null;
         if (Boolean.TRUE.equals(agent.get("confirmationRequired")) || restricted(agent.get("stopReason"))
+            || restricted(agent.get("errorCode")) || restricted(agent.get("errorMessage"))
             || outcome != null && restricted(outcome.reason())
             || agent.get("primaryCodingReceipt") instanceof Map<?, ?> receipt
             && (Boolean.TRUE.equals(receipt.get("reconciliationRequired")) || "CANCELLED".equals(receipt.get("status")))) {
@@ -311,8 +318,16 @@ final class AnalysisAnswerFallback {
             .anyMatch(trace -> restricted(trace.getErrorMessage()) || trace.getRuntimeMetadata() != null
                 && (restricted(trace.getRuntimeMetadata().get("errorCode"))
                     || "DENY".equals(trace.getRuntimeMetadata().get("policyDecision"))))) return null;
-        String code = normalizeCode(outcome == null ? agent.get("stopReason") : outcome.reason());
+        String code = recoveryCode(outcome == null ? agent.get("stopReason") : outcome.reason());
         if (STAGES.containsKey(code)) return code;
+        if ((outcome != null && outcome.type() == WorkflowOutcome.Type.FAILED)
+                || (outcome == null && Boolean.TRUE.equals(agent.get("runtimeExecutionFailed")))) {
+            var protocol = AnalysisProtocolException.recognize(agent.get(AnalysisProtocolException.METADATA_KEY));
+            if (protocol == null && Boolean.TRUE.equals(agent.get("runtimeExecutionFailed"))) {
+                protocol = AnalysisProtocolException.recognize(agent.get("errorMessage"));
+            }
+            if (protocol != null) return protocol.name();
+        }
         // The planner has explicitly stopped. New planner reason codes still use the same recovery path.
         if (Boolean.TRUE.equals(agent.get("planningAdmissionFailed"))
                 && (outcome == null || outcome.type() != WorkflowOutcome.Type.NO_EXECUTABLE_PLAN)) {
@@ -331,7 +346,8 @@ final class AnalysisAnswerFallback {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             String code = cause instanceof DirectModelGateway.Unavailable ? "MODEL_GATEWAY_UNAVAILABLE"
                 : cause instanceof CodingContractException coding ? coding.error().code().name()
-                : normalizeCode(cause.getMessage());
+                : cause instanceof AnalysisProtocolException protocol ? protocol.code().name()
+                : recoveryCode(cause.getMessage());
             if (STAGES.containsKey(code)) return code;
         }
         return null;
@@ -363,8 +379,9 @@ final class AnalysisAnswerFallback {
             || detail.contains("未授权") || detail.contains("授权拒绝") || detail.contains("权限不足");
     }
 
-    private static String normalizeCode(Object reason) {
-        return Objects.toString(reason, "").split(":", 2)[0].strip().toUpperCase(Locale.ROOT);
+    private static String recoveryCode(Object reason) {
+        var protocol = AnalysisProtocolException.recognize(reason);
+        return protocol != null ? protocol.name() : Objects.toString(reason, "").split(":", 2)[0].strip().toUpperCase(Locale.ROOT);
     }
 
     private static InteractionResponse unchanged(InteractionResponse original, RuntimeException failure) {

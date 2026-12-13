@@ -400,19 +400,16 @@ final class InterpretationAnalysisSession {
             metadata.put("refinementStopReason", "supplemental_discovery_complete");
             return FINAL_SUPPLEMENTAL;
         }
-        if (codingOwnedDataAnalysis()) {
+        boolean codingOwned = codingOwnedDataAnalysis();
+        if (codingOwned) {
+            metadata.put("analysisExecutionMode", "CODING_OWNED_DATA_ANALYSIS");
+        }
+        latestRecordCoverage = host.analyzeClaimAdmissionCoverage(
+            activeChatModel, query, firstResult, planAttemptResults, runtimeAttributes, metadata, cancellationCheck);
+        if (codingOwned || Boolean.TRUE.equals(metadata.get("codingOwnedAnalysisActive"))) {
             metadata.put("analysisExecutionMode", "CODING_OWNED_DATA_ANALYSIS");
             metadata.put("javaEvidenceExplorationSkipped", true);
             metadata.put("javaEvidenceAugmentationSkipped", true);
-            latestRecordCoverage =
-                    host.analyzeClaimAdmissionCoverage(
-                            activeChatModel,
-                            query,
-                            firstResult,
-                            planAttemptResults,
-                            runtimeAttributes,
-                            metadata,
-                            cancellationCheck);
             return FINAL_INITIAL;
         }
         firstEvidence =
@@ -424,15 +421,6 @@ final class InterpretationAnalysisSession {
                         firstResult,
                         1,
                         evidenceHistory,
-                        runtimeAttributes,
-                        metadata,
-                        cancellationCheck);
-        latestRecordCoverage =
-                host.analyzeClaimAdmissionCoverage(
-                        activeChatModel,
-                        query,
-                        firstResult,
-                        planAttemptResults,
                         runtimeAttributes,
                         metadata,
                         cancellationCheck);

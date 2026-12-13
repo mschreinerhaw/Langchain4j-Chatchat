@@ -13,6 +13,7 @@ import com.chatchat.agents.runtime.run.AgentOutcomeProjection;
 import com.chatchat.agents.runtime.run.AgentRun;
 import com.chatchat.agents.runtime.run.AgentRunStatus;
 import com.chatchat.agents.runtime.store.AgentRunStore;
+import com.chatchat.common.runtime.analysis.execution.AnalysisProtocolException;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.LinkedHashMap;
@@ -73,7 +74,7 @@ public final class AgentRunLifecycleCoordinator {
             }
             log.error("Agent orchestration failed. runId={} requestId={} errorType={} error={}",
                 run.runId(), request.getRequestId(), ex.getClass().getName(), ex.getMessage(), ex);
-            return failed(runStore.fail(run.runId(), ex));
+            return failed(runStore.fail(run.runId(), ex), ex);
         }
     }
 
@@ -137,7 +138,7 @@ public final class AgentRunLifecycleCoordinator {
             .build();
     }
 
-    private AgentRunResult failed(AgentRun run) {
+    private AgentRunResult failed(AgentRun run, RuntimeException failure) {
         // Cancellation can also win the race between checking state and persisting failure.
         if (run.status() == AgentRunStatus.CANCELLED) return cancelled(run);
         Map<String, Object> metadata = new LinkedHashMap<>(run.metadata());
@@ -145,7 +146,10 @@ public final class AgentRunLifecycleCoordinator {
         metadata.put("confirmationRequired", false);
         metadata.put("stopReason", "failed");
         String publicError = run.errorMessage();
-        if (publicError != null && publicError.startsWith("PRIMARY_CODING_ANALYSIS_FAILED:")) {
+        if (failure instanceof AnalysisProtocolException protocol) {
+            metadata.put(AnalysisProtocolException.METADATA_KEY, protocol.code().name());
+            publicError = "本次分析未能完成成果交付。";
+        } else if (publicError != null && publicError.startsWith("PRIMARY_CODING_ANALYSIS_FAILED:")) {
             publicError = "\u672c\u6b21\u8fd0\u884c\u672a\u80fd\u4ea4\u4ed8\u7ed3\u679c\u3002\u8bf7\u67e5\u770b\u4efb\u52a1\u8fd0\u884c\u8bb0\u5f55\u3002";
         }
         if (publicError != null) metadata.put("errorMessage", publicError);

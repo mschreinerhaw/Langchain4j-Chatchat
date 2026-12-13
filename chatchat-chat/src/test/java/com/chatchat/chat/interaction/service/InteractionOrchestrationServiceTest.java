@@ -51,6 +51,44 @@ class InteractionOrchestrationServiceTest {
         assertThat(response.getConversationId()).isEqualTo("conversation-1");
     }
 
+    @Test
+    void persistsOnlyTheRecoveryAnswerFromATerminalProtocolFailure() {
+        var memory = mock(ConversationMemoryService.class);
+        when(memory.ensureConversationId("default", "conversation-1", "user-1", null)).thenReturn("conversation-1");
+        when(memory.summary("default", "conversation-1")).thenReturn(Optional.empty());
+        var handler = mock(InteractionModeHandler.class);
+        when(handler.mode()).thenReturn(InteractionMode.AGENT_CHAT);
+        when(handler.handle(any(), any())).thenAnswer(call -> {
+            var store = new com.chatchat.agents.runtime.store.InMemoryAgentRunStore();
+            var runtime = new com.chatchat.agents.orchestration.lifecycle.AgentRunLifecycleCoordinator(
+                store, mock(com.chatchat.agents.orchestration.AgentRunResultAdapter.class));
+            var failure = runtime.execute(com.chatchat.agents.runtime.AgentRunRequest.builder().runId("handoff-run").build(),
+                ignored -> { throw new com.chatchat.common.runtime.analysis.execution.AnalysisProtocolException(
+                    com.chatchat.common.runtime.analysis.execution.AnalysisProtocolException.Code.EVIDENCE_ANALYSIS_REQUIRED,
+                    "handoff detail"); });
+            var raw = InteractionResponse.builder().answer(failure.errorMessage()).metadata(Map.of("agent", failure.metadata())).build();
+            CapabilityWorkflowRuntime.normalizeOutcome(raw);
+            return raw;
+        });
+        var gateway = mock(DirectModelGateway.class);
+        var models = mock(com.chatchat.common.config.ModelResourceRegistry.class);
+        when(models.defaultChatModel()).thenReturn("platform-default");
+        when(gateway.submitFallback(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
+            new DirectModelGateway.Reply(null, InteractionResponse.builder().answer("Please supply the verified account statement.").build(), Map.of()));
+        var request = InteractionRequest.builder().conversationId("conversation-1").userId("user-1")
+            .mode("agent_chat").query("Analyze the holdings.").build();
+        var response = new InteractionOrchestrationService(List.of(handler), memory, null,
+            new ConversationContextProperties(), new AnalysisAnswerFallback(gateway, models)).chat(request);
+
+        assertThat(response.getAnswer()).contains("Please supply the verified account statement.").doesNotContain("handoff detail");
+        var original = (com.chatchat.common.runtime.capability.WorkflowOutcome) response.getMetadata().get("originalWorkflowOutcome");
+        assertThat(original.publicStatus()).isEqualTo("FAILED");
+        assertThat(original.reason()).isEqualTo("EVIDENCE_ANALYSIS_REQUIRED");
+        org.mockito.Mockito.verify(memory).append(org.mockito.ArgumentMatchers.eq("conversation-1"),
+            org.mockito.ArgumentMatchers.eq("assistant"), org.mockito.ArgumentMatchers.eq(response.getAnswer()),
+            any(), any(), any(), org.mockito.ArgumentMatchers.isNull());
+    }
+
     @Test void preservesModelNativeFinalCitationsAndPersistsTheSameTextWithoutRuntimeCleanup() {
         var memoryService = mock(ConversationMemoryService.class);
         when(memoryService.ensureConversationId("default",null,"user-1",null)).thenReturn("conversation-1");

@@ -46,6 +46,7 @@ class NativeArchivedMarkdownRecoveryTest {
         var entry = asset("report-id", "run", "report.md", UserAssetService.hash(bytes), bytes.length);
         var outcome = mock(CodingTaskOutcome.class);
         when(outcome.status()).thenReturn(CodingTaskOutcome.Status.FAILED);
+        when(outcome.executionControl()).thenReturn(new CodingTaskOutcome.ExecutionControl(null, null, true, false));
         when(adapter.get(scope, "task")).thenReturn(outcome);
         when(adapter.permitsBasicReport(scope, "task")).thenReturn(true);
         when(assets.get(UserAssetService.Owner.of(scope), entry.id())).thenReturn(entry);

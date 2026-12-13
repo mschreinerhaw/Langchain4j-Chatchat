@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  permissionSections,
   resourceCatalog,
   resourceGroups,
   resourceRules,
@@ -10,6 +11,10 @@ import {
 } from "./permissionWorkspace.js";
 import { parseWorkspaceRoute } from "./workspaceContext.js";
 describe("unified permission workspace projections", () => {
+  it("labels the shared-space navigation entry in Chinese", () => {
+    expect(permissionSections.find(section => section.id === "systemSpaces")?.label).toBe("空间管理");
+  });
+
   it("projects the half-open authorization window", () => {
     const effectiveAt = "2026-11-26T12:00:00Z";
     const expiresAt = "2026-12-26T12:00:00Z";

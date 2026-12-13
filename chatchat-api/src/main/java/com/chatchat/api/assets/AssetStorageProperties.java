@@ -16,6 +16,7 @@ public class AssetStorageProperties {
     private String secretKeyFile;
     private String adminAccessKeyFile;
     private String adminSecretKeyFile;
+    private boolean adminVerifyWithSilo;
     private String bucket = "runtime-assets";
     private String region = "us-east-1";
     private long maxFileBytes = 64L * 1024 * 1024;
@@ -23,6 +24,6 @@ public class AssetStorageProperties {
 
     public boolean adminLoginConfigured() {
         return adminAccessKeyFile != null && !adminAccessKeyFile.isBlank()
-            && adminSecretKeyFile != null && !adminSecretKeyFile.isBlank();
+            && (adminVerifyWithSilo || adminSecretKeyFile != null && !adminSecretKeyFile.isBlank());
     }
 }

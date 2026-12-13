@@ -22,7 +22,7 @@ export default defineComponent({
     const members = ref([]);
     const files = ref([]);
     const page = ref(1);
-    const area = ref('spaces');
+    const area = ref(props.admin ? 'spaces' : 'files');
     const tab = ref('files');
     const fileInput = ref(null);
     const quotaUser = ref('');
@@ -117,6 +117,8 @@ export default defineComponent({
     async function pickSpace(space) {
       selected.value = space || null;
       editing.value = null;
+      files.value = [];
+      members.value = [];
       tab.value = 'files';
       page.value = 1;
       memberUser.value = '';
@@ -125,25 +127,54 @@ export default defineComponent({
     const selectSpace = space => run(() => pickSpace(space));
 
     async function refreshDetails() {
-      if (!selected.value) return;
-      if (tab.value === 'members') {
+      if (!selected.value || area.value === 'quotas') return;
+      if (area.value === 'spaces') {
         members.value = await request(itemPath() + '/members');
       } else {
-        files.value = await request(itemPath() + '/files' + mode.value + '&trash=' + (tab.value === 'trash') + '&page=' + page.value);
+        files.value = await requestFiles(tab.value, page.value);
       }
+    }
+
+    const requestFiles = (view, pageNumber) =>
+      request(itemPath() + '/files' + mode.value + '&trash=' + (view === 'trash') + '&page=' + pageNumber);
+
+    function switchArea(nextArea) {
+      if (nextArea === area.value) return;
+      return run(async () => {
+        area.value = nextArea;
+        editing.value = null;
+        if (nextArea === 'files') {
+          await pickSpace(selected.value || spaces.value.find(space => !space.archived) || spaces.value[0]);
+        } else {
+          await refreshDetails();
+        }
+      });
+    }
+
+    function refreshFiles() {
+      return run(async () => {
+        await refreshSpaces();
+        if (!selected.value) {
+          await pickSpace(spaces.value.find(space => !space.archived) || spaces.value[0]);
+        } else {
+          if (!canEdit.value) tab.value = 'files';
+          await refreshDetails();
+        }
+      });
     }
 
     function switchTab(name) {
       return run(async () => {
+        files.value = await requestFiles(name, 1);
         tab.value = name;
         page.value = 1;
-        await refreshDetails();
       });
     }
     function changePage(offset) {
       return run(async () => {
-        page.value += offset;
-        await refreshDetails();
+        const nextPage = page.value + offset;
+        files.value = await requestFiles(tab.value, nextPage);
+        page.value = nextPage;
       });
     }
     function assign() {
@@ -182,8 +213,10 @@ export default defineComponent({
         const body = new FormData();
         body.append('file', file);
         await request(itemPath() + '/files' + mode.value, { method: 'POST', body });
+        await refreshSpaces();
+        const updatedFiles = await requestFiles(tab.value, 1);
         page.value = 1;
-        await Promise.all([refreshSpaces(), refreshDetails()]);
+        files.value = updatedFiles;
       }, '文件已上传');
     }
     function download(file) {
@@ -201,7 +234,10 @@ export default defineComponent({
         const restoring = tab.value === 'trash';
         await request(itemPath() + '/files/' + encodeURIComponent(file.id) + (restoring ? '/restore' : '') + mode.value,
           { method: restoring ? 'POST' : 'DELETE' });
-        await refreshDetails();
+        files.value = files.value.filter(item => item.id !== file.id);
+        const nextPage = files.value.length ? page.value : Math.max(1, page.value - 1);
+        files.value = await requestFiles(tab.value, nextPage);
+        page.value = nextPage;
       }, tab.value === 'trash' ? '文件已恢复' : '文件已移入回收站');
     }
 
@@ -219,7 +255,7 @@ export default defineComponent({
       authorized, loading, busy, error, notice, credentials, area, users, quotaUser, personal,
       spaces, selected, editing, tab, canEdit, memberUser, memberAccess, members, fileInput, files, page,
       size, login, logout, readPersonal, savePersonal, startCreate, startEdit, selectSpace, saveSpace,
-      switchTab, assign, revoke, upload, download, changeFile, changePage,
+      switchArea, switchTab, refreshFiles, assign, revoke, upload, download, changeFile, changePage,
     };
   },
 });

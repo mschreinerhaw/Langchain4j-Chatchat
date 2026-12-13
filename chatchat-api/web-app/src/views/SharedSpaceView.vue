@@ -20,8 +20,9 @@
     </form>
     <template v-else>
       <nav v-if="admin" class="permission-category-tabs" aria-label="空间管理类别">
-        <button :class="{ active: area === 'spaces' }" type="button" @click="area = 'spaces'">共享空间</button>
-        <button :class="{ active: area === 'quotas' }" type="button" @click="area = 'quotas'">用户配额</button>
+        <button :class="{ active: area === 'spaces' }" :aria-pressed="area === 'spaces'" :disabled="busy" type="button" @click="switchArea('spaces')">共享空间</button>
+        <button :class="{ active: area === 'files' }" :aria-pressed="area === 'files'" :disabled="busy" type="button" @click="switchArea('files')">文件管理</button>
+        <button :class="{ active: area === 'quotas' }" :aria-pressed="area === 'quotas'" :disabled="busy" type="button" @click="switchArea('quotas')">用户配额</button>
       </nav>
       <form v-if="area === 'quotas'" class="shared-space-fields" @submit.prevent="savePersonal">
         <label>用户
@@ -38,7 +39,7 @@
       </form>
       <div v-else class="shared-space-layout">
         <aside class="shared-space-list" aria-label="共享空间列表">
-          <button v-if="admin" class="permission-primary" type="button" :disabled="busy" @click="startCreate">新建空间</button>
+          <button v-if="admin && area === 'spaces'" class="permission-primary" type="button" :disabled="busy" @click="startCreate">新建空间</button>
           <p v-if="!spaces.length">暂无共享空间</p>
           <button v-for="space in spaces" :key="space.id" type="button" class="shared-space-row"
             :class="{ selected: selected?.id === space.id }" :disabled="busy" @click="selectSpace(space)">
@@ -47,6 +48,10 @@
           </button>
         </aside>
         <div class="shared-space-detail">
+          <div v-if="area === 'files'" class="shared-space-title shared-space-file-heading">
+            <h2>{{ admin ? '文件管理' : '共享文件' }}</h2>
+            <button class="ghost-button" type="button" :disabled="busy" @click="refreshFiles">刷新</button>
+          </div>
           <form v-if="admin && editing" class="shared-space-fields" @submit.prevent="saveSpace">
             <label>空间名称<input v-model.trim="editing.name" maxlength="100" required /></label>
             <label>配额（MiB）<input v-model.number="editing.limit" type="number" min="1" required /></label>
@@ -56,15 +61,15 @@
           </form>
           <template v-if="selected">
             <div class="shared-space-title">
-              <h2>{{ selected.name }}</h2>
-              <button v-if="admin && !editing" class="ghost-button" type="button" @click="startEdit">编辑空间</button>
+              <h2 v-if="area === 'spaces'">{{ selected.name }}</h2>
+              <h3 v-else>{{ selected.name }}</h3>
+              <div v-if="area === 'spaces' && !editing" class="shared-space-row-actions">
+                <button class="ghost-button" type="button" :disabled="busy" @click="startEdit">编辑空间</button>
+                <button class="ghost-button" type="button" :disabled="busy" @click="switchArea('files')">管理文件</button>
+              </div>
             </div>
-            <nav class="permission-category-tabs" aria-label="空间详情">
-              <button :class="{ active: tab === 'files' }" type="button" :disabled="busy" @click="switchTab('files')">文件</button>
-              <button v-if="canEdit" :class="{ active: tab === 'trash' }" type="button" :disabled="busy" @click="switchTab('trash')">回收站</button>
-              <button v-if="admin" :class="{ active: tab === 'members' }" type="button" :disabled="busy" @click="switchTab('members')">成员</button>
-            </nav>
-            <template v-if="tab === 'members'">
+            <template v-if="area === 'spaces'">
+              <h3>成员管理</h3>
               <form class="shared-space-fields" @submit.prevent="assign">
                 <label>用户<select v-model="memberUser" required>
                   <option value="">选择用户</option>
@@ -85,6 +90,10 @@
               </div>
             </template>
             <template v-else>
+              <nav class="permission-category-tabs" aria-label="文件视图">
+                <button :class="{ active: tab === 'files' }" :aria-pressed="tab === 'files'" type="button" :disabled="busy" @click="switchTab('files')">文件</button>
+                <button v-if="canEdit" :class="{ active: tab === 'trash' }" :aria-pressed="tab === 'trash'" type="button" :disabled="busy" @click="switchTab('trash')">回收站</button>
+              </nav>
               <div v-if="canEdit && tab === 'files'" class="permission-toolbar">
                 <button class="permission-primary" type="button" :disabled="busy" @click="fileInput.click()">上传文件</button>
                 <input ref="fileInput" type="file" hidden @change="upload" />
@@ -102,17 +111,22 @@
                         {{ tab === 'trash' ? '恢复' : '移入回收站' }}
                       </button>
                     </div></td>
-                  </tr><tr v-if="!files.length"><td colspan="4">暂无文件</td></tr></tbody>
+                  </tr><tr v-if="!files.length"><td colspan="4">{{ busy ? '正在读取文件…' : tab === 'trash' ? '回收站为空' : '暂无文件' }}</td></tr></tbody>
                 </table>
               </div>
-              <div class="shared-space-row-actions">
+              <div v-if="files.length || page > 1" class="shared-space-row-actions">
                 <button type="button" class="ghost-button" :disabled="busy || page === 1" @click="changePage(-1)">上一页</button>
                 <span>第 {{ page }} 页</span>
                 <button type="button" class="ghost-button" :disabled="busy || files.length < 25" @click="changePage(1)">下一页</button>
               </div>
             </template>
           </template>
-          <p v-else-if="!editing">请选择共享空间。</p>
+          <div v-else-if="!editing" class="shared-space-empty">
+            <p v-if="spaces.length">请从列表选择要浏览的共享空间。</p>
+            <p v-else>{{ admin ? '创建共享空间后，即可上传和管理文件。' : '你还没有可访问的共享空间。' }}</p>
+            <button v-if="admin && area === 'files' && !spaces.length" class="permission-primary" type="button"
+              :disabled="busy" @click="startCreate">新建共享空间</button>
+          </div>
         </div>
       </div>
     </template>

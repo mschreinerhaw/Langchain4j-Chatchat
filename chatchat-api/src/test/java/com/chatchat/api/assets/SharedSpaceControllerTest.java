@@ -9,6 +9,24 @@ import static org.mockito.Mockito.*;
 
 class SharedSpaceControllerTest {
     @Test
+    void doesNotTrustAnUnverifiedForwardedHttpsHeader() {
+        var identity = mock(ObjectAccessService.class);
+        var users = mock(EnterpriseAdminService.class);
+        var silo = mock(SiloAssetBlobStore.class);
+        var controller = new SharedSpaceController(mock(SharedSpaceService.class),identity,users,silo,new AssetStorageProperties());
+        var request = new MockHttpServletRequest();
+        request.setRemoteAddr("172.18.0.20");
+        request.setServerName("runtime.example.test");
+        request.addHeader("X-Forwarded-Proto", "https");
+        when(identity.user(request)).thenReturn("alice");
+        when(identity.tenant(request)).thenReturn("company");
+        when(users.hasPermission("alice",SharedSpaceService.MANAGE)).thenReturn(true);
+        assertThatThrownBy(() -> controller.login(request,new SharedSpaceController.Credentials("root","test")))
+            .hasMessageContaining("请通过 HTTPS 登录 Silo 管理员账户");
+        verifyNoInteractions(silo);
+    }
+
+    @Test
     void storageAdministratorElevationIsBoundToTheAuthorizedEnterpriseLogin() {
         var spaces = mock(SharedSpaceService.class);
         var identity = mock(ObjectAccessService.class);

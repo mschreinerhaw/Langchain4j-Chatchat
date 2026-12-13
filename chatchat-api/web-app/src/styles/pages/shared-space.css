@@ -14,6 +14,10 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
 }
 .shared-space-title { justify-content: space-between; }
+.shared-space-title h3 { margin: 0; overflow-wrap: anywhere; }
+.shared-space-file-heading { margin-bottom: 16px; }
+.shared-space-empty { padding-block: 8px 14px; }
+.shared-space-empty p { margin-top: 0; }
 .shared-space-fields { align-items: end; margin-block: 12px; }
 .shared-space-fields label, .shared-space-login label { display: grid; gap: 5px; }
 .shared-space-fields input:not([type=checkbox]), .shared-space-fields select, .shared-space-login input {

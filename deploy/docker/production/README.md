@@ -81,8 +81,11 @@ docker compose -f deploy/docker/production/compose.yaml ps -a
 先应用 `V20261212_01__shared_spaces.sql`，并启用现有资产存储。配置
 `chatchat.assets.admin-access-key-file` 和 `chatchat.assets.admin-secret-key-file`，
 指向 API 用户可读取的 Silo 管理员凭据文件。生产 Compose 已挂载这两个 Secret。
+也可以启用 `chatchat.assets.admin-verify-with-silo=true`，只配置管理员账号文件，
+让 Silo 验证登录时提交的密码。
 通过 HTTPS 打开「权限管理 → 空间管理」，具有权限管理权限的用户再用 Silo 管理员账号登录。
-反向代理应覆盖 `X-Forwarded-Proto`，让 API 能核验 HTTPS。
+在「文件管理」中选择共享空间，可以浏览、上传、下载、移入回收站和恢复文件。
+反向代理应覆盖 `X-Forwarded-Proto`，API 只应信任实际 HTTPS 网关。
 
 共享空间成员仅使用企业账号，从「用户空间 → 共享空间」访问获授权的文件。
 文件仍存入启用了版本化的资产桶。空间、成员、配额及文件可见性由数据库维护。

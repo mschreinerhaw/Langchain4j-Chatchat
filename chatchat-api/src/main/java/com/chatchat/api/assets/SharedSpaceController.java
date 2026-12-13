@@ -174,7 +174,7 @@ public class SharedSpaceController {
         if (request.isSecure()) return;
         var loopback = java.util.Set.of("localhost","127.0.0.1","::1","[::1]","0:0:0:0:0:0:0:1");
         if (!loopback.contains(request.getServerName()) || !loopback.contains(request.getRemoteAddr()))
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"??? HTTPS ?? Silo ?????");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"请通过 HTTPS 登录 Silo 管理员账户");
     }
 
     private void authorizeMode(HttpServletRequest request, boolean admin) {

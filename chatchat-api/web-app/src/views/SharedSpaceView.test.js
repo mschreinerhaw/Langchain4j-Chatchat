@@ -52,8 +52,7 @@ test('administrator enters the Silo login before viewing and assigning shared me
   }));
   host.querySelector('.shared-space-row').click();
   await flush();
-  button('成员').click();
-  await flush();
+  expect(host.textContent).toContain('成员管理');
   const user = host.querySelector('select');
   user.value = 'user-a';
   user.dispatchEvent(new Event('change'));
@@ -62,6 +61,62 @@ test('administrator enters the Silo login before viewing and assigning shared me
   expect(apiRequest).toHaveBeenCalledWith('/shared-spaces/team/members/user-a', expect.objectContaining({
     method: 'PUT', body: JSON.stringify({ access: 'READER' }),
   }));
+});
+
+test('file management is reachable before any shared spaces exist', async () => {
+  apiRequest.mockImplementation(async path => path === '/shared-spaces/session' ? true : []);
+  await mount(true);
+  button('文件管理').click();
+  await flush();
+  expect(button('文件管理').getAttribute('aria-pressed')).toBe('true');
+  expect(host.textContent).toContain('创建共享空间后，即可上传和管理文件。');
+  button('新建共享空间').click();
+  await nextTick();
+  expect(host.querySelector('.shared-space-detail form').textContent).toContain('空间名称');
+});
+
+test('administrators can upload a file and move and restore it from the dedicated file view', async () => {
+  const file = { id: 'upload', name: '汇总.csv', size: 10, createdAt: 1700000000000 };
+  let uploaded = false;
+  let trashed = false;
+  const filesPath = '/shared-spaces/team/files';
+  apiRequest.mockImplementation(async (path, options) => {
+    if (path === '/shared-spaces/session') return true;
+    if (path === '/shared-spaces?admin=true') return [space];
+    if (path === '/shared-spaces/users') return [];
+    if (path === filesPath + '?admin=true' && options.method === 'POST') {
+      expect(options.body.get('file').name).toBe(file.name);
+      uploaded = true;
+    } else if (path === filesPath + '/upload?admin=true' && options.method === 'DELETE') {
+      trashed = true;
+    } else if (path === filesPath + '/upload/restore?admin=true' && options.method === 'POST') {
+      trashed = false;
+    } else if (path.startsWith(filesPath + '?admin=true&trash=')) {
+      return uploaded && new URLSearchParams(path.split('?')[1]).get('trash') === String(trashed) ? [file] : [];
+    } else throw new Error(path);
+  });
+  await mount(true);
+  button('文件管理').click();
+  await flush();
+  expect(host.textContent).toContain('暂无文件');
+  const input = host.querySelector('input[type=file]');
+  Object.defineProperty(input, 'files', { value: [new File(['a,b'], file.name)] });
+  input.dispatchEvent(new Event('change'));
+  await flush();
+  expect(host.textContent).toContain(file.name);
+  expect(button('下载')).toBeDefined();
+  button('移入回收站').click();
+  await flush();
+  expect(host.textContent).not.toContain(file.name);
+  button('回收站').click();
+  await flush();
+  expect(host.textContent).toContain(file.name);
+  button('恢复').click();
+  await flush();
+  expect(host.textContent).toContain('回收站为空');
+  button('文件').click();
+  await flush();
+  expect(host.textContent).toContain(file.name);
 });
 
 test('a read-only member sees assigned files without Silo credentials or write actions', async () => {

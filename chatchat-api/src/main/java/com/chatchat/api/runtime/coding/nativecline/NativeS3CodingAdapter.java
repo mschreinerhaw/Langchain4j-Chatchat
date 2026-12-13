@@ -2190,6 +2190,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         reconcile(r,stopRef);
         if(stopRequested(r)){stop(r,false,"Task stopped before text publication");return;}
+        if(Boolean.TRUE.equals(r.c.runtimeContext().get(CodingRuntimeContext.NATIVE_ANALYSIS_TEXT)))
+            archiveStoppedArtifacts(r,binding,remote,stopRef,true);
+        if(stopRequested(r)){stop(r,false,"Task stopped before text publication");return;}
         guarded(r,()->{
             var receipt=state(r,TEXT_COMPLETION);
             String answer=receipt.path("payload").path("text").asText();
@@ -2291,7 +2294,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         String proof=stopReference(r,remote);reconcile(r,proof);
         var stopped=outcome(r);
         if(stopped.status().terminal())return;
-        archiveStoppedArtifacts(r,b,remote,proof);
+        archiveStoppedArtifacts(r,b,remote,proof,false);
         // Finalize a durable stop while the verified proof and lease are current.
         // Optional historical telemetry can take longer than the control lease.
         if(stopped.executionControl().stopReason()!=null){
@@ -2344,7 +2347,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 ||state(r,STARTUP_FAILURE)!=null&&state(r,"native-s3:message-intent")==null
                     &&!tasks.hasStartedOperations(r.c.scope(),r.c.taskId()));
     }
-    private void archiveStoppedArtifacts(Run r,JsonNode binding,JsonNode remote,String proof){
+    private void archiveStoppedArtifacts(Run r,JsonNode binding,JsonNode remote,String proof,boolean completedText){
         var stop=remote.path("stopProof");
         if(!stop.path("allocationFenced").asBoolean()||!remote.path("revoked").asBoolean()
                 ||!settings.hasLiveNode(binding.path("nodeId").asText("default"))
@@ -2369,8 +2372,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 maintainLease(r);
                 try{
                     byte[] content=client(r).partialContent(grant,session,artifact.path());
-                    Supplier<UserAssetService.File> publish=()->guarded(r,()->workspace.archiveStoppedArtifact(
-                        r.c.scope(),r.c.taskId(),binding.path("transportEpoch").asText(),session,artifact,content,observations));
+                    String epoch=binding.path("transportEpoch").asText();
+                    Supplier<UserAssetService.File> publish=()->guarded(r,()->completedText
+                        ?workspace.archiveCompletedTextArtifact(r.c.scope(),r.c.taskId(),epoch,session,artifact,content,observations)
+                        :workspace.archiveStoppedArtifact(r.c.scope(),r.c.taskId(),epoch,session,artifact,content,observations));
                     UserAssetService.File file;
                     try{file=publish.get();}
                     catch(RuntimeException transientFailure){

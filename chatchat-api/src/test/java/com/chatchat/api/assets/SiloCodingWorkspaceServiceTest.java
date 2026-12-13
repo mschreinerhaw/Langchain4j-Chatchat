@@ -91,6 +91,18 @@ class SiloCodingWorkspaceServiceTest {
         assertThat(assets.readTask(scope,"task-a",firstFile.id())).isEqualTo(first);
         assertThat(assets.readTask(scope,"task-a",nextFile.id())).isEqualTo(next);
     }
+    @Test void textCompletionPreservesAuthorizedFilesWithoutRequiringAResultArtifact(){
+        var state=create();
+        byte[] bytes="# Recovered report".getBytes(StandardCharsets.UTF_8);
+        var report=new Artifact("output/report/analysis.md","REPORT",bytes.length,UserAssetService.hash(bytes));
+        var fenced=new StopObservation("a".repeat(64),true,"NATIVE_EXECUTOR_OBSERVATION");
+        assertThatThrownBy(()->service.archiveCompletedTextArtifact(scope,"task-a","stale-epoch","session",report,bytes,fenced))
+            .isInstanceOf(SecurityException.class);
+        var file=service.archiveCompletedTextArtifact(scope,"task-a",state.epoch(),"session",report,bytes,fenced);
+        service.completeText(scope,"task-a",state.epoch());
+        assertThat(file.incrementalNativeArtifact()).isTrue();
+        assertThat(assets.readTask(scope,"task-a",file.id())).isEqualTo(bytes);
+    }
     @Test void pagedSnapshotKeepsExactBytesThroughTaskInputPublication(
             @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)throws Exception{
         var file=directory.resolve("snapshot.jsonl");

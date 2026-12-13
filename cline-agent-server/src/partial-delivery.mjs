@@ -6,11 +6,8 @@ import {snapshotArtifact} from './node-validation.mjs';
 import {deliveryRulesFor} from './delivery-manifest.mjs';
 
 export function partialDeliveryPolicy(contract) {
- const rules=deliveryRulesFor(contract)??(contract.openCodeReportRecovery===true
-  ?[{directory:'output/report',type:'REPORT',formats:['md','html'],htmlCompanions:{CHART:['png']}},
-    {directory:'output/chart',type:'CHART',formats:['png'],htmlCompanions:{}},
-    ...(contract.openCodeReportResultRecovery===true
-      ?[{directory:'output/result',type:'RESULT',formats:['json'],htmlCompanions:{}}]:[])]
+ const rules=deliveryRulesFor(contract)??(contract.openCodeReportRecovery===true||contract.nativeAnalysisText===true
+  ?[{directory:'output',type:'REPORT',formats:['md','html'],htmlCompanions:{CHART:['png'],RESULT:['json']}}]
   :null);
  return {rules,types:contract.codingDeliveryTypes??(rules
   ?[...new Set(rules.flatMap(rule=>[rule.type,...Object.keys(rule.htmlCompanions)]))]
@@ -69,7 +66,10 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
  const fileLimit = preview ? 256 * 1024 : maxFile;
  const totalLimit = preview ? 1024 * 1024 : maxTotal;
  const options = {skipInvalid:true, maxFileBytes:preview ? fileLimit : undefined};
+ options.outputByExtension = rules?.some(rule=>rule.directory==='output') ?? false;
  if (preview) options.previewPath = (path, directoryAllowed) => path === 'output' && directoryAllowed
+  || options.outputByExtension && path.startsWith('output/')
+    && (directoryAllowed || /\.(?:md|html|png|json)$/i.test(path))
   || /^(?:output\/(?:report|chart))(?:\/|$)/.test(path)
     && (directoryAllowed || /\.(?:md|html|png)$/i.test(path))
   || staging && types.includes('RESULT') && /^output\/result(?:\/|$)/.test(path)
@@ -84,7 +84,7 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
   if (rules && !rules.some(rule=>file.path.startsWith(rule.directory+'/') &&
       (rule.type===file.type && rule.formats.includes(ext.slice(1)) ||
        rule.htmlCompanions[file.type]?.includes(ext.slice(1))))) continue;
-  if (['.md','.html'].includes(ext) && (file.type!=='REPORT'||!file.path.startsWith('output/report/'))) continue;
+  if (['.md','.html'].includes(ext) && (file.type!=='REPORT'||!file.path.startsWith('output/'))) continue;
   let artifact,bytes;
   try { ({artifact,bytes} = await snapshotArtifact(workspace,file.path,fileLimit,true,preview)); }
   catch (error) {

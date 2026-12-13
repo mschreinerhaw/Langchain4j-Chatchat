@@ -586,7 +586,7 @@ public final class NativeAnalysisBridge {
             }
             if(instruction.length()>16000){byte[] data=instruction.getBytes(java.nio.charset.StandardCharsets.UTF_8);var file=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.DATASET,snapshotTask,scope.runId(),"native-original-objective:"+UserAssetService.hash(data),"original-task-objective.txt","text/plain",data);files.add(file.id());instruction="Read original-task-objective.txt from the supplied files for the full original user objective.";}
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
-            if (nativeText) instruction += "\nGive the analysis in your final Markdown reply.";
+            if (nativeText) instruction += "\nGive the analysis in your final Markdown reply. If you generate a report or PNG charts, save the report under output/report and charts under output/chart.";
             var types=nativeText ? List.of("TEXT") : !visual ? List.of("RESULT")
                 : directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
             if(!visual&&!nativeText)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or chart files.";
@@ -668,6 +668,7 @@ public final class NativeAnalysisBridge {
                 throw new java.util.concurrent.CancellationException("Native analysis cancelled");
             }
             if (nativeText && "COMPLETED".equals(result.get("status"))
+                    && !Boolean.TRUE.equals(result.get("archivedMarkdownReport"))
                     && result.get("answer") instanceof String answer && !answer.isBlank()) {
                 var display = new LinkedHashMap<String,Object>();
                 display.put("reportMarkdown",answer);

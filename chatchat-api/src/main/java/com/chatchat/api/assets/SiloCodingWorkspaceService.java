@@ -233,8 +233,21 @@ public class SiloCodingWorkspaceService {
     /** Save individually verified files under the task without accepting the run as successful. */
     public UserAssetService.File archiveStoppedArtifact(KernelDataScope scope,String task,String epoch,String session,
             Artifact artifact,byte[] content,StopObservation stop){
+        return archiveFencedArtifact(scope,task,epoch,session,artifact,content,stop,"CANCELLED");
+    }
+
+    public UserAssetService.File archiveCompletedTextArtifact(KernelDataScope scope,String task,String epoch,String session,
+            Artifact artifact,byte[] content,StopObservation stop){
+        if(!Set.of("REPORT","RESULT","CHART").contains(artifact.type())||!artifact.path().startsWith("output/"))
+            throw new SecurityException("Native text delivery only recovers authorized output files");
+        assets.checkTaskPreviewDisclosure(scope,content);
+        return archiveFencedArtifact(scope,task,epoch,session,artifact,content,stop,"RUNNING");
+    }
+
+    private UserAssetService.File archiveFencedArtifact(KernelDataScope scope,String task,String epoch,String session,
+            Artifact artifact,byte[] content,StopObservation stop,String workspaceStatus){
         var state=get(scope,task);
-        if(!state.epoch().equals(epoch)||!"CANCELLED".equals(state.status())||!stop.stopped()
+        if(!state.epoch().equals(epoch)||!workspaceStatus.equals(state.status())||!stop.stopped()
                 ||stop.containerId()==null||!stop.containerId().matches("[a-f0-9]{64}")
                 ||session==null||!session.matches("[A-Za-z0-9_-]{1,128}"))
             throw new SecurityException("Stopped artifact has no matching execution fence");
@@ -260,7 +273,7 @@ public class SiloCodingWorkspaceService {
             case "SOURCE","TEST" -> name.endsWith(".py")?"text/x-python":null;
             case "RESULT" -> name.endsWith(".json")?"application/json":null;
             case "CHART" -> name.endsWith(".png")?"image/png":null;
-            case "REPORT" -> path.startsWith("output/report/")&&(name.endsWith(".md")||name.endsWith(".html"))
+            case "REPORT" -> path.startsWith("output/")&&(name.endsWith(".md")||name.endsWith(".html"))
                 ?"application/octet-stream":null;
             default -> null;
         };

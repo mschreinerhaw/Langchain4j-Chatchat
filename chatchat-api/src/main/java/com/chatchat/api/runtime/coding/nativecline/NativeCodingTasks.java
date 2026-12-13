@@ -381,9 +381,19 @@ public final class NativeCodingTasks {
                 result.put("finalText", com.chatchat.common.interaction.UserFacingAnswerSanitizer.sanitize(answer));
             }
         }
-        if (!result.containsKey("finalText") && files.stream().noneMatch(file ->
-                "md".equals(file.get("kind")) || "html".equals(file.get("kind")))) {
-            nativeAnalysisAnswer(scope, task, latest, contract.runtimeContext()).ifPresent(answer -> result.put("finalText", answer));
+        if (settledAnalysis(latest, contract.runtimeContext())) {
+            recoverArchivedHtml(scope, task, archived).ifPresent(html -> result.put("archivedHtmlReport", html));
+            recoverArchivedMarkdown(scope, task, archived).ifPresent(report -> {
+                result.put("archivedReportMarkdown", report.get("reportMarkdown"));
+                result.put("archivedReportPath", report.get("originalReportPath"));
+            });
+            archived.stream().filter(file -> isRecoverableReport(file, ".json", 256 * 1024))
+                .sorted(archivedReportOrder()).findFirst().ifPresent(file -> result.put("archivedJsonFileId", file.id()));
+            if (result.containsKey("archivedHtmlReport") || result.containsKey("archivedReportMarkdown")
+                    || result.containsKey("archivedJsonFileId"))
+                result.put("archivedPresentationFallback", !hasRegisteredReport(scope, task, latest));
+            if (!result.containsKey("finalText"))
+                nativeAnalysisAnswer(scope, task, latest, contract.runtimeContext()).ifPresent(answer -> result.put("finalText", answer));
         }
         if (!latest.status().terminal()
                 && Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS))) {
@@ -659,9 +669,10 @@ public final class NativeCodingTasks {
         var partial=tasks.privateState(scope,task,NativeS3CodingAdapter.PARTIAL_DELIVERY);
         if(partial!=null&&!"NOT_ARCHIVED".equals(partial.path("status").asText()))
             result.put("formalArtifactDeliveryStatus",partial.path("status").asText());
-        if (outcome.resultDatasetRef() == null && canExposeSupplyEvidence(outcome)
-            && canReadArchives) {
-            recoverArchivedMarkdown(scope, task, files).ifPresent(report -> {
+        if (!hasReportRow(result) && canReadArchives
+                && (settledAnalysis(outcome, runtimeContext) || outcome.resultDatasetRef() == null
+                    && outcome.executionControl().executorStopped() && canExposeSupplyEvidence(outcome))) {
+            recoverArchivedMarkdown(scope, task, displayedArtifacts).ifPresent(report -> {
                 result.put("archivedMarkdownReport", true);
                 result.put("datasetReference", "native-archived-report:" + report.get("originalReportSha256"));
                 result.put("results", List.of(report));
@@ -695,7 +706,7 @@ public final class NativeCodingTasks {
                 result.put("presentationStatus","TEXT_FALLBACK");
             }
         }
-        if (!hasNarrativeDelivery(result)) {
+        if (!hasReportRow(result)) {
             nativeAnalysisAnswer(scope, task, outcome, runtimeContext).ifPresent(answer -> {
                 result.put("nativeFinalAnswer", answer);
                 result.remove("archivedExecutionOutput");
@@ -704,11 +715,19 @@ public final class NativeCodingTasks {
         return result;
     }
 
-    private static boolean hasNarrativeDelivery(Map<String, Object> result) {
+    private static boolean hasReportRow(Map<String, Object> result) {
         return result.get("results") instanceof List<?> rows && rows.size() == 1
-                && rows.get(0) instanceof Map<?, ?> row && hasText(row.get("reportMarkdown"))
-            || result.get("visualReport") instanceof Map<?, ?> visual
-                && (hasText(visual.get("markdown")) || visual.get("htmlReport") instanceof Map<?, ?>);
+                && rows.get(0) instanceof Map<?, ?> row && hasText(row.get("reportMarkdown"));
+    }
+
+    private boolean hasRegisteredReport(KernelDataScope scope, String task, CodingTaskOutcome outcome) {
+        if (outcome.resultDatasetRef() == null) return false;
+        try {
+            var rows = collector.registeredResult(scope,task,outcome.resultDatasetRef()).handle().readPage(0,2);
+            return hasReportRow(Map.of("results", rows.rows()));
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     private static boolean hasText(Object value) {
@@ -717,10 +736,7 @@ public final class NativeCodingTasks {
 
     Optional<String> nativeAnalysisAnswer(KernelDataScope scope, String task, CodingTaskOutcome outcome,
                                           Map<String, Object> context) {
-        if (!outcome.status().terminal() || outcome.cancellationRequested()
-                || outcome.executionControl().reconciliationRequired() || !outcome.executionControl().executorStopped()
-                || CodingEngineType.fromContext(context) != CodingEngineType.OPENCODE
-                || !CodingRuntimeContext.isNativeAnalysis(context) || !adapter.permitsBasicReport(scope, task))
+        if (!settledAnalysis(outcome, context) || !adapter.permitsBasicReport(scope, task))
             return Optional.empty();
         try {
             var answer = adapter.completedAnalysisAnswer(scope, task, outcome.lastEventSequence());
@@ -732,6 +748,13 @@ public final class NativeCodingTasks {
         } catch (RuntimeException unavailable) {
             return Optional.empty();
         }
+    }
+
+    private static boolean settledAnalysis(CodingTaskOutcome outcome, Map<String, Object> context) {
+        return outcome.status().terminal() && !outcome.cancellationRequested()
+            && !outcome.executionControl().reconciliationRequired() && outcome.executionControl().executorStopped()
+            && CodingEngineType.fromContext(context) == CodingEngineType.OPENCODE
+            && CodingRuntimeContext.isNativeAnalysis(context);
     }
 
     public static List<UserAssetService.File> preferredArtifactVersions(List<UserAssetService.File> files) {
@@ -792,9 +815,9 @@ public final class NativeCodingTasks {
             Map<String,Object> context, List<UserAssetService.File> files) {
         if (visualReports == null) return Optional.empty();
         var charts = files.stream()
-            .filter(file -> file.incrementalNativeArtifact()
+            .filter(file -> "ARTIFACT".equals(file.kind()) && file.archivedNativeOriginal()
                 && task.equals(file.taskId()) && scope.runId().equals(file.runId())
-                && "image/png".equals(file.contentType()) && "AVAILABLE".equals(file.state()))
+                && file.fileName().toLowerCase(Locale.ROOT).endsWith(".png") && "AVAILABLE".equals(file.state()))
             .toList();
         if (charts.isEmpty()) return Optional.empty();
         var visualContext = new LinkedHashMap<>(context);
@@ -815,40 +838,51 @@ public final class NativeCodingTasks {
     Optional<Map<String, Object>> recoverArchivedMarkdown(KernelDataScope scope, String task,
                                                                  List<UserAssetService.File> files) {
         var candidates = files.stream()
-            .filter(UserAssetService.File::incrementalNativeArtifact)
             .filter(file -> task.equals(file.taskId()) && scope.runId().equals(file.runId()))
-            .filter(file -> file.size() > 0 && file.size() <= NativeMarkdownReport.MAX_REPORT_BYTES)
-            .filter(file -> !archivedMarkdownPath(file).isEmpty())
-            .sorted(Comparator.comparing((UserAssetService.File file) -> !"report.md".equalsIgnoreCase(file.fileName()))
-                .thenComparing(NativeCodingTasks::archivedMarkdownPath)
-                .thenComparing(Comparator.comparingLong(UserAssetService.File::createdAt).reversed())
-                .thenComparing(UserAssetService.File::id))
+            .filter(file -> isRecoverableReport(file, ".md", NativeMarkdownReport.MAX_REPORT_BYTES))
+            .sorted(archivedReportOrder())
             .toList();
         for (var entry : candidates) {
             try {
                 var authorized = deliveryAsset(scope, task, entry.id());
-                String path = archivedMarkdownPath(authorized);
-                if (path.isEmpty()) continue;
+                if (!isRecoverableReport(authorized, ".md", NativeMarkdownReport.MAX_REPORT_BYTES)) continue;
                 byte[] bytes = assets.readTask(scope, task, authorized.id());
                 if (bytes.length != authorized.size() || !UserAssetService.hash(bytes).equals(authorized.sha256())) continue;
-                for (String reference : NativeMarkdownReport.references(bytes)) {
-                    NativeMarkdownReport.resolveImage(path, reference);
-                }
+                NativeMarkdownReport.references(bytes);
+                assets.checkTaskPreviewDisclosure(scope, bytes);
                 return Optional.of(Map.of("reportMarkdown", new String(bytes, StandardCharsets.UTF_8),
                     "analysisStatus", "PARTIAL", "originalReportAssetId", authorized.id(),
+                    "originalReportPath", NativeHtmlReport.path(authorized),
                     "originalReportSha256", authorized.sha256(), "businessEvaluated", false));
-            } catch (IllegalArgumentException | IllegalStateException unavailable) {
+            } catch (IllegalArgumentException | IllegalStateException | SecurityException
+                     | org.springframework.web.server.ResponseStatusException unavailable) {
                 // Keep the original downloadable if Markdown presentation is unavailable.
             }
         }
         return Optional.empty();
     }
 
-    private static String archivedMarkdownPath(UserAssetService.File file) {
-        String[] source = file.sourceRef() == null ? new String[0] : file.sourceRef().split(":", 3);
-        if (source.length != 3 || !"coding-node-partial".equals(source[0])) return "";
-        return source[2].matches("(?i)output/report/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.md")
-            ? source[2] : "";
+    private Optional<Map<String,Object>> recoverArchivedHtml(KernelDataScope scope,String task,List<UserAssetService.File> files) {
+        return files.stream().filter(file -> task.equals(file.taskId()) && scope.runId().equals(file.runId()))
+            .filter(file -> isRecoverableReport(file, ".html", 8 * 1024 * 1024))
+            .sorted(archivedReportOrder()).findFirst().map(NativeHtmlReport::descriptor);
+    }
+
+    private static boolean isRecoverableReport(UserAssetService.File file,String suffix,long limit) {
+        if (!"ARTIFACT".equals(file.kind()) || !file.archivedNativeOriginal() || !"AVAILABLE".equals(file.state())
+                || file.size() <= 0 || file.size() > limit) return false;
+        try {
+            String path=NativeHtmlReport.path(file);
+            return path.startsWith("output/") && path.toLowerCase(Locale.ROOT).endsWith(suffix);
+        } catch (SecurityException invalid) {
+            return false;
+        }
+    }
+
+    private static Comparator<UserAssetService.File> archivedReportOrder() {
+        return Comparator.comparing((UserAssetService.File file) -> !sealedArtifact(file))
+            .thenComparing(Comparator.comparingLong(UserAssetService.File::createdAt).reversed())
+            .thenComparing(UserAssetService.File::sourceRef).thenComparing(UserAssetService.File::id);
     }
 
     private static void applyBasicReport(Map<String,Object> result,NativeBasicReport.Delivered report){

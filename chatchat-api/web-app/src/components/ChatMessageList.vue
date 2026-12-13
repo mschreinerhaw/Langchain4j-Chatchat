@@ -316,7 +316,7 @@
             </template>
           </article>
         </section>
-        <section v-if="archivedResultFiles(message).length || archivedJsonPreview(message) || archivedResultError === message.id"
+        <section v-if="archivedResultFiles(message).length || archivedJsonPreview(message) && !recoveredJsonReport(message) || archivedResultError === message.id"
           class="analysis-live-preview chat-archived-results" aria-label="分析成果">
           <h4>{{ archivedResultFiles(message).length ? '已归档成果' : '分析结果' }}</h4>
           <ul v-if="archivedResultFiles(message).length">
@@ -334,14 +334,29 @@
           <div v-else-if="archivedResultPreview?.messageId === message.id" class="message-markdown"
             v-native-report-images="reportImageScope(message, archivedResultPreview.path)"
             v-html="renderLiveReport(archivedResultPreview.markdown)"></div>
-          <JsonResultPreview v-if="archivedJsonPreview(message)" :key="archivedJsonPreview(message).fileId"
+          <JsonResultPreview v-if="archivedJsonPreview(message) && !recoveredJsonReport(message)" :key="archivedJsonPreview(message).fileId"
             :result="archivedJsonPreview(message)" />
         </section>
-        <div v-if="hasDeliveryContent(message) || archivedResultMarkdown(message) || recoveredNativeAnswer(message) || analysisPreview(message)"
+        <div v-if="hasDeliveryContent(message) || recoveredHtmlReport(message) || recoveredJsonReport(message) || archivedResultMarkdown(message) || recoveredNativeAnswer(message) || analysisPreview(message) || standaloneReportImages(message).length"
           v-native-report-images="reportImageScope(message)"
           class="message-delivery-content">
+        <HtmlReportFrame v-if="recoveredHtmlReport(message)" :report="recoveredHtmlReport(message)"
+          @image-paths="(paths, displayed) => archivedHtmlImages.set(message.id, { id: recoveredHtmlReport(message)?.entryFileId, paths, displayed })">
+          <template #fallback>
+            <div v-if="recoveredNativeAnswer(message)" class="message-markdown native-recovered-answer"
+              v-html="renderLiveReport(recoveredNativeAnswer(message))"></div>
+            <div v-else-if="recoveredJsonReport(message)?.markdown" class="message-markdown"
+              v-html="renderLiveReport(recoveredJsonReport(message).markdown)"></div>
+            <JsonResultPreview v-else-if="recoveredJsonReport(message)" :result="recoveredJsonReport(message)" />
+          </template>
+        </HtmlReportFrame>
+        <div v-else-if="recoveredNativeAnswer(message)" class="message-markdown native-recovered-answer"
+          v-html="renderLiveReport(recoveredNativeAnswer(message))"></div>
+        <div v-else-if="recoveredJsonReport(message)?.markdown" class="message-markdown"
+          v-html="renderLiveReport(recoveredJsonReport(message).markdown)"></div>
+        <JsonResultPreview v-else-if="recoveredJsonReport(message)" :result="recoveredJsonReport(message)" />
         <EnterpriseUiArtifactRenderer
-          v-if="message.role === 'assistant' && messageRenderArtifact(message) && !messageVisualReport(message)?.htmlReport"
+          v-else-if="message.role === 'assistant' && messageRenderArtifact(message) && !messageVisualReport(message)?.htmlReport"
           :artifact="messageRenderArtifact(message)"
           @click="handleMarkdownClick($event, message)"
           @drill-down="handleVisualizationDrillDown(message, $event)"
@@ -371,11 +386,12 @@
         />
         <div v-else-if="archivedResultMarkdown(message)" class="message-markdown archived-result-markdown"
           v-html="renderLiveReport(archivedResultMarkdown(message))"></div>
-        <div v-else-if="recoveredNativeAnswer(message)" class="message-markdown native-recovered-answer"
-          v-html="renderLiveReport(recoveredNativeAnswer(message))"></div>
         <LiveAnalysisPreview v-else-if="analysisPreview(message)" :content="analysisPreview(message)"
           :render-markdown="content => renderMarkdown(content, message, true)"
           @click="handleMarkdownClick($event, message)" />
+        <figure v-for="image in standaloneReportImages(message)" :key="image.path" class="message-report-chart">
+          <span class="chat-report-image" :data-chat-report-image="image.path">{{ image.name }}</span>
+        </figure>
         </div>
         </div>
         <section

@@ -24,6 +24,7 @@ it('reopens inline Markdown charts through the authorized delivery API and ignor
   )]);
   const first = makeFile('b', 'output/report/charts/trend.png', 'image/png', png.size);
   const second = makeFile('c', 'output/chart/start.png', 'image/png', png.size);
+  const extra = makeFile('f', 'output/chart/extra.png', 'application/octet-stream', png.size);
   const foreign = { ...makeFile('d', 'output/chart/foreign.png', 'image/png', png.size), runId: 'another-run' };
   const entry = makeFile('e', 'output/report/report.md', 'text/markdown', 256);
   const message = { id: 'image-report', role: 'assistant', status: 'completed', executionTerminal: true,
@@ -33,11 +34,11 @@ it('reopens inline Markdown charts through the authorized delivery API and ignor
   const fetch = vi.fn(async path => ({
     ok: true,
     headers: new Headers({ 'Content-Type': path.endsWith('/content') ? 'application/octet-stream' : 'application/json' }),
-    json: async () => ({ code: 200, data: { terminal: true, files: [], archivedFiles: [entry, first, second, foreign] } }),
+    json: async () => ({ code: 200, data: { terminal: true, files: [], archivedFiles: [entry, first, second, extra, foreign] } }),
     blob: async () => png
   }));
   vi.stubGlobal('fetch', fetch);
-  const create = vi.fn().mockReturnValueOnce('blob:trend').mockReturnValueOnce('blob:start');
+  const create = vi.fn().mockReturnValueOnce('blob:trend').mockReturnValueOnce('blob:start').mockReturnValueOnce('blob:extra');
   const revoke = vi.fn();
   const originalUrl = globalThis.URL;
   class TestURL extends originalUrl {}
@@ -52,18 +53,18 @@ it('reopens inline Markdown charts through the authorized delivery API and ignor
     await component.refreshLiveResults();
     await vi.waitFor(() => expect([...host.querySelectorAll('.message-delivery-content img')]
       .map(image => [image.alt, image.getAttribute('src')])).toEqual([
-      ['Trend', 'blob:trend'], ['Start', 'blob:start']
+      ['Trend', 'blob:trend'], ['Start', 'blob:start'], ['extra.png', 'blob:extra']
     ]));
     const paths = fetch.mock.calls.map(([path]) => path).filter(path => path.endsWith('/content'));
-    expect(paths).toEqual([first, second].map(file => expect.stringContaining(
+    expect(paths).toEqual([first, second, extra].map(file => expect.stringContaining(
       `/runs/${runId}/${taskId}/delivery/${file.id}/content`)));
     expect(host.textContent).toContain('Foreign');
     expect(host.textContent).toContain('External');
     await component.refreshLiveResults();
-    expect(create).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenCalledTimes(3);
   } finally {
     app.unmount();
-    expect(revoke.mock.calls.flat()).toEqual(['blob:trend', 'blob:start']);
+    expect(revoke.mock.calls.flat()).toEqual(['blob:trend', 'blob:start', 'blob:extra']);
     vi.unstubAllGlobals();
   }
 });
@@ -90,6 +91,79 @@ it('reopens authorized archived outputs for a failed native turn with a final su
     expect(host.querySelector('.chat-archived-results').textContent).not.toContain('foreign.md');
     expect(host.querySelector('.chat-live-results')).toBeNull();
     expect(fetch.mock.calls.some(([path])=>path.endsWith(`/runs/${runId}/${taskId}/live-results`))).toBe(true);
+  } finally {
+    app.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('replaces a persisted report-contract error with the completed task report', async () => {
+  const taskId = 'temporal-native-' + 'a'.repeat(64);
+  const message = {id:'report-recovery',role:'assistant',status:'failed',executionTerminal:true,
+    content:'Primary Coding report is empty',
+    steps:[{openCodeActivity:{taskId,runId:'run',stage:'ANALYZE'}}]};
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok:true, headers:new Headers(), json:async () => ({code:200,data:{terminal:true,
+      archivedReportMarkdown:'# Archived report',finalText:'Native response',files:[],archivedFiles:[]}})
+  })));
+  const host=document.createElement('div');
+  const app=createApp(ChatMessageListVue,{messages:[message]});
+  try {
+    await app.mount(host).refreshLiveResults();
+    await nextTick();
+    expect(host.querySelector('.native-recovered-answer h1')?.textContent).toBe('Archived report');
+    expect(host.textContent).not.toContain('Primary Coding report is empty');
+    expect(host.textContent).not.toContain('Native response');
+    expect(host.querySelectorAll('.native-recovered-answer')).toHaveLength(1);
+  } finally {
+    app.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('tries the authorized HTML first and falls back to Markdown when its bundle is unavailable', async () => {
+  const taskId = 'native-' + 'a'.repeat(64);
+  const fileId = 'b'.repeat(64);
+  const message = {id:'html-recovery',role:'assistant',status:'failed',executionTerminal:true,
+    content:'Primary Coding report is empty',steps:[{openCodeActivity:{taskId,runId:'run',stage:'ANALYZE'}}]};
+  const fetch = vi.fn(async path => path.endsWith('/report-bundle') ? {ok:false,status:404} : ({
+    ok:true,headers:new Headers(),json:async()=>({code:200,data:{terminal:true,files:[],archivedFiles:[],
+      archivedHtmlReport:{entryFileId:fileId,entryPath:'output/arbitrary.html',taskId,runId:'run'},
+      archivedReportMarkdown:'# Markdown fallback',finalText:'Original native reply'}})
+  }));
+  vi.stubGlobal('fetch',fetch);
+  const host=document.createElement('div');
+  const app=createApp(ChatMessageListVue,{messages:[message]});
+  try {
+    await app.mount(host).refreshLiveResults();
+    await vi.waitFor(() => expect(host.querySelector('.html-report-viewer .native-recovered-answer h1')?.textContent)
+      .toBe('Markdown fallback'));
+    expect(fetch.mock.calls.some(([path])=>path.endsWith('/'+fileId+'/report-bundle'))).toBe(true);
+    expect(host.textContent).not.toContain('Original native reply');
+  } finally {
+    app.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('presents recovered JSON of any basename before the native reply', async () => {
+  const taskId = 'native-' + 'a'.repeat(64);
+  const file = {id:'b'.repeat(64),taskId,runId:'run',kind:'ARTIFACT',state:'AVAILABLE',fileName:'metrics.json'};
+  const message = {id:'json-recovery-order',role:'assistant',status:'completed',executionTerminal:true,
+    content:'Original native reply',steps:[{openCodeActivity:{taskId,runId:'run',stage:'ANALYZE'}}]};
+  const source='{"records":42}';
+  vi.stubGlobal('fetch',vi.fn(async path=>({
+    ok:true,headers:new Headers({'Content-Type':path.endsWith('/content')?'application/octet-stream':'application/json'}),
+    json:async()=>({code:200,data:{terminal:true,files:[],archivedFiles:[file],archivedPresentationFallback:true,
+      archivedJsonFileId:file.id,finalText:message.content}}),
+    blob:async()=>({size:source.length,text:async()=>source})
+  })));
+  const host=document.createElement('div');
+  const app=createApp(ChatMessageListVue,{messages:[message]});
+  try {
+    await app.mount(host).refreshLiveResults();
+    await vi.waitFor(()=>expect(host.querySelector('.message-delivery-content .json-result dd')?.textContent).toBe('42'));
+    expect(host.textContent).not.toContain('Original native reply');
   } finally {
     app.unmount();
     vi.unstubAllGlobals();

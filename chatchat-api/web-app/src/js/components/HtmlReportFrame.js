@@ -1,7 +1,7 @@
 import {computed,inject,ref,watch,onBeforeUnmount} from 'vue';
 import {loadHtmlReport,loadOriginalHtmlReport} from '../utils/htmlReport';
 import canvasTheme from '../../styles/components/embedded-report.css.txt?raw';
-export default {props:{report:{type:Object,required:true},embedded:Boolean},setup(props){
+export default {props:{report:{type:Object,required:true},embedded:Boolean},emits:['image-paths'],setup(props,{emit}){
   const frame=ref(null),viewer=ref(null),frameHeight=ref(480);const document=ref(''),loading=ref(false),error=ref('');let controller;
   const source=ref(null),sourceError=ref(''),loadingSource=ref(false);
   let sourceRequest;
@@ -9,8 +9,12 @@ export default {props:{report:{type:Object,required:true},embedded:Boolean},setu
   watch(()=>props.report,async report=>{controller?.abort();const current=new AbortController();controller=current;document.value='';error.value='';loading.value=true;
     sourceRequest?.abort();source.value=null;sourceError.value='';loadingSource.value=false;
     frameHeight.value=480;
-    try{const html=await loadHtmlReport(report,current.signal);if(!current.signal.aborted)document.value=html;}
-    catch(e){if(!current.signal.aborted)error.value=e.message||'报告暂时无法展示';}
+    try{
+      let images=[];
+      const html=await loadHtmlReport(report,current.signal,paths=>{images=paths;});
+      if(!current.signal.aborted){document.value=html;emit('image-paths',images,true);}
+    }
+    catch(e){if(!current.signal.aborted){error.value=e.message||'报告暂时无法展示';emit('image-paths',[],false);}}
     finally{if(!current.signal.aborted)loading.value=false;}
   },{immediate:true});
   const frameDocument = computed(() => {

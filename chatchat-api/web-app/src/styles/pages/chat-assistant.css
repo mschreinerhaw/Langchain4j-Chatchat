@@ -6688,6 +6688,10 @@
   font-size: 0.875rem;
 }
 
+.message-report-chart {
+  margin: 0.75rem 0;
+}
+
 .chat-live-results iframe {
   display: block;
   inline-size: 100%;

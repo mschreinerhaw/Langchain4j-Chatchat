@@ -28,7 +28,10 @@ public final class NativeHtmlReport {
             if(offset>=10000)throw new IllegalArgumentException("Report inventory exceeds limit");
         }
         var previewFiles=inventory.stream().filter(file->file.id().equals(id)||!file.hasHtmlContent()).toList();
-        var resources=resources(entry.taskId(),entry.runId(),previewFiles);
+        var resources=entry.incrementalNativeArtifact()
+            ? resources(entry.taskId(),entry.runId(),NativeCodingTasks.preferredArtifactVersions(previewFiles.stream()
+                .filter(file->file.id().equals(id)||file.fileName().toLowerCase(Locale.ROOT).endsWith(".png")).toList()),true)
+            : resources(entry.taskId(),entry.runId(),previewFiles);
         if(resources.stream().noneMatch(file->file.id().equals(id)))throw new SecurityException("Entry outside task delivery");
         var files=new ArrayList<Resource>();
         for(var file:resources){
@@ -40,13 +43,17 @@ public final class NativeHtmlReport {
         return new Bundle(entry,List.copyOf(files));
     }
     public static String path(UserAssetService.File file){
-        if(file.sourceRef()==null||!file.sourceRef().startsWith("coding-node:"))throw new SecurityException("Not a Native delivery file");
+        if(!file.archivedNativeOriginal()&&!file.sealedNativeArtifact())throw new SecurityException("Not a Native delivery file");
         String[] parts=file.sourceRef().split(":",3);String path=parts.length==3?parts[2]:"";
         if(path.isBlank()||path.startsWith("/")||path.contains("\\")||Arrays.stream(path.split("/",-1)).anyMatch(s->s.isEmpty()||s.equals(".")||s.equals(".."))||path.chars().anyMatch(c->c<32))throw new SecurityException("Invalid report resource path");
         return path;
     }
     public static List<UserAssetService.File> resources(String task,String run,List<UserAssetService.File> files){
-        var result=files.stream().filter(f->task.equals(f.taskId())&&run.equals(f.runId())&&Set.of("ARTIFACT","CODE").contains(f.kind())&&f.sourceRef()!=null&&f.sourceRef().startsWith("coding-node:")
+        return resources(task,run,files,false);
+    }
+    private static List<UserAssetService.File> resources(String task,String run,List<UserAssetService.File> files,boolean recovered){
+        var result=files.stream().filter(f->task.equals(f.taskId())&&run.equals(f.runId())&&Set.of("ARTIFACT","CODE").contains(f.kind())
+            &&(f.sealedNativeArtifact()||recovered&&f.incrementalNativeArtifact())
             &&f.fileName().toLowerCase(Locale.ROOT).matches(".*\\.(html|js|css|json|csv|txt|png|jpg|jpeg|svg|webp|gif|avif|woff|woff2)$")).toList();
         if(result.size()>64||result.stream().anyMatch(f->f.size()<0||f.size()>8L*1024*1024)||result.stream().mapToLong(UserAssetService.File::size).sum()>24L*1024*1024)throw new IllegalArgumentException("HTML report resource budget exceeded");
         var paths=new HashSet<String>();for(var f:result)if(!paths.add(path(f)))throw new IllegalArgumentException("Duplicate report resource path");

@@ -12,7 +12,7 @@ export async function loadOriginalHtmlReport(descriptor, signal) {
   if (!response.ok) throw new Error('无法读取已归档的报告原文');
   return response.text();
 }
-export async function loadHtmlReport(descriptor,signal){
+export async function loadHtmlReport(descriptor,signal,onImages){
   if(!/^[A-Za-z0-9_-]{1,100}$/.test(descriptor?.entryFileId||''))throw new Error('报告入口无效');
   const auth=getStoredAuthSession();
   const response=await fetch(`/api/v1/interactions/user-assets/${encodeURIComponent(descriptor.entryFileId)}/report-bundle`,{signal,headers:{...(auth?.token?{Authorization:`Bearer ${auth.token}`} : {}),...workspaceHeaders()}});
@@ -20,9 +20,9 @@ export async function loadHtmlReport(descriptor,signal){
   const envelope=await response.json();if(envelope.code!==200)throw new Error('报告资源读取失败');
   const bundle=envelope.data;
   if(['entryFileId','taskId','runId','entryPath'].some(key=>bundle.report?.[key]!==descriptor[key]))throw new Error('报告任务绑定不一致');
-  return assembleHtmlReport(bundle);
+  return assembleHtmlReport(bundle,onImages);
 }
-export async function assembleHtmlReport(bundle){
+export async function assembleHtmlReport(bundle,onImages){
   if(!Array.isArray(bundle.files)||bundle.files.length>64)throw new Error('报告资源过多');
   const files=new Map();let total=0;
   for(const file of bundle.files){
@@ -36,6 +36,7 @@ export async function assembleHtmlReport(bundle){
   }
   const entry=files.get(bundle.report.entryPath);if(!entry||entry.type!=='text/html')throw new Error('缺少 HTML 报告入口');
   const base='https://report.invalid/'+bundle.report.entryPath;
+  const usedImages=new Set();
   function resource(ref,from=base,optional=false){
     const url=new URL(ref,from);
     if(url.origin!=='https://report.invalid'||url.search||url.hash)throw new Error('报告包含未交付的外部资源');
@@ -46,6 +47,7 @@ export async function assembleHtmlReport(bundle){
       ref.split('/').every(part=>part!=='.'&&part!=='..');
     const file=files.get(path)||(workspacePath?files.get(ref):undefined);
     if(!file&&!optional)throw new Error('报告依赖文件缺失');
+    if(file?.type==='image/png')usedImages.add(file.path);
     return file;
   }
   const data=file=>`data:${file.type};base64,${file.content}`;
@@ -150,5 +152,6 @@ export async function assembleHtmlReport(bundle){
     parent.postMessage({type:'runtime-html-report-pdf-ready',requestId:event.data.requestId,html:clone.outerHTML},'*');
   });`;
   doc.body.append(snapshot);
+  onImages?.([...usedImages]);
   return '<!doctype html>\n'+doc.documentElement.outerHTML;
 }

@@ -9,6 +9,7 @@ import { linkKnowledgeCitations, knowledgeCitationId } from "../utils/knowledgeC
 import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, CornerDownLeft, FileDown, Trash2, X } from "@lucide/vue";
 import ResponseReferences from "../../components/ResponseReferences.vue";
 import ReportMarkdown from "../../components/ReportMarkdown.vue";
+import HtmlReportFrame from "../../components/HtmlReportFrame.vue";
 import ExplorationDataTable from "../../components/ExplorationDataTable.vue";
 import { computed, defineAsyncComponent } from "vue";
 import chartAnalysisMixin from "./ChatMessageListChartAnalysis.js";
@@ -171,6 +172,7 @@ export default {
     KnowledgeCitationDialog,
     PythonVisualReport,
     ReportMarkdown,
+    HtmlReportFrame,
     ExplorationDataTable,
     Check,
     ChevronDown,
@@ -233,6 +235,7 @@ export default {
       liveResults: new Map(),
       archivedResultPreview: null,
       archivedJsonPreviews: new Map(),
+      archivedHtmlImages: new Map(),
       archivedJsonLoads: new Map(),
       archivedResultError: null,
       stageReplayOffsets: new Map(),
@@ -344,6 +347,7 @@ export default {
     conversationId() {
       this.liveResultsRequest?.abort();
       this.liveResults.clear();
+      this.archivedHtmlImages.clear();
     },
     stageReplayTargets: {
       immediate: true,
@@ -378,8 +382,9 @@ export default {
   },
   methods: {
     reportImageScope(message, path) {
-      return chatReportImageScope(this.liveResults.get(message.id), this.liveResultsTarget(message, true),
-        this.workspaceContext, path);
+      const result = this.liveResults.get(message.id);
+      return chatReportImageScope(result, this.liveResultsTarget(message, true),
+        this.workspaceContext, path || result?.archivedReportPath);
     },
     liveResultsTarget(message, includeArchived = false) {
       if (message.role !== 'assistant') return null;
@@ -416,6 +421,7 @@ export default {
         }
       }
       for (const id of this.liveResults.keys()) if (!visible.has(id)) this.liveResults.delete(id);
+      for (const id of this.archivedHtmlImages.keys()) if (!visible.has(id)) this.archivedHtmlImages.delete(id);
       for (const id of this.archivedJsonPreviews.keys()) {
         if (!this.liveResults.has(id)) this.archivedJsonPreviews.delete(id);
       }
@@ -444,7 +450,8 @@ export default {
               if (result.terminal) {
                 const candidates = this.archivedResultItems(latest).filter(file =>
                   this.isArchivedJson(file) && this.canPreviewArchivedResult(file));
-                const json = candidates.find(file => file.fileName.toLowerCase() === 'result.json')
+                const json = candidates.find(file => file.id === result.archivedJsonFileId)
+                  || candidates.find(file => file.fileName.toLowerCase() === 'result.json')
                   || (!this.hasDeliveryContent(latest) && !this.recoveredNativeAnswer(latest) ? candidates[0] : null);
                 if (json && !this.archivedJsonPreviews.has(latest.id) && !this.archivedJsonLoads.has(latest.id)) {
                   void this.openArchivedResult(latest, json, true);
@@ -496,7 +503,8 @@ export default {
       const existingReport = (this.hasCompletedDelivery(message) && this.messageHasRenderableContent(message))
         || this.messageVisualReport(message) || this.messageUiArtifact(message);
       return (result.archivedFiles || []).filter(file => file.state === 'AVAILABLE' && file.kind === 'ARTIFACT'
-        && (!existingReport || this.isArchivedJson(file))
+        && (!existingReport || this.isArchivedJson(file)
+          || file.sourceRef?.startsWith('coding-node-partial:') && /\.html$/i.test(file.fileName || ''))
         && file.taskId === target.taskId && file.runId === target.runId && /^[a-f0-9]{64}$/.test(file.id || ''));
     },
     archivedResultFiles(message) {
@@ -505,18 +513,44 @@ export default {
     hasCompletedDelivery(message) {
       return ['completed', 'success', 'succeeded'].includes(String(message.status || '').toLowerCase());
     },
-    recoveredNativeAnswer(message) {
-      if (this.isExecutionRunning(message) || this.hasDeliveryContent(message) || this.archivedResultMarkdown(message)) return '';
+    canRecoverReport(message) {
+      const reportError = message.role === 'assistant'
+        && /^(?:Primary Coding report is empty|Primary Coding report row is unavailable|Primary Coding analysis must produce exactly one report row)$/
+          .test(this.messageDisplayText(message).trim());
       const target = this.liveResultsTarget(message, true);
       const result = this.liveResults.get(message.id);
-      return target && result?.terminal && result.taskId === target.taskId && result.runId === target.runId
-        && typeof result.finalText === 'string' ? result.finalText : '';
+      const missingRegisteredReport = target && result?.terminal && result.taskId === target.taskId
+        && result.runId === target.runId && result.archivedPresentationFallback === true;
+      return !this.isExecutionRunning(message) && (reportError || missingRegisteredReport || !this.hasDeliveryContent(message));
+    },
+    recoveredHtmlReport(message) {
+      if (!this.canRecoverReport(message)) return null;
+      const target = this.liveResultsTarget(message, true);
+      const result = this.liveResults.get(message.id);
+      const html = result?.archivedHtmlReport;
+      return target && result?.terminal && html?.taskId === target.taskId && html.runId === target.runId ? html : null;
+    },
+    recoveredJsonReport(message) {
+      if (!this.canRecoverReport(message)) return null;
+      const result = this.liveResults.get(message.id);
+      const parsed = this.parsedArchivedResult(message);
+      return result?.archivedJsonFileId && result.archivedJsonFileId === parsed?.fileId
+        && (parsed.markdown || parsed.node && !parsed.unavailable) ? parsed : null;
+    },
+    recoveredNativeAnswer(message) {
+      if (!this.canRecoverReport(message)) return '';
+      const target = this.liveResultsTarget(message, true);
+      const result = this.liveResults.get(message.id);
+      if (!target || !result?.terminal || result.taskId !== target.taskId || result.runId !== target.runId) return '';
+      if (result.archivedReportMarkdown) return result.archivedReportMarkdown;
+      if (this.messageVisualReport(message)?.htmlReport && !this.recoveredHtmlReport(message)) return '';
+      return this.recoveredJsonReport(message) || this.archivedResultMarkdown(message) ? '' : result.finalText || '';
     },
     isArchivedJson(artifact) {
       return /\.json$/i.test(artifact.fileName || '');
     },
     canPreviewArchivedResult(artifact) {
-      if (artifact.contentType === 'image/png') return !artifact.size || artifact.size <= 4 * 1024 * 1024;
+      if (/\.png$/i.test(artifact.fileName || '')) return !artifact.size || artifact.size <= 8 * 1024 * 1024;
       return (/\.md$/i.test(artifact.fileName) || this.isArchivedJson(artifact))
         && (!artifact.size || artifact.size <= 256 * 1024);
     },
@@ -559,7 +593,7 @@ export default {
             return;
           }
           this.clearArchivedResultPreview();
-          if (artifact.contentType === 'image/png') {
+          if (/\.png$/i.test(artifact.fileName || '')) {
             this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, url: await archivedPngUrl(blob)};
           } else if (/\.md$/i.test(artifact.fileName) && blob.size <= 256 * 1024) {
             this.archivedResultPreview = {messageId: message.id, name: artifact.fileName,
@@ -583,6 +617,30 @@ export default {
     },
     renderLiveReport(content) {
       return liveReportMarkdown.render(content);
+    },
+    standaloneReportImages(message) {
+      const target = this.liveResultsTarget(message, true);
+      const result = this.liveResults.get(message.id);
+      if (!target || !result?.terminal) return [];
+      const scope = this.reportImageScope(message);
+      if (!scope) return [];
+      const html = this.recoveredHtmlReport(message);
+      const htmlImages = this.archivedHtmlImages.get(message.id);
+      if (html && htmlImages?.id !== html.entryFileId) return [];
+      const visual = this.messageVisualReport(message);
+      const recovered = this.recoveredNativeAnswer(message);
+      const text = html && htmlImages.displayed ? '' : recovered || visual?.markdown
+        || this.archivedResultMarkdown(message) || this.messageDisplayText(message);
+      const embedded = new Set(html ? htmlImages.paths : []);
+      for (const token of liveReportMarkdown.parse(unwrapMarkdownDocument(text), {})) {
+        for (const child of token.children || []) {
+          if (child.type === 'image') embedded.add(imagePath(child.attrGet('src'), scope.entry, scope.files));
+        }
+      }
+      const displayedIds = new Set(!recovered && (!visual?.markdownReport || visual?.htmlReport)
+        ? (visual?.charts || []).map(chart => chart.artifact?.fileId) : []);
+      return [...scope.files].filter(([path, file]) => file.id && !embedded.has(path) && !displayedIds.has(file.id))
+        .map(([path, file]) => ({path, name: file.fileName}));
     },
     liveReportFiles(message) {
       const files = this.liveResultItems(message)?.files || [];

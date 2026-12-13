@@ -40,12 +40,16 @@ class NativeArchivedMarkdownRecoveryTest {
         assertThat(coding.previewFile(scope, file)).isEmpty();
     }
 
-    @Test
-    void reusesIntegrityCheckedMarkdownFromTheStoppedTask() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"coding-node", "coding-node-partial"})
+    void reusesIntegrityCheckedMarkdownFromTheStoppedTask(String archiveKind) {
         byte[] bytes = "# Prior analysis".getBytes(StandardCharsets.UTF_8);
-        var entry = asset("report-id", "run", "report.md", UserAssetService.hash(bytes), bytes.length);
+        var entry = new UserAssetService.File("report-id", "ARTIFACT", "report.md", "application/octet-stream",
+            UserAssetService.hash(bytes), bytes.length, "AVAILABLE", "task", "run",
+            archiveKind + ":session:output/report/report.md", 0);
         var outcome = mock(CodingTaskOutcome.class);
-        when(outcome.status()).thenReturn(CodingTaskOutcome.Status.FAILED);
+        when(outcome.status()).thenReturn("coding-node".equals(archiveKind) ? CodingTaskOutcome.Status.COMPLETED
+            : CodingTaskOutcome.Status.FAILED);
         when(outcome.executionControl()).thenReturn(new CodingTaskOutcome.ExecutionControl(null, null, true, false));
         when(adapter.get(scope, "task")).thenReturn(outcome);
         when(adapter.permitsBasicReport(scope, "task")).thenReturn(true);

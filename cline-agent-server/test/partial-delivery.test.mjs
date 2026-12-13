@@ -10,12 +10,14 @@ test('visual OpenCode recovery has a separate, limited footprint from formal del
  const generic={nativeTaskKind:'GENERIC',engineType:'OPENCODE',chartOutputMode:'MARKDOWN_PNG'};
  assert.equal(partialDeliveryPolicy(generic).types,undefined);
  const policy=partialDeliveryPolicy({...generic,openCodeReportRecovery:true});
- assert.deepEqual(policy.types,['REPORT','CHART']);
- assert.deepEqual(policy.rules.map(rule=>rule.directory),['output/report','output/chart']);
- assert.deepEqual(policy.rules[0].htmlCompanions,{CHART:['png']});
+ assert.deepEqual(policy.types,['REPORT','CHART','RESULT']);
+ assert.deepEqual(policy.rules.map(rule=>rule.directory),['output']);
+ assert.deepEqual(policy.rules[0].htmlCompanions,{CHART:['png'],RESULT:['json']});
+ const text=partialDeliveryPolicy({nativeTaskKind:'GENERIC',engineType:'OPENCODE',nativeAnalysisText:true});
+ assert.deepEqual(text,policy);
  const results=partialDeliveryPolicy({...generic,openCodeReportRecovery:true,openCodeReportResultRecovery:true});
  assert.deepEqual(results.types,['REPORT','CHART','RESULT']);
- assert.deepEqual(results.rules[2].directory,'output/result');
+ assert.deepEqual(results,policy);
 });
 
 test('stage reads include authorized JSON and verified source only', {skip:process.platform!=='linux'}, async()=>{
@@ -81,6 +83,12 @@ test('live preview exposes each completed file independently and excludes invali
   assert.equal(Buffer.from(first[0].content,'base64').toString(),'# first result');
   await writeFile(join(root,'output/report/charts/partial.png'),chart);
   assert.deepEqual((await preview(first)).map(file=>file.path),['output/report/charts/partial.png']);
+  const textPolicy=partialDeliveryPolicy({nativeTaskKind:'GENERIC',engineType:'OPENCODE',nativeAnalysisText:true});
+  await writeFile(join(root,'output/any-name.json'),'{"rows": 1}');
+  const afterTextTurn=await partialDelivery(root,textPolicy.types,first,[],[],[],textPolicy.rules);
+  assert.deepEqual(afterTextTurn.map(({path,type})=>[path,type]),[
+   ['output/any-name.json','RESULT'],['output/report/charts/partial.png','CHART']
+  ]);
   await writeFile(join(root,'output/report/second.html'),'<p>second result</p>');
   await writeFile(join(root,'output/report/report.md'),'# revised result');
   assert.deepEqual((await preview(first)).map(file=>file.path),

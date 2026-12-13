@@ -28,9 +28,13 @@
             <button type="button" id="connect" class="secondary">测试连接</button>
           </div>
           <p id="connection-status" class="connection-status" role="status" data-state="idle">未连接</p>
-          <details id="certificate-settings" hidden>
-            <summary>企业自签证书</summary>
-            <button type="button" id="import-ca" class="secondary">导入管理员提供的 CA 证书</button>
+          <button type="button" id="import-ca" class="certificate-import">导入企业 CA</button>
+          <details id="certificate-settings">
+            <summary>CA 下载地址与核验</summary>
+            <label for="ca-download-url">CA 下载地址</label>
+            <input id="ca-download-url" type="text" readonly spellcheck="false"
+                   placeholder="填写 HTTPS 服务地址后显示">
+            <p class="certificate-help">在浏览器打开此地址下载公开根 CA，或向管理员索取证书文件。导入前请与管理员核对来源或指纹。</p>
             <label for="fingerprint">CA SHA-256 指纹</label>
             <input id="fingerprint" autocomplete="off" spellcheck="false" maxlength="100" placeholder="请输入管理员提供的证书指纹">
           </details>

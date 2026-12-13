@@ -9,6 +9,7 @@ let requestedChallenge;
 let sourceOptions = [];
 const connectionStatus = field('connection-status');
 const certificateSettings = field('certificate-settings');
+const caDownloadUrl = field('ca-download-url');
 const connectButton = field('connect');
 const message = (text = '') => { status.textContent = text; };
 const connectionMessage = (state, text) => {
@@ -23,6 +24,19 @@ const invalidateChallenge = () => {
   field('refresh').textContent = '获取验证码';
 };
 
+function updateCaDownloadUrl() {
+  caDownloadUrl.value = '';
+  try {
+    const address = new URL(server.value.trim());
+    if (address.protocol === 'https:' && !address.username && !address.password
+        && address.pathname === '/' && !address.search && !address.hash) {
+      caDownloadUrl.value = address.origin + '/api/v1/enterprise/auth/desktop/ca.pem';
+    }
+  } catch {
+    // The user may still be entering the address.
+  }
+}
+
 function selectProfile() {
   const profile = profiles.find(item => item.origin === server.value.trim());
   username.value = profile?.username || '';
@@ -32,8 +46,7 @@ function selectProfile() {
   sourceOptions = [];
   updateCredentialField();
   field('fingerprint').value = '';
-  certificateSettings.open = false;
-  certificateSettings.hidden = true;
+  updateCaDownloadUrl();
   invalidateChallenge();
   connectionMessage('idle', '未连接');
   message();
@@ -78,15 +91,14 @@ async function connectService() {
     const connection = await desktop.options(input, fingerprint);
     if (input !== server.value.trim()) return;
     if (connection.certificateRequired) {
-      certificateSettings.hidden = false;
       certificateSettings.open = true;
       connectionMessage('error', '无法验证服务证书，请导入管理员提供的 CA 证书，或使用管理员提供的指纹。');
       return;
     }
     certificateSettings.open = false;
-    certificateSettings.hidden = true;
     field('fingerprint').value = '';
     server.value = connection.origin;
+    updateCaDownloadUrl();
     if (!connection.enabled || !connection.providers.length) {
       provider.replaceChildren(new Option('认证来源不可用', ''));
       connectionMessage('limited', connection.enabled
@@ -109,6 +121,7 @@ async function connectService() {
   });
 }
 connectButton.onclick = () => { void connectService(); };
+caDownloadUrl.onfocus = () => caDownloadUrl.select();
 field('import-ca').onclick = event => run(event.currentTarget, async () => {
   const address = server.value.trim();
   if (!server.reportValidity()) return;

@@ -88,6 +88,9 @@ button:disabled { opacity: .66; cursor: wait; }
 details { color: var(--muted); font-size: 12px; }
 summary { width: fit-content; cursor: pointer; }
 details > label { margin-top: 8px; }
+.certificate-import { padding: 4px 0; margin-bottom: 4px; border: 0; background: transparent; color: var(--ink-blue); font-size: 13px; }
+.certificate-import:hover:not(:disabled) { text-decoration: underline; }
+.certificate-help { margin: 6px 0 0; line-height: 1.5; }
 
 #challenge { flex: none; object-fit: contain; border-radius: 6px; border: 1px solid var(--line); }
 .remember { display: flex; gap: 8px; align-items: center; margin: 14px 0; color: var(--muted); font-weight: 400; width: fit-content; }

@@ -6,7 +6,7 @@ const { serverOrigin } = require('./transport.cjs');
 
 // Public root fingerprints delivered with the Windows release, scoped to HTTPS origins.
 const managedPins = new Map([
-  ['https://192.168.195.221:18100', 'F984474EE7C217B51BDB31512D55CB1CCCCD9EBFECB135CFF1B913FD1F84C594']
+  ['https://192.168.195.221:18100', '9EF9F5C6932BE8AFA07D8C85669127CAA6192368EEE58A411EA2457789FD1B7D']
 ]);
 const fingerprint = text => String(text ?? '').trim().replaceAll(':', '').toUpperCase();
 const CA_DOWNLOAD_PATH = '/api/v1/enterprise/auth/desktop/ca.pem';

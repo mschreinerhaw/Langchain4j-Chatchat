@@ -1213,6 +1213,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         }
         if (Boolean.TRUE.equals(decision.executionPlan().get("runtimeAssembledWorkflow"))) {
             requestRuntimeAttributes.put("runtimeAssembledWorkflow", true);
+            var assetKeywords = stringList(decision.executionPlan().get("plannerEnhancementAssetSearchKeywords"));
+            if (!assetKeywords.isEmpty()) requestRuntimeAttributes.put("plannerEnhancementAssetSearchKeywords", assetKeywords);
         }
         if (Boolean.TRUE.equals(decision.executionPlan().get("lightweightDataRequests"))) {
             requestRuntimeAttributes.remove("authoritativeWorkflowDag");
@@ -1627,7 +1629,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             return extractTemplateParameters(query, request, scope, modelName, cancelled);
         }
         String tool = request.step() == null ? null : request.step().toolName();
-        if (TemplateWorkflowMetadata.fixedScope(toolMetadataOrNull(tool)).isPresent()
+        var metadata = toolMetadataOrNull(tool);
+        if (TemplateWorkflowMetadata.fixedScope(metadata).isPresent()
                 && !"asset".equals(request.input().get("stage"))) {
             return new LinkedHashMap<>(request.input());
         }
@@ -1636,7 +1639,20 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             boolean identityBound = !stringList(filters.get("assetIds")).isEmpty();
             if ("asset".equals(request.input().get("stage"))
                     || !identityBound && !request.input().containsKey("templateIds")) {
-                return new LinkedHashMap<>(request.input());
+                boolean asset = ClineSearchInput.assetSearch(tool, metadata, request.input());
+                boolean hasTerms = !stringList(filters.get("queryTerms")).isEmpty()
+                    || !stringList(request.input().get("queryTerms")).isEmpty();
+                if (!asset || hasTerms || identityBound) return new LinkedHashMap<>(request.input());
+                var execution = request.executionRequest();
+                var attributes = execution == null || execution.attributes() == null
+                    ? Map.<String, Object>of() : execution.attributes();
+                Object original = attributes.get("originalUserQuery");
+                if (original instanceof String question && !question.isBlank()) query = question;
+                var interpretedTerms = stringList(attributes.get("plannerEnhancementAssetSearchKeywords"));
+                if (!interpretedTerms.isEmpty()) {
+                    return ClineSearchInput.apply(tool, metadata, request.input(), Map.of("queryTerms",
+                        interpretedTerms.stream().limit(ClineSearchInput.maximumTerms(metadata)).toList()), query);
+                }
             }
         }
         return searchInput(tool, request.input(), query, scope, modelName,

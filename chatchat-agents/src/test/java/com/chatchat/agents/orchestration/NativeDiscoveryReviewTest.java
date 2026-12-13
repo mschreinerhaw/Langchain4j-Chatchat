@@ -39,6 +39,50 @@ class NativeDiscoveryReviewTest {
     private final BooleanSupplier cancelled = () -> false;
 
     @Test
+    void extractsMissingLiteralAssetTermsBeforeAnUnboundCatalogBridgeSelectsAssets() {
+        String name = "published_catalog_bridge";
+        String question = "请分析节点 blue集群_223 的运行状态";
+        when(registry.getToolMetadata(name)).thenReturn(ToolMetadata.builder().id(name).metadata(Map.of(
+            "authorizedAssetCatalog", true,
+            com.chatchat.common.tool.ToolWorkflowContract.METADATA_KEY,
+            com.chatchat.common.tool.ToolWorkflowContract.declaration(
+                com.chatchat.common.tool.ToolWorkflowRole.TEMPLATE_DISCOVERY, "published-protocol", "catalog-result.v1")
+        )).build());
+        var discovery = mock(ClineDiscoveryPort.class);
+        when(discovery.propose(any(), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), eq(cancelled)))
+            .thenAnswer(call -> {
+                assertThat(call.<Map<String, Object>>getArgument(4)).containsEntry("question", question);
+                return Map.of("queryTerms", List.of("blue集群_223", "invented target"));
+            });
+        var json = new ObjectMapper();
+        var runtime = new ToolRuntimeService(registry, json, new ToolRuntimeProperties(), List.of(), List.of());
+        var engine = new AgentOrchestrationEngine(legacyModel, registry, runtime, json, new ModelsConfig());
+        engine.setClineDiscoveryPort(discovery);
+        var step = new InterpretationPlan.Step(1, "mcp_tool", name, Map.of(), List.of(), null, null);
+        var input = Map.<String, Object>of("catalogMode", "AUTHORIZED_CATALOG", "stage", "template");
+        var execution = new InterpretationPlanRuntime.ExecutionRequest(null, registry, List.of(name), "tenant",
+            "request", "conversation", "user", Map.of("originalUserQuery", question));
+        var request = new InterpretationPlanRuntime.StepInputEnrichmentRequest(step, input, Map.of(), execution);
+
+        var enriched = engine.enrichPlanSearchInput("unrelated summary", request, scope, "model", cancelled);
+        assertThat(enriched).containsEntry("filters", Map.of("queryTerms", List.of("blue集群_223")))
+            .containsEntry("catalogMode", "AUTHORIZED_CATALOG").containsEntry("stage", "template");
+        var known = new InterpretationPlanRuntime.StepInputEnrichmentRequest(step, enriched, Map.of(), execution);
+        assertThat(engine.enrichPlanSearchInput(question, known, scope, "model", cancelled)).isEqualTo(enriched);
+        var interpreted = new InterpretationPlanRuntime.ExecutionRequest(null, registry, List.of(name), "tenant",
+            "request", "conversation", "user", Map.of("originalUserQuery", question,
+                "plannerEnhancementAssetSearchKeywords", List.of("blue集群_223")));
+        var reuse = new InterpretationPlanRuntime.StepInputEnrichmentRequest(step, input, Map.of(), interpreted);
+        assertThat(engine.enrichPlanSearchInput("unrelated summary", reuse, scope, "model", cancelled)).isEqualTo(enriched);
+        var bound = Map.<String, Object>of("catalogMode", "AUTHORIZED_CATALOG", "stage", "asset",
+            "filters", Map.of("assetIds", List.of("catalog-asset")));
+        var afterSelection = new InterpretationPlanRuntime.StepInputEnrichmentRequest(step, bound, Map.of(), execution);
+        assertThat(engine.enrichPlanSearchInput(question, afterSelection, scope, "model", cancelled)).isEqualTo(bound);
+        verify(discovery).propose(any(), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), eq(cancelled));
+        verifyNoInteractions(legacyModel);
+    }
+
+    @Test
     void selectsAuthorizedCandidatesWithoutExtractingParameters() {
         when(cline.selectTemplates(eq(scope), eq("model"), eq(2), eq("Show capacity"),
             eq(List.of(TEMPLATE)), any(),

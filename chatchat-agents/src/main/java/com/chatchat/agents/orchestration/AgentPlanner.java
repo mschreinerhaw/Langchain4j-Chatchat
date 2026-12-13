@@ -30,6 +30,9 @@ import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.common.tool.ToolDataType;
 import com.chatchat.common.tool.ToolMetadata;
 import com.chatchat.common.tool.ToolWorkflowContract;
+import com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata;
+import com.chatchat.agents.runtime.plan.template.TemplateWorkflowPluginRegistry;
+import com.chatchat.agents.runtime.plan.template.TemplateWorkflowTool;
 import com.chatchat.common.tool.ToolWorkflowRole;
 import com.chatchat.common.mcp.capability.McpCapabilityHierarchy;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -75,7 +78,8 @@ public class AgentPlanner implements AgentPlanningPort {
     private final InterpretationPlanPayloadNormalizer payloadNormalizer;
     private final AgentPlanCandidateScorer candidateScorer;
     private final PlannerEnvelopeParser envelopeParser;
-    private final InterpretationPlanValidator interpretationPlanValidator = new InterpretationPlanValidator();
+    private final TemplateWorkflowPluginRegistry templateWorkflowPlugins = TemplateWorkflowPluginRegistry.load();
+    private final InterpretationPlanValidator interpretationPlanValidator = new InterpretationPlanValidator(templateWorkflowPlugins);
 
     AgentPlanner(ToolRegistry toolRegistry, ObjectMapper objectMapper) {
         this.toolRegistry = toolRegistry;
@@ -614,11 +618,26 @@ public class AgentPlanner implements AgentPlanningPort {
     private Map<String, Object> catalogTool(String name) {
         var metadata = toolRegistry == null ? null : toolRegistry.getToolMetadata(name);
         var descriptor = new LinkedHashMap<String, Object>();
+        var role = workflowRole(name);
         descriptor.put("templateId", name);
-        descriptor.put("role", workflowRole(name).name());
+        descriptor.put("role", role.name());
         descriptor.put("description", metadata == null ? "" : Objects.toString(metadata.getDescription(), ""));
-        var assetType = com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata.assetType(metadata);
+        var publisher = TemplateWorkflowMetadata.publisher(metadata);
+        var protocolFamily = ToolWorkflowContract.declaredProtocolFamily(metadata);
+        protocolFamily.ifPresent(family -> descriptor.put("protocolFamily", family));
+        for (String field : List.of("templateDiscoveryTool", "parentToolName")) {
+            if (publisher.get(field) instanceof String reference && !reference.isBlank()) descriptor.put(field, reference);
+        }
+        if (Boolean.TRUE.equals(publisher.get("authorizedAssetCatalog"))) descriptor.put("authorizedAssetCatalog", true);
+        var assetType = TemplateWorkflowMetadata.assetType(metadata);
         if (assetType != null) descriptor.put("assetType", assetType);
+        if (role == ToolWorkflowRole.TEMPLATE_EXECUTION) {
+            templateWorkflowPlugins.resolve(new TemplateWorkflowTool(name, role, protocolFamily.orElse(null), assetType))
+                .ifPresent(plugin -> {
+                    descriptor.put("workflowPlugin", plugin.id());
+                    descriptor.put("assetDiscoveryRequired", plugin.requiresAssetDiscovery());
+                });
+        }
         var purpose = publishedToolPurpose(metadata);
         if (purpose != null) descriptor.put(ToolDataType.METADATA_KEY, purpose);
         return Map.copyOf(descriptor);
@@ -1111,7 +1130,8 @@ public class AgentPlanner implements AgentPlanningPort {
         InterpretationPlan sourcePlan = interpretationPlan;
         var authoritativeDag = dataRequests && !runtimeAssembly || validationContext == null ? null
             : validationContext.authoritativeWorkflowDag();
-        InterpretationPlanOptimizer planOptimizer = clineOwnsExecution ? null : new InterpretationPlanOptimizer(toolRegistry);
+        InterpretationPlanOptimizer planOptimizer = clineOwnsExecution ? null
+            : new InterpretationPlanOptimizer(toolRegistry, templateWorkflowPlugins);
         InterpretationPlanOptimizer.OptimizationResult optimization = planOptimizer == null
             ? new InterpretationPlanOptimizer.OptimizationResult(sourcePlan, List.of())
             : planOptimizer.optimize(

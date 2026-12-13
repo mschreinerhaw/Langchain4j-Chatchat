@@ -1,6 +1,7 @@
 package com.chatchat.agents.orchestration.retrieval;
 
 import com.chatchat.agents.runtime.toolcall.ToolInputSchemaResolver;
+import com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata;
 import com.chatchat.common.tool.ToolDataType;
 import com.chatchat.common.tool.ToolMetadata;
 import com.chatchat.common.tool.ToolWorkflowContract;
@@ -8,6 +9,7 @@ import com.chatchat.common.tool.ToolWorkflowRole;
 import java.text.Normalizer;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /** Limits Cline's proposal to the existing retrieval channels, preserving Runtime routing fields. */
@@ -54,7 +56,16 @@ public final class ClineSearchInput {
 
     public static boolean assetSearch(String tool, ToolMetadata metadata, Map<String, Object> input) {
         return "asset".equals(input.get("stage"))
-            || ToolWorkflowContract.resolveRole(tool, metadata) == ToolWorkflowRole.ASSET_DISCOVERY;
+            || ToolWorkflowContract.resolveRole(tool, metadata) == ToolWorkflowRole.ASSET_DISCOVERY
+            || pendingCatalogAssetSelection(metadata, input);
+    }
+
+    public static boolean pendingCatalogAssetSelection(ToolMetadata metadata, Map<String, Object> input) {
+        if (!"AUTHORIZED_CATALOG".equals(input.get("catalogMode")) || input.containsKey("templateIds")
+                || !Boolean.TRUE.equals(TemplateWorkflowMetadata.publisher(metadata).get("authorizedAssetCatalog"))
+                || TemplateWorkflowMetadata.fixedScope(metadata).isPresent()) return false;
+        return !(input.get("filters") instanceof Map<?, ?> filters
+            && filters.get("assetIds") instanceof java.util.Collection<?> ids && !ids.isEmpty());
     }
 
     public static boolean applies(String tool, ToolMetadata metadata, Map<String, Object> input) {
@@ -99,8 +110,13 @@ public final class ClineSearchInput {
         String context = question == null || question.isBlank()
             ? input.get("query") instanceof String previous ? previous : "" : question;
         String original = comparable(context);
+        String literalQuestion = Normalizer.normalize(context, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+        boolean literalAssetKeywords = asset && "AUTHORIZED_CATALOG".equals(input.get("catalogMode")) && !literalQuestion.isBlank();
         List<String> keywords = terms.stream().map(String.class::cast).map(String::strip)
-            .filter(term -> !knowledge || !comparable(term).equalsIgnoreCase(original)).distinct().toList();
+            .filter(term -> !knowledge || !comparable(term).equalsIgnoreCase(original))
+            .filter(term -> !literalAssetKeywords
+                || literalQuestion.contains(Normalizer.normalize(term, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)))
+            .distinct().toList();
         if (knowledge && keywords.isEmpty()) {
             throw new IllegalArgumentException("The search analysis did not produce usable terms.");
         }

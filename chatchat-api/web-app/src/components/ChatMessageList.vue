@@ -303,12 +303,13 @@
             <summary>Python 输出</summary>
             <pre>{{ output }}</pre>
           </details>
-          <article v-for="file in liveResultItems(message).files" :key="file.path">
+          <article v-for="file in liveReportFiles(message)" :key="file.path">
             <figure v-if="file.kind === 'png'">
               <img :src="'data:image/png;base64,' + file.content" :alt="file.path.split('/').at(-1)" />
               <figcaption>{{ file.path.split('/').at(-1) }}</figcaption>
             </figure>
-            <div v-else-if="file.kind === 'md'" class="message-markdown" v-html="renderLiveReport(file.content)"></div>
+            <div v-else-if="file.kind === 'md'" v-native-report-images="reportImageScope(message, file.path)"
+              class="message-markdown" v-html="renderLiveReport(file.content)"></div>
             <template v-else-if="file.kind === 'html'">
               <iframe sandbox="" :title="file.path.split('/').at(-1)" :srcdoc="renderLiveHtml(file, liveResultItems(message).files)"></iframe>
               <button type="button" @click="downloadLiveReport(file)">下载 {{ file.path.split('/').at(-1) }}</button>
@@ -331,11 +332,13 @@
             <img :src="archivedResultPreview.url" :alt="archivedResultPreview.name" />
           </figure>
           <div v-else-if="archivedResultPreview?.messageId === message.id" class="message-markdown"
+            v-native-report-images="reportImageScope(message, archivedResultPreview.path)"
             v-html="renderLiveReport(archivedResultPreview.markdown)"></div>
           <JsonResultPreview v-if="archivedJsonPreview(message)" :key="archivedJsonPreview(message).fileId"
             :result="archivedJsonPreview(message)" />
         </section>
         <div v-if="hasDeliveryContent(message) || archivedResultMarkdown(message) || recoveredNativeAnswer(message) || analysisPreview(message)"
+          v-native-report-images="reportImageScope(message)"
           class="message-delivery-content">
         <EnterpriseUiArtifactRenderer
           v-if="message.role === 'assistant' && messageRenderArtifact(message) && !messageVisualReport(message)?.htmlReport"

@@ -29,6 +29,7 @@ import { stripInternalDocumentRefs as stripInternalDisplayMetadata } from "../ut
 import { normalizeMarkdownTables } from "../utils/markdownTableNormalizer.js";
 import { unwrapMarkdownDocument } from "../utils/markdownDocument.js";
 import { collapseRecordCoverageEvidenceHtml } from "../utils/recordCoverageEvidence.js";
+import { archivePath, archivedPngUrl, chatReportImageScope, imagePath, nativeReportImages, reportImagePlaceholder } from "../utils/chatReportImages.js";
 import { BUSINESS_STEPS, REVIEW_STAGES, businessEventPresentation, businessTaskProgress,
   executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards, userEventTimeline,
   latestOpenCodeAnalysisOutput, openCodeActivity, openCodeReceipt, publicAnalysisPreviewText, publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
@@ -39,7 +40,11 @@ const markdown = new MarkdownIt({
   typographer: true,
   breaks: true
 });
-const liveReportMarkdown = new MarkdownIt({html: false, linkify: false}).disable(['image', 'link', 'autolink']);
+const defaultMarkdownImage = markdown.renderer.rules.image;
+markdown.renderer.rules.image = (tokens, index, options, env, renderer) => env.nativeReportImages
+  ? reportImagePlaceholder(tokens, index) : defaultMarkdownImage(tokens, index, options, env, renderer);
+const liveReportMarkdown = new MarkdownIt({html: false, linkify: false}).disable(['link', 'autolink']);
+liveReportMarkdown.renderer.rules.image = reportImagePlaceholder;
 const PythonVisualReport=defineAsyncComponent(()=>import("../../components/PythonVisualReport.vue"));
 const KnowledgeCitationDialog=defineAsyncComponent(()=>import("../../components/KnowledgeCitationDialog.vue"));
 const EnterpriseUiArtifactRenderer = defineAsyncComponent(() => import("../../components/EnterpriseUiArtifactRenderer.vue"));
@@ -130,6 +135,7 @@ export default {
   },
   mixins: [chartAnalysisMixin],
   directives: {
+    nativeReportImages,
     focusStageConfirm: {
       mounted(el) {
         const doc = el.ownerDocument;
@@ -371,6 +377,10 @@ export default {
     if (this.stageReplayTimer !== null) clearTimeout(this.stageReplayTimer);
   },
   methods: {
+    reportImageScope(message, path) {
+      return chatReportImageScope(this.liveResults.get(message.id), this.liveResultsTarget(message, true),
+        this.workspaceContext, path);
+    },
     liveResultsTarget(message, includeArchived = false) {
       if (message.role !== 'assistant') return null;
       if (message.executionTerminal || !this.isExecutionRunning(message)) {
@@ -550,19 +560,10 @@ export default {
           }
           this.clearArchivedResultPreview();
           if (artifact.contentType === 'image/png') {
-            if (blob.size < 24 || blob.size > 4 * 1024 * 1024) throw new Error('Invalid archived PNG size');
-            const header = new DataView(await blob.slice(0, 24).arrayBuffer());
-            const width = header.getUint32(16);
-            const height = header.getUint32(20);
-            if (header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a
-              || header.getUint32(8) !== 13 || header.getUint32(12) !== 0x49484452
-              || !width || !height || width * height > 16_000_000) {
-              throw new Error('Invalid archived PNG preview');
-            }
-            const image = new Blob([blob], {type: 'image/png'});
-            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, url: URL.createObjectURL(image)};
+            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, url: await archivedPngUrl(blob)};
           } else if (/\.md$/i.test(artifact.fileName) && blob.size <= 256 * 1024) {
-            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, markdown: await blob.text()};
+            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName,
+              path: archivePath(artifact), markdown: await blob.text()};
           } else {
             throw new Error('Archived result exceeds preview limits');
           }
@@ -582,6 +583,21 @@ export default {
     },
     renderLiveReport(content) {
       return liveReportMarkdown.render(content);
+    },
+    liveReportFiles(message) {
+      const files = this.liveResultItems(message)?.files || [];
+      const scope = this.reportImageScope(message);
+      if (!scope) return files;
+      const inlineImages = new Set();
+      for (const file of files) {
+        if (file.kind !== 'md') continue;
+        for (const token of liveReportMarkdown.parse(file.content, {})) {
+          for (const child of token.children || []) {
+            if (child.type === 'image') inlineImages.add(imagePath(child.attrGet('src'), file.path, scope.files));
+          }
+        }
+      }
+      return files.filter(file => file.kind !== 'png' || !inlineImages.has(file.path));
     },
     renderLiveHtml(file, files) {
       const template = document.createElement('template');
@@ -1402,17 +1418,18 @@ export default {
     },
     renderMarkdown(content, message = {}, fragment = false) {
       const sourceContext=message.memoryContext || {};
+      const nativeReportImages = !!this.liveResultsTarget?.(message, true);
       if(sourceContext.codingTaskProtocol==='runtime_os.coding.v2' && sourceContext.codingResultFormat==='WORKSPACE_FILES') {
         // Literal artifacts must retain indentation, parameters, and string values.
         // MarkdownIt still escapes HTML and rejects unsafe link protocols.
-        return markdown.render(String(content ?? ''));
+        return markdown.render(String(content ?? ''), { nativeReportImages });
       }
       const display = message.role === "user" ? String(content ?? "") : publicPlanningError(content);
       const prepared = this.prepareMarkdownContent(display, message);
       const uiContract = fragment ? null : this.uiRenderContract(message, prepared.content);
       if (uiContract) {
         const rendered = stripWebCitationMarkersFromHtml(
-          this.renderUiRenderContract(uiContract, new Set(prepared.citationUrls), prepared.pages)
+          this.renderUiRenderContract(uiContract, new Set(prepared.citationUrls), prepared.pages, nativeReportImages)
         );
         return collapseRecordCoverageEvidenceHtml(
           this.collapseToolEvidenceHtml(this.enhanceResultTables(rendered))
@@ -1420,6 +1437,7 @@ export default {
       }
       const rendered = stripWebCitationMarkersFromHtml(renderNormalizedMarkdown(prepared.content, {
         preserveMarkdownSource: message.role === "user",
+        nativeReportImages,
         webCitationUrls: new Set(prepared.citationUrls)
       }));
       return collapseRecordCoverageEvidenceHtml(
@@ -2108,8 +2126,8 @@ export default {
         .replace(/(?:^|\n)\s*#{1,6}\s*(?:\u4e0d\u786e\u5b9a\u6027\u8bf4\u660e|uncertainty)\s*\n*(?=(?:\n\s*#{1,6}\s)|$)/gi, "\n")
         .replace(/(?:^|\n)\s*(?:\u4e0d\u786e\u5b9a\u6027\u8bf4\u660e|uncertainty)\s*[:\uFF1A]?\s*(?=\n|$)/gi, "\n");
     },
-    renderUiRenderContract(contract = {}, citationUrls = new Set(), pages = []) {
-      const env = { webCitationUrls: citationUrls };
+    renderUiRenderContract(contract = {}, citationUrls = new Set(), pages = [], nativeReportImages = false) {
+      const env = { webCitationUrls: citationUrls, nativeReportImages };
       const answerHtml = (contract.answerBlocks || [])
         .map((block) => {
           const text = this.cleanUiProtocolText(block?.text || "");

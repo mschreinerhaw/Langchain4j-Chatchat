@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import MarkdownIt from "markdown-it";
+import { Blob as NodeBlob } from 'node:buffer';
 import { createApp, h, nextTick, reactive } from 'vue';
 import ChatMessageListVue from '../../components/ChatMessageList.vue';
 import { finalizeExecutionUi, mergeExecutionSteps } from '../views/ChatAssistantView';
@@ -10,6 +11,62 @@ import { renderArtifactHtml, renderArtifactMarkdownHtml } from "../ui-artifact/r
 
 const markdown = new MarkdownIt({ breaks: true });
 const methods = ChatMessageList.methods;
+
+it('reopens inline Markdown charts through the authorized delivery API and ignores foreign references', async () => {
+  const taskId = 'native-' + 'a'.repeat(64);
+  const runId = 'chart-run';
+  const makeFile = (id, path, contentType, size) => ({
+    id: id.repeat(64), sourceRef: 'coding-node:version:' + path, kind: 'ARTIFACT',
+    state: 'AVAILABLE', taskId, runId, contentType, size, fileName: path.split('/').at(-1)
+  });
+  const png = new NodeBlob([Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWfcAAAAASUVORK5CYII=', 'base64'
+  )]);
+  const first = makeFile('b', 'output/report/charts/trend.png', 'image/png', png.size);
+  const second = makeFile('c', 'output/chart/start.png', 'image/png', png.size);
+  const foreign = { ...makeFile('d', 'output/chart/foreign.png', 'image/png', png.size), runId: 'another-run' };
+  const entry = makeFile('e', 'output/report/report.md', 'text/markdown', 256);
+  const message = { id: 'image-report', role: 'assistant', status: 'completed', executionTerminal: true,
+    content: '# Report\n\n![Trend](./charts/trend.png)\n\n![Start](../chart/start.png)'
+      + '\n\n![Foreign](../chart/foreign.png) ![External](https://outside.invalid/image.png)',
+    steps: [{ openCodeActivity: { taskId, runId, stage: 'ANALYZE' } }] };
+  const fetch = vi.fn(async path => ({
+    ok: true,
+    headers: new Headers({ 'Content-Type': path.endsWith('/content') ? 'application/octet-stream' : 'application/json' }),
+    json: async () => ({ code: 200, data: { terminal: true, files: [], archivedFiles: [entry, first, second, foreign] } }),
+    blob: async () => png
+  }));
+  vi.stubGlobal('fetch', fetch);
+  const create = vi.fn().mockReturnValueOnce('blob:trend').mockReturnValueOnce('blob:start');
+  const revoke = vi.fn();
+  const originalUrl = globalThis.URL;
+  class TestURL extends originalUrl {}
+  TestURL.createObjectURL = create;
+  TestURL.revokeObjectURL = revoke;
+  vi.stubGlobal('URL', TestURL);
+  const host = document.createElement('div');
+  const app = createApp(ChatMessageListVue, { messages: [message] });
+  try {
+    const component = app.mount(host);
+    expect(host.querySelector('.message-delivery-content img')).toBeNull();
+    await component.refreshLiveResults();
+    await vi.waitFor(() => expect([...host.querySelectorAll('.message-delivery-content img')]
+      .map(image => [image.alt, image.getAttribute('src')])).toEqual([
+      ['Trend', 'blob:trend'], ['Start', 'blob:start']
+    ]));
+    const paths = fetch.mock.calls.map(([path]) => path).filter(path => path.endsWith('/content'));
+    expect(paths).toEqual([first, second].map(file => expect.stringContaining(
+      `/runs/${runId}/${taskId}/delivery/${file.id}/content`)));
+    expect(host.textContent).toContain('Foreign');
+    expect(host.textContent).toContain('External');
+    await component.refreshLiveResults();
+    expect(create).toHaveBeenCalledTimes(2);
+  } finally {
+    app.unmount();
+    expect(revoke.mock.calls.flat()).toEqual(['blob:trend', 'blob:start']);
+    vi.unstubAllGlobals();
+  }
+});
 
 it('reopens authorized archived outputs for a failed native turn with a final summary', async () => {
   const taskId = 'native-' + 'a'.repeat(64);
@@ -219,10 +276,16 @@ it('displays stdout before report files, updates the same file, and removes prev
     await nextTick();
     expect(fetch.mock.calls.some(([path])=>path.endsWith(`/runs/run-id/${task}/live-results`))).toBe(true);
     expect(host.querySelector('.chat-live-results pre').textContent).toBe('rows: 42');
-    result={...result,files:[{path:'output/report/report.md',kind:'md',content:'# Ready now'}]};
+    result={...result,files:[
+      {path:'output/report/report.md',kind:'md',content:'# Ready now\n\n![Live chart](../chart/live.png)'},
+      {path:'output/chart/live.png',kind:'png',sha256:'test-digest',content:'AA=='}
+    ]};
     await component.refreshLiveResults();
     await nextTick();
     expect(host.querySelector('.chat-live-results h1').textContent).toBe('Ready now');
+    expect(host.querySelector('.chat-live-results img[alt="Live chart"]')?.getAttribute('src'))
+      .toBe('data:image/png;base64,AA==');
+    expect(host.querySelectorAll('.chat-live-results img')).toHaveLength(1);
     result={...result,files:[{...result.files[0],content:'# Updated'}]};
     await component.refreshLiveResults();
     await nextTick();

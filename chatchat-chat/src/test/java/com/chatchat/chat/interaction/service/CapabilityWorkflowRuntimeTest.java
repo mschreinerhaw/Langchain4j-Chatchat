@@ -75,6 +75,16 @@ class CapabilityWorkflowRuntimeTest {
         assertThat(response.getAnswer()).isEqualTo("Report requiring evidence review");
     }
 
+    @Test void doesNotDowngradeCompletedCodingAnalysisBasedOnClaimAudit() {
+        var response = InteractionResponse.builder().answer("Coding analysis")
+            .metadata(Map.of("agent", Map.of("publicStatus", "SUCCESS", "codingOwnedAnalysisActive", true,
+                "claimCoverageStatus", "FAIL", "answerClaimAuditPassed", false))).build();
+        CapabilityWorkflowRuntime.normalizeOutcome(response);
+        var outcome = (WorkflowOutcome) response.getMetadata().get(WorkflowOutcome.METADATA_KEY);
+        assertThat(outcome.publicStatus()).isEqualTo("SUCCESS");
+        assertThat(outcome.missingRequiredCapabilities()).isEmpty();
+    }
+
     @Test void failedAuditCannotOverwriteCancellation() {
         var response = InteractionResponse.builder().answer("Late report").metadata(Map.of("agent",
             Map.of("publicStatus", "CANCELLED", "answerClaimAuditPassed", false))).build();

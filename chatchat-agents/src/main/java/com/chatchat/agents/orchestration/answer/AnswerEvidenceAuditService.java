@@ -1,6 +1,7 @@
 package com.chatchat.agents.orchestration.answer;
 
 import com.chatchat.common.interaction.InteractionToolTrace;
+import com.chatchat.agents.runtime.run.AgentOutcomeProjection;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,11 +26,12 @@ final class AnswerEvidenceAuditService {
     String attachLedger(String answer, Map<String, Object> metadata,
                         List<String> observations, List<Map<String, Object>> toolEvidence) {
         if (metadata == null) return answer;
-        if (Boolean.TRUE.equals(metadata.get("modelNativeHarnessActive"))) {
+        if (AgentOutcomeProjection.userOwnsAnalysisReview(metadata)) {
             for (String key : List.of("claimLedger", "claimLedgerVersion", "claimCoverage", "claimCoverageStatus", "answerClaimAuditPassed"))
                 metadata.remove(key);
             metadata.put("answerClaimAuditSkipped", true);
             metadata.put("answerClaimAuditSkippedReason", "MODEL_NATIVE_REPORT_USER_JUDGES");
+            metadata.put("reportQualityAuthority", "USER");
             return answer;
         }
         AnswerEvidenceLedgerCompiler.Result result = ledgerCompiler.compile(
@@ -159,7 +161,7 @@ final class AnswerEvidenceAuditService {
         audit.put("claimLedger", map(metadata.get("claimLedger")));
         audit.put("evidenceManifest", map(metadata.get("evidenceManifest")));
         audit.put("toolEvidence", objects(metadata.get("toolResultEvidence")));
-        if (Boolean.TRUE.equals(metadata.get("modelNativeHarnessActive"))) {
+        if (AgentOutcomeProjection.userOwnsAnalysisReview(metadata)) {
             audit.remove("claimCoverage"); audit.remove("claimCoverageStatus"); audit.remove("claimLedger");
             audit.put("semanticReview", "NOT_RUN_MODEL_OWNS_ANALYSIS");
             audit.put("reportQualityAuthority", "USER");

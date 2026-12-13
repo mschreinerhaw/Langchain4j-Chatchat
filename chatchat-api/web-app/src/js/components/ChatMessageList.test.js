@@ -39,6 +39,42 @@ it('reopens authorized archived outputs for a failed native turn with a final su
   }
 });
 
+it('previews the exact authorized JSON from a completed task alongside its answer', async () => {
+  const taskId = 'native-' + 'a'.repeat(64);
+  const runId = 'json-run';
+  const artifact = {id:'b'.repeat(64), kind:'ARTIFACT', state:'AVAILABLE', taskId, runId,
+    fileName:'result.json', contentType:'application/json'};
+  const message = {id:'json-result', role:'assistant', status:'completed', executionTerminal:true,
+    content:'Final answer', steps:[{openCodeActivity:{taskId, runId, stage:'ANALYZE'}}]};
+  const original = '{"count":9007199254740993,"value":"<img src=x onerror=alert(1)>"}';
+  const fetch = vi.fn(async path => ({
+    ok:true, headers:new Headers({'Content-Type':path.endsWith('/content') ? 'application/octet-stream' : 'application/json'}),
+    json:async () => ({code:200,data:{terminal:true,files:[],archivedFiles:[
+      artifact, {...artifact,id:'c'.repeat(64),fileName:'report.md'},
+      {...artifact,id:'d'.repeat(64),runId:'foreign',fileName:'foreign.json'}
+    ]}}),
+    blob:async () => ({size:original.length,text:async () => original})
+  }));
+  vi.stubGlobal('fetch', fetch);
+  const host = document.createElement('div');
+  const app = createApp(ChatMessageListVue, {messages:[message]});
+  try {
+    const component = app.mount(host);
+    await component.refreshLiveResults();
+    await nextTick();
+    expect(component.archivedResultItems(message)).toEqual([artifact]);
+    await component.openArchivedResult(message, artifact, true);
+    await nextTick();
+    expect(host.querySelector('.chat-json-preview').textContent).toBe(original);
+    expect(host.querySelector('.chat-json-preview img')).toBeNull();
+    expect(host.textContent).toContain('Final answer');
+    expect(fetch.mock.calls.some(([path]) => path.endsWith('/delivery/' + artifact.id + '/content'))).toBe(true);
+  } finally {
+    app.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('displays stdout before report files, updates the same file, and removes previews when the answer arrives', async () => {
   const task = 'temporal-native-' + 'a'.repeat(64);
   const message = reactive({id:'live-result', role:'assistant', status:'running', streaming:true, steps:[{

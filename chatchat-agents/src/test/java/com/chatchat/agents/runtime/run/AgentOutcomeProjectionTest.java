@@ -122,6 +122,15 @@ class AgentOutcomeProjectionTest {
     }
 
     @Test
+    void priorClaimAuditDoesNotDowngradeDeliveredCodingAnalysis() {
+        var metadata = new java.util.LinkedHashMap<String, Object>(Map.of(
+            "codingOwnedAnalysisActive", true, "claimCoverageStatus", "FAIL", "answerClaimAuditPassed", false));
+        assertThat(projection.project(metadata, "Analysis").publicStatus()).isEqualTo("SUCCESS");
+        metadata.put("dataSupply", Map.of("businessDataAvailable", true, "deliveryComplete", false));
+        assertThat(projection.project(metadata, "Analysis").publicStatus()).isEqualTo("PARTIAL_SUCCESS");
+    }
+
+    @Test
     void failedAnswerAuditWithoutAnswerHasNoPresentableResult() {
         AgentOutcomeProjection.Outcome outcome = projection.project(
             Map.of("claimCoverageStatus", "FAIL"), "");

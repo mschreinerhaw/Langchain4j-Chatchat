@@ -315,8 +315,9 @@ final class AnalysisAnswerFallback {
             && "DELIVERED".equals(agent.get("publicationState"))
             && com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.active(agent)
             && com.chatchat.common.runtime.analysis.execution.ModelAnalysisIntent.finalDeclared(agent)
-            && !Boolean.FALSE.equals(agent.get("answerClaimAuditPassed"))
-            && !"FAIL".equals(agent.get("claimCoverageStatus"));
+            && (com.chatchat.agents.runtime.run.AgentOutcomeProjection.userOwnsAnalysisReview(agent)
+                || (!Boolean.FALSE.equals(agent.get("answerClaimAuditPassed"))
+                    && !"FAIL".equals(agent.get("claimCoverageStatus"))));
     }
 
     private static String resultCode(InteractionResponse original, WorkflowOutcome outcome, Map<?, ?> agent) {

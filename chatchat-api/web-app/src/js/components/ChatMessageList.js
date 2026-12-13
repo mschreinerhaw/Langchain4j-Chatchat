@@ -369,8 +369,7 @@ export default {
         const recoverable = ['failed', 'error', 'partial', 'partial_success', 'cancelled', 'canceled', 'stopped',
           'killed', 'timeout', 'timed_out', 'timeout_cancelled', 'time_budget_exhausted', 'budget_exceeded',
           'model_budget_exhausted', 'no_presentable_result'].includes(status);
-        if (!includeArchived || (!recoverable && !message.cancelled)
-          || this.messageVisualReport(message) || this.messageUiArtifact(message)) return null;
+        if (!includeArchived || (!recoverable && !message.cancelled && !this.hasCompletedDelivery(message))) return null;
       }
       const attempt = message.executionSnapshot?.attemptId || message.attemptId
         || message.steps?.findLast(step => step.attemptId)?.attemptId;
@@ -459,8 +458,22 @@ export default {
       const target = this.liveResultsTarget(message, true);
       const result = this.liveResults.get(message.id);
       if (!target || !result?.terminal || result.taskId !== target.taskId || result.runId !== target.runId) return [];
+      const existingReport = this.hasCompletedDelivery(message) || this.messageVisualReport(message)
+        || this.messageUiArtifact(message);
       return (result.archivedFiles || []).filter(file => file.state === 'AVAILABLE' && file.kind === 'ARTIFACT'
+        && (!existingReport || this.isArchivedJson(file))
         && file.taskId === target.taskId && file.runId === target.runId && /^[a-f0-9]{64}$/.test(file.id || ''));
+    },
+    hasCompletedDelivery(message) {
+      return ['completed', 'success', 'succeeded'].includes(String(message.status || '').toLowerCase());
+    },
+    isArchivedJson(artifact) {
+      return /\.json$/i.test(artifact.fileName || '');
+    },
+    canPreviewArchivedResult(artifact) {
+      if (artifact.contentType === 'image/png') return !artifact.size || artifact.size <= 4 * 1024 * 1024;
+      return (/\.md$/i.test(artifact.fileName) || this.isArchivedJson(artifact))
+        && (!artifact.size || artifact.size <= 256 * 1024);
     },
     clearArchivedResultPreview() {
       if (this.archivedResultPreview?.url) URL.revokeObjectURL(this.archivedResultPreview.url);
@@ -492,6 +505,10 @@ export default {
             this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, url: URL.createObjectURL(image)};
           } else if (/\.md$/i.test(artifact.fileName) && blob.size <= 256 * 1024) {
             this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, markdown: await blob.text()};
+          } else if (this.isArchivedJson(artifact) && blob.size <= 256 * 1024) {
+            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, json: await blob.text()};
+          } else {
+            throw new Error('Archived result exceeds preview limits');
           }
           return;
         }

@@ -9,6 +9,16 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class AnswerEvidenceAuditServiceTest {
+    @Test void codingAnalysisIsDeliveredWithoutGradingBusinessClaims() {
+        var service = new AnswerEvidenceAuditService(new AnswerEvidenceLedgerCompiler(), new AnswerUserFacingPolicy(null));
+        var metadata = new LinkedHashMap<String, Object>(Map.of("codingOwnedAnalysisActive", true,
+            "claimCoverageStatus", "FAIL", "answerClaimAuditPassed", false));
+        String body = "OpenCode report with observations for the reader to review.";
+        assertThat(service.attachLedger(body, metadata, List.of(), List.of())).isEqualTo(body);
+        assertThat(metadata).containsEntry("reportQualityAuthority", "USER")
+            .doesNotContainKeys("claimCoverageStatus", "answerClaimAuditPassed", "claimLedger");
+    }
+
     @Test void explanatoryAnswerUsesReferenceAuditWithoutRequiringBusinessRecords() {
         var service = new AnswerEvidenceAuditService(new AnswerEvidenceLedgerCompiler(), new AnswerUserFacingPolicy(null));
         Map<String, Object> metadata = new LinkedHashMap<>(Map.of(

@@ -318,7 +318,7 @@
           <ul>
             <li v-for="file in archivedResultItems(message)" :key="file.id">
               <span>{{ file.fileName }}</span>
-              <button v-if="file.contentType === 'image/png' || /\.md$/i.test(file.fileName)" type="button"
+              <button v-if="canPreviewArchivedResult(file)" type="button"
                 @click="openArchivedResult(message, file, true)">查看</button>
               <button type="button" @click="openArchivedResult(message, file)">下载</button>
             </li>
@@ -327,6 +327,8 @@
           <figure v-if="archivedResultPreview?.messageId === message.id && archivedResultPreview.url">
             <img :src="archivedResultPreview.url" :alt="archivedResultPreview.name" />
           </figure>
+          <pre v-else-if="archivedResultPreview?.messageId === message.id && archivedResultPreview.json !== undefined" class="chat-json-preview"
+            :aria-label="archivedResultPreview.name">{{ archivedResultPreview.json }}</pre>
           <div v-else-if="archivedResultPreview?.messageId === message.id" class="message-markdown"
             v-html="renderLiveReport(archivedResultPreview.markdown)"></div>
         </section>

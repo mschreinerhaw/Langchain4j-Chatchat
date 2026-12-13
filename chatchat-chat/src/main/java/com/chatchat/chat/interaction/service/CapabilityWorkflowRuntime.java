@@ -83,8 +83,9 @@ public final class CapabilityWorkflowRuntime {
             return new WorkflowOutcome(WorkflowOutcome.Type.FAILED, "BUSINESS_DATA_UNAVAILABLE",
                 List.of("analysis_evidence"), outcome.missingOptionalCapabilities(), false);
         }
-        boolean auditFailed = "FAIL".equalsIgnoreCase(String.valueOf(agent.get("claimCoverageStatus")))
-            || Boolean.FALSE.equals(agent.get("answerClaimAuditPassed"));
+        boolean auditFailed = !com.chatchat.agents.runtime.run.AgentOutcomeProjection.userOwnsAnalysisReview(agent)
+            && ("FAIL".equalsIgnoreCase(String.valueOf(agent.get("claimCoverageStatus")))
+                || Boolean.FALSE.equals(agent.get("answerClaimAuditPassed")));
         // Execution completion and evidence acceptance are separate obligations.
         // Preserve usable results, but a failed final audit cannot be projected as full success.
         if (outcome.type() == WorkflowOutcome.Type.READY_TO_ANSWER && auditFailed) {

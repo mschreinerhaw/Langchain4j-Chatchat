@@ -8,6 +8,12 @@ public final class AgentOutcomeProjection {
 
     public static final String CONTRACT_VERSION = "ui_response_v2";
 
+    public static boolean userOwnsAnalysisReview(Map<?, ?> metadata) {
+        return Boolean.TRUE.equals(metadata.get("modelNativeHarnessActive"))
+            || Boolean.TRUE.equals(metadata.get("codingOwnedAnalysisActive"))
+            || "USER".equals(metadata.get("reportQualityAuthority"));
+    }
+
     public Outcome project(Map<String, Object> metadata, String answer) {
         Map<String, Object> values = metadata == null ? Map.of() : metadata;
         boolean confirmationRequired = booleanValue(values.get("confirmationRequired"));
@@ -79,8 +85,8 @@ public final class AgentOutcomeProjection {
             return new Outcome("COMPLETED", hasAnswer ? "PARTIAL" : "EMPTY", "PARTIAL_COMPLETE",
                 hasAnswer ? "PARTIAL_SUCCESS" : "NO_PRESENTABLE_RESULT", CONTRACT_VERSION);
         }
-        if ("FAIL".equalsIgnoreCase(text(values.get("claimCoverageStatus")))
-            || "false".equalsIgnoreCase(text(values.get("answerClaimAuditPassed")))) {
+        if (!userOwnsAnalysisReview(values) && ("FAIL".equalsIgnoreCase(text(values.get("claimCoverageStatus")))
+            || "false".equalsIgnoreCase(text(values.get("answerClaimAuditPassed"))))) {
             return new Outcome("COMPLETED", hasAnswer ? "PARTIAL" : "EMPTY",
                 "ANSWER_EVIDENCE_AUDIT_FAILED",
                 hasAnswer ? "PARTIAL_SUCCESS" : "NO_PRESENTABLE_RESULT", CONTRACT_VERSION);

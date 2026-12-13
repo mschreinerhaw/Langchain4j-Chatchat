@@ -1,4 +1,5 @@
 import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
+import ChatAttachmentCards from '../../components/ChatAttachmentCards.vue';
 import {openCodeActivity} from '../utils/runtimeObservationPresentation';
 import { Bot, ChartColumn, FileText, Send, XCircle, Lightbulb, LoaderCircle, ChevronDown, X, Paperclip } from "@lucide/vue";
 import { exceedsChatTextLimit, pastedFiles } from "../utils/chatUserAssets";
@@ -28,6 +29,7 @@ export default {
   name: "PromptComposer",
   components: {
     OpenCodeActivityLog,
+    ChatAttachmentCards,
     BusinessReferencePicker,
     Bot, ChartColumn, CodingReasoningSelect, ToolbarOptionPicker,
     FileText,

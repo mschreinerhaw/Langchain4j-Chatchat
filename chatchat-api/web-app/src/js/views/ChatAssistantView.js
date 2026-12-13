@@ -2177,7 +2177,9 @@ export default {
           id: uid(),
           role: "user",
           content: displayedQuery,
-          memoryContext: {userAssetFiles:prepared.files.map(file=>({id:file.asset.id,name:file.name,sha256:file.asset.sha256}))},
+          memoryContext: {userAssetFiles:prepared.files.map(file=>({
+            id:file.asset.id,name:file.name,sha256:file.asset.sha256,size:file.asset.size
+          }))},
           timestamp: Date.now(),
           status: "completed",
           streaming: false,

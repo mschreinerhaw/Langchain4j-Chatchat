@@ -1,6 +1,6 @@
 <template>
   <section class="json-result" aria-label="分析数据">
-    <JsonResultNode v-if="document.node" :node="document.node" expanded />
+    <JsonResultNode v-if="result.node" :node="result.node" expanded />
     <p v-else role="status">暂时无法显示分析数据。</p>
   </section>
 </template>

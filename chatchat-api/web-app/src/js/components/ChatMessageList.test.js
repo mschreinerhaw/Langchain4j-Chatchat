@@ -94,20 +94,24 @@ it('automatically renders the authorized result.json alongside the final answer'
   }
 });
 
-it.each(['native-text', 'json-only', 'native-text-with-json', 'malformed-json'])('recovers a terminal %s delivery when the conversation has no answer', async (kind) => {
+it.each(['native-text', 'json-only', 'native-text-with-json', 'malformed-json', 'markdown-result', 'markdown-with-native'])('recovers a terminal %s delivery when the conversation has no answer', async (kind) => {
   const taskId = 'temporal-native-' + 'a'.repeat(64);
   const runId = 'run';
   const file = {id:'b'.repeat(64), kind:'ARTIFACT', state:'AVAILABLE', taskId, runId, fileName:'result.json'};
   const message = reactive({id:'terminal', role:'assistant', status:'empty', executionTerminal:true,
     steps:[{eventId:'final-turn', payload:{metadata:{openCode:true, taskId, runId, nodeType:'DATA_ANALYSIS',
       workerActivity:{nativeEventType:'turn.completed'}}}}]});
-  const jsonOnly = kind === 'json-only' || kind === 'malformed-json';
+  const jsonOnly = ['json-only','malformed-json','markdown-result'].includes(kind);
+  const hasMarkdown = ['markdown-result','markdown-with-native'].includes(kind);
   const archived = kind === 'native-text' ? [] : [file];
-  const original = kind === 'malformed-json' ? '{"rows":' : '{"rows":3}';
+  const original = kind === 'malformed-json' ? '{"rows":'
+    : hasMarkdown ? JSON.stringify({reportMarkdown:'# Snapshot\n\n**Three rows**',
+      ...(kind === 'markdown-with-native' ? {rows:3} : {})}) : '{"rows":3}';
   const fetch = vi.fn(async path => ({
     ok:true, headers:new Headers({'Content-Type':path.endsWith('/content') ? 'application/octet-stream' : 'application/json'}),
     json:async () => ({code:200,data:{terminal:true,archivedFiles:archived,
-      finalText:jsonOnly ? '' : '## Finished with OpenCode'}}),
+      finalText:jsonOnly ? '' : kind === 'markdown-with-native'
+        ? '## Snapshot\n\nThree rows' : '## Finished with OpenCode'}}),
     blob:async () => ({size:original.length,text:async () => original})
   }));
   vi.stubGlobal('fetch', fetch);
@@ -119,6 +123,11 @@ it.each(['native-text', 'json-only', 'native-text-with-json', 'malformed-json'])
     await vi.waitFor(() => {
       if (kind === 'malformed-json') {
         expect(host.querySelector('.json-result [role="status"]')?.textContent).toBe('暂时无法显示分析数据。');
+      } else if (hasMarkdown) {
+        expect(host.querySelector('.archived-result-markdown h1')?.textContent).toBe('Snapshot');
+        expect(host.querySelector('.archived-result-markdown strong')?.textContent).toBe('Three rows');
+        expect(host.querySelector('.native-recovered-answer')).toBeNull();
+        expect(host.textContent).not.toContain('reportMarkdown');
       } else if (jsonOnly) {
         expect(host.querySelector('.json-result dt')?.textContent).toBe('rows');
         expect(host.querySelector('.json-result dd')?.textContent).toBe('3');
@@ -139,7 +148,39 @@ it.each(['native-text', 'json-only', 'native-text-with-json', 'malformed-json'])
     message.content = 'Published answer';
     await nextTick();
     expect(host.querySelector('.native-recovered-answer')).toBeNull();
+    expect(host.querySelector('.archived-result-markdown')).toBeNull();
     expect(host.textContent).toContain('Published answer');
+    if (kind === 'markdown-with-native') {
+      expect(host.querySelector('.json-result dd').textContent).toBe('3');
+    }
+  } finally {
+    app.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('reopens a historical attachment in the conversation with an authorized partial preview', async () => {
+  const id = 'a'.repeat(64);
+  const message = { id:'file-message', role:'user', content:'Analyze this\n\n附件：sample.csv',
+    memoryContext:{userAssetFiles:[{id,name:'sample.csv',size:15}]} };
+  const previewFetch = vi.fn(async () => ({
+    ok:true, headers:new Headers({'Content-Type':'application/octet-stream'}),
+    blob:async()=>({slice:()=>({text:async()=> 'Name,Amount\nItem,0123'})})
+  }));
+  vi.stubGlobal('fetch', previewFetch);
+  const host = document.createElement('div');
+  const app = createApp(ChatMessageListVue, {messages:[message]});
+  try {
+    app.mount(host);
+    expect(host.querySelector('.chat-attachment-icon[data-type="csv"] svg')).not.toBeNull();
+    expect(host.textContent).toContain('Analyze this');
+    expect(host.textContent).not.toContain('附件：sample.csv');
+    host.querySelector('button[aria-label="预览 sample.csv"]').click();
+    await vi.waitFor(() => expect(document.querySelector('dialog[open] tbody')?.textContent).toContain('0123'));
+    expect(previewFetch.mock.calls.some(([url]) => url.endsWith('/interactions/user-assets/' + id + '/content'))).toBe(true);
+    document.querySelector('button[aria-label="关闭预览"]').click();
+    await nextTick();
+    expect(document.querySelector('dialog[open]')).toBeNull();
   } finally {
     app.unmount();
     vi.unstubAllGlobals();

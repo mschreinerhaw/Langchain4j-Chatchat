@@ -51,6 +51,8 @@
           </div>
         </div>
         <div class="message-delivery">
+        <ChatAttachmentCards v-if="messageAttachments(message).length" :files="messageAttachments(message)"
+          :workspace-context="workspaceContext" />
         <section v-if="message.role === 'assistant' && (stageActivityTargets.has(message.id) || stageReplayTargets.has(message.id))"
           class="chat-stage-results" aria-label="执行动态与阶段成果">
           <article v-for="stage in conversationStages(message)" :key="`${stage.attemptId}:${stage.stage}`" class="chat-stage-result">
@@ -331,9 +333,9 @@
           <div v-else-if="archivedResultPreview?.messageId === message.id" class="message-markdown"
             v-html="renderLiveReport(archivedResultPreview.markdown)"></div>
           <JsonResultPreview v-if="archivedJsonPreview(message)" :key="archivedJsonPreview(message).fileId"
-            :source="archivedJsonPreview(message).source" />
+            :result="archivedJsonPreview(message)" />
         </section>
-        <div v-if="hasDeliveryContent(message) || recoveredNativeAnswer(message) || analysisPreview(message)"
+        <div v-if="hasDeliveryContent(message) || archivedResultMarkdown(message) || recoveredNativeAnswer(message) || analysisPreview(message)"
           class="message-delivery-content">
         <EnterpriseUiArtifactRenderer
           v-if="message.role === 'assistant' && messageRenderArtifact(message) && !messageVisualReport(message)?.htmlReport"
@@ -364,6 +366,8 @@
           @preference-change="handleVisualizationPreference(message, $event)"
           @click="handleMarkdownClick($event, message)"
         />
+        <div v-else-if="archivedResultMarkdown(message)" class="message-markdown archived-result-markdown"
+          v-html="renderLiveReport(archivedResultMarkdown(message))"></div>
         <div v-else-if="recoveredNativeAnswer(message)" class="message-markdown native-recovered-answer"
           v-html="renderLiveReport(recoveredNativeAnswer(message))"></div>
         <LiveAnalysisPreview v-else-if="analysisPreview(message)" :content="analysisPreview(message)"

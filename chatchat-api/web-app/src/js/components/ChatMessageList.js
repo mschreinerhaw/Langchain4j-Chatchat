@@ -1,7 +1,9 @@
 import NativeQuestionForm from '../../components/NativeQuestionForm.vue';
 import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
 import LiveAnalysisPreview from '../../components/LiveAnalysisPreview.vue';
+import ChatAttachmentCards from '../../components/ChatAttachmentCards.vue';
 import JsonResultPreview from '../../components/JsonResultPreview.vue';
+import { parseAnalysisResult } from './JsonResultPreview.js';
 import MarkdownIt from "markdown-it";
 import { linkKnowledgeCitations, knowledgeCitationId } from "../utils/knowledgeCitations.js";
 import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, CornerDownLeft, FileDown, Trash2, X } from "@lucide/vue";
@@ -157,6 +159,7 @@ export default {
     NativeQuestionForm,
     OpenCodeActivityLog,
     LiveAnalysisPreview,
+    ChatAttachmentCards,
     JsonResultPreview,
     AssetDataPreview,
     KnowledgeCitationDialog,
@@ -312,13 +315,14 @@ export default {
           continue;
         }
         if (message.role !== 'assistant') continue;
-        const finalVisible = !message.streaming && this.hasDeliveryContent(message);
+        const finalText = (this.messageDisplayText(message)
+          || this.archivedResultMarkdown(message) || this.recoveredNativeAnswer(message)).trim();
+        const finalVisible = !message.streaming && (finalText || this.hasDeliveryContent(message));
         const taskQuestion = message.taskTitle || question;
         const cards = stageReviewCards(message.steps, message.executionSnapshot?.attemptId, taskQuestion)
           .filter(stage => stage.stage !== 'DELIVER' || !finalVisible)
           .map(stage => {
             const answerPreview = publicAnalysisPreviewText(stage.sections.find(section => section.key === 'answer-preview')?.text);
-            const finalText = String(message.content || this.extractUiResponse(message)?.answer || '').trim();
             const sections = stage.sections.filter(section => section.key !== 'answer-preview'
               && !(finalVisible && finalText && stage.stage === 'ANALYZE' && !section.key
                 && section.text.trim() === finalText));
@@ -492,7 +496,7 @@ export default {
       return ['completed', 'success', 'succeeded'].includes(String(message.status || '').toLowerCase());
     },
     recoveredNativeAnswer(message) {
-      if (this.isExecutionRunning(message) || this.hasDeliveryContent(message)) return '';
+      if (this.isExecutionRunning(message) || this.hasDeliveryContent(message) || this.archivedResultMarkdown(message)) return '';
       const target = this.liveResultsTarget(message, true);
       const result = this.liveResults.get(message.id);
       return target && result?.terminal && result.taskId === target.taskId && result.runId === target.runId
@@ -510,9 +514,17 @@ export default {
       if (this.archivedResultPreview?.url) URL.revokeObjectURL(this.archivedResultPreview.url);
       this.archivedResultPreview = null;
     },
-    archivedJsonPreview(message) {
+    parsedArchivedResult(message) {
       const preview = this.archivedJsonPreviews.get(message.id);
       return preview && this.archivedResultItems(message).some(file => file.id === preview.fileId) ? preview : null;
+    },
+    archivedJsonPreview(message) {
+      const result = this.parsedArchivedResult(message);
+      return result?.node || result?.unavailable && !result.markdown ? result : null;
+    },
+    archivedResultMarkdown(message) {
+      if (this.hasDeliveryContent(message)) return '';
+      return this.parsedArchivedResult(message)?.markdown || '';
     },
     async openArchivedResult(message, artifact, preview = false) {
       if (!this.archivedResultItems(message).some(file => file.id === artifact.id)) return;
@@ -532,7 +544,7 @@ export default {
             if (blob.size > 256 * 1024) throw new Error('Archived result exceeds preview limits');
             const source = await blob.text();
             if (this.archivedJsonLoads.get(message.id) === load) {
-              this.archivedJsonPreviews.set(message.id, {fileId: artifact.id, source});
+              this.archivedJsonPreviews.set(message.id, {fileId: artifact.id, ...parseAnalysisResult(source)});
             }
             return;
           }
@@ -875,7 +887,16 @@ export default {
       return !!this.messageDisplayText(message).trim();
     },
     messageDisplayText(message = {}) {
-      return String(message.content || this.extractUiResponse(message)?.answer || "");
+      const text = String(message.content || this.extractUiResponse(message)?.answer || "");
+      const files = this.messageAttachments(message);
+      if (!files.length) return text;
+      const suffix = '\n\n附件：' + files.map(file => file.name).join('、');
+      return text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
+    },
+    messageAttachments(message = {}) {
+      const files = message.memoryContext?.userAssetFiles;
+      return message.role === 'user' && Array.isArray(files)
+        ? files.filter(file => typeof file?.id === 'string' && typeof file.name === 'string') : [];
     },
     analysisPreview(message) {
       if (message.role !== 'assistant' || message.executionTerminal || this.hasDeliveryContent(message)

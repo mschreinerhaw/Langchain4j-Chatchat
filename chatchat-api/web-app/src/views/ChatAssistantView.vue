@@ -230,7 +230,7 @@
         :suggestions="activeSuggestions"
         :loading="composerBusy"
         :running-visual-report="activeRunContext?.reportMode === 'visual'"
-        :attachments="composerAttachments"
+        :attachments="loading ? [] : composerAttachments"
         :stop-available="canKillActiveRun"
         :show-suggestions="!businessMode && !hasConversation && activeSuggestions.length > 0"
         @pick="question = $event"

@@ -1,0 +1,111 @@
+.chat-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+
+.chat-attachment-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--border, #d8e2ee);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  text-align: left;
+}
+
+.chat-attachment-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(16rem, 62vw);
+  min-width: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+button.chat-attachment-main { cursor: pointer; }
+button.chat-attachment-main:hover { background: var(--surface-hover, #eef4fc); }
+
+.chat-attachment-info {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.chat-attachment-info strong,
+.chat-attachment-dialog header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-attachment-info > span { color: var(--text-muted, #64748b); font-size: 11px; }
+
+.chat-attachment-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  height: 32px;
+  border-radius: 7px;
+  background: #edf3fd;
+  color: #23559b;
+}
+
+.chat-attachment-icon:is([data-type='xlsx'], [data-type='csv']) { background: #e6f4ec; color: #176248; }
+.chat-attachment-icon[data-type='pdf'] { background: #fbecea; color: #a13831; }
+.chat-attachment-icon:is([data-type='png'], [data-type='jpg'], [data-type='jpeg'], [data-type='gif'], [data-type='webp']) {
+  background: #f0ebfc;
+  color: #6745a1;
+}
+
+.chat-attachment-action,
+.chat-attachment-dialog header button {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.chat-attachment-error { flex-basis: 100%; padding: 4px; color: #b32f2f; }
+
+.chat-attachment-dialog {
+  width: min(760px, calc(100vw - 32px));
+  max-height: 78vh;
+  padding: 0;
+  border: 1px solid var(--border, #d8e2ee);
+  border-radius: 14px;
+  background: var(--surface, #fff);
+  color: var(--text, #172438);
+}
+
+.chat-attachment-dialog::backdrop { background: rgb(16 28 48 / 43%); }
+
+.chat-attachment-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border, #d8e2ee);
+}
+
+.chat-attachment-preview { padding: 16px; overflow: auto; }
+.chat-attachment-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-attachment-preview img { display: block; max-width: 100%; max-height: 58vh; margin: auto; object-fit: contain; }

@@ -128,6 +128,24 @@ class NativeArchivedMarkdownRecoveryTest {
         assertThat(NativeCodingTasks.preferredArtifactVersions(List.of(original, changed))).containsExactly(changed);
     }
 
+    @Test
+    void exposesTheCompletedTurnWithoutWorkbenchTruncationAndChecksDisclosure() {
+        var outcome = mock(CodingTaskOutcome.class);
+        when(outcome.status()).thenReturn(CodingTaskOutcome.Status.FAILED);
+        when(outcome.executionControl()).thenReturn(new CodingTaskOutcome.ExecutionControl(null, null, true, false));
+        when(outcome.lastEventSequence()).thenReturn(42L);
+        when(adapter.permitsBasicReport(scope, "task")).thenReturn(true);
+        var context = Map.<String, Object>of("model", Map.of("codingEngine", "OPENCODE"), "analysisMetadataPath", "analysis.json");
+        var text = "# Analysis\n\n" + "result ".repeat(1500) + "Last finding";
+        when(adapter.completedAnalysisAnswer(scope, "task", 42L)).thenReturn(java.util.Optional.of(text));
+
+        assertThat(coding.nativeAnalysisAnswer(scope, "task", outcome, context)).contains(text);
+
+        org.mockito.Mockito.doThrow(new SecurityException()).when(assets)
+            .checkTaskPreviewDisclosure(scope, text.getBytes(StandardCharsets.UTF_8));
+        assertThat(coding.nativeAnalysisAnswer(scope, "task", outcome, context)).isEmpty();
+    }
+
     private static UserAssetService.File asset(String id, String run, String name, String hash, long size) {
         return new UserAssetService.File(id, "ARTIFACT", name, "text/markdown", hash, size, "AVAILABLE",
             "task", run, "coding-node-partial:session:output/report/" + name, 0);

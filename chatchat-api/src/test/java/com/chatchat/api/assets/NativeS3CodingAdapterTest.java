@@ -191,6 +191,19 @@ class NativeS3CodingAdapterTest {
         assertThat(result.resultDatasetRef()).isNotBlank();
     }
 
+    @Test void readsTheFullNativeCompletionAlongsideAStructuredFileDelivery() {
+        nativeCompletionText = "# Analysis\n\n" + "Measured result. ".repeat(600) + "Final finding.";
+        String task = "native-file-turn-completion";
+        var result = runManagedStartup(task);
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(manifest).isNotNull();
+
+        Optional<String> answer = authorized(() -> org.springframework.test.util.ReflectionTestUtils
+            .invokeMethod(adapter, "completedAnalysisAnswer", fixture.scope, task, result.lastEventSequence()));
+        assertThat(answer).contains(nativeCompletionText);
+        assertThat(messageCalls).hasValue(1);
+    }
+
     @Test void managedExecutionStopsBeforeWorkerAllocationWhenIdentityIsExpired(){
         when(enterprise.isActiveIdentity(fixture.scope.tenantId(),fixture.scope.userId())).thenReturn(false);
 

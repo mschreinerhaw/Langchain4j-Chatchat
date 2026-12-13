@@ -391,6 +391,39 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             .noneMatch(entry->"RUNTIME_MODEL_AUTHORIZATION_REJECTED".equals(entry.path("code").asText()));
     }
 
+    Optional<String> completedAnalysisAnswer(KernelDataScope scope, String task, long lastSequence) {
+        var completion = tasks.privateState(scope, task, NATIVE_TURN_COMPLETION);
+        if (completion == null || !"COMPLETED".equals(completion.path("status").asText())) return Optional.empty();
+        String eventId = completion.path("eventId").asText();
+        if (!eventId.matches("[0-9]{1,19}")) return Optional.empty();
+        try {
+            String assetId = completion.path("assetId").asText();
+            if (assetId.isEmpty()) {
+                // Older tasks persisted the bound completion ID and archived its raw event separately.
+                assetId = tasks.events(scope, task, Math.max(0, lastSequence - 256), 256).stream()
+                    .filter(event -> "turn.completed".equals(event.payload().get("nativeEventType"))
+                        && eventId.equals(Objects.toString(event.payload().get("nativeEventId"), "")))
+                    .map(event -> Objects.toString(event.payload().get("detailAssetId"), ""))
+                    .filter(id -> !id.isEmpty()).reduce((first, last) -> last).orElse("");
+            }
+            if (assetId.isEmpty()) return Optional.empty();
+            var file = evidence.assets.get(com.chatchat.api.assets.UserAssetService.Owner.of(scope), assetId);
+            if (!"LOG".equals(file.kind()) || !("native-s3:core-event-" + eventId + ":" + file.sha256()).equals(file.sourceRef()))
+                return Optional.empty();
+            // readTask checks task/run ownership and the immutable object's digest.
+            var event = json.readTree(evidence.assets.readTask(scope, task, assetId));
+            var payload = event.path("payload");
+            if (!eventId.equals(event.path("eventId").asText())
+                    || !"turn.completed".equals(event.path("eventType").asText())
+                    || !"completed".equals(payload.path("reason").asText())
+                    || !payload.path("text").isTextual()) return Optional.empty();
+            return Optional.of(payload.path("text").textValue()).filter(text -> !text.isBlank());
+        } catch (java.io.IOException | IllegalStateException | SecurityException
+                 | org.springframework.web.server.ResponseStatusException | CodingContractException unavailable) {
+            return Optional.empty();
+        }
+    }
+
     JsonNode liveDeliverables(KernelDataScope scope,String task) {
         return liveDeliverables(scope,task,false);
     }
@@ -1328,15 +1361,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             for(var event:events){
                 if(yieldOnStop&&stopProjection(r))return false;
                 String type=event.path("eventType").asText();
-                if("core".equals(channel)&&"turn.completed".equals(type)){
-                    var ack=state(r,"native-s3:message-ack");
-                    if(ack!=null&&ack.hasNonNull("taskId")&&ack.path("taskId").equals(event.path("taskId"))
-                            &&b.hasNonNull("receiptSessionId")&&b.path("receiptSessionId").equals(event.path("sessionId"))
-                            &&b.hasNonNull("receiptEpoch")&&b.path("receiptEpoch").equals(event.path("epoch"))
-                            &&"completed".equals(event.path("payload").path("reason").asText())
-                            &&state(r,NATIVE_TURN_COMPLETION)==null&&!stopRequested(r))
-                        save(r,NATIVE_TURN_COMPLETION,Map.of("status","COMPLETED","eventId",event.path("eventId").asText()));
-                }
                 if("core".equals(channel)&&"turn.completed".equals(type)&&NativeSiloTaskService.textDelivery(r.c)){
                     var payload=event.path("payload");
                     var ack=state(r,"native-s3:message-ack");
@@ -1395,6 +1419,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         boolean pythonCommand=commandEvent&&pythonCommand(p);
         var rawAsset=evidence.archive(r.c,channel+"-event-"+event.path("eventId").asText(),"native-"+channel+"-receipt.json",evidence.bytes(event)).id();
+        if ("core".equals(channel) && "turn.completed".equals(type)) {
+            var ack=state(r,"native-s3:message-ack");
+            var binding = state(r, BINDING);
+            if(ack!=null&&ack.hasNonNull("taskId")&&ack.path("taskId").equals(event.path("taskId"))
+                    &&binding.hasNonNull("receiptSessionId")&&binding.path("receiptSessionId").equals(event.path("sessionId"))
+                    &&binding.hasNonNull("receiptEpoch")&&binding.path("receiptEpoch").equals(event.path("epoch"))
+                    &&"completed".equals(event.path("payload").path("reason").asText())
+                    &&state(r,NATIVE_TURN_COMPLETION)==null&&!stopRequested(r))
+                save(r,NATIVE_TURN_COMPLETION,Map.of("status","COMPLETED","eventId",event.path("eventId").asText(),"assetId",rawAsset));
+        }
         String operation=null,group=null,telemetryId=null;CodingJournal.OperationKind kind=null;Counters actual=null;boolean complete=false,metered=false;
         var projected=new LinkedHashMap<String,Object>();projected.put("nativeEventType",type);projected.put("sessionId",state(r,BINDING).path("sessionId").asText());projected.put("detailAssetId",rawAsset);var execution=state(r,BINDING);for(String field:List.of("nodeId","workerId","executionEpoch","workflowId","fencingToken"))if(execution.has(field))projected.put(field,json.convertValue(execution.get(field),Object.class));
         if(r.c.scope().attributes().get("traceId") instanceof String traceId)projected.put("traceId",traceId);

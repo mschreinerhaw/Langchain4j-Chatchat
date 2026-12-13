@@ -327,10 +327,10 @@
           <figure v-if="archivedResultPreview?.messageId === message.id && archivedResultPreview.url">
             <img :src="archivedResultPreview.url" :alt="archivedResultPreview.name" />
           </figure>
-          <pre v-else-if="archivedResultPreview?.messageId === message.id && archivedResultPreview.json !== undefined" class="chat-json-preview"
-            :aria-label="archivedResultPreview.name">{{ archivedResultPreview.json }}</pre>
           <div v-else-if="archivedResultPreview?.messageId === message.id" class="message-markdown"
             v-html="renderLiveReport(archivedResultPreview.markdown)"></div>
+          <JsonResultPreview v-if="archivedJsonPreview(message)" :key="archivedJsonPreview(message).fileId"
+            :name="archivedJsonPreview(message).name" :source="archivedJsonPreview(message).source" />
         </section>
         <div v-if="hasDeliveryContent(message) || recoveredNativeAnswer(message) || analysisPreview(message)"
           class="message-delivery-content">

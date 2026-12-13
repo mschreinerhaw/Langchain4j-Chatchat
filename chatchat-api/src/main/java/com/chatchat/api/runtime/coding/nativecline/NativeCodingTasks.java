@@ -381,6 +381,10 @@ public final class NativeCodingTasks {
                 result.put("finalText", com.chatchat.common.interaction.UserFacingAnswerSanitizer.sanitize(answer));
             }
         }
+        if (!result.containsKey("finalText") && files.stream().noneMatch(file ->
+                "md".equals(file.get("kind")) || "html".equals(file.get("kind")))) {
+            nativeAnalysisAnswer(scope, task, latest, contract.runtimeContext()).ifPresent(answer -> result.put("finalText", answer));
+        }
         if (!latest.status().terminal()
                 && Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS))) {
             try {
@@ -595,7 +599,8 @@ public final class NativeCodingTasks {
         var runtimeContext=tasks.contract(scope,task).runtimeContext();
         boolean openCode=CodingEngineType.fromContext(runtimeContext)==CodingEngineType.OPENCODE;
         String node=CodingRuntimeContext.businessNode(runtimeContext);
-        try{result.put("analysisEvents",tasks.events(scope,task,Math.max(0,outcome.lastEventSequence()-256),256).stream().map(event->NativeCodingProgress.eventView(event,openCode,node)).toList());result.put("progressHistoryStatus",outcome.lastEventSequence()>256?"RECENT_WINDOW":"AVAILABLE");}
+        var shellDisclosure = shellOutputDisclosure(scope, task, runtimeContext);
+        try{result.put("analysisEvents",tasks.events(scope,task,Math.max(0,outcome.lastEventSequence()-256),256).stream().map(event->NativeCodingProgress.eventView(event,openCode,node,shellDisclosure)).toList());result.put("progressHistoryStatus",outcome.lastEventSequence()>256?"RECENT_WINDOW":"AVAILABLE");}
         catch(CodingContractException compacted){if(compacted.error().code()!=CodingErrorCode.EVENT_CURSOR_EXPIRED)throw compacted;result.put("analysisEvents",List.of());result.put("progressHistoryStatus","COMPACTED");}
         var files=new ArrayList<UserAssetService.File>();
         boolean canReadArchives=adapter.permitsBasicReport(scope,task);
@@ -690,7 +695,43 @@ public final class NativeCodingTasks {
                 result.put("presentationStatus","TEXT_FALLBACK");
             }
         }
+        if (!hasNarrativeDelivery(result)) {
+            nativeAnalysisAnswer(scope, task, outcome, runtimeContext).ifPresent(answer -> {
+                result.put("nativeFinalAnswer", answer);
+                result.remove("archivedExecutionOutput");
+            });
+        }
         return result;
+    }
+
+    private static boolean hasNarrativeDelivery(Map<String, Object> result) {
+        return result.get("results") instanceof List<?> rows && rows.size() == 1
+                && rows.get(0) instanceof Map<?, ?> row && hasText(row.get("reportMarkdown"))
+            || result.get("visualReport") instanceof Map<?, ?> visual
+                && (hasText(visual.get("markdown")) || visual.get("htmlReport") instanceof Map<?, ?>);
+    }
+
+    private static boolean hasText(Object value) {
+        return value instanceof String text && !text.isBlank();
+    }
+
+    Optional<String> nativeAnalysisAnswer(KernelDataScope scope, String task, CodingTaskOutcome outcome,
+                                          Map<String, Object> context) {
+        if (!outcome.status().terminal() || outcome.cancellationRequested()
+                || outcome.executionControl().reconciliationRequired() || !outcome.executionControl().executorStopped()
+                || CodingEngineType.fromContext(context) != CodingEngineType.OPENCODE
+                || !CodingRuntimeContext.isNativeAnalysis(context) || !adapter.permitsBasicReport(scope, task))
+            return Optional.empty();
+        try {
+            var answer = adapter.completedAnalysisAnswer(scope, task, outcome.lastEventSequence());
+            if (answer.isEmpty()) return Optional.empty();
+            assets.checkTaskPreviewDisclosure(scope, answer.get().getBytes(StandardCharsets.UTF_8));
+            String visible = com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.redactText(answer.get());
+            return Optional.of(com.chatchat.common.interaction.UserFacingAnswerSanitizer.sanitize(visible))
+                .filter(text -> !text.isBlank());
+        } catch (RuntimeException unavailable) {
+            return Optional.empty();
+        }
     }
 
     public static List<UserAssetService.File> preferredArtifactVersions(List<UserAssetService.File> files) {
@@ -871,11 +912,26 @@ public final class NativeCodingTasks {
         }
     }
 
+    private java.util.function.Predicate<String> shellOutputDisclosure(KernelDataScope scope, String task,
+            Map<String, Object> context) {
+        if (!CodingRuntimeContext.isNativeAnalysis(context)) return ignored -> false;
+        return output -> {
+            try {
+                if (!adapter.permitsBasicReport(scope, task)) return false;
+                assets.checkTaskPreviewDisclosure(scope, output.getBytes(StandardCharsets.UTF_8));
+                return true;
+            } catch (RuntimeException unavailable) {
+                return false;
+            }
+        };
+    }
+
     private Map<String,Object> waitForDelivery(KernelDataScope scope,String task,BooleanSupplier cancelled,
             java.util.function.Consumer<Map<String,Object>> observer,boolean allowBasicReport){
         var contract=tasks.contract(scope,task);
         var budget=contract.budget();
         boolean openCode=CodingEngineType.fromContext(contract.runtimeContext())==CodingEngineType.OPENCODE;
+        var shellDisclosure = shellOutputDisclosure(scope, task, contract.runtimeContext());
         long cursor=0;
         boolean closeoutPrepared = false;
         for(;;){
@@ -884,7 +940,7 @@ public final class NativeCodingTasks {
             var outcome=adapter.get(scope,task);
             if(observer!=null){
                 try{for(int page=0;page<4;page++){
-                    var events=tasks.events(scope,task,cursor,128);for(var event:events){observer.accept(NativeCodingProgress.trace(event,openCode));cursor=event.sequence();}if(events.size()<128)break;
+                    var events=tasks.events(scope,task,cursor,128);for(var event:events){observer.accept(NativeCodingProgress.trace(event,openCode,shellDisclosure));cursor=event.sequence();}if(events.size()<128)break;
                 }}catch(CodingContractException compacted){if(compacted.error().code()!=CodingErrorCode.EVENT_CURSOR_EXPIRED)throw compacted;observer.accept(Map.of("eventKind","CODING_PROGRESS_HISTORY_COMPACTED","taskId",task,"eventCursor",outcome.lastEventSequence()));cursor=Math.max(cursor,outcome.lastEventSequence()-1);}
                 if(outcome.status().terminal()&&cursor<outcome.lastEventSequence())continue;
             }

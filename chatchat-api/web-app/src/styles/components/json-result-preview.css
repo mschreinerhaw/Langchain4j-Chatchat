@@ -1,0 +1,16 @@
+.json-result {
+  max-height: 28rem;
+  overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border, #d8e2ee);
+  border-radius: 8px;
+}
+
+.json-result > details {
+  margin-top: 8px;
+}
+
+.chat-json-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

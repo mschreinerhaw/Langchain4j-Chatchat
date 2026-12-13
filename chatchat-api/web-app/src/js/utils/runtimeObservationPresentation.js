@@ -439,6 +439,7 @@ const PHASE_EVENT_TITLES = {
 };
 
 const OPEN_CODE_ACTIVITY_LABELS = {
+  NATIVE_TURN_COMPLETED: 'OpenCode · 原生回合完成',
   MODEL_REQUEST_STARTED: '正在请求模型',
   MODEL_REQUEST_COMPLETED: '模型响应已返回',
   TOOL_STARTED: '正在执行工具',
@@ -456,7 +457,7 @@ export function openCodeReceipt(event) {
   const metadata = eventMetadata(event);
   if (metadata.openCode !== true && metadata.openCodeAnalysis !== true) return null;
   const receipt = workerReceipt(metadata);
-  const type = receipt.normalizedType;
+  const type = receipt.nativeEventType === 'turn.completed' ? 'NATIVE_TURN_COMPLETED' : receipt.normalizedType;
   const eventId = metadata.eventId || event.eventId || metadata.sequence || event.sequence || event.order;
   const stage = metadata.reviewStage === 'UNDERSTAND' ? 'UNDERSTAND' : ({
     INTERPRETATION: 'PLAN', CATALOG_SELECTION: 'PLAN', PARAMETER_BINDING: 'PLAN',
@@ -478,6 +479,15 @@ export function openCodeReceipt(event) {
   const label = Object.hasOwn(OPEN_CODE_ACTIVITY_LABELS, type) ? OPEN_CODE_ACTIVITY_LABELS[type] : '';
   if (!label) return null;
   const tool = /^[a-z_][a-z0-9_.-]{0,100}$/i.test(receipt.tool || '') ? receipt.tool : '';
+  if (stage === 'ANALYZE' && ['shell', 'bash'].includes(tool) && ['TOOL_COMPLETED', 'ERROR_OCCURRED'].includes(type)) {
+    const details = type === 'ERROR_OCCURRED' ? [label] : [];
+    if (Number.isInteger(receipt.exitCode)) details.push(`退出码 ${receipt.exitCode}`);
+    if (Number.isFinite(receipt.durationMs)) details.push(`用时 ${executionDuration(receipt.durationMs)}`);
+    if (Number.isInteger(receipt.resultBytes) && receipt.resultBytes > 0) details.push(`输出 ${receipt.resultBytes} B`);
+    const output = typeof receipt.publicShellOutput === 'string' ? receipt.publicShellOutput : '';
+    return {...provenance, id: `${metadata.taskId}:event:${eventId}`, label: `${tool} · 回执`,
+      text: details.join(' · ') || label, output, outputTruncated: receipt.shellOutputTruncated === true};
+  }
   const details = [tool];
   if (Number.isInteger(receipt.rowCount)) details.push(`返回 ${receipt.rowCount} 行`);
   if (Number.isInteger(receipt.exitCode)) details.push(`退出码 ${receipt.exitCode}`);

@@ -23,3 +23,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.chat-analysis-shell-output {
+  margin: 3px 0 0;
+  font: 11px/1.5 ui-monospace, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

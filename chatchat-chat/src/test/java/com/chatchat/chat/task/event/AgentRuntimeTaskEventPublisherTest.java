@@ -513,6 +513,29 @@ class AgentRuntimeTaskEventPublisherTest {
         assertThat(metadata.toString()).doesNotContain("private-prompt");
     }
 
+    @Test
+    void publishesApprovedShellPreviewWithoutPrivateReceiptData() throws Exception {
+        var latest = mock(AgentTaskLatestRepository.class);
+        var store = new InMemoryAgentEventStore();
+        var task = task("analysis-shell-receipt");
+        when(latest.findById(task.getTaskId())).thenReturn(Optional.of(task));
+        var publisher = new AgentRuntimeTaskEventPublisher(latest, store, mock(AgentEventBus.class), objectMapper);
+        var worker = Map.of("nativeEventType", "tool.completed", "tool", "shell", "exitCode", 0,
+            "resultBytes", 1300, "publicShellOutput", "rows: 3", "shellOutputTruncated", true,
+            "stdout", "private-output", "command", "private-command");
+        publisher.publish(AgentRunEvent.of(task.getTaskId(), AgentRunEventType.OBSERVATION_RECORDED,
+            "shell receipt", Map.of("metadata", Map.of("eventKind", "CODING_TRACE", "nodeType", "DATA_ANALYSIS",
+                "openCodeAnalysis", true, "payload", worker))));
+        var event = store.listByTask(task.getTenantId(), task.getSessionId(), task.getTaskId(), 10).get(0);
+        var metadata = objectMapper.readTree(event.getPayload()).path("payload").path("metadata");
+        var receipt = metadata.path("workerActivity");
+        assertThat(receipt.path("publicShellOutput").asText()).isEqualTo("rows: 3");
+        assertThat(receipt.path("shellOutputTruncated").asBoolean()).isTrue();
+        assertThat(receipt.path("resultBytes").asInt()).isEqualTo(1300);
+        assertThat(receipt.path("exitCode").asInt(-1)).isZero();
+        assertThat(metadata.toString()).doesNotContain("private-output", "private-command");
+    }
+
     private AgentTaskLatestEntity task(String taskId) {
         AgentTaskLatestEntity task = new AgentTaskLatestEntity();
         task.setTaskId(taskId);

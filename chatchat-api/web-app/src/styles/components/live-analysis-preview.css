@@ -5,12 +5,6 @@
   overflow-wrap: anywhere;
 }
 
-.chat-json-preview {
-  max-height: 20rem;
-  overflow: auto;
-  white-space: pre;
-}
-
 .analysis-live-preview > p {
   margin: 0 0 5px;
   color: var(--text-muted, #64748b);

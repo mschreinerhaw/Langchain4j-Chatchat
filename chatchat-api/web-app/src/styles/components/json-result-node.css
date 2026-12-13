@@ -1,0 +1,21 @@
+dl {
+  margin: 4px 0 8px;
+}
+
+.json-entry {
+  display: grid;
+  grid-template-columns: minmax(5rem, 1fr) minmax(0, 3fr);
+  gap: 12px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border, #d8e2ee);
+}
+
+dd {
+  margin: 0;
+}
+
+.json-value {
+  font-family: ui-monospace, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

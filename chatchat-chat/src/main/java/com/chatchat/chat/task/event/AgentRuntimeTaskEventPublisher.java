@@ -387,7 +387,8 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
         }
         Map<String, Object> summaryInput = runtimePayload;
         if (runtimePayload.get("metadata") instanceof Map<?, ?> metadata
-                && metadata.get("payload") instanceof Map<?, ?> worker && isOpenCodeAnalysisOutput(metadata, worker)) {
+                && metadata.get("payload") instanceof Map<?, ?> worker
+                && (isOpenCodeAnalysisOutput(metadata, worker) || isOpenCodeShellReceipt(metadata, worker))) {
             var metadataWithoutOutput = new LinkedHashMap<>(metadata);
             metadataWithoutOutput.remove("payload");
             summaryInput = new LinkedHashMap<>(runtimePayload);
@@ -406,7 +407,7 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
             copyExecutionFacts(compacted, runtimePayload, List.of("type", "source", "contentPreview"));
         }
         compacted.put("eventPayloadCompacted", true);
-        // Execution facts are bounded protocol metadata, never prompts, SQL, source code or tool output.
+        // Keep bounded execution facts and explicitly approved previews after generic compaction.
         // Preserve them after generic tool summarization so SSE/replay describe the same actual operations.
         if (runtimePayload.get("metadata") instanceof Map<?, ?> metadata) {
             Map<String,Object> facts = new LinkedHashMap<>();
@@ -427,7 +428,7 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                     "admissionPending", "operationId", "toolCallId", "codeSha256", "status", "validationStatus", "reasonCode",
                     "resultAvailable", "resultDatasetRef", "validationRecordRef", "evidenceBundleRef",
                     "normalizedType", "nativeEventType", "nativeEventId", "nativeOccurredAt", "requestId", "exitCode",
-                    "validationState", "attempt", "terminal", "rowCount"));
+                    "validationState", "attempt", "terminal", "rowCount", "resultBytes"));
                 if ((Boolean.TRUE.equals(metadata.get("openCode")) || Boolean.TRUE.equals(metadata.get("openCodeAnalysis")))
                         && ("AGENT_PUBLIC_TEXT".equals(worker.get("normalizedType"))
                             || "AGENT_PUBLIC_TEXT_PREVIEW".equals(worker.get("normalizedType")))
@@ -442,6 +443,11 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                         receipt.put("publicText", text);
                         copyExecutionFacts(receipt, worker, List.of("publicTextPart"));
                     }
+                }
+                if (isOpenCodeShellReceipt(metadata, worker)
+                        && worker.get("publicShellOutput") instanceof String output && output.length() <= 2400) {
+                    receipt.put("publicShellOutput", output);
+                    copyExecutionFacts(receipt, worker, List.of("shellOutputTruncated"));
                 }
                 if (!receipt.isEmpty()) facts.put("workerActivity", receipt);
             }
@@ -462,6 +468,13 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                     || Boolean.TRUE.equals(metadata.get("openCode")) && "DATA_ANALYSIS".equals(metadata.get("nodeType")))
             && ("AGENT_PUBLIC_TEXT".equals(worker.get("normalizedType"))
                     || "AGENT_PUBLIC_TEXT_PREVIEW".equals(worker.get("normalizedType")));
+    }
+
+    private static boolean isOpenCodeShellReceipt(Map<?, ?> metadata, Map<?, ?> worker) {
+        return (Boolean.TRUE.equals(metadata.get("openCodeAnalysis"))
+                    || Boolean.TRUE.equals(metadata.get("openCode")) && "DATA_ANALYSIS".equals(metadata.get("nodeType")))
+            && ("shell".equals(worker.get("tool")) || "bash".equals(worker.get("tool")))
+            && ("tool.completed".equals(worker.get("nativeEventType")) || "tool.failed".equals(worker.get("nativeEventType")));
     }
 
     private static void copyExecutionFacts(Map<String,Object> target, Map<?,?> source, List<String> keys) {

@@ -3,9 +3,10 @@ package com.chatchat.api.runtime.coding.nativecline;
 import com.chatchat.common.runtime.coding.CodingExecutionEvent;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** Read projection of committed Native receipts for the existing parent task
- * progress stream. Never publishes grants, tool arguments, source or stdout. */
+ * progress stream. Shell output is opt-in and requires an explicit disclosure check. */
 public final class NativeCodingProgress {
     private static final Set<String> PLANNING_MILESTONES = Set.of("MODEL_REQUEST_STARTED",
         "MODEL_REQUEST_COMPLETED", "FILE_CHANGED", "NODE_STRUCTURE_CHECK",
@@ -40,7 +41,12 @@ public final class NativeCodingProgress {
     }
 
     public static Map<String,Object> eventView(CodingExecutionEvent event, boolean openCode, String nodeType){
-        var metadata = new LinkedHashMap<>(trace(event, openCode));
+        return eventView(event, openCode, nodeType, ignored -> false);
+    }
+
+    static Map<String,Object> eventView(CodingExecutionEvent event, boolean openCode, String nodeType,
+            Predicate<String> shellDisclosure){
+        var metadata = new LinkedHashMap<>(trace(event, openCode, shellDisclosure));
         if (nodeType != null) metadata.put("nodeType", nodeType);
         return Map.of("eventId",event.eventId(),"sequence",event.sequence(),"type","RUNTIME_OBSERVATION",
             "createTime",event.occurredAt().toString(),"runId",event.scope().runId(),
@@ -51,6 +57,10 @@ public final class NativeCodingProgress {
     }
 
     public static Map<String,Object> trace(CodingExecutionEvent event, boolean openCode){
+        return trace(event, openCode, ignored -> false);
+    }
+
+    public static Map<String,Object> trace(CodingExecutionEvent event, boolean openCode, Predicate<String> shellDisclosure){
         var payload=new LinkedHashMap<String,Object>();
         for(String key:List.of("stage","normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","operationId","tool","toolCallId","requestId","model","providerModel","status","startedAt","finishedAt","durationMs","exitCode","nativeOccurredAt","argumentSha256","resultSha256","resultBytes","errorCode")){
             Object value=event.payload().get(key);
@@ -74,6 +84,19 @@ public final class NativeCodingProgress {
             if (workbench.get("textPart") instanceof String part
                     && part.matches("ses_[A-Za-z0-9_-]{1,128}:msg_[A-Za-z0-9_-]{1,128}:[0-9]{1,16}")) {
                 payload.put("publicTextPart", part);
+            }
+        }
+        if (openCode && Set.of("shell", "bash").contains(Objects.toString(payload.get("tool"), ""))
+                && Set.of("tool.completed", "tool.failed").contains(Objects.toString(payload.get("nativeEventType"), ""))
+                && event.payload().get("workbench") instanceof Map<?, ?> workbench) {
+            if (workbench.get("exitCode") instanceof Integer code) payload.put("exitCode", code);
+            if (workbench.get("result") instanceof String result && !result.isBlank()) {
+                String safe = com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(result).strip();
+                int end = safe.offsetByCodePoints(0, Math.min(1200, safe.codePointCount(0, safe.length())));
+                if (!safe.isBlank() && shellDisclosure.test(safe)) {
+                    payload.put("publicShellOutput", safe.substring(0, end));
+                    if (end < safe.length()) payload.put("shellOutputTruncated", true);
+                }
             }
         }
         var trace=new LinkedHashMap<String,Object>();

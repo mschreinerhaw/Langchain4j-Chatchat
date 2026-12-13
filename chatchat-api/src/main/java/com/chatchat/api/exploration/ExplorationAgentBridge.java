@@ -193,12 +193,20 @@ public class ExplorationAgentBridge {
                 copyProgressFields(activity,original.path("payload"),List.of("normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","requestId","model","providerModel","nativeOccurredAt","tool","status","exitCode","toolCallId","operationId","startedAt","finishedAt","durationMs","toolDurationMs","planText","executionOrigin","admissionPending"));
                 copyProgressFields(activity,worker,List.of("normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","requestId","model","providerModel","nativeOccurredAt","type","tool","toolCallId","operationId","modelCall","scriptVersion","status",
                     "timestamp","startedAt","finishedAt","durationMs","toolDurationMs","planText","executionOrigin","reason","admissionPending",
-                    "executorStopped","exitCode","resultAvailable","resultDatasetRef","validationRecordRef","evidenceBundleRef","rowCount"));
+                    "executorStopped","exitCode","resultAvailable","resultDatasetRef","validationRecordRef","evidenceBundleRef","rowCount","resultBytes"));
                 if ((meta.path("openCode").booleanValue() || meta.path("openCodeAnalysis").booleanValue())
                         && Set.of("AGENT_PUBLIC_TEXT","AGENT_PUBLIC_TEXT_PREVIEW").contains(activity.path("normalizedType").asText())
                         && worker.path("publicText").isTextual() && worker.path("publicText").textValue().length()<=8256) {
                     activity.put("publicText",worker.path("publicText").textValue());
                     copyProgressFields(activity,worker,List.of("publicTextPart"));
+                }
+                if ((meta.path("openCode").booleanValue() || meta.path("openCodeAnalysis").booleanValue())
+                        && ("DATA_ANALYSIS".equals(meta.path("nodeType").asText()) || meta.path("openCodeAnalysis").booleanValue())
+                        && Set.of("shell", "bash").contains(activity.path("tool").asText())
+                        && Set.of("tool.completed", "tool.failed").contains(activity.path("nativeEventType").asText())
+                        && worker.path("publicShellOutput").isTextual() && worker.path("publicShellOutput").textValue().length() <= 2400) {
+                    activity.put("publicShellOutput", worker.path("publicShellOutput").textValue());
+                    copyProgressFields(activity, worker, List.of("shellOutputTruncated"));
                 }
                 if(!activity.isEmpty())meta.set("workerActivity",activity);
             }

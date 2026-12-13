@@ -1133,7 +1133,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             boolean verifiedBasicReport = settled && report.get("basicReportReceipt") instanceof Map<?, ?>
                 && "PASSED".equals(report.get("reportDeliveryStatus"));
             boolean archivedMarkdown = settled && Boolean.TRUE.equals(report.get("archivedMarkdownReport"));
-            boolean deliverable = archivedMarkdown || "COMPLETED".equals(report.get("status"))
+            boolean nativeFinalAnswer = settled && report.get("nativeFinalAnswer") instanceof String text && !text.isBlank();
+            boolean deliverable = archivedMarkdown || nativeFinalAnswer || "COMPLETED".equals(report.get("status"))
                 || settled && "PARTIAL".equals(report.get("status")) || verifiedBasicReport;
             if (report.get("taskId") != null) {
                 metadata.put("nativeAnalysisTaskId", report.get("taskId"));
@@ -1178,9 +1179,10 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             var contract = com.chatchat.agents.orchestration.analysis.model.AnalysisReportContract.modelReport(markdown, 0, 0, 1);
             metadata.put("analysisReportContract", contract.toMap());
             if (report.containsKey("visualReport")) metadata.put("visualReport", report.get("visualReport"));
-            if (archivedMarkdown || verifiedBasicReport || "PARTIAL".equals(report.get("status"))) {
+            if (archivedMarkdown || nativeFinalAnswer || verifiedBasicReport || "PARTIAL".equals(report.get("status"))) {
                 metadata.put("executionStatus", "PARTIAL_SUCCESS");
                 metadata.put("stopReason", archivedMarkdown ? "archived_markdown_recovered"
+                    : nativeFinalAnswer ? "native_final_answer_recovered"
                     : verifiedBasicReport ? "verified_basic_report_recovered" : "partial_native_report_recovered");
             } else if (!Boolean.TRUE.equals(metadata.get("javaTemplateDataAvailable"))) {
                 metadata.put("executionStatus", "FAILED");

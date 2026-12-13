@@ -39,14 +39,14 @@ it('reopens authorized archived outputs for a failed native turn with a final su
   }
 });
 
-it('previews the exact authorized JSON from a completed task alongside its answer', async () => {
+it('automatically renders the authorized result.json alongside the final answer', async () => {
   const taskId = 'native-' + 'a'.repeat(64);
   const runId = 'json-run';
   const artifact = {id:'b'.repeat(64), kind:'ARTIFACT', state:'AVAILABLE', taskId, runId,
     fileName:'result.json', contentType:'application/json'};
   const message = {id:'json-result', role:'assistant', status:'completed', executionTerminal:true,
     content:'Final answer', steps:[{openCodeActivity:{taskId, runId, stage:'ANALYZE'}}]};
-  const original = '{"count":9007199254740993,"value":"<img src=x onerror=alert(1)>"}';
+  const original = '{"count":9007199254740993,"decimal":0.1234567890123456789,"items":[{"name":"<img src=x>"}]}';
   const fetch = vi.fn(async path => ({
     ok:true, headers:new Headers({'Content-Type':path.endsWith('/content') ? 'application/octet-stream' : 'application/json'}),
     json:async () => ({code:200,data:{terminal:true,files:[],archivedFiles:[
@@ -63,10 +63,27 @@ it('previews the exact authorized JSON from a completed task alongside its answe
     await component.refreshLiveResults();
     await nextTick();
     expect(component.archivedResultItems(message)).toEqual([artifact]);
-    await component.openArchivedResult(message, artifact, true);
-    await nextTick();
+    await vi.waitFor(() => expect(host.querySelector('.json-result')).not.toBeNull());
+    const supportsNumberSource = JSON.parse('1', (_key, _value, context) => context?.source) === '1';
+    if (supportsNumberSource) {
+      const fields = [...host.querySelectorAll('.json-result .json-entry')];
+      const value = key => fields.find(row => row.querySelector('dt').textContent === key).querySelector('dd');
+      expect(value('count').textContent).toBe('9007199254740993');
+      expect(value('decimal').textContent).toBe('0.1234567890123456789');
+      const array = value('items').querySelector('details');
+      array.open = true;
+      array.dispatchEvent(new Event('toggle'));
+      await nextTick();
+      const record = array.querySelector('dd details');
+      record.open = true;
+      record.dispatchEvent(new Event('toggle'));
+      await nextTick();
+      expect(record.querySelector('dd').textContent).toBe('"<img src=x>"');
+    } else {
+      expect(host.querySelector('.json-result [role="status"]')).not.toBeNull();
+    }
+    expect(host.querySelector('.json-result img')).toBeNull();
     expect(host.querySelector('.chat-json-preview').textContent).toBe(original);
-    expect(host.querySelector('.chat-json-preview img')).toBeNull();
     expect(host.textContent).toContain('Final answer');
     expect(fetch.mock.calls.some(([path]) => path.endsWith('/delivery/' + artifact.id + '/content'))).toBe(true);
   } finally {
@@ -75,15 +92,16 @@ it('previews the exact authorized JSON from a completed task alongside its answe
   }
 });
 
-it.each(['native-text', 'json-only'])('recovers a terminal %s delivery when the conversation has no answer', async (kind) => {
+it.each(['native-text', 'json-only', 'native-text-with-json', 'malformed-json'])('recovers a terminal %s delivery when the conversation has no answer', async (kind) => {
   const taskId = 'temporal-native-' + 'a'.repeat(64);
   const runId = 'run';
   const file = {id:'b'.repeat(64), kind:'ARTIFACT', state:'AVAILABLE', taskId, runId, fileName:'result.json'};
   const message = reactive({id:'terminal', role:'assistant', status:'empty', executionTerminal:true,
-    steps:[{openCodeActivity:{taskId, runId, stage:'ANALYZE'}}]});
-  const jsonOnly = kind === 'json-only';
-  const archived = jsonOnly ? [file] : [];
-  const original = '{"rows":3}';
+    steps:[{eventId:'final-turn', payload:{metadata:{openCode:true, taskId, runId, nodeType:'DATA_ANALYSIS',
+      workerActivity:{nativeEventType:'turn.completed'}}}}]});
+  const jsonOnly = kind === 'json-only' || kind === 'malformed-json';
+  const archived = kind === 'native-text' ? [] : [file];
+  const original = kind === 'malformed-json' ? '{"rows":' : '{"rows":3}';
   const fetch = vi.fn(async path => ({
     ok:true, headers:new Headers({'Content-Type':path.endsWith('/content') ? 'application/octet-stream' : 'application/json'}),
     json:async () => ({code:200,data:{terminal:true,archivedFiles:archived,
@@ -100,6 +118,15 @@ it.each(['native-text', 'json-only'])('recovers a terminal %s delivery when the 
       const preview = host.querySelector(jsonOnly ? '.chat-json-preview' : '.native-recovered-answer');
       expect(preview?.textContent).toBe(jsonOnly ? original : 'Finished with OpenCode\n');
     });
+    if (kind === 'native-text-with-json') {
+      await vi.waitFor(() => expect(host.querySelector('.json-result dt')?.textContent).toBe('rows'));
+      expect(host.querySelector('.json-result dd').textContent).toBe('3');
+      expect(component.archivedResultItems(message)).toEqual([file]);
+    }
+    if (kind === 'malformed-json') {
+      expect(host.querySelector('.json-result [role="status"]')?.textContent).toContain('无法解析');
+      expect(component.archivedResultItems(message)).toEqual([file]);
+    }
     message.content = 'Published answer';
     await nextTick();
     expect(host.querySelector('.native-recovered-answer')).toBeNull();
@@ -319,18 +346,26 @@ it('streams OpenCode analysis receipts and replaces draft text when the final pa
     expect(log.textContent).not.toContain('正在核对三条记录');
     expect(host.querySelector('.analysis-live-preview').textContent).toContain('正在核对三条记录');
     expect(log.textContent).not.toContain('旧任务输出');
-    const finalizedPart = receipt(5,'AGENT_PUBLIC_TEXT');
+    const shell = receipt(5,'TOOL_COMPLETED',{tool:'shell',exitCode:0,resultBytes:32,
+      publicShellOutput:'rows: 3\n<script>literal</script>',shellOutputTruncated:true});
+    await append(shell);
+    const shellOutput = log.querySelector('.chat-analysis-shell-output');
+    expect(shellOutput.textContent).toBe('rows: 3\n<script>literal</script>');
+    expect(shellOutput.querySelector('script')).toBeNull();
+    expect(log.textContent).toContain('shell · 回执');
+    expect(log.textContent).toContain('仅显示部分输出');
+    const finalizedPart = receipt(6,'AGENT_PUBLIC_TEXT');
     finalizedPart.payload.metadata.analysisOutput = {publicTextPart:'my-part',text:'已核对三条记录 <script>',pending:false};
     await append(finalizedPart);
     const preview = host.querySelector('.analysis-live-preview');
     expect(preview.textContent).not.toContain('正在核对三条记录');
     expect(preview.textContent).toContain('已核对三条记录 <script>');
     expect(preview.querySelector('script')).toBeNull();
-    await append({eventId:'analysis-preview',sequence:6,attemptId,type:'STAGE_OUTPUT',
+    await append({eventId:'analysis-preview',sequence:7,attemptId,type:'STAGE_OUTPUT',
       payload:{stage:'ANALYZE',section:'answer-preview',index:0,text:'复核完成：三条记录。'}});
     expect(preview.textContent).toContain('复核完成：三条记录。');
     expect(host.querySelector('.chat-stage-markdown')?.textContent || '').not.toContain('复核完成');
-    await append(...Array.from({length:12}, (_, index) => receipt(7+index,'TOOL_STARTED',{tool:`tool_${index}`})));
+    await append(...Array.from({length:12}, (_, index) => receipt(8+index,'TOOL_STARTED',{tool:`tool_${index}`})));
     expect(log.querySelectorAll('li')).toHaveLength(8);
     expect(log.textContent).not.toContain('tool_0');
     expect(log.textContent).toContain('tool_11');

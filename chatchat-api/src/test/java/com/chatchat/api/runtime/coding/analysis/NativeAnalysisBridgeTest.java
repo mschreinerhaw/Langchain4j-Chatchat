@@ -32,6 +32,20 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
+    @Test
+    void usesCompletedTurnTextForDeliveryWhenStructuredOutputHasNoReport() {
+        var receipt = new LinkedHashMap<String, Object>(Map.of(
+            "status", "FAILED", "nativeFinalAnswer", "# Analysis\n\nThe snapshot contains 3 rows.",
+            "results", List.of(Map.of("rowCount", 3)), "artifacts", List.of("result.json")));
+
+        NativeAnalysisBridge.applyNativeFinalAnswer(receipt, List.of());
+
+        assertThat(receipt).containsEntry("status", "FAILED").containsEntry("resultAvailable", true)
+            .containsEntry("businessCompletionStatus", "PARTIAL").containsEntry("artifacts", List.of("result.json"));
+        assertThat(receipt.get("results")).isEqualTo(List.of(Map.of("reportMarkdown", receipt.get("nativeFinalAnswer"),
+            "analysisStatus", "PARTIAL", "evidenceReferences", List.of())));
+    }
+
     @ParameterizedTest
     @CsvSource({"off, MARKDOWN_PNG, final Markdown reply",
         "visual, MARKDOWN_PNG, Write a UTF-8 Markdown REPORT",

@@ -9,6 +9,32 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 
 class NativeCodingProgressTest {
+    @Test void shellReceiptsIncludeOnlyApprovedAndBoundedOutput() {
+        var scope = new KernelDataScope("tenant", "user", null, null, "parent-attempt", null, Map.of());
+        var zero = new CodingTaskOutcome.Counters(0, 0, 0, 0, 0, 0, 0, "0");
+        var usage = new CodingTaskOutcome.Usage("test-budget", "USD", zero, zero, false);
+        var source = new CodingExecutionEvent(CodingProtocol.VERSION, "shell-event", "task", scope, 1, 1,
+            Instant.EPOCH, CodingExecutionEvent.Type.RECOVERY_RECONCILED, null, null, CodingTaskOutcome.Status.RUNNING,
+            null, List.of(), usage, "summary", Map.of("normalizedType", "TOOL_COMPLETED",
+                "nativeEventType", "tool.completed", "tool", "shell", "resultBytes", 1500,
+                "workbench", Map.of("exitCode", 0, "command", "private arguments",
+                    "result", "rows: 3\nAuthorization: Bearer actual-test-secret\n" + "x".repeat(1600)),
+                "stdout", "private-stdout"));
+        assertThat(NativeCodingProgress.trace(source, true).toString()).doesNotContain("rows: 3");
+        assertThat(NativeCodingProgress.trace(source, true, ignored -> false).toString()).doesNotContain("rows: 3");
+        assertThat(NativeCodingProgress.trace(source, false, ignored -> true).toString()).doesNotContain("rows: 3");
+        assertThat(NativeCodingProgress.trace(source, true, output -> {
+            assertThat(output).doesNotContain("actual-test-secret").contains("[REDACTED]");
+            return true;
+        }).get("payload")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
+            .containsEntry("exitCode", 0).containsEntry("shellOutputTruncated", true)
+            .extractingByKey("publicShellOutput").asString().hasSize(1200)
+            .startsWith("rows: 3").doesNotContain("private arguments", "private-stdout");
+        assertThat(NativeCodingProgress.trace(source.withPayload(Map.of("tool", "read",
+            "nativeEventType", "tool.completed", "workbench", Map.of("result", "private file"))),
+            true, ignored -> true).toString()).doesNotContain("private file");
+    }
+
     @Test void forwardsOnlyPublicAssistantTextForOpenCode() {
         var scope = new KernelDataScope("tenant", "user", null, null, "parent-attempt", null, Map.of());
         var zero = new CodingTaskOutcome.Counters(0, 0, 0, 0, 0, 0, 0, "0");

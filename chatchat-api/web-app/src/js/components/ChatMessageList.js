@@ -1,6 +1,7 @@
 import NativeQuestionForm from '../../components/NativeQuestionForm.vue';
 import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
 import LiveAnalysisPreview from '../../components/LiveAnalysisPreview.vue';
+import JsonResultPreview from '../../components/JsonResultPreview.vue';
 import MarkdownIt from "markdown-it";
 import { linkKnowledgeCitations, knowledgeCitationId } from "../utils/knowledgeCitations.js";
 import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, CornerDownLeft, FileDown, Trash2, X } from "@lucide/vue";
@@ -156,6 +157,7 @@ export default {
     NativeQuestionForm,
     OpenCodeActivityLog,
     LiveAnalysisPreview,
+    JsonResultPreview,
     AssetDataPreview,
     KnowledgeCitationDialog,
     PythonVisualReport,
@@ -221,6 +223,8 @@ export default {
       liveResultsRequest: null,
       liveResults: new Map(),
       archivedResultPreview: null,
+      archivedJsonPreviews: new Map(),
+      archivedJsonLoads: new Map(),
       archivedResultError: null,
       stageReplayOffsets: new Map(),
       stageReplayTimer: null,
@@ -351,6 +355,7 @@ export default {
     window.clearInterval(this.liveResultsTimer);
     this.liveResultsRequest?.abort();
     this.clearArchivedResultPreview();
+    this.archivedJsonLoads.clear();
     if (this.copiedResetTimer) {
       window.clearTimeout(this.copiedResetTimer);
     }
@@ -397,6 +402,12 @@ export default {
         }
       }
       for (const id of this.liveResults.keys()) if (!visible.has(id)) this.liveResults.delete(id);
+      for (const id of this.archivedJsonPreviews.keys()) {
+        if (!this.liveResults.has(id)) this.archivedJsonPreviews.delete(id);
+      }
+      for (const id of this.archivedJsonLoads.keys()) {
+        if (!this.liveResults.has(id)) this.archivedJsonLoads.delete(id);
+      }
       if (this.archivedResultPreview && !visible.has(this.archivedResultPreview.messageId)) this.clearArchivedResultPreview();
       if (!candidates.length) return;
       const request = new AbortController();
@@ -416,10 +427,14 @@ export default {
                 questions: result.questions ?? (current?.taskId === target.taskId ? current.questions : []),
                 files: result.filesAvailable === false && current?.taskId === target.taskId
                   ? current.files || [] : result.files});
-              if (result.terminal && !this.hasDeliveryContent(latest) && !this.archivedResultPreview) {
-                const json = this.archivedResultItems(latest).find(file =>
+              if (result.terminal) {
+                const candidates = this.archivedResultItems(latest).filter(file =>
                   this.isArchivedJson(file) && this.canPreviewArchivedResult(file));
-                if (json) void this.openArchivedResult(latest, json, true);
+                const json = candidates.find(file => file.fileName.toLowerCase() === 'result.json')
+                  || (!this.hasDeliveryContent(latest) && !this.recoveredNativeAnswer(latest) ? candidates[0] : null);
+                if (json && !this.archivedJsonPreviews.has(latest.id) && !this.archivedJsonLoads.has(latest.id)) {
+                  void this.openArchivedResult(latest, json, true);
+                }
               }
             }
           } catch (error) {
@@ -492,8 +507,15 @@ export default {
       if (this.archivedResultPreview?.url) URL.revokeObjectURL(this.archivedResultPreview.url);
       this.archivedResultPreview = null;
     },
+    archivedJsonPreview(message) {
+      const preview = this.archivedJsonPreviews.get(message.id);
+      return preview && this.archivedResultItems(message).some(file => file.id === preview.fileId) ? preview : null;
+    },
     async openArchivedResult(message, artifact, preview = false) {
       if (!this.archivedResultItems(message).some(file => file.id === artifact.id)) return;
+      const jsonPreview = preview && this.isArchivedJson(artifact);
+      const load = jsonPreview ? Symbol() : null;
+      if (load) this.archivedJsonLoads.set(message.id, load);
       this.archivedResultError = null;
       try {
         const blob = await apiRequest(
@@ -503,6 +525,14 @@ export default {
         const latest = this.messages.find(item => item.id === message.id);
         if (!latest || !this.archivedResultItems(latest).some(file => file.id === artifact.id)) return;
         if (preview) {
+          if (jsonPreview) {
+            if (blob.size > 256 * 1024) throw new Error('Archived result exceeds preview limits');
+            const source = await blob.text();
+            if (this.archivedJsonLoads.get(message.id) === load) {
+              this.archivedJsonPreviews.set(message.id, {fileId: artifact.id, name: artifact.fileName, source});
+            }
+            return;
+          }
           this.clearArchivedResultPreview();
           if (artifact.contentType === 'image/png') {
             if (blob.size < 24 || blob.size > 4 * 1024 * 1024) throw new Error('Invalid archived PNG size');
@@ -518,8 +548,6 @@ export default {
             this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, url: URL.createObjectURL(image)};
           } else if (/\.md$/i.test(artifact.fileName) && blob.size <= 256 * 1024) {
             this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, markdown: await blob.text()};
-          } else if (this.isArchivedJson(artifact) && blob.size <= 256 * 1024) {
-            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, json: await blob.text()};
           } else {
             throw new Error('Archived result exceeds preview limits');
           }
@@ -532,7 +560,9 @@ export default {
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       } catch {
-        this.archivedResultError = message.id;
+        if (!load || this.archivedJsonLoads.get(message.id) === load) this.archivedResultError = message.id;
+      } finally {
+        if (load && this.archivedJsonLoads.get(message.id) === load) this.archivedJsonLoads.delete(message.id);
       }
     },
     renderLiveReport(content) {

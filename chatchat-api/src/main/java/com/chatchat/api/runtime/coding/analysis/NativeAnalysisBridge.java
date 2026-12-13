@@ -21,6 +21,7 @@ import com.chatchat.common.runtime.coding.VisualReportMode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.DigestOutputStream;
@@ -673,6 +674,7 @@ public final class NativeAnalysisBridge {
                 bindReportEvidence(display,inventory,true);
                 result.put("results",List.of(display));
             }
+            applyNativeFinalAnswer(result, inventory);
             if (Set.of("COMPLETED","PARTIAL").contains(result.get("status"))
                     && result.get("results") instanceof List<?> rowsFromReport && rowsFromReport.size() == 1
                     && rowsFromReport.get(0) instanceof Map<?, ?> reportRow) {
@@ -708,6 +710,18 @@ public final class NativeAnalysisBridge {
             }
             return result;
         });
+    }
+
+    static void applyNativeFinalAnswer(Map<String, Object> result, List<Map<String, Object>> inventory) {
+        if (!(result.get("nativeFinalAnswer") instanceof String answer) || answer.isBlank()) return;
+        var row = new LinkedHashMap<String, Object>();
+        row.put("reportMarkdown", answer);
+        row.put("analysisStatus", "PARTIAL");
+        bindReportEvidence(row, inventory, true);
+        result.put("results", List.of(row));
+        result.put("datasetReference", "native-turn-answer:" + UserAssetService.hash(answer.getBytes(StandardCharsets.UTF_8)));
+        result.put("resultAvailable", true);
+        result.put("businessCompletionStatus", "PARTIAL");
     }
 
     static void bindReportEvidence(Map<String, Object> row, List<Map<String, Object>> inventory,

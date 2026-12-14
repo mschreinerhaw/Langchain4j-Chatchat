@@ -762,17 +762,21 @@ it.each([['EXPLORE', '数据探索'], ['ANALYZE', '数据分析']])(
   try {
     app.mount(host);
     message.steps = mergeExecutionSteps([], [result(1, {title: '事务查询', columns: ['状态', '等待秒数'],
-      rows: [['等待', '37']], sources: [], count: 12, truncated: true})]);
+      rows: [['等待', '37'], ...Array.from({length: 11}, (_, index) => ['结果', index + 2])],
+      sources: [], count: 12, truncated: false})]);
     await nextTick();
     expect(host.querySelector('.chat-stage-result h4').textContent).toBe(title);
     expect(host.querySelector('.chat-stage-query table').textContent).toContain('等待37');
+    expect(host.querySelectorAll('.chat-stage-query tbody tr')).toHaveLength(10);
+    expect(host.querySelector('.chat-stage-query footer')).toBeNull();
     expect(host.querySelector('.chat-stage-query').textContent).toContain('查询返回 12 条');
     expect(host.querySelector('.chat-stage-choices')).toBeNull();
 
     message.steps = mergeExecutionSteps(message.steps, [result(2, {title: '授权文档', columns: [], rows: [],
       count: 2, truncated: false, sources: [
         {title: '运维手册', excerpt: '\r\n  <img src=x onerror=alert(1)> 示例\n\n \t\r\n\f\u200B\n 正文第二行  \r\n'},
-        {title: '仅有标题的文档', excerpt: '\n \t\f\u200B\n'}
+        {title: '仅有标题的文档', excerpt: '\n \t\f\u200B\n'},
+        {title: '较长的文档', excerpt: Array.from({length: 12}, (_, index) => `正文 ${index + 1}`).join('\n')}
       ]})]);
     Object.assign(message, finalizeExecutionUi(message, 'failed'));
     await nextTick();
@@ -780,7 +784,8 @@ it.each([['EXPLORE', '数据探索'], ['ANALYZE', '数据分析']])(
     expect(host.querySelector('.chat-stage-query-sources').textContent).toContain('运维手册');
     expect(host.querySelector('.chat-stage-query-sources').textContent).toContain('<img src=x');
     expect([...host.querySelectorAll('.chat-stage-query-sources p')].map(p => p.textContent))
-      .toEqual(['<img src=x onerror=alert(1)> 示例\n正文第二行']);
+      .toEqual(['<img src=x onerror=alert(1)> 示例\n正文第二行',
+        Array.from({length: 8}, (_, index) => `正文 ${index + 1}`).join('\n')]);
     expect(host.querySelector('.chat-stage-query-sources').textContent).toContain('仅有标题的文档');
     expect(host.querySelector('.chat-stage-query-sources img')).toBeNull();
     expect(host.querySelector('.chat-stage-choices')).toBeNull();

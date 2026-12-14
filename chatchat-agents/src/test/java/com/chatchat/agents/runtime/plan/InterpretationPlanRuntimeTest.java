@@ -1258,7 +1258,7 @@ class InterpretationPlanRuntimeTest {
             new ToolCallBatchResult.Summary(1, 1, 0, 0, 0, 1), List.of(child));
         var step = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", tool.getId(),
             true, new com.chatchat.agents.runtime.evidence.DiagnosticEvidenceNormalizer().normalize(receipt),
-            null, new ToolRuntimeExecution(ToolOutput.success(receipt), tool, null, "success", Map.of()),
+            null, new ToolRuntimeExecution(ToolOutput.success(receipt), null, null, "success", Map.of()),
             null, 1, Map.of("committedEvidence", true));
         var request = new InterpretationPlanRuntime.ExecutionRequest(simpleMcpPlan(tool.getId()), registry,
             List.of(tool.getId()), "tenant", "request", "conversation", "user", Map.of());

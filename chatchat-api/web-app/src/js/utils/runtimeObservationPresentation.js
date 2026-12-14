@@ -32,6 +32,25 @@ const INTERACTION_READERS = {
     } : null
 };
 
+const QUERY_PREVIEW_LIMIT = 10;
+
+function queryPreview(result) {
+  const rows = (result.rows || []).slice(0, QUERY_PREVIEW_LIMIT);
+  let excerptLinesRemaining = QUERY_PREVIEW_LIMIT;
+  let truncated = result.truncated || (result.rows || []).length > rows.length;
+  const sources = (result.sources || []).slice(0, QUERY_PREVIEW_LIMIT).map(source => {
+    const lines = (typeof source.excerpt === 'string' ? source.excerpt : '').split(/\r\n|[\r\n\f\u2028\u2029]/)
+      .map(line => line.trim())
+      .filter(line => /[^\s\u200B\uFEFF]/.test(line));
+    const preview = lines.slice(0, excerptLinesRemaining);
+    excerptLinesRemaining -= preview.length;
+    truncated ||= lines.length > preview.length;
+    return {...source, excerpt: preview.join('\n')};
+  });
+  return {...result, rows, sources,
+    truncated: truncated || (result.sources || []).length > sources.length};
+}
+
 export function stageReviewCards(steps = [], attemptId = '', question = '') {
   const cards = new Map();
   const receipts = steps.filter(step => step.stageReview)
@@ -58,17 +77,7 @@ export function stageReviewCards(steps = [], attemptId = '', question = '') {
     }
     if (review.queryResult) {
       if (!card.fragments.has(section)) card.fragments.set(section, new Map());
-      const result = review.queryResult;
-      card.queryResults.set(section, {
-        ...result,
-        sources: (result.sources || []).map(source => ({
-          ...source,
-          excerpt: (typeof source.excerpt === 'string' ? source.excerpt : '').split(/\r\n|[\r\n\f\u2028\u2029]/)
-            .map(line => line.trim())
-            .filter(line => /[^\s\u200B\uFEFF]/.test(line))
-            .join('\n')
-        }))
-      });
+      card.queryResults.set(section, queryPreview(review.queryResult));
     }
     if (review.text != null) {
       if (!card.fragments.has(section)) card.fragments.set(section, new Map());

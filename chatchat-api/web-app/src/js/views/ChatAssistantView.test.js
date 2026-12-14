@@ -5,7 +5,7 @@ vi.mock("../../services/api", async (importOriginal) => ({
   ...await importOriginal(), apiRequest: vi.fn(), submitAgentTask: vi.fn(),
   fetchAgentTaskEvents: vi.fn(), streamAgentTaskEvents: vi.fn()
 }));
-afterEach(() => {vi.resetAllMocks();vi.unstubAllGlobals();});
+afterEach(() => {vi.useRealTimers();vi.resetAllMocks();vi.unstubAllGlobals();});
 
 it.each([
   {draft: '', expected: '原始需求'},
@@ -95,9 +95,32 @@ describe('task completion reconciles with the backend lifecycle', () => {
     expect(ctx.conversationStatus).toBe('cancelled');
   });
 
+  it('recovers an already completed report when the user presses stop after delivery', async () => {
+    const snapshot = {status: 'SUCCESS', canonicalState: 'SUCCEEDED'};
+    apiRequest.mockResolvedValue(snapshot);
+    const message = {role: 'assistant', taskId: 'task', steps: [{status: 'active'}],
+      status: 'running', streaming: true};
+    const run = {taskId: 'task', question: 'question', messages: [message]};
+    const ctx = {activeRunContext: run, effectiveTenantId: () => 'tenant', isActiveRun: () => true,
+      refreshAgentTaskSteps: vi.fn().mockResolvedValue({type: 'ANSWER', status: 'SUCCESS',
+        payload: {uiResponse: {answer: 'Published report'}}}),
+      markContextCancelled: vi.fn(), emitActiveConversationSnapshot: vi.fn(), saveHistory: vi.fn(),
+      removeRunContext: vi.fn(), cancelMcpConfirmation: vi.fn(), scrollMessages: vi.fn()};
+
+    await ChatAssistantView.methods.killActiveRun.call(ctx);
+
+    expect(ctx.markContextCancelled).not.toHaveBeenCalled();
+    expect(ctx.saveHistory).toHaveBeenCalledWith('question', 'completed', run);
+    expect(message).toMatchObject({content: 'Published report', status: 'completed', streaming: false});
+    expect(message.steps[0].status).toBe('done');
+  });
+
   it('keeps streaming after a failed round and a result while the task is repairing, then accepts final success', async () => {
     let handlers;
-    streamAgentTaskEvents.mockImplementation((_id, _filters, value) => {handlers=value;return Promise.resolve();});
+    streamAgentTaskEvents.mockImplementation((_id, _filters, value) => {
+      handlers = value;
+      return new Promise(resolve => value.signal.addEventListener('abort', resolve));
+    });
     apiRequest.mockResolvedValue({canonicalState:'REPAIRING',attemptId:'current',lastEventSequence:2});
     const ctx={isActiveRun:()=>true,emitActiveConversationSnapshot:vi.fn(),scrollMessages:vi.fn()};
     const message={steps:[],status:'running',streaming:true},run={messages:[message]};
@@ -114,6 +137,44 @@ describe('task completion reconciles with the backend lifecycle', () => {
     handlers.event({type:'ANSWER',status:'SUCCESS',attemptId:'current',sequence:4});
     await expect(result).resolves.toMatchObject({type:'ANSWER',sequence:4});
     expect(message.status).toBe('completed');expect(message.executionTerminal).toBe(true);
+  });
+
+  it('recovers the published answer when the stream stays open without sending progress', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', {setTimeout});
+    const answer = {type: 'ANSWER', status: 'SUCCESS', attemptId: 'current', sequence: 6,
+      payload: {answer: 'Published report'}};
+    const ctx = {isActiveRun: () => true, emitActiveConversationSnapshot: vi.fn(), scrollMessages: vi.fn()};
+    const message = {steps: [{id: 'explore', status: 'active'}], status: 'running', streaming: true};
+    const run = {messages: [message], taskEventSequence: 3};
+    const methods = ChatAssistantView.methods;
+    streamAgentTaskEvents.mockImplementation((_id, _filters, {signal}) =>
+      new Promise(resolve => signal.addEventListener('abort', resolve)));
+    fetchAgentTaskEvents.mockResolvedValue([answer]);
+    apiRequest.mockResolvedValue({status: 'SUCCESS', canonicalState: 'SUCCEEDED',
+      attemptId: 'current', lastEventSequence: 6});
+
+    const result = methods.waitForAgentTaskEventStream.call(ctx, 'task', 'tenant', run, message)
+      .catch(() => methods.waitForAgentTaskResult.call(ctx, 'task', 'tenant',
+        () => methods.refreshAgentTaskSteps.call(ctx, 'task', 'tenant', run, message)));
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    await expect(result).resolves.toEqual(answer);
+    expect(fetchAgentTaskEvents).toHaveBeenCalledWith('task', expect.any(Number), 'tenant', 3);
+    expect(run.taskEventStreamController).toBeNull();
+    expect(message).toMatchObject({status: 'completed', streaming: false, executionTerminal: true});
+    expect(message.steps[0].status).toBe('done');
+  });
+
+  it('hands off to result polling when the stream ends without a done notification', async () => {
+    streamAgentTaskEvents.mockResolvedValue({type: 'stream'});
+    apiRequest.mockResolvedValue({status: 'RUNNING', canonicalState: 'EXECUTING'});
+    const message = {steps: []};
+    const run = {messages: [message]};
+    const result = ChatAssistantView.methods.waitForAgentTaskEventStream.call({}, 'task', 'tenant', run, message);
+
+    await expect(result).rejects.toThrow('continuing snapshot and event polling');
+    expect(run.taskEventStreamController).toBeNull();
   });
 
   it('corrects a persisted UI failure from a running snapshot without closing open steps', async () => {
@@ -201,7 +262,10 @@ describe('read-only full event replay', () => {
     expect(ctx.messages).not.toBe(visible);
     expect(ctx.messages[0]).toBe(message);
   });
-  it('restores the original final answer and its citations into an empty completed message', async () => {
+  it.each([
+    {status: 'completed', content: ''},
+    {status: 'cancelled', content: '当前会话已停止。'}
+  ])('restores the original final answer and citations into a $status history message', async ({status, content}) => {
     const attemptId = 'current';
     const citation = {title:'Authorized source'};
     apiRequest.mockResolvedValue({canonicalState:'SUCCEEDED', status:'SUCCESS', attemptId, lastEventSequence:2,
@@ -211,11 +275,11 @@ describe('read-only full event replay', () => {
       {type:'COMPLETE', status:'SUCCESS', attemptId, sequence:2,
         payload:{uiResponse:{answer:'## Full native answer',citations:[citation]}}}
     ]);
-    const message = {id:'history-answer',taskId:'task',steps:[],status:'completed',content:''};
+    const message = {id:'history-answer',taskId:'task',steps:[],status,content};
     const ctx = {...context(),messages:[message]};
     await ChatAssistantView.methods.refreshAgentTaskSteps.call(ctx,'task','tenant',
       {replayFromStart:true,historyReplayOnly:true},message);
-    expect(message).toMatchObject({content:'## Full native answer', sources:[citation], executionTerminal:true});
+    expect(message).toMatchObject({content:'## Full native answer', status: 'completed', sources:[citation], executionTerminal:true});
     expect(ctx.messages).toHaveLength(1);
     expect(submitAgentTask).not.toHaveBeenCalled();
   });

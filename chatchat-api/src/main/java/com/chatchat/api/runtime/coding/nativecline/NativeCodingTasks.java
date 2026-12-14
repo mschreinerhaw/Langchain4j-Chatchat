@@ -657,7 +657,25 @@ public final class NativeCodingTasks {
             var metrics = publishedTemplates.supplementMetrics(tasks.contract(scope, task));
             if (!metrics.isEmpty()) result.put("supplementMetrics", metrics);
         }
-        if(outcome.resultDatasetRef()!=null){var dataset=collector.registeredResult(scope,task,outcome.resultDatasetRef());result.put("datasetReference",dataset.reference());result.put("results",dataset.handle().readPage(0,100).rows());}
+        boolean fileDeliveryCompleted = outcome.status()==CodingTaskOutcome.Status.COMPLETED
+                && CodingRuntimeContext.isNativeAnalysis(runtimeContext) && canReadArchives
+                && tasks.contract(scope,task).objective().deliverables().equals(List.of("REPORT"))
+                && displayedArtifacts.stream().anyMatch(file -> "AVAILABLE".equals(file.state())
+                    && "ARTIFACT".equals(file.kind()) && file.sealedNativeArtifact());
+        if (fileDeliveryCompleted) result.put("fileDeliveryCompleted", true);
+        if(outcome.resultDatasetRef()!=null){
+            try {
+                var dataset=collector.registeredResult(scope,task,outcome.resultDatasetRef());
+                result.put("results",dataset.handle().readPage(0,100).rows());
+                result.put("datasetReference",dataset.reference());
+            } catch (RuntimeException unavailable) {
+                if (!fileDeliveryCompleted || unavailable instanceof SecurityException
+                        || unavailable instanceof CodingContractException failure
+                            && failure.error().code()==CodingErrorCode.AUTHORIZATION_DENIED) throw unavailable;
+                org.slf4j.LoggerFactory.getLogger(NativeCodingTasks.class).warn(
+                    "Native report row unavailable taskId={} errorType={}",task,unavailable.getClass().getSimpleName());
+            }
+        }
         if(NativeSiloTaskService.textDelivery(tasks.contract(scope,task))){
             result.put("deliveryMode","TEXT");
             result.put("nativeTurnCompleted",tasks.privateState(scope,task,NativeS3CodingAdapter.TEXT_COMPLETION)!=null);
@@ -677,8 +695,17 @@ public final class NativeCodingTasks {
                 result.put("datasetReference", "native-archived-report:" + report.get("originalReportSha256"));
                 result.put("results", List.of(report));
                 result.put("resultAvailable", true);
-                result.put("businessCompletionStatus", "PARTIAL");
+                if (!fileDeliveryCompleted) result.put("businessCompletionStatus", "PARTIAL");
             });
+        }
+        if (fileDeliveryCompleted && !hasReportRow(result)) {
+            var display = new LinkedHashMap<String,Object>();
+            if (result.get("results") instanceof List<?> rows && rows.size()==1 && rows.get(0) instanceof Map<?,?> row)
+                row.forEach((key,value) -> { if (key instanceof String name) display.put(name,value); });
+            display.put("reportMarkdown", "成果已归档，可在任务的「交付产物」中预览或下载。");
+            result.putIfAbsent("datasetReference", "native-archived-files:" + task);
+            result.put("results", List.of(display));
+            result.put("resultAvailable", true);
         }
         if (!Boolean.TRUE.equals(result.get("resultAvailable")) && canExposeSupplyEvidence(outcome)
                 && outcome.executionControl().executorStopped() && adapter.permitsBasicReport(scope, task)) {
@@ -698,7 +725,7 @@ public final class NativeCodingTasks {
         if(Set.of(CodingTaskOutcome.Status.COMPLETED,CodingTaskOutcome.Status.PARTIAL).contains(outcome.status())&&visualReports!=null){
             var rows=result.get("results") instanceof List<?> values?values:List.of();
             try{
-                visualReports.project(scope,task,tasks.contract(scope,task).runtimeContext(),rows,displayedArtifacts)
+                visualReports.project(scope,task,runtimeContext,rows,displayedArtifacts)
                     .ifPresent(report->result.put("visualReport",report));
             }catch(RuntimeException unavailable){
                 org.slf4j.LoggerFactory.getLogger(NativeCodingTasks.class).warn(

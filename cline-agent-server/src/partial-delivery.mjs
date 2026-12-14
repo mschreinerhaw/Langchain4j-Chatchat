@@ -67,6 +67,7 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
  const totalLimit = preview ? 1024 * 1024 : maxTotal;
  const options = {skipInvalid:true, maxFileBytes:preview ? fileLimit : undefined};
  options.outputByExtension = rules?.some(rule=>rule.directory==='output') ?? false;
+ options.outputRule = rules?.find(rule=>rule.directory==='output'&&Number.isInteger(rule.maxCount));
  if (preview) options.previewPath = (path, directoryAllowed) => path === 'output' && directoryAllowed
   || options.outputByExtension && path.startsWith('output/')
     && (directoryAllowed || /\.(?:md|html|png|json)$/i.test(path))

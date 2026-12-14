@@ -1,5 +1,6 @@
 package com.chatchat.api.runtime.coding.nativecline;
 
+import com.chatchat.common.runtime.coding.CodingRuntimeContext;
 import com.chatchat.common.runtime.coding.VisualReportMode;
 import com.chatchat.common.runtime.coding.ReportPresentation;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -20,6 +21,13 @@ final class NativeDeliveryPolicy {
     static List<Map<String,Object>> freeze(List<String> types, Map<String,Object> context, boolean openCode) {
         boolean visual=VisualReportMode.active(context);
         var mode=ReportPresentation.outputMode(context);
+        if (openCode && types.equals(List.of("REPORT"))
+                && !context.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)) {
+            return List.of(Map.of("directory", "output", "type", "REPORT", "formats", List.of("md", "html", "pdf", "docx"),
+                "minCount", 1, "maxCount", 1000, "htmlCompanions", Map.of(
+                    "CHART", List.of("png", "svg", "jpg", "jpeg", "webp", "gif"),
+                    "AUXILIARY", List.of("json", "jsonl", "csv", "tsv", "txt", "xlsx", "parquet", "css", "js", "woff", "woff2"))));
+        }
         var rules=new ArrayList<Map<String,Object>>();
         if(new HashSet<>(types).size()!=types.size())
             throw new IllegalArgumentException("Duplicate Native delivery artifact type");
@@ -44,18 +52,26 @@ final class NativeDeliveryPolicy {
         }
         return List.copyOf(rules);
     }
+
+    static boolean outputByExtension(Map<String,Object> context) {
+        return context.get(CodingRuntimeContext.DELIVERY_RULES) instanceof List<?> rules
+            && rules.size()==1 && rules.get(0) instanceof Map<?,?> rule && "output".equals(rule.get("directory"));
+    }
     static boolean accepts(JsonNode rules,JsonNode artifacts) {
         if(!rules.isArray()||rules.isEmpty()||!artifacts.isArray()||artifacts.isEmpty()||artifacts.size()>1000)return false;
         var claimed=new HashSet<String>();
         for(var rule:rules){
             String directory=rule.path("directory").asText()+"/";
+            boolean byExtension="output/".equals(directory) && rules.size()==1;
             int primary=0;
             boolean htmlEntry=false,markdownEntry=false,companion=false,nonPngCompanion=false;
             for(var artifact:artifacts){
                 String path=artifact.path("path").asText();
                 if(!path.startsWith(directory))continue;
                 String type=artifact.path("type").asText();
-                String extension=path.substring(path.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+                int dot=path.lastIndexOf('.');
+                if (dot<=path.lastIndexOf('/')) return false;
+                String extension=path.substring(dot+1).toLowerCase(Locale.ROOT);
                 if(type.equals(rule.path("type").asText())&&contains(rule.path("formats"),extension)){
                     primary++;
                     htmlEntry|="html".equals(extension);
@@ -71,7 +87,9 @@ final class NativeDeliveryPolicy {
                 }else return false;
                 if(!claimed.add(path))return false;
             }
-            if(primary<rule.path("minCount").asInt()||primary>rule.path("maxCount").asInt()
+            if(byExtension){
+                if(claimed.size()<rule.path("minCount").asInt()||claimed.size()>rule.path("maxCount").asInt())return false;
+            }else if(primary<rule.path("minCount").asInt()||primary>rule.path("maxCount").asInt()
                     ||companion&&!htmlEntry&&(!markdownEntry||nonPngCompanion))return false;
         }
         return claimed.size()==artifacts.size();

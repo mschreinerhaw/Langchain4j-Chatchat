@@ -19,7 +19,8 @@ export function validDeliveryRules(rules){
  const dirs=new Set(),types=new Set();
  return rules.every(rule=>{
   if(!rule||typeof rule!=='object'||Object.keys(rule).sort().join(',')!=='directory,formats,htmlCompanions,maxCount,minCount,type'
-    ||typeof rule.directory!=='string'||!/^output\/[a-z0-9][a-z0-9_-]{0,49}$/.test(rule.directory)
+    ||typeof rule.directory!=='string'||(!/^output\/[a-z0-9][a-z0-9_-]{0,49}$/.test(rule.directory)
+      &&!(rule.directory==='output'&&rules.length===1&&rule.type==='REPORT'))
     ||dirs.has(rule.directory)||!artifactTypes.includes(rule.type)||types.has(rule.type)||!extensions(rule.formats)
     ||!Number.isInteger(rule.minCount)||!Number.isInteger(rule.maxCount)||rule.minCount<1
     ||rule.minCount>rule.maxCount||rule.maxCount>1000)return false;
@@ -54,7 +55,7 @@ export function confinedReportRules(contract){
 }
 export const discoverAnalysisDelivery=(workspace,mode)=>discoverContractDelivery(workspace,legacyRules(mode));
 
-function signedArtifactType(path,rule){
+export function signedArtifactType(path,rule){
  const ext=/\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase();
  return rule.formats.includes(ext)?rule.type
   :Object.entries(rule.htmlCompanions).find(([,formats])=>formats.includes(ext))?.[0];
@@ -92,8 +93,10 @@ export async function selectContractPaths(workspace,rules,paths){
 export async function discoverContractDelivery(workspace,rules,selectionOverride,selectReport=false){
  if(!validDeliveryRules(rules))throw Error('Invalid host delivery rules');
  const root=await realpath(workspace),files=[];
+ const byExtension=rules.length===1&&rules[0].directory==='output';
  let selection=selectionOverride;
- if(selection===undefined && !selectReport){
+ if(byExtension)selection=undefined;
+ else if(selection===undefined && !selectReport){
   try{selection=await readDeliverySelection(root);}
   catch(error){if(error.code!=='ENOENT')throw error;}
  }
@@ -105,9 +108,13 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
   const full=join(root,deliveryPath(path)),stat=await lstat(full);
   if(stat.isSymbolicLink())throw Error('Symlink delivery denied');
   if(stat.isDirectory()){
-   for await(const entry of await opendir(full))await scan(path+'/'+entry.name,rule,inventory,depth+1);
+   for await(const entry of await opendir(full)){
+    if(byExtension&&(entry.name.startsWith('.')||/^(?:input|logs|evidence|work|node_modules|__pycache__|secrets|credentials|delivery_manifest\.json)$/i.test(entry.name)))continue;
+    await scan(path+'/'+entry.name,rule,inventory,depth+1);
+   }
    return;
   }
+  if(byExtension&&(!signedArtifactType(path,rule)||!stat.size))return;
   if(!stat.isFile()||!stat.size||stat.nlink!==1)throw Error('Delivery requires nonempty unlinked regular files');
   if(!selectReport||rule.type!=='REPORT'||signedArtifactType(path,rule))inventoryFile(path,rule,inventory);
  }
@@ -145,11 +152,16 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
   if(selection){
    for(const item of selection.filter(item=>item.path.startsWith(path+'/')))await selectFile(item,rule,inventory);
   }else await scan(path,rule,inventory,0);
+  if(byExtension){
+   const discovered=[...inventory.primary,...inventory.companions];
+   if(discovered.length<rule.minCount||discovered.length>rule.maxCount)
+    throw Object.assign(Error('Write at least one supported delivery file under output/.'),{code:'ARTIFACT_REQUIRED',artifactPath:'output'});
+   files.push(...discovered);
+   continue;
+  }
   if(inventory.primary.length===0)throw missingDeliverable(rule);
   if(selectReport && rule.type==='REPORT' && rule.maxCount===1){
-   const extension='.html';
-   const rank=({path})=>path.toLowerCase().endsWith(extension)
-    ?(path.toLowerCase()===rule.directory+'/report'+extension?0:1):2;
+   const rank=({path})=>path.toLowerCase().endsWith('.html')?0:1;
    inventory.primary.sort((a,b)=>rank(a)-rank(b)||(a.path<b.path?-1:a.path>b.path?1:0));
    const extras=inventory.primary.splice(1);
    files.push(...extras.map(item=>({...item,type:'AUXILIARY'})));

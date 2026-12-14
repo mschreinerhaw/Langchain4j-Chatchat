@@ -25,6 +25,20 @@ class NativeDeliveryPolicyTest {
         assertThrows(IllegalArgumentException.class,()->NativeDeliveryPolicy.freeze(List.of("TEST","TEST"),Map.of()));
     }
 
+    @Test void acceptsSupportedOriginalsWithoutAReportNameOrRequiredFormat() {
+        var rules=json.valueToTree(NativeDeliveryPolicy.freeze(List.of("REPORT"),Map.of(),true));
+        assertTrue(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(
+            file("output/monthly/chart.PNG","CHART")))));
+        assertTrue(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(
+            file("output/质检分析.md","REPORT"),file("output/monthly/详情.html","REPORT"),
+            file("output/统计.csv","AUXILIARY")))));
+        assertFalse(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(file("input/report.md","REPORT")))));
+        assertFalse(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(file("output/md","REPORT")))));
+        assertFalse(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(file("output/r.csv","REPORT")))));
+        var structured=json.valueToTree(NativeDeliveryPolicy.freeze(List.of("REPORT","RESULT"),Map.of(),true));
+        assertFalse(NativeDeliveryPolicy.accepts(structured,json.valueToTree(List.of(file("output/report/report.md","REPORT")))));
+    }
+
     @Test void explicitTaskKindIsIndependentFromMetadataPath() {
         var path="input/data/0/data-supply-manifest.json";
         assertTrue(CodingRuntimeContext.isNativeAnalysis(Map.of("analysisMetadataPath",path)));

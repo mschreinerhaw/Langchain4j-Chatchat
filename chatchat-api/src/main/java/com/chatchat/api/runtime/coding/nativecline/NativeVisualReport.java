@@ -27,7 +27,9 @@ public final class NativeVisualReport {
             String format=mode==ReportPresentation.OutputMode.MARKDOWN_PNG
                 ? "Write a UTF-8 Markdown REPORT, with figures in the relevant paragraphs as ![description](charts/name.png)."
                 : "Write one offline HTML REPORT with local PNG images in the relevant paragraphs and simple responsive CSS. JavaScript is unnecessary.";
-            return "\n"+format+" Put the entry in output/report/ and PNG files below its directory. "
+            return "\n"+format+(NativeDeliveryPolicy.outputByExtension(context)
+                ? " Put final files under output/. Choose a meaningful report name and keep relative PNG links resolvable. "
+                : " Put the entry in output/report/ and PNG files below its directory. ")
                 +(hostSelection?"Keep referenced files in the signed report directory. ":"Include each referenced PNG as CHART in the delivery selection when required. ")
                 +"Use the installed Python Sandbox Matplotlib and its configured fonts for static PNG charts. Reuse the python-data-analysis Skill's static_charts.py when useful. Reuse computed results and existing plotting code. "
                 +"Use real evidence; label units, time ranges and statistics. Check relative references before delivery. With insufficient data, explain the gap. "
@@ -46,7 +48,7 @@ public final class NativeVisualReport {
             Run python -B .agents/skills/runtime-image-*-report-generation/scripts/build_report.py --workspace /workspace
             --description /workspace/work/report-description.json --output /workspace/output/report-build as one command.
             Use the renderer's receipt to confirm the build. Inspect its implementation only if a build error requires diagnosis.
-            Leave report-build absent until the renderer creates it. Copy its report.html to output/report/report.html.
+            Leave report-build absent until the renderer creates it. Copy the rendered HTML to the assigned delivery directory with a meaningful name.
             Keep the descriptor, intermediate files and build receipt out of the delivery. Deliver the generated HTML as REPORT.
             PDF export is handled by Runtime after the HTML is archived.
             """ + (Boolean.FALSE.equals(ReportPresentation.read(context).get("autoCharts"))
@@ -58,14 +60,13 @@ public final class NativeVisualReport {
     public Optional<Map<String,Object>> project(KernelDataScope scope,String task,Map<String,Object> context,List<?> rows,List<UserAssetService.File> files){
         var admitted=files.stream().filter(f->"ARTIFACT".equals(f.kind())&&task.equals(f.taskId())&&Objects.equals(scope.runId(),f.runId())).toList();
         if(!VisualReportMode.active(context)&&admitted.stream().noneMatch(file->file.sealedNativeArtifact()
-                &&file.sourceRef().contains(":output/report/")&&file.fileName().toLowerCase(Locale.ROOT).matches(".*\\.(md|html)$")))return Optional.empty();
+                &&file.sourceRef().contains(":output/")&&file.fileName().toLowerCase(Locale.ROOT).matches(".*\\.(md|html)$")))return Optional.empty();
         Map<?,?> row=rows.size()==1&&rows.get(0) instanceof Map<?,?> value?value:Map.of();
         Map<?,?> raw=row.get("visualReport") instanceof Map<?,?> value?value:Map.of();
         UserAssetService.File markdownEntry=null;
         String markdown=Objects.toString(row.get("reportMarkdown"),"");
         var entries=admitted.stream().filter(NativeCodingTasks::sealedArtifact)
-            .sorted(Comparator.comparing((UserAssetService.File f)->!f.fileName().toLowerCase(Locale.ROOT).matches("report\\.(md|html)"))
-                .thenComparing(UserAssetService.File::sourceRef).thenComparing(UserAssetService.File::id)).toList();
+            .sorted(Comparator.comparing(UserAssetService.File::sourceRef).thenComparing(UserAssetService.File::id)).toList();
         for(var entry:entries){
             if(!entry.fileName().toLowerCase(Locale.ROOT).endsWith(".md")||entry.size()>NativeMarkdownReport.MAX_REPORT_BYTES)continue;
             try{
@@ -94,7 +95,7 @@ public final class NativeVisualReport {
             }catch(RuntimeException unavailable){/* The raw download keeps its own integrity check. */}
         }
         if (markdown.isBlank() && htmlDescriptor == null) htmlDescriptor=originalHtml;
-        if (markdown.isBlank() && htmlDescriptor == null) return Optional.empty();
+        if (markdown.isBlank() && htmlDescriptor == null && !NativeDeliveryPolicy.outputByExtension(context)) return Optional.empty();
         var charts=new ArrayList<Map<String,Object>>();var warnings=new ArrayList<String>();
         for(var file:admitted){
             Map<?,?> declared=Map.of();

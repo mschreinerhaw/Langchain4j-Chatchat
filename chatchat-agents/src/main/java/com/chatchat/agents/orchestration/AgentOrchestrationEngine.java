@@ -1130,6 +1130,10 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             boolean settled = Boolean.TRUE.equals(report.get("terminal"))
                 && !Boolean.TRUE.equals(report.get("reconciliationRequired"))
                 && !Boolean.TRUE.equals(report.get("cancellationRequested"));
+            boolean fileDeliveryCompleted = settled && "COMPLETED".equals(report.get("status"))
+                && Boolean.TRUE.equals(report.get("fileDeliveryCompleted"));
+            if (fileDeliveryCompleted && (markdown == null || markdown.isBlank()))
+                markdown = "成果已归档，可在任务的「交付产物」中预览或下载。";
             boolean verifiedBasicReport = settled && report.get("basicReportReceipt") instanceof Map<?, ?>
                 && "PASSED".equals(report.get("reportDeliveryStatus"));
             boolean archivedMarkdown = settled && Boolean.TRUE.equals(report.get("archivedMarkdownReport"));
@@ -1179,7 +1183,9 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             var contract = com.chatchat.agents.orchestration.analysis.model.AnalysisReportContract.modelReport(markdown, 0, 0, 1);
             metadata.put("analysisReportContract", contract.toMap());
             if (report.containsKey("visualReport")) metadata.put("visualReport", report.get("visualReport"));
-            if (archivedMarkdown || nativeFinalAnswer || verifiedBasicReport || "PARTIAL".equals(report.get("status"))) {
+            if (fileDeliveryCompleted) {
+                metadata.put("executionStatus", "SUCCESS");
+            } else if (archivedMarkdown || nativeFinalAnswer || verifiedBasicReport || "PARTIAL".equals(report.get("status"))) {
                 metadata.put("executionStatus", "PARTIAL_SUCCESS");
                 metadata.put("stopReason", archivedMarkdown ? "archived_markdown_recovered"
                     : nativeFinalAnswer ? "native_final_answer_recovered"

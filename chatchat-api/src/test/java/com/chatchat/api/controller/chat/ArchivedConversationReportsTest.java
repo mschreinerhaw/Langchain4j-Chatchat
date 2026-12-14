@@ -38,8 +38,8 @@ class ArchivedConversationReportsTest {
         when(task.getExecutionAttemptId()).thenReturn("attempt");
         when(tasks.findById("task")).thenReturn(Optional.of(task));
         var owner = new UserAssetService.Owner("tenant", "user");
-        var entry = new UserAssetService.File("html-asset", "ARTIFACT", "report.html", "text/html", "hash",
-            20, "AVAILABLE", "native-task", "attempt", "coding-node:node:output/report.html", 0);
+        var entry = new UserAssetService.File("html-asset", "ARTIFACT", "质检.html", "text/html", "hash",
+            20, "AVAILABLE", "native-task", "attempt", "coding-node:node:output/monthly/质检.html", 0);
         var message = new Conversation.Message();
         message.setRole("assistant");
         message.setTaskId("task");
@@ -48,7 +48,7 @@ class ArchivedConversationReportsTest {
         var conversation = Conversation.builder().id("session").tenantId("tenant").userId("user")
             .messages(List.of(message)).build();
 
-        when(assets.findNativeHtmlEntries(owner, "attempt")).thenReturn(List.of(entry, entry), List.of(entry));
+        when(assets.findNativeHtmlEntries(owner, "attempt")).thenReturn(List.of(), List.of(entry, entry));
         service.restore(request, conversation);
         assertThat(message.getUiResponse()).isEqualTo(fallback);
 
@@ -62,6 +62,17 @@ class ArchivedConversationReportsTest {
         assertThat(message.getUiResponse().get("visualReport")).isEqualTo(Map.of(
             "schemaVersion", "python_visual_report.v1", "title", "分析报告", "markdown", "Report fallback", "status", "SUCCESS",
             "htmlReport", Map.of("schemaVersion", "runtime_html_report.v1", "entryFileId", "html-asset",
-                "entryPath", "output/report.html", "taskId", "native-task", "runId", "attempt")));
+                "entryPath", "output/monthly/质检.html", "taskId", "native-task", "runId", "attempt")));
+        var report = message.getUiResponse().get("visualReport");
+        conversation.setStatus("failed");
+        message.setStatus("failed");
+        message.setContent("Execution failed");
+        message.setUiResponse(Map.of("status", "FAILED", "visualReport", report));
+        when(task.getAnswerSummary()).thenReturn("Archived result");
+        service.restore(request, conversation);
+        assertThat(conversation.getStatus()).isEqualTo("completed");
+        assertThat(message.getStatus()).isEqualTo("completed");
+        assertThat(message.getContent()).isEqualTo("Report fallback");
+        assertThat(message.getUiResponse()).containsEntry("status", "SUCCESS").containsEntry("visualReport", report);
     }
 }

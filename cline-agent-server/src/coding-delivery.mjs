@@ -1,7 +1,7 @@
 import {constants} from 'node:fs';
 import {lstat,open,readdir} from 'node:fs/promises';
 import {extname,join,posix} from 'node:path';
-import {deliveryPath} from './delivery-manifest.mjs';
+import {deliveryPath,signedArtifactType} from './delivery-manifest.mjs';
 import {snapshotArtifact} from './node-validation.mjs';
 
 const sourceExtensions=new Set('py pyi js mjs cjs jsx ts tsx java kt kts sh ps1 go rs c cc cpp h hpp cs rb php sql scala swift vue svelte css scss html r qmd ipynb toml gradle'.split(' '));
@@ -13,12 +13,13 @@ const charts=new Set(['png','jpg','jpeg','webp','svg']);
 const auxiliaries=new Set(['css','js','woff','woff2','png','jpg','jpeg','svg','webp']);
 const fileLimit=64*1024*1024,totalLimit=512*1024*1024,entryLimit=20000;
 
-function artifactType(path,types,outputByExtension){
+function artifactType(path,types,outputByExtension,outputRule){
  const parts=path.split('/'),name=parts.at(-1),ext=extname(name).slice(1).toLowerCase();
  if(parts.some(part=>part.startsWith('.')||ignored.has(part.toLowerCase())
     ||/(?:^|[._-])(?:secrets?|credentials?|private[._-]?key|api[._-]?key|passwords?|tokens?)(?:[._-]|$)/i.test(part)))return undefined;
  if(name==='delivery_manifest.json')return undefined;
  if(parts[0]==='output'){
+  if(outputRule)return signedArtifactType(path,outputRule);
   if(outputByExtension){
    const type={md:'REPORT',html:'REPORT',json:'RESULT',png:'CHART'}[ext];
    if(typeof type==='string')return type;
@@ -37,7 +38,7 @@ function artifactType(path,types,outputByExtension){
 
 // One bounded inventory before launch, and the same projection after native
 // completion. Core never supplies the binding, type, size or digest.
-export async function codingDeliveryInventory(workspace,requestedTypes,{skipInvalid=false,previewPath,maxFileBytes=fileLimit,outputByExtension=false}={}){
+export async function codingDeliveryInventory(workspace,requestedTypes,{skipInvalid=false,previewPath,maxFileBytes=fileLimit,outputByExtension=false,outputRule}={}){
  const types=new Set(requestedTypes),inventory=[];let entries=0,bytes=0;
  async function walk(path,depth,held=null){
   if(depth>32)throw Error('Coding delivery directory depth exceeded');
@@ -66,7 +67,7 @@ export async function codingDeliveryInventory(workspace,requestedTypes,{skipInva
     continue;
    }
    if(previewPath&&!previewPath(local,false))continue;
-   const type=artifactType(local,types,outputByExtension);
+   const type=artifactType(local,types,outputByExtension,outputRule);
    // Tests are part of a source delivery, but do not fulfill a request for implementation source on their own.
    if(!types.has(type)&&!(type==='TEST'&&types.has('SOURCE')))continue;
    if(info.isSymbolicLink()||info.isFile()&&info.nlink!==1){

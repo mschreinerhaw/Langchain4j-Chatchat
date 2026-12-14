@@ -1428,13 +1428,15 @@ function closeOpenExecutionSteps(steps = [], terminalStatus = "completed") {
 function terminalUiStatus(event = {}) {
   const status = String(event?.status || "").toLowerCase();
   const type = String(event?.type || "").toUpperCase();
+  if (["success", "succeeded", "completed"].includes(status)) return "completed";
   if (["cancelled", "killed", "rejected", "timeout_cancelled"].includes(status)
       || type === "RUNTIME_CANCELLED") return "cancelled";
-  if (["failed", "time_budget_exhausted", "model_budget_exhausted"].includes(status)
-      || ["ERROR", "RUNTIME_FAILED"].includes(type)) return "failed";
-  if (["partial", "partial_success", "input_required"].includes(status) || type === "RESULT") return "partial";
+  if (["failed", "dlq", "time_budget_exhausted", "model_budget_exhausted"].includes(status)) return "failed";
+  if (["partial", "partial_success", "input_required"].includes(status)) return "partial";
   if (["empty", "no_presentable_result"].includes(status)) return "empty";
   if (status === "wait_confirmation" || type === "NEEDS_CONFIRMATION") return "waiting";
+  if (["ERROR", "RUNTIME_FAILED"].includes(type)) return "failed";
+  if (type === "RESULT") return "partial";
   return "completed";
 }
 
@@ -2509,7 +2511,8 @@ export default {
         return { waitingConfirmation: true };
       }
 
-      if (terminalUiStatus(event) === "cancelled") {
+      const terminalStatus = terminalUiStatus(event);
+      if (terminalStatus === "cancelled") {
         const message = "当前任务已取消。";
         assistantMessage.content = message;
         await refreshSteps();
@@ -2522,7 +2525,7 @@ export default {
         return { cancelled: true };
       }
 
-      if (eventType === "ERROR" || eventStatus === "FAILED") {
+      if (terminalStatus === "failed") {
         const response = eventPayload || {};
         const normalizedResponse = normalizeResponsePayload(eventPayload || {});
         const displayAnswer = normalizedResponse.answer || eventPayload.answer || "";
@@ -2547,10 +2550,10 @@ export default {
         throw new Error(message);
       }
 
-      if (eventType === "RESULT" || eventStatus === "PARTIAL" || eventStatus === "EMPTY") {
+      if (terminalStatus === "partial" || terminalStatus === "empty") {
         const response = eventPayload || {};
         const normalizedResponse = normalizeResponsePayload(response);
-        const resultStatus = eventStatus === "EMPTY" ? "empty" : "partial";
+        const resultStatus = terminalStatus;
         const finalContent = normalizedResponse.answer || (resultStatus === "empty"
           ? "\u672c\u6b21\u6267\u884c\u5df2\u7ed3\u675f\uff0c\u4f46\u6ca1\u6709\u4ea7\u751f\u53ef\u5c55\u793a\u7684\u56de\u7b54\u6216\u7ed3\u679c\u4ea7\u7269\u3002"
           : "\u672c\u6b21\u6267\u884c\u5df2\u5b8c\u6210\uff0c\u5e76\u83b7\u53d6\u5230\u90e8\u5206\u5de5\u5177\u7ed3\u679c\u6216\u4e2d\u95f4\u4ea7\u7269\uff0c\u4f46\u6ca1\u6709\u751f\u6210\u6700\u7ec8\u56de\u7b54\u3002");
@@ -4026,6 +4029,7 @@ export default {
       const normalizedResponse = normalizeResponsePayload(response);
       let finalStatus = "completed";
       let finalContent = "";
+      const terminalStatus = terminalUiStatus(event);
 
       if (eventType === "NEEDS_CONFIRMATION" || eventStatus === "WAIT_CONFIRMATION") {
         this.applyResponseMetadata(response, runContext);
@@ -4033,17 +4037,17 @@ export default {
         finalContent = "已完成执行计划，等待权限确认后继续。";
         assistantMessage.status = "waiting";
         finalStatus = "pending";
-      } else if (terminalUiStatus(event) === "cancelled") {
+      } else if (terminalStatus === "cancelled") {
         finalContent = "当前任务已取消。";
         assistantMessage.status = "cancelled";
         finalStatus = "cancelled";
-      } else if (eventType === "ERROR" || eventStatus === "FAILED") {
+      } else if (terminalStatus === "failed") {
         this.applyResponseMetadata(response, runContext);
         finalContent = normalizedResponse.answer || response.answer || response.message || "Agent task failed";
         assistantMessage.status = "failed";
         finalStatus = "failed";
-      } else if (eventType === "RESULT" || eventStatus === "PARTIAL" || eventStatus === "EMPTY") {
-        const resultStatus = eventStatus === "EMPTY" ? "empty" : "partial";
+      } else if (terminalStatus === "partial" || terminalStatus === "empty") {
+        const resultStatus = terminalStatus;
         this.applyResponseMetadata(response, runContext);
         finalContent = normalizedResponse.answer || (resultStatus === "empty"
           ? "本次执行已结束，但没有产生可展示的回答或结果产物。"

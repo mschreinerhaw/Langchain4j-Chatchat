@@ -1317,7 +1317,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         String presentation=report?NativeVisualReport.instruction(context,true):"";
         return task.objective().instruction()+"\n\n"+inventory
             +"Authorized attachments are listed in input/manifest.json. Input is read-only. Run analysis locally in the sandbox. "
-            +"Save requested files using these locations and formats: "+rules+". "+schema
+            +(NativeDeliveryPolicy.outputByExtension(context)
+                ? "Save final files under output/ with your chosen names. Runtime finds supported file extensions automatically. Supported formats: "
+                : "Save requested files using these locations and formats: ")+rules+". "+schema
             +(report?"Report language: "+NativeReportLanguage.instruction(language)+". ":"")+presentation;
     }
     private long cursor(Run r,String channel){var n=state(r,"native-s3:read:"+channel);return n==null?0:n.path("sequence").asLong();}
@@ -1904,7 +1906,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(!matchesDeliveryRules(r.c,preview.path("artifacts")))
             return "Delivery files do not match the frozen artifact contract. Check the declared directories, formats and counts.";
         var frozen=inputs.requireAuthorized(r.c);var types=new HashSet<String>();preview.path("artifacts").forEach(a->types.add(a.path("type").asText()));
-        if(!types.containsAll((List<?>)frozen.get("artifactTypes")))return "Missing declared artifact types: "+frozen.get("artifactTypes");
+        if(!NativeDeliveryPolicy.outputByExtension(r.c.runtimeContext())
+                &&!types.containsAll((List<?>)frozen.get("artifactTypes")))return "Missing declared artifact types: "+frozen.get("artifactTypes");
         if(r.c.objective().deliverables().contains("REPORT")&&com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())){
             recordReportFormat(r,preview.path("artifacts"));
         }

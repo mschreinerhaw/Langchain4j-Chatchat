@@ -739,7 +739,8 @@ async function allocate(r){
     const {types,rules}=partialDeliveryPolicy(r.contract);
     if(types&&!r.contract.resumeCodingSession&&!r.contract.continueCodingSession)
      r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),types,
-      {outputByExtension:rules?.some(rule=>rule.directory==='output')});
+      {outputByExtension:rules?.some(rule=>rule.directory==='output'),
+       outputRule:rules?.find(rule=>rule.directory==='output'&&Number.isInteger(rule.maxCount))});
     if(r.contract.resumeCodingSession||r.contract.continueCodingSession){
      stage='coding_recovery';
      const continuation=r.contract.continueCodingSession;
@@ -771,7 +772,8 @@ async function allocate(r){
      }
      if(r.contract.codingDeliveryTypes||r.contract.openCodeReportRecovery){
       if(continuation)r.codingDeliveryBaseline=await codingDeliveryInventory(join(cfg.workerRoot,r.workerId,'workspace'),types,
-       {outputByExtension:rules?.some(rule=>rule.directory==='output')});
+       {outputByExtension:rules?.some(rule=>rule.directory==='output'),
+        outputRule:rules?.find(rule=>rule.directory==='output'&&Number.isInteger(rule.maxCount))});
       else {
        if(!Array.isArray(previous.codingDeliveryBaseline))throw error('Original frozen Coding delivery baseline unavailable',409);
        r.codingDeliveryBaseline=previous.codingDeliveryBaseline;

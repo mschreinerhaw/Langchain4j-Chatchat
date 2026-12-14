@@ -412,6 +412,19 @@ describe("restored assistant result deduplication", () => {
     expect(context.emitActiveConversationSnapshot).toHaveBeenCalledWith("question", "failed", run);
   });
 
+  it("restores a successful delivery even when the terminal message uses RESULT", async () => {
+    const message = { role: "assistant", status: "failed" };
+    const run = { messages: [message], lastResponse: {} };
+    const context = { applyResponseMetadata: vi.fn(), isActiveRun: () => true,
+      emitActiveConversationSnapshot: vi.fn(), scrollMessages: vi.fn() };
+    const status = await ChatAssistantView.methods.applyRestoredAgentTaskEvent.call(context,
+      { type: "RESULT", status: "SUCCESS", payload: JSON.stringify({ answer: "已归档图表" }) },
+      run, message, "question");
+    expect(status).toBe("completed");
+    expect(message.status).toBe("completed");
+    expect(message.content).toBe("已归档图表");
+  });
+
   it("propagates live task failures without treating error explanations as partial results", async () => {
     submitAgentTask.mockResolvedValue({ taskId: "failed-task" });
     const message = { id: "answer", role: "assistant" };

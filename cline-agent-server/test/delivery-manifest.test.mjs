@@ -6,6 +6,35 @@ import {join} from 'node:path';
 import {buildDeliveryManifest,discoverContractDelivery,selectContractPaths} from '../src/delivery-manifest.mjs';
 const binding={taskId:'task-1',runId:'run-2',tenantId:'tenant-3',inputSnapshotVersion:'snapshot-4',deliveryVersion:'delivery-5'};
 const session={id:'session',epoch:'epoch',status:'turn_completed',journal:{events:[{eventId:'1',epoch:'epoch',eventType:'tool.completed'},{eventId:'2',epoch:'epoch',eventType:'turn.completed'}]}};
+test('file delivery discovers supported outputs by suffix without a report or a selection manifest',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'output-delivery-'));
+ const rule={directory:'output',type:'REPORT',formats:['md','html','pdf'],minCount:1,maxCount:1000,
+  htmlCompanions:{CHART:['png'],AUXILIARY:['csv','json']}};
+ try{
+  await mkdir(join(root,'output/monthly'),{recursive:true});
+  await mkdir(join(root,'input'));
+  await writeFile(join(root,'input/前次结论.md'),'input');
+  await writeFile(join(root,'output/ignored.exe'),'unsupported');
+  await writeFile(join(root,'output/empty.md'),'');
+  await writeFile(join(root,'delivery_manifest.json'),'ignored old selection');
+  await assert.rejects(discoverContractDelivery(root,[rule]),{code:'ARTIFACT_REQUIRED'});
+  await writeFile(join(root,'output/monthly/trend.PNG'),'chart bytes');
+  assert.deepEqual(await discoverContractDelivery(root,[rule]),[{path:'output/monthly/trend.PNG',type:'CHART'}]);
+  await writeFile(join(root,'output/质检分析.MD'),'# Quality');
+  await writeFile(join(root,'output/monthly/另一份报告.md'),'# Details');
+  await writeFile(join(root,'output/指标.csv'),'count\n4');
+  const files=await discoverContractDelivery(root,[rule]);
+  assert.deepEqual(files,[
+   {path:'output/monthly/trend.PNG',type:'CHART'},
+   {path:'output/monthly/另一份报告.md',type:'REPORT'},
+   {path:'output/指标.csv',type:'AUXILIARY'},
+   {path:'output/质检分析.MD',type:'REPORT'}
+  ]);
+  const result=await buildDeliveryManifest({workspace:root,binding,session,files});
+  assert.equal(result.artifacts.length,4);
+  assert.ok(result.artifacts.every(file=>file.size>0&&file.sha256.length===64));
+ }finally{await rm(root,{recursive:true,force:true});}
+});
 test('dynamic business project paths and native receipts; no fixed analysis.py',async()=>{
  const root=await mkdtemp(join(tmpdir(),'delivery-'));
  try{await mkdir(join(root,'account'));await writeFile(join(root,'account','profit.py'),'print(42)');

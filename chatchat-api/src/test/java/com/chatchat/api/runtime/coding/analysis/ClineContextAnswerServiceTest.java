@@ -263,6 +263,20 @@ class ClineContextAnswerServiceTest {
         result(" ", List.of("runtime-context:run"), 1);
         assertThatThrownBy(() -> service.answer(request(), context, skill, "")).hasMessageContaining("empty");
     }
+    @Test void publishesVerifiedFileDeliveryWithoutAModelAuthoredReport() {
+        when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenAnswer(call -> {
+            Map<String,Dataset> sources = call.getArgument(2);
+            sources.put("archived", new Dataset("archived", Map.of(),
+                List.of(Map.of("reportMarkdown", "成果已归档"))));
+            return Map.of("status", "COMPLETED", "resultAvailable", true, "fileDeliveryCompleted", true,
+                "datasetReference", "archived");
+        });
+        var response = service.answer(request(), context, skill, "");
+        assertThat(response.getAnswer()).isEqualTo("成果已归档");
+        var outcome = (com.chatchat.common.runtime.capability.WorkflowOutcome) response.getMetadata().get("workflowOutcome");
+        assertThat(outcome.publicStatus()).isEqualTo("SUCCESS");
+        verify(runs).complete(eq("run"), any());
+    }
     @Test void confirmedDeadlineWithoutReportReturnsOutcomeForUnifiedFallback() {
         when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenReturn(Map.of(
             "resultAvailable", false, "status", "BUDGET_EXCEEDED", "reasonCode", "DEADLINE_EXCEEDED",

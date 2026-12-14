@@ -18,6 +18,7 @@ function artifactType(path,types,outputByExtension,outputRule){
  if(parts.some(part=>part.startsWith('.')||ignored.has(part.toLowerCase())
     ||/(?:^|[._-])(?:secrets?|credentials?|private[._-]?key|api[._-]?key|passwords?|tokens?)(?:[._-]|$)/i.test(part)))return undefined;
  if(name==='delivery_manifest.json')return undefined;
+ if(outputRule&&parts[0]!=='output')return undefined;
  if(parts[0]==='output'){
   if(outputRule)return signedArtifactType(path,outputRule);
   if(outputByExtension){
@@ -49,6 +50,7 @@ export async function codingDeliveryInventory(workspace,requestedTypes,{skipInva
   for(const name of names.sort()){
    if(++entries>entryLimit)throw Error('Coding delivery inventory limit exceeded');
    if(name.startsWith('.')||ignored.has(name.toLowerCase()))continue;
+   if(outputRule&&!path&&name!=='output')continue;
    const local=posix.join(path,name);
    try{deliveryPath(local);}catch{continue;}
    if(previewPath&&!previewPath(local,true))continue;
@@ -95,11 +97,13 @@ export async function codingDeliveryInventory(workspace,requestedTypes,{skipInva
  return inventory.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
 }
 
-export async function discoverCodingDelivery(workspace,types,baseline,inputDigests=[]){
+export async function discoverCodingDelivery(workspace,types,baseline,inputDigests=[],outputRule){
  const before=new Map(baseline.map(file=>[file.path,file.sha256]));
  const inputs=new Set(inputDigests);
- const files=(await codingDeliveryInventory(workspace,types)).filter(file=>file.size>0&&!inputs.has(file.sha256)&&before.get(file.path)!==file.sha256);
- const missing=types.filter(type=>!files.some(file=>file.type===type));
+ const allowed=outputRule?[outputRule.type,...Object.keys(outputRule.htmlCompanions)]:types;
+ const files=(await codingDeliveryInventory(workspace,allowed,{outputRule}))
+  .filter(file=>file.size>0&&!inputs.has(file.sha256)&&before.get(file.path)!==file.sha256);
+ const missing=outputRule?(files.length?[]:types):types.filter(type=>!files.some(file=>file.type===type));
  if(missing.length)throw Object.assign(Error('No new or changed deliverable for: '+missing.join(', ')+'. Add the requested project file or place generated results under the matching output directory.'),{code:'CODING_ARTIFACT_REQUIRED'});
  return files.map(({path,type})=>({path,type}));
 }

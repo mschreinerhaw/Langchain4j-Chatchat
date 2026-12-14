@@ -38,6 +38,8 @@ test('OpenCode visual attachment grants can sign a single suffix-based output ru
  const verify=value=>verifyIssuedContract(signContract(value,key),config);
  assert.deepEqual(verify(c).deliveryRules,[rule]);
  assert.throws(()=>verify({...c,openCodeReportRecovery:undefined}),{status:401});
+ assert.deepEqual(verify({...c,openCodeReportRecovery:undefined,codingDeliveryTypes:['REPORT']}).deliveryRules,[rule]);
+ assert.throws(()=>verify({...c,openCodeReportRecovery:undefined,codingDeliveryTypes:['REPORT','RESULT']}),{status:401});
  assert.throws(()=>verify({...c,openCodeReportResultRecovery:true}),{status:401});
  assert.throws(()=>verify({...c,deliveryRules:[{...rule,directory:'output/report'}]}),{status:401});
 });

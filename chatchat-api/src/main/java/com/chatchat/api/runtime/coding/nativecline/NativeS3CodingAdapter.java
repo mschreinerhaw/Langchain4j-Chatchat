@@ -1066,7 +1066,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         grant.put("s3",Map.of("origin",policy.get("origin"),"inputPrefix",policy.get("inputPrefix"),"outputPrefix",policy.get("outputPrefix"),"inputManifestSha256",client(r).inputManifestHash(files)));
         boolean hostReportDelivery=Boolean.TRUE.equals(grant.get("openCodeOciShell"))
             &&Boolean.TRUE.equals(grant.get("openCodeReportRecovery"));
-        boolean flexibleReport=hostReportDelivery && c.objective().deliverables().equals(List.of("REPORT"));
+        boolean flexibleReport=(hostReportDelivery || openCode&&codingDelivery)
+            && c.objective().deliverables().equals(List.of("REPORT")) && frozen.getOrDefault("resultSchema",Map.of()) instanceof Map<?,?> schema
+            && schema.isEmpty();
         if(flexibleReport) grant.put("deliveryRules",NativeDeliveryPolicy.freeze(List.of("REPORT"),c.runtimeContext(),true));
         String node=openCode&&priorStage!=null?priorStage.path("nodeId").asText("default"):nodeFor(c);
         ObjectNode binding=json.valueToTree(Map.of("sessionId",session,"grant",client(r).signGrant(grant,settings.issuerKey),"transportEpoch",ws.epoch(),"nodeId",node,"executionEpoch",UUID.randomUUID().toString(),"workflowId",r.control==null?"":r.control.workflowId(),"fencingToken",r.lease.fencingToken(),"analysisDelivery",analysisDelivery,"analysisModelBudget",analysisModelBudget));

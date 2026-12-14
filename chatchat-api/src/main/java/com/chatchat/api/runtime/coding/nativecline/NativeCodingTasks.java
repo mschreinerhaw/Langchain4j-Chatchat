@@ -658,8 +658,7 @@ public final class NativeCodingTasks {
             if (!metrics.isEmpty()) result.put("supplementMetrics", metrics);
         }
         boolean fileDeliveryCompleted = outcome.status()==CodingTaskOutcome.Status.COMPLETED
-                && canReadArchives && (CodingRuntimeContext.isNativeAnalysis(runtimeContext)
-                    || openCode && VisualReportMode.active(runtimeContext))
+                && canReadArchives && (CodingRuntimeContext.isNativeAnalysis(runtimeContext) || openCode)
                 && tasks.contract(scope,task).objective().deliverables().equals(List.of("REPORT"))
                 && displayedArtifacts.stream().anyMatch(file -> "AVAILABLE".equals(file.state())
                     && "ARTIFACT".equals(file.kind()) && file.sealedNativeArtifact());

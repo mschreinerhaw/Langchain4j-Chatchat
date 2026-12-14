@@ -485,7 +485,8 @@ const server=http.createServer(async(req,res)=>{
    if(!preview&&s.delivery&&version!==s.delivery.deliveryVersion)return send(res,409,{code:'SEAL_DELIVERY_VERSION_MISMATCH'});
    let files=config.openCodeStudio ? [{path:'output/studio-proposal.json',type:'RESULT'}] : b.files;
    if(config.codingDeliveryTypes){
-    try{files=await discoverCodingDelivery(s.workspace,config.codingDeliveryTypes,s.codingDeliveryBaseline,s.codingDeliveryInputDigests);}
+    const outputRule=deliveryRulesFor(config)?.find(rule=>rule.directory==='output');
+    try{files=await discoverCodingDelivery(s.workspace,config.codingDeliveryTypes,s.codingDeliveryBaseline,s.codingDeliveryInputDigests,outputRule);}
     catch(error){
      const missing=error.code==='CODING_ARTIFACT_REQUIRED';
      emit(s,'delivery.inventory.rejected',{deliveryVersion:version,reason:missing?'CODING_ARTIFACT_REQUIRED':'CODING_DELIVERY_INVENTORY_FAILED',message:redact(error.message)});

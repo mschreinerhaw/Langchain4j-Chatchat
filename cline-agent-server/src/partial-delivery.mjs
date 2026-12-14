@@ -9,7 +9,8 @@ export function partialDeliveryPolicy(contract) {
  const rules=deliveryRulesFor(contract)??(contract.openCodeReportRecovery===true||contract.nativeAnalysisText===true
   ?[{directory:'output',type:'REPORT',formats:['md','html'],htmlCompanions:{CHART:['png'],RESULT:['json']}}]
   :null);
- return {rules,types:contract.codingDeliveryTypes??(rules
+ const signedOutput=rules?.some(rule=>rule.directory==='output'&&Number.isInteger(rule.maxCount));
+ return {rules,types:(!signedOutput?contract.codingDeliveryTypes:undefined)??(rules
   ?[...new Set(rules.flatMap(rule=>[rule.type,...Object.keys(rule.htmlCompanions)]))]
   :undefined)};
 }

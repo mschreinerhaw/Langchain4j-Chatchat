@@ -5,6 +5,20 @@ import {mkdtemp,mkdir,rm,symlink,writeFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {codingDeliveryInventory,discoverCodingDelivery} from '../src/coding-delivery.mjs';
+test('a generic signed report task completes with a newly produced CSV alone',{skip:process.platform!=='linux'},async()=>{
+ const root=await mkdtemp(join(tmpdir(),'coding-output-'));
+ try{
+  const rule={directory:'output',type:'REPORT',formats:['md','html'],htmlCompanions:{CHART:['png'],AUXILIARY:['csv']}};
+  await mkdir(join(root,'output/exports'),{recursive:true});
+  await writeFile(join(root,'old.md'),'unrelated workspace report');
+  await writeFile(join(root,'output/exports/existing.csv'),'id,total\n1,8\n');
+  const baseline=await codingDeliveryInventory(root,['REPORT','AUXILIARY'],{outputRule:rule});
+  await assert.rejects(discoverCodingDelivery(root,['REPORT'],baseline,[],rule),{code:'CODING_ARTIFACT_REQUIRED'});
+  await writeFile(join(root,'output/exports/质量.csv'),'id,total\n1,9\n');
+  assert.deepEqual(await discoverCodingDelivery(root,['REPORT'],baseline,[],rule),
+    [{path:'output/exports/质量.csv',type:'AUXILIARY'}]);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
 import {buildDeliveryManifest} from '../src/delivery-manifest.mjs';
 
 async function setup(t){

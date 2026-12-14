@@ -174,8 +174,10 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
      ||typeof program.sha256!=='string'||!/^[a-f0-9]{64}$/.test(program.sha256)
      ||!Number.isSafeInteger(program.size)||program.size<1||program.size>2*1024*1024)return fail();
  }
- const flexibleReport=c.nativeTaskKind==='GENERIC'&&c.openCodeOciShell===true&&c.openCodeReportRecovery===true
-   &&c.openCodeReportResultRecovery===undefined&&c.deliveryRules?.length===1&&c.deliveryRules[0]?.directory==='output';
+ const flexibleReport=c.nativeTaskKind==='GENERIC'&&c.engineType==='OPENCODE'
+   &&(c.openCodeOciShell===true&&c.openCodeReportRecovery===true&&c.openCodeReportResultRecovery===undefined
+      ||Array.isArray(c.codingDeliveryTypes)&&c.codingDeliveryTypes.length===1&&c.codingDeliveryTypes[0]==='REPORT')
+   &&c.deliveryRules?.length===1&&c.deliveryRules[0]?.directory==='output';
  if(c.nativeTaskKind!==undefined&&(c.version!==2||!c.s3||c.studioBudget!==undefined
     ||!['DATA_ANALYSIS','GENERIC','INTERPRETATION_PLANNING'].includes(c.nativeTaskKind)
     ||!flexibleReport&&(c.nativeTaskKind==='DATA_ANALYSIS')!==(c.deliveryRules!==undefined||c.nativeAnalysisText===true)))return fail();

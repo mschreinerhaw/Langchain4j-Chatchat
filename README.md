@@ -1,4 +1,4 @@
-# 国都智策 · LangChain4j ChatChat
+# LangChain4j ChatChat · Runtime OS
 
 企业级 AI 工作空间与 Runtime OS（智能任务运行基础设施）。项目以 Spring Boot、LangChain4j、Vue、MCP 和原生 Coding Agent 为基础，连接企业数据、知识、工具和计算资源，支持智能对话、数据分析、业务洞察及辅助决策。
 
@@ -20,7 +20,7 @@
 | 多模型接入 | 模型配置、供应商协议适配、模型路由及实际用量观测 |
 | 多终端 | Vue Web 工作空间、Windows 桌面客户端及第三方认证嵌入接口 |
 
-Windows 客户端源码与打包入口见 [desktop-client](desktop-client/README.md)，第三方认证见 [external-auth](docs/external-auth.md)。桌面安装包签名、现场认证及完整交付验收须以对应版本的测试记录为准。
+Windows 客户端当前包含客户定制品牌配置，客户名称不代表项目通用品牌。客户端源码与打包入口见 [desktop-client](desktop-client/README.md)，第三方认证见 [external-auth](docs/external-auth.md)。桌面安装包签名、现场认证及完整交付验收须以对应版本的测试记录为准。
 
 ## 2. Runtime OS 架构
 
@@ -153,7 +153,7 @@ Java 负责资产归属、模板、参数 Schema、默认值、权限和审批�
 | `cline-python-runtime` | Python 执行环境 |
 | `llm-compatibility-gateway` | 独立模型兼容网关 |
 | `frontend-resource-hub` | 前端资源及报告预览相关服务 |
-| `desktop-client` | 国都智策 Windows 客户端 |
+| `desktop-client` | Windows 业务工作空间客户端 |
 | `iframe-business-verifier` | iframe 业务对接验证 |
 | `chatchat-e2e-tests` / `scripts` | 回归测试、验收、构建与发布工具 |
 | `deploy` / `database` | 容器部署、基础设施配置和数据库脚本 |

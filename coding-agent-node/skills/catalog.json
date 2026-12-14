@@ -93,7 +93,7 @@
     "id": "builtin:python-data-analysis",
     "name": "python-data-analysis",
     "description": "Analyze authorized datasets, compute and save results per dataset, and produce independent static charts and evidence-based reports.",
-    "version": "1.5.0",
+    "version": "1.5.1",
     "origin": "SYSTEM_BUILTIN",
     "category": "Python",
     "references": [
@@ -105,7 +105,7 @@
     "displayName": "Python 数据分析",
     "descriptionZh": "支持数据清洗、质量检查、统计分析、指标计算与可视化报告生成。",
     "source": "Runtime OS",
-    "sourceVersion": "1.5.0",
+    "sourceVersion": "1.5.1",
     "builtin": true,
     "enabled": true
   },

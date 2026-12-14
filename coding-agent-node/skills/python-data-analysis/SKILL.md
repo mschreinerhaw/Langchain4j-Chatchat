@@ -2,7 +2,7 @@
 name: python-data-analysis
 description: Analyze authorized datasets, compute and save results per dataset, and produce independent static charts and evidence-based reports.
 metadata:
-  version: 1.5.0
+  version: 1.5.1
 ---
 
 # Python data analysis in Runtime OS
@@ -38,7 +38,7 @@ Define numerator, denominator, units, population and time window before calculat
 3. Make one useful PNG per suitable dataset when charts are wanted. Reuse the staged `scripts/static_charts.py` helpers `chart_canvas` and `save_png`, with distinct report-relative paths and clear units. Keep the statistics and other images if an export fails.
 4. Write the Markdown report from the saved results and link the PNGs. For an explicit HTML + PNG request, use the same PNGs in HTML. Follow the task's output contract and finish when the supported findings and required artifacts are ready.
 
-Compare datasets in prose when appropriate. Join or calculate relationships when the question warrants it and verified keys, units and coverage support it. Avoid ratios or charts comparing raw totals with incompatible units. Explain any limits in the report and deliver the independent findings.
+Compare datasets in prose when appropriate. Join or calculate relationships when the question warrants it and verified keys, units and coverage support it. Ratios or charts comparing incompatible raw totals require a meaningful common basis. Explain any limits in the report and deliver the independent findings.
 
 For an uneven composition such as InnoDB Buffer Pool usage, prefer horizontal bars for comparing the smaller categories or a 100% stacked bar for showing the whole. If a pie or donut is useful, omit all on-slice text when adjacent labels or percentages collide. Use a legend or adjacent table with each category, count or size, and share calculated from the same denominator. Place the legend or table below the chart when the display slot is narrow. Keep small and zero categories visible in the table. Never merge or drop categories solely to fit labels.
 

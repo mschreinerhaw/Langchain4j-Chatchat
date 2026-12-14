@@ -137,7 +137,7 @@
                       </ul>
                     </template>
                   </section>
-                  <section v-else-if="section.queryResult" class="chat-stage-query">
+                  <section v-else-if="section.queryResult" class="chat-stage-query chat-stage-query-preview">
                     <h5>{{ section.queryResult.title }}</h5>
                     <details v-if="section.queryResult.assetId" class="chat-stage-snapshot"
                       @toggle.self="$event.currentTarget.open && openedSnapshots.add(section.queryResult.assetId)">
@@ -148,11 +148,11 @@
                     </details>
                     <p v-else-if="section.queryResult.count === 0">查询已完成，未匹配到记录。</p>
                     <template v-else>
-                      <p v-if="section.queryResult.truncated">
+                      <p v-if="section.queryResult.count > section.queryResult.rows.length + section.queryResult.sources.length">
                         显示 {{ section.queryResult.rows.length || section.queryResult.sources.length }} 条预览，
                         查询返回 {{ section.queryResult.count }} 条。
                       </p>
-                      <ExplorationDataTable v-if="section.queryResult.rows.length" :table="section.queryResult" />
+                      <ExplorationDataTable v-if="section.queryResult.rows.length" :table="section.queryResult" :paginate="false" />
                       <ul v-if="section.queryResult.sources.length" class="chat-stage-query-sources">
                         <li v-for="(source, index) in section.queryResult.sources" :key="index">
                           <a v-if="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.title }}</a>

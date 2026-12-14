@@ -114,7 +114,8 @@ public final class OpenCodeModelTurn implements NativeModelTurnPort {
                 return new CodingContractException(CodingErrorCode.ADAPTER_UNAVAILABLE, AgentWorkbenchView.visibleText(summary));
             }
         }
-        return new CodingContractException(CodingErrorCode.ADAPTER_UNAVAILABLE, "OpenCode did not deliver a text answer");
+        return new CodingContractException(CodingErrorCode.ADAPTER_UNAVAILABLE,
+            "The agent did not return a text answer. Please try again or switch to another available model.");
     }
 
     private static String hash(String value) {

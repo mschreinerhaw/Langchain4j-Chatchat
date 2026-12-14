@@ -44,8 +44,11 @@ class OpenCodeModelTurnTest {
             Map.of("status", "COMPLETED", "nativeTurnCompleted", false, "answer", "Unverified"));
         var prompt = List.of(Map.of("role", "user", "content", "Summarize the question"));
         assertThatThrownBy(() -> turn.run(request, context, "published", prompt, "recovery", Duration.ofSeconds(12), 768))
-            .isInstanceOfSatisfying(CodingContractException.class,
-                error -> assertThat(error.error().code()).isEqualTo(CodingErrorCode.ADAPTER_UNAVAILABLE));
+            .isInstanceOfSatisfying(CodingContractException.class, error -> {
+                assertThat(error.error().code()).isEqualTo(CodingErrorCode.ADAPTER_UNAVAILABLE);
+                assertThat(error).hasMessage(
+                    "The agent did not return a text answer. Please try again or switch to another available model.");
+            });
         when(tasks.await(any(), eq("native-dialog"), any(), any())).thenReturn(
             Map.of("status", "COMPLETED", "nativeTurnCompleted", true, "answer", "Verified"));
         assertThat(turn.run(request, context, "published", prompt, "recovery", Duration.ofSeconds(12), 768).answer())

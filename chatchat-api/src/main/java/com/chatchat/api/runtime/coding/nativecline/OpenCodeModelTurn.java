@@ -8,6 +8,7 @@ import com.chatchat.chat.interaction.model.InteractionRequest;
 import com.chatchat.chat.interaction.service.InteractionExecution;
 import com.chatchat.chat.interaction.service.NativeModelTurnPort;
 import com.chatchat.common.kernel.KernelDataScope;
+import com.chatchat.common.runtime.coding.AnalysisExecutionDeadline;
 import com.chatchat.common.runtime.coding.CodingContractException;
 import com.chatchat.common.runtime.coding.CodingEngineType;
 import com.chatchat.common.runtime.coding.CodingErrorCode;
@@ -59,13 +60,15 @@ public final class OpenCodeModelTurn implements NativeModelTurnPort {
             : context.requestId();
         var scope = new KernelDataScope(request.getTenantId(), request.getUserId(), context.requestId(),
             context.conversationId(), run, null, Map.of());
-        int duration = timeout.isZero() ? 120 : (int) Math.max(1L, Math.min(timeout.toSeconds(), 120L));
+        Integer recoveryLimitSeconds = "recovery".equals(purpose) && !timeout.isZero()
+            ? (int) Math.max(1L, Math.min(timeout.toSeconds(), AnalysisExecutionDeadline.MAX_DURATION.toSeconds()))
+            : null;
         int limit = Math.max(0, outputLimit);
         var properties = new java.util.LinkedHashMap<String, Object>();
         properties.put("model", Map.of("codingEngine", CodingEngineType.OPENCODE.name()));
         properties.put(CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT, limit);
         if (request.getAnalysisDeadline() != null) {
-            properties.put(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE, request.getAnalysisDeadline());
+            properties.put(AnalysisExecutionDeadline.ATTRIBUTE, request.getAnalysisDeadline());
         }
         String key = resumable ? hash(context.requestId()) : "dialog-" + purpose + "-" + hash(selected);
         var latest = messages.get(messages.size()-1);
@@ -76,8 +79,8 @@ public final class OpenCodeModelTurn implements NativeModelTurnPort {
 
         return identity.as(scope, Set.of(READ, SUBMIT, STOP), () -> {
             var task = resumable
-                ? tasks.dialogTurn(scope,key,objective(turnMessages),()->objective(messages),selected,properties,duration)
-                : tasks.submit(scope,key,List.of(),objective(messages),selected,List.of("TEXT"),Map.of(),properties,duration);
+                ? tasks.dialogTurn(scope,key,objective(turnMessages),()->objective(messages),selected,properties)
+                : tasks.submit(scope,key,List.of(),objective(messages),selected,List.of("TEXT"),Map.of(),properties,recoveryLimitSeconds);
             if (resumable && request.getNativeDialogCommitted() != null) {
                 request.getNativeDialogCommitted().run();
             }

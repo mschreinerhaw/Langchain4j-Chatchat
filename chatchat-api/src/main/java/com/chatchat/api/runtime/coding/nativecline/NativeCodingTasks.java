@@ -142,7 +142,8 @@ public final class NativeCodingTasks {
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }
-        var deadline = analysis || userAttachmentTask || inheritedDeadline != null
+        boolean dialog = openCode && runtimeContext.containsKey(CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT);
+        var deadline = analysis || userAttachmentTask || dialog || inheritedDeadline != null
             ? AnalysisExecutionDeadline.forNativeTask(Instant.now(), analysisMaxDuration, inheritedDeadline, maxDurationSeconds)
             : maxDurationSeconds == null ? CodingTaskContract.Budget.USER_MANAGED_DEADLINE
                 : Instant.now().plusSeconds(maxDurationSeconds).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
@@ -533,7 +534,7 @@ public final class NativeCodingTasks {
 
     /** Reuse the existing fenced continuation path for a conversation-scoped text turn. */
     Submitted dialogTurn(KernelDataScope scope, String key, String latest, java.util.function.Supplier<String> initial,
-                         String model, Map<String,Object> properties, int duration) {
+                         String model, Map<String,Object> properties) {
         identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
         identity.require(scope, com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
         String current = taskIdentity(scope,key);
@@ -547,8 +548,8 @@ public final class NativeCodingTasks {
         }
         var parent = adapter.completedDialogTask(scope);
         if (parent == null)
-            return submit(scope,key,List.of(),initial.get(),model,List.of("TEXT"),Map.of(),properties,duration);
-        return submitFollowUp(scope,parent,key,latest,List.of("TEXT"),duration,true,properties);
+            return submit(scope,key,List.of(),initial.get(),model,List.of("TEXT"),Map.of(),properties);
+        return submitFollowUp(scope,parent,key,latest,List.of("TEXT"),null,true,properties);
     }
 
     public Submitted followUp(KernelDataScope scope,String parentTask,String requestId,String instruction,List<String> deliverables,Integer maxDurationSeconds){

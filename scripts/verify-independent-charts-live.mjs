@@ -30,6 +30,8 @@ const methods = {
   candidate: (await Promise.all(skillPaths.map(path => readFile(path, 'utf8')))).join('\n\n')
 };
 const casesToRun = (process.env.CHART_TEST_CASES || Object.keys(cases).join(',')).split(',');
+const labels = (process.env.CHART_TEST_LABELS || Object.keys(methods).join(',')).split(',');
+assert.ok(labels.every(label => Object.hasOwn(methods, label)), 'Unknown test variant');
 const manifestPath = resolve(output, 'verification.json');
 const plan = {
   base, source: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(), model,
@@ -102,7 +104,8 @@ try {
     const specimen = cases[name];
     assert.ok(specimen, `Unknown case ${name}`);
     const expected = specimen.files.length === 2 ? counts : {salesCount: 3, salesTotal: 26};
-    for (const [label, method] of Object.entries(methods)) {
+    for (const label of labels) {
+      const method = methods[label];
       const environment = label === 'baseline' ? baseline : candidate;
       activeOrigin = label === 'baseline' ? origin : candidateOrigin || origin;
       token = environment.token;
@@ -152,17 +155,24 @@ try {
       entry.status = detail?.outcome?.status;
       entry.terminalReason = detail?.outcome?.reasonCode ?? null;
       entry.elapsedMs = Date.parse(detail?.outcome?.endedAt) - Date.parse(detail?.outcome?.createdAt);
-      const receipts = detail?.modelReceipts || [];
-      const completed = receipts.filter(item => ['model.request.completed', 'MODEL_REQUEST_COMPLETED'].includes(item.eventType));
-      entry.modelRequests = new Set(receipts.map(item => item.requestId).filter(Boolean)).size;
+      const completedType = new Set(['model.request.completed', 'MODEL_REQUEST_COMPLETED']);
+      const receipts = new Map();
+      for (const item of detail?.modelReceipts || []) {
+        const id = item.requestId || item.modelAttemptId;
+        if (id && item.providerDispatched !== false && (!receipts.has(id) || completedType.has(item.eventType))) {
+          receipts.set(id, item);
+        }
+      }
+      const completed = [...receipts.values()].filter(item => completedType.has(item.eventType));
+      entry.modelRequests = receipts.size;
       entry.completedModelRequests = completed.length;
-      const totalTokens = item => item.usage?.totalTokens ?? item.usage?.total_tokens
-        ?? (Number.isFinite(item.usage?.inputTokens) && Number.isFinite(item.usage?.outputTokens)
-          ? item.usage.inputTokens + item.usage.outputTokens : null);
-      entry.providerTokenReceipts = completed.map(totalTokens);
-      const tokensComplete = completed.length && entry.providerTokenReceipts.every(Number.isFinite);
-      entry.providerTokens = tokensComplete ? entry.providerTokenReceipts.reduce((sum, next) => sum + next, 0) : null;
-      entry.pythonExecutions = detail?.executions?.length ?? null;
+      entry.providerTokenReceipts = completed.filter(item => item.usage?.totalSource === 'PROVIDER')
+        .map(item => item.usage.totalTokens).filter(Number.isFinite);
+      entry.reportedProviderTokens = entry.providerTokenReceipts.length
+        ? entry.providerTokenReceipts.reduce((sum, next) => sum + next, 0) : null;
+      entry.providerTokens = entry.providerTokenReceipts.length === receipts.size ? entry.reportedProviderTokens : null;
+      entry.pythonExecutions = detail?.executions?.filter(item => item.pythonObserved === true).length ?? null;
+      entry.formalArtifactStatus = detail?.formalArtifactDeliveryStatus;
       const delivery = await request(taskPath + '/delivery');
       if (delivery instanceof Response) {
         entry.deliveryHttp = delivery.status;
@@ -188,6 +198,10 @@ try {
         }
         entry.pngCount = entry.artifacts.filter(file => file.name.endsWith('.png') && file.integrity).length;
         entry.reportDelivered = entry.artifacts.some(file => file.name.endsWith('.md') && file.integrity);
+        const references = entry.artifacts.flatMap(file => file.imageReferences ?? []);
+        const pngs = new Set(entry.artifacts.filter(file => file.name.endsWith('.png') && file.integrity).map(file => file.name));
+        entry.relativeImageReferencesVerified = references.length > 0 && references.every(path =>
+          /^[\w-]+(?:\/[\w-]+)*\.png$/.test(path) && pngs.has(path.split('/').at(-1)));
       }
       await save();
       console.log(name, label, entry.status, entry.modelRequests, entry.providerTokens, entry.pngCount, entry.numericVerified);

@@ -1110,8 +1110,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(state(r,STARTUP_RETRY)!=null&&state(r,"native-s3:message-intent")==null)return true;
         if(state(r,"native-s3:message-intent")!=null&&!recoverCoding&&!canReplayAnalysis(r)){
             var stopped=recoveryStop(r,prior,prior.path("nodeId").asText("default"));
-            if(remote!=null&&remote.path("workerTerminationReason").isTextual())
-                ((ObjectNode)stopped).set("workerTerminationReason",remote.path("workerTerminationReason"));
+            if(remote!=null)for(String field:List.of("workerTerminationReason","workerStopDiagnostic"))
+                if(remote.hasNonNull(field))((ObjectNode)stopped).set(field,remote.path(field));
             stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,stopped);
             return false;
         }
@@ -1478,6 +1478,20 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             }
             summary=type+": "+p.path("tool").asText(p.path("name").asText(p.path("url").asText()));
             for(String field:List.of("tool","requestId","isError","skillId","name","version","source","bytes","url","sha256","size","path","assetId","retrieved_at","files"))if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
+            if(type.equals("runtime.phase")&&projected.containsKey("phase"))summary=p.path("phase").asText();
+            if(type.equals("worker.stopping")){
+                var stopContext=json.createObjectNode();
+                stopContext.set("workerStopDiagnostic",p);
+                stopContext.set("workerTerminationReason",p.path("reason"));
+                normalized="SESSION_TIMING";
+                String detail=workerStopSummary(stopContext,json.missingNode());
+                summary=detail.isBlank()?"Worker stopping ("+p.path("reason").asText()+")":detail;
+            }
+            if(type.equals("worker.stopped")){
+                normalized="SESSION_TIMING";
+                String detail=workerStopSummary(json.missingNode(),p.path("stopProof"));
+                summary=detail.isBlank()?"Worker stop confirmation: "+p.path("workerState").asText():detail;
+            }
             if(type.equals("template.query.delivered")){
                 normalized="TOOL_COMPLETED";
                 summary="execute_published_template";
@@ -1506,6 +1520,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             }
             if(type.equals("delivery.sealed"))normalized="ARTIFACT_SEALED";
             if(type.equals("s3.delivery.uploaded"))normalized="ARTIFACT_UPLOADED";
+        }else if(type.equals("task.failed")&&"OPENCODE".equals(p.path("engine").asText())){
+            var stopContext=json.createObjectNode();
+            stopContext.putObject("workerStopDiagnostic").set("nativeFailure",p);
+            normalized="ERROR_OCCURRED";
+            summary=workerStopSummary(stopContext,json.missingNode());
         }else if(type.startsWith("tool.")){
             String tool=p.path("toolName").asText();operation="tool-"+evidence.hash(p.path("toolCallId")).substring(0,32);kind=CodingJournal.OperationKind.TOOL;
             complete=Set.of("tool.completed","tool.failed").contains(type);
@@ -2288,7 +2307,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             catch(NativeS3NodeClient.TransportException unknown){if(Thread.currentThread().isInterrupted())throw unknown;break;}
             catch(NativeS3NodeClient.NodeException unavailable){if(!stopControlUnavailable(r,unavailable))throw unavailable;break;}
         }
-        String terminationReason=remote.path("workerTerminationReason").asText();
+        var stopObservation=remote;
         if(!workerStopped(remote)||remote.path("stopProof").path("neverAllocated").asBoolean()
                 &&!remote.path("stopProof").path("allocationFenced").asBoolean())
             remote=recoveryStop(r,b,nodeId);
@@ -2300,10 +2319,12 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var stopped=outcome(r);
         if(stopped.status().terminal())return;
         archiveStoppedArtifacts(r,b,remote,proof,false);
+        String stopDiagnostic=workerStopSummary(stopObservation,remote.path("stopProof"));
         // Finalize a durable stop while the verified proof and lease are current.
         // Optional historical telemetry can take longer than the control lease.
         if(stopped.executionControl().stopReason()!=null){
-            tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,stopped.revision(),startupFailure(r));
+            tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,stopped.revision(),
+                stopDiagnostic.isBlank()?startupFailure(r):stopDiagnostic);
             archiveRecoveryCheckpoint(r,proof);
             return;
         }
@@ -2317,24 +2338,25 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         reconcile(r,proof);
         prior=outcome(r);if(prior.status().terminal())return;
         if(prior.executionControl().stopReason()!=null){
-            tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,prior.revision());
+            tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),
+                stopDiagnostic.isBlank()?startupFailure(r):stopDiagnostic);
             archiveRecoveryCheckpoint(r,proof);
             return;
         }
         String failureSummary=reason;
         if(WORKER_STOPPED_WITHOUT_DELIVERY.equals(reason)){
-            var stopProof=remote.path("stopProof");
             var latest=tasks.nativeTelemetry(r.c.scope(),r.c.taskId(),"model").stream()
                 .filter(receipt->receipt.hasNonNull("finishedAt"))
                 .max(Comparator.comparing(receipt->receipt.path("finishedAt").asText()));
             failureSummary=latest
                 .filter(receipt->"FAILED".equals(receipt.path("status").asText()))
-                .map(NativeS3CodingAdapter::modelFailureSummary).orElseGet(() -> workerFailureSummary(terminationReason,stopProof));
+                .map(NativeS3CodingAdapter::modelFailureSummary).orElse(reason);
             var rejection=tasks.nativeTelemetry(r.c.scope(),r.c.taskId(),"model-admission").stream()
                 .filter(receipt->receipt.path("timestamp").asText().compareTo(
                     latest.map(value->value.path("finishedAt").asText()).orElse(""))>=0)
                 .max(Comparator.comparing(receipt->receipt.path("timestamp").asText()));
             failureSummary=rejection.map(NativeS3CodingAdapter::modelAdmissionFailureSummary).orElse(failureSummary);
+            if(!stopDiagnostic.isBlank())failureSummary+=" ("+stopDiagnostic+")";
         }
         var archive=state(r,PARTIAL_DELIVERY);
         boolean preserved=prior.startedAt()!=null&&archive!=null&&archive.path("assetIds").size()>0
@@ -2347,20 +2369,43 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposal);
         archiveRecoveryCheckpoint(r,proof);
     }
-    private static String workerFailureSummary(String reason,JsonNode stopProof){
-        String detail=switch(reason){
+    private static String workerStopSummary(JsonNode observation,JsonNode proof){
+        var diagnostic=observation.path("workerStopDiagnostic");
+        var details=new ArrayList<String>();
+        String reason=switch(observation.path("workerTerminationReason").asText()){
             case "worker-lost" -> "Worker process exited";
             case "native-core-unavailable", "native-core-lost" -> "Native session became unavailable";
             case "operation-control-lost" -> "Worker lost operation control";
             case "lease-expired" -> "Worker execution lease expired";
+            case "control-shutdown" -> "Broker shutdown stopped the Worker";
             case "broker-lost-after-completion" -> "Broker restarted after the native turn completed";
             default -> "";
         };
-        var exitCode=stopProof.path("exitCode");
-        if(exitCode.isIntegralNumber()&&exitCode.canConvertToInt()){
-            detail+=(detail.isEmpty()?"":", ")+"Worker exit code "+exitCode.intValue();
+        if(!reason.isEmpty())details.add(reason);
+        var stage=diagnostic.path("stage");
+        if(Set.of("executor-inspect","native-status","operation-heartbeat").contains(stage.asText())){
+            String status=diagnostic.path("httpStatus").isIntegralNumber()?" HTTP "+diagnostic.path("httpStatus").asInt():"";
+            details.add(stage.asText()+status);
         }
-        return detail.isEmpty()?WORKER_STOPPED_WITHOUT_DELIVERY:WORKER_STOPPED_WITHOUT_DELIVERY+" ("+detail+")";
+        var nativeFailure=diagnostic.path("nativeFailure");
+        if("OPENCODE".equals(nativeFailure.path("engine").asText())){
+            String disposition="interrupted".equals(nativeFailure.path("outcome").asText())?"interrupted":"failed";
+            var nativeReason=nativeFailure.path("reason").asText();
+            if(Set.of("user","shutdown","superseded","inactivity").contains(nativeReason))disposition+=" ("+nativeReason+")";
+            var type=nativeFailure.path("type").asText();
+            if(type.matches("[A-Za-z][\\w.-]{0,63}"))disposition+=" "+type;
+            if(nativeFailure.path("httpStatus").isIntegralNumber())disposition+=" HTTP "+nativeFailure.path("httpStatus").asInt();
+            String message=nativeFailure.path("message").asText();
+            if(!message.isBlank())disposition+=" ? "+message.substring(0,Math.min(800,message.length()));
+            details.add("OpenCode "+disposition);
+        }else{
+            var status=diagnostic.path("nativeStatus").asText();
+            if(Set.of("failed","recoverable","cancelled").contains(status))details.add("Native session state "+status);
+        }
+        if(proof.path("oomKilled").isBoolean()&&proof.path("oomKilled").booleanValue())details.add("Container reported OOMKilled");
+        var exitCode=proof.path("exitCode");
+        if(exitCode.isIntegralNumber()&&exitCode.canConvertToInt())details.add("Worker exit code "+exitCode.intValue());
+        return String.join(", ",details);
     }
     private boolean stopControlUnavailable(Run r,NativeS3NodeClient.NodeException failure){
         return Set.of(404,502,503,504).contains(failure.status())

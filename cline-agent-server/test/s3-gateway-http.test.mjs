@@ -16,7 +16,7 @@ import {interpretationPlanArtifact} from '../src/delivery-manifest.mjs';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const listen=(server,address)=>new Promise(r=>server.listen(address,r));
 const close=server=>new Promise(r=>{server.close(r);server.closeAllConnections?.();});
-for(const scenario of ['delivery','planning-submission','autonomous-analysis','published-analysis','cancel-upload','cancel-model','published-model','account-unavailable','worker-exit','recovery-archive','seal-restart','seal-early-restart','settlement-restart','admission-disconnect','silo-outage'])test('S3 gateway HTTP '+scenario+' preserves SSE and rejects cross-task access',{
+for(const scenario of ['delivery','planning-submission','autonomous-analysis','published-analysis','cancel-upload','cancel-model','published-model','account-unavailable','worker-exit','native-failure','recovery-archive','seal-restart','seal-early-restart','settlement-restart','admission-disconnect','silo-outage'])test('S3 gateway HTTP '+scenario+' preserves SSE and rejects cross-task access',{
  skip:process.platform==='win32'||process.getuid?.()!==0?'Linux/root Unix-socket integration fixture':false,
 },async()=>{
  const cancelUpload=scenario==='cancel-upload';
@@ -120,6 +120,7 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
   if(req.url==='/health/ready')value={ready:true};
   else if(req.url==='/v1/sessions')value={sessionId:'native-session'};
   else if(req.url.endsWith('/status'))value={status:nativeState,pendingPermissions:[],...(planning||analysis?nativeIdentity:{}),
+   ...(nativeState==='failed'&&scenario==='native-failure'?{failure:{engine:'OPENCODE',outcome:'interrupted',reason:'inactivity',message:'OpenCode execution interrupted'}}:{}),
    ...(direct&&nativeState==='turn_completed'?{publishedAnalysisReceipt:{...program,inputs:[dataset],
     schemaVersion:'native-analysis-receipt.v1',status:'SUCCEEDED',tool:'analysis.execute',inputSnapshotVersion:'fixed',
     resultSha256:hash(directResult),durationMs:37}}:{})};
@@ -465,6 +466,23 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
    assert.equal(exit.body.stopProof.running,false);
    assert.equal(exit.body.revoked,true);
    assert.equal(exit.body.workerTerminationReason,'worker-lost');
+   return;
+  }
+  if(scenario==='native-failure'){
+   const route='/v1/sessions/session';
+   nativeState='failed';
+   const first=await request(route+'/status');
+   assert.equal(first.status,200);
+   const terminal=await until(async()=>{
+    const status=await request(route+'/status');
+    return status.body.workerState==='STOPPED'&&status.body;
+   });
+   assert.equal(terminal.workerTerminationReason,'native-core-unavailable');
+   assert.equal(terminal.workerStopDiagnostic.nativeFailure.reason,'inactivity');
+   assert.equal(terminal.native,null);
+   const events=(await request(route+'/receipts')).body.events;
+   assert.equal(events.find(event=>event.eventType==='worker.stopping').nativeFailure.reason,'inactivity');
+   assert.equal(events.find(event=>event.eventType==='worker.stopped').stopProof.running,false);
    return;
   }
   if(scenario==='recovery-archive'){

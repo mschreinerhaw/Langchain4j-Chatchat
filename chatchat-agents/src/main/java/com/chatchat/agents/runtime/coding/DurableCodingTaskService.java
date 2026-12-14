@@ -861,7 +861,12 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
             require(stop!=null,INVALID_STATE_TRANSITION,"Stop request is required");
             require(!unresolved(task),EXECUTION_OUTCOME_UNKNOWN,"Started operation still needs stop proof");
             Status target=stopStatus(stop);
-            String summary=target==Status.FAILED&&failureSummary!=null?failureSummary:"Worker stopped; all started operations reconciled";
+            String summary=switch(stop){
+                case DEADLINE_EXCEEDED -> "Runtime execution deadline reached";
+                case BUDGET_EXCEEDED -> "Runtime execution budget exhausted";
+                case CANCEL_REQUESTED -> "Runtime cancellation requested";
+                default -> failureSummary!=null?failureSummary:"Worker stopped; all started operations reconciled";
+            };
             advance(task,TASK_FINISHED,stop,summary,null,List.of(),
                 copy(task,target,stop,control(task,true,false),null));
         }).outcome;

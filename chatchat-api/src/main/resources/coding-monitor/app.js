@@ -876,7 +876,7 @@ function acceptStopOutcome(row,result){
   executionControl:outcome.executionControl,modelRecoveryState:null,lastError:outcome.reasonCode,
   currentAction:labels[outcome.status]||outcome.status,...(result.name?{name:result.name}:{}),
   ...(result.engineType?{engineType:result.engineType}:{}),
-  ...(outcome.status==='FAILED'?{failureSummary:outcome.summary}:{}),
+  ...(['FAILED','PARTIAL','BUDGET_EXCEEDED'].includes(outcome.status)?{failureSummary:outcome.summary}:{}),
  });
  observeStop(row,outcome.status);
  return true;

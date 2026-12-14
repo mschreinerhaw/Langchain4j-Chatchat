@@ -392,7 +392,11 @@ class NativeS3CodingAdapterTest {
         var result=runManagedStartup(task);
 
         assertThat(result.status()).isEqualTo(matchingContainer?CodingTaskOutcome.Status.PARTIAL:CodingTaskOutcome.Status.FAILED);
-        assertThat(result.summary()).contains("Worker process exited", "Worker exit code 137");
+        if(matchingContainer)
+            assertThat(result.summary()).contains("Worker process exited","Worker exit code 137","Container reported OOMKilled");
+        else
+            assertThat(result.summary()).contains("Native session became unavailable","OpenCode interrupted (inactivity)",
+                "Native Session interrupted","Worker exit code 143");
         assertThat(result.resultDatasetRef()).isNull();
         assertThat(recoveryStops).hasValue(1);
         assertThat(allocations).hasValue(1);
@@ -967,7 +971,9 @@ class NativeS3CodingAdapterTest {
                 if(recoveryStops.incrementAndGet()==1&&failFirstRecovery){reply(exchange,503,Map.of("code","RECOVERY_UNAVAILABLE"));return;}
                 if(identity.path("taskId").asText().equals("native-recovery-artifact")){
                     reply(exchange,200,Map.of("sessionId",identity.path("sessionId").asText(),"stopProof",
-                        Map.of("containerId","a".repeat(64),"running",false,"allocationFenced",true,"exitCode",137)));
+                        Map.of("containerId","a".repeat(64),"running",false,"allocationFenced",true,
+                            "exitCode","RECOVERY_ARTIFACT".equals(dispatchedAnalysisFailure)?137:143,
+                            "oomKilled","RECOVERY_ARTIFACT".equals(dispatchedAnalysisFailure))));
                     return;
                 }
                 reply(exchange,200,Map.of("sessionId",identity.path("sessionId").asText(),"stopProof",
@@ -1002,7 +1008,15 @@ class NativeS3CodingAdapterTest {
                         reply(exchange,200,Map.of("workerState","RECOVERABLE"));return;
                     }
                     if(identity.path("taskId").asText().equals("native-recovery-artifact")){
-                        reply(exchange,200,Map.of("workerState","STOPPED","workerTerminationReason","worker-lost"));return;
+                        var stopped=new LinkedHashMap<String,Object>();
+                        stopped.put("workerState","STOPPED");
+                        if("WRONG_ARTIFACT_CONTAINER".equals(dispatchedAnalysisFailure)){
+                            stopped.put("workerTerminationReason","native-core-unavailable");
+                            stopped.put("workerStopDiagnostic",Map.of("nativeStatus","failed","nativeFailure",Map.of(
+                                "engine","OPENCODE","outcome","interrupted","reason","inactivity",
+                                "message","Native Session interrupted")));
+                        }else stopped.put("workerTerminationReason","worker-lost");
+                        reply(exchange,200,stopped);return;
                     }
                     if(!reportedInitialTransportFailure&&!"STOPPED_DIRECT".equals(dispatchedAnalysisFailure)){
                         reportedInitialTransportFailure=true;

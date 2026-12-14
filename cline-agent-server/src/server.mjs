@@ -21,6 +21,8 @@ import {nativeRecoveryTaskId,relocateCodingHistory} from './native-coding-recove
 import {discoverCodingDelivery} from './coding-delivery.mjs';
 import {evidenceServerName,evidenceToolName,startEvidenceMcp} from './analysis-evidence-mcp.mjs';
 import {openCodeWorker} from './opencode-worker.mjs';
+import {openCodeLocalCredential} from './opencode-local-auth.mjs';
+import {redactDiagnosticText} from './model-receipt.mjs';
 import {openCodeTextEvents} from './opencode-events.mjs';
 
 const config=JSON.parse(readFileSync(process.env.CLINE_SERVER_CONFIG,'utf8'));
@@ -62,7 +64,7 @@ function coreTree(path,own=false){
 }
 function persist(s){
  const next=join(s.dir,'session.json.'+randomUUID()+'.next');
- writeFileSync(next,JSON.stringify({id:s.id,workspaceRef:s.workspaceRef,editTool:s.editTool,status:s.status,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,commands:s.commands,delivery:s.delivery,publishedAnalysisReceipt:s.publishedAnalysisReceipt,codingDeliveryBaseline:s.codingDeliveryBaseline,codingDeliveryInputDigests:s.codingDeliveryInputDigests,stopOrigin:s.stopOrigin}),{mode:0o600,flush:true});
+ writeFileSync(next,JSON.stringify({id:s.id,workspaceRef:s.workspaceRef,editTool:s.editTool,status:s.status,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,commands:s.commands,delivery:s.delivery,publishedAnalysisReceipt:s.publishedAnalysisReceipt,failure:s.failure,codingDeliveryBaseline:s.codingDeliveryBaseline,codingDeliveryInputDigests:s.codingDeliveryInputDigests,stopOrigin:s.stopOrigin}),{mode:0o600,flush:true});
  renameSync(next,join(s.dir,'session.json'));
  const dir=openSync(s.dir,'r');try{fsyncSync(dir);}finally{closeSync(dir);}
 }
@@ -82,7 +84,21 @@ function status(s,state){
  s.status=state;s.revision++;
  try{persist(s);}catch(error){s.persistenceFailed=true;throw error;}
 }
-function failure(s,error){if(['cancelled','cancelling','sealing','sealed'].includes(s.status))return;status(s,'failed');emit(s,'task.failed',{message:String(error.message??error)});}
+function failure(s,error){
+ if(['cancelled','cancelling','sealing','sealed','failed'].includes(s.status))return;
+ if(config.engineType==='OPENCODE'){
+  const native=error.openCodeFailure;
+  const httpStatus=native?.status??error.nativeStatus;
+  const message=redactDiagnosticText(redact(String(error.message??error)),[openCodeLocalCredential])
+   .replace(/[\x00-\x1f\x7f]+/g,' ').trim().slice(0,800);
+  s.failure={engine:'OPENCODE',outcome:native?.outcome??'failed',message,
+   ...(typeof native?.type==='string'&&/^[A-Za-z][\w.-]{0,63}$/.test(native.type)?{type:native.type}:{}),
+   ...(Number.isInteger(httpStatus)&&httpStatus>=100&&httpStatus<=599?{httpStatus}:{}),
+   ...(['user','shutdown','superseded','inactivity'].includes(native?.reason)?{reason:native.reason}:{})};
+ }
+ status(s,'failed');
+ emit(s,'task.failed',s.failure??{message:String(error.message??error)});
+}
 for(const name of readdirSync(config.stateDir)){
  const file=join(config.stateDir,name,'session.json');if(!existsSync(file))continue;
  const state=JSON.parse(readFileSync(file,'utf8'));
@@ -405,7 +421,7 @@ const server=http.createServer(async(req,res)=>{
   if(method==='GET'&&(parts.length===3||parts[3]==='status')){
    const engine=s.openCode?{engineType:'OPENCODE',engineVersion:s.openCode.version}:
     s.taskClient?{engineType:'CLINE',engineVersion:'4.1.28'}:{};
-   return send(res,200,{sessionId:s.id,status:s.status,messageReceipts:true,turnFencing:true,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,lastEventId:s.journal.lastEventId,publishedAnalysisReceipt:s.publishedAnalysisReceipt,codingDelivery:!!config.codingDeliveryTypes,...engine,pendingPermissions:[...permissions.values()].filter(p=>p.sessionId===s.id&&p.state==='pending').map(({timer,...p})=>redact(p))});
+   return send(res,200,{sessionId:s.id,status:s.status,messageReceipts:true,turnFencing:true,taskId:s.taskId,nativeSessionId:s.nativeSessionId,epoch:s.epoch,revision:s.revision,lastEventId:s.journal.lastEventId,failure:s.failure,publishedAnalysisReceipt:s.publishedAnalysisReceipt,codingDelivery:!!config.codingDeliveryTypes,...engine,pendingPermissions:[...permissions.values()].filter(p=>p.sessionId===s.id&&p.state==='pending').map(({timer,...p})=>redact(p))});
   }
   if(method==='GET'&&parts[3]==='message-receipt'){
    const key=req.headers['idempotency-key'];

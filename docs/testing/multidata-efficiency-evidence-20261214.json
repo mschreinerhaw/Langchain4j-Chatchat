@@ -299,5 +299,40 @@
       },
       "unfinishedReportPublished": false
     }
-  ]
+  ],
+  "linuxGate": {
+    "javaTestsPassed": 37,
+    "sdkNodeTestsPassed": 7,
+    "fullFrontendBuildCompleted": false,
+    "hardcodingCandidates": 0,
+    "evidenceVerdict": {
+      "passed": false,
+      "issues": [
+        "Missing passing regression evidence for native_loop",
+        "Missing passing regression evidence for cross_worker_follow_up",
+        "Missing passing regression evidence for workspace_restore",
+        "Missing passing regression evidence for historical_artifacts",
+        "Missing passing regression evidence for live_terminal",
+        "Missing passing regression evidence for terminal_replay",
+        "Missing passing regression evidence for python_reuse",
+        "Missing passing regression evidence for offline_html",
+        "Missing passing regression evidence for authorized_pdf",
+        "Missing passing regression evidence for asset_revocation",
+        "Missing passing regression evidence for cross_account",
+        "Missing passing regression evidence for duplicate_submission",
+        "Missing passing regression evidence for concurrent_follow_up",
+        "Missing passing regression evidence for worker_recovery",
+        "Missing passing regression evidence for turn_archives",
+        "Missing passing regression evidence for published_follow_up",
+        "Group A has 0 independent runs, expected at least 3",
+        "Group B temporal-native-86ecf18b60b15c5f231bd91f9c70288a2212b75153d6a89eb12b025e0ede090e lacks actual provider and duration measurements",
+        "Group C has 0 independent runs, expected at least 3",
+        "Group C has no independently accepted native report delivery",
+        "Group D has 0 independent runs, expected at least 3",
+        "Group D has no independently accepted native report delivery"
+      ]
+    },
+    "nativeNodeTestsPassed": 54,
+    "javaFrontendSkipped": true
+  }
 }

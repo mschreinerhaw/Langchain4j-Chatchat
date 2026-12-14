@@ -41,6 +41,11 @@ with TemporaryDirectory() as temp:
             assert (directory / receipt["entry"]).read_text(encoding="utf-8") == body
         else:
             raise AssertionError("Report renderer accepted a corrupt PNG")
+        limited = render_report(directory, "自检报告", sections, mode=mode, allow_unavailable_charts=True)
+        assert limited["unavailableCharts"] == [chart.path] and len(limited["files"]) == 1
+        degraded_body = (directory / limited["entry"]).read_text(encoding="utf-8")
+        assert "图表未生成" in degraded_body and "月度汇总" in degraded_body
+        assert chart.path not in degraded_body
     plt.close(figure)
 
 print("Reporting runtime: dependency imports, pandas Markdown, both explicit templates and Chinese PNG verified.")

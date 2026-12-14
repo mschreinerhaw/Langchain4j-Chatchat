@@ -497,7 +497,11 @@ const server=http.createServer(async(req,res)=>{
    }else if(!config.openCodeStudio&&config.requireDeliverySelection===true){
     const rules=deliveryRulesFor(config);
     try{files=rules?await discoverContractDelivery(s.workspace,rules,undefined,config.engineType==='OPENCODE'):await readDeliverySelection(s.workspace);}
-    catch(error){emit(s,'delivery.selection.invalid',{deliveryVersion:version,message:error.message,selectionSha256:error.selectionSha256??null,source:'HOST_DELIVERY_PROTOCOL'});return send(res,422,{code:'DELIVERY_SELECTION_INVALID',message:redact(error.message),selectionSha256:error.selectionSha256??null});}
+    catch(error){
+     const code=error.code==='ARTIFACT_REQUIRED'?'ARTIFACT_REQUIRED':'DELIVERY_SELECTION_INVALID';
+     emit(s,'delivery.selection.invalid',{deliveryVersion:version,message:error.message,selectionSha256:error.selectionSha256??null,source:'HOST_DELIVERY_PROTOCOL'});
+     return send(res,422,{code,message:redact(error.message),selectionSha256:error.selectionSha256??null});
+    }
    }
    let manifest;
    try{manifest=await buildDeliveryManifest({workspace:s.workspace,binding:{...config.deliveryBinding,deliveryVersion:version},session:s,files});}

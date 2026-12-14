@@ -317,12 +317,13 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                 if(entry instanceof Map<?,?> fields && fields.get("evidence_id") instanceof String ref)finalReferences.add(ref);
             boolean nativeText = "TEXT".equals(receipt.get("deliveryMode"))
                 && Boolean.TRUE.equals(receipt.get("nativeTurnCompleted"));
-            boolean fileDeliveryCompleted = "COMPLETED".equals(receipt.get("status"))
-                && Boolean.TRUE.equals(receipt.get("fileDeliveryCompleted"));
+            boolean deliveryCompleted = "COMPLETED".equals(receipt.get("status"))
+                && (Boolean.TRUE.equals(receipt.get("fileDeliveryCompleted"))
+                    || Boolean.TRUE.equals(receipt.get("consoleDeliveryCompleted")));
             var refs = citations instanceof List<?> items ? items : List.of();
-            if ((!(citations instanceof List<?>) && (!fileDeliveryCompleted || citations != null))
+            if ((!(citations instanceof List<?>) && (!deliveryCompleted || citations != null))
                     || !refs.stream().allMatch(finalReferences::contains)
-                    || !nativeText && !fileDeliveryCompleted && (refs.isEmpty() || withAttachments
+                    || !nativeText && !deliveryCompleted && (refs.isEmpty() || withAttachments
                         && refs.stream().noneMatch(ref->ref instanceof String text && text.startsWith("user-asset:"))))
                 throw new SecurityException("Context report cites unauthorized inputs");
             boolean verifiedReferences = !refs.isEmpty() && (!withAttachments
@@ -337,7 +338,7 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                     "javaAnalysisModelCalls", 0, "codingReceipt", receipt, "currentBusinessDataAcquired", false,
                     "attachmentReferences", authorizedReferences.stream().filter(ref->ref.startsWith("user-asset:")).toList(),
                     WorkflowOutcome.METADATA_KEY, timedOut ? deadlineOutcome(true) : reportOutcome(
-                        fileDeliveryCompleted ? Map.of() : rows.get(0))));
+                        deliveryCompleted ? Map.of() : rows.get(0))));
             if (withAttachments) responseMetadata.put("fileAnalysis", context.problemAnalysisPlan() == null
                 ? Map.of("inputs", input.get("files"), "toolDataDependency", "NONE") : context.problemAnalysisPlan());
             if (sqlIntent != null) responseMetadata.put("sqlIntent", sqlIntent.name());

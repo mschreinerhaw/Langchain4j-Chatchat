@@ -38,7 +38,8 @@ class NativeS3CodingAdapterTest {
     ThreadPoolTaskScheduler scheduler;HttpServer http;
     JsonNode grant,manifest;boolean created,messaged,sealed;final AtomicInteger messageCalls=new AtomicInteger();
     volatile String dispatchedInstruction;
-    String nativeCompletionText;
+    String nativeCompletionText, commandStdout;
+    boolean noDeliveryFiles, workerExitsAfterTurn, unboundCompletion;
     volatile boolean blockStatus;
     boolean cancellationBacklog;
     boolean validatedAnalysisDelivery;
@@ -627,6 +628,94 @@ class NativeS3CodingAdapterTest {
             .path("turnId").asText()).isEqualTo("turn-1");
         assertThat(messageCalls).hasValue(1);
     }
+    @Test void openCodeReportDeliversTheFinalAnswerWithoutFiles() throws Exception {
+        assertOpenCodeConsoleDelivery(false, "The verified result is 42.");
+    }
+
+    @Test void openCodeReportDeliversTheFinalAnswerAfterWorkerExit() throws Exception {
+        assertOpenCodeConsoleDelivery(true, "The verified result is 42.");
+    }
+
+    @Test void openCodeReportCompletesANormalTurnWithNoDisplayableOutput() throws Exception {
+        assertOpenCodeConsoleDelivery(false, "");
+    }
+
+    @Test void openCodeReportDeliversVerifiedPythonStdoutWhenFinalTextIsEmpty() throws Exception {
+        commandStdout="Computed total: 42";
+        assertOpenCodeConsoleDelivery(false, "");
+    }
+
+    @Test void openCodeTextAnalysisDeliversVerifiedPythonStdoutWithoutAssistantText() throws Exception {
+        enableOpenCode();
+        nativeCompletionText="";
+        commandStdout="Computed total: 42";
+        var result=runDelivery("open-code-text-analysis",Map.of(),List.of("TEXT"),
+            Map.of("model",Map.of("codingEngine","OPENCODE"),CodingRuntimeContext.NATIVE_TASK_KIND,CodingRuntimeContext.DATA_ANALYSIS,
+                CodingRuntimeContext.NATIVE_ANALYSIS_TEXT,true,
+                "analysisMetadataPath","input/data/0/data-supply-manifest.json"));
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(consoleResultRow(result).path("text").asText()).contains("    "+commandStdout);
+        assertThat(messageCalls).hasValue(1);
+        assertThat(manifest).isNull();
+    }
+
+    @Test void openCodeReportCannotUseAnotherTurnsCompletionAfterWorkerExit() throws Exception {
+        enableOpenCode();
+        unboundCompletion=true;
+        noDeliveryFiles=true;
+        workerExitsAfterTurn=true;
+        nativeCompletionText="Unrelated answer";
+        var result=runDelivery("open-code-unbound",Map.of(),List.of("REPORT"),
+            Map.of("model",Map.of("codingEngine","OPENCODE")));
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+        assertThat(result.resultDatasetRef()).isNull();
+    }
+
+    private void assertOpenCodeConsoleDelivery(boolean workerExited,String answer) throws Exception {
+        enableOpenCode();
+        noDeliveryFiles=true;
+        workerExitsAfterTurn=workerExited;
+        nativeCompletionText=answer;
+        String task="open-code-console";
+        var result=runDelivery(task,Map.of(),List.of("REPORT"),Map.of("model",Map.of("codingEngine","OPENCODE")));
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(result.executionControl().executorStopped()).isTrue();
+        assertThat(workspace.get(fixture.scope,task).status()).isEqualTo("COMPLETED");
+        String markdown=consoleResultRow(result).path("reportMarkdown").asText();
+        if(commandStdout!=null)assertThat(markdown).contains("    "+commandStdout);
+        else if(answer.isEmpty())assertThat(markdown).contains("Agent");
+        else assertThat(markdown).isEqualTo(answer);
+        assertThat(messageCalls).hasValue(1);
+        assertThat(manifest).isNull();
+    }
+
+    private JsonNode consoleResultRow(CodingTaskOutcome result) throws Exception {
+        var data=store.find(fixture.scope,NativeS3Evidence.id(result.resultDatasetRef())).orElseThrow();
+        var fileId=data.payload().get("assetId").toString();
+        return json.readTree(fixture.assets.read(fixture.owner,fileId)).path(0);
+    }
+
+    private void enableOpenCode() throws Exception {
+        var config=directory.resolve("connection.json");
+        var connection=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(Files.readString(config));
+        Files.writeString(config,connection.put("dynamicModels",true).toString());
+        settings=new NativeS3Settings(config.toString(),json);
+        var catalog=mock(com.chatchat.api.model.PlatformModelCatalogService.class);
+        settings.setCatalog(catalog);
+        var model=new com.chatchat.common.config.ModelsConfig.ModelConnectionConfig();
+        model.setModelName("test-provider");
+        when(catalog.chatModelNames()).thenReturn(List.of("published-model"));
+        when(catalog.resolveChatModel("published-model")).thenReturn(
+            new com.chatchat.common.config.ModelsConfig.ResolvedModelConnection("published-model","published-model",
+                model,com.chatchat.common.config.ModelsConfig.ModelMatchType.CONFIG_KEY));
+        adapter.close();
+        var license=mock(McpLicenseEntitlementPort.class);
+        when(license.codingDispatchEntitlement()).thenReturn(new McpLicenseEntitlementPort.CodingDispatchEntitlement(true,"VALID"));
+        adapter=new NativeS3CodingAdapter(tasks,capture,workspace,settings,nativeEvidence,identity,json,fixture.jdbc,
+            license,new DataSourceTransactionManager(fixture.jdbc.getDataSource()),enterprise,quota);
+        org.springframework.test.util.ReflectionTestUtils.setField(adapter,"openCodeEnabled",true);
+    }
+
     @Test void nativeAnalysisRecordsDeliveryRejectionWithoutSendingAnotherMessage()throws Exception{
         previewRejections=1;
         outputPath="output/report/check.md";
@@ -668,7 +757,9 @@ class NativeS3CodingAdapterTest {
     }
     private CodingTaskOutcome runDelivery(String task,Map<String,Object> schema,List<String> deliverables,
             Map<String,Object> context)throws Exception{
-        var input=fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes());
+        var input=context.containsKey("analysisMetadataPath")
+            ?fixture.assets.upload(fixture.owner,"data-supply-manifest.json","{}".getBytes())
+            :fixture.assets.upload(fixture.owner,"input.csv","value\n42\n".getBytes());
         var capabilities=new LinkedHashMap<>(context);
         if (CodingRuntimeContext.isNativeAnalysis(context)) {
             byte[] index=json.writeValueAsBytes(List.of(Map.of("datasetReference","sample","sha256",input.sha256(),
@@ -1050,10 +1141,23 @@ class NativeS3CodingAdapterTest {
                 }
                 if(nativeCompletionText!=null&&messaged&&path.endsWith("/observations")
                         &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
-                    var event=Map.of("eventId",1,"eventType","turn.completed","taskId","native-task",
+                    var events=new ArrayList<Map<String,Object>>();
+                    if(commandStdout!=null){
+                        byte[] bytes=commandStdout.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                        var command=Map.of("executable","python3","args",List.of("analysis.py"));
+                        var started=Instant.now().minusSeconds(1).toString();
+                        events.add(Map.of("eventId",1,"eventType","command.started","payload",
+                            Map.of("recordId","analysis-stdout","command",command,"startedAt",started,"status","RUNNING")));
+                        events.add(Map.of("eventId",2,"eventType","command.completed","payload",
+                            Map.of("recordId","analysis-stdout","command",command,"startedAt",started,
+                                "finishedAt",Instant.now().toString(),"status","SUCCEEDED","exitCode",0,
+                                "stdout",Map.of("size",bytes.length,"sha256",UserAssetService.hash(bytes)))));
+                    }
+                    int eventId=events.size()+1;
+                    events.add(Map.of("eventId",eventId,"eventType","turn.completed","taskId",unboundCompletion?"another-turn":"native-task",
                         "sessionId","native-session","epoch","native-epoch",
-                        "payload",Map.of("reason","completed","text",nativeCompletionText));
-                    reply(exchange,200,Map.of("events",List.of(event),"nextEventId",1,"hasMore",false));return;
+                        "payload",Map.of("reason","completed","text",nativeCompletionText)));
+                    reply(exchange,200,Map.of("events",events,"nextEventId",eventId,"hasMore",false));return;
                 }
                 if(observedToolTerminal!=null&&messaged&&path.endsWith("/observations")
                         &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
@@ -1120,6 +1224,7 @@ class NativeS3CodingAdapterTest {
                 if(repairSchema&&key.equals("delivery-rejection-v1"))
                     output="{\"value\":42}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 messaged=true;
+                if(workerExitsAfterTurn)sealed=true;
                 if(loseRepairResponse&&"delivery-rejection-v1".equals(key)){
                     loseRepairResponse=false;
                     failRepairReceiptProbe=true;
@@ -1139,10 +1244,18 @@ class NativeS3CodingAdapterTest {
                 partialContentReads.incrementAndGet();
                 reply(exchange,200,Map.of("path",outputPath,"data",Base64.getEncoder().encodeToString(output)));return;
             }
+            if(commandStdout!=null&&path.endsWith("/execution-content")){
+                byte[] bytes=commandStdout.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                reply(exchange,200,Map.of("data",Base64.getEncoder().encodeToString(bytes),
+                    "size",bytes.length,"totalSize",bytes.length,"sha256",UserAssetService.hash(bytes),"offset",0));return;
+            }
             if(path.endsWith("/delivery-content")){
                 reply(exchange,200,Map.of("path",outputPath,"data",Base64.getEncoder().encodeToString(output)));return;
             }
             if(path.endsWith("/delivery-preview")||path.endsWith("/delivery")){
+                if(noDeliveryFiles){
+                    reply(exchange,422,Map.of("code","ARTIFACT_REQUIRED","message","No new supported delivery files"));return;
+                }
                 if(path.endsWith("/delivery-preview")&&previewRejections-->0){
                     reply(exchange,422,Map.of("code","DELIVERY_SELECTION_INVALID","message","Schema mismatch","selectionSha256","a".repeat(64)));return;
                 }

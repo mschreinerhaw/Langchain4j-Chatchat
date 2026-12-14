@@ -60,6 +60,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     public static final String TEXT_COMPLETION="native-s3:text-completion";
     public static final String PARTIAL_DELIVERY=DurableCodingTaskService.NATIVE_PARTIAL_DELIVERY;
     public static final String NATIVE_TURN_COMPLETION="native-s3:turn-completion";
+    static final String CONSOLE_DELIVERY="native-s3:console-delivery";
     private static final String SEAL_INTENT="native-s3:seal-intent";
     static final String PLAN_CHECKPOINT="native-s3:plan-checkpoint";
     static final String NORMALIZED_INTERPRETATION="native-s3:normalized-interpretation";
@@ -392,6 +393,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
 
     Optional<String> completedAnalysisAnswer(KernelDataScope scope, String task, long lastSequence) {
+        return completedTurnReceipt(scope, task, lastSequence)
+            .map(receipt -> receipt.path("payload").path("text").asText()).filter(text -> !text.isBlank());
+    }
+
+    private Optional<JsonNode> completedTurnReceipt(KernelDataScope scope, String task, long lastSequence) {
         var completion = tasks.privateState(scope, task, NATIVE_TURN_COMPLETION);
         if (completion == null || !"COMPLETED".equals(completion.path("status").asText())) return Optional.empty();
         String eventId = completion.path("eventId").asText();
@@ -415,9 +421,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             var payload = event.path("payload");
             if (!eventId.equals(event.path("eventId").asText())
                     || !"turn.completed".equals(event.path("eventType").asText())
-                    || !"completed".equals(payload.path("reason").asText())
-                    || !payload.path("text").isTextual()) return Optional.empty();
-            return Optional.of(payload.path("text").textValue()).filter(text -> !text.isBlank());
+                    || !"completed".equals(payload.path("reason").asText())) return Optional.empty();
+            return Optional.of(event);
         } catch (java.io.IOException | IllegalStateException | SecurityException
                  | org.springframework.web.server.ResponseStatusException | CodingContractException unavailable) {
             return Optional.empty();
@@ -562,6 +567,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 consecutiveStatusFailures=0;
                 if(remote.hasNonNull("nodeValidationTerminal"))throw new DeliveryRejected(remote.path("nodeValidationTerminal").asText());
                 boolean sealing=remote.path("deliveryInProgress").asBoolean()||state(run,SEAL_INTENT)!=null;
+                if(!sealing&&tryStoppedConsoleCompletion(run,remote))return;
                 if(!sealing&&!remote.hasNonNull("delivery")&&modelWaitEligible(run)
                         &&("STOPPED".equals(remote.path("workerState").asText())
                             ||"RECOVERABLE".equals(remote.path("workerState").asText())&&!remote.hasNonNull("startFailure"))
@@ -633,8 +639,13 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     if(deliveryReady&&!NativeSiloTaskService.textDelivery(c)&&deliverRecoverably(run,remote))return;
                     if("turn_completed".equals(nativeStatus)&&NativeSiloTaskService.textDelivery(c)
                             &&state(run,TEXT_COMPLETION)==null&&poll(run,"core",true)
-                            &&state(run,TEXT_COMPLETION)==null)
+                            &&state(run,TEXT_COMPLETION)==null){
+                        if(consoleDeliveryAllowed(run)&&boundCompletedTurn(run).isPresent()){
+                            stop(run,WORKER_STOPPED_WITHOUT_DELIVERY,null);
+                            return;
+                        }
                         throw new DeliveryRejected("Native turn completed without a bound text receipt");
+                    }
                 }
                 Thread.sleep(500);
             }
@@ -1111,6 +1122,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         catch(NativeS3NodeClient.NodeException error){if(error.status()!=404&&error.status()<500)throw error;restart=true;}
         catch(IllegalStateException unavailable){if(unavailable.getCause()==null)throw unavailable;restart=true;}
         if(!restart)return true; // Observe the original live Session.
+        if(remote!=null&&tryStoppedConsoleCompletion(r,remote))return false;
         if(modelWaitEligible(r)&&parkForModelFailure(r,prior))return awaitModelResume(r);
         if(state(r,STARTUP_RETRY)!=null&&state(r,"native-s3:message-intent")==null)return true;
         if(state(r,"native-s3:message-intent")!=null&&!recoverCoding&&!canReplayAnalysis(r)){
@@ -1708,13 +1720,23 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     catch(NativeS3NodeClient.TransportException unavailable){return false;}
                     catch(NativeS3NodeClient.NodeException invalid){
                         if(invalid.status()>=500)return false;
+                        if(("ARTIFACT_REQUIRED".equals(invalid.protocolCode())
+                                ||"CODING_ARTIFACT_REQUIRED".equals(invalid.protocolCode()))
+                                &&consoleDeliveryAllowed(r)){
+                            if(!poll(r,"core",true))return stopDeliveryIfRequested(r);
+                            if(boundCompletedTurn(r).isPresent()){
+                                stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,null);
+                                return true;
+                            }
+                        }
                         if(invalid.validationFeedback()==null)throw invalid;
                         if(deterministicCodingDelivery(r)&&!"CODING_ARTIFACT_REQUIRED".equals(invalid.protocolCode()))
                             throw new DeliveryRejected(invalid.validationFeedback());
                         if(recoveredCompletedTurn(r,remote)
                                 ||CodingEngineType.fromContext(r.c.runtimeContext())==CodingEngineType.OPENCODE
                                 &&com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())
-                                &&"DELIVERY_SELECTION_INVALID".equals(invalid.protocolCode()))
+                                &&("DELIVERY_SELECTION_INVALID".equals(invalid.protocolCode())
+                                    ||"ARTIFACT_REQUIRED".equals(invalid.protocolCode())))
                             throw new DeliveryRejected(invalid.validationFeedback());
                         if(direct||nodeProtocol)throw new DeliveryRejected("INVALID_EXPLANATION_PLAN_ARTIFACT");
                         feedback(r,version,invalid.validationFeedback(),invalid.candidateSha256(),remote.path("native"));return false;
@@ -2233,10 +2255,21 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(Boolean.TRUE.equals(r.c.runtimeContext().get(CodingRuntimeContext.NATIVE_ANALYSIS_TEXT)))
             archiveStoppedArtifacts(r,binding,remote,stopRef,true);
         if(stopRequested(r)){stop(r,false,"Task stopped before text publication");return;}
+        var receipt=state(r,TEXT_COMPLETION);
+        commitTextCompletion(r,binding,stopRef,receipt,receipt.path("payload").path("text").asText(),false);
+    }
+
+    private void commitTextCompletion(Run r,JsonNode binding,String stopRef,JsonNode receipt,String answer,boolean consoleDelivery){
         guarded(r,()->{
-            var receipt=state(r,TEXT_COMPLETION);
-            String answer=receipt.path("payload").path("text").asText();
-            byte[] rows=evidence.bytes(List.of(Map.of("text",answer)));
+            var prior=outcome(r);
+            if(prior.status().terminal())return null;
+            if(prior.executionControl().stopReason()!=null)
+                throw new IllegalStateException("Runtime stop prevents text publication");
+            String visible=consoleDelivery
+                ?com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.redactText(answer):answer;
+            String resultField=NativeSiloTaskService.textDelivery(r.c)?"text":"reportMarkdown";
+            byte[] rows=evidence.bytes(List.of(Map.of(resultField,visible)));
+            if(consoleDelivery)evidence.assets.checkTaskPreviewDisclosure(r.c.scope(),rows);
             if(rows.length>r.c.budget().maxOutputBytes())throw new DeliveryRejected("Native text exceeds the task output budget");
             var archived=evidence.archive(r.c,"text-turn","native-text-turn.json",evidence.bytes(receipt));
             var data=evidence.archive(r.c,"result-rows","native-text-result.json",rows);
@@ -2251,13 +2284,13 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     "profile","native-text-completion","nativeTurnReceiptSha256",archived.sha256()),
                 List.of(result,stopRef));
             String bundle=evidence.bundle(r.c,List.of(r.c.inputSnapshotRef(),code,stopRef,result,validation));
-            var prior=outcome(r);
             var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
             workspace.completeText(r.c.scope(),r.c.taskId(),binding.path("transportEpoch").asText());
+            if(consoleDelivery)save(r,CONSOLE_DELIVERY,Map.of("resultRef",result));
             tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),new CodingTaskOutcome(
                 prior.schemaVersion(),prior.taskId(),prior.scope(),prior.contractSha256(),Status.COMPLETED,
                 prior.revision()+1,prior.lastEventSequence()+1,prior.createdAt(),at,prior.startedAt(),at,false,null,
-                "Native text turn completed",List.of("Business validation was not performed"),
+                consoleDelivery?"Native turn completed with console delivery":"Native text turn completed",List.of("Business validation was not performed"),
                 prior.inputSnapshotRef(),code,stopRef,result,validation,bundle,ValidationStatus.INCONCLUSIVE,
                 prior.reproducibility(),prior.usage(),new ExecutionControl(null,null,true,false),
                 prior.parentTaskId(),prior.supersedesTaskId(),Map.of()));
@@ -2289,11 +2322,63 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private void stop(Run r,boolean failed,String reason){
         stop(r,reason,null);
     }
+    private boolean consoleDeliveryAllowed(Run r){
+        var context=r.c.runtimeContext();
+        boolean analysisText=NativeSiloTaskService.textDelivery(r.c)
+            &&(Boolean.TRUE.equals(context.get(CodingRuntimeContext.NATIVE_ANALYSIS_TEXT))
+                ||Boolean.TRUE.equals(context.get(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS)));
+        return CodingEngineType.fromContext(context)==CodingEngineType.OPENCODE
+            &&(r.c.objective().deliverables().equals(List.of("REPORT"))||analysisText)
+            &&!NativeSiloTaskService.studio(r.c)
+            &&!CodingRuntimeContext.isInterpretationPlanning(context)
+            &&!NativeExecutionCatalog.isDirect(r.c)
+            &&!context.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+            &&!context.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
+            &&state(r,SEAL_INTENT)==null
+            &&state(r,"native-s3:repair-intent")==null
+            &&state(r,"native-s3:delivery-version")==null
+            &&inputs.requireAuthorized(r.c).getOrDefault("resultSchema",Map.of()) instanceof Map<?,?> schema
+            &&schema.isEmpty();
+    }
+
+    private Optional<JsonNode> boundCompletedTurn(Run r){
+        var binding=state(r,BINDING);
+        var ack=state(r,"native-s3:message-ack");
+        if(ack==null||!ack.hasNonNull("taskId")||!binding.hasNonNull("receiptSessionId")
+                ||!binding.hasNonNull("receiptEpoch"))return Optional.empty();
+        return completedTurnReceipt(r.c.scope(),r.c.taskId(),outcome(r).lastEventSequence())
+            .filter(event->ack.path("taskId").equals(event.path("taskId"))
+                &&binding.path("receiptSessionId").equals(event.path("sessionId"))
+                &&binding.path("receiptEpoch").equals(event.path("epoch")));
+    }
+
+    private boolean tryStoppedConsoleCompletion(Run r,JsonNode remote){
+        if(!workerStopped(remote)||remote.hasNonNull("delivery")||remote.path("deliveryInProgress").asBoolean()
+                ||remote.hasNonNull("nodeValidationTerminal")||!consoleDeliveryAllowed(r))return false;
+        // A stopped Worker can still have completed the turn before its final journal was projected.
+        try{
+            if(!poll(r,"core",true))return stopDeliveryIfRequested(r);
+            if(boundCompletedTurn(r).isEmpty())return false;
+        }catch(NativeS3NodeClient.TransportException | NativeS3NodeClient.NodeException unavailable){
+            return false;
+        }
+        stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,remote);
+        return true;
+    }
+
+    private void cancelWorkspace(Run r){
+        var ws=workspace.get(r.c.scope(),r.c.taskId());
+        if(!Set.of("COMPLETED","CANCELLED","FAILED").contains(ws.status()))
+            workspace.cancel(r.c.scope(),r.c.taskId(),ws.epoch());
+    }
+
     private void stop(Run r,String reason,JsonNode observedStop){
         var ownership=tasks.ownership(r.c.scope(),r.c.taskId());
         if(ownership.fencingToken()!=r.lease.fencingToken()||!Objects.equals(ownership.owner(),r.lease.owner())||!ownership.leaseUntil().isAfter(Instant.now()))throw new IllegalStateException("Stale Java controller cannot cancel a Native session");
         var b=state(r,BINDING);if(b==null){var prior=outcome(r);if(prior.executionControl().stopReason()!=null)tasks.finishStoppedWithoutExecution(r.c.scope(),r.c.taskId(),prior.revision());return;}
-        var ws=workspace.get(r.c.scope(),r.c.taskId());if(!Set.of("COMPLETED","CANCELLED","FAILED").contains(ws.status()))workspace.cancel(r.c.scope(),r.c.taskId(),ws.epoch());
+        boolean consoleCandidate=WORKER_STOPPED_WITHOUT_DELIVERY.equals(reason)
+            &&!stopRequested(r)&&consoleDeliveryAllowed(r);
+        if(!consoleCandidate)cancelWorkspace(r);
         String nodeId=b.path("nodeId").asText("default");
         JsonNode remote=observedStop;
         if(remote==null)try{
@@ -2330,16 +2415,21 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             remote=recoveryStop(r,b,nodeId);
         if(remote.path("stopProof").path("neverAllocated").asBoolean()
                 &&state(r,"native-s3:message-intent")==null&&!tasks.hasStartedOperations(r.c.scope(),r.c.taskId())){
+            if(consoleCandidate)cancelWorkspace(r);
             tasks.finishStoppedWithoutExecution(r.c.scope(),r.c.taskId(),outcome(r).revision(),startupFailure(r));return;
         }
         String proof=stopReference(r,remote);reconcile(r,proof);
         var stopped=outcome(r);
         if(stopped.status().terminal())return;
-        archiveStoppedArtifacts(r,b,remote,proof,false);
+        if(!consoleCandidate)archiveStoppedArtifacts(r,b,remote,proof,false);
         String stopDiagnostic=workerStopSummary(stopObservation,remote.path("stopProof"));
         // Finalize a durable stop while the verified proof and lease are current.
         // Optional historical telemetry can take longer than the control lease.
         if(stopped.executionControl().stopReason()!=null){
+            if(consoleCandidate){
+                cancelWorkspace(r);
+                archiveStoppedArtifacts(r,b,remote,proof,false);
+            }
             tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,stopped.revision(),
                 stopDiagnostic.isBlank()?startupFailure(r):stopDiagnostic);
             archiveRecoveryCheckpoint(r,proof);
@@ -2353,6 +2443,28 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var prior=outcome(r);if(prior.status().terminal())return;
         // Late observations can add starts whose completion was lost with the Worker.
         reconcile(r,proof);
+        if(consoleCandidate){
+            enforceDeadline(r);
+            var receipt=boundCompletedTurn(r);
+            if(!stopRequested(r)&&receipt.isPresent()&&permitsBasicReport(r.c.scope(),r.c.taskId())){
+                String answer=receipt.get().path("payload").path("text").asText();
+                if(answer.isBlank()){
+                    var output=NativeCodingTasks.archivedExecutionOutput(tasks,evidence.assets,r.c.scope(),r.c.taskId());
+                    answer=output.isEmpty()?"Agent 已正常结束，本次没有返回可展示的文本。"
+                        :"## 控制台输出\n\n"+output.stream()
+                            .map(text->text.lines().map(line->"    "+line).collect(java.util.stream.Collectors.joining("\n")))
+                            .collect(java.util.stream.Collectors.joining("\n\n"));
+                }
+                archiveStoppedArtifacts(r,b,remote,proof,true);
+                enforceDeadline(r);
+                if(!stopRequested(r)){
+                    commitTextCompletion(r,b,proof,receipt.get(),answer,true);
+                    return;
+                }
+            }
+            cancelWorkspace(r);
+            archiveStoppedArtifacts(r,b,remote,proof,false);
+        }
         prior=outcome(r);if(prior.status().terminal())return;
         if(prior.executionControl().stopReason()!=null){
             tasks.finishStoppedAfterReconciliation(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),

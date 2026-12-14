@@ -1183,7 +1183,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             var contract = com.chatchat.agents.orchestration.analysis.model.AnalysisReportContract.modelReport(markdown, 0, 0, 1);
             metadata.put("analysisReportContract", contract.toMap());
             if (report.containsKey("visualReport")) metadata.put("visualReport", report.get("visualReport"));
-            if (fileDeliveryCompleted) {
+            if (fileDeliveryCompleted || settled && "COMPLETED".equals(report.get("status"))
+                    && Boolean.TRUE.equals(report.get("consoleDeliveryCompleted"))) {
                 metadata.put("executionStatus", "SUCCESS");
             } else if (archivedMarkdown || nativeFinalAnswer || verifiedBasicReport || "PARTIAL".equals(report.get("status"))) {
                 metadata.put("executionStatus", "PARTIAL_SUCCESS");

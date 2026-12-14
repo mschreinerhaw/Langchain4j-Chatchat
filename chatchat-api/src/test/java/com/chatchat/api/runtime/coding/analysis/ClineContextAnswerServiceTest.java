@@ -277,6 +277,21 @@ class ClineContextAnswerServiceTest {
         assertThat(outcome.publicStatus()).isEqualTo("SUCCESS");
         verify(runs).complete(eq("run"), any());
     }
+    @Test void publishesBoundConsoleDeliveryAsSuccess() {
+        when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenAnswer(call -> {
+            Map<String,Dataset> sources = call.getArgument(2);
+            sources.put("console", new Dataset("console", Map.of(),
+                List.of(Map.of("reportMarkdown", "Computed total: 42"))));
+            return Map.of("status", "COMPLETED", "resultAvailable", true, "consoleDeliveryCompleted", true,
+                "datasetReference", "console");
+        });
+        var response = service.answer(request(), context, skill, "");
+        assertThat(response.getAnswer()).isEqualTo("Computed total: 42");
+        var outcome = (com.chatchat.common.runtime.capability.WorkflowOutcome) response.getMetadata().get("workflowOutcome");
+        assertThat(outcome.publicStatus()).isEqualTo("SUCCESS");
+        verify(runs).complete(eq("run"), any());
+    }
+
     @Test void confirmedDeadlineWithoutReportReturnsOutcomeForUnifiedFallback() {
         when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenReturn(Map.of(
             "resultAvailable", false, "status", "BUDGET_EXCEEDED", "reasonCode", "DEADLINE_EXCEEDED",

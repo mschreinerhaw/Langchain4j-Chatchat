@@ -1,5 +1,6 @@
 package com.chatchat.api.runtime.coding.nativecline;
 
+import com.chatchat.agents.runtime.coding.DurableCodingTaskService;
 import com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
@@ -49,8 +50,8 @@ public final class NativeCodingTasks {
     private final CodingInvocationContext identity;
     private final UserAssetService assets;
     private final CodingEvidenceCollector collector;
-    private final com.chatchat.agents.runtime.coding.DurableCodingTaskService tasks;
-    public NativeCodingTasks(NativeSiloTaskService capture,NativeS3CodingAdapter adapter,NativeS3Settings settings,CodingInvocationContext identity,UserAssetService assets,CodingEvidenceCollector collector,com.chatchat.agents.runtime.coding.DurableCodingTaskService tasks){
+    private final DurableCodingTaskService tasks;
+    public NativeCodingTasks(NativeSiloTaskService capture,NativeS3CodingAdapter adapter,NativeS3Settings settings,CodingInvocationContext identity,UserAssetService assets,CodingEvidenceCollector collector,DurableCodingTaskService tasks){
         this.capture=capture;this.adapter=adapter;this.settings=settings;this.identity=identity;this.assets=assets;this.collector=collector;this.tasks=tasks;
     }
     public record Submitted(String taskId,String runId,CodingTaskOutcome outcome){}
@@ -373,11 +374,13 @@ public final class NativeCodingTasks {
                 "terminal", latest.status().terminal());
         var result = new LinkedHashMap<String,Object>(Map.of("stdout", stdout, "files", files,
             "archivedFiles", archived, "filesAvailable", filesAvailable, "terminal", latest.status().terminal()));
-        if (latest.status() == CodingTaskOutcome.Status.COMPLETED && NativeSiloTaskService.textDelivery(contract)
-                && latest.resultDatasetRef() != null) {
+        boolean textDelivery = NativeSiloTaskService.textDelivery(contract);
+        if (latest.status() == CodingTaskOutcome.Status.COMPLETED && latest.resultDatasetRef() != null
+                && (textDelivery || completedConsoleDelivery(scope, task, latest))) {
             var dataset = collector.registeredResult(scope, task, latest.resultDatasetRef());
             var rows = dataset.handle().readPage(0, 1).rows();
-            if (!rows.isEmpty() && rows.get(0).get("text") instanceof String answer && !answer.isBlank()) {
+            if (!rows.isEmpty() && rows.get(0).get(textDelivery?"text":"reportMarkdown") instanceof String answer
+                    && !answer.isBlank()) {
                 result.put("finalText", com.chatchat.common.interaction.UserFacingAnswerSanitizer.sanitize(answer));
             }
         }
@@ -663,6 +666,11 @@ public final class NativeCodingTasks {
                 && displayedArtifacts.stream().anyMatch(file -> "AVAILABLE".equals(file.state())
                     && "ARTIFACT".equals(file.kind()) && file.sealedNativeArtifact());
         if (fileDeliveryCompleted) result.put("fileDeliveryCompleted", true);
+        boolean consoleDeliveryCompleted=canReadArchives && completedConsoleDelivery(scope,task,outcome);
+        if (consoleDeliveryCompleted) {
+            result.put("consoleDeliveryCompleted", true);
+            result.put("formalArtifactDeliveryStatus","NOT_APPLICABLE");
+        }
         if(outcome.resultDatasetRef()!=null){
             try {
                 var dataset=collector.registeredResult(scope,task,outcome.resultDatasetRef());
@@ -678,7 +686,8 @@ public final class NativeCodingTasks {
         }
         if(NativeSiloTaskService.textDelivery(tasks.contract(scope,task))){
             result.put("deliveryMode","TEXT");
-            result.put("nativeTurnCompleted",tasks.privateState(scope,task,NativeS3CodingAdapter.TEXT_COMPLETION)!=null);
+            result.put("nativeTurnCompleted",consoleDeliveryCompleted
+                || tasks.privateState(scope,task,NativeS3CodingAdapter.TEXT_COMPLETION)!=null);
             result.put("formalArtifactDeliveryStatus","NOT_APPLICABLE");
             if(result.get("results") instanceof List<?> rows && !rows.isEmpty()
                     && rows.get(0) instanceof Map<?,?> row && row.get("text") instanceof String answer)
@@ -740,6 +749,12 @@ public final class NativeCodingTasks {
             });
         }
         return result;
+    }
+
+    private boolean completedConsoleDelivery(KernelDataScope scope, String task, CodingTaskOutcome outcome) {
+        if (outcome.status()!=CodingTaskOutcome.Status.COMPLETED || outcome.resultDatasetRef()==null) return false;
+        var delivery=tasks.privateState(scope,task,NativeS3CodingAdapter.CONSOLE_DELIVERY);
+        return delivery!=null && outcome.resultDatasetRef().equals(delivery.path("resultRef").asText());
     }
 
     private static boolean hasReportRow(Map<String, Object> result) {
@@ -806,12 +821,18 @@ public final class NativeCodingTasks {
         return source.length == 3 ? source[2] : "";
     }
     List<String> archivedExecutionOutput(KernelDataScope scope, String task) {
+        return archivedExecutionOutput(tasks, assets, scope, task);
+    }
+
+    static List<String> archivedExecutionOutput(DurableCodingTaskService tasks, UserAssetService assets,
+            KernelDataScope scope, String task) {
         var previews = new LinkedHashSet<String>();
         var receipts = tasks.nativeTelemetry(scope, task, "execution").stream()
             .filter(row -> row.path("finishedAt").isTextual() && "SUCCEEDED".equals(row.path("status").asText())
                 && row.path("exitCode").asInt(-1) == 0 && !row.hasNonNull("exceptionSummary")
                 && row.path("stdoutAssetId").isTextual()
-                && com.chatchat.api.runtime.coding.monitor.CodingMonitorMetrics.pythonProcess(row.path("command")))
+                && (row.path("pythonObserved").asBoolean()
+                    || com.chatchat.api.runtime.coding.monitor.CodingMonitorMetrics.pythonProcess(row.path("command"))))
             .sorted(Comparator.comparing((JsonNode row) -> row.path("finishedAt").asText()).reversed())
             .limit(12).toList();
         for (var receipt : receipts) {

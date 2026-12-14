@@ -286,7 +286,7 @@ function workerRequest(r,path,method='GET',value,headers={}){return new Promise(
  req.setTimeout(path.endsWith('/finish-framework')?175000:95000,()=>req.destroy(error('Native control timeout',504)));req.on('error',reject);req.end(value===undefined?undefined:JSON.stringify(value));
 });}
 async function workerJSON(r,path,method,value,headers){const response=await workerRequest(r,path,method,value,headers);const chunks=[];for await(const b of response)chunks.push(b);const data=JSON.parse(Buffer.concat(chunks));if(response.statusCode>=400)throw error(data.code??'Native request rejected',response.statusCode);return {code:response.statusCode,data};}
-function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.nodeValidation?{nodeValidation:r.nodeValidation}:{}),...(r.nodeValidationTerminal?{nodeValidationTerminal:r.nodeValidationTerminal}:{}),...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,...(r.planCheckpoint?{planCheckpoint:r.planCheckpoint.receipt}:{}),uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false,...(isNativeCoding(r.contract)?{codingHistoryRecovery:true,workerTerminationReason:r.workerTerminationReason??null,codingRecovery:r.codingRecovery??null}:{})}:{})};}
+function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.nodeValidation?{nodeValidation:r.nodeValidation}:{}),...(r.nodeValidationTerminal?{nodeValidationTerminal:r.nodeValidationTerminal}:{}),...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{workerTerminationReason:r.workerTerminationReason??null,delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,...(r.planCheckpoint?{planCheckpoint:r.planCheckpoint.receipt}:{}),uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false,...(isNativeCoding(r.contract)?{codingHistoryRecovery:true,codingRecovery:r.codingRecovery??null}:{})}:{})};}
 async function operation(r,path,value={}){
  if(!cfg.operations)throw error('Operation authority unavailable',503);
  const response=await fetch(cfg.operations.url+path,{method:'POST',headers:{authorization:'Bearer '+cfg.operations.secret,'content-type':'application/json'},body:JSON.stringify({identity:r.contract,...value})});
@@ -311,7 +311,7 @@ async function stop(r,reason){
  try{if(r.containerId||executor&&(r.provisioningAttempted||r.contract.s3))r.stopProof=await cancelWorker(r);r.workerState='STOPPED';r.taskState='CANCELLED_LOCAL_ONLY';}
  catch{r.workerState='RECOVERABLE';r.taskState='UNKNOWN';}
  if(cfg.operations){try{await reconcileRemote(r,true);r.taskState=r.remoteStopConfirmed?'CANCELLED_REMOTE_CONFIRMED':'UNKNOWN';}catch{r.remoteStopConfirmed=false;r.taskState='UNKNOWN';}if(!r.remoteStopConfirmed)r.workerState='RECOVERABLE';}
- brokers.get(r.workerId)?.close();save(r);event(r,'worker.stopped',{workerState:r.workerState,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true});
+ brokers.get(r.workerId)?.close();save(r);event(r,'worker.stopped',{workerState:r.workerState,reason:r.workerTerminationReason,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true});
  if(r.stopProof?.running===false||r.remoteStopConfirmed===true)
   event(r,'runtime.phase',{phase:'WORKER_STOP_CONFIRMED'});
 }
@@ -988,6 +988,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(r?.contract.s3&&parts.length===4&&
       (parts[3]==='partial-artifacts'&&req.method==='GET'||parts[3]==='partial-content'&&req.method==='POST')){
+   refreshRevocation(r);
    const proof=r.stopProof;
    if(!r.revoked||r.workerState!=='STOPPED'||proof?.running!==false||proof.allocationFenced!==true||
        !r.containerId||proof.containerId!==r.containerId||r.acceptance||!r.nativeSessionId)

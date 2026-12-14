@@ -1101,14 +1101,18 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private boolean recoverBinding(Run r)throws InterruptedException{
         if(state(r,SEAL_INTENT)!=null)return true;
         var prior=state(r,BINDING);boolean restart;boolean recoverCoding=false;
-        try{var remote=client(r).status(prior.path("grant").asText(),prior.path("sessionId").asText());restart="STOPPED".equals(remote.path("workerState").asText())&&!remote.hasNonNull("delivery");recoverCoding=restart&&canResumeCoding(r,prior,remote);}
+        JsonNode remote=null;
+        try{remote=client(r).status(prior.path("grant").asText(),prior.path("sessionId").asText());restart="STOPPED".equals(remote.path("workerState").asText())&&!remote.hasNonNull("delivery");recoverCoding=restart&&canResumeCoding(r,prior,remote);}
         catch(NativeS3NodeClient.NodeException error){if(error.status()!=404&&error.status()<500)throw error;restart=true;}
         catch(IllegalStateException unavailable){if(unavailable.getCause()==null)throw unavailable;restart=true;}
         if(!restart)return true; // Observe the original live Session.
         if(modelWaitEligible(r)&&parkForModelFailure(r,prior))return awaitModelResume(r);
         if(state(r,STARTUP_RETRY)!=null&&state(r,"native-s3:message-intent")==null)return true;
         if(state(r,"native-s3:message-intent")!=null&&!recoverCoding&&!canReplayAnalysis(r)){
-            stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,recoveryStop(r,prior,prior.path("nodeId").asText("default")));
+            var stopped=recoveryStop(r,prior,prior.path("nodeId").asText("default"));
+            if(remote!=null&&remote.path("workerTerminationReason").isTextual())
+                ((ObjectNode)stopped).set("workerTerminationReason",remote.path("workerTerminationReason"));
+            stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,stopped);
             return false;
         }
         replaceStoppedBinding(r,prior,false,recoverCoding);
@@ -2284,6 +2288,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             catch(NativeS3NodeClient.TransportException unknown){if(Thread.currentThread().isInterrupted())throw unknown;break;}
             catch(NativeS3NodeClient.NodeException unavailable){if(!stopControlUnavailable(r,unavailable))throw unavailable;break;}
         }
+        String terminationReason=remote.path("workerTerminationReason").asText();
         if(!workerStopped(remote)||remote.path("stopProof").path("neverAllocated").asBoolean()
                 &&!remote.path("stopProof").path("allocationFenced").asBoolean())
             remote=recoveryStop(r,b,nodeId);
@@ -2318,12 +2323,13 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         String failureSummary=reason;
         if(WORKER_STOPPED_WITHOUT_DELIVERY.equals(reason)){
+            var stopProof=remote.path("stopProof");
             var latest=tasks.nativeTelemetry(r.c.scope(),r.c.taskId(),"model").stream()
                 .filter(receipt->receipt.hasNonNull("finishedAt"))
                 .max(Comparator.comparing(receipt->receipt.path("finishedAt").asText()));
             failureSummary=latest
                 .filter(receipt->"FAILED".equals(receipt.path("status").asText()))
-                .map(NativeS3CodingAdapter::modelFailureSummary).orElse(reason);
+                .map(NativeS3CodingAdapter::modelFailureSummary).orElseGet(() -> workerFailureSummary(terminationReason,stopProof));
             var rejection=tasks.nativeTelemetry(r.c.scope(),r.c.taskId(),"model-admission").stream()
                 .filter(receipt->receipt.path("timestamp").asText().compareTo(
                     latest.map(value->value.path("finishedAt").asText()).orElse(""))>=0)
@@ -2332,7 +2338,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         var archive=state(r,PARTIAL_DELIVERY);
         boolean preserved=prior.startedAt()!=null&&archive!=null&&archive.path("assetIds").size()>0
-            &&reason.startsWith("OUTPUT_CONTRACT_VIOLATION");
+            &&(WORKER_STOPPED_WITHOUT_DELIVERY.equals(reason)||reason.startsWith("OUTPUT_CONTRACT_VIOLATION"));
         var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);var proposal=new CodingTaskOutcome(prior.schemaVersion(),prior.taskId(),prior.scope(),prior.contractSha256(),preserved?Status.PARTIAL:Status.FAILED,prior.revision()+1,prior.lastEventSequence()+1,prior.createdAt(),at,prior.startedAt(),at,false,
             reason.startsWith("OUTPUT_CONTRACT_VIOLATION")||reason.startsWith("STRUCTURE_REPAIR_")||"NODE_VALIDATION_RECEIPT_MISMATCH".equals(reason)?CodingErrorCode.OUTPUT_CONTRACT_VIOLATION:
                 "NODE_VALIDATOR_FAILED".equals(reason)?CodingErrorCode.ADAPTER_UNAVAILABLE:
@@ -2341,6 +2347,21 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposal);
         archiveRecoveryCheckpoint(r,proof);
     }
+    private static String workerFailureSummary(String reason,JsonNode stopProof){
+        String detail=switch(reason){
+            case "worker-lost" -> "Worker process exited";
+            case "native-core-unavailable", "native-core-lost" -> "Native session became unavailable";
+            case "operation-control-lost" -> "Worker lost operation control";
+            case "lease-expired" -> "Worker execution lease expired";
+            case "broker-lost-after-completion" -> "Broker restarted after the native turn completed";
+            default -> "";
+        };
+        var exitCode=stopProof.path("exitCode");
+        if(exitCode.isIntegralNumber()&&exitCode.canConvertToInt()){
+            detail+=(detail.isEmpty()?"":", ")+"Worker exit code "+exitCode.intValue();
+        }
+        return detail.isEmpty()?WORKER_STOPPED_WITHOUT_DELIVERY:WORKER_STOPPED_WITHOUT_DELIVERY+" ("+detail+")";
+    }
     private boolean stopControlUnavailable(Run r,NativeS3NodeClient.NodeException failure){
         return Set.of(404,502,503,504).contains(failure.status())
             || failure.status()==403&&(outcome(r).executionControl().stopReason()==CodingErrorCode.CANCEL_REQUESTED
@@ -2348,8 +2369,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     &&!tasks.hasStartedOperations(r.c.scope(),r.c.taskId()));
     }
     private void archiveStoppedArtifacts(Run r,JsonNode binding,JsonNode remote,String proof,boolean completedText){
+        // The recovery endpoint only attests the stopped container. The Broker
+        // checks revocation before it exposes the corresponding file inventory.
         var stop=remote.path("stopProof");
-        if(!stop.path("allocationFenced").asBoolean()||!remote.path("revoked").asBoolean()
+        if(!workerStopped(remote)||!stop.path("allocationFenced").asBoolean()||stop.path("neverAllocated").asBoolean()
                 ||!settings.hasLiveNode(binding.path("nodeId").asText("default"))
                 ||state(r,"native-s3:disclosure-denied")!=null||state(r,PARTIAL_DELIVERY)!=null)return;
         String session=binding.path("sessionId").asText(),grant=binding.path("grant").asText();
@@ -2358,9 +2381,12 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         boolean incomplete=false;
         try{
             var inventory=client(r).partialArtifacts(grant,session);
+            var worker=inventory.path("workerId");
             if(!session.equals(inventory.path("sessionId").asText())
                     ||!container.equals(inventory.path("containerId").asText())
-                    ||!remote.path("workerId").isTextual()||!remote.path("workerId").equals(inventory.path("workerId"))
+                    ||!worker.isTextual()||worker.asText().isBlank()
+                    ||binding.hasNonNull("workerId")&&!binding.path("workerId").equals(worker)
+                    ||remote.hasNonNull("workerId")&&!remote.path("workerId").equals(worker)
                     ||!inventory.path("artifacts").isArray()||inventory.path("artifacts").size()>32)
                 throw new SecurityException("Stopped inventory is outside the current task");
             var observations=new SiloCodingWorkspaceService.StopObservation(container,true,"NATIVE_EXECUTOR_OBSERVATION");

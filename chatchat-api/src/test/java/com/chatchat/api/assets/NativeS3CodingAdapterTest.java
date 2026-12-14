@@ -51,6 +51,7 @@ class NativeS3CodingAdapterTest {
     int previewRejections;
     boolean repairSchema;
     final AtomicInteger recoveryStops=new AtomicInteger();
+    final AtomicInteger partialContentReads=new AtomicInteger();
     final AtomicInteger allocations=new AtomicInteger();
     int startupFailures,startupHttp=503;
     boolean failAfterDispatch,unfencedStartup,transientStatusAfterDispatch;
@@ -381,6 +382,35 @@ class NativeS3CodingAdapterTest {
             assertThat(recoveryStops).hasValue(1);
             return null;
         });
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void independentStopArchivesOnlyArtifactsFromTheFencedContainer(boolean matchingContainer){
+        dispatchedAnalysisFailure=matchingContainer?"RECOVERY_ARTIFACT":"WRONG_ARTIFACT_CONTAINER";
+        String task="native-recovery-artifact";
+        var result=runManagedStartup(task);
+
+        assertThat(result.status()).isEqualTo(matchingContainer?CodingTaskOutcome.Status.PARTIAL:CodingTaskOutcome.Status.FAILED);
+        if(matchingContainer)
+            assertThat(result.summary()).contains("Worker process exited","Worker exit code 137","Container reported OOMKilled");
+        else
+            assertThat(result.summary()).contains("Native session became unavailable","OpenCode interrupted (inactivity)",
+                "Native Session interrupted","Worker exit code 143");
+        assertThat(result.resultDatasetRef()).isNull();
+        assertThat(recoveryStops).hasValue(1);
+        assertThat(allocations).hasValue(1);
+        assertThat(messageCalls).hasValue(1);
+        var receipt=authorized(()->tasks.privateState(fixture.scope,task,DurableCodingTaskService.NATIVE_PARTIAL_DELIVERY));
+        assertThat(receipt.path("status").asText()).isEqualTo(matchingContainer?"PARTIALLY_ARCHIVED":"PARTIAL_ARCHIVE_FAILED");
+        assertThat(partialContentReads).hasValue(matchingContainer?1:0);
+        var files=fixture.assets.list(fixture.owner,UserAssetService.Kind.ARTIFACT,task,10);
+        assertThat(files).hasSize(matchingContainer?1:0);
+        if(matchingContainer){
+            assertThat(receipt.path("assetIds").path(0).asText()).isEqualTo(files.get(0).id());
+            assertThat(files.get(0).sha256()).isEqualTo(UserAssetService.hash(output));
+            assertThat(fixture.assets.read(fixture.owner,files.get(0).id())).isEqualTo(output);
+        }
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -939,6 +969,13 @@ class NativeS3CodingAdapterTest {
             String token=exchange.getRequestHeaders().getFirst("Authorization").substring(7);var identity=json.readTree(Base64.getUrlDecoder().decode(token.split("\\.")[0]));
             if(path.endsWith("/recovery-stop")){
                 if(recoveryStops.incrementAndGet()==1&&failFirstRecovery){reply(exchange,503,Map.of("code","RECOVERY_UNAVAILABLE"));return;}
+                if(identity.path("taskId").asText().equals("native-recovery-artifact")){
+                    reply(exchange,200,Map.of("sessionId",identity.path("sessionId").asText(),"stopProof",
+                        Map.of("containerId","a".repeat(64),"running",false,"allocationFenced",true,
+                            "exitCode","RECOVERY_ARTIFACT".equals(dispatchedAnalysisFailure)?137:143,
+                            "oomKilled","RECOVERY_ARTIFACT".equals(dispatchedAnalysisFailure))));
+                    return;
+                }
                 reply(exchange,200,Map.of("sessionId",identity.path("sessionId").asText(),"stopProof",
                     rejectAllocation||startupFailures>0&&allocations.get()<=startupFailures?Map.of("neverAllocated",true,"running",false,"allocationFenced",!unfencedStartup):
                         Map.of("containerId","a".repeat(64),"running",false,"allocationFenced",!"UNFENCED".equals(dispatchedAnalysisFailure))));
@@ -969,6 +1006,17 @@ class NativeS3CodingAdapterTest {
                         ||dispatchedAnalysisFailure!=null&&allocations.get()==1)){
                     if(Set.of("RECOVERABLE","PERSISTENT").contains(dispatchedAnalysisFailure)){
                         reply(exchange,200,Map.of("workerState","RECOVERABLE"));return;
+                    }
+                    if(identity.path("taskId").asText().equals("native-recovery-artifact")){
+                        var stopped=new LinkedHashMap<String,Object>();
+                        stopped.put("workerState","STOPPED");
+                        if("WRONG_ARTIFACT_CONTAINER".equals(dispatchedAnalysisFailure)){
+                            stopped.put("workerTerminationReason","native-core-unavailable");
+                            stopped.put("workerStopDiagnostic",Map.of("nativeStatus","failed","nativeFailure",Map.of(
+                                "engine","OPENCODE","outcome","interrupted","reason","inactivity",
+                                "message","Native Session interrupted")));
+                        }else stopped.put("workerTerminationReason","worker-lost");
+                        reply(exchange,200,stopped);return;
                     }
                     if(!reportedInitialTransportFailure&&!"STOPPED_DIRECT".equals(dispatchedAnalysisFailure)){
                         reportedInitialTransportFailure=true;
@@ -1079,6 +1127,17 @@ class NativeS3CodingAdapterTest {
                 }
                 if(dropAfterAccept){dropAfterAccept=false;exchange.close();return;}
                 reply(exchange,202,accepted);return;
+            }
+            if(path.endsWith("/partial-artifacts")&&identity.path("taskId").asText().equals("native-recovery-artifact")){
+                if(recoveryStops.get()==0){reply(exchange,409,Map.of("code","STOP_REQUIRED"));return;}
+                reply(exchange,200,Map.of("sessionId",identity.path("sessionId").asText(),"workerId","original-worker",
+                    "containerId",("WRONG_ARTIFACT_CONTAINER".equals(dispatchedAnalysisFailure)?"b":"a").repeat(64),
+                    "artifacts",List.of(new SiloCodingWorkspaceService.Artifact(outputPath,outputType,output.length,UserAssetService.hash(output)))));
+                return;
+            }
+            if(path.endsWith("/partial-content")&&identity.path("taskId").asText().equals("native-recovery-artifact")){
+                partialContentReads.incrementAndGet();
+                reply(exchange,200,Map.of("path",outputPath,"data",Base64.getEncoder().encodeToString(output)));return;
             }
             if(path.endsWith("/delivery-content")){
                 reply(exchange,200,Map.of("path",outputPath,"data",Base64.getEncoder().encodeToString(output)));return;

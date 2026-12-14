@@ -220,7 +220,7 @@ function rejectPlanPreview(res,message){
 }
 function event(r,type,detail={}){
  const recorded=audit.append({type,sessionId:r?.contract.sessionId,tenantId:r?.contract.tenantId,workerId:r?.workerId,...detail});
- if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type.startsWith('native.execution.')||['native.node.validation','delivery.sealed','s3.delivery.uploaded','runtime.phase'].includes(type)))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
+ if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type.startsWith('native.execution.')||['native.node.validation','delivery.sealed','s3.delivery.uploaded','runtime.phase','worker.stopping','worker.stopped'].includes(type)))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
   sessionId:r.contract.sessionId,tenantId:r.contract.tenantId,sourceEventId:recorded.eventId,...detail});
 }
 const settlementDir=r=>join(cfg.stateRoot,'workers',r.workerId,'model-settlement');
@@ -286,7 +286,7 @@ function workerRequest(r,path,method='GET',value,headers={}){return new Promise(
  req.setTimeout(path.endsWith('/finish-framework')?175000:95000,()=>req.destroy(error('Native control timeout',504)));req.on('error',reject);req.end(value===undefined?undefined:JSON.stringify(value));
 });}
 async function workerJSON(r,path,method,value,headers){const response=await workerRequest(r,path,method,value,headers);const chunks=[];for await(const b of response)chunks.push(b);const data=JSON.parse(Buffer.concat(chunks));if(response.statusCode>=400)throw error(data.code??'Native request rejected',response.statusCode);return {code:response.statusCode,data};}
-function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.nodeValidation?{nodeValidation:r.nodeValidation}:{}),...(r.nodeValidationTerminal?{nodeValidationTerminal:r.nodeValidationTerminal}:{}),...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,...(r.planCheckpoint?{planCheckpoint:r.planCheckpoint.receipt}:{}),uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false,...(isNativeCoding(r.contract)?{codingHistoryRecovery:true,workerTerminationReason:r.workerTerminationReason??null,codingRecovery:r.codingRecovery??null}:{})}:{})};}
+function publicState(r,native){return {sessionId:r.contract.sessionId,runtimeTaskId:r.contract.taskId,workerId:r.workerId,workerState:r.workerState,taskState:r.taskState,revoked:r.revoked,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true,native:native??null,...(r.nodeValidation?{nodeValidation:r.nodeValidation}:{}),...(r.nodeValidationTerminal?{nodeValidationTerminal:r.nodeValidationTerminal}:{}),...(r.startFailure?{startFailure:r.startFailure}:{}),...(r.contract.s3?{workerTerminationReason:r.workerTerminationReason??null,workerStopDiagnostic:r.workerStopDiagnostic??null,delivery:r.delivery??null,deliveryInProgress:!!r.sealProgress,...(r.planCheckpoint?{planCheckpoint:r.planCheckpoint.receipt}:{}),uploadReceipt:r.uploadReceipt??null,acceptance:r.acceptance??null}:{}),...(executor?{resourceEnforced:r.resourceEnforced??false,productionReady:false,...(isNativeCoding(r.contract)?{codingHistoryRecovery:true,codingRecovery:r.codingRecovery??null}:{})}:{})};}
 async function operation(r,path,value={}){
  if(!cfg.operations)throw error('Operation authority unavailable',503);
  const response=await fetch(cfg.operations.url+path,{method:'POST',headers:{authorization:'Bearer '+cfg.operations.secret,'content-type':'application/json'},body:JSON.stringify({identity:r.contract,...value})});
@@ -299,19 +299,21 @@ async function reconcileRemote(r,cancel=false){
  if(cancel)for(const o of operations)if(!['COMPLETED','FAILED','CANCELLED'].includes(o.state))await operation(r,'/cancel',{operationId:o.operationId});
  operations=await operation(r,'/list');r.remoteStopConfirmed=operations.every(o=>['COMPLETED','FAILED','CANCELLED'].includes(o.state)&&o.receipt?.stopConfirmed&&o.stopProofRef);r.operations=operations.map(o=>({operationId:o.operationId,state:o.state,stopProofRef:o.stopProofRef??null}));if(cancel&&r.remoteStopConfirmed&&r.stopProof)r.operationOutcome=await operation(r,'/finish',{localStopProof:r.stopProof});save(r);return r.remoteStopConfirmed;
 }
-async function stop(r,reason){
+async function stop(r,reason,diagnostic){
  if(r.workerState==='STOPPED'&&r.contract.s3&&r.stopProof?.running===false
     &&r.stopProof.allocationFenced===true){
   r.revoked=true;r.taskState='CANCELLED';for(const controller of calls.get(r.workerId)??[])controller.abort();save(r);event(r,'task.revoked',{reason});return;
  }
- if(r.workerState==='STOPPING'||r.workerState==='STOPPED'&&!r.contract.s3)return;r.revoked=true;r.workerState='STOPPING';r.taskState='STOPPING';r.workerTerminationReason??=reason;save(r);event(r,'worker.stopping',{reason});
+ if(r.workerState==='STOPPING'||r.workerState==='STOPPED'&&!r.contract.s3)return;r.revoked=true;r.workerState='STOPPING';r.taskState='STOPPING';r.workerTerminationReason??=reason;
+ r.workerStopDiagnostic??={reason,...diagnostic};
+ save(r,true);event(r,'worker.stopping',r.workerStopDiagnostic);
  for(const response of streams.get(r.workerId)??[])response.end();for(const controller of calls.get(r.workerId)??[])
   controller.abort(modelAbort(reason==='lease-expired'?'RUNTIME_DEADLINE_EXCEEDED':'RUNTIME_TASK_STOPPED'));
  try{if(r.nativeSessionId)await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/cancel','POST',{});}catch{}
  try{if(r.containerId||executor&&(r.provisioningAttempted||r.contract.s3))r.stopProof=await cancelWorker(r);r.workerState='STOPPED';r.taskState='CANCELLED_LOCAL_ONLY';}
  catch{r.workerState='RECOVERABLE';r.taskState='UNKNOWN';}
  if(cfg.operations){try{await reconcileRemote(r,true);r.taskState=r.remoteStopConfirmed?'CANCELLED_REMOTE_CONFIRMED':'UNKNOWN';}catch{r.remoteStopConfirmed=false;r.taskState='UNKNOWN';}if(!r.remoteStopConfirmed)r.workerState='RECOVERABLE';}
- brokers.get(r.workerId)?.close();save(r);event(r,'worker.stopped',{workerState:r.workerState,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true});
+ brokers.get(r.workerId)?.close();save(r);event(r,'worker.stopped',{workerState:r.workerState,reason:r.workerTerminationReason,stopProof:r.stopProof??null,remoteStopConfirmed:r.remoteStopConfirmed===true});
  if(r.stopProof?.running===false||r.remoteStopConfirmed===true)
   event(r,'runtime.phase',{phase:'WORKER_STOP_CONFIRMED'});
 }
@@ -988,6 +990,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(r?.contract.s3&&parts.length===4&&
       (parts[3]==='partial-artifacts'&&req.method==='GET'||parts[3]==='partial-content'&&req.method==='POST')){
+   refreshRevocation(r);
    const proof=r.stopProof;
    if(!r.revoked||r.workerState!=='STOPPED'||proof?.running!==false||proof.allocationFenced!==true||
        !r.containerId||proof.containerId!==r.containerId||r.acceptance||!r.nativeSessionId)
@@ -1242,6 +1245,7 @@ const server=http.createServer(async(req,res)=>{
    if(r.workerState==='STARTING')return send(res,200,publicState(r,native));
    await validatePublishedAnalysis(r,native);
    await validateOpenCodeArtifact(r,native);
+   if(r.revoked)return send(res,200,publicState(r));
    if((r.contract.publishedAnalysisProgram||validatesOpenCodeArtifact(r.contract))&&native.status==='turn_completed'&&!r.nodeValidation&&!r.nodeValidationTerminal)
     return send(res,200,publicState(r,{...native,status:'running'}));
    r.workerState=native.status==='awaiting_permission'?'WAITING_APPROVAL':native.status==='turn_completed'?'COMPLETED':native.status==='failed'?'RECOVERABLE':native.status==='idle'?'READY':'RUNNING';
@@ -1250,7 +1254,8 @@ const server=http.createServer(async(req,res)=>{
    else if(native.status==='failed')r.taskState='UNKNOWN';
    else if(['running','awaiting_permission','awaiting_input'].includes(native.status))r.taskState='RUNNING';
    save(r);
-   if(r.contract.s3&&['failed','recoverable','cancelled'].includes(native.status))void stop(r,'native-core-unavailable');
+   if(r.contract.s3&&['failed','recoverable','cancelled'].includes(native.status))
+    void stop(r,'native-core-unavailable',{nativeStatus:native.status,nativeFailure:native.failure});
    return send(res,200,publicState(r,native));
   }
   res.writeHead(reply.statusCode,{'content-type':reply.headers['content-type']??'application/json','cache-control':'no-store'});
@@ -1278,7 +1283,26 @@ if(cfg.s3?.autoApproveAuthorizedTools){
 }
 if(cfg.operations){
  for(const r of records.values())if(r.operationSession&&r.revoked)try{await reconcileRemote(r,true);}catch{event(r,'recovery.remote_unconfirmed');}
- const monitor=setInterval(()=>{for(const r of records.values())if(r.operationSession&&!r.revoked&&!r.monitorBusy){r.monitorBusy=true;(async()=>{try{const info=await inspectWorker(r);if(!info.State.Running){await stop(r,'worker-lost');return;}const native=(await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status')).data;if(['failed','recoverable','cancelled'].includes(native.status)){await stop(r,'native-core-lost');return;}await operation(r,'/heartbeat',{epoch:r.nativeEpoch});}catch{await stop(r,'operation-control-lost');}finally{r.monitorBusy=false;}})();}},3000);monitor.unref();
+ const monitor=setInterval(()=>{for(const r of records.values())if(r.operationSession&&!r.revoked&&!r.monitorBusy){
+  r.monitorBusy=true;
+  (async()=>{
+   let stage='executor-inspect';
+   try{
+    const info=await inspectWorker(r);
+    if(!info.State.Running){await stop(r,'worker-lost');return;}
+    stage='native-status';
+    const {data:native}=await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status');
+    if(['failed','recoverable','cancelled'].includes(native.status)){
+     await stop(r,'native-core-lost',{nativeStatus:native.status,nativeFailure:native.failure});
+     return;
+    }
+    stage='operation-heartbeat';
+    await operation(r,'/heartbeat',{epoch:r.nativeEpoch});
+   }catch(failure){
+    await stop(r,'operation-control-lost',{stage,...(Number.isInteger(failure.status)?{httpStatus:failure.status}:{})});
+   }finally{r.monitorBusy=false;}
+  })();
+ }},3000);monitor.unref();
 }
 server.listen(cfg.port??18328,cfg.host??'127.0.0.1',()=>console.log(JSON.stringify({event:'governance.ready',stage:'P3.1',recovery:'fail-closed; no operation replay',maxWorkers:cfg.maxWorkers})));
 async function shutdown(){server.close();await Promise.all([...records.values()].filter(r=>!r.sealProgress&&!['STOPPED','START_FAILED','RECOVERABLE'].includes(r.workerState)).map(r=>stop(r,'control-shutdown')));process.exit(0);}

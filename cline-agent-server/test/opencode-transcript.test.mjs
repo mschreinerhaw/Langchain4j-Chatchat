@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenCodeSessionApi } from '../../coding-agent-node/src/opencode-session-api.js';
 import { permitsNativeBrokerRequest } from '../src/task-contract.mjs';
+import { redactDiagnosticText } from '../src/model-receipt.mjs';
 import { nativeImageAttachments, openCodeWorkerPermissions, readOpenCodeTurnText, runOpenCodeTurn } from '../src/opencode-worker.mjs';
 
 test('native image prompts use only bounded files from the verified input inventory', async t => {
@@ -120,6 +121,47 @@ test('OpenCode still requires native success when event subscription is unavaila
   };
   await assert.rejects(runOpenCodeTurn(api, 'ses_test', 'msg_test', {text: 'Analyze', imageAttachments: []},
     () => true, () => {}, new AbortController().signal, () => {}), /did not complete the bound turn/);
+});
+
+for (const source of ['event','history','older-turn','interrupted']) {
+  test('OpenCode attributes terminal diagnostics to the current turn ('+source+')', async () => {
+    const nativeError = {type:'upstream',status:503,message:'Gateway rejected the stream',response:{body:'private body'}};
+    const interrupted = source==='interrupted';
+    const api = {
+      async *subscribe() {
+        yield {type:'session.execution.failed',data:{sessionID:'ses_child',error:{message:'Child failure'}}};
+        if(source==='event')yield {type:'session.execution.failed',data:{sessionID:'ses_test',error:nativeError}};
+        if(interrupted)yield {type:'session.execution.interrupted',data:{sessionID:'ses_test',reason:'inactivity'}};
+      },
+      async prompt(id,prompt) { return {data:{id:prompt.id,sessionID:id}}; },
+      async wait() { await new Promise(resolve=>setImmediate(resolve)); },
+      async message() { return {data:user('msg_test')}; },
+      async status() { return {data:{outcome:interrupted?'interrupted':'failed'}}; },
+      async *history() {
+        assert.ok(source==='history'||source==='older-turn');
+        if(source==='older-turn')yield user('msg_test');
+        yield {type:'idle',outcome:'failed',error:nativeError};
+        yield user('msg_test');
+      },
+    };
+    await assert.rejects(runOpenCodeTurn(api,'ses_test','msg_test',{text:'Analyze',imageAttachments:[]},
+      ()=>true,()=>{},new AbortController().signal,()=>{}), error => {
+        if(interrupted)assert.equal(error.openCodeFailure.reason,'inactivity');
+        else if(source==='older-turn')assert.match(error.message,/did not complete the bound turn/);
+        else{
+          assert.equal(error.message,nativeError.message);
+          assert.equal(error.openCodeFailure.status,503);
+          assert.equal(error.openCodeFailure.type,'upstream');
+          assert.equal(error.openCodeFailure.response,undefined);
+        }
+        return true;
+      });
+  });
+}
+
+test('published diagnostic text redacts credentials', () => {
+  assert.equal(redactDiagnosticText('HTTP 503 Bearer token123 secret=secretvalue local-secret',['local-secret']),
+    'HTTP 503 Bearer [REDACTED] secret=[REDACTED] [REDACTED]');
 });
 
 test('an authorized native child inherits only the parent read capabilities', () => {

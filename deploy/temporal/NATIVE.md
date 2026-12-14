@@ -70,6 +70,14 @@ to the local Gateway and restricted Executor capacity. The API process uses
 Worker/Native/Executor pair adds a consumer to the standard queue. No Java node
 picker, model planner, tool scheduler or model-request count limit is introduced.
 
+For a tenant serving enabled Open Pages through OpenCode, set
+`tenants.<tenant-id>.openPageSessions` to `true` in both the Native Broker and
+restricted Executor configurations for each eligible node. This admits the
+tenant's signed v2 task grants for `open-<uuid>` session owners with a bound
+Runtime model. Existing workspace, model, dataset and tool policies still apply.
+Check an Open Page chat through the normal task endpoint after reloading the
+configuration.
+
 Stop/reconciliation Activities use the standard queue `<task-queue>.control`,
 with one independent control slot per Java Worker Adapter. That consumer stays
 available when the local Native Gateway is offline or analysis slots are full.

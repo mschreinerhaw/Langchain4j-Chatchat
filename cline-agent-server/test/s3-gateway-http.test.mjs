@@ -16,7 +16,7 @@ import {interpretationPlanArtifact} from '../src/delivery-manifest.mjs';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const listen=(server,address)=>new Promise(r=>server.listen(address,r));
 const close=server=>new Promise(r=>{server.close(r);server.closeAllConnections?.();});
-for(const scenario of ['delivery','planning-submission','autonomous-analysis','published-analysis','cancel-upload','cancel-model','published-model','account-unavailable','worker-exit','seal-restart','seal-early-restart','settlement-restart','admission-disconnect','silo-outage'])test('S3 gateway HTTP '+scenario+' preserves SSE and rejects cross-task access',{
+for(const scenario of ['delivery','planning-submission','autonomous-analysis','published-analysis','cancel-upload','cancel-model','published-model','account-unavailable','worker-exit','native-failure','recovery-archive','seal-restart','seal-early-restart','settlement-restart','admission-disconnect','silo-outage'])test('S3 gateway HTTP '+scenario+' preserves SSE and rejects cross-task access',{
  skip:process.platform==='win32'||process.getuid?.()!==0?'Linux/root Unix-socket integration fixture':false,
 },async()=>{
  const cancelUpload=scenario==='cancel-upload';
@@ -120,6 +120,7 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
   if(req.url==='/health/ready')value={ready:true};
   else if(req.url==='/v1/sessions')value={sessionId:'native-session'};
   else if(req.url.endsWith('/status'))value={status:nativeState,pendingPermissions:[],...(planning||analysis?nativeIdentity:{}),
+   ...(nativeState==='failed'&&scenario==='native-failure'?{failure:{engine:'OPENCODE',outcome:'interrupted',reason:'inactivity',message:'OpenCode execution interrupted'}}:{}),
    ...(direct&&nativeState==='turn_completed'?{publishedAnalysisReceipt:{...program,inputs:[dataset],
     schemaVersion:'native-analysis-receipt.v1',status:'SUCCEEDED',tool:'analysis.execute',inputSnapshotVersion:'fixed',
     resultSha256:hash(directResult),durationMs:37}}:{})};
@@ -167,7 +168,9 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
    await writeFile(join(workers,workerId,'state/native-session/events.jsonl'),backlog);
    await listen(native,join(workers,workerId,'bridge/worker.sock'));
    value={Id:'1'.repeat(64),resources:{enforced:true}};
-  }else if(req.url.endsWith('/stop')){stopped=true;value={containerId:'1'.repeat(64),running:false};}
+  }else if(req.url.endsWith('/stop')||req.url==='/internal/tasks/revoke'){
+   stopped=true;value={containerId:'1'.repeat(64),running:false,...(req.url==='/internal/tasks/revoke'?{allocationFenced:true}:{})};
+  }
   else value={State:{Running:!stopped,Status:stopped?'exited':'running'},Config:{Labels:{'cline.workerId':workerId}}};
   res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(value));
  });await listen(executor,join(root,'executor.sock'));
@@ -202,6 +205,7 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
   budgetPolicy:{status:'DEFERRED_STAGE_2_REVIEW'},toolPermissions:['run_commands'],dataPermissions:[],networkPolicy:'broker-only',expiresAt:Date.now()+60000,
   runtimeProfile:'native-python-silo-v1',deliveryBinding:{tenantId:'tenant',taskId:'task',runId:'run',inputSnapshotVersion:'fixed'},
   s3:{origin,inputPrefix:'/bucket/tenant/task/run/input/',outputPrefix:'/bucket/tenant/task/run/output/',inputManifestSha256:inputManifestHash(inputs)}};
+ if(scenario==='recovery-archive')Object.assign(contract,{nativeTaskKind:'GENERIC',codingDeliveryTypes:['RESULT']});
  if(planning)Object.assign(contract,{nativeTaskKind:'INTERPRETATION_PLANNING',analysisModelBudget:true,toolPermissions:['submit_and_exit']});
  if(analysis)Object.assign(contract,{nativeTaskKind:'DATA_ANALYSIS',nodeArtifactContract:'data-analysis.v1',
   analysisMetadataPath:inputs[1].path,toolPermissions:['submit_and_exit'],
@@ -461,6 +465,56 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
    assert.equal(exit.body.workerState,'STOPPED');
    assert.equal(exit.body.stopProof.running,false);
    assert.equal(exit.body.revoked,true);
+   assert.equal(exit.body.workerTerminationReason,'worker-lost');
+   return;
+  }
+  if(scenario==='native-failure'){
+   const route='/v1/sessions/session';
+   nativeState='failed';
+   const first=await request(route+'/status');
+   assert.equal(first.status,200);
+   const terminal=await until(async()=>{
+    const status=await request(route+'/status');
+    return status.body.workerState==='STOPPED'&&status.body;
+   });
+   assert.equal(terminal.workerTerminationReason,'native-core-unavailable');
+   assert.equal(terminal.workerStopDiagnostic.nativeFailure.reason,'inactivity');
+   assert.equal(terminal.native,null);
+   const events=(await request(route+'/receipts')).body.events;
+   assert.equal(events.find(event=>event.eventType==='worker.stopping').nativeFailure.reason,'inactivity');
+   assert.equal(events.find(event=>event.eventType==='worker.stopped').stopProof.running,false);
+   return;
+  }
+  if(scenario==='recovery-archive'){
+   const route='/v1/sessions/session';
+   const workspace=join(workers,workerId,'workspace');
+   const path='output/result/summary.json';
+   const content='{"rows":313}';
+   const containerId='1'.repeat(64);
+   await mkdir(join(workspace,'output/result'),{recursive:true});
+   await writeFile(join(workspace,path),content);
+   assert.equal((await request(route+'/partial-artifacts')).status,409);
+   const revocations=join(states,'revocations');
+   await mkdir(revocations,{recursive:true});
+   const marker=join(revocations,'session.json');
+   const writeStopProof=id=>writeFile(marker,JSON.stringify({
+    sessionId:'session',taskId:'task',stopProof:{containerId:id,running:false,allocationFenced:true}
+   }));
+   await writeStopProof('2'.repeat(64));
+   assert.equal((await request(route+'/partial-artifacts')).status,409);
+   stopped=true;
+   await writeStopProof(containerId);
+   const inventory=await request(route+'/partial-artifacts');
+   assert.equal(inventory.status,200,JSON.stringify(inventory.body));
+   assert.equal(inventory.body.containerId,containerId);
+   assert.equal(inventory.body.workerId,workerId);
+   assert.deepEqual(inventory.body.artifacts,[{path,type:'RESULT',size:Buffer.byteLength(content),sha256:hash(content)}]);
+   const saved=await request(route+'/partial-content',{path});
+   assert.equal(saved.status,200);
+   assert.equal(Buffer.from(saved.body.data,'base64').toString(),content);
+   assert.equal((await request(route+'/partial-content',{path:'input/data.csv'})).status,404);
+   const other=signContract({...contract,sessionId:'other-session'},cfg.signingKey);
+   assert.equal((await request(route+'/partial-artifacts',undefined,other)).status,404);
    return;
   }
   if(scenario==='cancel-model'){

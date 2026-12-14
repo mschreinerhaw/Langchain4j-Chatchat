@@ -110,8 +110,16 @@ export async function startOpenCodeNative({ executable, workspace, profile, sign
     if (!origin || !password) throw new Error('OpenCode native Worker did not publish its local endpoint');
     const authorization = 'Basic ' + Buffer.from('opencode:' + password).toString('base64');
     return {
-      request(path, options) {
-        return requestOpenCodeControl(origin, authorization, path, options);
+      async request(path, options) {
+        try {
+          return await requestOpenCodeControl(origin, authorization, path, options);
+        } catch (error) {
+          if (options.signal?.aborted || closing || (child.exitCode === null && child.signalCode === null)) throw error;
+          const detail = child.signalCode ? 'signal '+child.signalCode : 'exit code '+child.exitCode;
+          throw Object.assign(new Error('OpenCode process exited ('+detail+')', {cause:error}), {
+            openCodeFailure:{outcome:'failed',type:'PROCESS_EXITED'},
+          });
+        }
       },
       close,
     };

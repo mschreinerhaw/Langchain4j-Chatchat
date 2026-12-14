@@ -17,17 +17,18 @@ export function permanentModelFailure(receipt) {
  }
  return null;
 }
+export function redactDiagnosticText(value,secrets=[]){
+ if(typeof value!=='string')return undefined;
+ for(const secret of secrets)if(typeof secret==='string'&&secret)value=value.split(secret).join('[REDACTED]');
+ return value.replace(/(\b(?:Bearer|Basic)\s+)[\w.~+/-]+=*/gi,'$1[REDACTED]')
+   .replace(/(\b(?:api[_-]?key|authorization|password|secret|access[_-]?token|refresh[_-]?token|x-amz-signature|x-amz-security-token)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s&,;]+)/gi,'$1[REDACTED]')
+   .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi,'$1[REDACTED]@')
+   .replace(/\bsk-[A-Za-z0-9_-]{8,}\b|\b\d{10,20}\b/g,'[REDACTED]');
+}
 function providerErrorDetails(document,secrets){
  const error=document?.error??document?.response?.error??document;
  const message=typeof error==='string'?error:error?.message;
- const safe=value=>{
-  if(typeof value!=='string')return undefined;
-  for(const secret of secrets)if(typeof secret==='string'&&secret)value=value.split(secret).join('[REDACTED]');
-  return value.replace(/(\bBearer\s+)[\w.~+/-]+=*/gi,'$1[REDACTED]')
-   .replace(/(\b(?:api[_-]?key|authorization|password|secret|access[_-]?token|refresh[_-]?token)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s&,;]+)/gi,'$1[REDACTED]')
-   .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi,'$1[REDACTED]@')
-   .replace(/\bsk-[A-Za-z0-9_-]{8,}\b|\b\d{10,20}\b/g,'[REDACTED]');
- };
+ const safe=value=>redactDiagnosticText(value,secrets);
  const code=Number.isSafeInteger(error?.code)?error.code:safe(error?.code)?.slice(0,128);
  const type=safe(error?.type)?.slice(0,128);
  const detail=safe(message);

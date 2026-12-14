@@ -72,6 +72,7 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
   const observer = new AbortController();
   const observationSignal = AbortSignal.any([signal, observer.signal]);
   const observedText = [];
+  let terminalEvent;
   // Live activity is optional. The native wait and transcript own completion.
   const events = (async () => {
     const stream = await api.subscribe(observationSignal);
@@ -82,6 +83,10 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
       if (event.data.sessionID === id && event.type === 'session.text.ended'
           && typeof event.data.text === 'string' && event.data.text) {
         observedText.push(event.data.text);
+      }
+      if (event.data.sessionID === id) {
+        if (event.type === 'session.execution.started') terminalEvent = undefined;
+        if (['session.execution.failed', 'session.execution.interrupted'].includes(event.type)) terminalEvent = event;
       }
       emit(event);
     }
@@ -116,8 +121,35 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
     }
     const delivered = await api.message(id, promptId, signal);
     const info = (await api.status(id, signal)).data;
-    if (delivered.data?.id !== promptId || delivered.data?.type !== 'user' || info?.outcome !== 'succeeded')
+    if (delivered.data?.id !== promptId || delivered.data?.type !== 'user')
       throw Error('OpenCode did not complete the bound turn');
+    if (info?.outcome !== 'succeeded') {
+      const interrupted = info?.outcome === 'interrupted';
+      const failed = info?.outcome === 'failed';
+      const event = terminalEvent?.type === 'session.execution.' + info?.outcome ? terminalEvent.data : undefined;
+      let nativeError = failed ? event?.error : undefined;
+      if (failed && !nativeError) {
+        // The durable idle record contains the native error even if SSE disconnected.
+        try {
+          const diagnosticSignal = AbortSignal.any([signal, AbortSignal.timeout(2000)]);
+          let idle;
+          let scanned = 0;
+          for await (const entry of api.history(id, diagnosticSignal, {limit: 100})) {
+            if (++scanned > 100) break;
+            if (entry.type === 'idle' && !idle) idle = entry;
+            if (entry.type !== 'user') continue;
+            if (entry.id === promptId && idle?.outcome === 'failed') nativeError = idle.error;
+            break;
+          }
+        } catch { /* Native outcome remains authoritative when history is unavailable. */ }
+      }
+      const message = typeof nativeError?.message === 'string' && nativeError.message.trim();
+      const error = Error(message || (interrupted ? 'Native execution was interrupted' : 'OpenCode did not complete the bound turn'));
+      if (failed || interrupted) error.openCodeFailure = {
+        outcome: info.outcome, type: nativeError?.type, status: nativeError?.status, reason: event?.reason,
+      };
+      throw error;
+    }
     const historyText = await readOpenCodeTurnText(api, id, promptId, signal);
     return historyText || observedText.join('\n');
   } finally {

@@ -1,9 +1,11 @@
 """Render a single report from results already computed by the analysis program."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from html import escape
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 import warnings
 
 from jinja2 import Environment, PackageLoader, StrictUndefined, select_autoescape
@@ -49,6 +51,18 @@ def markdown_table(frame):
     return values.to_markdown(index=False, disable_numparse=True)
 
 
+@contextmanager
+def _atomic_output(path):
+    temporary = NamedTemporaryFile(dir=path.parent, prefix=".report-", suffix=".tmp", delete=False)
+    temporary_path = Path(temporary.name)
+    try:
+        with temporary:
+            yield temporary
+        temporary_path.replace(path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
 def save_png(figure, path):
     """Export a Matplotlib figure using a bundled CJK font."""
     from matplotlib import font_manager
@@ -72,9 +86,9 @@ def save_png(figure, path):
         if cjk not in fonts:
             text.set_fontfamily([cjk, *fonts])
     path.parent.mkdir(parents=True, exist_ok=True)
-    with warnings.catch_warnings():
+    with _atomic_output(path) as output, warnings.catch_warnings():
         warnings.filterwarnings("error", message=r"Glyph \d+ .* missing from font")
-        figure.savefig(path, format="png")
+        figure.savefig(output, format="png")
     return path
 
 
@@ -91,8 +105,8 @@ def _verified_chart(directory, chart):
     return {"path": chart.path, "size": path.stat().st_size, "sha256": sha256(path.read_bytes()).hexdigest()}
 
 
-def render_report(directory, title, sections, *, mode="MARKDOWN_PNG"):
-    """Render one entry and verify its PNG companions. Return relative paths and hashes."""
+def render_report(directory, title, sections, *, mode="MARKDOWN_PNG", allow_unavailable_charts=False):
+    """Render one entry with verified PNGs. Optionally disclose and omit failed chart exports."""
     if mode not in ("MARKDOWN_PNG", "HTML_PNG", "HTML_JS"):
         raise ValueError("Unknown report output mode")
     if not title.strip():
@@ -103,10 +117,18 @@ def render_report(directory, title, sections, *, mode="MARKDOWN_PNG"):
     if (directory / f"report.{other}").exists():
         raise ValueError("Use an empty report directory when changing formats")
     sections = tuple(sections)
-    assets = {
-        chart.path: _verified_chart(directory, chart)
-        for section in sections for chart in section.charts
-    }
+    assets = {}
+    unavailable = set()
+    for section in sections:
+        for chart in section.charts:
+            if chart.path in assets or chart.path in unavailable:
+                continue
+            try:
+                assets[chart.path] = _verified_chart(directory, chart)
+            except (OSError, SyntaxError):
+                if not allow_unavailable_charts:
+                    raise
+                unavailable.add(chart.path)
     prepared = [
         {
             "title": section.title,
@@ -115,7 +137,8 @@ def render_report(directory, title, sections, *, mode="MARKDOWN_PNG"):
                 markdown_table(section.table) if extension == "md"
                 else section.table.to_html(index=False, escape=True, border=0, na_rep="")
             ),
-            "charts": section.charts,
+            "charts": [chart for chart in section.charts if chart.path in assets],
+            "unavailable_charts": [chart for chart in section.charts if chart.path in unavailable],
         }
         for section in sections
     ]
@@ -125,8 +148,9 @@ def render_report(directory, title, sections, *, mode="MARKDOWN_PNG"):
     if path.is_symlink():
         raise ValueError("The report entry must be a regular file")
     encoded = contents.encode("utf-8")
-    path.write_bytes(encoded)
-    return {
+    with _atomic_output(path) as output:
+        output.write(encoded)
+    receipt = {
         "mode": mode,
         "entry": path.name,
         "files": [
@@ -134,3 +158,6 @@ def render_report(directory, title, sections, *, mode="MARKDOWN_PNG"):
             *assets.values(),
         ],
     }
+    if unavailable:
+        receipt["unavailableCharts"] = sorted(unavailable)
+    return receipt

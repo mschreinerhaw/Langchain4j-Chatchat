@@ -289,3 +289,28 @@ test('measures the Skill results carried in model history without keeping their 
  assert.equal(events.at(-1).requestContext.toolResultChars,11);
  assert.doesNotMatch(JSON.stringify(events),/example\/SKILL\.md|guide/);
 });
+
+test('attributes OpenCode native tools without exposing arguments or results',()=>{
+ const calls=[
+  ['skill',{name:'private-method'},'guide'],
+  ['read',{filePath:'/workspace/.opencode/skills/private-method/SKILL.md'},'resource'],
+  ['read',{filePath:'/workspace/input/data/sales.csv'},'rows'],
+  ['read',{filePath:'/workspace/work/compute.py'},'source'],
+  ['edit',{filePath:'/workspace/work/compute.py',newString:'private-edit'},'edited'],
+  ['write',{filePath:'/workspace/work/report.md',content:'private-write'},'written'],
+ ];
+ const messages=calls.flatMap(([name,args,content],id)=>[
+  {role:'assistant',tool_calls:[{id:'call-'+id,function:{name,arguments:JSON.stringify(args)}}]},
+  {role:'tool',tool_call_id:'call-'+id,content},
+ ]);
+ const body={messages};
+ const events=[];
+ modelReceipt({model:'fixture',request:JSON.stringify(body),body,emit:(_type,data)=>events.push(data)})
+  .finish({httpStatus:200});
+ const shape=events[0].requestContext;
+ assert.equal(shape.skillsChars,13);
+ assert.equal(shape.inputReadChars,4);
+ assert.equal(shape.sourceReadChars,6);
+ assert.equal(shape.codeEditArgumentChars,calls.slice(-2).reduce((sum,call)=>sum+JSON.stringify(call[1]).length,0));
+ assert.doesNotMatch(JSON.stringify(events),/private-method|private-edit|private-write|compute\.py|resource/);
+});

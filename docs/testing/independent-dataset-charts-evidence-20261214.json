@@ -1,0 +1,606 @@
+{
+  "pairedRuntimeTrials": {
+    "base": "b08976f18",
+    "source": "4b9624ab334f72b32dd8bd7ba00662b437789489",
+    "model": "qwen3.8-27b",
+    "methodDelivery": "source Skill text in the task instruction; installed worker and SDK unchanged",
+    "methodHashes": {
+      "baseline": "8eaac3090877c514dba60b065f31b35c5d7c0d9885cba2cfb6f8f88a23b8cba6",
+      "candidate": "57c1e328297db9974645620dcf0614b4231ecec602dce9b889c10c53830098ff"
+    },
+    "modelLimits": {
+      "context": 1000000,
+      "output": 4096,
+      "timeout": 300,
+      "providerModel": "qwen3.8-27b"
+    },
+    "inputs": {
+      "sales.csv": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b",
+      "activity.csv": "d5e99d3072b31194ac3f029029a755263c8b13d20803c7ff2cedc181d56f5992"
+    },
+    "telemetryVerifiedAt": "2026-12-14T02:59:07.952591+00:00",
+    "tasks": [
+      {
+        "case": "single",
+        "label": "baseline",
+        "budgetSeconds": 240,
+        "taskId": "temporal-native-4e5d445ee456d3deea240cb30c281bd115bf8ad546670b6933196d8f4b274ed2",
+        "objectiveSha256": "cd6fb5a09010c2b1a03e27867c228d5337e617cf61d62efd5732bca1f6ebfe68",
+        "status": "COMPLETED",
+        "finalReason": null,
+        "elapsedMs": 194395,
+        "engineVersion": "2.5.1",
+        "modelRequests": 23,
+        "completedModelRequests": 23,
+        "providerUsageReceiptCount": 23,
+        "reportedProviderTokens": 351982,
+        "providerTokens": 351982,
+        "successfulPythonExecutions": 3,
+        "numericVerified": true,
+        "formalArtifactStatus": "ARCHIVED",
+        "pngCount": 1,
+        "reportDelivered": true,
+        "relativeImageReferencesVerified": true,
+        "artifacts": [
+          {
+            "name": "report.md",
+            "sha256": "3aa11be2ee93df8af4b0e47b42129e9b4168db1982c61eabddebe4b3ba9fe58b",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true,
+            "imageReferences": [
+              "charts/region_totals.png"
+            ]
+          },
+          {
+            "name": "region_totals.png",
+            "sha256": "8e479132e4edb92d5241518b9345a4f708c746b29b7ea32ee1bd5c76577afcfc",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true
+          }
+        ]
+      },
+      {
+        "case": "single",
+        "label": "candidate",
+        "budgetSeconds": 240,
+        "taskId": "temporal-native-6d1ec8bcf02512e4970ded5a71f7c0fed462c3cf876e9661eb05b0e292c980ab",
+        "objectiveSha256": "cd6fb5a09010c2b1a03e27867c228d5337e617cf61d62efd5732bca1f6ebfe68",
+        "status": "COMPLETED",
+        "finalReason": null,
+        "elapsedMs": 178712,
+        "engineVersion": "2.5.1",
+        "modelRequests": 21,
+        "completedModelRequests": 21,
+        "providerUsageReceiptCount": 21,
+        "reportedProviderTokens": 318761,
+        "providerTokens": 318761,
+        "successfulPythonExecutions": 2,
+        "numericVerified": true,
+        "formalArtifactStatus": "ARCHIVED",
+        "pngCount": 1,
+        "reportDelivered": true,
+        "relativeImageReferencesVerified": true,
+        "artifacts": [
+          {
+            "name": "report.md",
+            "sha256": "f3c0196a4626adc991ac06d8254af18f59ea2843afa20929002b6b4feba0050c",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true,
+            "imageReferences": [
+              "charts/sales_by_region.png"
+            ]
+          },
+          {
+            "name": "sales_by_region.png",
+            "sha256": "d69012f09bff97762cc43bc50f0ad217d1e2d808be77ee04de11234326fe4fb8",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true
+          }
+        ]
+      },
+      {
+        "case": "multi",
+        "label": "baseline",
+        "budgetSeconds": 240,
+        "taskId": "temporal-native-b52a773c2e9a097de7f1639d64464c479a50b64383cd0404390519a2c88bea32",
+        "objectiveSha256": "84ae0d7a5a33384bb93a3fd4fff5806bb110b744c349a57bedabd4f97d6e64d6",
+        "status": "BUDGET_EXCEEDED",
+        "finalReason": "DEADLINE_EXCEEDED",
+        "elapsedMs": 241887,
+        "engineVersion": "2.5.1",
+        "modelRequests": 13,
+        "completedModelRequests": 13,
+        "providerUsageReceiptCount": 13,
+        "reportedProviderTokens": 209673,
+        "providerTokens": 209673,
+        "successfulPythonExecutions": 0,
+        "numericVerified": false,
+        "formalArtifactStatus": "NOT_ARCHIVED",
+        "pngCount": 0,
+        "reportDelivered": false,
+        "relativeImageReferencesVerified": false,
+        "artifacts": []
+      },
+      {
+        "case": "multi",
+        "label": "candidate",
+        "budgetSeconds": 240,
+        "taskId": "temporal-native-07a08f05e93ffcb36e0faa5b7d5567bb1891120b5774bff9604471f1dd2a08fd",
+        "objectiveSha256": "84ae0d7a5a33384bb93a3fd4fff5806bb110b744c349a57bedabd4f97d6e64d6",
+        "status": "BUDGET_EXCEEDED",
+        "finalReason": "DEADLINE_EXCEEDED",
+        "elapsedMs": 243314,
+        "engineVersion": "2.5.1",
+        "modelRequests": 25,
+        "completedModelRequests": 24,
+        "providerUsageReceiptCount": 24,
+        "reportedProviderTokens": 397587,
+        "providerTokens": null,
+        "successfulPythonExecutions": 2,
+        "numericVerified": false,
+        "formalArtifactStatus": "PARTIALLY_ARCHIVED",
+        "pngCount": 4,
+        "reportDelivered": true,
+        "relativeImageReferencesVerified": true,
+        "artifacts": [
+          {
+            "name": "report.md",
+            "sha256": "44035e8fdf84ac207111b6ff4dd327961e530112f9ca90aec305fadd0ed38a74",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true,
+            "imageReferences": [
+              "charts/sales_by_region.png",
+              "charts/activity_by_channel.png",
+              "charts/cross_dataset_totals.png",
+              "charts/cross_dataset_share.png"
+            ]
+          },
+          {
+            "name": "cross_dataset_share.png",
+            "sha256": "70d25da506bb5ff1abe5399ec615ce11417e01bf3d0a6fa1c50a687d15869fad",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true
+          },
+          {
+            "name": "cross_dataset_totals.png",
+            "sha256": "d6200ea13e108cacaca68f12d26685ce4b749578848245dc9aab345dc6c1d7d3",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true
+          },
+          {
+            "name": "sales_by_region.png",
+            "sha256": "f8004c6387ac0d1dbc6f220ba3e31bc88f34bcaca9c6c013db5367308784c9f2",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true
+          },
+          {
+            "name": "activity_by_channel.png",
+            "sha256": "7d500eabeece3318c2af14dca6fa127a4b28ae9bff4f43bfe04974a5a844ef81",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true
+          }
+        ]
+      },
+      {
+        "case": "degraded",
+        "label": "baseline",
+        "budgetSeconds": 240,
+        "taskId": "temporal-native-50d0bf10068e7c54fefd980b5c467f7b9ca301779a08466455e2e3e100c14aae",
+        "objectiveSha256": "bcf8254cd37239fadc0fda8ed98c76b78621b363dcecb160ec72d698f36cc939",
+        "status": "COMPLETED",
+        "finalReason": null,
+        "elapsedMs": 189039,
+        "engineVersion": "2.5.1",
+        "modelRequests": 11,
+        "completedModelRequests": 11,
+        "providerUsageReceiptCount": 11,
+        "reportedProviderTokens": 212493,
+        "providerTokens": 212493,
+        "successfulPythonExecutions": 1,
+        "numericVerified": true,
+        "formalArtifactStatus": "ARCHIVED",
+        "pngCount": 1,
+        "reportDelivered": true,
+        "relativeImageReferencesVerified": true,
+        "artifacts": [
+          {
+            "name": "report.md",
+            "sha256": "901544eadb8bd670a205b508e303172ffafd90611a2b6016e97da7243470c52c",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true,
+            "imageReferences": [
+              "charts/sales.png"
+            ]
+          },
+          {
+            "name": "sales.png",
+            "sha256": "97e1a758c509d46235281e941cc2fb69bd338d4c455ed31024221caa0851a842",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true
+          }
+        ]
+      },
+      {
+        "case": "degraded",
+        "label": "candidate",
+        "budgetSeconds": 240,
+        "taskId": "temporal-native-11d3ae444686c1b54aef8e916cf8a912a807dcdf2815e26cfdaba7a99b2fd5ec",
+        "objectiveSha256": "bcf8254cd37239fadc0fda8ed98c76b78621b363dcecb160ec72d698f36cc939",
+        "status": "COMPLETED",
+        "finalReason": null,
+        "elapsedMs": 190036,
+        "engineVersion": "2.5.1",
+        "modelRequests": 15,
+        "completedModelRequests": 15,
+        "providerUsageReceiptCount": 15,
+        "reportedProviderTokens": 237096,
+        "providerTokens": 237096,
+        "successfulPythonExecutions": 2,
+        "numericVerified": true,
+        "formalArtifactStatus": "ARCHIVED",
+        "pngCount": 1,
+        "reportDelivered": true,
+        "relativeImageReferencesVerified": true,
+        "artifacts": [
+          {
+            "name": "report.md",
+            "sha256": "1857f0fb5e0e4cc13b123193e83de0ac24025f346397ac44d105b18b64e7022e",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true,
+            "imageReferences": [
+              "charts/sales_amount_by_region.png"
+            ]
+          },
+          {
+            "name": "sales_amount_by_region.png",
+            "sha256": "16033934547c6585ee9e9ac9319a330e04207fde74882396e02d922b33a40763",
+            "authorized": 200,
+            "anonymous": 401,
+            "integrity": true
+          }
+        ]
+      },
+      {
+        "case": "timeout",
+        "label": "baseline",
+        "budgetSeconds": 120,
+        "taskId": "temporal-native-3a1260c1a8f913de7f9e9280e8174afabc95bdf19c52b4f3b6a0cbbeb37bbc52",
+        "objectiveSha256": "9c51b252226fd7ad6ef63d6ac83197f9f6d1a99fce76388ec609f0a6ee716567",
+        "status": "BUDGET_EXCEEDED",
+        "finalReason": "DEADLINE_EXCEEDED",
+        "elapsedMs": 122231,
+        "engineVersion": "2.5.1",
+        "modelRequests": 13,
+        "completedModelRequests": 12,
+        "providerUsageReceiptCount": 12,
+        "reportedProviderTokens": 150708,
+        "providerTokens": null,
+        "successfulPythonExecutions": 1,
+        "numericVerified": false,
+        "formalArtifactStatus": "NOT_ARCHIVED",
+        "pngCount": 0,
+        "reportDelivered": false,
+        "relativeImageReferencesVerified": false,
+        "artifacts": []
+      },
+      {
+        "case": "timeout",
+        "label": "candidate",
+        "budgetSeconds": 120,
+        "taskId": "temporal-native-6af2d720ffeeee956449cb973527faaa546b15cf7937b996e076f03613f3a5fd",
+        "objectiveSha256": "9c51b252226fd7ad6ef63d6ac83197f9f6d1a99fce76388ec609f0a6ee716567",
+        "status": "BUDGET_EXCEEDED",
+        "finalReason": "DEADLINE_EXCEEDED",
+        "elapsedMs": 121833,
+        "engineVersion": "2.5.1",
+        "modelRequests": 10,
+        "completedModelRequests": 9,
+        "providerUsageReceiptCount": 9,
+        "reportedProviderTokens": 93026,
+        "providerTokens": null,
+        "successfulPythonExecutions": 2,
+        "numericVerified": false,
+        "formalArtifactStatus": "NOT_ARCHIVED",
+        "pngCount": 0,
+        "reportDelivered": false,
+        "relativeImageReferencesVerified": false,
+        "artifacts": []
+      }
+    ]
+  },
+  "finalSkillRetest": {
+    "base": "b08976f18",
+    "source": "96406cd31e676c6f335d88188692e52e24599cc9",
+    "model": "qwen3.8-27b",
+    "methodDelivery": "source Skill text in the task instruction; installed worker and SDK unchanged",
+    "methodHashes": {
+      "baseline": "8eaac3090877c514dba60b065f31b35c5d7c0d9885cba2cfb6f8f88a23b8cba6",
+      "candidate": "79c2b2f3772fdb31cd760b63f1c6da3cb4c74a988d7cc844442e130c3b408763"
+    },
+    "modelLimits": {
+      "context": 1000000,
+      "output": 4096,
+      "timeout": 300,
+      "providerModel": "qwen3.8-27b"
+    },
+    "inputs": {
+      "sales.csv": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b",
+      "activity.csv": "d5e99d3072b31194ac3f029029a755263c8b13d20803c7ff2cedc181d56f5992"
+    },
+    "telemetryVerifiedAt": "2026-12-14T03:02:42.101793+00:00",
+    "tasks": [
+      {
+        "case": "multi",
+        "label": "candidate",
+        "budgetSeconds": 240,
+        "taskId": "temporal-native-0150ea0cf0a8b2700d559dda3ea531fe0cfcc445da8ff299ca81d39b8daebcb8",
+        "objectiveSha256": "84ae0d7a5a33384bb93a3fd4fff5806bb110b744c349a57bedabd4f97d6e64d6",
+        "status": "BUDGET_EXCEEDED",
+        "finalReason": "DEADLINE_EXCEEDED",
+        "elapsedMs": 241876,
+        "engineVersion": "2.5.1",
+        "modelRequests": 10,
+        "completedModelRequests": 9,
+        "providerUsageReceiptCount": 9,
+        "reportedProviderTokens": 119543,
+        "providerTokens": null,
+        "successfulPythonExecutions": 0,
+        "numericVerified": false,
+        "formalArtifactStatus": "NOT_ARCHIVED",
+        "pngCount": 0,
+        "reportDelivered": false,
+        "relativeImageReferencesVerified": false,
+        "artifacts": []
+      }
+    ]
+  },
+  "isolatedWorker": {
+    "image": "sha256:7b66fa8d22e72401d966f16e211fdcfef085245e3b5568f8f31071c151bafaeb",
+    "bundledSkillsVerified": 28,
+    "pythonReportTestsPassed": 5,
+    "nativePythonSmokePassed": true,
+    "deterministicComparisons": [
+      {
+        "variant": "baseline",
+        "cases": [
+          {
+            "case": "single",
+            "metrics": {
+              "sales": {
+                "count": 3,
+                "sum": 26
+              }
+            },
+            "inputHashes": {
+              "sales": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b"
+            },
+            "chartErrors": {},
+            "pngsOnDisk": 1,
+            "delivery": {
+              "report": true,
+              "pngs": 1,
+              "referencesVerified": true,
+              "limitationsPresent": true
+            },
+            "elapsedMs": 94
+          },
+          {
+            "case": "multi",
+            "metrics": {
+              "sales": {
+                "count": 3,
+                "sum": 26
+              },
+              "activity": {
+                "count": 2,
+                "sum": 20
+              }
+            },
+            "inputHashes": {
+              "sales": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b",
+              "activity": "d5e99d3072b31194ac3f029029a755263c8b13d20803c7ff2cedc181d56f5992"
+            },
+            "chartErrors": {},
+            "pngsOnDisk": 2,
+            "delivery": {
+              "report": true,
+              "pngs": 2,
+              "referencesVerified": true,
+              "limitationsPresent": true
+            },
+            "elapsedMs": 134
+          },
+          {
+            "case": "partial",
+            "metrics": {
+              "sales": {
+                "count": 3,
+                "sum": 26
+              },
+              "activity": {
+                "count": 2,
+                "sum": 20
+              }
+            },
+            "inputHashes": {
+              "sales": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b",
+              "activity": "d5e99d3072b31194ac3f029029a755263c8b13d20803c7ff2cedc181d56f5992"
+            },
+            "chartErrors": {
+              "activity": "IsADirectoryError"
+            },
+            "pngsOnDisk": 1,
+            "delivery": {
+              "report": false,
+              "error": "IsADirectoryError"
+            },
+            "elapsedMs": 122
+          },
+          {
+            "case": "text",
+            "metrics": {
+              "sales": {
+                "count": 3,
+                "sum": 26
+              },
+              "activity": {
+                "count": 2,
+                "sum": 20
+              }
+            },
+            "inputHashes": {
+              "sales": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b",
+              "activity": "d5e99d3072b31194ac3f029029a755263c8b13d20803c7ff2cedc181d56f5992"
+            },
+            "chartErrors": {
+              "sales": "IsADirectoryError",
+              "activity": "IsADirectoryError"
+            },
+            "pngsOnDisk": 0,
+            "delivery": {
+              "report": false,
+              "error": "IsADirectoryError"
+            },
+            "elapsedMs": 103
+          }
+        ]
+      },
+      {
+        "variant": "candidate",
+        "cases": [
+          {
+            "case": "single",
+            "metrics": {
+              "sales": {
+                "count": 3,
+                "sum": 26
+              }
+            },
+            "inputHashes": {
+              "sales": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b"
+            },
+            "chartErrors": {},
+            "pngsOnDisk": 1,
+            "delivery": {
+              "report": true,
+              "pngs": 1,
+              "referencesVerified": true,
+              "limitationsPresent": true
+            },
+            "elapsedMs": 100
+          },
+          {
+            "case": "multi",
+            "metrics": {
+              "sales": {
+                "count": 3,
+                "sum": 26
+              },
+              "activity": {
+                "count": 2,
+                "sum": 20
+              }
+            },
+            "inputHashes": {
+              "sales": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b",
+              "activity": "d5e99d3072b31194ac3f029029a755263c8b13d20803c7ff2cedc181d56f5992"
+            },
+            "chartErrors": {},
+            "pngsOnDisk": 2,
+            "delivery": {
+              "report": true,
+              "pngs": 2,
+              "referencesVerified": true,
+              "limitationsPresent": true
+            },
+            "elapsedMs": 137
+          },
+          {
+            "case": "partial",
+            "metrics": {
+              "sales": {
+                "count": 3,
+                "sum": 26
+              },
+              "activity": {
+                "count": 2,
+                "sum": 20
+              }
+            },
+            "inputHashes": {
+              "sales": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b",
+              "activity": "d5e99d3072b31194ac3f029029a755263c8b13d20803c7ff2cedc181d56f5992"
+            },
+            "chartErrors": {
+              "activity": "IsADirectoryError"
+            },
+            "pngsOnDisk": 1,
+            "delivery": {
+              "report": true,
+              "pngs": 1,
+              "referencesVerified": true,
+              "limitationsPresent": true
+            },
+            "elapsedMs": 139
+          },
+          {
+            "case": "text",
+            "metrics": {
+              "sales": {
+                "count": 3,
+                "sum": 26
+              },
+              "activity": {
+                "count": 2,
+                "sum": 20
+              }
+            },
+            "inputHashes": {
+              "sales": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b",
+              "activity": "d5e99d3072b31194ac3f029029a755263c8b13d20803c7ff2cedc181d56f5992"
+            },
+            "chartErrors": {
+              "sales": "IsADirectoryError",
+              "activity": "IsADirectoryError"
+            },
+            "pngsOnDisk": 0,
+            "delivery": {
+              "report": true,
+              "pngs": 0,
+              "referencesVerified": true,
+              "limitationsPresent": true
+            },
+            "elapsedMs": 137
+          }
+        ]
+      }
+    ],
+    "interruption": {
+      "exit": 124,
+      "interruptedDuringSecondExport": true,
+      "completedArtifactsVerified": {
+        "charts/sales.png": "5ddee7f4282353f5f54dc667906a43f6d71fb3748a38f12c234ee89b8ae23651",
+        "metrics.json": "3c2fb5d95f1a62fd568a374acdea05b0662873013fffb6b91a01bc615a42eb19",
+        "report.md": "a5d49aa5b3c277ccd61a613f25b85be10669c504cf4b50e92cd4a451945722a7"
+      },
+      "incompletePngPublished": false
+    }
+  },
+  "nodeTests": {
+    "passed": 23,
+    "failed": 0,
+    "skipped": 1
+  }
+}

@@ -1,6 +1,7 @@
 """Small Matplotlib export helpers for authorized analysis programs."""
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from textwrap import fill
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -38,5 +39,12 @@ def save_png(fig, path):
     if not any(ax.has_data() for ax in fig.axes):
         raise ValueError("No plotted data to export")
     path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, format="png")
+    temporary = NamedTemporaryFile(dir=path.parent, prefix=".chart-", suffix=".tmp", delete=False)
+    temporary_path = Path(temporary.name)
+    try:
+        with temporary:
+            fig.savefig(temporary, format="png")
+        temporary_path.replace(path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
     return path

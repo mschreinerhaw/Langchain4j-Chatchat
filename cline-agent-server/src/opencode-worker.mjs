@@ -242,9 +242,12 @@ export async function openCodeWorker(config, session) {
   try {
     const id = session.resumeNativeTaskId ?? 'ses_' + createHash('sha256').update(session.id).digest('hex').slice(0, 32);
     const signal = AbortSignal.timeout(15000);
+    // A native Session with a title does not start an auxiliary title-generation request.
+    const title = config.toolPermissions.length === 0 ? 'Runtime OS conversation'
+      : ['runtime-analysis', 'runtime-attachments'].includes(agent) ? 'Runtime OS analysis' : undefined;
     const bound = session.resumeNativeTaskId ? await api.status(id, signal)
       : await api.create({ id, agent, model: { id: model, providerID: modelProvider },
-        ...(config.toolPermissions.length === 0 ? {title:'Runtime OS conversation'} : {}) }, signal);
+        ...(title ? {title} : {}) }, signal);
     if (bound?.data?.id !== id || bound.data.model?.id !== model || bound.data.model?.providerID !== modelProvider)
       throw Error('OpenCode Session binding differs');
     // The model broker credential lives in the native service environment.

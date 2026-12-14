@@ -122,7 +122,8 @@ export class OciShellExecutor {
    await rm(pending,{force:true}).catch(()=>{});
    this.audit('oci-shell.fallback-receipt-unavailable',{workerId:task.workerId,taskId:task.contract.taskId});
   }
-  this.audit('oci-shell.fallback',{workerId:task.workerId,sessionId:task.contract.sessionId,taskId:task.contract.taskId,...receipt});
+  this.audit('oci-shell.fallback',{workerId:task.workerId,sessionId:task.contract.sessionId,taskId:task.contract.taskId,
+   reason:receipt.reason,exitCode:receipt.exitCode});
  }
  async execute(task,connection){
   const stdin=connection.iterator({destroyOnReturn:false});
@@ -170,7 +171,11 @@ export class OciShellExecutor {
     attached.end();
    })();
    void sendInput.catch(()=>{if(!attached.destroyed)attached.destroy();});
-   for await(const {channel,bytes} of frames(attached,true))await writeFrame(connection,channel,bytes);
+   let stderr=Buffer.alloc(0);
+   for await(const {channel,bytes} of frames(attached,true)){
+    if(channel===2)stderr=Buffer.concat([stderr,bytes.subarray(-4096)]).subarray(-4096);
+    await writeFrame(connection,channel,bytes);
+   }
    await this.docker.call('POST','/containers/'+task.id+'/wait?condition=not-running');
    const state=(await this.docker.inspect(task.id)).State;
    if(state.Running||!Number.isInteger(state.ExitCode)||state.ExitCode<0||state.ExitCode>255)
@@ -178,7 +183,7 @@ export class OciShellExecutor {
    await this.remove(task.id);
    this.audit('oci-shell.completed',{workerId:task.workerId,containerId:task.id,exitCode:state.ExitCode});
    task.id=undefined;
-   if(state.ExitCode!==0&&!task.closed)await this.fallback(task,{reason:'SHELL_EXIT_NONZERO',exitCode:state.ExitCode});
+   if(state.ExitCode!==0&&!task.closed)await this.fallback(task,{reason:'SHELL_EXIT_NONZERO',exitCode:state.ExitCode,stderr:stderr.toString('utf8')});
    await writeFrame(connection,3,Buffer.from([state.ExitCode]));
    connection.end();
   }finally{

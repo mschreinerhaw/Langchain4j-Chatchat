@@ -11,7 +11,7 @@ import {initializePythonStudio, studioSourceDraft, writeStudioProposal} from './
 import {verifyWorkspaceAccess} from './workspace-access.mjs';
 import {initializeWorkspace} from './workspace-initialize.mjs';
 import {loadNative,startHostBridge} from './host-bridge.mjs';
-import {toolFailed} from './tool-outcome.mjs';
+import {openCodePythonResult,openCodeToolFailure,toolFailed} from './tool-outcome.mjs';
 import {validateRuntime} from './runtime-assets.mjs';
 import {nativeModelSettings} from './native-model-settings.mjs';
 import {forkNativeWorker} from './native-process.mjs';
@@ -283,13 +283,10 @@ async function startWorker(s){
   hostCapabilities:{workspace:true,editorUI:false,diagnostics:false,backgroundShell:true}});
  emit(s,'context.configured',{model:config.model,contextWindow:config.modelOptions?.contextWindow??null,maxOutputTokens:config.modelOptions?.maxOutputTokens??null});
 }
-function recordOpenCodePython(s, invocation, output){
+function recordOpenCodePython(s, invocation, result){
  const file=invocation.path;
- if(typeof file!=='string'||file.length>512||!file.endsWith('.py')||typeof output!=='string')return;
- let result;
- try{result=JSON.parse(output);}catch{return;}
- if(!result||typeof result.stdout!=='string'||typeof result.stderr!=='string'
-    ||(!Number.isInteger(result.exitCode)&&!(result.exitCode===null&&/^SIG[A-Z0-9]+$/.test(result.signal))))return;
+ if(typeof file!=='string'||file.length>512||!file.endsWith('.py')||!result
+    ||(!Number.isInteger(result.exitCode)&&!/^SIG[A-Z0-9]+$/.test(result.signal)))return;
  const recordId=randomUUID(), emitCommand=(type,payload)=>emit(s,type,payload);
  commandEvidence(s,{type:'started',recordId,source:'OPENCODE_PYTHON_TOOL_RECEIPT',cwd:s.workspace,
   startedAt:new Date(invocation.startedAt).toISOString(),command:{executable:'/usr/local/bin/python3',args:['-I','-B',file]}},emitCommand);
@@ -582,19 +579,26 @@ const server=http.createServer(async(req,res)=>{
       emit(s,'tool.started',{toolName,toolCallId:event.data.id,nativeSessionId:sessionID,input:event.data.input});
      }
      if(toolName&&['session.tool.success','session.tool.failed'].includes(event.type)){
-      const output=event.data.content?.filter(item=>item.type==='text').map(item=>item.text).join('\n');
+      const content=event.data.content;
+      const output=Array.isArray(content)?content.filter(item=>item.type==='text').map(item=>item.text).join('\n')
+       :typeof content==='string'?content:undefined;
+      const python=toolName==='runtime_python_execute', shell=['shell','bash'].includes(toolName);
       let fallback;
-      if(config.openCodeOciShell===true&&['shell','bash'].includes(toolName)){
+      if(config.openCodeOciShell===true&&shell){
        try{
         fallback=JSON.parse(readFileSync('/run/runtime-os/oci-shell/fallback.json','utf8'));
        }catch{}
       }
-      emit(s,event.type==='session.tool.failed'||fallback?'tool.failed':'tool.completed',{
-       toolName,toolCallId:event.data.id,nativeSessionId:sessionID,output:output?.slice(0,16384),
-       ...(fallback?{error:'OCI Shell 执行失败，本任务已回退到原生文件与 Python 工具',
-        ...(Number.isInteger(fallback.exitCode)?{exitCode:fallback.exitCode}:{})}:{}),
+      const result=python?openCodePythonResult(output):undefined;
+      const failure=openCodeToolFailure(event,{python,shell,output,fallback,process:result});
+      const safeDiagnostic=value=>redactDiagnosticText(value,[openCodeLocalCredential]);
+      emit(s,failure?'tool.failed':'tool.completed',{
+       toolName,toolCallId:event.data.id,nativeSessionId:sessionID,
+       ...(failure?{error:safeDiagnostic(failure.error)?.slice(0,2048),
+        stderr:safeDiagnostic(failure.stderr)?.slice(-4096),exitCode:failure.exitCode,signal:failure.signal}
+        :{output:output?.slice(0,16384)}),
       });
-      if(invocation.startedAt&&output?.length<=256*1024)recordOpenCodePython(s,invocation,output);
+      if(invocation.startedAt)recordOpenCodePython(s,invocation,result);
       if(config.openCodeStudio==='PYTHON'&&event.type==='session.tool.success'&&['edit','write','patch'].includes(toolName))
        studioDraft=studioDraft.then(publishDraft).catch(()=>{});
       toolNames.delete(callKey);

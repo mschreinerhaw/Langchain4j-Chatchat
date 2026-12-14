@@ -7,7 +7,7 @@ const shellSocket='/run/runtime-os/oci-shell/execution.sock';
 const connection=createConnection({path:shellSocket,allowHalfOpen:true});
 connection.on('error',()=>{});
 const signalStatus={SIGINT:130,SIGTERM:143,SIGHUP:129};
-const fallback='OCI Shell failed and is disabled for this task. Continue with authorized file tools or runtime_python_execute for computations. Do not replay the failed command.\n';
+const fallback=' OCI Shell is disabled for this task. Continue with authorized file tools or runtime_python_execute for computations. Do not replay the failed command.\n';
 let stdin;
 try{
  for(const [name,status] of Object.entries(signalStatus)){
@@ -27,9 +27,12 @@ try{
   await writeBytes(channel===1?process.stdout:process.stderr,bytes);
  }
  process.exitCode??=exit??125;
- if(exit!==0)process.stderr.write(fallback);
+ if(exit!==0){
+  const failure=exit===undefined?'OCI Shell disconnected before reporting an exit status.':'OCI Shell exited with code '+exit+'.';
+  process.stderr.write('\n'+failure+fallback);
+ }
 }catch{
- process.stderr.write(fallback);
+ process.stderr.write('\nOCI Shell execution channel is unavailable.'+fallback);
  process.exitCode??=125;
 }finally{
  if(stdin)process.stdin.unpipe(connection);

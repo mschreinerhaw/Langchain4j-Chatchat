@@ -47,4 +47,17 @@ class AgentWorkbenchViewTest {
         metadata.remove("part");
         assertThat(AgentWorkbenchView.publicText(event)).isFalse();
     }
+    @Test void exposesBoundedFailureDetailsForPythonAndShell() {
+        for (String tool : java.util.List.of("runtime_python_execute", "shell")) {
+            var event = json.createObjectNode().put("eventType", "tool.failed");
+            event.putObject("payload").put("toolName",tool).put("exitCode",1).put("signal","SIGTERM")
+                .put("error","Process exited with code 1").put("stderr","earlier line\n".repeat(12)+"ValueError: example\npassword=private");
+            assertThat(AgentWorkbenchView.observation(event))
+                .containsEntry("exitCode",1).containsEntry("signal","SIGTERM")
+                .containsEntry("error","Process exited with code 1")
+                .hasEntrySatisfying("stderr", text -> assertThat(text.toString().lines().toList()).hasSize(10))
+                .hasEntrySatisfying("stderr", text -> assertThat(text.toString())
+                    .contains("ValueError: example", "password=[REDACTED]").doesNotContain("private"));
+        }
+    }
 }

@@ -86,8 +86,14 @@ public final class AgentWorkbenchView {
                 }
                 if (!paths.isEmpty()) body.put("paths", paths.stream().distinct().limit(40).toList());
                 copyText(body, "error", payload.path("error"));
-                if (Set.of("shell", "bash").contains(tool) && payload.path("exitCode").isIntegralNumber())
-                    body.put("exitCode", payload.path("exitCode").asInt());
+                if (Set.of("runtime_python_execute", "shell", "bash").contains(tool)) {
+                    if (payload.path("exitCode").isIntegralNumber()) body.put("exitCode", payload.path("exitCode").asInt());
+                    copyText(body, "signal", payload.path("signal"));
+                    if (payload.path("stderr").isTextual()) {
+                        var lines = payload.path("stderr").asText().lines().toList();
+                        copyText(body, "stderr", String.join("\n", lines.subList(Math.max(0, lines.size() - 10), lines.size())));
+                    }
+                }
                 var output = payload.path("output");
                 if (output.isTextual() && !Set.of("read_files", "read").contains(tool)) copyText(body, "result", output);
                 if (output.isArray() && Set.of("editor", "apply_patch").contains(tool))

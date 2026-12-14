@@ -43,14 +43,30 @@ async function pythonArguments(input) {
   if (!safePath(path) || !path.endsWith('.py') || Object.hasOwn(input, 'module') || Object.hasOwn(input, 'args'))
     throw Error('Expected a workspace-relative Python source file');
   const file = resolve(workspace, path);
-  const info = await lstat(file);
-  if (await realpath(file) !== file || !info.isFile() || info.nlink !== 1)
-    throw Error('Expected an unlinked regular Python source file');
-  return [file];
+  try {
+    const info = await lstat(file);
+    if (await realpath(file) === file && info.isFile() && info.nlink === 1) return [file];
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw Error('Python source file was not found in the workspace');
+    if (error.code === 'EACCES' || error.code === 'EPERM') throw Error('Python source file is not readable');
+    throw Error('Could not inspect the Python source file');
+  }
+  throw Error('Expected an unlinked regular Python source file');
+}
+
+function resultContent(result) {
+  // A tool result reaches the model intact, including when execution failed.
+  // The Worker projects the explicit failure independently of MCP transport status.
+  return { content: [{ type: 'text', text: JSON.stringify(result) }] };
 }
 
 async function execute(input) {
-  const args = await pythonArguments(input);
+  let args;
+  try {
+    args = await pythonArguments(input);
+  } catch (error) {
+    return resultContent({ status: 'FAILED', error: error.message, exitCode: null, stdout: '', stderr: '' });
+  }
   return new Promise(resolveResult => {
     execFile(python, ['-I', '-B', ...args], {
       cwd: workspace, env: {
@@ -61,9 +77,15 @@ async function execute(input) {
       },
       timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 128 * 1024,
     }, (error, stdout, stderr) => {
-      const result = { exitCode: error ? Number.isInteger(error.code) ? error.code : null : 0,
-        stdout, stderr, ...(error?.signal ? { signal: error.signal } : {}) };
-      resolveResult({ content: [{ type: 'text', text: JSON.stringify(result) }], isError: !!error });
+      const exitCode = error ? Number.isInteger(error.code) ? error.code : null : 0;
+      const failure = !error ? undefined :
+        error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'Python exceeded the output limit' :
+        error.killed ? 'Python exceeded the execution time limit' :
+        error.signal ? 'Python was terminated by ' + error.signal :
+        exitCode !== null ? 'Python exited with code ' + exitCode : 'Python interpreter could not start';
+      resolveResult(resultContent({ exitCode, stdout, stderr,
+        ...(failure ? { status: 'FAILED', error: failure } : {}),
+        ...(error?.signal ? { signal: error.signal } : {}) }));
     });
   });
 }

@@ -300,6 +300,14 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
     for (const key of ['action','mode','command','pattern','regex','query','reason','error','result'])
      if (details[key])
       card.append(el('pre',details[key]));
+    if (label === 'tool.failed') {
+     const processStatus = [
+      Number.isInteger(view.exitCode) ? '退出码 ' + view.exitCode : '',
+      view.signal ? '终止信号 ' + view.signal : '',
+     ].filter(Boolean).join(' ? ');
+     if (processStatus) card.append(el('small', processStatus, 'wb-muted'));
+     if (view.stderr) card.append(el('small', '错误输出', 'wb-muted'), el('pre', view.stderr, 'wb-muted'));
+    }
     const patch = details.patch || details.diff;
     if (patch && label !== 'tool.started') card.append(button('查看工具补丁', () => showPatch(patch)));
     if (patch && label === 'tool.completed') {

@@ -83,7 +83,7 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
   assert.equal(exitAudit.exitCode,7);
   assert.equal((await supervisor.ownedContainers(workerId)).length,0);
   const fallbackPath=join(worker,'shell','fallback.json');
-  assert.deepEqual(JSON.parse(await readFile(fallbackPath,'utf8')),{reason:'SHELL_EXIT_NONZERO',exitCode:7});
+  assert.deepEqual(JSON.parse(await readFile(fallbackPath,'utf8')),{reason:'SHELL_EXIT_NONZERO',exitCode:7,stderr:'stderr'});
   const skipped=await connect('printf must-not-run',{stdin:''});
   const blocked=[];
   for await(const frame of frames(skipped))blocked.push([frame.channel,...frame.bytes]);

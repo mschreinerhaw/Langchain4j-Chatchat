@@ -2386,21 +2386,26 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
             review.publish(AgentStageReview.Stage.EXPLORE, section + "-missing", "此查询缺少必要参数，已跳过。");
             return;
         }
-        if (execution == null || !visibleQuery(execution.metadata())) return;
-        String title = firstText(execution.metadata().getTitle(), "第 " + step.stepId() + " 项查询");
+        if (execution == null) return;
+        var batch = templateAcquisitionReceipt(execution);
+        boolean visible = visibleQuery(execution.metadata());
+        if (batch == null && !visible) return;
+        String fallbackTitle = "第 " + step.stepId() + " 项查询";
+        String title = visible ? firstText(execution.metadata().getTitle(), fallbackTitle) : fallbackTitle;
         boolean committed = step.success() && (nodeAttemptStore == null
             || Boolean.TRUE.equals(step.metadata().get("committedEvidence")));
         if (!committed) {
-            review.publish(AgentStageReview.Stage.EXPLORE, section + "-false", "「" + title + "」未返回可用结果。");
+            if (visible) review.publish(AgentStageReview.Stage.EXPLORE, section + "-false", "「" + title + "」未返回可用结果。");
             return;
         }
-        var batch = templateAcquisitionReceipt(execution);
         if (batch != null) {
+            if (request.toolRegistry() == null) return;
             for (int index = 0; index < batch.results().size(); index++) {
                 var child = batch.results().get(index);
-                if (request.toolRegistry() == null) continue;
-                String toolName = firstText(child.normalizedToolName(), child.toolName());
-                ToolMetadata tool = request.toolRegistry().getToolMetadata(toolName);
+                ToolMetadata tool = request.toolRegistry().getToolMetadata(child.toolName());
+                if (tool == null && !Objects.equals(child.toolName(), child.normalizedToolName())) {
+                    tool = request.toolRegistry().getToolMetadata(child.normalizedToolName());
+                }
                 if (!visibleQuery(tool)) continue;
                 String childTitle = firstText(child.assetDisplayName(), firstText(tool.getTitle(), title));
                 String childSection = section + "-call-" + index;

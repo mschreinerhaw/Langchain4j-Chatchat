@@ -53,7 +53,9 @@ public class IndependentNativeCoding implements IndependentCodingPort {
         String model = skill != null && skill.modelName() != null && !skill.modelName().isBlank()
             ? skill.modelName() : request.getModelName();
         String instruction = request.getQuery() + "\nPerform requested coding work inside the authorized workspace. "
-            + "Save a Markdown report of the result and its limitations. Include any source files you create in delivery.";
+            + (coding.usesOpenCode(model)
+                ? "Deliver the file formats the user requests. Use Markdown for a written report when no format is specified."
+                : "Save a Markdown report of the result and its limitations. Include any source files you create in delivery.");
         var progress = InteractionExecution.modelProgress(request);
         progress.accept(Map.of("phase", "NATIVE_PREPARING"));
         return identity.as(scope, Set.of(READ, SUBMIT, STOP), () -> {
@@ -95,6 +97,7 @@ public class IndependentNativeCoding implements IndependentCodingPort {
             metadata.put("codingTask", codingTask);
             metadata.put("executionEngine", coding.usesOpenCode(model) ? "OPENCODE" : "CLINE");
             if (result.get("artifacts") != null) metadata.put("codingArtifacts", result.get("artifacts"));
+            if (result.get("visualReport") != null) metadata.put("visualReport", result.get("visualReport"));
             return InteractionResponse.builder().answer(answer).metadata(metadata).toolTraces(List.of()).build();
         });
     }

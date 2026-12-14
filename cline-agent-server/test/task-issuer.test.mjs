@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {authorizeSession,contractHash,signContract} from '../src/task-contract.mjs';
+import {authorizeSession,contractHash,runtimeModelProfile,signContract} from '../src/task-contract.mjs';
 import {verifyIssuedContract} from '../src/task-issuer.mjs';
 import {storageGrant} from '../src/s3-task-transport.mjs';
 const grant={version:1,tenantId:'alpha',userId:'alice',sessionId:'session',taskId:'task',workspaceRef:'project',modelProfile:'model',toolPermissions:['read_files'],dataPermissions:[],networkPolicy:'broker-only',budgetPolicy:{status:'DEFERRED_STAGE_2_REVIEW'},expiresAt:Date.now()+3600000};
@@ -25,6 +25,21 @@ test('Native task document search is explicit and does not grant arbitrary MCP t
  const c={...grant,version:2,runtimeProfile:'native-python-silo-v1',deliveryBinding:{tenantId:'alpha',taskId:'task',runId:'run',inputSnapshotVersion:'v1'},runtimeTools:['document_search']};
  assert.deepEqual(verifyIssuedContract(signContract(c,config.issuerKeys.alpha),config).runtimeTools,['document_search']);
  assert.throws(()=>verifyIssuedContract(signContract({...c,runtimeTools:['document_admin']},config.issuerKeys.alpha),config));
+});
+test('OpenCode visual attachment grants can sign a single suffix-based output rule',()=>{
+ const key='a'.repeat(64),config={signingKey:'r'.repeat(64),issuerKeys:{alpha:key}};
+ const runtimeModel={logicalName:'model',providerModel:'provider'};
+ const rule={directory:'output',type:'REPORT',formats:['md','html'],minCount:1,maxCount:1000,
+  htmlCompanions:{CHART:['png'],AUXILIARY:['csv']}};
+ const c={...grant,version:2,engineType:'OPENCODE',nativeTaskKind:'GENERIC',runtimeProfile:'native-python-silo-v1',
+  modelProfile:runtimeModelProfile(runtimeModel),runtimeModel,toolPermissions:['read_files','python_execute'],
+  openCodeOciShell:true,openCodeReportRecovery:true,chartOutputMode:'MARKDOWN_PNG',
+  deliveryRules:[rule],deliveryBinding:{tenantId:'alpha',taskId:'task',runId:'run',inputSnapshotVersion:'v1'},s3:{}};
+ const verify=value=>verifyIssuedContract(signContract(value,key),config);
+ assert.deepEqual(verify(c).deliveryRules,[rule]);
+ assert.throws(()=>verify({...c,openCodeReportRecovery:undefined}),{status:401});
+ assert.throws(()=>verify({...c,openCodeReportResultRecovery:true}),{status:401});
+ assert.throws(()=>verify({...c,deliveryRules:[{...rule,directory:'output/report'}]}),{status:401});
 });
 test('a tenant issuer cannot sign another tenant or fall back to the Executor root key',()=>{
  const config={signingKey:'r'.repeat(64),issuerKeys:{alpha:'a'.repeat(64),beta:'b'.repeat(64)}};

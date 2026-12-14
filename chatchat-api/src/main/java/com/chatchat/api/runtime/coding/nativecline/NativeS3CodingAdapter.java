@@ -1066,11 +1066,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         grant.put("s3",Map.of("origin",policy.get("origin"),"inputPrefix",policy.get("inputPrefix"),"outputPrefix",policy.get("outputPrefix"),"inputManifestSha256",client(r).inputManifestHash(files)));
         boolean hostReportDelivery=Boolean.TRUE.equals(grant.get("openCodeOciShell"))
             &&Boolean.TRUE.equals(grant.get("openCodeReportRecovery"));
+        boolean flexibleReport=hostReportDelivery && c.objective().deliverables().equals(List.of("REPORT"));
+        if(flexibleReport) grant.put("deliveryRules",NativeDeliveryPolicy.freeze(List.of("REPORT"),c.runtimeContext(),true));
         String node=openCode&&priorStage!=null?priorStage.path("nodeId").asText("default"):nodeFor(c);
         ObjectNode binding=json.valueToTree(Map.of("sessionId",session,"grant",client(r).signGrant(grant,settings.issuerKey),"transportEpoch",ws.epoch(),"nodeId",node,"executionEpoch",UUID.randomUUID().toString(),"workflowId",r.control==null?"":r.control.workflowId(),"fencingToken",r.lease.fencingToken(),"analysisDelivery",analysisDelivery,"analysisModelBudget",analysisModelBudget));
         if(codingModelBudget)binding.put("codingModelBudget",true);
         if(codingDelivery)binding.put("codingDelivery",true);
         if(hostReportDelivery)binding.put("hostReportDelivery",true);
+        if(flexibleReport)binding.set(CodingRuntimeContext.DELIVERY_RULES,json.valueToTree(grant.get("deliveryRules")));
         if(grant.containsKey("codingModelStageCalls")){
             binding.put("codingModelStageCalls",stageLimit);
             binding.put("codingModelStageSize",stageSize);
@@ -1250,6 +1253,12 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var frozen=inputs.requireAuthorized(r.c);var ws=workspace.get(r.c.scope(),r.c.taskId());
         boolean hostSelection=hostSelectsAnalysisFiles(r);
         if(hostSelection)return analysisInstruction(r.c,frozen)+draftRecoveryInstruction(r);
+        var boundRules=state(r,BINDING).path(CodingRuntimeContext.DELIVERY_RULES);
+        if(boundRules.isArray())
+            return r.c.objective().instruction()
+                +"\nKeep input/ read-only. Put final deliverables under output/ with meaningful filenames. "
+                +"Runtime discovers files by these supported extensions: "+boundRules
+                +". Finish once the requested files have been written.";
         if("GENERIC".equals(r.c.runtimeContext().get(CodingRuntimeContext.NATIVE_TASK_KIND))
                 &&!com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())){
             String inputPaths=ws.inputs().isEmpty()?"":" Read-only input files: "
@@ -1749,7 +1758,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(!priority)reconcile(r,stopRef);
         ws=workspace.get(r.c.scope(),r.c.taskId());JsonNode upload=remote.path("uploadReceipt");
         if("RUNNING".equals(ws.status())){
-            if(!matchesDeliveryRules(r.c,manifest.path("artifacts")))
+            if(!matchesDeliveryRules(r,manifest.path("artifacts")))
                 throw new SecurityException("Sealed artifacts do not match the frozen Native delivery contract");
             var delivery=json.convertValue(manifest,SiloCodingWorkspaceService.Delivery.class);if(!b.path("receiptSessionId").asText().equals(delivery.sessionId())||!b.path("receiptEpoch").asText().equals(delivery.epoch()))throw new SecurityException("Delivery from a superseded Native receipt Session");var allocation=ws;var plans=guarded(r,()->workspace.plan(r.c.scope(),r.c.taskId(),allocation.epoch(),delivery));
             var plan=new LinkedHashMap<String,Object>();plan.put("manifestSha256",evidence.hash(manifest));plan.put("artifacts",plans);plan.putAll(workspace.metadataUploadPlan(r.c.scope(),r.c.taskId(),ws.epoch()));
@@ -1894,19 +1903,22 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             r.c.taskId(),session,turn.path("nativeSessionId").asText(),epoch,round,sha256);
     }
 
-    private boolean matchesDeliveryRules(CodingTaskContract task,JsonNode artifacts){
-        Object rules=task.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES);
-        return rules==null||NativeDeliveryPolicy.accepts(json.valueToTree(rules),artifacts);
+    private boolean matchesDeliveryRules(Run run,JsonNode artifacts){
+        var rules=state(run,BINDING).path(CodingRuntimeContext.DELIVERY_RULES);
+        if(!rules.isMissingNode())return NativeDeliveryPolicy.accepts(rules,artifacts);
+        Object frozen=run.c.runtimeContext().get(CodingRuntimeContext.DELIVERY_RULES);
+        return frozen==null||NativeDeliveryPolicy.accepts(json.valueToTree(frozen),artifacts);
     }
 
     private String validateCandidate(Run r,JsonNode preview){
         if(NativeSiloTaskService.studio(r.c))return validateStudio(r,preview);
         if(CodingRuntimeContext.isInterpretationPlanning(r.c.runtimeContext()))
             return validatePlanningDelivery(r,preview);
-        if(!matchesDeliveryRules(r.c,preview.path("artifacts")))
+        if(!matchesDeliveryRules(r,preview.path("artifacts")))
             return "Delivery files do not match the frozen artifact contract. Check the declared directories, formats and counts.";
         var frozen=inputs.requireAuthorized(r.c);var types=new HashSet<String>();preview.path("artifacts").forEach(a->types.add(a.path("type").asText()));
-        if(!NativeDeliveryPolicy.outputByExtension(r.c.runtimeContext())
+        if(!state(r,BINDING).has(CodingRuntimeContext.DELIVERY_RULES)
+                &&!NativeDeliveryPolicy.outputByExtension(r.c.runtimeContext())
                 &&!types.containsAll((List<?>)frozen.get("artifactTypes")))return "Missing declared artifact types: "+frozen.get("artifactTypes");
         if(r.c.objective().deliverables().contains("REPORT")&&com.chatchat.common.runtime.coding.VisualReportMode.active(r.c.runtimeContext())){
             recordReportFormat(r,preview.path("artifacts"));

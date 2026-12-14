@@ -174,9 +174,11 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
      ||typeof program.sha256!=='string'||!/^[a-f0-9]{64}$/.test(program.sha256)
      ||!Number.isSafeInteger(program.size)||program.size<1||program.size>2*1024*1024)return fail();
  }
+ const flexibleReport=c.nativeTaskKind==='GENERIC'&&c.openCodeOciShell===true&&c.openCodeReportRecovery===true
+   &&c.openCodeReportResultRecovery===undefined&&c.deliveryRules?.length===1&&c.deliveryRules[0]?.directory==='output';
  if(c.nativeTaskKind!==undefined&&(c.version!==2||!c.s3||c.studioBudget!==undefined
     ||!['DATA_ANALYSIS','GENERIC','INTERPRETATION_PLANNING'].includes(c.nativeTaskKind)
-    ||(c.nativeTaskKind==='DATA_ANALYSIS')!==(c.deliveryRules!==undefined||c.nativeAnalysisText===true)))return fail();
+    ||!flexibleReport&&(c.nativeTaskKind==='DATA_ANALYSIS')!==(c.deliveryRules!==undefined||c.nativeAnalysisText===true)))return fail();
  if(c.openCodeQuestions!==undefined&&(c.openCodeQuestions!==true||c.engineType!=='OPENCODE'
     ||c.nativeTaskKind!=='DATA_ANALYSIS'||!c.analysisMetadataPath||c.nodeArtifactContract||c.openCodeStudio))return fail();
  if(c.nativeAnalysisText!==undefined&&(c.nativeAnalysisText!==true||c.engineType!=='OPENCODE'
@@ -187,7 +189,7 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
     ||c.runtimeTools?.length||!Array.isArray(c.dataPermissions)||c.dataPermissions.length
     ||!Array.isArray(c.toolPermissions)
     ||c.toolPermissions.some(tool=>!['read_files','search_codebase','editor','apply_patch','run_commands','skills'].includes(tool))))return fail();
- if(c.deliveryRules!==undefined&&(c.nativeTaskKind!=='DATA_ANALYSIS'||!validDeliveryRules(c.deliveryRules)))return fail();
+ if(c.deliveryRules!==undefined&&(!flexibleReport&&c.nativeTaskKind!=='DATA_ANALYSIS'||!validDeliveryRules(c.deliveryRules)))return fail();
  if(c.chartOutputMode!==undefined&&!["MARKDOWN_PNG","HTML_PNG","HTML_JS"].includes(c.chartOutputMode))return fail();
  if(c.openCodeReportRecovery!==undefined&&(c.openCodeReportRecovery!==true||c.engineType!=='OPENCODE'
     ||c.nativeTaskKind!=='GENERIC'||c.nodeArtifactContract||!c.chartOutputMode||c.codingDeliveryTypes))return fail();

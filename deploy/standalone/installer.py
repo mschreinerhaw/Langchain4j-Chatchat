@@ -350,7 +350,7 @@ class Installation:
             if len(matches)!=1:raise RuntimeError('Cannot identify isolated '+program)
             pid=int(matches[0][0]);details=output(['docker','run','--rm','--pull=never','--pid=host','--network=none','--entrypoint','python3',self.image,'/opt/product/installer.py','process',str(pid)])
             bindings[role]=json.loads(details)
-        tools=['read_files','search_codebase','editor','apply_patch','skills','run_commands','submit_and_exit','web_search','web_fetch','web_download','document_search','agent_skill_read','runtime__web_search','runtime__web_fetch','runtime__web_download','runtime__document_search','runtime__agent_skill_read','workspace_read','workspace_metadata','workspace_propose_sql','workspace_submit','workspace_propose_python']
+        tools=['read_files','search_codebase','editor','apply_patch','skills','run_commands','python_execute','submit_and_exit','web_search','web_fetch','web_download','document_search','agent_skill_read','runtime__web_search','runtime__web_fetch','runtime__web_download','runtime__document_search','runtime__agent_skill_read','workspace_read','workspace_metadata','workspace_propose_sql','workspace_submit','workspace_propose_python']
         for i in [1,2]:
             local=ROOT/f'n/{i}';local.mkdir(exist_ok=True)
             for p in ['w','template','state','control']:(local/p).mkdir(exist_ok=True)

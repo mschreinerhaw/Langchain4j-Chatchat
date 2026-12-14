@@ -111,19 +111,44 @@ def infrastructure(assets):
         build("search", search, recipe, network=False)
 
 
+def archive_image_identities(path, tags):
+    # Classic Docker reports the config ID. The containerd store can report the exported OCI manifest ID.
+    configs = {}
+    manifests = {}
+    archive_tags = {name: tag for tag in tags for name in (tag, f"docker.io/{tag}")}
+    with tarfile.open(path) as archive:
+        for image in json.load(archive.extractfile("manifest.json")):
+            config = archive.extractfile(image["Config"]).read()
+            identity = "sha256:" + hashlib.sha256(config).hexdigest()
+            configs.update({tag: identity for tag in image["RepoTags"]})
+        if "index.json" in archive.getnames():
+            index = json.load(archive.extractfile("index.json"))
+            for descriptor in index["manifests"]:
+                name = descriptor.get("annotations", {}).get("io.containerd.image.name")
+                if name not in archive_tags:
+                    continue
+                tag = archive_tags[name]
+                digest = descriptor["digest"]
+                data = archive.extractfile("blobs/" + digest.replace(":", "/", 1)).read()
+                if "sha256:" + hashlib.sha256(data).hexdigest() != digest:
+                    raise ValueError(f"Corrupt OCI manifest for {tag}")
+                config = json.loads(data).get("config", {})
+                if config.get("digest") != configs[tag] or tag in manifests:
+                    raise ValueError(f"Unexpected OCI manifest for {tag}")
+                manifests[tag] = digest
+            if set(manifests) != set(tags):
+                raise ValueError("Saved OCI index does not identify every release tag")
+    return {tag: [configs[tag]] + ([manifests[tag]] if tag in manifests else []) for tag in tags}
+
+
 def save(stage, name, releases):
     destination = stage / name
     tags = [item["reference"] for item in releases.values()]
     print(f"Saving {len(tags)} local images to {name}", flush=True)
     run("docker", "image", "save", "--platform", "linux/amd64", "-o", destination, *tags)
-    configs = {}
-    with tarfile.open(destination) as archive:
-        for image in json.load(archive.extractfile("manifest.json")):
-            config = archive.extractfile(image["Config"]).read()
-            identity = "sha256:" + hashlib.sha256(config).hexdigest()
-            configs.update({tag: identity for tag in image["RepoTags"]})
+    archived = archive_image_identities(destination, tags)
     for item in releases.values():
-        item["identities"] = list(dict.fromkeys([item["identities"][0], configs[item["reference"]]]))
+        item["identities"] = list(dict.fromkeys([*item["identities"], *archived[item["reference"]]]))
 
 
 def assemble(output, assets, evidence):
@@ -146,7 +171,7 @@ def assemble(output, assets, evidence):
     archives = {"runtime-os-app-images.tar": APP, "runtime-os-infra-images.tar": INFRA}
     for archive, roles in archives.items():
         save(stage, archive, {role: refs[role] for role in roles})
-    for name in ("roles.py", "update.py", "update.sh", "README.md"):
+    for name in ("roles.py", "update.py", "update.sh", "repair-opencode.py", "opencode_policy.py", "README.md"):
         shutil.copyfile(HERE / name, stage / name)
     (stage / "bin").mkdir(exist_ok=True)
     container = run("docker", "create", "--pull", "never", INFRA["daemon"], get=True).strip()

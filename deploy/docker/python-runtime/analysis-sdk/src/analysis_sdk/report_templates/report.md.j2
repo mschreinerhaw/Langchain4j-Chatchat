@@ -15,4 +15,8 @@
 ![{{ chart.caption | md }}]({{ chart.path }})
 
 {% endfor %}
+{% for chart in section.unavailable_charts %}
+图表未生成：{{ chart.caption | md }}
+
+{% endfor %}
 {% endfor %}

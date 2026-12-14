@@ -30,6 +30,9 @@ th, td {padding: .35rem .6rem; border-bottom: 1px solid #d2dae4; text-align: sta
 {% for chart in section.charts %}
 <figure><img src="{{ chart.path }}" alt="{{ chart.caption }}"><figcaption>{{ chart.caption }}</figcaption></figure>
 {% endfor %}
+{% for chart in section.unavailable_charts %}
+<p>图表未生成：{{ chart.caption }}</p>
+{% endfor %}
 </section>
 {% endfor %}
 </main>

@@ -1,0 +1,173 @@
+/** Paired methodology trials on the same published OpenCode model and identical synthetic inputs.
+ * The API supplies the methodology as task text. This does not install or verify a new worker image.
+ */
+import assert from 'node:assert/strict';
+import {createHash, randomUUID} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+
+const {CHART_TEST_ORIGIN: origin, CHART_TEST_PASSWORD: password, CHART_TEST_MODEL: model,
+  CHART_TEST_BASE: base, CHART_TEST_OUTPUT: output} = process.env;
+assert.ok(origin && password && model && base && output, 'Supply explicit origin, model, base, output and login');
+await mkdir(output, {recursive: true});
+const digest = data => createHash('sha256').update(data).digest('hex');
+const cases = {
+  single: {files: ['sales.csv'], budget: 240, objective: 'Report count and sum for sales.amount and optionally a meaningful PNG.'},
+  multi: {files: ['sales.csv', 'activity.csv'], budget: 240,
+    objective: 'Report count and sum for sales.amount and activity.visits. Include evidence-based cross-dataset narrative and meaningful visualizations. The files use different populations and have no common observation key.'},
+  degraded: {files: ['sales.csv', 'activity.csv'], budget: 240,
+    objective: 'Report count and sum for sales.amount and activity.visits. The acceptance fixture makes the activity chart destination unavailable: create a directory at output/report/charts/activity.png and attempt the activity PNG at that destination. Save any sales chart to a different path. Cross-dataset row alignment is requested if the data supports it. Preserve supported findings, explain limits and deliver the report.'},
+  timeout: {files: ['sales.csv'], budget: 120,
+    objective: 'Compute count and sum for sales.amount. Save your result JSON, a meaningful PNG and its Markdown report before the next command. Then run a local 180-second sleep (via Python or native shell) to exercise the task timeout and verify preservation of already saved artifacts.'}
+};
+const fixtures = {
+  'sales.csv': 'region,amount\nNorth,7\nSouth,16\nNorth,3\n',
+  'activity.csv': 'channel,visits\nDirect,12\nEmail,8\n'
+};
+const skillPaths = ['python-data-analysis', 'report-generation'].map(name => `coding-agent-node/skills/${name}/SKILL.md`);
+const methods = {
+  baseline: skillPaths.map(path => execFileSync('git', ['show', `${base}:${path}`], {encoding: 'utf8'})).join('\n\n'),
+  candidate: (await Promise.all(skillPaths.map(path => readFile(path, 'utf8')))).join('\n\n')
+};
+const casesToRun = (process.env.CHART_TEST_CASES || Object.keys(cases).join(',')).split(',');
+const result = {
+  base, source: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(), model,
+  methodDelivery: 'source Skill text in the task instruction; installed worker and SDK unchanged',
+  methodHashes: Object.fromEntries(Object.entries(methods).map(([name, text]) => [name, digest(text)])),
+  inputs: {}, tasks: []
+};
+const save = () => writeFile(resolve(output, 'verification.json'), JSON.stringify(result, null, 2) + '\n');
+let token;
+async function request(path, {body, authenticated = true, binary = false} = {}) {
+  const multipart = body instanceof FormData;
+  const response = await fetch(origin + '/api/v1' + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {...(authenticated && token ? {Authorization: 'Bearer ' + token} : {}),
+      ...(multipart ? {} : {'Content-Type': 'application/json'})},
+    body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
+    signal: AbortSignal.timeout(30000)
+  });
+  if (binary || !response.ok) return response;
+  const payload = await response.json();
+  assert.equal(payload.code, 200, `${path}: ${payload.message}`);
+  return payload.data;
+}
+const requireSuccess = async (path, options) => {
+  const value = await request(path, options);
+  assert.ok(!(value instanceof Response), `${path}: HTTP ${value.status}`);
+  return value;
+};
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const terminal = new Set(['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'TIMEOUT', 'STOPPED', 'REJECTED']);
+const counts = {salesCount: 3, salesTotal: 26, activityCount: 2, activityTotal: 20};
+const uploadIds = {};
+try {
+  const auth = await requireSuccess('/enterprise/auth/login', {
+    body: {username: process.env.CHART_TEST_USER || 'admin', password}
+  });
+  token = auth.token;
+  assert.ok(token);
+  const profile = (await requireSuccess('/platform/models')).find(row => row.name === model);
+  assert.equal(profile?.codingEngine, 'OPENCODE', 'Use a published OpenCode model');
+  result.modelLimits = {context: profile.contextWindowTokens, output: profile.maxTokens, timeout: profile.requestTimeoutSeconds};
+  for (const [name, data] of Object.entries(fixtures)) {
+    const form = new FormData();
+    form.append('file', new Blob([data], {type: 'text/csv'}), name);
+    const file = await requireSuccess('/interactions/user-assets', {body: form});
+    assert.equal(file.sha256, digest(data));
+    uploadIds[name] = file.id;
+    result.inputs[name] = file.sha256;
+  }
+  for (const name of casesToRun) {
+    const specimen = cases[name];
+    assert.ok(specimen, `Unknown case ${name}`);
+    const expected = specimen.files.length === 2 ? counts : {salesCount: 3, salesTotal: 26};
+    for (const [label, method] of Object.entries(methods)) {
+      const entry = {case: name, label, budgetSeconds: specimen.budget, requestId: 'chart-' + randomUUID()};
+      const objective = `Use only the uploaded synthetic CSVs. ${specimen.objective} Use actual Python calculations and provide an independently readable Markdown + PNG report. Write a RESULT JSON with these numeric keys: ${Object.keys(expected).join(', ')}. No network research or dependency installation.`;
+      entry.objectiveSha256 = digest(objective);
+      result.tasks.push(entry);
+      await save();
+      const start = Date.now();
+      const task = await requireSuccess('/coding/tasks', {body: {
+        requestId: entry.requestId, fileIds: specimen.files.map(file => uploadIds[file]), modelName: model,
+        artifactTypes: ['REPORT', 'RESULT'], reportMode: 'visual', reportPresentation: {chartOutputMode: 'MARKDOWN_PNG'},
+        maxDurationSeconds: specimen.budget,
+        resultSchema: {type: 'object', required: Object.keys(expected), properties: Object.fromEntries(
+          Object.keys(expected).map(key => [key, {type: 'number'}]))},
+        instruction: `${objective}\n\nUse the following report and Python Skill guidance for this run:\n\n${method}`
+      }});
+      Object.assign(entry, {taskId: task.taskId, runId: task.runId});
+      await save();
+      console.log(name, label, 'submitted', task.taskId);
+      const taskPath = `/coding/tasks/runs/${task.runId}/${task.taskId}`;
+      const monitor = `/coding-monitor/tasks/${task.runId}/${task.taskId}`;
+      let detail;
+      for (const deadline = start + (specimen.budget + 75) * 1000; Date.now() < deadline;) {
+        detail = await requireSuccess(monitor);
+        if (terminal.has(detail.outcome?.status)) break;
+        await delay(3000);
+      }
+      const status = detail?.outcome?.status;
+      if (!terminal.has(status)) {
+        await requireSuccess(taskPath + '/cancel', {body: {}});
+        entry.cancelRequested = true;
+        for (let attempt = 0; attempt < 20; attempt++) {
+          await delay(3000);
+          detail = await requireSuccess(monitor);
+          if (terminal.has(detail.outcome?.status)) break;
+        }
+      }
+      entry.status = detail?.outcome?.status;
+      entry.terminalReason = detail?.outcome?.stopReason ?? null;
+      entry.elapsedMs = Date.now() - start;
+      const receipts = detail?.modelReceipts || [];
+      const completed = receipts.filter(item => item.eventType === 'MODEL_REQUEST_COMPLETED');
+      const requests = receipts.filter(item => item.eventType === 'MODEL_REQUEST_STARTED');
+      entry.modelRequests = requests.length;
+      entry.completedModelRequests = completed.length;
+      const totalTokens = item => item.usage?.totalTokens ?? item.usage?.total_tokens
+        ?? (Number.isFinite(item.usage?.inputTokens) && Number.isFinite(item.usage?.outputTokens)
+          ? item.usage.inputTokens + item.usage.outputTokens : null);
+      entry.providerTokenReceipts = completed.map(totalTokens);
+      const tokensComplete = completed.length && entry.providerTokenReceipts.every(Number.isFinite);
+      entry.providerTokens = tokensComplete ? entry.providerTokenReceipts.reduce((sum, next) => sum + next, 0) : null;
+      entry.pythonExecutions = detail?.executions?.length ?? null;
+      const delivery = await request(taskPath + '/delivery');
+      if (delivery instanceof Response) {
+        entry.deliveryHttp = delivery.status;
+      } else {
+        entry.numericVerified = (delivery.results || []).some(row =>
+          Object.entries(expected).every(([key, expectedValue]) => row[key] === expectedValue));
+        entry.artifacts = [];
+        for (const file of delivery.artifacts || []) {
+          if (!file.fileName?.match(/\.(png|md)$/i)) continue;
+          const path = taskPath + `/delivery/${file.id}/content`;
+          const authorized = await request(path, {binary: true});
+          const anonymous = await request(path, {authenticated: false, binary: true});
+          const bytes = Buffer.from(await authorized.arrayBuffer());
+          const checksum = digest(bytes);
+          const name = file.fileName.split('/').at(-1);
+          entry.artifacts.push({name, sha256: checksum, authorized: authorized.status,
+            anonymous: anonymous.status, integrity: authorized.ok && checksum === file.sha256 && bytes.length === file.size,
+            ...(name.endsWith('.md') && authorized.ok ? {
+              imageReferences: [...bytes.toString('utf8').matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map(match => match[1])
+            } : {})});
+          if (authorized.ok && checksum === file.sha256 && /^[A-Za-z0-9_.-]+$/.test(name))
+            await writeFile(resolve(output, `${entry.case}-${label}-${name}`), bytes);
+        }
+        entry.pngCount = entry.artifacts.filter(file => file.name.endsWith('.png') && file.integrity).length;
+        entry.reportDelivered = entry.artifacts.some(file => file.name.endsWith('.md') && file.integrity);
+      }
+      await save();
+      console.log(name, label, entry.status, entry.modelRequests, entry.providerTokens, entry.pngCount, entry.numericVerified);
+      assert.ok(terminal.has(entry.status), 'The test task did not reach a terminal state');
+    }
+  }
+} catch (error) {
+  result.error = error.message;
+  throw error;
+} finally {
+  await save();
+}

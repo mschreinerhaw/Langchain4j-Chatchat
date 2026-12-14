@@ -1,8 +1,8 @@
 ---
 name: python-data-analysis
-description: Analyze delivered Python datasets, inspect quality, join sources, compute statistics and business metrics, and deliver reproducible static charts and Runtime OS reports.
+description: Analyze authorized datasets, compute and save results per dataset, and produce independent static charts and evidence-based reports.
 metadata:
-  version: 1.4.0
+  version: 1.5.0
 ---
 
 # Python data analysis in Runtime OS
@@ -32,6 +32,12 @@ Use SciPy or scikit-learn when the task calls for statistical tests or models an
 Define numerator, denominator, units, population and time window before calculating metrics. Use Decimal for exact financial values; retain full precision until presentation. Sort and align periods before time-series, year-over-year or period-over-period comparisons. Distinguish a missing period from zero activity. Guard zero denominators. Check join key cardinality and reconcile row counts and totals after joins; preaggregate where necessary to prevent multiplying amounts.
 
 ## Charts and delivery
+
+Use each authorized dataset file as the default unit of analysis. Read and check it, compute the statistics the question needs, and save that result before plotting. Start with one useful PNG per suitable dataset, choosing the chart from its fields and the objective. Use distinct output paths for each dataset. Add a figure when it answers a distinct question. Use a table, statistics or narrative when a plot would add little.
+
+Keep each figure export independent. If an export fails, record the affected dataset and continue with the other datasets and the statistics already saved. Retain successful PNGs and intermediate results within the task's authorized workspace.
+
+Synthesize comparisons, trends and differences across datasets in the final report using the saved results. Compute cross-dataset relationships when the objective and verified keys, units and coverage justify it. Explain the evidence limit when a relationship cannot be verified. Continue delivering independent results even when a join or combined chart cannot be completed.
 
 For static PNG reports, use `scripts/static_charts.py` when starting a new figure.
 Resolve its path from the staged Skill directory and import it in your existing analysis program.

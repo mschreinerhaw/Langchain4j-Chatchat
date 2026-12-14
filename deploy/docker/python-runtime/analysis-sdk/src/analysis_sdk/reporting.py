@@ -1,4 +1,5 @@
 """Render a single report from results already computed by the analysis program."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from html import escape
@@ -50,6 +51,18 @@ def markdown_table(frame):
     return values.to_markdown(index=False, disable_numparse=True)
 
 
+@contextmanager
+def _atomic_output(path):
+    temporary = NamedTemporaryFile(dir=path.parent, prefix=".report-", suffix=".tmp", delete=False)
+    temporary_path = Path(temporary.name)
+    try:
+        with temporary:
+            yield temporary
+        temporary_path.replace(path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
 def save_png(figure, path):
     """Export a Matplotlib figure using a bundled CJK font."""
     from matplotlib import font_manager
@@ -73,15 +86,9 @@ def save_png(figure, path):
         if cjk not in fonts:
             text.set_fontfamily([cjk, *fonts])
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = NamedTemporaryFile(dir=path.parent, prefix=".chart-", suffix=".tmp", delete=False)
-    temporary_path = Path(temporary.name)
-    try:
-        with temporary, warnings.catch_warnings():
-            warnings.filterwarnings("error", message=r"Glyph \d+ .* missing from font")
-            figure.savefig(temporary, format="png")
-        temporary_path.replace(path)
-    finally:
-        temporary_path.unlink(missing_ok=True)
+    with _atomic_output(path) as output, warnings.catch_warnings():
+        warnings.filterwarnings("error", message=r"Glyph \d+ .* missing from font")
+        figure.savefig(output, format="png")
     return path
 
 
@@ -141,7 +148,8 @@ def render_report(directory, title, sections, *, mode="MARKDOWN_PNG", allow_unav
     if path.is_symlink():
         raise ValueError("The report entry must be a regular file")
     encoded = contents.encode("utf-8")
-    path.write_bytes(encoded)
+    with _atomic_output(path) as output:
+        output.write(encoded)
     receipt = {
         "mode": mode,
         "entry": path.name,

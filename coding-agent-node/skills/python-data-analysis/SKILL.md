@@ -37,7 +37,7 @@ Use each authorized dataset file as the default unit of analysis. Read and check
 
 Keep each figure export independent. If an export fails, record the affected dataset and continue with the other datasets and the statistics already saved. Retain successful PNGs and intermediate results within the task's authorized workspace.
 
-Synthesize comparisons, trends and differences across datasets in the final report using the saved results. Compute cross-dataset relationships when the objective and verified keys, units and coverage justify it. Explain the evidence limit when a relationship cannot be verified. Continue delivering independent results even when a join or combined chart cannot be completed.
+Synthesize supported comparisons in the final report using the saved results. Use text for datasets with different populations or incompatible units, and avoid ratios or plots that compare their raw totals. Compute cross-dataset relationships when the objective and verified keys, units and coverage justify it. Explain the evidence limit when a relationship cannot be verified. Continue delivering independent results even when a join or combined chart cannot be completed.
 
 For static PNG reports, use `scripts/static_charts.py` when starting a new figure.
 Resolve its path from the staged Skill directory and import it in your existing analysis program.

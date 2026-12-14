@@ -7,7 +7,7 @@ metadata:
 
 # Report generation
 
-Use the saved results and valid PNGs from each dataset. Organize findings, figures, comparisons and limitations in the order that best answers the task. Explain relationships in the narrative using verified results, including when the available evidence cannot establish a relationship. Write Markdown directly or pass findings, summary DataFrames and chart references to the preinstalled `analysis_sdk.reporting` library.
+Use the saved results and valid PNGs from each dataset. Organize findings, figures, comparisons and limitations in the order that best answers the task. Explain relationships in the narrative using verified results, including when the available evidence cannot establish a relationship. Write Markdown directly or pass findings, summary DataFrames and chart references to the preinstalled `analysis_sdk.reporting` library. Deliver once the report and required results are ready. Extra figures and layout iterations are optional.
 
 - Follow the task's selected format and signed delivery directory. With `MARKDOWN_PNG`, or when no HTML format is requested, produce a single `report.md` and relevant PNG files. With explicit `HTML_PNG` or `HTML_JS`, use that mode to produce a single `report.html`. The SDK's HTML template is offline and static. Add interactivity only when useful and permitted by the selected HTML mode.
 - Read [examples/report_example.py](examples/report_example.py) for the short import and invocation. Adapt its call to your existing analysis program. With OpenCode, run the program using `runtime_python_execute` on a workspace-relative Python file. Use the tool allowed by the task and its observed result. No package installation is needed.

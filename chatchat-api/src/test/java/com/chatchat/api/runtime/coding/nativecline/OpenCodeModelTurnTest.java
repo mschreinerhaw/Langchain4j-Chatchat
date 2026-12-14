@@ -53,6 +53,23 @@ class OpenCodeModelTurnTest {
     }
 
     @Test
+    void carriesTheAuthoritativeAdmissionFailureToTheInteraction() {
+        when(identity.as(any(), anySet(), any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(2)).get());
+        when(tasks.resolveModel("published")).thenReturn("published");
+        when(tasks.dialogTurn(any(), anyString(), anyString(), any(), eq("published"), anyMap(), eq(12)))
+            .thenReturn(new NativeCodingTasks.Submitted("native-dialog", "dialog-run", null));
+        when(tasks.await(any(), eq("native-dialog"), any(), any())).thenReturn(Map.of(
+            "status", "FAILED", "terminal", true, "reasonCode", "EXECUTION_FAILED",
+            "summary", "Execution node denied task admission (HTTP 403). Authorization: Bearer example-token"));
+        var prompt = List.of(Map.of("role", "user", "content", "Summarize the question"));
+        assertThatThrownBy(() -> turn.run(request, context, "published", prompt, "answer", Duration.ofSeconds(12), 768))
+            .isInstanceOfSatisfying(CodingContractException.class, error -> {
+                assertThat(error.error().code()).isEqualTo(CodingErrorCode.EXECUTION_FAILED);
+                assertThat(error.getMessage()).contains("HTTP 403").doesNotContain("example-token");
+            });
+    }
+
+    @Test
     void sendsOnlyTheCurrentTurnToTheSameConversationScope() {
         when(identity.as(any(), anySet(), any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(2)).get());
         when(tasks.resolveModel("published")).thenReturn("published");

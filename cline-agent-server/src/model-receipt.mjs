@@ -59,14 +59,14 @@ function textChars(content) {
 function observedReadKind(args){
  try{
   const input=JSON.parse(args);
-  const reads=typeof input==='string'?[input]:input.files??input.paths??[input.path??input.file_path];
+  const reads=typeof input==='string'?[input]:input.files??input.paths??[input.path??input.file_path??input.filePath];
   if(!Array.isArray(reads)||reads.length===0)return null;
   const classes=new Set(reads.map(read=>{
    const path=typeof read==='string'?read:read?.path;
    if(typeof path!=='string')return 'other';
    if(/(?:^|\/)context\/data_profile\.json$/.test(path))return 'profile';
    if(/(?:^|\/)(?:context\/catalog|data-supply-manifest)\.json$/.test(path))return 'catalog';
-   if(/(?:^|\/)\.agents\/skills\//.test(path))return 'skill';
+   if(/(?:^|\/)\.(?:agents|opencode)\/skills\//.test(path))return 'skill';
    if(/(?:^|\/)input\//.test(path))return 'input';
    return /\.(?:py|[cm]?js|tsx?|sql|r|java)$/i.test(path)?'source':'other';
   }));
@@ -97,13 +97,13 @@ function contextShape(body, request) {
    const id=call?.call_id??call?.id;
    const args=tool?.arguments;
    if(!tool)continue;
-   if(['editor','apply_patch'].includes(tool.name)&&typeof args==='string')
+   if(['editor','apply_patch','edit','write','multiedit'].includes(tool.name)&&typeof args==='string')
     codeEditArgumentChars=(codeEditArgumentChars??0)+args.length;
    if(typeof id!=='string')continue;
-   const read=['read_file','read_files'].includes(tool.name)&&typeof args==='string'?observedReadKind(args):null;
+   const read=['read','read_file','read_files'].includes(tool.name)&&typeof args==='string'?observedReadKind(args):null;
    if(read==='profile')profileCalls.add(id);
    if(read==='catalog'||tool.name==='analysis__search_catalog')catalogCalls.add(id);
-   if(tool.name==='skills'||read==='skill')skillCalls.add(id);
+   if(['skill','skills'].includes(tool.name)||read==='skill')skillCalls.add(id);
    if(read==='source')sourceCalls.add(id);
    if(read==='input')inputCalls.add(id);
    if(read==='mixed')mixedCalls.add(id);

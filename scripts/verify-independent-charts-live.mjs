@@ -32,10 +32,14 @@ const methods = {
 const casesToRun = (process.env.CHART_TEST_CASES || Object.keys(cases).join(',')).split(',');
 const labels = (process.env.CHART_TEST_LABELS || Object.keys(methods).join(',')).split(',');
 assert.ok(labels.every(label => Object.hasOwn(methods, label)), 'Unknown test variant');
+const packaged = !!candidateOrigin || process.env.CHART_TEST_PACKAGED === '1';
+const repetitions = Number(process.env.CHART_TEST_REPETITIONS || 1);
+assert.ok(Number.isSafeInteger(repetitions) && repetitions >= 1 && repetitions <= 10, 'Invalid repeat count');
+assert.ok(!packaged || candidateOrigin || labels.length === 1, 'Use two environments when comparing installed Skills');
 const manifestPath = resolve(output, 'verification.json');
 const plan = {
   base, source: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(), model,
-  methodDelivery: candidateOrigin ? 'installed Skills in separate environments'
+  methodDelivery: packaged ? 'installed Skills discovered by the native runtime'
     : 'source Skill text in the task instruction; installed worker and SDK unchanged',
   methodHashes: Object.fromEntries(Object.entries(methods).map(([name, text]) => [name, digest(text)])),
   inputs: {}, tasks: []
@@ -100,7 +104,8 @@ async function setup(endpoint) {
 try {
   const baseline = await setup(origin);
   const candidate = candidateOrigin ? await setup(candidateOrigin) : baseline;
-  for (const name of casesToRun) {
+  const plannedRuns = casesToRun.flatMap(name => Array.from({length: repetitions}, (_, index) => ({name, sample: index + 1})));
+  for (const {name, sample} of plannedRuns) {
     const specimen = cases[name];
     assert.ok(specimen, `Unknown case ${name}`);
     const expected = specimen.files.length === 2 ? counts : {salesCount: 3, salesTotal: 26};
@@ -110,14 +115,14 @@ try {
       activeOrigin = label === 'baseline' ? origin : candidateOrigin || origin;
       token = environment.token;
       const objective = `Use only the uploaded synthetic CSVs. ${specimen.objective} Use actual Python calculations and provide an independently readable Markdown + PNG report. Write a RESULT JSON with these numeric keys: ${Object.keys(expected).join(', ')}. No network research or dependency installation.`;
-      let entry = result.tasks.find(task => task.case === name && task.label === label);
+      let entry = result.tasks.find(task => task.case === name && task.label === label && (task.sample ?? 1) === sample);
       if (entry) {
         assert.equal(entry.objectiveSha256, digest(objective));
         assert.equal(entry.budgetSeconds, specimen.budget);
         assert.ok(entry.taskId && entry.runId, 'Reconcile the recorded request before resuming');
         if (terminal.has(entry.status) && (entry.reportDelivered !== undefined || entry.deliveryHttp)) continue;
       } else {
-        entry = {case: name, label, budgetSeconds: specimen.budget, requestId: 'chart-' + randomUUID(),
+        entry = {case: name, label, sample, budgetSeconds: specimen.budget, requestId: 'chart-' + randomUUID(),
           objectiveSha256: digest(objective), submittedAt: Date.now()};
         result.tasks.push(entry);
         await save();
@@ -127,7 +132,7 @@ try {
           maxDurationSeconds: specimen.budget,
           resultSchema: {type: 'object', required: Object.keys(expected), properties: Object.fromEntries(
             Object.keys(expected).map(key => [key, {type: 'number'}]))},
-          instruction: candidateOrigin ? objective
+          instruction: packaged ? objective
             : `${objective}\n\nUse the following report and Python Skill guidance for this run:\n\n${method}`
         }});
         Object.assign(entry, {taskId: task.taskId, runId: task.runId});
@@ -194,7 +199,7 @@ try {
               imageReferences: [...bytes.toString('utf8').matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map(match => match[1])
             } : {})});
           if (authorized.ok && checksum === file.sha256 && /^[A-Za-z0-9_.-]+$/.test(name))
-            await writeFile(resolve(output, `${entry.case}-${label}-${name}`), bytes);
+            await writeFile(resolve(output, `${entry.case}-${label}-${sample}-${name}`), bytes);
         }
         entry.pngCount = entry.artifacts.filter(file => file.name.endsWith('.png') && file.integrity).length;
         entry.reportDelivered = entry.artifacts.some(file => file.name.endsWith('.md') && file.integrity);

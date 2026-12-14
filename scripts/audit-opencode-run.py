@@ -1,0 +1,149 @@
+"""Project authorized Runtime monitor records into a metadata-only audit timeline."""
+
+import argparse
+from collections import Counter
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+from urllib import parse, request
+
+
+def instant(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+
+
+def milliseconds(end, start):
+    return round((end - start).total_seconds() * 1000) if end and start else None
+
+
+def select(record, keys):
+    return {key: record[key] for key in keys if key in record}
+
+
+def audit(api, row):
+    path = f"/coding-monitor/tasks/{row['runId']}/{row['taskId']}"
+    detail = api(path)
+    outcome = detail["outcome"]
+    created = instant(outcome["createdAt"])
+    ended = instant(outcome.get("endedAt"))
+    cursor = 0
+    timeline = []
+    while True:
+        page = api(f"{path}/events?limit=100&afterSequence={cursor}")
+        if not page["events"]:
+            break
+        for event in page["events"]:
+            item = select(event, ("sequence", "type", "nativeEventType", "source", "status", "toolCallId"))
+            item["atMs"] = milliseconds(instant(event.get("occurredAt")), created)
+            if item.get("type", "").startswith("TOOL_"):
+                name = event.get("summary", "")
+                if re.fullmatch(r"[a-zA-Z0-9_:.\-]{1,80}", name):
+                    item["tool"] = name
+            timeline.append(item)
+        if page["nextSequence"] <= cursor:
+            raise ValueError("Monitor cursor did not advance")
+        cursor = page["nextSequence"]
+
+    requests = {}
+    for receipt in detail["modelReceipts"]:
+        key = receipt.get("requestId")
+        if not key or receipt.get("providerDispatched") is False:
+            continue
+        if key not in requests or receipt["eventType"] == "model.request.completed":
+            requests[key] = receipt
+    rounds = []
+    active = []
+    for receipt in sorted(requests.values(), key=lambda item: item.get("startedAt", "")):
+        start = instant(receipt.get("startedAt"))
+        end = instant(receipt.get("finishedAt"))
+        if start and end:
+            active.append((start, end))
+        item = select(receipt, ("eventType", "model", "providerModel", "status", "usageStatus",
+                                "admissionMs", "durationMs", "httpStatus",
+                                "responseTiming", "lastObservedReasoningDeltaMs"))
+        item.update(startMs=milliseconds(start, created), endMs=milliseconds(end, created))
+        item["usage"] = select(receipt.get("usage") or {}, ("inputTokens", "outputTokens", "totalTokens",
+                                                            "cacheReadTokens", "reasoningTokens", "totalSource"))
+        item["context"] = {key: value for key, value in (receipt.get("requestContext") or {}).items()
+                           if isinstance(value, (int, float, bool)) or value is None}
+        item["toolResultCallIds"] = (receipt.get("requestContext") or {}).get("toolResultCallIds", [])
+        rounds.append(item)
+    intervals = []
+    for start, end in sorted(active):
+        if intervals and start <= intervals[-1][1]:
+            intervals[-1][1] = max(intervals[-1][1], end)
+        else:
+            intervals.append([start, end])
+    executions = []
+    for item in detail.get("executions", []):
+        row_item = select(item, ("status", "exitCode", "pythonObserved", "durationMs", "signal",
+                                 "pythonExceptionWithZeroShellExit"))
+        row_item["startMs"] = milliseconds(instant(item.get("startedAt")), created)
+        row_item["endMs"] = milliseconds(instant(item.get("finishedAt")), created)
+        executions.append(row_item)
+    result_ids = {call for item in rounds for call in item["toolResultCallIds"]}
+    last_request_at = max((item["startMs"] for item in rounds if item["startMs"] is not None), default=-1)
+    closed = [item for item in timeline if item.get("type") in ("TOOL_COMPLETED", "TOOL_FAILED")
+              and item.get("toolCallId")]
+    delivery = {
+        "closed": len(closed),
+        "matchedByCallId": sum(item["toolCallId"] in result_ids for item in closed),
+        "afterLastObservedRequest": sum(item["toolCallId"] not in result_ids
+                                        and (item["atMs"] or 0) > last_request_at for item in closed),
+    }
+    return {
+        "taskId": row["taskId"], "engineVersion": detail.get("engineVersion"), "status": outcome["status"],
+        "reason": outcome.get("reasonCode"), "formalArtifactStatus": detail.get("formalArtifactDeliveryStatus"),
+        "elapsedMs": milliseconds(ended, created),
+        "providerIntervalUnionMs": sum(milliseconds(end, start) for start, end in intervals),
+        "observedProviderTokens": sum(item["usage"].get("totalTokens") or 0 for item in rounds),
+        "providerUsageReceipts": sum(item["usage"].get("totalTokens") is not None for item in rounds),
+        "toolStarts": dict(Counter(item.get("tool", "unclassified") for item in timeline
+                                   if item.get("type") == "TOOL_STARTED")),
+        "toolDelivery": delivery,
+        "firstSuccessfulPythonEndMs": min((item["endMs"] for item in executions
+            if item.get("pythonObserved") and item.get("exitCode") == 0 and item["endMs"] is not None), default=None),
+        "executions": executions, "modelRounds": rounds, "timeline": timeline,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--origin", required=True)
+    parser.add_argument("--user", required=True)
+    parser.add_argument("--ca", type=Path)
+    parser.add_argument("--task-ids", type=Path, required=True)
+    args = parser.parse_args()
+    task_ids = set(json.loads(args.task_ids.read_text(encoding="utf-8")))
+    context = ssl.create_default_context(cafile=args.ca)
+    opener = request.build_opener(request.ProxyHandler({}), request.HTTPSHandler(context=context))
+    token = None
+
+    def api(path, data=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        payload = json.dumps(data).encode() if data is not None else None
+        with opener.open(request.Request(args.origin + "/api/v1" + path, data=payload, headers=headers), timeout=45) as response:
+            result = json.load(response)
+        if result.get("code") != 200:
+            raise RuntimeError(f"Monitor rejected request with code {result.get('code')}")
+        return result["data"]
+
+    token = api("/enterprise/auth/login", {"username": args.user, "password": os.environ["AUDIT_PASSWORD"]})["token"]
+    matched = {}
+    for page in range(10):
+        entries = api("/coding-monitor/tasks?" + parse.urlencode({"page": page, "size": 100}))["items"]
+        matched.update((row["taskId"], row) for row in entries if row["taskId"] in task_ids)
+        if matched.keys() == task_ids or not entries:
+            break
+    if missing := task_ids - matched.keys():
+        raise LookupError(f"{len(missing)} requested tasks absent from authorized monitor listing")
+    print(json.dumps([audit(api, matched[task]) for task in sorted(task_ids)], indent=2))
+
+
+if __name__ == "__main__":
+    main()

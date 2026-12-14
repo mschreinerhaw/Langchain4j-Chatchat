@@ -30,14 +30,22 @@ const methods = {
   candidate: (await Promise.all(skillPaths.map(path => readFile(path, 'utf8')))).join('\n\n')
 };
 const casesToRun = (process.env.CHART_TEST_CASES || Object.keys(cases).join(',')).split(',');
-const result = {
+const manifestPath = resolve(output, 'verification.json');
+const plan = {
   base, source: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(), model,
   methodDelivery: candidateOrigin ? 'installed Skills in separate environments'
     : 'source Skill text in the task instruction; installed worker and SDK unchanged',
   methodHashes: Object.fromEntries(Object.entries(methods).map(([name, text]) => [name, digest(text)])),
   inputs: {}, tasks: []
 };
-const save = () => writeFile(resolve(output, 'verification.json'), JSON.stringify(result, null, 2) + '\n');
+const result = process.env.CHART_TEST_RESUME === '1'
+  ? JSON.parse(await readFile(manifestPath, 'utf8')) : plan;
+assert.equal(result.base, plan.base);
+assert.equal(result.model, plan.model);
+assert.equal(result.methodDelivery, plan.methodDelivery);
+assert.deepEqual(result.methodHashes, plan.methodHashes);
+delete result.error;
+const save = () => writeFile(manifestPath, JSON.stringify(result, null, 2) + '\n');
 let token, activeOrigin;
 async function request(path, {body, authenticated = true, binary = false} = {}) {
   const multipart = body instanceof FormData;
@@ -59,7 +67,7 @@ const requireSuccess = async (path, options) => {
   return value;
 };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-const terminal = new Set(['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'TIMEOUT', 'STOPPED', 'REJECTED']);
+const terminal = new Set(['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'BUDGET_EXCEEDED']);
 const counts = {salesCount: 3, salesTotal: 26, activityCount: 2, activityTotal: 20};
 async function setup(endpoint) {
   activeOrigin = endpoint;
@@ -74,13 +82,14 @@ async function setup(endpoint) {
   assert.equal(profile?.codingEngine, 'OPENCODE', 'Use a published OpenCode model');
   const limits = {context: profile.contextWindowTokens, output: profile.maxTokens, timeout: profile.requestTimeoutSeconds,
     providerModel: profile.providerModel};
-  if (result.modelLimits) assert.deepEqual(limits, result.modelLimits, 'Model and its limits must match');
+  if (result.modelLimits) assert.deepEqual(limits, {...limits, ...result.modelLimits}, 'Model and its limits must match');
   result.modelLimits = limits;
   for (const [name, data] of Object.entries(fixtures)) {
     const form = new FormData();
     form.append('file', new Blob([data], {type: 'text/csv'}), name);
     const file = await requireSuccess('/interactions/user-assets', {body: form});
     assert.equal(file.sha256, digest(data));
+    if (result.inputs[name]) assert.equal(file.sha256, result.inputs[name]);
     ids[name] = file.id;
     result.inputs[name] = file.sha256;
   }
@@ -97,28 +106,35 @@ try {
       const environment = label === 'baseline' ? baseline : candidate;
       activeOrigin = label === 'baseline' ? origin : candidateOrigin || origin;
       token = environment.token;
-      const entry = {case: name, label, budgetSeconds: specimen.budget, requestId: 'chart-' + randomUUID()};
       const objective = `Use only the uploaded synthetic CSVs. ${specimen.objective} Use actual Python calculations and provide an independently readable Markdown + PNG report. Write a RESULT JSON with these numeric keys: ${Object.keys(expected).join(', ')}. No network research or dependency installation.`;
-      entry.objectiveSha256 = digest(objective);
-      result.tasks.push(entry);
-      await save();
-      const start = Date.now();
-      const task = await requireSuccess('/coding/tasks', {body: {
-        requestId: entry.requestId, fileIds: specimen.files.map(file => environment.ids[file]), modelName: model,
-        artifactTypes: ['REPORT', 'RESULT'], reportMode: 'visual', reportPresentation: {chartOutputMode: 'MARKDOWN_PNG'},
-        maxDurationSeconds: specimen.budget,
-        resultSchema: {type: 'object', required: Object.keys(expected), properties: Object.fromEntries(
-          Object.keys(expected).map(key => [key, {type: 'number'}]))},
-        instruction: candidateOrigin ? objective
-          : `${objective}\n\nUse the following report and Python Skill guidance for this run:\n\n${method}`
-      }});
-      Object.assign(entry, {taskId: task.taskId, runId: task.runId});
-      await save();
-      console.log(name, label, 'submitted', task.taskId);
-      const taskPath = `/coding/tasks/runs/${task.runId}/${task.taskId}`;
-      const monitor = `/coding-monitor/tasks/${task.runId}/${task.taskId}`;
+      let entry = result.tasks.find(task => task.case === name && task.label === label);
+      if (entry) {
+        assert.equal(entry.objectiveSha256, digest(objective));
+        assert.equal(entry.budgetSeconds, specimen.budget);
+        assert.ok(entry.taskId && entry.runId, 'Reconcile the recorded request before resuming');
+        if (terminal.has(entry.status) && (entry.reportDelivered !== undefined || entry.deliveryHttp)) continue;
+      } else {
+        entry = {case: name, label, budgetSeconds: specimen.budget, requestId: 'chart-' + randomUUID(),
+          objectiveSha256: digest(objective), submittedAt: Date.now()};
+        result.tasks.push(entry);
+        await save();
+        const task = await requireSuccess('/coding/tasks', {body: {
+          requestId: entry.requestId, fileIds: specimen.files.map(file => environment.ids[file]), modelName: model,
+          artifactTypes: ['REPORT', 'RESULT'], reportMode: 'visual', reportPresentation: {chartOutputMode: 'MARKDOWN_PNG'},
+          maxDurationSeconds: specimen.budget,
+          resultSchema: {type: 'object', required: Object.keys(expected), properties: Object.fromEntries(
+            Object.keys(expected).map(key => [key, {type: 'number'}]))},
+          instruction: candidateOrigin ? objective
+            : `${objective}\n\nUse the following report and Python Skill guidance for this run:\n\n${method}`
+        }});
+        Object.assign(entry, {taskId: task.taskId, runId: task.runId});
+        await save();
+        console.log(name, label, 'submitted', task.taskId);
+      }
+      const taskPath = `/coding/tasks/runs/${entry.runId}/${entry.taskId}`;
+      const monitor = `/coding-monitor/tasks/${entry.runId}/${entry.taskId}`;
       let detail;
-      for (const deadline = start + (specimen.budget + 75) * 1000; Date.now() < deadline;) {
+      for (const deadline = Date.now() + (specimen.budget + 75) * 1000; Date.now() < deadline;) {
         detail = await requireSuccess(monitor);
         if (terminal.has(detail.outcome?.status)) break;
         await delay(3000);
@@ -134,8 +150,8 @@ try {
         }
       }
       entry.status = detail?.outcome?.status;
-      entry.terminalReason = detail?.outcome?.stopReason ?? null;
-      entry.elapsedMs = Date.now() - start;
+      entry.terminalReason = detail?.outcome?.reasonCode ?? null;
+      entry.elapsedMs = Date.parse(detail?.outcome?.endedAt) - Date.parse(detail?.outcome?.createdAt);
       const receipts = detail?.modelReceipts || [];
       const completed = receipts.filter(item => ['model.request.completed', 'MODEL_REQUEST_COMPLETED'].includes(item.eventType));
       entry.modelRequests = new Set(receipts.map(item => item.requestId).filter(Boolean)).size;

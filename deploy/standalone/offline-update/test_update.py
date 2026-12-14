@@ -43,10 +43,16 @@ class OfflineUpgradeTest(unittest.TestCase):
             app.targets = {"api": {"reference": "local:new"}}
             executor, gateway, studio = (root / name for name in ("executor.json", "gateway.json", "studio-executor.json"))
             addresses = {executor: ("socket",), studio: ("socket",)}
+            tenants = {
+                "analysis": {"tools": ["run_commands", "read_files"]},
+                "readonly": {"tools": ["read_files"]},
+                "current": {"tools": ["run_commands", "python_execute"]},
+            }
             configs = {
-                executor: {"workerImage": "previous", "localLimit": 2},
-                studio: {"workerImage": "previous"},
-                gateway: {"workerImage": "previous", "issuerKeys": {"tenant": "fixture"}, "executor": {}},
+                executor: {"workerImage": "previous", "localLimit": 2, "tenants": tenants},
+                studio: {"workerImage": "previous", "tenants": tenants},
+                gateway: {"workerImage": "previous", "issuerKeys": {"tenant": "fixture"}, "executor": {},
+                          "tenants": tenants},
             }
             ids = {(("socket",), "native"): "new-native", (("socket",), "opencode"): "new-opencode"}
             changes = app.changes(addresses, configs, ids)
@@ -64,6 +70,13 @@ class OfflineUpgradeTest(unittest.TestCase):
             self.assertEqual(json.loads(changes[executor])["localLimit"], 2)
             self.assertTrue(json.loads(changes[gateway])["enableOpenCode"])
             self.assertNotIn("openCodeWorkerImage", json.loads(changes[studio]))
+            for config in (executor, gateway):
+                policies = json.loads(changes[config])["tenants"]
+                self.assertEqual(policies["analysis"]["tools"], ["run_commands", "read_files", "python_execute"])
+                self.assertEqual(policies["readonly"]["tools"], ["read_files"])
+                self.assertEqual(policies["current"]["tools"], ["run_commands", "python_execute"])
+            self.assertEqual(json.loads(changes[studio])["tenants"], tenants)
+            self.assertEqual(tenants["analysis"]["tools"], ["run_commands", "read_files"])
             self.assertEqual(configs[executor]["workerImage"], "previous")
 
     def test_migration_connection_uses_application_owner(self):

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 
+from opencode_policy import grant_python
 from roles import CORE, MIGRATIONS, NATIVE, SERVICES
 
 PACKAGE = Path(__file__).resolve().parent
@@ -220,6 +221,20 @@ class Update:
         run(*self.command("config", "--quiet"))
         self.host_id = output("docker", "info", "--format", "{{.ID}}")
         executors, configs = self.native()
+        for path in executors:
+            if "studio" in path.name:
+                continue
+            storage = configs[path].get("workerStorage") or {}
+            mount = Path(storage.get("mountPath") or ".")
+            workers = Path(configs[path]["workersRoot"])
+            limit = storage.get("maxBytes")
+            message = f"Dedicated Worker storage is unavailable for {path}. Run python3 repair-opencode.py --check."
+            require(mount.is_absolute() and mount.resolve() == mount and workers.resolve() == workers
+                    and mount.is_dir() and workers.is_dir() and under(workers, mount)
+                    and mount.stat().st_dev != mount.parent.stat().st_dev
+                    and workers.stat().st_dev == mount.stat().st_dev and type(limit) is int, message)
+            fs = os.statvfs(mount)
+            require(0 < fs.f_frsize * fs.f_blocks <= limit, message)
         self.ensure_idle(executors.values())
         for name, owner in DATABASE_OWNERS.items():
             require(output(*self.db(name, "psql", "-XAt", "-v", "ON_ERROR_STOP=1", as_owner=True),
@@ -319,11 +334,14 @@ class Update:
         require(len(native_ids) == 1, "All private daemons must agree on the Native image ID")
         for path, config in configs.items():
             config = dict(config, workerImage=next(iter(native_ids)))
-            if path in executors:
-                if "studio" not in path.name:
-                    config["openCodeWorkerImage"] = IDs[executors[path], "opencode"]
-            if "executor" in config and "issuerKeys" in config:
+            open_code_executor = path in executors and "studio" not in path.name
+            open_code_gateway = "executor" in config and "issuerKeys" in config
+            if open_code_executor:
+                config["openCodeWorkerImage"] = IDs[executors[path], "opencode"]
+            if open_code_gateway:
                 config["enableOpenCode"] = True
+            if open_code_executor or open_code_gateway:
+                config = grant_python(config)
             result[path] = encode(config)
         return result
 

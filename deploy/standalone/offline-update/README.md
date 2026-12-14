@@ -17,6 +17,15 @@ sudo sh update.sh apply --root /opt/ros21
 
 外置 PostgreSQL 容器使用 `--postgres-container <现场容器名>`。脚本使用标准数据库 `live_runtime_api`、`live_runtime_mcp` 和 `chatchat_news`。其他 Compose 拓扑应先按现场配置评估兼容，脚本会在遇到未知拓扑时停止。
 
+旧站点的分析节点缺少独立工作盘或 Python 工具权限时，在同一个更新目录运行：
+
+```sh
+sudo python3 repair-opencode.py --check
+sudo python3 repair-opencode.py
+```
+
+先暂停新任务并排空分析和 Studio。脚本为缺失的工作盘默认分配每节点 8 GiB，保留原目录，并按原有权限迁移 `python_execute`。使用 `--size-gib` 可调整新工作盘容量。修复会短暂停止原本运行的分析和 Studio 服务，随后恢复原先运行的服务。复测通过前保留脚本输出的备份目录及原工作目录。该目录也保存开机挂载使用的磁盘镜像。
+
 ## 验收与回滚
 
 检查原网址的 Web 与 MCP 登录、桌面登录来源、报告预览与下载，以及有权限的 OpenCode 测试任务。登录后检查已有数据和历史会话。HTTPS 客户端沿用现场签发的证书及受信配置。

@@ -1,0 +1,303 @@
+{
+  "featureBase": "f12529d3c",
+  "candidateSource": "151842e88",
+  "candidateImage": "sha256:0c998b4e8358b154137305abd17b4cbf036d0e6f2632a4eef92b35ed10024ce1",
+  "baselineWorkerImage": "sha256:185ce786e85c0d1838fb4f55c811e9f0abda8b7752a5afdcddd792dc3230097e",
+  "baselineSkillSha256WithLf": {
+    "python-data-analysis": "4f3cb8ba7dca5306536689b8fdf902293147f088ef73b840aac5e19f6254dfce",
+    "report-generation": "f9cad221bb67d6f33a6f469319386c5dc91ed15e364a50902b18cefb3853e6dd",
+    "runtime-report-delivery": "fd2de74c7756e7cd1b06b43db8b5c70c7c6b11b9e1afe71e71b094e1c6f99067"
+  },
+  "productionApiImage": "sha256:6d5976e6cf05a97e0ac02fa5aa5c8dd953675d46ae75062735b3a040e0a430e2",
+  "syntheticNativeTitleWithdrawal": {
+    "engineVersion": "2.5.1",
+    "requests": [
+      2,
+      1,
+      2
+    ]
+  },
+  "syntheticNativeSkillLoad": {
+    "engineVersion": "2.5.1",
+    "skillResultObserved": true,
+    "realProvider": false
+  },
+  "groups": {
+    "A": "NO_SCOPED_REAL_PROVIDER",
+    "B": {
+      "base": "b08976f18",
+      "source": "f12529d3cb023d85420b08fe3871123f26af8ee7",
+      "model": "qwen3.8-27b",
+      "methodDelivery": "installed Skills discovered by the native runtime",
+      "methodHashes": {
+        "baseline": "8eaac3090877c514dba60b065f31b35c5d7c0d9885cba2cfb6f8f88a23b8cba6",
+        "candidate": "79c2b2f3772fdb31cd760b63f1c6da3cb4c74a988d7cc844442e130c3b408763"
+      },
+      "inputs": {
+        "sales.csv": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b",
+        "activity.csv": "d5e99d3072b31194ac3f029029a755263c8b13d20803c7ff2cedc181d56f5992"
+      },
+      "tasks": [
+        {
+          "case": "multi",
+          "label": "baseline",
+          "sample": 1,
+          "budgetSeconds": 240,
+          "objectiveSha256": "84ae0d7a5a33384bb93a3fd4fff5806bb110b744c349a57bedabd4f97d6e64d6",
+          "submittedAt": 1797218676610,
+          "taskId": "temporal-native-ab2fcf2bd15d81d2e554efcc637f480c94c9753009f5a138b52d1b7c2343f8a7",
+          "status": "BUDGET_EXCEEDED",
+          "terminalReason": "DEADLINE_EXCEEDED",
+          "elapsedMs": 245744,
+          "modelRequests": 13,
+          "completedModelRequests": 13,
+          "reportedProviderTokens": 236992,
+          "providerTokens": 236992,
+          "pythonExecutions": 2,
+          "formalArtifactStatus": "PARTIAL_ARCHIVE_FAILED",
+          "numericVerified": false,
+          "artifacts": [
+            {
+              "name": "sales_by_region.png",
+              "sha256": "fd2ac7b22d3211056a8a8f9c07ad51397029415d26e65aaebb4d9824afefc073",
+              "authorized": 200,
+              "anonymous": 401,
+              "integrity": true
+            },
+            {
+              "name": "cross_dataset_scale.png",
+              "sha256": "e773db391adebe3919ecc3071ce92d6263ee2be98a43043bb6f100585ac48150",
+              "authorized": 200,
+              "anonymous": 401,
+              "integrity": true
+            },
+            {
+              "name": "activity_by_channel.png",
+              "sha256": "e83762473fdad7f9f0b1a0b16f979b6dabfaaeee8bf996de0083627af7d187ca",
+              "authorized": 200,
+              "anonymous": 401,
+              "integrity": true
+            }
+          ],
+          "pngCount": 3,
+          "reportDelivered": false,
+          "relativeImageReferencesVerified": false
+        },
+        {
+          "case": "multi",
+          "label": "baseline",
+          "sample": 2,
+          "budgetSeconds": 240,
+          "objectiveSha256": "84ae0d7a5a33384bb93a3fd4fff5806bb110b744c349a57bedabd4f97d6e64d6",
+          "submittedAt": 1797218927601,
+          "taskId": "temporal-native-86ecf18b60b15c5f231bd91f9c70288a2212b75153d6a89eb12b025e0ede090e",
+          "status": "BUDGET_EXCEEDED",
+          "terminalReason": "DEADLINE_EXCEEDED",
+          "elapsedMs": 242676,
+          "modelRequests": 6,
+          "completedModelRequests": 5,
+          "reportedProviderTokens": 60377,
+          "providerTokens": null,
+          "pythonExecutions": 0,
+          "formalArtifactStatus": "NOT_ARCHIVED",
+          "numericVerified": false,
+          "artifacts": [],
+          "pngCount": 0,
+          "reportDelivered": false,
+          "relativeImageReferencesVerified": false
+        },
+        {
+          "case": "multi",
+          "label": "baseline",
+          "sample": 3,
+          "budgetSeconds": 240,
+          "objectiveSha256": "84ae0d7a5a33384bb93a3fd4fff5806bb110b744c349a57bedabd4f97d6e64d6",
+          "submittedAt": 1797219173355,
+          "taskId": "temporal-native-b0bfbf9b10603324338ba0fc67be954115db036f3561f52cd18fbc9aea0238a7",
+          "status": "COMPLETED",
+          "terminalReason": null,
+          "elapsedMs": 234177,
+          "modelRequests": 23,
+          "completedModelRequests": 23,
+          "reportedProviderTokens": 414106,
+          "providerTokens": 414106,
+          "pythonExecutions": 3,
+          "formalArtifactStatus": "ARCHIVED",
+          "numericVerified": true,
+          "artifacts": [
+            {
+              "name": "report.md",
+              "sha256": "885a8331acc08a9cbc6043acc8ef3a6bc3085d840048fda2da57168a1a0923d7",
+              "authorized": 200,
+              "anonymous": 401,
+              "integrity": true,
+              "imageReferences": [
+                "charts/sales_by_region.png",
+                "charts/activity_by_channel.png",
+                "charts/composition_comparison.png"
+              ]
+            },
+            {
+              "name": "sales_by_region.png",
+              "sha256": "db4282cb1008939ac9721e1ef63b51a7a67d23eab9371dc528d70ade3a940509",
+              "authorized": 200,
+              "anonymous": 401,
+              "integrity": true
+            },
+            {
+              "name": "composition_comparison.png",
+              "sha256": "d216b1a09fba2a77479aff6a085987c815f3c237099ff603bc18d6a30b72d99b",
+              "authorized": 200,
+              "anonymous": 401,
+              "integrity": true
+            },
+            {
+              "name": "activity_by_channel.png",
+              "sha256": "ae5b60906378495830837a838d3f3800c79595fa5e1164599a2e647d22401cfd",
+              "authorized": 200,
+              "anonymous": 401,
+              "integrity": true
+            }
+          ],
+          "pngCount": 3,
+          "reportDelivered": true,
+          "relativeImageReferencesVerified": true
+        }
+      ],
+      "modelLimits": {
+        "context": 1000000,
+        "output": 4096,
+        "timeout": 300,
+        "providerModel": "qwen3.8-27b"
+      }
+    },
+    "C": "NO_ISOLATED_REAL_MODEL_ROUTE"
+  },
+  "runtimeInterruptions": {
+    "model": "qwen3.8-27b",
+    "budgetSeconds": 90,
+    "inputSha256": "0786f1346094327c39f6afc1983d57dc55563e1093b66f4e4b776fcbbd04256b",
+    "tasks": [
+      {
+        "stage": "before-compute",
+        "programSha256": "72465c4b6725c988d605a63f9a35b56c9dc8b2d74388c5d9856d7f2118be68e8",
+        "taskId": "temporal-native-cf9587779ad203c8c097eb67cf8c927eda6edc95dd9eb9843e8693ce3df6b0bb",
+        "status": "BUDGET_EXCEEDED",
+        "reason": "DEADLINE_EXCEEDED",
+        "elapsedMs": 93921,
+        "markers": [],
+        "stageObserved": false,
+        "archive": "NOT_ARCHIVED",
+        "deliveryHttp": 200,
+        "results": [],
+        "artifacts": []
+      },
+      {
+        "stage": "after-compute",
+        "programSha256": "687df0fed937e6a47be0bc2689f670af95603837d2a660ca410ffb1eae25b42e",
+        "taskId": "temporal-native-ac4b74b1ecdb78bedc39ee6d2c0511fc49440f228dbef402d23f70ab62e8b51a",
+        "status": "BUDGET_EXCEEDED",
+        "reason": "DEADLINE_EXCEEDED",
+        "elapsedMs": 92460,
+        "markers": [],
+        "stageObserved": false,
+        "archive": "NOT_ARCHIVED",
+        "deliveryHttp": 200,
+        "results": [],
+        "artifacts": []
+      },
+      {
+        "stage": "after-png",
+        "programSha256": "40db88af55c330211b5e3a0de99ea53f4192fe628fe1e8114256434545ed47aa",
+        "taskId": "temporal-native-c04f437096dba11c2030ef2b7b692c55ca83a3d449cecaf7023ada72c04c0f45",
+        "status": "BUDGET_EXCEEDED",
+        "reason": "DEADLINE_EXCEEDED",
+        "elapsedMs": 98443,
+        "markers": [],
+        "stageObserved": false,
+        "archive": "PARTIAL_ARCHIVE_FAILED",
+        "deliveryHttp": 200,
+        "results": [],
+        "artifacts": [
+          {
+            "name": "result.json",
+            "sha256": "c4129de2ce932072dc8612910e58572d1529e07ffa281c265d5a3d16a4fbf649",
+            "authorized": 200,
+            "anonymous": 401,
+            "verified": true
+          },
+          {
+            "name": "sales.png",
+            "sha256": "5ddee7f4282353f5f54dc667906a43f6d71fb3748a38f12c234ee89b8ae23651",
+            "authorized": 200,
+            "anonymous": 401,
+            "verified": true
+          }
+        ]
+      },
+      {
+        "stage": "during-report",
+        "programSha256": "aed92a89d61963edc25c6adc8cb17d6be164b4bf21fc069f837221fb037afe1d",
+        "taskId": "temporal-native-65e88573790534de90667373c9a7241609b1dae8a30b46a1ddf8caceb17617e1",
+        "status": "BUDGET_EXCEEDED",
+        "reason": "DEADLINE_EXCEEDED",
+        "elapsedMs": 95889,
+        "markers": [],
+        "stageObserved": false,
+        "archive": "PARTIALLY_ARCHIVED",
+        "deliveryHttp": 200,
+        "results": [],
+        "artifacts": [
+          {
+            "name": "result.json",
+            "sha256": "c4129de2ce932072dc8612910e58572d1529e07ffa281c265d5a3d16a4fbf649",
+            "authorized": 200,
+            "anonymous": 401,
+            "verified": true
+          },
+          {
+            "name": "sales.png",
+            "sha256": "5ddee7f4282353f5f54dc667906a43f6d71fb3748a38f12c234ee89b8ae23651",
+            "authorized": 200,
+            "anonymous": 401,
+            "verified": true
+          }
+        ]
+      }
+    ]
+  },
+  "localCandidateInterruptions": [
+    {
+      "stage": "before-compute",
+      "exitCode": -15,
+      "verifiedFiles": {},
+      "unfinishedReportPublished": false
+    },
+    {
+      "stage": "after-compute",
+      "exitCode": -15,
+      "verifiedFiles": {
+        "result.json": "c4129de2ce932072dc8612910e58572d1529e07ffa281c265d5a3d16a4fbf649"
+      },
+      "unfinishedReportPublished": false
+    },
+    {
+      "stage": "after-png",
+      "exitCode": -15,
+      "verifiedFiles": {
+        "result.json": "c4129de2ce932072dc8612910e58572d1529e07ffa281c265d5a3d16a4fbf649",
+        "sales.png": "5ddee7f4282353f5f54dc667906a43f6d71fb3748a38f12c234ee89b8ae23651"
+      },
+      "unfinishedReportPublished": false
+    },
+    {
+      "stage": "during-report",
+      "exitCode": -15,
+      "verifiedFiles": {
+        "result.json": "c4129de2ce932072dc8612910e58572d1529e07ffa281c265d5a3d16a4fbf649",
+        "sales.png": "5ddee7f4282353f5f54dc667906a43f6d71fb3748a38f12c234ee89b8ae23651"
+      },
+      "unfinishedReportPublished": false
+    }
+  ]
+}

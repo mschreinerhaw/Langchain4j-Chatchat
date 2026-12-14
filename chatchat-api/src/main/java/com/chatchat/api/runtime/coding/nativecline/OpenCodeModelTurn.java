@@ -2,7 +2,6 @@ package com.chatchat.api.runtime.coding.nativecline;
 
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
-import com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView;
 import com.chatchat.chat.interaction.model.InteractionContext;
 import com.chatchat.chat.interaction.model.InteractionRequest;
 import com.chatchat.chat.interaction.service.InteractionExecution;
@@ -89,7 +88,9 @@ public final class OpenCodeModelTurn implements NativeModelTurnPort {
             });
             if (!"COMPLETED".equals(result.get("status")) || !Boolean.TRUE.equals(result.get("nativeTurnCompleted"))
                     || !(result.get("answer") instanceof String answer) || answer.isBlank()) {
-                throw deliveryFailure(result);
+                String message = CHECKPOINT_UNAVAILABLE.equals(result.get("summary")) ? CHECKPOINT_UNAVAILABLE
+                    : "OpenCode did not deliver a text answer";
+                throw new CodingContractException(CodingErrorCode.ADAPTER_UNAVAILABLE,message);
             }
             var usage = result.get("usage") instanceof CodingTaskOutcome.Usage measured ? measured : null;
             var receipt = new java.util.LinkedHashMap<String, Object>();
@@ -99,22 +100,6 @@ public final class OpenCodeModelTurn implements NativeModelTurnPort {
             if (usage != null && usage.meteringComplete()) receipt.put("usage", Map.of("totalTokens", usage.consumed().modelTokens()));
             return new Turn(answer, Map.copyOf(receipt));
         });
-    }
-
-    private static CodingContractException deliveryFailure(Map<String, Object> result) {
-        if (CHECKPOINT_UNAVAILABLE.equals(result.get("summary"))) {
-            return new CodingContractException(CodingErrorCode.ADAPTER_UNAVAILABLE, CHECKPOINT_UNAVAILABLE);
-        }
-        if (Boolean.TRUE.equals(result.get("terminal")) && !"COMPLETED".equals(result.get("status"))
-                && result.get("reasonCode") instanceof String reason
-                && result.get("summary") instanceof String summary && !summary.isBlank()) {
-            try {
-                return new CodingContractException(CodingErrorCode.valueOf(reason), AgentWorkbenchView.visibleText(summary));
-            } catch (IllegalArgumentException unknownReason) {
-                return new CodingContractException(CodingErrorCode.ADAPTER_UNAVAILABLE, AgentWorkbenchView.visibleText(summary));
-            }
-        }
-        return new CodingContractException(CodingErrorCode.ADAPTER_UNAVAILABLE, "OpenCode did not deliver a text answer");
     }
 
     private static String hash(String value) {

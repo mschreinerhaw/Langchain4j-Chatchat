@@ -200,8 +200,7 @@ async function route(req,b){
    const final=await docker.inspect(info.Id);if(final.State.Running)throw reject('UNKNOWN: Worker stop not confirmed',503);
    if(c.openCodeOciShell===true)await ociShell?.close(id);
    audit('task.revoked.stopped',{workerId:id,containerId:info.Id});
-   return {containerId:info.Id,running:false,exitCode:final.State.ExitCode,finishedAt:final.State.FinishedAt,
-    ...(typeof final.State.OOMKilled==='boolean'?{oomKilled:final.State.OOMKilled}:{}),allocationFenced:true,
+   return {containerId:info.Id,running:false,exitCode:final.State.ExitCode,finishedAt:final.State.FinishedAt,allocationFenced:true,
     ...(c.openCodeOciShell===true&&ociShell?{ociShellContainersRemaining:0}: {})};
   });
  }
@@ -252,7 +251,6 @@ async function route(req,b){
    const final=await docker.inspect(info.Id);if(final.State.Running)throw reject('UNKNOWN: Worker stop not confirmed',503);
    if(c.openCodeOciShell===true)await ociShell?.close(id);
    audit('worker.stopped',{workerId:id,containerId:info.Id,exitCode:final.State.ExitCode});return {containerId:info.Id,running:false,exitCode:final.State.ExitCode,finishedAt:final.State.FinishedAt,
-    ...(typeof final.State.OOMKilled==='boolean'?{oomKilled:final.State.OOMKilled}:{}),
     ...(c.openCodeOciShell===true&&ociShell?{ociShellContainersRemaining:0}: {})};
   });
  }

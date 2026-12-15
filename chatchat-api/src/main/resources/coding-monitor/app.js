@@ -45,7 +45,7 @@ function signOut(message){
  $('page-stats').replaceChildren();$('result-count').textContent='';
  $('platform-task-filter').elements.keyword.value='';
  $('platform-task-page').textContent='';$('rows').replaceChildren();
- workbench?.reset();checkedTasks.clear();stopResults.clear();confirmedStops.clear();historicalEngines.clear();stopBatch=null;visibleRows=[];token='';tenantId='';sessionStorage.removeItem(storage);selected=null;closePlatformTask();$('platform-task-rows').replaceChildren();stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
+ diagnosisHistory=null;workbench?.reset();checkedTasks.clear();stopResults.clear();confirmedStops.clear();historicalEngines.clear();stopBatch=null;visibleRows=[];token='';tenantId='';sessionStorage.removeItem(storage);selected=null;closePlatformTask();$('platform-task-rows').replaceChildren();stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
 async function request(path,{body,raw=false}={}){
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
  if(response.status===401){signOut('登录状态已失效，请重新认证。');throw Error('请重新登录');}
@@ -68,7 +68,7 @@ function badge(value,pending,reconciling,reason){
  return text('span',labels[value]||value,'badge '+value);
 }
 function stopStream(){if(stream)stream.abort();stream=null;clearTimeout(refreshTimer);refreshTimer=null;}
-async function showList(){selected=null;stopStream();closePlatformTask();workbench?.reset();$('detail').hidden=true;$('list').hidden=false;await loadList();}
+async function showList(){diagnosisHistory=null;selected=null;stopStream();closePlatformTask();workbench?.reset();$('detail').hidden=true;$('list').hidden=false;await loadList();}
 $('back').onclick=()=>showList().catch(error=>notice(error.message));
 $('filters').onsubmit=event=>{event.preventDefault();setMetric('','');resetList();};
 $('refresh').onclick=()=>loadList().catch(error=>notice(error.message));
@@ -523,6 +523,7 @@ const workbench=window.createAgentWorkbench?.({
 });
 function selectDetailTab(name,focus=false){
  workbench?.visible(name==='workbench');
+ if(name==='diagnosis')void loadDiagnosisHistory();
  for(const tab of detailTabs){
   const button=$('tab-'+tab),pane=$('pane-'+tab);if(!button||!pane)continue;
   const active=tab===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;pane.hidden=!active;
@@ -540,12 +541,13 @@ detailTabs.forEach((name,index)=>{
 async function openTask(runId,taskId){
  $('evidence-acceptance')?.remove();
  closePlatformTask();
- stopStream();const generation=++detailGeneration;selected={runId,taskId};events=new Map();cursor=0;$('list').hidden=true;$('detail').hidden=false;notice('');
+ stopStream();diagnosisHistory=null;const generation=++detailGeneration;selected={runId,taskId};events=new Map();cursor=0;$('list').hidden=true;$('detail').hidden=false;notice('');
  workbench?.reset();
  $('overview').replaceChildren(text('p','正在读取任务详情…','muted'));
  selectDetailTab('process');$('timeline-panel').open=false;$('artifacts-panel').open=false;
  await loadDetail();if(!selected||generation!==detailGeneration)return;
  await loadEvents(Math.max(0,(selected.outcome.lastEventSequence||0)-64));if(!selected||generation!==detailGeneration)return;
+ if(!$('pane-diagnosis')?.hidden)void loadDiagnosisHistory();
  await loadFiles();if(selected&&generation===detailGeneration)startStream();
 }
 function facts(values){const dl=document.createElement('dl');dl.className='facts';for(const [name,value]of values){const div=document.createElement('div');div.append(text('dt',name),text('dd',value));dl.append(div);}return dl;}
@@ -855,35 +857,150 @@ function renderExecutions(value){
  }
  if(!rows.length)$('executions').append(text('p','暂无执行回执。','muted'));
 }
+// The timeline initially contains only the tail. Read older pages on demand without
+// changing its scroll position or advancing the live stream cursor.
+let diagnosisHistory;
+async function loadDiagnosisHistory(){
+ if(candidate||!selected?.outcome||selected.engineType!=='OPENCODE')return;
+ const generation=detailGeneration;
+ if(diagnosisHistory?.generation===generation&&!diagnosisHistory.error&&
+   (diagnosisHistory.loading||diagnosticEvents().length>=Number(selected.outcome.lastEventSequence)))return;
+ const state=diagnosisHistory={generation,rows:new Map(),loading:true};
+ renderDiagnosis();
+ try{
+  let before=Number(selected.outcome.lastEventSequence||0)+1;
+  for(const sequence of events.keys())before=Math.min(before,sequence);
+  while(before>1){
+   const data=await request(route('/events')+'?beforeSequence='+before+'&limit=128');
+   if(!selected||generation!==detailGeneration)return;
+   const page=data.events.filter(row=>Number.isSafeInteger(row.sequence)&&row.sequence>0&&row.sequence<before);
+   if(!page.length)throw Error('事件分页未推进');
+   for(const row of page)state.rows.set(row.sequence,row);
+   before=Math.min(...page.map(row=>row.sequence));
+  }
+ }catch{state.error=true;}
+ finally{
+  state.loading=false;
+  if(selected&&generation===detailGeneration){renderDiagnosis();renderRepairs();}
+ }
+}
+function diagnosticEvents(){
+ const history=diagnosisHistory?.generation===detailGeneration?diagnosisHistory.rows:[];
+ return [...new Map([...history,...events]).values()].sort((a,b)=>a.sequence-b.sequence);
+}
+function verifiedRepairs(task){
+ return receiptRows(task.repairs).filter(row=>row.verified===true&&row.failureEventId&&row.editEventId&&row.executionEventId);
+}
+function openCodeDiagnosis(task,rows){
+ const calls=new Map(),executed=new Set(),modified=new Map(),reruns=[];
+ const key=(session,id)=>JSON.stringify([session,id]);
+ const pathOf=value=>String(value).replace(/\\/g,'/').replace(/^(?:.*\/workspace\/|\.\/)/,'');
+ const source=/\.(?:py|js|mjs|jsx|ts|tsx|sql|sh|r|java|go|rs|cpp|c|cs|rb|scala|ipynb)$/i;
+ for(const row of rows){
+  const session=row.sessionId||row.workbench?.nativeSessionId;
+  if(!session||row.taskId&&row.taskId!==task.taskId||row.runId&&row.runId!==task.runId)continue;
+  if(row.type==='COMMAND_COMPLETED'||row.type==='COMMAND_FAILED'){
+   let args=row.workbench?.arguments;
+   if(typeof args==='string')try{args=JSON.parse(args);}catch{args=[];}
+   const script=Array.isArray(args)?args.find(arg=>!String(arg).startsWith('-')):null;
+   if(script){
+    const path=pathOf(script);
+    if(!source.test(path))continue;
+    const file=key(session,path);
+    if(modified.has(file)){
+     reruns.push({path,edit:modified.get(file),execution:row.sequence,status:row.exitCode});
+     modified.delete(file);
+    }
+    executed.add(file);
+   }
+  }
+  if(!row.toolCallId||!['tool.started','tool.completed','tool.failed'].includes(row.nativeEventType))continue;
+  const id=key(session,row.toolCallId);
+  const call=calls.get(id)||{sessionId:session,toolCallId:row.toolCallId,status:'已调用'};
+  calls.set(id,call);
+  call.tool=row.tool||call.tool;
+  call.occurredAt=row.nativeOccurredAt||row.occurredAt;
+  const paths=row.workbench?.paths;
+  if(Array.isArray(paths)&&paths.length)call.paths=paths.map(pathOf);
+  else if(row.path)call.paths=[pathOf(row.path)];
+  if(row.nativeEventType==='tool.started')continue;
+  call.status=row.nativeEventType==='tool.failed'?'失败':'成功';
+  call.edit=['editor','apply_patch','edit','write','multiedit','multi_edit'].includes(call.tool)
+   && (call.paths?.length?call.paths.some(path=>source.test(path)):call.tool!=='write');
+  if(call.edit&&call.status==='成功')for(const path of call.paths||[]){
+   const file=key(session,path);
+   if(executed.has(file))modified.set(file,row.sequence);
+  }
+ }
+ // Count a result once, even if the same context is sent on later turns.
+ for(const model of receiptRows(task.modelReceipts).slice().sort((a,b)=>Date.parse(a.startedAt)-Date.parse(b.startedAt))){
+  if(model.providerDispatched!==true||!model.requestId||model.taskId&&model.taskId!==task.taskId)continue;
+  for(const input of receiptRows(model.requestContext?.toolResults)){
+   const call=calls.get(key(model.nativeSessionId||model.sessionId,input.callId));
+   if(!call||call.requestId||!/^[a-f0-9]{64}$/i.test(input.sha256||''))continue;
+   Object.assign(call,{requestId:model.requestId,receiptSha256:input.sha256,observedAt:model.startedAt||model.timestamp});
+  }
+ }
+ const evidence=[...calls.values()];
+ return {evidence,reruns,delivered:evidence.filter(call=>call.requestId).length,
+  edits:evidence.filter(call=>call.edit&&call.status==='成功').length,
+  failures:evidence.filter(call=>call.edit&&call.status==='失败').length};
+}
 function renderDiagnosis(){
  if(!selected||!$('judgment'))return;
+ const rows=diagnosticEvents();
+ const native=selected.engineType==='OPENCODE'&&!candidate;
+ const history=diagnosisHistory?.generation===detailGeneration?diagnosisHistory:null;
+ const missing=rows.length<Number(selected.outcome?.lastEventSequence);
+ const incomplete=native&&(!history||history.loading||history.error||missing);
+ const metrics=native&&!incomplete?openCodeDiagnosis(selected,rows):null;
+ const hasRequests=receiptRows(selected.modelReceipts).some(row=>row.providerDispatched===true&&row.requestContext?.toolResults!=null);
  const evidence=receiptRows(selected.evidenceTrace);
+ const verified=verifiedRepairs(selected);
+ const metric=(value,fallback)=>number(native?(incomplete?null:value):fallback);
  $('judgment').replaceChildren(facts([
   ['技术交付状态',selected.formalArtifactDeliveryStatus],
-  ['证据工具调用',number(selected.evidenceAcceptance?.observedCalls)],
-  ['回执送达次数',number(selected.evidenceAcceptance?.delivery?.numerator)],
-  ['成功源码编辑',number(selected.observed?.successfulEdits)],
-  ['编辑失败',number(selected.observed?.failedEdits)],
-  ['源码修改及再次执行',receiptRows(selected.repairs).filter(row=>row.verified===true).length||'—']
+  [native?'工具调用次数':'证据工具调用',metric(metrics?.evidence.length,selected.evidenceAcceptance?.observedCalls)],
+  ['回执送达次数',metric(hasRequests||!metrics?.evidence.length?metrics?.delivered:null,selected.evidenceAcceptance?.delivery?.numerator)],
+  ['成功源码编辑',metric(metrics?.edits,selected.observed?.successfulEdits)],
+  ['编辑失败',metric(metrics?.failures,selected.observed?.failedEdits)],
+  ['源码修改及再次执行',metric(verified.length||metrics?.reruns.length,verified.length)]
  ]));
  const host=$('evidence-trace');
+ const expanded=new Set([...host.querySelectorAll('details[open]')].map(box=>box.dataset.call));
  host.replaceChildren();
- for(const row of evidence){
-  const later=row.observedAt?[...events.values()].filter(event=>event.type==='FILE_CHANGED'&&event.sessionId===row.sessionId
+ if(incomplete)host.append(text('p',(history?.error||history&&!history.loading&&missing)?'事件读取不完整，请重新打开结果诊断重试。':'正在核对完整任务事件…','muted'));
+ if(native&&!incomplete){
+  host.append(text('p','按会话和工具调用 ID 去重。送达表示已在实际模型请求中找到对应回执和 SHA-256，未确认送达不代表执行失败。','muted'));
+  if(evidence.length)host.append(text('h3','专项证据核验'),facts([
+   ['证据工具调用',number(selected.evidenceAcceptance?.observedCalls)],
+   ['专项回执送达次数',number(selected.evidenceAcceptance?.delivery?.numerator)]
+  ]));
+ }
+ const receipts=native&&!incomplete?metrics.evidence:[];
+ const changes=rows.filter(event=>event.type==='FILE_CHANGED');
+ for(const row of [...evidence,...receipts]){
+  if(evidence.length&&row===receipts[0])host.append(text('h3','OpenCode 工具回执'));
+  const later=row.observedAt?changes.filter(event=>event.sessionId===row.sessionId
    &&Date.parse(event.occurredAt)>Date.parse(row.observedAt)):null;
-  const box=document.createElement('details');box.append(text('summary',
-   [row.status,row.observedAt?'已在实际请求中核对':'送达未确认',row.toolCallId].join(' · ')),
+  const box=document.createElement('details');
+  box.dataset.call=JSON.stringify([row.sessionId,row.toolCallId,row.tool]);
+  box.open=expanded.has(box.dataset.call);
+  box.append(text('summary',
+   [...(row.tool?[row.tool]:[]),row.status,row.observedAt?'已在实际请求中核对':'送达未确认',row.toolCallId].join(' · ')),
    facts([['核对时间',date(row.occurredAt)],['送达时间',date(row.observedAt)],['Session ID',row.sessionId],
     ['模型请求 ID',row.requestId],['回执 SHA-256',row.receiptSha256],
     ['同会话后续文件修改',later?.length?later.map(event=>'#'+event.sequence).join('、'):'—']]));
+  if(row.paths?.length)box.append(text('p',row.paths.join('、'),'muted'));
   for(const candidate of row.candidates||[])
    box.append(text('p',[candidate.status,candidate.reason,candidate.reference].filter(Boolean).join(' · '),'muted'));
   host.append(box);
  }
- if(!evidence.length)host.append(text('p','暂无可对账的证据回执。','muted'));
+ if(!incomplete&&!receipts.length&&!evidence.length)host.append(text('p','暂无可对账的证据回执。','muted'));
 }
 function renderRepairs(){
- if(!selected)return;const openErrors=expandedErrors($('repairs'));$('repairs').replaceChildren();const errors=[...events.values()].filter(row=>row.type==='ERROR_OCCURRED');
+ if(!selected)return;const openErrors=expandedErrors($('repairs'));$('repairs').replaceChildren();const rows=diagnosticEvents();
+ const errors=rows.filter(row=>row.type==='ERROR_OCCURRED'||row.nativeEventType==='tool.failed'||row.type==='COMMAND_FAILED');
  const modelErrors=failedModelReceipts(selected.modelReceipts);
  for(const row of modelErrors){
   const box=document.createElement('article');
@@ -900,8 +1017,11 @@ function renderRepairs(){
   box.append(facts([['原始错误码',row.code],['发生时间',date(row.occurredAt)],['Cline Session',row.sessionId],['事件序号',row.sequence]]));
   $('repairs').append(box);
  }
- for(const error of errors){const box=document.createElement('article');box.append(text('p','失败事件 #'+error.sequence+' · '+(error.nativeEventType||error.type),'error'));if(candidate&&error.detailAssetId)box.append(detailButton(error.detailAssetId,'查看完整异常与对应执行'));$('repairs').append(box);}
- const repairs=receiptRows(selected.repairs).filter(row=>row.verified===true&&row.failureEventId&&row.editEventId&&row.executionEventId);
+ for(const error of errors){const box=document.createElement('article');box.append(text('p','失败事件 #'+error.sequence+' · '+(error.tool||error.nativeEventType||error.type),'error'));const reason=error.workbench?.error||error.errorSummary;if(reason)box.append(text('p',reason));if(candidate&&error.detailAssetId)box.append(detailButton(error.detailAssetId,'查看完整异常与对应执行'));$('repairs').append(box);}
+ const repairs=verifiedRepairs(selected);
+ const reruns=selected.engineType==='OPENCODE'&&!candidate&&!repairs.length&&diagnosisHistory?.generation===detailGeneration
+  &&!diagnosisHistory.loading&&!diagnosisHistory.error?openCodeDiagnosis(selected,rows).reruns:[];
+ for(const run of reruns)$('repairs').append(text('p',run.path+' · 源码编辑 #'+run.edit+' · 再次执行 #'+run.execution+' · 退出码 '+number(run.status)));
  for(const repair of repairs){const box=document.createElement('article');box.append(text('strong','已核验源码变更与同一命令重跑'),facts([
   ['失败回执',repair.failureEventId],['编辑回执',repair.editEventId],['重跑回执',repair.executionEventId]
  ]));
@@ -910,7 +1030,8 @@ function renderRepairs(){
    if(repair[key])box.append(detailButton(repair[key],label));
   $('repairs').append(box);
  }
- if(!errors.length&&!repairs.length&&!modelErrors.length&&!clineErrors.length)$('repairs').append(text('p','暂无已记录的异常或修复证据。'));else if(!repairs.length)$('repairs').append(text('p','尚未建立经核验的失败—修改—再次执行关联。'));
+ if(selected.engineType==='OPENCODE'&&!candidate&&(diagnosisHistory?.generation!==detailGeneration||diagnosisHistory.loading||diagnosisHistory.error||rows.length<Number(selected.outcome?.lastEventSequence)))return;
+ if(!errors.length&&!repairs.length&&!reruns.length&&!modelErrors.length&&!clineErrors.length)$('repairs').append(text('p','暂无已记录的异常或修复证据。'));else if(!repairs.length&&errors.length)$('repairs').append(text('p','尚未建立经核验的失败—修改—再次执行关联。'));
 }
 async function loadFiles(){
  if(!selected)return;const key=selected.runId+'\0'+selected.taskId,result=await request(route('/artifacts'));if(!selected||key!==selected.runId+'\0'+selected.taskId)return;

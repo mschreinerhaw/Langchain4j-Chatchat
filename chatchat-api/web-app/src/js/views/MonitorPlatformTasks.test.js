@@ -79,3 +79,38 @@ it('opens historical and failed platform tasks from the monitor and reads author
     window.close();
   }
 });
+
+it('reconciles OpenCode receipts across pages and counts only same-session source reruns', async () => {
+  const dom = new JSDOM(monitorFile('index.html'), {url:'http://localhost/monitor/',runScripts:'outside-only'});
+  const {window} = dom;
+  const tool = (sequence, toolCallId, nativeEventType, path) => ({
+    sequence, sessionId:'s', tool:'write', toolCallId, nativeEventType, workbench:path?{paths:[path]}:{},
+  });
+  const command = (sequence, sessionId) => ({sequence, sessionId, type:'COMMAND_COMPLETED',
+    workbench:{arguments:JSON.stringify(['-I','work/check.py'])},exitCode:0});
+  const model = (sessionId, callId, providerDispatched=true) => ({
+    nativeSessionId:sessionId, providerDispatched, requestId:'req', startedAt:'2026-12-15T00:00:00Z',
+    requestContext:{toolResults:[{callId,sha256:'a'.repeat(64)}]}
+  });
+  const task = {taskId:'t',runId:'r',engineType:'OPENCODE',outcome:{lastEventSequence:9},
+    evidenceAcceptance:{observedCalls:0,delivery:{numerator:0}},
+    modelReceipts:[model('s','a'),model('s','a'),model('other','b'),model('s','b',false)]};
+  const rows = [command(1,'s'),tool(2,'a','tool.started','work/check.py'),tool(3,'a','tool.completed'),
+    command(4,'other'),command(5,'s'),command(6,'s'),tool(7,'b','tool.failed','work/check.py'),
+    tool(8,'c','tool.started','output/report/report.md'),tool(9,'c','tool.completed')];
+  window.fetch=vi.fn(async value=>{
+    const before=Number(new URL(value,window.location.origin).searchParams.get('beforeSequence'));
+    return {ok:true,json:async()=>({data:{events:rows.filter(row=>row.sequence<before).slice(-3)}})};
+  });
+  try {
+    window.eval(monitorFile('app.js')+
+      ';window.readDiagnosis=async(task,tail)=>{selected=task;events=new Map([[tail.sequence,tail]]);await loadDiagnosisHistory();};');
+    await window.readDiagnosis(task,rows.at(-1));
+    const pane=window.document.getElementById('pane-diagnosis');
+    expect(window.fetch).toHaveBeenCalledTimes(3);
+    expect([...pane.querySelectorAll('#judgment dd')].slice(1).map(item=>item.textContent)).toEqual(['3','1','1','1','1']);
+    expect(pane.querySelectorAll('#evidence-trace details')).toHaveLength(3);
+    expect(pane.querySelector('#repairs').textContent).toContain('再次执行 #5');
+    expect(pane.querySelector('#repairs').textContent).toContain('失败事件 #7');
+  } finally { window.close(); }
+});

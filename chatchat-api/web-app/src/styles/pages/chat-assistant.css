@@ -6665,6 +6665,18 @@
   margin-block: 0.75rem;
 }
 
+.chat-live-results > details > summary,
+.chat-live-results > details > pre {
+  color: #68717e;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.chat-live-results > details > summary {
+  cursor: pointer;
+}
+
 .chat-live-results pre {
   margin-block: 0.5rem 0;
   max-block-size: 15rem;

@@ -74,6 +74,11 @@ export async function registerWorkspacePaths(tool, root, restore) {
   await tool.hook('execute.before', event => {
     if (!['write', 'read', 'edit', 'runtime_python_execute'].includes(event.tool)) return;
     const path = event.input?.path;
+    // Use native offset pagination for unbounded data reads. Leave explicit
+    // requests, source files, directories and binary attachments untouched.
+    if (event.tool === 'read' && event.input?.limit === undefined && typeof path === 'string'
+        && /\.(?:csv|tsv|jsonl|ndjson|log|txt)$/i.test(path))
+      event.input = {...event.input, limit:512};
     const target = workspacePath(path);
     if (!target) return;
     if (restore) {

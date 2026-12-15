@@ -13,15 +13,17 @@ const executable=resolve(process.argv[2]);
 const root=await mkdtemp(join(tmpdir(),'opencode-alignment-'));
 const workspace=join(root,'workspace'),profile=join(root,'profile'),configFile=join(root,'opencode.json');
 const id='ses_'+'a'.repeat(32);
-let step=0,verified=false;
+let step=0;
+const pages=[];
+const content=Array.from({length:1200},(_,i)=>'row-'+(i+1)).join('\n');
 const server=createServer(async(req,res)=>{
  const bytes=[];
  for await(const b of req)bytes.push(b);
  const body=JSON.parse(Buffer.concat(bytes));
  const index=++step;
- if(index===4)verified=body.messages.at(-1).role==='tool' && body.messages.at(-1).content.includes('retained-439');
- const name=index===1?'write':index===3?'read':null;
- const args={path:'/tmp/state.txt',...(index===1?{content:'retained-439'}:{})};
+ if(index===4||index===5)pages.push(body.messages.at(-1).content);
+ const name=index===1?'write':index===3||index===4?'read':null;
+ const args={path:'/tmp/state.txt',...(index===1?{content}:index===4?{offset:513,limit:600}:{})};
  const frame=(delta,finish_reason=null)=>'data: '+JSON.stringify({object:'chat.completion.chunk',model:'fixture',created:1,id:'fixture',
   choices:[{index:0,finish_reason,delta}]})+'\n\n';
  res.writeHead(200,{'content-type':'text/event-stream'});
@@ -51,10 +53,12 @@ try{
    await api.prompt(id,{id:promptId,text:'test '+turn},signal);
    await api.wait(id,signal);
    assert.equal((await api.status(id,signal)).data.outcome,'succeeded');
-   assert.equal(await readOpenCodeTurnText(api,id,promptId,signal),'answer-'+(turn*2));
+   assert.equal(await readOpenCodeTurnText(api,id,promptId,signal),turn===1?'answer-2':'answer-5');
   }finally{await native.close();}
  }
- assert.equal(step,4);
- assert.ok(verified,'Restored session failed to read its scratch file');
- console.log('Verified native session restart, path ownership and final-only delivery.');
+ assert.equal(step,5);
+ assert.match(pages[0],/512: row-512\n.*offset: 513/);
+ assert.match(pages[1],/513: row-513\n/);
+ assert.match(pages[1],/1112: row-1112\n.*offset: 1113/);
+ console.log('Verified native session restart, path ownership, offset pagination and final-only delivery.');
 }finally{server.close();await rm(root,{recursive:true,force:true,maxRetries:3});}

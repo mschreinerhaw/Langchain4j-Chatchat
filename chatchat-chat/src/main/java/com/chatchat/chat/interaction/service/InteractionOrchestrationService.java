@@ -188,24 +188,29 @@ public class InteractionOrchestrationService {
 
     private InteractionResponse handle(InteractionRequest request, InteractionContext context,
                                        InteractionModeHandler handler, String question) {
-        if (analysisFallback == null || context.mode() != InteractionMode.AGENT_CHAT) {
+        boolean agentMode = context.mode() == InteractionMode.AGENT_CHAT;
+        if (analysisFallback == null || (!agentMode && !context.mode().isRoleConversation())) {
             return handler.handle(request, context);
         }
         var sink = InteractionExecution.answerDelta(request);
         var emitted = new java.util.concurrent.atomic.AtomicBoolean();
         if (sink != null) request.getToolInput().put(InteractionExecution.ANSWER_DELTA,
-            (java.util.function.Consumer<String>) text -> { emitted.set(true); sink.accept(text); });
+            (java.util.function.Consumer<String>) text -> { if (text != null && !text.isBlank()) emitted.set(true); sink.accept(text); });
         InteractionResponse response;
         try {
             response = handler.handle(request, context);
         } catch (RuntimeException failure) {
-            if (emitted.get()) throw failure;
+            if (!agentMode || emitted.get()) throw failure;
             if (sink != null) request.getToolInput().put(InteractionExecution.ANSWER_DELTA, sink);
             return analysisFallback.recover(request, context, question, null, failure);
         } finally {
             if (sink != null) request.getToolInput().put(InteractionExecution.ANSWER_DELTA, sink);
         }
-        return emitted.get() ? response : analysisFallback.recover(request, context, question, response, null);
+        if (emitted.get()) return response;
+        if (!agentMode && (response == null || response.getMetadata() == null
+                || !(response.getMetadata().get("agent") instanceof Map<?, ?> agent)
+                || !Boolean.TRUE.equals(agent.get("nativeAnalysisSettled")))) return response;
+        return analysisFallback.recover(request, context, question, response, null);
     }
 
     private String reviewableAnswer(InteractionResponse response) {

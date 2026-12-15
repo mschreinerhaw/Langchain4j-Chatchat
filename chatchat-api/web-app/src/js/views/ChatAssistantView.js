@@ -166,6 +166,10 @@ export function normalizeMessages(messages, status = "") {
           ? status
           : (message.status || (streaming ? "streaming" : "completed"));
       const terminal = terminalStatuses.includes(String(messageStatus).toLowerCase());
+      if (message.role === "assistant" && messageStatus === "failed") {
+        message = { ...message, uiResponse: message.uiResponse || message.metadata?.uiResponse };
+        retainTaskResults(message, {}, "failed");
+      }
       const normalizedSteps = normalizeMessageSteps(message);
       return {
         id: message.id || uid(),
@@ -1260,7 +1264,7 @@ function agentEventToExecutionStep(event = {}) {
     return {
       ...base,
       title: type === "RUNTIME_CANCELLED" ? "\u8fd0\u884c\u5df2\u53d6\u6d88" : "\u8fd0\u884c\u5931\u8d25",
-      detail: compactText(payload.message || event.errorCode || "", 96),
+      detail: type === "RUNTIME_CANCELLED" ? "当前任务已取消。" : TASK_FAILURE_NOTICE,
       status: type === "RUNTIME_CANCELLED" ? "cancelled" : "error"
     };
   }
@@ -1332,15 +1336,15 @@ function agentEventToExecutionStep(event = {}) {
     return {
       ...base,
       title: type === "RUNTIME_COMPLETED" ? "Runtime \u6267\u884c\u5b8c\u6210" : "\u4efb\u52a1\u4e8b\u4ef6\u6d41\u5b8c\u6210",
-      detail: compactText(payload.message || "", 96),
-      status: "done"
+      detail: status === "FAILED" ? TASK_FAILURE_NOTICE : compactText(payload.message || "", 96),
+      status: status === "FAILED" ? "error" : "done"
     };
   }
   if (type === "ERROR") {
     return {
       ...base,
       title: "\u6267\u884c\u5931\u8d25",
-      detail: compactText(payload.message || event.errorCode || "\u540e\u7aef\u4efb\u52a1\u5931\u8d25", 96),
+      detail: TASK_FAILURE_NOTICE,
       status: "error"
     };
   }
@@ -1349,7 +1353,7 @@ function agentEventToExecutionStep(event = {}) {
     return {
       ...base,
       title: statusTitle(status),
-      detail: compactText(payload.message || displayToolName || "", 96),
+      detail: status === "FAILED" ? TASK_FAILURE_NOTICE : compactText(payload.message || displayToolName || "", 96),
       status: failed ? (status === "CANCELLED" || status === "KILLED" ? "cancelled" : "error") : "active"
     };
   }
@@ -1651,11 +1655,49 @@ function taskExecutionSnapshot(task = {}) {
     .map(key=>[key,task[key]??null]));
 }
 
+const TASK_FAILURE_NOTICE = "本次任务未能完成，请稍后再试。";
+
+function visibleTaskText(value) {
+  if (typeof value !== "string" || !value.trim()) return "";
+  const text = value.split(/本次执行失败，(?:但失败信息已被捕获并返回|运行时已记录失败信息)/)[0];
+  if (/^\s*(?:失败类型[：:]|失败原因[：:]|(?:[\w$.]+)?Exception\b|Native Worker stopped|OpenCode failed|compaction\.failed|Agent (?:is configured for|(?:task|run) failed)|object read failed)/i.test(text)) return "";
+  return text.trimEnd();
+}
+
+// Empty terminal fields describe the failed delivery, not the removal of previous results.
+function retainTaskResults(message, response, status, fallback = "") {
+  const failed = status === "failed";
+  const published = (failed ? visibleTaskText(message.content) || visibleTaskText(message.uiResponse?.answer)
+    : message.content || message.uiResponse?.answer);
+  const answer = failed ? visibleTaskText(response.uiResponse?.answer || response.answer) : response.answer;
+  message.content = (failed ? published || answer : answer || published) || fallback || (failed ? TASK_FAILURE_NOTICE : "");
+  if (message.uiResponse || response.uiResponse) {
+    const ui = { ...message.uiResponse };
+    for (const [key, value] of Object.entries(response.uiResponse || {})) {
+      if (value == null || value === "" || (Array.isArray(value) && !value.length)
+          || (key === "visualization" && value.type === "none")) continue;
+      ui[key] = value;
+    }
+    ui.answer = message.content;
+    if (failed) ui.status = "FAILED";
+    message.uiResponse = ui;
+  }
+  if (response.sources?.length) message.sources = response.sources;
+  if (response.toolTraces?.length) message.traces = response.toolTraces;
+  if (response.evidencePremises?.length) message.evidencePremises = response.evidencePremises;
+  if (response.visualizationSpec && response.visualizationSpec.type !== "none") message.visualizationSpec = response.visualizationSpec;
+  if (response.knowledgeContext) message.knowledgeContext = response.knowledgeContext;
+}
+
 function restorePublishedAnswer(message, event, snapshot) {
   const recoveredStatus = terminalUiStatus(event || {status: snapshot.status || snapshot.canonicalState});
   const replaceStaleContent = recoveredStatus !== message.status;
-  if (!replaceStaleContent && String(message.content || "").trim() && message.uiResponse) return;
+  if (recoveredStatus !== "failed" && !replaceStaleContent && String(message.content || "").trim() && message.uiResponse) return;
   const response = normalizeResponsePayload(parseJsonPayload(event?.payload));
+  if (recoveredStatus === "failed" || recoveredStatus === "partial") {
+    retainTaskResults(message, response, recoveredStatus, visibleTaskText(snapshot.answerSummary));
+    return;
+  }
   const answer = [response.answer, snapshot.answerSummary, message.uiResponse?.answer]
     .find(value => typeof value === "string" && value.trim());
   if (answer && (replaceStaleContent || !String(message.content || "").trim())) message.content = answer;
@@ -2291,7 +2333,7 @@ export default {
         const message = error.message || "请求后端失败";
         runContext.status = "failed";
         if (this.isActiveRun(runContext)) {
-          this.errorMessage = message;
+          this.errorMessage = error.taskFailureDisplayed ? "" : message;
           this.conversationStatus = "failed";
         }
         this.emitActiveConversationSnapshot(query, "failed", runContext);
@@ -2532,26 +2574,19 @@ export default {
       if (terminalStatus === "failed") {
         const response = eventPayload || {};
         const normalizedResponse = normalizeResponsePayload(eventPayload || {});
-        const displayAnswer = normalizedResponse.answer || eventPayload.answer || "";
-        const message = displayAnswer || eventPayload.message || "Agent task failed";
         this.applyResponseMetadata(response, runContext);
-        assistantMessage.content = message;
         await refreshSteps();
+        retainTaskResults(assistantMessage, normalizedResponse, "failed");
         assistantMessage.streaming = false;
         assistantMessage.status = "failed";
         assistantMessage.timestamp = response.timestamp || event?.createTime || Date.now();
         assistantMessage.latencyMs = response.latencyMs || event?.latencyMs;
-        assistantMessage.sources = runContext.lastResponse.sources;
-        assistantMessage.traces = runContext.lastResponse.toolTraces;
-        assistantMessage.visualizationSpec = runContext.lastResponse.visualizationSpec;
-        assistantMessage.uiResponse = runContext.lastResponse.uiResponse;
-        assistantMessage.evidencePremises = runContext.lastResponse.evidencePremises;
-        assistantMessage.knowledgeContext = runContext.lastResponse.knowledgeContext;
         if (this.isActiveRun(runContext)) {
           this.messages = runContext.messages;
           this.scrollMessages();
         }
-        throw new Error(message);
+        throw Object.assign(new Error(visibleTaskText(normalizedResponse.answer) || TASK_FAILURE_NOTICE),
+          { taskFailureDisplayed: true });
       }
 
       if (terminalStatus === "partial" || terminalStatus === "empty") {
@@ -2564,14 +2599,8 @@ export default {
         this.applyResponseMetadata(response, runContext);
         assistantMessage.timestamp = response.timestamp || event?.createTime || Date.now();
         assistantMessage.latencyMs = response.latencyMs || event?.latencyMs;
-        assistantMessage.sources = runContext.lastResponse.sources;
-        assistantMessage.traces = runContext.lastResponse.toolTraces;
-        assistantMessage.visualizationSpec = runContext.lastResponse.visualizationSpec;
-        assistantMessage.uiResponse = runContext.lastResponse.uiResponse;
-        assistantMessage.evidencePremises = runContext.lastResponse.evidencePremises;
-        assistantMessage.knowledgeContext = runContext.lastResponse.knowledgeContext;
         await refreshSteps();
-        assistantMessage.content = finalContent;
+        retainTaskResults(assistantMessage, normalizedResponse, resultStatus, finalContent);
         assistantMessage.streaming = false;
         assistantMessage.status = resultStatus;
         if (this.isActiveRun(runContext)) {
@@ -2802,6 +2831,18 @@ export default {
         const drained = latestSequence >= Number(snapshot?.lastEventSequence || 0);
         const terminalEvent = drained ? terminalEventForSnapshot(events, snapshot) : null;
         if (terminalEvent) {
+          if (terminalUiStatus(terminalEvent) === "failed") {
+            // A reconnect can miss deltas between the last saved message and the terminal event.
+            const streamed = events.filter(event => normalizeEventType(event) === "ANSWER_DELTA"
+              && (!snapshot.attemptId || event.attemptId === snapshot.attemptId))
+              .map(event => parseJsonPayload(event.payload)?.content || "").join("");
+            const prior = assistantMessage.content || "";
+            if (streamed && (prior === TASK_FAILURE_NOTICE || !visibleTaskText(prior) || streamed.startsWith(prior))) {
+              assistantMessage.content = streamed;
+            } else if (streamed && afterSequence > 0 && !prior.endsWith(streamed)) {
+              assistantMessage.content = prior + streamed;
+            }
+          }
           if (runContext?.historyReplayOnly && isTerminalAgentTaskSnapshot(snapshot)) {
             restorePublishedAnswer(assistantMessage, terminalEvent, snapshot);
           }
@@ -4074,7 +4115,7 @@ export default {
         finalStatus = "cancelled";
       } else if (terminalStatus === "failed") {
         this.applyResponseMetadata(response, runContext);
-        finalContent = normalizedResponse.answer || response.answer || response.message || "Agent task failed";
+        finalContent = TASK_FAILURE_NOTICE;
         assistantMessage.status = "failed";
         finalStatus = "failed";
       } else if (terminalStatus === "partial" || terminalStatus === "empty") {
@@ -4093,13 +4134,17 @@ export default {
 
       assistantMessage.timestamp = response.timestamp || event?.createTime || Date.now();
       assistantMessage.latencyMs = response.latencyMs || event?.latencyMs;
-      assistantMessage.sources = runContext.lastResponse.sources;
-      assistantMessage.traces = runContext.lastResponse.toolTraces;
-      assistantMessage.visualizationSpec = runContext.lastResponse.visualizationSpec;
-      assistantMessage.uiResponse = runContext.lastResponse.uiResponse;
-      assistantMessage.evidencePremises = runContext.lastResponse.evidencePremises;
-      assistantMessage.knowledgeContext = runContext.lastResponse.knowledgeContext;
-      assistantMessage.content = finalContent;
+      if (["failed", "partial", "empty"].includes(finalStatus)) {
+        retainTaskResults(assistantMessage, normalizedResponse, finalStatus, finalContent);
+      } else {
+        assistantMessage.sources = runContext.lastResponse.sources;
+        assistantMessage.traces = runContext.lastResponse.toolTraces;
+        assistantMessage.visualizationSpec = runContext.lastResponse.visualizationSpec;
+        assistantMessage.uiResponse = runContext.lastResponse.uiResponse;
+        assistantMessage.evidencePremises = runContext.lastResponse.evidencePremises;
+        assistantMessage.knowledgeContext = runContext.lastResponse.knowledgeContext;
+        assistantMessage.content = finalContent;
+      }
       assistantMessage.streaming = false;
       if (this.isActiveRun(runContext)) {
         this.conversationStatus = finalStatus;

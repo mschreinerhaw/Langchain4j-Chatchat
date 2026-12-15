@@ -275,7 +275,7 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
                     if ("TASK_CREATED".equals(event.get("codingEventType"))) phase(runId, "CLINE_SUBMITTING", "COMPLETED", inputKind);
                     runs.recordObservation(runId, new AgentObservation("coding", "coding_agent", "Coding task progress", event));
                 });
-            boolean timedOut = confirmedDeadline(receipt);
+            boolean timedOut = "DEADLINE_EXCEEDED".equals(receipt.get("reasonCode")) && confirmedStop(receipt);
             if (timedOut && (!Boolean.TRUE.equals(receipt.get("resultAvailable"))
                     || Boolean.TRUE.equals(receipt.get("archivedMarkdownReport")))) {
                 InteractionExecution.checkCancellation(request);
@@ -293,6 +293,17 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
             phase(runId, "RESULT_VALIDATING", "RUNNING", inputKind);
             if (!Boolean.TRUE.equals(receipt.get("resultAvailable"))) {
                 String summary=Objects.toString(receipt.get("summary"),"");
+                if ("FAILED".equals(receipt.get("status")) && confirmedStop(receipt)
+                        && "EXECUTION_FAILED".equals(receipt.get("reasonCode"))) {
+                    InteractionExecution.checkCancellation(request);
+                    runs.fail(runId, new IllegalStateException(summary.isBlank() ? "EXECUTION_FAILED" : summary));
+                    var outcome = new WorkflowOutcome(WorkflowOutcome.Type.FAILED,
+                        "NATIVE_ANALYSIS_DELIVERY_FAILED", List.of(), List.of(), false);
+                    return InteractionResponse.builder().answer("本次分析未能完成，请稍后再试。")
+                        .metadata(Map.of("agent", Map.of("nativeAnalysisSettled", true,
+                            "nativeAnalysisReason", "EXECUTION_FAILED"), WorkflowOutcome.METADATA_KEY, outcome))
+                        .toolTraces(List.of()).build();
+                }
                 if("FAILED".equals(receipt.get("status"))&&!summary.isBlank())
                     throw new IllegalStateException(com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(summary));
                 throw new IllegalStateException("任务未交付结果（"+receipt.getOrDefault("status","未记录")+"）。");
@@ -373,9 +384,8 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
             throw failure;
         } finally { sources.values().forEach(Dataset::close); }
     }
-    private static boolean confirmedDeadline(Map<String, Object> receipt) {
-        return "DEADLINE_EXCEEDED".equals(receipt.get("reasonCode"))
-            && Boolean.TRUE.equals(receipt.get("terminal"))
+    private static boolean confirmedStop(Map<String, Object> receipt) {
+        return Boolean.TRUE.equals(receipt.get("terminal"))
             && Boolean.TRUE.equals(receipt.get("nativeStopConfirmed"))
             && !Boolean.TRUE.equals(receipt.get("cancellationRequested"))
             && !Boolean.TRUE.equals(receipt.get("reconciliationRequired"));

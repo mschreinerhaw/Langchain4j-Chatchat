@@ -499,19 +499,12 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
         Map<String, Object> uiResponse = asMap(payload.get("uiResponse"));
         String direct = firstText(
             stringValue(uiResponse.get("answer")),
-            stringValue(payload.get("answer")),
-            stringValue(payload.get("errorMessage")),
-            stringValue(payload.get("message"))
+            stringValue(payload.get("answer"))
         );
         if (direct != null && !direct.isBlank() && !"Agent run failed".equalsIgnoreCase(direct)) {
             return direct;
         }
-        String code = stringValue(payload.get("errorCode"));
-        String fallback = firstText(stringValue(event.message()), "运行时未返回具体失败原因");
-        return "本次执行失败，运行时已记录失败信息。"
-            + "\n\n失败类型：" + firstText(code, "AGENT_RUNTIME_FAILED")
-            + "\n失败原因：" + fallback
-            + "\n\n该失败会作为观察结果返回给用户端，请根据工具执行日志、权限或参数配置继续排查。";
+        return event.type() == AgentRunEventType.RUN_CANCELLED ? "当前任务已取消。" : "本次任务未能完成，请稍后再试。";
     }
 
     private Map<String, Object> terminalUiResponse(String status, String answer, Map<String, Object> payload) {

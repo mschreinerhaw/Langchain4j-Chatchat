@@ -3135,20 +3135,13 @@ public class AgentTaskService {
     private ExecutionResultContract compileFailureResult(String message, String errorCode) {
         String normalizedError = firstText(message, "Agent task failed");
         String normalizedCode = firstText(errorCode, "AGENT_TASK_FAILED");
-        String answer = """
-            本次执行失败，但失败信息已被捕获并返回。
-
-            失败类型：%s
-            失败原因：%s
-
-            已将该失败作为本次任务结果反馈给用户端。请根据工具执行日志、权限配置、参数绑定或模型服务状态继续排查。
-            """.formatted(normalizedCode, normalizedError).trim();
+        String answer = "本次任务未能完成，请稍后再试。";
         Map<String, Object> flags = new LinkedHashMap<>();
         flags.put("hasAnswer", true);
         flags.put("hasInsight", false);
         flags.put("hasToolOutput", false);
         flags.put("hasSources", false);
-        flags.put("hasArtifact", true);
+        flags.put("hasArtifact", false);
         UiResponseContract uiResponse = new UiResponseContract(
             "ui_response_v2",
             "FAILED",

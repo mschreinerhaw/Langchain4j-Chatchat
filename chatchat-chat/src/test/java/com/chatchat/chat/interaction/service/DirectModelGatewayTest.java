@@ -24,7 +24,7 @@ class DirectModelGatewayTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
-    void strictOpenCodeModeUsesNativeTextForRoutingAndRecovery() {
+    void strictOpenCodeModeUsesNativeTextForRouting() {
         var models = mock(ModelResourceRegistry.class);
         var port = mock(NativeModelTurnPort.class);
         var gateway = new DirectModelGateway(models, JSON);
@@ -40,16 +40,23 @@ class DirectModelGatewayTest {
             org.mockito.ArgumentMatchers.eq("route"), org.mockito.ArgumentMatchers.eq(java.time.Duration.ZERO),
             org.mockito.ArgumentMatchers.eq(0))).thenReturn(new NativeModelTurnPort.Turn(
                 "{\"runtimeRoute\":{\"type\":\"FILE_ANALYSIS\",\"attachments\":true,\"execution\":false}}", Map.of("requestCount", 1)));
-        when(port.run(org.mockito.ArgumentMatchers.eq(request), org.mockito.ArgumentMatchers.eq(context),
-            org.mockito.ArgumentMatchers.eq("published"), org.mockito.ArgumentMatchers.anyList(),
-            org.mockito.ArgumentMatchers.eq("recovery"), org.mockito.ArgumentMatchers.eq(java.time.Duration.ofSeconds(12)),
-            org.mockito.ArgumentMatchers.eq(768))).thenReturn(new NativeModelTurnPort.Turn("Upload the verified source.",
-                Map.of("requestCount", 1)));
         assertThat(gateway.submit(request, context, null, true).route().type()).isEqualTo(TaskRouter.Type.FILE_ANALYSIS);
-        var recovered = gateway.submitFallback(request, context, java.time.Duration.ofSeconds(12), 768);
-        assertThat(recovered.response().getAnswer()).isEqualTo("Upload the verified source.");
-        assertThat(recovered.response().getMetadata()).containsEntry("executionEngine", "OPENCODE");
         org.mockito.Mockito.verifyNoInteractions(models);
+    }
+
+    @Test
+    void recoveryBypassesStoppedNativeWorker() throws Exception {
+        var captured = new AtomicReference<String>();
+        try (var fixture = new Fixture(List.of(
+                "{\"choices\":[{\"delta\":{\"content\":\"Advice\"},\"finish_reason\":\"stop\"}]}"), captured)) {
+            org.springframework.test.util.ReflectionTestUtils.setField(fixture.gateway, "nativeDialogEnabled", true);
+            var reply = fixture.gateway.submitFallback(InteractionRequest.builder().query("Help").build(),
+                InteractionContext.builder().build(), java.time.Duration.ofSeconds(12), 768);
+            assertThat(reply.response().getAnswer()).isEqualTo("Advice");
+            var body = JSON.readTree(captured.get());
+            assertThat(body.has("tools")).isFalse();
+            assertThat(body.path("max_tokens").asInt()).isEqualTo(768);
+        }
     }
 
     @Test

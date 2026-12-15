@@ -292,6 +292,19 @@ class ClineContextAnswerServiceTest {
         verify(runs).complete(eq("run"), any());
     }
 
+    @Test void confirmedExecutionFailureReturnsOutcomeWithoutExposingWorkerDetails() {
+        when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenReturn(Map.of(
+            "resultAvailable", false, "status", "FAILED", "reasonCode", "EXECUTION_FAILED",
+            "summary", "Native Worker stopped without a committed delivery: compaction.failed",
+            "terminal", true, "nativeStopConfirmed", true));
+        var response = service.answer(request(), context, skill, null);
+        var outcome = (com.chatchat.common.runtime.capability.WorkflowOutcome) response.getMetadata().get("workflowOutcome");
+        assertThat(response.getAnswer()).doesNotContain("Native Worker", "compaction");
+        assertThat(outcome.reason()).isEqualTo("NATIVE_ANALYSIS_DELIVERY_FAILED");
+        assertThat(outcome.usableResult()).isFalse();
+        verify(runs).fail(eq("run"), any(IllegalStateException.class));
+    }
+
     @Test void confirmedDeadlineWithoutReportReturnsOutcomeForUnifiedFallback() {
         when(coding.executeObserved(any(), anyMap(), anyMap(), any())).thenReturn(Map.of(
             "resultAvailable", false, "status", "BUDGET_EXCEEDED", "reasonCode", "DEADLINE_EXCEEDED",

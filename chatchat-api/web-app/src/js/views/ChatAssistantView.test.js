@@ -177,6 +177,22 @@ describe('task completion reconciles with the backend lifecycle', () => {
     expect(run.taskEventStreamController).toBeNull();
   });
 
+  it("recovers current-attempt deltas after a disconnected failure without duplicating the saved prefix", async () => {
+    apiRequest.mockResolvedValue({ canonicalState: "FAILED", attemptId: "current", lastEventSequence: 4 });
+    fetchAgentTaskEvents.mockResolvedValue([
+      { type: "ANSWER_DELTA", attemptId: "old", sequence: 1, payload: { content: "过期" } },
+      { type: "ANSWER_DELTA", attemptId: "current", sequence: 2, payload: { content: "已核对" } },
+      { type: "ANSWER_DELTA", attemptId: "current", sequence: 3, payload: { content: "42 行" } },
+      { type: "ERROR", attemptId: "current", sequence: 4, status: "FAILED", payload: { message: "IllegalStateException" } }
+    ]);
+    const message = { status: "running", content: "已核对", steps: [] };
+    await ChatAssistantView.methods.refreshAgentTaskSteps.call({ isActiveRun: () => false },
+      "task", "tenant", { replayFromStart: true, historyReplayOnly: true }, message);
+    expect(message.content).toBe("已核对42 行");
+    expect(message.status).toBe("failed");
+    expect(JSON.stringify(message.steps)).not.toContain("IllegalStateException");
+  });
+
   it('corrects a persisted UI failure from a running snapshot without closing open steps', async () => {
     apiRequest.mockResolvedValue({canonicalState:'EXECUTING',attemptId:'current',lastEventSequence:2});
     fetchAgentTaskEvents.mockResolvedValue([{type:'ERROR',status:'FAILED',sequence:1},
@@ -370,7 +386,7 @@ describe('user-space chat attachments',()=>{
       isActiveRun:()=>true,scrollMessages:vi.fn(),effectiveTenantId:()=> 'tenant',
       emitActiveConversationSnapshot:vi.fn(),saveHistory:vi.fn(),refreshAgentTaskSteps:vi.fn(),applyResponseMetadata:vi.fn(),
       waitForAgentTaskEventStream:vi.fn().mockResolvedValue({type:'ERROR',status:'FAILED',payload:JSON.stringify({status:'FAILED',answer:'object read failed'})})};
-    await expect(ChatAssistantView.methods.requestAssistantAnswer.call(context,'objective',{},run)).rejects.toThrow('object read failed');
+    await expect(ChatAssistantView.methods.requestAssistantAnswer.call(context,'objective',{},run)).rejects.toThrow('本次任务未能完成');
     expect(run.messages[0].status).toBe('failed');expect(run.messages[0].streaming).toBe(false);
     expect(apiRequest).toHaveBeenCalledTimes(1);
   });
@@ -459,7 +475,27 @@ describe("restored assistant result deduplication", () => {
       uiResponse: { status: "FAILED", answer: "执行失败" } }], "partial");
     expect(message.status).toBe("failed");
     expect(message.streaming).toBe(false);
-    expect(message.content).toContain("not role_chat");
+    expect(message.content).toBe("执行失败");
+  });
+
+  it("keeps streamed findings and visual results after failure and history reload", async () => {
+    const legacy = "本次执行失败，但失败信息已被捕获并返回。\n失败类型：IllegalStateException\n失败原因：Native Worker stopped";
+    const message = { role: "assistant", content: "已核对 42 行", sources: [{ title: "原表" }],
+      uiResponse: { visualReport: { schemaVersion: "python_visual_report.v1" }, citations: [{ id: "c1" }] } };
+    const run = { messages: [message], lastResponse: {} };
+    const context = { applyResponseMetadata: vi.fn(), isActiveRun: () => false };
+    await ChatAssistantView.methods.applyRestoredAgentTaskEvent.call(context,
+      { type: "ERROR", status: "FAILED", payload: JSON.stringify({
+        uiResponse: { status: "FAILED", answer: legacy, citations: [], visualReport: null } }) }, run, message, "question");
+    const [restored] = normalizeMessages([message], "failed");
+    expect(restored.content).toBe("已核对 42 行");
+    expect(restored.uiResponse).toMatchObject({ answer: restored.content, status: "FAILED",
+      visualReport: { schemaVersion: "python_visual_report.v1" }, citations: [{ id: "c1" }] });
+    expect(restored.sources).toHaveLength(1);
+    const [old] = normalizeMessages([{ role: "assistant", content: legacy,
+      uiResponse: { status: "FAILED", answer: legacy } }], "failed");
+    expect(old.content).toBe("本次任务未能完成，请稍后再试。");
+    expect(old.uiResponse.answer).toBe(old.content);
   });
 
   it("keeps a restored FAILED task failed even when its payload contains an answer", async () => {

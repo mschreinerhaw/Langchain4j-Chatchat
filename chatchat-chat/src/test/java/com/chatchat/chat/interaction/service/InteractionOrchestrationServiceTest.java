@@ -16,6 +16,33 @@ import static org.mockito.Mockito.when;
 
 class InteractionOrchestrationServiceTest {
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = InteractionMode.class, names = {"LLM_CHAT", "ROLE_CHAT", "AGENT_CHAT"})
+    void recoversSettledWorkerFailureInConversation(InteractionMode mode) {
+        var memory = mock(ConversationMemoryService.class);
+        when(memory.ensureConversationId("default", "conversation-1", "user-1", null)).thenReturn("conversation-1");
+        when(memory.summary("default", "conversation-1")).thenReturn(Optional.empty());
+        var handler = mock(InteractionModeHandler.class);
+        when(handler.mode()).thenReturn(mode);
+        var reason = "NATIVE_ANALYSIS_DELIVERY_FAILED";
+        when(handler.handle(any(), any())).thenReturn(InteractionResponse.builder()
+            .metadata(Map.of("agent", Map.of("nativeAnalysisSettled", true),
+                "workflowOutcome", new com.chatchat.common.runtime.capability.WorkflowOutcome(
+                    com.chatchat.common.runtime.capability.WorkflowOutcome.Type.FAILED, reason, List.of(), List.of(), false)))
+            .build());
+        var request = InteractionRequest.builder().conversationId("conversation-1").userId("user-1")
+            .mode(mode.code()).query("Analyze this workbook").build();
+        var gateway = mock(DirectModelGateway.class);
+        var models = mock(com.chatchat.common.config.ModelResourceRegistry.class);
+        when(models.defaultChatModel()).thenReturn("platform-default");
+        when(gateway.submitFallback(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
+            new DirectModelGateway.Reply(null, InteractionResponse.builder().answer("Check the column totals.").build(), Map.of()));
+        var response = new InteractionOrchestrationService(List.of(handler), memory, null,
+            new ConversationContextProperties(), new AnalysisAnswerFallback(gateway, models)).chat(request);
+        assertThat(response.getAnswer()).contains("Check the column totals.");
+        assertThat(response.getMetadata().get("analysisFallback").toString()).contains("userAnswerStatus=DELIVERED");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"MODEL_GATEWAY_UNAVAILABLE", "NATIVE_UNAVAILABLE", "PLANNER_RESPONSE_INCOMPLETE"})
     void reportsPlanningFailureInTheOriginalConversation(String reason) {
         var memory = mock(ConversationMemoryService.class);

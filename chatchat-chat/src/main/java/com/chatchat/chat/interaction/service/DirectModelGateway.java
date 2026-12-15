@@ -101,25 +101,26 @@ public final class DirectModelGateway {
     }
 
     Reply submit(InteractionRequest request, InteractionContext context, SkillDefinition skill, boolean classify, String files) {
-        return submit(request, context, skill, classify, files, Duration.ZERO, 0, false);
+        return submit(request, context, skill, classify, files, Duration.ZERO, 0, false, nativeDialogEnabled);
     }
 
     Reply submitPublicSearch(InteractionRequest request, InteractionContext context, SkillDefinition skill, String evidence) {
-        return submit(request, context, skill, false, evidence, Duration.ofSeconds(90), 2500, true);
+        return submit(request, context, skill, false, evidence, Duration.ofSeconds(90), 2500, true, nativeDialogEnabled);
     }
 
     Reply submitFallback(InteractionRequest request, InteractionContext context, Duration timeout, int maxTokens) {
-        return submit(request, context, null, false, "", timeout, maxTokens, false);
+        // Recovery must remain available when the native worker itself has stopped.
+        return submit(request, context, null, false, "", timeout, maxTokens, false, false);
     }
 
     private Reply submit(InteractionRequest request, InteractionContext context, SkillDefinition skill, boolean classify,
-                         String files, Duration timeout, int maxTokens, boolean publicSearchAnswer) {
+                         String files, Duration timeout, int maxTokens, boolean publicSearchAnswer, boolean useNativeDialog) {
         InteractionExecution.checkCancellation(request);
         checkAnalysisDeadline(request);
         String selected = skill != null && skill.modelName() != null && !skill.modelName().isBlank()
             ? skill.modelName() : request.getModelName();
         if (selected == null || selected.isBlank()) selected = models.defaultChatModel();
-        if (nativeDialogEnabled)
+        if (useNativeDialog)
             return submitNative(request, context, skill, classify, files, timeout, maxTokens, publicSearchAnswer, selected);
         ModelsConfig.ResolvedModelConnection connection;
         try {

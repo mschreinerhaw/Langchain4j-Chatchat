@@ -3,6 +3,11 @@ package com.chatchat.api.runtime.coding.nativecline;
 import com.chatchat.api.assets.AssetAnalysisInputs;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
+import com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy;
+import com.chatchat.common.runtime.coding.AnalysisExecutionDeadline;
+import com.chatchat.common.runtime.coding.CodingReasoning;
+import com.chatchat.common.runtime.coding.ReportPresentation;
+import com.chatchat.common.runtime.coding.VisualReportMode;
 import com.chatchat.chat.interaction.model.InteractionContext;
 import com.chatchat.chat.interaction.model.InteractionRequest;
 import com.chatchat.chat.interaction.model.InteractionResponse;
@@ -30,12 +35,32 @@ public class IndependentNativeCoding implements IndependentCodingPort {
     private final NativeCodingTasks coding;
     private final CodingInvocationContext identity;
     private final ObjectProvider<AssetAnalysisInputs> attachments;
+    private final CodingReasoningPolicy reasoning;
 
     public IndependentNativeCoding(NativeCodingTasks coding, CodingInvocationContext identity,
-                                  ObjectProvider<AssetAnalysisInputs> attachments) {
+                                  ObjectProvider<AssetAnalysisInputs> attachments, CodingReasoningPolicy reasoning) {
         this.coding = coding;
         this.identity = identity;
         this.attachments = attachments;
+        this.reasoning = reasoning;
+    }
+
+    // Carry explicit preferences through the independent coding route. Never
+    // forward arbitrary tool input or switch a coding task to a report builder.
+    Map<String,Object> preferences(InteractionRequest request, String model, int files) {
+        var settings = new LinkedHashMap<String,Object>();
+        if (request.getAnalysisDeadline() != null)
+            settings.put(AnalysisExecutionDeadline.ATTRIBUTE, request.getAnalysisDeadline());
+        if (!coding.usesOpenCode(model)) return settings;
+        var input = request.getToolInput();
+        String effort = CodingReasoning.requested(input);
+        if (effort != null)
+            settings.put(CodingReasoning.CONTEXT_KEY, reasoning.freeze(effort, model, files, 0));
+        if (VisualReportMode.active(input) && !ReportPresentation.composable(input)) {
+            settings.put("reportMode", "visual");
+            settings.put("reportPresentation", ReportPresentation.read(input));
+        }
+        return settings;
     }
 
     @Override
@@ -59,10 +84,8 @@ public class IndependentNativeCoding implements IndependentCodingPort {
         var progress = InteractionExecution.modelProgress(request);
         progress.accept(Map.of("phase", "NATIVE_PREPARING"));
         return identity.as(scope, Set.of(READ, SUBMIT, STOP), () -> {
-            var task = request.getAnalysisDeadline() == null
-                ? coding.submit(scope, "conversation-coding-v1", ids, instruction, model, List.of("REPORT"), Map.of())
-                : coding.submit(scope, "conversation-coding-v1", ids, instruction, model, List.of("REPORT"), Map.of(),
-                    Map.of(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE, request.getAnalysisDeadline()));
+            var task = coding.submit(scope, "conversation-coding-v1", ids, instruction, model, List.of("REPORT"),
+                Map.of(), preferences(request, model, ids.size()));
             var codingTask = Map.of("runId", run, "taskId", task.taskId());
             progress.accept(Map.of("phase", "NATIVE_PREPARING", "codingRunId", run, "codingTaskId", task.taskId()));
             var lastPhase = new java.util.concurrent.atomic.AtomicReference<String>();

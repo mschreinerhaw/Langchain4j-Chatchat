@@ -103,6 +103,21 @@ function compactHistory(body) {
    ? message.content.map(part=>part?.type==='text'?{...part,text:excerpt(part.text,cap)}:part)
    : excerpt(message.content,cap);
   body.messages[i]={...message,content};
+  if (message.role==='assistant' && Array.isArray(message.tool_calls)) {
+   body.messages[i].tool_calls=message.tool_calls.map(call=>{
+    const args=call?.function?.arguments;
+    if (typeof args!=='string' || args.length<=1024) return call;
+    // A checkpoint replays tool history, never executes it. Keep valid JSON
+    // and file identity without copying entire reports/scripts into the model.
+    let path;
+    try { path=JSON.parse(args)?.path; } catch { return call; }
+    const reduced=JSON.stringify({...(typeof path==='string' && path.length<=384?{path}:{}),
+     _checkpoint:'arguments omitted',originalChars:args.length});
+    if (reduced.length>=args.length) return call;
+    removed+=args.length-reduced.length;
+    return {...call,function:{...call.function,arguments:reduced}};
+   });
+  }
  }
  return removed;
 }

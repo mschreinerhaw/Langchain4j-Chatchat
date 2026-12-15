@@ -2,6 +2,7 @@ import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
 import {resolveRuntimeModel,applyPublishedModelLimit,applyRuntimeReasoning} from './runtime-model.mjs';
+import {forwardCheckpoint} from './opencode-checkpoint.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
 import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,
@@ -671,12 +672,16 @@ async function broker(r,path){
     }
     res.writeHead(upstream.status,{'content-type':upstream.headers.get('content-type')??'application/json'});
     try{
-     for await(const chunk of upstream.body??[]){
-      const terminal=observation?.observe(chunk);
+     const write=async(chunk,terminal)=>{
       // Record completion only after Node writes the terminal frame to the downstream socket.
       const onWrite=terminal?failure=>{if(!failure)observation.forwarded(terminal);}:undefined;
       if(!res.write(chunk,onWrite))await once(res,'drain',{signal:upstreamSignal});
-     }
+     };
+     if(observation && reasoning?.executionStage==='COMPACTION' && req.url==='/model/v1/chat/completions'
+        && requestBody.stream===true && upstream.status===200
+        && /^text\/event-stream\b/i.test(upstream.headers.get('content-type')??'')){
+      await forwardCheckpoint({source:upstream.body??[],body:requestBody,observation,write,signal:upstreamSignal});
+     }else for await(const chunk of upstream.body??[])await write(chunk,observation?.observe(chunk));
      observation?.finish({httpStatus:upstream.status,providerRequestId:upstream.headers.get('x-request-id')??upstream.headers.get('request-id')});res.end();
     }catch(e){observation?.finish({httpStatus:upstream.status,errorType:e.name??'UpstreamError',errorCode:modelFailure(e)});throw e;}
     }catch(e){

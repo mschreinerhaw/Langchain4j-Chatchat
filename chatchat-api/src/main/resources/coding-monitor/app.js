@@ -821,7 +821,8 @@ function renderModels(value,taskReasoning){
   if(row.providerRequestId)model.append(text('small','上游请求 ID '+row.providerRequestId));
   if(row.modelAttemptId)model.append(text('small',row.modelAttemptId));
   if(row.executionStage==='COMPACTION'){
-   model.append(text('strong',row.finishReason==='length'?'上下文压缩 · 摘要达到输出上限':'上下文压缩',row.finishReason==='length'?'error':''));
+   const excerpt=row.checkpointFallback==='TRANSCRIPT_EXCERPT';
+   model.append(text('strong',excerpt?'上下文压缩 · 摘要达到上限，已改用对话摘录':row.finishReason==='length'?'上下文压缩 · 摘要达到输出上限':'上下文压缩',!excerpt&&row.finishReason==='length'?'error':''));
    model.append(text('small','输出上限 '+number(row.requestedOutputTokens)+' · 实际输出 '+number(usage.outputTokens)
     +' · 推理 Token '+number(usage.reasoningTokens)+' · 正文 Token '+number(row.nonReasoningOutputTokens)));
    model.append(text('small','压缩输入省略字符 '+number(row.checkpointOmittedChars)+' · 结束原因 '+(row.finishReason||'未记录')));

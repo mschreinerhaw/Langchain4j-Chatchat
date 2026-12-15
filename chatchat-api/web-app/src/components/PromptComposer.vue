@@ -180,7 +180,10 @@
         :title="primaryButtonLabel"
         :disabled="primaryButtonDisabled"
       >
-        <XCircle v-if="loading && stopAvailable" :size="18" stroke-width="2.3" />
+        <span v-if="loading" class="composer-run-indicator" aria-hidden="true">
+          <LoaderCircle class="composer-idea-spinner" :size="24" stroke-width="2" />
+          <Square v-if="stopAvailable" :size="10" fill="currentColor" />
+        </span>
         <Send v-else :size="18" stroke-width="2" />
       </button>
     </form>

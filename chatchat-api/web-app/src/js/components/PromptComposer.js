@@ -1,7 +1,7 @@
 import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
 import ChatAttachmentCards from '../../components/ChatAttachmentCards.vue';
 import {openCodeActivity} from '../utils/runtimeObservationPresentation';
-import { Bot, ChartColumn, FileText, Send, XCircle, Lightbulb, LoaderCircle, ChevronDown, X, Paperclip } from "@lucide/vue";
+import { Bot, ChartColumn, FileText, Send, Square, Lightbulb, LoaderCircle, ChevronDown, X, Paperclip } from "@lucide/vue";
 import { exceedsChatTextLimit, pastedFiles } from "../utils/chatUserAssets";
 import { defaultReportPresentation, reportPresentation } from '../utils/reportLayout';
 import { readWorkspaceDraft, saveWorkspaceDraft } from '../utils/workspaceDrafts';
@@ -34,7 +34,7 @@ export default {
     Bot, ChartColumn, CodingReasoningSelect, ToolbarOptionPicker,
     FileText,
     Send,
-    XCircle,
+    Square,
     Lightbulb, LoaderCircle, ChevronDown, X, Paperclip,
   },
   props: {
@@ -92,6 +92,7 @@ export default {
       type: Boolean,
       default: true,
     },
+    busyLabel: { type: String, default: "正在处理" },
     stopAvailable: {
       type: Boolean,
       default: false,
@@ -179,15 +180,15 @@ export default {
       return exceedsChatTextLimit(this.draft);
     },
     primaryButtonDisabled() {
+      if (this.loading) return !this.stopAvailable;
       if(this.agentRequired&&!this.agentSelectionValid)return true;
       if(this.inputDisabled)return true;
-      return this.loading
-        ? !this.stopAvailable
-        : (!this.draft.trim() && !this.attachments.length) ||
-            this.attachments.some((file) => file.state === "uploading");
+      return (!this.draft.trim() && !this.attachments.length) ||
+        this.attachments.some((file) => file.state === "uploading");
     },
     primaryButtonLabel() {
-      return this.loading && this.stopAvailable ? "停止当前任务" : "发送问题";
+      if (!this.loading) return "发送问题";
+      return this.stopAvailable ? "停止当前任务" : this.busyLabel;
     },
   },
   watch: {

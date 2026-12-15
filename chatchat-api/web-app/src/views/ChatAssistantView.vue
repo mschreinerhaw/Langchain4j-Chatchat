@@ -232,6 +232,7 @@
         :running-visual-report="activeRunContext?.reportMode === 'visual'"
         :attachments="loading ? [] : composerAttachments"
         :stop-available="canKillActiveRun"
+        :busy-label="composerBusyLabel"
         :show-suggestions="!businessMode && !hasConversation && activeSuggestions.length > 0"
         @pick="question = $event"
         @send="handleSend"

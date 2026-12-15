@@ -157,3 +157,9 @@
 
 .composer-idea-status{display:flex;align-items:center;gap:10px}.composer-idea-status strong{color:#365b9e}.composer-idea-spinner{flex-shrink:0;animation:composer-idea-spin 1s linear infinite}@keyframes composer-idea-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.composer-idea-spinner{animation:none}}
+
+.composer-run-indicator { display: grid; place-items: center; }
+.composer-run-indicator > svg { grid-area: 1 / 1; }
+.prompt-card .send-button.stopping { background: #cc3045; color: #fff; cursor: pointer; }
+.prompt-card .send-button.stopping:hover { background: #ac2034; }
+.prompt-card .send-button:disabled:has(.composer-run-indicator) { opacity: 1; cursor: wait; }

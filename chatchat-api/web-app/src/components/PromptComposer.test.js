@@ -378,3 +378,38 @@ it('defaults to low, remembers the choice, and emits only model-supported reason
  expect(visibleEffort()).toBe('不可用');
  expect(sent.at(-1)).not.toHaveProperty('codingReasoningEffort');
 });
+
+it("shows a spinner until a task can stop and never sends while busy", async () => {
+  const props = reactive({ loading: true, stopAvailable: false, modelValue: "question",
+    busyLabel: "正在准备任务" });
+  const onSend = vi.fn(), onStop = vi.fn();
+  host = document.createElement("div");
+  app = createApp({ render: () => h(PromptComposer, { ...props, onStop, onSend }) });
+  document.body.append(host);
+  app.mount(host);
+  try {
+    const button = host.querySelector(".send-button");
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe("正在准备任务");
+    expect(button.querySelector(".composer-idea-spinner")).not.toBeNull();
+    expect(button.querySelectorAll("svg")).toHaveLength(1);
+    props.stopAvailable = true;
+    await nextTick();
+    expect(button.disabled).toBe(false);
+    expect(button.classList.contains("stopping")).toBe(true);
+    expect(button.title).toBe("停止当前任务");
+    expect(button.querySelectorAll("svg")).toHaveLength(2);
+    button.click();
+    expect(onStop).toHaveBeenCalledOnce();
+    props.stopAvailable = false;
+    props.busyLabel = "正在停止任务";
+    await nextTick();
+    expect(button.title).toBe("正在停止任务");
+    expect(button.disabled).toBe(true);
+    expect(onSend).not.toHaveBeenCalled();
+    props.loading = false;
+    await nextTick();
+    expect(button.title).toBe("发送问题");
+    expect(button.querySelector(".composer-run-indicator")).toBeNull();
+  } finally { app.unmount(); host.remove(); }
+});

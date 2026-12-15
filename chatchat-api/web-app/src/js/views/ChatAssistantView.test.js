@@ -978,3 +978,45 @@ describe('Native illustrated-report response admission',()=>{
   expect(context.lastResponse.uiResponse?.visualReport).toBeUndefined();
  });
 });
+
+it("enables stop for attached tasks only while the backend task is active", () => {
+  const context = { activeRunContext: { status: "running", assetFileIds: ["workbook"] },
+    stoppingTaskIds: [], composerAttachments: [], conversationStatus: "running", loading: true };
+  const computed = ChatAssistantView.computed;
+  const available = () => {
+    context.activeTaskId = computed.activeTaskId.call(context);
+    context.stopPending = computed.stopPending.call(context);
+    return computed.canKillActiveRun.call(context);
+  };
+  expect(available()).toBe(false);
+  context.activeRunContext.taskId = "task";
+  expect(available()).toBe(true);
+  context.loading = false;
+  expect(computed.composerBusy.call(context)).toBe(true);
+  expect(available()).toBe(true);
+  context.stoppingTaskIds.push("task");
+  expect(available()).toBe(false);
+  context.stoppingTaskIds = [];
+  context.activeRunContext.status = "completed";
+  expect(available()).toBe(false);
+});
+
+it("waits for stop confirmation once without clearing another conversation", async () => {
+  let resolve;
+  apiRequest.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  const run = { historyId: "old", runId: "first", taskId: "task", question: "q", messages: [] };
+  const ctx = { activeRunContext: run, historyId: "old", loading: true, effectiveTenantId: () => "tenant",
+    markContextCancelled: vi.fn(), emitActiveConversationSnapshot: vi.fn(), saveHistory: vi.fn(),
+    removeRunContext: vi.fn(), cancelMcpConfirmation: vi.fn(), scrollMessages: vi.fn() };
+  const stop = ChatAssistantView.methods.killActiveRun;
+  const first = stop.call(ctx);
+  await stop.call(ctx);
+  expect(apiRequest).toHaveBeenCalledOnce();
+  ctx.activeRunContext = { historyId: "new", runId: "second" };
+  ctx.historyId = "new";
+  resolve({ status: "CANCELLED" });
+  await first;
+  expect(ctx.loading).toBe(true);
+  expect(ctx.cancelMcpConfirmation).not.toHaveBeenCalled();
+  expect(ctx.stoppingTaskIds).toEqual([]);
+});

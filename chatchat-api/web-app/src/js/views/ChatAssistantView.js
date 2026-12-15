@@ -1,3 +1,4 @@
+import { shallowReactive } from "vue";
 import {requestWithNativeActivity} from '../../services/nativeActivityApi';
 ﻿import ChatMessageList from "../../components/ChatMessageList.vue";
 import PromptComposer from "../../components/PromptComposer.vue";
@@ -1804,6 +1805,7 @@ export default {
       selectedAgentId: "",
       activeRunId: "",
       runningContexts: {},
+      stoppingTaskIds: [],
       restoredRunning: false,
       uploadDialogOpen: false,
       uploadingDocument: false,
@@ -1950,7 +1952,22 @@ export default {
       return this.heroQuickQuestions.length ? this.heroQuickQuestions : this.suggestions;
     },
     composerBusy() {
-      return this.loading || this.preparingComposer || this.composerAttachments.some(file=>file.state==='uploading') || isRunningStatus(this.conversationStatus);
+      return this.loading || this.preparingComposer || this.composerAttachments.some(file => file.state === 'uploading')
+        || isRunningStatus(this.conversationStatus) || isRunningStatus(this.activeRunContext?.status)
+        || this.stopPending;
+    },
+    activeTaskId() {
+      return this.activeRunContext?.taskId || this.pendingMcpTaskId || this.pendingMcpRequest?.taskId || "";
+    },
+    stopPending() {
+      return this.stoppingTaskIds.includes(this.activeTaskId);
+    },
+    composerBusyLabel() {
+      if (this.stopPending) return "正在停止任务";
+      if (this.resultPresentationActive) return "正在整理结果";
+      if (this.composerAttachments.some(file => file.state === "uploading")) return "正在上传附件";
+      if (this.preparingComposer) return "正在准备任务";
+      return this.activeTaskId ? "正在更新任务状态" : "正在连接任务";
     },
     activeRunContext() {
       return this.runningContexts[this.historyId] || null;
@@ -1963,8 +1980,8 @@ export default {
       return String(latestAssistantMessage?.status || "").toLowerCase() === "finalizing";
     },
     canKillActiveRun() {
-      return !this.activeRunContext?.assetFileIds?.length && !this.resultPresentationActive
-        && (this.loading || !!this.activeRunContext?.taskId || !!this.pendingMcpTaskId);
+      return !!this.activeTaskId && !this.stopPending && !this.resultPresentationActive
+        && (isRunningStatus(this.activeRunContext?.status) || !!this.pendingMcpTaskId || !!this.pendingMcpRequest?.taskId);
     },
     pendingMcpRemainingMs() {
       if (!this.pendingMcpExpiredAt) {
@@ -2191,7 +2208,7 @@ export default {
     },
     async handleSend(payload) {
       const raw = typeof payload === "string" ? payload : payload?.query || '';
-      if ((!raw.trim() && !this.composerAttachments.length) || this.loading || this.preparingComposer) {
+      if ((!raw.trim() && !this.composerAttachments.length) || this.composerBusy || this.loading || this.preparingComposer) {
         return;
       }
       let prepared;
@@ -2237,7 +2254,7 @@ export default {
           analysisSelection: analysisNode.selection
         });
       }
-      const runContext = this.createRunContext(query, analysisNode);
+      const runContext = shallowReactive(this.createRunContext(query, analysisNode));
       runContext.reportMode = payload?.reportMode === 'visual' ? 'visual' : 'off';
       runContext.assetFileIds=prepared.documentIds;
       runContext.submissionQuery=displayedQuery;
@@ -3947,7 +3964,7 @@ export default {
       // Studio history is a projection of its own durable Coding task. The Agent
       // task polling endpoint cannot resume it or create a second generation.
       if (assistantMessage.memoryContext?.taskOrigin === 'studio-coding') return;
-      const runContext = {
+      const runContext = shallowReactive({
         runId: uid(),
         historyId: conversation.id || this.historyId,
         question: question || conversation.question || this.lastUserQuestion(messages),
@@ -3972,7 +3989,7 @@ export default {
           debug: assistantMessage.debug || null
         },
         taskId: assistantMessage.taskId || restorableTaskId(messages)
-      };
+      });
       runContext.replayFromStart = true;
       this.runningContexts[runContext.historyId] = runContext;
       this.loading = true;
@@ -4291,7 +4308,7 @@ export default {
       const confirmingToken = this.pendingMcpConfirmation.token;
       this.clearConfirmationTimer();
 
-      const runContext = this.createRunContext(query);
+      const runContext = shallowReactive(this.createRunContext(query));
       runContext.messages = this.messages;
       this.runningContexts[runContext.historyId] = runContext;
       this.loading = true;
@@ -4362,20 +4379,17 @@ export default {
     async killActiveRun() {
       const runContext = this.activeRunContext;
       const taskId = runContext?.taskId || this.pendingMcpTaskId || this.pendingMcpRequest?.taskId || "";
-      if (!taskId) {
-        this.loading = false;
-        this.activeRunId = "";
-        this.conversationStatus = "cancelled";
-        this.cancelMcpConfirmation();
-        return;
-      }
+      if (!taskId || this.stoppingTaskIds?.includes(taskId)) return;
+      this.stoppingTaskIds = [...(this.stoppingTaskIds || []), taskId];
+      const targetContext = runContext || this.createRunContext(this.pendingMcpRequest?.query || "");
+      const stillVisible = () => this.historyId === targetContext.historyId
+        && (!this.activeRunContext || this.activeRunContext.runId === targetContext.runId);
       let terminalConfirmed = false;
       try {
         const tenantId = this.effectiveTenantId();
         const snapshot = await killRuntimeTask(taskId, tenantId);
         if (!isTerminalAgentTaskSnapshot(snapshot)) throw new Error("后端尚未确认任务停止。");
         terminalConfirmed = true;
-        const targetContext = runContext || this.createRunContext(this.pendingMcpRequest?.query || "");
         targetContext.taskEventStreamController?.abort();
         const status = terminalUiStatus({status: snapshot.status || snapshot.canonicalState});
         if (status === "cancelled") {
@@ -4391,7 +4405,7 @@ export default {
           }
           targetContext.status = status;
         }
-        if (this.isActiveRun(targetContext) || !runContext || targetContext.historyId === this.historyId) {
+        if (stillVisible()) {
           this.messages = targetContext.messages;
           this.conversationStatus = status;
           this.errorMessage = "";
@@ -4399,10 +4413,11 @@ export default {
         this.emitActiveConversationSnapshot(targetContext.question || "", status, targetContext);
         await this.saveHistory(targetContext.question || "", status, targetContext);
       } catch (error) {
-        this.errorMessage = error.message || "停止任务失败";
+        if (stillVisible()) this.errorMessage = "暂未确认任务停止，请稍后重试。";
       } finally {
-        if (terminalConfirmed) {
-          if (runContext) this.removeRunContext(runContext);
+        this.stoppingTaskIds = this.stoppingTaskIds.filter(id => id !== taskId);
+        if (terminalConfirmed && runContext) this.removeRunContext(runContext);
+        if (terminalConfirmed && stillVisible()) {
           this.cancelMcpConfirmation();
           this.loading = false;
           this.activeRunId = "";

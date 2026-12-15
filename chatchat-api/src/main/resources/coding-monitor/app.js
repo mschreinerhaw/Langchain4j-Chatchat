@@ -2,7 +2,7 @@
 const candidate=new URLSearchParams(location.search).get('diagnostics')==='true';
 const $=id=>document.getElementById(id),root=candidate?'/api/v1/coding-node-diagnostics':'/api/v1/coding-monitor',storage='runtime-coding-monitor-session';
 const accountLabel=document.querySelector('.top .muted');
-if($('account').parentElement!==accountLabel)accountLabel.append(document.createTextNode(' \u00b7 '),$('account'));
+if(accountLabel&&$('account').parentElement!==accountLabel)accountLabel.append(document.createTextNode(' \u00b7 '),$('account'));
 // Keep older cached page shells compatible during a container upgrade.
 for(const [content,id,title] of [['timeline','timeline-panel','执行时间线'],['files','artifacts-panel','交付产物']]){
  const section=$(content).closest('.panel');if(section.tagName==='DETAILS')continue;
@@ -40,7 +40,12 @@ const duration=ms=>typeof ms==='number'&&Number.isFinite(ms)?ms>=60000?`${Math.f
 const latency=ms=>typeof ms==='number'&&ms>=0&&ms<1000?number(Math.round(ms))+' 毫秒':duration(ms);
 const elapsed=row=>{const start=Date.parse(row.startedAt||row.createdAt),end=row.endedAt?Date.parse(row.endedAt):Date.now();return Number.isFinite(start)&&Number.isFinite(end)?duration(Math.max(0,end-start)):'—';};
 const notice=message=>{$('notice').textContent=message||'';};
-function signOut(message){workbench?.reset();checkedTasks.clear();stopResults.clear();confirmedStops.clear();historicalEngines.clear();stopBatch=null;visibleRows=[];token='';tenantId='';sessionStorage.removeItem(storage);selected=null;closePlatformTask();$('platform-task-rows').replaceChildren();stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
+function signOut(message){
+ pageGroup='all';platformPage=1;
+ $('page-stats').replaceChildren();$('result-count').textContent='';
+ $('platform-task-filter').elements.keyword.value='';
+ $('platform-task-page').textContent='';$('rows').replaceChildren();
+ workbench?.reset();checkedTasks.clear();stopResults.clear();confirmedStops.clear();historicalEngines.clear();stopBatch=null;visibleRows=[];token='';tenantId='';sessionStorage.removeItem(storage);selected=null;closePlatformTask();$('platform-task-rows').replaceChildren();stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
 async function request(path,{body,raw=false}={}){
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
  if(response.status===401){signOut('登录状态已失效，请重新认证。');throw Error('请重新登录');}
@@ -194,6 +199,8 @@ async function loadList(){
  $('coding-task-list').hidden=platformMode;
  $('view-platform-tasks').setAttribute('aria-pressed',String(platformMode));
  $('view-coding-tasks').setAttribute('aria-pressed',String(!platformMode));
+ $('view-summary').textContent=platformMode?'跟踪平台任务的执行进度与交付结果':'查看执行节点、模型用量与工具调用情况';
+ $('updated').textContent='正在更新…';
  if(platformMode)return loadPlatformList();
  void loadNodes();const generation=++listGeneration,accountToken=token,filter=$('filters'),params=new URLSearchParams({page:String(page),size:'20',name:filter.elements.namedItem('name').value,status:filter.status.value});
  if(filter.from.value)params.set('from',String(new Date(filter.from.value).getTime()));if(filter.to.value)params.set('to',String(new Date(filter.to.value).getTime()));
@@ -206,7 +213,11 @@ async function loadList(){
   void loadOverview(generation,accountToken);
   void loadInteractionRouting(generation,accountToken).catch(()=>{});
  }
- const result=await request(root+'/tasks?'+params);if(selected||generation!==listGeneration||accountToken!==token)return;
+ const result=await request(root+'/tasks?'+params).catch(error=>{
+  if(generation===listGeneration&&accountToken===token)$('updated').textContent='更新失败';
+  throw error;
+ });if(selected||generation!==listGeneration||accountToken!==token)return;
+ markUpdated();
  total=result.total;visibleStatus=params.get('status');visibleRows=result.items;
  renderListRows();
  notice(result.projectionLagging?'监控查询投影正在补读；执行仍由原任务日志控制。':'');
@@ -216,7 +227,7 @@ const platformStates={SUBMITTED:'排队中',AUTHORIZING:'权限检查',PLANNING:
  SUCCEEDED:'已完成',PARTIAL:'部分完成',FAILED:'失败',CANCELLED:'已取消',REJECTED:'已拒绝'};
 const platformTerminal=new Set(['SUCCEEDED','PARTIAL','FAILED','CANCELLED','REJECTED']);
 const platformModes={CHAT:'普通问答',FILE_ANALYSIS:'附件分析',MCP_ANALYSIS:'业务数据分析',CODING:'独立代码任务'};
-const routingReasons={DIRECT_MODEL:'直接回答',ANSWERED_WITHOUT_TOOLS:'文本即可回答',EXPLICIT_TOOL:'已选择工具',ACCEPTED_PLAN:'已确认计划'};
+const routingReasons={AGENT_MCP_BINDING_REQUIRES_INTERPRETATION:'需要解析助手绑定的业务工具',DIRECT_MODEL:'直接回答',ANSWERED_WITHOUT_TOOLS:'文本即可回答',EXPLICIT_TOOL:'已选择工具',ACCEPTED_PLAN:'已确认计划'};
 const platformStatus=task=>platformStates[task.canonicalState]||task.status||'未记录';
 const platformApi='/api/v1/agent/tasks';
 const platformEventPage=100;
@@ -226,20 +237,80 @@ function platformTaskLink(task){
  link.onclick=()=>openPlatformTask(task).catch(error=>notice(error.message));
  return link;
 }
+function markUpdated(){
+ $('updated').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+}
+const pageGroups=[
+ ['all','本页任务','M4 5h16v14H4z M4 10h16M10 10v9'],
+ ['active','进行中','M2 12h5l3-8 4 16 3-8h5'],
+ ['success','已完成','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6'],
+ ['attention','需关注','M12 3 2 21h20L12 3zM12 9v5m0 3v.2'],
+ ['cancelled','已取消','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12']
+];
+function taskGroup(task){
+ switch(task.canonicalState){
+  case 'SUCCEEDED':return 'success';
+  case 'CANCELLED':return 'cancelled';
+  case 'FAILED':case 'PARTIAL':case 'REJECTED':case 'WAITING_APPROVAL':return 'attention';
+  default:return platformStates[task.canonicalState]?'active':'other';
+ }
+}
+function statusChip(task){
+ return text('span',platformStatus(task),'badge state-'+taskGroup(task)+(task.canonicalState==='FAILED'?' failed':''));
+}
+function taskIdControl(id){
+ const button=text('button',id,'copy-id');
+ button.type='button';button.title='复制任务 ID · '+id;
+ button.onclick=async()=>{
+  try{await navigator.clipboard.writeText(id);button.textContent='已复制';setTimeout(()=>{button.textContent=id;},1400);}
+  catch{window.getSelection()?.selectAllChildren(button);notice('已选中任务 ID，请手动复制。');}
+ };
+ return button;
+}
+let pageGroup='all';
+function renderPlatformRows(result){
+ const items=result.items;
+ $('page-stats').replaceChildren(...pageGroups.map(([key,label,path])=>{
+  const button=text('button','','stat '+key);
+  button.type='button';
+  button.setAttribute('aria-pressed',String(pageGroup===key));
+  if(key==='attention')button.title='等待确认、部分完成、失败或已拒绝';
+  const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
+  const shape=document.createElementNS(icon.namespaceURI,'path');shape.setAttribute('d',path);icon.append(shape);
+  const count=key==='all'?items.length:items.filter(task=>taskGroup(task)===key).length;
+  button.append(icon,text('span',label),text('strong',String(count)));
+  button.onclick=()=>{pageGroup=pageGroup===key?'all':key;renderPlatformRows(result);$('page-stats').querySelector('.'+key).focus({preventScroll:true});};
+  return button;
+ }));
+ const rows=items.filter(task=>pageGroup==='all'||pageGroup===taskGroup(task));
+ $('result-count').textContent=pageGroup==='all'?'共 '+number(result.total)+' 条':'本页 · '+rows.length+' 条';
+ $('platform-task-rows').replaceChildren(...rows.map(task=>{
+  const title=document.createElement('td'),state=document.createElement('td'),action=document.createElement('td');
+  const link=platformTaskLink(task);
+  const detail=text('button','详情','open-task');detail.type='button';detail.onclick=link.onclick;
+  action.append(detail);state.append(statusChip(task));title.append(link,taskIdControl(task.taskId));
+  const tr=document.createElement('tr');
+  const user=text('td',task.userId,'user-id');user.title=user.textContent;
+  tr.append(title,state,user,text('td',date(task.createTime)),
+   text('td',elapsed({createdAt:task.createTime,endedAt:task.finishedAt})),action);
+  return tr;
+ }));
+ $('platform-task-empty').hidden=rows.length>0;
+ $('platform-task-empty').textContent=items.length?'本页没有符合此状态的任务，请选择其他状态。':'没有匹配的任务，请调整搜索条件。';
+}
 async function loadPlatformList(){
  const generation=++listGeneration,account=token;
  const params=new URLSearchParams({tenantId,page:String(platformPage),pageSize:'20',
   keyword:$('platform-task-filter').elements.keyword.value.trim()});
- const result=await request(platformApi+'/page?'+params);
+ let result;
+ try{result=await request(platformApi+'/page?'+params);}
+ catch(error){
+  if(generation!==listGeneration||account!==token)return;
+  $('updated').textContent='更新失败';throw error;
+ }
  if(account!==token||generation!==listGeneration||platformSelection||selected)return;
- $('platform-task-rows').replaceChildren(...result.items.map(task=>{
-  const title=document.createElement('td');title.append(platformTaskLink(task),text('small',task.taskId));
-  const tr=document.createElement('tr');
-  tr.append(title,text('td',task.userId),text('td',date(task.createTime)),text('td',platformStatus(task)),
-   text('td',elapsed({createdAt:task.createTime,endedAt:task.finishedAt})));
-  return tr;
- }));
- $('platform-task-empty').hidden=result.items.length>0;
+ markUpdated();renderPlatformRows(result);
  $('platform-task-page').textContent=`第 ${result.page} 页 · 共 ${result.total} 个任务`;
  $('platform-task-previous').disabled=result.page<=1;
  $('platform-task-next').disabled=result.page>=result.totalPages;
@@ -251,11 +322,13 @@ function changeTaskView(platform){
 }
 $('view-platform-tasks').onclick=()=>changeTaskView(true);
 $('view-coding-tasks').onclick=()=>changeTaskView(false);
+$('platform-task-filter').onreset=()=>{pageGroup='all';platformPage=1;queueMicrotask(()=>changeTaskView(true));};
 $('platform-task-filter').onsubmit=event=>{
+ pageGroup='all';
  event.preventDefault();platformPage=1;changeTaskView(true);
 };
-$('platform-task-previous').onclick=()=>{platformPage=Math.max(1,platformPage-1);changeTaskView(true);};
-$('platform-task-next').onclick=()=>{platformPage++;changeTaskView(true);};
+$('platform-task-previous').onclick=()=>{pageGroup='all';platformPage=Math.max(1,platformPage-1);changeTaskView(true);};
+$('platform-task-next').onclick=()=>{pageGroup='all';platformPage++;changeTaskView(true);};
 $('platform-task-back').onclick=()=>showList().catch(error=>notice(error.message));
 $('platform-task-more').onclick=()=>refreshPlatformTask(platformSelection).catch(error=>notice(error.message));
 function closePlatformTask(){
@@ -336,11 +409,21 @@ function renderPlatformTask(task,view){
   ['首 Token 耗时',latency(receipt?.firstTokenMs)],['MCP 调用次数',number(routing?.mcpCalls)],
   ['路由耗时',latency(route?.routingMs)],['路由模型请求',number(route?.routingModelRequests)]
  ];
- overview.replaceChildren(text('h1',taskTitle(task.question)),facts(values));
- if(task.errorMessage)overview.append(text('p',task.errorMessage,'platform-task-result'));
- if(task.answerSummary)overview.append(text('p',task.answerSummary,'platform-task-result'));
+ const heading=text('div','','task-heading');
+ heading.append(statusChip(task),text('h1',taskTitle(task.question)));
+ const ids=text('div','','id-line');ids.append(text('span','任务 ID'),taskIdControl(task.taskId));
+ overview.replaceChildren(heading,ids);
+ const group=(label,fields)=>{
+  const recorded=fields.filter(([,value])=>value!=null&&!['','—','未记录','未提供'].includes(value));
+  if(recorded.length)overview.append(text('h2',label),facts(recorded));
+ };
+ group('任务信息',values.slice(2,7));
+ group('执行与模型用量',values.slice(7));
+ if(task.errorMessage)overview.append(text('h2','异常信息'),text('p',task.errorMessage,'platform-task-result problem'));
+ if(task.answerSummary)overview.append(text('h2','结果摘要'),text('p',task.answerSummary,'platform-task-result'));
+ if(view.codingTasks?.size)overview.append(text('h2','关联执行任务'));
  for(const coding of view.codingTasks?.values()||[]){
-  const link=text('button','查看 Coding 执行详情','link');
+  const link=text('button','执行详情 · '+coding.taskId.slice(-10),'link');
   link.title=coding.taskId;
   link.onclick=()=>openTask(coding.runId,coding.taskId).catch(error=>notice(error.message));
   overview.append(link);
@@ -389,7 +472,7 @@ function renderListRows(){
  for(const row of rows)observeStop(row,row.status);
  renderStopBatch();
  const unreadEngines=[];
- for(const row of rows){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',taskTitle(row.name),'link');link.title=link.textContent;link.onclick=()=>openTask(row.runId,row.taskId).catch(error=>notice(error.message));title.append(link,text('small',row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
+ for(const row of rows){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',taskTitle(row.name),'link');link.title=link.textContent;link.onclick=()=>openTask(row.runId,row.taskId).catch(error=>notice(error.message));title.append(link,taskIdControl(row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
   if(!candidate){
    const observed=row.observed||{};
    if(observed.models?.length)title.append(text('small',observed.models.join('、'),'row-metrics'));
@@ -402,9 +485,15 @@ function renderListRows(){
   tr.append(submitter,engine);
   const times=document.createElement('td');times.append(text('span',date(row.createdAt)),text('small','开始 '+date(row.startedAt)));tr.append(times);
   const state=document.createElement('td');state.append(badge(row.modelRecoveryState||row.status,stopPending(row),reconciliationPending(row),row.lastError));
-  if(!row.failureSummary)state.append(text('small',taskAction(row)));
-  const failure=text('td',row.failureSummary||row.lastError||'—');if(row.lastError)failure.title=row.lastError;
-  tr.append(state,failure,text('td',number(row.modelRequests)),text('td',row.tokens==null&&row.confirmedTokenLowerBound>0?'Confirmed '+number(row.confirmedTokenLowerBound):number(row.tokens)),text('td',elapsed(row)));const controls=document.createElement('td');if(canStop(row)){const button=text('button',stopPending(row)?'\u91cd\u8bd5\u505c\u6b62':'\u505c\u6b62','danger stop-task');button.disabled=stopBusy;button.onclick=()=>stopTasks([row]);controls.append(button);}if(stopResults.has(taskKey(row)))controls.append(text('small',stopResults.get(taskKey(row))));tr.append(controls);$('rows').append(tr);}updateSelection();
+  if(!row.failureSummary&&taskAction(row)){
+   const action=text('small',taskAction(row),'action-preview');action.title=action.textContent;state.append(action);
+  }
+  const failure=document.createElement('td');
+  if(row.failureSummary||row.lastError){
+   const note=text('span',row.failureSummary||row.lastError,'action-preview');
+   note.title=row.lastError||note.textContent;failure.append(note);
+  }else failure.append(text('span','—','muted'));
+  tr.append(state,failure,text('td',number(row.modelRequests)),text('td',row.tokens==null&&row.confirmedTokenLowerBound>0?'≥ '+number(row.confirmedTokenLowerBound):number(row.tokens)),text('td',elapsed(row)));const controls=document.createElement('td');if(canStop(row)){const button=text('button',stopPending(row)?'\u91cd\u8bd5\u505c\u6b62':'\u505c\u6b62','danger stop-task');button.disabled=stopBusy;button.onclick=()=>stopTasks([row]);controls.append(button);}if(stopResults.has(taskKey(row)))controls.append(text('small',stopResults.get(taskKey(row))));tr.append(controls);$('rows').append(tr);}updateSelection();
  $('empty').hidden=rows.length>0;$('page').textContent=`第 ${page+1} 页 · 共 ${total} 个任务`;$('previous').disabled=page===0;$('next').disabled=(page+1)*20>=total;
  if(unreadEngines.length)void readHistoricalEngines(unreadEngines);
 }
@@ -449,6 +538,7 @@ async function openTask(runId,taskId){
  closePlatformTask();
  stopStream();const generation=++detailGeneration;selected={runId,taskId};events=new Map();cursor=0;$('list').hidden=true;$('detail').hidden=false;notice('');
  workbench?.reset();
+ $('overview').replaceChildren(text('p','正在读取任务详情…','muted'));
  selectDetailTab('process');$('timeline-panel').open=false;$('artifacts-panel').open=false;
  await loadDetail();if(!selected||generation!==detailGeneration)return;
  await loadEvents(Math.max(0,(selected.outcome.lastEventSequence||0)-64));if(!selected||generation!==detailGeneration)return;
@@ -488,8 +578,11 @@ async function loadDetail(){
  const out=result.outcome;
  const pausedBudget=result.executionPhase==='PAUSED_BUDGET';
  const status=result.modelWait?(result.modelWait.resumeRequestedAt?'RECOVERING_MODEL':pausedBudget?'PAUSED_BUDGET':'WAITING_MODEL'):out.status;
- $('overview').replaceChildren(text('h1',result.name),badge(status,stopPending(out),reconciliationPending(out),out.reasonCode));
- if(result.userTask&&result.userTask!==result.name)$('overview').append(text('p',result.userTask,'wb-user-task'));
+ const heading=text('div','','task-heading');
+ heading.append(badge(status,stopPending(out),reconciliationPending(out),out.reasonCode),text('h1',result.name));
+ $('overview').replaceChildren(heading);
+ const context=result.userTask?.startsWith(result.name)?result.userTask.slice(result.name.length).trim():result.userTask;
+ if(context)$('overview').append(text('p',context,'wb-user-task'));
  renderProgress();
  $('overview').append(facts([['执行引擎',engineName(result.engineType)],['创建时间',date(out.createdAt)],['启动时间',date(out.startedAt)],['已执行时间',elapsed(out)],['模型请求',number(out.usage?.consumed?.modelCalls)]]));
  if(out.status==='FAILED'&&out.summary)$('overview').append(text('p',out.summary,'error'));

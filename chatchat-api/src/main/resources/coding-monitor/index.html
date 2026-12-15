@@ -1,24 +1,29 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Runtime OS 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=platform-tasks-1"><script src="/monitor/workbench.js?v=workbench-2" defer></script><script src="/monitor/app.js?v=platform-tasks-1" defer></script></head>
-<body><header class="top"><div><strong>Coding 任务监控</strong><span class="muted">内部 · 任务管理 · <span id="account"></span></span></div><div><button id="logout" hidden>退出登录</button></div></header>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Runtime OS 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=monitor-20261215"><script src="/monitor/workbench.js?v=workbench-2" defer></script><script src="/monitor/app.js?v=monitor-20261215" defer></script></head>
+<body><header class="top"><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 17h6l4-10 5 18 3-8h6"/></svg><strong>Runtime OS</strong><span>任务监控</span></div>
+<div class="account-tools"><span id="account"></span><button id="logout" hidden>退出登录</button></div></header>
 <main><p id="notice" role="status" aria-live="polite"></p>
-<section id="login" class="login panel"><h1>登录内部账户</h1><p class="muted">使用 Runtime OS 账户查看授权范围内的任务。</p><form id="login-form"><label>用户名<input name="username" autocomplete="username" required></label><label>密码<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button></form></section>
-<section id="list" hidden><div class="heading"><div><h1>任务</h1><p class="muted">执行状态、当前动作和模型用量</p></div><div class="list-heading-actions"><button id="new-task" class="primary" type="button" hidden>新建任务</button> <button id="refresh">刷新</button></div></div>
+<section id="login" class="login panel"><h1>登录任务监控</h1><p class="muted">使用 Runtime OS 账户查看授权范围内的任务。</p><form id="login-form"><label>用户名<input name="username" autocomplete="username" required></label><label>密码<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button></form></section>
+<section id="list" hidden><div class="heading"><div><h1>任务监控</h1><p id="view-summary" class="muted">查看任务进度与执行结果</p></div><div class="list-heading-actions"><button id="new-task" class="primary" type="button" hidden>新建任务</button> <span id="updated" class="muted"></span><button id="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>刷新</button></div></div>
 <nav id="monitor-task-views" class="detail-tabs" aria-label="任务列表" hidden>
 <button id="view-platform-tasks" type="button" aria-pressed="true" aria-controls="platform-task-list">平台任务</button>
 <button id="view-coding-tasks" type="button" aria-pressed="false" aria-controls="coding-task-list">Coding 执行任务</button>
 </nav>
 <section id="platform-task-list" hidden>
-<form id="platform-task-filter" class="panel platform-task-filter">
-<label>任务名称或 ID<input name="keyword" type="search" maxlength="256"></label>
-<button type="submit">搜索</button>
-</form>
-<div class="panel table-wrap">
-<table class="platform-tasks-table"><thead><tr><th>任务 / Task ID</th><th>提交用户</th><th>创建时间</th><th>状态</th><th>耗时</th></tr></thead>
+<div id="page-stats" role="group" aria-label="按本页状态筛选"></div>
+<div class="panel platform-results">
+<div class="results-head"><div><strong>任务明细</strong> <span id="result-count"></span></div>
+<form id="platform-task-filter" class="platform-task-filter">
+<input name="keyword" type="search" aria-label="任务名称或 ID" placeholder="搜索任务名称或 ID" maxlength="256">
+<button type="submit" class="primary">搜索</button>
+<button type="reset">重置</button>
+</form></div>
+<div class="table-wrap">
+<table class="platform-tasks-table"><thead><tr><th>任务名称 / ID</th><th>状态</th><th>提交用户 ID</th><th>创建时间</th><th>耗时</th><th>操作</th></tr></thead>
 <tbody id="platform-task-rows"></tbody></table>
 <p id="platform-task-empty" hidden>当前筛选范围内没有平台任务。</p>
 </div>
-<nav class="pager"><button id="platform-task-previous" type="button">上一页</button><span id="platform-task-page"></span><button id="platform-task-next" type="button">下一页</button></nav>
+<nav class="pager"><button id="platform-task-previous" type="button">上一页</button><span id="platform-task-page"></span><button id="platform-task-next" type="button">下一页</button></nav></div>
 </section>
 <div id="coding-task-list">
 <section id="task-metrics" class="panel" aria-label="关键运行指标">
@@ -34,7 +39,7 @@
 <th scope="col">类型 / 路由原因</th><th scope="col">路由耗时 / 模型请求</th>
 </tr></thead><tbody id="interaction-routing-rows"></tbody></table></div>
 </details>
-<details id="nodes-panel" class="panel fold" hidden><summary>Nodes</summary><div id="nodes"></div></details>
+<details id="nodes-panel" class="panel fold" hidden><summary>执行节点</summary><div id="nodes"></div></details>
 <form id="filters" class="filters panel"><label>任务名称<input name="name" placeholder="搜索任务名称"></label><label>状态<select name="status"><option value="">全部</option><option value="CREATED">已创建</option><option value="RUNNING">执行中</option><option value="COMPLETED">已完成</option><option value="PARTIAL">部分完成</option><option value="FAILED">失败</option><option value="CANCELLED">已取消</option><option value="BUDGET_EXCEEDED">超时 / 资源限制</option></select></label><label>创建时间从<input type="datetime-local" name="from"></label><label>到<input type="datetime-local" name="to"></label><button>筛选</button></form>
 <div id="stop-toolbar" class="heading stop-toolbar"><div><button id="stop-selected" class="danger" disabled>停止所选任务</button> <button id="stop-page" class="danger" disabled>停止本页任务</button> <span id="selection-count" class="muted">未选择任务</span> <button id="clear-metric" hidden></button></div><span id="stop-result" role="status" aria-live="polite"></span></div>
 <div class="panel table-wrap"><table class="task-list-table"><thead><tr><th><input id="select-all" type="checkbox" aria-label="选择本页可停止任务"></th><th>任务 / Task ID</th><th class="submitter">提交用户</th><th>执行引擎</th><th>创建 / 开始时间</th><th>状态 / 当前动作</th><th>最近错误</th><th>模型请求</th><th>Token</th><th>时长</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table><p id="empty" hidden>当前筛选范围内没有任务。</p></div><nav class="pager"><button id="previous">上一页</button><span id="page"></span><button id="next">下一页</button></nav></div></section>

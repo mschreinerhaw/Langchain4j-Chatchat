@@ -52,9 +52,19 @@ it('opens historical and failed platform tasks from the monitor and reads author
   try {
     window.eval(monitorFile('app.js'));
     await vi.waitFor(() => expect($('platform-task-rows').textContent).toContain('普通问答'));
+    const stat = name => $('page-stats').querySelector('.' + name);
+    expect(stat('all').querySelector('strong').textContent).toBe('1');
+    expect($('result-count').textContent).toContain('2');
+    expect(stat('success').querySelector('strong').textContent).toBe('1');
+    stat('attention').click();
+    expect($('platform-task-empty').hidden).toBe(false);
+    expect($('platform-task-rows').children).toHaveLength(0);
+    stat('all').click();
+    expect($('platform-task-rows').querySelector('.state-success').textContent).toBe('已完成');
     $('platform-task-rows').querySelector('button').click();
     await vi.waitFor(() => expect($('platform-task-overview').textContent).toContain('直接调用模型'));
     expect($('platform-task-overview').textContent).toContain('actual-model');
+    expect($('platform-task-overview').textContent).not.toContain('未记录');
     expect($('platform-task-overview').textContent).toContain('42');
     expect($('platform-task-overview').textContent).toContain('模型回答');
     expect($('platform-task-timeline').open).toBe(false);

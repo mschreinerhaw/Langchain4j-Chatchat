@@ -217,7 +217,11 @@ export async function openCodeWorker(config, session) {
       settings: { baseURL: 'http://127.0.0.1:18329/model/v1' },
       models: { [model]: { limit: { context: contextWindow, output: maxOutputTokens },
         ...(imageInput === true ? { attachment: true, modalities: { input: ['text', 'image'], output: ['text'] } } : {}) } } } },
-    plugins: [new URL('./opencode-compaction/', import.meta.url).href],
+    plugins: [
+      new URL('./opencode-compaction/', import.meta.url).href,
+      ...(config.toolPermissions.includes('editor') && !config.openCodeStudio && agent !== 'runtime-planning'
+        ? [new URL('./opencode-workspace/', import.meta.url).href] : []),
+    ],
     default_agent: agent,
     ...(config.openCodeOciShell===true?{shell:'/opt/runtime-os/coding-node/service/src/oci-shell-client.mjs'}:{}),
     permissions,

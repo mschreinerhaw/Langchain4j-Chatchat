@@ -61,6 +61,7 @@ const MESSAGE_FEEDBACK_PAYLOADS = {
   unresolved: { resolved: false }
 };
 const AGENT_TASK_POLL_TIMEOUT_MS = 5000;
+const AGENT_TASK_STREAM_IDLE_MS = 15_000;
 const AGENT_TASK_EVENT_LIMIT = 80;
 const AGENT_TASK_POLLING_STOPPED_CODE = "AGENT_TASK_POLLING_STOPPED";
 const RESTORE_RUNNING_WINDOW_MS = 10 * 60 * 1000;
@@ -1651,12 +1652,15 @@ function taskExecutionSnapshot(task = {}) {
 }
 
 function restorePublishedAnswer(message, event, snapshot) {
-  if (String(message.content || "").trim()) return;
+  const recoveredStatus = terminalUiStatus(event || {status: snapshot.status || snapshot.canonicalState});
+  const replaceStaleContent = recoveredStatus !== message.status;
+  if (!replaceStaleContent && String(message.content || "").trim() && message.uiResponse) return;
   const response = normalizeResponsePayload(parseJsonPayload(event?.payload));
-  const answer = [response.answer, message.uiResponse?.answer, snapshot.answerSummary]
+  const answer = [response.answer, snapshot.answerSummary, message.uiResponse?.answer]
     .find(value => typeof value === "string" && value.trim());
-  if (typeof answer === "string" && answer.trim()) message.content = answer;
-  message.uiResponse ??= response.uiResponse;
+  if (answer && (replaceStaleContent || !String(message.content || "").trim())) message.content = answer;
+  if (replaceStaleContent && response.uiResponse) message.uiResponse = response.uiResponse;
+  else message.uiResponse ??= response.uiResponse;
   if (response.sources.length) message.sources = response.sources;
   if (response.evidencePremises.length) message.evidencePremises = response.evidencePremises;
   if (response.visualizationSpec) message.visualizationSpec = response.visualizationSpec;
@@ -2472,12 +2476,12 @@ export default {
       await this.saveHistory(query, "running", runContext);
 
       const refreshSteps = () => this.refreshAgentTaskSteps(runContext.taskId, this.effectiveTenantId(), runContext, assistantMessage, query);
-      await refreshSteps();
-      let event;
+      let event = await refreshSteps();
       try {
-        event = await this.waitForAgentTaskEventStream(
+        event ??= await this.waitForAgentTaskEventStream(
           runContext.taskId, this.effectiveTenantId(), runContext, assistantMessage, query);
       } catch (streamError) {
+        if (isAgentTaskPollingStopped(streamError)) throw streamError;
         event = await this.waitForAgentTaskResult(
           runContext.taskId,
           this.effectiveTenantId(),
@@ -2636,23 +2640,39 @@ export default {
       return new Promise((resolve, reject) => {
         const candidates = [];
         let reconciliation = Promise.resolve();
+        let reconcileQueued = false;
+        let streamEnded = false;
+        let idleTimer;
         const finish = (callback, value) => {
           if (settled) return;
           settled = true;
+          clearTimeout(idleTimer);
           runContext.taskEventSequence = cursor;
-          runContext.taskEventStreamController = null;
+          if (runContext.taskEventStreamController === controller) runContext.taskEventStreamController = null;
           callback(value);
           controller.abort();
         };
-        const reconcile = (streamEnded = false) => {
+        const markActivity = () => {
+          if (settled) return;
+          clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => finish(reject, new Error("Agent task event stream stopped receiving data")),
+            AGENT_TASK_STREAM_IDLE_MS);
+        };
+        controller.signal.addEventListener("abort", () => finish(reject, agentTaskPollingStoppedError()), { once: true });
+        markActivity();
+        const reconcile = (ended = false) => {
+          streamEnded ||= ended;
+          if (settled || reconcileQueued) return;
+          reconcileQueued = true;
           reconciliation = reconciliation.then(async () => {
             if (settled) return;
+            reconcileQueued = false;
             const snapshot = await fetchAgentTaskSnapshot(taskId, tenantId);
             if (settled) return;
             applyTaskSnapshot(assistantMessage, snapshot, runContext);
             assistantMessage.statusReceivedAt = Date.now();
             const terminal = terminalEventForSnapshot(candidates, snapshot);
-            if (terminal && cursor >= Number(snapshot?.lastEventSequence || 0)) {
+            if (terminal && candidates.includes(terminal) && cursor >= Number(snapshot?.lastEventSequence || 0)) {
               Object.assign(assistantMessage, finalizeExecutionUi(assistantMessage, terminalUiStatus(terminal)));
               runContext.status = assistantMessage.status;
               if (this.isActiveRun(runContext)) {
@@ -2660,7 +2680,7 @@ export default {
                 this.conversationStatus = assistantMessage.status;
               }
               finish(resolve, terminal);
-            } else if (streamEnded) {
+            } else if (streamEnded || (terminal && !candidates.includes(terminal))) {
               finish(reject, new Error('Task stream closed; continuing snapshot and event polling'));
             } else {
               assistantMessage.executionTerminal = false;
@@ -2679,7 +2699,10 @@ export default {
           timeoutMs: 1_800_000
         }, {
           signal: controller.signal,
+          start: markActivity,
           event: (event) => {
+            if (settled) return;
+            markActivity();
             const eventSequence = Number(event?.sequence || 0);
             if (eventSequence > 0 && eventSequence <= cursor) {
               return;
@@ -2713,6 +2736,8 @@ export default {
             reconcile();
           },
           heartbeat: (heartbeat) => {
+            if (settled) return;
+            markActivity();
             // A heartbeat proves that the stream is alive, but its task status is
             // deliberately coarse. Keep it separate from the semantic timeline so
             // WAIT_MODEL cannot reactivate an older phase after Runtime has already
@@ -2725,7 +2750,7 @@ export default {
               cursor: heartbeat?.cursor || cursor
             };
             if (heartbeat?.snapshot) applyTaskSnapshot(assistantMessage, heartbeat.snapshot, runContext);
-            if (isTerminalAgentTaskSnapshot(heartbeat?.snapshot)) reconcile();
+            if (isTerminalAgentTaskSnapshot(heartbeat?.snapshot)) reconcile(true);
             if (this.isActiveRun(runContext)) {
               this.messages = [...runContext.messages];
             }
@@ -2735,7 +2760,7 @@ export default {
           },
           timeout: () => finish(reject, new Error("Agent task event stream timed out")),
           error: (payload) => finish(reject, new Error(payload?.message || "Agent task event stream failed"))
-        }).catch((error) => {
+        }).then(() => reconcile(true)).catch((error) => {
           if (!settled && !controller.signal.aborted) finish(reject, error);
         });
       });
@@ -3855,11 +3880,17 @@ export default {
           && item.memoryContext?.taskOrigin !== 'studio-coding')) {
           this.refreshAgentTaskSteps(message.taskId, this.effectiveTenantId(),
             { replayFromStart: true, historyReplayOnly: true, messages, status: message.status, question: restoredQuestion }, message, restoredQuestion)
-            .then(() => {
+            .then(terminalEvent => {
+              if (message !== lastAssistantMessage || this.historyId !== conversation.id || this.loading) return;
+              if (terminalEvent && isTerminalAgentTaskSnapshot(message.executionSnapshot)
+                  && this.conversationStatus !== message.status) {
+                this.conversationStatus = message.status;
+                this.emitActiveConversationSnapshot(restoredQuestion, message.status);
+                return this.saveHistory(restoredQuestion, message.status);
+              }
               // Persisted UI failures may predate a backend retry. Reattach to
               // the existing task after reconciliation; never submit a new task.
-              if (message === lastAssistantMessage && this.historyId === conversation.id
-                  && !this.loading && isActiveAgentTaskStatus(message.executionSnapshot?.canonicalState)) {
+              if (isActiveAgentTaskStatus(message.executionSnapshot?.canonicalState)) {
                 this.resumeRestoredConversationRun(conversation, messages, restoredQuestion);
               }
             });
@@ -3964,8 +3995,8 @@ export default {
           const terminalEvent = await this.refreshAgentTaskSteps(
             taskId, this.effectiveTenantId(), runContext, assistantMessage, query);
           const terminalStatus = terminalUiStatus({ type: "STATUS", status: snapshot.status || snapshot.canonicalState });
-          Object.assign(assistantMessage, finalizeExecutionUi(assistantMessage, terminalStatus));
           restorePublishedAnswer(assistantMessage, terminalEvent, snapshot);
+          Object.assign(assistantMessage, finalizeExecutionUi(assistantMessage, terminalStatus));
           runContext.status = terminalStatus;
           if (this.isActiveRun(runContext)) {
             this.loading = false;
@@ -3987,12 +4018,12 @@ export default {
       await this.saveHistory(query, "running", runContext);
       const refreshSteps = () => this.refreshAgentTaskSteps(taskId, this.effectiveTenantId(), runContext, assistantMessage, query);
       try {
-        await refreshSteps();
-        let event;
+        let event = await refreshSteps();
         try {
-          event = await this.waitForAgentTaskEventStream(
+          event ??= await this.waitForAgentTaskEventStream(
             taskId, this.effectiveTenantId(), runContext, assistantMessage, query);
         } catch (streamError) {
+          if (isAgentTaskPollingStopped(streamError)) throw streamError;
           event = await this.waitForAgentTaskResult(
             taskId,
             this.effectiveTenantId(),
@@ -4293,27 +4324,45 @@ export default {
         this.cancelMcpConfirmation();
         return;
       }
+      let terminalConfirmed = false;
       try {
-        await killRuntimeTask(taskId, this.effectiveTenantId());
+        const tenantId = this.effectiveTenantId();
+        const snapshot = await killRuntimeTask(taskId, tenantId);
+        if (!isTerminalAgentTaskSnapshot(snapshot)) throw new Error("后端尚未确认任务停止。");
+        terminalConfirmed = true;
         const targetContext = runContext || this.createRunContext(this.pendingMcpRequest?.query || "");
-        this.markContextCancelled(targetContext, "当前会话已停止。");
+        targetContext.taskEventStreamController?.abort();
+        const status = terminalUiStatus({status: snapshot.status || snapshot.canonicalState});
+        if (status === "cancelled") {
+          this.markContextCancelled(targetContext, "当前会话已停止。");
+        } else {
+          const message = [...targetContext.messages].reverse()
+            .find(item => item.role === "assistant" && item.taskId === taskId);
+          if (message) {
+            const replay = { ...targetContext, replayFromStart: true, historyReplayOnly: true };
+            const event = await this.refreshAgentTaskSteps(taskId, tenantId, replay, message, targetContext.question);
+            restorePublishedAnswer(message, event, snapshot);
+            Object.assign(message, finalizeExecutionUi(message, status));
+          }
+          targetContext.status = status;
+        }
         if (this.isActiveRun(targetContext) || !runContext || targetContext.historyId === this.historyId) {
           this.messages = targetContext.messages;
-          this.conversationStatus = "cancelled";
+          this.conversationStatus = status;
           this.errorMessage = "";
         }
-        this.emitActiveConversationSnapshot(targetContext.question || "", "cancelled", targetContext);
-        await this.saveHistory(targetContext.question || "", "cancelled", targetContext);
+        this.emitActiveConversationSnapshot(targetContext.question || "", status, targetContext);
+        await this.saveHistory(targetContext.question || "", status, targetContext);
       } catch (error) {
         this.errorMessage = error.message || "停止任务失败";
       } finally {
-        if (runContext) {
-          this.removeRunContext(runContext);
+        if (terminalConfirmed) {
+          if (runContext) this.removeRunContext(runContext);
+          this.cancelMcpConfirmation();
+          this.loading = false;
+          this.activeRunId = "";
+          this.scrollMessages();
         }
-        this.cancelMcpConfirmation();
-        this.loading = false;
-        this.activeRunId = "";
-        this.scrollMessages();
       }
     }
   }

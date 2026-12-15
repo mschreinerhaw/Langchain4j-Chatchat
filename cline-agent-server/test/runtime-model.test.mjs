@@ -14,7 +14,7 @@ test('OpenCode reduces only duplicate image labels and unavailable worktree disc
  const messages=[{role:'system',content},{role:'user',content}];
  const body={messages,tools};
  applyRuntimeReasoning(body,{},false,'OPENCODE',{});
- assert.equal(body.messages[0].content,content.replace('<name>'+id+'</name>',''));
+ assert.equal(body.messages[0].content,'<available_skills><skill id="'+id+'">Data</skill></available_skills>');
  assert.equal(messages[0].content,content);
  assert.equal(body.messages[1].content,content);
  assert.deepEqual(body.tools,[tools[0]]);
@@ -218,6 +218,26 @@ test('OpenCode publishes section sizes for native writes and anchored edits with
  assert.match(edit.description,/unique suffix/);
  assert.deepEqual(other,tools[2].function);
  assert.deepEqual({tools,messages:body.messages},original);
+});
+
+test('only identical large tool replies in the same turn are folded, retaining ids and real failures',()=>{
+ const text='abc'.repeat(200);
+ const pair=(id,name='read',args='{}',content=text)=>[
+  {role:'assistant',tool_calls:[{id,function:{name,arguments:args}}]},
+  {role:'tool',tool_call_id:id,content}];
+ const messages=[...pair('a'),...pair('b'),...pair('c','read','{"offset":2}'),
+  ...pair('d','read','{}',text+'!'),...pair('e','write','{}','output token limit (stop reason: length)')];
+ const body={messages,tools:[editorTool('write','content')],max_tokens:4096};
+ applyRuntimeReasoning(body,{},false,'OPENCODE',{});
+ assert.equal(body.messages[3].content,'[Same result as tool call a]');
+ assert.equal(body.messages[3].tool_call_id,'b');
+ assert.deepEqual(body.messages.slice(4),messages.slice(4));
+ assert.equal(messages[3].content,text);
+ assert.equal(body.tools[0].function.parameters.properties.content.maxLength,1536);
+ const next={messages:[...messages,{role:'user',content:'next'},...pair('f')],tools:[editorTool('write','content')],max_tokens:4096};
+ applyRuntimeReasoning(next,{},false,'OPENCODE',{});
+ assert.equal(next.messages.at(-1).content,text);
+ assert.equal(next.tools[0].function.parameters.properties.content.maxLength,3072);
 });
 
 test('Native editor hints preserve stricter contracts, permissions and protocol boundaries',()=>{

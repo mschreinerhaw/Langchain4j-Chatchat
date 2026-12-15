@@ -28,6 +28,7 @@ class ExcelAnalysisTest(unittest.TestCase):
                 source = FIXTURES / f"sample_sales.{extension}"
                 inventory = self.profile(source, "--list-sheets")
                 self.assertEqual(inventory["sheets"], ["sales"])
+                self.assertTrue(inventory["headerSamples"][0]["cells"])
                 profile = self.profile(source, "--sheet", "sales")
                 self.assertEqual(profile["status"], "SUCCESS")
                 self.assertEqual(profile["nonEmptyRows"], 4)
@@ -46,6 +47,9 @@ class ExcelAnalysisTest(unittest.TestCase):
             for row in [["Amount"], [5], [10]]:
                 book.active.append(row)
             book.save(source)
+            inventory = self.profile(source, "--list-sheets")
+            self.assertEqual(inventory["headerSamples"][0]["cells"], ["Amount"])
+            self.assertEqual(inventory["unsampledSheets"], ["15"])
             result = self.profile(source, "--all-sheets", "--max-rows", "1")
             self.assertEqual(result["status"], "PARTIAL_SUCCESS")
             self.assertEqual(result["skippedSheets"], ["15"])

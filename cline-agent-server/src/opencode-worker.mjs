@@ -179,6 +179,8 @@ export function openCodeWorkerPermissions(config, agent) {
   const deny = (action, resource = '*') => ({ action, resource, effect: 'deny' });
   const resources = (config.runtimeTools ?? []).filter(tool => allowsOpenCodeRuntimeTool(config,tool));
   const codeMode = agent === 'runtime-analysis' && config.openCodeQuestions === true && resources.length > 0;
+  const browser = config.openCodeOciShell===true && agent!=='runtime-planning' && !config.openCodeStudio
+    && ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
   const canExplore = agent !== 'runtime-planning' && !config.openCodeStudio &&
     config.toolPermissions.includes('read_files') && config.toolPermissions.includes('python_execute');
   const nativeReadTools = [['read_files','read'], ['search_codebase','glob'], ['search_codebase','grep'], ['skills','skill']]
@@ -191,6 +193,7 @@ export function openCodeWorkerPermissions(config, agent) {
     ...(codeMode ? [allow('execute'), deny('webfetch')] : []),
     ...(canExplore ? [allow('subagent', exploreAgent)] : []),
     ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
+    ...(browser ? [allow('runtime_browser_test')] : []),
     ...(config.toolPermissions.includes('editor') ? [allow('edit', config.openCodeStudio ? 'work/studio/*' : '*')] : []),
     deny('edit', 'input/*'), deny('edit', '.agents/*'), deny('edit', '.opencode/*'), deny('edit', 'opencode.json*'),
   ];
@@ -201,7 +204,7 @@ export function openCodeWorkerPermissions(config, agent) {
     description: 'Review the authorized task workspace and summarize relevant evidence.',
     permissions: [deny('*'), ...nativeReadTools],
   };
-  return { permissions, profiles, resources, codeMode };
+  return { permissions, profiles, resources, codeMode, browser };
 }
 
 export async function openCodeWorker(config, session) {
@@ -222,7 +225,7 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode } = openCodeWorkerPermissions(config, agent);
+  const { permissions, profiles, resources, codeMode, browser } = openCodeWorkerPermissions(config, agent);
   await writeFile(configFile, JSON.stringify({
     providers: { [modelProvider]: { name: 'Runtime model broker', env: ['RUNTIME_OPENCODE_LOCAL'],
       package: '@opencode/ai/providers/openai-compatible',
@@ -240,6 +243,10 @@ export async function openCodeWorker(config, session) {
     // Keep the profile used by persisted sessions available on continuation.
     agents: profiles,
     mcp: { servers: {
+      ...(browser ? {runtime_browser:{
+        type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url))],
+        cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},
+      }} : {}),
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {
         type: 'local', command: [process.execPath, python], cwd: '/workspace', codemode: false,
         protocol: 'legacy', timeout: { execution: 130000 },

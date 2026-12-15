@@ -1,0 +1,140 @@
+// This entry point runs ONLY in the networkless OCI child, with no task mounts.
+import {spawn} from 'node:child_process';
+import {setTimeout as wait} from 'node:timers/promises';
+
+const origin='https://preview.invalid';
+const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',json:'application/json',svg:'image/svg+xml'};
+const csp="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'";
+const short=value=>String(value).slice(0,240);
+async function inspect({path,files,steps=[]}) {
+ if(!Array.isArray(steps)||steps.length>20||typeof files?.[path]!=='string')throw Error('Invalid preview');
+ // Chromium's namespace sandbox is unavailable under the locked-down OCI policy.
+ // Use a private pipe, never expose a DevTools socket or load a file URL.
+ const chrome=spawn('/usr/bin/chromium',['--headless','--no-sandbox','--no-zygote','--single-process',
+  '--disable-software-rasterizer','--disable-crash-reporter','--disable-breakpad','--disable-gpu','--disable-background-networking',
+  '--disable-extensions','--disable-sync','--no-first-run','--no-default-browser-check','--renderer-process-limit=1',
+  '--user-data-dir=/tmp/preview','--remote-debugging-pipe','about:blank'],
+  {stdio:['ignore','ignore','ignore','pipe','pipe'],env:{HOME:'/tmp',PATH:'/usr/bin:/bin',LANG:'C.UTF-8'}});
+ const pending=new Map(), errors=[], logs=[], results=[];
+ let sequence=0,sessionId,buffer='',loaded;
+ const failure=message=>{if(errors.length<10)errors.push(short(message));};
+ function call(method,params={}){
+  const id=++sequence;
+  return new Promise((resolve,reject)=>{
+   pending.set(id,{resolve,reject});
+   chrome.stdio[3].write(JSON.stringify({sessionId,id,method,params})+'\0');
+  });
+ }
+ function event({method,params:p,id,result,error,sessionId:s}){
+  if(id){
+   const request=pending.get(id);
+   pending.delete(id);
+   if(error)request?.reject(Error(short(error.message)));else request?.resolve(result);
+   return;
+  }
+  if(!sessionId||s!==sessionId)return;
+  if(method==='Page.loadEventFired')loaded?.();
+  if(method==='Runtime.exceptionThrown'){
+   const e=p.exceptionDetails;
+   failure((e.exception?.description??e.text)+' @'+(e.lineNumber+1));
+  }
+  if(method==='Runtime.consoleAPICalled'){
+   const text=p.args.slice(0,5).map(a=>short(a.value??a.description??a.type)).join(' ');
+   if(p.type==='error'||p.type==='assert')failure(text);
+   else if(logs.length<5)logs.push(short(text));
+  }
+  if(method==='Page.javascriptDialogOpening'){
+   failure('Unexpected dialog: '+p.message);
+   void call('Page.handleJavaScriptDialog',{accept:false}).catch(()=>{});
+  }
+  if(method==='Fetch.requestPaused'){
+   const url=new URL(p.request.url);
+   let key;
+   try{key=decodeURIComponent(url.pathname.slice(1));}catch{}
+   const type=mime[key?.split('.').pop()];
+   const send=options=>call('Fetch.fulfillRequest',{requestId:p.requestId,...options}).catch(e=>failure(e.message));
+   if(url.origin===origin&&Object.hasOwn(files,key)&&typeof type==='string'&&typeof files[key]==='string'){
+    void send({responseCode:200,responseHeaders:[{name:'Content-Type',value:type+'; charset=utf-8'},
+     {name:'Content-Security-Policy',value:csp}],body:Buffer.from(files[key]).toString('base64')});
+   }else{
+    if(url.pathname!=='/favicon.ico')failure('Unavailable resource '+url.pathname);
+    void send({responseCode:404,body:''});
+   }
+  }
+ }
+ chrome.stdio[4].setEncoding('utf8');
+ chrome.stdio[4].on('data',chunk=>{
+  buffer+=chunk;
+  if(buffer.length>8*1024*1024){chrome.kill('SIGKILL');return;}
+  let end;
+  while((end=buffer.indexOf('\0'))>=0){
+   const packet=buffer.slice(0,end);buffer=buffer.slice(end+1);
+   event(JSON.parse(packet));
+  }
+ });
+ try{
+  const {targetId}=await call('Target.createTarget',{url:'about:blank'});
+  ({sessionId}=await call('Target.attachToTarget',{targetId,flatten:true}));
+  for(const domain of ['Page','Runtime','Fetch'])await call(domain+'.enable');
+  await call('Emulation.setDeviceMetricsOverride',{width:1200,height:800,deviceScaleFactor:1,mobile:false});
+  const ready=new Promise(resolve=>{loaded=resolve;});
+  await call('Page.navigate',{url:origin+'/'+path.split('/').map(encodeURIComponent).join('/')});
+  await ready;
+  await wait(180);
+  for(const step of steps){
+   const {action,selector,value=''}=step;
+   if(typeof selector!=='string'||selector.length>240||typeof value!=='string'||value.length>512)throw Error('Invalid step');
+   const expression='('+probe.toString()+')('+JSON.stringify({action,selector,value})+')';
+   const response=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true});
+   if(response.exceptionDetails){failure('Step '+(results.length+1)+': '+response.exceptionDetails.exception?.description);break;}
+   const actual=response.result?.value;
+   if(action==='click'&&Number.isFinite(actual?.x)&&Number.isFinite(actual?.y)){
+    for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',
+     {type,x:actual.x,y:actual.y,button:'left',clickCount:1});
+   }else if(typeof actual!=='string'){failure('Invalid interaction result');break;}
+   results.push({action,selector,actual:typeof actual==='string'?short(actual):'clicked'});
+   await wait(90);
+  }
+  const {data}=await call('Page.captureScreenshot',{format:'png'});
+  return {status:errors.length?'FAILED':'PASSED',results,errors,logs,data};
+ }finally{chrome.kill('SIGKILL');}
+}
+
+// Evaluated in the page. Arguments are JSON data, never a model-supplied expression.
+async function probe({action,selector,value}){
+ for(let i=0;i<20;i++){
+  const el=document.querySelector(selector);
+  if(el){
+   el.scrollIntoView({block:'center'});
+   const box=el.getBoundingClientRect();
+   const x=box.left+box.width/2,y=box.top+box.height/2;
+   if(action==='text'&&el.innerText?.includes(value)&&el.getClientRects().length)return el.innerText.slice(0,240);
+   if(action==='click'||action==='fill'){
+    if(el.matches(':disabled')||!el.contains(document.elementFromPoint(x,y)))throw Error('Blocked or disabled '+selector);
+    if(action==='click')return {x,y};
+    el.focus();
+    const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value')?.set;
+    if(!setter)throw Error('Not a form control');
+    setter.call(el,value);
+    for(const type of ['input','change'])el.dispatchEvent(new Event(type,{bubbles:true}));
+    return el.value;
+   }
+  }
+  await new Promise(resolve=>setTimeout(resolve,60));
+ }
+ throw Error('Missing element or expected text '+selector+' '+value);
+}
+
+const deadline=setTimeout(()=>process.exit(124),25000);
+try{
+ let input='';
+ process.stdin.setEncoding('utf8');
+ for await(const chunk of process.stdin){
+  input+=chunk;
+  if(input.length>3000000)throw Error('Preview too large');
+ }
+ const receipt=await inspect(JSON.parse(input));
+ await new Promise(resolve=>process.stdout.write(JSON.stringify(receipt),resolve));
+}catch(error){
+ process.stdout.write(JSON.stringify({status:'UNAVAILABLE',error:short(error.message)}));
+}finally{clearTimeout(deadline);}

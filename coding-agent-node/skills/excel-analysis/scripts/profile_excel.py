@@ -129,7 +129,20 @@ def profile_sheet(rows, header_row, max_rows):
 def workbook_profile(book, sheets, args, row_reader, formula_policy):
     result = {"sheets": sheets, "formulaPolicy": formula_policy}
     if args.list_sheets:
-        return dict(result, status="SUCCESS", mode="inventory")
+        # Sample the selected row directly; read-only XLSX may have no dimensions.
+        headers = []
+        for name in sheets[:16]:
+            rows = row_reader(book, name, args.header_row)
+            try:
+                row = next(rows, ())
+                headers.append({"sheet": name, "cells": [header_text(cell) for cell in row[:32]],
+                                "columnLimitReached": len(row) > 32})
+            finally:
+                rows.close()
+                if row_reader is xls_rows:
+                    book.unload_sheet(name)
+        return dict(result, status="SUCCESS", mode="inventory", headerRow=args.header_row,
+                    headerSamples=headers, unsampledSheets=sheets[16:])
     if args.all_sheets and sheets:
         profiles = []
         for name in sheets[:16]:

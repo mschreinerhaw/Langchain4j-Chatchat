@@ -7,7 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {test} from 'node:test';
 import {DockerEngine} from '../src/docker-engine.mjs';
 import {frames} from '../src/oci-shell-wire.mjs';
-import {OciShellExecutor,shellReservation,shellSpec} from '../src/oci-shell-executor.mjs';
+import {browserSpec,OciShellExecutor,shellReservation,shellSpec} from '../src/oci-shell-executor.mjs';
 
 const workerId='1137169e-c223-4e30-a6d3-da77136406df';
 const owner='a'.repeat(64);
@@ -36,6 +36,18 @@ test('OCI Shell mounts one task and no native service credentials',()=>{
 });
 
 const dockerProbe=process.env.RUNTIME_OCI_SHELL_TEST_ROOT;
+const browserGrant={engineType:'OPENCODE',openCodeOciShell:true,toolPermissions:['python_execute','read_files','editor']};
+test('browser accepts no caller mounts, command or environment and requires the full grant',()=>{
+ const base=shellSpec({image:policy.image,mountRoot:'/test',cwd:'/workspace',argv:['caller'],environment:{HOME:'/workspace'},
+  workerId,owner,workerContainer,executor:'test',uid:10001,resources:policy,limits:resources});
+ const spec=browserSpec(base,policy.image,browserGrant);
+ assert.deepEqual(spec.HostConfig.Mounts,[]);
+ assert.equal(spec.HostConfig.NetworkMode,'none');
+ assert.deepEqual(spec.Cmd,[]);
+ assert.deepEqual(spec.Env,[]);
+ assert.equal(spec.Entrypoint.some(x=>x.includes('/workspace')),false);
+ for(const key of Object.keys(browserGrant))assert.throws(()=>browserSpec(base,policy.image,{...browserGrant,[key]:undefined}));
+});
 test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel', {skip:!dockerProbe,timeout:65000},async()=>{
  const image=process.env.RUNTIME_OCI_SHELL_TEST_IMAGE;
  const root=await mkdtemp(join(dockerProbe,'oci-test-'));
@@ -60,7 +72,7 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
   socket.on('error',()=>{});
   try{await once(socket,'connect');}
   finally{await directory.close();}
-  socket.write(JSON.stringify({argv:['-c',command],cwd:'/workspace/work',
+  socket.write(JSON.stringify({argv:options.browser?['--runtime-browser-v1']:['-c',command],cwd:'/workspace/work',
    environment:options.env??{TERM:'xterm-fixture'}})+'\n');
   if(options.stdin!==undefined)socket.end(options.stdin);
   return socket;
@@ -69,7 +81,29 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
   parent=await docker.create(executor,{Image:image,User:'10001:10001',Entrypoint:['node'],
    Cmd:['-e','setInterval(()=>{},1000)'],HostConfig:{NetworkMode:'none',ReadonlyRootfs:true,CapDrop:['ALL']}});
   await docker.call('POST','/containers/'+parent+'/start');
-  await supervisor.activate({taskId:'test-task',sessionId:'test-session',expiresAt:Date.now()+45000},workerId,owner,parent);
+  await supervisor.activate({...browserGrant,taskId:'test-task',sessionId:'test-session',expiresAt:Date.now()+45000},workerId,owner,parent);
+  if(process.env.RUNTIME_BROWSER_TEST_IMAGE){
+   cfg.openCodeWorkerImage=process.env.RUNTIME_BROWSER_TEST_IMAGE;
+   cfg.resources={...resources,memoryBytes:1024**3,pidsLimit:160};
+   Object.assign(cfg.ociShell,{memoryBytes:512*1024**2,pidsLimit:64,nanoCpus:500000000});
+   for(const broken of [true,false]){
+    const files={'work/app.html':'<input id="x"><button id="add">Add</button><p id="total"></p><script src="a.js"></script>',
+     'work/a.js':'add.onclick=()=>{'+(broken?'console.error("bad state");throw Error("missing price")':'total.textContent=Number(x.value)+2')+'}'};
+    const steps=[{action:'fill',selector:'#x',value:'3'},{action:'click',selector:'#add'},{action:'text',selector:'#total',value:'5'}];
+    const socket=await connect('',{browser:true,stdin:JSON.stringify({path:'work/app.html',files,steps})});
+    const data=[];
+    for await(const {channel,bytes} of frames(socket)){
+     if(channel===1)data.push(bytes);
+     if(channel===3)assert.equal(bytes[0],0);
+    }
+    const receipt=JSON.parse(Buffer.concat(data));
+    assert.equal(receipt.status,broken?'FAILED':'PASSED',JSON.stringify(receipt.errors));
+    if(broken)assert.match(receipt.errors.join(' '),/bad state.*missing price/);
+    else assert.equal(receipt.results.at(-1).actual,'5');
+    assert.ok(receipt.data.startsWith('iVBORw0KGgo'));
+    assert.equal((await supervisor.ownedContainers(workerId)).length,0);
+   }
+  }
   const command='read -r line; printf "%s:%s:%s" "$PWD" "$line" "$TERM"; printf "stderr" >&2; '+
    'test -z "$RUNTIME_OPENCODE_LOCAL" && test ! -e /var/run/docker.sock && '+
    'test "$(cat /workspace/input/fixture.txt)" = authorized && '+

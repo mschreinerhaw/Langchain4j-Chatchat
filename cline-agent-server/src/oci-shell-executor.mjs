@@ -46,6 +46,17 @@ export function shellSpec({image,mountRoot,cwd,argv,environment,workerId,owner,w
     ...['work','output'].map(name=>workerBind(posix.join(mountRoot,'workspace',name),'/workspace/'+name))]}};
 }
 
+// Inherit the task allocation and owner labels, never shell arguments or task mounts.
+export function browserSpec(spec,image,contract){
+ if(!imageId.test(image)||contract.engineType!=='OPENCODE'||contract.openCodeOciShell!==true
+    ||!['editor','read_files','python_execute'].every(p=>contract.toolPermissions?.includes(p)))
+  throw invalid('Browser access unavailable');
+ return {...spec,Image:image,WorkingDir:'/tmp',Cmd:[],Env:[],
+  Entrypoint:['/usr/bin/env','-i','HOME=/tmp','PATH=/usr/local/bin:/usr/bin:/bin','LANG=C.UTF-8',
+   '/usr/bin/timeout','--kill-after=2s','30s','/usr/local/bin/node','/opt/runtime-os/coding-node/service/src/browser-preview.mjs'],
+  HostConfig:{...spec.HostConfig,Mounts:[]}};
+}
+
 async function command(request,workspace){
  if(!request||Object.keys(request).sort().join(',')!=='argv,cwd,environment'||!Array.isArray(request.argv)
     ||!request.argv.length||request.argv.length>128
@@ -76,16 +87,12 @@ export class OciShellExecutor {
   const server=createServer({allowHalfOpen:true},socket=>{
    socket.on('error',()=>{});
    if(task.socket||task.closed){socket.destroy();return;}
-   if(task.fallback){
-    void writeFrame(socket,3,Buffer.from([125])).then(()=>socket.end(),()=>socket.destroy());
-    return;
-   }
    task.socket=socket;
    task.running=this.execute(task,socket).catch(async error=>{
     const code=typeof error.code==='string'&&/^[A-Z0-9_]+$/.test(error.code)?error.code:undefined;
     this.audit('oci-shell.execution-unavailable',{workerId,sessionId:contract.sessionId,taskId:contract.taskId,
      status:error.status??error.dockerStatus??null,...(code?{code}:{})});
-    if(!task.closed)await this.fallback(task,{reason:'SHELL_TRANSPORT_UNAVAILABLE'});
+    if(!task.closed&&!socket.browser)await this.fallback(task,{reason:'SHELL_TRANSPORT_UNAVAILABLE'});
     socket.destroy();
    }).finally(()=>{
     task.socket=undefined;task.running=undefined;
@@ -135,6 +142,12 @@ export class OciShellExecutor {
   let attached;
   try{
    const request=await readShellRequest(stdin);
+   const browser=connection.browser=request.request?.argv?.length===1&&request.request.argv[0]==='--runtime-browser-v1';
+   if(task.fallback&&!browser){
+    await writeFrame(connection,3,Buffer.from([125]));
+    connection.end();
+    return;
+   }
    const workspace=join(this.cfg.workersRoot,task.workerId,'workspace');
    const rootStat=await lstat(workspace);
    if(!rootStat.isDirectory()||rootStat.uid!==0||(rootStat.mode&0o022)!==0||await realpath(workspace)!==workspace)
@@ -150,10 +163,11 @@ export class OciShellExecutor {
     signal.throwIfAborted();
     if(task.closed||connection.destroyed||!(await this.docker.inspect(task.parent)).State.Running)
      throw invalid('Task Worker is no longer running',409);
-    const spec=shellSpec({image:this.cfg.ociShell.image,mountRoot:posix.join(this.cfg.hostWorkersRoot,task.workerId),
+    let spec=shellSpec({image:this.cfg.ociShell.image,mountRoot:posix.join(this.cfg.hostWorkersRoot,task.workerId),
      ...args,workerId:task.workerId,owner:task.owner,workerContainer:task.parent,executor:this.cfg.instanceId,
      uid:this.uid,resources:shell,limits:this.cfg.resources,
      seconds:Math.max(1,Math.min(3600,Math.ceil((task.contract.expiresAt-Date.now())/1000)))});
+    if(browser)spec=browserSpec(spec,this.cfg.openCodeWorkerImage,task.contract);
     const id=await this.docker.create('runtime-oci-shell-'+hash(task.owner+randomUUID()).slice(0,42),spec);
     if(!containerId.test(id))throw invalid('Invalid confined execution identity',503);
     task.id=id;
@@ -183,7 +197,7 @@ export class OciShellExecutor {
    await this.remove(task.id);
    this.audit('oci-shell.completed',{workerId:task.workerId,containerId:task.id,exitCode:state.ExitCode});
    task.id=undefined;
-   if(state.ExitCode!==0&&!task.closed)await this.fallback(task,{reason:'SHELL_EXIT_NONZERO',exitCode:state.ExitCode,stderr:stderr.toString('utf8')});
+   if(!browser&&state.ExitCode!==0&&!task.closed)await this.fallback(task,{reason:'SHELL_EXIT_NONZERO',exitCode:state.ExitCode,stderr:stderr.toString('utf8')});
    await writeFrame(connection,3,Buffer.from([state.ExitCode]));
    connection.end();
   }finally{

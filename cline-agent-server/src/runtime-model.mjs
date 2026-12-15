@@ -182,16 +182,41 @@ function compactHistory(body) {
  return removed+trimCheckpointExchanges(body.messages,16384);
 }
 
-// OpenCode's built-in write/edit bypass the MCP editor schema. Publish a
-// conservative per-call character envelope, not a tokenizer or a billing limit.
-// Never slice generated arguments: only OpenCode may execute a complete call.
+// Keep each tool-call/result pair, but serialize identical large receipts once
+// per user turn. Nothing is cached across requests or skipped at execution.
+function reduceToolReplay(body){
+ if(!Array.isArray(body.messages))return false;
+ const calls=new Map(),seen=new Map();
+ let truncated=false;
+ const messages=body.messages.map(message=>{
+  if(message?.role==='user'){calls.clear();seen.clear();truncated=false;}
+  if(message?.role==='assistant'&&Array.isArray(message.tool_calls)){
+   for(const call of message.tool_calls){
+    if(typeof call?.id==='string'&&typeof call.function?.arguments==='string')
+     calls.set(call.id,call.function);
+   }
+  }
+  if(message?.role!=='tool'||typeof message.content!=='string')return message;
+  const fn=calls.get(message.tool_call_id);
+  if(!fn)return message;
+  if(['write','edit'].includes(fn.name)&&message.content.includes('output token limit (stop reason: length)'))truncated=true;
+  if(!['read','glob','grep','skill','runtime_python_execute'].includes(fn.name)||message.content.length<512)return message;
+  const key=JSON.stringify([fn.name,fn.arguments,message.content]);
+  const first=seen.get(key);
+  if(!first){seen.set(key,message.tool_call_id);return message;}
+  return {...message,content:'[Same result as tool call '+first+']'};
+ });
+ if(messages.some((m,i)=>m!==body.messages[i]))body.messages=messages;
+ return truncated;
+}
+
 // Only rewrite the generated catalogue, never skill contents or conversation history.
 function compactOpenCodeDiscovery(body) {
  const system = body.messages?.[0];
  if (system?.role === 'system' && typeof system.content === 'string') {
   const content = system.content.replace(/<available_skills>[\s\S]*?<\/available_skills>/, block =>
    block.replace(/<skill>\s*<id>(runtime-image-[a-f0-9]{12}-[\w-]+)<\/id>\s*<name>\1<\/name>\s*<description>([^<]*)<\/description>\s*<\/skill>/g,
-    '<skill><id>$1</id><description>$2</description></skill>'));
+    '<skill id="$1">$2</skill>'));
   if (content !== system.content) body.messages = [{...system,content}, ...body.messages.slice(1)];
  }
  // Worker permission policy never grants worktree removal, even in code mode.
@@ -201,9 +226,11 @@ function compactOpenCodeDiscovery(body) {
  }
 }
 
-function boundOpenCodeEditor(body, maxTokens) {
+// A truncated call never executes. Reduce subsequent native section sizes,
+// without replaying incomplete JSON or changing the published output budget.
+function boundOpenCodeEditor(body, maxTokens, truncated) {
  if (!Array.isArray(body.tools) || !Number.isSafeInteger(maxTokens) || maxTokens < 1) return;
- const size = Math.max(1, Math.min(NATIVE_EDITOR_TEXT_LIMIT, Math.floor(maxTokens * 0.75)));
+ const size = Math.max(1, Math.min(NATIVE_EDITOR_TEXT_LIMIT, Math.floor(maxTokens * (truncated?0.375:0.75))));
  const canEdit = body.tools.some(t => t?.function?.name === 'edit' && t.function.parameters?.properties?.newString);
  body.tools = body.tools.map(tool => {
   const fn = tool?.function, props = fn?.parameters?.properties;
@@ -244,7 +271,7 @@ export function applyRuntimeReasoning(body, profile, responses, engine, headers)
  const compaction = engine === 'OPENCODE' && headers['x-runtime-opencode-compaction'] === '1';
  if (engine === 'OPENCODE' && !responses && !compaction) {
   compactOpenCodeDiscovery(body);
-  boundOpenCodeEditor(body,body.max_tokens??profile.maxTokens);
+  boundOpenCodeEditor(body,body.max_tokens??profile.maxTokens,reduceToolReplay(body));
  }
  const omitted = compaction && !responses ? compactHistory(body) : 0;
  const disableThinking = engine==='OPENCODE' && !responses && profile.reasoningParameter === 'qwen-thinking'

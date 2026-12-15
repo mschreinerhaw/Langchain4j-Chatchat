@@ -29,3 +29,13 @@ cp -R "$repo/deploy/docker/production/licenses" "$scratch/licenses"
     f704446a5f1271608805598b557e4288cf8580477ea038c9c3d8b361f693f6b8 Cline-LICENSE | sha256sum -c -)
 docker build --network none --pull=false --build-arg "NATIVE_WORKER_BASE=$local_base" \
     -f "$repo/deploy/docker/production/Dockerfile.native-opencode-worker" -t "$tag" "$scratch"
+
+# Check the packaged bytes and workspace staging as the worker user before rollout.
+docker run --rm --network none --entrypoint node "$tag" --input-type=module -e '
+  import { mkdtempSync } from "node:fs";
+  import { stageNativeSkills } from "/opt/runtime-os/coding-node/service/src/native-capability-files.mjs";
+  const skills = await stageNativeSkills(mkdtempSync("/tmp/verify-skills-"), [], () => {}, {
+    engineType: "OPENCODE", nativeTaskKind: "DATA_ANALYSIS",
+  });
+  console.log("Verified OpenCode analysis skills:", skills.length);
+'

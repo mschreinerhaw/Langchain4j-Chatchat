@@ -193,7 +193,7 @@ export function openCodeWorkerPermissions(config, agent) {
     ...(codeMode ? [allow('execute'), deny('webfetch')] : []),
     ...(canExplore ? [allow('subagent', exploreAgent)] : []),
     ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
-    ...(browser ? [allow('runtime_browser_test')] : []),
+    ...(browser ? [allow('runtime_browser_test'),allow('runtime_browser_chunk')] : []),
     ...(config.toolPermissions.includes('editor') ? [allow('edit', config.openCodeStudio ? 'work/studio/*' : '*')] : []),
     deny('edit', 'input/*'), deny('edit', '.agents/*'), deny('edit', '.opencode/*'), deny('edit', 'opencode.json*'),
   ];

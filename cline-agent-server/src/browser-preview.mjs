@@ -6,7 +6,10 @@ const origin='https://preview.invalid';
 const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',json:'application/json',svg:'image/svg+xml'};
 const csp="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'";
 const short=value=>String(value).slice(0,240);
-async function inspect({path,files,steps=[]}) {
+async function inspect({path,files,steps=[],viewport='desktop'}) {
+ const sizes=new Map([['desktop',[1200,800]],['tablet',[768,1024]],['phone',[390,844]]]);
+ if(!sizes.has(viewport))throw Error('Unknown viewport');
+ const [width,height]=sizes.get(viewport);
  if(!Array.isArray(steps)||steps.length>20||typeof files?.[path]!=='string')throw Error('Invalid preview');
  // Chromium's namespace sandbox is unavailable under the locked-down OCI policy.
  // Use a private pipe, never expose a DevTools socket or load a file URL.
@@ -76,7 +79,7 @@ async function inspect({path,files,steps=[]}) {
   const {targetId}=await call('Target.createTarget',{url:'about:blank'});
   ({sessionId}=await call('Target.attachToTarget',{targetId,flatten:true}));
   for(const domain of ['Page','Runtime','Fetch'])await call(domain+'.enable');
-  await call('Emulation.setDeviceMetricsOverride',{width:1200,height:800,deviceScaleFactor:1,mobile:false});
+  await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:viewport!=='desktop'});
   const ready=new Promise(resolve=>{loaded=resolve;});
   await call('Page.navigate',{url:origin+'/'+path.split('/').map(encodeURIComponent).join('/')});
   await ready;
@@ -95,8 +98,12 @@ async function inspect({path,files,steps=[]}) {
    results.push({action,selector,actual:typeof actual==='string'?short(actual):'clicked'});
    await wait(90);
   }
+  const {cssContentSize,cssVisualViewport}=await call('Page.getLayoutMetrics');
+  const overflow=Math.max(0,Math.round(cssContentSize.width-cssVisualViewport.clientWidth));
+  if(overflow>1)failure('Horizontal overflow: '+overflow+'px');
+  if(viewport!=='desktop'&&cssVisualViewport.clientWidth>width+1)failure('Layout wider than device; check viewport meta');
   const {data}=await call('Page.captureScreenshot',{format:'png'});
-  return {status:errors.length?'FAILED':'PASSED',results,errors,logs,data};
+  return {status:errors.length?'FAILED':'PASSED',viewport,width,height,overflow,results,errors,logs,data};
  }finally{chrome.kill('SIGKILL');}
 }
 
@@ -108,6 +115,22 @@ async function probe({action,selector,value}){
    el.scrollIntoView({block:'center'});
    const box=el.getBoundingClientRect();
    const x=box.left+box.width/2,y=box.top+box.height/2;
+   if(action==='chart'&&box.width&&box.height&&el.checkVisibility({opacityProperty:true,visibilityProperty:true})){
+    if(el instanceof SVGSVGElement){
+     const marks=[...el.querySelectorAll('path,rect,circle,ellipse,polygon,polyline,line')].filter(mark=>{
+      const bounds=mark.getBoundingClientRect();
+      return (bounds.width||bounds.height)&&mark.checkVisibility({opacityProperty:true,visibilityProperty:true});
+     });
+     if(marks.length)return 'SVG marks: '+marks.length;
+    }else if(el instanceof HTMLCanvasElement&&el.width&&el.height){
+     const sample=document.createElement('canvas');
+     sample.width=sample.height=64;
+     const ctx=sample.getContext('2d',{willReadFrequently:true});
+     ctx.drawImage(el,0,0,64,64);
+     const pixels=new Uint32Array(ctx.getImageData(0,0,64,64).data.buffer);
+     if(pixels.some(pixel=>pixel!==pixels[0]))return 'Canvas: nonuniform pixels';
+    }
+   }
    if(action==='text'&&el.innerText?.includes(value)&&el.getClientRects().length)return el.innerText.slice(0,240);
    if(action==='click'||action==='fill'){
     if(el.matches(':disabled')||!el.contains(document.elementFromPoint(x,y)))throw Error('Blocked or disabled '+selector);

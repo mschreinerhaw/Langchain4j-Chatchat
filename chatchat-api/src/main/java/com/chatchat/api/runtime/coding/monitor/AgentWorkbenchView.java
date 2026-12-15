@@ -12,7 +12,8 @@ public final class AgentWorkbenchView {
     private static final int LIMIT = 8192;
     private static final Set<String> LOCAL_TOOLS = Set.of(
         "read_files", "list_files", "search_files", "search_codebase", "editor", "apply_patch", "execute_command", "run_commands",
-        "runtime_python_execute", "shell", "bash", "read", "write", "edit", "glob", "grep");
+        "runtime_python_execute", "runtime_browser_test", "runtime_browser_chunk",
+        "shell", "bash", "read", "write", "edit", "glob", "grep");
     private AgentWorkbenchView() {}
 
     public static boolean publicText(JsonNode event) {
@@ -70,6 +71,10 @@ public final class AgentWorkbenchView {
                     body.put("nativeSessionId", payload.path("nativeSessionId").asText());
                 var input = payload.path("input");
                 var paths = new ArrayList<String>();
+                if ("runtime_browser_test".equals(tool)) {
+                    copyText(body, "viewport", input.path("viewport"));
+                    for (var asset : input.path("assets")) addPath(paths, asset);
+                }
                 for (String field : List.of("path", "filePath", "file_path", "directory")) addPath(paths, input.path(field));
                 for (var file : input.path("files")) addPath(paths, file.isTextual() ? file : file.path("path"));
                 for (String field : List.of("command", "regex", "pattern", "query", "action", "mode"))

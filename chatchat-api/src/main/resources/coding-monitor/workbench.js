@@ -270,7 +270,8 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
     card.append(el('strong', '子会话 · ' + state), el('p', view.nativeSessionId, 'wb-muted'));
     if (view.parentSessionId) card.append(el('p', '父会话 ' + view.parentSessionId, 'wb-muted'));
    } else {
-    const toolTitle = row.tool || (row.toolCallId ? '工具' : undefined);
+    const browser = (row.tool || row.summary)==='runtime_browser_test';
+    const toolTitle = browser ? '浏览器验收' : row.tool==='runtime_browser_chunk' ? '分段写入' : row.tool || (row.toolCallId ? '工具' : undefined);
     const title = label === 'turn.completed' ? '原生回合完成' :
      label?.startsWith('skill.') ? 'Skill · ' + (row.name || row.skillId || label) :
      toolTitle ? toolTitle + ' · ' + ({'tool.started':'调用','tool.completed':'回执','tool.failed':'失败'}[label] || label) :
@@ -280,6 +281,27 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
     card.append(el('strong', title || '运行事件'));
     const call = starts.get(toolKey(row));
     const details = {...(call?.workbench || {}), ...view};
+    if(browser){
+     let receipt;
+     try{receipt=JSON.parse(view.result || view.error);}catch{}
+     const viewport=receipt?.viewport || details.viewport || 'desktop';
+     const screen=({desktop:'桌面',phone:'手机',tablet:'平板'})[viewport] || '自定义';
+     if(Array.isArray(receipt?.results)&&Array.isArray(receipt.errors)){
+      const ok=label==='tool.completed' && receipt.status==='PASSED' && !receipt.errors.length;
+      card.append(el('p',screen+' · '+(ok?'通过':'未通过')+' · 已执行 '+receipt.results.length+' 步',ok?'wb-muted':'error'));
+      if(receipt.projectSha256)card.append(el('small','工程版本 '+String(receipt.projectSha256).slice(0,12),'wb-muted'));
+      const list=el('details');
+      list.append(el('summary','操作与实际结果'));
+      for(const step of receipt.results.slice(0,20))list.append(el('p',[step?.action,step?.selector,step?.actual].join(' · '),'wb-muted'));
+      card.append(list);
+      for(const error of receipt.errors.slice(0,10))card.append(el('pre',String(error),'error'));
+      const shot=artifacts.find(file=>receipt.sha256&&file.sha256===receipt.sha256&&/\.png$/i.test(file.fileName));
+      if(shot && files.get(shot.fileName)?.versions.at(-1)?.id===shot.id)
+       card.append(button('查看本次截图',()=>openFile(shot.fileName)));
+      delete details.result;
+      delete details.error;
+     }else if(label==='tool.started')card.append(el('p',screen+' · 离线 Chromium','wb-muted'));
+    }
     if (row.toolCallId) card.append(el('p','Tool Call ID · '+row.toolCallId,'wb-muted'));
     if (row.resultBytes!=null) card.append(el('small','Core 工具输出 '+count(row.resultBytes)+' B','wb-muted'));
     const sent=modelInputs.get(row.sessionId+':'+row.toolCallId);

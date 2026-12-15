@@ -7,6 +7,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AgentWorkbenchViewTest {
     private final ObjectMapper json = new ObjectMapper();
 
+    @Test void projectsBrowserAssetsButNotInputValues() throws Exception {
+        var view = AgentWorkbenchView.observation(json.readTree("""
+            {"eventType":"tool.started","payload":{"toolName":"runtime_browser_test","input":{
+            "path":"work/index.html","assets":["work/app.js","work/app.css"],"viewport":"phone",
+            "steps":[{"action":"fill","value":"never-publish"}]}}}
+            """));
+        assertThat(view).containsEntry("viewport","phone");
+        assertThat(view.toString()).contains("work/app.js","work/app.css").doesNotContain("never-publish");
+    }
+
     @Test void projectsPublicTextWithoutPublishingReasoningOrHostPaths() throws Exception {
         var text = json.readTree("""
             {"eventType":"native.event","payload":{"event":{"type":"content_end","contentType":"text",

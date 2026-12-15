@@ -10,16 +10,46 @@ import {frames} from './oci-shell-wire.mjs';
 const tool={name:'test',description:'Test work/ or output/ HTML in offline Chromium. Include relative workspace assets. Steps use CSS selectors; text asserts visible substring. Returns errors and screenshot path.',
  inputSchema:{type:'object',required:['path'],additionalProperties:false,properties:{
   path:{type:'string'},assets:{type:'array',items:{type:'string'},maxItems:16},
+  viewport:{type:'string',enum:['desktop','tablet','phone']},
   steps:{type:'array',maxItems:20,items:{type:'object',required:['action','selector'],additionalProperties:false,
-   properties:{action:{type:'string',enum:['click','fill','text']},selector:{type:'string'},value:{type:'string'}}}}
+   properties:{action:{type:'string',enum:['click','fill','text','chart']},selector:{type:'string'},value:{type:'string'}}}}
  }}};
 
-async function bundle({path,assets=[],steps=[]}){
+const chunkTool={name:'chunk',description:'Build long web files in sections. Omit content to resume (hash and tail). Create without hash; append with previous sha256. Stale writes rejected.',
+ inputSchema:{type:'object',additionalProperties:false,required:['path'],properties:{
+  path:{type:'string'},content:{type:'string',maxLength:1800},sha256:{type:'string'}}}};
+
+async function chunk({path,content,sha256}){
+ if(typeof path!=='string'||path.length>400||!/^(work|output)\/[\p{L}\p{N}_-][\p{L}\p{N}_. -]*\.(html|js|mjs|css)$/u.test(path)
+    ||content!==undefined&&(typeof content!=='string'||!content.length||content.length>1800))throw Error('Invalid web section');
+ const file=resolve('/workspace',path),dir=resolve(file,'..');
+ if(await realpath(dir)!==dir)throw Error('Invalid directory');
+ const create=content!==undefined&&sha256===undefined;
+ const flags=content===undefined?constants.O_RDONLY:constants.O_RDWR|constants.O_APPEND|(create?constants.O_CREAT|constants.O_EXCL:0);
+ const fd=await open(file,flags|constants.O_NOFOLLOW|constants.O_NONBLOCK,0o600);
+ try{
+  const info=await fd.stat();
+  if(!info.isFile()||info.nlink!==1||info.size+Buffer.byteLength(content??'')>2097152||
+     await realpath('/proc/self/fd/'+fd.fd)!==file)throw Error('Invalid web file');
+  const before=await fd.readFile();
+  const hash=createHash('sha256').update(before);
+  if(content!==undefined){
+   if(!create&&sha256!==hash.copy().digest('hex'))throw Error('Stale section; inspect current hash before continuing');
+   await fd.writeFile(content);
+   await fd.sync();
+   hash.update(content);
+  }
+  return {status:'PASSED',path,bytes:before.length+Buffer.byteLength(content??''),sha256:hash.digest('hex'),
+   ...(content===undefined?{tail:before.subarray(-480).toString()}: {})};
+ }finally{await fd.close();}
+}
+
+async function bundle({path,assets=[],steps=[],viewport='desktop'}){
  if(!Array.isArray(assets)||assets.length>16||!Array.isArray(steps)||steps.length>20||!path?.endsWith('.html'))
   throw Error('Expected HTML and bounded interaction steps');
  const files=Object.create(null);
  let remaining=2*1024*1024;
- for(const name of [path,...assets]){
+ for(const name of [path,...new Set(assets.slice().sort())]){
   if(typeof name!=='string'||name.length>400||!/^(work|output)\//.test(name)||!/\.(html|js|mjs|css|json|svg)$/.test(name)
      ||!name.split('/').every(p=>/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(p)))throw Error('Invalid preview path');
   const file=resolve('/workspace',name);
@@ -34,11 +64,11 @@ async function bundle({path,assets=[],steps=[]}){
    remaining-=stat.size;
   }finally{await handle.close();}
  }
- return JSON.stringify({path,files,steps});
+ return {input:JSON.stringify({path,files,steps,viewport}),projectSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')};
 }
 
 async function run(args){
- const input=await bundle(args);
+ const {input,projectSha256}=await bundle(args);
  const socket=createConnection({path:'/run/runtime-os/oci-shell/execution.sock',allowHalfOpen:true});
  const timer=setTimeout(()=>socket.destroy(Error('Browser timeout')),42000);
  socket.on('error',()=>{});
@@ -66,7 +96,7 @@ async function run(args){
    receipt.screenshot=name;
    receipt.sha256=createHash('sha256').update(png).digest('hex');
   }
-  return receipt;
+  return {...receipt,projectSha256};
  }finally{clearTimeout(timer);socket.destroy();}
 }
 
@@ -78,10 +108,10 @@ for await(const line of createInterface({input:process.stdin})){
   if(request.id===undefined)continue;
   let result;
   if(request.method==='initialize')result={protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'runtime-browser',version:'1.0.0'}};
-  else if(request.method==='tools/list')result={tools:[tool]};
+  else if(request.method==='tools/list')result={tools:[tool,chunkTool]};
   else if(request.method==='ping')result={};
-  else if(request.method==='tools/call'&&request.params.name===tool.name&&line.length<=32768){
-   const receipt=await run(request.params.arguments);
+  else if(request.method==='tools/call'&&[tool.name,chunkTool.name].includes(request.params.name)&&line.length<=32768){
+   const receipt=await (request.params.name===tool.name?run:chunk)(request.params.arguments);
    result={isError:receipt.status!=='PASSED',content:[{type:'text',text:JSON.stringify(receipt)}]};
   }else throw Error('Unsupported request');
   console.log(JSON.stringify({jsonrpc:'2.0',id:request.id,result}));

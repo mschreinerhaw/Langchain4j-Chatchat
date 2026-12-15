@@ -1409,6 +1409,11 @@ public class SkillCatalogService {
         if(resources.configured())target.put(com.chatchat.common.retrieval.AgentResourcePolicy.KEY,Map.of(
             "selectionStrategy",resources.selectionStrategy(),"resourcePermissions",List.of("knowledge_documents","financial_news","financial_market","internet_search").stream()
                 .map(id->Map.of("resourceId",id,"enabled",resources.enabled().contains(id),"access","read")).toList()));
+        if (source.get("openCodeSubagentIds") instanceof List<?> ids) {
+            var children = ids.stream().filter(String.class::isInstance).map(String.class::cast)
+                .filter(id -> id.matches("[a-z0-9_-]{2,64}")).distinct().limit(12).toList();
+            if (!children.isEmpty()) target.put("openCodeSubagentIds", children);
+        }
         boolean configured = source.containsKey("boundDomainSkillIds")
             || source.containsKey("bound_domain_skill_ids");
         if (!configured) return;

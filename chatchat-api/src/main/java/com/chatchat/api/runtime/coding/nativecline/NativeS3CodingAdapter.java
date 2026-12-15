@@ -663,7 +663,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var context=r.c.runtimeContext();
         return (stagedCodingBudget(r)||CodingRuntimeContext.isInterpretationPlanning(context)&&!NativeExecutionCatalog.isDirect(r.c)
                 ||CodingRuntimeContext.isNativeAnalysis(context)||context.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE))
-            &&!context.containsKey("publishedTemplate")&&!context.containsKey("internetSearch")&&!context.containsKey("documentSearch")
+            &&!context.containsKey("publishedTemplate")&&!context.containsKey("internetSearch")&&!context.containsKey("documentSearch")&&!context.containsKey("businessResources")
             &&r.c.authorization().networkPolicy()==CodingTaskContract.NetworkPolicy.NONE
             &&state(r,ANALYSIS_COMPLETION)==null&&state(r,PLAN_CHECKPOINT)==null
             &&state(r,"native-s3:message-intent")!=null

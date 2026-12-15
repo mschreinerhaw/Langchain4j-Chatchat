@@ -59,7 +59,7 @@ public final class CodingRuntimeContext {
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "marketSearch", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_DIALOG_OUTPUT_LIMIT, NATIVE_DIALOG_USER_SHA256, OPENCODE_QUESTIONS, NATIVE_ANALYSIS_TEXT, NATIVE_USER_ATTACHMENTS, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "marketSearch", "businessResources", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_DIALOG_OUTPUT_LIMIT, NATIVE_DIALOG_USER_SHA256, OPENCODE_QUESTIONS, NATIVE_ANALYSIS_TEXT, NATIVE_USER_ATTACHMENTS, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective")::contains), "Unknown Coding context field");
         if (value.containsKey(NATIVE_DIALOG_USER_SHA256))
             CodingProtocol.require(value.containsKey(NATIVE_DIALOG_OUTPUT_LIMIT)
                 && value.get(NATIVE_DIALOG_USER_SHA256) instanceof String hash && hash.matches("[a-f0-9]{64}"),
@@ -198,6 +198,18 @@ public final class CodingRuntimeContext {
                 &&"mcp_chatchat_mcp_server_document_search".equals(p.get("toolName"))
                 &&p.get("agentId") instanceof String agent&&!agent.isBlank()&&agent.length()<=256
                 &&p.get("explicitlyRequested") instanceof Boolean,"Invalid document capability");
+        }
+        if (value.containsKey("businessResources")) {
+            CodingProtocol.require(!isInterpretationPlanning(value) && !value.containsKey(SOURCE_ONLY_WORKSPACE)
+                && !value.containsKey(NATIVE_BUSINESS_NODE) && !value.containsKey(NODE_ARTIFACT_CONTRACT)
+                && !value.containsKey(PUBLISHED_ANALYSIS_PROGRAM) && !value.containsKey(NATIVE_FROZEN_REPLAY)
+                && value.get("businessResources") instanceof Map<?,?> grant
+                && grant.keySet().equals(Set.of("agentId","releaseId","resources"))
+                && grant.get("agentId") instanceof String id && !id.isBlank() && id.length() <= 256
+                && grant.get("releaseId") instanceof String release && !release.isBlank() && release.length() <= 256
+                && grant.get("resources") instanceof Map<?,?> pins && !pins.isEmpty() && pins.size() <= 256
+                && pins.entrySet().stream().allMatch(e -> e.getKey() instanceof String key && key.length() <= 280
+                    && e.getValue() instanceof String hash && hash.matches("[a-f0-9]{64}")), "Invalid business resources");
         }
         if (value.containsKey("marketSearch")) {
             CodingProtocol.require(!isInterpretationPlanning(value) && !value.containsKey(SOURCE_ONLY_WORKSPACE)

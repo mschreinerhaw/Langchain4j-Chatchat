@@ -8,7 +8,7 @@ export const hasTaskDeadline=contract=>contract.userManagedDeadline!==true;
 export const contractHash=c=>createHash('sha256').update(JSON.stringify(c)).digest('hex');
 export function signContract(contract,key){const body=Buffer.from(JSON.stringify(contract)).toString('base64url');return body+'.'+createHmac('sha256',key).update(body).digest('base64url');}
 export const runtimeModelProfile=m=>'runtime-'+createHash('sha256').update(m.logicalName+'\0'+m.providerModel).digest('hex');
-export const openCodeResourceTools = ['web_search', 'web_fetch', 'document_search', 'market_search',
+export const openCodeResourceTools = ['python_programs', 'business_agents', 'web_search', 'web_fetch', 'document_search', 'market_search',
  'market_resolve_security', 'market_get_history', 'market_get_indicators', 'market_get_snapshot'];
 export const openCodeStudioTools = ['workspace_metadata','workspace_validate'];
 export const allowsOpenCodeRuntimeTool = (contract,tool) => contract.openCodeStudio === 'SQL'

@@ -27,6 +27,8 @@ import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.*;
 @RequestMapping("/internal/runtime/native-coding")
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 public class NativeRuntimeMcpController {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.api.runtime.coding.nativecline.NativeBusinessResources business;
     private final NativeS3Settings settings;private final ObjectMapper json;private final CodingInvocationContext identity;
     private final DurableCodingTaskService tasks;private final CodingInternetAccess internet;private final CodingSkillReader skills;
     private final NativeS3Evidence evidence;
@@ -176,6 +178,7 @@ public class NativeRuntimeMcpController {
                 if (CodingEngineType.fromContext(c.runtimeContext()) == CodingEngineType.OPENCODE && market != null)
                     CodingMarketAccess.TOOLS.stream().sorted().filter(c.authorization().allowedTools()::contains)
                         .map(market::specification).forEach(list::add);
+                if (business != null) list.addAll(business.specifications(c));
                 if(c.authorization().allowedTools().contains("execute_published_template"))
                     list.add(templates.specification(c));
                 if(documents!=null&&c.authorization().allowedTools().contains("document_search")&&c.runtimeContext().containsKey("documentSearch"))
@@ -200,6 +203,12 @@ public class NativeRuntimeMcpController {
                 result=Map.of("tools",list);
             }else if(method.equals("tools/call")){
                 String tool=rpc.path("params").path("name").asText();boolean document="document_search".equals(tool);boolean agentSkill="agent_skill_read".equals(tool);
+                if (com.chatchat.api.runtime.coding.nativecline.NativeBusinessResources.TOOLS.contains(tool)) {
+                    var value = business.call(c, tool, rpc.path("params").path("arguments"));
+                    result = Map.of("content",List.of(Map.of("type","text","text",
+                        new String(evidence.bytes(value),StandardCharsets.UTF_8))), "isError",value.containsKey("error"));
+                    return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",json.convertValue(rpc.path("id"),Object.class),"result",result));
+                }
                 if("execute_published_template".equals(tool)){
                     var value=templates.execute(c,rpc.path("params").path("arguments"));
                     result=Map.of("content",List.of(Map.of("type","text","text",

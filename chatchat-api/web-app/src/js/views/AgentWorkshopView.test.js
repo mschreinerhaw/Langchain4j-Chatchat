@@ -29,11 +29,15 @@ describe("AgentWorkshopView query service management", () => {
     const context=AgentWorkshopView.data();
     for(const [key,method] of Object.entries(AgentWorkshopView.methods))context[key]=method.bind(context);
     for(const [key,get] of Object.entries(AgentWorkshopView.computed))if(typeof get==='function')Object.defineProperty(context,key,{get:()=>get.call(context),configurable:true});
+    context.openCreateDialog();
+    expect(context.form.id).toMatch(/^agent_[0-9a-f]{24}$/);
+    expect(context.form.workflowConfig.openCodeSubagentIds).toEqual([]);
     context.resourceOptions=[{id:'knowledge_documents'},{id:'financial_news'},{id:'financial_market'}];
-    context.form=context.agentToForm({id:'research',name:'Research',defaultMode:'role_chat',workflowConfig:{resourceExploration:{
+    context.form=context.agentToForm({id:'research',name:'Research',defaultMode:'role_chat',workflowConfig:{openCodeSubagentIds:['reviewer'],resourceExploration:{
       resourcePermissions:[{resourceId:'financial_news',enabled:true,access:'read'},{resourceId:'financial_market',enabled:false,access:'read'}],selectionStrategy:'explicit_request'}}});
     expect(context.form.resourceIds).toEqual(['financial_news']);
     context.form.resourceIds.push('financial_market');let payload=context.formToPayload();
+    expect(payload.workflowConfig.openCodeSubagentIds).toEqual(['reviewer']);
     expect(payload.workflowConfig.resourceExploration.selectionStrategy).toBe('explicit_request');
     expect(payload.workflowConfig.resourceExploration.resourcePermissions.filter(r=>r.enabled).map(r=>r.resourceId)).toEqual(['financial_news','financial_market']);
     context.form=context.agentToForm(payload);context.form.resourceIds=['financial_market'];payload=context.formToPayload();

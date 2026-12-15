@@ -240,6 +240,26 @@ public class PythonDataScienceService {
         return t;
     }
 
+    public Optional<PythonTemplateEntity> readyTemplate(String tenant, String id) {
+        return templateRepository.findByIdAndTenantId(id, tenant).filter(t ->
+            "PUBLISHED".equals(t.getStatus()) && "READY".equals(t.getRuntimeStatus())
+                && "SYNCED".equals(t.getMcpSyncStatus()) && hasPublishedEnvironment(t));
+    }
+
+    private boolean hasPublishedEnvironment(PythonTemplateEntity t) {
+        try {
+            return assetRepository.findByIdAndTenantIdAndOwnerId(t.getAssetId(),t.getTenantId(),t.getOwnerId())
+                .filter(asset -> {
+                    var env=mcp.environment(asset.getMcpEnvironmentId());
+                    return env!=null && "PUBLISHED".equals(env.status()) && env.id().equals(asset.getMcpEnvironmentId())
+                        && Objects.equals(asset.getMcpEnvironmentVersion(),env.versionNumber());
+                }).isPresent();
+        } catch (RuntimeException unavailable) {
+            log.warn("Cannot confirm Python runtime for template {}", t.getId());
+            return false;
+        }
+    }
+
     public List<PythonTemplateEntity> templates(String tenant) {
         return templateRepository.findByTenantIdOrderByPublishedAtDesc(tenant);
     }
@@ -419,7 +439,7 @@ public class PythonDataScienceService {
     @Transactional
     public PythonExecutionEntity executeTemplate(String tenant, String owner, String templateId, Map<String, Object> parameters) {
         PythonTemplateEntity t = templateRepository.findByIdAndTenantId(templateId, tenant).orElseThrow(() -> new IllegalArgumentException("Python 模板不存在"));
-        if (!"PUBLISHED".equals(t.getStatus()) || !"READY".equals(t.getRuntimeStatus()) || !"SYNCED".equals(t.getMcpSyncStatus()))
+        if (!"PUBLISHED".equals(t.getStatus()) || !"READY".equals(t.getRuntimeStatus()) || !"SYNCED".equals(t.getMcpSyncStatus()) || !hasPublishedEnvironment(t))
             throw new IllegalArgumentException("Python 模板当前不可执行");
         PythonAssetEntity asset = assetRepository.findById(t.getAssetId()).orElseThrow(() -> new IllegalArgumentException("模板运行环境不存在"));
         return recordExecution(asset, null, t.getId(), tenant, owner, parameters, mcp.executeTemplate(t.getId(), tenant, owner, parameters));
@@ -430,6 +450,8 @@ public class PythonDataScienceService {
         PythonTemplateEntity t = templateRepository.findByIdAndTenantId(templateId, tenant).orElseThrow(() -> new IllegalArgumentException("Python 模板不存在"));
         if ("DELETED".equals(t.getStatus()))
             throw new IllegalArgumentException("已删除的 Python 模板不能重新启用");
+        if (enabled && !hasPublishedEnvironment(t))
+            throw new IllegalStateException("运行环境已变更或不可用，请重新测试后发布");
         mcp.setTemplateEnabled(t.getId(), enabled);
         if (enabled) {
             PythonTemplateIndexService.IndexResult result = indexService.index(t);
@@ -482,8 +504,7 @@ public class PythonDataScienceService {
     }
 
     /**
-     * MCP is authoritative for availability. Only an explicit negative state from
-     * MCP makes an asset unavailable; a missing or unknown response fails open.
+     * Unknown availability must not authorize execution or appear as a successful check.
      */
     private void applyMcpEnvironmentStatus(PythonAssetEntity asset) {
         try {
@@ -498,9 +519,9 @@ public class PythonDataScienceService {
                     ? "MCP 环境状态正常"
                     : "MCP 环境报告状态：" + environment.status());
         } catch (RuntimeException ex) {
-            asset.setStatus("READY");
-            asset.setStatusMessage("MCP 未报告环境异常");
-            log.debug("MCP environment status unavailable; defaulting asset {} to READY: {}",
+            asset.setStatus("FAILED");
+            asset.setStatusMessage("暂时无法确认运行环境状态，请稍后重试");
+            log.debug("MCP environment unavailable for asset {}: {}",
                     asset.getId(), ex.getMessage());
         }
     }
@@ -511,7 +532,8 @@ public class PythonDataScienceService {
             case "DISABLED" -> "DISABLED";
             case "FAILED", "ERROR", "UNAVAILABLE" -> "FAILED";
             case "DRAFT", "CREATING", "PROVISIONING" -> "PROVISIONING";
-            default -> "READY";
+            case "PUBLISHED", "READY" -> "READY";
+            default -> "FAILED";
         };
     }
 

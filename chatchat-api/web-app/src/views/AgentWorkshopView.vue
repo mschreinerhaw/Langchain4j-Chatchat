@@ -507,16 +507,9 @@
         </header>
 
         <div class="dialog-body">
-          <section v-if="dialogMode === 'create'" class="wide-field"> </section>
-          <label>
+          <label v-if="dialogMode === 'edit'">
             <span>Agent ID</span>
-            <input
-              v-model.trim="form.id"
-              :disabled="dialogMode === 'edit'"
-              pattern="[a-z0-9_-]{2,64}"
-              placeholder="industry_research"
-              required
-            />
+            <input :value="form.id" disabled />
           </label>
           <label>
             <span>Agent名称</span>
@@ -870,7 +863,26 @@
             </div>
           </details>
 
-          <section v-if="form.defaultMode === 'agent_chat'" class="routing-settings wide-field">
+          <details class="wide-field" @toggle="loadDelegates">
+            <summary>协作 Agent（可选） · 已选 {{ form.workflowConfig.openCodeSubagentIds.length }} / 12</summary>
+            <p>仅允许已发布且当前用户有权使用的 Agent 参与。协作时仅接收委派的问题，不继承数据和工具权限。</p>
+            <p v-if="delegateLoading" role="status">正在获取已发布的 Agent…</p>
+            <p v-else-if="delegateError" role="alert">{{ delegateError }}</p>
+            <label v-for="child in delegateOptions.filter(item => item.id !== form.id)"
+              :key="child.id" class="checkbox-row">
+              <input v-model="form.workflowConfig.openCodeSubagentIds" type="checkbox" :value="child.id"
+                :disabled="form.workflowConfig.openCodeSubagentIds.length >= 12 && !form.workflowConfig.openCodeSubagentIds.includes(child.id)" />
+              <span>{{ child.name }}</span>
+            </label>
+            <template v-if="!delegateLoading && !delegateError">
+              <label v-for="id in form.workflowConfig.openCodeSubagentIds.filter(id => !delegateOptions.some(item => item.id === id))"
+                :key="id" class="checkbox-row">
+                <input v-model="form.workflowConfig.openCodeSubagentIds" type="checkbox" :value="id" />
+                <span>{{ id }}（当前不可用，可取消绑定）</span>
+              </label>
+            </template>
+          </details>
+          <section v-if="dialogMode === 'edit' && form.defaultMode === 'agent_chat'" class="routing-settings wide-field">
             <label class="checkbox-row">
               <input v-model="form.routingSettings.smartSelectionEnabled" type="checkbox" />
               <span>启用智能工具选择</span>

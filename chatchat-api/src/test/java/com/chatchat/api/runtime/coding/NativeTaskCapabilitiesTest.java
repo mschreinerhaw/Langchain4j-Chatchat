@@ -36,6 +36,20 @@ class NativeTaskCapabilitiesTest {
         assertThatThrownBy(()->service.forAgent(scope,"other","model",true,"objective")).isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
         verifyNoInteractions(releases,catalogs,internet);
     }
+    @Test void aHistoricalReleaseDoesNotKeepARecalledAgentAvailable() {
+        when(scopes.resolve("tenant","user","agent",List.of(),List.of()))
+            .thenReturn(new SkillExecutionScopePort.EffectiveScope(List.of(),List.of(),List.of(),true,true));
+        when(releases.resolvePublished("agent")).thenReturn(Optional.of(mock(com.chatchat.chat.skills.model.SkillDefinition.class)));
+        var business=mock(NativeBusinessResources.class);
+        var catalog=mock(com.chatchat.chat.skills.catalog.SkillCatalogService.class);
+        when(business.catalog()).thenReturn(catalog);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"business",business);
+        assertThatThrownBy(()->service.forAgent(scope,"agent","model",false,"question"))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("no longer published");
+        verify(catalog).isPublished("agent");
+        verifyNoInteractions(catalogs,internet);
+    }
+
     @Test void unpublishedAgentIsDeniedEvenWhenTheAccountCanSeeItsDraft(){
         when(scopes.resolve("tenant","user","agent",List.of(),List.of())).thenReturn(new SkillExecutionScopePort.EffectiveScope(List.of(),List.of(),List.of(),true,true));
         when(releases.resolvePublished("agent")).thenReturn(Optional.empty());

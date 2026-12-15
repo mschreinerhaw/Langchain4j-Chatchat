@@ -7,9 +7,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PythonEnvironmentStatusTest {
 
     @Test
-    void defaultsToReadyUnlessMcpExplicitlyReportsAnAbnormalState() {
-        assertThat(PythonDataScienceService.effectiveAssetStatus(null)).isEqualTo("READY");
-        assertThat(PythonDataScienceService.effectiveAssetStatus("")).isEqualTo("READY");
+    void requiresAnExplicitReadyState() {
+        assertThat(PythonDataScienceService.effectiveAssetStatus(null)).isEqualTo("FAILED");
+        assertThat(PythonDataScienceService.effectiveAssetStatus("")).isEqualTo("FAILED");
         assertThat(PythonDataScienceService.effectiveAssetStatus("PUBLISHED")).isEqualTo("READY");
         assertThat(PythonDataScienceService.effectiveAssetStatus("READY")).isEqualTo("READY");
         assertThat(PythonDataScienceService.effectiveAssetStatus("DRAFT")).isEqualTo("PROVISIONING");

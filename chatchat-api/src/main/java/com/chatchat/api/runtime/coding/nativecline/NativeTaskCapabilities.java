@@ -11,6 +11,8 @@ import org.springframework.stereotype.Service;
 @Service
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 public class NativeTaskCapabilities {
+    @org.springframework.beans.factory.annotation.Autowired
+    private NativeBusinessResources business;
     private final CodingInternetAccess internet;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess documents;
@@ -28,6 +30,9 @@ public class NativeTaskCapabilities {
         var effective=scopes.resolve(scope.tenantId(),scope.userId(),agentId,List.of(),List.of());
         if(!effective.skillAllowed())throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"Agent outside current account");
         var agent=releases.resolvePublished(agentId).orElseThrow(()->new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"Published Agent required"));
+        // A recalled Agent retains its historical release for audit and replay.
+        if (business == null || !business.catalog().isPublished(agentId))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN,"Agent no longer published");
         var request=com.chatchat.chat.interaction.model.InteractionRequest.builder().tenantId(scope.tenantId()).userId(scope.userId()).skillId(agentId).query(objective).modelName(model).build();
         return capture(scope,model,Map.of("authorizationAgentId",agentId,"resourceExplorationApproved",requested,com.chatchat.agents.runtime.context.SkillAnalysisContext.ATTRIBUTE,catalogs.prepare(request,agent,effective.roles())),Map.of());
     }
@@ -53,6 +58,10 @@ public class NativeTaskCapabilities {
         if (Boolean.TRUE.equals(attributes.get("contextOnlyAnswer"))
                 && attributes.get("nativeOriginalAssetIds") instanceof List<?> ids && !ids.isEmpty())
             return CodingRuntimeContext.validate(value);
+        if (business != null && !agent.isBlank()) {
+            var grant = business.snapshot(scope, agent);
+            if (!grant.isEmpty()) value.put("businessResources", grant);
+        }
         if (market != null) {
             var marketPolicy = market.snapshot(scope, agent, Boolean.TRUE.equals(attributes.get("resourceExplorationApproved")));
             if (!marketPolicy.isEmpty()) value.put("marketSearch", marketPolicy);

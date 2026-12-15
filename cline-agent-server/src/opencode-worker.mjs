@@ -174,10 +174,31 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
   }
 }
 
-export function openCodeWorkerPermissions(config, agent) {
+// Resolve through the task-local broker. A missing directory must not expand permissions.
+async function businessAgents(config) {
+  if (!config.runtimeTools?.includes('business_agents')) return [];
+  try {
+    const response = await fetch('http://127.0.0.1:18329/mcp', {
+      method:'POST', signal:AbortSignal.timeout(8000),
+      headers: { Authorization:'Bearer '+openCodeLocalCredential, 'Content-Type':'application/json', Accept:'application/json, text/event-stream' },
+      body:JSON.stringify({jsonrpc:'2.0', id:'agent-directory', method:'tools/call',
+        params:{name:'business_agents', arguments:{}}}),
+    });
+    if (!response.ok) return [];
+    const {result} = await response.json();
+    if (result.isError) return [];
+    const list = JSON.parse(result.content[0].text).agents;
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+
+export function openCodeWorkerPermissions(config, agent, directory = []) {
   const allow = (action, resource = '*') => ({ action, resource, effect: 'allow' });
   const deny = (action, resource = '*') => ({ action, resource, effect: 'deny' });
   const resources = (config.runtimeTools ?? []).filter(tool => allowsOpenCodeRuntimeTool(config,tool));
+  const delegates = resources.includes('business_agents') && agent !== 'runtime-planning'
+    ? directory.filter(a => typeof a?.id === 'string' && /^[a-z0-9_-]{1,100}$/.test(a.id)
+      && typeof a.description === 'string' && typeof a.prompt === 'string').slice(0,12) : [];
   const codeMode = agent === 'runtime-analysis' && config.openCodeQuestions === true && resources.length > 0;
   const browser = config.openCodeOciShell===true && agent!=='runtime-planning' && !config.openCodeStudio
     && ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
@@ -192,6 +213,7 @@ export function openCodeWorkerPermissions(config, agent) {
     ...(config.openCodeQuestions === true ? [allow('question')] : []),
     ...(codeMode ? [allow('execute'), deny('webfetch')] : []),
     ...(canExplore ? [allow('subagent', exploreAgent)] : []),
+    ...delegates.map(a => allow('subagent', 'business-' + a.id)),
     ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
     ...(browser ? [allow('runtime_browser_test'),allow('runtime_browser_chunk')] : []),
     ...(config.toolPermissions.includes('editor') ? [allow('edit', config.openCodeStudio ? 'work/studio/*' : '*')] : []),
@@ -199,6 +221,11 @@ export function openCodeWorkerPermissions(config, agent) {
   ];
   const profiles = Object.fromEntries(Object.entries(agents).map(([id, description]) =>
     [id, { mode: 'primary', description, permissions }]));
+  // Delegates reason over the supplied question. They never inherit workspace or data tools.
+  for (const child of delegates) profiles['business-' + child.id] = {
+    mode:'subagent', description:child.description.slice(0,360), prompt:child.prompt.slice(0,8000),
+    permissions:[deny('*')],
+  };
   if (canExplore) profiles[exploreAgent] = {
     mode: 'subagent',
     description: 'Review the authorized task workspace and summarize relevant evidence.',
@@ -225,7 +252,7 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode, browser } = openCodeWorkerPermissions(config, agent);
+  const { permissions, profiles, resources, codeMode, browser } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   await writeFile(configFile, JSON.stringify({
     providers: { [modelProvider]: { name: 'Runtime model broker', env: ['RUNTIME_OPENCODE_LOCAL'],
       package: '@opencode/ai/providers/openai-compatible',
@@ -312,7 +339,7 @@ export async function openCodeWorker(config, session) {
         const promptId = 'msg_' + createHash('sha256').update(id + '\0' + messageId).digest('hex').slice(0, 32);
         return runOpenCodeTurn(api, id, promptId, {
           text, imageAttachments: attached ? [] : imageAttachments, imageInput,
-          waitForSubagents: Object.hasOwn(profiles, exploreAgent),
+          waitForSubagents: Object.values(profiles).some(p => p.mode === 'subagent'),
         }, inScope, emit, lifecycle.signal, () => { attached = true; });
       },
     };

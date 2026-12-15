@@ -118,6 +118,7 @@ function defaultRoutingSettings() {
 
 function defaultWorkflowConfig() {
   return {
+    openCodeSubagentIds: [],
     enabled: true,
     runtimeEnvironment: "",
     requiredToolParameters: {},
@@ -198,6 +199,9 @@ export default {
     return {
       summary: {},
       agents: [],
+      delegateOptions: [],
+      delegateLoading: false,
+      delegateError: "",
       agentCategories: [],
       agentTotal: 0,
       agentPageCount: 1,
@@ -724,6 +728,21 @@ export default {
     this.loadWorkshop();
   },
   methods: {
+    async loadDelegates(event) {
+      if (!event.target.open || this.delegateLoading) return;
+      this.delegateLoading = true;
+      this.delegateError = "";
+      this.delegateOptions = [];
+      try {
+        const { agents = [] } = await fetchAgentWorkshop();
+        this.delegateOptions = agents.filter(item => item.marketStatus === "published")
+          .map(({ id, name }) => ({ id, name }));
+      } catch {
+        this.delegateError = "暂时无法加载协作 Agent，收起后可重试。";
+      } finally {
+        this.delegateLoading = false;
+      }
+    },
     async refreshAgentList() {
       await this.loadWorkshop();
     },
@@ -999,6 +1018,8 @@ export default {
       this.activeAgent = null;
       this.form = {
         ...emptyForm(),
+        id: "agent_" + Array.from(crypto.getRandomValues(new Uint8Array(12)),
+          value => value.toString(16).padStart(2, "0")).join(""),
         modelName: this.defaultModelName(),
       };
       this.dialogError = "";
@@ -1174,6 +1195,7 @@ export default {
         ? defaultWorkflowConfig()
         : this.normalizeWorkflowConfig(this.form.workflowConfig, selectedToolNames);
       const defaultDataAsset = this.defaultDataAssetFromForm();
+      workflowConfig.openCodeSubagentIds = uniqueList(this.form.workflowConfig?.openCodeSubagentIds || []);
       workflowConfig.resourceExploration = {
         resourcePermissions: ["knowledge_documents", "financial_news", "financial_market", "internet_search"].map(resourceId => ({
           resourceId, enabled: (this.form.resourceIds || []).includes(resourceId)
@@ -1892,6 +1914,7 @@ export default {
         selectedSet.has(toolName)
       );
       return {
+        openCodeSubagentIds: uniqueList(base.openCodeSubagentIds || []),
         enabled: base.enabled !== false,
         runtimeEnvironment: normalizeRuntimeEnvironment(base.runtimeEnvironment),
         requiredToolParameters:

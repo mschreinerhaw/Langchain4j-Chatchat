@@ -173,50 +173,15 @@
                 </template>
               </div>
             </div>
-            <form v-if="stage.replayComplete && (stage.sections.length || stage.answerPreview) && stage.state === 'PENDING' && !message.executionTerminal"
-              class="chat-stage-confirmation" role="group"
-              :aria-labelledby="`${message.id}-${stage.stage}-confirm-label`"
-              :aria-describedby="`${message.id}-${stage.stage}-confirm-hint`"
-              @submit.prevent="submitStageCorrection(message, stage)">
-              <p :id="`${message.id}-${stage.stage}-confirm-label`">我将根据对需求的理解进行下一步操作</p>
-              <div class="chat-stage-choices">
-                <button v-focus-stage-confirm type="button"
-                  :disabled="message.stageReviewSubmitting === stage.stage || !!changedStageQuestion(message, stage)"
-                  @click="$emit('stage-review', {message, stage, choice: 'CONTINUE'})">是</button>
-                <button type="button" class="chat-stage-decline"
-                  :disabled="message.stageReviewSubmitting === stage.stage"
-                  aria-label="否" :aria-describedby="`${message.id}-${stage.stage}-decline-hint`"
-                  @click="reviewStageCorrection(message, stage)">
-                  <X :size="22" :stroke-width="2.5" aria-hidden="true" />
-                </button>
-                <span :id="`${message.id}-${stage.stage}-decline-hint`" class="chat-stage-decline-hint">
-                  你可以继续描述需求和需要修正的地方
-                </span>
-              </div>
-              <div class="chat-stage-correction">
-                <textarea
-                  rows="2"
-                  maxlength="200000"
-                  aria-label="补充或更正需求"
-                  :value="stageQuestionDraft(message, stage)"
-                  :disabled="message.stageReviewSubmitting === stage.stage"
-                  placeholder="补充或更正需求"
-                  @input="stageQuestionDrafts.set(stageReplayKey(message, stage), $event.target.value)"
-                  @keydown.enter.exact="submitStageCorrection(message, stage, $event)"
-                />
-                <button type="submit" class="chat-stage-correction-submit"
-                  :class="{ 'has-correction': changedStageQuestion(message, stage) }"
-                  :disabled="message.stageReviewSubmitting === stage.stage || !changedStageQuestion(message, stage)"
-                  aria-label="提交更正" title="提交更正（Enter）">
-                  <Check v-if="changedStageQuestion(message, stage)" :size="18" :stroke-width="2.5" aria-hidden="true" />
-                  <CornerDownLeft v-else :size="15" aria-hidden="true" />
-                </button>
-              </div>
-              <p :id="`${message.id}-${stage.stage}-confirm-hint`" class="chat-stage-keyboard-hint">
-                {{ changedStageQuestion(message, stage) ? '回车提交更正，Shift + Enter 换行' : '按 Tab 选择，回车或空格确认' }}
-              </p>
-              <p v-if="message.stageReviewError" role="alert">{{ message.stageReviewError }}</p>
-            </form>
+            <StageReviewCard
+              v-if="stage.replayComplete && (stage.sections.length || stage.answerPreview) && stage.state === 'PENDING' && !message.executionTerminal"
+              :key="stageReplayKey(message, stage)"
+              :stage="stage.stage"
+              :question="stageReplayTargets.get(message.id)?.question || ''"
+              :busy="message.stageReviewSubmitting === stage.stage"
+              :error="message.stageReviewError"
+              @decision="$emit('stage-review', { message, stage, ...$event })"
+            />
             <p v-else-if="stage.state === 'APPROVED'" class="chat-stage-choice-label">
               {{ stage.stage === 'DELIVER' ? '已确认交付' : '已选择继续' }}
             </p>

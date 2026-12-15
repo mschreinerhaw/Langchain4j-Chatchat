@@ -1,3 +1,4 @@
+import StageReviewCard from "../../components/StageReviewCard.vue";
 import NativeQuestionForm from '../../components/NativeQuestionForm.vue';
 import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
 import LiveAnalysisPreview from '../../components/LiveAnalysisPreview.vue';
@@ -6,7 +7,7 @@ import JsonResultPreview from '../../components/JsonResultPreview.vue';
 import { parseAnalysisResult } from './JsonResultPreview.js';
 import MarkdownIt from "markdown-it";
 import { linkKnowledgeCitations, knowledgeCitationId } from "../utils/knowledgeCitations.js";
-import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, CornerDownLeft, FileDown, Trash2, X } from "@lucide/vue";
+import { Check, ChevronDown, ChevronRight, CircleCheck, CircleX, Copy, FileDown, Trash2, X } from "@lucide/vue";
 import ResponseReferences from "../../components/ResponseReferences.vue";
 import ReportMarkdown from "../../components/ReportMarkdown.vue";
 import HtmlReportFrame from "../../components/HtmlReportFrame.vue";
@@ -137,14 +138,6 @@ export default {
   mixins: [chartAnalysisMixin],
   directives: {
     nativeReportImages,
-    focusStageConfirm: {
-      mounted(el) {
-        const doc = el.ownerDocument;
-        if (!doc.activeElement || doc.activeElement === doc.body) {
-          el.focus({ preventScroll: true });
-        }
-      }
-    },
     followActivity: {
       mounted(el) {
         el._followActivity = true;
@@ -180,7 +173,7 @@ export default {
     CircleCheck,
     CircleX,
     Copy,
-    CornerDownLeft,
+    StageReviewCard,
     X,
     FileDown,
     Trash2,
@@ -240,7 +233,6 @@ export default {
       archivedResultError: null,
       stageReplayOffsets: new Map(),
       stageReplayTimer: null,
-      stageQuestionDrafts: new Map(),
       openedSnapshots: new Set(),
       feedbackOptions: [
         { value: "useful", label: "\u6709\u7528" },
@@ -805,27 +797,6 @@ export default {
     },
     stageReplayKey(message, stage) {
       return JSON.stringify([message.id, message.taskId, stage.attemptId, stage.stage]);
-    },
-    stageQuestionDraft(message, stage) {
-      return this.stageQuestionDrafts.get(this.stageReplayKey(message, stage))
-        ?? this.stageReplayTargets.get(message.id)?.question ?? '';
-    },
-    changedStageQuestion(message, stage) {
-      const draft = this.stageQuestionDraft(message, stage).trim();
-      return draft && draft !== this.stageReplayTargets.get(message.id)?.question.trim() ? draft : '';
-    },
-    reviewStageCorrection(message, stage) {
-      const correctedQuestion = this.changedStageQuestion(message, stage);
-      this.$emit('stage-review', correctedQuestion
-        ? {message, stage, choice: 'REVISE', correctedQuestion}
-        : {message, stage, choice: 'STOP'});
-    },
-    submitStageCorrection(message, stage, event) {
-      if (event?.isComposing || event?.keyCode === 229) return;
-      if (event?.key === 'Enter') event.preventDefault();
-      if (event?.repeat || message.stageReviewSubmitting === stage.stage) return;
-      const correctedQuestion = this.changedStageQuestion(message, stage);
-      if (correctedQuestion) this.$emit('stage-review', {message, stage, choice: 'REVISE', correctedQuestion});
     },
     advanceStageReplay() {
       if (this.stageReplayTimer !== null) return;

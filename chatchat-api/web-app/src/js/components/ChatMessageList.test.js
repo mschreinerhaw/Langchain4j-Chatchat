@@ -816,16 +816,11 @@ it('renders the delivered answer as fragments arrive before the completion choic
     await nextTick();
     expect(host.querySelector('.chat-stage-markdown').textContent).toContain('已找到两条记录。');
     const confirm = host.querySelector('.chat-stage-confirmation');
-    const [yes, no] = confirm.querySelectorAll('.chat-stage-choices button');
-    expect(confirm.textContent).toContain('我将根据对需求的理解进行下一步操作');
-    expect(confirm.textContent).toContain('回车或空格确认');
-    expect(yes.textContent).toBe('是');
-    expect(no.classList.contains('chat-stage-decline')).toBe(true);
-    expect(no.getAttribute('aria-label')).toBe('否');
-    expect(document.getElementById(no.getAttribute('aria-describedby')).textContent.trim())
-      .toBe('你可以继续描述需求和需要修正的地方');
-    expect(confirm.querySelector('.chat-stage-choices').nextElementSibling)
-      .toBe(confirm.querySelector('.chat-stage-correction'));
+    const yes = confirm.querySelector('.primary');
+    expect(confirm.textContent).toContain('确认交付这份结果吗？');
+    expect(yes.textContent.trim()).toBe('确认交付');
+    expect(confirm.querySelector('.stop').textContent.trim()).toBe('停止任务');
+    expect(confirm.querySelector('textarea')).toBeNull();
     expect(document.activeElement).toBe(yes);
   } finally {
     app.unmount();
@@ -859,7 +854,7 @@ it('streams fragments into the phase message and asks the user before continuing
     await nextTick();
     expect(host.querySelector('.chat-stage-markdown').textContent).toContain('报表样例');
     expect(host.querySelector('.chat-stage-markdown').textContent).toContain('已生成');
-    host.querySelector('.chat-stage-choices button').click();
+    host.querySelector('.chat-stage-choices .primary').click();
     expect(choices[0]).toMatchObject({choice: 'CONTINUE', stage: {stage: 'PLAN', attemptId}});
     message.steps = mergeExecutionSteps(message.steps, [event(4, 'STAGE_REVIEW', {state: 'APPROVED'})]);
     await nextTick();
@@ -886,22 +881,29 @@ it('lets the user edit the current requirement within the confirmation card', as
   try {
     app.mount(host);
     await nextTick();
+    const edit = host.querySelector('.chat-stage-choices button:not(.primary):not(.stop)');
+    expect(edit.textContent.trim()).toBe('修改需求');
+    edit.click();
+    await nextTick();
+    const first = host.querySelector('textarea');
+    expect(first.value).toBe(question.content);
+    expect(document.activeElement).toBe(first);
+    first.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    await nextTick();
+    expect(choices).toHaveLength(0);
+    expect(host.querySelector('textarea')).toBeNull();
+    document.activeElement.click();
+    await nextTick();
     const input = host.querySelector('.chat-stage-correction textarea');
-    const [yes] = host.querySelectorAll('.chat-stage-choices button');
     const submit = host.querySelector('.chat-stage-correction-submit');
     expect(input.value).toBe(question.content);
-    expect(yes.disabled).toBe(false);
     expect(submit.disabled).toBe(true);
-    expect(submit.classList.contains('has-correction')).toBe(false);
-    expect(submit.querySelector('.lucide-check')).toBeNull();
+    expect(host.querySelector('.chat-stage-choices')).toBeNull();
 
     input.value = '汇总上月状态\n附变更列表';
     input.dispatchEvent(new Event('input', {bubbles: true}));
     await nextTick();
-    expect(yes.disabled).toBe(true);
     expect(submit.disabled).toBe(false);
-    expect(submit.classList.contains('has-correction')).toBe(true);
-    expect(submit.querySelector('.lucide-check')).not.toBeNull();
     input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', isComposing: true, bubbles: true}));
     input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', shiftKey: true, bubbles: true}));
     expect(choices).toHaveLength(0);
@@ -910,6 +912,14 @@ it('lets the user edit the current requirement within the confirmation card', as
     expect(choices[0]).toMatchObject({choice: 'REVISE', correctedQuestion: input.value});
     submit.click();
     expect(choices[1]).toMatchObject(choices[0]);
+    host.querySelector('.review-edit-actions button[type="button"]').click();
+    await nextTick();
+    host.querySelector('.chat-stage-choices .stop').click();
+    expect(choices[2]).toMatchObject({choice: 'STOP', stage: {attemptId}});
+    message.stageReviewSubmitting = 'PLAN';
+    await nextTick();
+    expect(host.querySelector('.stop').textContent.trim()).toBe('正在停止');
+    expect(host.querySelectorAll('.chat-stage-choices button:disabled')).toHaveLength(3);
   } finally {
     app.unmount();
     host.remove();
@@ -992,7 +1002,7 @@ it('replays a buffered plan gradually and shows the interpretation only in the p
 
     await vi.advanceTimersByTimeAsync(1600);
     expect(plan.textContent).toContain('最后一条分析要求');
-    expect(plan.querySelector('.chat-stage-choices button').textContent).toBe('是');
+    expect(plan.querySelector('.chat-stage-choices .primary').textContent.trim()).toBe('确认继续');
   } finally {
     app.unmount();
     vi.useRealTimers();

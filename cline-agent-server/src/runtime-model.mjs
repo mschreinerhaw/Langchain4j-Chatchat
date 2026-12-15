@@ -1,4 +1,6 @@
-﻿/** Resolve a task's signed model only through the deployment's fixed Java authority.
+﻿import {NATIVE_EDITOR_TEXT_LIMIT} from './native-editor-schema.mjs';
+
+/** Resolve a task's signed model only through the deployment's fixed Java authority.
  * Credentials stay in the root-owned broker record, never in a Worker grant.
  */
 export async function resolveRuntimeModel(contract,authority,grant,{fetchImpl=fetch}={}){
@@ -105,10 +107,43 @@ function compactHistory(body) {
  return removed;
 }
 
+// OpenCode's built-in write/edit bypass the MCP editor schema. Publish a
+// conservative per-call character envelope, not a tokenizer or a billing limit.
+// Never slice generated arguments: only OpenCode may execute a complete call.
+function boundOpenCodeEditor(body, maxTokens) {
+ if (!Array.isArray(body.tools) || !Number.isSafeInteger(maxTokens) || maxTokens < 1) return;
+ const size = Math.max(1, Math.min(NATIVE_EDITOR_TEXT_LIMIT, Math.floor(maxTokens * 0.75)));
+ const canEdit = body.tools.some(t => t?.function?.name === 'edit' && t.function.parameters?.properties?.newString);
+ body.tools = body.tools.map(tool => {
+  const fn = tool?.function, props = fn?.parameters?.properties;
+  if (tool?.type !== 'function' || props?.path?.type !== 'string') return tool;
+  const write = fn.name === 'write' && props.content?.type === 'string';
+  const edit = fn.name === 'edit' && props.oldString?.type === 'string' && props.newString?.type === 'string';
+  if (!write && !edit) return tool;
+  const properties = {...props};
+  function limit(field, cap) {
+   const schema = props[field];
+   const maxLength = Math.min(schema.maxLength ?? cap, Math.max(schema.minLength ?? 0, cap));
+   properties[field] = {...schema, maxLength};
+   return maxLength;
+  }
+  const anchor = Math.max(1, Math.floor(size / 4));
+  const contract = write
+   ? 'Maximum content: '+limit('content',size)+' characters per call.' +
+     (canEdit ? ' For longer files write only the first section, then extend with edit in separate turns.' : '')
+   : 'Maximum oldString: '+limit('oldString',anchor)+' characters; maximum newString: '+limit('newString',Math.max(1,size-anchor))+
+     ' characters per call. To append, replace a short unique suffix with itself plus the next section.';
+  if (fn.description?.startsWith(contract+'\n')) return tool;
+  const description = contract+'\n'+(fn.description ?? '');
+  return {...tool,function:{...fn,description,parameters:{...fn.parameters,properties}}};
+ });
+}
+
 // Compaction shares the published output ceiling with the primary turn.
 // Keep that space for the checkpoint on providers with an explicit off switch.
 export function applyRuntimeReasoning(body, profile, responses, engine, headers) {
  const compaction = engine === 'OPENCODE' && headers['x-runtime-opencode-compaction'] === '1';
+ if (engine === 'OPENCODE' && !responses && !compaction) boundOpenCodeEditor(body,profile.maxTokens);
  const omitted = compaction && !responses ? compactHistory(body) : 0;
  const disableThinking = compaction && !responses && profile.reasoningParameter === 'qwen-thinking';
  if (disableThinking) {

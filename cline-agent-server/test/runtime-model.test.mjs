@@ -160,3 +160,37 @@ test('OpenCode checkpoint bounds large history with no reasoning mapping and pre
   assert.deepEqual(primary,{messages:original});
  }
 });
+const editorTool = (name, ...fields) => ({type:'function',function:{name,description:name,
+ parameters:{type:'object',properties:Object.fromEntries(['path',...fields].map(f=>[f,{type:'string'}]))}}});
+
+test('OpenCode publishes section sizes for native writes and anchored edits without altering completed arguments',()=>{
+ const tools=[editorTool('write','content'),editorTool('edit','oldString','newString'),editorTool('other','content')];
+ const messages=[{role:'assistant',tool_calls:[{function:{name:'write',arguments:'x'.repeat(12000)}}]}];
+ const body={tools,messages};
+ const original=structuredClone(body);
+ applyRuntimeReasoning(body,{maxTokens:4096},false,'OPENCODE',{});
+ const [write,edit,other]=body.tools.map(t=>t.function);
+ assert.equal(write.parameters.properties.content.maxLength,3072);
+ assert.match(write.description,/first section/);
+ assert.equal(edit.parameters.properties.oldString.maxLength,768);
+ assert.equal(edit.parameters.properties.newString.maxLength,2304);
+ assert.match(edit.description,/unique suffix/);
+ assert.deepEqual(other,tools[2].function);
+ assert.deepEqual({tools,messages:body.messages},original);
+});
+
+test('Native editor hints preserve stricter contracts, permissions and protocol boundaries',()=>{
+ const tools=[editorTool('write','content')];
+ tools[0].function.parameters.properties.content.maxLength=256;
+ for(const args of [[{},false,'OPENCODE',{}],[{maxTokens:4096},false,'CLINE',{}],
+  [{maxTokens:4096},true,'OPENCODE',{}],[{maxTokens:4096},false,'OPENCODE',{'x-runtime-opencode-compaction':'1'}]]){
+  const body={tools};
+  applyRuntimeReasoning(body,...args);
+  assert.equal(body.tools,tools);
+ }
+ const body={tools};
+ applyRuntimeReasoning(body,{maxTokens:4096},false,'OPENCODE',{});
+ assert.match(body.tools[0].function.description,/256 characters/);
+ assert.doesNotMatch(body.tools[0].function.description,/edit/);
+ assert.equal(body.tools.length,1);
+});

@@ -58,6 +58,11 @@ test('model credentials use only fixed authority; response is task-bound and nev
  const value=await resolve({model:model.providerModel,baseUrl:'https://provider/v1',apiKey:'private'});
  assert.equal(value.apiKey,'private');assert.equal(options.redirect,'manual');assert.equal(options.headers.Authorization,'Bearer signed-grant');
  const connection={model:model.providerModel,baseUrl:'https://provider/v1',apiKey:'private'};
+ const disabled=await resolve({...connection,requestedReasoningEffort:'off',reasoningParameter:'qwen-thinking'});
+ const body={reasoning_effort:'low',chat_template_kwargs:{other:true}};
+ assert.equal(applyRuntimeReasoning(body,disabled,false,'OPENCODE',{}).reasoningEffort,'off');
+ assert.deepEqual(body,{enable_thinking:false,chat_template_kwargs:{enable_thinking:false,other:true}});
+ await assert.rejects(resolve({...connection,requestedReasoningEffort:'off',reasoningParameter:'standard'}),/Invalid frozen/);
  const frozen=await resolve({...connection,requestedReasoningEffort:'auto',reasoningEffort:'high'});
  assert.equal(frozen.reasoningEffort,'high');
  for(const requestedReasoningEffort of ['off','xhigh']){

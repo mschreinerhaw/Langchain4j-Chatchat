@@ -18,7 +18,7 @@ export async function resolveRuntimeModel(contract,authority,grant,{fetchImpl=fe
  const requested=value.requestedReasoningEffort,effective=value.reasoningEffort;
  const format=value.reasoningParameter;
  if(requested!==undefined&&!['auto','off','minimal','low','medium','high','xhigh'].includes(requested)
-  ||format!==undefined&&(effective===undefined||!validEffort(format,effective))
+  ||format!==undefined&&!(requested==='off'&&format==='qwen-thinking')&&!validEffort(format,effective)
   ||effective!==undefined&&(!requested||!validEffort(format??'standard',effective))
   ||requested==='off'&&effective!==undefined
   ||effective!==undefined&&requested!=='auto'&&format===undefined&&requested!==effective)
@@ -183,7 +183,8 @@ export function applyRuntimeReasoning(body, profile, responses, engine, headers)
  const compaction = engine === 'OPENCODE' && headers['x-runtime-opencode-compaction'] === '1';
  if (engine === 'OPENCODE' && !responses && !compaction) boundOpenCodeEditor(body,body.max_tokens??profile.maxTokens);
  const omitted = compaction && !responses ? compactHistory(body) : 0;
- const disableThinking = compaction && !responses && profile.reasoningParameter === 'qwen-thinking';
+ const disableThinking = engine==='OPENCODE' && !responses && profile.reasoningParameter === 'qwen-thinking'
+  && (compaction || profile.requestedReasoningEffort==='off');
  if (disableThinking) {
   applyPublishedReasoning(body, {requestedReasoningEffort:'off'});
   body.enable_thinking = false;

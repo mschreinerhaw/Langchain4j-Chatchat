@@ -312,6 +312,10 @@ public class NativeRuntimeMcpController {
             connection.put("requestedReasoningEffort",requested);
             if(effective!=null) connection.put("reasoningEffort",effective);
             if(effective!=null && parameter!=null) connection.put("reasoningParameter",parameter);
+            // Off has no effort value. Preserve the published switch for native requests.
+            if(engine == CodingEngineType.OPENCODE && "off".equals(requested)
+                    && Boolean.FALSE.equals(reasoningPolicy.options(selected,requested).get("enable_thinking")))
+                connection.put("reasoningParameter","qwen-thinking");
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(connection);
         });
     }

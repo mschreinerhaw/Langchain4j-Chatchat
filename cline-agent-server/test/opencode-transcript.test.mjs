@@ -216,6 +216,20 @@ test('published diagnostic text redacts credentials', () => {
     'HTTP 503 Bearer [REDACTED] secret=[REDACTED] [REDACTED]');
 });
 
+test('browser discovery is limited to editable, confined native tasks',()=>{
+  const toolPermissions=['read_files','editor','python_execute'];
+  const config={toolPermissions,openCodeOciShell:true};
+  const allowed=openCodeWorkerPermissions(config,'runtime-coding');
+  assert.equal(allowed.browser,true);
+  assert.ok(allowed.permissions.some(p=>p.action==='runtime_browser_test'&&p.effect==='allow'));
+  assert.ok(!allowed.profiles['runtime-explore'].permissions.some(p=>p.action==='runtime_browser_test'));
+  for(const options of [{...config,openCodeOciShell:false},{...config,openCodeStudio:true},
+    ...toolPermissions.map(skip=>({...config,toolPermissions:toolPermissions.filter(p=>p!==skip)}))]){
+    assert.equal(openCodeWorkerPermissions(options,'runtime-analysis').browser,false);
+  }
+  assert.equal(openCodeWorkerPermissions(config,'runtime-planning').browser,false);
+});
+
 test('an authorized native child inherits only the parent read capabilities', () => {
   const config = {toolPermissions: ['read_files', 'editor', 'python_execute', 'search_codebase', 'skills']};
   const {profiles,permissions} = openCodeWorkerPermissions(config, 'runtime-analysis');

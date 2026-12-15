@@ -275,16 +275,15 @@ def wait_for(service, seconds, check=None):
 
 def native_config(native):
     config = json.loads(Path(native["executor_config"]).read_text())
-    root = Path(config["workerStorage"]["mountPath"])
-    if not root.is_mount() or config.get("maxWorkers") != 1:
-        raise ValueError("OpenCode requires the dedicated bounded filesystem and single Worker capacity")
-    fs = os.statvfs(root)
-    if fs.f_frsize * fs.f_blocks > config["workerStorage"]["maxBytes"]:
-        raise ValueError("OpenCode Worker filesystem exceeds the configured hard disk limit")
+    root = Path(config["workersRoot"])
+    if (not root.is_absolute() or not root.is_dir() or root.resolve() != root
+            or str(root) != config.get("hostWorkersRoot")
+            or type(config.get("maxWorkers")) is not int or config["maxWorkers"] < 1):
+        raise ValueError("Invalid OpenCode workspace directory or Worker capacity")
     for standby in native.get("standby_mounts", []):
         path = Path(standby)
-        if not path.is_absolute() or not path.is_mount():
-            raise ValueError(f"OpenCode standby filesystem must be mounted first: {standby}")
+        if not path.is_absolute() or not path.is_dir() or path.resolve() != path:
+            raise ValueError(f"OpenCode standby directory unavailable: {standby}")
     images = [config[key] for key in ("workerImage", "openCodeWorkerImage")]
     if config.get("ociShell"):
         images.append(config["ociShell"]["image"])

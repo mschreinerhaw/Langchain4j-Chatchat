@@ -30,7 +30,7 @@ class InstallStandbyTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             installer.java_configuration(config, args)
 
-    def test_records_only_the_bounded_workspace_and_reuses_the_same_mount(self):
+    def test_records_only_the_worker_directory_and_reuses_the_same_mount(self):
         manifest = {"services": [{"role": "daemon", "mounts": []}], "native": {}}
         for _ in range(2):
             installer.register_daemon_mount(manifest, PurePosixPath("/opt/standby/worker-mount"))

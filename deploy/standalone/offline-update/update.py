@@ -224,17 +224,12 @@ class Update:
         for path in executors:
             if "studio" in path.name:
                 continue
-            storage = configs[path].get("workerStorage") or {}
-            mount = Path(storage.get("mountPath") or ".")
             workers = Path(configs[path]["workersRoot"])
-            limit = storage.get("maxBytes")
-            message = f"Dedicated Worker storage is unavailable for {path}. Run python3 repair-opencode.py --check."
-            require(mount.is_absolute() and mount.resolve() == mount and workers.resolve() == workers
-                    and mount.is_dir() and workers.is_dir() and under(workers, mount)
-                    and mount.stat().st_dev != mount.parent.stat().st_dev
-                    and workers.stat().st_dev == mount.stat().st_dev and type(limit) is int, message)
-            fs = os.statvfs(mount)
-            require(0 < fs.f_frsize * fs.f_blocks <= limit, message)
+            capacity = configs[path].get("maxWorkers")
+            require(workers.is_absolute() and workers.is_dir() and workers.resolve() == workers
+                    and str(workers) == configs[path].get("hostWorkersRoot")
+                    and type(capacity) is int and capacity > 0,
+                    f"Invalid Worker directory or capacity for {path}")
         self.ensure_idle(executors.values())
         for name, owner in DATABASE_OWNERS.items():
             require(output(*self.db(name, "psql", "-XAt", "-v", "ON_ERROR_STOP=1", as_owner=True),

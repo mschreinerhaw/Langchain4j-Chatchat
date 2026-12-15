@@ -20,6 +20,17 @@ export function workerRuntime(cfg){
  throw reject('Unknown fixed Worker runtime profile');
 }
 export function exact(value,keys){if(!value||Array.isArray(value)||typeof value!=='object'||Object.keys(value).some(k=>!keys.includes(k)))throw reject('Unexpected request fields');}
+// OpenCode uses the signed Silo task for durable data. Docker needs only
+// the same trusted, per-worker scratch directory on both sides of the bind.
+export function workerStoragePolicy(cfg,c){
+ if(c.engineType!=='OPENCODE')return cfg.workerStorage?boundedWorkerStorage(cfg):null;
+ if(!c.s3||!Number.isSafeInteger(cfg.maxWorkers)||cfg.maxWorkers<1
+    ||cfg.hostWorkersRoot!==cfg.workersRoot||!cfg.workersRoot
+    ||resolve(cfg.workersRoot)!==cfg.workersRoot||!safeTree(cfg.workersRoot).isDirectory()
+    ||realpathSync(cfg.workersRoot)!==cfg.workersRoot)
+  throw reject('Invalid OpenCode Silo workspace or Worker capacity',503);
+ return null;
+}
 export function boundedWorkerStorage(cfg) {
  const policy=cfg.workerStorage;
  if(!policy||cfg.maxWorkers!==1||cfg.hostWorkersRoot!==cfg.workersRoot||typeof policy.mountPath!=='string'

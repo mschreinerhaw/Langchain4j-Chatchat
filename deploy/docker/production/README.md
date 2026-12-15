@@ -103,9 +103,9 @@ OpenCode 节点的容量，使等待任务能在收到容量拒绝时发出扩�
   API 容器内可写的绝对路径，指向部署时预建的空文件。宿主机控制器只读取该文件的
   修改时间。给 API 单独挂载此需求目录，限制访问控制器配置及 Docker socket。
 - 每个备用节点使用独立的 Compose 项目，服务名为 `executor`、`broker` 和
-  `recovery`。使用预构建的固定镜像、独立的状态目录和有硬上限的 Worker 文件
-  系统。Worker 工作区路径在 Broker、Executor 和专用 Docker 守护进程内必须指向
-  同一挂载。宿主启动时应先挂载该文件系统，再恢复 Docker 服务。备用 Broker 需
+  `recovery`。使用预构建的固定镜像、独立状态目录和系统计算目录。每个 Worker
+  使用 `workersRoot/<workerId>/workspace`。Broker、Executor 和专用 Docker
+  守护进程必须通过同一路径访问同一目录。备用 Broker 需
   能解析 Silo 签名 URL 中的主机名。若主 Broker 通过 `extra_hosts` 解析，应将
   对应配置带入备用 Compose 项目。
 - 在宿主通过 systemd 运行 `python3 opencode-autoscale.py /受控目录/policy.json`。
@@ -120,7 +120,7 @@ OpenCode 节点的容量，使等待任务能在收到容量拒绝时发出扩�
 
 现有主节点采用独立专用 Docker 守护进程时，用同目录的
 `install-opencode-standby.py` 重建备用节点。安装器从可信主节点配置读取固定镜像和
-现有授权，分配独立的 Executor 凭据、状态目录和有硬上限的 ext4 文件系统。
+现有授权，分配独立的 Executor 凭据、状态目录和计算目录。
 Java 容器应已将需求目录单独挂载为可写，其他备用节点配置保存在宿主机。
 以下示例使用 18100 的部署路径。
 
@@ -128,7 +128,6 @@ Java 容器应已将需求目录单独挂载为可写，其他备用节点配置
 sudo python3 deploy/docker/production/install-opencode-standby.py \
   --root /opt/ros18100-open-elastic \
   --primary /opt/runtime-os/p18-d736e9f/open \
-  --storage /mnt/disk01/ros18100-open-elastic/storage.img \
   --demand /mnt/disk01/runtime-os-recovery-6be0f7033/private/elastic-requests/opencode-elastic \
   --project ros18100-opencode-elastic --port 18364 \
   --docker-run-manifest /opt/ros21/recovery/docker-run/ros18100.json \

@@ -131,12 +131,12 @@ def export(manifest, destination, env_dir, standby=None):
     if native:
         config = launcher["read_private"](Path(native["executor_config"]))
         # Export checks independent of the current deployment's daemon/container status.
-        mounts = [config["workerStorage"]["mountPath"], *native.get("standby_mounts", [])]
+        mounts = [config["workersRoot"], *native.get("standby_mounts", [])]
         images = launcher["native_config"](native)
         blocks.append(f"worker_host={quote('unix://' + native['socket'])}")
         blocks.append(f"executor_socket={quote(config['socketPath'])}")
         blocks.append("worker_images=(" + " ".join(map(quote, images)) + ")")
-        checks.extend(f"mountpoint -q -- {quote(path)} || die {quote('Missing bounded filesystem: ' + path)}" for path in mounts)
+        checks.extend(f"test -d {quote(path)} || die {quote('Missing Worker directory: ' + path)}" for path in mounts)
     for name, network in manifest["networks"].items():
         signature = quote(network_signature(network))
         checks.append(f"check_network {quote(name)} {signature}")

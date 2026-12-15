@@ -17,14 +17,16 @@ sudo sh update.sh apply --root /opt/ros21
 
 外置 PostgreSQL 容器使用 `--postgres-container <现场容器名>`。脚本使用标准数据库 `live_runtime_api`、`live_runtime_mcp` 和 `chatchat_news`。其他 Compose 拓扑应先按现场配置评估兼容，脚本会在遇到未知拓扑时停止。
 
-旧站点的分析节点缺少独立工作盘或 Python 工具权限时，在同一个更新目录运行：
+OpenCode 使用已有的 Silo 签名传输链路。输入按版本下载，成果在停止和封存校验后上传，恢复数据按任务和执行代次隔离。系统计算目录按 Worker UUID 分开，无需配置 `workerStorage` 或独立磁盘配额。并发数由 Broker 和 Executor 的容量策略控制。
+
+需要清理旧配置或补齐 Python 工具权限时，在同一个更新目录运行以下命令。
 
 ```sh
 sudo python3 repair-opencode.py --check
 sudo python3 repair-opencode.py
 ```
 
-先暂停新任务并排空分析和 Studio。脚本为缺失的工作盘默认分配每节点 8 GiB，保留原目录，并按原有权限迁移 `python_execute`。使用 `--size-gib` 可调整新工作盘容量。修复会短暂停止原本运行的分析和 Studio 服务，随后恢复原先运行的服务。复测通过前保留脚本输出的备份目录及原工作目录。该目录也保存开机挂载使用的磁盘镜像。
+先暂停新任务并排空分析和 Studio。脚本备份配置、移除旧的 `workerStorage` 字段并迁移 `python_execute` 权限，随后恢复原先运行的服务。已有磁盘镜像、挂载和开机挂载配置保持原状。如果旧目录仍挂载在限额文件系统上，物理容量限制仍然存在。需在停机并备份后将数据迁移到普通系统目录，同步调整开机挂载和各服务绑定路径，核对数据和权限后再恢复服务。
 
 ## 验收与回滚
 

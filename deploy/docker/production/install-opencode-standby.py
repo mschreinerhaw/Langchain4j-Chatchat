@@ -90,10 +90,10 @@ def register_daemon_mount(manifest, worker_mount):
 
 def configure(args):
     root, source = args.root.resolve(), args.primary.resolve()
-    storage, demand = args.storage.resolve(), args.demand.resolve()
+    demand = args.demand.resolve()
     if root == source or source in root.parents or not args.project or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,43}", args.project):
         raise ValueError("Select an independent standby directory and Compose project")
-    for path in (root, source, storage, demand):
+    for path in (root, source, demand):
         if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(path)):
             raise ValueError("Deployment paths must be absolute and contain no spaces or shell arguments")
 
@@ -102,8 +102,9 @@ def configure(args):
     )
     if set(primary_compose["services"]) != {"broker", "executor", "recovery"} or args.port == primary_broker["port"]:
         raise ValueError("A separate standby port and the primary three-service Compose layout are required")
-    if primary_executor["daemonMode"] != "dedicated-rootful" or primary_executor["maxWorkers"] != 1:
-        raise ValueError("Expected an independently pinned Docker daemon and one Worker per node")
+    capacity = primary_executor.get("maxWorkers")
+    if primary_executor["daemonMode"] != "dedicated-rootful" or type(capacity) is not int or capacity < 1:
+        raise ValueError("Expected an independently pinned Docker daemon and positive Worker capacity")
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", primary_executor["openCodeWorkerImage"]):
         raise ValueError("The OpenCode Worker image must be pinned by digest")
     daemon = "unix://" + primary_executor["dockerSocket"]
@@ -114,16 +115,6 @@ def configure(args):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         if directory.stat().st_uid != 0 or directory.stat().st_mode & 0o022:
             raise ValueError(f"Expected a root-owned deployment directory: {directory}")
-    storage.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    quota = primary_executor["workerStorage"]["maxBytes"]
-    if not storage.exists():
-        with storage.open("xb") as file:
-            file.truncate(quota)
-        run("mkfs.ext4", "-q", "-m", "0", str(storage))
-    if not storage.is_file() or storage.stat().st_size != quota or run("blkid", "-p", "-s", "TYPE", "-o", "value", str(storage)) != "ext4":
-        raise ValueError("Standby disk image does not match the primary Worker capacity policy")
-    storage.chmod(0o600)
-
     if not demand.exists():
         fd = os.open(demand, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
         try:
@@ -145,8 +136,8 @@ def configure(args):
     if executor["instanceId"] == primary_executor["instanceId"]:
         raise ValueError("Standby Executor ID cannot match the primary")
     worker_mount = root / "worker-mount"
+    executor.pop("workerStorage", None)
     executor.update({
-        "workerStorage": {"mountPath": str(worker_mount), "maxBytes": quota},
         "workersRoot": str(worker_mount / "w"), "hostWorkersRoot": str(worker_mount / "w"),
         "controlRoot": str(root / "control" / "executor"), "socketPath": str(root / "executor.sock"),
         "usePublishedDaemonBindings": True,
@@ -171,26 +162,15 @@ def configure(args):
         "healthUrl": f"http://{broker['host']}:{args.port}/health/live",
         "workerDaemon": daemon, "executorId": executor["instanceId"],
         "idleSeconds": 3600, "minMemoryBytes": 6 * 1024**3,
-        "minFreeBytes": {"/opt": 8 * 1024**3, str(storage.parent): 10 * 1024**3},
+        "minFreeBytes": {"/opt": 8 * 1024**3, str(worker_mount): 10 * 1024**3},
     })
     write(root / "opencode-autoscale.py", Path(__file__).with_name("opencode-autoscale.py").read_text(), 0o755)
-    mount_unit = run("systemd-escape", "--path", "--suffix=mount", str(worker_mount))
     manager = Path("/etc/systemd/system")
-    write(manager / mount_unit, f"""[Unit]
-Description=Bounded OpenCode standby workspace
-RequiresMountsFor={storage.parent}
-
-[Mount]
-What={storage}
-Where={worker_mount}
-Type=ext4
-Options=loop,nodev,nosuid
-""", 0o644)
     write(manager / (args.project + ".service"), f"""[Unit]
 Description=Temporal OpenCode standby
-Requires=docker.service {mount_unit}
-After=docker.service {mount_unit}
-RequiresMountsFor={demand.parent}
+Requires=docker.service
+After=docker.service
+RequiresMountsFor={demand.parent} {worker_mount}
 
 [Service]
 Type=simple
@@ -205,7 +185,7 @@ WantedBy=multi-user.target
     run("systemctl", "daemon-reload")
     run("systemctl", "enable", args.project + ".service")
     run("systemctl", "restart", args.project + ".service")
-    print(f"Started {args.project}.service with its bounded workspace mount")
+    print(f"Started {args.project}.service with its system workspace directory")
     if args.docker_run_manifest:
         manifest = args.docker_run_manifest.resolve(strict=True)
         old_manifest = read(manifest)
@@ -226,7 +206,7 @@ WantedBy=multi-user.target
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("root", "primary", "storage", "demand"):
+    for option in ("root", "primary", "demand"):
         parser.add_argument("--" + option, required=True, type=Path)
     parser.add_argument("--project", required=True)
     parser.add_argument("--port", required=True, type=int)

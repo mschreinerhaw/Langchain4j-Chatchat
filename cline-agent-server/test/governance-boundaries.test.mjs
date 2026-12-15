@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {signContract,verifyContract,contractHash,authorizeSession,holdsCapacity,runtimeModelProfile,permitsNativeBrokerRequest} from '../src/task-contract.mjs';
 import {workerContainerSpec} from '../src/docker-engine.mjs';
-import {boundedWorkerStorage,buildSpec,taskGrant} from '../src/worker-executor-policy.mjs';
+import {workerStoragePolicy,mountAnchor,boundedWorkerStorage,buildSpec,taskGrant} from '../src/worker-executor-policy.mjs';
 const key='a'.repeat(64),contract={version:1,tenantId:'tenant-a',userId:'user-a',taskId:'task-a',sessionId:'session-a',workspaceRef:'project',modelProfile:'qwen',budgetPolicy:{status:'DEFERRED_STAGE_2_REVIEW'},toolPermissions:['read_files','editor'],dataPermissions:['dataset-a'],networkPolicy:'broker-only',expiresAt:Date.now()+3600000};
 test('signed task identities reject tampering, expiry and arbitrary workspace paths',()=>{
  assert.deepEqual(verifyContract(signContract(contract,key),key),contract);
@@ -72,6 +72,17 @@ test('enabled OpenCode allocation uses the distinct pinned image and readonly sc
  assert(openCode.HostConfig.Mounts.some(m=>m.Target==='/workspace/input'&&m.ReadOnly));
  assert(openCode.HostConfig.Mounts.every(m=>m.Source.startsWith('/isolated/'+workerId+'/')));
  assert.throws(()=>buildSpec({...contract,engineType:'OPENCODE'},request,{...cfg,openCodeWorkerImage:undefined}),{status:503});
+});
+test('OpenCode uses isolated Silo-backed workers without a disk policy',()=>{
+ const root=process.cwd(),cfg={workersRoot:root,hostWorkersRoot:root,maxWorkers:3};
+ const c={engineType:'OPENCODE',s3:{}};
+ assert.equal(workerStoragePolicy(cfg,c),null);
+ assert.equal(workerStoragePolicy({...cfg,workerStorage:{mountPath:root,maxBytes:1}},c),null);
+ assert.notEqual(mountAnchor(root,crypto.randomUUID()),mountAnchor(root,crypto.randomUUID()));
+ assert.throws(()=>mountAnchor(root,'../other'));
+ assert.throws(()=>workerStoragePolicy(cfg,{...c,s3:null}),{status:503});
+ for(const patch of [{hostWorkersRoot:'/other'},{maxWorkers:0},{maxWorkers:1.5}])
+  assert.throws(()=>workerStoragePolicy({...cfg,...patch},c),{status:503});
 });
 test('bounded Worker storage rejects an ordinary directory and mismatched daemon mount path',()=>{
  const root=process.cwd(),policy={mountPath:root,maxBytes:64*1024*1024};

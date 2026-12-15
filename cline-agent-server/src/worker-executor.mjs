@@ -11,7 +11,7 @@ import {nodeArtifactPaths} from './node-validation.mjs';
 import {isInterpretationPlanning,isNativeAnalysis,nativeWorkerAnalysisProfile} from './task-contract.mjs';
 import {evidenceToolName} from './analysis-evidence-mcp.mjs';
 import {resolveAnalysisObservation,validateObservationGrants} from './analysis-observation.mjs';
-import {reject,exact,taskGrant,identity,validateCreate,safeTree,mountAnchor,assertAnchors,buildSpec,verifyOwned,uuid,workerRuntime,boundedWorkerStorage} from './worker-executor-policy.mjs';
+import {reject,exact,taskGrant,identity,validateCreate,safeTree,mountAnchor,assertAnchors,buildSpec,verifyOwned,uuid,workerRuntime,workerStoragePolicy} from './worker-executor-policy.mjs';
 
 const cfg=JSON.parse(readFileSync(process.env.CLINE_EXECUTOR_CONFIG));
 const analysisObservationGrants=validateObservationGrants(cfg.analysisObservationGrants);
@@ -132,7 +132,7 @@ function protectShellWorkspace(id){
 }
 async function create(c,b){
  validateCreate(b);const built=buildSpec(c,b,cfg);let existing;
- const disk=(cfg.workerStorage||c.engineType==='OPENCODE')?boundedWorkerStorage(cfg):null;
+ const disk=workerStoragePolicy(cfg,c);
  try{existing=await docker.inspect(built.name);}catch(e){if(e.dockerStatus!==404)throw e;}
  if(existing){verifyOwned(existing,c,b.workerId,cfg);if(existing.Config.Labels['cline.request']!==built.spec.Labels['cline.request'])throw reject('Immutable Worker create conflict',409);assertAnchors(cfg.workersRoot,b.workerId);return view(existing,c,b.workerId);}
  if(existsSync(taskClosed(c)))throw reject('Task Worker closed; cleanup never authorizes recreation',409);
@@ -236,7 +236,7 @@ async function route(req,b){
      if(c.openCodeOciShell===true)await ociShell.activate(c,id,identity(c,cfg).owner,info.Id);
      return view(info,c,id);
     }
-    if(cfg.workerStorage||c.engineType==='OPENCODE')boundedWorkerStorage(cfg);
+    workerStoragePolicy(cfg,c);
     if(info.State.StartedAt&&!info.State.StartedAt.startsWith('0001-'))throw reject('Worker restart is not an admitted capability',409);
     if(c.openCodeOciShell===true){
      protectShellWorkspace(id);

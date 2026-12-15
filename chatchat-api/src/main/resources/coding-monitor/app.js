@@ -322,7 +322,11 @@ function changeTaskView(platform){
 }
 $('view-platform-tasks').onclick=()=>changeTaskView(true);
 $('view-coding-tasks').onclick=()=>changeTaskView(false);
-$('platform-task-filter').onreset=()=>{pageGroup='all';platformPage=1;queueMicrotask(()=>changeTaskView(true));};
+$('platform-task-filter').onreset=event=>{
+ event.preventDefault();
+ event.currentTarget.elements.keyword.value='';
+ pageGroup='all';platformPage=1;changeTaskView(true);
+};
 $('platform-task-filter').onsubmit=event=>{
  pageGroup='all';
  event.preventDefault();platformPage=1;changeTaskView(true);

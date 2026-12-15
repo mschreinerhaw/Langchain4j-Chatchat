@@ -301,6 +301,19 @@ class AgentTaskServiceTest {
         payloadMethod.setAccessible(true);
         Map<String,Object> payload = (Map<String,Object>) payloadMethod.invoke(contract, response);
         assertThat(payload).containsEntry("status", "FAILED");
+        assertThat(payload.get("answer")).isEqualTo("本次任务未能完成，请稍后再试。");
+    }
+
+    @Test
+    void failureContractDoesNotPublishWorkerDiagnostics() throws Exception {
+        AgentTaskService service = taskService(mock(AgentEventBus.class), mock(AgentEventStore.class),
+            mock(AgentTaskLatestRepository.class), mock(TaskConfirmRepository.class), new ObjectMapper());
+        Method compile = AgentTaskService.class.getDeclaredMethod("compileFailureResult", String.class, String.class);
+        compile.setAccessible(true);
+        Object contract = compile.invoke(service, "Native Worker stopped without delivery", "IllegalStateException");
+        Method summary = contract.getClass().getDeclaredMethod("answerSummary");
+        summary.setAccessible(true);
+        assertThat(summary.invoke(contract)).isEqualTo("本次任务未能完成，请稍后再试。");
     }
 
     @Test

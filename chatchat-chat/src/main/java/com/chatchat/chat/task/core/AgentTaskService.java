@@ -3048,7 +3048,8 @@ public class AgentTaskService {
         };
         String displayAnswer = switch (status) {
             case "SUCCESS" -> answer;
-            case "FAILED" -> firstText(answer, firstTextValue(agentMetadata.get("errorMessage"), "必需工具未完成，已阻断最终回答。请检查工具调用失败原因后重试。"));
+            case "FAILED" -> answer.isBlank() || answer.equals(agentMetadata.get("errorMessage"))
+                || "Analysis report delivery failed.".equals(answer) ? FAILURE_NOTICE : answer;
             case "PARTIAL", "PARTIAL_SUCCESS" -> firstText(answer, "本次诊断已获得部分工具结果；已保留成功证据和失败记录。");
             case "TIME_BUDGET_EXHAUSTED" -> firstText(answer, "诊断总执行时间已达到上限；已完成的工具证据和失败记录均已保留。");
             case "MODEL_BUDGET_EXHAUSTED" -> firstText(answer, "模型调用预算已耗尽；已返回运行时根据工具证据生成的确定性执行清单。");
@@ -3132,10 +3133,12 @@ public class AgentTaskService {
         return null;
     }
 
+    private static final String FAILURE_NOTICE = "本次任务未能完成，请稍后再试。";
+
     private ExecutionResultContract compileFailureResult(String message, String errorCode) {
         String normalizedError = firstText(message, "Agent task failed");
         String normalizedCode = firstText(errorCode, "AGENT_TASK_FAILED");
-        String answer = "本次任务未能完成，请稍后再试。";
+        String answer = FAILURE_NOTICE;
         Map<String, Object> flags = new LinkedHashMap<>();
         flags.put("hasAnswer", true);
         flags.put("hasInsight", false);
@@ -3161,7 +3164,7 @@ public class AgentTaskService {
         debug.put("errorMessage", normalizedError);
         return new ExecutionResultContract(
             "FAILED",
-            "Agent task failed with captured error details",
+            FAILURE_NOTICE,
             flags,
             uiResponse,
             debug

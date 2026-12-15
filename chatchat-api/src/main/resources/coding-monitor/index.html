@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Runtime OS 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=monitor-20261215"><script src="/monitor/workbench.js?v=workbench-2" defer></script><script src="/monitor/app.js?v=monitor-20261215" defer></script></head>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Runtime OS 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=monitor-20261215-follow"><script src="/monitor/workbench.js?v=workbench-2" defer></script><script src="/monitor/app.js?v=monitor-20261215-follow" defer></script></head>
 <body><header class="top"><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 17h6l4-10 5 18 3-8h6"/></svg><strong>Runtime OS</strong><span>任务监控</span></div>
 <div class="account-tools"><span id="account"></span><button id="logout" hidden>退出登录</button></div></header>
 <main><p id="notice" role="status" aria-live="polite"></p>
@@ -92,10 +92,36 @@
 </div>
 </div>
 </section>
-</section><dialog id="follow-up"><form id="follow-up-form"><h2>继续本会话</h2>
-<label>新一轮问题<textarea name="instruction" rows="5" maxlength="24000" required></textarea></label>
-<label>本轮交付<select name="delivery"><option value="inherit">沿用上一轮</option><option value="TEXT">仅回复文本</option><option value="SOURCE">提交源码</option><option value="REPORT">提交报告</option></select></label>
-<button type="submit">发送</button><button id="close-follow-up" type="button">取消</button><p id="follow-up-status" role="status"></p></form></dialog>
+</section>
+<dialog id="follow-up" aria-labelledby="follow-title" aria-describedby="follow-help">
+<form id="follow-up-form">
+  <header class="follow-header">
+    <svg class="follow-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14a4 4 0 0 1-4 4H9l-5 3V7a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4zM8 9h8M8 13h5"/></svg>
+    <div><h2 id="follow-title">继续本会话</h2>
+      <p id="follow-help">保留会话上下文，继续提问或调整要求。</p>
+    </div>
+    <button type="button" id="dismiss-follow-up" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  </header>
+  <div class="follow-fields">
+    <div class="follow-label"><label for="follow-question">新一轮问题</label><span id="follow-count"></span></div>
+    <textarea id="follow-question" name="instruction" rows="5" maxlength="24000" autofocus required placeholder="例如，请按地区汇总上轮数据，并解释差异最大的两项。"></textarea>
+    <fieldset><legend>本轮交付方式</legend>
+      <div class="follow-options">
+        <label><input type="radio" name="delivery" value="inherit" checked>沿用上一轮</label>
+        <label><input type="radio" name="delivery" value="TEXT">仅回复文本</label>
+        <label><input type="radio" name="delivery" value="SOURCE">提交源码</label>
+        <label><input type="radio" name="delivery" value="REPORT">提交报告</label>
+      </div>
+    </fieldset>
+    <p id="follow-up-status" role="status"></p>
+  </div>
+  <div class="follow-actions">
+    <small>Ctrl / ⌘ + Enter 发送</small>
+    <button id="close-follow-up" type="button">取消</button>
+    <button type="submit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 3-7 18-4-7-7-4zM10 14 21 3"/></svg><span>发送</span></button>
+  </div>
+</form>
+</dialog>
 <dialog id="task-submit" aria-labelledby="task-submit-title">
   <form id="task-submit-form">
     <header class="task-submit-header">

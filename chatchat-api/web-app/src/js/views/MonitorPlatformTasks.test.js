@@ -114,3 +114,34 @@ it('reconciles OpenCode receipts across pages and counts only same-session sourc
     expect(pane.querySelector('#repairs').textContent).toContain('失败事件 #7');
   } finally { window.close(); }
 });
+
+it('keeps the follow-up draft on error, prevents duplicate submissions and resets delivery on reopen', async () => {
+  const dom = new JSDOM(monitorFile('index.html'), {url:'http://localhost/monitor/',runScripts:'outside-only'});
+  const {window} = dom;
+  const dialog=window.document.getElementById('follow-up');
+  const form=dialog.querySelector('form');
+  const send=form.querySelector('[type=submit]');
+  dialog.showModal=vi.fn();
+  let finish;
+  window.fetch=vi.fn(()=>new Promise(resolve=>{finish=resolve;}));
+  try {
+    window.eval(monitorFile('app.js')+';window.openTurn=()=>startFollowUp({runId:"run",taskId:"task"});');
+    window.openTurn();
+    expect(send.disabled).toBe(true);
+    form.elements.instruction.value='补充分析';
+    form.elements.instruction.dispatchEvent(new window.Event('input'));
+    form.querySelector('[value=REPORT]').click();
+    expect(send.disabled).toBe(false);
+    form.requestSubmit();
+    form.requestSubmit();
+    expect(window.fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(window.fetch.mock.calls[0][1].body)).toMatchObject({instruction:'补充分析',artifactTypes:['REPORT']});
+    finish({ok:false,status:409,json:async()=>({message:'暂时无法提交'})});
+    await vi.waitFor(()=>expect(send.disabled).toBe(false));
+    expect(form.elements.instruction.value).toBe('补充分析');
+    expect(form.querySelector('[role=status]').textContent).toBe('暂时无法提交');
+    window.openTurn();
+    expect(form.elements.delivery.value).toBe('inherit');
+    expect(send.disabled).toBe(true);
+  } finally {window.close();}
+});

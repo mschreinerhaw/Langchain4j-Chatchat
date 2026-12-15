@@ -453,3 +453,45 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
  .task-heading{flex-wrap:wrap}
  .platform-results{padding:0}
 }
+
+/* Continue an existing monitored session. */
+#follow-up{width:min(584px,calc(100vw - 28px));max-height:90dvh;padding:0;border:0;border-radius:16px;color:var(--ink);box-shadow:0 22px 70px #10274f36}
+#follow-up::backdrop{background:rgb(15 30 55 / 42%);backdrop-filter:blur(2px)}
+#follow-up-form{--inset:24px;margin:0}
+#follow-up svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.follow-header,.follow-label,.follow-actions,#follow-up button,.follow-options label{display:flex;align-items:center}
+.follow-header{padding:22px var(--inset) 0;gap:12px}
+#follow-up .follow-symbol{width:42px;height:42px;padding:10px;border-radius:12px;color:var(--blue);background:#edf3ff;flex:none}
+#follow-title{margin:0;font-size:19px;line-height:1.4}
+#follow-help{margin:4px 0 0;color:var(--quiet);font-size:13px;line-height:1.6}
+#follow-up button{gap:7px;justify-content:center;border-radius:8px;height:38px;padding:0 18px;margin:0;min-width:0;font-size:14px;font-weight:500}
+#follow-up #dismiss-follow-up{margin-left:auto;align-self:flex-start;color:var(--quiet);border:0;padding:0;width:30px;height:30px;flex:none}
+#follow-up button:hover:not(:disabled){background:#f3f6fb}
+.follow-fields{padding:22px var(--inset) 24px}
+.follow-label,#follow-up legend{font-weight:600;font-size:14px;margin-bottom:10px;padding:0}
+#follow-count,.follow-actions small{color:var(--quiet);font-weight:400;font-size:12px}
+#follow-count{margin-left:auto}
+#follow-question{display:block;width:100%;min-height:112px;max-height:40dvh;resize:vertical;border:1px solid #c9d4e4;border-radius:10px;padding:12px 14px;font:inherit;line-height:1.65;color:inherit}
+#follow-question::placeholder{color:#75849b}
+#follow-question:focus{outline:none;border-color:#467be4;box-shadow:0 0 0 3px #326ae61a}
+#follow-up fieldset{margin:20px 0 0;padding:0;border:0;min-width:0}
+.follow-options{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.follow-options label{gap:7px;padding:10px 4px;justify-content:center;cursor:pointer;border:1px solid var(--line);border-radius:8px;font-size:13px;line-height:20px}
+.follow-options input{accent-color:var(--blue);width:14px;height:14px;min-height:0;margin:0;padding:0}
+.follow-options label:hover{border-color:#94b4f4}
+.follow-options label:has(:checked){background:#eef4ff;color:#194db7;border-color:#6996ef;font-weight:600}
+.follow-options label:has(:focus-visible){outline:2px solid #4476d9;outline-offset:2px}
+.follow-actions{border-top:1px solid var(--line);padding:16px var(--inset);gap:10px;justify-content:flex-end}
+.follow-actions small{margin-right:auto}
+#follow-up button[type=submit]{background:var(--blue);color:white;border-color:transparent;min-width:94px}
+#follow-up button[type=submit]:hover:not(:disabled){background:#194cb8}
+#follow-up button:disabled{opacity:.55;cursor:not-allowed}
+#follow-up-status{margin:14px 0 0;color:#b42318;overflow-wrap:anywhere}
+#follow-up-status:empty{display:none}
+#follow-up-form[aria-busy=true] #follow-up-status{color:var(--quiet)}
+@media(max-width:540px){
+ #follow-up-form{--inset:16px}
+ .follow-options{grid-template-columns:repeat(2,1fr)}
+ .follow-actions small,#follow-up .follow-symbol{display:none}
+ .follow-actions button{flex:1}
+}

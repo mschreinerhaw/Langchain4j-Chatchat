@@ -626,30 +626,57 @@ async function loadDetail(){
  renderModels(result.modelReceipts,result.requestedReasoningEffort);renderExecutions(result.executions);renderRepairs();renderDiagnosis();workbench?.detail(result);
 }
 let pendingTurn;
-function startFollowUp(task){
- const dialog=$('follow-up'),form=$('follow-up-form');
- pendingTurn={task,requestId:newRequestId()};
- form.reset();
- $('follow-up-status').textContent='';
- dialog.showModal();
+const followDialog=$('follow-up'),followForm=$('follow-up-form');
+const followQuestion=followForm.elements.instruction,followSend=followForm.querySelector('[type=submit]');
+function syncFollowUp(){
+ const busy=followForm.getAttribute('aria-busy')==='true';
+ followSend.disabled=busy||!followQuestion.value.trim();
+ const count=$('follow-count');
+ if(count)count.textContent=number(followQuestion.value.length)+' / '+number(followQuestion.maxLength);
 }
-$('close-follow-up').onclick=()=>$('follow-up').close();
-$('follow-up-form').onsubmit=async event=>{
+function startFollowUp(task){
+ pendingTurn={task,requestId:newRequestId()};
+ followForm.reset();
+ $('follow-up-status').textContent='';
+ syncFollowUp();
+ followDialog.showModal();
+ followQuestion.focus();
+}
+followQuestion.oninput=syncFollowUp;
+followQuestion.onkeydown=event=>{
+ if(event.key==='Enter'&&!event.isComposing&&(event.ctrlKey||event.metaKey)){
+  event.preventDefault();
+  if(!followSend.disabled)followForm.requestSubmit();
+ }
+};
+followDialog.oncancel=event=>{if(followQuestion.readOnly)event.preventDefault();};
+followDialog.onclose=()=>{pendingTurn=null;};
+$('close-follow-up').onclick=()=>followDialog.close();
+$('dismiss-follow-up')?.addEventListener('click',()=>followDialog.close());
+followForm.onsubmit=async event=>{
  event.preventDefault();
- if(!pendingTurn)return;
- const {task,requestId}=pendingTurn,form=event.currentTarget,send=form.querySelector('[type=submit]');
- send.disabled=true;
+ if(!pendingTurn||followSend.disabled||!followQuestion.value.trim())return;
+ const {task,requestId}=pendingTurn,delivery=followForm.elements.delivery.value;
+ const controls=followForm.querySelectorAll('button[type=button],fieldset,select');
+ const setBusy=busy=>{
+  followForm.setAttribute('aria-busy',String(busy));
+  followQuestion.readOnly=busy;
+  for(const control of controls)control.disabled=busy;
+  syncFollowUp();
+ };
+ setBusy(true);
  $('follow-up-status').textContent='正在提交新一轮…';
- try {
+ let turn;
+ try{
   const endpoint='/api/v1/coding/tasks/runs/'+encodeURIComponent(task.runId)+'/'+encodeURIComponent(task.taskId)+'/follow-up';
-  const delivery=form.elements.delivery.value;
-  const turn=await request(endpoint,{body:{requestId,instruction:form.elements.instruction.value,
+  turn=await request(endpoint,{body:{requestId,instruction:followQuestion.value,
    ...(delivery==='inherit'?{}:{artifactTypes:[delivery]})}});
-  $('follow-up').close();
-  pendingTurn=null;
-  await openTask(turn.runId,turn.taskId);
- }catch(error){$('follow-up-status').textContent=error.message;}
- finally{send.disabled=false;}
+ }catch(error){
+  $('follow-up-status').textContent=error.message;
+  return;
+ }finally{setBusy(false);}
+ followDialog.close();
+ try{await openTask(turn.runId,turn.taskId);}catch(error){notice(error.message);}
 };
 function renderModelWait(wait,pausedBudget){
  const overview=$('overview');

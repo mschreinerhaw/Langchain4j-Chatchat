@@ -1,7 +1,7 @@
 import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool.mjs';
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
-import {resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} from './runtime-model.mjs';
+import {resolveRuntimeModel,applyPublishedModelLimit,applyRuntimeReasoning} from './runtime-model.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
 import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,
@@ -421,7 +421,7 @@ async function broker(r,path){
     event(r,'native.plan.submitted',{nativeToolCallId:submission.nativeContext.nativeToolCallId,sha256:artifact.sha256});
     return send(res,200,{status:'SUBMITTED_FOR_RUNTIME_VALIDATION',sha256:artifact.sha256});
    }
-   const tenant=cfg.tenants[r.contract.tenantId];let url,headers,modelProfile;
+   const tenant=cfg.tenants[r.contract.tenantId];let url,headers,modelProfile,reasoning;
    if(phaseMcp){
     if(tenant.mcp?.authMode!=='native-runtime')throw error('Execution MCP unavailable',403);
     if(req.method!=='POST')return send(res,405,{code:'STATELESS_MCP_POST_ONLY'});
@@ -567,7 +567,7 @@ async function broker(r,path){
     if(planning)compactPlanningReadHistory(r.contract,requestBody,
      existsSync(join(cfg.workerRoot,r.workerId,'workspace',interpretationPlanArtifact.path)));
     applyPublishedModelLimit(requestBody,profile,req.url.endsWith('/responses'));
-    applyPublishedReasoning(requestBody,profile,req.url.endsWith('/responses'));
+    reasoning=applyRuntimeReasoning(requestBody,profile,req.url.endsWith('/responses'),r.contract.engineType,req.headers);
     admitStudioModel(r,requestBody,req.url.endsWith('/responses'));
    }else throw error('Broker route not found',404);
    if(!live(r))throw error('Task lease inactive',403);
@@ -611,12 +611,12 @@ async function broker(r,path){
     }
     if(modelProfile)observation=modelReceipt({model:modelProfile.model,request,body:requestBody,requestId,
       secrets:[modelProfile.apiKey,r.apiToken,r.brokerToken],
-      reasoning:{...r.analysisTurn,requestedReasoningEffort:modelProfile.requestedReasoningEffort,reasoningEffort:modelProfile.requestedReasoningEffort===undefined?modelProfile.reasoningEffort:modelProfile.reasoningEffort??'off',
+      reasoning:{...r.analysisTurn,
        ...(admissionMs!==undefined?{admissionMs}:{}),
        modelAttemptId:r.contract.modelAttemptId,
        ...(planning?{executionStage:r.execution?.roundId?'EXECUTION':'PLANNING',
         ...(r.execution?.roundId?{roundId:r.execution.roundId,catalogVersion:r.execution.phase.catalogVersion}:{})}:{}),
-       ...(r.nodeValidationAttempt?.response?.receipt?.valid===false?{executionStage:'NODE_STRUCTURE_REPAIR'}:{})},
+       ...(r.nodeValidationAttempt?.response?.receipt?.valid===false?{executionStage:'NODE_STRUCTURE_REPAIR'}:{}),...reasoning},
       emit:(type,payload)=>{
        if(type==='model.request.completed'){
         r.permanentModelFailure??=permanentModelFailure(payload);

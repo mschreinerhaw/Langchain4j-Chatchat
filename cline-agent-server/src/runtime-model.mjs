@@ -68,3 +68,24 @@ export function applyPublishedReasoning(body,profile,responses=false){
  }
  return body;
 }
+
+// Compaction shares the published output ceiling with the primary turn.
+// Keep that space for the checkpoint on providers with an explicit off switch.
+export function applyRuntimeReasoning(body, profile, responses, engine, headers) {
+ const compaction = engine === 'OPENCODE' && headers['x-runtime-opencode-compaction'] === '1';
+ const disableThinking = compaction && !responses && profile.reasoningParameter === 'qwen-thinking';
+ if (disableThinking) {
+  applyPublishedReasoning(body, {requestedReasoningEffort:'off'});
+  body.enable_thinking = false;
+  if (body.chat_template_kwargs && typeof body.chat_template_kwargs === 'object')
+   delete body.chat_template_kwargs.enable_thinking;
+ } else {
+  applyPublishedReasoning(body, profile, responses);
+ }
+ return {
+  ...(compaction ? {executionStage:'COMPACTION'} : {}),
+  requestedReasoningEffort:profile.requestedReasoningEffort,
+  reasoningEffort:disableThinking ? 'off' : profile.requestedReasoningEffort === undefined
+   ? profile.reasoningEffort : profile.reasoningEffort ?? 'off',
+ };
+}

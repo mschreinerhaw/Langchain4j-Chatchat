@@ -144,7 +144,11 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
         } catch { /* Native outcome remains authoritative when history is unavailable. */ }
       }
       const message = typeof nativeError?.message === 'string' && nativeError.message.trim();
-      const error = Error(message || (interrupted ? 'Native execution was interrupted' : 'OpenCode did not complete the bound turn'));
+      const summaryLimit = nativeError?.type === 'compaction.failed'
+        && message === 'Compaction summary reached the output token limit';
+      const error = Error(summaryLimit
+        ? 'OpenCode 上下文压缩摘要达到模型输出上限，未能完成本轮任务。'
+        : message || (interrupted ? 'Native execution was interrupted' : 'OpenCode did not complete the bound turn'));
       if (failed || interrupted) error.openCodeFailure = {
         outcome: info.outcome, type: nativeError?.type, status: nativeError?.status, reason: event?.reason,
       };
@@ -213,6 +217,7 @@ export async function openCodeWorker(config, session) {
       settings: { baseURL: 'http://127.0.0.1:18329/model/v1' },
       models: { [model]: { limit: { context: contextWindow, output: maxOutputTokens },
         ...(imageInput === true ? { attachment: true, modalities: { input: ['text', 'image'], output: ['text'] } } : {}) } } } },
+    plugins: [new URL('./opencode-compaction/', import.meta.url).href],
     default_agent: agent,
     ...(config.openCodeOciShell===true?{shell:'/opt/runtime-os/coding-node/service/src/oci-shell-client.mjs'}:{}),
     permissions,

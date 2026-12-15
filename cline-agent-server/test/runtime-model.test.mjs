@@ -1,6 +1,7 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} from '../src/runtime-model.mjs';
+import compactionPlugin from '../src/opencode-compaction/index.mjs';
+import {applyRuntimeReasoning,resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} from '../src/runtime-model.mjs';
 import {signContract,verifyContract,runtimeModelProfile,hasTaskDeadline,USER_MANAGED_DEADLINE} from '../src/task-contract.mjs';
 import {taskGrant} from '../src/worker-executor-policy.mjs';
 const model={logicalName:'selected-new',providerModel:'actual-provider-id'};
@@ -99,4 +100,38 @@ test('mapped provider efforts use only their published request fields',()=>{
    {reasoning_effort:'medium',enable_thinking:true});
  assert.deepEqual(applyPublishedReasoning({},configured('standard','xhigh'),true),{reasoning:{effort:'xhigh'}});
  assert.throws(()=>applyPublishedReasoning({},configured('hunyuan-template','xhigh')),/Invalid provider reasoning/);
+});
+
+test('native compaction saves the published output budget for summary text, without changing the primary turn',async()=>{
+ let hook;
+ await compactionPlugin.setup({session:{hook(name,fn){assert.equal(name,'model.request');hook=fn;}}});
+ const profile=Object.freeze({maxTokens:4096,requestedReasoningEffort:'high',reasoningEffort:'high',reasoningParameter:'qwen-thinking'});
+ for (const kind of ['primary','compaction','primary','title']) {
+  const headers={};
+  hook({kind,headers});
+  const body={messages:[{role:'user',content:'compaction'}],thinking_budget:8000,
+   chat_template_kwargs:{enable_thinking:true,reasoning_effort:'high',other:1}};
+  applyPublishedModelLimit(body,profile);
+  const receipt=applyRuntimeReasoning(body,profile,false,'OPENCODE',headers);
+  assert.equal(body.max_tokens,4096);
+  assert.equal(body.enable_thinking,kind!=='compaction');
+  assert.equal(receipt.executionStage,kind==='compaction'?'COMPACTION':undefined);
+  assert.equal(receipt.requestedReasoningEffort,'high');
+  if(kind==='compaction'){
+   assert.equal(receipt.reasoningEffort,'off');
+   assert.equal(body.reasoning_effort,undefined);
+   assert.deepEqual(body.chat_template_kwargs,{other:1});
+   assert.equal(body.thinking_budget,undefined);
+  }else assert.equal(body.reasoning_effort,'high');
+ }
+});
+test('compaction policy preserves other engines, provider formats and Responses settings',()=>{
+ const headers={'x-runtime-opencode-compaction':'1'};
+ for(const [engine,format,responses] of [['CLINE','qwen-thinking',false],['OPENCODE','standard',false],
+   ['OPENCODE','deepseek-thinking',false],['OPENCODE','qwen-thinking',true]]){
+  const profile={reasoningParameter:format,requestedReasoningEffort:'low',reasoningEffort:'low'};
+  const body={};
+  applyRuntimeReasoning(body,profile,responses,engine,headers);
+  assert.deepEqual(body,applyPublishedReasoning({},profile,responses));
+ }
 });

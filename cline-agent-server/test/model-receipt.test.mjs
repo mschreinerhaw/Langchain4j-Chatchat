@@ -314,3 +314,14 @@ test('attributes OpenCode native tools without exposing arguments or results',()
  assert.equal(shape.codeEditArgumentChars,calls.slice(-2).reduce((sum,call)=>sum+JSON.stringify(call[1]).length,0));
  assert.doesNotMatch(JSON.stringify(events),/private-method|private-edit|private-write|compute\.py|resource/);
 });
+
+test('a truncated checkpoint records the actual finish reason even without reasoning tokens',()=>{
+ const records=[];
+ const body={messages:[],stream:true,max_tokens:4096};
+ const receipt=modelReceipt({model:'example',body,request:JSON.stringify(body),
+  reasoning:{executionStage:'COMPACTION'},emit:(_,payload)=>records.push(payload)});
+ receipt.observe(Buffer.from('data: {"choices":[{"index":0,"delta":{"content":"part"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n'));
+ receipt.finish({httpStatus:200});
+ assert.equal(records.at(-1).finishReason,'length');
+ assert.equal(records.at(-1).executionStage,'COMPACTION');
+});

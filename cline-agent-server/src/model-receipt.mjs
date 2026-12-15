@@ -209,9 +209,12 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
  const evidenceExposure=evidenceTool?{toolName:evidenceToolName,
   definitionSha256:createHash('sha256').update(JSON.stringify(evidenceTool)).digest('hex')}:null;
  const chatToolCalls=new Map();
+ let finishReason;
  let finishedChatChoice=false, opaqueChatCalls=false;
  function observeChatChoice(choice, ordinal){
   if(!choice||typeof choice!=='object')return;
+  if ((choice.index??ordinal)===0 && ['stop','length','content_filter','tool_calls','function_call'].includes(choice.finish_reason))
+   finishReason=choice.finish_reason;
   const message=choice.delta??choice.message;
   if(evidenceExposure){
    if(['stop','tool_calls','function_call'].includes(choice.finish_reason))finishedChatChoice=true;
@@ -378,7 +381,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   const evidenceDecision=evidenceCalls.length||toolNames.has(evidenceToolName)?'SELECTED':
    !errorType&&httpStatus>=200&&httpStatus<300&&finishedChatChoice&&!opaqueChatCalls&&!observationTruncated
     &&[...chatToolCalls.values()].every(call=>advertised.has(call.name))?'NOT_SELECTED':'UNDETERMINED';
-  emit('model.request.completed',{...reasoning,requestId,model,providerModel,providerRequestId,usageStatus,
+  emit('model.request.completed',{...reasoning,...(finishReason?{finishReason}:{}),requestId,model,providerModel,providerRequestId,usageStatus,
    startedAt:new Date(started).toISOString(),finishedAt:new Date(ended).toISOString(),durationMs:Math.max(0,ended-started),
    httpStatus,status:errorType||httpStatus===null||httpStatus>=400?'FAILED':'SUCCEEDED',errorType,
    ...(downstreamClosedAfterCompletion?{downstreamClosedAfterCompletion,terminalFrame:terminalForwarded}:{}),

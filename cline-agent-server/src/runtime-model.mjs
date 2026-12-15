@@ -69,21 +69,57 @@ export function applyPublishedReasoning(body,profile,responses=false){
  return body;
 }
 
+// Only the copy serialized for OpenCode's checkpoint is reduced. Native history,
+// work files, the active question and the required summary format remain intact.
+function compactHistory(body) {
+ if (!Array.isArray(body.messages)) return 0;
+ // Character limits bound copied text; provider token usage is measured independently.
+ let remaining = 16384, removed = 0;
+ const excerpt = (text, cap) => {
+  if (typeof text !== 'string') return text;
+  if (text.length<=384) return text;
+  const keep = Math.max(192, Math.min(remaining, cap));
+  if (text.length <= keep) {
+   remaining = Math.max(0, remaining-text.length);
+   return text;
+  }
+  const marker = '\n[… omitted from checkpoint input …]\n';
+  const head = Math.floor(keep * 0.6), tail = keep - head;
+  const result = text.slice(0, head).replace(/[\uD800-\uDBFF]$/, '') + marker
+   + text.slice(text.length - tail).replace(/^[\uDC00-\uDFFF]/, '');
+  if (result.length >= text.length) return text;
+  remaining = Math.max(0, remaining-keep);
+  removed += text.length - result.length;
+  return result;
+ };
+ body.messages = body.messages.slice();
+ for (let i=body.messages.length-1; i>=0; i--) {
+  const message=body.messages[i];
+  if (message?.role !== 'tool' && message?.role !== 'assistant') continue;
+  const cap=message.role==='tool'?1536:2048;
+  const content=Array.isArray(message.content)
+   ? message.content.map(part=>part?.type==='text'?{...part,text:excerpt(part.text,cap)}:part)
+   : excerpt(message.content,cap);
+  body.messages[i]={...message,content};
+ }
+ return removed;
+}
+
 // Compaction shares the published output ceiling with the primary turn.
 // Keep that space for the checkpoint on providers with an explicit off switch.
 export function applyRuntimeReasoning(body, profile, responses, engine, headers) {
  const compaction = engine === 'OPENCODE' && headers['x-runtime-opencode-compaction'] === '1';
+ const omitted = compaction && !responses ? compactHistory(body) : 0;
  const disableThinking = compaction && !responses && profile.reasoningParameter === 'qwen-thinking';
  if (disableThinking) {
   applyPublishedReasoning(body, {requestedReasoningEffort:'off'});
   body.enable_thinking = false;
-  if (body.chat_template_kwargs && typeof body.chat_template_kwargs === 'object')
-   delete body.chat_template_kwargs.enable_thinking;
+  body.chat_template_kwargs = {...body.chat_template_kwargs,enable_thinking:false};
  } else {
   applyPublishedReasoning(body, profile, responses);
  }
  return {
-  ...(compaction ? {executionStage:'COMPACTION'} : {}),
+  ...(compaction ? {executionStage:'COMPACTION',checkpointOmittedChars:omitted} : {}),
   requestedReasoningEffort:profile.requestedReasoningEffort,
   reasoningEffort:disableThinking ? 'off' : profile.requestedReasoningEffort === undefined
    ? profile.reasoningEffort : profile.reasoningEffort ?? 'off',

@@ -820,6 +820,12 @@ function renderModels(value,taskReasoning){
   if(row.gatewayRequestId)model.append(text('small','Gateway '+row.gatewayRequestId));
   if(row.providerRequestId)model.append(text('small','上游请求 ID '+row.providerRequestId));
   if(row.modelAttemptId)model.append(text('small',row.modelAttemptId));
+  if(row.executionStage==='COMPACTION'){
+   model.append(text('strong',row.finishReason==='length'?'上下文压缩 · 摘要达到输出上限':'上下文压缩',row.finishReason==='length'?'error':''));
+   model.append(text('small','输出上限 '+number(row.requestedOutputTokens)+' · 实际输出 '+number(usage.outputTokens)
+    +' · 推理 Token '+number(usage.reasoningTokens)+' · 正文 Token '+number(row.nonReasoningOutputTokens)));
+   model.append(text('small','压缩输入省略字符 '+number(row.checkpointOmittedChars)+' · 结束原因 '+(row.finishReason||'未记录')));
+  }
   const context=row.requestContext;
   if(context?.requestBytes!=null){
    const detail=document.createElement('details');

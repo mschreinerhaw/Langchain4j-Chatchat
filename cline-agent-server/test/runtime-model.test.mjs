@@ -120,7 +120,7 @@ test('native compaction saves the published output budget for summary text, with
   if(kind==='compaction'){
    assert.equal(receipt.reasoningEffort,'off');
    assert.equal(body.reasoning_effort,undefined);
-   assert.deepEqual(body.chat_template_kwargs,{other:1});
+   assert.deepEqual(body.chat_template_kwargs,{other:1,enable_thinking:false});
    assert.equal(body.thinking_budget,undefined);
   }else assert.equal(body.reasoning_effort,'high');
  }
@@ -133,5 +133,30 @@ test('compaction policy preserves other engines, provider formats and Responses 
   const body={};
   applyRuntimeReasoning(body,profile,responses,engine,headers);
   assert.deepEqual(body,applyPublishedReasoning({},profile,responses));
+ }
+});
+
+test('OpenCode checkpoint bounds large history with no reasoning mapping and preserves native inputs',()=>{
+ const source='head'+'数据'.repeat(7974)+'end';
+ const messages=[{role:'system',content:source},{role:'user',content:source},
+  {role:'assistant',content:'keep decision',tool_calls:[{id:'call',function:{name:'read',arguments:'{}'}}]},
+  {role:'tool',tool_call_id:'call',content:source},
+  {role:'assistant',content:[{type:'text',text:source}]},
+  {role:'user',content:'checkpoint format'}];
+ const original=structuredClone(messages);
+ const body={messages,max_tokens:4096};
+ const result=applyRuntimeReasoning(body,{maxTokens:4096},false,'OPENCODE',{'x-runtime-opencode-compaction':'1'});
+ assert.ok(result.checkpointOmittedChars>26000);
+ assert.deepEqual(messages,original);
+ assert.deepEqual(body.messages.slice(0,3),original.slice(0,3));
+ assert.equal(body.messages[3].tool_call_id,'call');
+ assert.match(body.messages[3].content,/^head.*omitted.*end$/s);
+ assert.equal(body.messages.at(-1).content,'checkpoint format');
+ assert.equal(body.max_tokens,4096);
+ assert.equal(body.enable_thinking,undefined);
+ for(const engine of ['OPENCODE','CLINE']){
+  const primary={messages};
+  applyRuntimeReasoning(primary,{},false,engine,engine==='CLINE'?{'x-runtime-opencode-compaction':'1'}:{});
+  assert.deepEqual(primary,{messages:original});
  }
 });

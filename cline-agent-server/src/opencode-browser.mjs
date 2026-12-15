@@ -2,17 +2,17 @@ import {createInterface} from 'node:readline';
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
 import {open,realpath,mkdir,writeFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
+import {resolve,posix} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {frames} from './oci-shell-wire.mjs';
 
-const tool={name:'test',description:'Test work/ or output/ HTML in offline Chromium. Include relative workspace assets. Steps use CSS selectors; text asserts visible substring. Returns errors and screenshot path.',
+const tool={name:'test',description:'Offline work/ or output/ HTML; assets relative to page or workspace. CSS steps: text contains, exact equals, route checks pathname+query+hash after click, bars checks visible SVG rect data-value and proportional heights against JSON number array.',
  inputSchema:{type:'object',required:['path'],additionalProperties:false,properties:{
   path:{type:'string'},assets:{type:'array',items:{type:'string'},maxItems:16},
   viewport:{type:'string',enum:['desktop','tablet','phone']},
-  steps:{type:'array',maxItems:20,items:{type:'object',required:['action','selector'],additionalProperties:false,
-   properties:{action:{type:'string',enum:['click','fill','text','chart']},selector:{type:'string'},value:{type:'string'}}}}
+  steps:{type:'array',maxItems:40,items:{type:'object',required:['action','selector'],additionalProperties:false,
+   properties:{action:{type:'string',enum:['click','fill','text','exact','chart','bars','route']},selector:{type:'string'},value:{type:'string'}}}}
  }}};
 
 const chunkTool={name:'chunk',description:'Build long web files in sections. Omit content to resume (hash and tail). Create without hash; append with previous sha256. Stale writes rejected.',
@@ -34,7 +34,14 @@ async function chunk({path,content,sha256}){
   const before=await fd.readFile();
   const hash=createHash('sha256').update(before);
   if(content!==undefined){
-   if(!create&&sha256!==hash.copy().digest('hex'))throw Error('Stale section; inspect current hash before continuing');
+   if(!create&&sha256!==hash.copy().digest('hex')){
+    // A response can be lost after fsync. Acknowledge exactly that append once.
+    const bytes=Buffer.from(content);
+    if(before.length>=bytes.length && before.subarray(-bytes.length).equals(bytes) &&
+        createHash('sha256').update(before.subarray(0,-bytes.length)).digest('hex')===sha256)
+     return {status:'PASSED',path,bytes:before.length,sha256:hash.digest('hex'),alreadyApplied:true};
+    throw Error('Stale section; inspect current hash before continuing');
+   }
    await fd.writeFile(content);
    await fd.sync();
    hash.update(content);
@@ -45,11 +52,23 @@ async function chunk({path,content,sha256}){
 }
 
 async function bundle({path,assets=[],steps=[],viewport='desktop'}){
- if(!Array.isArray(assets)||assets.length>16||!Array.isArray(steps)||steps.length>20||!path?.endsWith('.html'))
+ if(!Array.isArray(assets)||assets.length>16||!Array.isArray(steps)||steps.length>40||typeof path!=='string'||!path.endsWith('.html'))
   throw Error('Expected HTML and bounded interaction steps');
+ // Accept both native absolute paths and HTML-relative names without normalizing traversal.
+ const relative=name=>{
+  if(typeof name!=='string'||name.includes('\\')||name.split('/').includes('..'))throw Error('Invalid project asset');
+  return name.replace(/^\/workspace\//,'').replace(/^\.\//,'');
+ };
+ path=relative(path);
+ if(!/^(work|output)\//.test(path))throw Error('Use work/index.html or output/index.html as the preview entry');
+ assets=assets.map(name=>{
+  const value=relative(name);
+  if(value.startsWith('/'))throw Error('Expected a workspace or page-relative asset');
+  return /^(work|output)\//.test(value)?value:posix.dirname(path)+'/'+value;
+ });
  const files=Object.create(null);
  let remaining=2*1024*1024;
- for(const name of [path,...new Set(assets.slice().sort())]){
+ for(const name of new Set([path,...assets.slice().sort()])){
   if(typeof name!=='string'||name.length>400||!/^(work|output)\//.test(name)||!/\.(html|js|mjs|css|json|svg)$/.test(name)
      ||!name.split('/').every(p=>/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(p)))throw Error('Invalid preview path');
   const file=resolve('/workspace',name);

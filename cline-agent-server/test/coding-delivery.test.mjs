@@ -21,6 +21,22 @@ test('a generic signed report task completes with a newly produced CSV alone',{s
 });
 import {buildDeliveryManifest} from '../src/delivery-manifest.mjs';
 
+test('web continuation includes unchanged assets but no removed or input files',{skip:process.platform!=='linux'},async t=>{
+ const {root,put}=await setup(t);
+ const rule={directory:'output',type:'REPORT',formats:['html'],htmlCompanions:{AUXILIARY:['js','css']}};
+ await put('output/index.html','<script src="app.js"></script>');
+ await put('output/app.js','init()');
+ await put('output/theme.css','body{}');
+ await put('output/input.js','sensitive');
+ const base=await codingDeliveryInventory(root,['REPORT','AUXILIARY'],{outputRule:rule});
+ const input=[createHash('sha256').update('sensitive').digest('hex')];
+ await assert.rejects(discoverCodingDelivery(root,['REPORT'],base,input,rule),{code:'CODING_ARTIFACT_REQUIRED'});
+ await rm(join(root,'output/theme.css'));
+ await put('output/index.html','<h1>V2</h1><script src="app.js"></script>');
+ assert.deepEqual((await discoverCodingDelivery(root,['REPORT'],base,input,rule)).map(f=>f.path),
+  ['output/app.js','output/index.html']);
+});
+
 async function setup(t){
  const root=await mkdtemp(join(tmpdir(),'coding-delivery-'));
  t.after(()=>rm(root,{recursive:true,force:true}));

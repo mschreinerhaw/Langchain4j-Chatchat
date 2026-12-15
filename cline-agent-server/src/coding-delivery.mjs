@@ -101,8 +101,13 @@ export async function discoverCodingDelivery(workspace,types,baseline,inputDiges
  const before=new Map(baseline.map(file=>[file.path,file.sha256]));
  const inputs=new Set(inputDigests);
  const allowed=outputRule?[outputRule.type,...Object.keys(outputRule.htmlCompanions)]:types;
- const files=(await codingDeliveryInventory(workspace,allowed,{outputRule}))
-  .filter(file=>file.size>0&&!inputs.has(file.sha256)&&before.get(file.path)!==file.sha256);
+ const eligible=(await codingDeliveryInventory(workspace,allowed,{outputRule}))
+  .filter(file=>file.size>0&&!inputs.has(file.sha256));
+ const changed=eligible.filter(file=>before.get(file.path)!==file.sha256);
+ // One changed file triggers a complete, signed web snapshot, including unmodified dependencies.
+ // Non-web tasks and unchanged turns retain delta-only handling.
+ const files=outputRule && changed.length && eligible.some(file=>/^output\/.+\.html$/i.test(file.path))
+  ? eligible : changed;
  const missing=outputRule?(files.length?[]:types):types.filter(type=>!files.some(file=>file.type===type));
  if(missing.length)throw Object.assign(Error('No new or changed deliverable for: '+missing.join(', ')+'. Add the requested project file or place generated results under the matching output directory.'),{code:'CODING_ARTIFACT_REQUIRED'});
  return files.map(({path,type})=>({path,type}));

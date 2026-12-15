@@ -10,7 +10,7 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
  const sizes=new Map([['desktop',[1200,800]],['tablet',[768,1024]],['phone',[390,844]]]);
  if(!sizes.has(viewport))throw Error('Unknown viewport');
  const [width,height]=sizes.get(viewport);
- if(!Array.isArray(steps)||steps.length>20||typeof files?.[path]!=='string')throw Error('Invalid preview');
+ if(!Array.isArray(steps)||steps.length>40||typeof files?.[path]!=='string')throw Error('Invalid preview');
  // Chromium's namespace sandbox is unavailable under the locked-down OCI policy.
  // Use a private pipe, never expose a DevTools socket or load a file URL.
  const chrome=spawn('/usr/bin/chromium',['--headless','--no-sandbox','--no-zygote','--single-process',
@@ -87,6 +87,21 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   for(const step of steps){
    const {action,selector,value=''}=step;
    if(typeof selector!=='string'||selector.length>240||typeof value!=='string'||value.length>512)throw Error('Invalid step');
+   if(action==='route'){
+    const expected=new URL(value,origin);
+    if(!value.startsWith('/')||expected.origin!==origin||!Object.hasOwn(files,decodeURIComponent(expected.pathname.slice(1))))
+     throw Error('Expected a bundled route');
+    let actual;
+    for(let i=0;i<25;i++){
+     const {frameTree}=await call('Page.getFrameTree');
+     actual=frameTree.frame.url+(frameTree.frame.urlFragment??'');
+     if(actual===expected.href)break;
+     await wait(60);
+    }
+    if(actual!==expected.href){failure('Expected route '+value);break;}
+    results.push({action,selector,actual:value});
+    continue;
+   }
    const expression='('+probe.toString()+')('+JSON.stringify({action,selector,value})+')';
    const response=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true});
    if(response.exceptionDetails){failure('Step '+(results.length+1)+': '+response.exceptionDetails.exception?.description);break;}
@@ -115,6 +130,25 @@ async function probe({action,selector,value}){
    el.scrollIntoView({block:'center'});
    const box=el.getBoundingClientRect();
    const x=box.left+box.width/2,y=box.top+box.height/2;
+   if(action==='bars'){
+    const expected=JSON.parse(value);
+    if(!Array.isArray(expected)||!expected.length||expected.length>64||
+       !expected.every(v=>Number.isFinite(v)&&v>=0)||!expected.some(v=>v>0))throw Error('Expected nonnegative bar values');
+    const marks=[...el.querySelectorAll('rect[data-value]')];
+    if(marks.length===expected.length){
+     const heights=marks.map(mark=>mark.getBoundingClientRect().height);
+     const scale=Math.max(...heights)/Math.max(...expected);
+     if(scale>0 && marks.every((mark,index)=>{
+      const attr=mark.getAttribute('data-value'), amount=expected[index];
+      return attr.trim()!==''&&Number(attr)===amount&&mark instanceof SVGRectElement&&
+       (amount===0?heights[index]===0:heights[index]>0&&mark.getBoundingClientRect().width>0&&
+        mark.checkVisibility({opacityProperty:true,visibilityProperty:true}))&&
+       Math.abs(heights[index]-scale*amount)<=0.5;
+     }))return JSON.stringify(expected);
+    }
+    if(i===19)throw Error('SVG bar data or heights differ from '+value);
+   }
+   if(action==='exact'&&el.innerText?.trim()===value&&el.checkVisibility({opacityProperty:true,visibilityProperty:true}))return value;
    if(action==='chart'&&box.width&&box.height&&el.checkVisibility({opacityProperty:true,visibilityProperty:true})){
     if(el instanceof SVGSVGElement){
      const marks=[...el.querySelectorAll('path,rect,circle,ellipse,polygon,polyline,line')].filter(mark=>{

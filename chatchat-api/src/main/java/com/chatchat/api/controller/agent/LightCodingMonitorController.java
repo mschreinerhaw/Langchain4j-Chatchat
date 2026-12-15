@@ -6,6 +6,7 @@ import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.cline.ClineModelReceiptStore;
 import com.chatchat.api.runtime.coding.execution.CodingExecutionFeedbackService;
 import com.chatchat.api.runtime.coding.monitor.CodingMonitorProjection;
+import com.chatchat.api.runtime.coding.monitor.NativeProjectArchive;
 import com.chatchat.api.runtime.coding.monitor.EvidenceAcceptanceMetrics;
 import com.chatchat.api.runtime.coding.monitor.CodingMonitorMetrics;
 import com.chatchat.api.security.ApiAuthenticationFilter;
@@ -296,6 +297,36 @@ public final class LightCodingMonitorController {
             });subscription.set(active);if(closed.get())close.run();return emitter;
         });
     }
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private NativeProjectArchive projects;
+
+    @GetMapping("/tasks/{runId}/{taskId}/project")
+    public ApiResponse<?> project(HttpServletRequest request,@PathVariable String runId,@PathVariable String taskId) {
+        var scope=scope(request,runId);
+        if (projects==null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return read(scope,taskId,()->ApiResponse.success(projects.index(scope,taskId)));
+    }
+
+    @PostMapping("/tasks/{runId}/{taskId}/project")
+    public ApiResponse<?> restore(HttpServletRequest request,@PathVariable String runId,@PathVariable String taskId,
+                                  @RequestBody NativeProjectArchive.Selection change) {
+        var scope=scope(request,runId);
+        if (projects==null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return read(scope,taskId,()->ApiResponse.success(projects.select(scope,taskId,change)));
+    }
+
+    @GetMapping("/tasks/{runId}/{taskId}/project.zip")
+    public ResponseEntity<byte[]> projectZip(HttpServletRequest request,@PathVariable String runId,@PathVariable String taskId,
+                                              @RequestParam String expected) {
+        var scope=scope(request,runId);
+        if (projects==null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return read(scope,taskId,()->ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .contentType(MediaType.parseMediaType("application/zip"))
+            .header("X-Content-Type-Options","nosniff")
+            .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=project.zip")
+            .body(projects.download(scope,taskId,expected)));
+    }
+
     @GetMapping("/tasks/{runId}/{taskId}/artifacts") public ApiResponse<?> artifacts(HttpServletRequest request,@PathVariable("runId") String runId,@PathVariable("taskId") String taskId){
         var scope=scope(request,runId);return read(scope,taskId,()->{
             var service=assets.getIfAvailable();if(service==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);

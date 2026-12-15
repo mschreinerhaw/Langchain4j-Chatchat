@@ -7,6 +7,20 @@ import {taskGrant} from '../src/worker-executor-policy.mjs';
 const model={logicalName:'selected-new',providerModel:'actual-provider-id'};
 const contract=()=>({version:2,tenantId:'tenant',userId:'user',taskId:'task',sessionId:'session',workspaceRef:'project',modelProfile:runtimeModelProfile(model),runtimeModel:model,budgetPolicy:{status:'DEFERRED_STAGE_2_REVIEW'},toolPermissions:[],dataPermissions:[],networkPolicy:'broker-only',expiresAt:Date.now()+60000,runtimeProfile:'native-python-silo-v1',deliveryBinding:{tenantId:'tenant',taskId:'task',runId:'run',inputSnapshotVersion:'v1'}});
 const key='k'.repeat(64);
+test('OpenCode shortens only pinned descriptions and reuses reordered native reads',()=>{
+ const description='Writes a file to the local filesystem, overwriting if one exists.\n\nMissing parent directories are created automatically.\n\nUse this tool to create new files or overwrite existing files. For partial changes, use the edit tool instead.';
+ const parameters={type:'object',title:'WriteInput',properties:{title:{type:'string',title:'Title',minLength:3}},required:['title']};
+ const tools=[description,description+' CUSTOM'].map(text=>({type:'function',function:{name:'write',description:text,parameters}}));
+ const pair=(id,args)=>[{role:'assistant',tool_calls:[{id,function:{name:'read',arguments:args}}]},
+  {role:'tool',tool_call_id:id,content:'abc'.repeat(500)}];
+ const body={tools,messages:[...pair('one','{"path":"a","offset":1}'),...pair('two','{ "offset": 1, "path":"a"}')]};
+ applyRuntimeReasoning(body,{},false,'OPENCODE',{});
+ assert.ok(body.tools[0].function.description.length<description.length);
+ assert.equal(body.tools[1].function.description,description+' CUSTOM');
+ assert.deepEqual(body.tools[0].function.parameters,{type:'object',required:['title'],properties:{title:{type:'string',minLength:3}}});
+ assert.equal(parameters.title,'WriteInput');
+ assert.equal(body.messages.at(-1).content,'[Same result as tool call one]');
+});
 test('OpenCode reduces only duplicate image labels and unavailable worktree discovery',()=>{
  const id='runtime-image-02ff76b82478-analysis-framework';
  const content='<available_skills><skill><id>'+id+'</id><name>'+id+'</name><description>Data</description></skill></available_skills>';

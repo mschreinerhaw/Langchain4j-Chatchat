@@ -1,5 +1,8 @@
 // Run as 10001 in a disposable offline container with tmpfs /workspace and /tmp.
+import {createHash} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
 import {mkdir,readFile} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import assert from 'node:assert/strict';
@@ -11,8 +14,13 @@ let id=0;
 function client(){
  const child=spawn(process.execPath,[script('opencode-browser')],{stdio:['pipe','pipe','inherit']});
  const reader=createInterface({input:child.stdout})[Symbol.asyncIterator]();
- return {close:()=>child.stdin.end(),async send(path,content,sha256){
+ return {close:()=>child.stdin.end(),async interrupt(){
+  const exit=once(child,'exit');
+  child.kill('SIGKILL');
+  assert.equal((await exit)[1],'SIGKILL');
+ },async send(path,content,sha256,discard=false){
   child.stdin.write(JSON.stringify({id:++id,method:'tools/call',params:{name:'chunk',arguments:{path,content,sha256}}})+'\n');
+  if(discard)return;
   const reply=JSON.parse((await reader.next()).value);
   if(reply.error)throw Error(reply.error.message);
   return JSON.parse(reply.result.content[0].text);
@@ -33,6 +41,30 @@ try{
  await assert.rejects(mcp.send(js,'duplicate',first.sha256),/Stale/);
  await assert.rejects(mcp.send('input/x.js','bad'));
  await assert.rejects(mcp.send(js,'x'.repeat(1801)));
+ const large='work/pricing.js';
+ let state=await mcp.send(large,'const rates=[];\n'), expected='const rates=[];\n';
+ for(let page=0;page<100;page++){
+  const section=Array.from({length:10},(_,k)=>{
+   const i=page*10+k;
+   return 'rates['+i+']=value=>{\n const cents=value*'+(i+1)+';\n return Math.round(cents/100);\n};\n';
+  }).join('');
+  const previous=state.sha256;
+  const interrupt=[24,49,74].includes(page);
+  state=await mcp.send(large,section,previous,interrupt);
+  expected+=section;
+  if(interrupt){
+   for(let i=0;i<100 && await readFile('/workspace/'+large,'utf8')!==expected;i++)await delay(10);
+   await mcp.interrupt();mcp=client();
+   const replay=await mcp.send(large,section,previous);
+   assert.equal(replay.alreadyApplied,true);
+   assert.equal(replay.sha256,createHash('sha256').update(expected).digest('hex'));
+   state=replay;
+   assert.equal((await mcp.send(large)).tail,expected.slice(-480));
+  }
+ }
+ assert.equal(state.sha256,createHash('sha256').update(expected).digest('hex'));
+ assert.equal(await readFile('/workspace/'+large,'utf8'),expected);
+ console.log('4001 lines, 100 appends, three MCP restarts and lost receipts verified');
 }finally{mcp.close();}
 const files={};
 for(const file of [entry,js,css])files[file]=await readFile('/workspace/'+file,'utf8');
@@ -49,4 +81,22 @@ for(const viewport of ['desktop','tablet','phone','overflow','blank']){
  if(viewport==='blank')assert.match(receipt.errors.join(' '),/Missing element/);
  assert.ok(receipt.data.startsWith('iVBOR'));
  console.log(viewport,receipt.status,receipt.width,receipt.height,receipt.overflow);
+}
+const project={
+ [entry]:'<input id="n"><button onclick="localStorage.n=document.querySelector(\'#n\').value;location.href=\'report.html?year=2026#totals\'">Run</button>',
+ 'work/report.html':'<p></p><svg><rect width="12" height="20" data-value="10"/><rect x="20" width="12" height="50" data-value="25"/></svg><script src="pricing.js"></script><script>document.querySelector("p").textContent=rates[999](Number(localStorage.n))</script>',
+ 'work/pricing.js':await readFile('/workspace/work/pricing.js','utf8')
+};
+for(const variant of ['valid','wrong-data','wrong-height','wrong-route','partial-text']){
+ const files={...project};
+ if(variant==='wrong-height')files['work/report.html']=files['work/report.html'].replace('height="50"','height="30"');
+ const checks=[{action:'fill',selector:'#n',value:'25'},{action:'click',selector:'button'},
+  {action:'route',selector:'body',value:'/work/report.html?year=2026#'+(variant==='wrong-route'?'bad':'totals')},
+  {action:'exact',selector:'p',value:variant==='partial-text'?'25':'250'},
+  {action:'bars',selector:'svg',value:variant==='wrong-data'?'[10,24]':'[10,25]'}];
+ const result=spawnSync(process.execPath,[script('browser-preview')],{input:JSON.stringify({files,path:entry,steps:checks}),timeout:35000,maxBuffer:6*1024*1024});
+ const receipt=JSON.parse(result.stdout);
+ assert.equal(receipt.status,variant==='valid'?'PASSED':'FAILED',JSON.stringify(receipt.errors));
+ if(variant!=='valid')assert.equal(receipt.results.length,variant==='wrong-route'?2:variant==='partial-text'?3:4);
+ console.log(variant,receipt.status,receipt.results.length);
 }

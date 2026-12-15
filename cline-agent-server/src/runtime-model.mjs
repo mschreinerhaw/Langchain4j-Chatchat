@@ -1,4 +1,5 @@
-﻿import {NATIVE_EDITOR_TEXT_LIMIT} from './native-editor-schema.mjs';
+﻿import {createHash} from 'node:crypto';
+import {NATIVE_EDITOR_TEXT_LIMIT} from './native-editor-schema.mjs';
 
 /** Resolve a task's signed model only through the deployment's fixed Java authority.
  * Credentials stay in the root-owned broker record, never in a Worker grant.
@@ -184,6 +185,17 @@ function compactHistory(body) {
 
 // Keep each tool-call/result pair, but serialize identical large receipts once
 // per user turn. Nothing is cached across requests or skipped at execution.
+// Only normalize flat native selector arguments. Never parse and rewrite model calls.
+function replayArguments(fn) {
+ if (!['read','glob','grep','skill'].includes(fn.name)) return fn.arguments;
+ try {
+  const args=JSON.parse(fn.arguments);
+  if (!args || Array.isArray(args) || typeof args!=='object' ||
+      Object.values(args).some(v=>typeof v!=='string' && typeof v!=='boolean' && !Number.isSafeInteger(v)))
+   return fn.arguments;
+  return Object.fromEntries(Object.entries(args).sort(([a],[b])=>a<b?-1:a>b?1:0));
+ } catch { return fn.arguments; }
+}
 function reduceToolReplay(body){
  if(!Array.isArray(body.messages))return false;
  const calls=new Map(),seen=new Map();
@@ -201,7 +213,7 @@ function reduceToolReplay(body){
   if(!fn)return message;
   if(['write','edit'].includes(fn.name)&&message.content.includes('output token limit (stop reason: length)'))truncated=true;
   if(!['read','glob','grep','skill','runtime_python_execute'].includes(fn.name)||message.content.length<512)return message;
-  const key=JSON.stringify([fn.name,fn.arguments,message.content]);
+  const key=JSON.stringify([fn.name,replayArguments(fn),message.content]);
   const first=seen.get(key);
   if(!first){seen.set(key,message.tool_call_id);return message;}
   return {...message,content:'[Same result as tool call '+first+']'};
@@ -210,6 +222,44 @@ function reduceToolReplay(body){
  return truncated;
 }
 
+// Strip generated display annotations only. Descriptions, constraints, choices and defaults
+// stay intact. Never traverse example data or rewrite a property named "title".
+function compactSchema(schema) {
+ if (!schema || typeof schema!=='object' || Array.isArray(schema)) return schema;
+ const copy={...schema};
+ delete copy.$schema;
+ if (typeof copy.title==='string') delete copy.title;
+ if (copy.properties) copy.properties=Object.fromEntries(Object.entries(copy.properties)
+   .map(([key,value])=>[key,compactSchema(value)]));
+ if (copy.items) copy.items=compactSchema(copy.items);
+ for(const key of ['anyOf','oneOf','allOf'])if(Array.isArray(copy[key]))copy[key]=copy[key].map(compactSchema);
+ return copy;
+}
+// Fingerprints cover only the bundled 2.5.1 prose. Never shorten custom instructions
+// or the per-user catalogue appended to the subagent definition.
+const nativeDescriptions=new Map([
+ ['edit',['2d71b0c3a25dacc15b17d537','Replace unique exact text; use replaceAll only for all matches. Preserve indent, omit read line numbers. LF matches existing endings; CR-only edits match bytes. Fallback tolerates typography and trailing spaces.']],
+ ['read',['f32b56eed9b5c4f22f629e86','Read text, directories, PDFs or images. Ignore 1-based line prefixes. Reuse unchanged results; grep then read a targeted offset/limit range.']],
+ ['write',['95008cb3f8ec278237a45d40','Create or overwrite a file and missing parents. Use edit for partial changes.']],
+ ['grep',['7f673e0439d39f3baf03353a','Find literal or ripgrep regex matches with paths, lines and previews. Narrow by path/include.']],
+ ['skill',['54cd97d5d5285155f2471c4c','Load a matching available or user-specified skill by ID; reuse its instructions.']],
+ ['subagent',['a2fb8cd76f132be0b086c44d','Delegate with full context or reuse sessionID to join or continue. Returns immediately. Await background-result on idle by ending this turn or doing independent work; never poll or sleep. ']]
+]);
+function compactNativeTool(tool) {
+ const fn=tool?.function;
+ if(!fn?.parameters || !['read','glob','grep','skill','write','edit','subagent','runtime_python_execute',
+    'runtime_browser_test','runtime_browser_chunk'].includes(fn.name))return tool;
+ const parameters=compactSchema(fn.parameters);
+ let description=fn.description;
+ const rule=nativeDescriptions.get(fn.name);
+ if(rule && typeof description==='string'){
+  const prefix=fn.name==='subagent'?description.split('Available subagents:')[0]:description;
+  if(createHash('sha256').update(prefix).digest('hex').startsWith(rule[0]))
+   description=rule[1]+description.slice(prefix.length);
+ }
+ if (description===fn.description && JSON.stringify(parameters)===JSON.stringify(fn.parameters))return tool;
+ return {...tool,function:{...fn,parameters,description}};
+}
 // Only rewrite the generated catalogue, never skill contents or conversation history.
 function compactOpenCodeDiscovery(body) {
  const system = body.messages?.[0];
@@ -222,7 +272,9 @@ function compactOpenCodeDiscovery(body) {
  // Worker permission policy never grants worktree removal, even in code mode.
  if (Array.isArray(body.tools) && (!body.tool_choice || body.tool_choice === 'auto')) {
   const available = body.tools.filter(t => t?.function?.name !== 'opencode_worktree_remove');
-  if (available.length && available.length !== body.tools.length) body.tools = available;
+  const compact = available.map(compactNativeTool);
+  if (compact.length && (compact.length !== body.tools.length || compact.some((t,i)=>t!==body.tools[i])))
+   body.tools = compact;
  }
 }
 

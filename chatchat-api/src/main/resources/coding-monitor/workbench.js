@@ -111,7 +111,77 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = null;
  }
+ let projectKey='';
+ const projectBar=el('div',null,'wb-actions');
+ projectBar.hidden=true;
+ const search=byId('search');
+ const header=search.closest('header');
+ if(header){
+  const group=el('div');
+  header.replaceWith(group);
+  group.append(header,projectBar);
+ }
+ async function loadProject(){
+  if(detail?.outcome?.status!=='COMPLETED'||!artifacts.some(f=>f.kind==='ARTIFACT'&&/\.html?$/i.test(f.fileName)))return;
+  const path=route('/project'), view=generation;
+  if(projectKey===path)return;
+  projectKey=path;
+  const active=()=>view===generation&&projectKey===path;
+  function show(index){
+   if(!active()||!index.versions.length)return;
+   const select=el('select');
+   select.setAttribute('aria-label','工程交付版本');
+   const versions=index.versions;
+   for(const [i,v] of versions.entries()){
+    const option=el('option','v'+(versions.length-i)+' · '+new Date(v.createdAt).toLocaleString()+
+      ' · 本轮归档 '+v.count+' 项'+(v.taskId===index.current?'（当前）':''));
+    option.value=v.taskId;
+    option.selected=v.taskId===index.current;
+    select.append(option);
+   }
+   const restore=button('回退到此版本',async()=>{
+    const target=select.value;
+    if(!active()||!confirm('将所选版本设为当前工程下载版本？任务历史、原始文件及会话将保留。'))return;
+    select.disabled=restore.disabled=save.disabled=true;
+    try{
+     const next=await request(path,{body:{expected:index.current,target}});
+     if(active()){show(next);notice('已切换工程交付版本');}
+    }catch(error){if(active()){projectKey='';void loadProject();}throw error;}
+   });
+   const save=button('下载完整工程 ZIP',async()=>{
+    if(!active())return;
+    save.disabled=true;
+    try{
+     const response=await request(path+'.zip?expected='+encodeURIComponent(index.current),{raw:true});
+     const blob=await response.blob();
+     if(!active())return;
+     const link=el('a'),url=URL.createObjectURL(blob);
+     link.download='project-'+versions.find(v=>v.taskId===index.current).digest.slice(0,12)+'.zip';
+     link.href=url;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    }finally{save.disabled=false;}
+   });
+   select.onchange=()=>{
+    restore.disabled=select.value===index.current;
+    restore.textContent=select.selectedIndex<versions.findIndex(v=>v.taskId===index.current)?'切换到新版':'回退到此版本';
+    save.disabled=!restore.disabled;
+   };
+   select.onchange();
+   projectBar.replaceChildren(select,...(versions.length>1?[restore]:[]),save);
+   projectBar.style.cssText='display:flex;flex-wrap:wrap;padding:6px 12px;gap:8px';
+   projectBar.hidden=false;
+  }
+  try{show(await request(path));}catch(error){
+   if(active()){
+    projectBar.hidden=false;
+    projectBar.replaceChildren(button('重新加载工程版本',()=>{projectKey='';return loadProject();}));
+   }
+  }
+ }
  function reset() {
+  projectKey='';
+  projectBar.replaceChildren();
+  projectBar.style.display='none';
+  projectBar.hidden=true;
   generation++;
   viewId++;
   detail = null;
@@ -705,6 +775,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   metrics(events);
   timings(events);
   inventory(events);
+  void loadProject();
   for(const revision of conversation(events,terminal(events))) mergeFile(revision.path,null,revision);
   tree();
   renderTabs();

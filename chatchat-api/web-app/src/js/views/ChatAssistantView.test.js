@@ -498,6 +498,17 @@ describe("restored assistant result deduplication", () => {
     expect(old.uiResponse.answer).toBe(old.content);
   });
 
+  it("retains streamed results and sources when stage review stops delivery", async () => {
+    const message = {role:"assistant", content:"区域合计 42", sources:[{title:"表格"}]};
+    const context = {isActiveRun: () => false};
+    const status = await ChatAssistantView.methods.applyRestoredAgentTaskEvent.call(context,
+      {type:"COMPLETE",status:"CANCELLED",payload:{answer:"当前任务已取消。"}},
+      {messages:[message],lastResponse:{}}, message, "question");
+    expect(status).toBe("cancelled");
+    expect(message.content).toBe("区域合计 42");
+    expect(message.sources).toEqual([{title:"表格"}]);
+  });
+
   it("keeps a restored FAILED task failed even when its payload contains an answer", async () => {
     const message = { role: "assistant" };
     const run = { messages: [message], lastResponse: {} };

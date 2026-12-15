@@ -261,6 +261,7 @@
         </template>
         <NativeQuestionForm v-for="question in nativeQuestions(message)" :key="question.id"
           :question="question" :respond="reply => answerNativeQuestion(message, reply)" />
+        <p v-if="isStoppedMessage(message)" class="chat-stop-notice" role="status">已停止。停止前生成的内容可能不完整。</p>
         <section v-if="message.role === 'assistant' && liveResultItems(message)" class="analysis-live-preview chat-live-results"
           aria-label="阶段性成果">
           <h4>阶段性成果</h4>

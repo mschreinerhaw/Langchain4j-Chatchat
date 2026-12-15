@@ -6665,6 +6665,11 @@
   margin-block: 0.75rem;
 }
 
+.chat-stop-notice {
+  color: #68717e;
+  font-size: 13px;
+}
+
 .chat-live-results > details > summary,
 .chat-live-results > details > pre {
   color: #68717e;

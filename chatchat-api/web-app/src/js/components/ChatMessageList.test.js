@@ -332,6 +332,39 @@ it.each(['# Native final answer', ''])('renders published Markdown without loadi
   }
 });
 
+it('keeps live output on stop and recovers the native answer from cancelled history', async () => {
+  const taskId = 'temporal-native-' + 'b'.repeat(64);
+  const message = reactive({id:'stopped', role:'assistant', status:'running', streaming:true,
+    steps:[{openCodeActivity:{taskId, runId:'run', stage:'ANALYZE'}}]});
+  let result = {stdout:['rows: 42'],files:[{kind:'md',path:'output/report/test.md',content:'# Draft'}]};
+  vi.stubGlobal('fetch',vi.fn(async () => ({
+    ok:true,headers:new Headers(),json:async () => ({code:200,data:result})
+  })));
+  const host = document.createElement('div');
+  const app = createApp(ChatMessageListVue,{messages:[message]});
+  try {
+    const component = app.mount(host);
+    await component.refreshLiveResults();
+    Object.assign(message,{status:'cancelled',executionTerminal:true,streaming:false,content:'当前任务已取消。'});
+    result = {terminal:true,stdout:[],files:[]};
+    await component.refreshLiveResults();
+    await nextTick();
+    expect(host.querySelector('.chat-live-results pre').textContent).toBe('rows: 42');
+    expect(host.querySelector('.chat-live-results h1').textContent).toBe('Draft');
+    expect(host.querySelector('.chat-stop-notice')).toBeTruthy();
+    expect(host.textContent).not.toContain('当前任务已取消。');
+    component.liveResults.clear();
+    result = {terminal:true,stdout:['rows: 42'],files:[],finalText:'## Regional totals'};
+    await component.refreshLiveResults();
+    await nextTick();
+    expect(host.querySelector('.native-recovered-answer').textContent).toContain('Regional totals');
+    message.steps[0].openCodeActivity.runId = 'different';
+    await nextTick();
+    expect(host.querySelector('.chat-live-results')).toBeNull();
+    expect(host.querySelector('.native-recovered-answer')).toBeNull();
+  } finally { app.unmount(); vi.unstubAllGlobals(); }
+});
+
 it('displays stdout before report files, updates the same file, and removes previews when the answer arrives', async () => {
   const task = 'temporal-native-' + 'a'.repeat(64);
   const message = reactive({id:'live-result', role:'assistant', status:'running', streaming:true, steps:[{

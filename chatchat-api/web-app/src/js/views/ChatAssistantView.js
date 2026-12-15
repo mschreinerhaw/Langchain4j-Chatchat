@@ -35,7 +35,7 @@ import {
   mergeChatRuntimeState,
   upsertChatRuntimeState
 } from "../utils/chatRuntimeState";
-import { isTerminalAgentEvent, terminalEventFromEvents, terminalEventForSnapshot,
+import { withoutStopNotice, isTerminalAgentEvent, terminalEventFromEvents, terminalEventForSnapshot,
   isTerminalAgentTaskSnapshot } from "../utils/agentTaskTerminalEvents";
 import { reportPresentation } from '../utils/reportLayout';
 import { runtimeObservationIdentity, runtimeObservationPresentation, businessEventPresentation, openCodeReceipt } from "../utils/runtimeObservationPresentation";
@@ -1665,13 +1665,15 @@ function visibleTaskText(value) {
   return text.trimEnd();
 }
 
-// Empty terminal fields describe the failed delivery, not the removal of previous results.
+// A terminal event may omit results already published during analysis.
 function retainTaskResults(message, response, status, fallback = "") {
   const failed = status === "failed";
-  const published = (failed ? visibleTaskText(message.content) || visibleTaskText(message.uiResponse?.answer)
-    : message.content || message.uiResponse?.answer);
-  const answer = failed ? visibleTaskText(response.uiResponse?.answer || response.answer) : response.answer;
-  message.content = (failed ? published || answer : answer || published) || fallback || (failed ? TASK_FAILURE_NOTICE : "");
+  const stopped = status === "cancelled";
+  const clean = value => stopped ? withoutStopNotice(visibleTaskText(value)) : failed ? visibleTaskText(value) : value;
+  const published = clean(message.content) || clean(message.uiResponse?.answer);
+  const answer = clean(response.uiResponse?.answer || response.answer);
+  const notice = stopped ? "当前任务已取消。" : failed ? TASK_FAILURE_NOTICE : "";
+  message.content = (failed || stopped ? published || answer : answer || published) || fallback || notice;
   if (message.uiResponse || response.uiResponse) {
     const ui = { ...message.uiResponse };
     for (const [key, value] of Object.entries(response.uiResponse || {})) {
@@ -1681,6 +1683,7 @@ function retainTaskResults(message, response, status, fallback = "") {
     }
     ui.answer = message.content;
     if (failed) ui.status = "FAILED";
+    if (stopped) ui.status = "CANCELLED";
     message.uiResponse = ui;
   }
   if (response.sources?.length) message.sources = response.sources;
@@ -1693,8 +1696,12 @@ function retainTaskResults(message, response, status, fallback = "") {
 function restorePublishedAnswer(message, event, snapshot) {
   const recoveredStatus = terminalUiStatus(event || {status: snapshot.status || snapshot.canonicalState});
   const replaceStaleContent = recoveredStatus !== message.status;
-  if (recoveredStatus !== "failed" && !replaceStaleContent && String(message.content || "").trim() && message.uiResponse) return;
+  if (recoveredStatus !== "failed" && recoveredStatus !== "cancelled" && !replaceStaleContent && String(message.content || "").trim() && message.uiResponse) return;
   const response = normalizeResponsePayload(parseJsonPayload(event?.payload));
+  if (recoveredStatus === "cancelled") {
+    retainTaskResults(message, response, recoveredStatus);
+    return;
+  }
   if (recoveredStatus === "failed" || recoveredStatus === "partial") {
     retainTaskResults(message, response, recoveredStatus, visibleTaskText(snapshot.answerSummary));
     return;
@@ -2576,9 +2583,8 @@ export default {
 
       const terminalStatus = terminalUiStatus(event);
       if (terminalStatus === "cancelled") {
-        const message = "当前任务已取消。";
-        assistantMessage.content = message;
         await refreshSteps();
+        retainTaskResults(assistantMessage, normalizeResponsePayload(eventPayload || {}), "cancelled");
         assistantMessage.streaming = false;
         assistantMessage.status = "cancelled";
         if (this.isActiveRun(runContext)) {
@@ -2848,12 +2854,12 @@ export default {
         const drained = latestSequence >= Number(snapshot?.lastEventSequence || 0);
         const terminalEvent = drained ? terminalEventForSnapshot(events, snapshot) : null;
         if (terminalEvent) {
-          if (terminalUiStatus(terminalEvent) === "failed") {
+          if (["failed", "cancelled"].includes(terminalUiStatus(terminalEvent))) {
             // A reconnect can miss deltas between the last saved message and the terminal event.
             const streamed = events.filter(event => normalizeEventType(event) === "ANSWER_DELTA"
               && (!snapshot.attemptId || event.attemptId === snapshot.attemptId))
               .map(event => parseJsonPayload(event.payload)?.content || "").join("");
-            const prior = assistantMessage.content || "";
+            const prior = withoutStopNotice(assistantMessage.content) || "";
             if (streamed && (prior === TASK_FAILURE_NOTICE || !visibleTaskText(prior) || streamed.startsWith(prior))) {
               assistantMessage.content = streamed;
             } else if (streamed && afterSequence > 0 && !prior.endsWith(streamed)) {
@@ -3086,10 +3092,11 @@ export default {
         .find((item) => item.role === "assistant" && (item.streaming || ["waiting", "running", "streaming"].includes(item.status)));
       if (lastAssistantMessage) {
         Object.assign(lastAssistantMessage, finalizeExecutionUi(lastAssistantMessage, "cancelled"));
-        lastAssistantMessage.content = lastAssistantMessage.content || message;
+        lastAssistantMessage.content = lastAssistantMessage.content || lastAssistantMessage.uiResponse?.answer || message;
       } else {
         context.messages.push(this.createAssistantMessage({
           content: message,
+          taskId: context.taskId,
           streaming: false,
           status: "cancelled",
           analysisNodeId: context.analysisNodeId,
@@ -4127,7 +4134,7 @@ export default {
         assistantMessage.status = "waiting";
         finalStatus = "pending";
       } else if (terminalStatus === "cancelled") {
-        finalContent = "当前任务已取消。";
+        finalContent = "";
         assistantMessage.status = "cancelled";
         finalStatus = "cancelled";
       } else if (terminalStatus === "failed") {
@@ -4151,7 +4158,7 @@ export default {
 
       assistantMessage.timestamp = response.timestamp || event?.createTime || Date.now();
       assistantMessage.latencyMs = response.latencyMs || event?.latencyMs;
-      if (["failed", "partial", "empty"].includes(finalStatus)) {
+      if (["failed", "partial", "empty", "cancelled"].includes(finalStatus)) {
         retainTaskResults(assistantMessage, normalizedResponse, finalStatus, finalContent);
       } else {
         assistantMessage.sources = runContext.lastResponse.sources;

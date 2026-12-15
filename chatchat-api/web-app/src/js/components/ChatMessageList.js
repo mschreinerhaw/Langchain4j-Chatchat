@@ -1,3 +1,4 @@
+import { withoutStopNotice } from "../utils/agentTaskTerminalEvents";
 import StageReviewCard from "../../components/StageReviewCard.vue";
 import NativeQuestionForm from '../../components/NativeQuestionForm.vue';
 import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
@@ -276,7 +277,7 @@ export default {
         const running = this.isExecutionRunning(message);
         const terminal = message.executionTerminal || (!running && progress.terminal);
         const liveActivity = running ? openCodeActivity(events) : [];
-        const liveOutput = running ? latestOpenCodeAnalysisOutput(events) : '';
+        const liveOutput = running || this.isStoppedMessage(message) ? latestOpenCodeAnalysisOutput(events) : '';
         if (!rows.length && !liveActivity.length && !liveOutput) continue;
         const stages = new Map();
         for (const row of rows) {
@@ -407,8 +408,7 @@ export default {
       });
       const visible = new Set(candidates.map(({message}) => message.id));
       for (const message of this.messages) {
-        if (!this.hasDeliveryContent(message) && !message.cancelled
-          && !['cancelled', 'canceled', 'stopped'].includes(String(message.status || '').toLowerCase())) {
+        if (!this.hasDeliveryContent(message) && !this.isStoppedMessage(message)) {
           visible.add(message.id);
         }
       }
@@ -426,18 +426,22 @@ export default {
       this.liveResultsRequest = request;
       try {
         await Promise.all(candidates.map(async ({message, target}) => {
-          const current = this.liveResults.get(message.id);
-          if (current && current.taskId !== target.taskId) this.liveResults.delete(message.id);
-          if (current?.terminal && current.taskId === target.taskId) return;
+          const cached = this.liveResults.get(message.id);
+          const current = cached?.taskId === target.taskId && cached.runId === target.runId ? cached : null;
+          if (cached && !current) this.liveResults.delete(message.id);
+          if (current?.terminal) return;
           try {
             const result = await apiRequest(`/coding/tasks/runs/${target.runId}/${target.taskId}/live-results`,
               {signal: request.signal, workspaceContext: this.workspaceContext, cache: 'no-store'});
             const latest = this.messages.find(item => item.id === message.id);
-            if (!request.signal.aborted && latest && this.liveResultsTarget(latest, true)?.taskId === target.taskId) {
+            const active = latest && this.liveResultsTarget(latest, true);
+            if (!request.signal.aborted && active?.taskId === target.taskId && active.runId === target.runId) {
+              const stopped = this.isStoppedMessage(latest);
               this.liveResults.set(message.id, {...result, taskId: target.taskId,
                 runId: target.runId,
                 questions: result.questions ?? (current?.taskId === target.taskId ? current.questions : []),
-                files: result.filesAvailable === false && current?.taskId === target.taskId
+                stdout: stopped && !result.stdout?.length ? current?.stdout || [] : result.stdout,
+                files: current && (result.filesAvailable === false || (stopped && !result.files?.length))
                   ? current.files || [] : result.files});
               if (result.terminal) {
                 const candidates = this.archivedResultItems(latest).filter(file =>
@@ -474,15 +478,19 @@ export default {
         throw new Error('Question response acknowledgement unavailable');
       void this.refreshLiveResults();
     },
+    isStoppedMessage(message) {
+      return message.role === 'assistant' && (message.cancelled ||
+        ['cancelled', 'canceled', 'stopped', 'killed'].includes(String(message.status || '').toLowerCase()));
+    },
     liveResultItems(message) {
       const running = this.isExecutionRunning(message);
-      if ((!running && this.hasDeliveryContent(message))
+      const stopped = this.isStoppedMessage(message);
+      if (!stopped && ((!running && this.hasDeliveryContent(message))
           || this.messageUiArtifact(message) || this.messageVisualReport(message)
-          || message.cancelled || this.archivedResultItems(message).length || this.recoveredNativeAnswer(message)
-          || ['cancelled', 'canceled', 'stopped'].includes(String(message.status || '').toLowerCase())) return null;
+          || this.archivedResultItems(message).length || this.recoveredNativeAnswer(message))) return null;
       const result = this.liveResults.get(message.id);
-      if (running) {
-        const target = this.liveResultsTarget(message);
+      if (running || stopped) {
+        const target = this.liveResultsTarget(message, stopped);
         if (!target || result?.taskId !== target.taskId || result.runId !== target.runId) return null;
       }
       return result?.stdout?.length || result?.files?.length ? result : null;
@@ -932,7 +940,10 @@ export default {
       return !!this.messageDisplayText(message).trim();
     },
     messageDisplayText(message = {}) {
-      const text = String(message.content || this.extractUiResponse(message)?.answer || "");
+      const answer = this.extractUiResponse(message)?.answer;
+      const text = this.isStoppedMessage(message)
+        ? String(withoutStopNotice(message.content) || withoutStopNotice(answer) || "")
+        : String(message.content || answer || "");
       const files = this.messageAttachments(message);
       if (!files.length) return text;
       const suffix = '\n\n附件：' + files.map(file => file.name).join('、');
@@ -944,8 +955,8 @@ export default {
         ? files.filter(file => typeof file?.id === 'string' && typeof file.name === 'string') : [];
     },
     analysisPreview(message) {
-      if (message.role !== 'assistant' || message.executionTerminal || this.hasDeliveryContent(message)
-          || !this.isExecutionRunning(message)) return '';
+      if (message.role !== 'assistant' || this.hasDeliveryContent(message)
+          || (!this.isStoppedMessage(message) && (message.executionTerminal || !this.isExecutionRunning(message)))) return '';
       return this.stageReplayTargets.get(message.id)?.cards.find(stage => stage.answerPreview)?.answerPreview
         || this.stageActivityTargets.get(message.id)?.liveOutput || '';
     },
@@ -992,7 +1003,7 @@ export default {
         "completed", "success", "partial", "empty", "failed", "cancelled",
         "killed", "rejected", "timeout_cancelled", "no_presentable_result", "error", "timeout", "timed_out", "time_budget_exhausted", "model_budget_exhausted", "succeeded", "partial_success"
       ].includes(status);
-      if (message.executionTerminal || terminalStatus) {
+      if (message.executionTerminal || terminalStatus || this.isStoppedMessage(message)) {
         return false;
       }
       const runningStatus = ["running", "streaming", "processing", "executing", "finalizing"].includes(status);

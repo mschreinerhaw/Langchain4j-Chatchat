@@ -1,3 +1,8 @@
+// Older histories stored the stop notice in the answer field.
+export function withoutStopNotice(text) {
+  return /^(?:当前任务已取消|当前会话已停止|Agent task cancelled)[。. ]?$/i.test(String(text || '').trim()) ? '' : text;
+}
+
 const TERMINAL_STATUSES = new Set([
   "SUCCEEDED",
   "COMPLETED",

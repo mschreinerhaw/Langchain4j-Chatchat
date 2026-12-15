@@ -154,4 +154,14 @@ textarea {
   .review-hint { display: none; }
   .review-edit-actions button { flex: 1; }
 }
+@container (max-width: 17rem) {
+  .review-heading { gap: .5rem; }
+  .review-icon { width: 1.75rem; height: 1.75rem; border-radius: .55rem; }
+  .chat-stage-choices button:not(.primary) svg:not(.spinner) { display: none; }
+  .review-edit-actions button { padding-inline: .25rem; }
+}
+@container (max-width: 10rem) {
+  .chat-stage-choices { grid-template-columns: 1fr; }
+  .review-edit-actions { flex-direction: column; align-items: stretch; }
+}
 </style>

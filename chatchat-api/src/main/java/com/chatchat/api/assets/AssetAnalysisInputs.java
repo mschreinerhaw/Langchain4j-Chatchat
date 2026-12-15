@@ -70,19 +70,30 @@ public class AssetAnalysisInputs implements com.chatchat.chat.interaction.servic
         return load(owner,ids,null,null);
     }
     public Map<String,Dataset> load(UserAssetService.Owner owner,List<String> ids,String modelName,String question) {
-        return load(owner, ids, modelName, question, true);
+        return load(owner, ids, modelName, question, true, false);
     }
     public Map<String,Dataset> loadForOpenCode(UserAssetService.Owner owner, List<String> ids) {
-        return load(owner, ids, null, null, false);
+        return load(owner, ids, null, null, false, false);
+    }
+    /** Only for requests that also bind these originals through nativeOriginalAssetIds. */
+    public Map<String,Dataset> loadNativeReferences(UserAssetService.Owner owner, List<String> ids) {
+        return load(owner, ids, null, null, false, true);
     }
     private Map<String,Dataset> load(UserAssetService.Owner owner, List<String> ids, String modelName, String question,
-                                     boolean legacyImageInterpretation) {
+                                     boolean legacyImageInterpretation, boolean referencesOnly) {
         var result=new LinkedHashMap<String,Dataset>();
         // Validate every owner/size before reading any object or invoking a model.
         for(var file:validate(owner,ids)) {
             byte[] bytes=assets.read(owner,file.id()); var rows=new ArrayList<Map<String,Object>>();
             if (bytes.length != file.size() || !UserAssetService.hash(bytes).equals(file.sha256())) {
                 throw new IllegalStateException("Authorized attachment content differs from its recorded size or hash");
+            }
+            String ref="user-asset:"+file.id()+":"+file.sha256();
+            if (referencesOnly) {
+                result.put(ref,new Dataset(ref,Map.of("representation","NATIVE_ATTACHMENT",
+                    "sourceSha256",file.sha256(),"sourceComplete",true),List.of(Map.of(
+                    "role","SOURCE_FILE","fileName",file.fileName(),"size",file.size(),"sha256",file.sha256()))));
+                continue;
             }
             int chunkSize=1024*1024,parts=Math.max(1,(bytes.length+chunkSize-1)/chunkSize);
             for(int i=0;i<parts;i++) {
@@ -93,7 +104,6 @@ public class AssetAnalysisInputs implements com.chatchat.chat.interaction.servic
                 row.put("chunkIndex",i);row.put("chunkCount",parts);row.put("chunkSha256",UserAssetService.hash(chunk));
                 row.put("contentBase64",Base64.getEncoder().encodeToString(chunk));rows.add(row);
             }
-            String ref="user-asset:"+file.id()+":"+file.sha256();
             result.put(ref,new Dataset(ref,Map.of("representation","BASE64_ORIGINAL_FILE_CHUNKS",
                 "sourceSha256",file.sha256(),"sourceComplete",true),rows));
             if(legacyImageInterpretation && file.contentType().startsWith("image/")) {

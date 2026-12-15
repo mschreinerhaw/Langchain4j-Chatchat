@@ -291,6 +291,17 @@ public final class NativeAnalysisBridge {
             boolean plannedToolAnalysis = directAnalysis || context.result() != null && context.result().steps().stream()
                 .anyMatch(step -> step.success() && step.toolName() != null && !step.toolName().isBlank());
             for(var source:sources.values()){
+                // A reference row replaces transport chunks. Charge and bind the original, too.
+                if ("NATIVE_ATTACHMENT".equals(source.analysisContext().get("representation"))) {
+                    var bound = attachments.stream().filter(item -> "USER_ATTACHMENT".equals(item.get("source"))
+                        && source.reference().equals(item.get("reference"))
+                        && item.get("sha256").equals(source.analysisContext().get("sourceSha256")))
+                        .findFirst().orElseThrow(() -> new SecurityException("Unbound native attachment reference"));
+                    long originalBytes = ((Number)bound.get("size")).longValue();
+                    if (originalBytes < 0 || originalBytes > policy.getMaxInputBytes() - bytes)
+                        throw new IllegalArgumentException("DATA_SUPPLY_LIMIT: attachment exceeds snapshot budget");
+                    bytes += originalBytes;
+                }
                 long offset=0, sourceBytes=0;
                 var observedFields = new LinkedHashSet<String>();
                 boolean fieldInventoryLimited = false;

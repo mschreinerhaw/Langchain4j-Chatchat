@@ -32,7 +32,25 @@ class ExcelAnalysisTest(unittest.TestCase):
                 self.assertEqual(profile["status"], "SUCCESS")
                 self.assertEqual(profile["nonEmptyRows"], 4)
                 self.assertEqual(profile["columns"][2]["numeric"]["sum"], "4900.65")
+                batch = self.profile(source, "--all-sheets")
+                self.assertEqual(batch["status"], "SUCCESS")
+                self.assertEqual(batch["profiles"][0]["columns"], profile["columns"])
                 self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), profile["sourceSha256"])
+
+    def test_batch_reports_row_and_sheet_limits(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "batch.xlsx"
+            book = Workbook()
+            for i in range(16):
+                book.create_sheet(str(i))
+            for row in [["Amount"], [5], [10]]:
+                book.active.append(row)
+            book.save(source)
+            result = self.profile(source, "--all-sheets", "--max-rows", "1")
+            self.assertEqual(result["status"], "PARTIAL_SUCCESS")
+            self.assertEqual(result["skippedSheets"], ["15"])
+            self.assertTrue(result["profiles"][0]["rowLimitReached"])
+            self.assertEqual(result["profiles"][0]["columns"][0]["numeric"]["sum"], "5")
 
     def test_profiles_formula_error_and_missing_cells_without_converting_identifiers(self):
         with TemporaryDirectory() as directory:

@@ -7,6 +7,21 @@ import {taskGrant} from '../src/worker-executor-policy.mjs';
 const model={logicalName:'selected-new',providerModel:'actual-provider-id'};
 const contract=()=>({version:2,tenantId:'tenant',userId:'user',taskId:'task',sessionId:'session',workspaceRef:'project',modelProfile:runtimeModelProfile(model),runtimeModel:model,budgetPolicy:{status:'DEFERRED_STAGE_2_REVIEW'},toolPermissions:[],dataPermissions:[],networkPolicy:'broker-only',expiresAt:Date.now()+60000,runtimeProfile:'native-python-silo-v1',deliveryBinding:{tenantId:'tenant',taskId:'task',runId:'run',inputSnapshotVersion:'v1'}});
 const key='k'.repeat(64);
+test('OpenCode reduces only duplicate image labels and unavailable worktree discovery',()=>{
+ const id='runtime-image-02ff76b82478-analysis-framework';
+ const content='<available_skills><skill><id>'+id+'</id><name>'+id+'</name><description>Data</description></skill></available_skills>';
+ const tools=['read','opencode_worktree_remove'].map(name=>({type:'function',function:{name}}));
+ const messages=[{role:'system',content},{role:'user',content}];
+ const body={messages,tools};
+ applyRuntimeReasoning(body,{},false,'OPENCODE',{});
+ assert.equal(body.messages[0].content,content.replace('<name>'+id+'</name>',''));
+ assert.equal(messages[0].content,content);
+ assert.equal(body.messages[1].content,content);
+ assert.deepEqual(body.tools,[tools[0]]);
+ const other={messages,tools};
+ applyRuntimeReasoning(other,{},false,'CLINE',{});
+ assert.deepEqual(other,{messages,tools});
+});
 test('signed local Coding grants can continue an earlier session with Runtime model admission',()=>{
  const c={...contract(),nativeTaskKind:'GENERIC',s3:{origin:'https://example.invalid'},
   toolPermissions:['read_files','run_commands'],runtimeTools:[],resumeCodingSession:'prior-session',codingModelBudget:true};

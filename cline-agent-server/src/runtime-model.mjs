@@ -185,6 +185,22 @@ function compactHistory(body) {
 // OpenCode's built-in write/edit bypass the MCP editor schema. Publish a
 // conservative per-call character envelope, not a tokenizer or a billing limit.
 // Never slice generated arguments: only OpenCode may execute a complete call.
+// Only rewrite the generated catalogue, never skill contents or conversation history.
+function compactOpenCodeDiscovery(body) {
+ const system = body.messages?.[0];
+ if (system?.role === 'system' && typeof system.content === 'string') {
+  const content = system.content.replace(/<available_skills>[\s\S]*?<\/available_skills>/, block =>
+   block.replace(/<skill>\s*<id>(runtime-image-[a-f0-9]{12}-[\w-]+)<\/id>\s*<name>\1<\/name>\s*<description>([^<]*)<\/description>\s*<\/skill>/g,
+    '<skill><id>$1</id><description>$2</description></skill>'));
+  if (content !== system.content) body.messages = [{...system,content}, ...body.messages.slice(1)];
+ }
+ // Worker permission policy never grants worktree removal, even in code mode.
+ if (Array.isArray(body.tools) && (!body.tool_choice || body.tool_choice === 'auto')) {
+  const available = body.tools.filter(t => t?.function?.name !== 'opencode_worktree_remove');
+  if (available.length && available.length !== body.tools.length) body.tools = available;
+ }
+}
+
 function boundOpenCodeEditor(body, maxTokens) {
  if (!Array.isArray(body.tools) || !Number.isSafeInteger(maxTokens) || maxTokens < 1) return;
  const size = Math.max(1, Math.min(NATIVE_EDITOR_TEXT_LIMIT, Math.floor(maxTokens * 0.75)));
@@ -226,7 +242,10 @@ export function prepareRuntimeModelRequest(body,profile,responses,engine,headers
 // Keep that space for the checkpoint on providers with an explicit off switch.
 export function applyRuntimeReasoning(body, profile, responses, engine, headers) {
  const compaction = engine === 'OPENCODE' && headers['x-runtime-opencode-compaction'] === '1';
- if (engine === 'OPENCODE' && !responses && !compaction) boundOpenCodeEditor(body,body.max_tokens??profile.maxTokens);
+ if (engine === 'OPENCODE' && !responses && !compaction) {
+  compactOpenCodeDiscovery(body);
+  boundOpenCodeEditor(body,body.max_tokens??profile.maxTokens);
+ }
  const omitted = compaction && !responses ? compactHistory(body) : 0;
  const disableThinking = engine==='OPENCODE' && !responses && profile.reasoningParameter === 'qwen-thinking'
   && (compaction || profile.requestedReasoningEffort==='off');

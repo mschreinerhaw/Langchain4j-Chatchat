@@ -7,6 +7,21 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class AssetAnalysisInputsTest {
+    @Test void nativeReferencesVerifyTheOriginalAndLeaveLegacyTransportIntact() {
+        byte[] data = new byte[1024*1024+1];
+        String hash = UserAssetService.hash(data);
+        when(assets.get(owner,id)).thenReturn(new UserAssetService.File(id,"DATASET","book.xlsx","application/xlsx",
+            hash,data.length,"AVAILABLE","","","upload",1));
+        when(assets.read(owner,id)).thenReturn(data);
+        String ref = "user-asset:"+id+":"+hash;
+        var source = inputs.loadNativeReferences(owner,List.of(id)).get(ref);
+        assertThat(source.analysisContext()).containsEntry("representation","NATIVE_ATTACHMENT");
+        assertThat(source.handle().readPage(0,3).rows()).singleElement().satisfies(row ->
+            assertThat(row).containsEntry("sha256",hash).doesNotContainKey("contentBase64"));
+        assertThat(inputs.loadForOpenCode(owner,List.of(id)).get(ref).handle().readPage(0,3).rows()).hasSize(2);
+        data[0]=1;
+        assertThatThrownBy(()->inputs.loadNativeReferences(owner,List.of(id))).isInstanceOf(IllegalStateException.class);
+    }
     @Test void twoRegisteredExcelReferencesAreDescribedWithoutReadingTheirContents() {
         byte[] first={1,2},second={3,4};
         when(assets.get(owner,id)).thenReturn(new UserAssetService.File(id,"DATASET","first.xlsx","application/xlsx",UserAssetService.hash(first),2,"AVAILABLE","","","upload",1));

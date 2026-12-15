@@ -1,4 +1,4 @@
-"""Profile one worksheet of a delivered Excel attachment and emit JSON evidence."""
+"""Profile worksheets of a delivered Excel attachment and emit JSON evidence."""
 
 import argparse
 from collections import Counter
@@ -130,6 +130,16 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
     result = {"sheets": sheets, "formulaPolicy": formula_policy}
     if args.list_sheets:
         return dict(result, status="SUCCESS", mode="inventory")
+    if args.all_sheets and sheets:
+        profiles = []
+        for name in sheets[:16]:
+            profile = profile_sheet(row_reader(book, name, args.header_row), args.header_row, args.max_rows)
+            profiles.append(dict(profile, sheet=name))
+            if row_reader is xls_rows:
+                book.unload_sheet(name)
+        partial = len(profiles) < len(sheets) or any(p["status"] != "SUCCESS" for p in profiles)
+        return dict(result, mode="workbook", profiles=profiles, skippedSheets=sheets[len(profiles):],
+                    status="PARTIAL_SUCCESS" if partial else "SUCCESS")
     sheet_name = args.sheet if args.sheet is not None else next(iter(sheets), None)
     if sheet_name not in sheets:
         raise WorkbookError("Select an exact worksheet name from the sheet inventory")
@@ -203,6 +213,7 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--sheet")
     selection.add_argument("--list-sheets", action="store_true")
+    selection.add_argument("--all-sheets", action="store_true", help="Profile up to 16 sheets with shared header row and per-sheet limits")
     parser.add_argument("--header-row", type=int, default=1, help="1-based Excel row number")
     parser.add_argument("--max-rows", type=int, default=20_000)
     args = parser.parse_args()

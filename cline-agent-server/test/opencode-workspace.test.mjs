@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { registerWorkspacePaths } from '../src/opencode-workspace/index.mjs';
+import { registerWorkspacePaths, restoredAliases } from '../src/opencode-workspace/index.mjs';
 
-async function fixture(t) {
+async function fixture(t, restore) {
   const root = await mkdtemp(join(tmpdir(), 'opencode-paths-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'work/tmp'), { recursive: true });
   const hooks = {};
-  await registerWorkspacePaths({ hook(name, fn) { hooks[name] = fn; } }, root);
+  await registerWorkspacePaths({ hook(name, fn) { hooks[name] = fn; } }, root, restore);
   function run(path, tool = 'write', sessionID = 'first', status = 'completed') {
     const event = { id: 'call', sessionID, tool, input: { path, content: 'sample' } };
     hooks['execute.before'](event);
@@ -37,6 +37,22 @@ test('scratch writes return task-local paths and only successful writes establis
   assert.equal(run('/output/report/result.md'), 'output/report/result.md');
   assert.equal(run('/mnt/data/book.xlsx'), 'work/mnt-data/book.xlsx');
   assert.equal(run('/var/tmp/test.py'), 'work/var-tmp/test.py');
+});
+
+test('restart rebinds only this session’s verified successful scratch writes', async t => {
+  const tool=(path,status)=>({type:'tool',name:'write',state:{status,input:{path}}});
+  const snapshot=await restoredAliases({async *history(id) {
+    assert.equal(id,'first');
+    yield {type:'assistant',content:[tool('/tmp/ok.py','completed'),tool('/tmp/bad.py','error'),
+      tool('/tmp/../input/a','completed'),tool('/etc/file','completed')]};
+  }},'first');
+  assert.deepEqual(snapshot,{id:'first',paths:['/tmp/ok.py']});
+  const {root,run}=await fixture(t,()=>snapshot);
+  await writeFile(join(root,'work/tmp/ok.py'),'sample');
+  assert.equal(run('/tmp/ok.py','read','second'),'/tmp/ok.py');
+  assert.equal(run('/tmp/bad.py','read'),'/tmp/bad.py');
+  assert.equal(run('/tmp/ok.py','runtime_python_execute'),'work/tmp/ok.py');
+  assert.equal(run('/tmp/ok.py','edit'),'work/tmp/ok.py');
 });
 
 test('never rewrite existing files, unknown roots, protected paths, shell or traversal', async t => {

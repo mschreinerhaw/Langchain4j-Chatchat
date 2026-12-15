@@ -8,6 +8,7 @@ import { openCodeSessionScope, restoreOpenCodeSessionScope } from './opencode-ev
 import { allowsOpenCodeRuntimeTool } from './task-contract.mjs';
 import { openCodeQuestions } from './opencode-questions.mjs';
 import { openCodeLocalCredential } from './opencode-local-auth.mjs';
+import { restoredAliases } from './opencode-workspace/index.mjs';
 
 const python = fileURLToPath(new URL('./opencode-python.mjs', import.meta.url));
 const modelProvider = 'runtime';
@@ -56,13 +57,18 @@ export async function nativeImageAttachments(workspace) {
 
 export async function readOpenCodeTurnText(api, sessionId, promptId, signal) {
   const segments = [];
+  let finalText;
   for await (const message of api.history(sessionId, signal)) {
     if (message.type === 'user') {
       if (message.id !== promptId) throw Error('OpenCode transcript contains a newer user message');
-      return segments.reverse().join('\n');
+      return finalText ?? segments.reverse().join('\n');
     }
-    if (message.type !== 'assistant') continue;
+    if (message.type !== 'assistant' || finalText !== undefined) continue;
+    if (message.content.some(part => part.type === 'tool') || message.finish === 'tool-calls') continue;
     const segment = message.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
+    // History is newest first. Only a terminal answer supersedes progress.
+    // Older transcripts without finish metadata retain their original ordering.
+    if (message.finish === 'stop' && segment.trim()) finalText = segment;
     if (segment) segments.push(segment);
   }
   throw Error('OpenCode turn is absent from native history');
@@ -85,6 +91,7 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
         observedText.push(event.data.text);
       }
       if (event.data.sessionID === id) {
+        if (event.type === 'session.tool.called') observedText.length = 0;
         if (event.type === 'session.execution.started') terminalEvent = undefined;
         if (['session.execution.failed', 'session.execution.interrupted'].includes(event.type)) terminalEvent = event;
       }
@@ -203,7 +210,7 @@ export async function openCodeWorker(config, session) {
   if (![contextWindow, maxOutputTokens].every(Number.isSafeInteger) ||
       maxOutputTokens < 1 || contextWindow <= maxOutputTokens)
     throw Error('OpenCode requires valid published context and output limits');
-  const imageAttachments = !session.resumeNativeTaskId && ['runtime-analysis', 'runtime-attachments'].includes(agent)
+  const imageAttachments = (!session.resumeNativeTaskId || session.userContinuation) && ['runtime-analysis', 'runtime-attachments'].includes(agent)
     ? await nativeImageAttachments(session.workspace) : [];
   const profile = join(session.dir, 'opencode');
   await chmod(session.dir, 0o711);
@@ -278,6 +285,14 @@ export async function openCodeWorker(config, session) {
     const inScope = session.resumeNativeTaskId
       ? await restoreOpenCodeSessionScope(api, id, signal)
       : openCodeSessionScope(id);
+    if (session.resumeNativeTaskId && config.toolPermissions.includes('editor') &&
+        !config.openCodeStudio && agent !== 'runtime-planning') {
+      const snapshot = await restoredAliases(api,id,signal);
+      if (snapshot.paths.length) {
+        await writeFile(configFile+'.paths', JSON.stringify(snapshot), {flag:'wx',mode:0o440});
+        await chown(configFile+'.paths',0,coreUid);
+      }
+    }
     let attached = false;
     return { id, version: OPENCODE_VERSION, close,
       ...(config.openCodeQuestions === true ? { questions: openCodeQuestions(api, id) } : {}),

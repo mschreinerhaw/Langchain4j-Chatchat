@@ -1,7 +1,7 @@
 import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool.mjs';
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
-import {resolveRuntimeModel,applyPublishedModelLimit,applyRuntimeReasoning} from './runtime-model.mjs';
+import {resolveRuntimeModel,prepareRuntimeModelRequest} from './runtime-model.mjs';
 import {forwardCheckpoint} from './opencode-checkpoint.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
@@ -422,7 +422,7 @@ async function broker(r,path){
     event(r,'native.plan.submitted',{nativeToolCallId:submission.nativeContext.nativeToolCallId,sha256:artifact.sha256});
     return send(res,200,{status:'SUBMITTED_FOR_RUNTIME_VALIDATION',sha256:artifact.sha256});
    }
-   const tenant=cfg.tenants[r.contract.tenantId];let url,headers,modelProfile,reasoning;
+   const tenant=cfg.tenants[r.contract.tenantId];let url,headers,modelProfile,reasoning,outputLimit;
    if(phaseMcp){
     if(tenant.mcp?.authMode!=='native-runtime')throw error('Execution MCP unavailable',403);
     if(req.method!=='POST')return send(res,405,{code:'STATELESS_MCP_POST_ONLY'});
@@ -567,8 +567,8 @@ async function broker(r,path){
      &&r.execution.phase.expiresAt>Date.now()?mcpPrefix+executionMcpTool:undefined);
     if(planning)compactPlanningReadHistory(r.contract,requestBody,
      existsSync(join(cfg.workerRoot,r.workerId,'workspace',interpretationPlanArtifact.path)));
-    applyPublishedModelLimit(requestBody,profile,req.url.endsWith('/responses'));
-    reasoning=applyRuntimeReasoning(requestBody,profile,req.url.endsWith('/responses'),r.contract.engineType,req.headers);
+    ({reasoning,limit:outputLimit}=prepareRuntimeModelRequest(requestBody,profile,
+     req.url.endsWith('/responses'),r.contract.engineType,req.headers));
     admitStudioModel(r,requestBody,req.url.endsWith('/responses'));
    }else throw error('Broker route not found',404);
    if(!live(r))throw error('Task lease inactive',403);
@@ -587,7 +587,7 @@ async function broker(r,path){
      admission.pathname+='-admission';
      const runtimeAuthorization='Bearer '+runtimeGrant(r);
      const media=/"type"\s*:\s*"(input_image|image_url|input_audio|image|audio|file|input_file)"/.test(request);
-     const output=modelProfile.maxTokens>0?modelProfile.maxTokens:modelProfile.contextWindow;
+     const output=modelProfile.maxTokens>0?outputLimit??modelProfile.maxTokens:modelProfile.contextWindow;
      const input=media?(modelProfile.contextWindow??Buffer.byteLength(request)):Buffer.byteLength(request)+256;
      reservation=settlements.begin(r,settlementDir(r),requestId);
      const admissionStarted=performance.now();
@@ -643,7 +643,9 @@ async function broker(r,path){
     // The managed Gateway enforces the forwarded deadline. A second timer here can
     // close the socket first and make the Gateway record an ordinary disconnect.
     upstreamSignal=modelProfile&&!managed?taskSignal(r.contract,controller):controller.signal;
-    if(modelProfile)event(r,'model.forwarded',{model:modelProfile.model,requestId,maxTokens:modelProfile.maxTokens??null,managedGateway:!!managed});
+    if(modelProfile)event(r,'model.forwarded',{model:modelProfile.model,requestId,
+     maxTokens:outputLimit,
+     publishedMaxTokens:modelProfile.maxTokens??null,managedGateway:!!managed});
     if(reservation)settlements.dispatch(reservation);
     const upstream=managed?await requestModelGateway(url,{headers,body:request,signal:upstreamSignal})
      :await fetch(url,{method:'POST',headers,body:request,signal:upstreamSignal,redirect:'error'});

@@ -1,7 +1,7 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import compactionPlugin from '../src/opencode-compaction/index.mjs';
-import {applyRuntimeReasoning,resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning} from '../src/runtime-model.mjs';
+import {applyRuntimeReasoning,resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning,prepareRuntimeModelRequest} from '../src/runtime-model.mjs';
 import {signContract,verifyContract,runtimeModelProfile,hasTaskDeadline,USER_MANAGED_DEADLINE} from '../src/task-contract.mjs';
 import {taskGrant} from '../src/worker-executor-policy.mjs';
 const model={logicalName:'selected-new',providerModel:'actual-provider-id'};
@@ -71,6 +71,27 @@ test('model credentials use only fixed authority; response is task-bound and nev
  await assert.rejects(resolve({model:model.providerModel,baseUrl:'https://provider/v1',apiKey:'x'.repeat(40000)}),/byte budget/);
 });
 
+test('native budgets respect both the stage and the published ceiling',()=>{
+ for(const [args,limit] of [[{max_tokens:2457},2457],[{max_completion_tokens:8192},4096],
+   [{max_tokens:8192,max_completion_tokens:1200},1200],[{},4096]]){
+  const body={...args};
+  const result=prepareRuntimeModelRequest(body,{maxTokens:4096},false,'OPENCODE',{'x-runtime-opencode-compaction':'1'});
+  assert.equal(result.limit,limit);
+  assert.deepEqual(body,{max_tokens:limit});
+ }
+ const request={max_output_tokens:128};
+ assert.equal(prepareRuntimeModelRequest(request,{maxTokens:-1},true,'OPENCODE',{}).limit,128);
+ assert.deepEqual(request,{max_output_tokens:128});
+});
+test('explicit off uses existing switches without guessing provider capabilities',()=>{
+ const body={enable_thinking:true,chat_template_kwargs:{enable_thinking:true,extra:1}};
+ const off={requestedReasoningEffort:'off'};
+ prepareRuntimeModelRequest(body,off,false,'OPENCODE',{});
+ assert.deepEqual(body,{enable_thinking:false,chat_template_kwargs:{enable_thinking:false,extra:1}});
+ const generic={};
+ prepareRuntimeModelRequest(generic,off,false,'OPENCODE',{});
+ assert.deepEqual(generic,{});
+});
 test('publication overrides Core defaults and unlimited removes all token caps',()=>{
  assert.deepEqual(applyPublishedModelLimit({max_tokens:8192,max_completion_tokens:12},{maxTokens:65536}),{max_tokens:65536});
  assert.deepEqual(applyPublishedModelLimit({max_output_tokens:8192},{maxTokens:-1},true),{});

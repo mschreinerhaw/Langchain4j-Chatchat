@@ -1,12 +1,14 @@
-import { execFile } from 'node:child_process';
-import { lstat, realpath } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { lstat, mkdir, open, realpath } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const workspace = '/workspace';
 const python = '/usr/local/bin/python3';
 const safePath = path => typeof path === 'string' && path.length <= 512
-  && path.split('/').every(part => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(part));
+  && path.split('/').every(part => /^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_. -]*$/u.test(part) && part.trim() === part);
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI using the preinstalled analysis Python runtime. '
@@ -14,7 +16,7 @@ const tool = {
   inputSchema: {
     type: 'object', additionalProperties: false,
     properties: {
-      path: { type: 'string', description: 'Workspace-relative Python source file' },
+      path: { type: 'string', description: 'Python source file relative to the workspace or under /workspace/' },
       module: { type: 'string', enum: ['analysis_sdk'] },
       args: { type: 'array', items: { type: 'string' }, maxItems: 2,
         description: 'Optional SDK arguments: --help, --discover, --profile-all, --explore, --dataset <reference>, or --query-request work/<file>.json' },
@@ -39,7 +41,9 @@ async function pythonArguments(input) {
       return ['-m', 'analysis_sdk', ...args];
     throw Error('Invalid analysis_sdk operation');
   }
-  const path = input?.path;
+  // Native read/write accept absolute paths inside the authorized workspace.
+  const path = typeof input?.path === 'string' && input.path.startsWith(workspace + '/')
+    ? input.path.slice(workspace.length + 1) : input?.path;
   if (!safePath(path) || !path.endsWith('.py') || Object.hasOwn(input, 'module') || Object.hasOwn(input, 'args'))
     throw Error('Expected a workspace-relative Python source file');
   const file = resolve(workspace, path);
@@ -55,9 +59,41 @@ async function pythonArguments(input) {
 }
 
 function resultContent(result) {
-  // A tool result reaches the model intact, including when execution failed.
-  // The Worker projects the explicit failure independently of MCP transport status.
   return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+}
+
+// Keep small results intact. Once a stream exceeds its preview, spool the
+// original bytes under the same UID as Python. No privileged path reads.
+async function capture(stream, name) {
+  const limit = 4096;
+  let first = Buffer.alloc(0), last = first, size = 0, file, path;
+  try {
+    for await (const chunk of stream) {
+      size += chunk.length;
+      if (size <= limit) {
+        first = Buffer.concat([first, chunk]);
+        continue;
+      }
+      if (!file) {
+        const work = resolve(workspace, 'work');
+        await mkdir(work, {recursive:true});
+        if (await realpath(work) !== work) throw Error('Invalid workspace');
+        path = 'work/python-' + randomUUID() + '-' + name + '.txt';
+        file = await open(resolve(workspace, path), 'wx', 0o600);
+        await file.writeFile(first);
+        last = first;
+        first = Buffer.concat([first,chunk]).subarray(0,limit/2);
+      }
+      await file.writeFile(chunk);
+      last = Buffer.concat([last,chunk]).subarray(-limit/2);
+    }
+    if (!file) return first.toString();
+    const head = first.toString().replace(/\uFFFD$/, '');
+    const tail = last.toString().replace(/^\uFFFD+/, '');
+    return head + '\n[… preview only; full ' + name + ': ' + path + ' (' + size + ' bytes) …]\n' + tail;
+  } finally {
+    await file?.close();
+  }
 }
 
 async function execute(input) {
@@ -67,27 +103,27 @@ async function execute(input) {
   } catch (error) {
     return resultContent({ status: 'FAILED', error: error.message, exitCode: null, stdout: '', stderr: '' });
   }
-  return new Promise(resolveResult => {
-    execFile(python, ['-I', '-B', ...args], {
+  const child = spawn(python, ['-I', '-B', ...args], {
       cwd: workspace, env: {
         PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
         MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', MATPLOTLIBRC: '/opt/chatchat/matplotlib',
         OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
         POLARS_MAX_THREADS: '2', RAYON_NUM_THREADS: '2',
       },
-      timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 128 * 1024,
-    }, (error, stdout, stderr) => {
-      const exitCode = error ? Number.isInteger(error.code) ? error.code : null : 0;
-      const failure = !error ? undefined :
-        error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'Python exceeded the output limit' :
-        error.killed ? 'Python exceeded the execution time limit' :
-        error.signal ? 'Python was terminated by ' + error.signal :
-        exitCode !== null ? 'Python exited with code ' + exitCode : 'Python interpreter could not start';
-      resolveResult(resultContent({ exitCode, stdout, stderr,
-        ...(failure ? { status: 'FAILED', error: failure } : {}),
-        ...(error?.signal ? { signal: error.signal } : {}) }));
-    });
+      stdio: ['ignore','pipe','pipe'], timeout: 120000, killSignal: 'SIGKILL',
   });
+  try {
+    const [[exitCode, signal], stdout, stderr] = await Promise.all([
+      once(child,'close'), capture(child.stdout,'stdout'), capture(child.stderr,'stderr'),
+    ]);
+    const failure = child.killed ? 'Python exceeded the execution time limit' :
+      signal ? 'Python was terminated by ' + signal : exitCode !== 0 ? 'Python exited with code ' + exitCode : null;
+    return resultContent({exitCode, stdout, stderr, ...(signal ? {signal} : {}),
+      ...(failure ? {status:'FAILED',error:failure} : {})});
+  } catch {
+    child.kill('SIGKILL');
+    return resultContent({status:'FAILED',error:'Python could not start or persist its output',exitCode:null,stdout:'',stderr:''});
+  }
 }
 
 if (process.getuid?.() !== 10001) throw Error('Python tool requires the isolated Worker identity');

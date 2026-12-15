@@ -64,6 +64,15 @@ test('OpenCode reads the bound turn across cursor pages and preserves native tex
   ]);
 });
 
+test('a native terminal answer excludes tool narration and keeps every final text part', async () => {
+  const api={async *history(){
+    yield {...assistant('result','limitations'),finish:'stop'};
+    yield {...assistant('progress'),finish:'tool-calls'};
+    yield assistant('starting');
+    yield user('msg_bound');
+  }};
+  assert.equal(await readOpenCodeTurnText(api,'ses_test','msg_bound'),'result\nlimitations');
+});
 test('OpenCode preserves long native text and the final conclusion', async () => {
   const api = new OpenCodeSessionApi(() => Response.json({
     data: [assistant('Final: verified total is 5050.'), assistant('x'.repeat(40000)), user('msg_bound')],

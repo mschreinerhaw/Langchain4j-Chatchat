@@ -29,11 +29,15 @@ export async function resolveRuntimeModel(contract,authority,grant,{fetchImpl=fe
 }
 
 /** Apply the authorized publication after Core builds its request. -1 omits a provider cap. */
-export function applyPublishedModelLimit(body,profile,responses=false){
+export function applyPublishedModelLimit(body,profile,responses=false,engine){
  if(profile.maxTokens===undefined)return body;
  if(!Number.isSafeInteger(profile.maxTokens)||profile.maxTokens!==-1&&profile.maxTokens<1)throw Error('Invalid published model token limit');
+ // The publication is a ceiling. Preserve smaller native per-stage budgets.
+ const limits=engine==='OPENCODE'?[body.max_tokens,body.max_completion_tokens,body.max_output_tokens]
+  .filter(n=>Number.isSafeInteger(n)&&n>0):[];
+ if(profile.maxTokens>0)limits.push(profile.maxTokens);
  delete body.max_tokens;delete body.max_completion_tokens;delete body.max_output_tokens;
- if(profile.maxTokens>0)body[responses?'max_output_tokens':'max_tokens']=profile.maxTokens;
+ if(limits.length)body[responses?'max_output_tokens':'max_tokens']=Math.min(...limits);
  return body;
 }
 
@@ -44,17 +48,28 @@ function validEffort(format,effort){
 }
 
 /** A task with a frozen preference owns the provider parameter, not the Worker. */
-export function applyPublishedReasoning(body,profile,responses=false){
+export function applyPublishedReasoning(body,profile,responses=false,engine){
  if(profile.requestedReasoningEffort===undefined)return body;
+ const off=engine==='OPENCODE' && profile.requestedReasoningEffort==='off' && !responses;
+ const explicitSwitch=off && typeof body.enable_thinking==='boolean';
+ const templateSwitch=off && typeof body.chat_template_kwargs?.enable_thinking==='boolean';
  delete body.reasoning_effort;
  delete body.reasoning;
  const effort=profile.reasoningEffort,format=profile.reasoningParameter;
- if(body.chat_template_kwargs&&typeof body.chat_template_kwargs==='object')
+ if(body.chat_template_kwargs&&typeof body.chat_template_kwargs==='object'){
   delete body.chat_template_kwargs.reasoning_effort;
+  delete body.chat_template_kwargs.enable_thinking;
+ }
  delete body.thinking;
  delete body.enable_thinking;
  delete body.thinking_budget;
- if(effort===undefined)return body;
+ if(effort===undefined){
+  // Preserve the protocol's explicit switch when it exists. Never infer a
+  // provider capability from a model name or emit an unsupported extension.
+  if(explicitSwitch)body.enable_thinking=false;
+  if(templateSwitch)body.chat_template_kwargs.enable_thinking=false;
+  return body;
+ }
  if(!validEffort(format??'standard',effort))throw Error('Invalid provider reasoning configuration');
  if(format==='hunyuan-template'){
   if(responses)throw Error('Hunyuan reasoning requires Chat Completions');
@@ -154,11 +169,19 @@ function boundOpenCodeEditor(body, maxTokens) {
  });
 }
 
+// Resolve limits once, before model admission, hashing and provider dispatch.
+export function prepareRuntimeModelRequest(body,profile,responses,engine,headers){
+ applyPublishedModelLimit(body,profile,responses,engine);
+ const reasoning=applyRuntimeReasoning(body,profile,responses,engine,headers);
+ const limit=responses?body.max_output_tokens:body.max_tokens;
+ return {reasoning,limit:Number.isSafeInteger(limit)&&limit>0?limit:null};
+}
+
 // Compaction shares the published output ceiling with the primary turn.
 // Keep that space for the checkpoint on providers with an explicit off switch.
 export function applyRuntimeReasoning(body, profile, responses, engine, headers) {
  const compaction = engine === 'OPENCODE' && headers['x-runtime-opencode-compaction'] === '1';
- if (engine === 'OPENCODE' && !responses && !compaction) boundOpenCodeEditor(body,profile.maxTokens);
+ if (engine === 'OPENCODE' && !responses && !compaction) boundOpenCodeEditor(body,body.max_tokens??profile.maxTokens);
  const omitted = compaction && !responses ? compactHistory(body) : 0;
  const disableThinking = compaction && !responses && profile.reasoningParameter === 'qwen-thinking';
  if (disableThinking) {
@@ -166,7 +189,7 @@ export function applyRuntimeReasoning(body, profile, responses, engine, headers)
   body.enable_thinking = false;
   body.chat_template_kwargs = {...body.chat_template_kwargs,enable_thinking:false};
  } else {
-  applyPublishedReasoning(body, profile, responses);
+  applyPublishedReasoning(body, profile, responses, engine);
  }
  return {
   ...(compaction ? {executionStage:'COMPACTION',checkpointOmittedChars:omitted} : {}),

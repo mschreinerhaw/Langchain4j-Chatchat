@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Only map conventional scratch paths and missing workspace prefixes. The
@@ -8,7 +8,7 @@ const aliases = [
   ['/work/', 'work/'], ['/output/', 'output/'],
 ];
 
-function workspacePath(path) {
+export function workspacePath(path) {
   if (typeof path !== 'string' || /[\\:\x00-\x1f\x7f]/.test(path)) return;
   const alias = aliases.find(([prefix]) => path.startsWith(prefix));
   if (!alias) return;
@@ -35,21 +35,52 @@ function safeTarget(root, target, owned) {
   return false;
 }
 
+// Replay only successfully executed native writes, never paths suggested by
+// the model, failed requests or files merely present in the restored workspace.
+export async function restoredAliases(api, id, signal) {
+  const paths = new Set();
+  for await (const message of api.history(id, signal, {type:'assistant'})) {
+    if (message.type !== 'assistant') continue;
+    for (const part of message.content ?? []) {
+      if (part.type !== 'tool' || part.name !== 'write' || part.state?.status !== 'completed') continue;
+      const path = part.state.input?.path;
+      if (workspacePath(path) && path.length <= 1024) paths.add(path);
+      if (paths.size === 4096) return {id, paths:[...paths]};
+    }
+  }
+  return {id, paths:[...paths]};
+}
+
+function loadRestored() {
+  const config = process.env.OPENCODE_CONFIG;
+  if (!config) return;
+  try {
+    return JSON.parse(readFileSync(config + '.paths', 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
 export default {
   id: 'runtime-workspace',
   async setup({tool}) {
-    await registerWorkspacePaths(tool, process.cwd());
+    await registerWorkspacePaths(tool, process.cwd(), loadRestored);
   },
 };
 
-export async function registerWorkspacePaths(tool, root) {
+export async function registerWorkspacePaths(tool, root, restore) {
   const written = new Set();
   const pending = new Map();
   await tool.hook('execute.before', event => {
-    if (!['write', 'read', 'edit'].includes(event.tool)) return;
+    if (!['write', 'read', 'edit', 'runtime_python_execute'].includes(event.tool)) return;
     const path = event.input?.path;
     const target = workspacePath(path);
     if (!target) return;
+    if (restore) {
+      const snapshot = restore();
+      restore = undefined;
+      for (const alias of snapshot?.paths ?? []) written.add(JSON.stringify([snapshot.id, alias]));
+    }
     const key = JSON.stringify([event.sessionID, path]);
     const owned = written.has(key);
     if ((!owned && event.tool !== 'write') || !safeTarget(root, target, owned)) return;

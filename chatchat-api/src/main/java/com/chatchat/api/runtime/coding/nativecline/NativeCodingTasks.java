@@ -697,7 +697,7 @@ public final class NativeCodingTasks {
         var partial=tasks.privateState(scope,task,NativeS3CodingAdapter.PARTIAL_DELIVERY);
         if(partial!=null&&!"NOT_ARCHIVED".equals(partial.path("status").asText()))
             result.put("formalArtifactDeliveryStatus",partial.path("status").asText());
-        if (!hasReportRow(result) && canReadArchives
+        if (needsReportFallback(result) && canReadArchives
                 && (settledAnalysis(outcome, runtimeContext) || outcome.resultDatasetRef() == null
                     && outcome.executionControl().executorStopped() && canExposeSupplyEvidence(outcome))) {
             recoverArchivedMarkdown(scope, task, displayedArtifacts).ifPresent(report -> {
@@ -743,7 +743,7 @@ public final class NativeCodingTasks {
                 result.put("presentationStatus","TEXT_FALLBACK");
             }
         }
-        if (!hasReportRow(result)) {
+        if (needsReportFallback(result)) {
             nativeAnalysisAnswer(scope, task, outcome, runtimeContext).ifPresent(answer -> {
                 result.put("nativeFinalAnswer", answer);
                 result.remove("archivedExecutionOutput");
@@ -756,6 +756,18 @@ public final class NativeCodingTasks {
         if (outcome.status()!=CodingTaskOutcome.Status.COMPLETED || outcome.resultDatasetRef()==null) return false;
         var delivery=tasks.privateState(scope,task,NativeS3CodingAdapter.CONSOLE_DELIVERY);
         return delivery!=null && outcome.resultDatasetRef().equals(delivery.path("resultRef").asText());
+    }
+
+    // TEXT stores its registered answer in "text", not "reportMarkdown".
+    // A supplemental archive or event replay must not downgrade that answer to a partial report.
+    static boolean needsReportFallback(Map<String, Object> result) {
+        if (hasReportRow(result)) return false;
+        return !("TEXT".equals(result.get("deliveryMode"))
+            && "COMPLETED".equals(result.get("status"))
+            && Boolean.TRUE.equals(result.get("nativeTurnCompleted"))
+            && Boolean.TRUE.equals(result.get("nativeStopConfirmed"))
+            && Boolean.FALSE.equals(result.get("cancellationRequested"))
+            && hasText(result.get("answer")));
     }
 
     private static boolean hasReportRow(Map<String, Object> result) {

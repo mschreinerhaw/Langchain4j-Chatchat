@@ -25,6 +25,24 @@ class NativeArchivedMarkdownRecoveryTest {
     private final NativeCodingTasks coding = new NativeCodingTasks(null, adapter, null, null, assets, null, tasks);
 
     @Test
+    void completedTextKeepsItsRegisteredAnswerWithOrWithoutSupplementalMarkdown() {
+        var receipt = new java.util.LinkedHashMap<String,Object>(Map.of(
+            "deliveryMode", "TEXT", "status", "COMPLETED", "nativeTurnCompleted", true,
+            "nativeStopConfirmed", true, "cancellationRequested", false, "answer", "Total 26",
+            "results", List.of(Map.of("text", "Total 26"))));
+        assertThat(NativeCodingTasks.needsReportFallback(receipt)).isFalse();
+        receipt.put("artifacts", List.of("output/report/analysis.md"));
+        assertThat(NativeCodingTasks.needsReportFallback(receipt)).isFalse();
+        Map.of("status", "FAILED", "answer", " ", "nativeTurnCompleted", false,
+            "nativeStopConfirmed", false, "cancellationRequested", true, "deliveryMode", "REPORT")
+            .forEach((key, value) -> {
+                var incomplete = new java.util.LinkedHashMap<>(receipt);
+                incomplete.put(key, value);
+                assertThat(NativeCodingTasks.needsReportFallback(incomplete)).as(key).isTrue();
+            });
+    }
+
+    @Test
     void previewsOnlyHashVerifiedDeliverablesAndChecksDisclosure() {
         var mapper = new ObjectMapper();
         byte[] bytes = "# Incremental result".getBytes(StandardCharsets.UTF_8);

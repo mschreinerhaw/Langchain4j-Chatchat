@@ -86,6 +86,51 @@ export function applyPublishedReasoning(body,profile,responses=false,engine){
  return body;
 }
 
+// Native tool calls and their results form an indivisible protocol unit.
+// Drop only complete older groups, never unmatched calls, user goals or the
+// newest exchange. Count the wire representation, including short receipts.
+function trimCheckpointExchanges(messages, budget) {
+ const groups=[];
+ for(let i=0;i<messages.length;i++){
+  const m=messages[i];
+  if(m?.role!=='assistant'||!Array.isArray(m.tool_calls)||!m.tool_calls.length)continue;
+  if(m.content!=null&&typeof m.content!=='string'&&
+     !(Array.isArray(m.content)&&m.content.every(p=>p?.type==='text')))continue;
+  const ids=new Set(m.tool_calls.map(c=>c?.id));
+  if(ids.size!==m.tool_calls.length||[...ids].some(id=>typeof id!=='string'||!id))continue;
+  let end=i+1;
+  while(messages[end]?.role==='tool'&&ids.delete(messages[end].tool_call_id))end++;
+  if(ids.size||messages[end]?.role==='tool')continue;
+  groups.push({start:i,end});
+  i=end-1;
+ }
+ if(groups.length<2)return 0;
+ const sizes=messages.map(m=>m?.role==='assistant'||m?.role==='tool'?JSON.stringify(m).length+1:0);
+ let excess=sizes.reduce((sum,n)=>sum+n,0)-budget;
+ if(excess<=0)return 0;
+ let removed=0;
+ const marker={role:'assistant',content:'[… earlier tool exchanges omitted from checkpoint input …]'};
+ const overhead=JSON.stringify(marker).length+1;
+ const output=[];
+ let cursor=0;
+ for(const {start,end} of groups.slice(0,-1)){
+  if(removed>=excess+overhead)break;
+  for(;cursor<start;cursor++)output.push(messages[cursor]);
+  if(start===groups[0].start)output.push(marker);
+  const content=messages[start].content;
+  if(content?.length){
+   const text={role:'assistant',content};
+   output.push(text);
+   removed-=JSON.stringify(text).length+1;
+  }
+  for(;cursor<end;cursor++)removed+=sizes[cursor];
+ }
+ for(;cursor<messages.length;cursor++)output.push(messages[cursor]);
+ messages.length=0;
+ for(const m of output)messages.push(m);
+ return removed-overhead;
+}
+
 // Only the copy serialized for OpenCode's checkpoint is reduced. Native history,
 // work files, the active question and the required summary format remain intact.
 function compactHistory(body) {
@@ -134,7 +179,7 @@ function compactHistory(body) {
    });
   }
  }
- return removed;
+ return removed+trimCheckpointExchanges(body.messages,16384);
 }
 
 // OpenCode's built-in write/edit bypass the MCP editor schema. Publish a

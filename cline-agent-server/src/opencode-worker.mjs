@@ -55,20 +55,26 @@ export async function nativeImageAttachments(workspace) {
   return attachments;
 }
 
-export async function readOpenCodeTurnText(api, sessionId, promptId, signal) {
+export async function readOpenCodeTurnText(api, sessionId, promptId, signal, observedText = []) {
   const segments = [];
   let finalText;
   for await (const message of api.history(sessionId, signal)) {
     if (message.type === 'user') {
       if (message.id !== promptId) throw Error('OpenCode transcript contains a newer user message');
-      return finalText ?? segments.reverse().join('\n');
+      return finalText ?? (segments.reverse().join('\n') || observedText.join('\n'));
     }
     if (message.type !== 'assistant' || finalText !== undefined) continue;
-    if (message.content.some(part => part.type === 'tool') || message.finish === 'tool-calls') continue;
+    if (message.content.some(part => part.type === 'tool') || message.finish === 'tool-calls'
+        || message.finish === 'length') {
+      // Never cross a tool or truncation boundary to pick an earlier reply.
+      // An empty answer still allows the normal file delivery checks.
+      finalText = segments.reverse().join('\n');
+      continue;
+    }
     const segment = message.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
     // History is newest first. Only a terminal answer supersedes progress.
     // Older transcripts without finish metadata retain their original ordering.
-    if (message.finish === 'stop' && segment.trim()) finalText = segment;
+    if (message.finish === 'stop') finalText = segment.trim() ? segment : observedText.join('\n');
     if (segment) segments.push(segment);
   }
   throw Error('OpenCode turn is absent from native history');
@@ -161,8 +167,7 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
       };
       throw error;
     }
-    const historyText = await readOpenCodeTurnText(api, id, promptId, signal);
-    return historyText || observedText.join('\n');
+    return await readOpenCodeTurnText(api, id, promptId, signal, observedText);
   } finally {
     observer.abort();
     await events;

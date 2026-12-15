@@ -19,6 +19,29 @@ const messages=[
  {role:'tool',tool_call_id:'a',content:'PRIVATE_RECEIPT'},
  {role:'user',content:'INTERNAL_TEMPLATE'}
 ];
+test('a long multi-turn checkpoint budgets short parallel exchanges as complete groups',()=>{
+ const history=[{role:'system',content:'rules'},{role:'user',content:'original question'}];
+ for(let i=0;i<160;i++){
+  if(i===120) history.push({role:'user',content:'revised goal'});
+  const calls=['a','b'].map(k=>({id:k+i,type:'function',function:{name:'read',
+   arguments:JSON.stringify({path:'work/'+i+'.csv',offset:i+1})}}));
+  history.push({role:'assistant',content:i===0?'recorded decision':null,tool_calls:calls},
+   ...calls.toReversed().map(c=>({role:'tool',tool_call_id:c.id,content:'x'.repeat(300)})));
+ }
+ history.push({role:'user',content:'summary template'});
+ const original=structuredClone(history),body={messages:history};
+ const result=applyRuntimeReasoning(body,{},false,'OPENCODE',{'x-runtime-opencode-compaction':'1'});
+ assert.deepEqual(history,original);
+ assert.deepEqual(body.messages.filter(m=>m.role==='user'||m.role==='system'),history.filter(m=>m.role==='user'||m.role==='system'));
+ assert.deepEqual(body.messages.slice(-4),history.slice(-4));
+ assert.ok(body.messages.some(m=>m.content==='recorded decision'));
+ assert.ok(JSON.stringify(body.messages).length<17000);
+ assert.ok(result.checkpointOmittedChars>90000);
+ for(const [i,m] of body.messages.entries()){
+  if(m.tool_calls)assert.deepEqual(m.tool_calls.map(c=>c.id),body.messages.slice(i+1,i+3).map(t=>t.tool_call_id).reverse());
+  if(m.role==='tool')assert.ok(body.messages.slice(i-2,i).some(a=>a.tool_calls?.some(c=>c.id===m.tool_call_id)));
+ }
+});
 async function replay(wire,{stage='COMPACTION',history=messages,signal=new AbortController().signal,source}={}){
  const body={model:'fixture',messages:history,stream:true};
  const input=Buffer.from(wire);

@@ -37,6 +37,33 @@ const assistant = (...parts) => ({
 });
 const user = id => ({id, type: 'user'});
 
+test('truncated or tool-only turns do not promote earlier narration or live text to an answer',async()=>{
+ for(const finish of ['length','tool-calls']){
+  const api={async *history(){
+   yield {...assistant('partial'),finish};
+   yield {...assistant('earlier reply'),finish:'stop'};
+   yield user('msg_bound');
+  }};
+  assert.equal(await readOpenCodeTurnText(api,'ses_test','msg_bound',undefined,['partial']),'');
+ }
+});
+test('a resumed answer retains only the terminal segment after truncated output',async()=>{
+ const api={async *history(){
+  yield {...assistant('final answer'),finish:'stop'};
+  yield {...assistant('partial'),finish:'length'};
+  yield user('msg_bound');
+ }};
+ assert.equal(await readOpenCodeTurnText(api,'ses_test','msg_bound'),'final answer');
+});
+test('a terminal record with separately streamed text stays on its own side of the tool boundary',async()=>{
+ const api={async *history(){
+  yield {...assistant(),finish:'stop'};
+  yield {...assistant('working'),finish:'tool-calls'};
+  yield user('msg_bound');
+ }};
+ assert.equal(await readOpenCodeTurnText(api,'ses_test','msg_bound',undefined,['result']),'result');
+});
+
 test('OpenCode worker broker opens only the task-scoped read-only MCP route', () => {
   assert.equal(permitsNativeBrokerRequest({engineType: 'OPENCODE'}, 'POST', '/mcp'), false);
   const contract = {engineType: 'OPENCODE', runtimeTools: ['web_search', 'document_search', 'market_search']};

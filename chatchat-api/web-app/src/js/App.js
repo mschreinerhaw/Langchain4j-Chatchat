@@ -98,7 +98,6 @@ const DataExplorationView = asyncView(() => import("../views/DataExplorationView
 const DomainSkillsView = asyncView(() => import("../views/DomainSkillsView.vue"));
 const AgentWorkshopView = asyncView(() => import("../views/AgentWorkshopView.vue"));
 const AgentScheduleView = asyncView(() => import("../views/AgentScheduleView.vue"));
-const RetrievalRulesView = asyncView(() => import("../views/RetrievalRulesView.vue"));
 const EvidenceDebuggerView = asyncView(() => import("../views/EvidenceDebuggerView.vue"));
 const SystemUsersView = asyncView(() => import("../views/SystemUsersView.vue"));
 const SystemOrganizationsView = asyncView(() => import("../views/SystemOrganizationsView.vue"));
@@ -137,7 +136,6 @@ const views = {
   dataExploration: DataExplorationView,
   agents: AgentWorkshopView,
   schedules: AgentScheduleView,
-  rules: RetrievalRulesView,
   debugger: EvidenceDebuggerView,
   tasks: TasksView,
   system: SystemUsersView,
@@ -479,7 +477,7 @@ export default {
         if (
           !background &&
           parseWorkspaceRoute(window.location.hash || "").workspaceId &&
-          requestedPage &&
+          requestedPage && requestedPage !== "rules" &&
           !pages.some((page) => page.id === requestedPage)
         )
           throw new Error("无权访问该工作空间页面");

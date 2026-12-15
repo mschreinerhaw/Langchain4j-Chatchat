@@ -42,9 +42,30 @@ class RetiredAnalysisMigrationTest {
         assertThat(after.path("entryPage").asText()).isEqualTo("chat");
         assertThat(after.path("pages").size()).isEqualTo(2);
         assertThat(jdbc.queryForObject("select version from workspace_registry", Long.class)).isEqualTo(8);
-        assertThat(jdbc.queryForObject("select count(*) from runtime_product_retirement_archive where record_type='MARKER'", Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from runtime_product_retirement_archive where record_type='MARKER'", Integer.class)).isEqualTo(2);
         assertThat(jdbc.queryForObject("select permission_name from sys_permission where id='runtime'", String.class)).isEqualTo("Runtime 运行配置管理");
     }
+    @Test void upgradesAnAlreadyMigratedWorkspaceWithoutRemovingRetrievalAccess() throws Exception {
+        var jdbc = fixture();
+        var migration = new RetiredAnalysisMigration(jdbc, new ObjectMapper());
+        migration.migrate();
+        jdbc.update("delete from runtime_product_retirement_archive where record_id='keyword-rules-menu-v1'");
+        jdbc.execute("alter table sys_permission add column parent_id varchar");
+        jdbc.execute("alter table sys_permission add column status varchar");
+        jdbc.update("insert into sys_permission(id, permission_code, parent_id, status) values ('p','platform',null,'enabled'),('m','platform:rules','p','enabled'),('api','platform:rules:manage','m','enabled')");
+        jdbc.update("insert into sys_menu values('rules',null,'rules','old','enabled')");
+        jdbc.update("insert into sys_menu_permission values('link','m','rules')");
+        jdbc.update("update workspace_registry set manifest_json=?", """
+            {"entryPage":"legacy","pages":[{"id":"legacy","componentKey":"rules"},{"id":"chat","componentKey":"chat"}]}
+            """);
+        migration.migrate();
+        migration.migrate();
+        assertThat(jdbc.queryForObject("select count(*) from sys_menu where menu_code='rules'", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from sys_menu_permission where menu_id='rules'", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select parent_id from sys_permission where id='api' and status='enabled'", String.class)).isEqualTo("p");
+        assertThat(jdbc.queryForObject("select manifest_json from workspace_registry", String.class)).contains("\"entryPage\":\"chat\"").doesNotContain("rules");
+    }
+
     @Test void refusesToRemoveAnOldMenuThatOwnsCustomizedChildren() {
         var jdbc = fixture();
         jdbc.update("insert into sys_menu values('custom','old','customBusiness','custom','enabled')");

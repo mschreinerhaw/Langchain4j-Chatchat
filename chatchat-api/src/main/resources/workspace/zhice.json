@@ -64,12 +64,6 @@
       "props": {}
     },
     {
-      "id": "rules",
-      "menuCode": "rules",
-      "componentKey": "rules",
-      "props": {}
-    },
-    {
       "id": "debugger",
       "menuCode": "debugger",
       "componentKey": "debugger",

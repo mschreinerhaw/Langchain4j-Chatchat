@@ -14,12 +14,6 @@ const artifactRegistry = readFileSync(
 );
 const visualizationRenderer = readVueSource(
   new URL("../../components/VisualizationRenderer.vue", import.meta.url));
-const retrievalRulesView = readVueSource(
-  new URL("../../views/RetrievalRulesView.vue", import.meta.url));
-const agentRuntimeStyles = readFileSync(
-  new URL("../../styles/pages/agent-runtime.css", import.meta.url),
-  "utf8"
-);
 const tasksView = readVueSource(new URL("../../views/TasksView.vue", import.meta.url));
 const skillHubStyles = readFileSync(
   new URL("../../styles/pages/skill-hub.css", import.meta.url),
@@ -80,17 +74,6 @@ describe("dynamic report presentation contract", () => {
     );
     expect(artifactRenderer).toMatch(
       /\.artifact-markdown h2[\s\S]*border-left:\s*4px solid #2563eb/
-    );
-  });
-
-  it("keeps keyword rule actions aligned with Agent scheduler buttons", () => {
-    expect(retrievalRulesView).toContain('class="primary-button" title="创建规则"');
-    expect(retrievalRulesView.match(/class="light-button"/g)).toHaveLength(2);
-    expect(agentRuntimeStyles).toMatch(
-      /\.keyword-rule-actions button\s*\{[^}]*min-height:\s*34px[^}]*border-radius:\s*7px[^}]*font-size:\s*13px/s
-    );
-    expect(agentRuntimeStyles).toMatch(
-      /\.keyword-rule-actions \.light-button\s*\{[^}]*background:\s*#eef4ff/s
     );
   });
 

@@ -504,3 +504,22 @@ describe("document Ask AI conversation isolation", () => {
     expect(focusComposer).toHaveBeenCalledOnce();
   });
 });
+
+it("falls back to chat for an old keyword rules route and filters stale menu entries", async () => {
+  const manifest = vi.spyOn(api, "fetchWorkspaceManifest").mockResolvedValue({
+    manifest: { workspaceId:"zhice", entryPage:"chat", pages:[
+      { id:"chat", componentKey:"chat", menuCode:"chat" },
+      { id:"rules", componentKey:"rules", menuCode:"rules" },
+    ] },
+    menus:[{ id:"platform", children:[{ id:"rules", children:[] }] }],
+  });
+  const preferences = vi.spyOn(api, "saveWorkspacePreferences").mockResolvedValue({});
+  vi.stubGlobal("window", { location: { hash: "#/w/zhice/rules" } });
+  const context = { authSession:{user:{id:"user"}}, workspaceNavigationSerial:0,
+    workspaceContexts:{}, setHashRoute:vi.fn() };
+  try {
+    await App.methods.switchWorkspace.call(context,"zhice","rules");
+    expect(context.activeView).toBe("chat");
+    expect(context.navItems).toEqual([]);
+  } finally { manifest.mockRestore(); preferences.mockRestore(); vi.unstubAllGlobals(); setWorkspaceContext(null); }
+});

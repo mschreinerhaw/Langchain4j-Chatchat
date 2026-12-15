@@ -2196,7 +2196,6 @@ public class EnterpriseAdminService implements ApplicationRunner {
             new PermissionSeed("platform:agents", "platform:agents:curl-example", "Agent API示例", "button", "/api/v1/published-agents/*/curl-example", "GET", "terminal", 34),
             new PermissionSeed("platform", "platform:schedules", "Agent调度", "menu", "/index.html#schedules", null, "calendar-clock", 35),
             new PermissionSeed("platform:schedules", "platform:schedules:manage", "Agent调度管理", "button", "/api/v1/agent/tasks/runtime/schedules/**", "*", "calendar-check", 35),
-            new PermissionSeed("platform", "platform:rules", "关键词规则", "menu", "/index.html#rules", null, "list-filter", 36),
             new PermissionSeed("platform", "platform:tasks", "运行监控", "menu", "/index.html#tasks", null, "clipboard-list", 37),
             new PermissionSeed("platform", "platform:models", "模型管理", "menu", "/index.html#models", null, "bot", 39),
             new PermissionSeed("platform:models", "platform:models:manage", "模型配置管理", "button", "/api/v1/platform/models/**", "*", "key-round", 39),
@@ -2229,7 +2228,7 @@ public class EnterpriseAdminService implements ApplicationRunner {
             new PermissionSeed("platform:agents", "platform:agents:runtime", "Agent 运行接口", "api", "/api/v1/agent/runtime/**", "*", "bot", 34),
             new PermissionSeed("platform:schedules", "platform:schedules:all", "全部调度任务访问权限", "button", null, null, "shield-check", 35),
             new PermissionSeed("platform:agents", "platform:tasks:all", "全部 Agent 任务访问权限", "button", null, null, "shield-check", 35),
-            new PermissionSeed("platform:rules", "platform:rules:manage", "检索规则管理", "api", "/api/v1/retrieval/rules/**", "*", "list-filter", 36),
+            new PermissionSeed("platform", "platform:rules:manage", "检索规则管理", "api", "/api/v1/retrieval/rules/**", "*", "list-filter", 36),
             new PermissionSeed(null, ExternalLoginService.MANAGE_PERMISSION, "认证管理", "api", "/api/v1/enterprise/auth-management/**", "*", "shield-check", 44),
             new PermissionSeed("system:user", "system:admin:operate", "系统管理操作", "button", "/api/v1/enterprise/users/admin/password", "*", "shield-check", 43),
             new PermissionSeed(null, catalogMigrationCode, "权限中文目录 V1", "internal", null, null, null, 99)
@@ -2285,7 +2284,6 @@ public class EnterpriseAdminService implements ApplicationRunner {
             new MenuSeed("platform", "mcp", "MCP能力", "menu", "/index.html#mcp", "mcp", 31),
             new MenuSeed("platform", "agents", "Agent管理", "menu", "/index.html#agents", "platform:agents", 32),
             new MenuSeed("platform", "schedules", "Agent调度", "menu", "/index.html#schedules", "platform:schedules", 33),
-            new MenuSeed("platform", "rules", "关键词规则", "menu", "/index.html#rules", "platform:rules", 34),
             new MenuSeed("platform", "tasks", "运行监控", "menu", "/index.html#tasks", "platform:tasks", 35),
             new MenuSeed("platform", "models", "模型管理", "menu", "/index.html#models", "platform:models", 36),
             new MenuSeed("platform", "system", "系统管理", "menu", "/index.html#system", "system", 40),
@@ -2346,7 +2344,7 @@ public class EnterpriseAdminService implements ApplicationRunner {
     private String defaultMenuIcon(String menuCode) {
         return switch (menuCode) {
             case "chat" -> "chat";
-            case "search", "rules" -> "search";
+            case "search" -> "search";
             case "agents" -> "agent";
             case "market" -> "grid";
             case "favorites" -> "star";

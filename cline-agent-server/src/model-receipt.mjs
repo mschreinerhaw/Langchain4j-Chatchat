@@ -216,7 +216,6 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   definitionSha256:createHash('sha256').update(JSON.stringify(evidenceTool)).digest('hex')}:null;
  const chatToolCalls=new Map();
  let finishReason;
- let invalidCheckpoint=false,checkpointUsage,checkpointFallback;
  let finishedChatChoice=false, opaqueChatCalls=false;
  function observeChatChoice(choice, ordinal){
   if(!choice||typeof choice!=='object')return;
@@ -284,20 +283,12 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   const data=discardFrame?'':frameLines.join('\n').trim();
   frameLines=[];frameSize=0;discardFrame=false;
   if(!data)return;
-  if(terminalFrame==='SSE_DONE')invalidCheckpoint=true;
   if(data==='[DONE]'){
    if(firstDataAt!==null)terminalFrame='SSE_DONE';
    return;
   }
   try{
    const frame=JSON.parse(data);
-   if(reasoning.executionStage==='COMPACTION'){
-    const choices=frame?.choices;
-    if(frame?.error || !Array.isArray(choices) || choices.length>1 || choices.some(c=>
-     !c || (c.index??0)!==0 || c.delta?.function_call || c.delta?.tool_calls?.length ||
-     c.delta?.refusal || c.message || completedChoices.size>0))invalidCheckpoint=true;
-    if(frame?.usage)checkpointUsage=frame.usage;
-   }
    if(frame?.error&&typeof frame.error==='object'){
     streamError=gatewayRequestId?gatewayError(frame.error.code)??'UPSTREAM_STREAM_ERROR':'UPSTREAM_STREAM_ERROR';
     observedProviderError??=providerErrorDetails(frame,secrets);
@@ -336,7 +327,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
      ||(typeof frame.type==='string'&&frame.type.startsWith('response.')&&frame.type.endsWith('.delta')&&frame.delta)
      ||(frame.type==='content_block_delta'&&frame.delta))) firstModelDeltaAt??=lastDataAt;
    value(frame);
-  }catch{invalidCheckpoint=true;}
+  }catch{/* An unparseable event is still forwarded unchanged. */}
  }
  emit('model.request.started',{...reasoning,requestId,model,startedAt:new Date(started).toISOString(),requestSha256,requestContext,
   ...(evidenceExposure?{evidenceExposure}:{}),source:'PROVIDER_HTTP_OBSERVATION'});
@@ -364,13 +355,6 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   for(let newline;(newline=pending.indexOf('\n'))!==-1;){line(pending.slice(0,newline).replace(/\r$/,''));pending=pending.slice(newline+1);}
   if(pending.length>MAX){pending='';discardFrame=true;observationTruncated=true;}
   return terminalFrame===previousTerminal?null:terminalFrame;
- },checkpointLimit(){
-  if(reasoning.executionStage==='COMPACTION' && expectedChoices===1 && finishReason==='length'
-     && terminalFrame==='SSE_DONE' && firstToolAt===null && !streamError && !gatewayHttpError
-     && !invalidCheckpoint && !observationTruncated && !pending.trim() && !frameLines.length)
-   return {usage:checkpointUsage};
- },checkpointReplaced(){
-  checkpointFallback='TRANSCRIPT_EXCERPT';
  },forwarded(terminal){
   terminalForwarded=terminal;
  },finish({httpStatus=null,providerRequestId=null,errorType=null,errorCode=null,providerDispatched=httpStatus!==null?true:null}={}){
@@ -409,7 +393,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
    requestContext={...requestContext,reasoningOffObservation:observed?'REASONING_OBSERVED':
     measured?.reasoningTokens===0?'ZERO_REPORTED':'UNKNOWN'};
   }
-  emit('model.request.completed',{...reasoning,...(finishReason?{finishReason}:{}),...(checkpointFallback?{checkpointFallback}:{}),requestId,model,providerModel,providerRequestId,usageStatus,
+  emit('model.request.completed',{...reasoning,...(finishReason?{finishReason}:{}),requestId,model,providerModel,providerRequestId,usageStatus,
    startedAt:new Date(started).toISOString(),finishedAt:new Date(ended).toISOString(),durationMs:Math.max(0,ended-started),
    httpStatus,status:errorType||httpStatus===null||httpStatus>=400?'FAILED':'SUCCEEDED',errorType,
    ...(downstreamClosedAfterCompletion?{downstreamClosedAfterCompletion,terminalFrame:terminalForwarded}:{}),
@@ -429,4 +413,13 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
    ...(evidenceExposure?{evidenceExposure,evidenceDecision,evidenceCalls}:{}),
    responseSha256:responseHash.digest('hex'),requestSha256,requestContext,observationTruncated,source:'PROVIDER_HTTP_OBSERVATION'});
  }};
+}
+
+// Native OpenCode owns completion and compaction. Observe bytes without parsing
+// them into a replacement response, including on length and provider errors.
+export async function forwardModelStream({source,observation,write,signal}) {
+ for await (const chunk of source) {
+  signal?.throwIfAborted();
+  await write(chunk,observation?.observe(chunk));
+ }
 }

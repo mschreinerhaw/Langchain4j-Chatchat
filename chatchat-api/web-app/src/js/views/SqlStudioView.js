@@ -50,7 +50,7 @@ const reasoningEfforts = computed(() => {
 });
 const reasoning = computed(() => availableReasoning(reasoningEfforts.value,rememberedReasoning.value));
 function changeReasoning(value) {
-  if(!value || value!==availableReasoning(reasoningEfforts.value,value))return;
+  if(value!==availableReasoning(reasoningEfforts.value,value))return;
   rememberedReasoning.value=value;
   saveWorkspaceDraft('coding-reasoning',props.workspaceContext,value);
 }

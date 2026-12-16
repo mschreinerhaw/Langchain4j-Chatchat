@@ -68,7 +68,7 @@ class CodingReasoningPolicyTest {
         org.springframework.test.util.ReflectionTestUtils.setField(policy,"catalog",catalog);
         when(catalog.publishedReasoning("model")).thenReturn(new com.chatchat.api.model.ModelReasoningConfig(
             true,"qwen-thinking",Map.of("low","low","medium","medium")));
-        assertThat(policy.freezeCoding(null,"model",0)).isEqualTo(Map.of("requested","off","source","model-default"));
+        assertThat(policy.freezeCoding(null,"model",0)).isEmpty();
         assertThat(policy.freezeCoding("off","model",0)).isEqualTo(Map.of("requested","off"));
         assertThat(policy.options("model","off")).containsEntry("enable_thinking",false);
         assertThat(policy.freezeCoding("low","model",1)).containsEntry("parameter","qwen-thinking").containsEntry("effective","low");

@@ -100,7 +100,8 @@ try{
   }finally{await native.close();}
  }
  assert.equal(step,9);
- assert.match(pages[0],/512: row-512\n.*offset: 513/);
+ assert.match(pages[0],/1200: row-1200\b/);
+ assert.doesNotMatch(pages[0],/offset: 513/);
  assert.match(pages[1],/513: row-513\n/);
  assert.match(pages[1],/1112: row-1112\n.*offset: 1113/);
  console.log('Verified three native turns, two restarts, pagination and revised report contents.',

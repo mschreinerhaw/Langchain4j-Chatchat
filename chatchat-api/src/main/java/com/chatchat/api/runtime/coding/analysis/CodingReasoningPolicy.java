@@ -120,9 +120,7 @@ public class CodingReasoningPolicy implements com.chatchat.chat.interaction.serv
 
     /** Independent coding tasks have no analysis-stage default. Only use a published switch. */
     public Map<String,String> freezeCoding(String requested, String model, int sources) {
-        if (requested == null)
-            return "qwen-thinking".equals(profile(model).parameter())
-                ? Map.of("requested",CodingReasoning.OFF,"source","model-default") : Map.of();
+        if (requested == null) return Map.of();
         CodingReasoning.requested(Map.of(CodingReasoning.REQUEST_KEY, requested));
         var frozen = freeze(requested, model, sources, 0);
         if (CodingReasoning.LEVELS.contains(requested) && !frozen.containsKey("effective"))

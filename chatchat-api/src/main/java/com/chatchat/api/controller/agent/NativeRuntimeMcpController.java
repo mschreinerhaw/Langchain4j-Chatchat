@@ -313,7 +313,9 @@ public class NativeRuntimeMcpController {
                     instanceof Integer limit && limit > 0 && connection.get("maxTokens") instanceof Number ceiling) {
                 connection.put("maxTokens", Math.min(limit, ceiling.intValue()));
             }
-            String requested=com.chatchat.common.runtime.coding.CodingReasoning.requestedFromContext(c.runtimeContext());
+            String requested=engine == CodingEngineType.OPENCODE
+                ? com.chatchat.common.runtime.coding.CodingReasoning.submittedFromContext(c.runtimeContext())
+                : com.chatchat.common.runtime.coding.CodingReasoning.requestedFromContext(c.runtimeContext());
             if(requested==null) return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(connection);
             String effective=com.chatchat.common.runtime.coding.CodingReasoning.effective(c.runtimeContext());
             String parameter=com.chatchat.common.runtime.coding.CodingReasoning.parameter(c.runtimeContext());

@@ -551,7 +551,7 @@ export default {
   },
   methods: {
     changeReasoning(value) {
-      if(!value || value!==availableReasoning(this.codingReasoningEfforts,value))return;
+      if(value!==availableReasoning(this.codingReasoningEfforts,value))return;
       this.rememberedReasoning=value;
       saveWorkspaceDraft("coding-reasoning",this.workspaceContext,value);
     },

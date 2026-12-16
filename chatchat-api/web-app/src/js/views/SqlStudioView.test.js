@@ -127,7 +127,7 @@ it('uses the selected Coding effort for SQL engineering and omits it for unsuppo
   await mount([{id:'p1',name:'Project'}]);
   view.models=[{value:'model',defaultModel:true,reasoningEfforts:['low','high']},{value:'unsupported'}];
   view.chooseAiAction('generate');
-  expect(view.reasoning).toBe('low');
+  expect(view.reasoning).toBe('');
   view.changeReasoning('high');
   expect(readWorkspaceDraft('coding-reasoning',context)).toBe('high');
   sql.prepareSqlGeneration.mockRejectedValue(new Error('stop after prepare'));

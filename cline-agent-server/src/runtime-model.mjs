@@ -84,102 +84,6 @@ export function applyPublishedReasoning(body,profile,responses=false,engine){
  return body;
 }
 
-// Native tool calls and their results form an indivisible protocol unit.
-// Drop only complete older groups, never unmatched calls, user goals or the
-// newest exchange. Count the wire representation, including short receipts.
-function trimCheckpointExchanges(messages, budget) {
- const groups=[];
- for(let i=0;i<messages.length;i++){
-  const m=messages[i];
-  if(m?.role!=='assistant'||!Array.isArray(m.tool_calls)||!m.tool_calls.length)continue;
-  if(m.content!=null&&typeof m.content!=='string'&&
-     !(Array.isArray(m.content)&&m.content.every(p=>p?.type==='text')))continue;
-  const ids=new Set(m.tool_calls.map(c=>c?.id));
-  if(ids.size!==m.tool_calls.length||[...ids].some(id=>typeof id!=='string'||!id))continue;
-  let end=i+1;
-  while(messages[end]?.role==='tool'&&ids.delete(messages[end].tool_call_id))end++;
-  if(ids.size||messages[end]?.role==='tool')continue;
-  groups.push({start:i,end});
-  i=end-1;
- }
- if(groups.length<2)return 0;
- const sizes=messages.map(m=>m?.role==='assistant'||m?.role==='tool'?JSON.stringify(m).length+1:0);
- let excess=sizes.reduce((sum,n)=>sum+n,0)-budget;
- if(excess<=0)return 0;
- let removed=0;
- const marker={role:'assistant',content:'[… earlier tool exchanges omitted from checkpoint input …]'};
- const overhead=JSON.stringify(marker).length+1;
- const output=[];
- let cursor=0;
- for(const {start,end} of groups.slice(0,-1)){
-  if(removed>=excess+overhead)break;
-  for(;cursor<start;cursor++)output.push(messages[cursor]);
-  if(start===groups[0].start)output.push(marker);
-  const content=messages[start].content;
-  if(content?.length){
-   const text={role:'assistant',content};
-   output.push(text);
-   removed-=JSON.stringify(text).length+1;
-  }
-  for(;cursor<end;cursor++)removed+=sizes[cursor];
- }
- for(;cursor<messages.length;cursor++)output.push(messages[cursor]);
- messages.length=0;
- for(const m of output)messages.push(m);
- return removed-overhead;
-}
-
-// Only the copy serialized for OpenCode's checkpoint is reduced. Native history,
-// work files, the active question and the required summary format remain intact.
-function compactHistory(body) {
- if (!Array.isArray(body.messages)) return 0;
- // Character limits bound copied text; provider token usage is measured independently.
- let remaining = 16384, removed = 0;
- const excerpt = (text, cap) => {
-  if (typeof text !== 'string') return text;
-  if (text.length<=384) return text;
-  const keep = Math.max(192, Math.min(remaining, cap));
-  if (text.length <= keep) {
-   remaining = Math.max(0, remaining-text.length);
-   return text;
-  }
-  const marker = '\n[… omitted from checkpoint input …]\n';
-  const head = Math.floor(keep * 0.6), tail = keep - head;
-  const result = text.slice(0, head).replace(/[\uD800-\uDBFF]$/, '') + marker
-   + text.slice(text.length - tail).replace(/^[\uDC00-\uDFFF]/, '');
-  if (result.length >= text.length) return text;
-  remaining = Math.max(0, remaining-keep);
-  removed += text.length - result.length;
-  return result;
- };
- body.messages = body.messages.slice();
- for (let i=body.messages.length-1; i>=0; i--) {
-  const message=body.messages[i];
-  if (message?.role !== 'tool' && message?.role !== 'assistant') continue;
-  const cap=message.role==='tool'?1536:2048;
-  const content=Array.isArray(message.content)
-   ? message.content.map(part=>part?.type==='text'?{...part,text:excerpt(part.text,cap)}:part)
-   : excerpt(message.content,cap);
-  body.messages[i]={...message,content};
-  if (message.role==='assistant' && Array.isArray(message.tool_calls)) {
-   body.messages[i].tool_calls=message.tool_calls.map(call=>{
-    const args=call?.function?.arguments;
-    if (typeof args!=='string' || args.length<=1024) return call;
-    // A checkpoint replays tool history, never executes it. Keep valid JSON
-    // and file identity without copying entire reports/scripts into the model.
-    let path;
-    try { path=JSON.parse(args)?.path; } catch { return call; }
-    const reduced=JSON.stringify({...(typeof path==='string' && path.length<=384?{path}:{}),
-     _checkpoint:'arguments omitted',originalChars:args.length});
-    if (reduced.length>=args.length) return call;
-    removed+=args.length-reduced.length;
-    return {...call,function:{...call.function,arguments:reduced}};
-   });
-  }
- }
- return removed+trimCheckpointExchanges(body.messages,16384);
-}
-
 // Resolve limits once, before model admission, hashing and provider dispatch.
 export function prepareRuntimeModelRequest(body,profile,responses,engine,headers){
  applyPublishedModelLimit(body,profile,responses,engine);
@@ -188,29 +92,11 @@ export function prepareRuntimeModelRequest(body,profile,responses,engine,headers
  return {reasoning,limit:Number.isSafeInteger(limit)&&limit>0?limit:null};
 }
 
-// Compaction shares the published output ceiling with the primary turn.
-// Keep that space for the checkpoint on providers with an explicit off switch.
 export function applyRuntimeReasoning(body, profile, responses, engine, headers) {
  const compaction = engine === 'OPENCODE' && headers['x-runtime-opencode-compaction'] === '1';
  const switchable=engine==='OPENCODE' && !responses && profile.reasoningParameter==='qwen-thinking';
- let omittedReasoningChars=0;
- if(switchable&&Array.isArray(body.messages)){
-  // Only transform the provider copy. Never strip signed blocks or other protocols'
-  // mandatory reasoning, or touch the tool arguments paired with this message.
-  body.messages=body.messages.map(message=>{
-   if(message?.role!=='assistant'||(!message.content&&!message.tool_calls?.length))return message;
-   let copy=message;
-   for(const key of ['reasoning_content','reasoning']){
-    if(typeof message[key]!=='string')continue;
-    if(copy===message)copy={...message};
-    omittedReasoningChars+=message[key].length;
-    delete copy[key];
-   }
-   return copy;
-  });
- }
- const omitted = compaction && !responses ? compactHistory(body) : 0;
- const disableThinking = switchable && (compaction || profile.requestedReasoningEffort==='off');
+ // The marker is telemetry only. Native messages and history remain intact.
+ const disableThinking = switchable && profile.requestedReasoningEffort==='off';
  if (disableThinking) {
   applyPublishedReasoning(body, {requestedReasoningEffort:'off'});
   body.enable_thinking = false;
@@ -219,8 +105,7 @@ export function applyRuntimeReasoning(body, profile, responses, engine, headers)
   applyPublishedReasoning(body, profile, responses, engine);
  }
  return {
-  ...(omittedReasoningChars?{omittedReasoningChars}:{}),
-  ...(compaction ? {executionStage:'COMPACTION',checkpointOmittedChars:omitted} : {}),
+  ...(compaction ? {executionStage:'COMPACTION'} : {}),
   requestedReasoningEffort:profile.requestedReasoningEffort,
   reasoningEffort:disableThinking ? 'off' : profile.requestedReasoningEffort === undefined
    ? profile.reasoningEffort : profile.reasoningEffort ?? 'off',

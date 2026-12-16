@@ -219,6 +219,9 @@ public final class NativeSiloTaskService {
             effectiveModel.put("codingEngine", CodingEngineType.OPENCODE.name());
         runtime.put("model",effectiveModel);CodingRuntimeContext.validate(runtime);
         boolean openCode = CodingEngineType.fromContext(runtime) == CodingEngineType.OPENCODE;
+        // OpenCode owns defaults. Keep only an explicitly submitted preference.
+        if (openCode && CodingReasoning.submittedFromContext(runtime) == null)
+            runtime.remove(CodingReasoning.CONTEXT_KEY);
         var tools=new ArrayList<String>(TOOLS);
         var profiles=new ArrayList<>(List.of(PROFILE));
         Object nodeContract = runtime.get(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT);

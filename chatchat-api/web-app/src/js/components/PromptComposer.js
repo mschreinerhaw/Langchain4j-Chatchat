@@ -359,7 +359,7 @@ export default {
         agentId: this.selectedAgentId,
         agentName: this.selectedAgent?.name || "",
         documentWorkflow: this.documentWorkflowActive,
-        ...(this.reasoningOptions?.length ? {codingReasoningEffort:this.selectedReasoning} : {}),
+        ...(this.selectedReasoning ? {codingReasoningEffort:this.selectedReasoning} : {}),
         reportMode,
           resourceExplorationApproved: this.resourceExplorationApproved,
         ...(presentation ? {reportPresentation:presentation} : {}),

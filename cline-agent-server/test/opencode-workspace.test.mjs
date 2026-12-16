@@ -65,3 +65,14 @@ test('never rewrite existing files, unknown roots, protected paths, shell or tra
   await symlink(join(root, 'work'), join(root, 'work/tmp/linked'), 'junction');
   assert.equal(run('/tmp/linked/other'), '/tmp/linked/other');
 });
+
+test('native reads keep their requested range, including omitted limits', async t => {
+  const {root} = await fixture(t);
+  const hooks = {};
+  await registerWorkspacePaths({hook(name, fn) { hooks[name] = fn; }}, root);
+  for (const input of [{path:'input/data.csv'}, {path:'work/report.txt',offset:700,limit:1800}]) {
+    const event = {tool:'read',input:structuredClone(input)};
+    hooks['execute.before'](event);
+    assert.deepEqual(event.input,input);
+  }
+});

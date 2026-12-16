@@ -155,9 +155,6 @@ public final class NativeCodingTasks {
         boolean generic="GENERIC".equals(runtimeContext.get(CodingRuntimeContext.NATIVE_TASK_KIND))
             && !runtimeContext.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
             && !ReportPresentation.composable(runtimeContext);
-        if(generic && openCode && frozen.isEmpty() && reasoningPolicy!=null
-                && !runtimeContext.containsKey(CodingReasoning.CONTEXT_KEY) && usesOpenCode(selected))
-            applyReasoning(runtimeContext,selected,null,files==null?0:files.size());
         var budget=new CodingTaskContract.Budget("native-budget:"+task, deadline,
             generic?genericMaxModelCalls:-1,generic?genericMaxModelTokens:-1,-1,
             Boolean.TRUE.equals(runtimeContext.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))?0:-1,
@@ -236,7 +233,7 @@ public final class NativeCodingTasks {
             + (settings.codingEngine(model)==CodingEngineType.OPENCODE
                 ? "End the turn after saving the JSON."
                 : "Call submit_and_exit after saving. If validation rejects a field, correct that field and submit again.");
-        if (!validationBaseline) {
+        if (!validationBaseline && settings.codingEngine(model)!=CodingEngineType.OPENCODE) {
             var reasoning = reasoningPolicy.freezePlanningDefault(model);
             if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);
         }

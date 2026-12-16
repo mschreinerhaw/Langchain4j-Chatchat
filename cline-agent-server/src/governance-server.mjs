@@ -2,7 +2,6 @@ import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
 import {resolveRuntimeModel,prepareRuntimeModelRequest} from './runtime-model.mjs';
-import {forwardCheckpoint} from './opencode-checkpoint.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
 import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,
@@ -21,7 +20,7 @@ import {archiveNativeJournal,sealDelivery} from './seal-delivery.mjs';
 import {tenantAllowsTaskOwner,workerRuntime} from './worker-executor-policy.mjs';
 import {validateS3Inputs,prepareS3Inputs,verifyStoppedDelivery,uploadS3Delivery,jsonHash} from './s3-task-transport.mjs';
 import {evidenceModelReceipts} from './analysis-evidence-mcp.mjs';
-import {modelReceipt,modelTransportErrorCode,permanentModelFailure} from './model-receipt.mjs';
+import {forwardModelStream,modelReceipt,modelTransportErrorCode,permanentModelFailure} from './model-receipt.mjs';
 import {ModelSettlementOutbox} from './model-settlement-outbox.mjs';
 import {requestModelGateway} from './model-gateway-transport.mjs';
 import {readJsonBody as body,NATIVE_MODEL_BODY_LIMIT} from './request-body.mjs';
@@ -679,11 +678,7 @@ async function broker(r,path){
       const onWrite=terminal?failure=>{if(!failure)observation.forwarded(terminal);}:undefined;
       if(!res.write(chunk,onWrite))await once(res,'drain',{signal:upstreamSignal});
      };
-     if(observation && reasoning?.executionStage==='COMPACTION' && req.url==='/model/v1/chat/completions'
-        && requestBody.stream===true && upstream.status===200
-        && /^text\/event-stream\b/i.test(upstream.headers.get('content-type')??'')){
-      await forwardCheckpoint({source:upstream.body??[],body:requestBody,observation,write,signal:upstreamSignal});
-     }else for await(const chunk of upstream.body??[])await write(chunk,observation?.observe(chunk));
+     await forwardModelStream({source:upstream.body??[],observation,write,signal:upstreamSignal});
      observation?.finish({httpStatus:upstream.status,providerRequestId:upstream.headers.get('x-request-id')??upstream.headers.get('request-id')});res.end();
     }catch(e){observation?.finish({httpStatus:upstream.status,errorType:e.name??'UpstreamError',errorCode:modelFailure(e)});throw e;}
     }catch(e){

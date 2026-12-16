@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import compactionPlugin from '../src/opencode-compaction/index.mjs';
 import {applyRuntimeReasoning,resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning,prepareRuntimeModelRequest} from '../src/runtime-model.mjs';
 
-test('published thinking switch drops only assistant reasoning from the provider copy',()=>{
+test('explicit reasoning preference preserves assistant history and tool pairing',()=>{
  const assistant={role:'assistant',content:null,reasoning_content:'private',tool_calls:[{id:'a',function:{name:'read',arguments:'{}'}}]};
  const messages=[{role:'user',content:'task'},assistant,{role:'tool',tool_call_id:'a',content:'answer'}];
  for(const level of ['off','low']){
@@ -11,8 +11,8 @@ test('published thinking switch drops only assistant reasoning from the provider
   const options={requestedReasoningEffort:level,reasoningParameter:'qwen-thinking',reasoningEffort:level==='off'?undefined:level};
   const receipt=applyRuntimeReasoning(body,options,false,'OPENCODE',{});
   assert.equal(body.enable_thinking,level!=='off');
-  assert.equal(receipt.omittedReasoningChars,7);
-  assert.equal(body.messages[1].reasoning_content,undefined);
+  assert.equal(receipt.omittedReasoningChars,undefined);
+  assert.deepEqual(body.messages,messages);
   assert.deepEqual(body.messages[1].tool_calls,assistant.tool_calls);
   assert.equal(body.messages[2],messages[2]);
   assert.equal(assistant.reasoning_content,'private');
@@ -148,7 +148,7 @@ test('mapped provider efforts use only their published request fields',()=>{
  assert.throws(()=>applyPublishedReasoning({},configured('hunyuan-template','xhigh')),/Invalid provider reasoning/);
 });
 
-test('native compaction saves the published output budget for summary text, without changing the primary turn',async()=>{
+test('native compaction marker affects telemetry only',async()=>{
  let hook;
  await compactionPlugin.setup({session:{hook(name,fn){assert.equal(name,'model.request');hook=fn;}}});
  const profile=Object.freeze({maxTokens:4096,requestedReasoningEffort:'high',reasoningEffort:'high',reasoningParameter:'qwen-thinking'});
@@ -160,15 +160,12 @@ test('native compaction saves the published output budget for summary text, with
   applyPublishedModelLimit(body,profile);
   const receipt=applyRuntimeReasoning(body,profile,false,'OPENCODE',headers);
   assert.equal(body.max_tokens,4096);
-  assert.equal(body.enable_thinking,kind!=='compaction');
+  assert.equal(body.enable_thinking,true);
   assert.equal(receipt.executionStage,kind==='compaction'?'COMPACTION':undefined);
   assert.equal(receipt.requestedReasoningEffort,'high');
-  if(kind==='compaction'){
-   assert.equal(receipt.reasoningEffort,'off');
-   assert.equal(body.reasoning_effort,undefined);
-   assert.deepEqual(body.chat_template_kwargs,{other:1,enable_thinking:false});
-   assert.equal(body.thinking_budget,undefined);
-  }else assert.equal(body.reasoning_effort,'high');
+  assert.equal(receipt.reasoningEffort,'high');
+  assert.equal(body.reasoning_effort,'high');
+  assert.deepEqual(body.chat_template_kwargs,{other:1});
  }
 });
 test('compaction policy preserves other engines, provider formats and Responses settings',()=>{
@@ -182,7 +179,7 @@ test('compaction policy preserves other engines, provider formats and Responses 
  }
 });
 
-test('OpenCode checkpoint bounds large history with no reasoning mapping and preserves native inputs',()=>{
+test('OpenCode sends complete checkpoint history without supplying defaults',()=>{
  const source='head'+'数据'.repeat(7974)+'end';
  const messages=[{role:'system',content:source},{role:'user',content:source},
   {role:'assistant',content:'keep decision',tool_calls:[{id:'call',function:{name:'read',arguments:'{}'}}]},
@@ -192,12 +189,8 @@ test('OpenCode checkpoint bounds large history with no reasoning mapping and pre
  const original=structuredClone(messages);
  const body={messages,max_tokens:4096};
  const result=applyRuntimeReasoning(body,{maxTokens:4096},false,'OPENCODE',{'x-runtime-opencode-compaction':'1'});
- assert.ok(result.checkpointOmittedChars>26000);
- assert.deepEqual(messages,original);
- assert.deepEqual(body.messages.slice(0,3),original.slice(0,3));
- assert.equal(body.messages[3].tool_call_id,'call');
- assert.match(body.messages[3].content,/^head.*omitted.*end$/s);
- assert.equal(body.messages.at(-1).content,'checkpoint format');
+ assert.equal(result.checkpointOmittedChars,undefined);
+ assert.deepEqual(body.messages,original);
  assert.equal(body.max_tokens,4096);
  assert.equal(body.enable_thinking,undefined);
  for(const engine of ['OPENCODE','CLINE']){

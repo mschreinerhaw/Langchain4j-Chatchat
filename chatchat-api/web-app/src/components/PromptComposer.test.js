@@ -337,7 +337,7 @@ it('keeps sending disabled for a stale Agent id while allowing question drafting
 
 it('offers only published agents in compact mode and requires a selection before sending',async()=>{const props=reactive({compact:true,showAgentPicker:true,agentRequired:true,modelValue:'分析资产',selectedAgentId:'',agents:[{id:'a',name:'业务分析',marketStatus:'published'},{id:'b',name:'未发布',marketStatus:'draft'}]}),sends=[],changes=[];host=document.createElement('div');app=createApp({render:()=>h(PromptComposer,{...props,onSend:v=>sends.push(v),'onUpdate:selectedAgentId':v=>changes.push(v)})});app.mount(host);await nextTick();const picker=host.querySelector('[aria-label="选择 Agent"]');expect([...picker.options].map(o=>o.value)).toEqual(['','a']);expect(host.querySelector('[type=submit]').disabled).toBe(true);picker.value='a';picker.dispatchEvent(new Event('change'));expect(changes).toEqual(['a']);props.selectedAgentId='a';await nextTick();host.querySelector('form').dispatchEvent(new Event('submit',{cancelable:true}));expect(sends[0].agentId).toBe('a');expect(host.querySelector('[role=switch]')).toBeNull();});
 
-it('defaults to low, remembers the choice, and emits only model-supported reasoning',async()=>{
+it('follows the model by default, remembers the choice, and emits only model-supported reasoning',async()=>{
  const props=reactive({modelValue:'Analyze results',reasoningEfforts:['minimal','low','medium','high','xhigh'],
   workspaceContext:{tenantId:'reasoning-fixture',userId:'owner',workspaceId:'chat'}});
  const sent=[];
@@ -351,29 +351,38 @@ it('defaults to low, remembers the choice, and emits only model-supported reason
  const toolbar=host.querySelector('.composer-toolbar');
  expect(toolbar.contains(picker())).toBe(true);
  expect([...toolbar.querySelectorAll('select, button[role]')].map(el=>el.getAttribute('aria-label')))
-   .toEqual(['\u9009\u62e9 Agent',label+'，低','\u56fe\u6587\u62a5\u544a']);
+   .toEqual(['\u9009\u62e9 Agent',label+'，跟随模型','\u56fe\u6587\u62a5\u544a']);
  expect(host.querySelector('.composer-idea-control')).toBeNull();
  picker().click();await nextTick();
- expect([...menu().querySelectorAll('[role="option"]')].map(option=>option.textContent)).toEqual(['极简','低','中','高','极高','关闭']);
- expect(menu().querySelector('[aria-selected="true"]').textContent).toBe('低');
+ expect([...menu().querySelectorAll('[role="option"]')].map(option=>option.textContent)).toEqual(['跟随模型','极简','低','中','高','极高','关闭']);
+ expect(menu().querySelector('[aria-selected="true"]').textContent).toBe('跟随模型');
  const visibleEffort=()=>picker().querySelector('.toolbar-option-value').textContent;
- expect(visibleEffort()).toBe('低');
+ expect(visibleEffort()).toBe('跟随模型');
  send();
+ picker().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+ picker().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
  picker().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
  picker().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
  picker().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await nextTick();
  expect(visibleEffort()).toBe('高');
- send();expect(sent.map(x=>x.codingReasoningEffort)).toEqual(['low','high']);
+ send();expect(sent.map(x=>x.codingReasoningEffort)).toEqual([undefined,'high']);
  app.unmount();mount();await nextTick();expect(visibleEffort()).toBe('高');
  picker().dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));await nextTick();
  menu().querySelector('[aria-selected="true"]').dispatchEvent(new Event('pointerenter'));
  picker().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await nextTick();
- expect(visibleEffort()).toBe('极简');
+ expect(visibleEffort()).toBe('跟随模型');
+ send();expect(sent.at(-1)).not.toHaveProperty('codingReasoningEffort');
+ picker().click();await nextTick();
+ menu().querySelectorAll('[role="option"]')[4].click();await nextTick();
+ send();expect(sent.at(-1).codingReasoningEffort).toBe('high');
  props.reasoningEfforts=['low'];await nextTick();send();
- expect(sent.at(-1).codingReasoningEffort).toBe('off');
+ expect(sent.at(-1)).not.toHaveProperty('codingReasoningEffort');
  props.compact=true;await nextTick();
  expect(host.querySelector('.composer-idea-control').contains(picker())).toBe(true);
- expect(visibleEffort()).toBe('关闭');
+ expect(visibleEffort()).toBe('跟随模型');
+ picker().click();await nextTick();
+ menu().querySelectorAll('[role="option"]')[2].click();await nextTick();send();
+ expect(sent.at(-1).codingReasoningEffort).toBe('off');
  props.reasoningEfforts=[];await nextTick();expect(picker().disabled).toBe(true);send();
  expect(visibleEffort()).toBe('不可用');
  expect(sent.at(-1)).not.toHaveProperty('codingReasoningEffort');

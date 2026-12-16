@@ -196,12 +196,46 @@ function replayArguments(fn) {
   return Object.fromEntries(Object.entries(args).sort(([a],[b])=>a<b?-1:a>b?1:0));
  } catch { return fn.arguments; }
 }
+// Only shorten provider history. Native events, audit hashes and workspace files stay intact.
+function olderReceipt(fn,content){
+ if(content.length<2048)return content;
+ if(fn.name==='runtime_python_execute'){
+  try{
+   const result=JSON.parse(content), file=result.stdoutFile;
+   if(result.exitCode!==0||result.stderr!==''||result.error||result.status==='FAILED'||
+      typeof result.stdout!=='string'||result.stdout.length<1600||
+      !/^work\/python-[a-f0-9-]{36}-stdout\.txt$/.test(file?.path)||
+      !/^[a-f0-9]{64}$/.test(file.sha256)||!Number.isSafeInteger(file.bytes)||file.bytes<=4096)return content;
+   return JSON.stringify({...result,stdout:result.stdout.slice(0,384)+
+    '\n[Historical preview. Read stdoutFile and verify sha256 before reuse.]\n'+result.stdout.slice(-512)});
+  }catch{return content;}
+ }
+ if(fn.name!=='read'||/(?:error:|permission denied|not found|traceback|execution failed)/i.test(content))return content;
+ let args;
+ try{args=JSON.parse(fn.arguments);}catch{return content;}
+ const path=args?.filePath??args?.path;
+ if(typeof path!=='string'||args.offset!=null||args.limit!=null)return content;
+ // Keep objective, business records and skill instructions verbatim. Only generated
+ // inventories, immutable metadata and readable workspace source are eligible.
+ const metadata=/^(?:\/workspace\/)?input\/data\/\d+\/(?:data-supply-manifest|source-\d+-context)\.json$/.test(path);
+ const source=/^(?:\/workspace\/)?(?:work|output)\/[\w./-]+\.(?:py|html|css|[cm]?js|tsx?)$/.test(path);
+ if(!metadata&&!source||path.split('/').includes('..'))return content;
+ const width=metadata?900:512;
+ if(content.length<=2*width+512)return content;
+ const digest=createHash('sha256').update(content).digest('hex').slice(0,16);
+ return content.slice(0,width)+'\n[Historical excerpt, receipt '+digest+
+  '. Read '+path+' with offset/limit for details. '+(source?'Current file may differ.':'Keep exact references.')+']\n'+content.slice(-width);
+}
+
 function reduceToolReplay(body){
  if(!Array.isArray(body.messages))return false;
  const calls=new Map(),seen=new Map();
  let truncated=false;
- const messages=body.messages.map(message=>{
-  if(message?.role==='user'){calls.clear();seen.clear();truncated=false;}
+ const recent=body.messages.filter(m=>m?.role==='assistant'&&m.tool_calls?.length).slice(-2);
+ const cutoff=recent.length===2?body.messages.lastIndexOf(recent[0]):0;
+ const folded=new Set();
+ const messages=body.messages.map((message,index)=>{
+  if(message?.role==='user'){calls.clear();seen.clear();folded.clear();truncated=false;}
   if(message?.role==='assistant'&&Array.isArray(message.tool_calls)){
    for(const call of message.tool_calls){
     if(typeof call?.id==='string'&&typeof call.function?.arguments==='string')
@@ -215,7 +249,19 @@ function reduceToolReplay(body){
   if(!['read','glob','grep','skill','runtime_python_execute'].includes(fn.name)||message.content.length<512)return message;
   const key=JSON.stringify([fn.name,replayArguments(fn),message.content]);
   const first=seen.get(key);
-  if(!first){seen.set(key,message.tool_call_id);return message;}
+  if(!first){
+   seen.set(key,message.tool_call_id);
+   if(index<cutoff){
+    const content=olderReceipt(fn,message.content);
+    if(content!==message.content){
+     folded.add(message.tool_call_id);
+     return {...message,content};
+    }
+   }
+   return message;
+  }
+  // An explicit new read must still be able to recover a previously shortened result.
+  if(folded.has(first)&&index>=cutoff){seen.set(key,message.tool_call_id);return message;}
   return {...message,content:'[Same result as tool call '+first+']'};
  });
  if(messages.some((m,i)=>m!==body.messages[i]))body.messages=messages;

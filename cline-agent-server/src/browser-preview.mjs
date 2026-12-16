@@ -106,7 +106,15 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
    const response=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true});
    if(response.exceptionDetails){failure('Step '+(results.length+1)+': '+response.exceptionDetails.exception?.description);break;}
    const actual=response.result?.value;
-   if(action==='click'&&Number.isFinite(actual?.x)&&Number.isFinite(actual?.y)){
+   if(action==='press'){
+    const code={Enter:13,Space:32,Escape:27,ArrowDown:40,ArrowUp:38}[value];
+    if(!Number.isInteger(code)||actual!==value){failure('Invalid key or target');break;}
+    const key=value==='Space'?' ':value;
+    const text=value==='Enter'?'\r':value==='Space'?' ':'';
+    await call('Input.dispatchKeyEvent',{type:text?'keyDown':'rawKeyDown',key,code:value,
+     windowsVirtualKeyCode:code,text,unmodifiedText:text});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key,code:value,windowsVirtualKeyCode:code});
+   }else if(action==='click'&&Number.isFinite(actual?.x)&&Number.isFinite(actual?.y)){
     for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',
      {type,x:actual.x,y:actual.y,button:'left',clickCount:1});
    }else if(typeof actual!=='string'){failure('Invalid interaction result');break;}
@@ -166,6 +174,12 @@ async function probe({action,selector,value}){
     }
    }
    if(action==='text'&&el.innerText?.includes(value)&&el.getClientRects().length)return el.innerText.slice(0,240);
+   if(action==='press'){
+    if(el.matches(':disabled')||!el.checkVisibility({opacityProperty:true,visibilityProperty:true}))throw Error('Unavailable '+selector);
+    el.focus();
+    if(document.activeElement!==el)throw Error('Not focusable '+selector);
+    return value;
+   }
    if(action==='click'||action==='fill'){
     if(el.matches(':disabled')||!el.contains(document.elementFromPoint(x,y)))throw Error('Blocked or disabled '+selector);
     if(action==='click')return {x,y};

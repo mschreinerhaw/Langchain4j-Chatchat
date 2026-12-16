@@ -1,0 +1,12 @@
+{
+  "files": ["index.html", "app.js", "pricing.js", "report.html"],
+  "steps": [
+    {"action":"exact","selector":"#stat-tiers","value":"800"},
+    {"action":"exact","selector":"#stat-check","value":"¥35.00"},
+    {"action":"fill","selector":"#qty-input","value":"9"},
+    {"action":"exact","selector":"#live-price","value":"¥18.40"},
+    {"action":"press","selector":"#nav-report","value":"Enter"},
+    {"action":"route","selector":"body","value":"/output/report.html"},
+    {"action":"exact","selector":"#order-total","value":"¥35.00"}
+  ]
+}

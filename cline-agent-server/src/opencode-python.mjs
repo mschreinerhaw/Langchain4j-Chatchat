@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { lstat, mkdir, open, realpath } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,7 +12,7 @@ const safePath = path => typeof path === 'string' && path.length <= 512
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI using the preinstalled analysis Python runtime. '
-    + 'Use input/ for authorized snapshots and output/ for deliverables. Packages are already installed.',
+    + 'Use input/ for authorized snapshots and output/ for deliverables. Pass a .py path, never a dataset. Reuse verified stdout via stdoutFile (check SHA-256) before rerunning unchanged work.',
   inputSchema: {
     type: 'object', additionalProperties: false,
     properties: {
@@ -66,9 +66,11 @@ function resultContent(result) {
 // original bytes under the same UID as Python. No privileged path reads.
 async function capture(stream, name) {
   const limit = 4096;
+  const digest = createHash('sha256');
   let first = Buffer.alloc(0), last = first, size = 0, file, path;
   try {
     for await (const chunk of stream) {
+      digest.update(chunk);
       size += chunk.length;
       if (size <= limit) {
         first = Buffer.concat([first, chunk]);
@@ -87,10 +89,11 @@ async function capture(stream, name) {
       await file.writeFile(chunk);
       last = Buffer.concat([last,chunk]).subarray(-limit/2);
     }
-    if (!file) return first.toString();
+    if (!file) return {text:first.toString()};
     const head = first.toString().replace(/\uFFFD$/, '');
     const tail = last.toString().replace(/^\uFFFD+/, '');
-    return head + '\n[… preview only; full ' + name + ': ' + path + ' (' + size + ' bytes) …]\n' + tail;
+    return {text:head + '\n[… preview only; full ' + name + ': ' + path + ' (' + size + ' bytes) …]\n' + tail,
+      saved:{path,bytes:size,sha256:digest.digest('hex')}};
   } finally {
     await file?.close();
   }
@@ -118,7 +121,8 @@ async function execute(input) {
     ]);
     const failure = child.killed ? 'Python exceeded the execution time limit' :
       signal ? 'Python was terminated by ' + signal : exitCode !== 0 ? 'Python exited with code ' + exitCode : null;
-    return resultContent({exitCode, stdout, stderr, ...(signal ? {signal} : {}),
+    return resultContent({exitCode, stdout:stdout.text, stderr:stderr.text,
+      ...(!failure && stdout.saved ? {stdoutFile:stdout.saved} : {}), ...(signal ? {signal} : {}),
       ...(failure ? {status:'FAILED',error:failure} : {})});
   } catch {
     child.kill('SIGKILL');

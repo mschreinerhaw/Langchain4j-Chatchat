@@ -47,10 +47,11 @@ def verify(answer, expected):
         name = re.sub(r"^(全年)?(合计|总计)$", "总计", cells[0])
         # Accept bilingual quarter labels only if their two ordinals agree.
         for i, ordinal in enumerate("一二三四", 1):
-            if name in (f"Q{i}（第{ordinal}季度）", f"Q{i} (第{ordinal}季度)", f"第{ordinal}季度"):
+            if name in (f"Q{i}（第{ordinal}季度）", f"Q{i} (第{ordinal}季度)", f"第{ordinal}季度",
+                        f"第{ordinal}季度 (Q{i})", f"第{ordinal}季度（Q{i}）"):
                 name = f"Q{i}"
                 break
-        if re.match(r"^Q[1-4]\s*[（(]第[一二三四]季度", name):
+        if re.match(r"^(?:Q[1-4]\s*[（(]第[一二三四]季度|第[一二三四]季度\s*[（(]Q[1-4])", name):
             raise ValueError(f"Inconsistent quarterly label: {name}")
         if name in expected:
             if name in found:
@@ -75,8 +76,11 @@ def compare(folder, native, exports):
     print("native", dict(steps=len(steps), tools=sum(e["type"] == "tool_use" for e in events),
                          input=native_input,
                          output=sum(t["output"] for t in steps), reasoning=sum(t["reasoning"] for t in steps)))
+    samples = {}
     for path in exports:
         task = json.loads(path.read_bytes())
+        if task["taskId"] in samples:
+            raise ValueError(f"Repeated task {path}")
         verify(path.with_suffix(".md").read_text("utf8"), expected)
         if task["outcome"]["status"] != "COMPLETED":
             raise ValueError(f"Unfinished task {path}")
@@ -95,12 +99,27 @@ def compare(folder, native, exports):
             totals["cumulative_" + key] = None if None in counts else sum(counts)
             if key == "catalogResultChars":
                 totals["peakCatalogChars"] = max((n for n in counts if n is not None), default=None)
-        print(path.name, dict(models=task["observed"]["models"], requests=len(receipts),
+        sample = dict(models=task["observed"]["models"], requests=len(receipts),
                               elapsedSeconds=round(elapsed.total_seconds(), 2),
                               inputVsNative=round(totals["inputTokens"] / native_input, 3)
                               if native_input and totals["inputTokens"] is not None else None,
                               tools=task["observed"]["toolCalls"], system=context["systemChars"],
-                              definitions=context["toolsChars"], **totals))
+                              definitions=context["toolsChars"], **totals)
+        print(path.name, sample)
+        samples[task["taskId"]] = sample
+    if len(samples) > 1:
+        if len({tuple(sorted(row["models"])) for row in samples.values()}) != 1:
+            raise ValueError("Provide a single model group for comparison")
+        print("runtime samples", len(samples))
+        for key in ("requests", "tools", "elapsedSeconds", "inputTokens", "outputTokens",
+                    "cumulative_toolResultChars", "peakCatalogChars"):
+            values = {task: row[key] for task, row in samples.items()}
+            if None in values.values():
+                print(key, "incomplete")
+                continue
+            worst = max(values, key=values.get)
+            print(key, dict(mean=round(sum(values.values())/len(values), 2),
+                            worst=values[worst], task=worst))
 
 
 if __name__ == "__main__":

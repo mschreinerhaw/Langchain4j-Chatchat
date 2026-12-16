@@ -51,6 +51,11 @@ try {
   for(const [stream,expected] of [['stdout','甲'.repeat(60000)],['stderr','x'.repeat(160000)]]){
     assert.ok(Buffer.byteLength(result[stream])<4400);
     const path = result[stream].match(/work\/python-[0-9a-f-]{36}-(?:stdout|stderr)\.txt/)[0];
+    if(stream==='stdout'){
+      const {createHash}=await import('node:crypto');
+      const bytes=Buffer.from(expected+'\n');
+      assert.deepEqual(result.stdoutFile,{path,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
+    }
     const stored = join('/workspace',path);
     assert.equal(await readFile(stored,'utf8'),expected+'\n');
     await rm(stored);

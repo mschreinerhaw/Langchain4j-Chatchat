@@ -254,6 +254,36 @@ test('only identical large tool replies in the same turn are folded, retaining i
  assert.equal(next.tools[0].function.parameters.properties.content.maxLength,3072);
 });
 
+test('tiered history preserves recent retries, errors, evidence and explicit line ranges',()=>{
+ const value='head'+'x'.repeat(6000)+'tail';
+ const path='/workspace/input/data/5/data-supply-manifest.json';
+ const stdoutFile={path:'work/python-'+'a'.repeat(36)+'-stdout.txt',bytes:9000,sha256:'b'.repeat(64)};
+ const result=JSON.stringify({stdoutFile,exitCode:0,stderr:'',stdout:value});
+ const call=(id,content=value,args={filePath:path},name='read')=>[
+  {role:'assistant',tool_calls:[{id,function:{name,arguments:JSON.stringify(args)}}]},
+  {role:'tool',tool_call_id:id,content}];
+ const messages=[...call('a'),...call('b',value,{filePath:path,offset:1}),
+  ...call('c','Error: '+value),...call('d',value,{filePath:'input/data/1/source-1.jsonl'}),
+  ...call('e',result,{},'runtime_python_execute'),...call('f',value,{filePath:'work/script.py'}),
+  ...call('g'),...call('h',value,{filePath:'work/app.js'})];
+ const body={messages};
+ applyRuntimeReasoning(body,{},false,'OPENCODE',{});
+ assert.match(body.messages[1].content,/Historical excerpt/);
+ assert.equal(messages[1].content,value);
+ assert.deepEqual(body.messages.slice(2,8),messages.slice(2,8));
+ const replay=JSON.parse(body.messages[9].content);
+ assert.deepEqual(replay.stdoutFile,stdoutFile);
+ assert.ok(replay.stdout.length<1100);
+ assert.match(body.messages[11].content,/Current file may differ/);
+ assert.deepEqual(body.messages.slice(12),messages.slice(12));
+ for(const invalid of [{exitCode:1},{stderr:'warning'},{stdoutFile:null},{stdoutFile:{...stdoutFile,path:'../out'}}]){
+  const raw=JSON.stringify({...JSON.parse(result),...invalid});
+  const retry={messages:[...call('p',raw,{},'runtime_python_execute'),...call('1'),...call('2')]};
+  applyRuntimeReasoning(retry,{},false,'OPENCODE',{});
+  assert.equal(retry.messages[1].content,raw);
+ }
+});
+
 test('Native editor hints preserve stricter contracts, permissions and protocol boundaries',()=>{
  const tools=[editorTool('write','content')];
  tools[0].function.parameters.properties.content.maxLength=256;

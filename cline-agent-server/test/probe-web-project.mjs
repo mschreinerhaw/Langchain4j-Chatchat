@@ -90,7 +90,7 @@ const project={
 for(const variant of ['valid','wrong-data','wrong-height','wrong-route','partial-text']){
  const files={...project};
  if(variant==='wrong-height')files['work/report.html']=files['work/report.html'].replace('height="50"','height="30"');
- const checks=[{action:'fill',selector:'#n',value:'25'},{action:'click',selector:'button'},
+ const checks=[{action:'fill',selector:'#n',value:'25'},{action:'press',selector:'button',value:'Enter'},
   {action:'route',selector:'body',value:'/work/report.html?year=2026#'+(variant==='wrong-route'?'bad':'totals')},
   {action:'exact',selector:'p',value:variant==='partial-text'?'25':'250'},
   {action:'bars',selector:'svg',value:variant==='wrong-data'?'[10,24]':'[10,25]'}];

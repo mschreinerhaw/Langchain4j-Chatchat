@@ -200,6 +200,10 @@ export default {
       summary: {},
       agents: [],
       delegateOptions: [],
+      delegateDraft: [],
+      delegateQuery: "",
+      delegateCategory: "",
+      delegatesSelectedOnly: false,
       delegateLoading: false,
       delegateError: "",
       agentCategories: [],
@@ -286,6 +290,21 @@ export default {
 
     filteredAgents() {
       return this.agents;
+    },
+    delegateCategories() {
+      return uniqueList(this.delegateOptions.flatMap(item => item.categories))
+        .sort((a, b) => a.localeCompare(b, "zh-CN"));
+    },
+    filteredDelegates() {
+      const keyword = this.delegateQuery.trim().toLowerCase();
+      const unavailable = this.form.workflowConfig.openCodeSubagentIds
+        .filter(id => !this.delegateOptions.some(item => item.id === id))
+        .map(id => ({ id, name: id, categories: [], unavailable: true }));
+      return [...unavailable, ...this.delegateOptions].filter(item =>
+        (!this.delegatesSelectedOnly || this.delegateDraft.includes(item.id)) &&
+        (!this.delegateCategory || item.categories.includes(this.delegateCategory)) &&
+        (!keyword || [item.name, item.description, ...item.categories].join(" ").toLowerCase().includes(keyword))
+      );
     },
     agentCategoryOptions() {
       const tags = uniqueList(this.agentCategories).sort((left, right) =>
@@ -728,17 +747,32 @@ export default {
     this.loadWorkshop();
   },
   methods: {
-    async loadDelegates(event) {
-      if (!event.target.open || this.delegateLoading) return;
+    openDelegatePicker() {
+      this.delegateDraft = [...this.form.workflowConfig.openCodeSubagentIds];
+      this.delegateQuery = "";
+      this.delegateCategory = "";
+      this.delegatesSelectedOnly = false;
+      this.$refs.delegateDialog.showModal();
+      this.loadDelegates();
+    },
+    confirmDelegates() {
+      this.form.workflowConfig.openCodeSubagentIds = [...this.delegateDraft];
+      this.$refs.delegateDialog.close();
+    },
+    async loadDelegates() {
+      if (this.delegateLoading) return;
       this.delegateLoading = true;
       this.delegateError = "";
       this.delegateOptions = [];
       try {
         const { agents = [] } = await fetchAgentWorkshop();
-        this.delegateOptions = agents.filter(item => item.marketStatus === "published")
-          .map(({ id, name }) => ({ id, name }));
+        this.delegateOptions = agents.filter(item => item.marketStatus === "published" && item.id !== this.form.id)
+          .map(({ id, name, description, skillTags }) => {
+            const tags = parseList(skillTags || []);
+            return { id, name, description, categories: tags.length ? tags : ["未分类"] };
+          });
       } catch {
-        this.delegateError = "暂时无法加载协作 Agent，收起后可重试。";
+        this.delegateError = "暂时无法加载协作 Agent，请重试。";
       } finally {
         this.delegateLoading = false;
       }

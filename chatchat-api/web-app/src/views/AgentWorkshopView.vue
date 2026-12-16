@@ -863,25 +863,21 @@
             </div>
           </details>
 
-          <details class="wide-field" @toggle="loadDelegates">
-            <summary>协作 Agent（可选） · 已选 {{ form.workflowConfig.openCodeSubagentIds.length }} / 12</summary>
-            <p>仅允许已发布且当前用户有权使用的 Agent 参与。协作时仅接收委派的问题，不继承数据和工具权限。</p>
-            <p v-if="delegateLoading" role="status">正在获取已发布的 Agent…</p>
-            <p v-else-if="delegateError" role="alert">{{ delegateError }}</p>
-            <label v-for="child in delegateOptions.filter(item => item.id !== form.id)"
-              :key="child.id" class="checkbox-row">
-              <input v-model="form.workflowConfig.openCodeSubagentIds" type="checkbox" :value="child.id"
-                :disabled="form.workflowConfig.openCodeSubagentIds.length >= 12 && !form.workflowConfig.openCodeSubagentIds.includes(child.id)" />
-              <span>{{ child.name }}</span>
-            </label>
-            <template v-if="!delegateLoading && !delegateError">
-              <label v-for="id in form.workflowConfig.openCodeSubagentIds.filter(id => !delegateOptions.some(item => item.id === id))"
-                :key="id" class="checkbox-row">
-                <input v-model="form.workflowConfig.openCodeSubagentIds" type="checkbox" :value="id" />
-                <span>{{ id }}（当前不可用，可取消绑定）</span>
-              </label>
-            </template>
-          </details>
+          <section class="agent-resource-selector wide-field">
+            <div class="agent-resource-selector-copy">
+              <strong>协作 Agent</strong>
+              <span>可选。协作 Agent 仅接收委派的问题，不继承数据和工具权限。</span>
+            </div>
+            <div class="agent-resource-selector-action">
+              <span :class="{ 'is-selected': form.workflowConfig.openCodeSubagentIds.length }">
+                已选 {{ form.workflowConfig.openCodeSubagentIds.length }} / 12
+              </span>
+              <button type="button" class="agent-picker-text-button" aria-haspopup="dialog" @click="openDelegatePicker">
+                {{ form.workflowConfig.openCodeSubagentIds.length ? "调整协作 Agent" : "选择协作 Agent" }}
+                <span aria-hidden="true">›</span>
+              </button>
+            </div>
+          </section>
           <section v-if="dialogMode === 'edit' && form.defaultMode === 'agent_chat'" class="routing-settings wide-field">
             <label class="checkbox-row">
               <input v-model="form.routingSettings.smartSelectionEnabled" type="checkbox" />
@@ -923,6 +919,63 @@
           </button>
         </footer>
       </form>
+
+      <dialog ref="delegateDialog" class="agent-resource-dialog agent-delegate-dialog"
+        aria-labelledby="delegate-title" @keydown.esc.stop>
+        <header>
+          <div>
+            <h2 id="delegate-title">选择协作 Agent</h2>
+            <span>仅可选择已发布且有权使用的 Agent，最多选择 12 个。</span>
+          </div>
+          <button type="button" class="app-dialog-close" aria-label="关闭协作选择" @click="$refs.delegateDialog.close()">×</button>
+        </header>
+        <div class="agent-resource-dialog-body">
+          <div class="agent-skill-searchbar">
+            <label>
+              <span>搜索 Agent</span>
+              <input v-model="delegateQuery" type="search" placeholder="搜索名称、分类或描述" autofocus />
+            </label>
+            <label>
+              <span>业务分类</span>
+              <select v-model="delegateCategory">
+                <option value="">全部分类</option>
+                <option v-for="tag in delegateCategories" :key="tag" :value="tag">{{ tag }}</option>
+              </select>
+            </label>
+          </div>
+          <p v-if="delegateLoading" role="status" class="agent-tool-empty">正在加载协作 Agent…</p>
+          <div v-else-if="delegateError" role="alert" class="agent-tool-empty">
+            {{ delegateError }}
+            <button type="button" class="agent-picker-text-button" @click="loadDelegates">重新加载</button>
+          </div>
+          <template v-else>
+            <div class="delegate-toolbar">
+              <span role="status">共 {{ filteredDelegates.length }} 个</span>
+              <label><input v-model="delegatesSelectedOnly" type="checkbox" />仅看已选</label>
+            </div>
+            <div v-if="filteredDelegates.length" class="delegate-results">
+              <label v-for="item in filteredDelegates" :key="item.id" class="agent-document-check"
+                :class="{ active: delegateDraft.includes(item.id) }">
+                <input v-model="delegateDraft" type="checkbox" :value="item.id"
+                  :disabled="delegateDraft.length >= 12 && !delegateDraft.includes(item.id)" />
+                <span>
+                  <strong>{{ item.name }}</strong>
+                  <small>{{ item.unavailable ? "当前不可用，可取消绑定" : item.categories.join(" · ") }}</small>
+                  <em v-if="item.description" :title="item.description">{{ item.description }}</em>
+                </span>
+              </label>
+            </div>
+            <p v-else class="agent-tool-empty">{{ delegateQuery || delegateCategory || delegatesSelectedOnly
+              ? "没有匹配的 Agent，请调整筛选条件。" : "暂无可用的协作 Agent。" }}</p>
+          </template>
+        </div>
+        <footer>
+          <span aria-live="polite">已选 {{ delegateDraft.length }} / 12</span>
+          <button type="button" class="secondary-button" @click="$refs.delegateDialog.close()">取消</button>
+          <button type="button" class="primary-button" :disabled="delegateLoading || !!delegateError"
+            @click="confirmDelegates">确认选择</button>
+        </footer>
+      </dialog>
 
       <div
         v-if="documentPickerOpen"

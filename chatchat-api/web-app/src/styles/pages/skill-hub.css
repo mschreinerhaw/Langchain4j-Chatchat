@@ -3087,6 +3087,78 @@
   line-height: 1;
 }
 
+.agent-workshop-view .agent-delegate-dialog:not([open]) {
+  display: none;
+}
+
+.agent-workshop-view .agent-delegate-dialog {
+  margin: auto;
+  padding: 0;
+  max-width: calc(100vw - 32px);
+  height: min(80dvh, 640px);
+  color: inherit;
+}
+
+.agent-delegate-dialog::backdrop {
+  background: rgb(15 30 56 / 32%);
+}
+
+.agent-workshop-view .agent-delegate-dialog .agent-resource-dialog-body {
+  grid-template-rows: auto auto minmax(120px, 1fr);
+}
+
+.agent-delegate-dialog .delegate-toolbar,
+.agent-delegate-dialog .delegate-toolbar label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.agent-delegate-dialog .delegate-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(285px, 100%), 1fr));
+  align-content: start;
+  gap: 10px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.agent-workshop-view .agent-delegate-dialog input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  accent-color: #2563eb;
+}
+
+.agent-delegate-dialog .agent-document-check:has(:disabled) {
+  opacity: .6;
+  cursor: not-allowed;
+}
+
+.agent-delegate-dialog .agent-document-check:hover:not(:has(:disabled)),
+.agent-delegate-dialog .agent-document-check:focus-within {
+  border-color: #689af2;
+}
+
+.agent-workshop-view .agent-delegate-dialog .agent-document-check strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.agent-workshop-view .agent-delegate-dialog > footer {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-delegate-dialog > footer span {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .agent-workshop-view .agent-resource-dialog-backdrop {
   position: fixed;
   inset: 0;

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { createApp, nextTick } from 'vue';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as api from '../services/api.js';
 import AgentWorkshopView from './AgentWorkshopView.vue';
 
 let app, host;
-afterEach(() => { app?.unmount(); host?.remove(); });
+afterEach(() => { app?.unmount(); host?.remove(); vi.restoreAllMocks(); });
 
 async function mountEditor(agent) {
   host = document.createElement('div');
@@ -19,6 +20,42 @@ async function mountEditor(agent) {
 }
 
 describe('Agent resource configuration flow', () => {
+  it('filters published collaborators and commits only confirmed selections across categories', async () => {
+    const vm = await mountEditor({ id: 'self', workflowConfig: { openCodeSubagentIds: ['old'] } });
+    const agents = ['self', 'report', 'risk', 'draft'].map(id => ({
+      id, name: id, marketStatus: id === 'draft' ? 'draft' : 'published',
+      skillTags: id === 'risk' ? ['风控', '金融'] : []
+    }));
+    vi.spyOn(api, 'fetchAgentWorkshop').mockResolvedValue({ agents });
+    const dialog = host.querySelector('.agent-delegate-dialog');
+    dialog.showModal = vi.fn();
+    dialog.close = vi.fn();
+    const open = async () => { vm.openDelegatePicker(); await Promise.resolve(); await nextTick(); };
+    await open();
+    expect(vm.filteredDelegates.map(item => item.id)).toEqual(['old', 'report', 'risk']);
+    vm.delegateCategory = '金融';
+    await nextTick();
+    const first = () => dialog.querySelector('.delegate-results input');
+    expect(first().value).toBe('risk');
+    first().click();
+    dialog.querySelector('footer .secondary-button').click();
+    await open();
+    expect(vm.delegateDraft).toEqual(['old']);
+    first().click();
+    vm.delegateQuery = 'REPORT';
+    await nextTick();
+    first().click();
+    vm.delegateQuery = '';
+    vm.delegateCategory = '风控';
+    await nextTick();
+    first().click();
+    dialog.querySelector('footer .primary-button').click();
+    expect(vm.form.workflowConfig.openCodeSubagentIds).toEqual(['report', 'risk']);
+    vm.delegateDraft = Array.from({ length: 12 }, (_, i) => String(i));
+    await nextTick();
+    expect(first().disabled).toBe(true);
+  });
+
   it('reveals document scope before strategy only after opting in, retaining choices when collapsed', async () => {
     const vm = await mountEditor();
     const resources = host.querySelector('[aria-label="可查阅的资料"]');

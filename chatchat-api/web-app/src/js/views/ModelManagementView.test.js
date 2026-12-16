@@ -7,6 +7,31 @@ vi.mock('../../services/api',()=>({fetchPlatformModels:vi.fn(async()=>[]),savePl
   apiRequest:vi.fn(async()=>[{id:'tavily',name:'Tavily',enabled:true,configured:true,status:'NOT_TESTED'}]),
   deletePlatformModel:vi.fn(),publishPlatformModel:vi.fn(),setDefaultPlatformModel:vi.fn()}));
 
+it('distinguishes a provider outage from an empty list and retries without losing the selection', async () => {
+  const host = document.createElement('div');
+  const app = createApp({render: () => h(View)});
+  try {
+    apiRequest.mockRejectedValueOnce(new Error('News Runtime HTTP 500'));
+    const root = app.mount(host);
+    await vi.waitFor(() => expect(root.$.subTree.component.proxy.providerListState).toBe('failed'));
+    const view = root.$.subTree.component.proxy;
+    view.openEdit({name:'A', type:'chat', internetSearchEnabled:true, searchProviderIds:['tavily']});
+    await nextTick();
+    expect(host.textContent).not.toContain('尚无可用检索引擎');
+    expect(host.textContent).not.toContain('当前不可用');
+    expect(host.textContent).not.toContain('HTTP 500');
+    host.querySelector('.feature-alert button').click();
+    await vi.waitFor(() => expect(host.querySelector('.search-engine-option input')?.checked).toBe(true));
+    expect(host.textContent).not.toContain('暂时无法加载');
+    apiRequest.mockResolvedValueOnce([]);
+    await view.loadProviders();
+    await nextTick();
+    expect(host.textContent).toContain('尚无可用检索引擎');
+  } finally {
+    app.unmount();
+  }
+});
+
 it('keeps the new model dialog open after backdrop clicks and save results until the user closes it', async () => {
   const host = document.createElement('div');
   const app = createApp({render: () => h(View)});

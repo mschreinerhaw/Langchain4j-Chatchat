@@ -350,8 +350,12 @@
           </div>
           <label class="model-checkbox"><input v-model="form.internetSearchEnabled" type="checkbox" />启用联网搜索</label>
           <p class="search-engine-heading">检索引擎（可多选）</p>
-          <p v-if="providerError && !providerManagerOpen" class="feature-alert error">{{ providerError }}</p>
-          <div class="search-engine-options">
+          <p v-if="providerListState === 'failed'" role="alert" class="feature-alert error">
+            暂时无法加载检索引擎列表。
+            <button type="button" class="feature-button" @click="loadProviders">重新加载</button>
+          </p>
+          <p v-else-if="providerListState !== 'ready'" role="status" class="model-form-hint">正在加载检索引擎…</p>
+          <div v-else class="search-engine-options">
             <label v-for="provider in readySearchProviders" :key="provider.id" class="search-engine-option">
               <input v-model="form.searchProviderIds" type="checkbox" :value="provider.id" />
               <span><strong>{{ provider.name }}</strong><small>{{ provider.endpoint }}</small></span>
@@ -361,7 +365,7 @@
               <span>{{ provider.name }}<small>当前不可用，请取消勾选或在维护中启用</small></span>
             </label>
           </div>
-          <p v-if="!readySearchProviders.length" class="model-form-hint">尚无可用检索引擎，请先维护名称、URL 和 API Key 并启用。</p>
+          <p v-if="providerListState === 'ready' && !readySearchProviders.length" class="model-form-hint">尚无可用检索引擎，请先维护名称、URL 和 API Key 并启用。</p>
           <p class="model-form-hint">保存后立即生效。可勾选多个引擎，Cline 在授权范围内自主选择；分析代码仍在隔离环境中运行。</p>
         </div>
         <div class="model-form-section">
@@ -400,8 +404,13 @@
         <div class="search-engine-manager">
           <aside class="search-engine-list">
             <button type="button" class="feature-button" :disabled="providerSaving" @click="newProvider"><Plus :size="16" />新增引擎</button>
-            <p v-if="!searchProviders.length" class="model-form-hint">还没有维护检索引擎。</p>
-            <div class="search-engine-cards">
+            <p v-if="providerListState === 'failed'" role="alert" class="feature-alert error">
+              暂时无法加载检索引擎列表。
+              <button type="button" class="feature-button" @click="loadProviders">重新加载</button>
+            </p>
+            <p v-else-if="providerListState !== 'ready'" role="status" class="model-form-hint">正在加载检索引擎…</p>
+            <p v-else-if="!searchProviders.length" class="model-form-hint">还没有维护检索引擎。</p>
+            <div v-else class="search-engine-cards">
               <article v-for="provider in pagedSearchProviders" :key="provider.id" :class="['search-engine-card',{selected:providerForm.id===provider.id}]">
                 <strong>{{ provider.name }}</strong><small>{{ provider.endpoint }}</small>
                 <span class="model-form-hint">{{ !provider.enabled ? '已停用' : provider.configured ? '已配置 · 已启用' : '待配置 API Key' }}</span>
@@ -410,6 +419,7 @@
               </article>
             </div>
             <AppPagination
+              v-if="providerListState === 'ready'"
               :page="providerPage"
               :page-size="providerPageSize"
               :total="searchProviders.length"

@@ -89,6 +89,7 @@ export default {
   data: () => ({
     models: [],
     searchProviders: [],
+    providerListState: "idle",
     providerPage: 1,
     providerPageSize: 3,
     providerManagerOpen: false,
@@ -253,9 +254,8 @@ export default {
       this.loading = true;
       try {
         this.models = await fetchPlatformModels();
-        try { this.searchProviders = await apiRequest('/platform/models/search-providers'); }
-        catch { this.searchProviders = []; this.providerError="检索引擎列表加载失败，请重试"; }
         this.error = false;
+        await this.loadProviders();
       } catch (error) {
         this.message = error.message;
         this.error = true;
@@ -324,6 +324,11 @@ export default {
         this.error = true;
         return;
       }
+      if (this.form.type === "chat" && this.form.internetSearchEnabled && this.providerListState !== "ready") {
+        this.message = "请等待检索引擎列表加载成功后再保存";
+        this.error = true;
+        return;
+      }
       if(this.form.type==='chat'&&this.form.internetSearchEnabled&&(!this.form.searchProviderIds.length||this.unavailableSearchProviders.length)){
         this.message="请选择至少一个已配置并启用的检索引擎";this.error=true;return;
       }
@@ -366,11 +371,22 @@ export default {
         this.saving = false;
       }
     },
+    async loadProviders() {
+      if (this.providerListState === "loading") return;
+      this.providerListState = "loading";
+      try {
+        const providers = await apiRequest('/platform/models/search-providers');
+        if (!Array.isArray(providers)) throw new Error("Invalid provider list");
+        this.searchProviders = providers;
+        this.providerListState = "ready";
+      } catch {
+        this.providerListState = "failed";
+      }
+    },
     async openProviderManager() {
       this.providerPage = 1;
       this.providerManagerOpen=true;this.providerError="";this.providerMessage="";this.providerForm=emptyProvider();
-      try {this.searchProviders=await apiRequest('/platform/models/search-providers');}
-      catch(error){this.providerError=error.message;}
+      await this.loadProviders();
     },
     editProvider(provider) {
       this.providerForm={...emptyProvider(),...provider,apiKey:"",secretId:""};
@@ -384,7 +400,7 @@ export default {
       try {
         const saved=await apiRequest('/platform/models/search-providers',{method:'POST',body:JSON.stringify(Object.fromEntries(keys.map(k=>[k,this.providerForm[k]])))});
         this.providerForm.apiKey="";this.providerForm.secretId="";
-        this.searchProviders=await apiRequest('/platform/models/search-providers');
+        await this.loadProviders();
         const savedIndex = this.searchProviders.findIndex(provider => provider.id === saved.id);
         if (savedIndex >= 0) this.providerPage = Math.floor(savedIndex / this.providerPageSize) + 1;
         this.providerForm={...emptyProvider(),...saved,apiKey:"",secretId:""};this.providerMessage="检索引擎已保存";
@@ -396,7 +412,7 @@ export default {
       this.pendingProviderDelete=null;this.providerError="";this.providerMessage="";this.providerSaving=true;
       try{
         await apiRequest('/platform/models/search-providers/'+encodeURIComponent(provider.id),{method:'DELETE'});
-        this.searchProviders=await apiRequest('/platform/models/search-providers');
+        await this.loadProviders();
         if(this.providerForm.id===provider.id)this.providerForm=emptyProvider();
         this.providerMessage="检索引擎已删除";
       }catch(error){this.providerError=error.message;}finally{this.providerSaving=false;}

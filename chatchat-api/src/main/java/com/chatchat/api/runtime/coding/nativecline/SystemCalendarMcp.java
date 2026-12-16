@@ -20,9 +20,9 @@ public record SystemCalendarMcp(McpControlPlaneClient client,ObjectMapper json) 
         "get_next_trading_day","Nearest trading day strictly after date.",
         "get_trading_days","Trading dates in the inclusive range.",
         "offset_trading_day","Shift by trading days, excluding the base. Zero returns the maintained base.",
-        "is_workday","Is this an official workday, including adjusted holidays and make-up days?",
-        "offset_workday","Shift by maintained workdays, excluding the base. Zero returns the maintained base.",
-        "get_workdays","Official workdays in the inclusive range.");
+        "is_workday","Is this a system workday? The two-column calendar counts every maintained natural date, including weekends.",
+        "offset_workday","Shift by system workdays, excluding the base. Zero returns the maintained base.",
+        "get_workdays","System workdays in the inclusive range.");
     private static List<String> fields(String tool) {
         return switch(tool) {
             case "get_calendar_context" -> List.of();
@@ -35,7 +35,7 @@ public record SystemCalendarMcp(McpControlPlaneClient client,ObjectMapper json) 
         return METHODS.keySet().stream().sorted().map(name->{
             var props=new LinkedHashMap<String,Object>();
             props.put("market",Map.of("type","string","pattern","^[A-Z][A-Z0-9_-]{0,31}$",
-                "description","Omit for configured default."));
+                "description","Unknown markets use SSE. Check returned market."));
             for(String field:fields(name)) props.put(field,field.equals("offset")
                 ?Map.of("type","integer","minimum",-3660,"maximum",3660)
                 :Map.of("type","string","format","date"));
@@ -44,7 +44,7 @@ public record SystemCalendarMcp(McpControlPlaneClient client,ObjectMapper json) 
         }).toList();
     }
     public JsonNode call(String name,JsonNode args) {
-        var unknown=json.createObjectNode().put("status","UNKNOWN").put("dataAvailability","UNKNOWN").put("dataDate","UNKNOWN");
+        var unknown=json.createObjectNode().put("status","UNKNOWN");
         if(!METHODS.containsKey(name) || !args.isObject()) return unknown.put("error","INVALID_QUERY");
         var request=json.createObjectNode().put("tool",name);
         try {
@@ -69,7 +69,7 @@ public record SystemCalendarMcp(McpControlPlaneClient client,ObjectMapper json) 
         try {
             var result=client.request("POST",PATH,request);
             if(result==null || !result.isObject() || !Set.of("OK","UNKNOWN").contains(result.path("status").asText())) return unknown;
-            for(String key:List.of("status","systemDate","systemTime","timeZone","market","date","isTradingDay","isWorkday","dates","resultDate"))
+            for(String key:List.of("status","systemDate","systemTime","timeZone","market","requestedMarket","date","isTradingDay","isWorkday","dates","resultDate"))
                 if(result.hasNonNull(key)) unknown.set(key,result.get(key));
         } catch(RuntimeException unavailable) {
             // Do not forward internal service errors or calendar configuration to the model.

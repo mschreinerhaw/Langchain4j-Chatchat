@@ -328,7 +328,8 @@ public class DynamicDateParamService {
                 boolean hasWorkday=columns!=null && columns.getColumnCount()>=3
                     && "is_workday".equalsIgnoreCase(columns.getColumnLabel(3));
                 while (resultSet.next()) {
-                    Boolean flag=null;
+                    // The two-column business calendar counts every maintained natural date as a workday.
+                    Boolean flag=hasWorkday ? null : Boolean.TRUE;
                     if(hasWorkday) {
                         String value=resultSet.getString(3);
                         if("1".equals(value)||"true".equalsIgnoreCase(value)) flag=true;

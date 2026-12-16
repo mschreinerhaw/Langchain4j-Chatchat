@@ -13,6 +13,7 @@ public class TradingCalendarService {
         if (market == null || !market.matches("[A-Z][A-Z0-9_-]{0,31}")) throw new IllegalArgumentException("Invalid market code");
         return market;
     }
+    public boolean maintained(String code) { return repository.existsByMarket(market(code)); }
     @Transactional public List<TradingDay> save(List<DayRequest> days) {
         if (days == null || days.isEmpty() || days.size() > 10000) throw new IllegalArgumentException("Supply 1-10000 calendar days");
         Set<String> ids = new HashSet<>();

@@ -12,16 +12,20 @@
 
 日期使用 YYYY-MM-DD。偏移绝对值最多 3660，区间和偏移搜索跨度最多十年。查询所需的日期或标记缺失、数据源异常时返回 UNKNOWN。综合查询允许部分已知，例如交易日为 true 而工作日为 UNKNOWN。禁止从星期推断，也不自动调整模板业务日期。
 
-日历始终返回 dataDate 和 dataAvailability 为 UNKNOWN。确认数据就绪须另行使用 Java 授权的检查模板、实际更新记录或完成标记。
+日历不返回 dataDate 或 dataAvailability，也不判断当天收盘数据是否就绪。确认数据就绪须另行使用 Java 授权的检查模板、实际更新记录或完成标记。
 
 ## 上线
 
 1. 存量 MCP 库先执行 database/migration 下对应数据库的 V20261216_01__mcp_calendar_workday.sql，给原市场日历增加可空 workday 字段。新库已包含此列。
 2. 更新 MCP、API 和 OpenCode Worker。业务时区按 chatchat.calendar.business-zone、spring.jackson.time-zone、TZ、Asia/Shanghai 的顺序取值。
-3. 未传市场且未配置 chatchat.calendar.default-market 时沿用现有 JDBC 日历。前两列为自然日和映射交易日（yyyyMMdd），可将权威工作日标记作为第三列并命名为 is_workday，1 为上班，0 为休息，空值为未知。原两列查询继续有效。
-4. 指定或配置市场后使用原 mcp_market_trading_day 的逐日记录。按实际安排维护 workday，包括法定节假日和调休。缺失市场不会回退到其他市场。
+3. 未传市场且未配置 chatchat.calendar.default-market 时沿用现有 JDBC 日历。默认 t_xtjyr 两列查询中，ZRR 为自然日，JYR 为映射交易日（yyyyMMdd）。ZRR 与 JYR 相等时为交易日。每条有效且唯一的 ZRR 都是系统工作日，包括周末和节假日。工作日偏移和区间按这些记录计算，不代表法定上班安排。显式配置第三列 is_workday 时才使用该列的工作日口径，1 为上班，0 为休息，空值为未知。
+4. 默认 JDBC 日历标识为上海证券交易所 SSE。未维护的市场回退到上海，返回 requestedMarket 和实际 market。已维护的独立市场使用原 mcp_market_trading_day 的逐日记录。已维护市场的日期断档或查询异常返回 UNKNOWN，不跨市场拼接。
 
-## 2026-12-16 联调
+## 2026-12-16 自然日口径复验
+
+221 上 Qwen3.8-27B 任务 temporal-native-29d0fb9183f06fe6ebf32914acf2a1d9da88c570e441806f39c52b40cfa35f55 完成五项日历调用。未维护市场 ZZ_UNLISTED 回退到 SSE。12 月 11 至 14 日共 4 个系统工作日，交易日仅 11 日和 14 日。14 日偏移 -1 个系统工作日得到 13 日。上下文未返回数据就绪或数据日期字段。直接查询未覆盖的 1900 年日期返回 UNKNOWN。
+
+## 2026-12-16 初版联调（自然日口径调整前）
 
 221 环境 Qwen3.8-27B 真实任务，可在监控中按以下任务 ID 查询。
 

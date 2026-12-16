@@ -130,7 +130,7 @@ class DynamicDateParamServiceTest {
         var tue=sat.plusDays(3);
         assertThat(service.lookup(new SystemCalendarQuery.Request("get_calendar_context",null,null,null,null,null)))
             .containsEntry("systemDate","2026-07-11").containsEntry("isTradingDay",false)
-            .containsEntry("isWorkday",true).containsEntry("dataAvailability","UNKNOWN");
+            .containsEntry("isWorkday",true).doesNotContainKeys("dataDate","dataAvailability");
         assertThat(service.lookup(new SystemCalendarQuery.Request("get_previous_trading_day",null,sat,null,null,null)))
             .containsEntry("resultDate","2026-07-10");
         assertThat(service.lookup(new SystemCalendarQuery.Request("get_next_trading_day",null,sat,null,null,null)))
@@ -147,6 +147,37 @@ class DynamicDateParamServiceTest {
             .containsEntry("status","UNKNOWN").doesNotContainKey("resultDate");
         assertThat(service.lookup(new SystemCalendarQuery.Request("get_trading_days",null,null,sat,tue.plusDays(2),null)))
             .containsEntry("status","UNKNOWN").doesNotContainKey("dates");
+    }
+
+    @Test void naturalDatesIncludeWeekendsAndOnlyAbsentMarketsUseShanghai() {
+        var settings=mock(TradingCalendarConfigService.class);
+        var config=new TradingCalendarConfig();
+        config.setEnabled(true);
+        config.setSqlTemplate("select * from (values (20260710,20260710),(20260711,20260710),"
+            +"(20260712,20260710),(20260713,20260713),(20260715,20260715)) t(zrr,jyr) order by zrr");
+        when(settings.current()).thenReturn(config);
+        when(settings.datasource(config)).thenReturn(datasource("jdbc:h2:mem:zrr;DB_CLOSE_DELAY=-1"));
+        var clock=Clock.fixed(Instant.parse("2026-07-10T17:00:00Z"),ZoneId.of("Asia/Shanghai"));
+        var dates=new DynamicDateParamService(new DynamicJdbcDriverLoader(new DatabaseToolProperties()),settings,clock);
+        var markets=mock(com.chatchat.mcpserver.datacapability.calendar.TradingCalendarService.class);
+        when(markets.maintained("HKEX")).thenReturn(true);
+        var service=new SystemCalendarQuery(markets,dates,"",clock);
+        var fri=LocalDate.of(2026,7,10);
+        var mon=fri.plusDays(3);
+        assertThat(service.lookup(new SystemCalendarQuery.Request("get_calendar_context","UNLISTED",null,null,null,null)))
+            .containsEntry("market","SSE").containsEntry("requestedMarket","UNLISTED")
+            .containsEntry("isWorkday",true).containsEntry("isTradingDay",false).containsEntry("status","OK")
+            .doesNotContainKeys("dataAvailability","dataDate");
+        assertThat(service.lookup(new SystemCalendarQuery.Request("get_workdays",null,null,fri,mon,null)))
+            .containsEntry("dates",java.util.List.of("2026-07-10","2026-07-11","2026-07-12","2026-07-13"));
+        for(int offset: new int[]{-1,0,1})
+            assertThat(service.lookup(new SystemCalendarQuery.Request("offset_workday","SSE",fri.plusDays(1),null,null,offset)))
+                .containsEntry("resultDate",fri.plusDays(1+offset).toString());
+        assertThat(service.lookup(new SystemCalendarQuery.Request("offset_workday",null,mon,null,null,2)))
+            .containsEntry("status","UNKNOWN").doesNotContainKey("resultDate");
+        when(markets.day("HKEX",fri)).thenThrow(new IllegalArgumentException());
+        assertThat(service.lookup(new SystemCalendarQuery.Request("is_trading_day","HKEX",fri,null,null,null)))
+            .containsEntry("status","UNKNOWN").containsEntry("market","HKEX").doesNotContainKey("requestedMarket");
     }
 
     private SqlDatasourceConfig datasource(String jdbcUrl) {

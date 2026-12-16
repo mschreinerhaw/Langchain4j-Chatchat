@@ -26,5 +26,7 @@ class SystemCalendarMcpTest {
         var reply=new SystemCalendarMcp(client,json).call("is_workday",json.createObjectNode().put("date","2026-12-16"));
         assertEquals("UNKNOWN",reply.path("status").asText());
         assertFalse(reply.toString().contains("secret"));
+        assertFalse(reply.has("dataDate"));
+        assertFalse(reply.has("dataAvailability"));
     }
 }

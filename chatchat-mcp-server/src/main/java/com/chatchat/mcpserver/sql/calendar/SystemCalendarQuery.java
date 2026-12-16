@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/dynamic-date-params/trading-calendar")
 public final class SystemCalendarQuery {
+    private static final String SHANGHAI = "SSE";
     private final TradingCalendarService markets;
     private final DynamicDateParamService central;
     private final Clock clock;
@@ -42,10 +43,8 @@ public final class SystemCalendarQuery {
         var result=new LinkedHashMap<String,Object>();
         String market=input.market()==null?defaultMarket:input.market();
         var now=ZonedDateTime.now(clock);
-        result.put("market",market.isEmpty()?"DEFAULT":market);
+        result.put("market",market.isEmpty()?SHANGHAI:market);
         result.put("timeZone",clock.getZone().getId());
-        result.put("dataDate","UNKNOWN");
-        result.put("dataAvailability","UNKNOWN");
         result.put("status","UNKNOWN");
         boolean context="get_calendar_context".equals(input.tool());
         if(context) {
@@ -56,7 +55,13 @@ public final class SystemCalendarQuery {
         }
         try {
             if(input.market()!=null) TradingCalendarService.market(market);
-            if(!market.isEmpty()) TradingCalendarService.market(market);
+            // Only an absent market may fall back. Missing dates in a known market stay unknown.
+            if(SHANGHAI.equals(market) && defaultMarket.isEmpty()) market="";
+            if(!market.isEmpty() && !markets.maintained(market)) {
+                if(!SHANGHAI.equals(market)) result.put("requestedMarket",market);
+                result.put("market",SHANGHAI);
+                market=SHANGHAI.equals(market) || defaultMarket.isEmpty() || !markets.maintained(SHANGHAI) ? "" : SHANGHAI;
+            }
             boolean work=switch(input.tool()) {
                 case "get_workdays","is_workday","offset_workday" -> true;
                 case "get_calendar_context","get_trading_days","is_trading_day","offset_trading_day",

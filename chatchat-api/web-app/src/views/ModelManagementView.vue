@@ -124,7 +124,7 @@
         <dl class="model-details">
           <div v-if="model.type === 'chat'">
             <dt>Agent Harness</dt>
-            <dd>{{ model.codingEngine === "OPENCODE" ? "Agent" : "Cline" }}</dd>
+            <dd>{{ model.codingEngine === "OPENCODE" ? "default" : "cline" }}</dd>
           </div>
           <div
             ><dt>服务端模型</dt
@@ -306,8 +306,8 @@
             <label v-if="form.type === 'chat'" class="feature-form-field">
               <span>Agent Harness</span>
               <select v-model="form.codingEngine" name="codingEngine" :disabled="saving" @change="applyOutputTokenDefault">
-                <option value="CLINE">Cline</option>
-                <option value="OPENCODE">Agent</option>
+                <option value="OPENCODE">default</option>
+                <option value="CLINE">cline</option>
               </select>
               <small class="model-field-hint">用于采用此模型配置的新 Coding Agent 任务。</small>
             </label>

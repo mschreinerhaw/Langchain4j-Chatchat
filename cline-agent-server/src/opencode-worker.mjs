@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startOpenCodeNative } from '../../coding-agent-node/src/opencode-native-process.js';
 import { OpenCodeSessionApi, OPENCODE_VERSION } from '../../coding-agent-node/src/opencode-session-api.js';
 import { openCodeSessionScope, restoreOpenCodeSessionScope } from './opencode-events.mjs';
-import { allowsOpenCodeRuntimeTool, templateWorkflowTools, workflowPath } from './task-contract.mjs';
+import { allowsOpenCodeRuntimeTool, templateWorkflowTools, workflowPath, calendarTools, calendarPath } from './task-contract.mjs';
 import { openCodeQuestions } from './opencode-questions.mjs';
 import { openCodeLocalCredential } from './opencode-local-auth.mjs';
 import { restoredAliases } from './opencode-workspace/index.mjs';
@@ -207,7 +207,8 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     config.toolPermissions.includes('read_files') && config.toolPermissions.includes('python_execute');
   const nativeReadTools = [['read_files','read'], ['search_codebase','glob'], ['search_codebase','grep'], ['skills','skill']]
     .filter(([capability]) => config.toolPermissions.includes(capability)).map(([,action]) => allow(action));
-  const permissions = [deny('*'),
+  const calendar = calendarTools.map(t=>allow('system_calendar_'+t));
+  const permissions = [deny('*'), ...calendar,
     ...resources.map(tool => allow('runtime_resources_' + tool)),
     ...(workflows ? templateWorkflowTools.map(t=>allow('template_workflow_'+t)) : []),
     ...nativeReadTools,
@@ -226,12 +227,12 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
   // Delegates reason over the supplied question. They never inherit workspace or data tools.
   for (const child of delegates) profiles['business-' + child.id] = {
     mode:'subagent', description:child.description.slice(0,360), prompt:child.prompt.slice(0,8000),
-    permissions:[deny('*')],
+    permissions:[deny('*'), ...calendar],
   };
   if (canExplore) profiles[exploreAgent] = {
     mode: 'subagent',
     description: 'Review the authorized task workspace and summarize relevant evidence.',
-    permissions: [deny('*'), ...nativeReadTools],
+    permissions: [deny('*'), ...calendar, ...nativeReadTools],
   };
   return { permissions, profiles, resources, codeMode, browser, workflows };
 }
@@ -272,6 +273,10 @@ export async function openCodeWorker(config, session) {
     // Keep the profile used by persisted sessions available on continuation.
     agents: profiles,
     mcp: { servers: {
+      system_calendar: {
+        type: 'remote', url: 'http://127.0.0.1:18329'+calendarPath, protocol: 'legacy', codemode: false, pool: false,
+        headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
+      },
       ...(browser ? {runtime_browser:{
         type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url))],
         cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},

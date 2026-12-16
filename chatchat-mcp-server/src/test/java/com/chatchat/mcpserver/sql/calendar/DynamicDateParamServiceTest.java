@@ -112,6 +112,43 @@ class DynamicDateParamServiceTest {
             .hasMessageContaining("不包含日期");
     }
 
+    @Test
+    void explicitMakeupDaysAndHolidayFlagsAreIndependentOfTrading() {
+        var ds=datasource("jdbc:h2:mem:calendar_flags;DB_CLOSE_DELAY=-1");
+        var config=new TradingCalendarConfig();
+        config.setEnabled(true);
+        config.setSqlTemplate("select * from (values (20260710,20260710,1),(20260711,20260710,1),"
+            +"(20260712,20260710,0),(20260713,20260710,0),(20260714,20260714,1),"
+            +"(20260716,20260716,null)) t(zrr,jyr,is_workday) order by zrr");
+        var settings=mock(TradingCalendarConfigService.class);
+        when(settings.current()).thenReturn(config);
+        when(settings.datasource(config)).thenReturn(ds);
+        var clock=Clock.fixed(Instant.parse("2026-07-10T17:00:00Z"),ZoneId.of("Asia/Shanghai"));
+        var dates=new DynamicDateParamService(new DynamicJdbcDriverLoader(new DatabaseToolProperties()),settings,clock);
+        var service=new SystemCalendarQuery(null,dates,"",clock);
+        var sat=LocalDate.of(2026,7,11);
+        var tue=sat.plusDays(3);
+        assertThat(service.lookup(new SystemCalendarQuery.Request("get_calendar_context",null,null,null,null,null)))
+            .containsEntry("systemDate","2026-07-11").containsEntry("isTradingDay",false)
+            .containsEntry("isWorkday",true).containsEntry("dataAvailability","UNKNOWN");
+        assertThat(service.lookup(new SystemCalendarQuery.Request("get_previous_trading_day",null,sat,null,null,null)))
+            .containsEntry("resultDate","2026-07-10");
+        assertThat(service.lookup(new SystemCalendarQuery.Request("get_next_trading_day",null,sat,null,null,null)))
+            .containsEntry("resultDate","2026-07-14");
+        assertThat(service.lookup(new SystemCalendarQuery.Request("offset_workday",null,tue,null,null,-1)))
+            .containsEntry("resultDate","2026-07-11");
+        assertThat(service.lookup(new SystemCalendarQuery.Request("get_workdays",null,null,sat,tue,null)))
+            .containsEntry("dates",java.util.List.of("2026-07-11","2026-07-14"));
+        assertThat(service.lookup(new SystemCalendarQuery.Request("get_trading_days",null,null,sat,tue,null)))
+            .containsEntry("dates",java.util.List.of("2026-07-14"));
+        assertThat(service.lookup(new SystemCalendarQuery.Request("is_workday",null,tue.plusDays(2),null,null,null)))
+            .containsEntry("status","UNKNOWN");
+        assertThat(service.lookup(new SystemCalendarQuery.Request("offset_trading_day",null,tue,null,null,1)))
+            .containsEntry("status","UNKNOWN").doesNotContainKey("resultDate");
+        assertThat(service.lookup(new SystemCalendarQuery.Request("get_trading_days",null,null,sat,tue.plusDays(2),null)))
+            .containsEntry("status","UNKNOWN").doesNotContainKey("dates");
+    }
+
     private SqlDatasourceConfig datasource(String jdbcUrl) {
         SqlDatasourceConfig datasource = new SqlDatasourceConfig();
         datasource.setId("ds-trade");

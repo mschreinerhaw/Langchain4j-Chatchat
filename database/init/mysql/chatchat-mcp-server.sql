@@ -906,6 +906,7 @@ create table mcp_data_capability_import (
     ) engine=InnoDB;
 
 create table mcp_market_trading_day (
+        workday bit,
         date date not null,
         trading bit not null,
         market varchar(32) not null,

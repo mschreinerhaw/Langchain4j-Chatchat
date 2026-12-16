@@ -1,0 +1,1 @@
+ALTER TABLE IF EXISTS mcp_market_trading_day ADD COLUMN IF NOT EXISTS workday BOOLEAN;

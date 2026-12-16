@@ -12,7 +12,7 @@ import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash,randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
-import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,validatesOpenCodeArtifact,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest,openCodeResourceTools,workflowPath,templateWorkflowTools} from './task-contract.mjs';
+import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,validatesOpenCodeArtifact,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest,openCodeResourceTools,workflowPath,templateWorkflowTools,calendarPath,calendarTools} from './task-contract.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
 import {Journal} from './journal.mjs';
@@ -322,11 +322,13 @@ async function broker(r,path){
  const server=http.createServer(async(req,res)=>{
   let observation,requestBody,upstreamSignal,ownsValidation;
   const workflow=req.url===workflowPath;
+  const calendar=req.url===calendarPath;
+  const mcpRequest=req.url==='/mcp'||workflow||calendar;
   const planning=isInterpretationPlanning(r.contract);
   const planSubmission=(planning||r.contract.nodeArtifactContract)&&!r.execution&&req.method==='POST'&&req.url==='/native/submit';
   const phaseMcp=planning&&r.contract.executionPhaseSupported===true&&req.url==='/mcp';
   const mcpPrefix=(cfg.mcpServerName??'tenant_data')+'__';
-  if(planning&&!planSubmission&&!phaseMcp&&!['/model/v1/chat/completions','/model/v1/responses'].includes(req.url))
+  if(planning&&!planSubmission&&!phaseMcp&&!calendar&&!['/model/v1/chat/completions','/model/v1/responses'].includes(req.url))
    return send(res,403,{error:{code:'PLANNING_TOOL_DENIED',message:'Planning only permits model and local file tools'}});
 
   const modelFailure=e=>upstreamSignal?.aborted
@@ -500,14 +502,18 @@ async function broker(r,path){
     }finally{calls.get(r.workerId).delete(controller);}
    }
    if(await proxyFrontend(req,res,cfg.frontendHub,r,{save}))return;
-   if(req.url==='/mcp'||workflow){
-    if(workflow&&r.contract.engineType!=='OPENCODE')throw error('Workflow not granted',403);
+   if(mcpRequest){
+    if((workflow||calendar)&&r.contract.engineType!=='OPENCODE')throw error('Workflow not granted',403);
     if(!tenant.mcp||(r.contract.engineType==='OPENCODE'&&tenant.mcp.authMode!=='native-runtime'))
      throw error('MCP not granted',403);
     if(req.method!=='POST')return send(res,405,{code:'STATELESS_MCP_POST_ONLY'});
     requestBody=await body(req);
-    if(requestBody.method==='tools/call'){
+    if(calendar){
+     if(requestBody.method==='tools/call'&&!calendarTools.includes(requestBody.params?.name))throw error('Calendar tool not available',403);
+     if(!['initialize','notifications/initialized','ping','tools/list','tools/call'].includes(requestBody.method))throw error('Calendar method not available',403);
+    }else if(requestBody.method==='tools/call'){
      const name=requestBody.params?.name;
+     if(r.contract.engineType==='OPENCODE'&&calendarTools.includes(name))throw error('MCP channel mismatch',403);
      if(r.contract.engineType==='OPENCODE'&&workflow!==templateWorkflowTools.includes(name))throw error('MCP channel mismatch',403);
      const studioTool=r.contract.studioBudget&&tenant.mcp.authMode==='native-runtime'&&['workspace_metadata','workspace_validate'].includes(name);
      const templateTool=publishedTemplatePermission(r.contract,tenant,name);
@@ -543,6 +549,7 @@ async function broker(r,path){
     const token=tenant.mcp.authMode==='native-runtime'?runtimeGrant(r):
      tenant.mcp.authMode==='task-grant'?signContract(r.contract,issuerKey(cfg,r.contract.tenantId)):tenant.mcp.token;
     url=tenant.mcp.url;headers={'Authorization':'Bearer '+token,'Accept':'application/json, text/event-stream','content-type':'application/json'};
+    if(calendar)headers['X-Runtime-Mcp']='chatchat-system-calendar-mcp';
     if(workflow)headers['X-Runtime-Mcp']='chatchat-template-workflow-mcp';
     if(req.headers['mcp-protocol-version'])headers['mcp-protocol-version']=req.headers['mcp-protocol-version'];
    }else if(['/model/v1/chat/completions','/model/v1/responses'].includes(req.url)&&req.method==='POST'){
@@ -658,11 +665,11 @@ async function broker(r,path){
     }
     observation?.headers(managed?upstream.headers.get('x-request-id'):undefined,
      managed?upstream.headers.get('x-gateway-error-code'):undefined);
-    if((req.url==='/mcp'||workflow)&&tenant.mcp.authMode==='native-runtime'){
+    if(mcpRequest&&tenant.mcp.authMode==='native-runtime'){
      const chunks=[];let size=0;for await(const chunk of upstream.body??[]){size+=chunk.length;if(size>2*1024*1024){controller.abort();throw Error('Runtime MCP response byte budget exceeded');}chunks.push(chunk);}const bytes=Buffer.concat(chunks);if(!bytes.length){res.writeHead(upstream.status);return res.end();}if(!live(r))throw error('Task lease inactive',403);
      const value=runtimeMcpReply(bytes,upstream.status);
      if(requestBody.method==='tools/list'&&r.contract.engineType==='OPENCODE'&&Array.isArray(value.result?.tools))
-      value.result.tools=value.result.tools.filter(tool=>r.contract.runtimeTools?.includes(tool?.name)&&workflow===templateWorkflowTools.includes(tool?.name));
+      value.result.tools=value.result.tools.filter(tool=>calendar?calendarTools.includes(tool?.name):r.contract.runtimeTools?.includes(tool?.name)&&workflow===templateWorkflowTools.includes(tool?.name));
      if(requestBody.method==='tools/call'&&(requestBody.params.name==='web_download'||workflow&&requestBody.params.name==='get_dataset')&&upstream.ok&&value.result&&!value.result.isError){
       const result=JSON.parse(value.result.content[0].text);value.result.content[0].text=JSON.stringify(await stageNativeDownload(join(cfg.workerRoot,r.workerId,'workspace'),result,{uid:workerRuntime(cfg).uid,workflow}));event(r,workflow?'template.workflow.delivered':'internet.download.completed',JSON.parse(value.result.content[0].text));
      }
@@ -695,7 +702,7 @@ async function broker(r,path){
    }finally{res.off('close',close);calls.get(r.workerId).delete(controller);}
   }catch(e){
    observation?.finish({errorType:e.name??'UpstreamError',errorCode:modelFailure(e)});
-   if(!res.headersSent&&(req.url==='/mcp'||workflow)&&requestBody?.method==='tools/call'){
+   if(!res.headersSent&&mcpRequest&&requestBody?.method==='tools/call'){
     const code=[401,403,409].includes(e.status)?'RUNTIME_AUTHORIZATION_REJECTED':/integrity|hash/i.test(e.message)?'DOWNLOAD_INTEGRITY_MISMATCH':/symlink|path changed/i.test(e.message)?'DOWNLOAD_PATH_REJECTED':/byte budget/i.test(e.message)?'DOWNLOAD_RESOURCE_LIMIT':'RUNTIME_TOOL_UNAVAILABLE';
     event(r,'runtime.tool.failed',{tool:requestBody.params?.name,requestId:requestBody.id,code});
     send(res,e.status??200,{jsonrpc:'2.0',id:requestBody.id,result:{isError:true,content:[{type:'text',text:JSON.stringify({status:'ERROR',errorCode:code,guidance:'No verified file was delivered by this call. Inspect authorization or resource limits and choose a currently authorized alternative.'})}]}});

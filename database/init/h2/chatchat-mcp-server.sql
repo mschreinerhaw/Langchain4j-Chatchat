@@ -837,6 +837,7 @@ create table mcp_data_capability_import (
     );
 
 create table mcp_market_trading_day (
+        workday boolean,
         date date not null,
         trading boolean not null,
         market varchar(32) not null,

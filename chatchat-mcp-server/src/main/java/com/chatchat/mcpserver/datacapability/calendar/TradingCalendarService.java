@@ -26,6 +26,12 @@ public class TradingCalendarService {
             if (!ids.add(day.getId())) throw new IllegalArgumentException("Duplicate market/date in batch: " + day.getId());
             return day;
         }).toList();
+        // Older calendar importers do not send a workday flag. Preserve previously maintained flags.
+        var flags=new HashMap<String,Boolean>();
+        for(var request:days) flags.put(request.market()+":"+request.date(),request.workday());
+        var missing=entities.stream().map(TradingDay::getId).filter(id->flags.get(id)==null).toList();
+        if(!missing.isEmpty()) repository.findAllById(missing).forEach(old->flags.put(old.getId(),old.getWorkday()));
+        entities.forEach(day->day.setWorkday(flags.get(day.getId())));
         return repository.saveAll(entities);
     }
     public List<TradingDay> range(String market, LocalDate start, LocalDate end) {
@@ -48,5 +54,9 @@ public class TradingCalendarService {
         if (range(market, start, end).size() != expected) throw new IllegalArgumentException("Calendar coverage contains gaps");
         return found;
     }
-    public record DayRequest(String market, LocalDate date, Boolean trading, String holiday) {}
+    public record DayRequest(String market, LocalDate date, Boolean trading, String holiday, Boolean workday) {
+        public DayRequest(String market, LocalDate date, Boolean trading, String holiday) {
+            this(market,date,trading,holiday,null);
+        }
+    }
 }

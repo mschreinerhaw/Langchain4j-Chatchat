@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenCodeSessionApi } from '../../coding-agent-node/src/opencode-session-api.js';
-import { permitsNativeBrokerRequest } from '../src/task-contract.mjs';
+import { permitsNativeBrokerRequest, calendarTools } from '../src/task-contract.mjs';
 import { redactDiagnosticText } from '../src/model-receipt.mjs';
 import { nativeImageAttachments, openCodeWorkerPermissions, readOpenCodeTurnText, runOpenCodeTurn } from '../src/opencode-worker.mjs';
 
@@ -230,13 +230,13 @@ test('browser discovery is limited to editable, confined native tasks',()=>{
   assert.equal(openCodeWorkerPermissions(config,'runtime-planning').browser,false);
 });
 
-test('an authorized native child inherits only the parent read capabilities', () => {
+test('an authorized native child has public calendar and parent read capabilities only', () => {
   const config = {toolPermissions: ['read_files', 'editor', 'python_execute', 'search_codebase', 'skills']};
   const {profiles,permissions} = openCodeWorkerPermissions(config, 'runtime-analysis');
   assert.deepEqual(permissions.filter(rule => rule.action === 'subagent'),
     [{action:'subagent',resource:'runtime-explore',effect:'allow'}]);
   assert.deepEqual(profiles['runtime-explore'].permissions.map(({action,effect}) => [action,effect]),
-    [['*','deny'], ['read','allow'], ['glob','allow'], ['grep','allow'], ['skill','allow']]);
+    [['*','deny'], ...calendarTools.map(t=>['system_calendar_'+t,'allow']), ['read','allow'], ['glob','allow'], ['grep','allow'], ['skill','allow']]);
   for (const [profile,options] of [
     ['runtime-planning',config], ['runtime-coding',{...config,openCodeStudio:true}],
     ['runtime-analysis',{toolPermissions:[]}],

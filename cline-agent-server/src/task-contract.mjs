@@ -8,6 +8,9 @@ export const hasTaskDeadline=contract=>contract.userManagedDeadline!==true;
 export const contractHash=c=>createHash('sha256').update(JSON.stringify(c)).digest('hex');
 export function signContract(contract,key){const body=Buffer.from(JSON.stringify(contract)).toString('base64url');return body+'.'+createHmac('sha256',key).update(body).digest('base64url');}
 export const runtimeModelProfile=m=>'runtime-'+createHash('sha256').update(m.logicalName+'\0'+m.providerModel).digest('hex');
+export const calendarPath = '/system-calendar/mcp';
+export const calendarTools = Object.freeze(['get_calendar_context','is_trading_day','get_previous_trading_day',
+ 'get_next_trading_day','get_trading_days','offset_trading_day','is_workday','offset_workday','get_workdays']);
 export const templateWorkflowTools = Object.freeze(['search_assets','list_templates','describe_template','execute_template','get_execution_status','get_dataset']);
 export const workflowPath = '/template-workflow/mcp';
 export const openCodeResourceTools = [...templateWorkflowTools,'python_programs', 'business_agents', 'web_search', 'web_fetch', 'document_search', 'market_search',
@@ -18,6 +21,7 @@ export const allowsOpenCodeRuntimeTool = (contract,tool) => contract.openCodeStu
 export function permitsNativeBrokerRequest(contract, method, path) {
  return contract.engineType!=='OPENCODE'||method==='POST'
   &&(['/model/v1/chat/completions','/model/v1/responses'].includes(path)
+    || path === calendarPath
     || path === workflowPath && !contract.openCodeStudio && templateWorkflowTools.every(t => contract.runtimeTools?.includes(t))
     || path === '/mcp' && Array.isArray(contract.runtimeTools) && contract.runtimeTools.some(tool => allowsOpenCodeRuntimeTool(contract,tool)));
 }

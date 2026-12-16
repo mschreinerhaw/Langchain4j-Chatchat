@@ -164,11 +164,22 @@ public class NativeRuntimeMcpController {
 
     @org.springframework.beans.factory.annotation.Autowired private TemplateWorkflowMcp workflow;
 
+    @org.springframework.beans.factory.annotation.Autowired private SystemCalendarMcp calendar;
+
+    @PostMapping(value="/mcp",headers="X-Runtime-Mcp=chatchat-system-calendar-mcp")
+    public ResponseEntity<?> calendarMcp(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,@RequestBody JsonNode rpc) {
+        return nativeTools(auth,rpc,true);
+    }
+
     @PostMapping(value="/mcp",headers="X-Runtime-Mcp=chatchat-template-workflow-mcp")
     public ResponseEntity<?> templateMcp(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,@RequestBody JsonNode rpc) {
+        return nativeTools(auth,rpc,false);
+    }
+
+    private ResponseEntity<?> nativeTools(String auth,JsonNode rpc,boolean publicCalendar) {
         return authorized(auth,c->{
             if (CodingEngineType.fromContext(c.runtimeContext())!=CodingEngineType.OPENCODE ||
-                    !c.authorization().allowedTools().containsAll(TemplateWorkflowMcp.TOOLS))
+                    !publicCalendar && !c.authorization().allowedTools().containsAll(TemplateWorkflowMcp.TOOLS))
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN);
             if (!rpc.isObject() || rpc.toString().length()>16000 || !"2.0".equals(rpc.path("jsonrpc").asText()))
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -180,14 +191,16 @@ public class NativeRuntimeMcpController {
             Object result;
             switch(method) {
                 case "initialize" -> result=Map.of("protocolVersion","2025-03-26","capabilities",Map.of("tools",Map.of()),
-                        "serverInfo",Map.of("name",TemplateWorkflowMcp.SERVER,"version","1.0.0"));
+                        "serverInfo",Map.of("name",publicCalendar?SystemCalendarMcp.SERVER:TemplateWorkflowMcp.SERVER,"version","1.0.0"));
                 case "ping" -> result=Map.of();
-                case "tools/list" -> result=Map.of("tools",TemplateWorkflowMcp.specifications());
+                case "tools/list" -> result=Map.of("tools",publicCalendar?SystemCalendarMcp.specifications():TemplateWorkflowMcp.specifications());
                 case "tools/call" -> {
                     var params=rpc.path("params");
-                    var value=workflow.call(c,params.path("name").asText(),params.has("arguments")?params.get("arguments"):json.createObjectNode());
+                    String tool=params.path("name").asText();
+                    var args=params.has("arguments")?params.get("arguments"):json.createObjectNode();
+                    JsonNode value=publicCalendar?calendar.call(tool,args):json.valueToTree(workflow.call(c,tool,args));
                     result=Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),
-                            "isError",value.containsKey("error"));
+                            "isError",value.has("error"));
                 }
                 default -> {return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",id,"error",Map.of("code",-32601,"message","Method not found")));}
             }

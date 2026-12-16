@@ -12,5 +12,6 @@ public class TradingDay {
     @Column(nullable = false, length = 32) private String market;
     @Column(nullable = false) private LocalDate date;
     @Column(nullable = false) private boolean trading;
+    @Column(name = "workday") private Boolean workday;
     @Column(length = 500) private String holiday;
 }

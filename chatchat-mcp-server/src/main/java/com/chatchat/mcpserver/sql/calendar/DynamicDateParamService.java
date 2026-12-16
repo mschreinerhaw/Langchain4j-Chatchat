@@ -138,6 +138,30 @@ public class DynamicDateParamService {
         return new TradingDayDecision(date, basicDate == mappedTradingDay, mappedTradingDay);
     }
 
+    /** Single cached snapshot for a public query. No fallback to a natural date on missing coverage. */
+    public java.util.function.Function<LocalDate,CalendarFlags> maintainedCalendar() {
+        var config=tradingCalendarConfigService.current();
+        if(!config.isEnabled()) throw new IllegalStateException("Calendar disabled");
+        var source=new TradingCalendarSource(tradingCalendarConfigService.datasource(config),config.getSqlTemplate());
+        var calendar=tradingCalendar(source);
+        return date->{
+            int natural=Integer.parseInt(formatDate(date));
+            int i=Arrays.binarySearch(calendar.naturalDays(),natural);
+            if(i<0 || (i>0 && calendar.naturalDays()[i-1]==natural)
+                    || (i+1<calendar.naturalDays().length && calendar.naturalDays()[i+1]==natural)) return null;
+            int mapped=calendar.tradingDays()[i];
+            Boolean trading=null;
+            try {
+                if(mapped>=10000101 && mapped<=99991231) {
+                    LocalDate.parse(Integer.toString(mapped),DATE);
+                    trading=natural==mapped;
+                }
+            } catch(java.time.DateTimeException invalid) { /* malformed mapping is unknown */ }
+            return new CalendarFlags(trading,calendar.workdays()[i]);
+        };
+    }
+    public record CalendarFlags(Boolean trading,Boolean workday) {}
+
     private Object resolveValue(Object value, SqlDatasourceConfig datasource, LocalDate currentDate) {
         if (value instanceof String text) {
             return resolveText(text, datasource, currentDate);
@@ -296,10 +320,21 @@ public class DynamicDateParamService {
             );
             List<Integer> naturalDays = new ArrayList<>();
             List<Integer> tradingDays = new ArrayList<>();
+            List<Boolean> workdays = new ArrayList<>();
             try (Connection connection = dataSource.getConnection();
                  PreparedStatement statement = connection.prepareStatement(source.sql());
                  ResultSet resultSet = statement.executeQuery()) {
+                var columns=resultSet.getMetaData();
+                boolean hasWorkday=columns!=null && columns.getColumnCount()>=3
+                    && "is_workday".equalsIgnoreCase(columns.getColumnLabel(3));
                 while (resultSet.next()) {
+                    Boolean flag=null;
+                    if(hasWorkday) {
+                        String value=resultSet.getString(3);
+                        if("1".equals(value)||"true".equalsIgnoreCase(value)) flag=true;
+                        if("0".equals(value)||"false".equalsIgnoreCase(value)) flag=false;
+                    }
+                    workdays.add(flag);
                     naturalDays.add(resultSet.getInt(1));
                     tradingDays.add(resultSet.getInt(2));
                 }
@@ -308,7 +343,7 @@ public class DynamicDateParamService {
                 throw new IllegalStateException("trading calendar query returned no rows");
             }
             log.info("Loaded {} trading day rows for datasource {}", naturalDays.size(), datasource.getId());
-            return new TradingCalendar(toIntArray(naturalDays), toIntArray(tradingDays));
+            return new TradingCalendar(toIntArray(naturalDays), toIntArray(tradingDays),workdays.toArray(Boolean[]::new));
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to load trading days: " + ex.getMessage(), ex);
         }
@@ -339,7 +374,7 @@ public class DynamicDateParamService {
     private record TradingCalendarSource(SqlDatasourceConfig datasource, String sql) {
     }
 
-    private record TradingCalendar(int[] naturalDays, int[] tradingDays) {
+    private record TradingCalendar(int[] naturalDays, int[] tradingDays, Boolean[] workdays) {
         int find(int date, int offset) {
             int index = Arrays.binarySearch(naturalDays, date);
             if (index < 0 || index >= naturalDays.length) {

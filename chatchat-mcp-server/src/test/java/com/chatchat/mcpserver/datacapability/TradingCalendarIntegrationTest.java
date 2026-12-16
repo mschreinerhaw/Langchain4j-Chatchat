@@ -33,6 +33,16 @@ class TradingCalendarIntegrationTest {
     private TradingCalendarService.DayRequest day(String market, String date, boolean trading) {
         return new TradingCalendarService.DayRequest(market, LocalDate.parse(date), trading, trading ? null : "休市");
     }
+    @Test void legacyCalendarUpdatesKeepWorkdayAndIsolateMarkets() {
+        var date=LocalDate.of(2026,7,11);
+        calendar.save(List.of(new TradingCalendarService.DayRequest("AAA",date,false,null,true),
+            new TradingCalendarService.DayRequest("BBB",date,true,null,false)));
+        em.flush(); em.clear();
+        calendar.save(List.of(day("AAA","2026-07-11",false)));
+        em.flush(); em.clear();
+        assertThat(calendar.day("AAA",date).getWorkday()).isTrue();
+        assertThat(calendar.day("BBB",date).getWorkday()).isFalse();
+    }
     @Test void storesHolidaysAndQueriesStrictPreviousNextAndMarketIsolation() {
         calendar.save(List.of(day("SSE", "2026-10-09", true), day("SSE", "2026-10-10", false),
             day("SSE", "2026-10-11", false), day("SSE", "2026-10-12", true), day("HKEX", "2026-10-10", true)));

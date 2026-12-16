@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startOpenCodeNative } from '../../coding-agent-node/src/opencode-native-process.js';
 import { OpenCodeSessionApi, OPENCODE_VERSION } from '../../coding-agent-node/src/opencode-session-api.js';
 import { openCodeSessionScope, restoreOpenCodeSessionScope } from './opencode-events.mjs';
-import { allowsOpenCodeRuntimeTool } from './task-contract.mjs';
+import { allowsOpenCodeRuntimeTool, templateWorkflowTools, workflowPath } from './task-contract.mjs';
 import { openCodeQuestions } from './opencode-questions.mjs';
 import { openCodeLocalCredential } from './opencode-local-auth.mjs';
 import { restoredAliases } from './opencode-workspace/index.mjs';
@@ -195,7 +195,8 @@ async function businessAgents(config) {
 export function openCodeWorkerPermissions(config, agent, directory = []) {
   const allow = (action, resource = '*') => ({ action, resource, effect: 'allow' });
   const deny = (action, resource = '*') => ({ action, resource, effect: 'deny' });
-  const resources = (config.runtimeTools ?? []).filter(tool => allowsOpenCodeRuntimeTool(config,tool));
+  const resources = (config.runtimeTools ?? []).filter(tool => allowsOpenCodeRuntimeTool(config,tool) && !templateWorkflowTools.includes(tool));
+  const workflows = agent !== 'runtime-planning' && !config.openCodeStudio && templateWorkflowTools.every(t=>config.runtimeTools?.includes(t));
   const delegates = resources.includes('business_agents') && agent !== 'runtime-planning'
     ? directory.filter(a => typeof a?.id === 'string' && /^[a-z0-9_-]{1,100}$/.test(a.id)
       && typeof a.description === 'string' && typeof a.prompt === 'string').slice(0,12) : [];
@@ -208,6 +209,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     .filter(([capability]) => config.toolPermissions.includes(capability)).map(([,action]) => allow(action));
   const permissions = [deny('*'),
     ...resources.map(tool => allow('runtime_resources_' + tool)),
+    ...(workflows ? templateWorkflowTools.map(t=>allow('template_workflow_'+t)) : []),
     ...nativeReadTools,
     ...(config.openCodeOciShell===true&&agent!=='runtime-planning'?[allow('shell')]:[]),
     ...(config.openCodeQuestions === true ? [allow('question')] : []),
@@ -231,7 +233,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     description: 'Review the authorized task workspace and summarize relevant evidence.',
     permissions: [deny('*'), ...nativeReadTools],
   };
-  return { permissions, profiles, resources, codeMode, browser };
+  return { permissions, profiles, resources, codeMode, browser, workflows };
 }
 
 export async function openCodeWorker(config, session) {
@@ -252,7 +254,7 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode, browser } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const { permissions, profiles, resources, codeMode, browser, workflows } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   await writeFile(configFile, JSON.stringify({
     providers: { [modelProvider]: { name: 'Runtime model broker', env: ['RUNTIME_OPENCODE_LOCAL'],
       package: '@opencode/ai/providers/openai-compatible',
@@ -277,6 +279,10 @@ export async function openCodeWorker(config, session) {
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {
         type: 'local', command: [process.execPath, python], cwd: '/workspace', codemode: false,
         protocol: 'legacy', timeout: { execution: 130000 },
+      } } : {}),
+      ...(workflows ? { template_workflow: {
+        type: 'remote', url: 'http://127.0.0.1:18329'+workflowPath, protocol: 'legacy', codemode: false, pool: false,
+        headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
       } } : {}),
       ...(resources.length ? { runtime_resources: {
         type: 'remote', url: 'http://127.0.0.1:18329/mcp', protocol: 'legacy', codemode: codeMode, pool: false,

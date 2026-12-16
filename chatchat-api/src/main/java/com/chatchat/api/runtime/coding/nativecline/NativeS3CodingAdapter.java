@@ -1517,6 +1517,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 String detail=workerStopSummary(json.missingNode(),p.path("stopProof"));
                 summary=detail.isBlank()?"Worker stop confirmation: "+p.path("workerState").asText():detail;
             }
+            if(type.equals("template.workflow.delivered")){
+                summary="Workflow dataset delivered";
+                for(String field:List.of("datasetReference","reportCitation","executionId","templateId","rowCount","complete","evidenceRef"))
+                    if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
+            }
             if(type.equals("template.query.delivered")){
                 normalized="TOOL_COMPLETED";
                 summary="execute_published_template";

@@ -128,7 +128,8 @@ export function nativeReportSkillContext(index, mode) {
   ' report entry in the declared report directory. Use relevant existing report helpers to avoid rebuilding the renderer.'+
   nativeSkillDiscoveryContext([skill]);
 }
-export async function stageNativeDownload(workspace,value,{uid,parquet=false}={}){
+export async function stageNativeDownload(workspace,value,{uid,parquet=false,workflow=false}={}){
+ if(workflow&&(value.status!=='OK'||value.content_type!=='application/json'))throw Error('Invalid workflow dataset');
  if(value.status!=='OK')return value;
  if(typeof value.content!=='string'||value.content.length>1500000)throw Error('Download byte budget exceeded');
  const bytes=Buffer.from(value.content,'base64');if(bytes.length!==value.size||hash(bytes)!==value.sha256)throw Error('Downloaded file integrity mismatch');
@@ -141,7 +142,7 @@ export async function stageNativeDownload(workspace,value,{uid,parquet=false}={}
   // Operate on the verified inode, never a subsequently substituted symlink.
   if(Number.isInteger(uid))await file.chown(uid,uid);
  }finally{await file?.close();await directory.close();}
- const {content,encoding,...receipt}=value;return {...receipt,path:'/workspace/'+path,source:parquet?'AUTHORIZED_PUBLISHED_TEMPLATE':'AUTHORIZED_PUBLIC_DOWNLOAD'};
+ const {content,encoding,...receipt}=value;return {...receipt,path:'/workspace/'+path,source:workflow?'AUTHORIZED_TEMPLATE_WORKFLOW':parquet?'AUTHORIZED_PUBLISHED_TEMPLATE':'AUTHORIZED_PUBLIC_DOWNLOAD'};
 }
 
 // A completed HTTP exchange is not proof of a successful MCP tool receipt.

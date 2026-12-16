@@ -299,7 +299,7 @@ public final class NativeAnalysisBridge {
                     files.add(file.id());
                 }
             }
-            var authorizedReferences=sources.values().stream().map(Dataset::reference).toList();long bytes=0,rows=0;int index=0;
+            var authorizedReferences=new ArrayList<>(sources.values().stream().map(Dataset::reference).toList());long bytes=0,rows=0;int index=0;
             String snapshotTask=coding.taskIdentity(scope,request);
             var inventory = new ArrayList<Map<String, Object>>();
             var programInputs = new ArrayList<NativePublishedAnalysisPrograms.Source>();
@@ -688,6 +688,7 @@ public final class NativeAnalysisBridge {
                 catch (RuntimeException unavailable) { failure.addSuppressed(unavailable); }
                 throw failure;
             }
+            var supplemental=new LinkedHashMap<String,Map<String,Object>>();
             var result=coding.awaitWithBasicReport(scope,submitted.taskId(),() -> {
                 try {
                     return context.cancellationCheck().getAsBoolean();
@@ -698,6 +699,7 @@ public final class NativeAnalysisBridge {
                     return false;
                 }
             },event->{
+                if(openCode) collectWorkflowDelivery(event,supplemental);
                 var progress=new LinkedHashMap<>(event);
                 progress.put("nodeType","DATA_ANALYSIS");
                 observer.accept(progress);
@@ -705,6 +707,15 @@ public final class NativeAnalysisBridge {
             if ("CANCELLED".equals(result.get("status")) && Boolean.TRUE.equals(result.get("terminal"))) {
                 throw new java.util.concurrent.CancellationException("Native analysis cancelled");
             }
+            long supplementalRows=0;
+            for(var item:supplemental.values()) {
+                inventory.add(item);
+                authorizedReferences.add(item.get("datasetReference").toString());
+                bytes+=((Number)item.get("size")).longValue();
+                supplementalRows+=((Number)item.getOrDefault("rowCount",0)).longValue();
+            }
+            rows+=supplementalRows;
+            if(!supplemental.isEmpty()) result.put("workflowDatasets",List.copyOf(supplemental.values()));
             if (nativeText && "COMPLETED".equals(result.get("status"))
                     && !Boolean.TRUE.equals(result.get("archivedMarkdownReport"))
                     && result.get("answer") instanceof String answer && !answer.isBlank()) {
@@ -724,8 +735,13 @@ public final class NativeAnalysisBridge {
                         new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
                     if (bindReportEvidence) bindReportEvidence(display, inventory, bindDirectReport);
                     if (bindDirectReport) {
-                        display.put("analysisStatus", "PARTIAL".equals(result.get("status")) ? "PARTIAL" : !Boolean.TRUE.equals(context.metadata().get("javaTemplateDataAvailable"))
-                            ? "INPUT_REQUIRED" : Boolean.TRUE.equals(context.metadata().get("javaTemplateDataComplete")) ? "COMPLETE" : "PARTIAL");
+                        boolean initial=Boolean.TRUE.equals(context.metadata().get("javaTemplateDataAvailable"));
+                        boolean completeInitial=Boolean.TRUE.equals(context.metadata().get("javaTemplateDataComplete"));
+                        boolean completeSupplement=supplemental.values().stream().allMatch(item->
+                            Set.of("DELIVERED_SNAPSHOT","VERIFIED_EMPTY_SNAPSHOT").contains(item.get("inputStatus")));
+                        display.put("analysisStatus","PARTIAL".equals(result.get("status")) ? "PARTIAL"
+                            : !initial && supplemental.isEmpty() ? "INPUT_REQUIRED"
+                            : completeSupplement && (!initial || completeInitial) ? "COMPLETE" : "PARTIAL");
                     }
                     result.put("results", List.of(display));
                 }
@@ -738,7 +754,7 @@ public final class NativeAnalysisBridge {
                 .contains(item.get("inputStatus"))).count();
             result.put("sourceRows", complete == inventory.size()
                     && sources.values().stream().allMatch(source -> source.handle().recordCountExact())
-                ? sources.values().stream().mapToLong(Dataset::recordCount).sum() : "UNKNOWN");
+                ? supplementalRows+sources.values().stream().mapToLong(Dataset::recordCount).sum() : "UNKNOWN");
             result.put("datasetCompleteCount", complete);
             long partial = inventory.stream().filter(item -> "SOURCE_INCOMPLETE".equals(item.get("inputStatus"))).count();
             result.put("datasetPartialCount", partial);
@@ -749,6 +765,25 @@ public final class NativeAnalysisBridge {
             }
             return result;
         });
+    }
+
+    static void collectWorkflowDelivery(Map<String,?> event,Map<String,Map<String,Object>> collected) {
+        if (!(event.get("payload") instanceof Map<?,?> payload)
+                || !"template.workflow.delivered".equals(payload.get("nativeEventType"))
+                || !(payload.get("executionId") instanceof String id) || !id.matches("[0-9a-f]{64}")
+                || !(payload.get("sha256") instanceof String hash) || !hash.matches("[0-9a-f]{64}")
+                || !("workflow:"+id).equals(payload.get("datasetReference"))
+                || !("dataset://"+hash+"#snapshot").equals(payload.get("reportCitation"))
+                || !(payload.get("size") instanceof Number size) || size.longValue()<=0) return;
+        var item=new LinkedHashMap<String,Object>();
+        for(String key:List.of("datasetReference","reportCitation","sha256","size","executionId","templateId","evidenceRef"))
+            if(payload.get(key)!=null)item.put(key,payload.get(key));
+        if(payload.get("rowCount") instanceof Number count && count.longValue()>=0) {
+            item.put("rowCount",count);
+            item.put("inputStatus",Boolean.TRUE.equals(payload.get("complete"))
+                ? count.longValue()==0?"VERIFIED_EMPTY_SNAPSHOT":"DELIVERED_SNAPSHOT":"SOURCE_INCOMPLETE");
+        } else item.put("inputStatus","UNKNOWN");
+        collected.putIfAbsent(id,Map.copyOf(item));
     }
 
     static void applyNativeFinalAnswer(Map<String, Object> result, List<Map<String, Object>> inventory) {

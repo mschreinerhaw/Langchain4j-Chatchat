@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 public class NativeTaskCapabilities {
     @org.springframework.beans.factory.annotation.Autowired
     private NativeBusinessResources business;
+    @org.springframework.beans.factory.annotation.Autowired private TemplateWorkflowDirectory workflows;
     private final CodingInternetAccess internet;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy reasoningPolicy;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess documents;
@@ -60,6 +61,8 @@ public class NativeTaskCapabilities {
             return CodingRuntimeContext.validate(value);
         if (business != null && !agent.isBlank()) {
             var grant = business.snapshot(scope, agent);
+            if (workflows != null && settings.codingEngine(model)==com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE)
+                grant = workflows.snapshot(scope,agent,grant);
             if (!grant.isEmpty()) value.put("businessResources", grant);
         }
         if (market != null) {

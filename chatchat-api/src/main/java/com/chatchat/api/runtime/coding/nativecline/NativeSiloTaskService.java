@@ -25,7 +25,7 @@ import org.springframework.stereotype.Service;
 @ConditionalOnProperty(prefix="chatchat.coding",name="enabled",havingValue="true")
 public final class NativeSiloTaskService {
     public static boolean openCodeRuntimeTool(String tool) {
-        return NativeBusinessResources.TOOLS.contains(tool) || Set.of("web_search", "web_fetch", "document_search").contains(tool)
+        return TemplateWorkflowMcp.TOOLS.contains(tool) || NativeBusinessResources.TOOLS.contains(tool) || Set.of("web_search", "web_fetch", "document_search").contains(tool)
             || com.chatchat.api.runtime.coding.knowledge.CodingMarketAccess.TOOLS.contains(tool);
     }
     public static boolean textDelivery(CodingTaskContract contract) {
@@ -254,8 +254,11 @@ public final class NativeSiloTaskService {
             if (!openCode) tools.add("runtime__document_search");
         }
         if (openCode && !planning && !workspaceReview && nodeContract == null
-                && runtime.get("businessResources") instanceof Map<?,?> business)
+                && runtime.get("businessResources") instanceof Map<?,?> business) {
             tools.addAll(NativeBusinessResources.tools(business));
+            if (business.get("resources") instanceof Map<?,?> pins && pins.containsKey(TemplateWorkflowDirectory.PIN))
+                tools.addAll(TemplateWorkflowMcp.TOOLS);
+        }
         if(openCode && runtime.containsKey("marketSearch"))
             tools.addAll(com.chatchat.api.runtime.coding.knowledge.CodingMarketAccess.TOOLS.stream().sorted().toList());
         if(!workspaceReview&&runtime.containsKey("publishedTemplate")){

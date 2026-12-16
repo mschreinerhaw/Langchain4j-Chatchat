@@ -162,6 +162,39 @@ public class NativeRuntimeMcpController {
                 "Native execution outcome requires reconciliation")));
     }
 
+    @org.springframework.beans.factory.annotation.Autowired private TemplateWorkflowMcp workflow;
+
+    @PostMapping(value="/mcp",headers="X-Runtime-Mcp=chatchat-template-workflow-mcp")
+    public ResponseEntity<?> templateMcp(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,@RequestBody JsonNode rpc) {
+        return authorized(auth,c->{
+            if (CodingEngineType.fromContext(c.runtimeContext())!=CodingEngineType.OPENCODE ||
+                    !c.authorization().allowedTools().containsAll(TemplateWorkflowMcp.TOOLS))
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            if (!rpc.isObject() || rpc.toString().length()>16000 || !"2.0".equals(rpc.path("jsonrpc").asText()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            String method=rpc.path("method").asText();
+            if(method.equals("notifications/initialized")) return ResponseEntity.accepted().build();
+            JsonNode id=rpc.path("id");
+            if(!(id.isTextual()||id.isIntegralNumber())||id.asText().length()>128)
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            Object result;
+            switch(method) {
+                case "initialize" -> result=Map.of("protocolVersion","2025-03-26","capabilities",Map.of("tools",Map.of()),
+                        "serverInfo",Map.of("name",TemplateWorkflowMcp.SERVER,"version","1.0.0"));
+                case "ping" -> result=Map.of();
+                case "tools/list" -> result=Map.of("tools",TemplateWorkflowMcp.specifications());
+                case "tools/call" -> {
+                    var params=rpc.path("params");
+                    var value=workflow.call(c,params.path("name").asText(),params.has("arguments")?params.get("arguments"):json.createObjectNode());
+                    result=Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),
+                            "isError",value.containsKey("error"));
+                }
+                default -> {return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",id,"error",Map.of("code",-32601,"message","Method not found")));}
+            }
+            return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",id,"result",result));
+        });
+    }
+
     @PostMapping("/mcp") public ResponseEntity<?> mcp(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,@RequestBody JsonNode rpc){
         return authorized(auth,c->{
             if(!rpc.isObject()||rpc.toString().length()>(NativeSiloTaskService.studio(c)?250000:16000)||!rpc.path("jsonrpc").asText().equals("2.0"))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Bounded JSON-RPC 2.0 request required");

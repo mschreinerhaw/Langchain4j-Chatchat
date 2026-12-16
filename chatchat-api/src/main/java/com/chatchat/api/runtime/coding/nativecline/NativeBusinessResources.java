@@ -39,7 +39,7 @@ public record NativeBusinessResources(AgentReleaseService releases, SkillCatalog
             .anyMatch(k -> k.toString().startsWith(t + ":"))).toList();
     }
 
-    private Optional<PublishedRelease> published(KernelDataScope s, String id) {
+    Optional<PublishedRelease> published(KernelDataScope s, String id) {
         if (!catalog.isPublished(id) || !scopes.resolve(s.tenantId(),s.userId(),id,List.of(),List.of()).skillAllowed())
             return Optional.empty();
         return releases.publishedRelease(id).filter(r -> id.equals(r.skill().id()));

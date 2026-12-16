@@ -1,0 +1,186 @@
+package com.chatchat.api.runtime.coding.nativecline;
+
+import com.chatchat.agents.runtime.plan.template.*;
+import com.chatchat.agents.tool.ToolRegistry;
+import com.chatchat.api.service.AgentTemplateToolPolicy;
+import com.chatchat.chat.interaction.model.InteractionRequest;
+import com.chatchat.chat.interaction.service.McpToolCandidateRetriever;
+import com.chatchat.common.kernel.KernelDataScope;
+import com.chatchat.common.mcp.capability.McpDynamicCapabilityRoute;
+import com.chatchat.common.mcp.catalog.McpToolCatalogQueryPort;
+import com.chatchat.common.retrieval.ResourceAuthorizationPort;
+import com.chatchat.common.runtime.coding.CodingTaskContract;
+import com.chatchat.common.tool.*;
+import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Service;
+
+/** Join caller-visible assets with published, Agent-bound workflow contracts. No connection data leaves Java. */
+@Service
+@ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
+public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToolCandidateRetriever policy,
+        AgentTemplateToolPolicy direct, ToolRegistry registry, McpToolCatalogQueryPort catalog) {
+    static final String PIN = "template_workflow:catalog";
+    private static final TemplateWorkflowPluginRegistry PLUGINS = TemplateWorkflowPluginRegistry.load();
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TemplateWorkflowDirectory.class);
+
+    record Entry(String id,String assetId,String target,String discovery,String executor,long revision,
+                 String plugin,JsonNode row) {
+        String template() { return row.path("templateKey").asText().split(":",2)[1]; }
+        String label() { return row.path("assetName").asText(); }
+    }
+    record Directory(String release,Map<String,Entry> entries) {}
+
+    public Map<String,Object> snapshot(KernelDataScope scope,String agent,Map<String,Object> original) {
+        try {
+            var d = resolve(scope,agent);
+            if (d.entries.isEmpty()) return original;
+            var pins = new TreeMap<String,String>();
+            if (original.get("resources") instanceof Map<?,?> existing) {
+                if (existing.size()>=256 || !d.release.equals(original.get("releaseId"))) return original;
+                existing.forEach((k,v)->pins.put(k.toString(),v.toString()));
+            }
+            pins.put(PIN,business.evidence().hash(d.entries.keySet()));
+            return Map.of("agentId",agent,"releaseId",d.release,"resources",pins);
+        } catch (RuntimeException failure) {
+            if (Thread.currentThread().isInterrupted() || failure instanceof java.util.concurrent.CancellationException) throw failure;
+            LOG.warn("Template directory unavailable for {} ({})",agent,failure.getClass().getSimpleName());
+            return original;
+        }
+    }
+
+    Map<String,Entry> live(CodingTaskContract task) {
+        if (!(task.runtimeContext().get("businessResources") instanceof Map<?,?> grant)
+                || !(grant.get("resources") instanceof Map<?,?> pins) || !pins.containsKey(PIN)) throw new SecurityException();
+        var d = resolve(task.scope(),(String)grant.get("agentId"));
+        if (!d.release.equals(grant.get("releaseId")) || !business.evidence().hash(d.entries.keySet()).equals(pins.get(PIN)))
+            throw new SecurityException();
+        return d.entries;
+    }
+
+    private Directory resolve(KernelDataScope s,String agent) {
+        var release = business.published(s,agent).orElseThrow(SecurityException::new);
+        var result = new Directory(release.releaseId(),new TreeMap<>());
+        var skill = release.skill();
+        var bound = new HashSet<String>();
+        if (skill.boundMcpToolNames()!=null) bound.addAll(skill.boundMcpToolNames());
+        if (skill.toolConfigs()!=null) {
+            skill.toolConfigs().stream().filter(t->Boolean.TRUE.equals(t.enabled())).forEach(t->bound.add(t.toolName()));
+            skill.toolConfigs().stream().filter(t->Boolean.FALSE.equals(t.enabled())).forEach(t->bound.remove(t.toolName()));
+        }
+        if (bound.isEmpty()) return result;
+        var user = business.users().getUserView(s.userId());
+        if (!s.tenantId().equals(user.tenantId()) || !s.userId().equals(user.id()) || !"enabled".equalsIgnoreCase(user.status()))
+            throw new SecurityException();
+        var roles = Set.copyOf(user.roleIds());
+        var request = InteractionRequest.builder().tenantId(s.tenantId()).userId(s.userId()).skillId(agent)
+                .availableTools(List.copyOf(bound)).query("").build();
+        // Relevance ranking is not an ACL. Discover all granted bindings, even outside the top-K.
+        if(bound.stream().noneMatch(n->TemplateToolNames.remote(n)!=null ||
+                registry.hasTool(n) && TemplateWorkflowMetadata.fixedScope(registry.getToolMetadata(n)).isPresent())) return result;
+        var allowed = new HashSet<>(policy.retrieve(request,List.copyOf(bound),1).allowedNames());
+        allowed.retainAll(bound);
+        var disabled=new HashSet<String>();
+        if(skill.toolConfigs()!=null) skill.toolConfigs().stream().filter(t->Boolean.FALSE.equals(t.enabled()))
+                .forEach(t->disabled.add(t.toolName()));
+        // Published groups may carry a publisher-declared executor dependency.
+        var registered=catalog.registeredTools();
+        var parents=new HashSet<String>();
+        for(var tool:registered) if(allowed.contains(tool.localToolName())) {
+            var metadata=registry.getToolMetadata(tool.localToolName());
+            if(TemplateWorkflowMetadata.fixedScope(metadata).isPresent())
+                McpDynamicCapabilityRoute.fromToolMetadata(TemplateWorkflowMetadata.publisher(metadata))
+                    .ifPresent(r->parents.add(r.parentToolName()));
+        }
+        if(!parents.isEmpty()) {
+            var dependencies=registered.stream().map(McpToolCatalogQueryPort.RegisteredTool::localToolName)
+                .filter(n->!bound.contains(n) && !disabled.contains(n) && registry.hasTool(n))
+                .filter(n->parents.contains(TemplateWorkflowMetadata.publisher(registry.getToolMetadata(n)).get("templateDiscoveryTool")))
+                .distinct().toList();
+            if(!dependencies.isEmpty()) {
+                var authorized=policy.retrieve(request,dependencies,1).allowedNames();
+                dependencies.stream().filter(authorized::contains).forEach(allowed::add);
+            }
+        }
+        var tools = registered.stream().filter(t->allowed.contains(t.localToolName())
+                && registry.hasTool(t.localToolName())).toList();
+        var providers = tools.stream().filter(t->bound.contains(t.localToolName())
+                && TemplateWorkflowMetadata.fixedScope(registry.getToolMetadata(t.localToolName())).isPresent()).toList();
+        var names = new HashSet<String>();
+        tools.stream().filter(t->bound.contains(t.localToolName()) && TemplateToolNames.remote(t.localToolName())!=null)
+                .forEach(t->names.add(t.remoteToolName()));
+        if (providers.isEmpty() && names.isEmpty()) return result;
+        String suffix = "?tenantId="+encode(s.tenantId())+"&actorId="+encode(s.userId());
+        if (!names.isEmpty()) {
+            var authorized = direct.allowed(s.tenantId(),s.userId(),agent,names);
+            for (var row:business.client().request("GET","/api/v1/template-capabilities/publications"+suffix,null)) {
+                String name=row.path("toolName").asText();
+                if (!"RUNNING".equals(row.path("state").asText()) || !authorized.contains(name)) continue;
+                var local = TemplateToolNames.local(name);
+                if (allowed.contains(local) && registry.hasTool(local) && row.path("reviewed").asBoolean()
+                        && business.client().request("POST","/api/v1/template-capabilities/snapshot-access",
+                            business.json().valueToTree(Map.of("tenantId",s.tenantId(),"actorId",s.userId(),"agentId",agent,
+                                "releases",Map.of(name,row.path("id").asText())))).asBoolean(false))
+                    add(result,row,"",local,"published-capability",row.path("id").asText());
+            }
+        }
+        if (providers.isEmpty()) return result;
+        var bindings=business.client().request("GET","/api/v1/template-query-publications",null);
+        Map<String,List<JsonNode>> targets=new HashMap<>();
+        for(var row:business.client().request("GET","/api/v1/template-capabilities/templates"+suffix,null))
+            targets.computeIfAbsent(row.path("templateKey").asText(),k->new ArrayList<>()).add(row);
+        var keys=business.grants().allowedIdsForAgent(ResourceAuthorizationPort.TEMPLATE,s.tenantId(),s.userId(),roles,
+                Set.copyOf(targets.keySet()),agent);
+        for(var provider:providers) {
+            String name=provider.localToolName();
+            var meta=registry.getToolMetadata(name);
+            var route=McpDynamicCapabilityRoute.fromToolMetadata(TemplateWorkflowMetadata.publisher(meta)).orElse(null);
+            if(route==null) continue;
+            var discovery=new TemplateWorkflowTool(name,ToolWorkflowRole.TEMPLATE_DISCOVERY,
+                ToolWorkflowContract.declaredProtocolFamily(meta).orElse(null),TemplateWorkflowMetadata.assetType(meta),route.parentToolName());
+            var matches=new TreeMap<String,String>();
+            for(var candidate:tools) {
+                if(!provider.serviceId().equals(candidate.serviceId())) continue;
+                var executor=candidate.localToolName();
+                var m=registry.getToolMetadata(executor);
+                if(ToolWorkflowContract.resolveRole(executor,m)!=ToolWorkflowRole.TEMPLATE_EXECUTION
+                        || !bound.contains(executor) && !route.parentToolName().equals(TemplateWorkflowMetadata.publisher(m).get("templateDiscoveryTool"))) continue;
+                var descriptor=new TemplateWorkflowTool(executor,ToolWorkflowRole.TEMPLATE_EXECUTION,
+                    ToolWorkflowContract.declaredProtocolFamily(m).orElse(null),TemplateWorkflowMetadata.assetType(m));
+                PLUGINS.resolve(descriptor).filter(p->bound.contains(executor) ? p.accepts(discovery,descriptor)
+                        : p.acceptsDiscoveryRelation(discovery,descriptor,route.parentToolName()))
+                    .ifPresent(p->matches.put(executor,p.id()));
+            }
+            if(matches.size()!=1) continue;
+            for(var binding:bindings) {
+                if(!binding.path("enabled").asBoolean() || !s.tenantId().equals(binding.path("tenantId").asText())
+                        || !provider.serviceId().equals(binding.path("serviceId").asText())
+                        || !provider.remoteToolName().equals(binding.path("toolName").asText())
+                        || !route.parentToolName().equals(binding.path("parentToolName").asText())
+                        || !roles.contains(binding.path("roleId").asText())
+                        || !("ROLE".equals(binding.path("subjectType").asText()) ||
+                            ("USER".equals(binding.path("subjectType").asText()) && s.userId().equals(binding.path("userId").asText())))) continue;
+                for(var key:binding.path("templateKeys")) if(keys.contains(key.asText()))
+                    for(var row:targets.getOrDefault(key.asText(),List.of()))
+                        add(result,row,name,matches.firstKey(),matches.firstEntry().getValue(),
+                            binding.path("id").asText()+":"+binding.path("revision").asText());
+            }
+        }
+        LOG.debug("Authorized template directory agent={} groups={} entries={}",agent,providers.size(),result.entries.size());
+        return result;
+    }
+
+    private void add(Directory d,JsonNode row,String discovery,String executor,String plugin,String release) {
+        String key=row.path("key").asText(), resource=row.path("templateKey").asText();
+        int pos=key.lastIndexOf('@');
+        if(pos<=0 || pos==key.length()-1 || !resource.matches("[^:]+:.+") || row.path("revision").asText().isBlank()) return;
+        String target=key.substring(pos+1);
+        String asset=business.evidence().hash(List.of(resource.split(":",2)[0],target));
+        String id=business.evidence().hash(List.of(key,resource,row.path("revision").asText(),release,discovery,executor,plugin));
+        d.entries.put(id,new Entry(id,asset,target,discovery,executor,registry.getToolRevision(executor),plugin,row));
+    }
+    private static String encode(String text) { return URLEncoder.encode(text,StandardCharsets.UTF_8); }
+}

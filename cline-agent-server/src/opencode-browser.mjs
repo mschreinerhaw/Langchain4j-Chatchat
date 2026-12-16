@@ -6,13 +6,10 @@ import {resolve,posix} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {frames} from './oci-shell-wire.mjs';
-import {browserRepeatGuard} from './browser-repeat.mjs';
-
 const tool={name:'test',description:'Offline work/ or output/ HTML; page-relative assets. Fresh browser per call. CSS steps: fill input/select by value (not option click), reload, value checks persistence in same call. press Enter/Space/Escape/ArrowUp/ArrowDown, text contains, exact equals, route checks pathname+query+hash, bars checks SVG rect data-value and heights against JSON number array.',
  inputSchema:{type:'object',required:['path'],additionalProperties:false,properties:{
   path:{type:'string'},assets:{type:'array',items:{type:'string'},maxItems:16},
   viewport:{type:'string',enum:['desktop','tablet','phone']},
-  fresh:{type:'boolean',description:'Rerun an unchanged check after two identical failures.'},
   steps:{type:'array',maxItems:40,items:{type:'object',required:['action'],additionalProperties:false,
    properties:{action:{type:'string',enum:['click','fill','press','text','exact','chart','bars','route','reload','value']},selector:{type:'string'},value:{type:'string'}}}}
  }}};
@@ -90,10 +87,9 @@ async function bundle({path,assets=[],steps=[],viewport='desktop'}){
   projectSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')};
 }
 
-const guard=browserRepeatGuard();
 async function run(args){
  const project=await bundle(args);
- const receipt=await guard({...project,fresh:args.fresh===true},()=>execute(project));
+ const receipt=await execute(project);
  return receipt.status==='FAILED'?{...receipt,entry:project.path,entrySha256:project.entrySha256}:receipt;
 }
 

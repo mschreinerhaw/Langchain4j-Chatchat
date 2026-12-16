@@ -22,53 +22,11 @@ test('published thinking switch drops only assistant reasoning from the provider
  assert.equal(other.messages[1].reasoning_content,'private');
 });
 
-test('browser reuse requires the same project, screenshot, steps and successful observations',()=>{
- const call=(id,override={},args='{}')=>[
-  {role:'assistant',tool_calls:[{id,function:{name:'runtime_browser_test',arguments:args}}]},
-  {role:'tool',tool_call_id:id,content:JSON.stringify({status:'PASSED',screenshot:'work/preview-'+id+'.png',
-   projectSha256:'a'.repeat(64),sha256:'b'.repeat(64),results:[{actual:'ok'}],...override})}];
- const body={messages:[...call('1'),...call('2'),...call('3',{projectSha256:'c'.repeat(64)}),
-  ...call('4',{status:'FAILED'}),...call('5',{sha256:'d'.repeat(64)}),...call('6',{},'{"viewport":"phone"}'),
-  {role:'user',content:'next'},...call('7')]};
- applyRuntimeReasoning(body,{},false,'OPENCODE',{});
- const results=body.messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
- assert.deepEqual(results.map(r=>r.sameResultsAs),[undefined,'1',undefined,undefined,undefined,undefined,undefined]);
- assert.equal(results[1].screenshot,'work/preview-2.png');
-});
 import {signContract,verifyContract,runtimeModelProfile,hasTaskDeadline,USER_MANAGED_DEADLINE} from '../src/task-contract.mjs';
 import {taskGrant} from '../src/worker-executor-policy.mjs';
 const model={logicalName:'selected-new',providerModel:'actual-provider-id'};
 const contract=()=>({version:2,tenantId:'tenant',userId:'user',taskId:'task',sessionId:'session',workspaceRef:'project',modelProfile:runtimeModelProfile(model),runtimeModel:model,budgetPolicy:{status:'DEFERRED_STAGE_2_REVIEW'},toolPermissions:[],dataPermissions:[],networkPolicy:'broker-only',expiresAt:Date.now()+60000,runtimeProfile:'native-python-silo-v1',deliveryBinding:{tenantId:'tenant',taskId:'task',runId:'run',inputSnapshotVersion:'v1'}});
 const key='k'.repeat(64);
-test('OpenCode shortens only pinned descriptions and reuses reordered native reads',()=>{
- const description='Writes a file to the local filesystem, overwriting if one exists.\n\nMissing parent directories are created automatically.\n\nUse this tool to create new files or overwrite existing files. For partial changes, use the edit tool instead.';
- const parameters={type:'object',title:'WriteInput',properties:{title:{type:'string',title:'Title',minLength:3}},required:['title']};
- const tools=[description,description+' CUSTOM'].map(text=>({type:'function',function:{name:'write',description:text,parameters}}));
- const pair=(id,args)=>[{role:'assistant',tool_calls:[{id,function:{name:'read',arguments:args}}]},
-  {role:'tool',tool_call_id:id,content:'abc'.repeat(500)}];
- const body={tools,messages:[...pair('one','{"path":"a","offset":1}'),...pair('two','{ "offset": 1, "path":"a"}')]};
- applyRuntimeReasoning(body,{},false,'OPENCODE',{});
- assert.ok(body.tools[0].function.description.length<description.length);
- assert.equal(body.tools[1].function.description,description+' CUSTOM');
- assert.deepEqual(body.tools[0].function.parameters,{type:'object',required:['title'],properties:{title:{type:'string',minLength:3}}});
- assert.equal(parameters.title,'WriteInput');
- assert.equal(body.messages.at(-1).content,'[Same result as tool call one]');
-});
-test('OpenCode reduces only duplicate image labels and unavailable worktree discovery',()=>{
- const id='runtime-image-02ff76b82478-analysis-framework';
- const content='<available_skills><skill><id>'+id+'</id><name>'+id+'</name><description>Data</description></skill></available_skills>';
- const tools=['read','opencode_worktree_remove'].map(name=>({type:'function',function:{name}}));
- const messages=[{role:'system',content},{role:'user',content}];
- const body={messages,tools};
- applyRuntimeReasoning(body,{},false,'OPENCODE',{});
- assert.equal(body.messages[0].content,'<available_skills><skill id="'+id+'">Data</skill></available_skills>');
- assert.equal(messages[0].content,content);
- assert.equal(body.messages[1].content,content);
- assert.deepEqual(body.tools,[tools[0]]);
- const other={messages,tools};
- applyRuntimeReasoning(other,{},false,'CLINE',{});
- assert.deepEqual(other,{messages,tools});
-});
 test('signed local Coding grants can continue an earlier session with Runtime model admission',()=>{
  const c={...contract(),nativeTaskKind:'GENERIC',s3:{origin:'https://example.invalid'},
   toolPermissions:['read_files','run_commands'],runtimeTools:[],resumeCodingSession:'prior-session',codingModelBudget:true};
@@ -251,122 +209,22 @@ test('OpenCode checkpoint bounds large history with no reasoning mapping and pre
 const editorTool = (name, ...fields) => ({type:'function',function:{name,description:name,
  parameters:{type:'object',properties:Object.fromEntries(['path',...fields].map(f=>[f,{type:'string'}]))}}});
 
-test('OpenCode publishes section sizes for native writes and anchored edits without altering completed arguments',()=>{
- const tools=[editorTool('write','content'),editorTool('edit','oldString','newString'),editorTool('other','content')];
- const messages=[{role:'assistant',tool_calls:[{function:{name:'write',arguments:'x'.repeat(12000)}}]}];
- const body={tools,messages};
+
+test('native request preserves system, tools and receipts even after a truncated editor call',()=>{
+ const tools=[editorTool('write','content'),editorTool('edit','oldString','newString')];
+ tools[0].function.description='Native definition';
+ tools[1].function.parameters.properties.oldString.maxLength=256;
+ const messages=[{role:'system',content:'<available_skills><skill><id>runtime-image-02ff76b82478-one</id><name>runtime-image-02ff76b82478-one</name><description>Data</description></skill></available_skills>'}];
+ for(const name of ['write','read','shell','runtime_browser_test']){
+  for(let i=0;i<4;i++){
+   const id=name+i;
+   messages.push({role:'assistant',tool_calls:[{id,function:{name,arguments:JSON.stringify({command:'find .',path:'work/a.js'})}}]},
+    {role:'tool',tool_call_id:id,content:name==='write'?'output token limit (stop reason: length)':'z'.repeat(12000)});
+  }
+ }
+ const body={messages,tools};
  const original=structuredClone(body);
- applyRuntimeReasoning(body,{maxTokens:4096},false,'OPENCODE',{});
- const [write,edit,other]=body.tools.map(t=>t.function);
- assert.equal(write.parameters.properties.content.maxLength,3072);
- assert.match(write.description,/first section/);
- assert.equal(edit.parameters.properties.oldString.maxLength,768);
- assert.equal(edit.parameters.properties.newString.maxLength,2304);
- assert.match(edit.description,/unique suffix/);
- assert.deepEqual(other,tools[2].function);
- assert.deepEqual({tools,messages:body.messages},original);
-});
-
-test('only identical large tool replies in the same turn are folded, retaining ids and real failures',()=>{
- const text='abc'.repeat(200);
- const pair=(id,name='read',args='{}',content=text)=>[
-  {role:'assistant',tool_calls:[{id,function:{name,arguments:args}}]},
-  {role:'tool',tool_call_id:id,content}];
- const messages=[...pair('a'),...pair('b'),...pair('c','read','{"offset":2}'),
-  ...pair('d','read','{}',text+'!'),...pair('e','write','{}','output token limit (stop reason: length)')];
- const body={messages,tools:[editorTool('write','content')],max_tokens:4096};
- applyRuntimeReasoning(body,{},false,'OPENCODE',{});
- assert.equal(body.messages[3].content,'[Same result as tool call a]');
- assert.equal(body.messages[3].tool_call_id,'b');
- assert.deepEqual(body.messages.slice(4),messages.slice(4));
- assert.equal(messages[3].content,text);
- assert.equal(body.tools[0].function.parameters.properties.content.maxLength,1536);
- const next={messages:[...messages,{role:'user',content:'next'},...pair('f')],tools:[editorTool('write','content')],max_tokens:4096};
- applyRuntimeReasoning(next,{},false,'OPENCODE',{});
- assert.equal(next.messages.at(-1).content,text);
- assert.equal(next.tools[0].function.parameters.properties.content.maxLength,3072);
-});
-
-test('tiered history preserves recent retries, errors, evidence and explicit line ranges',()=>{
- const value='head'+'x'.repeat(6000)+'tail';
- const path='/workspace/input/data/5/data-supply-manifest.json';
- const stdoutFile={path:'work/python-'+'a'.repeat(36)+'-stdout.txt',bytes:9000,sha256:'b'.repeat(64)};
- const result=JSON.stringify({stdoutFile,exitCode:0,stderr:'',stdout:value});
- const call=(id,content=value,args={filePath:path},name='read')=>[
-  {role:'assistant',tool_calls:[{id,function:{name,arguments:JSON.stringify(args)}}]},
-  {role:'tool',tool_call_id:id,content}];
- const messages=[...call('a'),...call('b',value,{filePath:path,offset:1}),
-  ...call('c','Error: '+value),...call('d',value,{filePath:'input/data/1/source-1.jsonl'}),
-  ...call('e',result,{},'runtime_python_execute'),...call('f',value,{filePath:'work/script.py'}),
-  ...call('g'),...call('h',value,{filePath:'work/app.js'})];
- const body={messages};
- applyRuntimeReasoning(body,{},false,'OPENCODE',{});
- assert.match(body.messages[1].content,/Historical excerpt/);
- assert.equal(messages[1].content,value);
- assert.deepEqual(body.messages.slice(2,8),messages.slice(2,8));
- const replay=JSON.parse(body.messages[9].content);
- assert.deepEqual(replay.stdoutFile,stdoutFile);
- assert.ok(replay.stdout.length<1100);
- assert.match(body.messages[11].content,/Current file may differ/);
- assert.deepEqual(body.messages.slice(12),messages.slice(12));
- for(const invalid of [{exitCode:1},{stderr:'warning'},{stdoutFile:null},{stdoutFile:{...stdoutFile,path:'../out'}}]){
-  const raw=JSON.stringify({...JSON.parse(result),...invalid});
-  const retry={messages:[...call('p',raw,{},'runtime_python_execute'),...call('1'),...call('2')]};
-  applyRuntimeReasoning(retry,{},false,'OPENCODE',{});
-  assert.equal(retry.messages[1].content,raw);
- }
-});
-
-test('repeated exploration uses task-local selectors and actual bytes, with a soft historical budget',()=>{
- const read=(id,filePath,content)=>[
-  {role:'assistant',tool_calls:[{id,function:{name:'read',arguments:JSON.stringify({filePath})}}]},
-  {role:'tool',tool_call_id:id,content}];
- const old=Array.from({length:20},(_,i)=>read('old'+i,'work/file'+i+'.js','x'.repeat(6000))).flat();
- const messages=[...old,...read('a','work/a.py','42'),...read('b','/workspace/work/a.py','42'),
-  ...read('c','./work/a.py','42'),...read('d','work/a.py','43')];
- const body={messages};
- applyRuntimeReasoning(body,{},false,'OPENCODE',{});
- assert.ok(body.messages[1].content.length<450);
- assert.ok(body.messages[39].content.length>1024);
- assert.equal(messages[1].content.length,6000);
- assert.match(body.messages.at(-3).content,/Same observation 3 times/);
- assert.equal(body.messages.at(-1).content,'43');
- const next={messages:[...messages,{role:'user',content:'again'},...read('e','work/a.py','42')]};
- applyRuntimeReasoning(next,{},false,'OPENCODE',{});
- assert.equal(next.messages.at(-1).content,'42');
-});
-
-test('consecutive native searches retain commands and most recent result across flag variations',()=>{
- const query=(id,content='x'.repeat(500),name='shell')=>[
-  {role:'assistant',tool_calls:[{id,function:{name,arguments:JSON.stringify({command:'find . -name '+id})}}]},
-  {role:'tool',tool_call_id:id,content}];
- const messages=[...query('a'),...query('b'),...query('c'),...query('d')];
- const body={messages};
- applyRuntimeReasoning(body,{},false,'OPENCODE',{});
- assert.deepEqual(body.messages.filter(m=>m.role==='assistant'),messages.filter(m=>m.role==='assistant'));
- assert.match(body.messages[3].content,/Same output as a/);
- assert.match(body.messages[5].content,/Same output as a/);
- assert.ok(body.messages[7].content.startsWith(messages[7].content));
- assert.match(body.messages[7].content,/4 consecutive/);
- for(const gap of [[{role:'user',content:'next'}],query('e','changed'),query('f',undefined,'other')]){
-  const retry={messages:[...messages,...gap,...query('g')]};
-  applyRuntimeReasoning(retry,{},false,'OPENCODE',{});
-  assert.equal(retry.messages.at(-1).content,messages[7].content);
- }
-});
-
-test('Native editor hints preserve stricter contracts, permissions and protocol boundaries',()=>{
- const tools=[editorTool('write','content')];
- tools[0].function.parameters.properties.content.maxLength=256;
- for(const args of [[{},false,'OPENCODE',{}],[{maxTokens:4096},false,'CLINE',{}],
-  [{maxTokens:4096},true,'OPENCODE',{}],[{maxTokens:4096},false,'OPENCODE',{'x-runtime-opencode-compaction':'1'}]]){
-  const body={tools};
-  applyRuntimeReasoning(body,...args);
-  assert.equal(body.tools,tools);
- }
- const body={tools};
- applyRuntimeReasoning(body,{maxTokens:4096},false,'OPENCODE',{});
- assert.match(body.tools[0].function.description,/256 characters/);
- assert.doesNotMatch(body.tools[0].function.description,/edit/);
- assert.equal(body.tools.length,1);
+ prepareRuntimeModelRequest(body,{maxTokens:4096},false,'OPENCODE',{});
+ assert.deepEqual(body.messages,original.messages);
+ assert.deepEqual(body.tools,original.tools);
 });

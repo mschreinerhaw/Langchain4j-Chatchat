@@ -51,13 +51,13 @@ try{
  await api.prompt(id,{id:'msg_'+'1'.repeat(32),text:'test'},signal);
  await api.wait(id,signal);
  assert.equal((await api.status(id,signal)).data.outcome,'succeeded');
- assert.deepEqual(observations.map(o=>o.limit),[3072,1536,1536,1536,1536]);
+ assert.deepEqual(observations.map(o=>o.limit),Array(5).fill(undefined));
  assert.match(observations[1].receipt,/tool.input-incomplete/);
  assert.match(observations[2].receipt,/Created file/);
  assert.ok(observations[3].receipt.includes(content));
- assert.equal(observations[4].receipt,'[Same result as tool call call_3]');
+ assert.equal(observations[4].receipt,observations[3].receipt);
  assert.equal(await readFile(join(workspace,path),'utf8'),content);
- console.log('Verified incomplete call, reduced section limit, completed write and duplicate read receipt.');
+ console.log('Verified native handling of incomplete calls, unmodified write schema and repeated reads.');
 }finally{
  await native?.close();
  server.close();

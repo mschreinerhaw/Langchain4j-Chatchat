@@ -11,6 +11,29 @@ def instant(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def request_groups(rows):
+    """Attribute a whole request to its emitted tools, never to inferred intent."""
+    groups = {}
+    for row in rows:
+        names = (row.get("observedOutput") or {}).get("toolNames")
+        if names is None:
+            key = "unobserved"
+        elif not names:
+            key = "noTool"
+        else:
+            kinds = {"browser" if name == "runtime_browser_test" else
+                     "shell" if name in ("shell", "bash") else
+                     "editor" if name in ("write", "edit", "runtime_browser_chunk") else "otherTool"
+                     for name in names}
+            key = kinds.pop() if len(kinds) == 1 else "mixed"
+        group = groups.setdefault(key, dict(requests=0, inputTokens=0, outputTokens=0))
+        group["requests"] += 1
+        for field in ("inputTokens", "outputTokens"):
+            amount = (row.get("usage") or {}).get(field)
+            group[field] = None if amount is None or group[field] is None else group[field] + amount
+    return groups
+
+
 def sample(task):
     rows = task["modelReceipts"]
     ids = [row["requestId"] for row in rows]
@@ -45,6 +68,7 @@ def sample(task):
     if outcome.get("endedAt") and outcome.get("createdAt"):
         wall = round((instant(outcome["endedAt"]) - instant(outcome["createdAt"])).total_seconds(), 2)
     return identity, dict(status=task["outcome"]["status"], requests=len(rows),
+                          byEmittedTool=request_groups(rows),
                           tools=task["observed"].get("toolCalls"), seconds=duration, wallSeconds=wall,
                           reasoningStreams=sum((row.get("responseTiming") or {}).get("firstReasoningDeltaMs")
                                                is not None for row in rows),

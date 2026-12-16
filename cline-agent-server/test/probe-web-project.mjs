@@ -1,6 +1,5 @@
 // Run as 10001 in a disposable offline container with tmpfs /workspace and /tmp.
 import {createHash} from 'node:crypto';
-import {browserRepeatGuard} from '../src/browser-repeat.mjs';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -101,31 +100,22 @@ for(const variant of ['valid','wrong-data','wrong-height','wrong-route','partial
  if(variant!=='valid')assert.equal(receipt.results.length,variant==='wrong-route'?2:variant==='partial-text'?3:4);
  console.log(variant,receipt.status,receipt.results.length);
 }
-// Repeated failures must not be reported as a new browser run.
 {
- const guard=browserRepeatGuard();
  const files={[entry]:'<svg><rect width="8" height="12" data-value="1"/></svg>'};
- const projectSha256=createHash('sha256').update(JSON.stringify(files)).digest('hex');
- let runs=0;
- const validate=async(value,fresh=false)=>{
+ const validate=value=>{
   const steps=[{action:'bars',selector:'svg',value}];
-  return guard({path:entry,projectSha256,steps,viewport:'desktop',fresh},async()=>{
-   runs++;
-   const input=JSON.stringify({files,path:entry,steps});
-   const result=spawnSync(process.execPath,[script('browser-preview')],{input,timeout:35000,maxBuffer:6*1024*1024});
-   assert.equal(result.status,0,result.stderr.toString());
-   const {data,...receipt}=JSON.parse(result.stdout);
-   return {...receipt,sha256:createHash('sha256').update(Buffer.from(data,'base64')).digest('hex')};
-  });
+  const input=JSON.stringify({files,path:entry,steps});
+  const result=spawnSync(process.execPath,[script('browser-preview')],{input,timeout:35000,maxBuffer:6*1024*1024});
+  assert.equal(result.status,0,result.stderr.toString());
+  const receipt=JSON.parse(result.stdout);
+  assert.ok(receipt.data);
+  return receipt;
  };
- assert.match((await validate('[2]')).errors[0],/amount,heightPx/);
- assert.equal((await validate('[2.00]')).repeatedFailure,true);
- assert.equal((await validate('[2]')).status,'NOT_RUN');
- assert.equal(runs,2);
- assert.equal((await validate('[2]',true)).status,'FAILED');
- assert.equal((await validate('[1]')).status,'PASSED');
- assert.equal(runs,4);
- console.log('Browser guard: 5 checks, 4 real executions including forced retry');
+ assert.match(validate('[2]').errors[0],/amount,heightPx/);
+ assert.equal(validate('[2.00]').status,'FAILED');
+ assert.equal(validate('[2]').status,'FAILED');
+ assert.equal(validate('[1]').status,'PASSED');
+ console.log('All four browser requests executed');
 }
 for(const variant of ['restored','lost','invalid-option','wrong-zero','missing-expected']){
  const html=`<select><option>all</option><option>east</option></select>

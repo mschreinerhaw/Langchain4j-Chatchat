@@ -20,7 +20,7 @@ public record SystemCalendarMcp(McpControlPlaneClient client,ObjectMapper json) 
         "get_next_trading_day","Nearest trading day strictly after date.",
         "get_trading_days","Trading dates in the inclusive range.",
         "offset_trading_day","Shift by trading days, excluding the base. Zero returns the maintained base.",
-        "is_workday","Is this a system workday? The two-column calendar counts every maintained natural date, including weekends.",
+        "is_workday","Is this a system workday? In the default two-column calendar only trading dates (ZRR = JYR) qualify.",
         "offset_workday","Shift by system workdays, excluding the base. Zero returns the maintained base.",
         "get_workdays","System workdays in the inclusive range.");
     private static List<String> fields(String tool) {

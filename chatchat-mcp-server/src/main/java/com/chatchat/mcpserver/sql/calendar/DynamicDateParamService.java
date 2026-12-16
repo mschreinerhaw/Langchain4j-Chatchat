@@ -157,7 +157,8 @@ public class DynamicDateParamService {
                     trading=natural==mapped;
                 }
             } catch(java.time.DateTimeException invalid) { /* malformed mapping is unknown */ }
-            return new CalendarFlags(trading,calendar.workdays()[i]);
+            // Without a separate workday column, only a verified ZRR = JYR qualifies.
+            return new CalendarFlags(trading, calendar.workdays().length == 0 ? trading : calendar.workdays()[i]);
         };
     }
     public record CalendarFlags(Boolean trading,Boolean workday) {}
@@ -328,14 +329,13 @@ public class DynamicDateParamService {
                 boolean hasWorkday=columns!=null && columns.getColumnCount()>=3
                     && "is_workday".equalsIgnoreCase(columns.getColumnLabel(3));
                 while (resultSet.next()) {
-                    // The two-column business calendar counts every maintained natural date as a workday.
-                    Boolean flag=hasWorkday ? null : Boolean.TRUE;
                     if(hasWorkday) {
+                        Boolean flag=null;
                         String value=resultSet.getString(3);
                         if("1".equals(value)||"true".equalsIgnoreCase(value)) flag=true;
                         if("0".equals(value)||"false".equalsIgnoreCase(value)) flag=false;
+                        workdays.add(flag);
                     }
-                    workdays.add(flag);
                     naturalDays.add(resultSet.getInt(1));
                     tradingDays.add(resultSet.getInt(2));
                 }

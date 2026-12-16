@@ -255,6 +255,24 @@ public final class NativeAnalysisBridge {
         return null;
     }
 
+    // Keep field boundaries readable by line-oriented native tools without nested indentation.
+    static com.fasterxml.jackson.core.util.DefaultPrettyPrinter catalogPrinter() {
+        var printer = new com.fasterxml.jackson.core.util.DefaultPrettyPrinter();
+        printer.indentObjectsWith(new com.fasterxml.jackson.core.util.DefaultIndenter("", "\n"));
+        return printer.withoutSpacesInObjectEntries();
+    }
+
+    static String contextLocation(String runId, List<Map<String,Object>> inventory) {
+        for (var item : inventory) {
+            if (("runtime-context:" + runId).equals(item.get("datasetReference"))
+                    && item.get("path") instanceof String path
+                    && path.matches("input/data/[0-9]+/source-[0-9]+\\.jsonl")) {
+                return "\nObjective and context file: " + path + ".";
+            }
+        }
+        return "";
+    }
+
     public Map<String,Object> execute(AnalysisCoverageCoordinator.Request context,KernelDataScope scope,String request,String objective,Map<String,Object> schema,Map<String,Dataset> sources,java.util.function.Consumer<Map<String,Object>> observer,boolean visual){
         return execute(context,scope,request,objective,schema,sources,observer,visual,null);
     }
@@ -533,7 +551,7 @@ public final class NativeAnalysisBridge {
                     "runtime-basic-facts.json","application/json",facts);
                 inventoryDocument.set("basicReport",json.valueToTree(Map.of("version",1,
                     "assetId",sealedFacts.id(),"sha256",sealedFacts.sha256())));
-                byte[] contents=json.writerWithDefaultPrettyPrinter().writeValueAsBytes(inventoryDocument);
+                byte[] contents=json.writer(catalogPrinter()).writeValueAsBytes(inventoryDocument);
                 var manifest = assets.store(UserAssetService.Owner.of(scope), UserAssetService.Kind.DATASET,
                     snapshotTask, scope.runId(), "native-supply-inventory:" + UserAssetService.hash(contents),
                     "data-supply-manifest.json", "application/json", contents);
@@ -597,6 +615,14 @@ public final class NativeAnalysisBridge {
             }
             if(instruction.length()>16000){byte[] data=instruction.getBytes(java.nio.charset.StandardCharsets.UTF_8);var file=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.DATASET,snapshotTask,scope.runId(),"native-original-objective:"+UserAssetService.hash(data),"original-task-objective.txt","text/plain",data);files.add(file.id());instruction="Read original-task-objective.txt from the supplied files for the full original user objective.";}
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
+            if (openCode) {
+                instruction += contextLocation(scope.runId(), inventory);
+                if (attachments.stream().anyMatch(file -> "USER_ATTACHMENT".equals(file.get("source"))
+                        && file.get("fileName") instanceof String name && name.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx"))) {
+                    instruction += "\nXLSX sheets may lack dimensions. Stream openpyxl read-only iter_rows(values_only=True) "
+                        + "for headers, counts and metrics together. Avoid calculate_dimension() and max_row.";
+                }
+            }
             if (nativeText) instruction += "\nGive the analysis in your final Markdown reply. If you generate a report or PNG charts, save the report under output/report and charts under output/chart.";
             var types=nativeText ? List.of("TEXT") : !visual ? List.of("RESULT")
                 : directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");

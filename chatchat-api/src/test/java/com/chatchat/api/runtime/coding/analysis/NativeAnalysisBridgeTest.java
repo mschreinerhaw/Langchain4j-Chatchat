@@ -32,6 +32,22 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
+    @Test void compactCatalogPreservesValuesAndFieldBreaks() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var catalog = Map.of("datasets",List.of(Map.of("reference","a,\\\"b","fields",List.of(1,2,3))));
+        var compact = mapper.writer(NativeAnalysisBridge.catalogPrinter()).writeValueAsString(catalog);
+        assertThat(compact).contains("\n\"datasets\":");
+        assertThat(compact.length()).isLessThan(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(catalog).length());
+        assertThat(mapper.readTree(compact)).isEqualTo(mapper.valueToTree(catalog));
+    }
+    @Test void onlyLocatesTheCurrentRunsGeneratedObjectiveFile() {
+        var rows = java.util.List.of(
+            java.util.Map.<String,Object>of("datasetReference","runtime-context:other","path","input/data/1/source-1.jsonl"),
+            java.util.Map.<String,Object>of("datasetReference","runtime-context:run","path","input/data/../escape.jsonl"),
+            java.util.Map.<String,Object>of("datasetReference","runtime-context:run","path","input/data/3/source-2.jsonl"));
+        assertThat(NativeAnalysisBridge.contextLocation("run",rows)).isEqualTo("\nObjective and context file: input/data/3/source-2.jsonl.");
+        assertThat(NativeAnalysisBridge.contextLocation("missing",rows)).isEmpty();
+    }
     @Test
     void usesCompletedTurnTextForDeliveryWhenStructuredOutputHasNoReport() {
         var receipt = new LinkedHashMap<String, Object>(Map.of(

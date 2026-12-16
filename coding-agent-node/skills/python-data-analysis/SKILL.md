@@ -2,7 +2,7 @@
 name: python-data-analysis
 description: Analyze authorized datasets, compute and save results per dataset, and produce independent static charts and evidence-based reports.
 metadata:
-  version: 1.5.1
+  version: 1.5.2
 ---
 
 # Python data analysis in Runtime OS
@@ -17,7 +17,7 @@ For native JSONL snapshots start with `data-supply-manifest.json` and the source
 
 When analyzing an InnoDB diagnostic, scheduler incident or Java stack trace, use [log-analysis guidance](references/log-analysis.md). Choose parsers and diagnostic sections to fit the available evidence. Keep the complete record available to Python and attach source positions to summaries.
 
-For a delivered Excel original, use the companion `excel-analysis` Skill to verify the workbook and profile the relevant worksheet before computing business metrics.
+For original Excel files verify SHA-256 and stream requested metrics in one pass. With read-only openpyxl use iter_rows(values_only=True) even if dimensions are missing. Use `excel-analysis` for unknown layouts or descriptive profiles.
 
 Inspect row counts, field types, units, date coverage, missing versus null values, duplicate keys and outliers. Preserve identifiers such as customer numbers as strings, including leading zeroes. Report absent fields and incomplete coverage; never invent observations, business definitions, joins, profit, loss or dates.
 

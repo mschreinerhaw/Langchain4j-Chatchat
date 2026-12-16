@@ -1,5 +1,6 @@
 """Generate one shared workbook or compare native JSONL and monitor task exports."""
 import argparse
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -44,6 +45,13 @@ def verify(answer, expected):
         if len(cells) != 4:
             continue
         name = re.sub(r"^(全年)?(合计|总计)$", "总计", cells[0])
+        # Accept bilingual quarter labels only if their two ordinals agree.
+        for i, ordinal in enumerate("一二三四", 1):
+            if name in (f"Q{i}（第{ordinal}季度）", f"Q{i} (第{ordinal}季度)", f"第{ordinal}季度"):
+                name = f"Q{i}"
+                break
+        if re.match(r"^Q[1-4]\s*[（(]第[一二三四]季度", name):
+            raise ValueError(f"Inconsistent quarterly label: {name}")
         if name in expected:
             if name in found:
                 raise ValueError(f"Duplicate result for {name}")
@@ -52,13 +60,20 @@ def verify(answer, expected):
         raise ValueError(f"Unexpected quarterly table: {found}")
 
 
+def instant(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
 def compare(folder, native, exports):
     expected = json.loads((folder / "expected.json").read_bytes())
     events = [json.loads(line) for line in native.read_text("utf8").splitlines() if line.strip()]
     verify([e["part"]["text"] for e in events if e["type"] == "text"][-1], expected)
     steps = [e["part"]["tokens"] for e in events if e["type"] == "step_finish"]
+    if not steps or len({e["sessionID"] for e in events if e["type"] == "step_finish"}) != 1:
+        raise ValueError("Supply one native session with completed steps")
+    native_input = sum(t["input"] + t["cache"]["read"] + t["cache"]["write"] for t in steps)
     print("native", dict(steps=len(steps), tools=sum(e["type"] == "tool_use" for e in events),
-                         input=sum(t["input"] + t["cache"]["read"] + t["cache"]["write"] for t in steps),
+                         input=native_input,
                          output=sum(t["output"] for t in steps), reasoning=sum(t["reasoning"] for t in steps)))
     for path in exports:
         task = json.loads(path.read_bytes())
@@ -66,12 +81,24 @@ def compare(folder, native, exports):
         if task["outcome"]["status"] != "COMPLETED":
             raise ValueError(f"Unfinished task {path}")
         receipts = sorted(task["modelReceipts"], key=lambda r: r["startedAt"])
+        if not receipts:
+            raise ValueError(f"Missing model receipts for {path}")
         context = receipts[0]["requestContext"]
+        elapsed = max(instant(r["finishedAt"]) for r in receipts) - min(instant(r["startedAt"]) for r in receipts)
         totals = {}
         for key in ("inputTokens", "outputTokens", "reasoningTokens"):
             counts = [r["usage"].get(key) for r in receipts]
             totals[key] = None if None in counts else sum(counts)
+        for key in ("systemChars", "toolsChars", "toolResultChars", "catalogResultChars",
+                    "skillsChars", "repeatedSourceReadChars", "failedReceiptChars"):
+            counts = [r["requestContext"].get(key) for r in receipts]
+            totals["cumulative_" + key] = None if None in counts else sum(counts)
+            if key == "catalogResultChars":
+                totals["peakCatalogChars"] = max((n for n in counts if n is not None), default=None)
         print(path.name, dict(models=task["observed"]["models"], requests=len(receipts),
+                              elapsedSeconds=round(elapsed.total_seconds(), 2),
+                              inputVsNative=round(totals["inputTokens"] / native_input, 3)
+                              if native_input and totals["inputTokens"] is not None else None,
                               tools=task["observed"]["toolCalls"], system=context["systemChars"],
                               definitions=context["toolsChars"], **totals))
 

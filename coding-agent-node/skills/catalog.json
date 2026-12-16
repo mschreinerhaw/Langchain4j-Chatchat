@@ -72,13 +72,13 @@
     "id": "builtin:excel-analysis",
     "name": "excel-analysis",
     "description": "Profile authorized Excel .xlsx and .xls attachments by worksheet, verify the original file hash, and summarize missing cells, types, and numeric statistics.",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "origin": "SYSTEM_BUILTIN",
     "category": "Python",
     "displayName": "Excel 基础分析",
     "descriptionZh": "校验授权 Excel 原文件，列出工作表，并统计行数、缺失值、字段类型和数值指标。",
     "source": "Runtime OS",
-    "sourceVersion": "1.0.1",
+    "sourceVersion": "1.0.2",
     "builtin": true,
     "enabled": true,
     "resources": [
@@ -93,7 +93,7 @@
     "id": "builtin:python-data-analysis",
     "name": "python-data-analysis",
     "description": "Analyze authorized datasets, compute and save results per dataset, and produce independent static charts and evidence-based reports.",
-    "version": "1.5.1",
+    "version": "1.5.2",
     "origin": "SYSTEM_BUILTIN",
     "category": "Python",
     "references": [
@@ -105,7 +105,7 @@
     "displayName": "Python 数据分析",
     "descriptionZh": "支持数据清洗、质量检查、统计分析、指标计算与可视化报告生成。",
     "source": "Runtime OS",
-    "sourceVersion": "1.5.1",
+    "sourceVersion": "1.5.2",
     "builtin": true,
     "enabled": true
   },

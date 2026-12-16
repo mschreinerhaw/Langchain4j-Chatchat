@@ -168,15 +168,16 @@ public class NativeRuntimeMcpController {
 
     @PostMapping(value="/mcp",headers="X-Runtime-Mcp=chatchat-system-calendar-mcp")
     public ResponseEntity<?> calendarMcp(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,@RequestBody JsonNode rpc) {
-        return nativeTools(auth,rpc,true);
+        return nativeTools(auth,rpc,true,null);
     }
 
     @PostMapping(value="/mcp",headers="X-Runtime-Mcp=chatchat-template-workflow-mcp")
-    public ResponseEntity<?> templateMcp(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,@RequestBody JsonNode rpc) {
-        return nativeTools(auth,rpc,false);
+    public ResponseEntity<?> templateMcp(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,@RequestBody JsonNode rpc,
+            @RequestHeader(value="X-Workflow-Resume",required=false) String resume) {
+        return nativeTools(auth,rpc,false,resume);
     }
 
-    private ResponseEntity<?> nativeTools(String auth,JsonNode rpc,boolean publicCalendar) {
+    private ResponseEntity<?> nativeTools(String auth,JsonNode rpc,boolean publicCalendar,String resume) {
         return authorized(auth,c->{
             if (CodingEngineType.fromContext(c.runtimeContext())!=CodingEngineType.OPENCODE ||
                     !publicCalendar && !c.authorization().allowedTools().containsAll(TemplateWorkflowMcp.TOOLS))
@@ -198,7 +199,9 @@ public class NativeRuntimeMcpController {
                     var params=rpc.path("params");
                     String tool=params.path("name").asText();
                     var args=params.has("arguments")?params.get("arguments"):json.createObjectNode();
-                    JsonNode value=publicCalendar?calendar.call(tool,args):json.valueToTree(workflow.call(c,tool,args));
+                    JsonNode value=publicCalendar?calendar.call(tool,args):json.valueToTree(workflow.call(c,tool,args,resume));
+                    if(!publicCalendar && "execute_template".equals(tool) && "AWAITING_APPROVAL".equals(value.path("status").asText()))
+                        return ResponseEntity.accepted().header("X-Workflow-Wait",value.required("executionId").asText()).build();
                     result=Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),
                             "isError",value.has("error"));
                 }

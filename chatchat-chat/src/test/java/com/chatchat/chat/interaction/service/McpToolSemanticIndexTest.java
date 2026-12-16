@@ -42,6 +42,9 @@ class McpToolSemanticIndexTest {
         String question="分析顶点软件（603383），不得把缺少数据判断为没有融资买入。"+"行情、融资买入、融资偿还、融资余额、投资机会。".repeat(7);
         try {
             assertThat(index.rank(question,List.of(allowed),3)).containsExactly("market_query");
+            String rows=java.util.stream.IntStream.range(1000,1100).mapToObj(i->"{\"amt\":"+i+"}")
+                .collect(java.util.stream.Collectors.joining(",","[","]"));
+            assertThat(index.rank("market_query "+rows,List.of(allowed),3)).containsExactly("market_query");
             assertThat(searches.get()).isZero();
         } finally {index.close();server.stop(0);}
     }
@@ -113,10 +116,11 @@ class McpToolSemanticIndexTest {
             exchange.close();
         });
         server.start();
+        McpToolSemanticIndex index = null;
         try {
             SearchProperties properties = new SearchProperties();
             properties.getOpenSearch().setUrl("http://127.0.0.1:" + server.getAddress().getPort());
-            McpToolSemanticIndex index = new McpToolSemanticIndex(properties,
+            index = new McpToolSemanticIndex(properties,
                 new OpenSearchEmbeddingClient(properties, new ObjectMapper()), new SearchTokenizer(),
                 new ObjectMapper(), new MockEnvironment());
             McpToolAsset allowed = new McpToolAsset();
@@ -129,6 +133,7 @@ class McpToolSemanticIndexTest {
                 .containsExactly("customer_asset_query");
             assertThat(searchBody.get()).contains("allowed-id").doesNotContain("forbidden-id");
         } finally {
+            if(index!=null) index.close();
             server.stop(0);
         }
     }

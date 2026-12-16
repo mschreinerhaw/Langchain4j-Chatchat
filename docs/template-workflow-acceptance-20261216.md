@@ -2,7 +2,30 @@
 
 2026-12-16，18100，main 0fe2b93bc，Qwen3.8-27B。通过 POST /api/v1/agent/tasks 提交 agent_chat、interactive_chat、SMART 请求，以 GET /api/v1/agent/tasks/{taskId}、COMPLETE 事件、工具审计和原生交付事件对账。原生单独测例使用 POST /api/v1/coding/tasks。仅记录统计及定位标识，不保存凭据、客户明细和容器列表。
 
-## 更新后的正式对话复验
+## 12 月 16 日晚间复验
+
+221 上使用 18100 正式接口和已发布工具，API 分阶段更新至 approval1216g，Worker 使用 approval1216a。以下编号可在监控和 Java 工具审计中复核。HTTP、SQL、SSH 和 Python 使用分阶段构建，未在最终镜像重复执行全部只读业务。
+
+| 场景 | 任务编号 | 结果 |
+| --- | --- | --- |
+| HTTP 正式对话 | 7f8b90de-8052-479a-b625-31dea0aa742a | SUCCESS / SUCCEEDED，GET 一次，STARTED、ACTIVE，1 条记录。原生任务 030df58f 读取复用数据集 |
+| HTTP 重启接续 | temporal-native-86a97df58861424e1cb3fb057cb5d823885a660e3def8f37f65dfba4e8621f87 | 单独测试。审批中重启 API，原表单仍有效。执行号 c9afcedf5bd6 在 11:02:27 UTC 要求确认，11:04:18 同号成功一次。任务 COMPLETED，模型仍要求再次确认，未将本次计作业务内容读取验收 |
+| SQL 正式对话 | 1cb64961-c99d-4d03-be1a-db7e1fc94355 | SUCCESS / SUCCEEDED，点名 MYSQL_DATABASE_SIZE 后 SQL 执行一次，返回 db、size_mb。此前未提供模板编号的 68f16f2a 按发布组执行了 9 项 |
+| SSH 正式对话 | 51e5c6f3-e584-41fd-bbda-7778c951ac77 | SUCCESS / SUCCEEDED，按已授权工具和资产编号选择，CHECK_DOCKER_PS_ALL 一次，12 个容器中 4 个运行。原生任务 7a79b763 完成 Markdown 交付，含快照引用。正式前置查询按既有策略执行，没有人工代批 |
+| Python 原生 | temporal-native-6013b072ce21c159d710a3133a3bd441343e863d832afcfbbbe89812d5e97a42 | 断网环境中运行 TPCDS 同源码副本，执行号 5fa718ef4324，get_dataset 读取成功。1999 年年度样本减去 1 月 Music 样本的净收款差额为 115062.55，仅为样本核对 |
+| Python 正式对话 | 10f8144b-6cb6-4290-9344-4bfebcd8a2dd | SUCCESS / SUCCEEDED，明确要求查询和执行，受控组查询和 python_template_execute 各成功一次。原生任务 05bc0973，最终回答含差额 115062.55 和快照引用 |
+
+Python 验收中，924b92f1 的结构化参数超出检索关键词预算，0671279f 的子工具被替换成父工具，43f8f622 的旧契约缺少必填 query。本轮分别修正了授权工具本地排序、同服务父子匹配和必需 query 绑定。6fa0eaaa 的模型只选了查询，未执行程序，未计为成功。验收后测试 Agent 已撤回，临时发布组已下线，副本脚本已删除，模板及断网环境已停用，原模板保持 PUBLISHED。
+
+最终 Java 定向测试 143 项通过，1 项缺历史样本跳过。不同任务服务实例对同一 JDBC 存储的审批读写、领取和拒绝由集成测试验证。实际服务器完成单实例重启验证，未实际部署双 API 负载均衡。
+
+Windows Worker 工作流与业务定向测试 6 项通过。全量 Node 测试在并发度 2 下通过 312 项，跳过 48 项，失败 6 项。基线 7271ca6d5 同样复现两项缺失模块或导出、三项早期业务契约断言及 Windows 不支持 /proc/self/fd 的交付测试。默认并发下另有一次请求体测试失败，单测与降低并发后通过。
+
+旧契约复验读取 221 的 mcp_tool_workflow_contract 记录并交由 Java 插件注册表匹配。历史无协议族的 jmx_capability_query 和 jmx_monitor_execute 匹配，当前 mcp.jmx-template.v1 以及历史 mcp.jmx-capability-query.v1 均拒绝与无协议族执行器混用。没有可用的同族发布组和 Agent，未激活旧契约、变更权限或执行 JMX。
+
+此前 SSH 任务 ab86969c、9759eeec 的目录选择文件无效，未执行 SSH。69d7e7a4 已取数，结果文件 JSON 校验失败，外层 PARTIAL_SUCCESS。保留失败记录。
+
+## 早期正式对话复验
 
 221 的 API 测试镜像为 chatchat-api:align1216e。正式对话任务 8c70f4f4-cc89-4854-bc49-2e01a2982891 最终为 SUCCESS / SUCCEEDED。对应原生任务 temporal-native-7a445d3c2b9783f116721d976d34615670d56fc5f42e9d7c4950df1910c5c8e8 为 COMPLETED，Silo 版本和 SHA-256 已验证。
 
@@ -23,7 +46,7 @@ HTTP 拒绝用例 temporal-native-c4b479e9659a632400a4a7eb711587729a5b09dc6f01cf
 
 这两次复验使用 align1216a。模型将等待确认后的成功回执误述为无需审批，审批事实以 Java 审计为准。后续版本已在回执中增加 approvalStatus 字段。按单次授权范围未重新批准执行。
 
-当前审批等待窗口为 45 秒，单个任务同一时间支持一个待确认调用。等待状态驻留在处理请求的 API 实例中，多实例部署需要请求粘性。实例重启不会补发调用。实际验收使用登录账号调用正式接口，未做浏览器点击验收。
+早期版本使用 45 秒进程内等待，晚间版本改为任务私有检查点。实际验收使用登录账号调用正式接口，未做浏览器点击验收。
 
 ## 改造前的正式对话
 

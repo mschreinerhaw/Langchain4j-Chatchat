@@ -307,6 +307,24 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
         });
     }
 
+    public static final String TEMPLATE_APPROVAL = "template-approval:current";
+
+    /** A task owner can decide one outstanding form, never write arbitrary worker checkpoints. */
+    public void answerTemplateApproval(KernelDataScope scope,String taskId,String form,boolean approved) {
+        mutateTask(scope,taskId,SUBMIT,task -> {
+            active(task);
+            deadline(task);
+            var pending=task.privateState.get(TEMPLATE_APPROVAL);
+            require(!task.outcome.cancellationRequested() && task.outcome.executionControl().stopReason()==null
+                    && pending!=null && pending.isObject() && "WAITING".equals(pending.path("state").asText())
+                    && form!=null && form.equals(pending.path("id").asText()) && clock.millis()<pending.path("expires").asLong(),
+                INVALID_STATE_TRANSITION,"Approval is no longer pending");
+            var decision=((com.fasterxml.jackson.databind.node.ObjectNode)pending).deepCopy();
+            decision.put("state",approved?"APPROVED":"REJECTED");
+            task.privateState.put(TEMPLATE_APPROVAL,decision);
+        });
+    }
+
     public static final String NATIVE_PARTIAL_DELIVERY = "native-s3:partial-delivery";
 
     /** A fenced stop may publish a delivery receipt while starts and normal checkpoints are barred. */

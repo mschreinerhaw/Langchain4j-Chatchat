@@ -19,6 +19,32 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class TemplateWorkflowPluginRegistryTest {
+    @Test void selectedPythonChildIsNotReplacedByItsRemoteParent() {
+        String family="mcp.python-template.v1";
+        var parent=metadata(ToolWorkflowRole.TEMPLATE_DISCOVERY,family,"python_runtime",
+            Map.of("serviceId","service","remoteToolName","discover"));
+        var child=metadata(ToolWorkflowRole.TEMPLATE_DISCOVERY,"mcp.authorized-template-query.v1","python_runtime",
+            Map.of("serviceId","service","remoteToolName","approved","parentRemoteToolName","discover"));
+        var execute=metadata(ToolWorkflowRole.TEMPLATE_EXECUTION,family,"python_runtime",
+            Map.of("serviceId","service","remoteToolName","run","templateDiscoveryTool","discover"));
+        var registry=registry(Map.of("service_discover",parent,"service_approved",child,"service_run",execute));
+        var result=new InterpretationPlanOptimizer(registry).optimize(plan(List.of(
+            step(1,"service_approved",List.of()),step(2,"service_run",List.of())))).plan();
+        assertThat(result.steps()).extracting(InterpretationPlan.Step::toolName)
+            .contains("service_approved").doesNotContain("service_discover");
+        assertThat(result.plan().bindings()).anyMatch(b->b.from()==1 && b.to()==2);
+    }
+
+    @Test void legacyRoleOnlyContractCannotMixFamiliesOrDirectTools() {
+        var registry=TemplateWorkflowPluginRegistry.load();
+        var execution=new TemplateWorkflowTool("legacy-run",ToolWorkflowRole.TEMPLATE_EXECUTION,null,null);
+        var plugin=registry.resolve(execution).orElseThrow();
+        assertThat(plugin).isInstanceOf(LegacyRoleOnlyTemplateWorkflowPlugin.class);
+        assertThat(plugin.accepts(new TemplateWorkflowTool("legacy-find",ToolWorkflowRole.TEMPLATE_DISCOVERY,null,null),execution)).isTrue();
+        assertThat(plugin.accepts(new TemplateWorkflowTool("other",ToolWorkflowRole.TEMPLATE_DISCOVERY,"other.v1",null),execution)).isFalse();
+        assertThat(plugin.accepts(new TemplateWorkflowTool("direct",ToolWorkflowRole.DIRECT,null,null),execution)).isFalse();
+    }
+
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({

@@ -106,7 +106,9 @@ public class McpToolSemanticIndex {
             // This is tool relevance ranking, not execution of the user's data query.
             // Negated task instructions cannot be compressed safely; rank the already
             // authorized tool set locally while the planner retains the full question.
-            if ("QUERY_REQUIRES_STRUCTURED_CONSTRAINTS".equals(diagnosed.code())) {
+            // Structured template inputs can also exceed the protected-term budget.
+            if ("QUERY_REQUIRES_STRUCTURED_CONSTRAINTS".equals(diagnosed.code())
+                    || "PROTECTED_TERMS_EXCEED_BUDGET".equals(diagnosed.code())) {
                 log.debug("MCP tool recall uses DB-scoped local ranking for constrained task text");
                 return fallback;
             }

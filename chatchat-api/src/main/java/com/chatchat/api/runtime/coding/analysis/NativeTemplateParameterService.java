@@ -133,6 +133,14 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                 throw new IllegalArgumentException("Invalid or ambiguous template Catalog ID");
             }
         }
+        if ("runtime-capabilities".equals(context.get("scope"))) {
+            String tool=explicitReference(question,"toolId");
+            if(tool!=null) {
+                var selected=available.get(tool);
+                if(selected==null) throw new IllegalArgumentException("Tool outside selectable catalog");
+                return List.of(selected);
+            }
+        }
         var result = runProposal(scope, modelName, stepId, SELECTION_SKILL,
             "catalog-manifest.json", "catalog-selection.json",
             Map.of("question", question, "candidates", templates, "context", context), cancelled, progress);
@@ -157,12 +165,32 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
     @Override
     public Map<String, Object> propose(KernelDataScope scope, String modelName, int stepId, Stage stage,
             Map<String, Object> input, BooleanSupplier cancelled) {
+        if(stage==ClineDiscoveryPort.Stage.CONFIRM_ASSETS && input.containsKey("catalogVersion")
+                && input.get("question") instanceof String question && input.get("candidates") instanceof List<?> candidates) {
+            String id=explicitReference(question,"assetId");
+            if(id!=null) {
+                long matches=candidates.stream().filter(o->o instanceof Map<?,?> m && id.equals(m.get("assetId"))).count();
+                if(matches!=1) throw new IllegalArgumentException("Asset outside authorized catalog");
+                return Map.of("selectedAssetIds",List.of(id),"selectionStatus","MATCHED");
+            }
+        }
         var taskInput = new java.util.LinkedHashMap<String, Object>(input);
         taskInput.put("stage", stage.name());
         var result = runProposal(scope, modelName, stepId, "opensearch-asset-discovery",
             "discovery-input.json", "asset-discovery.json", taskInput, cancelled, null);
         if (result == null || !result.isObject()) throw new IllegalStateException("Invalid discovery proposal");
         return json.convertValue(result, new TypeReference<Map<String, Object>>() {});
+    }
+
+    // Explicit references are accepted only on standalone lines in the user's request.
+    // Catalog membership and the regular workflow checks remain mandatory.
+    private static String explicitReference(String question,String field) {
+        if(question==null) return null;
+        var match=java.util.regex.Pattern.compile("(?m)^"+field+"=([a-zA-Z0-9_.:-]{1,200})$").matcher(question);
+        if(!match.find()) return null;
+        String value=match.group(1);
+        if(match.find()) throw new IllegalArgumentException("Ambiguous catalog reference");
+        return value;
     }
 
     private JsonNode runProposal(KernelDataScope scope, String modelName, int stepId, String skillName,
@@ -227,11 +255,13 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                                 + "/" + inputName + ". Follow the skill and save only /workspace/output/" + outputName + " in the workspace root. The input directory is read-only."
                                 + (openCode ? " Read the Catalog pages directly. Only copy templateId values from pages"
                                     + " with catalogType=template. Workflow entries are already configured and never selectable."
+                                    + " Return one JSON object with selectedTemplateIds (array of strings) as its only key."
                                     + " Omit a capability when no authorized template matches."
                                     + " After saving the JSON, finish the turn for platform validation." : "")
                             : "Read input/data/" + (files.size() + 1) + "/SKILL.md and input/data/" + files.size()
                                 + "/" + inputName + ". Follow the skill and read any catalog pages at the paths"
                                 + " listed in the manifest, relative to /workspace."
+                                + (catalog ? " For CONFIRM_ASSETS return exactly selectedAssetIds (array of assetId strings) and selectionStatus (MATCHED, TARGET_NOT_FOUND or AMBIGUOUS_TARGET)." : "")
                                 + " Save only output/" + outputName + "."
                                 + (openCode ? " Finish the turn after saving the JSON for platform validation." : "");
                     }

@@ -1010,12 +1010,14 @@ public class InterpretationPlanOptimizer implements BuiltInPlanPassOperations {
         if (assetType == null) {
             assetType = mapValue(extra, "assetType", "asset_type", "targetKind", "target_kind");
         }
-        String parentToolName = mapValue(extra, "parentRemoteToolName", "parentToolName");
-        if (parentToolName == null) {
-            parentToolName = capabilityHierarchy.node(toolName)
-                .map(com.chatchat.common.mcp.capability.McpCapabilityNode::parentToolName)
-                .orElse(null);
+        if (assetType == null) {
+            assetType = com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata.assetType(metadata);
         }
+        // Compare the local executor declaration with the registered parent of this service.
+        // Using the remote name first silently widens a selected group to the generic parent.
+        String parentToolName = capabilityHierarchy.node(toolName)
+            .map(com.chatchat.common.mcp.capability.McpCapabilityNode::parentToolName)
+            .orElseGet(() -> mapValue(extra, "parentRemoteToolName", "parentToolName"));
         return new TemplateWorkflowTool(toolName, role, protocolFamily, assetType, parentToolName);
     }
 

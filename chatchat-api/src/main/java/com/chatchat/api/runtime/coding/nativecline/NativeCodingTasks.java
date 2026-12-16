@@ -405,7 +405,7 @@ public final class NativeCodingTasks {
             if (!result.containsKey("finalText"))
                 nativeAnalysisAnswer(scope, task, latest, contract.runtimeContext()).ifPresent(answer -> result.put("finalText", answer));
         }
-        var pending = latest.status().terminal() || approvals == null ? Map.of() : approvals.form(task);
+        var pending = latest.status().terminal() || approvals == null ? Map.of() : approvals.form(scope,task);
         if (!pending.isEmpty()) {
             assets.checkTaskPreviewDisclosure(scope,pending.toString().getBytes(StandardCharsets.UTF_8));
             result.put("questions",List.of(pending));
@@ -435,7 +435,7 @@ public final class NativeCodingTasks {
             var state=tasks.get(scope,task);
             if (!adapter.permitsBasicReport(scope,task) || state.status().terminal() || state.cancellationRequested()
                     || state.executionControl().stopReason()!=null) throw new SecurityException();
-            approvals.respond(task,form,dismiss ? Map.of("q0","reject") : answer);
+            approvals.respond(scope,task,form,dismiss ? Map.of("q0","reject") : answer);
             if(dismiss) cancel(scope,task);
             return Map.of("id",form,"status",dismiss?"DISMISSED":"ANSWERED");
         }

@@ -20,6 +20,28 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeTemplateParameterServiceTest {
+    @Test void explicitReferencesAreRestrictedToTheSuppliedCatalog() {
+        var coding=mock(NativeCodingTasks.class);
+        var assets=mock(UserAssetService.class);
+        var service=new NativeTemplateParameterService(coding,assets,new CodingInvocationContext(),new ObjectMapper(),"");
+        var scope=new KernelDataScope("tenant","user","request","conversation","run",null,Map.of());
+        var candidate=Map.<String,Object>of("templateId","published");
+        var context=Map.<String,Object>of("scope","runtime-capabilities");
+        assertThat(service.selectTemplates(scope,"model",0,"read\ntoolId=published",List.of(candidate),context,()->false,null))
+            .containsExactly(candidate);
+        for(String invalid:List.of("toolId=other","toolId=published\ntoolId=other"))
+            assertThatThrownBy(()->service.selectTemplates(scope,"model",0,invalid,List.of(candidate),context,()->false,null))
+                .isInstanceOf(IllegalArgumentException.class);
+        var input=new LinkedHashMap<String,Object>(Map.of("question","assetId=target","catalogVersion","1",
+            "candidates",List.of(Map.of("assetId","target"))));
+        assertThat(service.propose(scope,"model",0,ClineDiscoveryPort.Stage.CONFIRM_ASSETS,input,()->false))
+            .containsEntry("selectedAssetIds",List.of("target"));
+        input.put("question","assetId=other");
+        assertThatThrownBy(()->service.propose(scope,"model",0,ClineDiscoveryPort.Stage.CONFIRM_ASSETS,input,()->false))
+            .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(coding,assets);
+    }
+
 
     @Test void doesNotStartClineWhenPublishedTemplatesAcceptNoParameters() {
         var coding = mock(NativeCodingTasks.class);

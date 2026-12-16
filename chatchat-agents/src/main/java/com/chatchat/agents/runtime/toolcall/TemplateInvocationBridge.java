@@ -300,7 +300,8 @@ public final class TemplateInvocationBridge {
             if (hasValue(declaredDefault) && equivalent(value, declaredDefault)) {
                 continue;
             }
-            String quote = userQueryEvidenceQuote(userQuery, value);
+            String quote = value instanceof List<?> || value instanceof Map<?,?>
+                ? structuredQuote(userQuery,declaredName,value) : userQueryEvidenceQuote(userQuery, value);
             if (quote == null && hasValue(declaredDefault)) {
                 // An unverified model/controller override must not poison an otherwise executable
                 // default-backed template. Drop it and let the compiler reapply the authoritative
@@ -400,6 +401,33 @@ public final class TemplateInvocationBridge {
             candidate.getValue()
         ));
         denied.remove(candidate.getKey());
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper EVIDENCE_JSON =
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+
+    // Compare a complete named JSON value, never individual cells or Java collection toString().
+    // Object key order and insignificant whitespace may vary. Array order and scalar types may not.
+    private String structuredQuote(String query,String field,Object value) {
+        if(!hasText(query)) return null;
+        var expected=EVIDENCE_JSON.valueToTree(value);
+        int start=query.indexOf('{');
+        String quote=null;
+        for(int attempt=0; start>=0 && attempt<16; attempt++) {
+            try(var parser=EVIDENCE_JSON.getFactory().createParser(query.substring(start,Math.min(query.length(),start+65536)))) {
+                com.fasterxml.jackson.databind.JsonNode root=EVIDENCE_JSON.readTree(parser);
+                int end=start+Math.toIntExact(parser.currentLocation().getCharOffset());
+                if(root.has(field)) {
+                    if(!expected.equals(root.get(field))) return null;
+                    quote=query.substring(start,end);
+                }
+                start=query.indexOf('{',end);
+            } catch(java.io.IOException invalid) {
+                return null;
+            }
+        }
+        return start<0 ? quote : null;
     }
 
     private String userQueryEvidenceQuote(String userQuery, Object value) {

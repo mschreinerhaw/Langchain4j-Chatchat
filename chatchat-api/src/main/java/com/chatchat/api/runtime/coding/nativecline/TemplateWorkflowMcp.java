@@ -66,10 +66,18 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
     }
 
     public Map<String,Object> call(CodingTaskContract task,String tool,JsonNode args) {
+        return call(task,tool,args,null);
+    }
+
+    public Map<String,Object> call(CodingTaskContract task,String tool,JsonNode args,String resume) {
         try {
             if(!task.authorization().allowedTools().contains(tool) || CodingEngineType.fromContext(task.runtimeContext())!=CodingEngineType.OPENCODE)
                 throw new SecurityException();
             validate(tool,args);
+            if(resume!=null) {
+                if(!tool.equals("execute_template") || !resume.matches("[0-9a-f]{64}")) throw new SecurityException();
+                if(approvals.waitingFor(task,resume)) return waiting(resume);
+            }
             var entries=directory.live(task);
             if(tool.equals("search_assets") || tool.equals("list_templates")) return page(entries,tool,args);
             if(args.has("executionId")) return receipt(task,entries,args.get("executionId").asText(),tool.equals("get_dataset"));
@@ -82,7 +90,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                     "parameters",schema,"outputSchema",metadata.getOrDefault("outputSchema",Map.of()),
                     "assetId",e.assetId(),"revision",e.row().path("revision"));
             }
-            return execute(task,entries,e,schema,args.get("parameters"));
+            return execute(task,entries,e,schema,args.get("parameters"),resume);
         } catch(SecurityException denied) { return Map.of("error","AUTHORIZATION_DENIED_OR_RELEASE_CHANGED"); }
         catch(TemplateInvocationBridge.TemplateBridgeException invalid) {
             return Map.of("error",invalid.code(),"fields",invalid.validationErrors().stream()
@@ -112,7 +120,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         return Map.of("items",page,"total",items.size(),"nextOffset",start+page.size()<items.size()?start+page.size():-1);
     }
 
-    private Map<String,Object> execute(CodingTaskContract c,Map<String,Entry> entries,Entry e,JsonNode schema,JsonNode input) {
+    private Map<String,Object> execute(CodingTaskContract c,Map<String,Entry> entries,Entry e,JsonNode schema,JsonNode input,String resume) {
         if(!schema.isObject()) throw new IllegalArgumentException();
         var params=json.convertValue(input,MAP);
         for(var key:params.keySet()) if(!schema.path("properties").has(key)) throw new IllegalArgumentException();
@@ -140,11 +148,13 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             attrs.put("executionPlan",Map.of("parameters",Map.of(McpTemplateBindingEvidence.CONTEXT_KEY,binding.toMap())));
         }
         String id=evidence.hash(List.of(c.taskId(),e.id(),new TreeMap<>(compiled.parameters())));
+        if(resume!=null && !id.equals(resume)) throw new SecurityException();
         String key=STATE+id;
         var lease=tasks.ownership(c.scope(),c.taskId());
         var pending=json.valueToTree(Map.of("executionId",id,"templateId",e.id(),"status","IN_PROGRESS_OR_UNKNOWN"));
         String admission=evidence.atomic(c,()->{
             if(tasks.privateState(c.scope(),c.taskId(),key)!=null) return "EXISTING";
+            if(resume!=null) throw new SecurityException();
             var state=tasks.get(c.scope(),c.taskId());
             if(state.status().terminal() || state.executionControl().stopReason()!=null) throw new SecurityException();
             var count=tasks.privateState(c.scope(),c.taskId(),STATE+"rounds");
@@ -155,7 +165,11 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             return "ADMITTED";
         });
         if(admission.equals("QUOTA_DENIED")) return Map.of("error",admission);
-        if(admission.equals("EXISTING")) return receipt(c,entries,id,false);
+        String binding=parameterHash(json,Map.of("execution",id,"target",e.target(),"executor",e.executor(),
+                "release",e.row(),"input",input,"plugin",e.plugin()));
+        var decision=admission.equals("EXISTING") ? approvals.claim(c,id,binding) : null;
+        if(admission.equals("EXISTING") && decision==null) return receipt(c,entries,id,false);
+        if(decision!=null && "WAITING".equals(decision.status())) return waiting(id);
         var result=new LinkedHashMap<>(json.convertValue(pending,MAP));
         try {
             String agent=(String)((Map<?,?>)c.runtimeContext().get("businessResources")).get("agentId");
@@ -166,25 +180,27 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             var invocation=ToolRuntimeRequest.builder().toolName(e.executor()).requestId(id)
                 .runtimeMode("analysis").allowedTools(List.of(e.executor())).tenantId(c.scope().tenantId()).userId(c.scope().userId())
                 .toolInput(ToolInput.builder().requestId(id).userId(c.scope().userId()).parameters(args).build()).attributes(attrs).build();
-            if (!reuseSnapshot(c,entries,e,compiled.parameters(),result)) {
+            if(decision!=null && !"APPROVED".equals(decision.status())) {
+                result.put("status",decision.status());
+                result.put("approvalStatus",decision.status());
+            } else if (decision!=null || !reuseSnapshot(c,entries,e,compiled.parameters(),result)) {
+                if(decision!=null) {
+                    var current=tasks.get(c.scope(),c.taskId());
+                    if(current.status().terminal() || current.cancellationRequested() || current.executionControl().stopReason()!=null
+                            || lease.fencingToken()!=tasks.ownership(c.scope(),c.taskId()).fencingToken()
+                            || !e.equals(directory.live(c).get(e.id()))) throw new SecurityException();
+                    result.put("approvalStatus","APPROVED");
+                    invocation.getAttributes().put("mcpConfirmation",Map.of("approved",true,"token",decision.token()));
+                }
                 var run=runtime.execute(invocation);
-                if("confirmation_required".equalsIgnoreCase(run.outcome()) && run.audit()!=null
+                if(decision==null && "confirmation_required".equalsIgnoreCase(run.outcome()) && run.audit()!=null
                         && run.audit().get("confirmation") instanceof Map<?,?> confirmation
                         && confirmation.get("token") instanceof String token && !token.isBlank()) {
                     String detail=e.label()+" / "+e.template()+" ("+e.plugin()+")\n"+json.valueToTree(compiled.parameters());
-                    String decision=detail.length()>1900 ? "APPROVAL_REQUIRED" : approvals.request(c.taskId(),detail);
-                    if ("APPROVED".equals(decision)) {
-                        var current=tasks.get(c.scope(),c.taskId());
-                        if(current.status().terminal() || current.cancellationRequested() || current.executionControl().stopReason()!=null
-                                || lease.fencingToken()!=tasks.ownership(c.scope(),c.taskId()).fencingToken()
-                                || !e.equals(directory.live(c).get(e.id()))) throw new SecurityException();
-                        result.put("approvalStatus","APPROVED");
-                        invocation.getAttributes().put("mcpConfirmation",Map.of("approved",true,"token",token));
-                        run=runtime.execute(invocation);
-                    } else result.put("decision",decision);
+                    if(detail.length()<=1900 && approvals.open(c,id,binding,detail,token)) return waiting(id);
                 }
                 if("confirmation_required".equalsIgnoreCase(run.outcome()) || run.output()!=null &&
-                        "MCP_CONFIRMATION_REQUIRED".equals(run.output().getExceptionType())) result.put("status",result.getOrDefault("decision","APPROVAL_REQUIRED"));
+                        "MCP_CONFIRMATION_REQUIRED".equals(run.output().getExceptionType())) result.put("status","APPROVAL_REQUIRED");
                 else if(run.output()==null || !run.output().isSuccess()) result.put("status","FAILED");
                 else {
                     var data=McpAnalysisPayload.canonicalData(run.output().getData());
@@ -204,6 +220,10 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         result.put("evidenceRef",evidence.register(c,"TEMPLATE_WORKFLOW_RECEIPT",id,Map.copyOf(result),List.of(c.inputSnapshotRef())));
         tasks.privateState(c.scope(),c.taskId(),lease,key,pending,json.valueToTree(result));
         return receipt(c,directory.live(c),id,false);
+    }
+
+    private static Map<String,Object> waiting(String id) {
+        return Map.of("executionId",id,"status","AWAITING_APPROVAL","approvalRequired",true);
     }
 
     public static String parameterHash(ObjectMapper json, Map<?,?> values) {
@@ -297,6 +317,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         if(state==null || !entries.containsKey(state.path("templateId").asText()) || !id.equals(state.path("executionId").asText()))
             throw new SecurityException();
         var result=new LinkedHashMap<>(json.convertValue(state,MAP));
+        if(!download && approvals.waitingFor(c,id)) return waiting(id);
         var asset=result.remove("asset");
         if(!download) {
             if("APPROVAL_REQUIRED".equals(result.get("status"))) result.put("approvalRequired",true);

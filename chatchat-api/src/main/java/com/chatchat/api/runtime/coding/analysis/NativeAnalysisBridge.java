@@ -492,13 +492,16 @@ public final class NativeAnalysisBridge {
                 }
             }
             var submittedSchema=schema==null?Map.<String,Object>of():schema;
-            Map<String,Object> frozenSchema=!visual && submittedSchema.isEmpty()
-                ? Map.of("type","object","properties",Map.of("reportMarkdown",Map.of("type","string")),
-                    "required",List.of("reportMarkdown"),"additionalProperties",true)
-                : submittedSchema;
             var programs = NativePublishedAnalysisPrograms.discover(programLibrary, scope, snapshotTask,
                 Objects.toString(context.runtimeAttributes().get("authorizationAgentId"), null), context.query(), analysisSdkVersion,
                 programInputs, files.size() + 4 <= SiloCodingWorkspaceService.MAX_INPUT_FILES);
+            // A plain answer over verified template snapshots needs no model-generated JSON envelope.
+            boolean workflowText=!visual && submittedSchema.isEmpty() && programs.execution()==null
+                && !workflowSnapshots.isEmpty() && workflowSnapshots.size()==inventory.size();
+            Map<String,Object> frozenSchema=!workflowText && !visual && submittedSchema.isEmpty()
+                ? Map.of("type","object","properties",Map.of("reportMarkdown",Map.of("type","string")),
+                    "required",List.of("reportMarkdown"),"additionalProperties",true)
+                : submittedSchema;
             var discovery=new LinkedHashMap<>(programs.discovery());
             Map<String,Object> programBinding = null;
             String metadataPath;
@@ -592,7 +595,7 @@ public final class NativeAnalysisBridge {
                         || output != null && output.getMetadata() != null && McpResultKind.DOCUMENT.name().equalsIgnoreCase(
                             String.valueOf(output.getMetadata().get(McpServiceResult.RESULT_KIND_KEY)));
                 });
-            boolean nativeText = openCode && !visual && !directAnalysis && programBinding == null
+            boolean nativeText = workflowText || openCode && !visual && !directAnalysis && programBinding == null
                 && (documentAnswer || Boolean.TRUE.equals(context.runtimeAttributes().get("contextOnlyAnswer")));
             String instruction=objective;
             if(discovery.containsKey("workspaceSourcePath"))
@@ -635,7 +638,8 @@ public final class NativeAnalysisBridge {
                         + "for headers, counts and metrics together. Avoid calculate_dimension() and max_row.";
                 }
             }
-            if (nativeText) instruction += "\nGive the analysis in your final Markdown reply. If you generate a report or PNG charts, save the report under output/report and charts under output/chart.";
+            if (workflowText) instruction += "\nReply in Markdown with the exact reportCitation for each snapshot used. No result file is required.";
+            else if (nativeText) instruction += "\nGive the analysis in your final Markdown reply. If you generate a report or PNG charts, save the report under output/report and charts under output/chart.";
             var types=nativeText ? List.of("TEXT") : !visual ? List.of("RESULT")
                 : directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
             if(!visual&&!nativeText)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or chart files.";

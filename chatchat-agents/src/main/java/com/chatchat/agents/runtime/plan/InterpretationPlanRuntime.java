@@ -5638,6 +5638,13 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
             && Objects.equals(step.input().get(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE),
                 publishedMeta.get("reviewedTemplateRelease"))
             && publishedMeta.get("reviewedTemplateRelease") instanceof String;
+        // Legacy fixed-scope query publishers can require a plain query without a filters envelope.
+        if (com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata.fixedScope(metadata).isPresent()
+                && publishedProperties.containsKey("query") && stringValues(schema.get("required")).contains("query")
+                && !hasNonBlank(semantic,"query") && !semantic.containsKey("cursor")) {
+            String original=originalUserQuery(request);
+            if(original!=null && !original.isBlank()) semantic.put("query",original);
+        }
         ToolArgumentCompiler.CompilationResult compilation = TOOL_ARGUMENT_COMPILER.compile(semantic, schema);
         if (configuredTemplate && (compilation.valid() || compilation.validationErrors().stream()
                 .allMatch(error -> "REQUIRED_PARAMETER_MISSING".equals(error.errorCode())))) {

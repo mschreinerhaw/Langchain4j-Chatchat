@@ -7,6 +7,31 @@ import {createHash} from 'node:crypto';
 import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
 import {templateWorkflowTools, workflowPath, permitsNativeBrokerRequest} from '../src/task-contract.mjs';
 import {stageNativeDownload} from '../src/native-capability-files.mjs';
+import {executeWorkflow} from '../src/workflow-approval.mjs';
+
+test('a Java continuation survives a restart and never changes the approved execution',async()=>{
+ const id='a'.repeat(64), calls=[];
+ const pending=new Response(null,{status:202,headers:{'X-Workflow-Wait':id}});
+ const reply=await executeWorkflow(async key=>{
+  calls.push(key);
+  if(calls.length===1)return pending;
+  if(calls.length===2)throw new TypeError('connection lost');
+  if(calls.length===3)return new Response(null,{status:503});
+  return new Response('ok');
+ },new AbortController().signal,()=>true,async()=>{});
+ assert.deepEqual(calls,[undefined,id,id,id]);
+ assert.equal(await reply.text(),'ok');
+});
+
+test('no retry on unknown initial outcome, swapped execution or stopped task',async()=>{
+ const signal=new AbortController().signal;
+ let calls=0;
+ await assert.rejects(executeWorkflow(async()=>{calls++;throw new TypeError('lost');},signal,()=>true));
+ assert.equal(calls,1);
+ const send=async key=>new Response(null,{status:202,headers:{'X-Workflow-Wait':(key?'b':'a').repeat(64)}});
+ await assert.rejects(executeWorkflow(send,signal,()=>true,async()=>{}),/Invalid workflow/);
+ await assert.rejects(executeWorkflow(send,signal,()=>false),/no longer active/);
+});
 
 test('workflow is a distinct six-tool remote capability, never inherited by studio or planning',()=>{
  const config={engineType:'OPENCODE',toolPermissions:['read_files'],runtimeTools:[...templateWorkflowTools,'document_search']};

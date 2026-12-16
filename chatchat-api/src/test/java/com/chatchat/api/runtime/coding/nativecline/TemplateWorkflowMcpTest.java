@@ -2,32 +2,71 @@ package com.chatchat.api.runtime.coding.nativecline;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
+import java.time.*;
+import com.chatchat.agents.runtime.coding.*;
+import com.chatchat.common.runtime.coding.*;
+import com.chatchat.api.runtime.evidence.JdbcRuntimeEvidenceStore;
+import org.springframework.jdbc.datasource.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TemplateWorkflowMcpTest {
-    @org.junit.jupiter.api.Test void approvalIsBoundToThePendingTaskAndSingleUse() throws Exception {
-        var approvals=new TemplateApproval();
-        var pending=java.util.concurrent.CompletableFuture.supplyAsync(()->approvals.request("one","read"));
-        for(int i=0;i<100 && approvals.form("one").isEmpty();i++) Thread.sleep(10);
-        String id=approvals.form("one").get("id").toString();
-        var answer=java.util.Map.<String,Object>of("q0","approve");
-        assertThrows(IllegalStateException.class,()->approvals.respond("two",id,answer));
-        assertThrows(IllegalArgumentException.class,()->approvals.respond("one",id,java.util.Map.of("q0","yes")));
-        approvals.respond("one",id,answer);
-        assertEquals("APPROVED",pending.get(2,java.util.concurrent.TimeUnit.SECONDS));
-        assertThrows(IllegalStateException.class,()->approvals.respond("one",id,answer));
-        assertTrue(approvals.form("one").isEmpty());
+    private final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
+    private final String id="a".repeat(64);
+
+    @Test void durableApprovalSurvivesInstanceChangesAndIsConsumedOnce() {
+        var db=new DriverManagerDataSource("jdbc:h2:mem:approval-"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE","sa","");
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+            new org.springframework.core.io.ClassPathResource("runtime-evidence-schema.sql")).execute(db);
+        var scope=new com.chatchat.common.kernel.KernelDataScope("tenant","owner","trace",null,"run",null,Map.of());
+        var clock=Clock.fixed(Instant.parse("2026-12-16T00:00:00Z"),ZoneOffset.UTC);
+        var pool=java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        try {
+            java.util.function.Function<Set<CodingTaskAccess.Action>,DurableCodingTaskService> instance=grants->new DurableCodingTaskService(
+                new JdbcRuntimeEvidenceStore(new org.springframework.jdbc.core.JdbcTemplate(db),json,new DataSourceTransactionManager(db)),
+                json,clock,new BoundCodingTaskAccess(()->scope,grants),
+                (owner,ref)->true,null,pool,new org.springframework.scheduling.concurrent.ConcurrentTaskScheduler(pool));
+            java.util.function.Supplier<DurableCodingTaskService> service=()->instance.apply(EnumSet.allOf(CodingTaskAccess.Action.class));
+            var tasks=service.get();
+            var c=new CodingTaskContract(CodingProtocol.VERSION,"task",scope,
+                new CodingTaskContract.Objective("Review template",List.of("result.jsonl"),List.of("criteria:fixed")),
+                "input:fixture",List.of(),"workspace:task",
+                new CodingTaskContract.Authorization("decision:fixture",List.of("execute_template"),List.of("input:fixture"),List.of("input:fixture"),
+                    List.of("output:task"),CodingTaskContract.NetworkPolicy.NONE,List.of(),List.of(CodingTaskContract.SideEffect.CODE_EXECUTION)),
+                new CodingTaskContract.Budget("budget",clock.instant().plusSeconds(600),10,1000,100,10,"10","USD",1000,1024,1000),
+                "environment:fixture","validation:fixture",
+                new CodingTaskContract.OutputContract(CodingTaskContract.ResultFormat.JSON_LINES,"schema:result","schema:validation",List.of("result.jsonl"),
+                    List.of("application/x-ndjson"),100,1000,List.of(CodingTaskContract.RequiredEvidence.values())));
+            tasks.submit(c);
+            tasks.claim(scope,"task","worker",Duration.ofSeconds(60),tasks.get(scope,"task").revision());
+            var window=Duration.ofMinutes(5);
+            var first=new TemplateApproval(tasks,clock,window);
+            assertTrue(first.open(c,id,"binding","read","private-token"));
+            var other=new TemplateApproval(instance.apply(Set.of(CodingTaskAccess.Action.READ,CodingTaskAccess.Action.SUBMIT)),Clock.offset(clock,Duration.ofSeconds(50)),window);
+            var form=other.form(scope,"task");
+            String key=form.get("id").toString();
+            assertFalse(form.toString().contains("private-token"));
+            var answer=Map.<String,Object>of("q0","approve");
+            assertThrows(IllegalStateException.class,()->other.respond(scope,"task","wrong",answer));
+            assertThrows(IllegalArgumentException.class,()->other.respond(scope,"task",key,Map.of("q0","yes")));
+            assertEquals("WAITING",other.claim(c,id,"binding").status());
+            other.respond(scope,"task",key,answer);
+            assertThrows(IllegalStateException.class,()->first.respond(scope,"task",key,answer));
+            var restarted=new TemplateApproval(service.get(),clock,window);
+            assertThrows(SecurityException.class,()->restarted.claim(c,id,"changed"));
+            assertEquals("private-token",restarted.claim(c,id,"binding").token());
+            assertNull(first.claim(c,id,"binding"));
+            assertTrue(first.open(c,"two","binding","read","secret"));
+            other.respond(scope,"task",first.form(scope,"task").get("id").toString(),Map.of("q0","reject"));
+            assertEquals(new TemplateApproval.Decision("REJECTED",null),first.claim(c,"two","binding"));
+            assertTrue(first.open(c,"three","binding","read","secret"));
+            var expired=new TemplateApproval(service.get(),Clock.offset(clock,window),window);
+            assertTrue(expired.form(scope,"task").isEmpty());
+            assertEquals(new TemplateApproval.Decision("APPROVAL_EXPIRED",null),expired.claim(c,"three","binding"));
+        } finally { pool.shutdownNow(); }
     }
 
-    private final ObjectMapper json=new ObjectMapper();
-    private final String id="a".repeat(64);
-    @Test void rejectedApprovalsNeverAuthorizeAndHashesRespectParameterTypes() throws Exception {
-        var approvals=new TemplateApproval();
-        var pending=java.util.concurrent.CompletableFuture.supplyAsync(()->approvals.request("one","read"));
-        for(int i=0;i<100 && approvals.form("one").isEmpty();i++) Thread.sleep(10);
-        approvals.respond("one",approvals.form("one").get("id").toString(),java.util.Map.of("q0","reject"));
-        assertEquals("REJECTED",pending.get(2,java.util.concurrent.TimeUnit.SECONDS));
+    @Test void hashesRespectParameterTypes() {
         var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
         assertNotEquals(TemplateWorkflowMcp.parameterHash(mapper,java.util.Map.of("x",1)),
             TemplateWorkflowMcp.parameterHash(mapper,java.util.Map.of("x","1")));

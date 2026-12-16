@@ -287,6 +287,7 @@ export async function openCodeWorker(config, session) {
       } } : {}),
       ...(workflows ? { template_workflow: {
         type: 'remote', url: 'http://127.0.0.1:18329'+workflowPath, protocol: 'legacy', codemode: false, pool: false,
+        timeout: { execution: 1020000 },
         headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
       } } : {}),
       ...(resources.length ? { runtime_resources: {

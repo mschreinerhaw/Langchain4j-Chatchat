@@ -13,6 +13,7 @@ import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,c
 import {join} from 'node:path';
 import {createHash,randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
 import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,validatesOpenCodeArtifact,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest,openCodeResourceTools,workflowPath,templateWorkflowTools,calendarPath,calendarTools} from './task-contract.mjs';
+import {executeWorkflow} from './workflow-approval.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
 import {Journal} from './journal.mjs';
@@ -657,8 +658,11 @@ async function broker(r,path){
      maxTokens:outputLimit,
      publishedMaxTokens:modelProfile.maxTokens??null,managedGateway:!!managed});
     if(reservation)settlements.dispatch(reservation);
+    const post=resume=>fetch(url,{method:'POST',headers:resume?{...headers,'X-Workflow-Resume':resume}:headers,
+      body:request,signal:upstreamSignal,redirect:'error'});
     const upstream=managed?await requestModelGateway(url,{headers,body:request,signal:upstreamSignal})
-     :await fetch(url,{method:'POST',headers,body:request,signal:upstreamSignal,redirect:'error'});
+     :workflow && requestBody.method==='tools/call' && requestBody.params.name==='execute_template'
+       ?await executeWorkflow(post,upstreamSignal,()=>live(r)):await post();
     if(modelProfile&&upstream.ok&&r.contract.analysisMetadataPath){
      const receipts=evidenceModelReceipts(requestBody);
      if(receipts.length)try{event(r,'model.request.evidence_observed',{requestId,requestSha256:jsonHash(requestBody),receipts});}catch{}

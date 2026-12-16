@@ -13,6 +13,20 @@ class TemplateInvocationBridgeTest {
 
     private final TemplateInvocationBridge bridge = new TemplateInvocationBridge();
 
+    @Test void structuredEvidenceRequiresExactNamedValuesAndTypes() {
+        var descriptor=template("RECON",Map.of("rows",Map.of("type","array","items",Map.of("type","object"))),new String[]{"rows"});
+        var rows=List.of(Map.of("price",5,"name","A"));
+        java.util.function.Function<String,TemplateInvocationBridge.BridgeRequest> request=query->
+            new TemplateInvocationBridge.BridgeRequest("python_analysis_execute",null,"RECON",descriptor,
+                Map.of("parameters",Map.of("rows",rows)),null,false,true,
+                new TemplateInvocationBridge.EvidenceContext(query,Map.of()));
+        String query="Use {\"rows\": [ {\"name\": \"A\", \"price\": 5} ]} for reconciliation";
+        assertThat(bridge.prepare(request.apply(query)).parameters()).containsEntry("rows",rows);
+        for(String bad:List.of(query.replace("rows","other"),query.replace("5","6"),query.replace("5","\"5\""),
+                query.replace("A","a"),query.replace("5","4,\"price\":5")))
+            assertThatThrownBy(()->bridge.prepare(request.apply(bad))).isInstanceOf(RuntimeException.class);
+    }
+
     @Test void usesDeclaredDateDefaultWhenTheQuestionHasNoTimeEvidence() {
         var descriptor = template("ORDER_QUERY",
             Map.of("asOf", Map.of("type", "string", "format", "date", "default", "2025-01-01")),

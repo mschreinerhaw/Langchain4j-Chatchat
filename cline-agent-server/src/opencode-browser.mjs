@@ -7,12 +7,12 @@ import {randomUUID,createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {frames} from './oci-shell-wire.mjs';
 
-const tool={name:'test',description:'Offline work/ or output/ HTML; assets relative to page or workspace. CSS steps: press Enter/Space/Escape/ArrowUp/ArrowDown, text contains, exact equals, route checks pathname+query+hash after click, bars checks visible SVG rect data-value and proportional heights against JSON number array.',
+const tool={name:'test',description:'Offline work/ or output/ HTML; assets relative to page or workspace. Fresh browser per call. Test persistence in one steps array: fill, reload, value. CSS selector except reload. press Enter/Space/Escape/ArrowUp/ArrowDown, text contains, exact equals, route checks pathname+query+hash, bars checks SVG rect data-value and proportional heights against JSON number array.',
  inputSchema:{type:'object',required:['path'],additionalProperties:false,properties:{
   path:{type:'string'},assets:{type:'array',items:{type:'string'},maxItems:16},
   viewport:{type:'string',enum:['desktop','tablet','phone']},
-  steps:{type:'array',maxItems:40,items:{type:'object',required:['action','selector'],additionalProperties:false,
-   properties:{action:{type:'string',enum:['click','fill','press','text','exact','chart','bars','route']},selector:{type:'string'},value:{type:'string'}}}}
+  steps:{type:'array',maxItems:40,items:{type:'object',required:['action'],additionalProperties:false,
+   properties:{action:{type:'string',enum:['click','fill','press','text','exact','chart','bars','route','reload','value']},selector:{type:'string'},value:{type:'string'}}}}
  }}};
 
 const chunkTool={name:'chunk',description:'Build long web files in sections. Omit content to resume (hash and tail). Create without hash; append with previous sha256. Stale writes rejected.',

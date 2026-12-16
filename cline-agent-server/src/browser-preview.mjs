@@ -85,8 +85,22 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   await ready;
   await wait(180);
   for(const step of steps){
-   const {action,selector,value=''}=step;
+   const {action,selector='',value=''}=step;
    if(typeof selector!=='string'||selector.length>240||typeof value!=='string'||value.length>512)throw Error('Invalid step');
+   if(!selector.trim()&&action!=='reload'&&action!=='route'){
+    failure('Step '+(results.length+1)+': CSS selector required for '+action);break;
+   }
+   if(action==='reload'){
+    // Wait for a new document, not an old element still visible during navigation.
+    const {frameTree:{frame}}=await call('Page.getFrameTree');
+    const ready=new Promise(resolve=>{loaded=resolve;});
+    await call('Page.reload',{ignoreCache:true});
+    const complete=await Promise.race([ready.then(()=>true),wait(4000,false,{ref:false})]);
+    const {frameTree:{frame:next}}=await call('Page.getFrameTree');
+    if(!complete||!next.loaderId||next.loaderId===frame.loaderId){failure('Page reload did not complete');break;}
+    results.push({action,selector,actual:'reloaded'});
+    continue;
+   }
    if(action==='route'){
     const expected=new URL(value,origin);
     if(!value.startsWith('/')||expected.origin!==origin||!Object.hasOwn(files,decodeURIComponent(expected.pathname.slice(1))))
@@ -141,22 +155,35 @@ async function probe({action,selector,value}){
    if(action==='bars'){
     const expected=JSON.parse(value);
     if(!Array.isArray(expected)||!expected.length||expected.length>64||
-       !expected.every(v=>Number.isFinite(v)&&v>=0)||!expected.some(v=>v>0))throw Error('Expected nonnegative bar values');
+       !expected.every(v=>Number.isFinite(v)&&v>=0))throw Error('Expected nonnegative bar values');
     const marks=[...el.querySelectorAll('rect[data-value]')];
     if(marks.length===expected.length){
      const heights=marks.map(mark=>mark.getBoundingClientRect().height);
-     const scale=Math.max(...heights)/Math.max(...expected);
+     const maximum=Math.max(...expected);
+     const scale=maximum===0?1:Math.max(...heights)/maximum;
      if(scale>0 && marks.every((mark,index)=>{
       const attr=mark.getAttribute('data-value'), amount=expected[index];
       return attr.trim()!==''&&Number(attr)===amount&&mark instanceof SVGRectElement&&
-       (amount===0?heights[index]===0:heights[index]>0&&mark.getBoundingClientRect().width>0&&
+       (amount===0?mark.height.baseVal.value===0&&heights[index]===0:heights[index]>0&&mark.getBoundingClientRect().width>0&&
         mark.checkVisibility({opacityProperty:true,visibilityProperty:true}))&&
        Math.abs(heights[index]-scale*amount)<=0.5;
      }))return JSON.stringify(expected);
     }
     if(i===19)throw Error('SVG bar data or heights differ from '+value);
    }
-   if(action==='exact'&&el.innerText?.trim()===value&&el.checkVisibility({opacityProperty:true,visibilityProperty:true}))return value;
+   if(action==='value'&&el.matches('input,select,textarea')&&el.checkVisibility({opacityProperty:true,visibilityProperty:true})){
+    if(el.value===value)return value;
+    if(i===19)throw Error('Expected '+selector+' value '+value+', got '+el.value);
+   }
+   if(action==='exact'||action==='text'){
+    const visible=el.checkVisibility({opacityProperty:true,visibilityProperty:true});
+    const text=el.innerText;
+    if(visible&&(action==='exact'?text?.trim()===value:text?.includes(value)))return action==='exact'?value:text.slice(0,240);
+    if(i===19){
+     if(!visible)throw Error('Hidden element '+selector);
+     throw Error('Expected '+selector+' '+value+', got '+text?.trim().slice(0,96));
+    }
+   }
    if(action==='chart'&&box.width&&box.height&&el.checkVisibility({opacityProperty:true,visibilityProperty:true})){
     if(el instanceof SVGSVGElement){
      const marks=[...el.querySelectorAll('path,rect,circle,ellipse,polygon,polyline,line')].filter(mark=>{
@@ -173,7 +200,6 @@ async function probe({action,selector,value}){
      if(pixels.some(pixel=>pixel!==pixels[0]))return 'Canvas: nonuniform pixels';
     }
    }
-   if(action==='text'&&el.innerText?.includes(value)&&el.getClientRects().length)return el.innerText.slice(0,240);
    if(action==='press'){
     if(el.matches(':disabled')||!el.checkVisibility({opacityProperty:true,visibilityProperty:true}))throw Error('Unavailable '+selector);
     el.focus();
@@ -187,6 +213,7 @@ async function probe({action,selector,value}){
     const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value')?.set;
     if(!setter)throw Error('Not a form control');
     setter.call(el,value);
+    if(el.value!==value)throw Error('Control rejected value for '+selector);
     for(const type of ['input','change'])el.dispatchEvent(new Event(type,{bubbles:true}));
     return el.value;
    }

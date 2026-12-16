@@ -38,7 +38,7 @@ public record NativeProjectArchive(DurableCodingTaskService tasks, SiloCodingWor
             if (outcome.status()==CodingTaskOutcome.Status.COMPLETED) {
                 var state=silo.get(scope,id);
                 if ("COMPLETED".equals(state.status()) && state.delivery()!=null) {
-                    var entries=state.delivery().artifacts();
+                    var entries=state.delivery().artifacts().stream().filter(NativeProjectArchive::projectFile).toList();
                     if (entries.stream().anyMatch(f->f.path().matches("(?i)output/.+\\.html?"))) {
                         versions.add(new Version(id,state.deliveryHash(),entries.size(),
                             entries.stream().mapToLong(SiloCodingWorkspaceService.Artifact::size).sum(),
@@ -88,15 +88,24 @@ public record NativeProjectArchive(DurableCodingTaskService tasks, SiloCodingWor
         return name;
     }
 
-    private record Member(String task,String id,String ref,SiloCodingWorkspaceService.Artifact artifact) {}
+    private static boolean projectFile(SiloCodingWorkspaceService.Artifact entry) {
+        return entry.path().startsWith("output/");
+    }
 
-    private static Map<String,Member> members(SiloCodingWorkspaceService.State state) {
+    record Member(String task,String id,String ref,SiloCodingWorkspaceService.Artifact artifact) {}
+
+    static Map<String,Member> members(SiloCodingWorkspaceService.State state) {
         var files=new LinkedHashMap<String,Member>();
         if (!"COMPLETED".equals(state.status()) || state.delivery()==null) return files;
-        int i=0;
-        for (var entry:state.delivery().artifacts()) {
+        var artifacts=state.delivery().artifacts();
+        // Sealing appends the executor-stop receipt after the artifact IDs.
+        if (state.assetIds().size()<artifacts.size()) throw new IllegalArgumentException("Incomplete delivery mapping");
+        for (int i=0;i<artifacts.size();i++) {
+            var entry=artifacts.get(i);
+            // Work scripts are evidence. Keep original offsets in the parallel asset list.
+            if (!projectFile(entry)) continue;
             var ref="coding-node:"+state.delivery().deliveryVersion()+":"+entry.path();
-            var member=new Member(state.taskId(),state.assetIds().get(i++),ref,entry);
+            var member=new Member(state.taskId(),state.assetIds().get(i),ref,entry);
             if(files.put(entryName(entry.path()),member)!=null)throw new IllegalArgumentException("Repeated file");
         }
         return files;

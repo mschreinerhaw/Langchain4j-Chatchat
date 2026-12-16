@@ -100,3 +100,20 @@ for(const variant of ['valid','wrong-data','wrong-height','wrong-route','partial
  if(variant!=='valid')assert.equal(receipt.results.length,variant==='wrong-route'?2:variant==='partial-text'?3:4);
  console.log(variant,receipt.status,receipt.results.length);
 }
+for(const variant of ['restored','lost','invalid-option','wrong-zero']){
+ const html=`<select><option>all</option><option>east</option></select>
+  <svg><rect data-value="0" width="10" height="${variant==='wrong-zero'?10:0}"/></svg>
+  <script>const field=document.querySelector("select");
+  field.onchange=()=>localStorage.region=field.value;
+  ${variant==='lost'?'':'field.value=localStorage.region||"all";'}
+  </script><p></p><script>document.querySelector("p").textContent=performance.getEntriesByType("navigation")[0].type;</script>`;
+ const steps=[{action:'fill',selector:'select',value:variant==='invalid-option'?'invalid':'east'},
+  {action:'reload'},{action:'exact',selector:'p',value:'reload'},
+  {action:'value',selector:'select',value:'east'},{action:'bars',selector:'svg',value:'[0]'}];
+ const input=JSON.stringify({files:{[entry]:html},path:entry,steps});
+ const result=spawnSync(process.execPath,[script('browser-preview')],{input,timeout:35000,maxBuffer:6*1024*1024});
+ const receipt=JSON.parse(result.stdout);
+ assert.equal(receipt.status,variant==='restored'?'PASSED':'FAILED',JSON.stringify(receipt.errors));
+ assert.equal(receipt.results.length,{'invalid-option':0,lost:3,'wrong-zero':4,restored:5}[variant]);
+ console.log(variant,receipt.status,receipt.results.length);
+}

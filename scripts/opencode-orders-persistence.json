@@ -1,0 +1,31 @@
+{
+  "files": ["index.html"],
+  "steps": [
+    {"action":"exact","selector":"#count","value":"4"},
+    {"action":"exact","selector":"#total","value":"¥90.15"},
+    {"action":"bars","selector":"#bars","value":"[57.05,33.10]"},
+    {"action":"fill","selector":"#region","value":"west"},
+    {"action":"exact","selector":"#total","value":"¥33.10"},
+    {"action":"fill","selector":"#min","value":"1"},
+    {"action":"exact","selector":"#count","value":"1"},
+    {"action":"text","selector":"#rows","value":"A02"},
+    {"action":"exact","selector":"#total","value":"¥32.80"},
+    {"action":"bars","selector":"#bars","value":"[0,32.80]"},
+    {"action":"reload"},
+    {"action":"value","selector":"#region","value":"west"},
+    {"action":"value","selector":"#min","value":"1"},
+    {"action":"exact","selector":"#total","value":"¥32.80"},
+    {"action":"fill","selector":"#min","value":"100"},
+    {"action":"exact","selector":"#count","value":"0"},
+    {"action":"exact","selector":"#total","value":"¥0.00"},
+    {"action":"exact","selector":"#empty","value":"暂无订单"},
+    {"action":"bars","selector":"#bars","value":"[0,0]"},
+    {"action":"press","selector":"#reset","value":"Enter"},
+    {"action":"exact","selector":"#total","value":"¥90.15"},
+    {"action":"reload"},
+    {"action":"value","selector":"#region","value":"all"},
+    {"action":"value","selector":"#min","value":"0"},
+    {"action":"exact","selector":"#count","value":"4"},
+    {"action":"bars","selector":"#bars","value":"[57.05,33.1]"}
+  ]
+}

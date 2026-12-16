@@ -157,8 +157,13 @@ public class PythonDataFileService {
             Path root = root();
             Path path = root.resolve(component(tenant)).resolve(component(owner)).resolve("uploads").normalize();
             if (!path.startsWith(root)) throw new IllegalArgumentException("非法数据目录");
+            boolean existing = Files.exists(path, LinkOption.NOFOLLOW_LINKS);
             Files.createDirectories(path);
-            makeRuntimeTraversable(path);
+            // Existing host volumes may grant access via ACL without granting chmod.
+            // Reapplying 0755 would also replace the ACL mask on each execution.
+            if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+                throw new java.io.IOException("Invalid uploads directory");
+            if (!existing || !Files.isReadable(path) || !Files.isExecutable(path)) makeRuntimeTraversable(path);
             return path;
         } catch (java.io.IOException ex) {
             throw new IllegalStateException("无法创建用户数据目录", ex);

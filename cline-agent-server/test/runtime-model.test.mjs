@@ -284,6 +284,25 @@ test('tiered history preserves recent retries, errors, evidence and explicit lin
  }
 });
 
+test('repeated exploration uses task-local selectors and actual bytes, with a soft historical budget',()=>{
+ const read=(id,filePath,content)=>[
+  {role:'assistant',tool_calls:[{id,function:{name:'read',arguments:JSON.stringify({filePath})}}]},
+  {role:'tool',tool_call_id:id,content}];
+ const old=Array.from({length:20},(_,i)=>read('old'+i,'work/file'+i+'.js','x'.repeat(6000))).flat();
+ const messages=[...old,...read('a','work/a.py','42'),...read('b','/workspace/work/a.py','42'),
+  ...read('c','./work/a.py','42'),...read('d','work/a.py','43')];
+ const body={messages};
+ applyRuntimeReasoning(body,{},false,'OPENCODE',{});
+ assert.ok(body.messages[1].content.length<450);
+ assert.ok(body.messages[39].content.length>1024);
+ assert.equal(messages[1].content.length,6000);
+ assert.match(body.messages.at(-3).content,/Same observation 3 times/);
+ assert.equal(body.messages.at(-1).content,'43');
+ const next={messages:[...messages,{role:'user',content:'again'},...read('e','work/a.py','42')]};
+ applyRuntimeReasoning(next,{},false,'OPENCODE',{});
+ assert.equal(next.messages.at(-1).content,'42');
+});
+
 test('Native editor hints preserve stricter contracts, permissions and protocol boundaries',()=>{
  const tools=[editorTool('write','content')];
  tools[0].function.parameters.properties.content.maxLength=256;

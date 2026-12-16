@@ -193,11 +193,18 @@ function replayArguments(fn) {
   if (!args || Array.isArray(args) || typeof args!=='object' ||
       Object.values(args).some(v=>typeof v!=='string' && typeof v!=='boolean' && !Number.isSafeInteger(v)))
    return fn.arguments;
+  if(fn.name==='read'){
+   for(const field of ['path','filePath']){
+    const value=args[field];
+    if(typeof value==='string'&&/^(?:\/workspace\/|\.\/)(?:input|work|output)\//.test(value)
+       && !value.split('/').includes('..'))args[field]=value.replace(/^(?:\/workspace\/|\.\/)/,'');
+   }
+  }
   return Object.fromEntries(Object.entries(args).sort(([a],[b])=>a<b?-1:a>b?1:0));
  } catch { return fn.arguments; }
 }
 // Only shorten provider history. Native events, audit hashes and workspace files stay intact.
-function olderReceipt(fn,content){
+function olderReceipt(fn,content,pressure=false){
  if(content.length<2048)return content;
  if(fn.name==='runtime_python_execute'){
   try{
@@ -206,8 +213,9 @@ function olderReceipt(fn,content){
       typeof result.stdout!=='string'||result.stdout.length<1600||
       !/^work\/python-[a-f0-9-]{36}-stdout\.txt$/.test(file?.path)||
       !/^[a-f0-9]{64}$/.test(file.sha256)||!Number.isSafeInteger(file.bytes)||file.bytes<=4096)return content;
-   return JSON.stringify({...result,stdout:result.stdout.slice(0,384)+
-    '\n[Historical preview. Read stdoutFile and verify sha256 before reuse.]\n'+result.stdout.slice(-512)});
+   const width=pressure?96:384;
+   return JSON.stringify({...result,stdout:result.stdout.slice(0,width)+
+    '\n[Historical preview. Read stdoutFile and verify sha256 before reuse.]\n'+result.stdout.slice(-width)});
   }catch{return content;}
  }
  if(fn.name!=='read'||/(?:error:|permission denied|not found|traceback|execution failed)/i.test(content))return content;
@@ -220,7 +228,7 @@ function olderReceipt(fn,content){
  const metadata=/^(?:\/workspace\/)?input\/data\/\d+\/(?:data-supply-manifest|source-\d+-context)\.json$/.test(path);
  const source=/^(?:\/workspace\/)?(?:work|output)\/[\w./-]+\.(?:py|html|css|[cm]?js|tsx?)$/.test(path);
  if(!metadata&&!source||path.split('/').includes('..'))return content;
- const width=metadata?900:512;
+ const width=pressure?96:metadata?900:512;
  if(content.length<=2*width+512)return content;
  const digest=createHash('sha256').update(content).digest('hex').slice(0,16);
  return content.slice(0,width)+'\n[Historical excerpt, receipt '+digest+
@@ -233,9 +241,9 @@ function reduceToolReplay(body){
  let truncated=false;
  const recent=body.messages.filter(m=>m?.role==='assistant'&&m.tool_calls?.length).slice(-2);
  const cutoff=recent.length===2?body.messages.lastIndexOf(recent[0]):0;
- const folded=new Set();
+ const folded=new Set(),older=[],counts=new Map();
  const messages=body.messages.map((message,index)=>{
-  if(message?.role==='user'){calls.clear();seen.clear();folded.clear();truncated=false;}
+  if(message?.role==='user'){calls.clear();seen.clear();folded.clear();counts.clear();truncated=false;}
   if(message?.role==='assistant'&&Array.isArray(message.tool_calls)){
    for(const call of message.tool_calls){
     if(typeof call?.id==='string'&&typeof call.function?.arguments==='string')
@@ -246,8 +254,13 @@ function reduceToolReplay(body){
   const fn=calls.get(message.tool_call_id);
   if(!fn)return message;
   if(['write','edit'].includes(fn.name)&&message.content.includes('output token limit (stop reason: length)'))truncated=true;
-  if(!['read','glob','grep','skill','runtime_python_execute'].includes(fn.name)||message.content.length<512)return message;
-  const key=JSON.stringify([fn.name,replayArguments(fn),message.content]);
+  if(!['read','glob','grep','skill','runtime_python_execute'].includes(fn.name))return message;
+  const exploratory=['read','glob','grep'].includes(fn.name);
+  if(!exploratory&&message.content.length<512)return message;
+  const digest=createHash('sha256').update(message.content).digest('hex');
+  const key=JSON.stringify([fn.name,replayArguments(fn),digest]);
+  const count=(counts.get(key)??0)+1;
+  counts.set(key,count);
   const first=seen.get(key);
   if(!first){
    seen.set(key,message.tool_call_id);
@@ -255,6 +268,7 @@ function reduceToolReplay(body){
     const content=olderReceipt(fn,message.content);
     if(content!==message.content){
      folded.add(message.tool_call_id);
+     older.push({index,fn});
      return {...message,content};
     }
    }
@@ -262,8 +276,19 @@ function reduceToolReplay(body){
   }
   // An explicit new read must still be able to recover a previously shortened result.
   if(folded.has(first)&&index>=cutoff){seen.set(key,message.tool_call_id);return message;}
+  if(exploratory&&count>=3&&index>=cutoff&&message.content.length<512){
+   return {...message,content:message.content+'\n[Same observation '+count+' times. Reuse it or narrow the next query if more evidence is needed.]'};
+  }
+  if(message.content.length<512)return message;
   return {...message,content:'[Same result as tool call '+first+']'};
  });
+ // A soft budget for recoverable previews only. Keep locators even after it is spent.
+ let remaining=12288;
+ for(const {index,fn} of older.reverse()){
+  if(messages[index].content.length>remaining)
+   messages[index].content=olderReceipt(fn,body.messages[index].content,true);
+  remaining-=messages[index].content.length;
+ }
  if(messages.some((m,i)=>m!==body.messages[i]))body.messages=messages;
  return truncated;
 }

@@ -16,6 +16,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 class PythonDataFileServiceTest {
     @TempDir Path temp;
+    @Test void preservesUsableUploadsPermissions() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(temp.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        var properties = new PythonRuntimeProperties();
+        properties.setDataRoot(temp.toString());
+        var service = new PythonDataFileService(properties, mock(InternalCredentialProperties.class), new ObjectMapper());
+        var uploads = service.uploads("tenant", "owner");
+        var permissions = java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxr-x");
+        Files.setPosixFilePermissions(uploads, permissions);
+        assertThat(service.uploads("tenant", "owner")).isEqualTo(uploads);
+        assertThat(Files.getPosixFilePermissions(uploads)).isEqualTo(permissions);
+    }
+
     @Test void codingChunkIsImmutableAndIdempotent() throws Exception {
         PythonRuntimeProperties properties=new PythonRuntimeProperties();properties.setDataRoot(temp.toString());
         InternalCredentialProperties credentials=mock(InternalCredentialProperties.class);

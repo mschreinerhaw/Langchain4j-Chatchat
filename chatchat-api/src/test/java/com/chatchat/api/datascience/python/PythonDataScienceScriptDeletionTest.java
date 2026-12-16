@@ -35,6 +35,33 @@ class PythonDataScienceScriptDeletionTest {
     @Mock PythonSystemExampleCatalog exampleCatalog;
     @InjectMocks PythonDataScienceService service;
 
+    @Test void rejectsMissingForeignAndIncompleteTemplateReceipts() {
+        var row = new PythonExecutionEntity();
+        row.setTenantId("tenant");
+        row.setOwnerId("owner");
+        row.setTemplateId("template");
+        row.setAssetId("asset");
+        row.setStatus("SUCCEEDED");
+        row.setExitCode(0);
+        when(executionRepository.findById("id")).thenReturn(Optional.of(row));
+        java.util.function.Supplier<Optional<PythonExecutionEntity>> lookup =
+            () -> service.completedTemplateRun("tenant","owner","template","asset","id");
+        org.junit.jupiter.api.Assertions.assertTrue(lookup.get().isEmpty());
+        row.setFinishedAt(java.time.Instant.now());
+        org.junit.jupiter.api.Assertions.assertSame(row, lookup.get().orElseThrow());
+        for (int i=0;i<5;i++) {
+            String[] keys={"tenant","owner","template","asset","id"};
+            keys[i]="other";
+            org.junit.jupiter.api.Assertions.assertTrue(service.completedTemplateRun(
+                keys[0],keys[1],keys[2],keys[3],keys[4]).isEmpty());
+        }
+        row.setExitCode(1);
+        org.junit.jupiter.api.Assertions.assertTrue(lookup.get().isEmpty());
+        row.setExitCode(0);
+        row.setStatus("FAILED");
+        org.junit.jupiter.api.Assertions.assertTrue(lookup.get().isEmpty());
+    }
+
     @Test
     void deletesOwnedUnpublishedScriptAndItsVersions() {
         PythonScriptEntity script = script("script-1");

@@ -436,6 +436,17 @@ public class PythonDataScienceService {
         }
     }
 
+    /** A caller must still authorize the current template and own the task receipt. */
+    @Transactional(readOnly = true)
+    public Optional<PythonExecutionEntity> completedTemplateRun(String tenant, String owner, String template,
+                                                               String asset, String executionId) {
+        return executionRepository.findById(executionId).filter(row ->
+            tenant.equals(row.getTenantId()) && owner.equals(row.getOwnerId())
+            && template.equals(row.getTemplateId()) && asset.equals(row.getAssetId())
+            && "SUCCEEDED".equals(row.getStatus()) && Integer.valueOf(0).equals(row.getExitCode())
+            && row.getFinishedAt() != null);
+    }
+
     @Transactional
     public PythonExecutionEntity executeTemplate(String tenant, String owner, String templateId, Map<String, Object> parameters) {
         PythonTemplateEntity t = templateRepository.findByIdAndTenantId(templateId, tenant).orElseThrow(() -> new IllegalArgumentException("Python 模板不存在"));

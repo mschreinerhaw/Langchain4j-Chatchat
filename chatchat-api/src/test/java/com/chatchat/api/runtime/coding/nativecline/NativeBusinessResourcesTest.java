@@ -7,6 +7,24 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class NativeBusinessResourcesTest {
+    @Test void validatesFullOutputAndTypedParametersBeforeReusingAPreview() throws Exception {
+        var json = new ObjectMapper();
+        var run = new com.chatchat.api.datascience.python.PythonExecutionEntity();
+        run.setId("execution");
+        run.setParametersJson("{\"qty\":1,\"tags\":[2,3]}");
+        var args=json.readTree("{\"tags\":[2,3],\"qty\":1}");
+        String preview="x".repeat(12000);
+        run.setStdout(preview+"A");
+        var receipt=json.createObjectNode().put("executionId","execution").put("status","SUCCEEDED")
+            .put("output",preview).put("truncated",true).put("stdoutSha256",
+                com.chatchat.api.assets.UserAssetService.hash(run.getStdout().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertThat(NativeBusinessResources.matchesReceipt(json,receipt,run,args)).isTrue();
+        assertThat(NativeBusinessResources.matchesReceipt(json,receipt.deepCopy().put("output","changed"),run,args)).isFalse();
+        assertThat(NativeBusinessResources.matchesReceipt(json,receipt,run,json.readTree("{\"qty\":1,\"tags\":[3,2]}"))).isFalse();
+        assertThat(NativeBusinessResources.matchesReceipt(json,receipt,run,json.readTree("{\"qty\":\"1\",\"tags\":[2,3]}"))).isFalse();
+        run.setStdout(preview+"B");
+        assertThat(NativeBusinessResources.matchesReceipt(json,receipt,run,args)).isFalse();
+    }
     @Test void requiresLiveTenantSubjectAndExactEnabledBinding() {
         var json=new ObjectMapper();
         var scope=new KernelDataScope("tenant","actor",null,null,"run",null,Map.of());

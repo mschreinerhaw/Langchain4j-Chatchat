@@ -2,7 +2,30 @@
 
 2026-12-16，18100，main 0fe2b93bc，Qwen3.8-27B。通过 POST /api/v1/agent/tasks 提交 agent_chat、interactive_chat、SMART 请求，以 GET /api/v1/agent/tasks/{taskId}、COMPLETE 事件、工具审计和原生交付事件对账。原生单独测例使用 POST /api/v1/coding/tasks。仅记录统计及定位标识，不保存凭据、客户明细和容器列表。
 
-## 正式对话
+## 更新后的正式对话复验
+
+221 的 API 测试镜像为 chatchat-api:align1216e。正式对话任务 8c70f4f4-cc89-4854-bc49-2e01a2982891 最终为 SUCCESS / SUCCEEDED。对应原生任务 temporal-native-7a445d3c2b9783f116721d976d34615670d56fc5f42e9d7c4950df1910c5c8e8 为 COMPLETED，Silo 版本和 SHA-256 已验证。
+
+清算用例点名一个模板并使用默认参数，工具审计记录一次目录查询、一次业务执行。OpenCode 的 execute_template、get_execution_status 和 get_dataset 使用执行号 ab94c2028fb3efc451f68cb67499cc5c0aa68fd8f53850c60626015e62924cf4。Java 回执为 TASK_SNAPSHOT / SUCCEEDED，模型读取 300 行 25 列。没有第二次清算业务执行。
+
+HTTP 拒绝用例 temporal-native-c4b479e9659a632400a4a7eb711587729a5b09dc6f01cf198a613dfc75bfe639 仅产生 confirmation_required，模板回执为 REJECTED，未产生 HTTP 成功执行。模型回答完成与业务拒绝分别记录。
+
+服务器 JUnit 定向测试 111 项通过，0 项失败。缺少 ANALYSIS_PROJECTION_LIVE_FIXTURE，跳过 1 项历史数据回放。API 重启的健康检查早于动态 MCP 工具注册，任务 0f93e2cf 在注册完成前失败。部署时需等对应发布工具注册后再验收。未修改客户环境。回滚使用本轮保留的 calendar1216b 镜像与 before27 容器配置。
+
+## 单次审批与恢复复验
+
+221 的 Java 服务通过已有 live-results 和 questions 接口展示审批并接收用户选择。确认绑定当前任务、随机表单和原始调用，工具参数、资产与执行号不由回答方提供。审批令牌仅保留在 Java。确认后重新验证任务、执行租约和发布授权，再将原调用交回 ToolRuntimeService 校验。拒绝、超时、停止或授权变化均不允许继续派发。
+
+| 原生任务 | 审批审计与交付 |
+| --- | --- |
+| temporal-native-12dc12c3ed1f4d8b4a2cb50fb55d9466302e29b2ec5429f0deda9a5dd3cc8615 | CDH YARN GET 的执行号前缀 6298d6eaa5。确认前 confirmation_required，确认后同号 success 一次。get_dataset 后读取到 STARTED 和 ACTIVE |
+| temporal-native-aa25ac5cc6b6c4371b949bca532935dab7dcfd03ca741992923c3155cb45b8d8 | Docker 数据库模拟服务器 CHECK_DOCKER_PS_ALL 的执行号前缀 4bc9d54276。确认前 confirmation_required，确认后同号 success 一次。读取到 11 个容器，运行 4 个，退出 7 个 |
+
+这两次复验使用 align1216a。模型将等待确认后的成功回执误述为无需审批，审批事实以 Java 审计为准。后续版本已在回执中增加 approvalStatus 字段。按单次授权范围未重新批准执行。
+
+当前审批等待窗口为 45 秒，单个任务同一时间支持一个待确认调用。等待状态驻留在处理请求的 API 实例中，多实例部署需要请求粘性。实例重启不会补发调用。实际验收使用登录账号调用正式接口，未做浏览器点击验收。
+
+## 改造前的正式对话
 
 | 任务 | Java 前置计划 | OpenCode 分析 | 对话结果 |
 | --- | --- | --- | --- |

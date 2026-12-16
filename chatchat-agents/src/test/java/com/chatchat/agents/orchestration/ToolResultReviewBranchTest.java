@@ -24,6 +24,18 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 class ToolResultReviewBranchTest {
+    private static com.chatchat.common.kernel.KernelDataScope progressScope(
+            com.chatchat.common.kernel.KernelDataScope original) {
+        return org.mockito.ArgumentMatchers.argThat(actual -> {
+            if (actual == null) return false;
+            var attributes = new java.util.LinkedHashMap<>(actual.attributes());
+            var observer = attributes.remove(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.PROGRESS_OBSERVER);
+            return observer instanceof java.util.function.Consumer<?> &&
+                original.equals(new com.chatchat.common.kernel.KernelDataScope(actual.tenantId(),actual.userId(),
+                    actual.requestId(),actual.conversationId(),actual.runId(),actual.environment(),attributes));
+        });
+    }
+
     private final ChatModel model = mock(ChatModel.class);
     private final ToolRegistry registry = mock(ToolRegistry.class);
     private final ObjectMapper mapper = new ObjectMapper();
@@ -79,9 +91,9 @@ class ToolResultReviewBranchTest {
         metadata("asset_query", Map.of(ToolWorkflowContract.METADATA_KEY, declaration));
         var port = mock(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.class);
         var scope = new com.chatchat.common.kernel.KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
-        when(port.propose(eq(scope), eq("model"), eq(1), eq(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), any()))
+        when(port.propose(progressScope(scope), eq("model"), eq(1), eq(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), any()))
             .thenReturn(Map.of("queryTerms", List.of("customer warehouse")));
-        when(port.propose(eq(scope), eq("model"), eq(1), eq(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.CONFIRM_ASSETS), any(), any()))
+        when(port.propose(progressScope(scope), eq("model"), eq(1), eq(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.CONFIRM_ASSETS), any(), any()))
             .thenReturn(Map.of("selectedAssetIds", List.of(authorized ? "warehouse" : "outside-scope")));
         var engine = engine();
         engine.setClineDiscoveryPort(port);
@@ -96,7 +108,7 @@ class ToolResultReviewBranchTest {
                 "endpoint", "internal endpoint")), Map.of("assetId", "archive")));
         var review = engine.reviewNativeDiscovery("Find the customer warehouse", Map.of(), scope, "model", () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, step, execution("asset_query", true, output), Map.of(), 1, 1));
-        verify(port).propose(eq(scope), eq("model"), eq(1),
+        verify(port).propose(progressScope(scope), eq("model"), eq(1),
             eq(com.chatchat.agents.orchestration.retrieval.ClineDiscoveryPort.Stage.CONFIRM_ASSETS),
             argThat(payload -> ((List<?>) payload.get("candidates")).get(0).equals(Map.of(
                 "assetId", "warehouse", "name", "warehouse", "displayName", "Warehouse display",
@@ -187,6 +199,21 @@ class ToolResultReviewBranchTest {
         var selection = (Map<?, ?>) projection.get("runtimeTemplateSelection");
         assertThat(selection.get("selectionAuthority")).isEqualTo("runtime_published_data_supply");
         verifyNoInteractions(model);
+    }
+
+    @Test
+    void namedTemplateScopesTheSupplyCountWithoutPrefixMatches() {
+        metadata("template_query", Map.of(ToolWorkflowContract.METADATA_KEY,
+            ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "fixture", "template_query.v1"),
+            com.chatchat.common.mcp.capability.McpTemplateSelectionScope.METADATA_KEY,
+            com.chatchat.common.mcp.capability.McpTemplateSelectionScope.fixedBinding("api_service").toMetadata()));
+        var output = Map.of("templates",List.of(Map.of("templateId","template-11","supplyMode","REQUIRED"),
+            Map.of("templateId","template-1","supplyMode","REQUIRED")),
+            "publicationScope",Map.of("completeSupply",true),"dataSupply",Map.of("requiredTemplateCount",2));
+        var review = engine().reviewNativeDiscovery("Query template-11.", Map.of(), testScope(), null, () -> false,
+            new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query",true,output),Map.of(),1,1));
+        assertThat(review.metadata()).containsEntry("selectedTemplateIds",List.of("template-11"))
+            .containsEntry("publishedSupplyCounts",Map.of("publicationRequiredTemplateCount",2,"requiredTemplateCount",1));
     }
 
     @Test
@@ -282,7 +309,7 @@ class ToolResultReviewBranchTest {
             ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "fixture", "template_query.v1")));
         var parameters = mock(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.class);
         var scope = new com.chatchat.common.kernel.KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
-        when(parameters.selectTemplates(eq(scope), eq("model"), eq(1), eq("Show orders"), any(), any(), any()))
+        when(parameters.selectTemplates(progressScope(scope), eq("model"), eq(1), eq("Show orders"), any(), any(), any()))
             .thenReturn(List.of(Map.of("templateId", authorized ? "orders" : "outside-scope")));
         var engine = engine();
         engine.setClineTemplateParameterPort(parameters);

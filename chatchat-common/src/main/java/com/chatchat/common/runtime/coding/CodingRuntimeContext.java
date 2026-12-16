@@ -59,7 +59,7 @@ public final class CodingRuntimeContext {
     public static Map<String, Object> validate(Map<String, Object> value) {
         if (value == null || value.isEmpty()) return Map.of();
         CodingProtocol.require(value.keySet().stream().allMatch(Set.of("schemaVersion", "capturedAt",
-            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "marketSearch", "businessResources", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_DIALOG_OUTPUT_LIMIT, NATIVE_DIALOG_USER_SHA256, OPENCODE_QUESTIONS, NATIVE_ANALYSIS_TEXT, NATIVE_USER_ATTACHMENTS, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective")::contains), "Unknown Coding context field");
+            "consistency", "model", "skills", "builtinSkillPolicy", "configuredSkillIds", "inputFiles", "executionProfile", "reasoning", "reportMode", "reportPresentation", "pythonEnvironment", "scriptPurpose", "codingLifecycle", "analysisResultMode", "analysisInstructions", "codeProject", "knowledgeExploration", "internetSearch", "internetAvailability", "documentSearch", "marketSearch", "businessResources", "publishedTemplate", NATIVE_TASK_KIND, NATIVE_DIALOG_OUTPUT_LIMIT, NATIVE_DIALOG_USER_SHA256, OPENCODE_QUESTIONS, NATIVE_ANALYSIS_TEXT, NATIVE_USER_ATTACHMENTS, NATIVE_FROZEN_REPLAY, NATIVE_BUSINESS_NODE, NODE_ARTIFACT_CONTRACT, NATIVE_EXECUTION_CATALOG, DELIVERY_RULES, SOURCE_ONLY_WORKSPACE, REPORT_EVIDENCE_INDEX, PUBLISHED_ANALYSIS_PROGRAM, ANALYSIS_CONTINUATION_ORIGIN, "analysisMetadataPath", "analysisSchemaInInventory", "analysisReportLanguage", "analysisResultSchemaPath", "continuationParentTask", "continuationSourceSession", "nativeUserObjective", "workflowSnapshots")::contains), "Unknown Coding context field");
         if (value.containsKey(NATIVE_DIALOG_USER_SHA256))
             CodingProtocol.require(value.containsKey(NATIVE_DIALOG_OUTPUT_LIMIT)
                 && value.get(NATIVE_DIALOG_USER_SHA256) instanceof String hash && hash.matches("[a-f0-9]{64}"),
@@ -82,6 +82,19 @@ public final class CodingRuntimeContext {
             CodingProtocol.require(Boolean.TRUE.equals(value.get(NATIVE_USER_ATTACHMENTS))
                 && supportsUserAttachmentMarker(value),
                 "Native attachment marker requires a generic user task");
+        if(value.containsKey("workflowSnapshots")) {
+            CodingProtocol.require(isNativeAnalysis(value) && CodingEngineType.fromContext(value)==CodingEngineType.OPENCODE
+                && value.containsKey("businessResources") && value.get("workflowSnapshots") instanceof java.util.List<?> list
+                && !list.isEmpty() && list.size()<=128 && list.stream().allMatch(item -> item instanceof Map<?,?> m
+                    && m.keySet().equals(Set.of("template","executor","target","file","sha256","rows","parameterHash"))
+                    && m.get("template") instanceof String template && !template.isBlank()
+                    && m.get("executor") instanceof String executor && !executor.isBlank()
+                    && m.get("target") instanceof String
+                    && m.get("rows") instanceof Number rows && rows.longValue()>=0
+                    && Set.of("file","sha256","parameterHash").stream().allMatch(k ->
+                        m.get(k) instanceof String hash && hash.matches("[a-f0-9]{64}"))),
+                "Invalid template input snapshots");
+        }
         if(value.containsKey("nativeUserObjective"))
             CodingProtocol.require(isNativeAnalysis(value)&&value.get("nativeUserObjective") instanceof String objective
                 &&!objective.isBlank()&&objective.length()<=32_768, "Invalid Native analysis user objective");

@@ -19,11 +19,19 @@
 
 1. NativeTaskCapabilities 对已发布 Agent 计算权限快照。TemplateWorkflowDirectory 使用数据库授权集合、Agent 绑定、有效主体、模板权限和调用者可见的资产版本交集。仅向有可用模板的 OpenCode 任务授予六个工具。规划、Studio 和无授权子 Agent 不继承该能力。
 2. 每次调用都重新核对 Agent 发布及目录摘要。目录变化时拒绝旧授权，需重新创建任务。固定发布组按同一服务、模板发现关系和 TemplateWorkflowPluginRegistry 匹配唯一执行器。已明确绑定的执行器按插件协议匹配，隐式依赖须声明匹配的父工具。旧契约通过低优先级兼容插件处理。单独发布的受审模板使用现有 TemplateCapabilityService 授权校验和 TemplateCapabilityPublisher 注册的工具。
-3. Java 通过 ToolRuntimeService 进行实际执行和权限、审批、版本校验。相同任务、模板版本及有效参数复用执行回执。派发前持久化执行标识，结果不确定时保留未知状态，避免自动重发。审批要求通过 APPROVAL_REQUIRED 告知调用方，工具没有代替用户批准或自动续批的接口。
+3. Java 通过 ToolRuntimeService 进行实际执行和权限、审批、版本校验。相同任务、模板版本及有效参数复用执行回执。派发前持久化执行标识，结果不确定时保留未知状态，避免自动重发。需要确认时，由 Java 向已登录任务所有者提供一次性表单。批准后重新校验并继续原调用。模型无法提交审批令牌。未能展示表单时返回 APPROVAL_REQUIRED，超时为 APPROVAL_EXPIRED，拒绝为 REJECTED。
 4. 数据以任务专属 Silo 资产归档。get_dataset 重新校验任务、授权和哈希。Broker 校验大小及 SHA-256 后写入工作区，去除传输内容再返回模型。NativeAnalysisBridge 根据交付事件按执行 ID 去重，将补充数据纳入引用、字节、行数和完整性统计。文件有数据不代表业务结论已核验。
 5. 当前执行为同步调用。执行次数使用现有 data-supply 的 maxRounds 配置。单份 JSON 交付上限为 1 MiB，超过时返回 DATASET_LIMIT_EXCEEDED，不截断冒充完整数据。输出协议未声明结构时，describe_template 的 outputSchema 为空对象。
 
-## 221 集成验证
+## 正式对话与已交付快照
+
+固定发布组内精确点名模板编号时，按授权目录中匹配的编号确定本次供应范围，保留发布组的原始必需数量。未点名时沿用发布组原有策略。已成功的固定发现仅能覆盖同类、由模板持有目标的通用发现，计划中明确列出的步骤仍须完成。
+
+同任务下完整、参数无丢弃和未映射约束、大小不超过 1 MiB 的快照可供复用。Java 核对目录授权、执行器、模板、目标、有效参数摘要、文件哈希及记录数。没有显式目标时仅允许模板自带目标且授权目标唯一的情况。复用回执带 source=TASK_SNAPSHOT。业务范围仍需结合输入约束检查。此机制不跨任务复用，也不以任务完成推断外部业务数据已更新。
+
+详见[正式对话和审批验收记录](template-workflow-acceptance-20261216.md)。
+
+## 221 初版集成验证
 
 2026-12-16 在 18100 使用真实 qwen3.8-27b。以下是监控中的任务 ID 前缀。
 

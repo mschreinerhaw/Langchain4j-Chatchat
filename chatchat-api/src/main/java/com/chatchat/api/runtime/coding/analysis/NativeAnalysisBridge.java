@@ -302,6 +302,7 @@ public final class NativeAnalysisBridge {
             var authorizedReferences=new ArrayList<>(sources.values().stream().map(Dataset::reference).toList());long bytes=0,rows=0;int index=0;
             String snapshotTask=coding.taskIdentity(scope,request);
             var inventory = new ArrayList<Map<String, Object>>();
+            var workflowSnapshots = new ArrayList<Map<String,Object>>();
             var programInputs = new ArrayList<NativePublishedAnalysisPrograms.Source>();
             var basicFacts = new ArrayList<Map<String, Object>>();
             var citationEvidence = new ArrayList<Map<String, String>>();
@@ -406,6 +407,17 @@ public final class NativeAnalysisBridge {
                 description.put("datasetReference",source.reference());
                 description.put("rowCount",offset);
                 boolean complete = Boolean.TRUE.equals(contextFields.get("sourceComplete"));
+                if (complete && file.size()<=1048576 && source.analysisContext().get("executionTargetId") instanceof String target
+                        && source.analysisContext().get("executionTool") instanceof String executor
+                        && contextFields.get("sourceTemplateId") instanceof String template
+                        && contextFields.get("templateParameterBinding") instanceof Map<?,?> binding
+                        && template.equals(binding.get("templateId"))
+                        && binding.get("effectiveParameters") instanceof Map<?,?> effective
+                        && List.of().equals(binding.get("unmappedConstraints"))
+                        && List.of().equals(binding.get("droppedOverrideFields"))) {
+                    workflowSnapshots.add(Map.of("template",template,"executor",executor,"target",target,
+                        "parameterHash",com.chatchat.api.runtime.coding.nativecline.TemplateWorkflowMcp.parameterHash(json,effective),"file",file.id(),"sha256",file.sha256(),"rows",offset));
+                }
                 boolean verifiedEmpty = offset == 0 && Boolean.TRUE.equals(contextFields.get("sourceVerifiedEmpty"));
                 String status = Boolean.FALSE.equals(contextFields.get("sourceComplete")) ? "SOURCE_INCOMPLETE"
                     : verifiedEmpty ? "VERIFIED_EMPTY_SNAPSHOT" : complete ? "DELIVERED_SNAPSHOT" : "SOURCE_UNKNOWN";
@@ -629,6 +641,11 @@ public final class NativeAnalysisBridge {
             if(!visual&&!nativeText)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or chart files.";
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
+            if (openCode && !inventory.isEmpty()) org.slf4j.LoggerFactory.getLogger(NativeAnalysisBridge.class)
+                .info("Workflow input task={} sources={} reusable={}",snapshotTask,inventory.size(),workflowSnapshots.size());
+            if(openCode && programBinding==null && capabilitySnapshot.containsKey("businessResources")
+                    && !workflowSnapshots.isEmpty() && workflowSnapshots.size()<=128)
+                capabilitySnapshot.put("workflowSnapshots",List.copyOf(workflowSnapshots));
             if (openCode) {
                 var executionModel = new LinkedHashMap<String, Object>();
                 if (capabilitySnapshot.get("model") instanceof Map<?, ?> captured)

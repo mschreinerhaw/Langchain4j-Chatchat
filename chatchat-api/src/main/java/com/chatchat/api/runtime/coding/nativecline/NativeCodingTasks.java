@@ -44,6 +44,7 @@ public final class NativeCodingTasks {
     boolean supportsPlanningInput() {
         return !nativeExecution;
     }
+    @org.springframework.beans.factory.annotation.Autowired private TemplateApproval approvals;
     private final NativeSiloTaskService capture;
     private final NativeS3CodingAdapter adapter;
     private final NativeS3Settings settings;
@@ -404,7 +405,11 @@ public final class NativeCodingTasks {
             if (!result.containsKey("finalText"))
                 nativeAnalysisAnswer(scope, task, latest, contract.runtimeContext()).ifPresent(answer -> result.put("finalText", answer));
         }
-        if (!latest.status().terminal()
+        var pending = latest.status().terminal() || approvals == null ? Map.of() : approvals.form(task);
+        if (!pending.isEmpty()) {
+            assets.checkTaskPreviewDisclosure(scope,pending.toString().getBytes(StandardCharsets.UTF_8));
+            result.put("questions",List.of(pending));
+        } else if (!latest.status().terminal()
                 && Boolean.TRUE.equals(contract.runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS))) {
             try {
                 var forms = adapter.questions(scope,task,null);
@@ -426,6 +431,14 @@ public final class NativeCodingTasks {
         if (form == null || !form.matches("frm_[A-Za-z0-9_-]{1,128}") || dismiss && answer != null
                 || !dismiss && (answer == null || answer.isEmpty() || answer.size() > 12))
             throw new IllegalArgumentException("Invalid OpenCode question response");
+        if (form.startsWith(TemplateApproval.PREFIX)) {
+            var state=tasks.get(scope,task);
+            if (!adapter.permitsBasicReport(scope,task) || state.status().terminal() || state.cancellationRequested()
+                    || state.executionControl().stopReason()!=null) throw new SecurityException();
+            approvals.respond(task,form,dismiss ? Map.of("q0","reject") : answer);
+            if(dismiss) cancel(scope,task);
+            return Map.of("id",form,"status",dismiss?"DISMISSED":"ANSWERED");
+        }
         if (!Boolean.TRUE.equals(tasks.contract(scope,task).runtimeContext().get(CodingRuntimeContext.OPENCODE_QUESTIONS)))
             throw new IllegalStateException("OpenCode question is no longer active");
         if (dismiss) {

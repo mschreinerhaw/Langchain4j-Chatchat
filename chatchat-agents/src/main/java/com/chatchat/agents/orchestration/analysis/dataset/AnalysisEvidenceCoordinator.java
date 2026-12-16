@@ -154,7 +154,7 @@ public final class AnalysisEvidenceCoordinator {
                             "accountingStatus", "EXCLUDED", "executionStatus", child.status()));
                     } else {
                         datasets.addAll(withParameterBinding(withTemplateRequirementMatch(childDatasets,
-                            firstNonBlank(child.templateId(), child.templateCode()), templateMatches),step,child.callId()));
+                            firstNonBlank(child.templateId(), child.templateCode()), templateMatches),step,child.callId(),child.assetId()));
                     }
                 }
                 continue;
@@ -163,7 +163,7 @@ public final class AnalysisEvidenceCoordinator {
                 || isRoutingDiscovery(step.toolName())) continue;
             List<Dataset> stepDatasets = withParameterBinding(withTemplateRequirementMatch(
                 outputDatasets(resolved, step.toolName(), toolMetadata(step.toolName())),
-                null, templateMatches),step,null);
+                null, templateMatches),step,null,null);
             if (stepDatasets.isEmpty()) {
                 excluded.add(metadataOf("datasetReference", stepReference,
                     "toolName", step.toolName(), "reason", unavailableDataReason(resolved),
@@ -187,7 +187,7 @@ public final class AnalysisEvidenceCoordinator {
     }
 
     /** Removes replayed copies of the same execution evidence while retaining distinct datasets. */
-    private List<Dataset> withParameterBinding(List<Dataset> datasets,InterpretationPlanRuntime.StepExecution step,String callId) {
+    private List<Dataset> withParameterBinding(List<Dataset> datasets,InterpretationPlanRuntime.StepExecution step,String callId,String assetId) {
         Map<String,Object> input=map(step.metadata().get("resolvedInput"));
         if(callId!=null && input.get("calls") instanceof Iterable<?> calls) {
             Map<String,Object> child=Map.of();
@@ -199,9 +199,17 @@ public final class AnalysisEvidenceCoordinator {
         }
         Map<String,Object> audit=map(input.get(com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.BINDING_AUDIT));
         if(audit.isEmpty())return datasets;
+        String target=firstNonBlank(assetId,firstNonBlank(
+            java.util.Objects.toString(map(input.get("executionContext")).get("assetId"),""),
+            java.util.Objects.toString(map(input.get("runtimeTemplateBinding")).get("assetId"),"")));
         return datasets.stream().map(dataset->{
             var context=new LinkedHashMap<>(dataset.analysisContext());
             context.put("templateParameterBinding",audit);
+            if(audit.get("templateId") instanceof String id && !id.isBlank() && step.toolName()!=null) {
+                context.putIfAbsent("sourceTemplateId",id);
+                context.put("executionTargetId",target==null?"":target);
+                context.put("executionTool",step.toolName());
+            }
             if("REQUIRES_SCOPE_VERIFICATION".equals(audit.get("scopeStatus")))context.put("businessScopeVerified",false);
             return new Dataset(dataset.reference(),context,dataset.handle());
         }).toList();
@@ -354,6 +362,25 @@ public final class AnalysisEvidenceCoordinator {
         if (!sets.isEmpty()) return deduplicate(sets);
         typed = governedHandleProjection(output, reference, rootContext, true);
         return !typed.isEmpty() ? typed : governedProjection(output, reference, rootContext, true);
+    }
+
+    /** Only complete governed execution evidence can finish a technical step.
+     * Business scope and conclusions are still evaluated against the report. */
+    public boolean completeTemplateResult(InterpretationPlanRuntime.StepExecution step) {
+        if (!step.success() || step.output() instanceof ToolCallBatchResult) return false;
+        var output=resolveEvidenceData(step);
+        if(output==null || unresolvedExternalizedOutput(output)) return false;
+        var envelope=sqlEnvelope(output);
+        var receipt=output instanceof com.chatchat.common.mcp.runtime.McpAnalysisPayload payload
+            ? payload.toMap() : map(output);
+        if(sourceIncomplete(receipt) || sourceIncomplete(envelope)
+                || Boolean.FALSE.equals(envelope.get("success")) || Boolean.FALSE.equals(receipt.get("success"))) return false;
+        var complete=map(receipt.get("completeness"));
+        var data=map(envelope.get("data"));
+        if (Boolean.TRUE.equals(complete.get("gatewayTruncated")) || Boolean.TRUE.equals(complete.get("truncated"))
+                || !Boolean.TRUE.equals(complete.get("complete")) && !Boolean.TRUE.equals(data.get("complete"))
+                && !Boolean.TRUE.equals(envelope.get("complete"))) return false;
+        return !data.isEmpty() || envelope.get("data") instanceof List<?> rows && !rows.isEmpty();
     }
 
     private Map<String, Object> sourceContext(String reference, ToolMetadata metadata, Object output,

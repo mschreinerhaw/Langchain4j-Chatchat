@@ -66,6 +66,17 @@ public enum DataSupplyStatus {
                             invokedIds, completedIds, incompleteIds);
                     }
                 }
+            } else if (step.success() && metadata.get("resolvedInput") instanceof Map<?,?> input
+                    && input.get(com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.BINDING_AUDIT) instanceof Map<?,?> binding
+                    && binding.get("templateId") instanceof String id) {
+                // The runtime emits a single execution (no batch receipt) for a single selected template.
+                // Require an actual projected dataset bound to this executor and template.
+                boolean delivered = datasets.stream().anyMatch(dataset ->
+                    id.equals(dataset.analysisContext().get("sourceTemplateId"))
+                    && step.toolName()!=null && step.toolName().equals(dataset.analysisContext().get("executionTool"))
+                    && Boolean.TRUE.equals(dataset.analysisContext().get("sourceComplete"))
+                    && (dataset.recordCount()>0 || Boolean.TRUE.equals(dataset.analysisContext().get("sourceVerifiedEmpty"))));
+                countTemplateReceipt(id,true,"SUCCESS",delivered,invokedIds,completedIds,incompleteIds);
             }
             String code = text(metadata.get("candidateSelectionErrorCode"));
             if (code == null) code = text(metadata.get("candidateSelectionStatus"));

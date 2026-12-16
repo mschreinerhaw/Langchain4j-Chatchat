@@ -6,8 +6,33 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TemplateWorkflowMcpTest {
+    @org.junit.jupiter.api.Test void approvalIsBoundToThePendingTaskAndSingleUse() throws Exception {
+        var approvals=new TemplateApproval();
+        var pending=java.util.concurrent.CompletableFuture.supplyAsync(()->approvals.request("one","read"));
+        for(int i=0;i<100 && approvals.form("one").isEmpty();i++) Thread.sleep(10);
+        String id=approvals.form("one").get("id").toString();
+        var answer=java.util.Map.<String,Object>of("q0","approve");
+        assertThrows(IllegalStateException.class,()->approvals.respond("two",id,answer));
+        assertThrows(IllegalArgumentException.class,()->approvals.respond("one",id,java.util.Map.of("q0","yes")));
+        approvals.respond("one",id,answer);
+        assertEquals("APPROVED",pending.get(2,java.util.concurrent.TimeUnit.SECONDS));
+        assertThrows(IllegalStateException.class,()->approvals.respond("one",id,answer));
+        assertTrue(approvals.form("one").isEmpty());
+    }
+
     private final ObjectMapper json=new ObjectMapper();
     private final String id="a".repeat(64);
+    @Test void rejectedApprovalsNeverAuthorizeAndHashesRespectParameterTypes() throws Exception {
+        var approvals=new TemplateApproval();
+        var pending=java.util.concurrent.CompletableFuture.supplyAsync(()->approvals.request("one","read"));
+        for(int i=0;i<100 && approvals.form("one").isEmpty();i++) Thread.sleep(10);
+        approvals.respond("one",approvals.form("one").get("id").toString(),java.util.Map.of("q0","reject"));
+        assertEquals("REJECTED",pending.get(2,java.util.concurrent.TimeUnit.SECONDS));
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        assertNotEquals(TemplateWorkflowMcp.parameterHash(mapper,java.util.Map.of("x",1)),
+            TemplateWorkflowMcp.parameterHash(mapper,java.util.Map.of("x","1")));
+    }
+
     @Test void surfaceIsConstantAndNoCallerAuthorityOrRoutesAreAllowed() {
         assertEquals(6,TemplateWorkflowMcp.TOOLS.size());
         assertEquals(TemplateWorkflowMcp.TOOLS,TemplateWorkflowMcp.specifications().stream().map(t->t.get("name")).toList());

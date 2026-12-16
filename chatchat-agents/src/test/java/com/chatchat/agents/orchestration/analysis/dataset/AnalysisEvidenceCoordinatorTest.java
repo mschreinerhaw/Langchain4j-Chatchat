@@ -23,6 +23,17 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class AnalysisEvidenceCoordinatorTest {
+    @Test void reviewRequiresSuccessfulCompleteExecutionData() {
+        var service=coordinator();
+        var complete=Map.of("complete",true,"data",Map.of("records",List.of(Map.of("x",1))));
+        assertThat(service.completeTemplateResult(step("opaque_executor",complete))).isTrue();
+        assertThat(service.completeTemplateResult(step("opaque_executor",Map.of("complete",true)))).isFalse();
+        assertThat(service.completeTemplateResult(step("opaque_executor",Map.of("complete",true,
+            "data",Map.of("possiblyTruncated",true,"records",List.of(1)))))).isFalse();
+        assertThat(service.completeTemplateResult(step("opaque_executor",Map.of("success",false,
+            "complete",true,"data",Map.of("records",List.of(1)))))).isFalse();
+    }
+
     @Test void upstreamLimitsStayVisibleWithoutRemovingRetrievedRecords() {
         var coordinator = coordinator(mock(ToolRegistry.class),
             new com.chatchat.agents.runtime.analysis.McpResultAnalysisBridge());

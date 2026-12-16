@@ -1512,7 +1512,9 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             runtimeAttributes,
             completedWorkflowToolsWithTraces(Set.of(), traces)
         );
-        List<String> missingMandatoryTools = workflowTools.missingMandatoryTools(mandatoryTools, eventCompletedTools);
+        var verified=new LinkedHashSet<>(eventCompletedTools);
+        verified.addAll(metadataStringList(metadata,"verifiedWorkflowCoverage"));
+        List<String> missingMandatoryTools = workflowTools.missingMandatoryTools(mandatoryTools,verified);
         metadata.put("missingMandatoryTools", missingMandatoryTools);
         metadata.put("mandatoryWorkflowCompleted", missingMandatoryTools.isEmpty());
         metadata.put("mandatoryWorkflowPending", !missingMandatoryTools.isEmpty());
@@ -2829,7 +2831,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                     "candidateSelectionError", "One or more required published templates are missing from the selection.",
                     "selectedTemplateIds", List.of(), "mcpDiscoverySucceeded", true));
         }
-        metadata.put("publishedSupplyCounts", asMap(publication.get("dataSupply")));
+        var supply = new LinkedHashMap<>(asMap(publication.get("dataSupply")));
+        if ("USER".equals(metadata.get("candidateDecisionOwner"))) {
+            supply.put("publicationRequiredTemplateCount",supply.getOrDefault("requiredTemplateCount",0));
+            supply.put("requiredTemplateCount",selected.size());
+        }
+        metadata.put("publishedSupplyCounts",supply);
         var optional = candidates.stream()
             .filter(template -> "OPTIONAL".equals(template.get("supplyMode")))
             .map(template -> stringValue(template.get("templateId"))).filter(Objects::nonNull)
@@ -2844,6 +2851,10 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         var execution = request.execution();
         Object output = execution.output() instanceof String ? asMap(execution.output()) : execution.output();
         var canonical = com.chatchat.common.mcp.runtime.McpAnalysisPayload.canonicalData(output);
+        if(ToolWorkflowContract.resolveRole(execution.toolName(),toolMetadataOrNull(execution.toolName()))==ToolWorkflowRole.TEMPLATE_EXECUTION
+                && analysisEvidenceCoordinator.completeTemplateResult(execution))
+            return InterpretationPlanRuntime.StepReview.accepted("Complete governed template execution receipt.",
+                Map.of("toolResultReviewMode","VERIFIED_TEMPLATE_RECEIPT","toolResultReviewModelCalls",0));
         var evidenceType = execution.metadata().get("localFactCheckEvidenceType");
         if (execution.success() && clineDiscovery != null && scope != null
                 && ("asset_discovery".equals(evidenceType)
@@ -2868,6 +2879,17 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                     List<String> chosen = candidates.stream()
                         .map(candidate -> stringValue(firstObject(candidate, "templateId", "template_id", "id")))
                         .filter(Objects::nonNull).distinct().toList();
+                    // A named subset is resolved only against the authorized publication.
+                    var named = chosen.stream().filter(id -> id.length()>=4 && query!=null &&
+                        java.util.regex.Pattern.compile("(?<![A-Za-z0-9_-])"+java.util.regex.Pattern.quote(id)+"(?![A-Za-z0-9_-])")
+                            .matcher(query).find()).toList();
+                    if (!named.isEmpty() && named.size()<chosen.size()) {
+                        var scoped = candidates.stream().filter(item -> named.contains(stringValue(firstObject(item,"templateId","template_id","id")))).toList();
+                        var explicit = InterpretationPlanRuntime.StepReview.accepted("Explicit published template selection.",
+                            Map.of("candidateDecisionOwner","USER","candidateSelectionStatus","SELECTED",
+                                "selectedTemplateIds",named,"mcpDiscoverySucceeded",true));
+                        return attachPublishedSupplyScope(execution.toolName(),catalog,scoped,explicit);
+                    }
                     var publication = InterpretationPlanRuntime.StepReview.accepted("Using the authorized published template set.",
                         Map.of("candidateDecisionOwner", "PUBLISHER", "candidateSelectionStatus", "SELECTED",
                             "publishedDataSupply", true, "selectedTemplateIds", chosen, "mcpDiscoverySucceeded", true));
@@ -3240,12 +3262,26 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         List<String> observations,
         Map<String, Object> metadata
     ) {
+        // Apply the same bound-discovery coverage as PublishedDataAcquisitionPlanner.
+        // Explicit plan steps, unrelated families and failed discoveries remain mandatory.
+        var required=metadataStringList(metadata,"mandatoryTools");
+        var covered=new LinkedHashSet<>(metadataStringList(runtimeAttributes,"workflowCompletedTools"));
+        if (result!=null && result.steps()!=null && plan!=null && plan.steps()!=null) {
+            for (var step:result.steps()) {
+                if(step==null || !step.success() || step.toolName()==null) continue;
+                var provider=toolMetadataOrNull(step.toolName());
+                if(TemplateWorkflowMetadata.fixedScope(provider).isEmpty()
+                        || !TemplateWorkflowMetadata.templateOwnsTarget(TemplateWorkflowMetadata.assetType(provider))) continue;
+                for(var tool:required) if(plan.steps().stream().noneMatch(p->p!=null && tool.equals(p.toolName()))
+                        && TemplateWorkflowMetadata.suppliesBoundDiscovery(provider,toolMetadataOrNull(tool))) covered.add(tool);
+            }
+        }
+        if (metadata!=null && !covered.isEmpty()) metadata.put("verifiedWorkflowCoverage",List.copyOf(covered));
         return planExecutionResultCoordinator.consume(new PlanExecutionResultCoordinator.Request(
             stage,
             plan,
             result,
-            metadataStringList(metadata, "mandatoryTools"),
-            metadataStringList(runtimeAttributes, "workflowCompletedTools"),
+            required, List.copyOf(covered),
             observations,
             metadata
         )).result();

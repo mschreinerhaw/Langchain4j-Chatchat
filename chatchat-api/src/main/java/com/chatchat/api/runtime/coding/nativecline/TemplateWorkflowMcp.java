@@ -18,7 +18,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
-public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRuntimeService runtime,
+public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRuntimeService runtime, TemplateApproval approvals,
         NativeS3Evidence evidence, DurableCodingTaskService tasks, ObjectMapper json,
         com.chatchat.api.runtime.coding.data.CodingDataSupplyProperties limits) {
     public static final String SERVER="chatchat-template-workflow-mcp";
@@ -163,17 +163,35 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             attrs.put("analysisSkillId",agent);
             attrs.put("toolRetryAttempts",0);
             attrs.put("toolRegistryRevisions",Map.of(e.executor(),e.revision()));
-            var run=runtime.execute(ToolRuntimeRequest.builder().toolName(e.executor()).requestId(id)
+            var invocation=ToolRuntimeRequest.builder().toolName(e.executor()).requestId(id)
                 .runtimeMode("analysis").allowedTools(List.of(e.executor())).tenantId(c.scope().tenantId()).userId(c.scope().userId())
-                .toolInput(ToolInput.builder().requestId(id).userId(c.scope().userId()).parameters(args).build()).attributes(attrs).build());
-            if("confirmation_required".equalsIgnoreCase(run.outcome()) || run.output()!=null &&
-                    "MCP_CONFIRMATION_REQUIRED".equals(run.output().getExceptionType())) result.put("status","APPROVAL_REQUIRED");
-            else if(run.output()==null || !run.output().isSuccess()) result.put("status","FAILED");
-            else {
-                var data=McpAnalysisPayload.canonicalData(run.output().getData());
-                if(data==null) result.put("status","NO_DATA");
-                else if(!directory.live(c).containsKey(e.id())) throw new SecurityException();
-                else archive(c,id,data,result);
+                .toolInput(ToolInput.builder().requestId(id).userId(c.scope().userId()).parameters(args).build()).attributes(attrs).build();
+            if (!reuseSnapshot(c,entries,e,compiled.parameters(),result)) {
+                var run=runtime.execute(invocation);
+                if("confirmation_required".equalsIgnoreCase(run.outcome()) && run.audit()!=null
+                        && run.audit().get("confirmation") instanceof Map<?,?> confirmation
+                        && confirmation.get("token") instanceof String token && !token.isBlank()) {
+                    String detail=e.label()+" / "+e.template()+" ("+e.plugin()+")\n"+json.valueToTree(compiled.parameters());
+                    String decision=detail.length()>1900 ? "APPROVAL_REQUIRED" : approvals.request(c.taskId(),detail);
+                    if ("APPROVED".equals(decision)) {
+                        var current=tasks.get(c.scope(),c.taskId());
+                        if(current.status().terminal() || current.cancellationRequested() || current.executionControl().stopReason()!=null
+                                || lease.fencingToken()!=tasks.ownership(c.scope(),c.taskId()).fencingToken()
+                                || !e.equals(directory.live(c).get(e.id()))) throw new SecurityException();
+                        result.put("approvalStatus","APPROVED");
+                        invocation.getAttributes().put("mcpConfirmation",Map.of("approved",true,"token",token));
+                        run=runtime.execute(invocation);
+                    } else result.put("decision",decision);
+                }
+                if("confirmation_required".equalsIgnoreCase(run.outcome()) || run.output()!=null &&
+                        "MCP_CONFIRMATION_REQUIRED".equals(run.output().getExceptionType())) result.put("status",result.getOrDefault("decision","APPROVAL_REQUIRED"));
+                else if(run.output()==null || !run.output().isSuccess()) result.put("status","FAILED");
+                else {
+                    var data=McpAnalysisPayload.canonicalData(run.output().getData());
+                    if(data==null) result.put("status","NO_DATA");
+                    else if(!directory.live(c).containsKey(e.id())) throw new SecurityException();
+                    else archive(c,id,data,result);
+                }
             }
         } catch(RuntimeException failure) {
             LOG.warn("Template dispatch unresolved task={} execution={} type={}",c.taskId(),id,failure.getClass().getSimpleName());
@@ -186,6 +204,41 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         result.put("evidenceRef",evidence.register(c,"TEMPLATE_WORKFLOW_RECEIPT",id,Map.copyOf(result),List.of(c.inputSnapshotRef())));
         tasks.privateState(c.scope(),c.taskId(),lease,key,pending,json.valueToTree(result));
         return receipt(c,directory.live(c),id,false);
+    }
+
+    public static String parameterHash(ObjectMapper json, Map<?,?> values) {
+        try {
+            return UserAssetService.hash(json.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).writeValueAsBytes(values));
+        } catch(java.io.IOException invalid) { throw new IllegalArgumentException(invalid); }
+    }
+
+    // Match a verified, task-owned prefetch only under the live directory grant.
+    private boolean reuseSnapshot(CodingTaskContract c,Map<String,Entry> entries,Entry e,Map<String,Object> parameters,Map<String,Object> result) {
+        if (!(c.runtimeContext().get("workflowSnapshots") instanceof List<?> snapshots)) return false;
+        boolean ownsTarget=TemplateWorkflowMetadata.templateOwnsTarget(e.row().path("templateKey").asText().split(":",2)[0])
+                && entries.values().stream().filter(item->item.executor().equals(e.executor()) && item.template().equals(e.template()))
+                    .map(Entry::target).distinct().count()==1;
+        String hash=parameterHash(json,parameters);
+        var matches=snapshots.stream().filter(item->item instanceof Map<?,?> m
+            && e.executor().equals(m.get("executor")) && (e.target().equals(m.get("target")) || ownsTarget && "".equals(m.get("target")))
+            && e.template().equals(m.get("template")) && hash.equals(m.get("parameterHash"))).toList();
+        if(matches.size()!=1) {
+            LOG.info("Workflow snapshot not reused task={} candidates={} matches={} uniqueTarget={}",
+                c.taskId(),snapshots.size(),matches.size(),ownsTarget);
+            return false;
+        }
+        var match=(Map<?,?>)matches.get(0);
+        var bytes=evidence.assets.readTask(c.scope(),c.taskId(),match.get("file").toString());
+        if(!UserAssetService.hash(bytes).equals(match.get("sha256"))) throw new SecurityException();
+        var rows=json.createArrayNode();
+        try (var parser=json.readerFor(JsonNode.class).readValues(bytes)) {
+            while(parser.hasNextValue()) rows.add((JsonNode)parser.nextValue());
+        } catch(java.io.IOException invalid) {throw new IllegalStateException(invalid);}
+        if(rows.size()!=((Number)match.get("rows")).intValue()) throw new IllegalStateException();
+        archive(c,result.get("executionId").toString(),rows,result);
+        result.put("source","TASK_SNAPSHOT");
+        result.put("complete",true);
+        return true;
     }
 
     // Project business data only. Transport headers and duplicate raw bodies are not datasets.

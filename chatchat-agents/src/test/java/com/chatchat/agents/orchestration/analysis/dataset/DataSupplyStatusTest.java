@@ -10,6 +10,22 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class DataSupplyStatusTest {
+    @Test void singleReceiptMustMatchTemplateExecutorAndCompleteDataset() {
+        var discovery=new InterpretationPlanRuntime.StepExecution(1,"mcp_tool","discovery",true,
+            null,null,null,null,1L,Map.of("publishedSupplyCounts",Map.of("requiredTemplateCount",1),
+                "selectedTemplateIds",List.of("selected")));
+        var execute=new InterpretationPlanRuntime.StepExecution(2,"mcp_tool","execute",true,
+            Map.of("records",List.of(1)),null,null,null,1L,Map.of("resolvedInput",Map.of(
+                com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.BINDING_AUDIT,Map.of("templateId","selected"))));
+        var run=new InterpretationPlanRuntime.ExecutionResult("completed",true,false,null,null,List.of(discovery,execute),Map.of(),1);
+        for(var id:List.of("selected","another")) for(var executor:List.of("execute","other")) for(boolean complete:List.of(true,false)) {
+            var data=new AnalysisEvidenceCoordinator.Dataset("ref",Map.of("sourceComplete",complete,
+                "sourceTemplateId",id,"executionTool",executor),List.of(Map.of("value",1)));
+            assertThat(DataSupplyStatus.describe(run,List.of(data),List.of())).containsEntry("deliveryComplete",
+                complete && id.equals("selected") && executor.equals("execute"));
+        }
+    }
+
     @Test void accountsForNormalizedReceiptsWithoutWeakeningIncompleteSupply() {
         var dataset = new AnalysisEvidenceCoordinator.Dataset("required", Map.of("sourceComplete", true),
             List.of(Map.of("value", 1)));

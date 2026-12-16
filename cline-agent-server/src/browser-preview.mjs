@@ -116,7 +116,7 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
     results.push({action,selector,actual:value});
     continue;
    }
-   const expression='('+probe.toString()+')('+JSON.stringify({action,selector,value})+')';
+   const expression='('+probe.toString()+')('+JSON.stringify({action,selector,value:action==='value'?step.value:value})+')';
    const response=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true});
    if(response.exceptionDetails){failure('Step '+(results.length+1)+': '+response.exceptionDetails.exception?.description);break;}
    const actual=response.result?.value;
@@ -153,7 +153,9 @@ async function probe({action,selector,value}){
    const box=el.getBoundingClientRect();
    const x=box.left+box.width/2,y=box.top+box.height/2;
    if(action==='bars'){
-    const expected=JSON.parse(value);
+    if(el instanceof SVGRectElement)throw Error('Select the chart container, not an individual bar: '+selector);
+    let expected;
+    try{expected=JSON.parse(value);}catch{throw Error('bars requires value as a JSON array of amounts');}
     if(!Array.isArray(expected)||!expected.length||expected.length>64||
        !expected.every(v=>Number.isFinite(v)&&v>=0))throw Error('Expected nonnegative bar values');
     const marks=[...el.querySelectorAll('rect[data-value]')];
@@ -169,11 +171,17 @@ async function probe({action,selector,value}){
        Math.abs(heights[index]-scale*amount)<=0.5;
      }))return JSON.stringify(expected);
     }
-    if(i===19)throw Error('SVG bar data or heights differ from '+value);
+    if(i===19){
+     const readings=marks.slice(0,6).map(mark=>[mark.getAttribute('data-value').slice(0,16),
+      Number(mark.getBoundingClientRect().height.toFixed(2))]);
+     throw Error('Chart '+selector.slice(0,36)+' has '+marks.length+' rect[data-value]; [amount,heightPx] '+
+      JSON.stringify(readings)+' expected amounts '+JSON.stringify(expected));
+    }
    }
    if(action==='value'&&el.matches('input,select,textarea')&&el.checkVisibility({opacityProperty:true,visibilityProperty:true})){
+    if(value===undefined)throw Error('Missing expected value for '+selector+'; set step.value to a string. Observed '+JSON.stringify(el.value.slice(0,96)));
     if(el.value===value)return value;
-    if(i===19)throw Error('Expected '+selector+' value '+value+', got '+el.value);
+    if(i===19)throw Error('Expected '+selector+' value '+JSON.stringify(value)+', got '+JSON.stringify(el.value.slice(0,96)));
    }
    if(action==='exact'||action==='text'){
     const visible=el.checkVisibility({opacityProperty:true,visibilityProperty:true});
@@ -207,11 +215,16 @@ async function probe({action,selector,value}){
     return value;
    }
    if(action==='click'||action==='fill'){
+    if(el instanceof HTMLOptionElement)throw Error('Use fill on the parent select with an option value');
     if(el.matches(':disabled')||!el.contains(document.elementFromPoint(x,y)))throw Error('Blocked or disabled '+selector);
     if(action==='click')return {x,y};
     el.focus();
     const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value')?.set;
     if(!setter)throw Error('Not a form control');
+    if(el instanceof HTMLSelectElement){
+     const option=[...el.options].find(item=>item.value===value);
+     if(!option||option.matches(':disabled'))throw Error('Unavailable option for '+selector);
+    }
     setter.call(el,value);
     if(el.value!==value)throw Error('Control rejected value for '+selector);
     for(const type of ['input','change'])el.dispatchEvent(new Event(type,{bubbles:true}));

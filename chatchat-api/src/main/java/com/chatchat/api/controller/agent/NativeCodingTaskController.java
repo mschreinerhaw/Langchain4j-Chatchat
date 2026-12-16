@@ -28,7 +28,7 @@ public final class NativeCodingTaskController {
     private final com.chatchat.api.runtime.coding.nativecline.NativeTaskCapabilities capabilities;
     private final NativeCodingTasks coding;private final CodingInvocationContext identity;
     public NativeCodingTaskController(NativeCodingTasks coding,CodingInvocationContext identity,com.chatchat.api.runtime.coding.nativecline.NativeTaskCapabilities capabilities){this.coding=coding;this.identity=identity;this.capabilities=capabilities;}
-    public record Request(String requestId,List<String> fileIds,String instruction,String modelName,List<String> artifactTypes,Map<String,Object> resultSchema,String agentId,Boolean resourceExplorationApproved,String reportMode,Map<String,Object> reportPresentation,String publishedTemplateId,Integer maxDurationSeconds){}
+    public record Request(String requestId,List<String> fileIds,String instruction,String modelName,List<String> artifactTypes,Map<String,Object> resultSchema,String agentId,Boolean resourceExplorationApproved,String reportMode,Map<String,Object> reportPresentation,String publishedTemplateId,Integer maxDurationSeconds,String codingReasoningEffort){}
     public record ReplayRequest(String requestId,String instruction,String instructionSha256,String modelName,
         List<String> artifactTypes,String catalogPath,List<SiloCodingWorkspaceService.FrozenInput> inputs,Integer maxDurationSeconds){}
     public record FollowUpRequest(String requestId,String instruction,List<String> artifactTypes,Integer maxDurationSeconds){}
@@ -51,6 +51,14 @@ public final class NativeCodingTaskController {
         var scope=submissionScope(http,request.requestId());
         return identity.as(scope,Set.of(READ,SUBMIT),()->{
             var snapshot=new LinkedHashMap<String,Object>(capabilities.forAgent(scope,request.agentId(),request.modelName(),Boolean.TRUE.equals(request.resourceExplorationApproved()),request.instruction()));
+            if(request.codingReasoningEffort()!=null) {
+                try {
+                    coding.applyReasoning(snapshot,request.modelName(),request.codingReasoningEffort(),
+                        request.fileIds()==null?0:request.fileIds().size());
+                } catch(IllegalArgumentException invalid) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid or unsupported codingReasoningEffort");
+                }
+            }
             if(request.publishedTemplateId()!=null) {
                 try {
                     snapshot.put(com.chatchat.api.runtime.coding.data.NativePublishedTemplate.CONTEXT,

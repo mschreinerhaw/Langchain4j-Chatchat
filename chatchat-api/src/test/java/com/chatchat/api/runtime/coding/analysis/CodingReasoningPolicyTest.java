@@ -67,7 +67,16 @@ class CodingReasoningPolicyTest {
         var catalog=mock(com.chatchat.api.model.PlatformModelCatalogService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(policy,"catalog",catalog);
         when(catalog.publishedReasoning("model")).thenReturn(new com.chatchat.api.model.ModelReasoningConfig(
+            true,"qwen-thinking",Map.of("low","low","medium","medium")));
+        assertThat(policy.freezeCoding(null,"model",0)).isEqualTo(Map.of("requested","off","source","model-default"));
+        assertThat(policy.freezeCoding("off","model",0)).isEqualTo(Map.of("requested","off"));
+        assertThat(policy.options("model","off")).containsEntry("enable_thinking",false);
+        assertThat(policy.freezeCoding("low","model",1)).containsEntry("parameter","qwen-thinking").containsEntry("effective","low");
+        assertThatThrownBy(()->policy.freezeCoding("high","model",1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(()->policy.freezeCoding("bogus","model",1)).isInstanceOf(IllegalArgumentException.class);
+        when(catalog.publishedReasoning("model")).thenReturn(new com.chatchat.api.model.ModelReasoningConfig(
             true,"deepseek-thinking",Map.of("low","low","medium","high","xhigh","max")));
+        assertThat(policy.freezeCoding(null,"model",1)).isEmpty();
         var context=Map.<String,Object>of("schemaVersion","runtime_os.coding.context.v1","consistency","TASK_SNAPSHOT",
             "reasoning",policy.freeze(null,"model",1,0));
         CodingRuntimeContext.validate(context);

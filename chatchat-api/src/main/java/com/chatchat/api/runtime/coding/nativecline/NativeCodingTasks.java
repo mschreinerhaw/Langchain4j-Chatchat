@@ -63,6 +63,11 @@ public final class NativeCodingTasks {
     public boolean usesOpenCode(String requestedModel) {
         return settings.dynamicModels && settings.codingEngine(resolveModel(requestedModel)) == CodingEngineType.OPENCODE;
     }
+    public void applyReasoning(Map<String,Object> snapshot,String model,String requested,int sources) {
+        if(!usesOpenCode(model)) throw new IllegalArgumentException("OpenCode model required");
+        var preference=reasoningPolicy.freezeCoding(requested,resolveModel(model),sources);
+        if(!preference.isEmpty()) snapshot.put(CodingReasoning.CONTEXT_KEY,preference);
+    }
     public Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,Map<String,Object> schema){
         return submit(scope,requestId,files,instruction,model,artifactTypes,schema,Map.of());
     }
@@ -150,6 +155,9 @@ public final class NativeCodingTasks {
         boolean generic="GENERIC".equals(runtimeContext.get(CodingRuntimeContext.NATIVE_TASK_KIND))
             && !runtimeContext.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
             && !ReportPresentation.composable(runtimeContext);
+        if(generic && openCode && frozen.isEmpty() && reasoningPolicy!=null
+                && !runtimeContext.containsKey(CodingReasoning.CONTEXT_KEY) && usesOpenCode(selected))
+            applyReasoning(runtimeContext,selected,null,files==null?0:files.size());
         var budget=new CodingTaskContract.Budget("native-budget:"+task, deadline,
             generic?genericMaxModelCalls:-1,generic?genericMaxModelTokens:-1,-1,
             Boolean.TRUE.equals(runtimeContext.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))?0:-1,

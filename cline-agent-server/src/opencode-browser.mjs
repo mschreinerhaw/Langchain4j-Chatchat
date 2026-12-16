@@ -6,11 +6,13 @@ import {resolve,posix} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {frames} from './oci-shell-wire.mjs';
+import {browserRepeatGuard} from './browser-repeat.mjs';
 
-const tool={name:'test',description:'Offline work/ or output/ HTML; assets relative to page or workspace. Fresh browser per call. Test persistence in one steps array: fill, reload, value. CSS selector except reload. press Enter/Space/Escape/ArrowUp/ArrowDown, text contains, exact equals, route checks pathname+query+hash, bars checks SVG rect data-value and proportional heights against JSON number array.',
+const tool={name:'test',description:'Offline work/ or output/ HTML; page-relative assets. Fresh browser per call. CSS steps: fill input/select by value (not option click), reload, value checks persistence in same call. press Enter/Space/Escape/ArrowUp/ArrowDown, text contains, exact equals, route checks pathname+query+hash, bars checks SVG rect data-value and heights against JSON number array.',
  inputSchema:{type:'object',required:['path'],additionalProperties:false,properties:{
   path:{type:'string'},assets:{type:'array',items:{type:'string'},maxItems:16},
   viewport:{type:'string',enum:['desktop','tablet','phone']},
+  fresh:{type:'boolean',description:'Rerun an unchanged check after two identical failures.'},
   steps:{type:'array',maxItems:40,items:{type:'object',required:['action'],additionalProperties:false,
    properties:{action:{type:'string',enum:['click','fill','press','text','exact','chart','bars','route','reload','value']},selector:{type:'string'},value:{type:'string'}}}}
  }}};
@@ -83,11 +85,19 @@ async function bundle({path,assets=[],steps=[],viewport='desktop'}){
    remaining-=stat.size;
   }finally{await handle.close();}
  }
- return {input:JSON.stringify({path,files,steps,viewport}),projectSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')};
+ return {path,steps,viewport,input:JSON.stringify({path,files,steps,viewport}),
+  entrySha256:createHash('sha256').update(files[path]).digest('hex'),
+  projectSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')};
 }
 
+const guard=browserRepeatGuard();
 async function run(args){
- const {input,projectSha256}=await bundle(args);
+ const project=await bundle(args);
+ const receipt=await guard({...project,fresh:args.fresh===true},()=>execute(project));
+ return receipt.status==='FAILED'?{...receipt,entry:project.path,entrySha256:project.entrySha256}:receipt;
+}
+
+async function execute({input,projectSha256}){
  const socket=createConnection({path:'/run/runtime-os/oci-shell/execution.sock',allowHalfOpen:true});
  const timer=setTimeout(()=>socket.destroy(Error('Browser timeout')),42000);
  socket.on('error',()=>{});

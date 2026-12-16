@@ -3,6 +3,23 @@ import assert from 'node:assert/strict';
 import {modelReceipt,modelTransportErrorCode,permanentModelFailure,providerUsage} from '../src/model-receipt.mjs';
 import {inputHash} from '../src/business/native-context.mjs';
 
+test('reasoning off distinguishes observed reasoning, zero and missing provider counts',()=>{
+ for(const [count,expected] of [[2,'REASONING_OBSERVED'],[0,'ZERO_REPORTED'],[undefined,'UNKNOWN']]){
+  const body={messages:[],enable_thinking:false,chat_template_kwargs:{enable_thinking:false}};
+  const events=[];
+  const receipt=modelReceipt({body,request:JSON.stringify(body),model:'test',
+   reasoning:{reasoningEffort:'off',omittedReasoningChars:12},emit:(_,data)=>events.push(data)});
+  receipt.observe(Buffer.from(JSON.stringify({choices:[],usage:{prompt_tokens:10,completion_tokens:4,
+   completion_tokens_details:{reasoning_tokens:count}}})));
+  receipt.finish({httpStatus:200});
+  const c=events.at(-1).requestContext;
+  assert.equal(c.enableThinking,false);
+  assert.equal(c.templateThinking,false);
+  assert.equal(c.omittedReasoningChars,12);
+  assert.equal(c.reasoningOffObservation,expected);
+ }
+});
+
 test('Native model failure retains its opened request identity without publishing the task prompt',()=>{
  const records=[];
  const request=JSON.stringify({messages:[{role:'user',content:'private task fixture'}]});

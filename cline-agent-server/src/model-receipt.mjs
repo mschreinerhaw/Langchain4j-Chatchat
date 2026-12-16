@@ -196,6 +196,12 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
  const requestSha256=createHash('sha256').update(request).digest('hex');
  let requestContext = null;
  try { requestContext = contextShape(body, request); } catch { /* Usage observation still proceeds. */ }
+ if(requestContext){
+  if(typeof body?.enable_thinking==='boolean')requestContext.enableThinking=body.enable_thinking;
+  if(typeof body?.chat_template_kwargs?.enable_thinking==='boolean')
+   requestContext.templateThinking=body.chat_template_kwargs.enable_thinking;
+  if(reasoning.omittedReasoningChars)requestContext.omittedReasoningChars=reasoning.omittedReasoningChars;
+ }
  let pending='',jsonBody='',usage=null,providerModel=model,responseBytes=0,finished=false,observationTruncated=false,streamError,observedProviderError;
  let frameLines=[],frameSize=0,discardFrame=false;
  let headersAt=null,firstBodyAt=null,lastBodyAt=null,firstDataAt=null,lastDataAt=null,firstModelDeltaAt=null;
@@ -397,6 +403,12 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   const evidenceDecision=evidenceCalls.length||toolNames.has(evidenceToolName)?'SELECTED':
    !errorType&&httpStatus>=200&&httpStatus<300&&finishedChatChoice&&!opaqueChatCalls&&!observationTruncated
     &&[...chatToolCalls.values()].every(call=>advertised.has(call.name))?'NOT_SELECTED':'UNDETERMINED';
+  // Missing provider usage is not proof that reasoning was disabled.
+  if(requestContext && reasoning.reasoningEffort==='off'){
+   const observed=lastReasoningAt!==null||measured?.reasoningTokens>0;
+   requestContext={...requestContext,reasoningOffObservation:observed?'REASONING_OBSERVED':
+    measured?.reasoningTokens===0?'ZERO_REPORTED':'UNKNOWN'};
+  }
   emit('model.request.completed',{...reasoning,...(finishReason?{finishReason}:{}),...(checkpointFallback?{checkpointFallback}:{}),requestId,model,providerModel,providerRequestId,usageStatus,
    startedAt:new Date(started).toISOString(),finishedAt:new Date(ended).toISOString(),durationMs:Math.max(0,ended-started),
    httpStatus,status:errorType||httpStatus===null||httpStatus>=400?'FAILED':'SUCCEEDED',errorType,

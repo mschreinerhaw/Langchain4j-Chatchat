@@ -828,6 +828,8 @@ function renderModels(value,taskReasoning){
    model.append(text('small','压缩输入省略字符 '+number(row.checkpointOmittedChars)+' · 结束原因 '+(row.finishReason||'未记录')));
   }
   const context=row.requestContext;
+  if(context?.reasoningOffObservation==='REASONING_OBSERVED')
+   model.append(text('strong','请求关闭思考，仍观测到推理输出','error'));
   if(context?.requestBytes!=null){
    const detail=document.createElement('details');
    const session=row.nativeSessionId||row.sessionId||selected?.sessionId||'';
@@ -842,6 +844,9 @@ function renderModels(value,taskReasoning){
     ['系统与开发者指令字符',number(context.systemChars)],['最新用户消息字符',number(context.userChars)],
     ['Runtime 分析指令字符',number(context.runtimeInstructionChars)],['历史消息字符',number(context.historyChars)],
     ['工具定义字符',number(context.toolsChars)],['工具回执字符',number(context.toolResultChars)],
+    ['实际思考开关',context.enableThinking===false?'关闭':context.enableThinking===true?'开启':'未记录'],
+    ['供应商推理 Token',number(usage.reasoningTokens)],
+    ['携带历史推理字符',number(context.reasoningHistoryChars)],['省略历史推理字符',number(context.omittedReasoningChars)],
     ['Skill 回执字符',number(context.skillsChars)],['Catalog 回执字符',number(context.catalogResultChars)],
     ['输入文件读取回执字符',number(context.inputReadChars)],['混合读取回执字符',number(context.mixedReadChars)],
     ['源码读取回执字符',number(context.sourceReadChars)],['重复源码读取字符',number(context.repeatedSourceReadChars)],

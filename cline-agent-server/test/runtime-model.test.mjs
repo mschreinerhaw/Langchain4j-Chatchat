@@ -2,6 +2,39 @@
 import assert from 'node:assert/strict';
 import compactionPlugin from '../src/opencode-compaction/index.mjs';
 import {applyRuntimeReasoning,resolveRuntimeModel,applyPublishedModelLimit,applyPublishedReasoning,prepareRuntimeModelRequest} from '../src/runtime-model.mjs';
+
+test('published thinking switch drops only assistant reasoning from the provider copy',()=>{
+ const assistant={role:'assistant',content:null,reasoning_content:'private',tool_calls:[{id:'a',function:{name:'read',arguments:'{}'}}]};
+ const messages=[{role:'user',content:'task'},assistant,{role:'tool',tool_call_id:'a',content:'answer'}];
+ for(const level of ['off','low']){
+  const body={messages,chat_template_kwargs:{enable_thinking:true}};
+  const options={requestedReasoningEffort:level,reasoningParameter:'qwen-thinking',reasoningEffort:level==='off'?undefined:level};
+  const receipt=applyRuntimeReasoning(body,options,false,'OPENCODE',{});
+  assert.equal(body.enable_thinking,level!=='off');
+  assert.equal(receipt.omittedReasoningChars,7);
+  assert.equal(body.messages[1].reasoning_content,undefined);
+  assert.deepEqual(body.messages[1].tool_calls,assistant.tool_calls);
+  assert.equal(body.messages[2],messages[2]);
+  assert.equal(assistant.reasoning_content,'private');
+ }
+ const other={messages};
+ applyRuntimeReasoning(other,{reasoningParameter:'deepseek-thinking'},false,'OPENCODE',{});
+ assert.equal(other.messages[1].reasoning_content,'private');
+});
+
+test('browser reuse requires the same project, screenshot, steps and successful observations',()=>{
+ const call=(id,override={},args='{}')=>[
+  {role:'assistant',tool_calls:[{id,function:{name:'runtime_browser_test',arguments:args}}]},
+  {role:'tool',tool_call_id:id,content:JSON.stringify({status:'PASSED',screenshot:'work/preview-'+id+'.png',
+   projectSha256:'a'.repeat(64),sha256:'b'.repeat(64),results:[{actual:'ok'}],...override})}];
+ const body={messages:[...call('1'),...call('2'),...call('3',{projectSha256:'c'.repeat(64)}),
+  ...call('4',{status:'FAILED'}),...call('5',{sha256:'d'.repeat(64)}),...call('6',{},'{"viewport":"phone"}'),
+  {role:'user',content:'next'},...call('7')]};
+ applyRuntimeReasoning(body,{},false,'OPENCODE',{});
+ const results=body.messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+ assert.deepEqual(results.map(r=>r.sameResultsAs),[undefined,'1',undefined,undefined,undefined,undefined,undefined]);
+ assert.equal(results[1].screenshot,'work/preview-2.png');
+});
 import {signContract,verifyContract,runtimeModelProfile,hasTaskDeadline,USER_MANAGED_DEADLINE} from '../src/task-contract.mjs';
 import {taskGrant} from '../src/worker-executor-policy.mjs';
 const model={logicalName:'selected-new',providerModel:'actual-provider-id'};
@@ -301,6 +334,25 @@ test('repeated exploration uses task-local selectors and actual bytes, with a so
  const next={messages:[...messages,{role:'user',content:'again'},...read('e','work/a.py','42')]};
  applyRuntimeReasoning(next,{},false,'OPENCODE',{});
  assert.equal(next.messages.at(-1).content,'42');
+});
+
+test('consecutive native searches retain commands and most recent result across flag variations',()=>{
+ const query=(id,content='x'.repeat(500),name='shell')=>[
+  {role:'assistant',tool_calls:[{id,function:{name,arguments:JSON.stringify({command:'find . -name '+id})}}]},
+  {role:'tool',tool_call_id:id,content}];
+ const messages=[...query('a'),...query('b'),...query('c'),...query('d')];
+ const body={messages};
+ applyRuntimeReasoning(body,{},false,'OPENCODE',{});
+ assert.deepEqual(body.messages.filter(m=>m.role==='assistant'),messages.filter(m=>m.role==='assistant'));
+ assert.match(body.messages[3].content,/Same output as a/);
+ assert.match(body.messages[5].content,/Same output as a/);
+ assert.ok(body.messages[7].content.startsWith(messages[7].content));
+ assert.match(body.messages[7].content,/4 consecutive/);
+ for(const gap of [[{role:'user',content:'next'}],query('e','changed'),query('f',undefined,'other')]){
+  const retry={messages:[...messages,...gap,...query('g')]};
+  applyRuntimeReasoning(retry,{},false,'OPENCODE',{});
+  assert.equal(retry.messages.at(-1).content,messages[7].content);
+ }
 });
 
 test('Native editor hints preserve stricter contracts, permissions and protocol boundaries',()=>{

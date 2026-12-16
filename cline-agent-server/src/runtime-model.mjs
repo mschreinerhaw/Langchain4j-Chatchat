@@ -235,6 +235,32 @@ function olderReceipt(fn,content,pressure=false){
   '. Read '+path+' with offset/limit for details. '+(source?'Current file may differ.':'Keep exact references.')+']\n'+content.slice(-width);
 }
 
+// A search loop can vary its flags or description while producing the same bytes.
+// Retain every command and the latest raw result. Never skip execution.
+function repeatedSearch(messages){
+ let last,first,run=0;
+ for(let i=1;i<messages.length;i++){
+  const current=messages[i],prior=messages[i-1],calls=prior?.tool_calls;
+  if(current?.role!=='tool')continue;
+  const fn=calls?.[0]?.function;
+  if(prior?.role!=='assistant'||calls?.length!==1||!current.tool_call_id||calls[0].id!==current.tool_call_id||
+     !['shell','bash'].includes(fn?.name)||typeof current.content!=='string'){
+   run=0;continue;
+  }
+  let command;
+  try{command=JSON.parse(fn.arguments)?.command;}catch{run=0;continue;}
+  if(typeof command!=='string'||!/^\s*find\s/.test(command)){run=0;continue;}
+  run=last?.index===i-2&&last.content===current.content?run+1:1;
+  if(run===1)first=current.tool_call_id;
+  if(run>=3){
+   const earlier=messages[i-2];
+   messages[i-2]={...earlier,content:'[Same output as '+first+']'};
+   messages[i]={...current,content:current.content+'\n['+run+' consecutive find results identical]'};
+  }
+  last={index:i,content:current.content};
+ }
+}
+
 function reduceToolReplay(body){
  if(!Array.isArray(body.messages))return false;
  const calls=new Map(),seen=new Map();
@@ -254,6 +280,22 @@ function reduceToolReplay(body){
   const fn=calls.get(message.tool_call_id);
   if(!fn)return message;
   if(['write','edit'].includes(fn.name)&&message.content.includes('output token limit (stop reason: length)'))truncated=true;
+  if(fn.name==='runtime_browser_test'){
+   // A new screenshot is a new artifact. Only fold identical successful observations
+   // of the same project, arguments and screenshot; keep the latest artifact locator.
+   try{
+    const r=JSON.parse(message.content);
+    if(r.status!=='PASSED'||!Array.isArray(r.results)||!r.results.length||r.errors?.length||
+       ![r.sha256,r.projectSha256].every(hash=>typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash))||
+       !/^work\/preview-[a-f0-9-]+\.png$/.test(r.screenshot))return message;
+    const {screenshot,...observation}=r;
+    const key='browser:'+createHash('sha256').update(JSON.stringify([fn.arguments,observation])).digest('hex');
+    const first=seen.get(key);
+    if(!first){seen.set(key,message.tool_call_id);return message;}
+    return {...message,content:JSON.stringify({status:r.status,projectSha256:r.projectSha256,
+     screenshot,sha256:r.sha256,sameResultsAs:first,steps:r.results.length})};
+   }catch{return message;}
+  }
   if(!['read','glob','grep','skill','runtime_python_execute'].includes(fn.name))return message;
   const exploratory=['read','glob','grep'].includes(fn.name);
   if(!exploratory&&message.content.length<512)return message;
@@ -289,6 +331,7 @@ function reduceToolReplay(body){
    messages[index].content=olderReceipt(fn,body.messages[index].content,true);
   remaining-=messages[index].content.length;
  }
+ repeatedSearch(messages);
  if(messages.some((m,i)=>m!==body.messages[i]))body.messages=messages;
  return truncated;
 }
@@ -392,13 +435,29 @@ export function prepareRuntimeModelRequest(body,profile,responses,engine,headers
 // Keep that space for the checkpoint on providers with an explicit off switch.
 export function applyRuntimeReasoning(body, profile, responses, engine, headers) {
  const compaction = engine === 'OPENCODE' && headers['x-runtime-opencode-compaction'] === '1';
+ const switchable=engine==='OPENCODE' && !responses && profile.reasoningParameter==='qwen-thinking';
+ let omittedReasoningChars=0;
+ if(switchable&&Array.isArray(body.messages)){
+  // Only transform the provider copy. Never strip signed blocks or other protocols'
+  // mandatory reasoning, or touch the tool arguments paired with this message.
+  body.messages=body.messages.map(message=>{
+   if(message?.role!=='assistant'||(!message.content&&!message.tool_calls?.length))return message;
+   let copy=message;
+   for(const key of ['reasoning_content','reasoning']){
+    if(typeof message[key]!=='string')continue;
+    if(copy===message)copy={...message};
+    omittedReasoningChars+=message[key].length;
+    delete copy[key];
+   }
+   return copy;
+  });
+ }
  if (engine === 'OPENCODE' && !responses && !compaction) {
   compactOpenCodeDiscovery(body);
   boundOpenCodeEditor(body,body.max_tokens??profile.maxTokens,reduceToolReplay(body));
  }
  const omitted = compaction && !responses ? compactHistory(body) : 0;
- const disableThinking = engine==='OPENCODE' && !responses && profile.reasoningParameter === 'qwen-thinking'
-  && (compaction || profile.requestedReasoningEffort==='off');
+ const disableThinking = switchable && (compaction || profile.requestedReasoningEffort==='off');
  if (disableThinking) {
   applyPublishedReasoning(body, {requestedReasoningEffort:'off'});
   body.enable_thinking = false;
@@ -407,6 +466,7 @@ export function applyRuntimeReasoning(body, profile, responses, engine, headers)
   applyPublishedReasoning(body, profile, responses, engine);
  }
  return {
+  ...(omittedReasoningChars?{omittedReasoningChars}:{}),
   ...(compaction ? {executionStage:'COMPACTION',checkpointOmittedChars:omitted} : {}),
   requestedReasoningEffort:profile.requestedReasoningEffort,
   reasoningEffort:disableThinking ? 'off' : profile.requestedReasoningEffort === undefined

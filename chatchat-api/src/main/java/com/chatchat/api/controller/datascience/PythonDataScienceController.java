@@ -130,6 +130,14 @@ public class PythonDataScienceController {
         });
     }
 
+    @PostMapping("/executions/{runId}/stop")
+    public ApiResponse<?> stop(@PathVariable("runId") java.util.UUID runId, HttpServletRequest request) {
+        return call(() -> {
+            Scope s = scope(request);
+            return service.stopPreview(s.tenant(), s.user(), runId.toString());
+        });
+    }
+
     @PostMapping("/scripts/{id}/execute")
     public ApiResponse<?> execute(@PathVariable("id") String id, @RequestBody(required = false) Map<String, Object> body, HttpServletRequest request) {
         return call(() -> {
@@ -144,7 +152,9 @@ public class PythonDataScienceController {
             String inputSchema = nested instanceof Map<?, ?> ? String.valueOf(requestBody.getOrDefault("inputSchema", "{}")) : "{}";
             String expectedAsset = nested instanceof Map && requestBody.get("assetId") instanceof String value ? value : null;
             Integer version = nested instanceof Map && requestBody.get("expectedVersion") instanceof Integer value ? value : null;
-            return service.testScript(s.tenant(), s.user(), id, parameters, inputSchema, expectedAsset, version);
+            String runId = nested instanceof Map && requestBody.get("runId") instanceof String value
+                    ? java.util.UUID.fromString(value).toString() : null;
+            return service.testScript(s.tenant(), s.user(), id, parameters, inputSchema, expectedAsset, version, runId);
         });
     }
 

@@ -103,14 +103,12 @@
               :disabled="busy || !activeEditorTabKey"
               ><Save :size="15" /><span>保存</span></button
             ><button
-              title="运行脚本 · Ctrl/Cmd + Enter"
-              @click="run"
-              :disabled="busy || !form.id || activePythonAsset?.status !== 'READY'"
-              class="run"
-              ><LoaderCircle v-if="runState === 'running'" :size="15" class="studio-spinner" /><Play
-                v-else
-                :size="15"
-              />{{ runState === "running" ? "执行中" : "运行" }}</button
+              v-if="scriptRun" type="button" class="stop-script" :disabled="scriptRun.stopping" @click="stopScript"
+              ><LoaderCircle v-if="scriptRun.stopping" :size="15" class="studio-spinner" /><i v-else />
+              {{ scriptRun.stopping ? "停止中" : "停止脚本" }}</button
+            ><button v-else title="运行脚本 · Ctrl/Cmd + Enter" @click="run"
+              :disabled="busy || !form.id || activePythonAsset?.status !== 'READY'" class="run"
+              ><Play :size="15" />运行</button
             ><span class="studio-version" :title="'当前环境：' + assetName(form.assetId)"
               >Python {{ pythonVersionLabel }}</span
             ><button
@@ -696,7 +694,7 @@
           </section>
           <footer class="ai-composer">
             <div v-if="aiCodingTask" role="status"
-              >{{ aiCodingProgress?.engine === 'OPENCODE' ? 'OpenCode' : aiCodingProgress?.engine || 'AI Coding' }} · {{ aiCodingProgress?.status || "RUNNING" }}
+              ><StudioExecutionEvents :events="aiCodingProgress?.events" />
               <button v-if="aiBusy" type="button" @click="cancelAiCoding">取消任务</button>
               <button v-else-if="aiStage === 'failed'" type="button" @click="resumeAiCoding"
                 >恢复任务</button
@@ -707,7 +705,7 @@
               >
             </div>
             <details v-if="aiCodingProgress?.draft?.files?.length && !aiSuggestion" class="studio-ai-draft">
-              <summary>Agent ?? ? {{ aiCodingProgress.draft.files.length }} ???</summary>
+              <summary>代码草稿 · {{ aiCodingProgress.draft.files.length }} 个文件</summary>
               <details v-for="file in aiCodingProgress.draft.files" :key="file.path">
                 <summary>{{ file.path }}</summary>
                 <pre>{{ file.content }}</pre>

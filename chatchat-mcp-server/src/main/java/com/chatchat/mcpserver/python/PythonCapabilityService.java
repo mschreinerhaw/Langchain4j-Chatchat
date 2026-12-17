@@ -111,6 +111,11 @@ public class PythonCapabilityService {
         return runtime.provision(env, required(r.tenantId(), "tenantId"), required(r.ownerId(), "ownerId"), required(r.assetId(), "assetId"));
     }
 
+    public boolean stopPreview(String tenant, String owner, java.util.UUID runId) {
+        return runtime.stopPreview(required(tenant, "tenantId"), required(owner, "ownerId"),
+                java.util.Objects.requireNonNull(runId));
+    }
+
     @Transactional
     public PythonExecution preview(PreviewRequest r) {
         PythonEnvironment env = publishedEnvironment(r.environmentId());
@@ -118,7 +123,7 @@ public class PythonCapabilityService {
         String schema = or(r.inputSchemaJson(), "{}");
         Map<String, Object> resolved = argumentResolver.resolve(schema, r.parameters());
         resolved = dataFiles.resolveFileArguments(schema, resolved, r.tenantId(), r.ownerId());
-        return execute(env, r.tenantId(), r.ownerId(), r.assetId(), null, or(r.fileName(), "preview.py"), source, resolved);
+        return execute(env, r.tenantId(), r.ownerId(), r.assetId(), null, or(r.fileName(), "preview.py"), source, resolved, r.runId());
     }
 
     @Transactional
@@ -219,10 +224,10 @@ public class PythonCapabilityService {
         if (!"PUBLISHED".equals(t.getStatus())) throw new IllegalArgumentException("Python 模板未发布");
         Map<String, Object> resolved = argumentResolver.resolve(t.getInputSchemaJson(), params);
         resolved = dataFiles.resolveFileArguments(t.getInputSchemaJson(), resolved, tenantId, ownerId);
-        return execute(publishedEnvironment(t.getEnvironmentId()), tenantId, ownerId, t.getAssetId(), t.getId(), or(t.getScriptFileName(), "template_" + t.getId() + ".py"), decrypt(t.getSourceCiphertext()), resolved);
+        return execute(publishedEnvironment(t.getEnvironmentId()), tenantId, ownerId, t.getAssetId(), t.getId(), or(t.getScriptFileName(), "template_" + t.getId() + ".py"), decrypt(t.getSourceCiphertext()), resolved, null);
     }
 
-    private PythonExecution execute(PythonEnvironment env, String tenant, String owner, String asset, String template, String file, String source, Map<String, Object> params) {
+    private PythonExecution execute(PythonEnvironment env, String tenant, String owner, String asset, String template, String file, String source, Map<String, Object> params, java.util.UUID runId) {
         PythonExecution e = new PythonExecution();
         e.setTenantId(required(tenant, "tenantId"));
         e.setOwnerId(required(owner, "ownerId"));
@@ -231,14 +236,16 @@ public class PythonCapabilityService {
         e.setTemplateId(template);
         e.setStatus("RUNNING");
         e = executions.saveAndFlush(e);
-        PythonDockerRuntime.ExecResult result = runtime.execute(env, tenant, owner, asset, file, source, params);
+        PythonDockerRuntime.ExecResult result = runId != null
+                ? runtime.executePreview(env, tenant, owner, asset, file, source, params, runId)
+                : runtime.execute(env, tenant, owner, asset, file, source, params);
         e.setContainerId(result.containerId());
         e.setExitCode(result.exitCode());
         e.setStdout(result.stdout());
         e.setStderr(result.stderr());
         e.setDurationMs(result.durationMs());
         e.setFinishedAt(Instant.now());
-        e.setStatus(result.exitCode() == 0 ? "SUCCEEDED" : result.timedOut() ? "TIMED_OUT" : "FAILED");
+        e.setStatus(result.cancelled() ? "CANCELLED" : result.exitCode() == 0 ? "SUCCEEDED" : result.timedOut() ? "TIMED_OUT" : "FAILED");
         return executions.save(e);
     }
 
@@ -301,7 +308,7 @@ public class PythonCapabilityService {
     }
 
     public record PreviewRequest(String environmentId, String tenantId, String ownerId, String assetId, String fileName,
-                                 String sourceCiphertext, Map<String, Object> parameters, String inputSchemaJson) {
+                                 String sourceCiphertext, Map<String, Object> parameters, String inputSchemaJson, java.util.UUID runId) {
     }
 
     public record TemplateSyncRequest(String tenantId, String ownerId, String assetId, String assetName,

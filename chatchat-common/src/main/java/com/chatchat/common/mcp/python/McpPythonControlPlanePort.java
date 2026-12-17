@@ -23,6 +23,13 @@ public interface McpPythonControlPlanePort extends RuntimeProtocolPort {
     ProvisionResult provision(String environmentId, String tenantId, String ownerId, String assetId);
     ExecutionResult preview(String environmentId, String tenantId, String ownerId, String assetId,
                             String fileName, String source, Map<String, Object> parameters, String inputSchemaJson);
+    default ExecutionResult previewRun(String environmentId, String tenantId, String ownerId, String assetId,
+            String fileName, String source, Map<String,Object> parameters, String inputSchemaJson, String runId) {
+        throw new UnsupportedOperationException("Python preview cancellation unavailable");
+    }
+    default boolean stopPreview(String tenantId, String ownerId, String runId) {
+        throw new UnsupportedOperationException("Python preview cancellation unavailable");
+    }
     SyncResult synchronizeTemplate(String id, TemplatePayload payload);
     ExecutionResult executeTemplate(String id, String tenantId, String ownerId, Map<String, Object> parameters);
     void setTemplateEnabled(String id, boolean enabled);

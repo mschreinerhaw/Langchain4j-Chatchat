@@ -1,3 +1,4 @@
+import StudioExecutionEvents from '../../../components/editor/StudioExecutionEvents.vue';
 import CodingReasoningSelect from '../../../components/CodingReasoningSelect.vue';
 import AppNotice from '../../../components/AppNotice.vue';
 import SqlSearchSelect from '../../../components/sql-studio/SqlSearchSelect.vue';
@@ -18,7 +19,7 @@ import { Sparkles, FileCode2, CircleHelp, LoaderCircle, CircleCheck, Clock3, Plu
   Database, ArrowUp, Settings2, RefreshCw, Search, Wrench, ChevronRight, Square } from '@lucide/vue';
 
 export default {
-  components: { CodingReasoningSelect, StudioConversationHistory, SqlSearchSelect, SqlAssistantMessage, SqlMetadataEvidence, StudioCodePlan, AppNotice, Sparkles, FileCode2, CircleHelp, LoaderCircle, CircleCheck, Clock3, Plus,
+  components: { StudioExecutionEvents, CodingReasoningSelect, StudioConversationHistory, SqlSearchSelect, SqlAssistantMessage, SqlMetadataEvidence, StudioCodePlan, AppNotice, Sparkles, FileCode2, CircleHelp, LoaderCircle, CircleCheck, Clock3, Plus,
     History, X, Database, ArrowUp, Settings2, RefreshCw, Search, Wrench, ChevronRight, Square },
   props: { userDocuments: { type:Array, default:()=>[] }, mappingDocuments: { type:Array, default:() => [] }, mappingCount: Number, projectFiles: Array, references: Array, referenceIds: Array, models: Array, agents: Array,
     reasoningEfforts: Array, reasoning: String, metadataAssistant: Boolean,

@@ -9,7 +9,7 @@ import {
   updatePythonAsset,
   deletePythonAsset,
   setDefaultPythonEnvironment,
-  executePythonScript,
+  executePythonScript, stopPythonScript,
   fetchMcpPythonEnvironments,
   fetchPythonCodeModels,
   fetchPythonAssistSkills,
@@ -86,6 +86,7 @@ const defaultInputSchema = `{
 
 const workspaceLayoutDefaults = { explorer: 238, ai: 330, bottom: 250 };
 import { workspaceStorageKey } from "../utils/workspaceContext";
+import StudioExecutionEvents from '../../components/editor/StudioExecutionEvents.vue';
 import CodingReasoningSelect from '../../components/CodingReasoningSelect.vue';
 import {availableReasoning} from '../utils/codingReasoning';
 import { saveWorkspaceDraft, readWorkspaceDraft, ownedPythonDraftTabs } from "../utils/workspaceDrafts";
@@ -93,7 +94,7 @@ const workspaceLayoutStorageKey = "chatchat.python-studio.layout.v1";
 
 export default {
   name: "DataScienceView",
-  components: { CodingReasoningSelect, ReportMarkdown, StudioConversationHistory, History, AppConfirmDialog, UserSpaceBrowser, StudioCodePlan, CodeChangeReview, PythonCodeDiff, EditorPreferences, Search, ChevronRight, ChevronDown, Folder, FileCode2, Plus, X,
+  components: { StudioExecutionEvents, CodingReasoningSelect, ReportMarkdown, StudioConversationHistory, History, AppConfirmDialog, UserSpaceBrowser, StudioCodePlan, CodeChangeReview, PythonCodeDiff, EditorPreferences, Search, ChevronRight, ChevronDown, Folder, FileCode2, Plus, X,
     Play, Save, Settings2, PanelLeft, PanelRight, PanelBottom, Maximize2, Minimize2, Sparkles, Send,
     RefreshCw, ListTree, Box, Terminal, CircleCheck, CircleAlert, LoaderCircle, Trash2, Code2, BookOpen, FlaskConical, WandSparkles },
   props: {
@@ -108,6 +109,7 @@ export default {
     tab: "environment",
     loading: true,
     busy: false,
+    scriptRun: null,
     error: "",
     errorTimer: null,
     message: "",
@@ -428,7 +430,7 @@ export default {
     },
     runStateLabel() {
       return (
-        { idle: "等待运行", running: "执行中", succeeded: "执行成功", failed: "执行失败" }[
+        { idle: "等待运行", running: "执行中", cancelled: "已停止", succeeded: "执行成功", failed: "执行失败" }[
           this.runState
         ] || this.runState
       );
@@ -1049,6 +1051,7 @@ export default {
       this.activateEditorTab(editorTab, { navigate: navigate !== false });
     },
     activateEditorTab(editorTab, options = {}) {
+      if (this.scriptRun && editorTab?.key !== this.activeEditorTabKey) return this.showTransientError("请先停止当前脚本或等待执行结束");
       if (!editorTab || editorTab.key === this.activeEditorTabKey) {
         if (options.navigate !== false) this.navigateToSection("develop");
         nextTick(() => this.editor?.focus());
@@ -1092,6 +1095,7 @@ export default {
       activeTab.runFeedback = this.runFeedback;
     },
     closeEditorTab(editorTab) {
+      if (this.scriptRun && editorTab.key === this.activeEditorTabKey) return this.showTransientError("请先停止当前脚本");
       if (editorTab.key === this.activeEditorTabKey) this.captureActiveEditorTab();
       const index = this.editorTabs.findIndex((item) => item.key === editorTab.key);
       if (index < 0) return;
@@ -1299,6 +1303,26 @@ export default {
         this.showTransientMessage(`示例数据 ${dataFile.fileName} 已导入“用户空间”`);
       });
     },
+    async stopScript() {
+      const run = this.scriptRun;
+      if (!run || run.stopping) return;
+      run.stopping = true;
+      this.consoleText += "\n正在停止脚本…";
+      if (!run.sent) return;
+      try {
+        // The execution request can still be resolving the environment or starting Docker.
+        for (let attempt = 0; attempt < 15 && run === this.scriptRun; attempt++) {
+          if (await stopPythonScript(run.id)) return;
+          await new Promise(resolve => setTimeout(resolve, 600));
+        }
+      } catch {
+        // Keep the original request alive for its authoritative exit status.
+      }
+      if (run === this.scriptRun) {
+        run.stopping = false;
+        this.consoleText += "\n未确认停止，请重试。";
+      }
+    },
     async run() {
       if (this.activePythonAsset?.status !== "READY") {
         this.showTransientError("原环境不可用，请从顶部选择可用的 Python 环境");
@@ -1323,6 +1347,12 @@ export default {
       this.message = "";
       this.bottomTab = "console";
       this.bottomOpen = true;
+      // Some intranet deployments do not expose randomUUID outside secure contexts.
+      const id = crypto.randomUUID?.() || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+        const n = crypto.getRandomValues(new Uint8Array(1))[0] & 15;
+        return (c === 'x' ? n : (n & 3) | 8).toString(16);
+      });
+      this.scriptRun = { id, stopping: false, sent: false };
       this.runState = "running";
       this.runFeedback = { startedAt, status: "RUNNING" };
       this.consoleText = `[${new Date(startedAt).toLocaleTimeString()}] 正在准备隔离执行环境…`;
@@ -1345,9 +1375,16 @@ export default {
         } catch (error) {
           throw new Error(`输入 Schema 无效：${error?.message || "必须是 JSON 对象"}`);
         }
-        const result = await executePythonScript(this.form.id, parameters, inputSchema, this.form.assetId, this.form.currentVersion);
+        if (this.scriptRun.stopping) {
+          this.runState = "cancelled";
+          this.runFeedback = { status: "CANCELLED", durationMs: Date.now() - startedAt };
+          this.consoleText += "\n脚本已停止，未启动执行。";
+          return;
+        }
+        this.scriptRun.sent = true;
+        const result = await executePythonScript(this.form.id, parameters, inputSchema, this.form.assetId, this.form.currentVersion, this.scriptRun.id);
         const succeeded = result.status === "SUCCEEDED";
-        this.runState = succeeded ? "succeeded" : "failed";
+        this.runState = succeeded ? "succeeded" : result.status === "CANCELLED" ? "cancelled" : "failed";
         this.runFeedback = result;
         this.consoleText = this.executionLog(result, startedAt);
         await this.load(true);
@@ -1365,6 +1402,7 @@ export default {
         this.runFeedback = { status: "FAILED", durationMs: Date.now() - startedAt };
         this.consoleText += `\n\n[执行失败] ${message}`;
       } finally {
+        this.scriptRun = null;
         this.busy = false;
         this.captureActiveEditorTab();
         nextTick(() => this.editor?.layout());
@@ -1754,7 +1792,7 @@ export default {
       const duration = result.durationMs ?? Date.now() - startedAt;
       const lines = [
         `[${new Date().toLocaleTimeString()}] ${
-          result.status === "SUCCEEDED" ? "执行完成" : "执行结束"
+          result.status === "SUCCEEDED" ? "执行完成" : result.status === "CANCELLED" ? "脚本已停止" : "执行结束"
         }`,
         `状态: ${result.status || "UNKNOWN"}  |  耗时: ${duration} ms  |  退出码: ${
           result.exitCode ?? "-"

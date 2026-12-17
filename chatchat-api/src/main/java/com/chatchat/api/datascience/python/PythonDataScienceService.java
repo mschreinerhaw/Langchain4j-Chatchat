@@ -181,6 +181,16 @@ public class PythonDataScienceService {
     @Transactional
     public PythonExecutionEntity testScript(String tenant, String owner, String scriptId, Map<String,Object> parameters,
             String inputSchema, String expectedAssetId, Integer expectedVersion) {
+        return testScript(tenant, owner, scriptId, parameters, inputSchema, expectedAssetId, expectedVersion, null);
+    }
+
+    public boolean stopPreview(String tenant, String owner, String runId) {
+        return mcp.stopPreview(tenant, owner, runId);
+    }
+
+    @Transactional
+    public PythonExecutionEntity testScript(String tenant, String owner, String scriptId, Map<String,Object> parameters,
+            String inputSchema, String expectedAssetId, Integer expectedVersion, String runId) {
         PythonScriptEntity script = lockedScript(scriptId, tenant, owner);
         if ((expectedAssetId != null && !expectedAssetId.equals(script.getAssetId()))
                 || (expectedVersion != null && expectedVersion != script.getCurrentVersion()))
@@ -188,8 +198,10 @@ public class PythonDataScienceService {
         PythonAssetEntity asset = ownedReadyAsset(script.getAssetId(), tenant, owner);
         validateJsonObject(inputSchema, "输入 Schema");
         var fingerprint=testFingerprint(script,asset,inputSchema);
-        var result = mcp.preview(asset.getMcpEnvironmentId(), tenant, owner, asset.getId(), script.getFileName(), script.getSourceCode(), parameters, inputSchema);
-        PythonExecutionEntity execution = recordExecution(asset, script.getId(), null, tenant, owner, parameters, result);
+        Instant started = Instant.now();
+        var result = runId != null ? mcp.previewRun(asset.getMcpEnvironmentId(), tenant, owner, asset.getId(),
+                script.getFileName(), script.getSourceCode(), parameters, inputSchema, runId) : mcp.preview(asset.getMcpEnvironmentId(), tenant, owner, asset.getId(), script.getFileName(), script.getSourceCode(), parameters, inputSchema);
+        PythonExecutionEntity execution = recordExecution(asset, script.getId(), null, tenant, owner, parameters, started, result);
         script.setLastTestSucceeded(false);script.setStatus("DRAFT");script.setLastTestEvidenceJson(null);
         script.setLastTestedAt(Instant.now());
         if ("SUCCEEDED".equals(execution.getStatus()) && Integer.valueOf(0).equals(result.exitCode())
@@ -500,7 +512,7 @@ public class PythonDataScienceService {
         if (!"PUBLISHED".equals(t.getStatus()) || !"READY".equals(t.getRuntimeStatus()) || !"SYNCED".equals(t.getMcpSyncStatus()) || !hasPublishedEnvironment(t))
             throw new IllegalArgumentException("Python 模板当前不可执行");
         PythonAssetEntity asset = assetRepository.findById(t.getAssetId()).orElseThrow(() -> new IllegalArgumentException("模板运行环境不存在"));
-        return recordExecution(asset, null, t.getId(), tenant, owner, parameters, mcp.executeTemplate(t.getId(), tenant, owner, parameters));
+        return recordExecution(asset, null, t.getId(), tenant, owner, parameters, Instant.now(), mcp.executeTemplate(t.getId(), tenant, owner, parameters));
     }
 
     @Transactional
@@ -534,7 +546,7 @@ public class PythonDataScienceService {
         return t;
     }
 
-    private PythonExecutionEntity recordExecution(PythonAssetEntity asset, String scriptId, String templateId, String tenant, String owner, Map<String, Object> params, McpPythonControlPlanePort.ExecutionResult r) {
+    private PythonExecutionEntity recordExecution(PythonAssetEntity asset, String scriptId, String templateId, String tenant, String owner, Map<String, Object> params, Instant started, McpPythonControlPlanePort.ExecutionResult r) {
         PythonExecutionEntity e = new PythonExecutionEntity();
         e.setTenantId(tenant);
         e.setOwnerId(owner);
@@ -548,6 +560,7 @@ public class PythonDataScienceService {
         e.setStdout(r.stdout());
         e.setStderr(r.stderr());
         e.setDurationMs(r.durationMs());
+        e.setStartedAt(started);
         e.setFinishedAt(Instant.now());
         e.setResultJson(r.stdout());
         return executionRepository.save(e);

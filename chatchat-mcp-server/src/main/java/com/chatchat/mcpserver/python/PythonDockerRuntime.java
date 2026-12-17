@@ -202,11 +202,62 @@ public class PythonDockerRuntime {
         }
     }
 
+    private record PreviewKey(String tenant, String owner, UUID id) {}
+    private static final class Preview {
+        final String container = "chatchat-py-preview-" + UUID.randomUUID();
+        boolean killed;
+    }
+    private final ConcurrentMap<PreviewKey, Preview> previews = new ConcurrentHashMap<>();
+
+    public boolean stopPreview(String tenant, String owner, UUID id) {
+        var key = new PreviewKey(tenant, owner, id);
+        Preview preview = previews.get(key);
+        if (preview == null) return false;
+        synchronized (preview) {
+            if (preview.killed) return true;
+            if (previews.get(key) != preview) return false;
+            try {
+                // A request before docker run has started is retryable. Never accept a container name from the caller.
+                ExecResult result = run(List.of(properties.getDockerCommand(), "kill", preview.container), Duration.ofSeconds(5));
+                preview.killed = result.exitCode() == 0;
+                return preview.killed;
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("停止请求被中断", ex);
+            } catch (IOException ex) {
+                throw new IllegalStateException("无法停止脚本", ex);
+            }
+        }
+    }
+
+    public ExecResult executePreview(PythonEnvironment env, String tenant, String owner, String asset, String fileName,
+                                     String source, Map<String,Object> parameters, UUID id) {
+        var key = new PreviewKey(tenant, owner, id);
+        var preview = new Preview();
+        if (previews.putIfAbsent(key, preview) != null) throw new IllegalArgumentException("重复的运行编号");
+        try {
+            var result = execute(env, tenant, owner, asset, fileName, source, parameters, preview.container);
+            synchronized (preview) {
+                return preview.killed && result.exitCode() == 137
+                        ? new ExecResult(result.containerId(), 137, result.stdout(), result.stderr(), result.durationMs(), false, true)
+                        : result;
+            }
+        } finally {
+            previews.remove(key, preview);
+        }
+    }
+
     public ExecResult execute(PythonEnvironment env, String tenant, String owner, String asset, String fileName, String source, Map<String, Object> parameters) {
+        return execute(env, tenant, owner, asset, fileName, source, parameters,
+                "chatchat-py-" + safe(asset).toLowerCase(Locale.ROOT) + "-" + UUID.randomUUID().toString().substring(0, 8));
+    }
+
+    private ExecResult execute(PythonEnvironment env, String tenant, String owner, String asset, String fileName,
+                               String source, Map<String,Object> parameters, String container) {
         if (fileName == null || !com.chatchat.common.runtime.coding.CodingScript.safeFileName(fileName))
             throw new IllegalArgumentException("非法 Python 文件名");
         validateEnvironment(env);
-        String container = "chatchat-py-" + safe(asset).toLowerCase(Locale.ROOT) + "-" + UUID.randomUUID().toString().substring(0, 8);
+
         try {
             ProvisionResult ready = provision(env, tenant, owner, asset);
             if (!ready.ready()) return new ExecResult(container, -1, "", ready.message(), 0, false);
@@ -331,6 +382,9 @@ public class PythonDockerRuntime {
     }
 
     public record ExecResult(String containerId, int exitCode, String stdout, String stderr, long durationMs,
-                             boolean timedOut) {
+                             boolean timedOut, boolean cancelled) {
+        public ExecResult(String containerId, int exitCode, String stdout, String stderr, long durationMs, boolean timedOut) {
+            this(containerId, exitCode, stdout, stderr, durationMs, timedOut, false);
+        }
     }
 }

@@ -29,7 +29,18 @@ public class McpPythonControlPlaneClient implements McpPythonControlPlanePort {
         return convert(get("/api/v1/python/environments/" + encode(id) + "/runtime"), EnvironmentRuntime.class);
     }
     public ProvisionResult provision(String environmentId,String tenantId,String ownerId,String assetId){return convert(post("/api/v1/python/runtime/assets/provision",Map.of("environmentId",environmentId,"tenantId",tenantId,"ownerId",ownerId,"assetId",assetId)),ProvisionResult.class);}
-    public ExecutionResult preview(String environmentId,String tenantId,String ownerId,String assetId,String fileName,String source,Map<String,Object> parameters,String inputSchemaJson){Map<String,Object> body=new LinkedHashMap<>();body.put("environmentId",environmentId);body.put("tenantId",tenantId);body.put("ownerId",ownerId);body.put("assetId",assetId);body.put("fileName",fileName);body.put("sourceCiphertext",encrypt(source));body.put("parameters",parameters==null?Map.of():parameters);body.put("inputSchemaJson",inputSchemaJson==null?"{}":inputSchemaJson);return convert(post("/api/v1/python/runtime/preview",body),ExecutionResult.class);}
+    public ExecutionResult preview(String environmentId,String tenantId,String ownerId,String assetId,String fileName,String source,Map<String,Object> parameters,String inputSchemaJson){
+        return previewRun(environmentId,tenantId,ownerId,assetId,fileName,source,parameters,inputSchemaJson,null);
+    }
+    @Override public boolean stopPreview(String tenant,String owner,String runId) {
+        return Boolean.TRUE.equals(post("/api/v1/python/runtime/preview/stop",
+            Map.of("tenantId",tenant,"ownerId",owner,"runId",runId)));
+    }
+    @Override public ExecutionResult previewRun(String environmentId,String tenantId,String ownerId,String assetId,
+            String fileName,String source,Map<String,Object> parameters,String inputSchemaJson,String runId){
+        Map<String,Object> body=new LinkedHashMap<>();
+        if(runId!=null)body.put("runId",runId);
+        body.put("environmentId",environmentId);body.put("tenantId",tenantId);body.put("ownerId",ownerId);body.put("assetId",assetId);body.put("fileName",fileName);body.put("sourceCiphertext",encrypt(source));body.put("parameters",parameters==null?Map.of():parameters);body.put("inputSchemaJson",inputSchemaJson==null?"{}":inputSchemaJson);return convert(post("/api/v1/python/runtime/preview",body),ExecutionResult.class);}
     public SyncResult synchronizeTemplate(String id,TemplatePayload payload){Map<String,Object> body=mapper.convertValue(payload,new TypeReference<>(){});body.put("sourceCiphertext",encrypt(payload.source()));body.remove("source");return convert(put("/api/v1/python/templates/"+encode(id),body),SyncResult.class);}
     public ExecutionResult executeTemplate(String id,String tenantId,String ownerId,Map<String,Object> parameters){String token=login();Object raw=webClient.post().uri(url("/api/v1/python/templates/"+encode(id)+"/execute")).header(HttpHeaders.AUTHORIZATION,"Bearer "+token).header("X-Tenant-Scope",scopeHeader(tenantId)).header("X-Owner-Scope",scopeHeader(ownerId)).contentType(MediaType.APPLICATION_JSON).bodyValue(parameters==null?Map.of():parameters).retrieve().bodyToMono(Object.class).timeout(timeout()).block();return convert(unwrap(raw),ExecutionResult.class);}
     public void setTemplateEnabled(String id,boolean enabled){post("/api/v1/python/templates/"+encode(id)+"/enabled?enabled="+enabled,Map.of());}

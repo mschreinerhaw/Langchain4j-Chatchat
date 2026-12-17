@@ -226,3 +226,7 @@
 @media (prefers-reduced-motion: reduce) { .studio-spinner { animation: none; } }
 @media (max-width: 800px) { .python-studio:not(.explorer-collapsed) .ide-explorer { position: absolute; z-index: 65; top: 46px; bottom: 25px; left: 0; width: var(--explorer-width); visibility: visible; box-shadow: 8px 0 25px #273d621a; } }
 @media (max-width: 560px) { .python-studio:not(.ai-collapsed) .ai-panel { position: absolute; z-index: 70; top: 46px; bottom: 25px; right: 0; width: min(350px,100%); visibility: visible; box-shadow: -8px 0 25px #273d621a; } }
+
+.python-studio .ide-actions button.stop-script,
+.python-studio .ide-actions button.stop-script:hover:not(:disabled) { background:#c72738; border-color:#b51f30; color:white; }
+.stop-script i { background:currentColor; width:10px; height:10px; border-radius:2px; }

@@ -96,6 +96,13 @@ public class PythonAdminController {
         return ApiResponse.success(service.provision(r));
     }
 
+    public record PreviewStop(String tenantId, String ownerId, java.util.UUID runId) {}
+
+    @PostMapping("/runtime/preview/stop")
+    public ApiResponse<?> stopPreview(@RequestBody PreviewStop stop) {
+        return ApiResponse.success(service.stopPreview(stop.tenantId(), stop.ownerId(), stop.runId()));
+    }
+
     @PostMapping("/runtime/preview")
     public ApiResponse<?> preview(@RequestBody PythonCapabilityService.PreviewRequest r) {
         return ApiResponse.success(service.preview(r));

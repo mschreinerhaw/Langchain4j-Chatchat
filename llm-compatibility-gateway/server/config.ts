@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
+import { parametersSchema } from '../protocol/parameters.js';
 import { ruleSchema, headerName } from '../protocol/rules.js';
 import { profileNames, type Profile } from '../protocol/profiles.js';
 import { seal, unseal } from './credentials.js';
@@ -37,6 +38,7 @@ const capability = z.enum(['configured', 'supported', 'unsupported', 'unverified
 export const processingModeSchema = z.enum(['DIRECT', 'FRAMEWORK', 'CUSTOM']);
 export const defaultModelTimeoutMinutes = 5;
 export const modelSchema = z.object({
+  requestParameters: parametersSchema.optional(),
   alias: identifier, displayName: identifier.optional(), upstream: identifier, service: identifier, enabled: z.boolean().default(true),
   requestTimeoutMinutes: z.union([z.literal(-1), z.number().int().min(1).max(35_791)]).optional(),
   contextWindow: z.number().int().positive().optional(), maxOutput: z.number().int().positive().optional(),

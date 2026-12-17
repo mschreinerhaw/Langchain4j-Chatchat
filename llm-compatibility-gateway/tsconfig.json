@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
-    "target": "ES2024",
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "rootDir": ".",
@@ -11,5 +12,5 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["server/**/*.ts", "adapters/**/*.ts", "protocol/**/*.ts", "web/**/*.tsx"]
+  "include": ["server/**/*.ts", "adapters/**/*.ts", "protocol/**/*.ts", "web/**/*.ts", "web/**/*.tsx"]
 }

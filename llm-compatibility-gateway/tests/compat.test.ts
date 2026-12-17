@@ -154,3 +154,33 @@ test('image URL conversion is opted in and preserves bytes and unsupported contr
   expect(() => prepare({ model:model.alias, messages:[{role:'user',content:[{type:'image_url',image_url:{url:image,detail:'high'}}]}] },
     { ...model, protocol:{ images:'flat-image-url' } })).toThrow(/detail/);
 });
+
+test('mapped parameters reach upstream after request adaptation without changing the source', async () => {
+  const { service, received } = await fixture();
+  const configured = modelSchema.parse({...model, requestParameters:[
+    {name:'temperature',mode:'override',value:0},
+    {name:'top_p',mode:'default',value:0.8},
+    {name:'chat_template_kwargs.enable_thinking',mode:'override',value:false},
+    {name:'max_tokens',mode:'cap',value:8192}
+  ]});
+  const body = {...request, temperature:1, top_p:0.5, max_completion_tokens:4096,
+    chat_template_kwargs:{enable_thinking:true,other:1}};
+  await proxy({model:configured, service, body, signal:AbortSignal.timeout(5000), metrics:{},
+    writer:{start:status=>expect(status).toBe(200), async write() {}}});
+  expect(received[0]).toMatchObject({temperature:0, top_p:0.5, max_completion_tokens:4096,
+    chat_template_kwargs:{enable_thinking:false,other:1}});
+  expect(received[0]).not.toHaveProperty('max_tokens');
+  expect(body.chat_template_kwargs.enable_thinking).toBe(true);
+  expect(prepare(body,configured,true)).toMatchObject({temperature:1});
+  expect(prepare({...request,max_tokens:16000},{...configured,processingMode:'DIRECT'}).max_tokens).toBe(8192);
+  expect(prepare(request,{...configured,maxOutput:2048}).max_tokens).toBe(2048);
+});
+
+test('parameter publishing rejects protected names, bad values, ambiguous limits and duplicates',()=>{
+  const item = {name:'max_tokens',mode:'cap',value:123};
+  for(const requestParameters of [
+    [item,item],[item,{...item,name:'max_completion_tokens'}],[{...item,mode:'override'}],
+    [{...item,value:-1}],...[ 'messages','model','api_key','__proto__','temperature','enable_thinking' ]
+      .map(name=>[{name,mode:'default',value:123}])
+  ]) expect(modelSchema.safeParse({...model,requestParameters}).success).toBe(false);
+});

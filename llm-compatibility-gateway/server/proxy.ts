@@ -1,3 +1,4 @@
+import { applyParameters } from '../protocol/parameters.js';
 import { performance } from 'node:perf_hooks';
 import { openUpstream } from '../adapters/upstream.js';
 import { applyRules, isObject, headerName, type JsonObject } from '../protocol/rules.js';
@@ -36,7 +37,8 @@ export function prepare(body: JsonObject, model: Model, direct = false, protocol
   try {
     const transparent = direct || processingMode(model, protocol) === 'DIRECT';
     const mapped = { ...(transparent || !model.rules.length ? body : applyRules(body, model.rules, 'request')), model: model.upstream };
-    return transparent ? mapped : protocolRequest(mapped, protocol);
+    const result = transparent ? mapped : protocolRequest(mapped, protocol);
+    return direct ? result : applyParameters(result, model.requestParameters, model.maxOutput, body);
   } catch (error) {
     if (error instanceof GatewayError) throw error;
     throw new GatewayError(400, 'request_rule_error', '请求字段无法应用当前兼容规则');

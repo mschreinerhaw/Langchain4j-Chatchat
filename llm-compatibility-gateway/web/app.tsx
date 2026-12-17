@@ -1,3 +1,4 @@
+import { RequestParameters } from './request-parameters.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Alert, AutoComplete, Button, Card, Checkbox, Col, ConfigProvider, Descriptions, Form, Input, InputNumber, Layout,
@@ -237,7 +238,7 @@ function App() {
         { title: '上下文 / 输出', render: (_, row) => (row.contextWindow ?? '—') + ' / ' + (row.maxOutput ?? '—') },
         { title: '能力配置', render: (_, row) => <Space wrap>{Object.entries(capNames).map(([key, label]) =>
           <Tag key={key}>{label} · {capLabels[row.capabilities[key as keyof Model['capabilities']] ?? 'unverified']}</Tag>)}</Space> },
-        { title: '规则 / 检测', render: (_, row) => <>{row.rules.length} 条<div className="muted">
+        { title: '规则 / 检测', render: (_, row) => <>{row.rules.length} 条 · {row.requestParameters?.length ?? 0} 个参数<div className="muted">
           {latest(row.alias) ? new Date(latest(row.alias)!.time).toLocaleString() + ' · v' + latest(row.alias)!.version
             + (latest(row.alias)!.version !== version ? ' · 配置已更新' : '') : '未检测'}</div></> },
         { title: '状态', render: (_, row) => <Tag color={row.enabled ? 'green' : 'default'}>{row.enabled ? '启用' : '停用'}</Tag> },
@@ -405,6 +406,7 @@ function Edit({ editor, config, close, save }: {
           ]} />
         </Form.Item>
         <Row gutter={16}><Col span={12}>{count('contextWindow', '上下文窗口')}</Col><Col span={12}>{count('maxOutput', '最大输出 Token')}</Col></Row>
+        <RequestParameters />
         <Form.Item name="requestTimeoutMinutes" label="请求总时限（分钟）"
           extra="填写 -1 表示 Gateway 不设置总时限。调用方取消、连接保护和任务预算仍生效。"
           rules={[{ required: true }, { validator: (_, value) => Number.isInteger(value) && (value === -1 || value >= 1 && value <= 35_791)

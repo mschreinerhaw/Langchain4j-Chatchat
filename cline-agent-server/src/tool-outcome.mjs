@@ -14,15 +14,22 @@ export function openCodePythonResult(output) {
  } catch { /* Native tool errors can also arrive as plain text. */ }
 }
 
-export function openCodeToolFailure(event, { python, shell, output, fallback, process }) {
+export function openCodeToolFailure(event, { python, shell, output, process }) {
  const error = event.data.error;
  const message = typeof error === 'string' ? error : error?.message;
  const nativeMessage = typeof message === 'string' && message.trim() ? message : undefined;
- const exitCode = process?.exitCode ?? fallback?.exitCode ?? event.data.exitCode ?? event.data.metadata?.exitCode;
+ // Per-call OpenCode metadata takes precedence over the native content trailer.
+ // A shared task receipt can be stale when child sessions finish out of order.
+ const metadata=event.data.metadata;
+ const last=Array.isArray(event.data.content)?event.data.content.at(-1):undefined;
+ const trailer=shell&&last?.type==='text'&&last.text?.match?.(/^Exit code: (\d{1,3})$/);
+ const nativeExit=event.data.exitCode??metadata?.exitCode??metadata?.exit??metadata?.metadata?.exit;
+ const exitCode=process?.exitCode??nativeExit??(trailer?Number(trailer[1]):undefined);
+ const unknown=shell&&exitCode!==0&&output?.includes?.('OCI Shell status unknown.');
  const signal = process?.signal ?? event.data.signal ?? event.data.metadata?.signal;
- if (event.type !== 'session.tool.failed' && !fallback && process?.status !== 'FAILED'
+ if (event.type !== 'session.tool.failed' && !unknown && process?.status !== 'FAILED'
      && !(Number.isInteger(exitCode) && exitCode !== 0) && !signal) return;
- const summary = process?.error || (shell && fallback?.reason === 'SHELL_TRANSPORT_UNAVAILABLE'
+ const summary = process?.error || (unknown
   ? 'OCI Shell execution channel is unavailable' : nativeMessage)
   || (Number.isInteger(exitCode) && exitCode !== 0 ? 'Process exited with code ' + exitCode
    : (python ? 'Python' : shell ? 'Shell' : 'Tool') + ' execution failed');
@@ -30,6 +37,6 @@ export function openCodeToolFailure(event, { python, shell, output, fallback, pr
   error: summary,
   ...(Number.isInteger(exitCode) ? { exitCode } : {}),
   ...(typeof signal === 'string' && /^SIG[A-Z0-9]+$/.test(signal) ? { signal } : {}),
-  stderr: process?.stderr || fallback?.stderr || (!process ? output : undefined),
+  stderr: process?.stderr || (!process ? output : undefined),
  };
 }

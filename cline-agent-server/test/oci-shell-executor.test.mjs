@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdir,mkdtemp,chmod,chown,open,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,chmod,chown,open,rm,writeFile} from 'node:fs/promises';
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
 import {join} from 'node:path';
@@ -48,7 +48,7 @@ test('browser accepts no caller mounts, command or environment and requires the 
  assert.equal(spec.Entrypoint.some(x=>x.includes('/workspace')),false);
  for(const key of Object.keys(browserGrant))assert.throws(()=>browserSpec(base,policy.image,{...browserGrant,[key]:undefined}));
 });
-test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel', {skip:!dockerProbe,timeout:65000},async()=>{
+test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel', {skip:!dockerProbe,timeout:100000},async()=>{
  const image=process.env.RUNTIME_OCI_SHELL_TEST_IMAGE;
  const root=await mkdtemp(join(dockerProbe,'oci-test-'));
  const worker=join(root,workerId);
@@ -65,14 +65,14 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
  const cfg={workersRoot:root,hostWorkersRoot:root,instanceId:executor,resources,ociShell:{...policy,image}};
  let parent,exitAudit;
  const supervisor=new OciShellExecutor({docker,cfg,uid:10001,serial:action=>action(),
-  audit:(name,data)=>{if(name==='oci-shell.completed')exitAudit=data;}});
+  audit:(name,data)=>{if(name==='oci-shell.execution-unavailable')console.error(data);if(name==='oci-shell.completed')exitAudit=data;}});
  async function connect(command,options={}){
   const directory=await open(join(worker,'shell'),'r');
   const socket=createConnection({path:'/proc/self/fd/'+directory.fd+'/execution.sock',allowHalfOpen:true});
   socket.on('error',()=>{});
   try{await once(socket,'connect');}
   finally{await directory.close();}
-  socket.write(JSON.stringify({argv:options.browser?['--runtime-browser-v1']:['-c',command],cwd:'/workspace/work',
+  socket.write(JSON.stringify({argv:options.browser?['--runtime-browser-v1']:['-c',command],cwd:options.cwd??'/workspace/work',
    environment:options.env??{TERM:'xterm-fixture'}})+'\n');
   if(options.stdin!==undefined)socket.end(options.stdin);
   return socket;
@@ -115,23 +115,80 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
   assert.equal(Buffer.concat(outputs[2]).toString(),'stderr');
   assert.deepEqual([...Buffer.concat(outputs[3])],[7]);
   assert.equal(exitAudit.exitCode,7);
-  assert.equal((await supervisor.ownedContainers(workerId)).length,0);
-  const fallbackPath=join(worker,'shell','fallback.json');
-  assert.deepEqual(JSON.parse(await readFile(fallbackPath,'utf8')),{reason:'SHELL_EXIT_NONZERO',exitCode:7,stderr:'stderr'});
-  const skipped=await connect('printf must-not-run',{stdin:''});
-  const blocked=[];
-  for await(const frame of frames(skipped))blocked.push([frame.channel,...frame.bytes]);
-  assert.deepEqual(blocked,[[3,125]]);
-  assert.equal((await supervisor.ownedContainers(workerId)).length,0);
+  assert.equal(exitAudit.stderr,'stderr');
+  const first=exitAudit.containerId;
+  await assert.rejects(supervisor.activate({taskId:'other-task'},workerId,'d'.repeat(64),parent),{status:403});
+  async function run(command,options={}){
+   const client=await connect(command,{stdin:'',...options});
+   let exit;
+   for await(const frame of frames(client))if(frame.channel===3)exit=frame.bytes[0];
+   return exit;
+  }
+  assert.equal(await run('touch illegal',{cwd:'/workspace/../other-user'}),126);
+  assert.equal(await run('touch illegal',{env:{LD_PRELOAD:'/tmp/unsafe'}}),126);
+  assert.equal(await run('exit 125'),125);
+  assert.deepEqual(await Promise.all([run('exit 0'),run('exit 3')]),[0,3]);
+  assert.equal(exitAudit.containerId,first);
+  await docker.call('POST','/containers/'+first+'/kill?signal=SIGKILL');
+  assert.equal(await run('test "$(cat /workspace/output/proof.txt)" = yes'),0);
+  assert.notEqual(exitAudit.containerId,first);
+  const call=docker.call.bind(docker);
+  let lost=false;
+  docker.call=async(method,path,...args)=>{
+   const result=await call(method,path,...args);
+   if(!lost&&path.startsWith('/exec/')){lost=true;throw Error('lost receipt');}
+   return result;
+  };
+  assert.equal(await run('printf x >> marker'),undefined);
+  assert.ok(lost);
+  assert.equal(await run('test "$(cat marker)" = x'),0);
+  // An in-flight loss must never cause the original command to start again.
+  const interruptedId=exitAudit.containerId;
+  const running=await connect('printf y >> marker; echo ready; sleep 60',{stdin:''});
+  for await(const frame of frames(running)){
+   if(frame.channel===3)assert.equal(frame.bytes[0],137);
+   if(frame.channel===1)await docker.call('POST','/containers/'+interruptedId+'/kill?signal=SIGKILL');
+  }
+  assert.equal(await run('test "$(cat marker)" = xy'),0);
+  assert.notEqual(exitAudit.containerId,interruptedId);
+  let attempts=0;
+  docker.call=async(method,path,...args)=>{
+   if(path.endsWith('/exec')&&++attempts===1)throw Error('before dispatch');
+   return call(method,path,...args);
+  };
+  assert.equal(await run('printf z >> marker'),0);
+  assert.equal(attempts,2);
+  assert.equal(await run('test "$(cat marker)" = xyz'),0);
+  // Inject a Docker preparation outage, then advance the cooldown without replay.
+  let failures=0;
+  docker.call=async(method,path,...args)=>{
+   if(path.endsWith('/exec')){failures++;throw Error('injected outage');}
+   return call(method,path,...args);
+  };
+  for(let i=0;i<3;i++)assert.equal(await run('printf forbidden >> marker'),undefined);
+  assert.equal(failures,6);
+  assert.ok(supervisor.openUntil>Date.now());
+  docker.call=call;
+  assert.equal(await run('printf forbidden >> marker'),undefined);
+  supervisor.openUntil=Date.now()-1;
+  assert.equal(await run('test "$(cat marker)" = xyz'),0);
   await supervisor.close(workerId);
-  await rm(fallbackPath);
+  await supervisor.activate({taskId:'timeout-test',sessionId:'timeout',expiresAt:Date.now()+2500},workerId,owner,parent);
+  const timeout=await connect('echo ready; sleep 60',{stdin:''});
+  let ready=false;
+  for await(const frame of frames(timeout))if(frame.channel===1)ready=true;
+  assert.ok(ready);
+  await supervisor.sweep();
+  assert.equal((await supervisor.ownedContainers(workerId)).length,0);
   await supervisor.activate({taskId:'cancel-test',sessionId:'cancel-session',expiresAt:Date.now()+45000},workerId,owner,parent);
-  const aborted=await connect('sleep 60');
+  const aborted=await connect('echo ready; sleep 60',{stdin:''});
+  const pending=frames(aborted);
+  assert.equal((await pending.next()).value.channel,1);
   let containers=[];
   for(let i=0;i<50&&containers.length===0;i++){containers=await supervisor.ownedContainers(workerId);if(!containers.length)await delay(100);}
   assert.equal(containers.length,1);
-  aborted.destroy();
   await supervisor.close(workerId);
+  aborted.destroy();
   assert.equal((await supervisor.ownedContainers(workerId)).length,0);
 
   await supervisor.activate({taskId:'test-task',sessionId:'test-session',expiresAt:Date.now()+45000},workerId,owner,parent);
@@ -147,6 +204,9 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
   await supervisor.sweep();
   assert.equal((await supervisor.ownedContainers(workerId)).length,0);
   interrupted.destroy();
+  await supervisor.activate({taskId:'expired',sessionId:'expired',expiresAt:Date.now()-1},workerId,owner,parent);
+  await supervisor.sweep();
+  assert.equal(supervisor.tasks.has(workerId),false);
  }finally{
   await supervisor.close(workerId);
   if(parent)await docker.call('DELETE','/containers/'+parent+'?force=1');

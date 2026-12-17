@@ -17,8 +17,12 @@ test('OpenCode tool failures without content retain their native error message',
  assert.equal(openCodeToolFailure(event,{shell:true}).error,'The Shell command was rejected');
 });
 
-test('confined Shell failures use the observed stderr and process exit code', () => {
- const fallback={reason:'SHELL_EXIT_NONZERO',exitCode:7,stderr:'fixture diagnostic'};
- assert.deepEqual(openCodeToolFailure({type:'session.tool.success',data:{}},{shell:true,fallback}),
+test('Shell failures are scoped to the native invocation even with interleaved events', () => {
+ const result=(data,output)=>openCodeToolFailure({type:'session.tool.success',data},{shell:true,output});
+ assert.deepEqual(result({metadata:{exit:7}},'fixture diagnostic'),
   {error:'Process exited with code 7',exitCode:7,stderr:'fixture diagnostic'});
+ assert.equal(result({metadata:{metadata:{exit:125}}},'command exit').exitCode,125);
+ assert.equal(result({content:[{type:'text',text:'Exit code: 2'}]},'failed').exitCode,2);
+ assert.equal(result({metadata:{exit:0}},'OCI Shell status unknown.'),undefined);
+ assert.equal(result({},'ok'),undefined);
 });

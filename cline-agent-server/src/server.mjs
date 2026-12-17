@@ -583,14 +583,8 @@ const server=http.createServer(async(req,res)=>{
       const output=Array.isArray(content)?content.filter(item=>item.type==='text').map(item=>item.text).join('\n')
        :typeof content==='string'?content:undefined;
       const python=toolName==='runtime_python_execute', shell=['shell','bash'].includes(toolName);
-      let fallback;
-      if(config.openCodeOciShell===true&&shell){
-       try{
-        fallback=JSON.parse(readFileSync('/run/runtime-os/oci-shell/fallback.json','utf8'));
-       }catch{}
-      }
       const result=python?openCodePythonResult(output):undefined;
-      const failure=openCodeToolFailure(event,{python,shell,output,fallback,process:result});
+      const failure=openCodeToolFailure(event,{python,shell,output,process:result});
       const safeDiagnostic=value=>redactDiagnosticText(value,[openCodeLocalCredential]);
       emit(s,failure?'tool.failed':'tool.completed',{
        toolName,toolCallId:event.data.id,nativeSessionId:sessionID,

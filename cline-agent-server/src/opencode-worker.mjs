@@ -205,6 +205,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     && ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
   const canExplore = agent !== 'runtime-planning' && !config.openCodeStudio &&
     config.toolPermissions.includes('read_files') && config.toolPermissions.includes('python_execute');
+  const sameScope = canExplore && config.openCodeOciShell===true && config.toolPermissions.includes('editor');
   const nativeReadTools = [['read_files','read'], ['search_codebase','glob'], ['search_codebase','grep'], ['skills','skill']]
     .filter(([capability]) => config.toolPermissions.includes(capability)).map(([,action]) => allow(action));
   const calendar = calendarTools.map(t=>allow('system_calendar_'+t));
@@ -216,6 +217,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     ...(config.openCodeQuestions === true ? [allow('question')] : []),
     ...(codeMode ? [allow('execute'), deny('webfetch')] : []),
     ...(canExplore ? [allow('subagent', exploreAgent)] : []),
+    ...(sameScope ? [allow('subagent', 'runtime-shell')] : []),
     ...delegates.map(a => allow('subagent', 'business-' + a.id)),
     ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
     ...(browser ? [allow('runtime_browser_test'),allow('runtime_browser_chunk')] : []),
@@ -224,6 +226,12 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
   ];
   const profiles = Object.fromEntries(Object.entries(agents).map(([id, description]) =>
     [id, { mode: 'primary', description, permissions }]));
+  // This child uses the task socket. Read-only and business profiles retain their narrower grants.
+  if (sameScope) profiles['runtime-shell'] = {
+    mode: 'subagent',
+    description: 'Execute commands in the current task workspace under the same Shell grant.',
+    permissions: [deny('*'), ...nativeReadTools, allow('shell')],
+  };
   // Delegates reason over the supplied question. They never inherit workspace or data tools.
   for (const child of delegates) profiles['business-' + child.id] = {
     mode:'subagent', description:child.description.slice(0,360), prompt:child.prompt.slice(0,8000),

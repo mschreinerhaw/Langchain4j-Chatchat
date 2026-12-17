@@ -221,11 +221,14 @@ test('browser discovery is limited to editable, confined native tasks',()=>{
   const config={toolPermissions,openCodeOciShell:true};
   const allowed=openCodeWorkerPermissions(config,'runtime-coding');
   assert.equal(allowed.browser,true);
+  assert.ok(allowed.profiles['runtime-shell'].permissions.some(p=>p.action==='shell'&&p.effect==='allow'));
+  assert.ok(!allowed.profiles['runtime-explore'].permissions.some(p=>p.action==='shell'));
   assert.ok(allowed.permissions.some(p=>p.action==='runtime_browser_test'&&p.effect==='allow'));
   assert.ok(!allowed.profiles['runtime-explore'].permissions.some(p=>p.action==='runtime_browser_test'));
   for(const options of [{...config,openCodeOciShell:false},{...config,openCodeStudio:true},
     ...toolPermissions.map(skip=>({...config,toolPermissions:toolPermissions.filter(p=>p!==skip)}))]){
     assert.equal(openCodeWorkerPermissions(options,'runtime-analysis').browser,false);
+    assert.equal(openCodeWorkerPermissions(options,'runtime-analysis').profiles['runtime-shell'],undefined);
   }
   assert.equal(openCodeWorkerPermissions(config,'runtime-planning').browser,false);
 });

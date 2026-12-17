@@ -1,5 +1,5 @@
-import {createHash,randomUUID} from 'node:crypto';
-import {chmod,chown,lstat,open,realpath,rename,rm,writeFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {chmod,chown,lstat,open,realpath,rm} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {constants} from 'node:fs';
 import {join,posix} from 'node:path';
@@ -8,7 +8,6 @@ import {workerBind} from './docker-engine.mjs';
 import {frames,readShellRequest,shellEnvironment,writeBytes,writeFrame} from './oci-shell-wire.mjs';
 
 export const ociShellMount='/run/runtime-os/oci-shell';
-const hash=value=>createHash('sha256').update(value).digest('hex');
 const imageId=/^sha256:[a-f0-9]{64}$/;
 const containerId=/^[a-f0-9]{64}$/;
 const anchorId=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -80,23 +79,48 @@ export class OciShellExecutor {
   this.removals=new Map();
  }
  async activate(contract,workerId,owner,parent){
-  if(this.tasks.has(workerId))return;
+  const existingTask=this.tasks.get(workerId);
+  if(existingTask){
+   if(existingTask.owner!==owner||existingTask.parent!==parent||existingTask.contract.taskId!==contract.taskId)
+    throw invalid('Shell owner mismatch');
+   return;
+  }
   const anchor=join(this.cfg.workersRoot,workerId,'shell');
   const file=join(anchor,'execution.sock');
-  const task={contract,workerId,owner,parent,file,closed:false};
+  const task={contract,workerId,owner,parent,file,closed:false,clients:new Set(),tail:Promise.resolve()};
   const server=createServer({allowHalfOpen:true},socket=>{
    socket.on('error',()=>{});
-   if(task.socket||task.closed){socket.destroy();return;}
-   task.socket=socket;
-   task.running=this.execute(task,socket).catch(async error=>{
-    const code=typeof error.code==='string'&&/^[A-Z0-9_]+$/.test(error.code)?error.code:undefined;
-    this.audit('oci-shell.execution-unavailable',{workerId,sessionId:contract.sessionId,taskId:contract.taskId,
-     status:error.status??error.dockerStatus??null,...(code?{code}:{})});
-    if(!task.closed&&!socket.browser)await this.fallback(task,{reason:'SHELL_TRANSPORT_UNAVAILABLE'});
+   if(task.closed||task.clients.size>=16){
+    this.audit('oci-shell.rejected',{workerId,reason:task.closed?'closed':'queue-full'});
     socket.destroy();
-   }).finally(()=>{
-    task.socket=undefined;task.running=undefined;
-   });
+    return;
+   }
+   task.clients.add(socket);
+   task.tail=task.tail.then(async()=>{
+    if(task.closed||socket.destroyed)return;
+    try{await this.execute(task,socket);}
+    catch(error){
+     const category=this.category(error);
+     if(category==='infrastructure'&&!socket.browser&&!task.closed&&socket.phase!=='validate'&&socket.phase!=='receipt'){
+      this.failures=(this.failures??0)+1;
+      if(this.failures>=3){
+       this.openUntil=Date.now()+15000;
+       this.audit('oci-shell.cooldown',{until:this.openUntil});
+      }
+     }
+     this.audit('oci-shell.execution-unavailable',{workerId,sessionId:contract.sessionId,taskId:contract.taskId,
+      phase:socket.phase,category,status:error.status??error.dockerStatus,code:error.code,
+      detail:String(error.dockerMessage??error.message).slice(-2048)});
+     if(!socket.destroyed&&!task.closed){
+      await writeFrame(socket,2,Buffer.from('OCI Shell '+category+' at '+socket.phase+'\n'));
+      if(category==='denied')await writeFrame(socket,3,Buffer.from([126]));
+      socket.end();
+     }
+    }
+   }).catch(error=>{
+    socket.destroy();
+    this.audit('oci-shell.receipt-failed',{workerId,code:error.code,detail:error.message});
+   }).finally(()=>task.clients.delete(socket));
   });
   task.server=server;
   const existing=await lstat(file).catch(error=>{if(error.code!=='ENOENT')throw error;});
@@ -117,37 +141,68 @@ export class OciShellExecutor {
   }catch(error){server.close();await directory.close();throw error;}
   this.tasks.set(workerId,task);
  }
- async fallback(task,receipt){
-  if(task.fallback)return;
-  task.fallback=true;
-  const directory='/proc/self/fd/'+task.anchor.fd;
-  const pending=join(directory,'fallback-'+randomUUID()+'.tmp');
-  try{
-   await writeFile(pending,JSON.stringify(receipt),{flag:'wx',mode:0o444});
-   await rename(pending,join(directory,'fallback.json'));
-  }catch{
-   await rm(pending,{force:true}).catch(()=>{});
-   this.audit('oci-shell.fallback-receipt-unavailable',{workerId:task.workerId,taskId:task.contract.taskId});
+ category(error){
+  if([401,403].includes(error.status??error.dockerStatus)||['EPERM','EACCES'].includes(error.code))return 'denied';
+  if(error.status===409||error.status===429)return 'unavailable';
+  return 'infrastructure';
+ }
+ async discard(task){
+  const id=task.id;
+  if(!id)return;
+  await this.remove(id);
+  if(task.id===id)task.id=undefined;
+ }
+ async prepare(task,spec,browser,check){
+  // No user command starts in this retry loop.
+  if(!browser&&this.openUntil>Date.now())throw invalid('Shell node cooldown',429);
+  for(let attempt=0;attempt<2;attempt++){
+   check();
+   try{
+    if(task.id){
+     const info=await this.docker.inspect(task.id).catch(e=>{if(e.dockerStatus!==404)throw e;});
+     if(browser||!info?.State.Running||info.State.Paused||info.State.Restarting)await this.discard(task);
+    }
+    if(!task.id){
+     // Reconcile an ambiguous create response before allocating another reservation.
+     for(const item of await this.ownedContainers(task.workerId))await this.remove(item.Id);
+     check();
+     const idle={...spec,WorkingDir:'/workspace',Entrypoint:['/usr/bin/sleep'],Cmd:[String(Math.max(1,Math.ceil((task.contract.expiresAt-Date.now())/1000)))],
+      OpenStdin:false,StdinOnce:false,AttachStdin:false,AttachStdout:false,AttachStderr:false};
+     const id=await this.docker.create('runtime-oci-shell-'+randomUUID(),browser?spec:idle);
+     if(!containerId.test(id))throw invalid('Invalid confined execution identity',503);
+     task.id=id;
+     this.audit('oci-shell.created',{workerId:task.workerId,taskId:task.contract.taskId,containerId:id,browser});
+     check();
+     if(browser)return id;
+     await this.docker.call('POST','/containers/'+id+'/start');
+    }
+    check();
+    const {Id}=await this.docker.call('POST','/containers/'+task.id+'/exec',{
+     AttachStdin:true,AttachStdout:true,AttachStderr:true,Tty:false,User:spec.User,
+     WorkingDir:spec.WorkingDir,Cmd:[...spec.Entrypoint,...spec.Cmd]});
+    if(!containerId.test(Id))throw invalid('Invalid exec identity',503);
+    return Id;
+   }catch(error){
+    if(this.category(error)!=='infrastructure')throw error;
+    this.audit('oci-shell.prepare-failed',{workerId:task.workerId,attempt,detail:error.dockerMessage??error.message});
+    await this.discard(task);
+    if(attempt)throw error;
+    await delay(100);
+   }
   }
-  this.audit('oci-shell.fallback',{workerId:task.workerId,sessionId:task.contract.sessionId,taskId:task.contract.taskId,
-   reason:receipt.reason,exitCode:receipt.exitCode});
  }
  async execute(task,connection){
+  connection.phase='validate';
   const stdin=connection.iterator({destroyOnReturn:false});
   const signal=AbortSignal.timeout(Math.max(1,Math.min(2_147_000_000,task.contract.expiresAt-Date.now())));
-  const interrupt=()=>connection.destroy();
+  let attached,keep=false;
+  const interrupt=()=>{connection.destroy();attached?.destroy();};
   signal.addEventListener('abort',interrupt,{once:true});
-  const disconnect=()=>{if(task.id)void this.remove(task.id).catch(()=>{});};
+  const disconnect=()=>attached?.destroy();
   connection.once('close',disconnect);
-  let attached;
   try{
    const request=await readShellRequest(stdin);
    const browser=connection.browser=request.request?.argv?.length===1&&request.request.argv[0]==='--runtime-browser-v1';
-   if(task.fallback&&!browser){
-    await writeFrame(connection,3,Buffer.from([125]));
-    connection.end();
-    return;
-   }
    const workspace=join(this.cfg.workersRoot,task.workerId,'workspace');
    const rootStat=await lstat(workspace);
    if(!rootStat.isDirectory()||rootStat.uid!==0||(rootStat.mode&0o022)!==0||await realpath(workspace)!==workspace)
@@ -159,26 +214,30 @@ export class OciShellExecutor {
    }
    const args=await command(request.request,workspace);
    const {shell}=shellReservation(this.cfg.ociShell,this.cfg.resources);
-   await this.serial(async()=>{
-    signal.throwIfAborted();
-    if(task.closed||connection.destroyed||!(await this.docker.inspect(task.parent)).State.Running)
+   connection.phase='prepare';
+   const check=()=>{
+    if(task.closed||signal.aborted||connection.destroyed)throw invalid('Shell caller disappeared',409);
+   };
+   const id=await this.serial(async()=>{
+    check();
+    const parent=await this.docker.inspect(task.parent);
+    if(!parent.State.Running||parent.State.Restarting||parent.State.Paused)
      throw invalid('Task Worker is no longer running',409);
     let spec=shellSpec({image:this.cfg.ociShell.image,mountRoot:posix.join(this.cfg.hostWorkersRoot,task.workerId),
      ...args,workerId:task.workerId,owner:task.owner,workerContainer:task.parent,executor:this.cfg.instanceId,
      uid:this.uid,resources:shell,limits:this.cfg.resources,
      seconds:Math.max(1,Math.min(3600,Math.ceil((task.contract.expiresAt-Date.now())/1000)))});
     if(browser)spec=browserSpec(spec,this.cfg.openCodeWorkerImage,task.contract);
-    const id=await this.docker.create('runtime-oci-shell-'+hash(task.owner+randomUUID()).slice(0,42),spec);
-    if(!containerId.test(id))throw invalid('Invalid confined execution identity',503);
-    task.id=id;
-    this.audit('oci-shell.created',{workerId:task.workerId,sessionId:task.contract.sessionId,taskId:task.contract.taskId,containerId:id});
-    try{
-     attached=await this.docker.attach(id);
-     attached.on('error',()=>connection.destroy());
-     if(connection.destroyed||task.closed)throw invalid('Shell caller disappeared',409);
-     await this.docker.call('POST','/containers/'+id+'/start');
-    }catch(error){await this.remove(id);task.id=undefined;throw error;}
+    return this.prepare(task,spec,browser,check);
    });
+   check();
+   connection.phase='start';
+   this.audit('oci-shell.dispatch',{workerId:task.workerId,containerId:task.id,execId:id,browser});
+   attached=await this.docker.attach(id,!browser);
+   attached.on('error',()=>connection.destroy());
+   check();
+   if(browser)await this.docker.call('POST','/containers/'+id+'/start');
+   connection.phase='stream';
    const sendInput=(async()=>{
     if(request.stdin.length)await writeBytes(attached,request.stdin);
     for await(const data of stdin)await writeBytes(attached,data);
@@ -190,21 +249,35 @@ export class OciShellExecutor {
     if(channel===2)stderr=Buffer.concat([stderr,bytes.subarray(-4096)]).subarray(-4096);
     await writeFrame(connection,channel,bytes);
    }
-   await this.docker.call('POST','/containers/'+task.id+'/wait?condition=not-running');
-   const state=(await this.docker.inspect(task.id)).State;
+   connection.phase='inspect';
+   let state;
+   if(browser){
+    await this.docker.call('POST','/containers/'+id+'/wait?condition=not-running');
+    state=(await this.docker.inspect(id)).State;
+   }else{
+    for(let i=0;i<20;i++){
+     state=await this.docker.call('GET','/exec/'+id+'/json');
+     if(!state.Running)break;
+     await delay(25);
+    }
+    if(!(await this.docker.inspect(task.id)).State.Running)throw invalid('Shell container lost during exec',503);
+   }
    if(state.Running||!Number.isInteger(state.ExitCode)||state.ExitCode<0||state.ExitCode>255)
     throw invalid('Confined Shell exit was not confirmed',503);
-   await this.remove(task.id);
-   this.audit('oci-shell.completed',{workerId:task.workerId,containerId:task.id,exitCode:state.ExitCode});
-   task.id=undefined;
-   if(!browser&&state.ExitCode!==0&&!task.closed)await this.fallback(task,{reason:'SHELL_EXIT_NONZERO',exitCode:state.ExitCode,stderr:stderr.toString('utf8')});
+   this.audit('oci-shell.completed',{workerId:task.workerId,containerId:task.id,execId:id,browser,
+    exitCode:state.ExitCode,...(state.ExitCode?{stderr:stderr.toString('utf8')}:{})});
+   if(!browser){this.failures=0;this.openUntil=0;}
+   const retire=browser||[124,137].includes(state.ExitCode);
+   if(retire)await this.discard(task);
+   connection.phase='receipt';
    await writeFrame(connection,3,Buffer.from([state.ExitCode]));
    connection.end();
+   keep=!retire;
   }finally{
    signal.removeEventListener('abort',interrupt);
    connection.off('close',disconnect);
    attached?.destroy();
-   if(task.id){await this.remove(task.id);task.id=undefined;}
+   if(!keep&&connection.phase!=='validate')await this.discard(task);
   }
  }
  async remove(id){
@@ -237,7 +310,7 @@ export class OciShellExecutor {
   if(task){
    task.closed=true;
    task.server.close();
-   task.socket?.destroy();
+   for(const socket of task.clients)socket.destroy();
    this.tasks.delete(workerId);
    await rm(task.file,{force:true});
    await task.anchor.close();
@@ -266,7 +339,9 @@ export class OciShellExecutor {
    let running=false;
    try{running=(await this.docker.inspect(parent)).State.Running;}
    catch(error){if(error.dockerStatus!==404)throw error;}
-   if(!running||!this.tasks.has(worker))await this.close(worker);
+   const task=this.tasks.get(worker);
+   if(!task||task.parent!==parent||task.id!==shell.Id)await this.remove(shell.Id);
+   else if(!running)await this.close(worker);
   }
  }
 }

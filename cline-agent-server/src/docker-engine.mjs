@@ -9,20 +9,25 @@ export class DockerEngine {
    });res.on('error',reject);
   });req.setTimeout(30000,()=>req.destroy(Error('Docker control deadline')));req.on('error',reject);req.end(body?JSON.stringify(body):undefined);
  });}
- attach(id){return new Promise((resolve,reject)=>{
+ attach(id,exec=false){return new Promise((resolve,reject)=>{
   if(!/^[a-f0-9]{64}$/.test(id)){reject(Error('Invalid confined execution identity'));return;}
+  const body=exec?JSON.stringify({Detach:false,Tty:false}):'';
   const req=http.request({socketPath:this.socketPath,method:'POST',
-   path:'/v1.45/containers/'+id+'/attach?stream=1&stdin=1&stdout=1&stderr=1',
-   headers:{Connection:'Upgrade',Upgrade:'tcp','Content-Length':'0'}});
+   path:exec?'/v1.45/exec/'+id+'/start':'/v1.45/containers/'+id+'/attach?stream=1&stdin=1&stdout=1&stderr=1',
+   headers:{Connection:'Upgrade',Upgrade:'tcp','Content-Length':Buffer.byteLength(body),'Content-Type':'application/json'}});
   req.once('upgrade',(res,socket,head)=>{
    socket.setTimeout(0);
    if(head.length)socket.unshift(head);
    resolve(socket);
   });
-  req.once('response',res=>{res.resume();reject(Error('Docker did not establish a confined stream'));});
+  req.once('response',res=>{let detail='';
+   res.on('data',chunk=>{detail=(detail+chunk).slice(-2048);});
+   res.once('error',reject);
+   res.once('end',()=>reject(Object.assign(Error('Docker did not establish a confined stream'),
+    {dockerStatus:res.statusCode,dockerMessage:detail})));});
   req.once('error',reject);
   req.setTimeout(10000,()=>req.destroy(Error('Docker attach deadline')));
-  req.end();
+  req.end(body);
  });}
  async create(name,options){return (await this.call('POST','/containers/create?name='+encodeURIComponent(name),options)).Id;}
  inspect(id){return this.call('GET','/containers/'+id+'/json');}

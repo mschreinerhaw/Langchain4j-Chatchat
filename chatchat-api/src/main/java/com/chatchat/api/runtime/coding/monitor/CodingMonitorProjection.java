@@ -157,9 +157,20 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
     }
     public Map<String,Object> list(String tenant,String user,String username,String query,String status,long from,long to,int page,int size,
             String metric,String model,String runtime,String skill,Function<Map<String,Object>,Map<String,Object>> assess){
+        return list(tenant,user,username,query,status,from,to,page,size,metric,model,runtime,skill,"",assess);
+    }
+    public Map<String,Object> list(String tenant,String user,String username,String query,String status,long from,long to,int page,int size,
+            String metric,String model,String runtime,String skill,String studio,Function<Map<String,Object>,Map<String,Object>> assess){
         size=Math.max(1,Math.min(size,100));page=Math.max(0,page);
         String timeColumn=Set.of("finished","duration").contains(metric)?"ended_at":"created_at";
         String where=" where tenant_id=? and user_id=? and lower(task_name) like ? and (?='' or status=?) and "+timeColumn+">=? and "+timeColumn+"<=?";
+        // Studio owns these run namespaces across legacy and OpenCode task IDs.
+        where+=switch(studio){
+            case "" -> "";
+            case "sql" -> " and run_id like 'sql-generation-%'";
+            case "python" -> " and (run_id like 'python-studio-%' or run_id like 'python-reuse-%' or run_id like 'python-context-%')";
+            default -> throw new IllegalArgumentException("Unknown Studio");
+        };
         String filter=Objects.toString(status,"");
         if("ACTIVE".equals(filter)){
             filter="RUNNING";
@@ -181,7 +192,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                         if(position>=offset&&items.size()<pageSize)items.add(listItem(row,user,username,judgment));
                     }
                 },args);
-            return Map.of("items",items,"total",total[0],"page",page,"size",size,"projectionLagging",lagging);
+            return Map.of("studio",studio,"items",items,"total",total[0],"page",page,"size",size,"projectionLagging",lagging);
         }
         var parameters=new ArrayList<>(Arrays.asList(args));parameters.add(size);parameters.add(Math.multiplyExact(page,size));
         // The query is owner-scoped, so the authenticated username identifies the stored submitter.
@@ -190,7 +201,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                 var item=decode(row.get("summary_json"));
                 return listItem(item,user,username,assess.apply(item));
             }).toList();
-        return Map.of("items",items,"total",jdbc.queryForObject("select count(*) from runtime_coding_task_view"+where,Long.class,args),"page",page,"size",size,"projectionLagging",lagging);
+        return Map.of("studio",studio,"items",items,"total",jdbc.queryForObject("select count(*) from runtime_coding_task_view"+where,Long.class,args),"page",page,"size",size,"projectionLagging",lagging);
     }
     private static Map<String,Object> listItem(Map<String,Object> row,String user,String username,Map<String,Object> assessment){
         var item=new LinkedHashMap<>(row);

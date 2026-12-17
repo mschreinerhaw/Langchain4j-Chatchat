@@ -81,6 +81,22 @@ class CodingMonitorProjectionReplayTest {
             .containsEntry("running",null).containsEntry("requests",null);
     }
 
+    @Test void studioScopePrecedesCountingAndPagingAndKeepsOwnerBoundary(){
+        Fixture f=new Fixture();
+        int i=0;
+        for(String run:List.of("python-studio-x","python-reuse-x","python-context-x","sql-generation-x","ordinary","sql-generation-other")){
+            i++;
+            f.jdbc.update("insert into runtime_coding_task_view(id,tenant_id,user_id,run_id,task_id,task_name,status,created_at,updated_at,revision,summary_json) values(?,?,?,?,?,?,?,?,?,?,?)",
+                "id"+i,"tenant",i==6?"other":"owner",run,"native-"+i,"Python","RUNNING",i,i,1,"{\"runId\":\""+run+"\"}");
+        }
+        var python=f.projection.list("tenant","owner","alice","","RUNNING",0,10,1,1,"","","","","python",row->Map.of());
+        assertThat(python).containsEntry("total",3L).containsEntry("studio","python");
+        assertThat(python.get("items").toString()).contains("python-reuse-x").doesNotContain("python-context-x");
+        var sql=f.projection.list("tenant","owner","alice","","",0,10,0,20,"","","","","sql",row->Map.of());
+        assertThat(sql).containsEntry("total",1L);
+        assertThat(sql.get("items").toString()).contains("sql-generation-x");
+    }
+
     static class Fixture {
         final JdbcTemplate jdbc=spy(new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1")));
         final KernelDataScope scope=new KernelDataScope("tenant","owner",null,null,"run",null,Map.of());

@@ -67,7 +67,9 @@ public final class LightCodingMonitorController {
             @RequestParam(name="from",defaultValue="0")long from,@RequestParam(name="to",defaultValue="9223372036854775807")long to,
             @RequestParam(name="page",defaultValue="0")int page,@RequestParam(name="size",defaultValue="20")int size,
             @RequestParam(name="metric",defaultValue="")String metric,@RequestParam(name="model",defaultValue="")String model,
-            @RequestParam(name="runtime",defaultValue="")String runtime,@RequestParam(name="skill",defaultValue="")String skill){
+            @RequestParam(name="runtime",defaultValue="")String runtime,@RequestParam(name="skill",defaultValue="")String skill,
+            @RequestParam(name="studio",defaultValue="")String studio){
+        if(!Set.of("","sql","python").contains(studio))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         if(name.length()>256||from<0||to<from||page<0||page>100000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         if(!status.isEmpty()&&!Set.of("ACTIVE","STOPPING").contains(status))
             try{CodingTaskOutcome.Status.valueOf(status);}catch(IllegalArgumentException invalid){throw new ResponseStatusException(HttpStatus.BAD_REQUEST);}
@@ -77,7 +79,7 @@ public final class LightCodingMonitorController {
         dimensions(model,runtime,skill);
         if(!Set.of("","finished","requests","tokens","duration","tools").contains(metric))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        return ApiResponse.success(projection.list(tenantId,userId,username,name,status,from,to,page,size,metric,model,runtime,skill,
+        return ApiResponse.success(projection.list(tenantId,userId,username,name,status,from,to,page,size,metric,model,runtime,skill,studio,
             row->Map.of()));
     }
     @org.springframework.beans.factory.annotation.Autowired

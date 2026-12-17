@@ -20,6 +20,15 @@ let visibleRows=[],stopBusy=false,checkingStops=false,listGeneration=0,stopBatch
 const checkedTasks=new Map(),stopResults=new Map(),confirmedStops=new Map();
 const historicalEngines=new Map();
 let metricFilter='',detailGeneration=0;
+let studio='',legacyStudioCache=null,studioLoading=0;
+const studioSource=run=>run?.startsWith('sql-generation-')?'sql':/^python-(studio|context|reuse)-/.test(run)?'python':'';
+const studioLabel=run=>studioSource(run)==='sql'?'SQL Studio':run.startsWith('python-reuse-')?'Python Studio · 程序复用':run.startsWith('python-context-')?'Python Studio · 上下文问答':'Python Studio';
+function codingTitle(run,name){
+ if(!studioSource(run))return taskTitle(name);
+ if(!name||internalTaskTitle.test(name)||/^(Read the authorized |Use the (Java-prefetched )?authorized |Answer the (user|supplied)\b)/.test(name))
+  return run.startsWith('sql-')?'SQL 智能助手':run.startsWith('python-reuse-')?'程序复用分析':run.startsWith('python-context-')?'上下文问答':'Python 编程助手';
+ return name;
+}
 let tenantId='',platformPage=1,platformMode=!candidate,platformSelection=null;
 const dimensions=['model','runtime','skill'];
 if(candidate)$('stop-toolbar').hidden=true;
@@ -41,6 +50,7 @@ const latency=ms=>typeof ms==='number'&&ms>=0&&ms<1000?number(Math.round(ms))+' 
 const elapsed=row=>{const start=Date.parse(row.startedAt||row.createdAt),end=row.endedAt?Date.parse(row.endedAt):Date.now();return Number.isFinite(start)&&Number.isFinite(end)?duration(Math.max(0,end-start)):'—';};
 const notice=message=>{$('notice').textContent=message||'';};
 function signOut(message){
+ studio='';legacyStudioCache=null;platformMode=!candidate;page=0;++listGeneration;
  pageGroup='all';platformPage=1;
  $('page-stats').replaceChildren();$('result-count').textContent='';
  $('platform-task-filter').elements.keyword.value='';
@@ -71,7 +81,7 @@ function stopStream(){if(stream)stream.abort();stream=null;clearTimeout(refreshT
 async function showList(){diagnosisHistory=null;selected=null;stopStream();closePlatformTask();workbench?.reset();$('detail').hidden=true;$('list').hidden=false;await loadList();}
 $('back').onclick=()=>showList().catch(error=>notice(error.message));
 $('filters').onsubmit=event=>{event.preventDefault();setMetric('','');resetList();};
-$('refresh').onclick=()=>loadList().catch(error=>notice(error.message));
+$('refresh').onclick=()=>{legacyStudioCache=null;loadList().catch(error=>notice(error.message));};
 const taskForm=$('task-submit-form');
 if(!candidate)$('new-task').hidden=false;
 $('new-task').onclick=async()=>{
@@ -123,7 +133,7 @@ $('previous').onclick=()=>{page=Math.max(0,page-1);checkedTasks.clear();loadList
 $('next').onclick=()=>{page++;checkedTasks.clear();loadList().catch(error=>notice(error.message));};
 async function loadNodes(){
  if(!$('nodes-panel'))return;
- try{const value=await request(root+'/scheduler/nodes');$('nodes-panel').hidden=value.engine!=='temporal';$('nodes').replaceChildren();
+ try{const value=await request(root+'/scheduler/nodes');$('nodes-panel').hidden=!!studio||value.engine!=='temporal';$('nodes').replaceChildren();
   for(const node of value.nodes||[])$('nodes').append(facts([['Node',node.nodeId],['Status',node.online?'ONLINE':'OFFLINE'],['Native slots',`${node.activeWorkers??'--'} / ${node.maxWorkers??'--'}`],['Cline memory',node.workerMemoryBytes==null?'--':`${(node.workerMemoryBytes/1048576).toFixed(1)} MiB`],['Cline CPU time',node.workerCpuTimeNanos==null?'--':`${(node.workerCpuTimeNanos/1e9).toFixed(1)} s`]]));
  }catch{ $('nodes-panel').hidden=true; }
 }
@@ -192,19 +202,51 @@ if($('task-metrics')){
  $('clear-metric').onclick=()=>{setMetric('','');resetList();};
  renderOverview();
 }
+// Older API builds ignore studio. Page through the same authenticated owner view
+// and cache only matching terminal rows while the ordered result set is stable.
+async function codingPage(params,generation){
+ if(!studio)return request(root+'/tasks?'+params);
+ const source=studio,query=new URLSearchParams(params),offset=page*20;
+ query.set('studio',source);
+ studioLoading=generation;
+ try{
+  const result=await request(root+'/tasks?'+query);
+  if(result.studio===source||generation!==listGeneration)return result;
+  query.set('size','100');query.set('page','0');
+  const first=await request(root+'/tasks?'+query);
+  if(generation!==listGeneration)return result;
+  const key=JSON.stringify([query.toString(),first.total,first.items[0]?.runId,first.items[0]?.taskId]);
+  if(legacyStudioCache?.key!==key)legacyStudioCache={key,pages:new Map()};
+  const cache=legacyStudioCache.pages,items=[];
+  for(let i=0;i*100<first.total;i++){
+   if(i>0&&cache.has(i)){items.push(...cache.get(i));continue;}
+   query.set('page',String(i));
+   const batch=i===0?first:await request(root+'/tasks?'+query);
+   if(generation!==listGeneration)return result;
+   const rows=batch.items.filter(row=>studioSource(row.runId)===source);
+   if(batch.items.every(row=>terminalStatuses.has(row.status)))cache.set(i,rows);
+   items.push(...rows);
+  }
+  return {...first,items:items.slice(offset,offset+20),total:items.length};
+ }finally{if(studioLoading===generation)studioLoading=0;}
+}
 async function loadList(){
  if(!token||selected||platformSelection)return;
  $('monitor-task-views').hidden=candidate;
  $('platform-task-list').hidden=!platformMode;
  $('coding-task-list').hidden=platformMode;
  $('view-platform-tasks').setAttribute('aria-pressed',String(platformMode));
- $('view-coding-tasks').setAttribute('aria-pressed',String(!platformMode));
- $('view-summary').textContent=platformMode?'跟踪平台任务的执行进度与交付结果':'查看执行节点、模型用量与工具调用情况';
+ $('view-coding-tasks').setAttribute('aria-pressed',String(!platformMode&&!studio));
+ for(const source of ['sql','python'])$('view-'+source+'-tasks').setAttribute('aria-pressed',String(studio===source));
+ $('task-metrics').hidden=candidate||!!studio;
+ if(studio){$('nodes-panel').hidden=true;$('interaction-routing').hidden=true;}
+ $('view-summary').textContent=studio?(studio==='sql'?'SQL Studio':'Python Studio')+' · 查看当前账号的智能助手执行记录、模型用量与工具调用':platformMode?'跟踪平台任务的执行进度与交付结果':'查看执行节点、模型用量与工具调用情况';
  $('updated').textContent='正在更新…';
  if(platformMode)return loadPlatformList();
- void loadNodes();const generation=++listGeneration,accountToken=token,filter=$('filters'),params=new URLSearchParams({page:String(page),size:'20',name:filter.elements.namedItem('name').value,status:filter.status.value});
+ if(!studio)void loadNodes();
+ const generation=++listGeneration,accountToken=token,filter=$('filters'),params=new URLSearchParams({page:String(page),size:'20',name:filter.elements.namedItem('name').value,status:filter.status.value});
  if(filter.from.value)params.set('from',String(new Date(filter.from.value).getTime()));if(filter.to.value)params.set('to',String(new Date(filter.to.value).getTime()));
- if(!candidate){
+ if(!candidate&&!studio){
   dimensionParams(params);
   if(metricFilter){
    if(metricFilter==='active'){params.set('status','ACTIVE');params.delete('from');params.delete('to');}
@@ -213,7 +255,7 @@ async function loadList(){
   void loadOverview(generation,accountToken);
   void loadInteractionRouting(generation,accountToken).catch(()=>{});
  }
- const result=await request(root+'/tasks?'+params).catch(error=>{
+ const result=await codingPage(params,generation).catch(error=>{
   if(generation===listGeneration&&accountToken===token)$('updated').textContent='更新失败';
   throw error;
  });if(selected||generation!==listGeneration||accountToken!==token)return;
@@ -316,12 +358,18 @@ async function loadPlatformList(){
  $('platform-task-next').disabled=result.page>=result.totalPages;
  notice('');
 }
-function changeTaskView(platform){
+function changeTaskView(platform,source=''){
+ if(studio!==source||platformMode!==platform){
+  studio=source;legacyStudioCache=null;page=0;visibleRows=[];total=0;checkedTasks.clear();
+  setMetric('','');$('filters').reset();$('rows').replaceChildren();$('page').textContent='';
+  $('empty').hidden=true;$('previous').disabled=true;$('next').disabled=true;updateSelection();
+ }
  platformMode=platform;notice('');
  loadList().catch(error=>notice(error.message));
 }
 $('view-platform-tasks').onclick=()=>changeTaskView(true);
 $('view-coding-tasks').onclick=()=>changeTaskView(false);
+for(const source of ['sql','python'])$('view-'+source+'-tasks').onclick=()=>changeTaskView(false,source);
 $('platform-task-filter').onreset=event=>{
  event.preventDefault();
  event.currentTarget.elements.keyword.value='';
@@ -476,7 +524,7 @@ function renderListRows(){
  for(const row of rows)observeStop(row,row.status);
  renderStopBatch();
  const unreadEngines=[];
- for(const row of rows){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',taskTitle(row.name),'link');link.title=link.textContent;link.onclick=()=>openTask(row.runId,row.taskId).catch(error=>notice(error.message));title.append(link,taskIdControl(row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
+ for(const row of rows){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',codingTitle(row.runId,row.name),'link');link.title=link.textContent;link.onclick=()=>openTask(row.runId,row.taskId).catch(error=>notice(error.message));if(studioSource(row.runId))title.append(text('small',studioLabel(row.runId),'row-metrics'));title.append(link,taskIdControl(row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
   if(!candidate){
    const observed=row.observed||{};
    if(observed.models?.length)title.append(text('small',observed.models.join('、'),'row-metrics'));
@@ -585,7 +633,7 @@ async function loadDetail(){
  const pausedBudget=result.executionPhase==='PAUSED_BUDGET';
  const status=result.modelWait?(result.modelWait.resumeRequestedAt?'RECOVERING_MODEL':pausedBudget?'PAUSED_BUDGET':'WAITING_MODEL'):out.status;
  const heading=text('div','','task-heading');
- heading.append(badge(status,stopPending(out),reconciliationPending(out),out.reasonCode),text('h1',result.name));
+ heading.append(badge(status,stopPending(out),reconciliationPending(out),out.reasonCode),text('h1',studioSource(selected.runId)?studioLabel(selected.runId)+' · '+codingTitle(selected.runId,result.name):result.name));
  $('overview').replaceChildren(heading);
  const context=result.userTask?.startsWith(result.name)?result.userTask.slice(result.name.length).trim():result.userTask;
  if(context)$('overview').append(text('p',context,'wb-user-task'));
@@ -1102,7 +1150,7 @@ async function preview(id,name){const response=await request(route('/artifacts/'
  if(response.headers.get('Content-Type')?.startsWith('image/png')){objectUrl=URL.createObjectURL(await response.blob());const img=document.createElement('img');img.alt=name;img.src=objectUrl;$('preview-body').append(img);}else $('preview-body').append(text('pre',await response.text()));$('preview').showModal();}
 async function downloadFile(file){const response=await request(route('/artifacts/')+encodeURIComponent(file.id)+'/content?download=true',{raw:true}),url=URL.createObjectURL(await response.blob()),link=document.createElement('a');link.href=url;link.download=file.fileName;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $('close-preview').onclick=()=>{$('preview').close();if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=null;};
-setInterval(()=>{if(token&&!selected&&!stopBusy&&!$('list').hidden)loadList().catch(error=>notice(error.message));},15000);
+setInterval(()=>{if(token&&!selected&&!stopBusy&&!studioLoading&&!$('list').hidden)loadList().catch(error=>notice(error.message));},15000);
 if(token)authenticate().catch(error=>signOut(error.message));
 
 function updateSelection(){

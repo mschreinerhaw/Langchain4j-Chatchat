@@ -10,7 +10,8 @@
       <small>{{ item.description }}</small>
     </button>
   </div>
-  <div class="grid-two">
+  <Ros21Settings v-if="tab === 'ros21'" />
+  <div v-else class="grid-two">
     <div>
       <PlatformConfiguration v-if="tab === 'configuration'" />
       <UsersSettings v-else-if="tab === 'users'" />
@@ -69,6 +70,7 @@
   import ServiceChecksSettings from '../../components/settings/ServiceChecksSettings.vue';
   import BackupSettings from '../../components/settings/BackupSettings.vue';
   import UpgradeSettings from '../../components/settings/UpgradeSettings.vue';
+  import Ros21Settings from '../../components/settings/Ros21Settings.vue';
   const { inventory } = useCluster(),
     dockerConnected = computed(() => inventory.value.some((node) => !!node.data)),
     tab = ref('backups'),
@@ -77,6 +79,7 @@
       { id: 'configuration', title: '平台配置', description: '基础配置与应用入口' },
       { id: 'users', title: '用户与权限', description: '账号管理与角色权限' },
       { id: 'services', title: '服务监控', description: '健康探针与多地址集群' },
+      { id: 'ros21', title: 'ROS21 运维', description: '执行节点与离线更新' },
       { id: 'backups', title: 'H2 备份恢复', description: '一致性备份与恢复管理' },
       { id: 'upgrade', title: '平台升级', description: '离线升级与失败恢复' },
     ];

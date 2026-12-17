@@ -1,0 +1,14 @@
+[Unit]
+Description=ROS21 local maintenance request
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 -I /usr/local/lib/ros21-ops/ros21.py socket
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+UMask=0077
+PrivateTmp=yes
+NoNewPrivileges=yes
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

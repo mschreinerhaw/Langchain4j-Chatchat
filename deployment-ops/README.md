@@ -1,5 +1,8 @@
 # Deployment Ops
 
+ROS21 单机版安装、执行节点停启和离线更新见 [ROS21 运维手册](deploy/ros21/README.md)。
+页面入口为「系统管理 → ROS21 运维」，需在同机安装本地维护服务。
+
 Native Spring Boot, embedded H2 and Vue 3 run in a single local JAR. The
 required data mount is `/mnt/disk01`. The console starts independently of
 Docker and business workloads. Business deployments use the local Docker Engine.

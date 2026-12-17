@@ -1,0 +1,13 @@
+[Unit]
+Description=ROS21 local operations socket
+
+[Socket]
+ListenStream=/run/ros21-ops.sock
+SocketUser=root
+SocketGroup=deployment-ops
+SocketMode=0660
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

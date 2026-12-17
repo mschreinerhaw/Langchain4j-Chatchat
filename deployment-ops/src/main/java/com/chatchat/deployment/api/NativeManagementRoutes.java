@@ -44,7 +44,23 @@ public class NativeManagementRoutes {
         boolean write=method.equals("POST");Object value;
         if(write)audit(actor,method,path,"requested");
         try{
-            if(path.equals("/api/platform/health")&&!write){
+            if(path.equals("/api/platform/ros21")){
+                if(!"admin".equals(role)){send(x,403,Map.of("error","Administrator required"));return true;}
+                var input=write?body(x):Map.<String,Object>of();
+                String action=write?String.valueOf(input.get("action")):"status";
+                if(write && (!Ros21Operations.ACTIONS.contains(action) || !action.equals(input.get("confirm")))){
+                    send(x,400,Map.of("error","无效操作或未确认"));return true;
+                }
+                try {
+                    var result=Ros21Operations.request(json,actor,action,String.valueOf(input.getOrDefault("digest","")));
+                    if(write)audit(actor,"ros21-"+action,result.path("id").asText("ros21"),result.has("error")?"rejected":"accepted");
+                    send(x,result.has("error")?409:write?202:200,result);
+                }catch(java.io.IOException e){
+                    if(write)audit(actor,"ros21-"+action,"ros21","unavailable");
+                    send(x,503,Map.of("error","本机维护服务不可用，请检查 ros21-ops.socket 和访问权限。"));
+                }
+                return true;
+            }else if(path.equals("/api/platform/health")&&!write){
                 boolean mounted=false;try{mounted=Files.readAllLines(Path.of("/proc/self/mountinfo")).stream().anyMatch(line->line.split(" ")[4].equals("/mnt/disk01"));}catch(Exception ignored){}
                 db.queryForObject("SELECT 1",Integer.class);
                 Map<String,Object> detail=new LinkedHashMap<>(Map.of("platform","UP","database","UP","databaseType","H2 embedded","requiredMount","/mnt/disk01","mounted",mounted,"schemaVersion",db.queryForObject("SELECT MAX(version) FROM schema_version",Integer.class),"dataDirectory",env.getProperty("OPS_DATA_DIR","/mnt/disk01/deployment-ops/data")));detail.put("executorImplementation",env.getProperty("OPS_EXECUTOR_IMPLEMENTATION","external"));detail.put("maintenanceMode",env.getProperty("OPS_PLATFORM_SERVICE","").isBlank()?"standalone":"systemd");detail.putAll(buildIdentity());value=detail;

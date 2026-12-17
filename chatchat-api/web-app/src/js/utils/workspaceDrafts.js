@@ -38,6 +38,7 @@ export function ownedPythonDraftTabs(tabs, scripts, assets) {
     savedAssetId: permittedScripts.get(tab.form.id)?.assetId,
     savedSource: permittedScripts.get(tab.form.id)?.sourceCode || "",
     savedFileName: permittedScripts.get(tab.form.id)?.fileName || "", savedFolderId: permittedScripts.get(tab.form.id)?.folderId || "",
+    selectedDataFileId: tab.selectedDataFileId || "",
     consoleText: "", parametersText: String(tab.parametersText || "{}").slice(0, 10000),
     inputSchemaText: String(tab.inputSchemaText || "{}").slice(0, 10000), runState: "idle", runFeedback: null
   }));

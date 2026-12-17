@@ -86,6 +86,7 @@ const defaultInputSchema = `{
 
 const workspaceLayoutDefaults = { explorer: 238, ai: 330, bottom: 250 };
 import { workspaceStorageKey } from "../utils/workspaceContext";
+import PythonRunParameters from '../../components/editor/PythonRunParameters.vue';
 import StudioExecutionEvents from '../../components/editor/StudioExecutionEvents.vue';
 import CodingReasoningSelect from '../../components/CodingReasoningSelect.vue';
 import {availableReasoning} from '../utils/codingReasoning';
@@ -94,7 +95,7 @@ const workspaceLayoutStorageKey = "chatchat.python-studio.layout.v1";
 
 export default {
   name: "DataScienceView",
-  components: { StudioExecutionEvents, CodingReasoningSelect, ReportMarkdown, StudioConversationHistory, History, AppConfirmDialog, UserSpaceBrowser, StudioCodePlan, CodeChangeReview, PythonCodeDiff, EditorPreferences, Search, ChevronRight, ChevronDown, Folder, FileCode2, Plus, X,
+  components: { PythonRunParameters, StudioExecutionEvents, CodingReasoningSelect, ReportMarkdown, StudioConversationHistory, History, AppConfirmDialog, UserSpaceBrowser, StudioCodePlan, CodeChangeReview, PythonCodeDiff, EditorPreferences, Search, ChevronRight, ChevronDown, Folder, FileCode2, Plus, X,
     Play, Save, Settings2, PanelLeft, PanelRight, PanelBottom, Maximize2, Minimize2, Sparkles, Send,
     RefreshCw, ListTree, Box, Terminal, CircleCheck, CircleAlert, LoaderCircle, Trash2, Code2, BookOpen, FlaskConical, WandSparkles },
   props: {
@@ -136,6 +137,7 @@ export default {
     },
     executions: [],
     dataFiles: [],
+    parameterDialog: "",
     selectedDataFileId: "",
     dataQuery: "",
     dataPage: 1,
@@ -480,22 +482,6 @@ export default {
     aiSkillSelectionLabel() {
       return this.aiSkillIds.length ? `已选 ${this.aiSkillIds.length}/8` : "选择已发布技能";
     },
-    parameterValidation() {
-      try {
-        const value = parsePythonExecutionParameters(this.parametersText);
-        const keys = Object.keys(value);
-        return {
-          valid: true,
-          text: keys.length
-            ? `JSON 有效，将传入 ${keys.length} 个字段：${keys.join("、")}`
-            : this.selectedDataFileId
-              ? "JSON 有效；运行时会自动把所选数据绑定到 source_file"
-              : "JSON 有效；不传业务字段，脚本将使用 Schema 或代码默认值"
-        };
-      } catch (error) {
-        return { valid: false, text: error?.message || "请输入合法的 JSON 对象" };
-      }
-    }
   },
   watch: {
     aiMessages: { deep:true, handler() { this.scrollAiMessages(); } },
@@ -615,8 +601,8 @@ export default {
       if (!this.draftRestored) return;
       this.captureActiveEditorTab();
       saveWorkspaceDraft("chatchat.pythonDraft.v1", this.workspaceContext, {
-        tabs: this.editorTabs.map(({ key, form, savedAssetId, parametersText, inputSchemaText }) =>
-          ({ key, form, savedAssetId, parametersText, inputSchemaText })), activeKey: this.activeEditorTabKey, tab: this.tab,
+        tabs: this.editorTabs.map(({ key, form, savedAssetId, parametersText, inputSchemaText, selectedDataFileId }) =>
+          ({ key, form, savedAssetId, parametersText, inputSchemaText, selectedDataFileId })), activeKey: this.activeEditorTabKey, tab: this.tab,
         selectedDataFileId: this.selectedDataFileId
       });
     },
@@ -1067,6 +1053,7 @@ export default {
       this.savedFileName = editorTab.savedFileName || editorTab.form.fileName || "";
       this.savedFolderId = editorTab.savedFolderId || "";
       this.consoleText = editorTab.consoleText || "";
+      this.selectedDataFileId = this.dataFiles.some(file => file.status === "AVAILABLE" && file.id === editorTab.selectedDataFileId) ? editorTab.selectedDataFileId : "";
       this.parametersText = editorTab.parametersText || "{}";
       this.inputSchemaText = editorTab.inputSchemaText || defaultInputSchema;
       this.runState = editorTab.runState || "idle";
@@ -1089,6 +1076,7 @@ export default {
       activeTab.savedFileName = this.savedFileName;
       activeTab.savedFolderId = this.savedFolderId;
       activeTab.consoleText = this.consoleText;
+      activeTab.selectedDataFileId = this.selectedDataFileId;
       activeTab.parametersText = this.parametersText;
       activeTab.inputSchemaText = this.inputSchemaText;
       activeTab.runState = this.runState;
@@ -1336,8 +1324,7 @@ export default {
         }
       } catch (error) {
         this.showTransientError(error?.message || "执行参数必须是合法 JSON 对象");
-        this.bottomTab = "parameters";
-        this.bottomOpen = true;
+        this.parameterDialog = "params";
         return;
       }
       if (!this.form.id || this.busy) return;
@@ -1373,6 +1360,7 @@ export default {
         try {
           inputSchema = parsePythonExecutionParameters(this.inputSchemaText);
         } catch (error) {
+          this.parameterDialog = "schema";
           throw new Error(`输入 Schema 无效：${error?.message || "必须是 JSON 对象"}`);
         }
         if (this.scriptRun.stopping) {
@@ -1917,23 +1905,14 @@ export default {
         this.messageTimer = null;
       }, durationMs);
     },
-    useParameterExample() {
-      const availableFile = this.dataFiles.find(
-        (file) => file.status === "AVAILABLE" && file.id === this.selectedDataFileId
-      ) || this.dataFiles.find((file) => file.status === "AVAILABLE" && file.id);
-      if (!availableFile) {
-        this.showTransientError("请先在“用户空间”中选择一个可用数据文件");
-        return;
-      }
-      this.parametersText = JSON.stringify(
-        {
-          source_file: availableFile.id,
-          limit: 100,
-          include_detail: true
-        },
-        null,
-        2
-      );
+    applyParameters({ params, schema, selected, insert }) {
+      this.parametersText = params;
+      this.inputSchemaText = schema;
+      this.selectedDataFileId = selected;
+      this.parameterDialog = "";
+      this.captureActiveEditorTab();
+      this.persistWorkspaceDraft();
+      if (insert) nextTick(() => this.insertParameterReaderExample());
     },
     insertParameterReaderExample() {
       const editor = this.editor;

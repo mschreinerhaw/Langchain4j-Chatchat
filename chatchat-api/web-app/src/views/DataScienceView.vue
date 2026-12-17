@@ -1,5 +1,9 @@
 <template>
   <section class="ds-page" :class="{ 'develop-mode': tab === 'develop' }">
+    <PythonRunParameters v-if="parameterDialog" :key="activeEditorTabKey"
+      :initial="parameterDialog" :file-name="form.fileName" :files="dataFiles"
+      :params="parametersText" :schema="inputSchemaText" :selected="selectedDataFileId"
+      @close="parameterDialog = ''" @apply="applyParameters" />
     <UserSpaceBrowser
       v-if="tab === 'data' || tab === 'scripts'"
       :key="
@@ -399,11 +403,8 @@
                 "
                 >问题<span class="studio-problem-count">{{ pythonProblems.length }}</span></button
               ><button
-                :class="{ active: bottomOpen && bottomTab === 'parameters' }"
-                @click="
-                  bottomTab = 'parameters';
-                  bottomOpen = true;
-                "
+                type="button" aria-haspopup="dialog" :disabled="!activeEditorTabKey"
+                @click="parameterDialog = 'params'"
                 >运行参数</button
               ><span></span
               ><small v-if="bottomOpen" class="studio-runtime-label">隔离 Python Runtime</small
@@ -463,62 +464,6 @@
                 ><small>{{ form.fileName }}:{{ problem.location.row }}</small></button
               ></div
             >
-            <div v-show="bottomOpen && bottomTab === 'parameters'" class="parameter-editor">
-              <header class="parameter-heading"
-                ><div
-                  ><strong>动态文件参数规范</strong
-                  ><small
-                    >有运行参数时覆盖默认值；没有参数时脚本使用 Schema
-                    或代码中的默认值继续运行。</small
-                  ></div
-                ><div
-                  ><select
-                    v-model="selectedDataFileId"
-                    title="选择后自动绑定为本次调试文件"
-                    @change="useParameterExample"
-                    ><option value="">选择我的数据</option
-                    ><option
-                      v-for="file in dataFiles.filter((item) => item.status === 'AVAILABLE')"
-                      :key="file.id"
-                      :value="file.id"
-                      >{{ file.fileName }}</option
-                    ></select
-                  ><button @click="useParameterExample">绑定到 source_file</button
-                  ><button @click="insertParameterReaderExample">插入 Python 读取代码</button></div
-                ></header
-              >
-              <div class="parameter-contract"
-                ><div
-                  ><b>① 外部运行参数</b><code>{ "source_file": "fileId", "limit": 100 }</code></div
-                ><span>FILE Schema 解析 →</span
-                ><div
-                  ><b>② Python 收到动态路径</b
-                  ><code
-                    >params = json.loads(os.environ.get("CHATCHAT_INPUT_JSON", "{}"))<br />source_file
-                    = params.get("source_file")<br />df = pd.read_csv(source_file)</code
-                  ></div
-                ><span>→</span
-                ><div
-                  ><b>③ 输出分析结果</b
-                  ><code>print(json.dumps(result, ensure_ascii=False))</code></div
-                ></div
-              >
-              <label class="parameter-input"
-                ><span>本次运行参数</span
-                ><textarea
-                  v-model="parametersText"
-                  spellcheck="false"
-                  placeholder='推荐：{"source_file":"文件ID","limit":100}；调试时也可填写复制的 /data/input 路径'
-                ></textarea
-                ><small :class="['parameter-validation', { invalid: !parameterValidation.valid }]"
-                  >{{ parameterValidation.valid ? "✓" : "!" }} {{ parameterValidation.text }}</small
-                ></label
-              >
-              <details class="parameter-schema"
-                ><summary>输入参数 Schema（FILE 字段会把 fileId 安全解析为路径）</summary
-                ><textarea v-model="inputSchemaText" spellcheck="false"></textarea>
-              </details>
-            </div>
           </section>
         </main>
         <div

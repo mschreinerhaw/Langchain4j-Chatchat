@@ -18,8 +18,9 @@ public class PythonAdminController {
     private final PythonManagedExecutionService managed;
 
     @GetMapping("/environments")
-    public ApiResponse<?> environments(@RequestParam(name = "published", defaultValue = "false") boolean published) {
-        return ApiResponse.success(service.environments(published));
+    public ApiResponse<?> environments(@RequestParam(name = "published", defaultValue = "false") boolean published,
+            @RequestParam(name = "includeUnavailable", defaultValue = "false") boolean includeUnavailable) {
+        return ApiResponse.success(service.environments(published, includeUnavailable));
     }
 
     @GetMapping("/environments/{id}")

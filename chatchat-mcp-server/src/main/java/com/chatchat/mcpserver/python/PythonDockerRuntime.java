@@ -76,8 +76,25 @@ public class PythonDockerRuntime {
         ExecResult result = run(List.of(properties.getDockerCommand(), "image", "inspect", "--format", "{{.Id}}", env.getDockerImage()), Duration.ofSeconds(30));
         String id = result.stdout().trim();
         if (result.exitCode() != 0 || !id.matches("sha256:[0-9a-f]{64}"))
-            throw new IllegalStateException("Python image digest cannot be resolved");
+            throw imageFailure(result);
         return id;
+    }
+
+    static final class ImageFailure extends IllegalStateException {
+        ImageFailure(String message) { super(message); }
+    }
+
+    static ImageFailure imageFailure(ExecResult result) {
+        String error = result.stderr().toLowerCase(java.util.Locale.ROOT);
+        if (result.timedOut()) return new ImageFailure("镜像检查超时，请检查运行服务");
+        if (error.contains("permission denied")) return new ImageFailure("MCP 无权连接容器服务，请检查节点授权");
+        if (error.contains("no such image") || error.contains("no such object"))
+            return new ImageFailure("MCP 节点缺少指定版本镜像，请导入后重新检测");
+        if (error.contains("client version") || error.contains("api version"))
+            return new ImageFailure("容器客户端与服务端版本不兼容");
+        if (error.contains("cannot connect") || error.contains("connection refused") || error.contains("no such file"))
+            return new ImageFailure("MCP 无法连接容器服务，请检查服务和套接字挂载");
+        return new ImageFailure("无法确认镜像摘要，请检查节点镜像和容器服务");
     }
 
     public void createManaged(PythonEnvironment env, Path workspace, String container, String fileName, String imageId) throws IOException, InterruptedException {

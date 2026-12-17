@@ -12,6 +12,8 @@ import java.util.UUID;
 @Entity
 @Table(name = "mcp_python_environment", indexes = @Index(name = "idx_mcp_python_env_status", columnList = "status,updated_at"))
 public class PythonEnvironment {
+    @Transient private String availability;
+    @Transient private String availabilityMessage;
     @Id
     @Column(length = 64)
     private String id;

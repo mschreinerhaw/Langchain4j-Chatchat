@@ -968,7 +968,8 @@
             ><option disabled value="">请选择环境</option
             ><option v-if="editingAsset && !environmentCatalog.some(e => e.id === editingAsset.mcpEnvironmentId)" :value="editingAsset.mcpEnvironmentId">当前绑定不可用 · 仅保留原配置</option>
             <option v-for="env in environmentCatalog" :key="env.id" :value="env.id"
-              >{{ env.name }} · Python {{ env.pythonVersion }} · v{{ env.versionNumber }}</option
+                :disabled="env.status !== 'PUBLISHED' || (env.availability && env.availability !== 'READY')"
+              >{{ env.name }}{{ env.availability === 'UNAVAILABLE' ? '（不可用）' : '' }} · Python {{ env.pythonVersion }} · v{{ env.versionNumber }}</option
             ></select
           ></label
         ><div v-if="selectedEnvironment" class="ds-alert"
@@ -976,11 +977,19 @@
           ><br />{{ selectedEnvironment.cpuLimit }} CPU / {{ selectedEnvironment.memoryLimit }} /
           网络{{ selectedEnvironment.networkEnabled ? "开启" : "禁用" }} / 超时
           {{ selectedEnvironment.timeoutSeconds }}s</div
-        ><p v-if="!environmentCatalog.length" class="ds-alert error"
-          >没有可用的已发布环境，请管理员检查 MCP 节点镜像和发布状态。</p
-        ><footer
+        ><div>
+          <button type="button" :disabled="checkingCatalog" @click="refreshCatalog">{{ checkingCatalog ? "检测中…" : "重新检测" }}</button>
+          <p v-if="catalogError" class="ds-alert error">{{ catalogError }}</p>
+          <template v-else-if="!checkingCatalog">
+            <p v-if="!environmentCatalog.length" class="ds-alert">暂无已发布环境，请联系管理员发布。</p>
+            <p v-for="env in environmentCatalog.filter(item => item.availability === 'UNAVAILABLE')" :key="env.id" class="ds-alert error">
+              {{ env.name }} · {{ env.dockerImage }} — {{ env.availabilityMessage || "运行环境不可用" }}
+            </p>
+          </template>
+        </div>
+        <footer
           ><button type="button" @click="assetOpen = false">取消</button
-          ><button class="ds-primary" :disabled="busy || !assetForm.environmentId || !assetForm.name">{{
+          ><button class="ds-primary" :disabled="busy || !canBindEnvironment || !assetForm.name">{{
             busy ? "保存中…" : editingAsset ? "保存修改" : "添加环境"
           }}</button></footer
         ></form

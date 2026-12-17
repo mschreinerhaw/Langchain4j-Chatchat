@@ -59,6 +59,35 @@ class PythonCapabilityServiceTest {
         assertEquals("请先取消发布环境再进行修改", error.getMessage());
     }
 
+    @Test
+    void unavailablePublicationStaysVisibleAndRecoversWithoutRepublishing() throws Exception {
+        var env = environment("PUBLISHED", 1);
+        when(environments.findByStatusOrderByNameAsc("PUBLISHED")).thenReturn(List.of(env));
+        when(environments.findById("env-1")).thenReturn(Optional.of(env));
+        when(runtime.resolveImageId(env)).thenThrow(new PythonDockerRuntime.ImageFailure("missing"));
+        assertEquals(0, service.environments(true).size());
+        var row = service.environments(true, true).get(0);
+        assertEquals("PUBLISHED", row.getStatus());
+        assertEquals("UNAVAILABLE", row.getAvailability());
+        assertEquals("missing", row.getAvailabilityMessage());
+        assertEquals("UNAVAILABLE", service.environmentState("env-1").getStatus());
+        assertEquals("PUBLISHED", env.getStatus());
+        org.mockito.Mockito.doReturn("sha256:test").when(runtime).resolveImageId(env);
+        assertEquals("READY", service.environments(true, true).get(0).getAvailability());
+    }
+
+    @Test
+    void rejectBadPublicationWithoutDisclosingDaemonOutput() throws Exception {
+        var env = environment("DRAFT", 1);
+        when(environments.findById("env-1")).thenReturn(Optional.of(env));
+        var failure = PythonDockerRuntime.imageFailure(new PythonDockerRuntime.ExecResult(
+                "", 1, "", "permission denied /private/path", 2, false));
+        when(runtime.resolveImageId(env)).thenThrow(failure);
+        var error = assertThrows(IllegalArgumentException.class, () -> service.publishEnvironment("env-1", true));
+        assertEquals("无法发布环境：MCP 无权连接容器服务，请检查节点授权", error.getMessage());
+        assertEquals("DRAFT", env.getStatus());
+    }
+
     private PythonEnvironment environment(String status, int version) {
         PythonEnvironment environment = new PythonEnvironment();
         environment.setId("env-1");

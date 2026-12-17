@@ -105,7 +105,14 @@ public interface McpPythonControlPlanePort extends RuntimeProtocolPort {
     record EnvironmentView(String id, String name, String description, String dockerImage, String pythonVersion,
                            String cpuLimit, String memoryLimit, String diskLimit, String tmpfsLimit,
                            String runtimeUser, String networkPolicy, String networkName, String requirementsJson,
+                           int timeoutSeconds, boolean networkEnabled, int versionNumber, String status,
+                           String availability, String availabilityMessage) {
+        public EnvironmentView(String id, String name, String description, String dockerImage, String pythonVersion,
+                           String cpuLimit, String memoryLimit, String diskLimit, String tmpfsLimit,
+                           String runtimeUser, String networkPolicy, String networkName, String requirementsJson,
                            int timeoutSeconds, boolean networkEnabled, int versionNumber, String status) {
+            this(id, name, description, dockerImage, pythonVersion, cpuLimit, memoryLimit, diskLimit, tmpfsLimit, runtimeUser, networkPolicy, networkName, requirementsJson, timeoutSeconds, networkEnabled, versionNumber, status, null, null);
+        }
     }
     record ProvisionResult(boolean ready, String containerName, String workspacePath, String message) {
     }

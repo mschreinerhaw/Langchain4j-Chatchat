@@ -214,6 +214,29 @@ class Update:
         active = output(*self.db("live_runtime_api", "psql", "-XAt", "-v", "ON_ERROR_STOP=1"), "-c", sql)
         require(active == "0", f"Task ledger lists {active} non-terminal tasks")
 
+    def python_images(self):
+        # Probe as the MCP process, never via the host daemon or the Worker socket.
+        try:
+            rows = output(*self.db("live_runtime_mcp", "psql", "-XAt", "-v", "ON_ERROR_STOP=1", as_owner=True),
+                          "-c", "SELECT DISTINCT docker_image FROM public.mcp_python_environment "
+                                "WHERE status='PUBLISHED' ORDER BY docker_image", quiet=True, timeout=15)
+            cid = self.container("mcp")
+        except (subprocess.SubprocessError, RuntimeError):
+            print("WARNING: cannot read MCP Python catalog. Check MCP and database availability.", flush=True)
+            return
+        for image in rows.splitlines():
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{1,298}", image):
+                print("WARNING: invalid Python image reference", flush=True)
+                continue
+            try:
+                digest = output("docker", "exec", cid, "sh", "-c",
+                                'exec "${CHATCHAT_MCP_PYTHON_DOCKER_COMMAND:-docker}" image inspect --format "{{.Id}}" "$1"',
+                                "sh", image, quiet=True, timeout=15)
+                ok = bool(re.fullmatch(r"sha256:[a-f0-9]{64}", digest))
+            except subprocess.SubprocessError:
+                ok = False
+            print(("MCP Python image verified: " if ok else "WARNING: MCP cannot resolve Python image: ") + image, flush=True)
+
     def plan(self):
         services = self.raw.get("services", {})
         require(set(self.targets) <= services.keys(), "Expected standard standalone /opt/ros21 service layout")
@@ -235,6 +258,7 @@ class Update:
         for name, owner in DATABASE_OWNERS.items():
             require(output(*self.db(name, "psql", "-XAt", "-v", "ON_ERROR_STOP=1", as_owner=True),
                            "-c", "SELECT current_user") == owner, f"Database owner role unavailable: {name}")
+        self.python_images()
         previous = {}
         for name, image in self.targets.items():
             cid = self.container(name)
@@ -439,6 +463,7 @@ class Update:
             for path, data in changes.items():
                 atomic_write(path, data)
             self.start(expected)
+            self.python_images()
         except (Exception, KeyboardInterrupt):
             self.rollback(backup, automatic=True)
             raise

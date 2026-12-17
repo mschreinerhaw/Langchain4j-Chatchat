@@ -146,6 +146,8 @@ export default {
     dataUploadFile: null,
     dataUploadForm: { purpose: "", retention: "PERMANENT" },
     environmentCatalog: [],
+    checkingCatalog: false,
+    catalogError: "",
     assetOpen: false,
     editingAsset: null,
     publishOpen: false,
@@ -315,6 +317,15 @@ export default {
     },
     readyAssets() {
       return this.assets.filter((asset) => asset.status === "READY");
+    },
+    firstAvailableEnvironment() {
+      return this.environmentCatalog.find(env => env.status === "PUBLISHED" && (!env.availability || env.availability === "READY"));
+    },
+    canBindEnvironment() {
+      if (this.checkingCatalog || !this.assetForm.environmentId) return false;
+      if (this.editingAsset?.mcpEnvironmentId === this.assetForm.environmentId) return true;
+      const env = this.selectedEnvironment;
+      return !this.catalogError && env?.status === "PUBLISHED" && (!env.availability || env.availability === "READY");
     },
     selectedEnvironment() {
       return this.environmentCatalog.find((env) => env.id === this.assetForm.environmentId);
@@ -647,9 +658,9 @@ export default {
       if (!background) this.loading = true;
       this.error = "";
       try {
-        const [data, environments, models, skills] = await Promise.all([
+        const [data, , models, skills] = await Promise.all([
           fetchPythonWorkbench(),
-          fetchMcpPythonEnvironments(),
+          this.refreshCatalog(),
           fetchPythonCodeModels(),
           fetchPythonAssistSkills()
         ]);
@@ -663,7 +674,7 @@ export default {
         this.dataFiles = data?.dataFiles || [];
         if (!this.dataFiles.some((file) => file.id === this.selectedDataFileId && file.status === "AVAILABLE"))
           this.selectedDataFileId = "";
-        this.environmentCatalog = environments || [];
+
         this.aiModels = models || [];
         this.aiSkills = Array.isArray(skills) ? skills : [];
         this.aiSkillIds = this.aiSkillIds.filter((id) => this.aiSkills.some((skill) => skill.id === id));
@@ -673,8 +684,7 @@ export default {
             this.aiModels.find((model) => model.defaultModel)?.value ||
             this.aiModels[0]?.value ||
             "";
-        if (!this.assetForm.environmentId && this.environmentCatalog[0])
-          this.assetForm.environmentId = this.environmentCatalog[0].id;
+
         if (!this.form.assetId && this.readyAssets[0]) this.form.assetId = this.preferredAssetId;
         if (!this.draftRestored) {
           const restored = this.restoreWorkspaceDraft();
@@ -909,14 +919,29 @@ export default {
         this.showTransientMessage("已删除 Python 环境");
       });
     },
+    async refreshCatalog() {
+      if (this.checkingCatalog) return;
+      this.checkingCatalog = true;
+      this.catalogError = "";
+      try {
+        this.environmentCatalog = await fetchMcpPythonEnvironments() || [];
+        if (!this.editingAsset && !this.environmentCatalog.some(env => env.id === this.assetForm.environmentId && env.status === "PUBLISHED" && (!env.availability || env.availability === "READY")))
+          this.assetForm.environmentId = this.firstAvailableEnvironment?.id || "";
+      } catch {
+        this.catalogError = "无法获取 MCP 环境列表，请重新检测或联系管理员。";
+      } finally {
+        this.checkingCatalog = false;
+      }
+    },
     openAssetDialog(asset = null) {
       this.editingAsset = asset;
       this.assetForm = {
         name: asset?.name || "",
         description: asset?.description || "",
-        environmentId: asset?.mcpEnvironmentId || this.environmentCatalog[0]?.id || ""
+        environmentId: asset?.mcpEnvironmentId || this.firstAvailableEnvironment?.id || ""
       };
       this.assetOpen = true;
+      this.refreshCatalog();
       this.error = "";
     },
     openDataUpload() { this.dataUploadFile = null; this.dataUploadForm = { purpose: "", retention: "PERMANENT" }; this.dataUploadOpen = true; },
@@ -968,6 +993,7 @@ export default {
     formatBytes(value) { const bytes = Number(value || 0); if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`; return `${(bytes / 1024 ** 2).toFixed(1)} MB`; },
     dataStatusLabel(status) { return ({ AVAILABLE: "可用", TRANSFERRING: "传输中", TRANSFER_FAILED: "传输失败" })[status] || status; },
     async createAsset() {
+      if (!this.canBindEnvironment) return;
       await this.action(async () => {
         if (this.editingAsset) await updatePythonAsset(this.editingAsset.id, this.assetForm);
         else await createPythonAsset(this.assetForm);

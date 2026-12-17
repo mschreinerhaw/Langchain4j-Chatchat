@@ -27,30 +27,52 @@ public class PythonCapabilityService {
     private final PythonDataFileService dataFiles;
 
     public List<PythonEnvironment> environments(boolean published) {
-        if (!published) return environments.findAllByOrderByUpdatedAtDesc();
-        return environments.findByStatusOrderByNameAsc("PUBLISHED").stream()
-            .map(this::checkedEnvironment).filter(e -> "PUBLISHED".equals(e.getStatus())).toList();
+        return environments(published, false);
+    }
+
+    public List<PythonEnvironment> environments(boolean published, boolean includeUnavailable) {
+        var rows = published ? environments.findByStatusOrderByNameAsc("PUBLISHED")
+                             : environments.findAllByOrderByUpdatedAtDesc();
+        return rows.stream().map(this::inspectEnvironment)
+            .filter(e -> !published || includeUnavailable || "READY".equals(e.getAvailability())).toList();
     }
 
     public PythonEnvironment environmentState(String id) {
-        return checkedEnvironment(environment(id));
-    }
-
-    private PythonEnvironment checkedEnvironment(PythonEnvironment environment) {
-        if (!"PUBLISHED".equals(environment.getStatus())) return environment;
-        try {
-            if (!runtime.serviceAvailable(environment)) runtime.resolveImageId(environment);
-            return environment;
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-        } catch (java.io.IOException | RuntimeException unavailable) {
-            // Fail closed without changing the administrator's publication record.
-        }
-        var view = new PythonEnvironment();
-        org.springframework.beans.BeanUtils.copyProperties(environment, view);
-        view.setStatus("UNAVAILABLE");
+        var view = inspectEnvironment(environment(id));
+        // Legacy single-item consumers require a fail-closed effective status.
+        if ("UNAVAILABLE".equals(view.getAvailability())) view.setStatus("UNAVAILABLE");
         return view;
     }
+
+    private PythonEnvironment inspectEnvironment(PythonEnvironment environment) {
+        if (!"PUBLISHED".equals(environment.getStatus())) return environment;
+        var view = new PythonEnvironment();
+        org.springframework.beans.BeanUtils.copyProperties(environment, view);
+        String reason = imageProblem(environment);
+        view.setAvailability(reason == null ? "READY" : "UNAVAILABLE");
+        view.setAvailabilityMessage(reason);
+        return view;
+    }
+
+    private String imageProblem(PythonEnvironment environment) {
+        try {
+            // A warm service for a different asset cannot provision a new binding.
+            runtime.resolveImageId(environment);
+            return null;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return "检查被中断，请重试";
+        } catch (PythonDockerRuntime.ImageFailure failure) {
+            return failure.getMessage();
+        } catch (IllegalArgumentException invalid) {
+            return "请检查镜像版本、资源限制、运行用户及网络配置";
+        } catch (java.io.IOException unavailable) {
+            return "无法启动容器客户端，请检查 MCP 节点安装和权限";
+        } catch (RuntimeException unavailable) {
+            return "运行环境检查失败，请联系管理员";
+        }
+    }
+
     public com.chatchat.common.mcp.python.McpPythonControlPlanePort.EnvironmentRuntime environmentRuntime(String id) {
         try { return runtime.describeRuntime(publishedEnvironment(id)); }
         catch (InterruptedException interrupted) {
@@ -102,6 +124,10 @@ public class PythonCapabilityService {
     @Transactional
     public PythonEnvironment publishEnvironment(String id, boolean published) {
         PythonEnvironment e = environment(id);
+        if (published) {
+            String reason = imageProblem(e);
+            if (reason != null) throw new IllegalArgumentException("无法发布环境：" + reason);
+        }
         e.setStatus(published ? "PUBLISHED" : "DISABLED");
         return environments.save(e);
     }

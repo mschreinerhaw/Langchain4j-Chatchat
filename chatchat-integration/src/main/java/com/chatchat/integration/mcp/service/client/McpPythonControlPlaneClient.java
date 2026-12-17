@@ -23,7 +23,7 @@ public class McpPythonControlPlaneClient implements McpPythonControlPlanePort {
     private final WebClient webClient=WebClient.builder().exchangeStrategies(ExchangeStrategies.builder()
         .codecs(c->c.defaultCodecs().maxInMemorySize(64*1024*1024)).build()).build();
 
-    public List<EnvironmentView> environments(){Object data=get("/api/v1/python/environments?published=true");if(!(data instanceof List<?> list))return List.of();return list.stream().filter(Map.class::isInstance).map(item->mapper.convertValue(item,EnvironmentView.class)).toList();}
+    public List<EnvironmentView> environments(){Object data=get("/api/v1/python/environments?published=true&includeUnavailable=true");if(!(data instanceof List<?> list))return List.of();return list.stream().filter(Map.class::isInstance).map(item->mapper.convertValue(item,EnvironmentView.class)).toList();}
     public EnvironmentView environment(String id){return convert(get("/api/v1/python/environments/"+encode(id)),EnvironmentView.class);}
     @Override public EnvironmentRuntime environmentRuntime(String id) {
         return convert(get("/api/v1/python/environments/" + encode(id) + "/runtime"), EnvironmentRuntime.class);

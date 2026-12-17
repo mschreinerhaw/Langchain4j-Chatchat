@@ -4,7 +4,7 @@
       ><div
         ><h2>Python 管理</h2
         ><p>MCP 统一管理受控执行环境、已发布 Python 模板及 Agent 检索索引。</p></div
-      ><el-button :loading="busy" @click="load">刷新</el-button></header
+      ><el-button :loading="busy" @click="load">刷新并重新检测</el-button></header
     >
     <el-tabs v-model="tab" class="workspace-tabs">
       <el-tab-pane label="执行环境" name="environments">
@@ -31,6 +31,13 @@
               >v{{ row.versionNumber }} · {{ row.status }}</template
             ></el-table-column
           >
+          <el-table-column label="运行镜像" min-width="215">
+            <template #default="{ row }">
+              <span v-if="row.status !== 'PUBLISHED'">—</span>
+              <el-tag v-else-if="row.availability === 'READY'" type="success">检查通过</el-tag>
+              <span v-else>{{ row.availabilityMessage || "未检测" }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="操作" width="230" fixed="right"
             ><template #default="{ row }"
               ><el-button

@@ -21,6 +21,16 @@ class OfflineUpgradeTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 current.check_api_network("node1")
 
+    def test_python_image_check_uses_mcp_identity_and_warns_on_missing(self):
+        current = object.__new__(update.Update)
+        current.db_container = "db"
+        current.container = lambda name: "mcp-id"
+        with patch.object(update, "output", side_effect=["runtime:v1", update.subprocess.TimeoutExpired("docker", 15)]) as out, patch("builtins.print") as log:
+            current.python_images()
+            self.assertEqual(("docker", "exec", "mcp-id"), out.call_args.args[:3])
+            self.assertEqual("runtime:v1", out.call_args.args[-1])
+            self.assertIn("WARNING", log.call_args.args[0])
+
     def test_site_file_stays_within_customer_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

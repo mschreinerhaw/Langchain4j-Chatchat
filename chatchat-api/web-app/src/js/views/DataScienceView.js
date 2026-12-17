@@ -200,6 +200,7 @@ export default {
     explorerOpen: true,
     runState: "idle",
     runFeedback: null,
+    savedAssetId: "",
     savedSource: starter,
     savedFileName: "analysis.py",
     savedFolderId: "",
@@ -270,6 +271,9 @@ export default {
     },
     scriptOutline() { return pythonOutline(this.form.sourceCode); },
     activePythonAsset() { return this.assets.find(asset => asset.id === this.form.assetId); },
+    preferredAssetId() {
+      return this.readyAssets.find(asset => asset.id === this.defaultAssetId)?.id || this.readyAssets[0]?.id || "";
+    },
     pythonVersionLabel() { return this.activePythonAsset?.pythonVersion || '版本未报告'; },
     aiIsTextAnswer() { return ['explain','ask'].includes(this.aiSuggestion?.action); },
     aiOperationLabel() { return studioAiLabels[this.aiSuggestion?.action || (this.aiBusy ? this.aiRequestAction : this.aiAction)] || '代码生成'; },
@@ -320,11 +324,12 @@ export default {
       };
     },
     canPublish() {
-      return this.form.id && this.form.status === "TESTED";
+      return this.form.id && this.form.status === "TESTED" && !this.dirty && this.activePythonAsset?.status === "READY";
     },
     dirty() {
       if (!this.activeEditorTabKey) return false;
       return (
+        (this.form.id && this.form.assetId !== this.savedAssetId) ||
         this.form.sourceCode !== this.savedSource ||
         String(this.form.fileName || "").trim() !== this.savedFileName ||
         String(this.form.folderId || "") !== this.savedFolderId
@@ -608,8 +613,8 @@ export default {
       if (!this.draftRestored) return;
       this.captureActiveEditorTab();
       saveWorkspaceDraft("chatchat.pythonDraft.v1", this.workspaceContext, {
-        tabs: this.editorTabs.map(({ key, form, parametersText, inputSchemaText }) =>
-          ({ key, form, parametersText, inputSchemaText })), activeKey: this.activeEditorTabKey, tab: this.tab,
+        tabs: this.editorTabs.map(({ key, form, savedAssetId, parametersText, inputSchemaText }) =>
+          ({ key, form, savedAssetId, parametersText, inputSchemaText })), activeKey: this.activeEditorTabKey, tab: this.tab,
         selectedDataFileId: this.selectedDataFileId
       });
     },
@@ -682,7 +687,7 @@ export default {
             "";
         if (!this.assetForm.environmentId && this.environmentCatalog[0])
           this.assetForm.environmentId = this.environmentCatalog[0].id;
-        if (!this.form.assetId && this.readyAssets[0]) this.form.assetId = this.defaultAssetId || this.readyAssets[0].id;
+        if (!this.form.assetId && this.readyAssets[0]) this.form.assetId = this.preferredAssetId;
         if (!this.draftRestored) {
           const restored = this.restoreWorkspaceDraft();
           if (!restored && this.tab === "develop" && !this.editorTabs.length) {
@@ -990,7 +995,7 @@ export default {
         this.draftSequence === 1 ? "analysis.py" : `analysis-${this.draftSequence}.py`;
       const form = {
         id: "",
-        assetId: this.readyAssets[0]?.id || "",
+        assetId: this.preferredAssetId,
         folderId: "",
         fileName: preferredName,
         title: "",
@@ -1030,6 +1035,7 @@ export default {
           currentVersion: script.currentVersion,
           status: script.status
         },
+        savedAssetId: script.assetId,
         savedSource: script.sourceCode || "",
         savedFileName: script.fileName || "",
         savedFolderId: script.folderId || "",
@@ -1053,6 +1059,7 @@ export default {
       this.form = { ...editorTab.form };
       this.activateStudioModel(editorTab);
       this.aiMessages = editorTab.aiMessages || [];this.aiHistoryId=editorTab.aiHistoryId || '';
+      this.savedAssetId = editorTab.savedAssetId || editorTab.form.assetId;
       this.savedSource = editorTab.savedSource || "";
       this.savedFileName = editorTab.savedFileName || editorTab.form.fileName || "";
       this.savedFolderId = editorTab.savedFolderId || "";
@@ -1074,6 +1081,7 @@ export default {
       activeTab.viewState = this.editor?.saveViewState();
       activeTab.aiMessages = this.aiMessages;activeTab.aiHistoryId=this.aiHistoryId;
       activeTab.form = { ...this.form };
+      activeTab.savedAssetId = this.savedAssetId;
       activeTab.savedSource = this.savedSource;
       activeTab.savedFileName = this.savedFileName;
       activeTab.savedFolderId = this.savedFolderId;
@@ -1115,7 +1123,7 @@ export default {
       this.editor?.setModel(null);
       clearTimeout(this._ruffTimer);
       this._ruffSerial = (this._ruffSerial || 0) + 1;
-      this.form = { id: "", assetId: this.defaultAssetId || this.readyAssets[0]?.id || "", folderId: "", fileName: "", title: "", sourceCode: "", status: "DRAFT" };
+      this.form = { id: "", assetId: this.preferredAssetId, folderId: "", fileName: "", title: "", sourceCode: "", status: "DRAFT" };
       this.savedSource = this.savedFileName = this.savedFolderId = "";
       this.consoleText = "";
       this.parametersText = "{}";
@@ -1131,6 +1139,7 @@ export default {
     },
     editorTabDirty(editorTab) {
       return (
+        (editorTab.form.id && editorTab.savedAssetId && editorTab.form.assetId !== editorTab.savedAssetId) ||
         editorTab.form.sourceCode !== editorTab.savedSource ||
         String(editorTab.form.fileName || "").trim() !==
           (editorTab.savedFileName || editorTab.form.fileName || "") ||
@@ -1151,10 +1160,11 @@ export default {
         const saved = await savePythonScript(submitted);
         if (tabKey !== this.activeEditorTabKey) {
           const tab = this.editorTabs.find(item => item.key === tabKey);
-          if (tab) { tab.form.id = saved.id; tab.form.currentVersion = saved.currentVersion; tab.savedSource = saved.sourceCode; }
+          if (tab) { tab.savedAssetId = saved.assetId; tab.form.id = saved.id; tab.form.currentVersion = saved.currentVersion; tab.savedSource = saved.sourceCode; }
         } else {
           const changedWhileSaving = this.form.sourceCode !== submitted.sourceCode;
           this.form = { ...this.form, ...saved, sourceCode: changedWhileSaving ? this.form.sourceCode : saved.sourceCode };
+          this.savedAssetId = saved.assetId;
           this.savedSource = saved.sourceCode || submitted.sourceCode;
         }
         this.savedFileName = saved.fileName || this.form.fileName;
@@ -1290,6 +1300,10 @@ export default {
       });
     },
     async run() {
+      if (this.activePythonAsset?.status !== "READY") {
+        this.showTransientError("原环境不可用，请从顶部选择可用的 Python 环境");
+        return;
+      }
       let parameters;
       try {
         parameters = parsePythonExecutionParameters(this.parametersText);
@@ -1315,21 +1329,23 @@ export default {
       try {
         if (this.dirty) {
           this.consoleText += "\n检测到未保存修改，正在保存当前版本…";
-          const saved = await savePythonScript(this.form);
+          const saved = await savePythonScript({ ...this.form, expectedVersion: this.form.currentVersion });
+          if (saved.assetId !== this.form.assetId) throw new Error("运行环境未保存，请刷新后重试");
+          this.savedAssetId = saved.assetId;
           this.form = { ...this.form, ...saved };
           this.savedSource = saved.sourceCode || this.form.sourceCode;
           this.savedFileName = saved.fileName || this.form.fileName;
           this.savedFolderId = saved.folderId || "";
           this.captureActiveEditorTab();
         }
-        this.consoleText += `\n启动 ${this.form.fileName}…\n`;
+        this.consoleText += `\n使用 ${this.activePythonAsset.name} 启动 ${this.form.fileName}…\n`;
         let inputSchema;
         try {
           inputSchema = parsePythonExecutionParameters(this.inputSchemaText);
         } catch (error) {
           throw new Error(`输入 Schema 无效：${error?.message || "必须是 JSON 对象"}`);
         }
-        const result = await executePythonScript(this.form.id, parameters, inputSchema);
+        const result = await executePythonScript(this.form.id, parameters, inputSchema, this.form.assetId, this.form.currentVersion);
         const succeeded = result.status === "SUCCEEDED";
         this.runState = succeeded ? "succeeded" : "failed";
         this.runFeedback = result;

@@ -150,9 +150,11 @@ public class PythonDataScienceService {
         if (script.getId() == null) {
             script.setTenantId(tenant);
             script.setOwnerId(owner);
-            script.setAssetId(asset.getId());
             script.setCurrentVersion(0);
         }
+        // The draft follows the selected, owner-checked environment. Published snapshots
+        // retain their own binding until the script is tested and published again.
+        script.setAssetId(asset.getId());
         script.setFolderId(folderId.isBlank() ? null : folderId);
         script.setFileName(file);
         script.setTitle(or(request.title(), file));
@@ -173,7 +175,16 @@ public class PythonDataScienceService {
 
     @Transactional
     public PythonExecutionEntity testScript(String tenant, String owner, String scriptId, Map<String, Object> parameters, String inputSchema) {
+        return testScript(tenant, owner, scriptId, parameters, inputSchema, null, null);
+    }
+
+    @Transactional
+    public PythonExecutionEntity testScript(String tenant, String owner, String scriptId, Map<String,Object> parameters,
+            String inputSchema, String expectedAssetId, Integer expectedVersion) {
         PythonScriptEntity script = lockedScript(scriptId, tenant, owner);
+        if ((expectedAssetId != null && !expectedAssetId.equals(script.getAssetId()))
+                || (expectedVersion != null && expectedVersion != script.getCurrentVersion()))
+            throw new IllegalStateException("脚本版本或运行环境已变更，请重新打开脚本确认后运行");
         PythonAssetEntity asset = ownedReadyAsset(script.getAssetId(), tenant, owner);
         validateJsonObject(inputSchema, "输入 Schema");
         var fingerprint=testFingerprint(script,asset,inputSchema);
@@ -227,6 +238,7 @@ public class PythonDataScienceService {
             t.setScriptId(script.getId());
             t.setToolName(toolName(request.templateName()));
         }
+        t.setAssetId(asset.getId());
         t.setScriptVersion(script.getCurrentVersion());
         t.setTemplateName(request.templateName().trim());
         t.setVersion(or(request.version(), "1.0.0"));
@@ -545,7 +557,7 @@ public class PythonDataScienceService {
         PythonAssetEntity asset = assetRepository.findByIdAndTenantIdAndOwnerId(id, tenant, owner).orElseThrow(() -> new IllegalArgumentException("Python Asset 不存在或不属于当前用户"));
         applyMcpEnvironmentStatus(asset);
         if (!"READY".equals(asset.getStatus()))
-            throw new IllegalArgumentException("只有 READY 状态的 Python Asset 才能开发和发布");
+            throw new IllegalArgumentException("脚本绑定的环境“" + asset.getName() + "”不可用，请选择可用环境并保存后重试");
         return asset;
     }
 

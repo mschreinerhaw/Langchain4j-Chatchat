@@ -39,6 +39,14 @@ describe("Workspace identity and state isolation", () => {
     expect(restored[0].savedSource).toBe("saved"); expect(restored[0].runState).toBe("idle");
     expect(ownedPythonDraftTabs(tabs, [], [])).toEqual([]);
   });
+  it("keeps a pending Python environment change only for an owned script and visible target", () => {
+    const draft = [{key:"py",form:{id:"script",assetId:"next",currentVersion:2,sourceCode:"x"},savedAssetId:"old"}];
+    const scripts = [{id:"script",assetId:"old",currentVersion:3}];
+    const assets = [{id:"old"},{id:"next"}];
+    expect(ownedPythonDraftTabs(draft,scripts,assets)[0]).toMatchObject({savedAssetId:"old",form:{assetId:"next",currentVersion:2}});
+    expect(ownedPythonDraftTabs(draft,scripts,[assets[0]])).toEqual([]);
+    expect(ownedPythonDraftTabs(draft,[{id:"script",assetId:"other"}],assets)).toEqual([]);
+  });
   it("background events keep writing into their captured workspace after a switch", () => {
     setWorkspaceContext({ ...identity, workspaceId: "data-science" });
     upsertChatRuntimeState({ conversationId: "conversation", taskId: "task", status: "running", workspaceContext: identity });

@@ -85,8 +85,10 @@
             v-model="form.assetId"
             class="studio-workspace-select"
             aria-label="Python 运行环境"
+            :title="activePythonAsset?.status !== 'READY' ? '原运行环境不可用，请选择其他环境' : '保存或运行时将绑定所选环境'"
             :disabled="busy"
-            ><option v-for="asset in readyAssets" :value="asset.id" :key="asset.id">{{
+            ><option v-if="activePythonAsset?.status !== 'READY'" disabled :value="form.assetId">原环境不可用 · 请选择</option>
+            <option v-for="asset in readyAssets" :value="asset.id" :key="asset.id">{{
               asset.name
             }}</option></select
           >
@@ -103,7 +105,7 @@
             ><button
               title="运行脚本 · Ctrl/Cmd + Enter"
               @click="run"
-              :disabled="busy || !form.id"
+              :disabled="busy || !form.id || activePythonAsset?.status !== 'READY'"
               class="run"
               ><LoaderCircle v-if="runState === 'running'" :size="15" class="studio-spinner" /><Play
                 v-else
@@ -222,7 +224,7 @@
                     ><span class="py-file"><FileCode2 :size="15" /></span
                     ><span
                       ><strong>{{ script.fileName }}</strong
-                      ><small>{{ script.title || "未命名脚本" }}</small></span
+                      ><small :title="assetName(script.assetId)">{{ assetName(script.assetId) }} · {{ script.assetId.slice(0,8) }}</small></span
                     ><i :class="statusClass(script.status)"></i></button
                   ><span class="script-actions"
                     ><button title="重命名脚本" @click="renameScript(script)">✎</button

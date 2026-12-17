@@ -142,7 +142,9 @@ public class PythonDataScienceController {
                 map.forEach((key, value) -> parameters.put(String.valueOf(key), value));
             } else parameters = requestBody;
             String inputSchema = nested instanceof Map<?, ?> ? String.valueOf(requestBody.getOrDefault("inputSchema", "{}")) : "{}";
-            return service.testScript(s.tenant(), s.user(), id, parameters, inputSchema);
+            String expectedAsset = nested instanceof Map && requestBody.get("assetId") instanceof String value ? value : null;
+            Integer version = nested instanceof Map && requestBody.get("expectedVersion") instanceof Integer value ? value : null;
+            return service.testScript(s.tenant(), s.user(), id, parameters, inputSchema, expectedAsset, version);
         });
     }
 

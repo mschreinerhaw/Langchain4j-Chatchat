@@ -28,12 +28,14 @@ export function ownedPythonDraftTabs(tabs, scripts, assets) {
     if (!tab?.key || keys.has(tab.key) || !tab.form || typeof tab.form.sourceCode !== "string"
         || tab.form.sourceCode.length > 200000 || !permittedAssets.has(tab.form.assetId)) return false;
     if (tab.form.id && (!permittedScripts.has(tab.form.id)
-        || permittedScripts.get(tab.form.id).assetId !== tab.form.assetId)) return false;
+        || permittedScripts.get(tab.form.id).assetId !== (tab.savedAssetId || tab.form.assetId))) return false;
     keys.add(tab.key); return true;
   }).map((tab) => ({
     key: tab.key, form: { id: tab.form.id || "", assetId: tab.form.assetId, folderId: tab.form.folderId || "",
       fileName: String(tab.form.fileName || "").slice(0, 255), title: String(tab.form.title || "").slice(0, 255),
+      currentVersion: tab.form.currentVersion ?? permittedScripts.get(tab.form.id)?.currentVersion,
       sourceCode: tab.form.sourceCode, status: permittedScripts.get(tab.form.id)?.status || "draft" },
+    savedAssetId: permittedScripts.get(tab.form.id)?.assetId,
     savedSource: permittedScripts.get(tab.form.id)?.sourceCode || "",
     savedFileName: permittedScripts.get(tab.form.id)?.fileName || "", savedFolderId: permittedScripts.get(tab.form.id)?.folderId || "",
     consoleText: "", parametersText: String(tab.parametersText || "{}").slice(0, 10000),

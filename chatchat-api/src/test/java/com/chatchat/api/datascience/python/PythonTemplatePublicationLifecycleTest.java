@@ -198,6 +198,16 @@ class PythonTemplatePublicationLifecycleTest {
         verify(assetRepository).delete(asset);
     }
 
+    @Test void staleRunCannotExecuteAnotherEnvironmentOrScriptVersion() {
+        var existing = script("print(1)",3);
+        when(scriptRepository.findLockedByIdAndTenantIdAndOwnerId("script-1","tenant-1","alice")).thenReturn(Optional.of(existing));
+        assertThatThrownBy(() -> service.testScript("tenant-1","alice","script-1",java.util.Map.of(),"{}","other",3))
+            .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.testScript("tenant-1","alice","script-1",java.util.Map.of(),"{}",existing.getAssetId(),2))
+            .isInstanceOf(IllegalStateException.class);
+        org.mockito.Mockito.verifyNoInteractions(mcp);
+    }
+
     private PythonAssetEntity asset() {
         PythonAssetEntity asset = new PythonAssetEntity();
         asset.setId("asset-1");

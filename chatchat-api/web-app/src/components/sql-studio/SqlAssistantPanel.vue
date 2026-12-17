@@ -110,6 +110,7 @@
           </details>
         </section>
         <button v-if="canRetry(turn)" type="button" class="sql-retry-question" :disabled="busy || taskRunning || !!pendingPhase" @click="retry(turn)"><RefreshCw :size="13" />重试请求</button>
+        <small v-if="turn.role==='assistant' && isCurrentTurn(turn) && result?.metadataExploration?.engine">{{ result.metadataExploration.engine==='OPENCODE' ? 'OpenCode' : result.metadataExploration.engine }}</small>
         <SqlMetadataEvidence v-if="turn.role==='assistant'" :project-id="projectId" :locked="busy || taskRunning || !!pendingPhase" :evidence="isCurrentTurn(turn)?result?.metadataExploration:turn.metadataExploration" @reference="$emit('reference-metadata',$event)" />
         <small v-if="isCurrentTurn(turn) && result?.metadataExploration?.stats" class="sql-metadata-stats">本次尝试：模型 {{ result.metadataExploration.stats.modelCalls }} 次 · 工具选择 {{ result.metadataExploration.stats.toolCalls }} 次 · 复用 {{ result.metadataExploration.stats.reusedEvidenceCount }} 份证据 · 耗时 {{ (result.metadataExploration.stats.totalMs/1000).toFixed(1) }} 秒</small>
         <button v-if="isCurrentTurn(turn) && result?.metadataExploration?.candidates?.length && terminal" type="button" @click="followupSql">据此生成 SQL</button>

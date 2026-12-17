@@ -10,8 +10,15 @@ import org.springframework.context.annotation.Primary;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "chatchat.coding", name = "enabled", havingValue = "true")
 @ConditionalOnProperty(prefix = "chatchat.runtime.coding.unified", name = "enabled", havingValue = "true")
-@ConditionalOnProperty(prefix = "chatchat.coding.cline", name = "enabled", havingValue = "false", matchIfMissing = true)
 public class NativeS3RoutingConfiguration {
+    @Bean
+    @ConditionalOnProperty(prefix="chatchat.coding.analysis",name="enabled",havingValue="true")
+    org.springframework.beans.factory.SmartInitializingSingleton nativeCodingBusinessBinding(
+            com.chatchat.agents.orchestration.AgentOrchestrator orchestrator,
+            org.springframework.beans.factory.ObjectProvider<com.chatchat.api.runtime.coding.analysis.CodingAnalysisService> coding) {
+        return () -> orchestrator.setAnalysisCodingPort(coding.getObject());
+    }
+
     @Bean
     @Primary
     CodingAgentSPI nativeS3CodingAgent(DurableCodingTaskService tasks, NativeS3CodingAdapter nativeS3) {

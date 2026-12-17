@@ -136,7 +136,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 rs.getInt("request_timeout_seconds"),internetPolicy!=null&&"chat".equals(rs.getString("model_type"))&&internetPolicy.read(rs.getString("name")).enabled(),
                 internetPolicy==null||!"chat".equals(rs.getString("model_type"))?null:internetPolicy.read(rs.getString("name")).providerId(),
                 internetPolicy==null||!"chat".equals(rs.getString("model_type"))?List.of():internetPolicy.read(rs.getString("name")).providerIds(),decodeReasoning(rs.getString("coding_reasoning")),(Integer)rs.getObject("context_window_tokens"),
-                CodingEngineType.fromSnapshot(rs.getString("coding_engine"))));
+                "chat".equals(rs.getString("model_type")) ? CodingEngineType.OPENCODE : null));
     }
 
     private record SavedModelSettings(String cipher, Integer contextWindow, Integer maxOutput, String engine) { }
@@ -178,9 +178,9 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
         Integer maxOutput = draft.maxTokens();
         CodingEngineType engine = draft.codingEngine();
         if ("chat".equals(type)) {
-            if (engine == null) {
-                engine = previous == null ? CodingEngineType.OPENCODE : CodingEngineType.fromSnapshot(previous.engine());
-            }
+            if (engine == CodingEngineType.CLINE)
+                throw new IllegalArgumentException("Cline is retired. Use OpenCode.");
+            engine = CodingEngineType.OPENCODE;
             if (previous != null) {
                 if (contextWindow == null) contextWindow = previous.contextWindow();
                 if (maxOutput == null) maxOutput = previous.maxOutput();
@@ -361,7 +361,11 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 if (rs.getObject("max_tokens") != null) config.setMaxTokens(rs.getInt("max_tokens"));
                 if (rs.getObject("max_retries") != null) config.setMaxRetries(rs.getInt("max_retries"));
                 config.setApiKey(decrypt(rs.getString("api_key_cipher")));
-                config.setCodingEngine(CodingEngineType.fromSnapshot(rs.getString("coding_engine")));
+                config.setCodingEngine(CodingEngineType.OPENCODE);
+                if (Integer.valueOf(-1).equals(rs.getObject("max_tokens"))) {
+                    Integer window = (Integer)rs.getObject("context_window_tokens");
+                    config.setMaxTokens(Math.min(DEFAULT_MAX_OUTPUT_TOKENS,(window == null ? DEFAULT_CONTEXT_WINDOW_TOKENS : window)/2));
+                }
                 config.setContextWindowTokens((Integer)rs.getObject("context_window_tokens"));
                 ModelsConfig.ResolvedModelConnection fileMatch =
                     fileConfig.resolveChatModelConnection(rs.getString("name"));
@@ -430,7 +434,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
             addColumnIfMissing(table, "request_timeout_seconds", "INTEGER DEFAULT 300");
             addColumnIfMissing(table, "coding_reasoning", "TEXT");
             addColumnIfMissing(table, "context_window_tokens", "INTEGER");
-            addColumnIfMissing(table, "coding_engine", "VARCHAR(16) DEFAULT 'CLINE' NOT NULL");
+            addColumnIfMissing(table, "coding_engine", "VARCHAR(16) DEFAULT 'OPENCODE' NOT NULL");
             jdbc.update("UPDATE " + table + " SET request_timeout_seconds=300 WHERE request_timeout_seconds IS NULL");
         }
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM platform_model_config", Integer.class);

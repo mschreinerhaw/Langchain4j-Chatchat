@@ -167,9 +167,17 @@ class SqlMetadataDiscoveryWorkflowTest {
             .withForeignKeys(Map.of(key,List.of(new MetadataForeignKey("internal_constraint","id","db","public","parent","id",1),
                 new MetadataForeignKey("internal_constraint","part","db","public","parent","part",2))));
         when(indexes.indexFor(asset)).thenReturn(snapshot);
+        var refs = run(args("GET_REFERENCES","assetId","a","tableName","parent","pageSize",1));
+        assertThat(refs.get("totalMatched")).isEqualTo(1);
+        assertThat(refs.toString()).contains("tableName=orders","keySequence=1","keySequence=2").doesNotContain("internal_constraint");
+        var columns = run(args("LIST_COLUMNS","assetId","a","tableName","parent","pageSize",1));
+        assertThat(columns.get("totalMatched")).isEqualTo(2);
+        var next = run(args("LIST_COLUMNS","assetId","a","tableName","parent","pageSize",1,"page",2,"expectedSnapshotId",columns.get("snapshotId")));
+        assertThat(next.get("items").toString()).contains("part");
         var before = run(args("DESCRIBE","assetId","a","tableName","orders"));
         assertThat(before.toString()).contains("COLLECTED_VISIBLE","JDBC_IMPORTED_KEYS","referencedTable=parent").doesNotContain("internal_constraint");
         asset.setSensitiveFieldsJson("[\"db.parent.part\"]");
+        assertThat(run(args("GET_REFERENCES","assetId","a","tableName","parent")).get("totalMatched")).isEqualTo(0);
         var after = run(args("DESCRIBE","assetId","a","tableName","orders"));
         assertThat(after.toString()).contains("foreignKeys=[]").doesNotContain("JDBC_IMPORTED_KEYS","referencedTable=parent");
         assertThat(after.get("snapshotId")).isNotEqualTo(before.get("snapshotId"));

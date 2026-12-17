@@ -13,7 +13,7 @@ export async function resumePythonCoding(task,request,context) {
 export async function runPythonCoding(request,context) {
   if(['explain','ask'].includes(request.action))return requestPythonCodeAssist(request);
   const capabilities=await apiRequest(`${base}/capabilities`);
-  if(!capabilities.enabled)throw new Error('Cline 代码生成服务未启用，请联系管理员；本轮尚未生成代码。');
+  if(!capabilities.enabled)throw new Error('OpenCode 代码生成服务未启用，请联系管理员；本轮尚未生成代码。');
   const started=await apiRequest(base,{method:'POST',body:JSON.stringify({request,requestId:context.requestId,
     entryPath:context.entryPath,files:context.files})});
   context.onTask?.(started.taskId);

@@ -86,7 +86,6 @@ class PlatformModelCatalogServiceTest {
         String draft = """
             {"name":"%s","type":"chat","providerModel":"shared-model","baseUrl":"https://example.com/v1"%s}
             """;
-        var cline = com.chatchat.common.runtime.coding.CodingEngineType.CLINE;
         var opencode = com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE;
         var initial = service.save(json.readValue(draft.formatted("default-engine", ",\"maxTokens\":-1"), draftType));
         assertThat(initial.codingEngine()).isEqualTo(opencode);
@@ -94,20 +93,12 @@ class PlatformModelCatalogServiceTest {
         assertThat(initial.maxTokens()).isEqualTo(4096);
         service.publish("chat", "default-engine");
         assertThat(service.resolveChatModel("default-engine").config().getCodingEngine()).isEqualTo(opencode);
-        var explicit = service.save(json.readValue(draft.formatted("candidate", ",\"codingEngine\":\"CLINE\",\"maxTokens\":-1"), draftType));
-        assertThat(explicit.codingEngine()).isEqualTo(cline);
-        assertThat(explicit.maxTokens()).isEqualTo(-1);
-        var omittedOnEdit = service.save(json.readValue(draft.formatted("candidate", ""), draftType));
-        assertThat(omittedOnEdit.codingEngine()).isEqualTo(cline);
-        assertThat(omittedOnEdit.maxTokens()).isEqualTo(-1);
-        service.publish("chat", "candidate");
-        service.save(json.readValue(draft.formatted("candidate", ",\"codingEngine\":\"OPENCODE\""), draftType));
-        var oldConfig = service.resolveChatModel("candidate").config();
-        assertThat(oldConfig.getCodingEngine()).isEqualTo(cline);
-        service.publish("chat", "candidate");
-        assertThat(oldConfig.getCodingEngine()).isEqualTo(cline);
-        assertThat(service.resolveChatModel("candidate").config().getCodingEngine()).isEqualTo(opencode);
-        assertThat(service.resolveChatModel("default-engine").config().getCodingEngine()).isEqualTo(opencode);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.save(json.readValue(
+            draft.formatted("candidate", ",\"codingEngine\":\"CLINE\""), draftType)))
+            .isInstanceOf(IllegalArgumentException.class);
+        var candidate = service.save(json.readValue(draft.formatted("candidate",""),draftType));
+        assertThat(candidate.codingEngine()).isEqualTo(opencode);
+        service.publish("chat","candidate");
         var edited = service.save(json.readValue(draft.formatted("candidate",
             ",\"codingEngine\":\"OPENCODE\",\"contextWindowTokens\":65536,\"maxTokens\":8192"), draftType));
         assertThat(edited.contextWindowTokens()).isEqualTo(65536);

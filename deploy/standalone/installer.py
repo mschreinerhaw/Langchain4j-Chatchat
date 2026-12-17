@@ -213,8 +213,11 @@ class Installation:
         # canonical property; a collapsed SERVERMODE env name is not sufficient.
         news['SPRING_APPLICATION_JSON']=json.dumps({'chatchat.runtime.news.temporal.enabled':True,'chatchat.runtime.news.temporal.server-mode':'external','chatchat.runtime.news.temporal.target':'temporal:7233','chatchat.runtime.news.temporal.namespace':'runtime-native'})
         mcp=java('mcp',8090);mcp.update({'CHATCHAT_MCP_LUCENE_OPENSEARCH_URL':'https://opensearch:9200','CHATCHAT_MCP_LUCENE_OPENSEARCH_USERNAME':'admin','CHATCHAT_MCP_LUCENE_OPENSEARCH_PASSWORD':sec['searchPassword'],'CHATCHAT_MCP_LUCENE_OPENSEARCH_INSECURESSL':'false','CHATCHAT_MCP_AUTHORIZATION_API_BASE_URL':'http://api:8080','CHATCHAT_MCP_GRPC_PORT':'9091','CHATCHAT_MCP_NEWS_RUNTIME_BASE_URL':'http://news:8091','CHATCHAT_TOOLS_DATABASEQUERY_DRIVERLIBPATH':'/srv/app/lib/drivers'})
-        api=java('api',8080);api.update(search);api.update({'CHATCHAT_MCP_CENTER_BASE_URL':'http://mcp:8090','CHATCHAT_MCP_GRPC_HOST':'mcp','CHATCHAT_MCP_GRPC_PORT':'9091','CHATCHAT_CODING_ENABLED':'true','CHATCHAT_CODING_CLINE_ENABLED':'true','CHATCHAT_CODING_CLINE_NODE_URL':'http://127.0.0.1:8791','CHATCHAT_CODING_CLINE_SHARED_SECRET_FILE':'/opt/runtime-config/coding-secret','CHATCHAT_RUNTIME_CODING_UNIFIED_ENABLED':'true','CHATCHAT_RUNTIME_CODING_UNIFIED_CONFIG_FILE':'/opt/runtime-config/native-connection.json','CHATCHAT_RUNTIME_CONTROL_PLANE_JAVA_SKILLS_ENABLED':'false','CHATCHAT_CHAT_DETAIL_STORE_PATH':'/srv/app/data/chat-rocksdb','CHATCHAT_UI_ARTIFACT_STORAGE_PATH':'/srv/app/data/ui-artifacts','CHATCHAT_ASSETS_ENABLED':'true','CHATCHAT_ASSETS_ENDPOINT':'http://silo:9000','CHATCHAT_ASSETS_ACCESSKEYFILE':'/opt/runtime-config/silo-user','CHATCHAT_ASSETS_SECRETKEYFILE':'/opt/runtime-config/silo-password','CHATCHAT_ASSETS_BUCKET':'runtime-assets','CHATCHAT_TOOLS_DATABASEQUERY_DRIVERLIBPATH':'/srv/app/lib/drivers'})
-        api.update(CHATCHAT_REPORT_EXPORT_RENDERER_URL='http://frontend-resource-hub:8080/api/v1/report-pdf',
+        api=java('api',8080);api.update(search);api.update({'CHATCHAT_MCP_CENTER_BASE_URL':'http://mcp:8090','CHATCHAT_MCP_GRPC_HOST':'mcp','CHATCHAT_MCP_GRPC_PORT':'9091','CHATCHAT_CODING_ENABLED':'true','CHATCHAT_CODING_CLINE_ENABLED':'false','CHATCHAT_CODING_CLINE_NODE_URL':'http://127.0.0.1:8791','CHATCHAT_CODING_CLINE_SHARED_SECRET_FILE':'/opt/runtime-config/coding-secret','CHATCHAT_RUNTIME_CODING_UNIFIED_ENABLED':'true','CHATCHAT_RUNTIME_CODING_UNIFIED_CONFIG_FILE':'/opt/runtime-config/native-connection.json','CHATCHAT_RUNTIME_CONTROL_PLANE_JAVA_SKILLS_ENABLED':'false','CHATCHAT_CHAT_DETAIL_STORE_PATH':'/srv/app/data/chat-rocksdb','CHATCHAT_UI_ARTIFACT_STORAGE_PATH':'/srv/app/data/ui-artifacts','CHATCHAT_ASSETS_ENABLED':'true','CHATCHAT_ASSETS_ENDPOINT':'http://silo:9000','CHATCHAT_ASSETS_ACCESSKEYFILE':'/opt/runtime-config/silo-user','CHATCHAT_ASSETS_SECRETKEYFILE':'/opt/runtime-config/silo-password','CHATCHAT_ASSETS_BUCKET':'runtime-assets','CHATCHAT_TOOLS_DATABASEQUERY_DRIVERLIBPATH':'/srv/app/lib/drivers'})
+        api.update(CHATCHAT_CODING_WORKSPACE_ENABLED='true',
+                   CHATCHAT_CODING_WORKSPACE_SQLGLOT_PYTHON='/usr/bin/python3',
+                   CHATCHAT_RUNTIME_CODING_UNIFIED_OPEN_CODE_ENABLED='true',
+                   CHATCHAT_REPORT_EXPORT_RENDERER_URL='http://frontend-resource-hub:8080/api/v1/report-pdf',
                    CHATCHAT_REPORT_EXPORT_RENDERER_TOKEN=sec['frontendToken'])
         if self.portable_daemon():
             api.update(CHATCHAT_CODING_ANALYSIS_ENABLED='true', CHATCHAT_CODING_CLINE_BACKEND='native')
@@ -259,8 +262,6 @@ class Installation:
                 worker['healthcheck']=health(f'bash /opt/runtime-health.sh {18080+i} "" /api/v1/enterprise/auth/me')
             properties=json.loads(api['SPRING_APPLICATION_JSON']);properties.update({'chatchat.runtime.coding.temporal.worker-enabled':True,'chatchat.runtime.coding.temporal.node-id':f'cline-worker-{i}','chatchat.runtime.coding.temporal.max-concurrent-tasks':1});worker['environment']['SPRING_APPLICATION_JSON']=json.dumps(properties)
             s['worker'+str(i)]=worker
-        api.update(CHATCHAT_CODING_WORKSPACE_ENABLED='true',
-                   CHATCHAT_CODING_WORKSPACE_SQLGLOT_PYTHON='/usr/bin/python3')
         studio=svc('studio','studio',user='0:0',entrypoint=['node',node_script+'business-server.mjs'],environment={'CLINE_BUSINESS_CONFIG':self.hp('n/studio.json')},network_mode='service:api',volumes=[self.bind('n',self.hp('n'))],mem_limit='512m');studio.pop('networks')
         if self.portable_daemon():
             studio['healthcheck']=node_health("let c=require(process.env.CLINE_BUSINESS_CONFIG);fetch('http://127.0.0.1:'+c.port+'/healthz',{headers:{Authorization:'Bearer '+c.secret}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))")
@@ -327,16 +328,19 @@ class Installation:
         if daemon['DockerRootDir']!=self.hp('d/strict/data'):raise RuntimeError('Unexpected private executor daemon root')
         if not all(daemon.get(k) for k in ['MemoryLimit','CpuCfsQuota','PidsLimit']):raise RuntimeError('Docker worker resource enforcement is unavailable')
         # Import the worker from the already loaded product image, without any registry access.
-        task_role=self.execution_image('task')
-        worker=self.image_id(task_role)
-        if subprocess.run(['docker','--host','unix://'+local_socket,'image','inspect',worker],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
-            save=subprocess.Popen(['docker','image','save',self.image_ref(task_role)],stdout=subprocess.PIPE)
-            load=subprocess.run(['docker','--host','unix://'+local_socket,'image','load'],stdin=save.stdout,check=False)
-            save.stdout.close()
-            if save.wait() or load.returncode:raise RuntimeError('Offline worker image import failed')
-            if subprocess.run(['docker','--host','unix://'+local_socket,'image','inspect',worker],
-                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
-                raise RuntimeError('Dedicated daemon does not contain the pinned Native Worker image after import')
+        def import_worker(task_role):
+            worker=self.image_id(task_role)
+            if subprocess.run(['docker','--host','unix://'+local_socket,'image','inspect',worker],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
+                save=subprocess.Popen(['docker','image','save',self.image_ref(task_role)],stdout=subprocess.PIPE)
+                load=subprocess.run(['docker','--host','unix://'+local_socket,'image','load'],stdin=save.stdout,check=False)
+                save.stdout.close()
+                if save.wait() or load.returncode:raise RuntimeError('Offline worker image import failed')
+                if subprocess.run(['docker','--host','unix://'+local_socket,'image','inspect',worker],
+                                  stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
+                    raise RuntimeError('Dedicated daemon does not contain the pinned Native Worker image after import')
+            return worker
+        worker=import_worker(self.execution_image('task'))
+        opencode=import_worker('opencode')
         # Check the actual pinned task image under the account Cline uses for commands.
         try:
             run(['docker','--host','unix://'+local_socket,'run','--rm','--pull=never','--network=none',
@@ -364,12 +368,15 @@ class Installation:
                 'maxWorkers':1,'maxPerTenant':1,'resources':{'memoryBytes':1536*1024**2,'nanoCpus':1000000000,'pidsLimit':256,'cpuSet':''},'tenants':authority,'modelNames':{},'dynamicModels':True,'modelOptions':{'thinking':True,'reasoningEffort':'low'},'operationContext':True,'mcpServerName':'runtime'}
             gateway={'host':'127.0.0.1','port':18451+i*10,'workerImage':worker,'workerRuntime':'cline-python311','signingKey':self.secret['signing'+str(i)],'issuerKeys':{tenant:self.secret['issuerKey'] for tenant in tenants},'stateRoot':self.hp(f'n/{i}/state'),'workerRoot':self.hp(f'n/{i}/w'),'maxWorkers':1,'maxPerTenant':1,'tenants':authority,'models':{},'executor':{'socketPath':executor['socketPath'],'token':executor['apiToken']},'mcpServerName':'runtime',
                 's3':{'allowedOrigins':['http://silo:9000'],'maxInputBytes':1024**3,'maxOutputBytes':64*1024**2,'autoApproveAuthorizedTools':True,'scopeLayout':'tenant-task-v1','bucket':'runtime-assets'},'frontendHub':{'url':'http://frontend-resource-hub:8080','token':self.secret['frontendToken']}}
+            executor['openCodeWorkerImage']=opencode
+            gateway['enableOpenCode']=True
             write_json(local/'executor.json',executor);write_json(local/'gateway.json',gateway)
         for key in ['studioSigning','studioOwnership','studioExecutor']:
             if key not in self.secret:self.secret[key]=secrets.token_hex(24)
         write_json(self.state_path,self.state)
         users=json.loads(output(['docker','exec',self.name('postgresql'),'psql','-U','postgres','-d','live_runtime_api','-Atc',"select coalesce(json_agg(t),'[]') from (select id,username,tenant_id from sys_user) t"]))
         studio_executor=copy.deepcopy(read_json(ROOT/'n/1/executor.json'))
+        studio_executor.pop('openCodeWorkerImage',None)
         for directory in ['s/w','s/template','s/control']:(ROOT/'n'/directory).mkdir(parents=True,exist_ok=True)
         studio_executor.update(instanceId=self.project+'-studio',ownershipKey=self.secret['studioOwnership'],apiToken=self.secret['studioExecutor'],signingKey=self.secret['studioSigning'],
             workersRoot=self.hp('n/s/w'),hostWorkersRoot=self.hp('n/s/w'),controlRoot=self.hp('n/s/control'),socketPath=self.hp('n/s/executor.sock'),enableNativeSilo=False,modelNames={'runtime':'runtime'},dynamicModels=False)
@@ -382,6 +389,7 @@ class Installation:
 
     def install(self):
         initial=self.state.get('status')!='READY'
+        if 'opencode' not in self.images:raise RuntimeError('Offline installation requires the pinned OpenCode worker image')
         self.check_images();self.prepare();self.render()
         self.up('postgresql','temporal-db','redis','opensearch','silo','executor-daemon')
         for role in ['postgresql','redis','opensearch','silo']:self.wait(role)

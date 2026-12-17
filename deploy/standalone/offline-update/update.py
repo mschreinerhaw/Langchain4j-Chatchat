@@ -312,9 +312,8 @@ class Update:
             env = services[name]["environment"]
             if executors and env.get("CHATCHAT_RUNTIME_CODING_UNIFIED_ENABLED", "").lower() == "true":
                 properties = json.loads(env.get("SPRING_APPLICATION_JSON") or "{}")
-                if name == "api":
-                    env.setdefault("CHATCHAT_CODING_WORKSPACE_ENABLED", "true")
-                    env.setdefault("CHATCHAT_CODING_WORKSPACE_SQLGLOT_PYTHON", "/usr/bin/python3")
+                env.setdefault("CHATCHAT_CODING_WORKSPACE_ENABLED", "true")
+                env.setdefault("CHATCHAT_CODING_WORKSPACE_SQLGLOT_PYTHON", "/usr/bin/python3")
                 properties["chatchat.runtime.coding.unified.open-code-enabled"] = True
                 env["SPRING_APPLICATION_JSON"] = json.dumps(properties, separators=(",", ":"))
             if hub_env.get("HUB_TOKEN"):

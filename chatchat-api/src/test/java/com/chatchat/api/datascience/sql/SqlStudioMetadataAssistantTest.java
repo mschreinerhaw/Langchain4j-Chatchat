@@ -66,7 +66,7 @@ class SqlStudioMetadataAssistantTest {
         assertThatThrownBy(()->assistant.answer(input,runtimeContext())).isInstanceOfSatisfying(
             ResponseStatusException.class,error->{
                 assertThat(error.getStatusCode().value()).isEqualTo(503);
-                assertThat(error.getReason()).isEqualTo("CLINE_SQL_METADATA_WORKSPACE_REQUIRED");
+                assertThat(error.getReason()).isEqualTo("OPENCODE_SQL_METADATA_WORKSPACE_REQUIRED");
             });
         verifyNoInteractions(metadata,checkpoints);
     }

@@ -20,7 +20,7 @@
       <p v-if="state.instruction">本任务模型：{{ state.modelName||'系统默认模型' }}。已冻结需求：{{ state.instruction }}。调整输入后请重新加载引用再执行。</p>
       <h4>已加载的代码</h4>
       <ul><li v-for="file in state.sources" :key="file.path">{{ file.path }} · {{ file.kind }} v{{ file.version }} · SHA256 {{ file.sha256 }}</li></ul>
-      <p>复用能力由 Cline 根据源码判断；以下代码差异和执行回执用于核对实际结果。</p>
+      <p>复用能力由 OpenCode 根据源码判断；以下代码差异和执行回执用于核对实际结果。</p>
       <label><input v-model="consent" type="checkbox" :disabled="executing" />我授权在当前默认隔离环境执行本次代码快照及所选数据，允许在既有预算内修复并重新执行</label>
       <button type="button" :disabled="!canExecute" @click="execute">{{ state.outcome||state.status==='PREPARING'?'继续原任务（不重置预算）':'确认并执行分析' }}</button>
       <button v-if="running && state.outcome" type="button" @click="cancel">请求取消</button><button type="button" @click="refresh">刷新真实状态</button>

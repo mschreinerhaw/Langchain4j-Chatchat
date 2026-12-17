@@ -28,8 +28,15 @@ def report(env):
         print(k, 'missing' if v is None else str(v) if str(v).lower() in ('true','false','/usr/bin/python3') else 'custom')
 
 
+JAVA = ('api','worker1','worker2')
+
+
 def repair(raw):
-    api = raw['services']['api']
+    for name in JAVA:
+        repair_service(raw['services'][name])
+
+
+def repair_service(api):
     u.require(api['image'] == IMAGE, 'Expected 9fcbf6ff4 API')
     env = api['environment']
     for key in ('chatchat.coding.enabled', 'chatchat.coding.cline.enabled', KEY):
@@ -49,21 +56,24 @@ def repair(raw):
         env['SPRING_APPLICATION_JSON'] = json.dumps(props,separators=(',',':'))
 
 
-def running(app):
-    cid = app.container('api')
+def running(app,name):
+    cid = app.container(name)
     lines = json.loads(u.output('docker','inspect','--format','{{json .Config.Env}}',cid))
     return dict(line.split('=',1) for line in lines)
 
 
 def execute(app, action):
     original = app.file.read_bytes()
-    print('Running API:')
-    live = running(app)
-    report(live)
-    print('Compose API:')
-    report(app.raw['services']['api']['environment'])
-    u.require(app.raw['services']['api']['image'] == IMAGE, 'Expected 9fcbf6ff4')
-    backup = app.work/'studio-9fcbf6ff4'
+    live = {}
+    for name in JAVA:
+        print('Running',name)
+        live[name] = running(app,name)
+        print('Live profile:')
+        report(live[name])
+        print('Compose profile:')
+        report(app.raw['services'][name]['environment'])
+        u.require(app.raw['services'][name]['image'] == IMAGE, 'Expected 9fcbf6ff4')
+    backup = app.work/'studio-9fcbf6ff4-r2'
     if action == 'rollback':
         u.require(original == (backup/'after').read_bytes(), 'Compose has changed, refusing rollback')
         target = (backup/'before').read_bytes()
@@ -71,8 +81,8 @@ def execute(app, action):
         candidate = json.loads(original)
         repair(candidate)
         if candidate == app.raw:
-            u.require(all(str(value(live,k)).lower() == str(value(candidate['services']['api']['environment'],k)).lower()
-                          for k in (KEY,PY)), 'Live and Compose differ, review deployment')
+            u.require(all(str(value(live[name],k)).lower() == str(value(candidate['services'][name]['environment'],k)).lower()
+                          for name in JAVA for k in (KEY,PY)), 'Live and Compose differ, review deployment')
             print('Already configured. No changes. If still failing inspect Spring overrides and API logs.')
             return
         target = u.encode(candidate)
@@ -114,7 +124,10 @@ def execute(app, action):
         u.atomic_write(app.file,target)
         app.start(expected)
         if action == 'apply':
-            u.require(str(value(running(app),KEY)).lower()=='true','API did not receive workspace profile')
+            for name in JAVA:
+                current = running(app,name)
+                u.require(str(value(current,KEY)).lower()=='true' and value(current,PY)=='/usr/bin/python3',
+                          name+' did not receive workspace profile')
     except BaseException:
         print('Failed. Restoring original Compose and services.')
         if drained:

@@ -49,7 +49,7 @@ class StudioCodePlanServiceTest {
         }
     }
     @Test void ignoresModelPlansAndNeverInvokesAJavaAnalyticalModel() {
-        when(model.chat(anyString())).thenThrow(new AssertionError("Must delegate to Cline"));
+        when(model.chat(anyString())).thenThrow(new AssertionError("Must delegate to OpenCode"));
         var ticket=service.create("tenant","owner","python","explain","source","model",model);
         assertThat(ticket.interpretationPlan().executionPolicy()).isNull();
         assertThat(ticket.interpretationPlan().steps()).allSatisfy(step->{
@@ -64,10 +64,10 @@ class StudioCodePlanServiceTest {
     @Test void initialOutlineDeclaresGoalsAndAllowsGovernedEvidenceDrivenRevisions() {
         var ticket=plan(PLAN);
         verifyNoInteractions(model);
-        assertThat(ticket.interpretationPlan().intent().goal()).doesNotContain("Cline", "Runtime");
+        assertThat(ticket.interpretationPlan().intent().goal()).doesNotContain("OpenCode", "Runtime");
         assertThat(ticket.interpretationPlan().steps()).allSatisfy(step ->
-            assertThat(String.valueOf(step.input().get("description"))).doesNotContain("Cline", "Runtime"));
-        assertThat(service.context(ticket)).contains("not an analytical plan", "Cline owns", "does not prescribe a fixed tool order");
+            assertThat(String.valueOf(step.input().get("description"))).doesNotContain("OpenCode", "Runtime"));
+        assertThat(service.context(ticket)).contains("not an analytical plan", "OpenCode owns", "does not prescribe a fixed tool order");
     }
     @Test void separateNewConversationsAlwaysReceiveNewPlanIds() {
         assertThat(plan(PLAN).planId()).isNotEqualTo(plan(PLAN).planId());
@@ -79,7 +79,7 @@ class StudioCodePlanServiceTest {
         var bounded = new StudioCodePlanService(factory,new ModelResourceRegistry(config),store,new ObjectMapper());
         var ticket=bounded.create("tenant","owner","sql","generate","private-source-must-not-be-logged",null);
         verifyNoInteractions(factory,model);
-        assertThat(output.getOut()).contains("phase=READY", "owner=CLINE", "modelCalls=0", ticket.planId())
+        assertThat(output.getOut()).contains("phase=READY", "owner=OPENCODE", "modelCalls=0", ticket.planId())
             .doesNotContain("private-source-must-not-be-logged", "MODEL_RETURNED");
     }
     @Test void rejectsMissingIdentityOrSourceBeforeStoring() {

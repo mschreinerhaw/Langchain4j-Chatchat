@@ -182,7 +182,7 @@ public class SqlStudioMetadataService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Metadata binding not found"));
         Set<String> allowed = Set.of("operation", "query", "tableName", "database", "schema", "page", "pageSize", "expectedSnapshotId", "includeColumns", "reason");
         require(allowed.containsAll(input.arguments().keySet()), "Unsupported metadata operation argument");
-        require(Set.of("LIST_NAMESPACES", "SEARCH", "DESCRIBE", "LIST_CATALOGS", "LIST_SCHEMAS", "LIST_TABLES",
+        require(Set.of("LIST_NAMESPACES", "SEARCH", "DESCRIBE", "LIST_COLUMNS","GET_REFERENCES","LIST_CATALOGS", "LIST_SCHEMAS", "LIST_TABLES",
             "SEARCH_TABLES", "SEARCH_COLUMNS", "DESCRIBE_TABLE", "GET_TABLE_DDL", "GET_TABLE_RELATIONSHIPS", "GET_METADATA_FRESHNESS", "FIND_RELATED_TABLES", "VERIFY_LIVE_SCHEMA", "SEARCH_SQL_EXAMPLES", "REFRESH")
             .contains(Objects.toString(input.arguments().get("operation"), "")), "Unsupported metadata operation");
         Map<String, Object> args = new LinkedHashMap<>(input.arguments());

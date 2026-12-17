@@ -12,7 +12,7 @@ export function sqlCodingMetadataProgress(result,pending='',started=0,now=Date.n
   const base=sqlMetadataProgress([],result?.task,pending,started,now);
   const audit=result?.metadataExploration?.codingExploration || {},operations=audit.operations || [];
   const phases=[['FINDING_TABLES','发现相关表与字段'],['CONFIRMING_FIELDS','推导表关联关系'],['GENERATING_SQL','生成 SQL'],['VALIDATING_SQL','验证 SQL 结构']];
-  const related=new Set(['DESCRIBE','GET_TABLE_SCHEMA','LINEAGE','FIND_RELATED_TABLES','GET_TABLE_RELATIONSHIPS','VERIFY_LIVE_SCHEMA']);
+  const related=new Set(['LIST_COLUMNS','GET_REFERENCES','DESCRIBE_TABLE','GET_TABLE_DDL','DESCRIBE','GET_TABLE_SCHEMA','LINEAGE','FIND_RELATED_TABLES','GET_TABLE_RELATIONSHIPS','VERIFY_LIVE_SCHEMA']);
   const tables=new Set(operations.flatMap(op=>op.candidateRefs || [])),paths=new Set(operations.flatMap(op=>op.confirmedPathRefs || []));
   let current=0;
   for(const event of [...(result?.events || [])].sort((a,b)=>Number(a.sequence||0)-Number(b.sequence||0))){

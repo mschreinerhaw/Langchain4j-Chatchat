@@ -3,7 +3,7 @@ import tarfile,hashlib,json
 import sys
 p=Path(sys.argv[1]).resolve()
 src='runtime-os-ros21-hotfix-1.4.0-9fcbf6ff4'
-name='ros21-studio-fix-9fcbf6ff4'
+name='ros21-studio-fix-9fcbf6ff4-r2'
 out=p.parent/'target'/name
 out.mkdir(exist_ok=True,parents=True)
 source=p/(src+'.tar.gz')

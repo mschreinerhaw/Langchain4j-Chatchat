@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
 public class SqlMetadataDiscoveryService {
     public static final String CONTRACT = "sql-studio.metadata.v2";
     public static final Set<String> OPERATIONS = Set.of("LIST_ASSETS", "LIST_NAMESPACES", "SEARCH", "DESCRIBE",
-        "LIST_CATALOGS", "LIST_SCHEMAS", "LIST_TABLES", "SEARCH_TABLES", "SEARCH_COLUMNS", "DESCRIBE_TABLE",
+        "LIST_COLUMNS", "GET_REFERENCES", "LIST_CATALOGS", "LIST_SCHEMAS", "LIST_TABLES", "SEARCH_TABLES", "SEARCH_COLUMNS", "DESCRIBE_TABLE",
         "GET_TABLE_DDL", "GET_TABLE_RELATIONSHIPS", "GET_METADATA_FRESHNESS", "FIND_RELATED_TABLES", "VERIFY_LIVE_SCHEMA", "SEARCH_SQL_EXAMPLES", "REFRESH");
     private static final Set<String> FIELDS = Set.of("contractVersion", "operation", "assetId", "database", "schema",
         "tableName", "query", "page", "pageSize", "expectedSnapshotId", "includeColumns", "reason");
@@ -166,6 +166,46 @@ public class SqlMetadataDiscoveryService {
             .filter(table -> matches(arguments, table, "database") && matches(arguments, table, "schema"))
             .filter(table -> text(arguments, "tableName") == null || Objects.equals(table.get("tableName"), text(arguments, "tableName")))
             .toList();
+        if (operation.equals("LIST_COLUMNS") || operation.equals("GET_REFERENCES")) {
+            if (text(arguments,"tableName") == null || matches.size() > 1)
+                throw new IllegalArgumentException("Select one table with database and schema");
+            List<Map<String,Object>> rows = new ArrayList<>();
+            if (!matches.isEmpty()) {
+                var target = matches.get(0);
+                if (operation.equals("LIST_COLUMNS")) {
+                    for (Object column : (List<?>) target.get("columns")) {
+                        var row = new LinkedHashMap<String,Object>();
+                        row.put("tableRef", target.get("tableRef"));
+                        row.put("column", column);
+                        rows.add(row);
+                    }
+                } else {
+                    // Use the permission-filtered projection only, keeping composite constraints together.
+                    for (var source : tables) {
+                        if (!matches(arguments,source,"database") || !matches(arguments,source,"schema")) continue;
+                        var groups = new LinkedHashMap<Object,List<Object>>();
+                        for (Object item : (List<?>) source.get("foreignKeys")) {
+                            var key = (Map<?,?>) item;
+                            if (Objects.equals(target.get("database"),key.get("referencedDatabase"))
+                                    && Objects.equals(target.get("schema"),key.get("referencedSchema"))
+                                    && Objects.equals(target.get("tableName"),key.get("referencedTable")))
+                                groups.computeIfAbsent(key.get("constraintRef"), ignored -> new ArrayList<>()).add(key);
+                        }
+                        for (var pairs : groups.values()) {
+                            var row = new LinkedHashMap<String,Object>();
+                            for (String field : List.of("database","schema","tableName","tableRef"))
+                                row.put(field,source.get(field));
+                            row.put("foreignKeys",pairs);
+                            rows.add(row);
+                        }
+                    }
+                }
+            }
+            var response = result(arguments,rows,snapshot,List.of(provenance),page,size,"SUCCEEDED");
+            response.put("scope","VISIBLE_COLLECTED_METADATA_ONLY");
+            response.put("tableFound",!matches.isEmpty());
+            return response;
+        }
         if(Set.of("SEARCH","SEARCH_TABLES","SEARCH_COLUMNS","DESCRIBE","DESCRIBE_TABLE","GET_TABLE_DDL","GET_TABLE_RELATIONSHIPS","FIND_RELATED_TABLES").contains(operation)){
             String query=text(arguments,"query");
             boolean related=operation.equals("FIND_RELATED_TABLES");

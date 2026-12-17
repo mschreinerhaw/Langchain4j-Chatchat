@@ -285,7 +285,7 @@ export default {
     openEdit(model) {
       this.tokenPreset = "low";
       this.form = { ...emptyForm(), ...model, requestTimeoutSeconds: model.requestTimeoutSeconds ?? 300, apiKey: "" };
-      this.form.codingEngine = model.codingEngine ?? "CLINE";
+      this.form.codingEngine = "OPENCODE";
       this.applyOutputTokenDefault();
       this.form.codingReasoning = model.codingReasoning
         ? {...model.codingReasoning, levels:{...model.codingReasoning.levels}}
@@ -318,7 +318,7 @@ export default {
         this.error = true;
         return;
       }
-      if (this.form.type === "chat" && !(this.form.codingEngine === "CLINE" && this.form.maxTokens === -1)
+      if (this.form.type === "chat"
           && (!Number.isInteger(this.form.maxTokens) || this.form.maxTokens < 1)) {
         this.message = "最大输出 Token 必须是正整数";
         this.error = true;
@@ -353,7 +353,7 @@ export default {
       const form = this.form;
       this.saving = true;
       try {
-        await savePlatformModel({...form,codingEngine:form.type === "chat" ? form.codingEngine : null,contextWindowTokens:form.contextWindowTokens || null,codingReasoning,searchProviderId:form.searchProviderIds[0]||""});
+        await savePlatformModel({...form,codingEngine:form.type === "chat" ? "OPENCODE" : null,contextWindowTokens:form.contextWindowTokens || null,codingReasoning,searchProviderId:form.searchProviderIds[0]||""});
         if (this.form === form) {
           form.apiKey = "";
           this.isNew = false;

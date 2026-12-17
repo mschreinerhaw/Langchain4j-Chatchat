@@ -86,10 +86,10 @@ class PythonCodeAssistantServiceTest {
         org.mockito.Mockito.verifyNoInteractions(workspace);
     }
 
-    @Test void legacyCodeEndpointCannotBypassClineEvenWithAnAvailableJavaModel() {
+    @Test void legacyCodeEndpointCannotBypassOpenCodeEvenWithAnAvailableJavaModel() {
         for(String action:List.of("generate","fix","optimize","continue","test"))
             assertThatThrownBy(()->service.assist("tenant","owner",new PythonCodeAssistantService.AssistRequest(action,"request","print(1)","","code-model")))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("Cline workspace");
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("OpenCode workspace");
         org.mockito.Mockito.verifyNoInteractions(defaultModel,codeModel,factory);
     }
 

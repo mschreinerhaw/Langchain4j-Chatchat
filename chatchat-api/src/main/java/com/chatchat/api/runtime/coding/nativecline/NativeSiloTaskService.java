@@ -189,6 +189,10 @@ public final class NativeSiloTaskService {
                 throw new IllegalArgumentException("Existing Native task exceeds current parent budget");
             return contract; // Never extend its deadline or replace a failed task.
         }
+        // Historical contracts above retain their recorded engine. Never create a new Cline session.
+        if (settings != null && (!settings.dynamicModels || settings.codingEngine(selectedModel) != CodingEngineType.OPENCODE
+                || capabilities.containsKey("continuationParentTask") && CodingEngineType.fromContext(capabilities) != CodingEngineType.OPENCODE))
+            throw new IllegalStateException("OpenCode requires a published dynamic model. Start a new session for legacy tasks.");
         // Existing owner checks happen inside Silo create before reading any
         // object. Original bytes/names/types are retained, not converted to rows.
         boolean emptyDialogue = text && files.isEmpty()
@@ -214,8 +218,7 @@ public final class NativeSiloTaskService {
                 evidence.contentHash(payload),payload,null,System.currentTimeMillis(),Map.of()),
             new EvidenceLineage(null,inputId(task),scope,List.of(),task,"NativeSiloTaskService",null,Map.of()));
         var runtime=new LinkedHashMap<String,Object>(capabilities);runtime.put("schemaVersion","runtime_os.coding.context.v1");runtime.put("consistency","TASK_SNAPSHOT");var effectiveModel=new LinkedHashMap<String,Object>();if(runtime.get("model") instanceof Map<?,?> captured)captured.forEach((k,v)->effectiveModel.put(k.toString(),v));effectiveModel.put("selectedModel",selectedModel);
-        if (!runtime.containsKey("continuationParentTask") && settings != null && settings.dynamicModels
-                && settings.codingEngine(selectedModel) == CodingEngineType.OPENCODE)
+        if (settings != null)
             effectiveModel.put("codingEngine", CodingEngineType.OPENCODE.name());
         runtime.put("model",effectiveModel);CodingRuntimeContext.validate(runtime);
         boolean openCode = CodingEngineType.fromContext(runtime) == CodingEngineType.OPENCODE;

@@ -21,6 +21,6 @@ class NativeS3RoutingConfigurationTest {
             .withPropertyValues("chatchat.coding.enabled=true", "chatchat.runtime.coding.unified.enabled=true");
         runner.run(context -> assertThat(context.getBean(CodingAgentSPI.class)).isInstanceOf(NativeAwareCodingAdapter.class));
         runner.withPropertyValues("chatchat.coding.cline.enabled=true")
-            .run(context -> assertThat(context).doesNotHaveBean("nativeS3CodingAgent"));
+            .run(context -> assertThat(context.getBean(CodingAgentSPI.class)).isInstanceOf(NativeAwareCodingAdapter.class));
     }
 }

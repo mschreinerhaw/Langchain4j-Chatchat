@@ -251,27 +251,21 @@ public final class NativeCodingTasks {
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
         String selected=model==null||model.isBlank()?settings.defaultModel():model;
         settings.profile(selected);
+        if (!usesOpenCode(selected)) throw new IllegalStateException("Studio requires OpenCode");
         var input=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.CONTEXT,task,scope.runId(),
             "studio-source-context:"+task,"studio-context.txt","text/plain",context.getBytes(StandardCharsets.UTF_8));
         String dialect=studio.get("dialect").toString();
         String profile="python".equals(dialect)?"python":"sql";
-        boolean metadata=studio.get("schema") instanceof Map<?,?> schema&&schema.containsKey("discoveryId");
-        String objective="Use the authorized Studio context in input/data/0/studio-context.txt. "
-            +(metadata?"For metadata questions, answer in notes with an empty files array unless the user explicitly requests source. ":"")
-            +"For source requests propose complete "+dialect+" files and preserve code outside the requested changes. "
-            +"Deliver exactly one RESULT, output/studio-proposal.json, using "+profile
-            +"-studio.output.v1 with files [{path,content}] and notes. Never execute the proposed code or access a database directly."
-            +(metadata
-                ?" Use Runtime workspace_metadata and workspace_validate to verify authorized physical fields and business definitions; do not invent evidence.":"");
         var files = new ArrayList<>(List.of(input.id()));
-        if (usesOpenCode(selected) && "sql".equals(profile)) {
+        String objective;
+        if ("sql".equals(profile)) {
             objective = "Read the authorized SQL Studio task in input/data/0/studio-context.txt. "
                 +"Explore the collected metadata through the authorized Studio tools when available. Do not access the database directly. "
                 +"For a metadata question, reply in plain text with your findings. "
                 +"When SQL source is requested, save complete .sql files under work/studio/ and summarize the proposal. "
                 +"Runtime collects and validates the source files.";
         }
-        if (usesOpenCode(selected) && "python".equals(profile)) {
+        else {
             Object original = ((Map<?,?>)studio.get("schema")).get("pythonFiles");
             if (!(original instanceof List<?>)) throw new IllegalArgumentException("Python Studio workspace files are required");
             byte[] source = com.chatchat.agents.protocol.ModelProtocolJson.compact(original).getBytes(StandardCharsets.UTF_8);

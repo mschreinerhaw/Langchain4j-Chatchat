@@ -23,7 +23,6 @@ import org.springframework.stereotype.Service;
 @lombok.extern.slf4j.Slf4j
 @ConditionalOnProperty(prefix="chatchat.coding.workspace",name="enabled",havingValue="true")
 @ConditionalOnProperty(prefix="chatchat.coding",name="enabled",havingValue="true")
-@ConditionalOnProperty(prefix="chatchat.coding.cline",name="enabled",havingValue="true")
 public final class CodingWorkspaceService {
     private boolean deferredToolsEnabled;
     @Value("${chatchat.coding.cline.deferred-tools-enabled:false}")
@@ -123,9 +122,6 @@ public final class CodingWorkspaceService {
     private com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks nativeTasks;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService nativeInputs;
-    @Value("${chatchat.coding.cline.backend:sdk}")
-    private String codingBackend="sdk";
-
     private static String nativeAlias(String task){return "coding:studio-native-alias:"+task;}
     private String dispatchedTask(KernelDataScope scope,String task){
         return evidence.readExecutionCheckpoint(scope,nativeAlias(task)).orElse(task);
@@ -188,16 +184,14 @@ public final class CodingWorkspaceService {
             String modelName,Map<String,Object> schema,String requestedReasoning) {
         boolean python="python".equals(dialect);
         String language=python?"Python":"SQL", profile=python?"python-studio":"sql-studio";
-        if(!parser.available())throw new IllegalStateException("SQLGlot must be configured before enabling SQL Coding");
+        if(!python && !parser.available())throw new IllegalStateException("SQLGlot must be configured before enabling SQL Coding");
         return identity.as(scope,EnumSet.allOf(CodingTaskAccess.Action.class),()->{
             if(context==null || context.length()>250000 || !python&&!SqlStudioService.DIALECTS.contains(dialect))
                 throw new IllegalArgumentException("Invalid SQL workspace context");
-            if(nativeTasks!=null || "native".equals(codingBackend)){
-                boolean alreadyDispatched=!dispatchedTask(scope,task).equals(task);
-                if(alreadyDispatched||!legacyAdmitted(scope,task)){
-                    if(nativeTasks==null)throw new IllegalStateException("Unified Native Coding is unavailable for new Studio tasks");
-                    return submitNative(scope,task,context,dialect,modelName,schema,requestedReasoning);
-                }
+            if (!dispatchedTask(scope,task).equals(task) || !legacyAdmitted(scope,task)) {
+                if (nativeTasks == null || !nativeTasks.usesOpenCode(modelName))
+                    throw new IllegalStateException("OpenCode is required for new Studio tasks");
+                return submitNative(scope,task,context,dialect,modelName,schema,requestedReasoning);
             }
             String key="coding:workspace-contract:"+task;
             var saved=evidence.readExecutionCheckpoint(scope,key);
@@ -359,7 +353,7 @@ public final class CodingWorkspaceService {
         var reserved=reserve(contract,lease,operation,hash);
         var intent=tasks.startIntent(contract.scope(),contract.taskId(),lease,reserved.revision(),operation,"runtime-workspace:"+operation);
         if(!intent.dispatchIntentCreated())throw new IllegalStateException("Reconcile metadata read before retry");
-        String phase=tool.equals("workspace_validate")?"VALIDATING_SQL":Set.of("DESCRIBE","GET_TABLE_SCHEMA","LINEAGE","FIND_RELATED_TABLES","GET_TABLE_RELATIONSHIPS","VERIFY_LIVE_SCHEMA").contains(Objects.toString(arguments.get("operation"),""))?"CONFIRMING_FIELDS":"FINDING_TABLES";
+        String phase=tool.equals("workspace_validate")?"VALIDATING_SQL":Set.of("LIST_COLUMNS","GET_REFERENCES","DESCRIBE_TABLE","GET_TABLE_DDL","DESCRIBE","GET_TABLE_SCHEMA","LINEAGE","FIND_RELATED_TABLES","GET_TABLE_RELATIONSHIPS","VERIFY_LIVE_SCHEMA").contains(Objects.toString(arguments.get("operation"),""))?"CONFIRMING_FIELDS":"FINDING_TABLES";
         evidence.mutateExecutionCheckpoint(contract.scope(),"coding:workspace-progress:"+operation,ignored->encode(Map.of("sqlProgressPhase",phase,"tool",tool,"state","RUNNING")));
         long started=System.nanoTime();Map<String,Object> result;
         try{
@@ -411,6 +405,13 @@ public final class CodingWorkspaceService {
             audit.put(operation,row);return encode(audit);
         });
     }
+    public String taskEngine(KernelDataScope scope,String task) {
+        return identity.as(scope,EnumSet.of(CodingTaskAccess.Action.READ),()->{
+            var contract=tasks.contract(scope,dispatchedTask(scope,task));
+            return CodingEngineType.fromContext(contract.runtimeContext()).name();
+        });
+    }
+
     public Map<String,Object> diagnostics(KernelDataScope scope,String task){
         return identity.as(scope,EnumSet.of(CodingTaskAccess.Action.READ),()->{
             String dispatch=dispatchedTask(scope,task);

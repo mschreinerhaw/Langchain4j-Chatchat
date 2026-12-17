@@ -124,7 +124,7 @@
         <dl class="model-details">
           <div v-if="model.type === 'chat'">
             <dt>Agent Harness</dt>
-            <dd>{{ model.codingEngine === "OPENCODE" ? "default" : "cline" }}</dd>
+            <dd>OpenCode</dd>
           </div>
           <div
             ><dt>服务端模型</dt
@@ -282,8 +282,8 @@
             /><small v-if="form.type === 'chat'" class="model-field-hint">-1 表示 Java 不设置总时限。Gateway 和任务预算仍各自生效。</small></label>
             <label v-if="form.type === 'chat'" class="feature-form-field"
               ><span>最大输出 Token</span
-              ><input v-model.number="form.maxTokens" type="number" :min="form.codingEngine === 'OPENCODE' ? 1 : -1" step="1"
-            /><small class="model-field-hint">默认 4096。<template v-if="form.codingEngine === 'CLINE'">可输入 -1 表示不限制。</template></small></label>
+              ><input v-model.number="form.maxTokens" type="number" min="1" step="1"
+            /><small class="model-field-hint">默认 4096。</small></label>
             <label v-if="form.type === 'chat'" class="feature-form-field"
               ><span>模型上下文窗口（Token）</span
               ><input v-model.number="form.contextWindowTokens" type="number" min="2" step="1"
@@ -305,14 +305,11 @@
             /></label>
             <label v-if="form.type === 'chat'" class="feature-form-field">
               <span>Agent Harness</span>
-              <select v-model="form.codingEngine" name="codingEngine" :disabled="saving" @change="applyOutputTokenDefault">
-                <option value="OPENCODE">default</option>
-                <option value="CLINE">cline</option>
-              </select>
+              <input name="codingEngine" value="OpenCode" readonly />
               <small class="model-field-hint">用于采用此模型配置的新 Coding Agent 任务。</small>
             </label>
           </div>
-          <p class="model-form-hint">单次模型 API 请求的最长等待时间，默认 300 秒。此配置适用于 Chat、Agent、Runtime OS、Cline 等所有使用该模型的功能。</p>
+          <p class="model-form-hint">单次模型 API 请求的最长等待时间，默认 300 秒。此配置适用于 Chat、Agent、Runtime OS、OpenCode 等所有使用该模型的功能。</p>
           <p v-if="form.type === 'embedding'" class="model-form-hint"
             >修改已建索引的向量维度后，需要重建对应索引。</p
           >
@@ -366,7 +363,7 @@
             </label>
           </div>
           <p v-if="providerListState === 'ready' && !readySearchProviders.length" class="model-form-hint">尚无可用检索引擎，请先维护名称、URL 和 API Key 并启用。</p>
-          <p class="model-form-hint">保存后立即生效。可勾选多个引擎，Cline 在授权范围内自主选择；分析代码仍在隔离环境中运行。</p>
+          <p class="model-form-hint">保存后立即生效。可勾选多个引擎，OpenCode 在授权范围内自主选择；分析代码仍在隔离环境中运行。</p>
         </div>
         <div class="model-form-section">
           <h3>访问与状态</h3>

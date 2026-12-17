@@ -66,6 +66,7 @@ public class PythonCodeAssistantService {
         var outcome=cancel?codingWorkspace.cancel(scope,task):codingWorkspace.get(scope,task);
         var result=new java.util.LinkedHashMap<String,Object>();result.put("taskId",task);result.put("status",outcome.status().name());
         result.put("outcome",outcome);result.put("events",codingWorkspace.events(scope,task));
+        result.put("engine",codingWorkspace.taskEngine(scope,task));
         var draft = codingWorkspace.liveDraft(scope,task,previousRevision);
         if (draft != null && !draft.isEmpty()) result.put("draft",draft);
         if(outcome.status()==com.chatchat.common.runtime.coding.CodingTaskOutcome.Status.COMPLETED)result.put("output",codingWorkspace.output(scope,task,outcome));
@@ -105,11 +106,11 @@ public class PythonCodeAssistantService {
         log.info("studio_code_assist phase=REQUEST language=python tenant={} user={}", tenantId, userId);
         Prepared prepared = prepare(tenantId, userId, request);
         if (!List.of("explain", "ask").contains(prepared.action()))
-            throw new IllegalStateException("Cline workspace endpoint is required for Python code generation");
+            throw new IllegalStateException("OpenCode workspace endpoint is required for Python code generation");
         var plan = blank(request.planId())
             ? codePlans.create(tenantId,userId,"python",prepared.action(),prepared.prompt(),prepared.modelName())
             : codePlans.require(tenantId,userId,"python",prepared.action(),prepared.prompt(),prepared.modelName(),request.planId());
-        if(answers==null)throw new IllegalStateException("Cline context answer service is unavailable");
+        if(answers==null)throw new IllegalStateException("OpenCode context answer service is unavailable");
         String id="python-context-"+java.util.UUID.randomUUID();
         var input=com.chatchat.chat.interaction.model.InteractionRequest.builder().tenantId(tenantId).userId(userId)
             .query(request.prompt()).modelName(prepared.modelName()).mode("llm_chat")

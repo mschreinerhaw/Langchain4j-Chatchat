@@ -33,7 +33,7 @@ class OfflineUpgradeTest(unittest.TestCase):
                 "services": {
                     "api": {"image": "old", "ports": ["18100:8080"], "environment": {"SITE": "retained", "CHATCHAT_RUNTIME_CODING_UNIFIED_ENABLED": "true",
                              "SPRING_APPLICATION_JSON": json.dumps({"site.override": "retained"})}},
-                    "worker1": {"image": "old", "environment": {}},
+                    "worker1": {"image": "old", "environment": {"CHATCHAT_RUNTIME_CODING_UNIFIED_ENABLED":"true"}},
                     "worker2": {"image": "old", "environment": {}},
                     "frontend-worker": {"tmpfs": ["/tmp:size=256m", "/app/jobs:uid=1001,gid=1001,size=768m"]},
                     "frontend-resource-hub": {"environment": {"HUB_TOKEN": "fixture-only"}},
@@ -60,7 +60,7 @@ class OfflineUpgradeTest(unittest.TestCase):
             self.assertEqual(services["api"]["environment"]["SITE"], "retained")
             self.assertEqual(services["api"]["environment"]["CHATCHAT_CODING_WORKSPACE_ENABLED"], "true")
             self.assertEqual(services["api"]["environment"]["CHATCHAT_CODING_WORKSPACE_SQLGLOT_PYTHON"], "/usr/bin/python3")
-            self.assertNotIn("CHATCHAT_CODING_WORKSPACE_ENABLED", services["worker1"]["environment"])
+            self.assertEqual(services["worker1"]["environment"]["CHATCHAT_CODING_WORKSPACE_ENABLED"],"true")
             properties = json.loads(services["api"]["environment"]["SPRING_APPLICATION_JSON"])
             self.assertEqual(properties["site.override"], "retained")
             self.assertIs(properties["chatchat.runtime.coding.unified.open-code-enabled"], True)

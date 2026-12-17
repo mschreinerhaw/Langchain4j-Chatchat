@@ -153,25 +153,18 @@ describe('model request timeout form',()=>{
     const host=document.createElement('div'),app=createApp({render:()=>h(View)});
     try{
       const root=app.mount(host);const view=root.$.subTree.component.proxy;
-      const harness=()=>host.querySelector('select[name="codingEngine"]');
+      const harness=()=>host.querySelector('input[name="codingEngine"]');
       view.openCreate();await nextTick();
-      expect(harness().value).toBe('OPENCODE');
+      expect(harness().value).toBe('OpenCode');
       view.form.name='new-chat';
       await view.save();
       expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({name:'new-chat',codingEngine:'OPENCODE'});
-      view.openCreate();await nextTick();
-      view.form.name='new-cline';
-      harness().value='CLINE';harness().dispatchEvent(new Event('change'));
-      await view.save();
-      expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({name:'new-cline',codingEngine:'CLINE'});
-      view.openEdit({name:'legacy',type:'chat',codingEngine:null});await nextTick();
-      expect(harness().labels[0].textContent).toContain('Agent Harness');
-      expect([...harness().options].map(option=>[option.value,option.textContent])).toEqual([['OPENCODE','default'],['CLINE','cline']]);
-      expect(harness().value).toBe('CLINE');
-      harness().value='OPENCODE';harness().dispatchEvent(new Event('change'));
+      view.openEdit({name:'legacy',type:'chat',codingEngine:'CLINE'});await nextTick();
+      expect(harness().readOnly).toBe(true);
+      expect(harness().value).toBe('OpenCode');
       await view.save();expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({name:'legacy',codingEngine:'OPENCODE'});
       view.openEdit({name:'saved',type:'chat',codingEngine:'OPENCODE'});await nextTick();
-      expect(harness().value).toBe('OPENCODE');
+      expect(harness().value).toBe('OpenCode');
       view.openEdit({name:'embedding',type:'embedding'});await nextTick();
       expect(harness()).toBeNull();
     }finally{app.unmount();savePlatformModel.mockClear();}
@@ -189,12 +182,9 @@ describe('model request timeout form',()=>{
         expect(view.form.maxTokens).toBe(4096);
         view.form.maxTokens='';
         await view.save();
-        expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({codingEngine,maxTokens:4096});
+        expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({codingEngine:'OPENCODE',maxTokens:4096});
       }
       view.openEdit({name:'legacy',type:'chat',codingEngine:'CLINE',maxTokens:-1});await nextTick();
-      expect(view.form.maxTokens).toBe(-1);
-      const harness=host.querySelector('select[name="codingEngine"]');
-      harness.value='OPENCODE';harness.dispatchEvent(new Event('change'));
       expect(view.form.maxTokens).toBe(4096);
       view.openEdit({name:'configured',type:'chat',codingEngine:'OPENCODE',maxTokens:8192});
       expect(view.form.maxTokens).toBe(8192);

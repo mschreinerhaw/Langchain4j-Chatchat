@@ -538,7 +538,7 @@ public class SqlStudioService {
         return new Prepared(id, taskRequest);
     }
     private Prepared prepareExploration(HttpServletRequest request,Project project,Generate body,String id){
-        require(coding!=null,"Coding workspace profile is unavailable");
+        require(coding!=null,"OpenCode 工作空间未启用，请联系管理员");
         require(body.agentId()==null||body.agentId().isBlank()||body.modelName()==null||body.modelName().isBlank(),"Choose either Agent or model");
         String selected=body.agentId()==null||body.agentId().isBlank()?body.modelName():requireUsableAgent(project.ownerId(),body.agentId()).modelName();
         String dialect=dialect(body.dialect());
@@ -706,7 +706,7 @@ public class SqlStudioService {
         Project project=project(request,projectId);Generation generation=generation(request,projectId,id);
         requireGenerationAgent(project,generation);
         require(isCoding(generation),"Generation does not use the Coding workspace profile");
-        require(coding!=null,"Coding workspace profile is unavailable");
+        require(coding!=null,"OpenCode 工作空间未启用，请联系管理员");
         requireCodingMetadata(request,projectId,generation);
         String task="sql-coding-"+id;
         if(generation.taskId()!=null && !task.equals(generation.taskId()))conflict();
@@ -750,7 +750,7 @@ public class SqlStudioService {
             "sql-generation-"+generation,null,Map.of());
     }
     private GenerationView codingResult(Project project,Generation generation){
-        if(coding==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Coding workspace profile is unavailable");
+        if(coding==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"OpenCode 工作空间未启用，请联系管理员");
         var scope=codingScope(project,generation.id());var outcome=coding.get(scope,generation.taskId());
         List<SqlOutputBundle.Candidate> files=List.of();String answer="",validation="NOT_RUN",error="",fieldsChecked="NOT_RUN";
         Map<String,Object> delivery=Map.of();
@@ -769,6 +769,7 @@ public class SqlStudioService {
             .sequence(event.sequence()).type(event.type().name()).status(event.status().name()).payload(json(codingProgress(event)))
             .createTime(event.occurredAt().toEpochMilli()).build()).toList();
         var metadataView=new LinkedHashMap<String,Object>();metadataView.put("codingExploration",coding.diagnostics(scope,generation.taskId()));
+        metadataView.put("engine",coding.taskEngine(scope,generation.taskId()));
         metadataView.put("delivery",delivery);metadataView.put("fieldValidation",fieldsChecked);metadataView.put("sqlExecuted",false);
         if(delivery.get("metadata") instanceof Map<?,?> discovered&&discovered.get("tables") instanceof List<?> tables){
             var candidates=new ArrayList<Map<String,Object>>();

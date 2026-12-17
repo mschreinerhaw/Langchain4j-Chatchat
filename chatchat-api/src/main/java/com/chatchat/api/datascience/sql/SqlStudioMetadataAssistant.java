@@ -70,7 +70,7 @@ public final class SqlStudioMetadataAssistant implements SqlMetadataAnswerPort {
 
     @Override public InteractionResponse answer(InteractionRequest request,InteractionContext context){
         Objects.requireNonNull(owned(request));
-        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "CLINE_SQL_METADATA_WORKSPACE_REQUIRED");
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "OPENCODE_SQL_METADATA_WORKSPACE_REQUIRED");
     }
 
     public boolean notesOnly(SqlStudioService.Generation generation,String answer){

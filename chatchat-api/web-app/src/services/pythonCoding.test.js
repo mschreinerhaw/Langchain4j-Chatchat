@@ -6,12 +6,12 @@ const request={action:'fix',sourceCode:'print(1)',planId:'accepted-plan',modelNa
 const context={requestId:'turn-1',entryPath:'main.py',files:[{path:'main.py',content:'print(1)'}]};
 beforeEach(()=>vi.resetAllMocks());
 describe('shared Python Coding task lifecycle',()=>{
-  it('fails closed when deployment has not enabled Cline',async()=>{
+  it('fails closed when deployment has not enabled OpenCode',async()=>{
     apiRequest.mockResolvedValue({enabled:false});
-    await expect(runPythonCoding(request,context)).rejects.toThrow('Cline');
+    await expect(runPythonCoding(request,context)).rejects.toThrow('OpenCode');
     expect(requestPythonCodeAssist).not.toHaveBeenCalled();expect(apiRequest).toHaveBeenCalledOnce();
   });
-  it.each(['continue','test'])('routes %s through the same Cline workspace',async action=>{
+  it.each(['continue','test'])('routes %s through the same OpenCode workspace',async action=>{
     apiRequest.mockResolvedValueOnce({enabled:true}).mockResolvedValueOnce({taskId:'bound-task'})
       .mockResolvedValueOnce({status:'COMPLETED',output:{files:[{path:'main.py',content:'print(2)'}]}});
     await runPythonCoding({...request,action},context);

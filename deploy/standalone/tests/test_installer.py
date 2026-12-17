@@ -79,7 +79,12 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(services['executor-daemon']['network_mode'],'none')
         self.assertEqual(services['executor-daemon']['environment']['RUNTIME_OS_NATIVE_DAEMON_ROOT'],
                          '/data/runtime-os-test/d/strict')
+        self.assertEqual(services['api']['environment']['CHATCHAT_RUNTIME_CODING_UNIFIED_OPEN_CODE_ENABLED'],'true')
+        self.assertEqual(services['api']['environment']['CHATCHAT_CODING_WORKSPACE_ENABLED'],'true')
+        self.assertEqual(services['api']['environment']['CHATCHAT_CODING_CLINE_ENABLED'],'false')
         for role in ['api','worker1','worker2']:
+            self.assertEqual(services[role]['environment']['CHATCHAT_CODING_WORKSPACE_ENABLED'],'true')
+            self.assertEqual(services[role]['environment']['CHATCHAT_RUNTIME_CODING_UNIFIED_OPEN_CODE_ENABLED'],'true')
             self.assertEqual(services[role]['environment']['CHATCHAT_CODING_ANALYSIS_ENABLED'],'true')
             self.assertEqual(services[role]['environment']['CHATCHAT_CODING_CLINE_BACKEND'],'native')
         for role in ['executor1','executor2','studio-executor']:

@@ -17,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service @RequiredArgsConstructor
 public class SqlWorkspaceMetadataTools {
     private static final Set<String> PHYSICAL_OPERATIONS=Set.of("LIST_NAMESPACES","SEARCH","DESCRIBE","LINEAGE",
-        "LIST_CATALOGS","LIST_SCHEMAS","LIST_TABLES","SEARCH_TABLES","SEARCH_COLUMNS","DESCRIBE_TABLE","GET_TABLE_DDL","GET_TABLE_RELATIONSHIPS","GET_METADATA_FRESHNESS","FIND_RELATED_TABLES","VERIFY_LIVE_SCHEMA","REFRESH");
+        "LIST_COLUMNS","GET_REFERENCES","LIST_CATALOGS","LIST_SCHEMAS","LIST_TABLES","SEARCH_TABLES","SEARCH_COLUMNS","DESCRIBE_TABLE","GET_TABLE_DDL","GET_TABLE_RELATIONSHIPS","GET_METADATA_FRESHNESS","FIND_RELATED_TABLES","VERIFY_LIVE_SCHEMA","REFRESH");
     public static final String PROFILE="runtime-coding:sql-metadata-tools:v1";
     private final ObjectProvider<SqlStudioMetadataService> metadata;
     private final SqlStudioMetadataGateway gateway;
@@ -118,7 +118,7 @@ public class SqlWorkspaceMetadataTools {
         }
         var raw=metadata.getObject().operateScoped(scope,context,new SqlStudioMetadataService.Operation(binding.bindingId(),args)).metadata();
         if(!"SUCCEEDED".equals(raw.get("status")))throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-            Objects.toString(raw.get("category"),"METADATA_SERVICE_UNAVAILABLE")+": "+raw.get("status")+". Inspect freshness, then VERIFY_LIVE_SCHEMA for the exact object with a reason; no SQL was executed.");
+            Objects.toString(raw.get("category"),"METADATA_SERVICE_UNAVAILABLE")+": "+raw.get("status")+". Inspect freshness and request an authorized metadata refresh if needed; no SQL was executed.");
         if(!(raw.get("snapshotId") instanceof String version)||version.isBlank()||!(raw.get("items") instanceof List<?> rows)
                 || rows.stream().anyMatch(row->!(row instanceof Map<?,?>)))
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"METADATA_RESPONSE_INVALID: Missing version or structured items");

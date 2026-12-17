@@ -689,7 +689,7 @@
           </section>
           <footer class="ai-composer">
             <div v-if="aiCodingTask" role="status"
-              >AI Coding · {{ aiCodingProgress?.status || "RUNNING" }}
+              >{{ aiCodingProgress?.engine === 'OPENCODE' ? 'OpenCode' : aiCodingProgress?.engine || 'AI Coding' }} · {{ aiCodingProgress?.status || "RUNNING" }}
               <button v-if="aiBusy" type="button" @click="cancelAiCoding">取消任务</button>
               <button v-else-if="aiStage === 'failed'" type="button" @click="resumeAiCoding"
                 >恢复任务</button

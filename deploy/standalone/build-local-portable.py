@@ -16,6 +16,7 @@ parser.add_argument('--output', required=True, type=Path)
 parser.add_argument('--work-dir', required=True, type=Path)
 parser.add_argument('--plugins', required=True, type=Path,
                     help='Directory containing extracted OpenSearch 2.19.1 ICU, IK and Pinyin plugins')
+parser.add_argument('--opencode-image', required=True, help='Local linux/amd64 OpenCode worker image tag from this release')
 args = parser.parse_args()
 build = args.work_dir.resolve()
 delivery = args.output.resolve()
@@ -42,7 +43,7 @@ def build_image(name, folder):
     run('docker', 'build', '--pull=false', '--network=none', '--platform', 'linux/amd64', '-t', tag, folder)
     return tag
 
-roles = dict(postgres='postgres:18', redis='redis:7.4-alpine', silo='pgsty/silo:latest', temporal='temporalio/auto-setup:1.29.7')
+roles = dict(opencode=args.opencode_image, postgres='postgres:18', redis='redis:7.4-alpine', silo='pgsty/silo:latest', temporal='temporalio/auto-setup:1.29.7')
 for role, module in [('api','chatchat-api'), ('mcp','chatchat-mcp-server'), ('news','chatchat-runtime-news')]:
     folder = dockerfile(role, f'FROM {module}:1.3.2\nCOPY --chown=10001:10001 app.jar /srv/app/app.jar\n')
     shutil.copyfile(repo / module / 'target' / f'{module}-1.0.0-SNAPSHOT.jar', folder / 'app.jar')

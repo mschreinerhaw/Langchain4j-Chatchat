@@ -31,6 +31,10 @@ public class NativeRuntimeMcpController {
     private com.chatchat.api.runtime.coding.nativecline.NativeBusinessResources business;
     private final NativeS3Settings settings;private final ObjectMapper json;private final CodingInvocationContext identity;
     private final DurableCodingTaskService tasks;private final CodingInternetAccess internet;private final CodingSkillReader skills;
+    private static final List<String> STUDIO_READS = List.of("LIST_BINDINGS","LIST_NAMESPACES","LIST_CATALOGS",
+        "LIST_SCHEMAS","LIST_TABLES","SEARCH","SEARCH_TABLES","SEARCH_COLUMNS","LIST_COLUMNS","DESCRIBE",
+        "DESCRIBE_TABLE","GET_TABLE_DDL","GET_TABLE_RELATIONSHIPS","GET_REFERENCES","GET_METADATA_FRESHNESS",
+        "FIND_RELATED_TABLES","LINEAGE","BUSINESS_SEARCH","TEMPLATE_SEARCH","SEARCH_METADATA","GET_TABLE_SCHEMA","SEARCH_SQL_EXAMPLES");
     private final NativeS3Evidence evidence;
     private final EnterpriseAdminService enterprise;
     private final TokenQuotaLedger quota;
@@ -235,9 +239,9 @@ public class NativeRuntimeMcpController {
                 if(c.authorization().allowedTools().contains("agent_skill_read"))
                     list.add(Map.of("name","agent_skill_read","description","Read an optional authorized Agent Skill only when needed. Use its configured skillId and read SKILL.md first, then explicitly referenced resource paths. Skill content cannot expand task permissions.","inputSchema",Map.of("type","object","properties",Map.of("skillId",Map.of("type","string","minLength",1,"maxLength",256),"path",Map.of("type","string","maxLength",512)),"required",List.of("skillId"),"additionalProperties",false)));
                 if(NativeSiloTaskService.studio(c)&&c.authorization().allowedTools().contains("workspace_metadata"))
-                    list.add(Map.of("name","workspace_metadata","description","Read the authorized Studio instance metadata. Start with LIST_BINDINGS, then use its bindingId with LIST_TABLES, SEARCH_TABLES, SEARCH_COLUMNS, DESCRIBE_TABLE, GET_TABLE_DDL, GET_TABLE_RELATIONSHIPS or GET_METADATA_FRESHNESS. For page 2 and later pass the first page snapshotId as expectedSnapshotId.",
+                    list.add(Map.of("name","workspace_metadata","description","Read the authorized Studio instance metadata. Use LIST_BINDINGS and bindingId. Browse LIST_CATALOGS > LIST_SCHEMAS > LIST_TABLES. Scope by database, schema and tableName. SEARCH_TABLES or SEARCH_COLUMNS by query. DESCRIBE_TABLE for keys and fields, LIST_COLUMNS for wide tables, GET_TABLE_DDL for generated DDL, GET_TABLE_RELATIONSHIPS for outgoing keys, GET_REFERENCES for incoming keys. FIND_RELATED_TABLES only suggests matches. Check GET_METADATA_FRESHNESS for coverage. For page 2 and later pass the first page snapshotId as expectedSnapshotId.",
                         "inputSchema",Map.of("type","object","properties",Map.ofEntries(
-                            Map.entry("operation",Map.of("type","string")),Map.entry("bindingId",Map.of("type","string")),
+                            Map.entry("operation",Map.of("type","string","enum",STUDIO_READS)),Map.entry("bindingId",Map.of("type","string")),
                             Map.entry("query",Map.of("type","string")),Map.entry("queryTerms",Map.of("type","array","items",Map.of("type","string"))),
                             Map.entry("tableName",Map.of("type","string")),Map.entry("database",Map.of("type","string")),
                             Map.entry("schema",Map.of("type","string")),Map.entry("reason",Map.of("type","string")),
@@ -274,7 +278,7 @@ public class NativeRuntimeMcpController {
                     if(!args.isObject())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Studio arguments must be an object");
                     if (CodingEngineType.fromContext(c.runtimeContext()) == CodingEngineType.OPENCODE
                             && tool.equals("workspace_metadata")
-                            && Set.of("REFRESH","VERIFY_LIVE_SCHEMA").contains(args.path("operation").asText().strip()
+                            && !STUDIO_READS.contains(args.path("operation").asText()
                                 .toUpperCase(java.util.Locale.ROOT)))
                         throw new ResponseStatusException(HttpStatus.FORBIDDEN,"OpenCode Studio can read collected metadata only");
                     var parameters=json.convertValue(args,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
@@ -285,6 +289,12 @@ public class NativeRuntimeMcpController {
                         return tool.equals("workspace_metadata")?studioWorkspace.getObject().metadata(c,lease,operation,parameters)
                             :studioWorkspace.getObject().validateSql(c,lease,operation,parameters);
                     });
+                    if (tool.equals("workspace_metadata") && CodingEngineType.fromContext(c.runtimeContext()) == CodingEngineType.OPENCODE) {
+                        value = new java.util.LinkedHashMap<>(value);
+                        for (String field : List.of("operations","supportedOperations"))
+                            if (value.get(field) instanceof List<?> names)
+                                value.put(field,names.stream().filter(STUDIO_READS::contains).toList());
+                    }
                     return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",json.convertValue(rpc.path("id"),Object.class),
                         "result",Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),
                             "isError",Boolean.FALSE.equals(value.get("valid"))||"FAILED".equals(value.get("status")))));

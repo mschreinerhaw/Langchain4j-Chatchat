@@ -31,7 +31,7 @@ public class StudioCodePlanService {
         return create(tenant, user, language, action, input, selected, null);
     }
 
-    /** Compatibility signature. Runtime admits the request; Cline owns all analytical planning. */
+    /** Compatibility signature. Runtime admits the request; OpenCode owns all analytical planning. */
     public Ticket create(String tenant, String user, String language, String action, String input, String modelName, ChatModel ignored) {
         if (tenant == null || tenant.isBlank() || user == null || user.isBlank())
             throw new IllegalArgumentException("Authenticated Studio identity required");
@@ -43,14 +43,14 @@ public class StudioCodePlanService {
                 "intent", Map.of("type", "code_development", "goal", "根据当前需求与已授权资料，制定分析与代码生成方案", "risk_level", "low"),
                 "context", Map.of("key_facts", List.of("Language: " + language, "Action: " + action),
                     "assumptions", List.of(), "missing_info", List.of(),
-                    "constraints", List.of("analysisDecisionOwner=CLINE", "Runtime admission only; no exploration or execution has occurred",
+                    "constraints", List.of("analysisDecisionOwner=OPENCODE", "Runtime admission only; no exploration or execution has occurred",
                         ORIGIN + fingerprint(tenant, user, language, action, input, modelName))),
                 "plan", Map.of("steps", List.of(Map.of("id", 1, "action_type", "reasoning",
                     "input", Map.of("description", "分析需求和相关资料，生成代码并检查语法；代码变更需审查后应用"),
                     "depends_on", List.of())))), InterpretationPlan.class);
             validate(plan);
             store().savePlan(tenant, id, id, plan, "ANALYSIS_READY");
-            log.info("studio_code_plan phase=READY owner=CLINE modelCalls=0 planId={} language={} action={}", id, language, action);
+            log.info("studio_code_plan phase=READY owner=OPENCODE modelCalls=0 planId={} language={} action={}", id, language, action);
             return new Ticket(id, plan, "READY");
         } catch (Exception invalid) {
             throw new IllegalStateException("代码任务交付准备失败，尚未开始探索。请求编号：" + id, invalid);
@@ -73,7 +73,7 @@ public class StudioCodePlanService {
 
     public String context(Ticket ticket) {
         try { return "\nRuntime code task admission (not an analytical plan or execution authority). "
-            + "Cline owns the analysis plan, method selection, code generation and repair. "
+            + "OpenCode owns the analysis plan, method selection, code generation and repair. "
             + "This delivery outline does not prescribe a fixed tool order or prove exploration or validation.\n"
             + mapper.writeValueAsString(ticket.interpretationPlan()); }
         catch (Exception invalid) { throw new IllegalStateException("无法读取代码计划", invalid); }

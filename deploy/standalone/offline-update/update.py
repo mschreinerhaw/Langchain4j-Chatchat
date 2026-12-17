@@ -29,7 +29,8 @@ CHANGE_ORDER = (
     ("mcp", "news", "frontend-resource-hub", "frontend-worker"),
     ("api",),
     ("executor1", "executor2", "studio-executor"),
-    ("node1", "node2", "recovery1", "recovery2", "studio", "worker1", "worker2"),
+    ("node1", "node2", "recovery1", "recovery2", "studio"),
+    ("worker1", "worker2"),
     ("gateway",),
 )
 
@@ -260,12 +261,20 @@ class Update:
         for names in reversed(CHANGE_ORDER):
             self.via_compose("stop", names)
 
+    def check_api_network(self, name):
+        if self.raw["services"][name].get("network_mode") != "service:api":
+            return
+        api = output("docker", "inspect", "--format", "{{.Id}}", self.container("api"))
+        actual = output("docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", self.container(name))
+        require(actual == "container:" + api, f"{name} is not attached to the current API network")
+
     def start(self, expected):
         for names in CHANGE_ORDER:
             self.via_compose("up", names)
             for name in names:
                 identity = output("docker", "inspect", "--format", "{{.Image}}", self.container(name))
                 require(identity == expected[name], f"Wrong running image: {name}")
+                self.check_api_network(name)
 
     def local_image_matches(self, item):
         result = subprocess.run(

@@ -9,6 +9,18 @@ import update
 
 
 class OfflineUpgradeTest(unittest.TestCase):
+    def test_api_peers_recreated_before_workers_and_stale_namespace_rejected(self):
+        stages = {name: i for i, names in enumerate(update.CHANGE_ORDER) for name in names}
+        for node in ("node1","node2","recovery1","recovery2","studio"):
+            self.assertLess(stages["api"], stages[node])
+            self.assertLess(stages[node], stages["worker1"])
+        current = object.__new__(update.Update)
+        current.raw = {"services":{"node1":{"network_mode":"service:api"}}}
+        current.container = lambda name: name
+        with patch.object(update,"output",side_effect=["new","container:old"]):
+            with self.assertRaises(RuntimeError):
+                current.check_api_network("node1")
+
     def test_site_file_stays_within_customer_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

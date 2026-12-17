@@ -9,6 +9,9 @@ import java.util.List;
 import java.util.Optional;
 
 interface PythonAssetRepository extends JpaRepository<PythonAssetEntity, String> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<PythonAssetEntity> findLockedByIdAndTenantIdAndOwnerId(String id, String tenantId, String ownerId);
+
     List<PythonAssetEntity> findByTenantIdAndOwnerIdOrderByCreatedAtDesc(String tenantId, String ownerId);
 
     Optional<PythonAssetEntity> findByIdAndTenantIdAndOwnerId(String id, String tenantId, String ownerId);
@@ -26,6 +29,7 @@ interface PythonScriptRepository extends JpaRepository<PythonScriptEntity, Strin
 
     Optional<PythonScriptEntity> findByAssetIdAndFileName(String assetId, String fileName);
 
+    boolean existsByAssetId(String assetId);
     boolean existsByFolderId(String folderId);
 }
 
@@ -63,6 +67,7 @@ interface PythonTemplateRepository extends JpaRepository<PythonTemplateEntity, S
 
     List<PythonTemplateEntity> findByScriptIdOrderByPublishedAtDesc(String scriptId);
 
+    boolean existsByAssetId(String assetId);
     boolean existsByScriptId(String scriptId);
 }
 

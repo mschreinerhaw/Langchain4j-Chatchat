@@ -27,7 +27,7 @@
       <button
         v-if="tab === 'environment'"
         class="ds-primary ds-header-action"
-        @click="openAssetDialog"
+        @click="openAssetDialog()"
         >＋ 添加 Python 环境</button
       >
     </header>
@@ -36,7 +36,7 @@
 
     <div v-if="loading&&tab!=='data'&&tab!=='scripts'" class="ds-empty">正在加载数据车间工作台…</div>
     <section v-show="!loading&&tab==='environment'" class="ds-environment-pane">
-      <div v-if="!assets.length" class="ds-empty"><strong>当前没有可用的数据车间环境</strong><p>请先添加 Python 环境。只有 READY 环境才允许创建、运行和发布脚本。</p><button class="ds-primary" @click="openAssetDialog">添加环境</button></div>
+      <div v-if="!assets.length" class="ds-empty"><strong>当前没有可用的数据车间环境</strong><p>请先添加 Python 环境。只有 READY 环境才允许创建、运行和发布脚本。</p><button class="ds-primary" @click="openAssetDialog()">添加环境</button></div>
       <template v-else>
         <p class="ds-default-hint">默认环境用于当前用户新建的分析任务；发布版本更新后自动跟随，正在执行的任务保持原环境快照。</p>
         <div class="ds-list-toolbar"><label class="ds-list-search"><span>⌕</span><input v-model.trim="environmentQuery" placeholder="检索环境名称、描述或状态"></label><span>共 {{ filteredEnvironmentAssets.length }} 个环境</span></div>
@@ -45,9 +45,14 @@
           <article v-for="asset in pagedEnvironmentAssets" :key="asset.id" class="ds-card ds-environment-card">
             <div class="ds-card-head"><div><span class="environment-eyebrow">数据车间环境</span><strong>{{ asset.name }}</strong><span v-if="asset.id===defaultAssetId" class="ds-default-environment" aria-label="默认 Python 环境">默认环境</span></div><span :class="['ds-status', statusClass(asset.status)]">{{ assetStatusLabel(asset.status) }}</span></div>
             <p>{{ asset.description || '用于 Python 数据分析、脚本调试与能力发布。' }}</p>
-            <div class="environment-capabilities"><span>Python {{ asset.pythonVersion || '—' }}</span><span>发布版本 v{{ asset.mcpEnvironmentVersion }}</span><span>支持开发、测试与发布</span></div>
+            <div class="environment-capabilities"><span>Python {{ asset.pythonVersion || '—' }}</span><span>发布版本 v{{ asset.mcpEnvironmentVersion }}</span><span v-if="asset.status==='READY'">支持开发、测试与发布</span></div>
             <p class="ds-environment-image" :title="asset.dockerImage">{{ asset.dockerImage }}</p>
-            <footer><span :class="['environment-dot',statusClass(asset.status)]"></span>{{ environmentStatusMessage(asset.status) }}<button type="button" class="ds-default-button" :disabled="busy||asset.status!=='READY'||asset.id===defaultAssetId" @click="chooseDefaultEnvironment(asset)">{{ asset.id===defaultAssetId ? '当前默认' : '设为默认环境' }}</button></footer>
+            <footer><span :class="['environment-dot',statusClass(asset.status)]"></span>{{ asset.status === 'FAILED' ? asset.statusMessage : environmentStatusMessage(asset.status) }}</footer>
+            <div class="ds-env-actions">
+              <button type="button" :disabled="busy" @click="openAssetDialog(asset)">编辑</button>
+              <button type="button" class="ds-env-remove" :disabled="busy || asset.id === defaultAssetId" :title="asset.id === defaultAssetId ? '请先切换默认环境' : '删除环境'" @click="removeEnvironment(asset)">删除</button>
+              <button type="button" class="ds-default-button" :disabled="busy||asset.status!=='READY'||asset.id===defaultAssetId" @click="chooseDefaultEnvironment(asset)">{{ asset.id===defaultAssetId ? '当前默认' : '设为默认环境' }}</button>
+            </div>
           </article>
         </div>
         <nav v-if="filteredEnvironmentAssets.length" class="ds-pagination"><button :disabled="environmentCurrentPage<=1" @click="environmentPage=environmentCurrentPage-1">上一页</button><span>第 {{ environmentCurrentPage }} / {{ environmentPageCount }} 页</span><button :disabled="environmentCurrentPage>=environmentPageCount" @click="environmentPage=environmentCurrentPage+1">下一页</button></nav>
@@ -1009,14 +1014,15 @@
     >
     <div v-if="assetOpen" class="ds-modal" @mousedown.self="assetOpen = false"
       ><form @submit.prevent="createAsset"
-        ><h2>添加 Python 运行环境</h2
+        ><h2>{{ editingAsset ? '编辑' : '添加' }} Python 环境</h2
         ><p>只能选择 MCP 管理端已发布的环境；镜像和资源边界由 MCP 统一治理。</p
-        ><label>环境名称 *<input v-model="assetForm.name" required /></label
-        ><label>环境描述<textarea v-model="assetForm.description"></textarea></label
+        ><p v-if="error" class="ds-alert error" role="alert">{{ error }}</p><label>环境名称 *<input v-model.trim="assetForm.name" maxlength="160" required /></label
+        ><label>环境描述<textarea v-model="assetForm.description" maxlength="2000"></textarea></label
         ><label
           >MCP 已发布环境 *<select v-model="assetForm.environmentId" required
             ><option disabled value="">请选择环境</option
-            ><option v-for="env in environmentCatalog" :key="env.id" :value="env.id"
+            ><option v-if="editingAsset && !environmentCatalog.some(e => e.id === editingAsset.mcpEnvironmentId)" :value="editingAsset.mcpEnvironmentId">当前绑定不可用 · 仅保留原配置</option>
+            <option v-for="env in environmentCatalog" :key="env.id" :value="env.id"
               >{{ env.name }} · Python {{ env.pythonVersion }} · v{{ env.versionNumber }}</option
             ></select
           ></label
@@ -1026,11 +1032,11 @@
           网络{{ selectedEnvironment.networkEnabled ? "开启" : "禁用" }} / 超时
           {{ selectedEnvironment.timeoutSeconds }}s</div
         ><p v-if="!environmentCatalog.length" class="ds-alert error"
-          >MCP 尚未发布 Python 环境，请先到 MCP 管理端的 Python 管理页面发布。</p
+          >没有可用的已发布环境，请管理员检查 MCP 节点镜像和发布状态。</p
         ><footer
           ><button type="button" @click="assetOpen = false">取消</button
-          ><button class="ds-primary" :disabled="busy || !environmentCatalog.length">{{
-            busy ? "添加中…" : "添加环境"
+          ><button class="ds-primary" :disabled="busy || !assetForm.environmentId || !assetForm.name">{{
+            busy ? "保存中…" : editingAsset ? "保存修改" : "添加环境"
           }}</button></footer
         ></form
       ></div

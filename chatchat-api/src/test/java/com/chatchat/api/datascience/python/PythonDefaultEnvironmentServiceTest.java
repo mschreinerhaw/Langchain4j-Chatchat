@@ -44,7 +44,7 @@ class PythonDefaultEnvironmentServiceTest {
 
     @Test void explicitDefaultIsPersistedWithTenantAndOwnerAndCannotSelectAnotherUsersAsset() {
         var asset = asset("selected", "published");
-        when(assets.findByIdAndTenantIdAndOwnerId("selected", "tenant", "owner")).thenReturn(Optional.of(asset));
+        when(assets.findLockedByIdAndTenantIdAndOwnerId("selected", "tenant", "owner")).thenReturn(Optional.of(asset));
         when(python.environment("published")).thenReturn(environment(5, "new-image", "PUBLISHED"));
         service.setDefault("tenant", "owner", "selected");
         var saved = org.mockito.ArgumentCaptor.forClass(PythonEnvironmentPreference.class);
@@ -67,7 +67,7 @@ class PythonDefaultEnvironmentServiceTest {
 
     @Test void draftOrDisabledDefaultsAndUnavailableControlPlanesDoNotAdmitWork() {
         var asset = asset("asset", "published");
-        when(assets.findByIdAndTenantIdAndOwnerId("asset", "tenant", "owner")).thenReturn(Optional.of(asset));
+        when(assets.findLockedByIdAndTenantIdAndOwnerId("asset", "tenant", "owner")).thenReturn(Optional.of(asset));
         when(python.environment("published")).thenReturn(environment(5, "image", "DRAFT"));
         assertThatThrownBy(() -> service.setDefault("tenant", "owner", "asset")).hasMessageContaining("尚未发布或已停用");
         when(python.environment("published")).thenThrow(new IllegalStateException("unavailable"));

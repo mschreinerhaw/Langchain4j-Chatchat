@@ -55,6 +55,23 @@ public class PythonDataScienceController {
         });
     }
 
+    @PutMapping("/assets/{id}")
+    public ApiResponse<?> updateAsset(@PathVariable("id") String id,
+            @RequestBody PythonDataScienceService.AssetRequest body, HttpServletRequest request) {
+        return call(() -> {
+            Scope s = scope(request);
+            return service.updateAsset(s.tenant(), s.user(), id, body);
+        });
+    }
+
+    @DeleteMapping("/assets/{id}")
+    public ApiResponse<?> deleteAsset(@PathVariable("id") String id, HttpServletRequest request) {
+        return call(() -> {
+            Scope s = scope(request);
+            return service.deleteAsset(s.tenant(), s.user(), id);
+        });
+    }
+
     @PostMapping("/assets")
     public ApiResponse<?> createAsset(@RequestBody PythonDataScienceService.AssetRequest body, HttpServletRequest request) {
         return call(() -> {

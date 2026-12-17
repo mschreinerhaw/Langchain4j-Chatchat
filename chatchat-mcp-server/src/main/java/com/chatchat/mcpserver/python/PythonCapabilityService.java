@@ -27,11 +27,29 @@ public class PythonCapabilityService {
     private final PythonDataFileService dataFiles;
 
     public List<PythonEnvironment> environments(boolean published) {
-        return published ? environments.findByStatusOrderByNameAsc("PUBLISHED") : environments.findAllByOrderByUpdatedAtDesc();
+        if (!published) return environments.findAllByOrderByUpdatedAtDesc();
+        return environments.findByStatusOrderByNameAsc("PUBLISHED").stream()
+            .map(this::checkedEnvironment).filter(e -> "PUBLISHED".equals(e.getStatus())).toList();
     }
 
     public PythonEnvironment environmentState(String id) {
-        return environment(id);
+        return checkedEnvironment(environment(id));
+    }
+
+    private PythonEnvironment checkedEnvironment(PythonEnvironment environment) {
+        if (!"PUBLISHED".equals(environment.getStatus())) return environment;
+        try {
+            runtime.resolveImageId(environment);
+            return environment;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (java.io.IOException | RuntimeException unavailable) {
+            // Fail closed without changing the administrator's publication record.
+        }
+        var view = new PythonEnvironment();
+        org.springframework.beans.BeanUtils.copyProperties(environment, view);
+        view.setStatus("UNAVAILABLE");
+        return view;
     }
     public com.chatchat.common.mcp.python.McpPythonControlPlanePort.EnvironmentRuntime environmentRuntime(String id) {
         try { return runtime.describeRuntime(publishedEnvironment(id)); }

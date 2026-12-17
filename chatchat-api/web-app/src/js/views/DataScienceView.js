@@ -6,6 +6,8 @@ import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import "monaco-editor/min/vs/editor/editor.main.css";
 import {
   createPythonAsset,
+  updatePythonAsset,
+  deletePythonAsset,
   setDefaultPythonEnvironment,
   executePythonScript,
   fetchMcpPythonEnvironments,
@@ -141,6 +143,7 @@ export default {
     dataUploadForm: { purpose: "", retention: "PERMANENT" },
     environmentCatalog: [],
     assetOpen: false,
+    editingAsset: null,
     publishOpen: false,
     publishUpdating: false,
     publishBusy: false,
@@ -904,7 +907,22 @@ export default {
       this._studioModels?.forEach(model => model.dispose()); this._studioModels?.clear();
       this.editor = null;
     },
-    openAssetDialog() {
+    async removeEnvironment(asset) {
+      if (!await this.openIdeConfirm({ title: "删除 Python 环境", message: `确认删除“${asset.name}”？只移除当前账号的环境绑定，保留共享镜像和历史记录。`, confirmText: "删除" })) return;
+      await this.action(async () => {
+        await deletePythonAsset(asset.id);
+        if (this.form.assetId === asset.id) this.form.assetId = "";
+        await this.load(true);
+        this.showTransientMessage("已删除 Python 环境");
+      });
+    },
+    openAssetDialog(asset = null) {
+      this.editingAsset = asset;
+      this.assetForm = {
+        name: asset?.name || "",
+        description: asset?.description || "",
+        environmentId: asset?.mcpEnvironmentId || this.environmentCatalog[0]?.id || ""
+      };
       this.assetOpen = true;
       this.error = "";
     },
@@ -958,13 +976,10 @@ export default {
     dataStatusLabel(status) { return ({ AVAILABLE: "可用", TRANSFERRING: "传输中", TRANSFER_FAILED: "传输失败" })[status] || status; },
     async createAsset() {
       await this.action(async () => {
-        const asset = await createPythonAsset(this.assetForm);
+        if (this.editingAsset) await updatePythonAsset(this.editingAsset.id, this.assetForm);
+        else await createPythonAsset(this.assetForm);
         this.assetOpen = false;
-        this.showTransientMessage(
-          asset.status === "READY"
-            ? "Python Asset 已就绪"
-            : "环境创建失败，请检查 Docker 服务和镜像配置"
-        );
+        this.showTransientMessage(this.editingAsset ? "环境已更新" : "已添加 Python 环境");
         await this.load();
       });
     },

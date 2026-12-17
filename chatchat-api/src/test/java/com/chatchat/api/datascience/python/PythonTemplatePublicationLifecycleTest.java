@@ -60,6 +60,7 @@ class PythonTemplatePublicationLifecycleTest {
     @Test
     void codeToolRunsOnlyForOwnedReadyAsset() {
         PythonAssetEntity asset = asset();
+        when(mcp.environment("env-1")).thenReturn(environment(1));
         when(assetRepository.findByIdAndTenantIdAndOwnerId("asset-1", "tenant-1", "alice"))
                 .thenReturn(Optional.of(asset));
         PythonRuntimeService.ExecResult output = new PythonRuntimeService.ExecResult(0, "print(1)\n", "", 1, false);
@@ -72,7 +73,8 @@ class PythonTemplatePublicationLifecycleTest {
     void scriptSaveRejectsStaleVersionBeforeWriting() {
         PythonAssetEntity asset = asset();
         PythonScriptEntity script = script("print('newer')", 3);
-        when(assetRepository.findByIdAndTenantIdAndOwnerId("asset-1", "tenant-1", "alice"))
+        when(mcp.environment("env-1")).thenReturn(environment(1));
+        when(assetRepository.findLockedByIdAndTenantIdAndOwnerId("asset-1", "tenant-1", "alice"))
                 .thenReturn(Optional.of(asset));
         when(scriptRepository.findLockedByIdAndTenantIdAndOwnerId("script-1", "tenant-1", "alice"))
                 .thenReturn(Optional.of(script));
@@ -175,6 +177,25 @@ class PythonTemplatePublicationLifecycleTest {
         script.setStatus("TESTED");
         script.setLastTestSucceeded(true);
         return script;
+    }
+
+    @Test void environmentMutationRequiresOwnershipAndPreservesDependencies() {
+        var defaults = org.mockito.Mockito.mock(PythonDefaultEnvironmentService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"defaultEnvironments",defaults);
+        var asset = asset();
+        when(assetRepository.findLockedByIdAndTenantIdAndOwnerId("asset-1","tenant-1","alice")).thenReturn(Optional.of(asset));
+        when(assetRepository.findLockedByIdAndTenantIdAndOwnerId("asset-1","tenant-1","bob")).thenReturn(Optional.empty());
+        var edit = new PythonDataScienceService.AssetRequest("renamed","desc","env-1");
+        assertThatThrownBy(() -> service.updateAsset("tenant-1","bob","asset-1",edit)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.deleteAsset("tenant-1","bob","asset-1")).isInstanceOf(IllegalArgumentException.class);
+        service.updateAsset("tenant-1","alice","asset-1",edit);
+        assertThat(asset.getName()).isEqualTo("renamed");
+        when(scriptRepository.existsByAssetId("asset-1")).thenReturn(true,false);
+        assertThatThrownBy(() -> service.deleteAsset("tenant-1","alice","asset-1")).isInstanceOf(IllegalStateException.class);
+        when(defaults.defaultAssetId("tenant-1","alice")).thenReturn("asset-1",null);
+        assertThatThrownBy(() -> service.deleteAsset("tenant-1","alice","asset-1")).isInstanceOf(IllegalStateException.class);
+        assertThat(service.deleteAsset("tenant-1","alice","asset-1")).isTrue();
+        verify(assetRepository).delete(asset);
     }
 
     private PythonAssetEntity asset() {

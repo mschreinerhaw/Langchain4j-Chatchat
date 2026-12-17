@@ -58,17 +58,49 @@ public class PythonDataScienceService {
 
     @Transactional
     public PythonAssetEntity createAsset(String tenant, String owner, AssetRequest request) {
+        return saveAsset(tenant, owner, new PythonAssetEntity(), request);
+    }
+
+    private PythonAssetEntity lockedAsset(String tenant, String owner, String id) {
+        return assetRepository.findLockedByIdAndTenantIdAndOwnerId(id, tenant, owner)
+            .orElseThrow(() -> new IllegalArgumentException("环境不存在或不属于当前用户"));
+    }
+
+    @Transactional
+    public PythonAssetEntity updateAsset(String tenant, String owner, String id, AssetRequest request) {
+        return saveAsset(tenant, owner, lockedAsset(tenant, owner, id), request);
+    }
+
+    @Transactional
+    public boolean deleteAsset(String tenant, String owner, String id) {
+        var asset = lockedAsset(tenant, owner, id);
+        if (id.equals(defaultEnvironments.defaultAssetId(tenant, owner)))
+            throw new IllegalStateException("请先将其他可用环境设为默认环境");
+        if (scriptRepository.existsByAssetId(id) || templateRepository.existsByAssetId(id))
+            throw new IllegalStateException("环境仍关联脚本或模板，请先处理关联内容");
+        assetRepository.delete(asset);
+        return true;
+    }
+
+    private PythonAssetEntity saveAsset(String tenant, String owner, PythonAssetEntity asset, AssetRequest request) {
         if (request == null) throw new IllegalArgumentException("环境配置不能为空");
         requireText(request.name(), "环境名称不能为空");
         requireText(request.environmentId(), "必须选择 MCP 已发布环境");
+        if (request.name().trim().length() > 160 || (request.description()!=null && request.description().length()>2000))
+            throw new IllegalArgumentException("环境名称或描述过长");
+        asset.setName(request.name().trim());
+        asset.setDescription(trim(request.description()));
+        if (asset.getMcpEnvironmentId()!=null) {
+            if (request.environmentId().equals(asset.getMcpEnvironmentId()))
+                return assetRepository.save(asset);
+            if (templateRepository.existsByAssetId(asset.getId()))
+                throw new IllegalStateException("已有模板绑定此环境，请新建环境并重新发布模板");
+        }
         var env = mcp.environment(request.environmentId());
         if (!"PUBLISHED".equalsIgnoreCase(or(env.status(), "")))
             throw new IllegalArgumentException("必须选择 MCP 已发布环境");
-        PythonAssetEntity asset = new PythonAssetEntity();
         asset.setTenantId(tenant);
         asset.setOwnerId(owner);
-        asset.setName(request.name().trim());
-        asset.setDescription(trim(request.description()));
         asset.setMcpEnvironmentId(env.id());
         asset.setMcpEnvironmentVersion(env.versionNumber());
         asset.setDockerImage(env.dockerImage());
@@ -84,16 +116,19 @@ public class PythonDataScienceService {
         asset.setStatus("CREATING");
         asset = assetRepository.saveAndFlush(asset);
         var result = mcp.provision(env.id(), tenant, owner, asset.getId());
+        if (!result.ready()) throw new IllegalStateException("MCP 环境初始化失败，请检查节点镜像及工作目录");
         asset.setContainerName(result.containerName());
         asset.setWorkspacePath(result.workspacePath());
-        asset.setStatus(result.ready() ? "READY" : "FAILED");
-        asset.setStatusMessage(result.ready() ? "MCP 隔离环境已就绪" : result.message());
+        asset.setStatus("READY");
+        asset.setStatusMessage("MCP 隔离环境已就绪");
         return assetRepository.save(asset);
     }
 
     @Transactional
     public PythonScriptEntity saveScript(String tenant, String owner, ScriptRequest request) {
-        PythonAssetEntity asset = ownedReadyAsset(request.assetId(), tenant, owner);
+        PythonAssetEntity asset = lockedAsset(tenant, owner, request.assetId());
+        applyMcpEnvironmentStatus(asset);
+        if (!"READY".equals(asset.getStatus())) throw new IllegalStateException(asset.getStatusMessage());
         requireText(request.fileName(), "脚本文件名不能为空");
         if(!"__init__.py".equals(request.fileName()) || request.sourceCode()==null)
             requireText(request.sourceCode(), "脚本代码不能为空");
@@ -528,6 +563,7 @@ public class PythonDataScienceService {
             asset.setStatus(status);
             asset.setStatusMessage("READY".equals(status)
                     ? "MCP 环境状态正常"
+                    : "UNAVAILABLE".equals(environment.status()) ? "MCP 节点无法使用此镜像，请更换环境或联系管理员"
                     : "MCP 环境报告状态：" + environment.status());
         } catch (RuntimeException ex) {
             asset.setStatus("FAILED");

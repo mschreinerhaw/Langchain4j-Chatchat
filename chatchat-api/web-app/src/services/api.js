@@ -141,6 +141,12 @@ export function fetchMcpPythonEnvironments() { return apiRequest("/data-science/
 export function fetchPythonCodeModels() { return apiRequest("/data-science/python/models"); }
 export function fetchPythonAssistSkills() { return apiRequest("/data-science/python/assist/skills"); }
 export function createPythonAsset(payload) { return apiRequest("/data-science/python/assets", { method: "POST", body: JSON.stringify(payload) }); }
+export function updatePythonAsset(id, payload) {
+  return apiRequest(`/data-science/python/assets/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(payload) });
+}
+export function deletePythonAsset(id) {
+  return apiRequest(`/data-science/python/assets/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
 export function setDefaultPythonEnvironment(id) { return apiRequest(`/data-science/python/assets/${encodeURIComponent(id)}/default`, { method: "POST" }); }
 export function savePythonScript(payload) { return apiRequest("/data-science/python/scripts", { method: "POST", body: JSON.stringify(payload) }); }
 export function deletePythonScript(id) { return apiRequest(`/data-science/python/scripts/${encodeURIComponent(id)}`, { method: "DELETE" }); }

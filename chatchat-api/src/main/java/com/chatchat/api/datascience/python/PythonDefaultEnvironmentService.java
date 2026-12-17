@@ -28,7 +28,8 @@ public class PythonDefaultEnvironmentService {
 
     @Transactional
     public Selection setDefault(String tenant, String owner, String assetId) {
-        var asset = owned(tenant, owner, assetId);
+        var asset = assets.findLockedByIdAndTenantIdAndOwnerId(assetId, tenant, owner)
+            .orElseThrow(() -> new IllegalArgumentException("默认 Python 环境不存在或不属于当前用户，请重新选择"));
         var environment = requirePublished(asset.getMcpEnvironmentId());
         var preference = preferences.findById(key(tenant, owner)).orElseGet(PythonEnvironmentPreference::new);
         preference.setId(key(tenant, owner)); preference.setTenantId(tenant); preference.setOwnerId(owner);

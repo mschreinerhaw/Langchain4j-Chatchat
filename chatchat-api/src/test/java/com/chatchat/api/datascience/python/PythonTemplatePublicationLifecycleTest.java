@@ -244,6 +244,17 @@ class PythonTemplatePublicationLifecycleTest {
         assertThatThrownBy(()->service.publish("tenant-1","alice","script-1",plain)).hasMessageContaining("重新试运行");
         verify(mcp,never()).synchronizeTemplate(any(),any());
     }
+    @Test void sharesReadinessWithFingerprintButRechecksAfterTrial() {
+        var script=script("print(1)",1);
+        when(assetRepository.findByIdAndTenantIdAndOwnerId("asset-1","tenant-1","alice")).thenReturn(Optional.of(asset()));
+        verifyByTrial(script,"{}");
+        var order=org.mockito.Mockito.inOrder(mcp);
+        order.verify(mcp).environment("env-1");
+        order.verify(mcp).preview(eq("env-1"),eq("tenant-1"),eq("alice"),eq("asset-1"),any(),any(),any(),any());
+        order.verify(mcp).environment("env-1");
+        order.verifyNoMoreInteractions();
+    }
+
     @Test void failedTrialClearsPriorSuccessfulEvidence(){
         var script=script("print(1)",1);when(assetRepository.findByIdAndTenantIdAndOwnerId("asset-1","tenant-1","alice")).thenReturn(Optional.of(asset()));
         verifyByTrial(script,"{}");

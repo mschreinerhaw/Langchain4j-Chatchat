@@ -13,7 +13,7 @@ import java.util.concurrent.*;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
- * Asset/workspace 持久化，Docker 容器只在单次执行期间存在。
+ * Studio 和普通模板复用作用域内的环境服务。受管 Coding 操作保留独立容器及执行证明。
  */
 @Service
 @RequiredArgsConstructor
@@ -193,102 +193,132 @@ public class PythonDockerRuntime {
             Path workspace = workspace(tenantId, ownerId, assetId);
             Files.createDirectories(workspace.resolve("scripts"));
             Files.createDirectories(workspace.resolve("output"));
-            ExecResult inspect = run(List.of(properties.getDockerCommand(), "image", "inspect", environment.getDockerImage()), Duration.ofSeconds(30));
-            if (inspect.exitCode() != 0)
-                return new ProvisionResult(false, "", workspace.toString(), "MCP 节点不存在受控 Runtime 镜像：" + environment.getDockerImage());
-            return new ProvisionResult(true, "", workspace.toString(), "Asset workspace 已就绪；执行时创建临时容器");
+            Endpoint endpoint = ensureStudio(environment, tenantId, ownerId, assetId);
+            running.put(environmentKey(environment), endpoint);
+            return new ProvisionResult(true, endpoint.container(), workspace.toString(), "Python 环境服务已就绪");
         } catch (Exception ex) {
             return new ProvisionResult(false, "", "", ex.getMessage());
         }
     }
 
     private record PreviewKey(String tenant, String owner, UUID id) {}
-    private static final class Preview {
-        final String container = "chatchat-py-preview-" + UUID.randomUUID();
-        boolean killed;
+    private record Endpoint(String container, Path socket) {}
+    private final ConcurrentMap<PreviewKey, Endpoint> previews = new ConcurrentHashMap<>();
+    private record EnvironmentKey(String id, int version, String image) {}
+    private final ConcurrentMap<EnvironmentKey, Endpoint> running = new ConcurrentHashMap<>();
+    private EnvironmentKey environmentKey(PythonEnvironment env) {
+        return new EnvironmentKey(env.getId(), env.getVersionNumber(), env.getDockerImage());
     }
-    private final ConcurrentMap<PreviewKey, Preview> previews = new ConcurrentHashMap<>();
+    public boolean serviceAvailable(PythonEnvironment env) {
+        var key = environmentKey(env);
+        var endpoint = running.get(key);
+        if (endpoint == null) return false;
+        if (studio.ready(objectMapper, endpoint.socket())) return true;
+        running.remove(key, endpoint);
+        return false;
+    }
+    private final PythonStudioServiceClient studio = new PythonStudioServiceClient();
+    @jakarta.annotation.PreDestroy void shutdownStudioClient() { studio.close(); }
 
     public boolean stopPreview(String tenant, String owner, UUID id) {
-        var key = new PreviewKey(tenant, owner, id);
-        Preview preview = previews.get(key);
-        if (preview == null) return false;
-        synchronized (preview) {
-            if (preview.killed) return true;
-            if (previews.get(key) != preview) return false;
-            try {
-                // A request before docker run has started is retryable. Never accept a container name from the caller.
-                ExecResult result = run(List.of(properties.getDockerCommand(), "kill", preview.container), Duration.ofSeconds(5));
-                preview.killed = result.exitCode() == 0;
-                return preview.killed;
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("停止请求被中断", ex);
-            } catch (IOException ex) {
-                throw new IllegalStateException("无法停止脚本", ex);
+        Endpoint endpoint = previews.get(new PreviewKey(tenant, owner, id));
+        if (endpoint == null) return false;
+        try {
+            return studio.call(objectMapper, endpoint.socket(), "stop", Map.of("id", id), 5).path("accepted").asBoolean();
+        } catch (IOException ex) {
+            throw new IllegalStateException("环境服务未确认停止", ex);
+        }
+    }
+
+    private Endpoint endpoint(PythonEnvironment env, String tenant, String owner, String asset) throws IOException {
+        validateEnvironment(env);
+        var scope = List.of(tenant, owner, asset, env.getId(), env.getVersionNumber(), env.getDockerImage(),
+                env.getRuntimeUser(), env.getCpuLimit(), env.getMemoryLimit(), env.getDiskLimit(), env.getTmpfsLimit(),
+                env.getTimeoutSeconds(), env.getNetworkPolicy(), Objects.toString(env.getNetworkName(), ""), properties.getOutputLimitBytes(), properties.getStudioIdleSeconds(), "studio-v2");
+        String key = PythonOperationWorkspace.hash(objectMapper.writeValueAsBytes(scope)).substring(0, 32);
+        Path parent = Paths.get(properties.getWorkspaceRoot()).toAbsolutePath().normalize().resolve(".studio");
+        Files.createDirectories(parent);
+        Files.setPosixFilePermissions(parent, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        Path socket = parent.resolve(key).resolve("api.sock");
+        return new Endpoint("chatchat-studio-" + key, socket);
+    }
+
+    private final Object[] startupLocks = java.util.stream.IntStream.range(0, 32).mapToObj(i -> new Object()).toArray();
+
+    private Endpoint ensureStudio(PythonEnvironment env, String tenant, String owner, String asset)
+            throws IOException, InterruptedException {
+        var endpoint = endpoint(env, tenant, owner, asset);
+        if (studio.ready(objectMapper, endpoint.socket())) return endpoint;
+        synchronized (startupLocks[Math.floorMod(endpoint.hashCode(), startupLocks.length)]) {
+            if (studio.ready(objectMapper, endpoint.socket())) return endpoint;
+            String image = resolveImageId(env);
+            String bootstrap;
+            try (var stream = getClass().getResourceAsStream("/python/studio_service.py")) {
+                if (stream == null) throw new IOException("缺少 Python 环境服务程序");
+                bootstrap = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
             }
+            var user = env.getRuntimeUser().split(":");
+            var command = new ArrayList<>(List.of(properties.getDockerCommand(), "run", "--rm", "--detach",
+                    "--pull=never", "--name", endpoint.container(), "--label", "chatchat.python.service=studio",
+                    "--label", "chatchat.python.environment=" + env.getId(), "--read-only",
+                    "--security-opt", "no-new-privileges:true", "--cap-drop", "ALL",
+                    "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL",
+                    "--user", "0:0", "--pids-limit", "256", "--cpus", env.getCpuLimit(), "--memory", env.getMemoryLimit(),
+                    "--network", "NONE".equals(env.getNetworkPolicy()) ? "none" : env.getNetworkName(),
+                    "--tmpfs", "/tmp:rw,noexec,nosuid,mode=1777,size=" + env.getTmpfsLimit(),
+                    "--tmpfs", "/workspace/scripts:rw,noexec,nosuid,mode=0755,size=32m",
+                    "--tmpfs", "/workspace/output:rw,noexec,nosuid,mode=1777,size=" + env.getDiskLimit(),
+                    "-v", endpoint.socket().getParent() + ":/control:rw",
+                    "-v", dataFiles.uploads(tenant, owner).toAbsolutePath() + ":/data/input:ro",
+                    "--entrypoint", "python", image, "-I", "-S", "-B", "-c", bootstrap,
+                    user[0], user.length > 1 ? user[1] : user[0], String.valueOf(env.getTimeoutSeconds()),
+                    String.valueOf(properties.getOutputLimitBytes()), String.valueOf(Math.max(30,properties.getStudioIdleSeconds()))));
+            var started = run(command, Duration.ofSeconds(30));
+            for (int i=0; i<100; i++) {
+                if (studio.ready(objectMapper, endpoint.socket())) return endpoint;
+                Thread.sleep(50);
+            }
+            throw new IOException("Python 环境服务未就绪，请检查服务容器 " + endpoint.container()
+                    + "，启动退出码 " + started.exitCode());
         }
     }
 
     public ExecResult executePreview(PythonEnvironment env, String tenant, String owner, String asset, String fileName,
                                      String source, Map<String,Object> parameters, UUID id) {
-        var key = new PreviewKey(tenant, owner, id);
-        var preview = new Preview();
-        if (previews.putIfAbsent(key, preview) != null) throw new IllegalArgumentException("重复的运行编号");
-        try {
-            var result = execute(env, tenant, owner, asset, fileName, source, parameters, preview.container);
-            synchronized (preview) {
-                return preview.killed && result.exitCode() == 137
-                        ? new ExecResult(result.containerId(), 137, result.stdout(), result.stderr(), result.durationMs(), false, true)
-                        : result;
-            }
-        } finally {
-            previews.remove(key, preview);
-        }
-    }
-
-    public ExecResult execute(PythonEnvironment env, String tenant, String owner, String asset, String fileName, String source, Map<String, Object> parameters) {
-        return execute(env, tenant, owner, asset, fileName, source, parameters,
-                "chatchat-py-" + safe(asset).toLowerCase(Locale.ROOT) + "-" + UUID.randomUUID().toString().substring(0, 8));
-    }
-
-    private ExecResult execute(PythonEnvironment env, String tenant, String owner, String asset, String fileName,
-                               String source, Map<String,Object> parameters, String container) {
-        if (fileName == null || !com.chatchat.common.runtime.coding.CodingScript.safeFileName(fileName))
+        if (!com.chatchat.common.runtime.coding.CodingScript.safeFileName(fileName))
             throw new IllegalArgumentException("非法 Python 文件名");
-        validateEnvironment(env);
-
+        var key = new PreviewKey(tenant, owner, id);
+        long start = System.nanoTime();
+        Endpoint endpoint;
         try {
-            ProvisionResult ready = provision(env, tenant, owner, asset);
-            if (!ready.ready()) return new ExecResult(container, -1, "", ready.message(), 0, false);
-            Path assetWorkspace = workspace(tenant, owner, asset);
-            Path scripts = assetWorkspace.resolve("scripts");
-            Path inputRoot = dataFiles.uploads(tenant, owner);
-            Path script = scripts.resolve(fileName).normalize();
-            if (!script.startsWith(scripts)) throw new IllegalArgumentException("非法脚本路径");
-            Files.writeString(script, source, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-            String input = objectMapper.writeValueAsString(parameters == null ? Map.of() : parameters);
-            List<String> command = new ArrayList<>(List.of(properties.getDockerCommand(), "run", "--rm", "--name", container,
-                    "--label", "chatchat.python.asset=" + asset, "--label", "chatchat.python.environment=" + env.getId(),
-                    "--cpus", env.getCpuLimit(), "--memory", env.getMemoryLimit(), "--pids-limit", "256",
-                    "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-                    "--user", env.getRuntimeUser(), "--tmpfs", "/tmp:rw,noexec,nosuid,size=" + env.getTmpfsLimit(),
-                    "--tmpfs", "/workspace/output:rw,noexec,nosuid,size=" + env.getDiskLimit(),
-                    "-v", assetWorkspace.toAbsolutePath() + ":/workspace:ro", "-v", inputRoot.toAbsolutePath() + ":/data/input:ro",
-                    "-w", "/workspace", "-e", "CHATCHAT_INPUT_JSON=" + input));
-            if ("NONE".equals(env.getNetworkPolicy())) command.addAll(List.of("--network", "none"));
-            else command.addAll(List.of("--network", env.getNetworkName()));
-            command.addAll(List.of(env.getDockerImage(), "python", "/workspace/scripts/" + fileName));
-            ExecResult result = run(command, Duration.ofSeconds(env.getTimeoutSeconds()));
-            return new ExecResult(container, result.exitCode(), result.stdout(), result.stderr(), result.durationMs(), result.timedOut());
-        } catch (Exception ex) {
-            return new ExecResult(container, -1, "", ex.getMessage(), 0, false);
-        } finally {
-            try {
-                run(List.of(properties.getDockerCommand(), "rm", "-f", container), Duration.ofSeconds(15));
-            } catch (Exception ignored) {
-            }
+            endpoint = ensureStudio(env, tenant, owner, asset);
+            running.put(environmentKey(env), endpoint);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("环境服务启动被中断", ex);
+        } catch (IOException ex) {
+            throw new IllegalStateException(ex.getMessage(), ex);
         }
+        if (previews.putIfAbsent(key, endpoint) != null) throw new IllegalArgumentException("重复的运行编号");
+        try {
+            // Never replay a run on transport failure: the script can have side effects.
+            var reply = studio.call(objectMapper, endpoint.socket(), "run",
+                    Map.of("id", id, "file", fileName, "source", source, "parameters", parameters == null ? Map.of() : parameters),
+                    env.getTimeoutSeconds()+15);
+            if (reply.path("busy").asBoolean()) throw new IllegalStateException("该环境正在运行脚本，请稍后再试");
+            if (!reply.path("exit").isInt()) throw new IOException("无效运行回执");
+            return new ExecResult(endpoint.container(), reply.path("exit").asInt(), reply.path("stdout").asText(),
+                    reply.path("stderr").asText(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start),
+                    reply.path("timeout").asBoolean(), reply.path("cancelled").asBoolean());
+        } catch (IOException ex) {
+            return new ExecResult(endpoint.container(), -1, "", "环境服务连接中断，请核对执行结果",
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start), false);
+        } finally { previews.remove(key, endpoint); }
+    }
+
+    public ExecResult execute(PythonEnvironment env, String tenant, String owner, String asset, String fileName,
+                              String source, Map<String,Object> parameters) {
+        return executePreview(env, tenant, owner, asset, fileName, source, parameters, UUID.randomUUID());
     }
 
     private void validateEnvironment(PythonEnvironment env) {
@@ -299,7 +329,7 @@ public class PythonDockerRuntime {
             throw new IllegalArgumentException("Runtime 镜像必须固定版本，禁止 latest 或无标签镜像");
         if (!required(env.getRuntimeUser(), "运行用户").matches("[0-9]{1,10}(:[0-9]{1,10})?"))
             throw new IllegalArgumentException("运行用户必须是非 root UID[:GID]");
-        if (env.getRuntimeUser().startsWith("0") && (env.getRuntimeUser().equals("0") || env.getRuntimeUser().startsWith("0:")))
+        if (env.getRuntimeUser().matches("0+(:.*)?"))
             throw new IllegalArgumentException("禁止 root 用户运行 Python");
         if (!Set.of("NONE", "NAMED").contains(env.getNetworkPolicy()))
             throw new IllegalArgumentException("网络策略只能是 NONE 或 NAMED");

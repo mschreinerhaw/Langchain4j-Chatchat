@@ -89,7 +89,18 @@ public class McpPythonControlPlaneClient implements McpPythonControlPlanePort {
     private String secret(){String secret=credentials.resolvedSecret();if(secret.isBlank())throw new IllegalStateException("内部加密凭据未配置，禁止传输数据");return secret;}
     private String scopeHeader(String value){if(value==null||value.isBlank()||value.length()>256)throw new IllegalArgumentException("非法内部数据作用域");return Base64.getUrlEncoder().withoutPadding().encodeToString(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));}
     private Object get(String path){return exchange("GET",path,null);}private Object post(String path,Object body){return exchange("POST",path,body);}private Object put(String path,Object body){return exchange("PUT",path,body);}
-    private Object exchange(String method,String path,Object body){String token=login();WebClient.RequestBodySpec request=webClient.method(org.springframework.http.HttpMethod.valueOf(method)).uri(url(path)).header(HttpHeaders.AUTHORIZATION,"Bearer "+token).accept(MediaType.APPLICATION_JSON);Object raw=(body==null?request.retrieve():request.contentType(MediaType.APPLICATION_JSON).bodyValue(body).retrieve()).bodyToMono(Object.class).timeout(timeout()).block();return unwrap(raw);}
+    private Object exchange(String method,String path,Object body){String token=requestToken();WebClient.RequestBodySpec request=webClient.method(org.springframework.http.HttpMethod.valueOf(method)).uri(url(path)).header(HttpHeaders.AUTHORIZATION,"Bearer "+token).accept(MediaType.APPLICATION_JSON);Object raw=(body==null?request.retrieve():request.contentType(MediaType.APPLICATION_JSON).bodyValue(body).retrieve()).bodyToMono(Object.class).timeout(timeout()).block();return unwrap(raw);}
+    // The readiness check, dispatch and evidence check belong to the same inbound request.
+    // Never share credentials between HTTP requests or replay a submitted script.
+    private String requestToken() {
+        var attributes = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (attributes == null) return login();
+        String key = getClass().getName() + ".token";
+        if (attributes.getAttribute(key, 0) instanceof String token) return token;
+        String token = login();
+        attributes.setAttribute(key, token, 0);
+        return token;
+    }
     private String login(){Map<String,String> body=Map.of("username",properties.resolvedAdminUsername(credentials),"password",properties.resolvedAdminPassword(credentials));Object raw=webClient.post().uri(url(properties.getAdminLoginPath())).contentType(MediaType.APPLICATION_JSON).bodyValue(body).retrieve().bodyToMono(Object.class).timeout(timeout()).block();Object data=unwrap(raw);if(!(data instanceof Map<?,?> map)||map.get("token")==null)throw new IllegalStateException("MCP 管理端登录未返回 token");return String.valueOf(map.get("token"));}
     private Object unwrap(Object raw){if(raw instanceof Map<?,?> map&&map.containsKey("code")){int code=Integer.parseInt(String.valueOf(map.get("code")));if(code!=200)throw new IllegalStateException(String.valueOf(map.get("message")));return map.get("data");}return raw;}
     private <T>T convert(Object data,Class<T> type){return mapper.convertValue(data,type);}private java.net.URI url(String path){String base=properties.getBaseUrl()==null?"":properties.getBaseUrl().replaceAll("/+$","");return java.net.URI.create(base+(path.startsWith("/")?path:"/"+path));}private Duration timeout(){return Duration.ofMillis(properties.getTimeoutMs()>0?properties.getTimeoutMs():300_000);}private String encode(String value){return java.net.URLEncoder.encode(value,java.nio.charset.StandardCharsets.UTF_8).replace("+","%20");}

@@ -16,4 +16,5 @@ public class PythonRuntimeProperties {
     private String dataRoot = "./data/python-user-data";
     private long maxDataFileBytes = 50L * 1024 * 1024;
     private boolean sharedInputsEnabled;
+    private int studioIdleSeconds = 900;
 }

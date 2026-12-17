@@ -39,7 +39,7 @@ public class PythonCapabilityService {
     private PythonEnvironment checkedEnvironment(PythonEnvironment environment) {
         if (!"PUBLISHED".equals(environment.getStatus())) return environment;
         try {
-            runtime.resolveImageId(environment);
+            if (!runtime.serviceAvailable(environment)) runtime.resolveImageId(environment);
             return environment;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -123,7 +123,7 @@ public class PythonCapabilityService {
         String schema = or(r.inputSchemaJson(), "{}");
         Map<String, Object> resolved = argumentResolver.resolve(schema, r.parameters());
         resolved = dataFiles.resolveFileArguments(schema, resolved, r.tenantId(), r.ownerId());
-        return execute(env, r.tenantId(), r.ownerId(), r.assetId(), null, or(r.fileName(), "preview.py"), source, resolved, r.runId());
+        return execute(env, r.tenantId(), r.ownerId(), r.assetId(), null, or(r.fileName(), "preview.py"), source, resolved, r.runId() == null ? java.util.UUID.randomUUID() : r.runId());
     }
 
     @Transactional

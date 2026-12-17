@@ -195,9 +195,11 @@ public class PythonDataScienceService {
         if ((expectedAssetId != null && !expectedAssetId.equals(script.getAssetId()))
                 || (expectedVersion != null && expectedVersion != script.getCurrentVersion()))
             throw new IllegalStateException("脚本版本或运行环境已变更，请重新打开脚本确认后运行");
-        PythonAssetEntity asset = ownedReadyAsset(script.getAssetId(), tenant, owner);
+        PythonAssetEntity asset = ownedAsset(script.getAssetId(), tenant, owner);
+        var environment = applyMcpEnvironmentStatus(asset);
+        requireReady(asset);
         validateJsonObject(inputSchema, "输入 Schema");
-        var fingerprint=testFingerprint(script,asset,inputSchema);
+        var fingerprint=testFingerprint(script,asset,inputSchema,environment);
         Instant started = Instant.now();
         var result = runId != null ? mcp.previewRun(asset.getMcpEnvironmentId(), tenant, owner, asset.getId(),
                 script.getFileName(), script.getSourceCode(), parameters, inputSchema, runId) : mcp.preview(asset.getMcpEnvironmentId(), tenant, owner, asset.getId(), script.getFileName(), script.getSourceCode(), parameters, inputSchema);
@@ -567,17 +569,26 @@ public class PythonDataScienceService {
     }
 
     private PythonAssetEntity ownedReadyAsset(String id, String tenant, String owner) {
-        PythonAssetEntity asset = assetRepository.findByIdAndTenantIdAndOwnerId(id, tenant, owner).orElseThrow(() -> new IllegalArgumentException("Python Asset 不存在或不属于当前用户"));
+        PythonAssetEntity asset = ownedAsset(id, tenant, owner);
         applyMcpEnvironmentStatus(asset);
+        requireReady(asset);
+        return asset;
+    }
+
+    private PythonAssetEntity ownedAsset(String id, String tenant, String owner) {
+        return assetRepository.findByIdAndTenantIdAndOwnerId(id, tenant, owner)
+                .orElseThrow(() -> new IllegalArgumentException("Python Asset 不存在或不属于当前用户"));
+    }
+
+    private void requireReady(PythonAssetEntity asset) {
         if (!"READY".equals(asset.getStatus()))
             throw new IllegalArgumentException("脚本绑定的环境“" + asset.getName() + "”不可用，请选择可用环境并保存后重试");
-        return asset;
     }
 
     /**
      * Unknown availability must not authorize execution or appear as a successful check.
      */
-    private void applyMcpEnvironmentStatus(PythonAssetEntity asset) {
+    private McpPythonControlPlanePort.EnvironmentView applyMcpEnvironmentStatus(PythonAssetEntity asset) {
         try {
             var environment = mcp.environment(asset.getMcpEnvironmentId());
             asset.setMcpEnvironmentVersion(environment.versionNumber());
@@ -590,11 +601,13 @@ public class PythonDataScienceService {
                     ? "MCP 环境状态正常"
                     : "UNAVAILABLE".equals(environment.status()) ? "MCP 节点无法使用此镜像，请更换环境或联系管理员"
                     : "MCP 环境报告状态：" + environment.status());
+            return environment;
         } catch (RuntimeException ex) {
             asset.setStatus("FAILED");
             asset.setStatusMessage("暂时无法确认运行环境状态，请稍后重试");
             log.debug("MCP environment unavailable for asset {}: {}",
                     asset.getId(), ex.getMessage());
+            return null;
         }
     }
 
@@ -618,8 +631,11 @@ public class PythonDataScienceService {
     }
     /** JSON equality ignores object key order and formatting, preserving schema meaning. */
     private com.fasterxml.jackson.databind.JsonNode testFingerprint(PythonScriptEntity script,PythonAssetEntity asset,String schema) {
+        return testFingerprint(script,asset,schema,mcp.environment(asset.getMcpEnvironmentId()));
+    }
+    private JsonNode testFingerprint(PythonScriptEntity script, PythonAssetEntity asset, String schema,
+                                     McpPythonControlPlanePort.EnvironmentView environment) {
         try {
-            var environment=mcp.environment(asset.getMcpEnvironmentId());
             if(environment==null||!"PUBLISHED".equals(environment.status()))throw new IllegalStateException("MCP 环境不可用，请重新选择已发布环境");
             var result=objectMapper.createObjectNode();result.put("scriptId",script.getId());
             result.put("scriptVersion",script.getCurrentVersion());result.put("sourceSha256",sha256(script.getSourceCode()));

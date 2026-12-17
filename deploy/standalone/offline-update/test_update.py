@@ -58,6 +58,9 @@ class OfflineUpgradeTest(unittest.TestCase):
             changes = app.changes(addresses, configs, ids)
             services = json.loads(changes[app.file])["services"]
             self.assertEqual(services["api"]["environment"]["SITE"], "retained")
+            self.assertEqual(services["api"]["environment"]["CHATCHAT_CODING_WORKSPACE_ENABLED"], "true")
+            self.assertEqual(services["api"]["environment"]["CHATCHAT_CODING_WORKSPACE_SQLGLOT_PYTHON"], "/usr/bin/python3")
+            self.assertNotIn("CHATCHAT_CODING_WORKSPACE_ENABLED", services["worker1"]["environment"])
             properties = json.loads(services["api"]["environment"]["SPRING_APPLICATION_JSON"])
             self.assertEqual(properties["site.override"], "retained")
             self.assertIs(properties["chatchat.runtime.coding.unified.open-code-enabled"], True)

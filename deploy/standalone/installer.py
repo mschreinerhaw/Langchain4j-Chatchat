@@ -259,6 +259,8 @@ class Installation:
                 worker['healthcheck']=health(f'bash /opt/runtime-health.sh {18080+i} "" /api/v1/enterprise/auth/me')
             properties=json.loads(api['SPRING_APPLICATION_JSON']);properties.update({'chatchat.runtime.coding.temporal.worker-enabled':True,'chatchat.runtime.coding.temporal.node-id':f'cline-worker-{i}','chatchat.runtime.coding.temporal.max-concurrent-tasks':1});worker['environment']['SPRING_APPLICATION_JSON']=json.dumps(properties)
             s['worker'+str(i)]=worker
+        api.update(CHATCHAT_CODING_WORKSPACE_ENABLED='true',
+                   CHATCHAT_CODING_WORKSPACE_SQLGLOT_PYTHON='/usr/bin/python3')
         studio=svc('studio','studio',user='0:0',entrypoint=['node',node_script+'business-server.mjs'],environment={'CLINE_BUSINESS_CONFIG':self.hp('n/studio.json')},network_mode='service:api',volumes=[self.bind('n',self.hp('n'))],mem_limit='512m');studio.pop('networks')
         if self.portable_daemon():
             studio['healthcheck']=node_health("let c=require(process.env.CLINE_BUSINESS_CONFIG);fetch('http://127.0.0.1:'+c.port+'/healthz',{headers:{Authorization:'Bearer '+c.secret}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))")

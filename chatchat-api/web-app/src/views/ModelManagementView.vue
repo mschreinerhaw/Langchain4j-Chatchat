@@ -288,6 +288,19 @@
               ><span>模型上下文窗口（Token）</span
               ><input v-model.number="form.contextWindowTokens" type="number" min="2" step="1"
             /></label>
+            <details v-if="form.type === 'chat'" style="grid-column: 1 / -1">
+              <summary style="cursor:pointer">OpenCode 高级参数</summary>
+              <p class="model-field-hint">留空沿用原生请求。分阶段限额只能降低输出上限，仍受模型最大输出、上下文剩余空间和任务预算约束。</p>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px">
+                <label class="feature-form-field"><span>非压缩请求上限（Token）</span>
+                  <input v-model.number="form.openCodeRegularTokens" type="number" min="1" :max="form.maxTokens" placeholder="跟随模型" />
+                </label>
+                <label class="feature-form-field"><span>压缩摘要上限（Token）</span>
+                  <input v-model.number="form.openCodeCompactionTokens" type="number" min="1" :max="form.maxTokens" placeholder="跟随模型" />
+                </label>
+              </div>
+              <small class="model-field-hint">保存并发布后对新任务生效。提高模型最大输出前，请先确认供应商和网关支持该值。</small>
+            </details>
             <label v-if="form.type === 'chat'" class="feature-form-field">
               <span>上下文初始值档位</span>
               <select v-model="tokenPreset" name="tokenPreset" @change="applyTokenPreset()">

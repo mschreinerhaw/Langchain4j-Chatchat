@@ -656,6 +656,7 @@ async function broker(r,path){
     upstreamSignal=modelProfile&&!managed?taskSignal(r.contract,controller):controller.signal;
     if(modelProfile)event(r,'model.forwarded',{model:modelProfile.model,requestId,
      maxTokens:outputLimit,
+     ...(reasoning?.executionStage==='COMPACTION'?{executionStage:'COMPACTION',nativeMaxOutputTokens:reasoning.nativeMaxOutputTokens}:{}),
      publishedMaxTokens:modelProfile.maxTokens??null,managedGateway:!!managed});
     if(reservation)settlements.dispatch(reservation);
     const post=resume=>fetch(url,{method:'POST',headers:resume?{...headers,'X-Workflow-Resume':resume}:headers,

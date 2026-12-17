@@ -366,6 +366,8 @@ public class ModelsConfig implements EnvironmentAware, InitializingBean {
         private Integer requestTimeoutSeconds = DEFAULT_REQUEST_TIMEOUT_SECONDS;
         /** Null means unmeasured/unconfigured; never infer a provider window from task budget. */
         private Integer contextWindowTokens;
+        private Integer openCodeRegularTokens;
+        private Integer openCodeCompactionTokens;
         private com.chatchat.common.runtime.coding.CodingEngineType codingEngine =
             com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE;
         /** Streaming providers only. Null retains the total request deadline. */

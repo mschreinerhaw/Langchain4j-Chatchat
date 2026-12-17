@@ -342,3 +342,12 @@ test('a truncated checkpoint records the actual finish reason even without reaso
  assert.equal(records.at(-1).finishReason,'length');
  assert.equal(records.at(-1).executionStage,'COMPACTION');
 });
+
+test('compaction records native and forwarded output caps independently',()=>{
+ const body={messages:[],max_tokens:4096};
+ const events=[];
+ modelReceipt({body,request:JSON.stringify(body),model:'test',
+  reasoning:{executionStage:'COMPACTION',nativeMaxOutputTokens:8192},emit:(_,event)=>events.push(event)});
+ assert.equal(events[0].requestContext.nativeMaxOutputTokens,8192);
+ assert.equal(events[0].requestContext.forwardedMaxOutputTokens,4096);
+});

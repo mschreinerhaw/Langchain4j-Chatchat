@@ -892,6 +892,11 @@ function renderModels(value,taskReasoning){
     ['系统与开发者指令字符',number(context.systemChars)],['最新用户消息字符',number(context.userChars)],
     ['Runtime 分析指令字符',number(context.runtimeInstructionChars)],['历史消息字符',number(context.historyChars)],
     ['工具定义字符',number(context.toolsChars)],['工具回执字符',number(context.toolResultChars)],
+    ...(context.compaction?[
+     ['请求阶段','上下文压缩'],
+     ['原生请求输出上限',context.nativeMaxOutputTokens==null?'未指定':number(context.nativeMaxOutputTokens)],
+     ['平台转发输出上限',context.forwardedMaxOutputTokens==null?'未指定':number(context.forwardedMaxOutputTokens)]
+    ]:[]),
     ['实际思考开关',context.enableThinking===false?'关闭':context.enableThinking===true?'开启':'未记录'],
     ['供应商推理 Token',number(usage.reasoningTokens)],
     ['携带历史推理字符',number(context.reasoningHistoryChars)],['省略历史推理字符',number(context.omittedReasoningChars)],

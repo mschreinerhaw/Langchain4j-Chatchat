@@ -103,10 +103,20 @@ class PlatformModelCatalogServiceTest {
             ",\"codingEngine\":\"OPENCODE\",\"contextWindowTokens\":65536,\"maxTokens\":8192"), draftType));
         assertThat(edited.contextWindowTokens()).isEqualTo(65536);
         assertThat(edited.maxTokens()).isEqualTo(8192);
+        var stages = json.createObjectNode().put("openCodeRegularTokens",4096).put("openCodeCompactionTokens",8192);
+        var update = (com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(draft.formatted("candidate",""));
+        update.setAll(stages);
+        update.put("contextWindowTokens",65536).put("maxTokens",8192);
+        assertThat(service.save(json.treeToValue(update, draftType)).openCodeRegularTokens()).isEqualTo(4096);
+        assertThat(service.resolveChatModel("candidate").config().getOpenCodeCompactionTokens()).isNull();
+        update.put("openCodeCompactionTokens",8193);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.save(json.treeToValue(update, draftType)))
+            .isInstanceOf(IllegalArgumentException.class);
         assertThat(service.resolveChatModel("candidate").config().getContextWindowTokens()).isEqualTo(32768);
         service.publish("chat", "candidate");
         assertThat(service.resolveChatModel("candidate").config().getContextWindowTokens()).isEqualTo(65536);
         assertThat(service.resolveChatModel("candidate").config().getMaxTokens()).isEqualTo(8192);
+        assertThat(service.resolveChatModel("candidate").config().getOpenCodeCompactionTokens()).isEqualTo(8192);
     }
 
     @Test

@@ -200,6 +200,12 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   if(typeof body?.enable_thinking==='boolean')requestContext.enableThinking=body.enable_thinking;
   if(typeof body?.chat_template_kwargs?.enable_thinking==='boolean')
    requestContext.templateThinking=body.chat_template_kwargs.enable_thinking;
+  if(reasoning.executionStage==='COMPACTION'){
+   requestContext.compaction=true;
+   if(Number.isSafeInteger(reasoning.nativeMaxOutputTokens))requestContext.nativeMaxOutputTokens=reasoning.nativeMaxOutputTokens;
+   const forwarded=body.max_tokens??body.max_output_tokens??body.max_completion_tokens;
+   if(Number.isSafeInteger(forwarded))requestContext.forwardedMaxOutputTokens=forwarded;
+  }
   if(reasoning.omittedReasoningChars)requestContext.omittedReasoningChars=reasoning.omittedReasoningChars;
  }
  let pending='',jsonBody='',usage=null,providerModel=model,responseBytes=0,finished=false,observationTruncated=false,streamError,observedProviderError;

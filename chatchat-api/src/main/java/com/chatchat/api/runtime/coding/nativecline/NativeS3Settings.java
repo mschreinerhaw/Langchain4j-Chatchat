@@ -101,6 +101,10 @@ public final class NativeS3Settings {
             if (Arrays.stream(openCodeVisionModels.split(",")).map(String::strip).anyMatch(model::equals))
                 connection.put("imageInput", true);
             connection.put("maxTokens", output);
+            if (config.getOpenCodeRegularTokens() != null)
+                connection.put("openCodeRegularTokens", config.getOpenCodeRegularTokens());
+            if (config.getOpenCodeCompactionTokens() != null)
+                connection.put("openCodeCompactionTokens", config.getOpenCodeCompactionTokens());
         } else if (context != null) {
             connection.put("contextWindow", context);
         }

@@ -9,9 +9,12 @@ export async function resolveRuntimeModel(contract,authority,grant,{fetchImpl=fe
  const chunks=[];let size=0;
  for await(const chunk of response.body){size+=chunk.length;if(size>32768)throw Error('Model connection byte budget exceeded');chunks.push(Buffer.from(chunk));}
  let value;try{value=JSON.parse(Buffer.concat(chunks).toString());}catch{throw Error('Invalid model authority response');}
- if(!value||Object.keys(value).some(k=>!['apiKey','baseUrl','model','maxTokens','contextWindow','imageInput','requestedReasoningEffort','reasoningEffort','reasoningParameter'].includes(k))||!['model','baseUrl','apiKey'].every(k=>typeof value[k]==='string'&&value[k].length>0)||value.model!==contract.runtimeModel.providerModel)throw Error('Runtime model binding differs');
+ if(!value||Object.keys(value).some(k=>!['apiKey','baseUrl','model','maxTokens','openCodeRegularTokens','openCodeCompactionTokens','contextWindow','imageInput','requestedReasoningEffort','reasoningEffort','reasoningParameter'].includes(k))||!['model','baseUrl','apiKey'].every(k=>typeof value[k]==='string'&&value[k].length>0)||value.model!==contract.runtimeModel.providerModel)throw Error('Runtime model binding differs');
  if(value.imageInput!==undefined&&(value.imageInput!==true||contract.engineType!=='OPENCODE'))throw Error('Invalid published image capability');
  if(value.maxTokens!==undefined&&(!Number.isSafeInteger(value.maxTokens)||value.maxTokens!==-1&&value.maxTokens<1))throw Error('Invalid published model token limit');
+ for(const cap of [value.openCodeRegularTokens,value.openCodeCompactionTokens]){
+  if(cap!==undefined&&(contract.engineType!=='OPENCODE'||!Number.isSafeInteger(cap)||cap<1))throw Error('Invalid OpenCode stage output limit');
+ }
  if(value.contextWindow!==undefined&&(!Number.isSafeInteger(value.contextWindow)||value.contextWindow<=Math.max(0,value.maxTokens??0)))throw Error('Invalid published model context window');
  const requested=value.requestedReasoningEffort,effective=value.reasoningEffort;
  const format=value.reasoningParameter;
@@ -86,9 +89,21 @@ export function applyPublishedReasoning(body,profile,responses=false,engine){
 
 // Resolve limits once, before model admission, hashing and provider dispatch.
 export function prepareRuntimeModelRequest(body,profile,responses,engine,headers){
- applyPublishedModelLimit(body,profile,responses,engine);
+ const nativeLimit=[body.max_tokens,body.max_completion_tokens,body.max_output_tokens]
+  .filter(n=>Number.isSafeInteger(n)&&n>0).sort((a,b)=>a-b)[0];
+ const stageLimit=engine==='OPENCODE'
+  ? headers?.['x-runtime-opencode-compaction']==='1'?profile.openCodeCompactionTokens:profile.openCodeRegularTokens
+  : undefined;
+ // Never expand a native request or the Java task budget.
+ applyPublishedModelLimit(body,stageLimit===undefined?profile:{
+  ...profile,maxTokens:profile.maxTokens>0?Math.min(profile.maxTokens,stageLimit):stageLimit
+ },responses,engine);
  const reasoning=applyRuntimeReasoning(body,profile,responses,engine,headers);
  const limit=responses?body.max_output_tokens:body.max_tokens;
+ if(reasoning.executionStage==='COMPACTION'){
+  if(nativeLimit!==undefined)reasoning.nativeMaxOutputTokens=nativeLimit;
+  if(limit!==undefined)reasoning.maxOutputTokens=limit;
+ }
  return {reasoning,limit:Number.isSafeInteger(limit)&&limit>0?limit:null};
 }
 

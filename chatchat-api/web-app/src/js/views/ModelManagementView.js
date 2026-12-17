@@ -55,6 +55,8 @@ const emptyForm = () => ({
   dimension: 1024,
   requestTimeoutSeconds: 300,
   maxTokens: defaultMaxOutputTokens,
+  openCodeRegularTokens: null,
+  openCodeCompactionTokens: null,
   contextWindowTokens: contextByEffort.low,
   codingEngine: "OPENCODE",
   maxRetries: 3,
@@ -351,6 +353,14 @@ export default {
         codingReasoning={...codingReasoning,levels};
       }
       const form = this.form;
+      for (const key of ["openCodeRegularTokens", "openCodeCompactionTokens"]) {
+        if (form.type !== "chat" || form[key] === "" || form[key] == null) form[key] = null;
+        else if (!Number.isInteger(form[key]) || form[key] < 1 || form[key] > form.maxTokens) {
+          this.error = true;
+          this.message = "OpenCode 输出上限必须为正整数，且不能超过模型最大输出 Token";
+          return;
+        }
+      }
       this.saving = true;
       try {
         await savePlatformModel({...form,codingEngine:form.type === "chat" ? "OPENCODE" : null,contextWindowTokens:form.contextWindowTokens || null,codingReasoning,searchProviderId:form.searchProviderIds[0]||""});

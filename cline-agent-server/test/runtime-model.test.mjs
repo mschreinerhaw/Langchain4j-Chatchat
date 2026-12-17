@@ -221,3 +221,20 @@ test('native request preserves system, tools and receipts even after a truncated
  assert.deepEqual(body.messages,original.messages);
  assert.deepEqual(body.tools,original.tools);
 });
+
+test('stage limits preserve native and signed ceilings for both provider protocols',()=>{
+ const profile={maxTokens:8192,openCodeRegularTokens:4096,openCodeCompactionTokens:7000};
+ for(const [compact,native,budget,expected] of [[false,8000,8192,4096],[true,8000,8192,7000],[true,2000,8192,2000],[true,8000,3500,3500]]){
+  for(const responses of [true,false]){
+   const body={max_completion_tokens:native};
+   const result=prepareRuntimeModelRequest(body,{...profile,maxTokens:budget},responses,'OPENCODE',
+     compact?{'x-runtime-opencode-compaction':'1'}:{});
+   assert.equal(result.limit,expected);
+   if(compact){
+    assert.equal(result.reasoning.nativeMaxOutputTokens,native);
+    assert.equal(result.reasoning.maxOutputTokens,expected);
+   }
+   assert.equal(body[responses?'max_output_tokens':'max_tokens'],expected);
+  }
+ }
+});

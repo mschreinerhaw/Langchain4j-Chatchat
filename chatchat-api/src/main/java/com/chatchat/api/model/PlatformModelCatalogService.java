@@ -48,13 +48,21 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                             boolean hasApiKey, String source, long updatedAt,
                             boolean published, boolean pendingChanges,
                             boolean activeEnabled, boolean activeDefault, Integer requestTimeoutSeconds,
-                            boolean internetSearchEnabled,String searchProviderId,List<String> searchProviderIds,ModelReasoningConfig codingReasoning,Integer contextWindowTokens, CodingEngineType codingEngine) { }
+                            boolean internetSearchEnabled,String searchProviderId,List<String> searchProviderIds,ModelReasoningConfig codingReasoning,Integer contextWindowTokens, CodingEngineType codingEngine,Integer openCodeRegularTokens,Integer openCodeCompactionTokens) { }
     public record ModelDraft(String name, String alias, String description, String type, String providerModel, String baseUrl,
                              String protocol, Integer dimension, Integer timeout, Integer maxTokens,
                              Integer maxRetries, String apiKey, Boolean enabled,
                              Boolean defaultModel,
                              @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = RequestTimeoutDeserializer.class)
+                             Integer requestTimeoutSeconds,Boolean internetSearchEnabled,String searchProviderId,List<String> searchProviderIds,ModelReasoningConfig codingReasoning,Integer contextWindowTokens, CodingEngineType codingEngine,Integer openCodeRegularTokens,Integer openCodeCompactionTokens) {
+        public ModelDraft(String name, String alias, String description, String type, String providerModel, String baseUrl,
+                             String protocol, Integer dimension, Integer timeout, Integer maxTokens,
+                             Integer maxRetries, String apiKey, Boolean enabled,
+                             Boolean defaultModel,
+                             @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = RequestTimeoutDeserializer.class)
                              Integer requestTimeoutSeconds,Boolean internetSearchEnabled,String searchProviderId,List<String> searchProviderIds,ModelReasoningConfig codingReasoning,Integer contextWindowTokens, CodingEngineType codingEngine) {
+            this(name, alias, description, type, providerModel, baseUrl, protocol, dimension, timeout, maxTokens, maxRetries, apiKey, enabled, defaultModel, requestTimeoutSeconds, internetSearchEnabled, searchProviderId, searchProviderIds, codingReasoning, contextWindowTokens, codingEngine,null,null);
+        }
         public ModelDraft(String name,String alias,String description,String type,String providerModel,String baseUrl,
                 String protocol,Integer dimension,Integer timeout,Integer maxTokens,Integer maxRetries,String apiKey,
                 Boolean enabled,Boolean defaultModel,Integer requestTimeoutSeconds,Boolean internetSearchEnabled,
@@ -111,7 +119,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
     public synchronized List<ModelView> list() {
         initialize();
         return jdbc.query("SELECT name,alias,description,model_type,provider_model,base_url,protocol,dimension,timeout,request_timeout_seconds,"
-                + "max_tokens,max_retries,coding_reasoning,context_window_tokens,coding_engine,"
+                + "max_tokens,max_retries,coding_reasoning,context_window_tokens,coding_engine,opencode_regular_tokens,opencode_compaction_tokens,"
                 + "enabled,is_default,api_key_cipher,source,updated_at,"
                 + "(SELECT COUNT(*) FROM platform_model_publication p WHERE p.model_type=platform_model_config.model_type"
                 + " AND p.name=platform_model_config.name) AS publication_count,"
@@ -136,7 +144,8 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 rs.getInt("request_timeout_seconds"),internetPolicy!=null&&"chat".equals(rs.getString("model_type"))&&internetPolicy.read(rs.getString("name")).enabled(),
                 internetPolicy==null||!"chat".equals(rs.getString("model_type"))?null:internetPolicy.read(rs.getString("name")).providerId(),
                 internetPolicy==null||!"chat".equals(rs.getString("model_type"))?List.of():internetPolicy.read(rs.getString("name")).providerIds(),decodeReasoning(rs.getString("coding_reasoning")),(Integer)rs.getObject("context_window_tokens"),
-                "chat".equals(rs.getString("model_type")) ? CodingEngineType.OPENCODE : null));
+                "chat".equals(rs.getString("model_type")) ? CodingEngineType.OPENCODE : null,
+                (Integer)rs.getObject("opencode_regular_tokens"), (Integer)rs.getObject("opencode_compaction_tokens")));
     }
 
     private record SavedModelSettings(String cipher, Integer contextWindow, Integer maxOutput, String engine) { }
@@ -192,6 +201,10 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
             if (contextWindow == null) contextWindow = DEFAULT_CONTEXT_WINDOW_TOKENS;
             if (maxOutput == null || (maxOutput == -1 && engine == CodingEngineType.OPENCODE))
                 maxOutput = Math.min(DEFAULT_MAX_OUTPUT_TOKENS, contextWindow / 2);
+            for (Integer cap : new Integer[]{draft.openCodeRegularTokens(), draft.openCodeCompactionTokens()}) {
+                if (cap != null && (cap < 1 || maxOutput == null || cap > maxOutput))
+                    throw new IllegalArgumentException("OpenCode 分阶段输出上限必须为正整数，且不能超过模型最大输出 Token");
+            }
             if (contextWindow < 2 || maxOutput == 0 || maxOutput < -1 || maxOutput >= contextWindow)
                 throw new IllegalArgumentException("上下文窗口必须大于最大输出 Token");
         }
@@ -226,8 +239,8 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                 "user", now);
         }
         if ("chat".equals(type))
-            jdbc.update("UPDATE platform_model_config SET context_window_tokens=?,coding_engine=? WHERE model_type=? AND name=?",
-                contextWindow, engine.name(), type, name);
+            jdbc.update("UPDATE platform_model_config SET context_window_tokens=?,coding_engine=?,opencode_regular_tokens=?,opencode_compaction_tokens=? WHERE model_type=? AND name=?",
+                contextWindow, engine.name(), draft.openCodeRegularTokens(), draft.openCodeCompactionTokens(), type, name);
         if (reasoning != null)
             jdbc.update("UPDATE platform_model_config SET coding_reasoning=? WHERE model_type=? AND name=?",
                 encodeReasoning(reasoning),type,name);
@@ -269,9 +282,9 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
         jdbc.update("DELETE FROM platform_model_publication WHERE model_type=? AND name=?", type, name);
         jdbc.update("INSERT INTO platform_model_publication "
                 + "(model_type,name,provider_model,base_url,protocol,dimension,timeout,request_timeout_seconds,max_tokens,max_retries,"
-                + "api_key_cipher,enabled,is_default,source,published_at,coding_reasoning,context_window_tokens,coding_engine) "
+                + "api_key_cipher,enabled,is_default,source,published_at,coding_reasoning,context_window_tokens,coding_engine,opencode_regular_tokens,opencode_compaction_tokens) "
                 + "SELECT model_type,name,provider_model,base_url,protocol,dimension,timeout,request_timeout_seconds,max_tokens,max_retries,"
-                + "api_key_cipher,enabled,is_default,source,?,coding_reasoning,context_window_tokens,coding_engine FROM platform_model_config WHERE model_type=? AND name=?",
+                + "api_key_cipher,enabled,is_default,source,?,coding_reasoning,context_window_tokens,coding_engine,opencode_regular_tokens,opencode_compaction_tokens FROM platform_model_config WHERE model_type=? AND name=?",
             System.currentTimeMillis(), type, name);
         ensureDefault(type);
         if ("embedding".equals(type)) applyEmbeddingAfterCommit();
@@ -348,7 +361,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
     @Override public synchronized ModelsConfig.ResolvedModelConnection resolveChatModel(String name) {
         initialize();
         List<ModelsConfig.ResolvedModelConnection> matches = jdbc.query(
-            "SELECT name,provider_model,base_url,protocol,timeout,request_timeout_seconds,max_tokens,max_retries,api_key_cipher,context_window_tokens,coding_engine "
+            "SELECT name,provider_model,base_url,protocol,timeout,request_timeout_seconds,max_tokens,max_retries,api_key_cipher,context_window_tokens,coding_engine,opencode_regular_tokens,opencode_compaction_tokens "
                 + "FROM platform_model_publication "
                 + "WHERE model_type='chat' AND enabled=TRUE AND (LOWER(name)=LOWER(?) "
                 + "OR LOWER(provider_model)=LOWER(?)) ORDER BY CASE WHEN LOWER(name)=LOWER(?) THEN 0 ELSE 1 END, published_at DESC",
@@ -366,6 +379,8 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
                     Integer window = (Integer)rs.getObject("context_window_tokens");
                     config.setMaxTokens(Math.min(DEFAULT_MAX_OUTPUT_TOKENS,(window == null ? DEFAULT_CONTEXT_WINDOW_TOKENS : window)/2));
                 }
+                config.setOpenCodeRegularTokens((Integer)rs.getObject("opencode_regular_tokens"));
+                config.setOpenCodeCompactionTokens((Integer)rs.getObject("opencode_compaction_tokens"));
                 config.setContextWindowTokens((Integer)rs.getObject("context_window_tokens"));
                 ModelsConfig.ResolvedModelConnection fileMatch =
                     fileConfig.resolveChatModelConnection(rs.getString("name"));
@@ -433,6 +448,8 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
         for (String table : List.of("platform_model_config", "platform_model_publication")) {
             addColumnIfMissing(table, "request_timeout_seconds", "INTEGER DEFAULT 300");
             addColumnIfMissing(table, "coding_reasoning", "TEXT");
+            addColumnIfMissing(table, "opencode_regular_tokens", "INTEGER");
+            addColumnIfMissing(table, "opencode_compaction_tokens", "INTEGER");
             addColumnIfMissing(table, "context_window_tokens", "INTEGER");
             addColumnIfMissing(table, "coding_engine", "VARCHAR(16) DEFAULT 'OPENCODE' NOT NULL");
             jdbc.update("UPDATE " + table + " SET request_timeout_seconds=300 WHERE request_timeout_seconds IS NULL");

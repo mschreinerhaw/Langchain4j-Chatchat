@@ -1,3 +1,4 @@
+import { isLiteLLM } from './config.js';
 import { applyParameters } from '../protocol/parameters.js';
 import { performance } from 'node:perf_hooks';
 import { openUpstream } from '../adapters/upstream.js';
@@ -54,14 +55,14 @@ export function outgoingHeaders(service: Service, model: Model, stream: boolean,
   catch { throw new GatewayError(400, 'header_rule_error', '请求头规则执行失败'); }
   for (const [key, value] of Object.entries(configured)) {
     const parsed = headerName.safeParse(key);
-    if (!parsed.success || parsed.data.startsWith('x-runtime-') || (service.framework === 'litellm' && parsed.data.startsWith('x-litellm-'))
+    if (!parsed.success || parsed.data.startsWith('x-runtime-') || (isLiteLLM(service) && parsed.data.startsWith('x-litellm-'))
       || ['authorization', 'accept', 'content-type', service.authHeader, 'x-api-key'].includes(parsed.data)
       || typeof value !== 'string' || !/^[\x20-\x7e]*$/.test(value)) {
       throw new GatewayError(400, 'invalid_header', '请求头配置包含无效、保留或认证字段');
     }
     headers[parsed.data] = value;
   }
-  if (service.framework === 'litellm') headers['x-litellm-num-retries'] = '0';
+  if (isLiteLLM(service)) headers['x-litellm-num-retries'] = '0';
   return headers;
 }
 
@@ -162,7 +163,7 @@ export async function proxy(options: {
   try {
     await report('client', body);
     const configured = { ...service.protocol, ...model.protocol };
-    const viaFramework = service.framework === 'litellm';
+    const viaFramework = isLiteLLM(service);
     const hideUsage = viaFramework && options.mode === 'runtime_managed';
     const engine = viaFramework ? 'FRAMEWORK' : direct ? 'DIRECT' : processingMode(model, configured);
     metrics.processingMode = engine;

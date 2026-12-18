@@ -1,43 +1,28 @@
-# LiteLLM 协议适配与离线部署
+# 内置 LiteLLM 转发引擎
 
-Gateway 的 `FRAMEWORK` 模式将 Cline 的 OpenAI Chat Completions 请求交给 LiteLLM 的供应商适配器。LiteLLM 处理上游 API 路径、认证、消息格式、工具参数及工具结果回传。Cline 继续执行工具和推理循环。Runtime OS 继续管理任务状态、取消和预算。
+只构建、分发和运行 llm-compatibility-gateway 一个镜像。保留现有网关的证书、加密密钥、数据卷和对外端口。Node 在启用内置服务时预热 Python 子进程，所有内置服务共用一个 SDK 进程。内部仅监听回环随机端口，每次启动重新生成认证令牌。进程退出后，后续请求可在两秒冷却期后重新启动进程，不重放失败请求。
 
-## 选型与配置
+## 页面配置
 
-LiteLLM 提供可独立运行的 OpenAI Compatible 入口及供应商协议适配器，适合接在现有 Gateway 后端。Vercel AI SDK 的 Provider 接口适合由 TypeScript 应用主动调用，接入这条链路仍需实现 HTTP 协议桥接。Bifrost 也有供应商适配器，本轮依照任务书先验证 LiteLLM。现有的 SSE 分帧、HTTP 传输和 Schema 校验继续用于 Gateway 自身职责。
-参考 [LiteLLM 供应商适配](https://docs.litellm.ai/docs/providers/)、[Vercel AI SDK Provider](https://ai-sdk.dev/providers/ai-sdk-providers/openai-compatible-providers) 和 [Bifrost 文档](https://docs.getbifrost.ai/)。
+1. 打开「上游模型服务」，新增服务，选择「内置 LiteLLM」。填写供应商的 OpenAI 兼容地址、Bearer 密钥、并发限制和连接超时。如有私有 CA，填写 PEM。保留默认接口路径。
+2. 打开「模型映射」，选择该服务和 FRAMEWORK，填写对外别名及供应商实际模型 ID。无需添加 openai/ 前缀。发布后在请求实验室测试普通请求、工具调用和流式响应。
+3. Node 对每次对话传入当前配置快照。新请求使用最新版本，旧请求继续使用原快照。模型列表由网关直接查询供应商。配置与审计页可恢复历史版本。无需维护 LiteLLM YAML、独立数据库或管理端口。
 
-| 模式 | 模型映射 | 用量 |
-| --- | --- | --- |
-| DIRECT | alias → 厂商实际模型 ID | 保留供应商返回的用量 |
-| FRAMEWORK | alias → LiteLLM model_name → 厂商实际模型 ID | 当前为 UNKNOWN |
-| CUSTOM | alias → 厂商实际模型 ID，以及模型级协议规则 | 保留有来源的用量，继续使用现有规则 |
+旧版 litellm 服务仍按外接代理解释。迁移时新增内置服务，重新录入真实上游密钥，逐个迁移别名并验证后再下线旧代理。切换旧代理与内置引擎时不会继承代理密钥。回退旧镜像前先恢复升级前的配置和数据卷备份，旧镜像无法识别新增的框架枚举。
 
-未填写模式的存量映射按是否配置兼容规则保持原有行为。FRAMEWORK 模式支持模型或客户端配置的请求及请求头规则。供应商地址和凭据由 LiteLLM 配置持有。Gateway 拒绝客户端传入的地址、凭据、重试和降级控制字段。示例配置关闭重试、降级、缓存及遥测。网关请求超时仍采用已有的 Runtime Managed 策略。
+## 范围与验证
 
-LiteLLM 的流组装逻辑可以填充上游缺失的 Token 用量，当前 Chat Completions 载荷无法逐请求证明该值来自供应商。Gateway 在 FRAMEWORK 模式过滤缺少来源证明的 usage，并保留 UNKNOWN，避免将估算记入企业账本。要求真实用量的模型路径应继续使用已核验的 DIRECT 或 CUSTOM。参考 [固定版本流组装源码](https://github.com/BerriAI/litellm/blob/v1.110.3/litellm/litellm_core_utils/streaming_handler.py)。
+当前内置引擎支持 OpenAI 兼容 Chat Completions，其他供应商的原生接口需另行适配。DIRECT、CUSTOM 继续走原网关。框架模式保留字段白名单和用量来源限制。服务配置发布成功只表示通过本地校验，不代表供应商可用。
 
-## 离线部署
-
-候选架构为 linux/amd64。先保存现有 Gateway 配置版本和当前镜像标识。在隔离目标执行 `sha256sum -c SHA256SUMS`，再执行 `docker load -i images-amd64.tar.gz`。旧版 Docker 导入后如无法按仓库摘要解析镜像，先核对归档校验和及导入镜像 ID，再在部署环境中指定归档内的标签。
-
-使用 [Compose 文件](../deploy/litellm/compose.yml)、[上游路由模板](../deploy/litellm/config.example.yaml) 和 [镜像版本](../deploy/litellm/images.env)。将 LiteLLM 加入 Gateway 专用网络，保持 4000 端口只在该网络内可达。私有环境文件提供 `LITELLM_MASTER_KEY`、`UPSTREAM_API_BASE`、`UPSTREAM_API_KEY`。如果 Docker 注入企业代理，将内网推理主机加入 `NO_PROXY` 和 `no_proxy`。
+在网关目录执行以下命令。构建阶段运行原有测试及真实 SDK 对本地模拟上游的测试。上线前另需验证真实模型、取消、并发、容器重启及离线导入。
 
 ```sh
-export LITELLM_GATEWAY_NETWORK=<Gateway专用网络>
-export LITELLM_ENV_FILE=/已授权目录/litellm.private.env
-docker compose --env-file deploy/litellm/images.env -f deploy/litellm/compose.yml up -d
+docker build -t llm-compatibility-gateway:embedded-candidate .
 ```
 
-在现有管理页添加上游服务，框架选择 LiteLLM，地址填 `http://litellm:4000`，认证使用私有 Bearer 密钥。添加模型映射，模式选 FRAMEWORK，实际模型 ID 填 LiteLLM 配置里的 `model_name`。Runtime OS 和 Cline 保持使用 Gateway 地址及原有模型别名。配置完整发布后，以新的测试任务验证。回滚时先在 Gateway 恢复原配置版本和镜像，再停用 LiteLLM 服务。
+## 历史外接代理记录
 
-## 候选镜像和依赖检查
-
-- Gateway 候选标签为 `llm-compatibility-gateway:1.2.0-rc.1-litellm-1.110.3`。
-- Gateway 镜像 ID 为 `sha256:de01e1ebc3521a2c9eae5789cd2153b74c39ca689309bb411da2d998984e6230`。
-- LiteLLM 固定为 `v1.110.3`，OCI 摘要见上方镜像版本文件。核心供应商适配采用 [MIT 授权](https://www.litellm.ai/about)。
-- 离线镜像归档 `images-amd64.tar.gz` 的 SHA-256 为 `e2e97af7a42091911afe8f247187dc5b9e77a203d9c50572da88bddee32d98df`。
-- Gateway 生产 npm 依赖审计返回 0 条公告。对 LiteLLM 镜像中的 205 个 Python 包版本执行 OSV 批量查询，返回 0 个命中。镜像系统包扫描和签名验证待补。官方历史 PyPI 供应链公告见 [GitHub 安全公告](https://github.com/advisories/GHSA-92x9-889m-jgmw)。
+以下为旧架构的历史验证，不能作为内置引擎的验收证据。
 
 ## 公网模型边界
 

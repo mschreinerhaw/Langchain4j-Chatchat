@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, mkdir, writeFile, rm, symlink, readFile, realpath} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import plugin, {inventoryPreview} from '../src/opencode-analysis/index.mjs';
+
+async function observer() {
+  let hook;
+  await plugin.setup({tool:{hook(name, fn) { if (name === 'execute.after') hook = fn; }}});
+  return (sessionID, command, text, changes={}) => {
+    const result = {content:[{type:'text',text}],metadata:{status:'completed',exit:0,truncated:false}};
+    const event = {sessionID,tool:'shell',input:{command},status:'completed',result,...changes};
+    hook(event);
+    return result.content[0].text;
+  };
+}
+
+test('mark only consecutive identical successful shell receipts in the same native session', async () => {
+  const emit = await observer();
+  assert.equal(emit('s','a','1'),'1');
+  assert.equal(emit('child','a','1'),'1');
+  assert.match(emit('s','a','1'),/2 times consecutively.*\n1$/);
+  assert.match(emit('s','a','1'),/3 times consecutively/);
+  assert.equal(emit('s','a','2'),'2');
+  assert.equal(emit('s','b','2'),'2');
+  emit('s','b','2',{tool:'edit'});
+  assert.equal(emit('s','b','2'),'2');
+  emit('s','b','2',{status:'error'});
+  assert.equal(emit('s','b','2'),'2');
+});
+
+test('nonzero exits, background work and incomplete output break the sequence', async () => {
+  const emit = await observer();
+  for (const override of [{exit:1},{truncated:true},{status:'running'}]) {
+    const result = {metadata:{status:'completed',exit:0,truncated:false,...override},content:[{type:'text',text:'1'}]};
+    emit('s','a','1');
+    emit('s','a','1',{result});
+    assert.equal(result.content[0].text,'1');
+    assert.equal(emit('s','a','1'),'1');
+  }
+});
+
+test('index keeps delivery constraints, coverage and citations, leaving explicit reads and file intact', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(),'native-index-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const path = 'input/data/2/data-supply-manifest.json';
+  const file = join(root,path);
+  await mkdir(join(root,'input/data/2'),{recursive:true});
+  const entry = {path:'input/data/0/d.jsonl',contextPath:'input/data/1/c.json',
+    reportCitation:'dataset://example',rowCount:7,observedFields:['value']};
+  const manifest = {schemaVersion:'native-data-supply-inventory.v1',supplyFacts:{deliveryComplete:false},
+    resultSchema:{required:['reportMarkdown']},datasets:[entry]};
+  await writeFile(file,JSON.stringify(manifest));
+  assert.equal(inventoryPreview(root,{path}),undefined);
+  const original = JSON.stringify({...manifest,datasets:[{...entry,semantics:{fields:'a'.repeat(40000)},verifiedSnapshotFacts:['example']}]});
+  await writeFile(file,original);
+  const index = inventoryPreview(root,{path});
+  assert.match(index,/offset=1/);
+  assert.deepEqual(JSON.parse(index.split('\n')[1]),manifest);
+  assert.equal(await readFile(file,'utf8'),original);
+  for (const input of [{path,offset:1},{path,limit:100},{path:'../'+path},{path:'input/data/2/other.json'}])
+    assert.equal(inventoryPreview(root,input),undefined);
+  if (process.platform !== 'win32') {
+    await rm(file);
+    await writeFile(join(root,'another'),original);
+    await symlink(join(root,'another'),file);
+    assert.equal(inventoryPreview(root,{path}),undefined);
+  }
+});
+
+const query = "python3 -c \"import json; print([json.loads(l) for l in open('input/data/1/rows.jsonl')])\"";
+const linux = {skip:process.platform !== 'linux'};
+
+async function fixture(command) {
+  const hooks = {};
+  await plugin.setup({tool:{hook(name,fn) {hooks[name] = fn;}}});
+  const event = {sessionID:'root',tool:'shell',input:{command},status:'completed'};
+  return (text='ok', changes={}) => {
+    const result = {content:[{type:'text',text}],metadata:{status:'completed',exit:0,truncated:false}};
+    const call = {...event,result,...changes};
+    hooks['execute.before'](call);
+    hooks['execute.after'](call);
+    return result.content[0].text;
+  };
+}
+
+test('check once, verify once, refuse subsequent fixed snapshot repeats until work changes', linux, async () => {
+  const run = await fixture(query);
+  assert.equal(run(),'ok');
+  assert.match(run(),/verified twice/);
+  assert.throws(()=>run(),/Duplicate snapshot/);
+  assert.equal(run('ok',{sessionID:'other'}),'ok');
+  assert.throws(()=>run(),/Duplicate snapshot/);
+  run('ok',{tool:'read'});
+  assert.equal(run(),'ok');
+  assert.equal(run('changed'),'changed');
+  assert.match(run('changed'),/verified twice/);
+});
+
+test('guard does not classify writes, mutable paths, clock reads or interpolated shell', linux, async () => {
+  for (const command of [
+    query.replace('input/data','work/data'),query.replace('rows.jsonl','../rows.jsonl'),
+    query.replace("rows.jsonl'","rows.jsonl','w'"),query.replace('rows.jsonl', '$FILE'),
+    query.replace('import json','import os,json; os.remove(\'x\')'),
+    query.replace('import json','import time,json; print(time.time())'),
+    query + ' && echo poll', query + ' > work/file', query.replace('rows','$(date)'),
+    "python3 -c 'print(1)'", 'cat input/data/1/rows.jsonl'
+  ]) {
+    const run = await fixture(command);
+    run();run();
+    assert.doesNotThrow(()=>run(),command);
+  }
+});

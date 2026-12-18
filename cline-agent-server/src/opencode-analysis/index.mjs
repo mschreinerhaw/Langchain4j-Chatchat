@@ -1,0 +1,88 @@
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import {lstatSync, readFileSync, realpathSync} from 'node:fs';
+import {join} from 'node:path';
+
+// Only project the default read of a large, immutable Runtime inventory. Explicit
+// pagination, programmatic reads, evidence and the signed file stay unchanged.
+export function inventoryPreview(root, input) {
+  if (typeof input?.path !== 'string' || Object.keys(input).some(k => k !== 'path')) return;
+  const relative = input.path.startsWith(root + '/') ? input.path.slice(root.length + 1) : input.path;
+  if (!/^input\/data\/\d+\/data-supply-manifest\.json$/.test(relative)) return;
+  const path = join(root, relative);
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.size < 32768 || stat.size > 16777216 || realpathSync(path) !== path) return;
+    const manifest = JSON.parse(readFileSync(path, 'utf8'));
+    if (manifest.schemaVersion !== 'native-data-supply-inventory.v1' || !Array.isArray(manifest.datasets)) return;
+    const datasets = [];
+    for (const {semantics, verifiedSnapshotFacts, ...entry} of manifest.datasets) {
+      if (!entry.path || !entry.contextPath) return;
+      datasets.push(entry);
+    }
+    const index = JSON.stringify({...manifest, datasets});
+    if (Buffer.byteLength(index) > Math.min(stat.size * 0.75, 48000)) return;
+    return 'Runtime inventory index for ' + relative + ' (not the raw file). ' +
+      'Dataset semantics are in each contextPath. Full semantics and verifiedSnapshotFacts ' +
+      'are in the original JSON, available via read with offset=1 or programmatic access.\n' + index;
+  } catch {
+    return;
+  }
+}
+
+const parser = fileURLToPath(new URL('./snapshot_query.py', import.meta.url));
+const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+function fixedSnapshot(input) {
+  if (Object.keys(input).some(k => k !== 'command') || input.command.length > 16384) return false;
+  try {
+    return execFileSync('/usr/local/bin/python3', ['-I','-B','-S',parser], {
+      input:input.command, encoding:'utf8', timeout:1000, maxBuffer:1024, stdio:['pipe','pipe','ignore'],
+    }).trim() === 'snapshot';
+  } catch { return false; }
+}
+
+export default {
+  id: 'runtime-analysis',
+  async setup({tool}) {
+    const root = process.cwd();
+    const previous = new Map();
+    // A second successful execution is an independent check. A third
+    // identical query on the same immutable input cannot add evidence.
+    await tool.hook('execute.before', event => {
+      const last = previous.get(event.sessionID);
+      if (!last?.fixed || event.tool !== 'shell' || !event.input ||
+          last.input !== hash(event.input) || Date.now() - last.at > 120000) return;
+      throw Error('Duplicate snapshot query skipped. Two consecutive executions already returned identical output.');
+    });
+    await tool.hook('execute.after', event => {
+      const {sessionID, tool:name, input, result} = event;
+      if (!sessionID) return;
+      const last = previous.get(sessionID);
+      previous.delete(sessionID);
+      if (event.status !== 'completed' || result?.content?.length !== 1 ||
+          result.content[0].type !== 'text' || typeof result.content[0].text !== 'string') return;
+      if (name === 'read') {
+        const index = inventoryPreview(root, input);
+        if (index) result.content = [{type:'text', text:index}];
+        return;
+      }
+      // Ignore failed, background and truncated executions.
+      if (name !== 'shell' || result.metadata?.exit !== 0 || result.metadata.truncated !== false ||
+          result.metadata.status !== 'completed' || typeof input?.command !== 'string') return;
+      const text = result.content[0].text;
+      const digest = hash([input,text]);
+      const count = last?.digest === digest ? last.count + 1 : 1;
+      if (previous.size >= 128) previous.delete(previous.keys().next().value);
+      const fixed = count >= 2 && fixedSnapshot(input);
+      previous.set(sessionID, {digest,count,fixed,input:hash(input),at:Date.now()});
+      if (fixed) {
+        result.content = [{type:'text', text:'[Runtime: snapshot query verified twice, exit 0. Output byte-identical to preceding result.]'}];
+      } else if (count > 1) {
+        result.content = [{type:'text',text:'[Runtime execution receipt: identical command, exit 0 and identical output ' +
+          count + ' times consecutively in this session. No new output.]\n' + text}];
+      }
+    });
+  },
+};

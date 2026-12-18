@@ -289,6 +289,8 @@ export async function openCodeWorker(config, session) {
     providers: { [modelProvider]: runtimeProvider(model, modelOptions) },
     plugins: [
       new URL('./opencode-compaction/', import.meta.url).href,
+      ...(agent === 'runtime-analysis' && config.analysisMetadataPath && !config.openCodeStudio
+        ? [new URL('./opencode-analysis/', import.meta.url).href] : []),
       ...(config.toolPermissions.includes('editor') && !config.openCodeStudio && agent !== 'runtime-planning'
         ? [new URL('./opencode-workspace/', import.meta.url).href] : []),
     ],

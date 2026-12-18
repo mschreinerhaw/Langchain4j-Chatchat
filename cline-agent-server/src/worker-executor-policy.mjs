@@ -63,7 +63,8 @@ export function taskGrant(token,cfg,allowExpired=false,reconciliationOnly=false)
 }
 export function identity(c,cfg){const owner=createHash('sha256').update(JSON.stringify([c.tenantId,c.userId,c.taskId,c.sessionId])).digest('hex');return {name:'cline-p331-'+owner.slice(0,40),owner,contractHash:contractHash(c)};}
 export function validateCreate(body){
- exact(body,['workerId','resourceProfile','apiToken','brokerToken','editTool','modelLimits','modelRouteSha256']);
+ exact(body,['workerId','resourceProfile','apiToken','brokerToken','editTool','modelLimits','modelRouteSha256','openCodeMcpSkills']);
+ if(body.openCodeMcpSkills!==undefined&&body.openCodeMcpSkills!==true)throw reject('Invalid MCP Skills flag');
  if(!uuid.test(body.workerId)||body.resourceProfile!=='standard'||!['editor','apply_patch'].includes(body.editTool)||![body.apiToken,body.brokerToken].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)))throw reject('Invalid fixed Worker capability request');
  if(body.modelLimits!==undefined){
   exact(body.modelLimits,['contextWindow','maxOutputTokens','imageInput']);
@@ -102,6 +103,7 @@ export function buildSpec(c,body,cfg){
  }
 
  const normalized={workerId:body.workerId,resourceProfile:body.resourceProfile,apiToken:body.apiToken,brokerToken:body.brokerToken,editTool:body.editTool,
+  ...(body.openCodeMcpSkills?{openCodeMcpSkills:true}:{}),
   ...(body.modelRouteSha256?{modelRouteSha256:body.modelRouteSha256}:{}),
   ...(body.modelLimits?{modelLimits:{contextWindow:body.modelLimits.contextWindow,maxOutputTokens:body.modelLimits.maxOutputTokens,
    ...(body.modelLimits.imageInput===true?{imageInput:true}:{})}}:{})};

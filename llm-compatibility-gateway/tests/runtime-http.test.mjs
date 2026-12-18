@@ -69,7 +69,8 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
   GATEWAY_DIAGNOSTIC_FIRST_MS:'100', GATEWAY_DIAGNOSTIC_IDLE_MS:'100',
   ADMIN_PASSWORD:'fixture-admin-password', CONFIG_ENCRYPTION_KEY:'a'.repeat(64),
   GATEWAY_CLIENTS:JSON.stringify([{ id:'runtime', key:'fixture-runtime-key', models:['*'], mode:'runtime_managed' },
-    { id:'ordinary', key:'fixture-ordinary-key', models:['*'] }]),
+    { id:'ordinary', key:'fixture-ordinary-key', models:['*'] },
+    { id:'limited', key:'fixture-limited-key', models:['adapted-fixture'] }]),
  }, stdio:['ignore','pipe','pipe'] });
  const exited = once(child, 'exit');
  let output = '';
@@ -103,6 +104,13 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
  await publish(initial.version,'vendor/old:v1');
  assert.equal((await (await fetch(admin + '/admin/config', { headers:adminHeaders })).json())
   .config.models[0].requestTimeoutMinutes,5);
+ const discover = key => fetch(api + '/v1/model/info', {headers:{authorization:'Bearer ' + key}});
+ assert.equal((await discover('invalid')).status,401);
+ assert.deepEqual(await (await discover('fixture-limited-key')).json(),{data:[]});
+ const inventory = await discover('fixture-runtime-key');
+ assert.equal(inventory.headers.get('cache-control'),'no-store');
+ assert.deepEqual(await inventory.json(),{data:[{model_name:alias, model_info:{mode:'chat',
+   supports_function_calling:false, supports_vision:false, supports_reasoning:false}}]});
  const emptyStream = await fetch(api + '/v1/chat/completions', { method:'POST',
   headers:{ ...json, authorization:'Bearer fixture-ordinary-key' },
   body:JSON.stringify({model:alias,stream:true,messages:[{role:'user',content:'empty-stream'}]}) });
@@ -178,12 +186,17 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
  assert.equal(saved.profile,'cline');
  assert.ok(saved.findings.every(finding => finding.evidence === undefined));
  const config = configuration('vendor/new:v2');
- config.models.push({ alias:'adapted-fixture', upstream:'vendor/new:v2', service:'fixture',
+ config.models.push({ alias:'adapted-fixture', contextWindow:65536, maxOutput:4096, capabilities:{tools:'supported'}, upstream:'vendor/new:v2', service:'fixture',
   rules:[{ stage:'request', op:'delete', path:'stream_options' }] });
  const revision = initial.version + 2;
  const change = await fetch(admin + '/admin/config',{ method:'PUT', headers:adminHeaders,
   body:JSON.stringify({ version:revision,config }) });
  assert.equal(change.status,200,await change.text());
+ const restricted = await (await discover('fixture-limited-key')).json();
+ assert.deepEqual(restricted.data.map(m=>m.model_name),['adapted-fixture']);
+ assert.equal(restricted.data[0].model_info.max_input_tokens,65536);
+ assert.equal(restricted.data[0].model_info.max_output_tokens,4096);
+ assert.equal(restricted.data[0].model_info.supports_function_calling,true);
  const stream = model => fetch(api + '/v1/chat/completions', { method:'POST',
   headers:{ ...json, authorization:'Bearer fixture-runtime-key' },
   body:JSON.stringify({ model, stream:true, stream_options:{ include_usage:true }, messages:[{role:'user',content:'check'}] }) });
@@ -203,6 +216,7 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
  const rollback = await fetch(admin + '/admin/rollback',{ method:'POST', headers:adminHeaders,
   body:JSON.stringify({ version:revision + 1,target:revision }) });
  assert.equal(rollback.status,200);
+ assert.deepEqual(await (await discover('fixture-limited-key')).json(),{data:[]});
  assert.ok(!(await rollback.json()).config.models.some(model => model.alias === 'adapted-fixture'));
  const capturePath = admin + '/admin/request-capture';
  assert.equal((await fetch(capturePath)).status,401);

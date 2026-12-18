@@ -10,10 +10,11 @@ const contract = {
   runtimeTools: ['business_agents'],
 };
 
-test('task broker exposes generation without granting gateway inventory access', () => {
+test('task broker permits bound model discovery without exposing gateway inventory', () => {
   for (const route of ['chat/completions', 'responses'])
     assert.equal(permitsNativeBrokerRequest(contract, 'POST', '/model/v1/' + route), true);
-  for (const route of ['models', 'model/info'])
+  assert(permitsNativeBrokerRequest(contract,'GET','/model/v1/model/info'));
+  for (const route of ['models', 'model/info?all=1', 'model/info/'])
     assert.equal(permitsNativeBrokerRequest(contract, 'GET', '/model/v1/' + route), false);
 });
 

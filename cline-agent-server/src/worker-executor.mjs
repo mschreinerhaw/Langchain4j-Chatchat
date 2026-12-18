@@ -106,6 +106,7 @@ async function prepare(c,b,resolvedImage){
  privateConfig.runtimeImage=resolvedImage;
  if(c.engineType==='OPENCODE'){
   privateConfig.engineType='OPENCODE';
+  if(b.openCodeMcpSkills===true&&c.toolPermissions.includes('skills'))privateConfig.openCodeMcpSkills=true;
   if(c.openCodeOciShell===true)privateConfig.openCodeOciShell=true;
   if(c.openCodeStudio)privateConfig.openCodeStudio=c.openCodeStudio;
   if(c.nativeAnalysisText===true)privateConfig.nativeAnalysisText=true;

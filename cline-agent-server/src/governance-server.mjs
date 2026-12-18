@@ -12,6 +12,7 @@ import {once} from 'node:events';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,chownSync,chmodSync,cpSync,unlinkSync,lstatSync,openSync,closeSync,fsyncSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash,randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
+import {modelInfoPath, taskModelInfo, discoverTaskModel, partitionSkills, skillPins, skillPath, skillRpc} from './opencode-discovery.mjs';
 import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,validatesOpenCodeArtifact,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest,openCodeResourceTools,workflowPath,templateWorkflowTools,calendarPath,calendarTools} from './task-contract.mjs';
 import {executeWorkflow} from './workflow-approval.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
@@ -318,6 +319,21 @@ async function stop(r,reason,diagnostic){
  if(r.stopProof?.running===false||r.remoteStopConfirmed===true)
   event(r,'runtime.phase',{phase:'WORKER_STOP_CONFIRMED'});
 }
+function nativeSkillTransport(contract,tenant){
+ return contract.engineType==='OPENCODE' && tenant.mcp?.authMode==='native-runtime'
+  && tenant.mcp.openCodeSkills===true && contract.toolPermissions.includes('skills')
+  && !isInterpretationPlanning(contract) && !contract.nodeArtifactContract && !contract.openCodeStudio;
+}
+
+async function authorizedPackages(r,tenant){
+ const response=await fetch(tenant.mcp.url.replace(/\/mcp$/,'/skills'),{method:'POST',
+  headers:{Authorization:'Bearer '+runtimeGrant(r)},signal:AbortSignal.timeout(60000),redirect:'error'});
+ if(!response.ok)throw Error('Authorized Skill package delivery failed');
+ const {packages}=await response.json();
+ if(!Array.isArray(packages))throw Error('Invalid Skill package delivery');
+ return packages;
+}
+
 async function broker(r,path){
  let validatingNode=false;
  const server=http.createServer(async(req,res)=>{
@@ -329,7 +345,7 @@ async function broker(r,path){
   const planSubmission=(planning||r.contract.nodeArtifactContract)&&!r.execution&&req.method==='POST'&&req.url==='/native/submit';
   const phaseMcp=planning&&r.contract.executionPhaseSupported===true&&req.url==='/mcp';
   const mcpPrefix=(cfg.mcpServerName??'tenant_data')+'__';
-  if(planning&&!planSubmission&&!phaseMcp&&!calendar&&!['/model/v1/chat/completions','/model/v1/responses'].includes(req.url))
+  if(planning&&req.url!==modelInfoPath&&!planSubmission&&!phaseMcp&&!calendar&&!['/model/v1/chat/completions','/model/v1/responses'].includes(req.url))
    return send(res,403,{error:{code:'PLANNING_TOOL_DENIED',message:'Planning only permits model and local file tools'}});
 
   const modelFailure=e=>upstreamSignal?.aborted
@@ -426,6 +442,22 @@ async function broker(r,path){
     return send(res,200,{status:'SUBMITTED_FOR_RUNTIME_VALIDATION',sha256:artifact.sha256});
    }
    const tenant=cfg.tenants[r.contract.tenantId];let url,headers,modelProfile,reasoning,outputLimit;
+   if(req.url===modelInfoPath&&r.contract.engineType==='OPENCODE'){
+    const profile=r.modelConnection??cfg.modelProfiles[r.contract.modelProfile];
+    if(!profile||!r.modelRouteSha256||observationModelRoute(profile)!==r.modelRouteSha256)
+     throw error('Task model route changed',403);
+    return send(res,200,r.modelDirectory??taskModelInfo(profile));
+   }
+   if(req.url===skillPath){
+    if(!nativeSkillTransport(r.contract,tenant)||!r.skillPins)throw error('MCP Skills unavailable',403);
+    const rpc=await body(req,64*1024);
+    const reply=await skillRpc(rpc,r.skillPins,()=>authorizedPackages(r,tenant),payload=> {
+     if(live(r))event(r,'skills.resource_read',payload);
+    });
+    if(!live(r))throw error('Task lease inactive',403);
+    if(!reply){res.writeHead(202);res.end();return;}
+    return send(res,200,reply);
+   }
    if(phaseMcp){
     if(tenant.mcp?.authMode!=='native-runtime')throw error('Execution MCP unavailable',403);
     if(req.method!=='POST')return send(res,405,{code:'STATELESS_MCP_POST_ONLY'});
@@ -727,15 +759,36 @@ async function allocate(r){
   if(r.contract.runtimeModel&&!r.contract.publishedAnalysisProgram){r.modelConnection=await resolveRuntimeModel(r.contract,tenant.runtimeModelAuthority,runtimeGrant(r));if(r.revoked)throw Error('Allocation revoked');save(r);event(r,'model.bound',{model:r.contract.runtimeModel.logicalName,providerModel:r.modelConnection.model});}
   const profile=r.modelConnection??cfg.modelProfiles[r.contract.modelProfile]??{};
   if(r.contract.analysisMetadataPath||r.contract.engineType==='OPENCODE')r.modelRouteSha256=observationModelRoute(profile);
-  const modelLimits={...(profile.contextWindow?{contextWindow:profile.contextWindow}:{}),
-   ...(profile.maxTokens>0?{maxOutputTokens:profile.maxTokens}:{}),
+  if(r.contract.engineType==='OPENCODE' && tenant.openCodeModelDiscovery==='litellm'
+     && modelGatewayOrigins.has(new URL(profile.baseUrl).origin)){
+   stage='model_discovery';
+   r.modelDirectory=await discoverTaskModel(profile,modelGatewayOrigins);
+   if(!live(r))throw error('Task lease inactive',403);
+  }
+  const discovered=r.modelDirectory?.data[0].model_info;
+  const contextWindow=profile.contextWindow??discovered?.max_input_tokens;
+  const maxOutputTokens=profile.maxTokens>0?profile.maxTokens:discovered?.max_output_tokens;
+  const modelLimits={...(contextWindow?{contextWindow}:{}),
+   ...(maxOutputTokens?{maxOutputTokens}:{}),
    ...(profile.imageInput===true?{imageInput:true}:{})};
   const modelOptions=Object.keys(modelLimits).length?{modelLimits}:{};
-  stage='worker_allocation';
   if(executor){
    const composableReport=r.contract.composableReport===true;
-   if(r.revoked)throw Error('Allocation revoked');r.provisioningAttempted=true;save(r);
+   let workspacePackages;
+   if(nativeSkillTransport(r.contract,tenant)){
+    stage='skills_and_assets';
+    const {staged,entries}=partitionSkills(await authorizedPackages(r,tenant));
+    workspacePackages=staged;
+    if(entries.size){
+     r.skillPins=skillPins(entries);
+     for(const {skill} of entries.values())event(r,'skills.discovered',{
+      name:skill.frontmatter.name,discovery:'OPENCODE_MCP_SKILLS',digest:skill.resources[0].digest});
+    }
+   }
+   stage='worker_allocation';
+   if(!live(r))throw Error('Allocation revoked');r.provisioningAttempted=true;save(r);
    const created=await executor.create(grant(r),{workerId:r.workerId,resourceProfile:'standard',apiToken:r.apiToken,brokerToken:r.brokerToken,editTool:r.editTool,
+    ...(r.skillPins?{openCodeMcpSkills:true}:{}),
     ...(r.modelRouteSha256?{modelRouteSha256:r.modelRouteSha256}:{}),...modelOptions});
    r.containerId=created.Id;r.resourceEnforced=created.resources.enforced;save(r);
    phase('CONTAINER_ALLOCATED');
@@ -808,8 +861,7 @@ async function allocate(r){
     }
     let packages=[];
     if(!isInterpretationPlanning(r.contract)&&tenant.mcp?.authMode==='native-runtime'){
-     const response=await fetch(tenant.mcp.url.replace(/\/mcp$/,'/skills'),{method:'POST',headers:{Authorization:'Bearer '+runtimeGrant(r)},signal:AbortSignal.timeout(60000),redirect:'error'});
-     if(!response.ok)throw Error('Authorized Skill package delivery failed');packages=(await response.json()).packages;
+     packages=workspacePackages??await authorizedPackages(r,tenant);
     }
     const analysisFramework=process.env.CLINE_ANALYSIS_FRAMEWORK==='1'&&isNativeAnalysis(r.contract);
     r.nativeSkillIndex=await stageNativeSkills(join(cfg.workerRoot,r.workerId,'workspace'),packages,(type,payload)=>{

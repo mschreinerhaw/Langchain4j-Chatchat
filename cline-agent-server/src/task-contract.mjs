@@ -1,3 +1,4 @@
+import {modelInfoPath, skillPath} from './opencode-discovery.mjs';
 import {createHmac,timingSafeEqual,createHash} from 'node:crypto';
 import {interpretationPlanArtifact,validDeliveryRules} from './delivery-manifest.mjs';
 import {nativeEditorSchema,NATIVE_EDITOR_TEXT_LIMIT} from './native-editor-schema.mjs';
@@ -19,6 +20,10 @@ export const openCodeStudioTools = ['workspace_metadata','workspace_validate'];
 export const allowsOpenCodeRuntimeTool = (contract,tool) => contract.openCodeStudio === 'SQL'
  ? openCodeStudioTools.includes(tool) : !contract.openCodeStudio && openCodeResourceTools.includes(tool);
 export function permitsNativeBrokerRequest(contract, method, path) {
+ if(contract.engineType==='OPENCODE'){
+  if(method==='GET')return path===modelInfoPath;
+  if(path===skillPath)return method==='POST'&&contract.toolPermissions?.includes('skills')===true;
+ }
  return contract.engineType!=='OPENCODE'||method==='POST'
   &&(['/model/v1/chat/completions','/model/v1/responses'].includes(path)
     || path === calendarPath

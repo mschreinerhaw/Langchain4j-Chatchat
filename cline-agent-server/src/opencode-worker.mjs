@@ -1,3 +1,4 @@
+import {runtimeProvider, skillServer, skillServerConfig, waitForSkillCatalog} from './opencode-discovery.mjs';
 import { createHash } from 'node:crypto';
 import { chmod, chown, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -268,11 +269,7 @@ export async function openCodeWorker(config, session) {
   const configFile = join(dirname(profile), 'opencode-worker.json');
   const { permissions, profiles, resources, codeMode, browser, workflows } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   await writeFile(configFile, JSON.stringify({
-    providers: { [modelProvider]: { name: 'Runtime model broker', env: ['RUNTIME_OPENCODE_LOCAL'],
-      package: '@opencode/ai/providers/openai-compatible',
-      settings: { baseURL: 'http://127.0.0.1:18329/model/v1' },
-      models: { [model]: { limit: { context: contextWindow, output: maxOutputTokens },
-        ...(imageInput === true ? { attachment: true, modalities: { input: ['text', 'image'], output: ['text'] } } : {}) } } } },
+    providers: { [modelProvider]: runtimeProvider(model, modelOptions) },
     plugins: [
       new URL('./opencode-compaction/', import.meta.url).href,
       ...(config.toolPermissions.includes('editor') && !config.openCodeStudio && agent !== 'runtime-planning'
@@ -284,6 +281,8 @@ export async function openCodeWorker(config, session) {
     // Keep the profile used by persisted sessions available on continuation.
     agents: profiles,
     mcp: { servers: {
+      ...(config.openCodeMcpSkills === true && config.toolPermissions.includes('skills')
+        ? {[skillServer]: skillServerConfig(openCodeLocalCredential)} : {}),
       system_calendar: {
         type: 'remote', url: 'http://127.0.0.1:18329'+calendarPath, protocol: 'legacy', codemode: false, pool: false,
         headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
@@ -328,6 +327,7 @@ export async function openCodeWorker(config, session) {
         ...(title ? {title} : {}) }, signal);
     if (bound?.data?.id !== id || bound.data.model?.id !== model || bound.data.model?.providerID !== modelProvider)
       throw Error('OpenCode Session binding differs');
+    if (config.openCodeMcpSkills === true) await waitForSkillCatalog(api, signal);
     // The model broker credential lives in the native service environment.
     // Native shell children receive their own runtime environment instead.
     await api.setShellEnvironment(id, {

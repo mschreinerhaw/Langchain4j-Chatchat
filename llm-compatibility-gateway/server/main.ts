@@ -124,6 +124,21 @@ api.get('/health', async () => ({ status: 'ok', version }));
 api.get('/ready', async (_req, reply) => draining ? reply.code(503).send({ status: 'draining' })
   : { status: 'ready', configuration: store.snapshot.version });
 api.get('/v1/models', async req => ({ object: 'list', data: visible(store.snapshot.config, req).map(model => modelInfo(model.alias)) }));
+// LiteLLM discovery uses the same credentials and current alias grants as generation.
+// Never serialize the underlying service, routing parameters or provider keys.
+api.get('/v1/model/info', async req => ({
+  data: visible(store.snapshot.config, req).map(({alias, contextWindow, maxOutput, capabilities}) => ({
+    model_name: alias,
+    model_info: {
+      mode: 'chat',
+      max_input_tokens: contextWindow,
+      max_output_tokens: maxOutput,
+      supports_function_calling: capabilities.tools === 'supported',
+      supports_vision: capabilities.vision === 'supported',
+      supports_reasoning: capabilities.reasoning === 'supported',
+    },
+  })),
+}));
 api.get('/v1/models/*', async req => {
   const alias = (req.params as { '*': string })['*'];
   if (!visible(store.snapshot.config, req).some(model => model.alias === alias)) {

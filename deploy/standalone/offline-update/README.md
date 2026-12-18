@@ -1,6 +1,6 @@
 # Runtime OS ROS21 离线全量更新包
 
-适用于已部署标准 Runtime OS Compose 的 Linux x86_64 主机。默认现场目录为 `/opt/ros21`。软件从本地源码和 Docker 构建，包含 OpenCode 2.5.1、Java 应用、MCP、报告渲染器、Python、Native Worker 和基础服务镜像。镜像清单和构建版本在 `manifest.json`。
+适用于已部署标准 Runtime OS Compose 的 Linux x86_64 主机。默认现场目录为 `/opt/ros21`。软件从本地源码和 Docker 构建，包含 OpenCode 2.6.3、Java 应用、MCP、报告渲染器、Python、Native Worker 和基础服务镜像。镜像清单和构建版本在 `manifest.json`。
 
 脚本保留现场端口、挂载、模型路由、身份、证书、Silo 和数据目录。更新应用层及两个标准 Native 节点，复用它们的独立执行 daemon 与停止控制。已有开放模型在平台模型设置中可指定 OpenCode 引擎。OpenCode 的实际请求仍依赖现场配置的授权模型，MCP 仍依赖现场数据库和授权。现场独立模型网关和基础服务的镜像供离线恢复，更新时保持这些状态服务的现有版本和数据卷。
 

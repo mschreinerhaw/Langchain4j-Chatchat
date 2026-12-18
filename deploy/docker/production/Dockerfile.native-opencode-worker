@@ -3,14 +3,14 @@ FROM ${NATIVE_WORKER_BASE} AS release
 USER root
 WORKDIR /release
 COPY opencode-linux-x64.tar.gz .
-RUN printf '%s  opencode-linux-x64.tar.gz\n' 44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def | sha256sum -c - \
+RUN printf '%s  opencode-linux-x64.tar.gz\n' 26959fd66d96c5d9241d308725a98abfdece1937174198f5a400418b2f4a7d30 | sha256sum -c - \
     && tar xzf opencode-linux-x64.tar.gz opencode \
     && chmod 0555 opencode
 
 FROM ${NATIVE_WORKER_BASE}
 USER root
-LABEL runtime-os.opencode.version="2.5.1" \
-      runtime-os.opencode.archive.sha256="44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def"
+LABEL runtime-os.opencode.version="2.6.3" \
+      runtime-os.opencode.archive.sha256="26959fd66d96c5d9241d308725a98abfdece1937174198f5a400418b2f4a7d30"
 COPY --from=release /release/opencode /opt/runtime-os/opencode/opencode
 COPY licenses/ /opt/runtime-os/licenses/
 COPY cline-agent-server/src/ /opt/runtime-os/coding-node/service/src/

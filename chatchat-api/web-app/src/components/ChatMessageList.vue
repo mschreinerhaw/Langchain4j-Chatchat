@@ -103,7 +103,7 @@
                   </div>
               </div>
             </details>
-            <OpenCodeActivityLog :rows="stage.liveActivity" />
+            <OpenCodeActivityLog :rows="stage.liveActivity" :completed="!isExecutionRunning(message)" />
             <div v-if="stage.sections.length" role="log" aria-live="polite" aria-relevant="additions text" :aria-label="`${stage.title}成果`">
               <div class="chat-stage-markdown">
                 <template v-for="section in stage.sections" :key="section.key">

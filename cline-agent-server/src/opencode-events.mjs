@@ -8,10 +8,18 @@ const maxSessions = 256;
 export function openCodeTextEvents(emit) {
   const previews = new Map();
   return ({ type, data }, now = Date.now()) => {
-    if (!['session.text.delta', 'session.text.ended'].includes(type) || !data) return;
+    if (!['session.text.delta', 'session.text.ended', 'session.reasoning.ended'].includes(type) || !data) return;
     if (!sessionId.test(data.sessionID ?? '') || !messageId.test(data.assistantMessageID ?? '')
         || !Number.isSafeInteger(data.ordinal) || data.ordinal < 0) return;
     const part = [data.sessionID, data.assistantMessageID, data.ordinal].join(':');
+    // Only completed, scoped reasoning parts. Never forward provider state or signatures.
+    if (type === 'session.reasoning.ended') {
+      if (typeof data.text === 'string' && data.text.trim()) emit('native.event', {
+        type: 'agent_event', event: {type: 'content_end', contentType: 'opencode_thought', part,
+          text: data.text.slice(0, previewLimit)},
+      });
+      return;
+    }
     const publish = (type, text) => emit('native.event', {
       type: 'agent_event', event: { type, contentType: 'text', part, text },
     });

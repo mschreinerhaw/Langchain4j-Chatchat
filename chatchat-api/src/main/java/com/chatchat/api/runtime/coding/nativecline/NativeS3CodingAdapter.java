@@ -1410,7 +1410,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     &&com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.publicText(event);
                 if(archivedCore&&publicText&&"content_preview".equals(event.path("payload").path("event").path("type").asText()))
                     continue;
-                if(!publicText&&Set.of("native.event","model.text.delta","model.usage").contains(type)){
+                if(!publicText && !com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.openCodeThought(event)
+                        && Set.of("native.event","model.text.delta","model.usage").contains(type)){
                     if(!archivedCore)unprojected.add(event);
                     continue;
                 }
@@ -1488,6 +1489,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if("core".equals(channel)){
             var view=com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.observation(event);
             if(!view.isEmpty())projected.put("workbench",view);
+            if(view.containsKey("thought")) normalized="AGENT_THOUGHT";
             if("native.event".equals(type)&&view.containsKey("text"))
                 normalized=Boolean.TRUE.equals(view.get("textPreview"))?"AGENT_PUBLIC_TEXT_PREVIEW":"AGENT_PUBLIC_TEXT";
         }

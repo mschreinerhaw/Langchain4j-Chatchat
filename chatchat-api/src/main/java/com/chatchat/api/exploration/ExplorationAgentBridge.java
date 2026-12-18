@@ -208,6 +208,10 @@ public class ExplorationAgentBridge {
                     activity.put("publicShellOutput", worker.path("publicShellOutput").textValue());
                     copyProgressFields(activity, worker, List.of("shellOutputTruncated"));
                 }
+                if ((meta.path("openCode").booleanValue() || meta.path("openCodeAnalysis").booleanValue())
+                        && ("AGENT_THOUGHT".equals(activity.path("normalizedType").asText()) || "tool.started".equals(activity.path("nativeEventType").asText()))
+                        && worker.path("publicActivity").isTextual() && worker.path("publicActivity").textValue().length() <= 8256)
+                    activity.put("publicActivity", worker.path("publicActivity").textValue());
                 if(!activity.isEmpty())meta.set("workerActivity",activity);
             }
         } catch(java.io.IOException malformed) { /* Event identity/state still remain observable. */ }

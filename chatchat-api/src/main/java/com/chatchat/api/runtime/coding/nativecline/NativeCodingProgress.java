@@ -91,6 +91,20 @@ public final class NativeCodingProgress {
                 payload.put("publicTextPart", part);
             }
         }
+        if (openCode && event.payload().get("workbench") instanceof Map<?, ?> view) {
+            String detail = null;
+            if ("AGENT_THOUGHT".equals(payload.get("normalizedType")) && view.get("thought") instanceof String thought) {
+                detail = thought;
+            } else if ("tool.started".equals(payload.get("nativeEventType"))) {
+                if (view.get("command") instanceof String command) detail = command;
+                else if (view.get("paths") instanceof List<?> paths)
+                    detail = String.join(", ", paths.stream().filter(String.class::isInstance).map(String.class::cast).toList());
+            }
+            if (detail != null && !detail.isBlank()) {
+                String safe = com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.visibleText(detail);
+                if (shellDisclosure.test(safe)) payload.put("publicActivity", safe);
+            }
+        }
         if (openCode && Set.of("shell", "bash").contains(Objects.toString(payload.get("tool"), ""))
                 && Set.of("tool.completed", "tool.failed").contains(Objects.toString(payload.get("nativeEventType"), ""))
                 && event.payload().get("workbench") instanceof Map<?, ?> workbench) {

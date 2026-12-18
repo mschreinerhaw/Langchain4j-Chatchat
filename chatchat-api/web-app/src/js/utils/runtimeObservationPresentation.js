@@ -483,12 +483,15 @@ export function openCodeReceipt(event) {
   const output = metadata.analysisOutput;
   if (typeof output?.text === 'string' && output.text.trim()) {
     return {...provenance, id: `${metadata.taskId}:text:${output.publicTextPart || eventId}`,
-      analysisOutput: true, text: output.text, pending: output.pending === true};
+      label: '模型输出', analysisOutput: true, text: output.text, pending: output.pending === true};
   }
   if (typeof receipt.publicText === 'string' && ['AGENT_PUBLIC_TEXT', 'AGENT_PUBLIC_TEXT_PREVIEW'].includes(type)) {
     return {...provenance, id: `${metadata.taskId}:text:${receipt.publicTextPart || eventId}`,
       analysisOutput: stage === 'ANALYZE' || metadata.openCodeAnalysis === true,
       label: '模型输出', text: publicAnalysisPreviewText(receipt.publicText), pending: type === 'AGENT_PUBLIC_TEXT_PREVIEW'};
+  }
+  if (type === 'AGENT_THOUGHT' && typeof receipt.publicActivity === 'string') {
+    return {...provenance, id: `${metadata.taskId}:thought:${eventId}`, label: '思考', text: receipt.publicActivity};
   }
   const label = Object.hasOwn(OPEN_CODE_ACTIVITY_LABELS, type) ? OPEN_CODE_ACTIVITY_LABELS[type] : '';
   if (!label) return null;
@@ -503,6 +506,7 @@ export function openCodeReceipt(event) {
       text: details.join(' · ') || label, output, outputTruncated: receipt.shellOutputTruncated === true};
   }
   const details = [tool];
+  if (type === 'TOOL_STARTED' && typeof receipt.publicActivity === 'string') details.push(receipt.publicActivity);
   if (Number.isInteger(receipt.rowCount)) details.push(`返回 ${receipt.rowCount} 行`);
   if (Number.isInteger(receipt.exitCode)) details.push(`退出码 ${receipt.exitCode}`);
   if (Number.isFinite(receipt.durationMs)) details.push(`用时 ${executionDuration(receipt.durationMs)}`);
@@ -519,8 +523,11 @@ function openCodeRows(steps) {
   return [...rows.values()];
 }
 
-export function openCodeActivity(steps = []) {
-  return openCodeRows(steps).filter(row => !row.analysisOutput).slice(-32);
+export function openCodeActivity(steps = [], {history = false, separatePreview = false} = {}) {
+  const rows = openCodeRows(steps);
+  if (!history) return rows.filter(row => !row.analysisOutput).slice(-32);
+  const preview = separatePreview && rows.findLast(row => row.analysisOutput);
+  return rows.filter(row => row !== preview && (row.label || row.text));
 }
 
 export function latestOpenCodeAnalysisOutput(steps = []) {

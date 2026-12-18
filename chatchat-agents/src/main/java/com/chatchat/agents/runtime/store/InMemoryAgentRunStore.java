@@ -774,11 +774,33 @@ public class InMemoryAgentRunStore extends AbstractAgentRunStore implements Inte
         }
         if (observation.metadata() != null && !observation.metadata().isEmpty()) {
             Object summarized = ToolLogSummarizer.summarize(observation.metadata(), 16_000);
-            payload.put("metadata", summarized);
+            payload.put("metadata", preserveOpenCodePreview(observation.metadata(), summarized));
             payload.put("eventMetadataCompacted", true);
             payload.put("rawObservationLocation", "agent_run_observation_index");
         }
         return payload;
+    }
+
+    // Generic tool summaries cap strings at 320 characters. Preserve only the
+    // already approved display field, never the original tool arguments or response.
+    static Object preserveOpenCodePreview(Map<String, Object> metadata, Object summarized) {
+        if (!(Boolean.TRUE.equals(metadata.get("openCode")) || Boolean.TRUE.equals(metadata.get("openCodeAnalysis")))
+                || !(metadata.get("payload") instanceof Map<?, ?> source)
+                || !(summarized instanceof Map<?, ?> summary)
+                || !(summary.get("payload") instanceof Map<?, ?> compact)) return summarized;
+        String field = switch (String.valueOf(source.get("normalizedType"))) {
+            case "AGENT_PUBLIC_TEXT", "AGENT_PUBLIC_TEXT_PREVIEW" -> "publicText";
+            case "AGENT_THOUGHT", "TOOL_STARTED" -> "publicActivity";
+            case "TOOL_COMPLETED", "ERROR_OCCURRED" -> "publicShellOutput";
+            default -> "";
+        };
+        if (field.isEmpty() || !(source.get(field) instanceof String text)
+                || text.length() > ("publicShellOutput".equals(field) ? 2400 : 8256)) return summarized;
+        var worker = new LinkedHashMap<Object, Object>(compact);
+        worker.put(field, text);
+        var result = new LinkedHashMap<Object, Object>(summary);
+        result.put("payload", worker);
+        return result;
     }
 
     private String preview(String value, int maxLength) {

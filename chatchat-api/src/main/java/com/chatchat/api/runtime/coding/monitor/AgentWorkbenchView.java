@@ -23,6 +23,13 @@ public final class AgentWorkbenchView {
             && ("content_end".equals(type) || "content_preview".equals(type) && validTextPart(agent));
     }
 
+    public static boolean openCodeThought(JsonNode event) {
+        var agent = event.path("payload").path("event");
+        return "content_end".equals(agent.path("type").asText())
+            && "opencode_thought".equals(agent.path("contentType").asText())
+            && validTextPart(agent) && agent.path("text").isTextual();
+    }
+
     private static boolean validTextPart(JsonNode agent) {
         return agent.path("part").asText().matches("ses_[A-Za-z0-9_-]{1,128}:msg_[A-Za-z0-9_-]{1,128}:[0-9]{1,16}");
     }
@@ -32,7 +39,11 @@ public final class AgentWorkbenchView {
         var payload = event.path("payload");
         switch (event.path("eventType").asText()) {
             case "native.event" -> {
-                if (publicText(event)) {
+                if (openCodeThought(event)) {
+                    var agent = payload.path("event");
+                    copyText(body, "thought", agent.path("text"));
+                    body.put("textPart", agent.path("part").asText());
+                } else if (publicText(event)) {
                     var agent = payload.path("event");
                     copyText(body, "text", agent.path("text"));
                     if (validTextPart(agent)) {
@@ -120,6 +131,7 @@ public final class AgentWorkbenchView {
 
     private static void addPath(List<String> paths, String value) {
         if (paths.size() >= 40) return;
+        if (value.startsWith("/tmp/opencode/")) value = value.substring("/tmp/opencode/".length());
         if (value.startsWith("/workspace/")) value = value.substring("/workspace/".length());
         if (value.startsWith("./")) value = value.substring(2);
         if (value.length() <= 320 && value.matches("[\\p{L}\\p{N}_ .@()+-]+(?:/[\\p{L}\\p{N}_ .@()+-]+)*")

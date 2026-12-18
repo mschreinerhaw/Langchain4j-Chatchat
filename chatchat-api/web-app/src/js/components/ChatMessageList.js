@@ -276,7 +276,7 @@ export default {
         const progress = this.businessProgress(message);
         const running = this.isExecutionRunning(message);
         const terminal = message.executionTerminal || (!running && progress.terminal);
-        const liveActivity = running ? openCodeActivity(events) : [];
+        const liveActivity = openCodeActivity(events, {history: true, separatePreview: running});
         const liveOutput = running || this.isStoppedMessage(message) ? latestOpenCodeAnalysisOutput(events) : '';
         if (!rows.length && !liveActivity.length && !liveOutput) continue;
         const stages = new Map();

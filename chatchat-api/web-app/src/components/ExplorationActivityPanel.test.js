@@ -8,6 +8,18 @@ const event=(sequence,type,extra={})=>({eventId:`e-${sequence}`,sequence,createT
   eventKind:'CODING_TRACE',taskId:'task',workerActivity:{type,tool:'input_read',toolCallId:'read-1',status:'SUCCEEDED',...extra}}}});
 async function mount(props){host=document.createElement('div');document.body.append(host);app=createApp({render:()=>h(Panel,props)});app.mount(host);await settle();}
 afterEach(()=>{app?.unmount();host?.remove();vi.useRealTimers();});
+it('replays approved OpenCode thoughts after completion without rendering HTML',async()=>{
+  const row=event(1,'OBSERVATION',{normalizedType:'AGENT_THOUGHT',publicActivity:'核对 <b>数据</b>'});
+  row.payload.metadata.openCode=true;
+  await mount({running:false,status:'SUCCEEDED',events:[row]});
+  expect(host.querySelector('.chat-analysis-live')).toBeNull();
+  host.querySelector('.activity-toggle').click();
+  await settle();
+  expect(host.textContent).toContain('思考');
+  expect(host.textContent).toContain('核对 <b>数据</b>');
+  expect(host.querySelector('b')).toBeNull();
+});
+
 it('renders Native snapshot identities as real activity and retains their native type in diagnostics',async()=>{
  const native=(sequence,normalizedType,fields)=>({sequence,eventId:`native-${sequence}`,type:'RUNTIME_OBSERVATION',createTime:new Date(sequence*1000).toISOString(),payload:{metadata:{eventKind:'CODING_TRACE',codingEventType:'RECOVERY_RECONCILED',payload:{normalizedType,...fields}}}});
  await mount({running:true,status:'RUNNING',events:[native(1,'MODEL_REQUEST_COMPLETED',{requestId:'r1'}),native(2,'COMMAND_STARTED',{operationId:'cmd-1'}),native(3,'COMMAND_COMPLETED',{operationId:'cmd-1',exitCode:0})]});

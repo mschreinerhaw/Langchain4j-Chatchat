@@ -1,6 +1,6 @@
 import { TextDecoderStream } from 'node:stream/web';
 
-export const OPENCODE_VERSION = '2.5.1';
+export const OPENCODE_VERSION = '2.6.3';
 
 // The transport belongs to the task-scoped executor. No URL or credentials
 // from the task payload are used to connect to the native control plane.

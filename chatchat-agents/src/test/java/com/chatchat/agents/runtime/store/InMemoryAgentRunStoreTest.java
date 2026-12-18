@@ -25,6 +25,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 class InMemoryAgentRunStoreTest {
 
     @Test
+    void keepsApprovedOpenCodeActivityBeyondTheLogSummaryLimit() {
+        String text = "verified ".repeat(150);
+        Map<String, Object> metadata = Map.of("openCode", true, "payload", Map.of(
+            "normalizedType", "AGENT_THOUGHT", "publicActivity", text, "other", "private"));
+        var summary = Map.of("payload", Map.of("publicActivity", "short"));
+        assertThat(InMemoryAgentRunStore.preserveOpenCodePreview(metadata, summary))
+            .isEqualTo(Map.of("payload", Map.of("publicActivity", text)));
+        assertThat(InMemoryAgentRunStore.preserveOpenCodePreview(Map.of("payload", metadata.get("payload")), summary))
+            .isSameAs(summary);
+    }
+
+    @Test
     void publishesRunLifecycleEvents() {
         RecordingPublisher publisher = new RecordingPublisher();
         InMemoryAgentRunStore store = new InMemoryAgentRunStore(publisher);

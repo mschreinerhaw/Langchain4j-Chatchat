@@ -45,6 +45,11 @@ class NativeCodingProgressTest {
                 "workbench", Map.of("text", "Public update", "textPart", "ses_root:msg_turn:2",
                     "result", "private-result"), "stdout", "private-stdout"));
         assertThat(NativeCodingProgress.trace(source).toString()).doesNotContain("Public update");
+        var thought = source.withPayload(Map.of("normalizedType","AGENT_THOUGHT",
+            "workbench", Map.of("thought","Checking totals; password=secret-value")));
+        assertThat(NativeCodingProgress.trace(thought, true).toString()).doesNotContain("Checking totals");
+        assertThat(NativeCodingProgress.trace(thought, true, ignored -> true).toString())
+            .contains("publicActivity", "Checking totals").doesNotContain("secret-value", "publicText");
         var analysis = NativeCodingProgress.trace(source, true);
         assertThat(analysis).containsEntry("openCode", true);
         assertThat(analysis.get("payload").toString()).contains("Public update", "ses_root:msg_turn:2")

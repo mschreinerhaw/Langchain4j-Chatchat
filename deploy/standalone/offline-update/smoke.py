@@ -35,7 +35,7 @@ CHECKS = (
         "console.log('renderer entrypoints verified')"), "renderer entrypoints verified"),
     ("daemon", "dockerd", ("--version",), "27.5.1"),
     ("opensearch", "/usr/share/opensearch/bin/opensearch-plugin", ("list",), "opensearch-analysis-ik"),
-    ("opencode", "/opt/runtime-os/opencode/opencode", ("--version",), "2.5.1"),
+    ("opencode", "/opt/runtime-os/opencode/opencode", ("--version",), "2.6.3"),
     ("opencode", "node", ("/opt/runtime-os/coding-node/service/src/verify-opencode-python.mjs",),
      "OpenCode Python tool verified"),
     ("native", "quarto", ("--version",), "1.11.9"),

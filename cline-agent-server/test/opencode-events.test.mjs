@@ -18,6 +18,15 @@ test('OpenCode emits replacement previews before authoritative native text',()=>
  ]);
 });
 
+test('completed thoughts are distinct from answers and omit native metadata',()=>{
+ const events=[];
+ const relay=openCodeTextEvents((type,{event})=>events.push(event));
+ const data={sessionID:'ses_root',assistantMessageID:'msg_test',ordinal:2,text:'Checking totals',native:{signature:'private'}};
+ relay({type:'session.reasoning.ended',data});
+ relay({type:'session.reasoning.ended',data:{...data,ordinal:-1}});
+ assert.deepEqual(events,[{type:'content_end',contentType:'opencode_thought',part:'ses_root:msg_test:2',text:'Checking totals'}]);
+});
+
 test('OpenCode observes only the root and descendants announced by native Session events',()=>{
  const scope=openCodeSessionScope('ses_root');
  assert.equal(scope({type:'session.created',data:{sessionID:'ses_unrelated',parentID:'ses_other'}}),false);

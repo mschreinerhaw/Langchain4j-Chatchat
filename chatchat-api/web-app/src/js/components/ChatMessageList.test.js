@@ -593,6 +593,13 @@ it('streams OpenCode analysis receipts and replaces draft text when the final pa
     await nextTick();
     expect(host.querySelector('.analysis-live-preview')).toBeNull();
     expect(host.querySelector('.chat-analysis-live')).toBeNull();
+    host.querySelector('.activity-toggle').click();
+    await nextTick();
+    const history = host.querySelector('.chat-analysis-live');
+    expect(history.textContent).toContain('tool_0');
+    expect(history.textContent).toContain('已核对三条记录');
+    expect(history.textContent).not.toContain('正在核对三条记录');
+    expect(history.textContent).not.toContain('旧任务输出');
     expect(host.textContent.split('复核完成：三条记录。')).toHaveLength(2);
   } finally {
     app.unmount();

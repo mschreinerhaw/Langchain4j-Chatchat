@@ -388,7 +388,8 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
         Map<String, Object> summaryInput = runtimePayload;
         if (runtimePayload.get("metadata") instanceof Map<?, ?> metadata
                 && metadata.get("payload") instanceof Map<?, ?> worker
-                && (isOpenCodeAnalysisOutput(metadata, worker) || isOpenCodeShellReceipt(metadata, worker))) {
+                && (isOpenCodeAnalysisOutput(metadata, worker) || isOpenCodeShellReceipt(metadata, worker)
+                    || isOpenCodeActivity(metadata, worker))) {
             var metadataWithoutOutput = new LinkedHashMap<>(metadata);
             metadataWithoutOutput.remove("payload");
             summaryInput = new LinkedHashMap<>(runtimePayload);
@@ -444,6 +445,9 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                         copyExecutionFacts(receipt, worker, List.of("publicTextPart"));
                     }
                 }
+                if (isOpenCodeActivity(metadata, worker)
+                        && worker.get("publicActivity") instanceof String detail && detail.length() <= 8256)
+                    receipt.put("publicActivity", detail);
                 if (isOpenCodeShellReceipt(metadata, worker)
                         && worker.get("publicShellOutput") instanceof String output && output.length() <= 2400) {
                     receipt.put("publicShellOutput", output);
@@ -468,6 +472,11 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                     || Boolean.TRUE.equals(metadata.get("openCode")) && "DATA_ANALYSIS".equals(metadata.get("nodeType")))
             && ("AGENT_PUBLIC_TEXT".equals(worker.get("normalizedType"))
                     || "AGENT_PUBLIC_TEXT_PREVIEW".equals(worker.get("normalizedType")));
+    }
+
+    private static boolean isOpenCodeActivity(Map<?, ?> metadata, Map<?, ?> worker) {
+        return (Boolean.TRUE.equals(metadata.get("openCode")) || Boolean.TRUE.equals(metadata.get("openCodeAnalysis")))
+            && ("AGENT_THOUGHT".equals(worker.get("normalizedType")) || "tool.started".equals(worker.get("nativeEventType")));
     }
 
     private static boolean isOpenCodeShellReceipt(Map<?, ?> metadata, Map<?, ?> worker) {

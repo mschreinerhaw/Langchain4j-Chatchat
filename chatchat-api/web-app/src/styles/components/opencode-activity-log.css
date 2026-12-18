@@ -30,3 +30,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.activity-toggle {
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted, #64748b);
+  font-size: 12px;
+  padding: 4px 0;
+}
+.activity-toggle:hover { text-decoration: underline; }
+.chat-analysis-live.activity-expanded { max-height: min(50vh, 32rem); }

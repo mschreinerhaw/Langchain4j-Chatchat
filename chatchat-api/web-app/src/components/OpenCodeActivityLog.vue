@@ -1,5 +1,9 @@
 <template>
-  <div v-if="rows.length" ref="log" class="chat-analysis-live" role="log"
+  <button v-if="rows.length && (completed || rows.length > 8)" type="button" class="activity-toggle"
+    :aria-expanded="expanded" @click="expanded = !expanded">
+    {{ expanded ? '收起' : '展开' }}执行记录（{{ rows.length }}）
+  </button>
+  <div v-if="rows.length && (!completed || expanded)" :class="{'activity-expanded': expanded}" ref="log" class="chat-analysis-live" role="log"
     aria-label="Agent执行动态" aria-live="polite" aria-relevant="additions text">
     <ol>
       <li v-for="activity in latestRows" :key="activity.id">

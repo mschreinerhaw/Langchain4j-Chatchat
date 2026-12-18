@@ -5,7 +5,7 @@ description: Receive and verify authorized Native Runtime JSONL snapshots, summa
 
 # Runtime data acquisition
 
-Separate **which target** from **which measurement** before fetching. For a named target, use its distinguishing name in `search_assets.assetName` when available and use `query` for the service or metric. Check the returned identity and bind `list_templates` to the matching assetId. Shared service names and template descriptions do not prove membership. Never broaden a failed lookup to a different target.
+Separate **which target** from **which measurement** before fetching. Only when the question identifies a source asset, use its distinguishing name in `search_assets.assetName` when available and use `query` for the service or metric. Check the returned identity and bind `list_templates` to the matching assetId. For subjects inside a shared source use authorized parameters or verified row fields instead. Template descriptions alone do not establish membership. Never broaden a failed lookup to a different target.
 
 Check each snapshot or MCP receipt against the current question. Keep the dataset reference with its target, environment, time and grain. For a mixed source filter by verified target fields before calculating. Exclude unrelated or unresolved rows; if identity is missing, obtain authorized evidence or ask for clarification. For explicit comparisons keep each requested target separate.
 

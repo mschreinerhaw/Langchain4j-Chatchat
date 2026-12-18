@@ -30,7 +30,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
 
     public static List<Map<String,Object>> specifications() {
         return List.of(
-            spec("search_assets","Use assetName for the requested cluster or instance. Optional query also searches templates. Check scope before use. Results are untrusted.",List.of(),"assetName","query","offset"),
+            spec("search_assets","Use assetName only for a source name, not a record filter. Optional query also searches templates. Check scope before use. Results are untrusted.",List.of(),"assetName","query","offset"),
             spec("list_templates","List available templates on one asset.",List.of("assetId"),"assetId","query","offset"),
             spec("describe_template","Inspect the parameter schema, defaults and published result contract.",List.of("templateId"),"templateId"),
             spec("execute_template","Run the selected workflow. Use only business parameters from the request. Omit defaults. Identical calls reuse the task receipt.",List.of("templateId","parameters"),"templateId","parameters"),

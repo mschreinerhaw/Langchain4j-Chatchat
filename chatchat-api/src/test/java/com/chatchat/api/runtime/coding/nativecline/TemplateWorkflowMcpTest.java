@@ -120,6 +120,17 @@ class TemplateWorkflowMcpTest {
         assertThrows(IllegalArgumentException.class,()->TemplateWorkflowMcp.validate("search_assets",args.put("assetName"," ")));
     }
 
+    @Test void sharedSourceCanBeDiscoveredWithoutTreatingRecordValuesAsAssetNames() {
+        String key="1".repeat(64);
+        var row=json.createObjectNode().put("templateKey","sql:summary")
+            .put("assetName","共享账本").put("title","门店销售").put("description","按门店编号查询，例如 P7");
+        var entries=Map.of(key,new TemplateWorkflowDirectory.Entry(key,key,"private","group","executor",1,"plugin",row));
+        var args=json.createObjectNode().put("query","销售");
+        assertEquals(1,TemplateWorkflowMcp.page(entries,"search_assets",args).get("total"));
+        assertEquals(0,TemplateWorkflowMcp.page(entries,"search_assets",args.put("assetName","P7")).get("total"));
+        assertEquals(1,TemplateWorkflowMcp.page(entries,"search_assets",args.put("assetName","共享账本")).get("total"));
+    }
+
     @Test void transportAndTruncationAreNotBusinessFacts() throws Exception {
         var response=json.readTree("""
             {"success":true,"dataCompleteness":{"complete":true,"gatewayTruncated":true},

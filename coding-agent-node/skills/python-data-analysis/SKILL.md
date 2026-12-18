@@ -2,7 +2,7 @@
 name: python-data-analysis
 description: Analyze authorized datasets, compute and save results per dataset, and produce independent static charts and evidence-based reports.
 metadata:
-  version: 1.5.3
+  version: 1.5.4
 ---
 
 # Python data analysis in Runtime OS
@@ -11,7 +11,7 @@ Use this capability when the objective requires dataset exploration, calculation
 
 ## Input and evidence
 
-Scope calculations to the current question. Verify membership using asset identity, source context and row-level identifiers before aggregating. “Overall” covers only the named target. A shared metric, schema or service is insufficient. Exclude conflicting and unverified sources from totals, denominators, charts and conclusions. If a snapshot mixes targets, filter rows first and recompute any supplied totals. For an explicit comparison, group by verified target. If no relevant data remains, explain the gap instead of substituting another target or reporting zero.
+Derive inclusion and exclusion criteria from the current request. Check source bindings, field definitions, units, time range and grain where applicable. Verify subset membership from source guarantees or record identifiers before aggregation. “Overall” covers only the named target. A shared measure or schema is insufficient. Exclude conflicting and unverified sources from totals, denominators, charts and conclusions. If a snapshot mixes targets, filter first. Only recompute measures with known aggregation rules and adequate coverage. Keep numerators and denominators in their requested scopes. For an explicit comparison, group by verified target. If no relevant data remains, explain the gap instead of substituting another target or reporting zero.
 
 Read the task's input manifest and schema before interpreting storage columns. Runtime OS supplies immutable authorized files; Skills provide methodology only. Use the delivered paths, mappings, presence markers, exact decimal scales and dataset reference IDs. Do not query another database, install packages or infer authorization from examples. Use the execution capability actually advertised by the task: Native Cline tasks run Python through native Shell in their local workspace; managed tasks may advertise `python_execute` for the existing Sandbox. Public supplementary files may be obtained through an authorized `web_download` tool and its verified local path. This Skill itself grants no tool or network authority.
 
@@ -36,7 +36,7 @@ Define numerator, denominator, units, population and time window before calculat
 ## Charts and delivery
 
 1. Use the authorized catalog and inspect the fields needed for the question.
-2. Compute each relevant dataset independently and save its verified statistics. Avoid double counting cluster totals and their component rows.
+2. Compute each relevant dataset independently and save its verified statistics. Avoid double counting overlapping records, subtotals and their components. Check join cardinality before combining sources.
 3. Make one useful PNG per relevant dataset when charts are wanted. Reuse the staged `scripts/static_charts.py` helpers `chart_canvas` and `save_png`, with distinct report-relative paths and clear units. Keep the statistics and other images if an export fails.
 4. Write the Markdown report from the saved results and link the PNGs. For an explicit HTML + PNG request, use the same PNGs in HTML. Follow the task's output contract and finish when the supported findings and required artifacts are ready.
 

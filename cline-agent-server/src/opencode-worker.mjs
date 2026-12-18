@@ -1,6 +1,7 @@
 import {runtimeProvider, skillServer, skillServerConfig, waitForSkillCatalog} from './opencode-discovery.mjs';
 import { createHash } from 'node:crypto';
-import { chmod, chown, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import {collaborationGrant, waitForCollaboration} from './opencode-collaboration/index.mjs';
+import { chmod, chown, unlink, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startOpenCodeNative } from '../../coding-agent-node/src/opencode-native-process.js';
@@ -136,7 +137,9 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
     onQueued();
     if (queued.data?.id !== promptId || queued.data?.sessionID !== id) throw Error('Unbound OpenCode message');
     await api.wait(id, signal);
-    if (promptInput.waitForSubagents) {
+    if (promptInput.collaboration) {
+      await waitForCollaboration(api,id,signal);
+    } else if (promptInput.waitForSubagents) {
       // A parent can go idle while its children are still working. Only OpenCode
       // resumes the parent when they finish, so keep the native session available.
       for (;;) {
@@ -261,7 +264,15 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     description: 'Review the authorized task workspace and summarize relevant evidence.',
     permissions: [deny('*'), ...calendar, ...nativeReadTools],
   };
-  return { permissions, profiles, resources, codeMode, browser, workflows };
+  const collaboration = canExplore && agent === 'runtime-analysis' && config.openCodeCollaboration === true;
+  if (collaboration) {
+    profiles[exploreAgent].permissions.push(allow('subagent','runtime-review'));
+    profiles['runtime-review'] = {
+      mode:'subagent', description:'Independently verify evidence in the authorized workspace.',
+      permissions:[deny('*'), ...nativeReadTools],
+    };
+  }
+  return { permissions, profiles, resources, codeMode, browser, workflows, collaboration };
 }
 
 export async function openCodeWorker(config, session) {
@@ -282,13 +293,14 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode, browser, workflows } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const { permissions, profiles, resources, codeMode, browser, workflows, collaboration } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   const reportSections = await acceptsReportSections(config, session.workspace);
   if (reportSections) permissions.push({action:'runtime_report_section',resource:'*',effect:'allow'});
   await writeFile(configFile, JSON.stringify({
     providers: { [modelProvider]: runtimeProvider(model, modelOptions) },
     plugins: [
       new URL('./opencode-compaction/', import.meta.url).href,
+      ...(collaboration ? [new URL('./opencode-collaboration/',import.meta.url).href] : []),
       ...(agent === 'runtime-analysis' && config.analysisMetadataPath && !config.openCodeStudio
         ? [new URL('./opencode-analysis/', import.meta.url).href] : []),
       ...(config.toolPermissions.includes('editor') && !config.openCodeStudio && agent !== 'runtime-planning'
@@ -384,10 +396,22 @@ export async function openCodeWorker(config, session) {
       ...(config.openCodeQuestions === true ? { questions: openCodeQuestions(api, id) } : {}),
       async turn(messageId, text, emit) {
         const promptId = 'msg_' + createHash('sha256').update(id + '\0' + messageId).digest('hex').slice(0, 32);
-        return runOpenCodeTurn(api, id, promptId, {
-          text, imageAttachments: attached ? [] : imageAttachments, imageInput,
-          waitForSubagents: Object.values(profiles).some(p => p.mode === 'subagent'),
-        }, inScope, emit, lifecycle.signal, () => { attached = true; });
+        const grantPath = configFile+'.collaboration';
+        let published = false;
+        try {
+          if (collaboration) {
+            const grant = await collaborationGrant(api,id,promptId,permissions,lifecycle.signal);
+            await writeFile(grantPath,JSON.stringify(grant),{flag:'wx',mode:0o440});
+            published = true;
+            await chown(grantPath,0,coreUid);
+          }
+          return await runOpenCodeTurn(api, id, promptId, {
+            text, imageAttachments: attached ? [] : imageAttachments, imageInput, collaboration,
+            waitForSubagents: Object.values(profiles).some(p => p.mode === 'subagent'),
+          }, inScope, emit, lifecycle.signal, () => { attached = true; });
+        } finally {
+          if (published) await unlink(grantPath);
+        }
       },
     };
   } catch (error) {

@@ -1,0 +1,7 @@
+{
+  "name": "runtime-opencode-collaboration",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "exports": "./index.mjs"
+}

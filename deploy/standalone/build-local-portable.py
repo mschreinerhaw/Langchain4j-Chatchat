@@ -17,7 +17,13 @@ parser.add_argument('--work-dir', required=True, type=Path)
 parser.add_argument('--plugins', required=True, type=Path,
                     help='Directory containing extracted OpenSearch 2.19.1 ICU, IK and Pinyin plugins')
 parser.add_argument('--opencode-image', required=True, help='Local linux/amd64 OpenCode worker image tag from this release')
+parser.add_argument('--version', default='1.3.2')
 args = parser.parse_args()
+if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}', args.version):
+    parser.error('Invalid image version')
+def image(name):
+    return 'runtime-os-local-' + name + ':' + args.version
+
 build = args.work_dir.resolve()
 delivery = args.output.resolve()
 plugins = args.plugins.resolve()
@@ -39,7 +45,7 @@ def dockerfile(name, source):
     return folder
 
 def build_image(name, folder):
-    tag = 'runtime-os-local-' + name + ':1.3.2'
+    tag = image(name)
     run('docker', 'build', '--pull=false', '--network=none', '--platform', 'linux/amd64', '-t', tag, folder)
     return tag
 
@@ -102,8 +108,8 @@ gateway = stage/'gateway'
 shutil.copytree(assets/'coding-monitor',gateway/'assets/coding-monitor',dirs_exist_ok=True)
 shutil.copyfile(assets/'public-gateway.conf',gateway/'assets/public-gateway.conf')
 write(gateway/'Dockerfile',(standalone/'Dockerfile.gateway').read_text(encoding='utf-8'))
-run('docker','build','--pull=false','--network=none','--build-arg','NGINX_IMAGE=nginx:1.27.5-alpine','-t','runtime-os-local-gateway:1.3.2',gateway)
-roles['gateway']='runtime-os-local-gateway:1.3.2'
+run('docker','build','--pull=false','--network=none','--build-arg','NGINX_IMAGE=nginx:1.27.5-alpine','-t',image('gateway'),gateway)
+roles['gateway']=image('gateway')
 
 daemon=dockerfile('daemon','''FROM docker:27.5.1-dind AS engine
 FROM python:3.11-alpine
@@ -115,7 +121,7 @@ ENTRYPOINT ["python3","/usr/local/lib/runtime-os/supervise.py"]
 shutil.copyfile(repo/'deploy/docker/production/native-daemon/supervise.py',daemon/'supervise.py')
 roles['daemon']=build_image('daemon',daemon)
 
-roles['search']='runtime-os-local-search:1.3.2'
+roles['search']=image('search')
 search=stage/'search'
 if not search.exists():
     run(sys.executable,standalone/'schema-tools/scripts/prepare-search-image.py','--plugins',plugins,'--output',search,'--image',roles['search'],'--build')
@@ -133,7 +139,7 @@ for script in ('runtime-os.sh','runtime-os-scope.py'):
     write(installer/'scripts'/script,(repo/'deployment-ops/scripts'/script).read_text(encoding='utf-8'))
 write(installer/'Dockerfile','''FROM docker:27.5.1-cli AS cli
 FROM eclipse-temurin:17-jdk-jammy AS jdk
-FROM runtime-os-local-api:1.3.2
+FROM __API__
 USER root
 COPY --from=jdk /opt/java/openjdk/ /opt/java/openjdk/
 COPY --from=cli /usr/local/bin/docker /usr/local/bin/docker
@@ -145,7 +151,7 @@ LABEL deployment-ops.runtime-script="scripts/runtime-os.sh"
 RUN command -v openssl && javac -version && python3 --version && docker compose version
 ENTRYPOINT ["python3","/opt/product/installer.py"]
 CMD ["install"]
-''')
+'''.replace('__API__', roles['api']))
 
 def save(name, refs):
     archive=stage/name
@@ -154,12 +160,16 @@ def save(name, refs):
     with tarfile.open(archive) as tar:
         for item in json.load(tar.extractfile('manifest.json')):
             digest='sha256:'+hashlib.sha256(tar.extractfile(item['Config']).read()).hexdigest()
-            for tag in item['RepoTags']:
+            for tag in item.get('RepoTags') or []:
                 configs[tag]=digest
     return archive,configs
 
 payload,configs=save('runtime-os-local-images.tar',roles.values())
-write(installer/'images.json',json.dumps({role:{'reference':tag,'imageId':configs[tag]} for role,tag in roles.items()},indent=2))
+manifest = {}
+for role,tag in roles.items():
+    identity=run('docker','image','inspect','--format','{{.Id}}',tag,capture=True).strip()
+    manifest[role]={'reference':tag,'imageId':configs[tag],'acceptedImageIds':[identity]}
+write(installer/'images.json',json.dumps(manifest,indent=2))
 installer_ref=build_image('installer',installer)
 installer_archive,installer_configs=save('runtime-os-local-installer.tar',[installer_ref])
 configs.update(installer_configs)
@@ -195,6 +205,9 @@ finally:
 envfile=config/'manual-install.env'
 if not envfile.exists():
     shutil.copy2(standalone/'manual-install.env',envfile)
+manifest['installer'] = dict(reference=installer_ref, imageId=configs[installer_ref],
+                             acceptedImageIds=[run('docker','image','inspect','--format','{{.Id}}',installer_ref,capture=True).strip()])
+write(offline/'roles.json',json.dumps(manifest,indent=2))
 old=envfile.read_text(encoding='utf-8')
 write(envfile,re.sub(r'(?m)^INSTALLER_IMAGE=.*\n?','',old).rstrip()+'\nINSTALLER_IMAGE='+installer_ref+'\n')
 print('LOCAL OFFLINE PACKAGE READY', flush=True)

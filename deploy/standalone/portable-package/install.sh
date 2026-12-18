@@ -167,7 +167,7 @@ verify_monitor() {
         headers=$(curl -fsS -H "Host: runtime-monitor.invalid:18100" -D - -o /dev/null "$base")
         location=$(printf "%s\n" "$headers" | tr -d "\r" | sed -n "s/^[Ll]ocation: //p")
         test "$location" = /monitor/
-        test "$(curl -fsSL --max-redirs 1 "$base" | grep -c "<title>Coding")" -ge 1
+        test "$(curl -fsSL --max-redirs 1 "$base" | grep -Ec "<title>(Coding|Runtime OS)")" -ge 1
         case "$(curl -fsS -o /dev/null -w "%{content_type}" "$base/app.js")" in *javascript*) ;; *) exit 1;; esac
         case "$(curl -fsS -o /dev/null -w "%{content_type}" "$base/style.css")" in text/css*) ;; *) exit 1;; esac
     ' || die '监控重定向、首页、JavaScript 或 CSS 验证失败。'

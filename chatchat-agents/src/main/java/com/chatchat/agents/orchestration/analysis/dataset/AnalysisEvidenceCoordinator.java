@@ -154,7 +154,7 @@ public final class AnalysisEvidenceCoordinator {
                             "accountingStatus", "EXCLUDED", "executionStatus", child.status()));
                     } else {
                         datasets.addAll(withParameterBinding(withTemplateRequirementMatch(childDatasets,
-                            firstNonBlank(child.templateId(), child.templateCode()), templateMatches),step,child.callId(),child.assetId()));
+                            firstNonBlank(child.templateId(), child.templateCode()), templateMatches),step,child));
                     }
                 }
                 continue;
@@ -163,7 +163,7 @@ public final class AnalysisEvidenceCoordinator {
                 || isRoutingDiscovery(step.toolName())) continue;
             List<Dataset> stepDatasets = withParameterBinding(withTemplateRequirementMatch(
                 outputDatasets(resolved, step.toolName(), toolMetadata(step.toolName())),
-                null, templateMatches),step,null,null);
+                null, templateMatches),step,null);
             if (stepDatasets.isEmpty()) {
                 excluded.add(metadataOf("datasetReference", stepReference,
                     "toolName", step.toolName(), "reason", unavailableDataReason(resolved),
@@ -186,8 +186,12 @@ public final class AnalysisEvidenceCoordinator {
         return new Projection(projected, List.copyOf(excluded));
     }
 
-    /** Removes replayed copies of the same execution evidence while retaining distinct datasets. */
-    private List<Dataset> withParameterBinding(List<Dataset> datasets,InterpretationPlanRuntime.StepExecution step,String callId,String assetId) {
+    /** Preserve the execution target even when a template has no parameter audit. */
+    private List<Dataset> withParameterBinding(List<Dataset> datasets, InterpretationPlanRuntime.StepExecution step, ToolCallResult result) {
+        String callId = result == null ? null : result.callId();
+        String assetId = result == null ? null : result.assetId();
+        String label = result == null ? null : result.assetDisplayName();
+        boolean named = assetId != null && !assetId.isBlank() && label != null && !label.isBlank() && label.length() <= 256;
         Map<String,Object> input=map(step.metadata().get("resolvedInput"));
         if(callId!=null && input.get("calls") instanceof Iterable<?> calls) {
             Map<String,Object> child=Map.of();
@@ -198,13 +202,20 @@ public final class AnalysisEvidenceCoordinator {
             input=child;
         }
         Map<String,Object> audit=map(input.get(com.chatchat.agents.runtime.toolcall.TemplateInvocationBridge.BINDING_AUDIT));
-        if(audit.isEmpty())return datasets;
+        if(audit.isEmpty() && !named)return datasets;
         String target=firstNonBlank(assetId,firstNonBlank(
             java.util.Objects.toString(map(input.get("executionContext")).get("assetId"),""),
             java.util.Objects.toString(map(input.get("runtimeTemplateBinding")).get("assetId"),"")));
         return datasets.stream().map(dataset->{
             var context=new LinkedHashMap<>(dataset.analysisContext());
-            context.put("templateParameterBinding",audit);
+            if (named) {
+                var source = new LinkedHashMap<>(map(context.get("source")));
+                if (assetId.equals(source.getOrDefault("assetId", assetId))) {
+                    source.put("assetDisplayName", label.strip());
+                    context.put("source", source);
+                }
+            }
+            if (!audit.isEmpty()) context.put("templateParameterBinding",audit);
             if(audit.get("templateId") instanceof String id && !id.isBlank() && step.toolName()!=null) {
                 context.putIfAbsent("sourceTemplateId",id);
                 context.put("executionTargetId",target==null?"":target);

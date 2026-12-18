@@ -598,6 +598,9 @@ public final class NativeAnalysisBridge {
             boolean nativeText = workflowText || openCode && !visual && !directAnalysis && programBinding == null
                 && (documentAnswer || Boolean.TRUE.equals(context.runtimeAttributes().get("contextOnlyAnswer")));
             String instruction=objective;
+            if (!documentAnswer && !sources.isEmpty()) {
+                instruction += "\nFor scoped requests verify target membership before aggregation. Filter mixed rows; exclude unrelated or unverified targets from metrics, charts and conclusions. Separate requested comparisons and report missing evidence.";
+            }
             if(discovery.containsKey("workspaceSourcePath"))
                 instruction += "\nThe catalog lists owner-published source at analysisPrograms.workspaceSourcePath. "
                     +"Inspect it when useful and adapt a writable workspace copy if it fits the task.";

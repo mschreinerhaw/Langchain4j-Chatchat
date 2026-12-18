@@ -29,7 +29,7 @@ class NativeDatasetSemanticsTest {
     @Test
     void preservesVerifiedDeclarationsWithoutPublishingComputedValuesOrInferringMeaning() {
         var semantics = NativeDatasetSemantics.describe(
-            Map.of("source", Map.of("displayName", "Observed conditions", "assetVersion", "v3", "queryDefinition", "protected"),
+            Map.of("source", Map.of("displayName", "Observed conditions", "assetDisplayName", "Station A", "assetVersion", "v3", "queryDefinition", "protected"),
                 "fieldDefinitions", Map.of("reading", Map.of("unit", "m/s", "description", "Interval peak",
                     "statisticKind", "INTERVAL", "missingValueMeaning", "Unavailable station reading"),
                     "reset_count", Map.of("type", "integer", "statisticKind", "guessed"),
@@ -41,6 +41,7 @@ class NativeDatasetSemanticsTest {
             Map.of("reading", Map.of("observedTypes", List.of("number"), "numeric", Map.of("min", 120)),
                 "counter", Map.of("observedTypes", List.of())), "a".repeat(64));
 
+        assertThat(NativeDatasetSemantics.provenanceSummary(Map.of(), semantics).toString()).contains("assetDisplayName=Station A");
         assertThat(semantics.toString()).contains("v3", "Interval peak", "m/s", "one record per interval",
             "statisticKind=INTERVAL", "versionKind=DATABASE_PRODUCT", "VARCHAR", "Unavailable station reading",
             "NO_NON_NULL_VALUES", "dataset://").doesNotContain("protected", "120", "guessed", "private database comment", "masked");

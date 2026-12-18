@@ -5,6 +5,10 @@ description: Receive and verify authorized Native Runtime JSONL snapshots, summa
 
 # Runtime data acquisition
 
+Separate **which target** from **which measurement** before fetching. For a named target, use its distinguishing name in `search_assets.assetName` when available and use `query` for the service or metric. Check the returned identity and bind `list_templates` to the matching assetId. Shared service names and template descriptions do not prove membership. Never broaden a failed lookup to a different target.
+
+Check each snapshot or MCP receipt against the current question. Keep the dataset reference with its target, environment, time and grain. For a mixed source filter by verified target fields before calculating. Exclude unrelated or unresolved rows; if identity is missing, obtain authorized evidence or ask for clarification. For explicit comparisons keep each requested target separate.
+
 1. Identify the datasets, fields, period and granularity the question needs. If data is missing and the task advertises an authorized Runtime acquisition tool, use that tool's exact catalog entries and published parameter schema. Ask for clarification or report a limitation when the task cannot supply the data.
 2. Use the immutable Java delivery in `input/manifest.json` and its registered `data-supply-manifest.json`. The existing Runtime tool owns authorization, queries and pagination. This Skill and its Python helper work with delivered files.
 3. In a task with authorized Python execution, run the bundled helper from the Skill's discovered directory. Use exact dataset and field names from the manifest. Use the command's compact JSON as a working summary. If Python execution is unavailable, inspect the authorized manifest and report which checks could not be run.

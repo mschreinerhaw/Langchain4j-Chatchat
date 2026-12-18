@@ -17,7 +17,7 @@ final class NativeDatasetSemantics {
         }
         if (semantics.get("source") instanceof Map<?, ?> source) {
             var declaration = new LinkedHashMap<String, String>();
-            strings(source, List.of("type", "displayName", "description"), declaration);
+            strings(source, List.of("type", "displayName", "assetDisplayName", "description"), declaration);
             if (!declaration.isEmpty()) result.put("sourceDeclaration", declaration);
         }
         if (context.get("sourceDescription") instanceof String text && !text.isBlank() && text.length() <= 2048) {
@@ -45,7 +45,7 @@ final class NativeDatasetSemantics {
         var result = new LinkedHashMap<String, Object>();
         if (context.get("source") instanceof Map<?, ?> source) {
             var declaredSource = new LinkedHashMap<String, String>();
-            strings(source, List.of("id", "type", "displayName", "description", "assetId", "assetVersion"), declaredSource);
+            strings(source, List.of("id", "type", "displayName", "assetDisplayName", "description", "assetId", "assetVersion"), declaredSource);
             if (!declaredSource.isEmpty()) result.put("source", declaredSource);
         }
         var attributes = new LinkedHashMap<String, String>();

@@ -416,8 +416,9 @@ class AnalysisEvidenceCoordinatorTest {
     @Test
     void keepsRepeatedTemplateEntityBindingsInSeparateDatasetPartitions() {
         ToolCallResult first = new ToolCallResult(
-            "binding-one", "api_template_execute", "shared-template", null,
-            "SUCCESS", 1, "evidence-1", Map.of("records", List.of(Map.of("value", 1))), Map.of());
+            null, "batch", "binding-one", null, "api_template_execute", "api_template_execute",
+            "shared-template", null, "asset-one", "Cluster A", null, 1, true, "SUCCESS", true,
+            1, "evidence-1", Map.of("records", List.of(Map.of("value", 1))), Map.of());
         ToolCallResult second = new ToolCallResult(
             "binding-two", "api_template_execute", "shared-template", null,
             "SUCCESS", 1, "evidence-2", Map.of("records", List.of(Map.of("value", 2))), Map.of());
@@ -429,6 +430,8 @@ class AnalysisEvidenceCoordinatorTest {
 
         assertThat(projection.datasets()).extracting(AnalysisEvidenceCoordinator.Dataset::reference)
             .containsExactly("shared-template#binding-one", "shared-template#binding-two");
+        assertThat(projection.datasets().get(0).analysisContext().toString()).contains("assetDisplayName=Cluster A");
+        assertThat(projection.datasets().get(1).analysisContext().toString()).doesNotContain("Cluster A");
         assertThat(projection.datasets()).extracting(AnalysisEvidenceCoordinator.Dataset::recordCount)
             .containsExactly(1L, 1L);
     }

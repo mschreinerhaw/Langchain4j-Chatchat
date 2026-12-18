@@ -99,6 +99,27 @@ class TemplateWorkflowMcpTest {
         assertEquals(5,((List<?>)TemplateWorkflowMcp.page(entries,"list_templates",args.put("offset",20)).get("items")).size());
         assertEquals(0,TemplateWorkflowMcp.page(entries,"list_templates",args.put("assetId","b".repeat(64))).get("total"));
     }
+    @Test void assetScopeIsIndependentOfSharedMetricsAndTemplateText() {
+        var entries=new LinkedHashMap<String,TemplateWorkflowDirectory.Entry>();
+        for(String name:List.of("CDH-生产","TDH-生产","CDH2-生产","XCDH-生产")) {
+            String key=String.format("%064x",entries.size()+1);
+            var row=json.createObjectNode().put("templateKey","http:metrics")
+                .put("assetName",name).put("title","YARN").put("description","CDH / TDH compatible");
+            entries.put(key,new TemplateWorkflowDirectory.Entry(key,key,"private","group","executor",1,"plugin",row));
+        }
+        var args=json.createObjectNode().put("query","YARN");
+        assertEquals(4,TemplateWorkflowMcp.page(entries,"search_assets",args).get("total"));
+        args.put("assetName","cdh");
+        TemplateWorkflowMcp.validate("search_assets",args);
+        var page=TemplateWorkflowMcp.page(entries,"search_assets",args);
+        assertEquals(1,page.get("total"));
+        assertTrue(page.toString().contains("CDH-生产"));
+        assertFalse(page.toString().contains("private"));
+        assertEquals(1,TemplateWorkflowMcp.page(entries,"search_assets",args.put("assetName","TDH 生产")).get("total"));
+        assertEquals(0,TemplateWorkflowMcp.page(entries,"search_assets",args.put("assetName","absent")).get("total"));
+        assertThrows(IllegalArgumentException.class,()->TemplateWorkflowMcp.validate("search_assets",args.put("assetName"," ")));
+    }
+
     @Test void transportAndTruncationAreNotBusinessFacts() throws Exception {
         var response=json.readTree("""
             {"success":true,"dataCompleteness":{"complete":true,"gatewayTruncated":true},

@@ -2,12 +2,12 @@
 name: report-generation
 description: "Compose one Markdown report with independent dataset results and local PNGs, or deliver explicitly requested HTML. Reuse Analysis SDK for optional rendering and file checks."
 metadata:
-  version: 1.6.0
+  version: 1.6.1
 ---
 
 # Report generation
 
-Use the saved results and valid PNGs from each dataset. Organize findings, figures, comparisons and limitations in the order that best answers the task. Explain relationships in the narrative using verified results, including when the available evidence cannot establish a relationship. Write Markdown directly or pass findings, summary DataFrames and chart references to the preinstalled `analysis_sdk.reporting` library. Deliver once the report and required results are ready. Extra figures and layout iterations are optional.
+Only use results, citations and PNGs verified for the requested targets and period. Report gaps separately for each target. Do not infer health or alarm status without thresholds or explicit evidence. Organize findings, figures, comparisons and limitations in the order that best answers the task. Explain relationships in the narrative using verified results, including when the available evidence cannot establish a relationship. Write Markdown directly or pass findings, summary DataFrames and chart references to the preinstalled `analysis_sdk.reporting` library. Deliver once the report and required results are ready. Extra figures and layout iterations are optional.
 
 - Follow the task's selected format and signed delivery directory. Choose meaningful filenames for the Markdown report and its PNG files, or for the HTML report when `HTML_PNG` or `HTML_JS` is selected. The SDK's HTML template is offline and static. Add interactivity only when useful and permitted by the selected HTML mode.
 - Read [examples/report_example.py](examples/report_example.py) for the short import and invocation. Adapt its call to your existing analysis program. With OpenCode, run the program using `runtime_python_execute` on a workspace-relative Python file. Use the tool allowed by the task and its observed result. No package installation is needed.

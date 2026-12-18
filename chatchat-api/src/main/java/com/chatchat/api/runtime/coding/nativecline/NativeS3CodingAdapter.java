@@ -577,7 +577,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 }
                 boolean recoverCoding=canResumeCoding(run,activeBinding,remote);
                 if(!sealing&&!remote.hasNonNull("delivery")&&(workerNeedsRecovery(remote)||"STOPPED".equals(remote.path("workerState").asText()))
-                        &&(recoverCoding||canReplayAnalysis(run))){
+                        &&!outputLimitReached(remote)&&(recoverCoding||canReplayAnalysis(run))){
                     if(stopForInactiveIdentity(run))return;
                     replaceStoppedBinding(run,activeBinding,false,recoverCoding,remote);
                     if (!ensureSession(run)) return;
@@ -1125,7 +1125,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         if(remote!=null&&tryStoppedConsoleCompletion(r,remote))return false;
         if(modelWaitEligible(r)&&parkForModelFailure(r,prior))return awaitModelResume(r);
         if(state(r,STARTUP_RETRY)!=null&&state(r,"native-s3:message-intent")==null)return true;
-        if(state(r,"native-s3:message-intent")!=null&&!recoverCoding&&!canReplayAnalysis(r)){
+        if(state(r,"native-s3:message-intent")!=null&&!recoverCoding&&(outputLimitReached(remote)||!canReplayAnalysis(r))){
             var stopped=recoveryStop(r,prior,prior.path("nodeId").asText("default"));
             if(remote!=null)for(String field:List.of("workerTerminationReason","workerStopDiagnostic"))
                 if(remote.hasNonNull(field))((ObjectNode)stopped).set(field,remote.path(field));
@@ -2497,7 +2497,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     latest.map(value->value.path("finishedAt").asText()).orElse(""))>=0)
                 .max(Comparator.comparing(receipt->receipt.path("timestamp").asText()));
             failureSummary=rejection.map(NativeS3CodingAdapter::modelAdmissionFailureSummary).orElse(failureSummary);
-            if(!stopDiagnostic.isBlank())failureSummary+=" ("+stopDiagnostic+")";
+            if(outputLimitReached(stopObservation) && rejection.isEmpty()) {
+                failureSummary="OpenCode 原生续写后仍达到单次模型输出上限，未能完整提交成果。请分段生成长报告或拆分大型工具调用。";
+            } else if(!stopDiagnostic.isBlank())failureSummary+=" ("+stopDiagnostic+")";
         }
         var archive=state(r,PARTIAL_DELIVERY);
         boolean preserved=prior.startedAt()!=null&&DurableCodingTaskService.hasArchivedOutput(archive);
@@ -2509,7 +2511,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposal);
         archiveRecoveryCheckpoint(r,proof);
     }
+    static boolean outputLimitReached(JsonNode observation) {
+        if (observation == null) return false;
+        var failure = observation.path("workerStopDiagnostic").path("nativeFailure");
+        if (failure.isMissingNode() || failure.isNull()) failure = observation.path("native").path("failure");
+        return "OPENCODE".equals(failure.path("engine").asText())
+            && "output-limit".equals(failure.path("type").asText());
+    }
+
     private static String workerStopSummary(JsonNode observation,JsonNode proof){
+        if(outputLimitReached(observation))return "OpenCode output-limit — 原生续写后仍达到模型输出上限";
         var diagnostic=observation.path("workerStopDiagnostic");
         var details=new ArrayList<String>();
         String reason=switch(observation.path("workerTerminationReason").asText()){
@@ -2536,7 +2547,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(type.matches("[A-Za-z][\\w.-]{0,63}"))disposition+=" "+type;
             if(nativeFailure.path("httpStatus").isIntegralNumber())disposition+=" HTTP "+nativeFailure.path("httpStatus").asInt();
             String message=nativeFailure.path("message").asText();
-            if(!message.isBlank())disposition+=" ? "+message.substring(0,Math.min(800,message.length()));
+            if(!message.isBlank())disposition+=" — "+message.substring(0,Math.min(800,message.length()));
             details.add("OpenCode "+disposition);
         }else{
             var status=diagnostic.path("nativeStatus").asText();

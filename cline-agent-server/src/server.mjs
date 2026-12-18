@@ -542,7 +542,9 @@ const server=http.createServer(async(req,res)=>{
    if(s.delivery){emit(s,'delivery.revision.started',{previousDeliveryVersion:s.delivery.deliveryVersion});s.delivery=null;}
    s.taskId=randomUUID();const response={taskId:s.taskId,status:'accepted'};Object.defineProperty(s.commands,key,{value:{hash:digest(b),response},enumerable:true});status(s,'running');emit(s,'task.accepted',{messageId:key});send(res,202,response);
    if(s.openCode){
-    const deliveryHint = config.analysisMetadataPath && !config.nativeAnalysisText
+    const deliveryHint = s.openCode.reportSections
+      ? '\nFor reportMarkdown delivery use runtime_report_section sequentially (one Markdown section per call, up to 1600 characters; final=true publishes result.json).'
+      : config.analysisMetadataPath && !config.nativeAnalysisText
       ? '\nPut requested analysis results under output/result and charts under output/chart.'
       : '';
     let studioDraft=Promise.resolve();

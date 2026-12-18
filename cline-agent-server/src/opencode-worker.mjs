@@ -21,6 +21,21 @@ const agents = {
   'runtime-planning': 'Prepare the requested plan or structured proposal',
 };
 
+export async function acceptsReportSections(config, workspace) {
+  if (config.openCodeAgent !== 'runtime-analysis' || config.openCodeStudio || config.nativeAnalysisText ||
+      !config.toolPermissions.includes('editor') || !/^input\/data\/\d+\/data-supply-manifest\.json$/.test(config.analysisMetadataPath) ||
+      !config.deliveryRules?.some(rule => rule.type === 'RESULT' && rule.directory === 'output/result' &&
+        rule.maxCount === 1 && rule.formats?.includes('json'))) return false;
+  const path = join(workspace, config.analysisMetadataPath);
+  try {
+    const stat = await lstat(path);
+    if (!stat.isFile() || stat.size > 16 * 1024 * 1024 || await realpath(path) !== path) return false;
+    const {resultSchema:schema} = JSON.parse(await readFile(path, 'utf8'));
+    return schema?.type === 'object' && schema.required?.length === 1 &&
+      schema.required[0] === 'reportMarkdown' && schema.properties?.reportMarkdown?.type === 'string';
+  } catch { return false; }
+}
+
 export async function nativeImageAttachments(workspace) {
   const root = await realpath(workspace);
   const manifestPath = join(root, 'input', 'manifest.json');
@@ -268,6 +283,8 @@ export async function openCodeWorker(config, session) {
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
   const { permissions, profiles, resources, codeMode, browser, workflows } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const reportSections = await acceptsReportSections(config, session.workspace);
+  if (reportSections) permissions.push({action:'runtime_report_section',resource:'*',effect:'allow'});
   await writeFile(configFile, JSON.stringify({
     providers: { [modelProvider]: runtimeProvider(model, modelOptions) },
     plugins: [
@@ -283,6 +300,11 @@ export async function openCodeWorker(config, session) {
     mcp: { servers: {
       ...(config.openCodeMcpSkills === true && config.toolPermissions.includes('skills')
         ? {[skillServer]: skillServerConfig(openCodeLocalCredential)} : {}),
+      ...(reportSections ? {runtime_report:{
+        type:'local', command:['/usr/local/bin/python3','-I','-B',
+          fileURLToPath(new URL('./opencode-report.py',import.meta.url))],
+        cwd:'/workspace',codemode:false,protocol:'legacy',
+      }} : {}),
       system_calendar: {
         type: 'remote', url: 'http://127.0.0.1:18329'+calendarPath, protocol: 'legacy', codemode: false, pool: false,
         headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
@@ -356,7 +378,7 @@ export async function openCodeWorker(config, session) {
       }
     }
     let attached = false;
-    return { id, version: OPENCODE_VERSION, close,
+    return { id, version: OPENCODE_VERSION, close, reportSections,
       ...(config.openCodeQuestions === true ? { questions: openCodeQuestions(api, id) } : {}),
       async turn(messageId, text, emit) {
         const promptId = 'msg_' + createHash('sha256').update(id + '\0' + messageId).digest('hex').slice(0, 32);

@@ -13,3 +13,4 @@ chmod 0755 /usr/local/sbin/ros21
 systemctl daemon-reload
 systemctl enable --now ros21-ops.socket
 systemctl is-active ros21-ops.socket
+sh install-network.sh

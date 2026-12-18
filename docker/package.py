@@ -145,13 +145,15 @@ def assemble(prepared, root, version, gateway_image):
     plugin = Path("install-config/docker-config/cli-plugins/docker-compose")
     include(prepared / plugin, root / plugin)
     for src, name in [(HERE / "install.sh", "install.sh"), (HERE / "ops.sh", "ops.sh"),
-                      (HERE / "README.md", "README.md"),
+                      (HERE / "README.md", "README.md"), (HERE / "scheduler.py", "scheduler.py"),
                       (SOURCE / "portable-package/install.sh", "install-config/install.sh"),
                       (REPO / "deployment-ops/deploy/ros21/ros21.py", "ros21.py")]:
         write(root / name, src.read_text(encoding="utf-8"))
     write(root / "install-config/manual-install.env",
           'ROOT=/opt/ros21\nPROJECT=runtime-manual-21\nHTTP_PORT=${HTTP_PORT:-18100}\n'
           'MCP_PORT=${MCP_PORT:-18101}\nINSTALLER_IMAGE=' + roles["installer"]["reference"] + "\n")
+    for name in ("NETWORK.md", "install-network.sh", "ros21-network.service", "ros21-network.timer"):
+        write(root / name, (REPO / "deployment-ops/deploy/ros21" / name).read_text(encoding="utf-8"))
     manifest = {"version": version, "platform": "linux/amd64", "images": roles}
     if gateway_image:
         manifest["llmGateway"] = gateway(root / "llm-gateway", gateway_image)

@@ -127,9 +127,90 @@ def idle(db):
     require(not run("docker","--host","unix://"+str(sock),"ps","-q"), "仍有运行中的原生 Worker")
 
 
+PEERS = sum(START[1:], ())
+
+
+def network_snapshot():
+    """Read live kernel namespaces. Docker NetworkMode alone survives API restarts."""
+    services = read(ROOT/"compose.json")["services"]
+    project = read(ROOT/"installation.json")["project"]
+    names = ("api", *PEERS)
+    containers = [services[name]["container_name"] for name in names]
+    require(all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", c) for c in containers),
+            "Invalid container name")
+    # Limit inspect output to runtime fields. Never log application environments.
+    fmt = ('{{.Id}} {{.State.Pid}} {{.State.Status}} {{.State.StartedAt}} '
+           '{{.HostConfig.NetworkMode}} {{index .Config.Labels "com.docker.compose.project"}} '
+           '{{index .Config.Labels "com.docker.compose.service"}} '
+           '{{with index .State "Health"}}{{.Status}}{{else}}none{{end}} {{.Image}}')
+    result = run("docker","inspect","--type","container","--format",fmt,*containers)
+    rows = {}
+    for line in result.splitlines():
+        cid,pid,status,started,mode,owner,role,health,image = line.split()
+        require(owner == project and role in names and role not in rows, "Compose identity mismatch")
+        require(status == "running" and int(pid)>0, role+" not running; preserve stop state")
+        if role == "api":
+            require(health in ("healthy","none"), "API not ready")
+        else:
+            require(services[role].get("network_mode") == "service:api", "Unexpected topology: "+role)
+        rows[role] = (cid,started,os.readlink("/proc/"+pid+"/ns/net"),mode,image)
+    require(set(rows)==set(names), "Incomplete network inventory")
+    return rows
+
+
+def stale_peers(rows):
+    api = rows["api"]
+    return [name for name in PEERS if rows[name][2] != api[2] or rows[name][3] != "container:"+api[0]]
+
+
+def reconcile(dc, db, step, repair=False):
+    before = network_snapshot()
+    stale = stale_peers(before)
+    if not stale:
+        if step is not None:
+            step("已确认所有共享服务与 API 网络一致")
+        return
+    if step is None:
+        def step(message):
+            print(message,flush=True)
+    step("共享网络失效: "+", ".join(stale))
+    require(repair, "API network mismatch: "+", ".join(stale))
+    services = read(ROOT/"compose.json")["services"]
+    for name in stale:
+        require(run("docker","image","inspect","--format","{{.Id}}",services[name]["image"])
+                == before[name][4], "Image drift: "+name)
+    idle(db)
+    require(network_snapshot()==before, "Topology changed; retry later")
+    # Quiesce admission, then recheck the database and the private Docker daemon.
+    # Only recreate stale services. A stopped worker must not be left behind on error.
+    workers = STOP[0]
+    step("暂停调度并复核在途任务")
+    try:
+        run(*dc,"stop",*workers,timeout=180)
+        idle(db)
+        for group in START[1:]:
+            affected = [name for name in group if name in stale]
+            if not affected:
+                continue
+            require(run("docker","inspect","--format","{{.Id}} {{.State.StartedAt}}",
+                        services["api"]["container_name"])==" ".join(before["api"][:2]),
+                    "API restarted during repair")
+            step("重建共享网络: "+", ".join(affected))
+            run(*dc,"up","-d","--no-deps","--no-build","--pull","never","--force-recreate",
+                "--wait","--wait-timeout","240",*affected,timeout=300)
+    finally:
+        run(*dc,"start",*workers,timeout=180)
+    after = network_snapshot()
+    require(before["api"]==after["api"] and not stale_peers(after), "API network repair incomplete")
+    step("共享网络已恢复")
+
+
 def lifecycle(action, step):
     step("校验现场项目和服务拓扑")
     dc, db = site()
+    if action in ("network-check","network-repair","network-watch"):
+        reconcile(dc,db,step,repair=action!="network-check")
+        return {}
     if action in ("stop","restart"):
         step("核对在途任务与 Worker")
         idle(db)
@@ -153,6 +234,8 @@ def lifecycle(action, step):
             run(*dc,"up","-d","--no-deps","--pull","never","--wait","--wait-timeout","240",*group,timeout=300)
     running = set(run(*dc,"ps","--status","running","--services").splitlines())
     states = {s:s in running for group in START for s in group}
+    if action != "stop" and (action != "inspect" or any(states.values())):
+        reconcile(dc,db,step,repair=action in ("start","restart"))
     if action != "inspect":
         require(all(v == (action!="stop") for v in states.values()), "服务最终状态与预期不一致")
     return states
@@ -242,6 +325,9 @@ def execute(action, actor, expected, web):
         try:
             if action in ("check","apply","rollback"):
                 update(action,release,job,step)
+                if action in ("apply","rollback"):
+                    with lock(ROOT/".runtime-updates/.lock"):
+                        lifecycle("network-repair",step)
             else:
                 with lock(ROOT/".runtime-updates/.lock"):
                     job["services"]=lifecycle(action,step)
@@ -274,7 +360,8 @@ def main():
                     os.environ[key]=value
     STATE.mkdir(exist_ok=True,mode=0o700)
     parser=argparse.ArgumentParser()
-    parser.add_argument("action",choices=(*ACTIONS,"stage","status","socket"))
+    parser.add_argument("action",choices=(*ACTIONS,"stage","status","socket",
+                                         "network-check","network-repair","network-watch"))
     parser.add_argument("archive",nargs="?")
     parser.add_argument("digest",nargs="?")
     args=parser.parse_args()
@@ -295,6 +382,17 @@ def main():
     work=ROOT/".runtime-updates"
     require(work.resolve()==work,"非法维护目录")
     work.mkdir(exist_ok=True,mode=0o700)
+    if action=="network-watch":
+        if (ROOT/".network-maintenance").exists():
+            return 0
+        # Do not replace the operator's latest job with periodic checks.
+        with lock(STATE/"lock"), lock(work/".lock"):
+            dc,db = site()
+            running = set(run(*dc,"ps","--status","running","--services").splitlines())
+            if not set(PEERS).intersection(running):
+                return 0
+            reconcile(dc,db,None,repair=True)
+        return 0
     return execute(action,actor,expected,web)
 
 

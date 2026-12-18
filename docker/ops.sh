@@ -11,6 +11,7 @@ fi
 dc() { ./bin/docker-compose --project-directory "$PWD" -f compose.json "$@"; }
 case "${1:-status}" in
     status) dc ps -a ;;
+    scheduler) python3 -I scheduler.py ;;
     check) dc --profile '*' config --quiet; python3 ros21.py inspect ;;
     logs)
         shift
@@ -18,11 +19,11 @@ case "${1:-status}" in
             [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] && dc config --services | grep -Fx "$name" >/dev/null || exit 2
         done
         dc logs --tail 150 "$@" ;;
-    start|stop|restart) python3 ros21.py "$1" ;;
+    start|stop|restart|network-check|network-repair) python3 ros21.py "$1" ;;
     stage)
         [[ $# == 3 && $2 == /* ]] || { echo 'Use stage /absolute/hotfix.tar.gz SHA256' >&2; exit 2; }
         python3 ros21.py stage "$2" "$3" ;;
     update-check|update-apply|update-rollback) python3 ros21.py "${1#update-}" ;;
     disk) df -h . "$(docker info --format '{{.DockerRootDir}}')"; docker system df ;;
-    *) echo 'Usage: bash ops.sh status|check|logs [service...]|disk|start|stop|restart|stage|update-check|update-apply|update-rollback' >&2; exit 2 ;;
+    *) echo 'Usage: bash ops.sh status|check|scheduler|network-check|network-repair|logs [service...]|disk|start|stop|restart|stage|update-check|update-apply|update-rollback' >&2; exit 2 ;;
 esac

@@ -32,9 +32,11 @@ else
     run prepare
     ln -s compose.json "$root/docker-compose.json"
     install -m 600 release.json "$root/"
-    install -m 700 ops.sh ros21.py "$root/"
+    install -m 700 ops.sh ros21.py scheduler.py "$root/"
     install -D -m 755 install-config/docker-config/cli-plugins/docker-compose "$root/bin/docker-compose"
     [[ $action != prepare ]] || exit 0
 fi
 run deploy
+bash "$root/ops.sh" network-repair
+sh install-network.sh
 bash "$root/ops.sh" status

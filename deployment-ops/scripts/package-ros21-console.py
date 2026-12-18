@@ -21,8 +21,10 @@ with zipfile.ZipFile(jar) as z:
                if p.startswith("BOOT-INF/classes/static/") and p.endswith(".js")):
         raise SystemExit("Rebuild web-ui and console first")
 files = {"deployment-ops.jar": jar.read_bytes()}
-for item in ("README.md", "install.sh", "ros21.py", "ros21-ops.socket", "ros21-ops@.service"):
+for item in ("README.md", "install.sh", "ros21.py", "ros21-ops.socket", "ros21-ops@.service",
+             "NETWORK.md", "install-network.sh", "ros21-network.service", "ros21-network.timer"):
     files[item] = (base / "deploy/ros21" / item).read_bytes().replace(b"\r\n", b"\n")
+files["scheduler.py"] = (base.parent / "docker/scheduler.py").read_bytes().replace(b"\r\n", b"\n")
 files["SHA256SUMS"] = "".join(f"{hashlib.sha256(data).hexdigest()}  {p}\n" for p, data in files.items()).encode()
 archive = dest / (name + ".tar.gz")
 with archive.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz:

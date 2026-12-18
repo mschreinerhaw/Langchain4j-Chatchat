@@ -1,0 +1,13 @@
+[Unit]
+Description=Check and repair ROS21 shared API network namespaces
+After=docker.service
+ConditionPathExists=|/opt/ros21/compose.json
+ConditionPathExists=|/etc/ros21-ops.env
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/ros21-ops/ros21.py network-watch
+Environment=DOCKER_HOST=unix:///var/run/docker.sock
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+UMask=0077
+TimeoutStartSec=30min

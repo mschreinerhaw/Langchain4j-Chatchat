@@ -14,7 +14,8 @@ test('visual OpenCode recovery has a separate, limited footprint from formal del
  assert.deepEqual(policy.rules.map(rule=>rule.directory),['output']);
  assert.deepEqual(policy.rules[0].htmlCompanions,{CHART:['png'],RESULT:['json']});
  const text=partialDeliveryPolicy({nativeTaskKind:'GENERIC',engineType:'OPENCODE',nativeAnalysisText:true});
- assert.deepEqual(text,policy);
+ assert.deepEqual(text.types,policy.types);
+ assert.deepEqual(text.rules[0].htmlCompanions.RESULT,['json','txt']);
  const results=partialDeliveryPolicy({...generic,openCodeReportRecovery:true,openCodeReportResultRecovery:true});
  assert.deepEqual(results.types,['REPORT','CHART','RESULT']);
  assert.deepEqual(results,policy);
@@ -85,9 +86,12 @@ test('live preview exposes each completed file independently and excludes invali
   assert.deepEqual((await preview(first)).map(file=>file.path),['output/report/charts/partial.png']);
   const textPolicy=partialDeliveryPolicy({nativeTaskKind:'GENERIC',engineType:'OPENCODE',nativeAnalysisText:true});
   await writeFile(join(root,'output/any-name.json'),'{"rows": 1}');
+  await writeFile(join(root,'output/notes.txt'),'verified text');
+  await writeFile(join(root,'output/binary.txt'),Buffer.from([0,1,2]));
+  await writeFile(join(root,'output/invalid.txt'),Buffer.from([255]));
   const afterTextTurn=await partialDelivery(root,textPolicy.types,first,[],[],[],textPolicy.rules);
   assert.deepEqual(afterTextTurn.map(({path,type})=>[path,type]),[
-   ['output/any-name.json','RESULT'],['output/report/charts/partial.png','CHART']
+   ['output/any-name.json','RESULT'],['output/notes.txt','RESULT'],['output/report/charts/partial.png','CHART']
   ]);
   await writeFile(join(root,'output/report/second.html'),'<p>second result</p>');
   await writeFile(join(root,'output/report/report.md'),'# revised result');

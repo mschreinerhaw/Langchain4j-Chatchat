@@ -99,6 +99,11 @@ class SiloCodingWorkspaceServiceTest {
         assertThatThrownBy(()->service.archiveCompletedTextArtifact(scope,"task-a","stale-epoch","session",report,bytes,fenced))
             .isInstanceOf(SecurityException.class);
         var file=service.archiveCompletedTextArtifact(scope,"task-a",state.epoch(),"session",report,bytes,fenced);
+        var text=new Artifact("output/notes.txt","RESULT",bytes.length,UserAssetService.hash(bytes));
+        var original=service.archiveCompletedTextArtifact(scope,"task-a",state.epoch(),"session",text,bytes,fenced);
+        assertThat(assets.readTask(scope,"task-a",original.id())).isEqualTo(bytes);
+        assertThatThrownBy(()->service.archiveRunningArtifact(scope,"task-a",state.epoch(),"session",text,bytes))
+            .isInstanceOf(IllegalArgumentException.class);
         service.completeText(scope,"task-a",state.epoch());
         assertThat(file.incrementalNativeArtifact()).isTrue();
         assertThat(assets.readTask(scope,"task-a",file.id())).isEqualTo(bytes);

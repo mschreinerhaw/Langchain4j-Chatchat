@@ -7,7 +7,7 @@ import {deliveryRulesFor} from './delivery-manifest.mjs';
 
 export function partialDeliveryPolicy(contract) {
  const rules=deliveryRulesFor(contract)??(contract.openCodeReportRecovery===true||contract.nativeAnalysisText===true
-  ?[{directory:'output',type:'REPORT',formats:['md','html'],htmlCompanions:{CHART:['png'],RESULT:['json']}}]
+  ?[{directory:'output',type:'REPORT',formats:['md','html'],htmlCompanions:{CHART:['png'],RESULT:contract.nativeAnalysisText===true?['json','txt']:['json']}}]
   :null);
  const signedOutput=rules?.some(rule=>rule.directory==='output'&&Number.isInteger(rule.maxCount));
  return {rules,types:(!signedOutput?contract.codingDeliveryTypes:undefined)??(rules
@@ -82,7 +82,9 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
   if (!file.size || file.size > fileLimit || total + file.size > totalLimit || files.length >= (preview ? 12 : 32) ||
       original.get(file.path) === file.sha256 || inputHashes.has(file.sha256)) continue;
   const ext = extname(file.path).toLowerCase();
-  if (!['.py','.json','.png','.md','.html'].includes(ext)) continue;
+  if (ext === '.txt') {
+   if (preview || !rules || !file.path.startsWith('output/') || file.type !== 'RESULT') continue;
+  } else if (!['.py','.json','.png','.md','.html'].includes(ext)) continue;
   if (rules && !rules.some(rule=>file.path.startsWith(rule.directory+'/') &&
       (rule.type===file.type && rule.formats.includes(ext.slice(1)) ||
        rule.htmlCompanions[file.type]?.includes(ext.slice(1))))) continue;
@@ -105,8 +107,8 @@ export async function partialDelivery(workspace, types, baseline, inputs, events
    } catch { continue; }
   }
   if (ext === '.png' && (!completePng(bytes) || preview && bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > 16_000_000)) continue;
-  if (file.type==='REPORT') {
-   try { if (!utf8.decode(bytes).trim()) continue; }
+  if (file.type==='REPORT' || ext === '.txt') {
+   try { if (!utf8.decode(bytes).trim() || ext === '.txt' && bytes.includes(0)) continue; }
    catch { continue; }
   }
   total += file.size;

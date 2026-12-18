@@ -22,7 +22,7 @@ function artifactType(path,types,outputByExtension,outputRule){
  if(parts[0]==='output'){
   if(outputRule)return signedArtifactType(path,outputRule);
   if(outputByExtension){
-   const type={md:'REPORT',html:'REPORT',json:'RESULT',png:'CHART'}[ext];
+   const type={md:'REPORT',html:'REPORT',json:'RESULT',txt:'RESULT',png:'CHART'}[ext];
    if(typeof type==='string')return type;
   }
   const directory=parts[1];

@@ -571,6 +571,16 @@ const server=http.createServer(async(req,res)=>{
       if(lifecycle)emit(s,'agent.child.session',{nativeSessionId:sessionID,parentSessionId:event.data.parentID,state:lifecycle});
      }
      const callKey=sessionID+':'+event.data.id;
+     if(event.type==='runtime.shell.result'){
+      const {id,shellID,success,state,exitCode,truncated}=event.data;
+      emit(s,success?'tool.completed':'tool.failed',{
+       toolName:'shell',toolCallId:id,nativeSessionId:sessionID,shellID,exitCode,truncated,
+       ...(success?{output:'Background Shell completed'}:{error:'Background Shell '+state+
+         (exitCode===undefined?' without confirmed exit':' with exit code '+exitCode)}),
+      });
+      toolNames.delete(callKey);
+      return;
+     }
      if(event.type==='session.tool.input.started'&&typeof event.data.name==='string'&&toolNames.size<1024)
       toolNames.set(callKey,{name:event.data.name});
      const invocation=toolNames.get(callKey),toolName=invocation?.name;

@@ -1,4 +1,5 @@
 import {runtimeProvider, skillServer, skillServerConfig, waitForSkillCatalog} from './opencode-discovery.mjs';
+import {waitForShellResults, waitForTurn} from './opencode-long-task.mjs';
 import { createHash } from 'node:crypto';
 import {collaborationGrant, waitForCollaboration} from './opencode-collaboration/index.mjs';
 import { chmod, chown, unlink, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -115,9 +116,15 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
       }
       if (event.data.sessionID === id) {
         if (event.type === 'session.tool.called') observedText.length = 0;
-        if (event.type === 'session.execution.started') terminalEvent = undefined;
+        if (event.type === 'session.execution.started') {
+          terminalEvent = undefined;
+          observedText.length = 0;
+        }
         if (['session.execution.failed', 'session.execution.interrupted'].includes(event.type)) terminalEvent = event;
       }
+      const metadata = event.data.metadata?.metadata ?? event.data.metadata;
+      if (promptInput.waitForShell && event.data.sessionID === id && event.type === 'session.tool.success'
+          && metadata?.status === 'running' && metadata.shellID) continue;
       emit(event);
     }
   })().catch(() => {});
@@ -136,7 +143,11 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
     }
     onQueued();
     if (queued.data?.id !== promptId || queued.data?.sessionID !== id) throw Error('Unbound OpenCode message');
-    await api.wait(id, signal);
+    await waitForTurn(api, id, promptId, signal);
+    if (promptInput.waitForShell && await waitForShellResults(api,id,promptId,signal,emit)) {
+      // Only the durable post-resumption reply can supersede a provisional answer.
+      observedText.length = 0;
+    }
     if (promptInput.collaboration) {
       await waitForCollaboration(api,id,signal);
     } else if (promptInput.waitForSubagents) {
@@ -165,9 +176,7 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
         try {
           const diagnosticSignal = AbortSignal.any([signal, AbortSignal.timeout(2000)]);
           let idle;
-          let scanned = 0;
           for await (const entry of api.history(id, diagnosticSignal, {limit: 100})) {
-            if (++scanned > 100) break;
             if (entry.type === 'idle' && !idle) idle = entry;
             if (entry.type !== 'user') continue;
             if (entry.id === promptId && idle?.outcome === 'failed') nativeError = idle.error;
@@ -407,6 +416,7 @@ export async function openCodeWorker(config, session) {
           }
           return await runOpenCodeTurn(api, id, promptId, {
             text, imageAttachments: attached ? [] : imageAttachments, imageInput, collaboration,
+            waitForShell: config.openCodeOciShell === true,
             waitForSubagents: Object.values(profiles).some(p => p.mode === 'subagent'),
           }, inScope, emit, lifecycle.signal, () => { attached = true; });
         } finally {

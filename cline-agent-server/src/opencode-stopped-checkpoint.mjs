@@ -20,8 +20,34 @@ export function verifyStoppedCheckpoint(record){
   throw Object.assign(Error('A stopped, task-bound OpenCode allocation is required'),{status:409});
 }
 
+// A crash after the atomic rename but before registry persistence must not
+// require the original Worker workspace or recapture a different generation.
+async function retainedCheckpoint(bundle,record) {
+ const stat=await lstat(bundle).catch(error=>{if(error.code!=='ENOENT')throw error;});
+ if(!stat)return;
+ const invalid=()=>Object.assign(Error('Retained checkpoint binding or integrity differs'),{status:409});
+ if(!stat.isDirectory())throw invalid();
+ const retained=JSON.parse((await snapshotArtifact(bundle,'manifest.json',16*1024*1024,true,true)).bytes.toString('utf8'));
+ if(retained.sessionId!==record.contract.sessionId||retained.hostSessionId!==record.nativeSessionId||
+    retained.workerId!==record.workerId||retained.containerId!==record.containerId||
+    !/^ses_[A-Za-z0-9_-]{1,128}$/.test(retained.nativeSessionId)||!Array.isArray(retained.files)||
+    !Array.isArray(retained.directories)||retained.files.length+retained.directories.length>maxEntries)throw invalid();
+ let remaining=limit;
+ for(const [index,item] of [retained,...retained.files].entries()){
+  const name=index===0?checkpointName:'file-'+(index-1);
+  const {artifact}=await snapshotArtifact(bundle,name,remaining,false,true);
+  if(artifact.size!==item.size||artifact.sha256!==item.sha256)throw invalid();
+  remaining-=item.size;
+ }
+ return retained;
+}
+
 export async function captureStoppedOpenCodeCheckpoint(workerRoot,privateRoot,record){
  verifyStoppedCheckpoint(record);
+ const bundle=join(privateRoot,bundleName);
+ if(!(await lstat(privateRoot)).isDirectory())throw Object.assign(Error('Invalid checkpoint root'),{status:409});
+ const existing=await retainedCheckpoint(bundle,record);
+ if(existing)return existing;
  const source=join(workerRoot,record.workerId), stateRoot=join(source,'state');
  const parent=join(stateRoot,record.nativeSessionId);
  for(const anchor of [workerRoot,source,stateRoot,parent,privateRoot])
@@ -68,18 +94,15 @@ export async function captureStoppedOpenCodeCheckpoint(workerRoot,privateRoot,re
    files.push({path,size:artifact.size,sha256:artifact.sha256,executable:Boolean(stat.mode&0o100)});
   }
   await copyWorkspace('');
-  const metadata={nativeSessionId:state.nativeSessionId,sessionId:record.contract.sessionId,workerId:record.workerId,
+  const metadata={hostSessionId:record.nativeSessionId,nativeSessionId:state.nativeSessionId,sessionId:record.contract.sessionId,workerId:record.workerId,
    containerId:record.containerId,size:db.size,sha256:db.sha256,files,directories};
   await writeFile(join(temp,'manifest.json'),JSON.stringify(metadata),{mode:0o600,flag:'wx',flush:true});
-  const bundle=join(privateRoot,bundleName);
   try{await rename(temp,bundle);}
   catch(error){
    if(error.code!=='EEXIST'&&error.code!=='ENOTEMPTY')throw error;
-   const retained=JSON.parse((await snapshotArtifact(bundle,'manifest.json',16*1024*1024,true,true)).bytes.toString('utf8'));
-   if(retained.sessionId!==metadata.sessionId||retained.nativeSessionId!==metadata.nativeSessionId||
-      retained.workerId!==metadata.workerId||retained.containerId!==metadata.containerId)
-    throw Object.assign(Error('Retained checkpoint belongs to another stop'),{status:409});
-   return retained;
+   const winner=await retainedCheckpoint(bundle,record);
+   if(!winner||winner.nativeSessionId!==metadata.nativeSessionId)throw error;
+   return winner;
   }
   return metadata;
  }finally{await rm(temp,{recursive:true,force:true});}

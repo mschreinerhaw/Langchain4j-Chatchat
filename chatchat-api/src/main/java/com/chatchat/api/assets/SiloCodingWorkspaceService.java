@@ -251,7 +251,9 @@ public class SiloCodingWorkspaceService {
                 ||stop.containerId()==null||!stop.containerId().matches("[a-f0-9]{64}")
                 ||session==null||!session.matches("[A-Za-z0-9_-]{1,128}"))
             throw new SecurityException("Stopped artifact has no matching execution fence");
-        return archiveOriginal(scope,task,artifact,content);
+        if ("CANCELLED".equals(workspaceStatus) && artifact.path().toLowerCase(Locale.ROOT).endsWith(".txt"))
+            assets.checkTaskPreviewDisclosure(scope,content);
+        return archiveOriginal(scope,task,artifact,content,true);
     }
 
     public UserAssetService.File archiveRunningArtifact(KernelDataScope scope,String task,String epoch,String session,
@@ -261,17 +263,18 @@ public class SiloCodingWorkspaceService {
                 ||session==null||!session.matches("[A-Za-z0-9_-]{1,128}"))
             throw new SecurityException("Stage artifact has no matching running allocation");
         assets.checkTaskPreviewDisclosure(scope,content);
-        return archiveOriginal(scope,task,artifact,content);
+        return archiveOriginal(scope,task,artifact,content,false);
     }
 
     private UserAssetService.File archiveOriginal(KernelDataScope scope,String task,
-            Artifact artifact,byte[] content){
+            Artifact artifact,byte[] content,boolean stopped){
         var path=deliveryPath(artifact.path());
         var basename=path.substring(path.lastIndexOf('/')+1);
         var name=basename.toLowerCase(Locale.ROOT);
         String type=switch(artifact.type()){
             case "SOURCE","TEST" -> name.endsWith(".py")?"text/x-python":null;
-            case "RESULT" -> name.endsWith(".json")?"application/json":null;
+            case "RESULT" -> name.endsWith(".json")?"application/json":
+                stopped&&path.startsWith("output/")&&name.endsWith(".txt")?"text/plain":null;
             case "CHART" -> name.endsWith(".png")?"image/png":null;
             case "REPORT" -> path.startsWith("output/")&&(name.endsWith(".md")||name.endsWith(".html"))
                 ?"application/octet-stream":null;
@@ -280,6 +283,11 @@ public class SiloCodingWorkspaceService {
         if(type==null||artifact.size()!=content.length||content.length==0||content.length>4*1024*1024
                 ||!UserAssetService.hash(content).equals(artifact.sha256()))
             throw new IllegalArgumentException("Stopped artifact integrity or media type differs");
+        if("text/plain".equals(type)){
+            var text=new String(content,StandardCharsets.UTF_8);
+            if(text.isBlank()||text.indexOf(0)>=0||!java.util.Arrays.equals(content,text.getBytes(StandardCharsets.UTF_8)))
+                throw new IllegalArgumentException("Invalid UTF-8 text artifact");
+        }
         var kind=type.equals("text/x-python")?UserAssetService.Kind.CODE:UserAssetService.Kind.ARTIFACT;
         return assets.store(UserAssetService.Owner.of(scope),kind,task,scope.runId(),
             "coding-node-partial:task:"+path,basename,type,content);

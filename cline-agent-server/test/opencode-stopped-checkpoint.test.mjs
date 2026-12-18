@@ -58,6 +58,12 @@ test('SQLite WAL and generated workspace files share a private verified generati
   database.close();
   database=undefined;
   await rm(workerRoot,{recursive:true});
+  // Simulate losing the registry update and Worker after snapshot publication.
+  assert.deepEqual(await captureStoppedOpenCodeCheckpoint(workerRoot,privateRoot,record),snapshot);
+  await assert.rejects(()=>captureStoppedOpenCodeCheckpoint(workerRoot,privateRoot,
+    {...record,nativeSessionId:workerId}),{status:409});
+  await writeFile(join(privateRoot,'opencode-checkpoint','file-0'),'forged');
+  await assert.rejects(()=>captureStoppedOpenCodeCheckpoint(workerRoot,privateRoot,record),{status:409});
   const restored=join(root,'restored.sqlite');
   await writeFile(restored,Buffer.from(db.data,'base64'));
   const check=new DatabaseSync(restored,{readOnly:true});

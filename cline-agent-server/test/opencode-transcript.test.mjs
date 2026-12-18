@@ -281,3 +281,65 @@ test('native completion waits for the child and the native parent follow-up', as
   assert.equal(answer, 'child evidence included');
   assert.deepEqual(waits, ['ses_test','ses_child','ses_test']);
 });
+
+function disconnectedTurn(history, outcome='succeeded') {
+  let prompts = 0;
+  return {
+    async subscribe() { throw Error('SSE disconnected'); },
+    async prompt(sessionID,{id}) { assert.equal(++prompts,1); return {data:{id,sessionID}}; },
+    async wait() { throw Object.assign(Error('lost wait'),{cause:{code:'UND_ERR_SOCKET'}}); },
+    async message() { return {data:user('msg_bound')}; },
+    async status() { return {data:{id:'ses_test',time:{busy:1,idle:2},outcome}}; },
+    async *history() { yield* history; },
+  };
+}
+const longTurn = (api,signal=AbortSignal.timeout(3000)) => runOpenCodeTurn(api,'ses_test','msg_bound',
+  {text:'Analyze',imageAttachments:[],waitForShell:true},()=>true,()=>{},signal,()=>{});
+
+test('a lost wait acknowledgement uses only the same terminal turn and never resubmits',async()=>{
+  const idle={type:'idle',outcome:'succeeded'};
+  assert.equal(await longTurn(disconnectedTurn([idle,assistant('done'),user('msg_bound')])),'done');
+  await assert.rejects(longTurn(disconnectedTurn([idle,user('msg_new'),user('msg_bound')])),/lost wait/);
+  await assert.rejects(longTurn(disconnectedTurn([user('msg_bound'),idle])),/lost wait/);
+  await assert.rejects(longTurn(disconnectedTurn([idle,user('msg_bound')],'interrupted')),/lost wait/);
+});
+
+test('failed compaction beyond page one survives lost SSE and wait response',async()=>{
+  const history=[{type:'idle',outcome:'failed',error:{type:'compaction.failed',
+    message:'Compaction produced no summary'}},...Array(120).fill(assistant('provisional')),user('msg_bound')];
+  await assert.rejects(longTurn(disconnectedTurn(history,'failed')),error=>error.openCodeFailure?.type==='compaction.failed'
+    && error.message.includes('上下文压缩未生成摘要'));
+});
+
+test('cancellation stops a pending Shell despite unrelated completion and provisional success',async()=>{
+  const abort=new AbortController();
+  const idle={id:'msg_idle',type:'idle',outcome:'succeeded'};
+  const api=disconnectedTurn([idle,assistant('provisional'),
+    {type:'synthetic',metadata:{source:'shell',shellID:'sh_other',state:'completed'}},
+    {type:'assistant',content:[{type:'tool',name:'shell',state:{metadata:{status:'running',shellID:'sh_bound'}}}]},
+    user('msg_bound')]);
+  const result=longTurn(api,abort.signal);
+  setTimeout(()=>abort.abort(),25);
+  await assert.rejects(result,{name:'AbortError'});
+});
+
+test('only the read-only wait is reattached when the same native turn is still busy',async()=>{
+  let waits=0;
+  const api=disconnectedTurn([assistant('done'),user('msg_bound')]);
+  const disconnect=api.wait;
+  api.wait=async()=>{ if(++waits===1) await disconnect(); };
+  api.status=async()=>({data:{id:'ses_test',time:{busy:3,idle:waits===1?2:4},outcome:waits===1?undefined:'succeeded'}});
+  assert.equal(await longTurn(api),'done');
+  assert.equal(waits,2);
+});
+
+test('a completed background notification with nonzero exit is a failed command',async()=>{
+  const api=disconnectedTurn([{type:'idle',outcome:'succeeded'},assistant('failure reported'),
+    {type:'synthetic',metadata:{source:'shell',shellID:'sh_job',state:'completed',exit:7}},
+    {type:'assistant',content:[{id:'call_job',type:'tool',name:'shell',state:{metadata:{status:'running',shellID:'sh_job'}}}]},
+    user('msg_bound')]);
+  const events=[];
+  assert.equal(await runOpenCodeTurn(api,'ses_test','msg_bound',{text:'Analyze',imageAttachments:[],waitForShell:true},
+    ()=>true,e=>events.push(e),AbortSignal.timeout(3000),()=>{}),'failure reported');
+  assert.deepEqual(events.map(e=>[e.data.id,e.data.success,e.data.exitCode]),[['call_job',false,7]]);
+});

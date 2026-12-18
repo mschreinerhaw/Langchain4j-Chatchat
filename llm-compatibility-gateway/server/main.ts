@@ -1,3 +1,5 @@
+import { engineEndpoint, stopEngine } from './embedded.js';
+import { isLiteLLM } from './config.js';
 import { timingSafeEqual, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
@@ -288,6 +290,16 @@ admin.post('/admin/logout', async (req, reply) => {
   return reply.header('set-cookie', sessionCookie('', 0)).send({ authenticated: false });
 });
 const publishedConfig = () => ({ ...store.publicVersion(), allowedOrigins: [...store.allowedOrigins], apiBaseUrl: gatewayUrl() });
+function warmEngine() {
+  if (store.snapshot.config.services.some(s => s.enabled && s.framework === 'litellm-embedded')) {
+    void engineEndpoint().catch(() => process.stderr.write('Embedded LiteLLM startup failed\n'));
+  }
+}
+function publishConfig(...args: Parameters<Store['publish']>) {
+  const result = store.publish(...args);
+  warmEngine();
+  return result;
+}
 admin.get('/admin/config', async () => publishedConfig());
 admin.get('/admin/request-capture', async req => requestCapture.status(session(req)));
 admin.post('/admin/request-capture', async req => {
@@ -405,7 +417,7 @@ admin.get('/admin/backup', async (_req, reply) => reply.header('content-disposit
 const change = z.object({ version: z.number().int().positive(), config: z.unknown() });
 admin.put('/admin/config', async req => {
   const body = change.parse(req.body);
-  store.publish(body.version, body.config, { allowNewOrigins: true });
+  publishConfig(body.version, body.config, { allowNewOrigins: true });
   return publishedConfig();
 });
 admin.post('/admin/validate', async req => {
@@ -414,11 +426,11 @@ admin.post('/admin/validate', async req => {
 });
 admin.post('/admin/restore', async req => {
   const body = change.parse(req.body);
-  return store.publish(body.version, body.config, { action: 'restore', allowNewOrigins: true });
+  return publishConfig(body.version, body.config, { action: 'restore', allowNewOrigins: true });
 });
 admin.post('/admin/rollback', async req => {
   const body = z.object({ version: z.number().int().positive(), target: z.number().int().positive() }).parse(req.body);
-  return store.publish(body.version, store.getRevision(body.target).config, { action: `rollback:${body.target}`, retainSecrets: false });
+  return publishConfig(body.version, store.getRevision(body.target).config, { action: `rollback:${body.target}`, retainSecrets: false });
 });
 const overviewQuery = z.object({ range: z.enum(Object.keys(trafficRanges) as TrafficRange[]).default('1h') });
 admin.get('/admin/overview', async req => {
@@ -455,7 +467,7 @@ admin.post('/admin/preview', async req => {
     const selected = processingMode(model, protocol) === 'DIRECT' ? { ...model, rules: [] } : model;
     if (input.stage === 'request') {
       const prepared = prepare(input.body, selected, false, protocol);
-      if (service.framework === 'litellm') litellmRequest(prepared);
+      if (isLiteLLM(service)) litellmRequest(prepared);
       result = prepared;
     }
     else if (input.stage === 'headers') result = outgoingHeaders(service, selected, false, false, input.body);
@@ -559,11 +571,12 @@ async function shutdown() {
   try {
     await Promise.all([api.close(), admin.close(), testServer && new Promise<void>((resolve, reject) =>
       testServer!.close(error => error ? reject(error) : resolve()))]);
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); stopEngine(); }
 }
 for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => {
   void shutdown().catch(() => { process.stderr.write('Gateway shutdown failed\n'); process.exitCode = 1; });
 });
+warmEngine();
 await api.listen({ host: '0.0.0.0', port: apiPort });
 await admin.listen({ host: '0.0.0.0', port: adminPort });
 if (certificates && httpEnabled) {

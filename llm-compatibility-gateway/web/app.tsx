@@ -214,7 +214,7 @@ function App() {
     content = <Card extra={<Button type="primary" onClick={() => setEditor({ kind: 'service', value: emptyService })}>新增服务</Button>}>
       <Table rowKey="id" dataSource={config.services} scroll={{ x: 760 }} columns={[
         { title: '服务', dataIndex: 'name', render: (name, row) => <><strong>{name}</strong><div className="muted">{row.id}</div></> },
-        { title: 'Origin / 框架', dataIndex: 'origin', render: (origin, row) => <>{origin}<div className="muted">{row.framework}</div></> },
+        { title: 'Origin / 框架', dataIndex: 'origin', render: (origin, row) => <>{origin}<div className="muted">{row.framework === 'litellm-embedded' ? '内置 LiteLLM' : row.framework}</div></> },
         { title: '认证', render: (_, row) => (row as Service & { hasKey?: boolean }).hasKey ? '已配置' : '无密钥' },
         { title: '状态', render: (_, row) => <Tag color={row.enabled ? 'green' : 'default'}>{row.enabled ? '启用' : '停用'}</Tag> },
         { title: '操作', render: (_, row) => <Space wrap>
@@ -230,7 +230,8 @@ function App() {
     </Card>;
   } else if (page === 'models') {
     content = <Card extra={<Button type="primary" disabled={!config.services.length}
-      onClick={() => setEditor({ kind: 'model', value: { ...emptyModel, service: config.services[0]?.id } })}>新增映射</Button>}>
+      onClick={() => setEditor({ kind: 'model', value: { ...emptyModel, service: config.services[0]?.id,
+        processingMode: config.services[0]?.framework.startsWith('litellm') ? 'FRAMEWORK' : undefined } })}>新增映射</Button>}>
       <Table rowKey="alias" dataSource={config.models} scroll={{ x: 960 }} columns={[
         { title: '上游模型 ID → 支持模型', render: (_, row) => <>{row.upstream} → <strong>{row.alias}</strong></> },
         { title: '服务', dataIndex: 'service' },
@@ -373,7 +374,7 @@ function Edit({ editor, config, close, save }: {
             ? Promise.resolve() : Promise.reject(new Error('请输入有效的 HTTP(S) 地址')) }]}>
           <Input placeholder="https://model.example.com/compatible-mode" maxLength={2048} />
         </Form.Item>
-        <Form.Item name="framework" label="推理框架"><Select options={['openai', 'litellm', 'vllm', 'sglang', 'ollama', 'xinference', 'lm-studio', 'llama.cpp', 'localai', 'custom'].map(value => ({ value }))} /></Form.Item>
+        <Form.Item name="framework" label="转发引擎 / 推理框架" extra="内置 LiteLLM 使用供应商的 OpenAI 兼容地址和密钥。模型映射填写真实模型 ID，无需添加 openai/ 前缀。"><Select options={['openai', 'litellm-embedded', ...(editor.value.framework === 'litellm' ? ['litellm'] : []), 'vllm', 'sglang', 'ollama', 'xinference', 'lm-studio', 'llama.cpp', 'localai', 'custom'].map(value => ({ value, label: value === 'litellm-embedded' ? '内置 LiteLLM' : value === 'litellm' ? '外接 LiteLLM（旧配置）' : value }))} /></Form.Item>
         <Row gutter={16}><Col span={12}>{field('chatPath', '对话路径')}</Col><Col span={12}>{field('modelsPath', '模型列表路径')}</Col>
           <Col span={12}>{field('authHeader', '认证请求头')}</Col><Col span={12}>{field('authPrefix', '认证前缀', false)}</Col></Row>
         <Form.Item noStyle dependencies={['origin', 'chatPath', 'modelsPath']}>
@@ -397,7 +398,11 @@ function Edit({ editor, config, close, save }: {
           .map(([name, label]) => <Col span={6} key={name}>{count(name, label)}</Col>)}</Row>
       </> : <>
         <Form.Item name="displayName" label="模型显示名称"><Input maxLength={240} placeholder="留空时显示对外模型 ID" /></Form.Item>
-        <Form.Item name="service" label="关联服务" rules={[{ required: true }]}><Select options={config.services.map(item => ({ value: item.id, label: item.name }))} /></Form.Item>
+        <Form.Item name="service" label="关联服务" rules={[{ required: true }]}><Select onChange={id => {
+          const framework = config.services.find(item => item.id === id)?.framework;
+          if (framework === 'litellm-embedded' || framework === 'litellm') form.setFieldValue('processingMode', 'FRAMEWORK');
+          else if (form.getFieldValue('processingMode') === 'FRAMEWORK') form.setFieldValue('processingMode', undefined);
+        }} options={config.services.map(item => ({ value: item.id, label: item.name }))} /></Form.Item>
         <Form.Item name="processingMode" label="协议处理模式" extra="留空时沿用既有规则。可为单个模型切换处理模式。">
           <Select allowClear placeholder="沿用现有规则" options={[
             { value:'DIRECT', label:'DIRECT · 标准透传' },

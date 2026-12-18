@@ -25,7 +25,7 @@ const secret = z.string().max(8192).regex(/^[\x20-\x7e]*$/);
 export const serviceSchema = z.object({
   id: identifier, name: identifier, origin: z.url(), chatPath: path.default('/v1/chat/completions'),
   modelsPath: path.default('/v1/models'),
-  framework: z.enum(['openai', 'litellm', 'vllm', 'sglang', 'ollama', 'xinference', 'lm-studio', 'llama.cpp', 'localai', 'custom']).default('openai'),
+  framework: z.enum(['openai', 'litellm-embedded', 'litellm', 'vllm', 'sglang', 'ollama', 'xinference', 'lm-studio', 'llama.cpp', 'localai', 'custom']).default('openai'),
   enabled: z.boolean().default(true), authHeader: headerName.default('authorization'),
   authPrefix: secret.default('Bearer '), apiKey: secret.optional(),
   ca: z.string().max(65_536).optional(), connectMs: timeout.default(5_000),
@@ -57,6 +57,7 @@ export const modelSchema = z.object({
 export const configSchema = z.object({
   services: z.array(serviceSchema).max(200), models: z.array(modelSchema).max(1000),
 });
+export const isLiteLLM = (service: Service) => service.framework === 'litellm' || service.framework === 'litellm-embedded';
 export type Service = z.infer<typeof serviceSchema>;
 export type Model = z.infer<typeof modelSchema>;
 export type Config = z.infer<typeof configSchema>;
@@ -167,7 +168,7 @@ export class Store {
       if (!allowNewOrigins && !allowed.has(new URL(base).origin)) {
         throw new GatewayError(400, 'upstream_not_allowed', '该上游地址尚未保存');
       }
-      if (service.framework === 'litellm' && (service.chatPath !== '/v1/chat/completions' || service.modelsPath !== '/v1/models'
+      if (isLiteLLM(service) && (service.chatPath !== '/v1/chat/completions' || service.modelsPath !== '/v1/models'
         || service.authHeader !== 'authorization' || service.authPrefix !== 'Bearer '))
         throw new GatewayError(422, 'framework_service_contract', 'LiteLLM 只允许 Chat Completions、模型列表和 Bearer 接入');
       service.origin = base;
@@ -181,11 +182,11 @@ export class Store {
       aliases.add(model.alias);
       const service = services.get(model.service);
       if (!service) throw new GatewayError(400, 'unknown_service', '模型引用的服务不存在');
-      if ((model.processingMode === 'FRAMEWORK') !== (service.framework === 'litellm'))
+      if ((model.processingMode === 'FRAMEWORK') !== (isLiteLLM(service)))
         throw new GatewayError(422, 'framework_service_required', 'FRAMEWORK 模型与 LiteLLM 服务必须配对配置');
       const protocol = { ...service.protocol, ...model.protocol };
       const rules = [...model.rules, ...Object.values(model.profileRules).flat()];
-      if (service.framework === 'litellm' && (Object.keys(protocol).length
+      if (isLiteLLM(service) && (Object.keys(protocol).length
         || model.sseEnd !== 'require_done'
         || rules.some(rule => rule.stage === 'response' || rule.stage === 'sse')))
         throw new GatewayError(422, 'framework_protocol_conflict', 'LiteLLM 负责协议转换，此模式仅支持追加请求和请求头规则');
@@ -212,7 +213,7 @@ export class Store {
     if (retainSecrets) for (const service of config.services) {
       if (service.apiKey === undefined) {
         const existing = previous.get(service.id);
-        if (existing && normalizeUpstreamUrl(existing.origin) === service.origin) service.apiKey = existing.apiKey;
+        if (existing && (existing.framework === 'litellm') === (service.framework === 'litellm') && normalizeUpstreamUrl(existing.origin) === service.origin) service.apiKey = existing.apiKey;
       }
     }
     this.db.exec('BEGIN IMMEDIATE');

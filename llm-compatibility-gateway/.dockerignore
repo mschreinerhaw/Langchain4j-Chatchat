@@ -17,3 +17,9 @@
 !web/**/*.css
 !web/index.html
 !web/cline-models.json
+
+!engine/
+!engine/worker.py
+!engine/requirements.txt
+!tests/compat.test.ts
+!tests/embedded.test.mjs

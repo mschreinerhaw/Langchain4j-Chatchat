@@ -13,7 +13,7 @@ const executable = process.argv[2];
 const root = await mkdtemp(join(tmpdir(),'collaboration-probe-'));
 const workspace = join(root,'workspace'), profile = join(root,'profile'), configFile = join(root,'config.json');
 const id = 'ses_collaboration_probe', prompt = 'msg_root_probe';
-let calls = 0, denied = false;
+let calls = 0, denied = false, restoredChild;
 const server = createServer(async (req,res) => {
   const bytes = [];
   for await (const part of req) bytes.push(part);
@@ -27,7 +27,15 @@ const server = createServer(async (req,res) => {
       arguments:JSON.stringify({agent,description:'Check evidence',prompt,sessionID})}}]});
   const answer = content => ({role:'assistant',content});
   let delta;
-  if (++calls > 16) delta = answer('unexpected');
+  if (++calls > 24) delta = answer('unexpected');
+  else if (restoredChild) {
+    if (role==='child') {
+      assert(history.includes('CHILD_RECHECKED'));
+      delta = answer('RESUME_EVIDENCE');
+    } else if (!history.includes('RESUME_CHECK')) {
+      delta = delegate('runtime-explore','RESUME_CHECK',restoredChild);
+    } else delta = answer(history.includes('RESUME_EVIDENCE')?'RESUME_VERIFIED':'waiting');
+  }
   else if (role==='leaf') {
     assert(!body.tools?.some(t=>['subagent','write','shell','edit'].includes(t.function.name)));
     await new Promise(resolve=>setTimeout(resolve,300));
@@ -83,11 +91,25 @@ try {
     assert.equal(tree[1].agent,'runtime-review');
     assert.equal(tree[1].parentID,tree[0].id);
     assert.match(text,/ROOT_VERIFIED/);
-    const restored = await collaborationGrant(api,id,'msg_next',permissions,signal);
-    assert.equal(restored.children.length,2);
-    assert.equal(restored.delivered.length,4);
-    assert(denied);
-    console.log('PASS: foreign session denied, nested review, direct follow-up and restored grants',calls);
+    restoredChild = tree[0].id;
+    await native.close();
+    const second = await startOpenCodeNative({executable,workspace,profile,configFile,signal,localCredential:'b'.repeat(64)});
+    try {
+      const resumed = new OpenCodeSessionApi(second.request);
+      const restored = await collaborationGrant(resumed,id,'msg_next',permissions,signal);
+      assert.equal(restored.children.length,2);
+      assert.equal(restored.children[0].id,restoredChild);
+      assert.equal(restored.delivered.length,4);
+      assert(denied);
+      await writeFile(configFile+'.collaboration', JSON.stringify(restored));
+      const answer = await runOpenCodeTurn(resumed,id,'msg_next',
+        {text:'NEXT_TURN',imageAttachments:[],collaboration:true},()=>true,()=>{},signal,()=>{});
+      assert.match(answer,/RESUME_VERIFIED/);
+      const after = await collaborationGrant(resumed,id,'msg_after',permissions,signal);
+      assert.deepEqual(after.children,restored.children);
+      assert.equal(after.delivered.length,5);
+      console.log('PASS: foreign session denied, nested review, process restart and single resumed follow-up',calls);
+    } finally { await second.close(); }
   } finally { await native.close(); }
 } finally {
   server.close();

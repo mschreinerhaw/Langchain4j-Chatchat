@@ -621,7 +621,8 @@ async function broker(r,path){
    if(res.destroyed)close();
    try{
     const request=JSON.stringify(requestBody);
-    const requestId=modelProfile?randomUUID():undefined;
+    const child=modelProfile&&r.contract.engineType==='OPENCODE'&&req.headers['x-runtime-opencode-child']==='1';
+    const requestId=modelProfile?(child?'child-':'')+randomUUID():undefined;
     let reservation,admissionMs;
     try{
     if(modelProfile&&tenant.runtimeModelAuthority){
@@ -644,12 +645,16 @@ async function broker(r,path){
       const known=[400,401,403,409,429].includes(decision.status);
       if(known&&decision.status!==409){settlements.forget(reservation);reservation=undefined;}
       const reason=decision.headers.get('x-runtime-model-rejection');
-      const taskBudget=decision.status===429&&['RUNTIME_TASK_MODEL_BUDGET_EXHAUSTED','RUNTIME_TASK_MODEL_BUDGET_RESERVED','RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED'].includes(reason);
+      const terminal=decision.status===429&&['RUNTIME_TOKEN_QUOTA_EXHAUSTED','RUNTIME_TASK_MODEL_BUDGET_EXHAUSTED','RUNTIME_CHILD_BUDGET_EXHAUSTED'].includes(reason);
+      const taskBudget=terminal||decision.status===429&&['RUNTIME_TASK_MODEL_BUDGET_RESERVED','RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED'].includes(reason);
       event(r,'model.request.rejected',{model:modelProfile.model,requestId,...r.analysisTurn,
        admissionMs,
        admissionBounds:{inputUpperBound:input,outputUpperBound:output??null,requestBytes:Buffer.byteLength(request)},
        code:taskBudget?reason:decision.status===429?'RUNTIME_TOKEN_QUOTA_EXHAUSTED':
         known?'RUNTIME_MODEL_AUTHORIZATION_REJECTED':'RUNTIME_MODEL_AUTHORITY_UNAVAILABLE',providerDispatched:false});
+      // Preserve the allowlisted budget reason for the native parent. A generic
+      // authorization error would make an exhausted review look like missing access.
+      if(terminal)return send(res,403,{code:reason,error:{code:reason,message:reason}});
       throw error('Runtime model admission rejected',known?decision.status:503);
      }
     }

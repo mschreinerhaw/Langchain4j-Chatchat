@@ -214,6 +214,17 @@ class NativeRuntimeMcpControllerTest {
             .andExpect(status().isTooManyRequests()).andExpect(header().string("X-Runtime-Model-Rejection","RUNTIME_TASK_MODEL_BUDGET_EXHAUSTED"));
         verify(tasks).requestNativeModelBudgetStop(any(),eq("task"),eq(token));
     }
+    @Test void personalQuotaExhaustionStopsNativeTask()throws Exception{
+        when(contract.runtimeContext()).thenReturn(Map.of("analysisMetadataPath","input/data/1/data-supply-manifest.json"));
+        when(contract.budget().maxModelCalls()).thenReturn(1L);
+        when(contract.budget().maxModelTokens()).thenReturn(-1L);
+        when(quota.reserve(any(),eq("task"),eq("model-2"),eq(20L),eq(80L),eq(1L),eq(-1L),eq(-1L)))
+            .thenReturn(com.chatchat.api.enterprise.service.TokenQuotaLedger.Decision.QUOTA_EXHAUSTED);
+        mvc.perform(post("/internal/runtime/native-coding/model-admission").header("Authorization","Bearer "+token)
+            .contentType("application/json").content("{\"requestId\":\"model-2\",\"inputUpperBound\":20,\"outputUpperBound\":80}"))
+            .andExpect(status().isTooManyRequests()).andExpect(header().string("X-Runtime-Model-Rejection","RUNTIME_TOKEN_QUOTA_EXHAUSTED"));
+        verify(tasks).requestNativeModelBudgetStop(any(),eq("task"),eq(token));
+    }
     @Test void signedCrossRunCapabilityStillNeedsExactDurableBinding()throws Exception{
         request(grant(System.currentTimeMillis()+60000,"other"),"{}").andExpect(status().isForbidden());verifyNoInteractions(internet,skills);
     }

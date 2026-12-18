@@ -27,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
@@ -63,6 +64,30 @@ class TokenQuotaControllerTest {
             eq(PageRequest.of(0, 7, Sort.by("createdAt", "id").descending())));
         mvc.perform(get(path + "/changes").requestAttr(caller, admin("tenant-b")))
             .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void reconciliationBindsManagerTenantAndAuditsOnlyTheFirstSettlement() throws Exception {
+        var ledger = mock(TokenQuotaLedger.class);
+        var audits = mock(SysAuditLogRepository.class);
+        var mvc = standaloneSetup(new TokenQuotaController(ledger, mock(WorkspaceService.class),
+            mock(SysUserRepository.class), mock(SysRoleRepository.class), audits)).build();
+        String requestId = "child-" + "a".repeat(64);
+        String digest = "b".repeat(64);
+        String receipt = """
+            {"taskId":"task","requestId":"%s","tokens":42,"receiptSha256":"%s"}
+            """.formatted(requestId, digest);
+        String path = "/api/v1/permission-center/token-pools/reconcile";
+        when(ledger.reconcile("tenant-a", "task", requestId, 42)).thenReturn(true, false);
+        for (boolean changed : List.of(true, false)) {
+            mvc.perform(post(path).requestAttr(ApiAuthenticationFilter.CURRENT_USER_VIEW, admin("tenant-a"))
+                    .contentType(MediaType.APPLICATION_JSON).content(receipt))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(changed));
+        }
+        var record = org.mockito.ArgumentCaptor.forClass(SysAuditLog.class);
+        verify(audits).saveAndFlush(record.capture());
+        org.assertj.core.api.Assertions.assertThat(record.getValue().getDetail()).contains(requestId, digest, "tokens=42");
+        org.assertj.core.api.Assertions.assertThat(record.getValue().getResourceId()).hasSize(64);
     }
 
     private UserView admin(String tenant) {

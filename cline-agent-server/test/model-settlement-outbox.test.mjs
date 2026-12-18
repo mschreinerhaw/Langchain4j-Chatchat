@@ -9,7 +9,7 @@ test('after interruption, outbox distinguishes unsent, ambiguous and measured pr
  const dir=await mkdtemp(join(tmpdir(),'native-settlement-'));
  t.after(()=>rm(dir,{recursive:true,force:true}));
  const record={tenantId:'test-tenant',taskId:'task-a'};
- const requests=['a','b','c'].map(x=>x.repeat(36));
+ const requests=['a'.repeat(36),'b'.repeat(36),'child-'+'c'.repeat(36)];
  let now=0,available=false;
  const attempts=[],pending=[];
  const context={

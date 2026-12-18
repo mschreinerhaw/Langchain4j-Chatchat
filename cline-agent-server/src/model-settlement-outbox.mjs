@@ -26,7 +26,7 @@ export class ModelSettlementOutbox {
  restore(record,dir){
   if(!existsSync(dir))return;
   for(const name of readdirSync(dir)){
-   if(!/^[0-9a-f-]{36}\.json$/.test(name))continue;
+   if(!/^(?:child-)?[0-9a-f-]{36}\.json$/.test(name))continue;
    const item=JSON.parse(readFileSync(join(dir,name),'utf8'));
    if(name!==item.requestId+'.json'||!['ADMITTING','DISPATCHING','COMPLETE'].includes(item.phase))
     throw Error('Invalid model settlement checkpoint');
@@ -38,7 +38,7 @@ export class ModelSettlementOutbox {
  }
 
  begin(record,dir,requestId){
-  if(!/^[0-9a-f-]{36}$/.test(requestId)||this.#pending.has(requestId))throw Error('Invalid model reservation identity');
+  if(!/^(?:child-)?[0-9a-f-]{36}$/.test(requestId)||this.#pending.has(requestId))throw Error('Invalid model reservation identity');
   const item={requestId,phase:'ADMITTING'};
   persist(dir,requestId,item);
   const entry={record,dir,item};

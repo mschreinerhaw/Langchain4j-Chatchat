@@ -20,6 +20,7 @@ const server = createServer(async (req,res) => {
   const body = JSON.parse(Buffer.concat(bytes));
   const first = String(body.messages.find(m=>m.role==='user')?.content);
   const role = first.includes('LEAF_TASK')?'leaf':first.includes('CHILD_TASK')?'child':'root';
+  assert.equal(req.headers['x-runtime-opencode-child'],role==='root'?undefined:'1');
   const history = JSON.stringify(body.messages.filter(m=>m.role !== 'system'));
   const done = body.messages.some(m=>m.role==='tool');
   const delegate = (agent,prompt,sessionID) => ({role:'assistant',tool_calls:[{

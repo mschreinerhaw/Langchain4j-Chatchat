@@ -32,6 +32,46 @@ class TokenQuotaController {
     private final SysRoleRepository roles;
     private final SysAuditLogRepository audits;
 
+    record Receipt(String taskId, String requestId, Long tokens, String receiptSha256) {}
+
+    @GetMapping("/unresolved")
+    public ApiResponse<List<java.util.Map<String,Object>>> unresolved(HttpServletRequest request,
+            @RequestParam(defaultValue = "0") int page) {
+        var admin = manager(request);
+        if (page < 0 || page > 100000) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        return ApiResponse.success(ledger.unresolved(admin.tenantId(), page));
+    }
+
+    @PostMapping("/reconcile")
+    @Transactional
+    public ApiResponse<Boolean> reconcile(HttpServletRequest request, @RequestBody Receipt receipt) {
+        var admin = manager(request);
+        if (receipt.tokens() == null || receipt.tokens() < 0 || receipt.taskId() == null ||
+                receipt.requestId() == null || !receipt.requestId().matches("[A-Za-z0-9_-]{1,128}") ||
+                receipt.receiptSha256() == null || !receipt.receiptSha256().matches("[a-fA-F0-9]{64}"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        try {
+            if (!ledger.reconcile(admin.tenantId(), receipt.taskId(), receipt.requestId(), receipt.tokens()))
+                return ApiResponse.success(false);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        } catch (IllegalStateException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        }
+        var audit = new SysAuditLog();
+        audit.setTenantId(admin.tenantId());
+        audit.setActorId(admin.id());
+        audit.setActorName(admin.username());
+        audit.setModuleName("token-quota");
+        audit.setActionName("reconcile");
+        audit.setResourceType("MODEL_REQUEST");
+        audit.setResourceId(com.chatchat.api.assets.UserAssetService.hash(receipt.requestId().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        audit.setResult("success");
+        audit.setDetail("request=" + receipt.requestId() + ",task=" + receipt.taskId() + ",tokens=" + receipt.tokens() + ",sha256=" + receipt.receiptSha256());
+        audits.saveAndFlush(audit);
+        return ApiResponse.success(true);
+    }
+
     record Change(boolean unlimited, Long limit, boolean reset) {}
     record AuditEntry(String id, String action, String actor, String detail, Instant createdAt) {
         static AuditEntry from(SysAuditLog log) {

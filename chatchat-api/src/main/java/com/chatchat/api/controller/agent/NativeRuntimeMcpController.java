@@ -115,12 +115,14 @@ public class NativeRuntimeMcpController {
             return switch(decision){
                 case ADMITTED -> ResponseEntity.noContent().build();
                 case DUPLICATE -> throw new ResponseStatusException(HttpStatus.CONFLICT,"Model request already admitted");
-                case QUOTA_EXHAUSTED -> throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Token quota exhausted");
-                case TASK_BUDGET_EXHAUSTED -> {
+                case QUOTA_EXHAUSTED, TASK_BUDGET_EXHAUSTED -> {
                     tasks.requestNativeModelBudgetStop(c.scope(),c.taskId(),auth.substring(7));
                     yield ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                        .header("X-Runtime-Model-Rejection","RUNTIME_TASK_MODEL_BUDGET_EXHAUSTED").build();
+                        .header("X-Runtime-Model-Rejection",decision==TokenQuotaLedger.Decision.QUOTA_EXHAUSTED
+                            ?"RUNTIME_TOKEN_QUOTA_EXHAUSTED":"RUNTIME_TASK_MODEL_BUDGET_EXHAUSTED").build();
                 }
+                case CHILD_BUDGET_EXHAUSTED -> ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header("X-Runtime-Model-Rejection","RUNTIME_CHILD_BUDGET_EXHAUSTED").build();
                 case TASK_BUDGET_BUSY -> ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .header("X-Runtime-Model-Rejection","RUNTIME_TASK_MODEL_BUDGET_RESERVED").build();
                 case TASK_STAGE_BUDGET_EXHAUSTED -> ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)

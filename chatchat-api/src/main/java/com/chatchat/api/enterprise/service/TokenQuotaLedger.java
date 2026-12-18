@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Propagation;
 @Service
 public class TokenQuotaLedger {
     public enum PoolType { USER, ROLE }
-    public enum Decision { ADMITTED, DUPLICATE, QUOTA_EXHAUSTED, TASK_BUDGET_EXHAUSTED, TASK_STAGE_BUDGET_EXHAUSTED, TASK_BUDGET_BUSY, BILLING_ROLE_REQUIRED, OUTPUT_BOUND_REQUIRED }
+    public enum Decision { ADMITTED, DUPLICATE, CHILD_BUDGET_EXHAUSTED, QUOTA_EXHAUSTED, TASK_BUDGET_EXHAUSTED, TASK_STAGE_BUDGET_EXHAUSTED, TASK_BUDGET_BUSY, BILLING_ROLE_REQUIRED, OUTPUT_BOUND_REQUIRED }
     public record Pool(Long limit, long period, long spent, long reserved) {}
     private record Binding(String user, String role) {}
     private record Charge(String user, String run, String task, String state, Long actual) {}
@@ -30,7 +30,7 @@ public class TokenQuotaLedger {
     private OpenPageService openPages;
 
     public static String nativeReceiptId(String sessionId, String requestId) {
-        return "native-" + com.chatchat.api.assets.UserAssetService.hash(
+        return (requestId.startsWith("child-") ? "child-" : "native-") + com.chatchat.api.assets.UserAssetService.hash(
             (sessionId+"\0"+requestId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
@@ -138,9 +138,23 @@ public class TokenQuotaLedger {
         var role = binding.role().isEmpty() ? new Pool(null, 0, 0, 0) : admissionPool(scope.tenantId(), PoolType.ROLE, binding.role());
         if (outputBound == null && (user.limit() != null || role.limit() != null || maxTaskTokens >= 0)) return Decision.OUTPUT_BOUND_REQUIRED;
         long hold = inputBound + (outputBound == null ? 0 : outputBound);
-        if (!fits(user, hold) || !fits(role, hold)) return Decision.QUOTA_EXHAUSTED;
+        if (!fits(user, hold) || !fits(role, hold)) {
+            // Only in-flight holds can resolve by waiting. Unconfirmed usage stays reserved.
+            boolean temporary = fitsAfterCompletion(scope.tenantId(), PoolType.USER, scope.userId(), user, hold)
+                && fitsAfterCompletion(scope.tenantId(), PoolType.ROLE, binding.role(), role, hold);
+            return temporary ? Decision.TASK_BUDGET_BUSY : Decision.QUOTA_EXHAUSTED;
+        }
+        // The broker assigns the marker. Nested calls and compactions share this
+        // sublimit across workers. They still consume the full parent budget below.
+        if (requestId.startsWith("child-")) {
+            long calls = maxTaskCalls < 0 ? 8 : Math.min(8, maxTaskCalls / 2);
+            long tokens = maxTaskTokens < 0 ? 160_000 : Math.min(160_000, maxTaskTokens / 2);
+            if (outputBound == null) return Decision.OUTPUT_BOUND_REQUIRED;
+            var denied = taskLimit(scope, taskId, hold, calls, tokens, -1, true);
+            if (denied != null) return denied == Decision.TASK_BUDGET_BUSY ? denied : Decision.CHILD_BUDGET_EXHAUSTED;
+        }
         if (maxTaskCalls >= 0 || maxTaskTokens >= 0 || maxStageCalls >= 0) {
-            var denied = taskLimit(scope, taskId, hold, maxTaskCalls, maxTaskTokens, maxStageCalls);
+            var denied = taskLimit(scope, taskId, hold, maxTaskCalls, maxTaskTokens, maxStageCalls, false);
             if (denied != null) return denied;
         }
         jdbc.update("""
@@ -151,7 +165,7 @@ public class TokenQuotaLedger {
         return Decision.ADMITTED;
     }
 
-    private Decision taskLimit(KernelDataScope scope, String taskId, long hold, long maxCalls, long maxTokens, long maxStageCalls) {
+    private Decision taskLimit(KernelDataScope scope, String taskId, long hold, long maxCalls, long maxTokens, long maxStageCalls, boolean childOnly) {
         // The same transaction and tenant lock protect quota and task reservations.
         return jdbc.queryForObject("""
             select count(*),
@@ -160,7 +174,7 @@ public class TokenQuotaLedger {
                    coalesce(sum(case when state='UNKNOWN' then held_tokens else coalesce(actual_tokens,0) end),0)
             from enterprise_token_charge
             where tenant_id=? and run_id=? and task_id=? and user_id=? and state<>'RELEASED'
-            """, (row, index) -> {
+            """ + (childOnly ? " and request_id like 'child-%'" : ""), (row, index) -> {
                 long calls = row.getLong(1), pendingCalls = row.getLong(2);
                 long pendingTokens = row.getLong(3), spentOrUnknown = row.getLong(4);
                 var limit = new Pool(maxTokens >= 0 ? maxTokens : null, 0, spentOrUnknown, pendingTokens);
@@ -193,6 +207,27 @@ public class TokenQuotaLedger {
         settleCharge(scope, taskId, requestId, providerTokens, neverDispatched, true);
     }
 
+    public java.util.List<Map<String,Object>> unresolved(String tenant, int page) {
+        return jdbc.queryForList("""
+            select request_id, task_id, user_id, held_tokens, created_ms from enterprise_token_charge
+            where tenant_id=? and state='UNKNOWN' order by created_ms,request_id limit 100 offset ?
+            """, tenant, page * 100);
+    }
+
+    @Transactional
+    public boolean reconcile(String tenant, String task, String request, long tokens) {
+        if (tokens < 0) throw new IllegalArgumentException("Invalid provider usage");
+        lockTenant(tenant);
+        var prior = charge(tenant, request);
+        if (prior == null || !prior.task().equals(task)) throw new IllegalArgumentException("Unknown charge");
+        if ("SETTLED".equals(prior.state()) && Objects.equals(prior.actual(), tokens)) return false;
+        if (!"UNKNOWN".equals(prior.state())) throw new IllegalStateException("Charge is not pending reconciliation");
+        return jdbc.update("""
+            update enterprise_token_charge set state='SETTLED', actual_tokens=?
+            where tenant_id=? and request_id=? and task_id=? and state='UNKNOWN'
+            """, tokens, tenant, request, task) == 1;
+    }
+
     private void settleCharge(KernelDataScope scope, String taskId, String requestId, Long providerTokens,
                               boolean neverDispatched, boolean fenceLateAdmission) {
         if (providerTokens != null && providerTokens < 0) throw new IllegalArgumentException("Invalid model usage");
@@ -216,6 +251,7 @@ public class TokenQuotaLedger {
             return;
         }
         if ("RELEASED".equals(prior.state())) return;
+        if ("UNKNOWN".equals(prior.state()) && providerTokens == null) return;
         String state = providerTokens != null ? "SETTLED" : neverDispatched ? "RELEASED" : "UNKNOWN";
         if (state.equals(prior.state())) return;
         jdbc.update("update enterprise_token_charge set actual_tokens=?,state=? where tenant_id=? and request_id=?",
@@ -334,6 +370,17 @@ public class TokenQuotaLedger {
         return jdbc.query("select user_id,run_id,task_id,state,actual_tokens from enterprise_token_charge where tenant_id=? and request_id=?",
             (row, index) -> new Charge(row.getString(1), row.getString(2), row.getString(3), row.getString(4), row.getObject(5, Long.class)),
             tenant, request).stream().findFirst().orElse(null);
+    }
+
+    private boolean fitsAfterCompletion(String tenant, PoolType type, String principal, Pool pool, long hold) {
+        if (fits(pool, hold)) return true;
+        String owner = type == PoolType.USER ? "user_id" : "role_id";
+        String period = type == PoolType.USER ? "user_period" : "role_period";
+        long unknown = jdbc.queryForObject("""
+            select coalesce(sum(held_tokens),0) from enterprise_token_charge
+            where tenant_id=? and %s=? and %s=? and state='UNKNOWN'
+            """.formatted(owner, period), Long.class, tenant, principal, pool.period());
+        return fits(new Pool(pool.limit(), pool.period(), pool.spent(), unknown), hold);
     }
 
     private static boolean fits(Pool pool, long hold) {

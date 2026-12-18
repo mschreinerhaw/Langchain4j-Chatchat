@@ -58,7 +58,7 @@ test('accept direct follow-ups only, with no agent switching, model overrides or
 test('restored grants require creation receipts and preserve deduplication across restart', async()=>{
   const api={
     async children(id){return id===root?[child,'ses_orphan'].map(id=>({id,agent:reader,parentID:root})):[];},
-    async *history(){yield {id:'msg_one',type:'assistant',content:[
+    async *history(id){if(id!==root)return;yield {id:'msg_one',type:'assistant',content:[
       {name:'subagent',type:'tool',id:'one',state:{input:{agent:reader},status:'completed',metadata:{sessionID:child}}},
       {name:'subagent',type:'tool',id:'bad',state:{input:{agent:reader},status:'error',metadata:{sessionID:'ses_orphan'}}},
     ]};},
@@ -69,6 +69,15 @@ test('restored grants require creation receipts and preserve deduplication acros
   assert.throws(()=>hooks.before(call('one')));
   assert.throws(()=>hooks.before(call('orphan',root,primary,reader,'ses_orphan')));
   hooks.before(call('follow',root,primary,reader,child));
+});
+
+test('parallel creation slots and restored call limits are shared across descendants',()=>{
+  const hooks=collaborationHooks(()=>grant);
+  hooks.before(call('a'));
+  hooks.before(call('b'));
+  assert.throws(()=>hooks.before(call('c')),/session limit/);
+  const restored=collaborationHooks(()=>({...grant,delivered:['a','b','c','d','e']}));
+  assert.throws(()=>restored.before(call('later')),/delegation limit/);
 });
 
 test('wait for active grandchild and both parent summaries, respect cancellation and malformed ancestry',async()=>{

@@ -16,7 +16,7 @@ import {interpretationPlanArtifact} from '../src/delivery-manifest.mjs';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const listen=(server,address)=>new Promise(r=>server.listen(address,r));
 const close=server=>new Promise(r=>{server.close(r);server.closeAllConnections?.();});
-for(const scenario of ['delivery','planning-submission','autonomous-analysis','published-analysis','cancel-upload','cancel-model','published-model','account-unavailable','worker-exit','native-failure','recovery-archive','seal-restart','seal-early-restart','settlement-restart','admission-disconnect','silo-outage'])test('S3 gateway HTTP '+scenario+' preserves SSE and rejects cross-task access',{
+for(const scenario of ['delivery','planning-submission','autonomous-analysis','published-analysis','cancel-upload','cancel-model','published-model','account-unavailable','worker-exit','native-failure','recovery-archive','seal-restart','seal-early-restart','settlement-restart','child-budget','admission-disconnect','silo-outage'])test('S3 gateway HTTP '+scenario+' preserves SSE and rejects cross-task access',{
  skip:process.platform==='win32'||process.getuid?.()!==0?'Linux/root Unix-socket integration fixture':false,
 },async()=>{
  const cancelUpload=scenario==='cancel-upload';
@@ -24,7 +24,7 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
  const direct=scenario==='published-analysis';
  const autonomous=scenario==='autonomous-analysis';
  const analysis=direct||autonomous;
- const published=planning||['published-model','settlement-restart','admission-disconnect'].includes(scenario);
+ const published=planning||['published-model','settlement-restart','child-budget','admission-disconnect'].includes(scenario);
  const gatewayEntry=scenario==='published-model'?process.env.TEST_LOCAL_GATEWAY_ENTRY:undefined;
  const root=await mkdtemp(join(tmpdir(),'s3gw-')),workers=join(root,'w'),states=join(root,'s');
  await mkdir(workers);await mkdir(states);
@@ -108,6 +108,10 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
     modelSettlements.push(value);res.writeHead(settlementAvailable?204:503);res.end();return;
    }
    modelAdmissions.push(value);
+   if(scenario==='child-budget'){
+    res.writeHead(429,{'X-Runtime-Model-Rejection':'RUNTIME_CHILD_BUDGET_EXHAUSTED'});
+    res.end();return;
+   }
    if(scenario==='admission-disconnect'){res.destroy();return;}
    res.writeHead(admitModel?204:403);res.end();return;
   }
@@ -410,6 +414,13 @@ for(const scenario of ['delivery','planning-submission','autonomous-analysis','p
   if(published){
    assert.deepEqual(authorityPaths,['/internal/runtime/native-coding/model','/internal/runtime/native-coding/skills']);
    const chat=modelRequest('published HTTP model');
+   if(scenario==='child-budget'){
+    assert.equal(await chat.result,403);
+    assert.equal(JSON.parse(chat.state.text).code,'RUNTIME_CHILD_BUDGET_EXHAUSTED');
+    assert.equal(providerCalls,0);
+    assert.equal(modelSettlements.length,0);
+    return;
+   }
    if(scenario==='admission-disconnect'){
     assert.equal(await chat.result,502);
     const recovered=await until(()=>modelSettlements[0]);

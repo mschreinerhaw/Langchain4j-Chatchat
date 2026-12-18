@@ -46,9 +46,14 @@ export function collaborationHooks(load) {
       if (input.sessionID !== undefined && input.sessionID !== '') {
         const target = bindings.get(input.sessionID);
         requireBinding(target?.parentID === sessionID && target.agent === input.agent);
-      } else requireBinding(bindings.size + pending.size < 256);
+      } else {
+        const creating = [...pending.values()].filter(call=>!call.target).length;
+        if (Math.max(grant.childCount ?? 0, bindings.size - 1) + creating >= 2)
+          throw Error('OpenCode child session limit reached');
+      }
       const key = JSON.stringify([sessionID,event.messageID,id]);
       requireBinding(id && event.messageID && !seen.has(key) && seen.size < 4096);
+      if (seen.size >= 5) throw Error('OpenCode delegation limit reached');
       seen.add(key);
       pending.set(key,{parentID:sessionID,agent:input.agent,target:input.sessionID});
     },
@@ -67,7 +72,11 @@ export function collaborationHooks(load) {
 
 export default {
   id:'runtime-collaboration',
-  async setup({tool}) {
+  async setup({tool,session}) {
+    await session.hook('model.request', request => {
+      const grant = JSON.parse(readFileSync(process.env.OPENCODE_CONFIG+'.collaboration','utf8'));
+      if (request.sessionID !== grant.root) request.headers['x-runtime-opencode-child'] = '1';
+    });
     const hooks = collaborationHooks(() => JSON.parse(readFileSync(process.env.OPENCODE_CONFIG+'.collaboration','utf8')));
     await tool.hook('execute.before',hooks.before);
     await tool.hook('execute.after',hooks.after);
@@ -100,7 +109,7 @@ export async function collaborationGrant(api, root, turn, permissions, signal) {
   const delivered = [];
   const bindings = new Map([[root,'runtime-analysis']]);
   const children = [];
-  for (const parentID of new Set(tree.map(child=>child.parentID))) {
+  for (const parentID of new Set([root,...tree.map(child=>child.id)])) {
     const receipts = new Map();
     for await (const message of api.history(parentID,signal,{type:'assistant'})) {
       if (message.type !== 'assistant') continue;
@@ -120,7 +129,7 @@ export async function collaborationGrant(api, root, turn, permissions, signal) {
       children.push({id,parentID,agent});
     }
   }
-  return {root,turn,roles,children,delivered};
+  return {root,turn,roles,children,delivered,childCount:tree.length};
 }
 
 export async function waitForCollaboration(api, root, signal) {

@@ -124,7 +124,7 @@ class TokenQuotaLedgerTest {
             var two = threads.submit(() -> { start.await(); return reserve(second, "two"); });
             start.countDown();
             var oneDecision = one.get(5, TimeUnit.SECONDS);
-            assertThat(List.of(oneDecision, two.get(5, TimeUnit.SECONDS))).containsExactlyInAnyOrder(ADMITTED, QUOTA_EXHAUSTED);
+            assertThat(List.of(oneDecision, two.get(5, TimeUnit.SECONDS))).containsExactlyInAnyOrder(ADMITTED, TASK_BUDGET_BUSY);
             var winner = oneDecision == ADMITTED ? first : second;
             String id = winner.userId();
             assertThat(reserve(winner, id)).isEqualTo(DUPLICATE);
@@ -140,10 +140,42 @@ class TokenQuotaLedgerTest {
     }
 
     @Test
+    void cancelledStreamRequiresConfirmedUsageAndCannotBeReleasedByReplay() {
+        inTransaction(() -> ledger.configure(TENANT, USER, first.userId(), 800L, false));
+        assertThat(reserve(first, "lost")).isEqualTo(ADMITTED);
+        assertThatThrownBy(() -> inTransaction(() -> ledger.reconcile(TENANT, first.runId(), "lost", 0)))
+            .isInstanceOf(IllegalStateException.class);
+        settle(first, "lost", null, false);
+        assertThatThrownBy(() -> inTransaction(() -> ledger.reconcile(TENANT, "other", "lost", 42)))
+            .isInstanceOf(IllegalArgumentException.class);
+        settle(first, "lost", null, true);
+        assertThat(reserve(first, "blocked")).isEqualTo(QUOTA_EXHAUSTED);
+        assertThat(ledger.unresolved(TENANT, 0)).hasSize(1);
+        assertThat(ledger.unresolved("other", 0)).isEmpty();
+        assertThat(inTransaction(() -> ledger.reconcile(TENANT, first.runId(), "lost", 42))).isTrue();
+        assertThat(inTransaction(() -> ledger.reconcile(TENANT, first.runId(), "lost", 42))).isFalse();
+        assertThat(ledger.pool(TENANT, USER, first.userId())).isEqualTo(new TokenQuotaLedger.Pool(800L,0,42,0));
+        assertThatThrownBy(() -> inTransaction(() -> ledger.reconcile(TENANT, first.runId(), "lost", 0)))
+            .isInstanceOf(IllegalStateException.class);
+        assertThat(ledger.unresolved(TENANT, 0)).isEmpty();
+    }
+
+    @Test
+    void childCallsShareHalfTheTaskBudgetAndLeaveParentCapacity() {
+        String task = first.runId();
+        String id = TokenQuotaLedger.nativeReceiptId("session", "child-one");
+        assertThat(inTransaction(() -> ledger.reserve(first, task, id, 100, 400L, 4, 1000))).isEqualTo(ADMITTED);
+        assertThat(inTransaction(() -> ledger.reserve(first, task, "child-two", 100, 400L, 4, 1000))).isEqualTo(TASK_BUDGET_BUSY);
+        settle(first, id, 450L, false);
+        assertThat(inTransaction(() -> ledger.reserve(first, task, "child-two", 100, 400L, 4, 1000))).isEqualTo(CHILD_BUDGET_EXHAUSTED);
+        assertThat(inTransaction(() -> ledger.reserve(first, task, "root", 100, 400L, 4, 1000))).isEqualTo(ADMITTED);
+    }
+
+    @Test
     void nativeAdmissionSharesRolePoolAndOnlyProviderUsageSettles() {
         inTransaction(() -> ledger.configure(TENANT, ROLE, ROLE_ID, 800L, false));
         assertThat(reserve(first, "first-native")).isEqualTo(ADMITTED);
-        assertThat(reserve(second, "second-native")).isEqualTo(QUOTA_EXHAUSTED);
+        assertThat(reserve(second, "second-native")).isEqualTo(TASK_BUDGET_BUSY);
         settle(first, "first-native", 125L, false);
         assertThat(inTransaction(() -> ledger.reserve(second, second.runId(), "second-native", 200, 200L, 2, 1000)))
             .isEqualTo(ADMITTED);

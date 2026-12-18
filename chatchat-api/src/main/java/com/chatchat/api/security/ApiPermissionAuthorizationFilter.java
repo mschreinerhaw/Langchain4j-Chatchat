@@ -84,7 +84,9 @@ public class ApiPermissionAuthorizationFilter extends OncePerRequestFilter {
         }
         String tokenPoolPath = "/api/v1/permission-center/token-pools/(USER|ROLE)/[^/]+";
         if (("GET".equals(method) || "PUT".equals(method)) && path.matches(tokenPoolPath)
-                || "GET".equals(method) && path.matches(tokenPoolPath + "/changes")) {
+                || "GET".equals(method) && path.matches(tokenPoolPath + "/changes")
+                || "GET".equals(method) && path.equals("/api/v1/permission-center/token-pools/unresolved")
+                || "POST".equals(method) && path.equals("/api/v1/permission-center/token-pools/reconcile")) {
             // The pool controller verifies tenant ownership and audits each balance change.
             filterChain.doFilter(request, response);
             return;

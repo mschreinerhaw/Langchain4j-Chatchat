@@ -368,3 +368,11 @@
 }
 
 .model-reasoning-grid { margin-top: 12px; }
+
+.model-opencode-options { grid-column: 1 / -1; }
+.model-opencode-options > summary { cursor: pointer; }
+.model-opencode-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}

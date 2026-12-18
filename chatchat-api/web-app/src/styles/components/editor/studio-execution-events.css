@@ -1,0 +1,4 @@
+.studio-events { margin:6px 0; width:100%; min-width:0; color:#64748b; font-size:12px; line-height:1.8; overflow-wrap:anywhere; }
+.studio-events summary { cursor:pointer; }
+.studio-events ol { list-style:none; margin:4px 0; padding:0; max-height:144px; overflow:auto; }
+.studio-events time { font-variant-numeric:tabular-nums; margin-right:8px; }

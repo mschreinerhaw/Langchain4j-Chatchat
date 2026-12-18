@@ -102,6 +102,10 @@ test('MCP lists only pinned metadata and verifies content again before reading',
   assert.deepEqual((await call('skills/list')).result.skills,[]);
   assert.equal((await call('resources/read',skill.uri)).error.code,-32002);
   assert.equal(audit.length,1);
+  assert.equal(audit[0].skillId,item.id);
+  assert.equal(audit[0].sha256,hash(file.text));
+  assert.equal(audit[0].bytes,Buffer.byteLength(file.text));
+  assert.equal(skill.frontmatter.description,item.name+' — '+item.description);
   assert(!JSON.stringify(audit).includes('权限测试'));
 });
 

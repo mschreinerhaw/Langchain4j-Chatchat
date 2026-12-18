@@ -184,9 +184,9 @@ test('published template files require a scoped Runtime tool grant and verified 
 
 test('HTTP success without an actual MCP result cannot be reported as tool success',()=>{
  const reply={jsonrpc:'2.0',id:1,result:{content:[{type:'text',text:'verified receipt'}]}};
- assert.deepEqual(runtimeMcpReply(Buffer.from(JSON.stringify(reply)),200),reply);
- for(const value of [{code:500,message:'backend failure'},null,{jsonrpc:'2.0',id:1,error:{code:-32000,message:'failed'}}])assert.throws(()=>runtimeMcpReply(Buffer.from(JSON.stringify(value)),200),{status:502});
- assert.throws(()=>runtimeMcpReply(Buffer.from(JSON.stringify(reply)),403),{status:403});
+ assert.deepEqual(runtimeMcpReply(Buffer.from(JSON.stringify(reply)),200,1),reply);
+ for(const value of [{code:500,message:'backend failure'},null,{jsonrpc:'2.0',id:1,error:{code:-32000,message:'failed'}}])assert.throws(()=>runtimeMcpReply(Buffer.from(JSON.stringify(value)),200,1),{status:502});
+ assert.throws(()=>runtimeMcpReply(Buffer.from(JSON.stringify(reply)),403,1),{status:403});
 });
 
 

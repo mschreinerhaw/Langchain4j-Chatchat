@@ -106,7 +106,13 @@ export function partitionSkills(packages) {
   const staged = [], entries = new Map();
   for (const pkg of packages) {
     const file = pkg.files?.[0];
-    const description = String(pkg.description || pkg.name || '').trim();
+    // The native identifier is opaque. Keep the business name searchable
+    // without shortening the approved description or exposing internal IDs.
+    const label = String(pkg.name ?? '').trim();
+    const detail = String(pkg.description ?? '').trim() || label;
+    const named = label + ' — ' + detail;
+    const description = label && !detail.includes(label) && named.length<=1024
+      && !/[\x00-\x1f]/.test(label) ? named : detail;
     const body = instructions(file?.content);
     if (pkg.files?.length !== 1 || file.path !== 'SKILL.md' || file.encoding !== 'utf8'
         || !body?.trim() || typeof pkg.id !== 'string' || !pkg.id
@@ -121,7 +127,7 @@ export function partitionSkills(packages) {
     if (entries.has(uri)) throw Error('Duplicate authorized Skill');
     const text = '---\nname: ' + name + '\ndescription: ' + JSON.stringify(description) + '\n---\n' + body;
     const resource = {uri, digest:'sha256:'+sha(text), size:Buffer.byteLength(text)};
-    entries.set(uri, {skill:{uri,frontmatter:{name,description},resources:[resource]},text});
+    entries.set(uri, {skillId:pkg.id,version:pkg.version,skill:{uri,frontmatter:{name,description},resources:[resource]},text});
   }
   return {staged, entries};
 }
@@ -153,6 +159,7 @@ export async function skillRpc(rpc, pins, loadPackages, observe) {
   const entry = approved.find(({skill}) => skill.uri === params?.uri);
   if (!entry) return fail(-32002,'Skill unavailable');
   if (method === 'skills/get') return result({...cache,skill:entry.skill});
-  observe({name:skillServer+':'+entry.skill.frontmatter.name,digest:pins[entry.skill.uri]});
+  observe({name:skillServer+':'+entry.skill.frontmatter.name,skillId:entry.skillId,version:entry.version,
+    bytes:entry.skill.resources[0].size,sha256:pins[entry.skill.uri].slice(7),digest:pins[entry.skill.uri]});
   return result({contents:[{uri:entry.skill.uri,mimeType:'text/markdown',text:entry.text}]});
 }

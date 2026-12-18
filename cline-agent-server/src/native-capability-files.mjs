@@ -146,9 +146,10 @@ export async function stageNativeDownload(workspace,value,{uid,parquet=false,wor
 }
 
 // A completed HTTP exchange is not proof of a successful MCP tool receipt.
-export function runtimeMcpReply(bytes,status){
+export function runtimeMcpReply(bytes,status,id){
  const value=JSON.parse(bytes.toString());
- if(status<200||status>=300||!value||value.jsonrpc!=='2.0'||!Object.hasOwn(value,'result'))
+ if(status<200||status>=300||!value||value.jsonrpc!=='2.0'||Object.hasOwn(value,'error')
+    ||(typeof id!=='string'&&!Number.isSafeInteger(id))||value.id!==id||!value.result||typeof value.result!=='object'||Array.isArray(value.result))
   throw Object.assign(Error('Runtime authority did not return an MCP result'),{status:status>=400?status:502});
  return value;
 }

@@ -4,7 +4,8 @@ import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,veri
 import {resolveRuntimeModel,prepareRuntimeModelRequest} from './runtime-model.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
-import {stageNativeSkills,stageNativeDownload,runtimeMcpReply,nativeSkillDiscoveryContext,
+import {exchangeMcp,selectCatalog} from './runtime-mcp.mjs';
+import {stageNativeSkills,stageNativeDownload,nativeSkillDiscoveryContext,
  nativeCodingSkillIndex,nativeCodingSkillContext} from './native-capability-files.mjs';
 import http from 'node:http';
 import {Readable} from 'node:stream';
@@ -337,7 +338,7 @@ async function authorizedPackages(r,tenant){
 async function broker(r,path){
  let validatingNode=false;
  const server=http.createServer(async(req,res)=>{
-  let observation,requestBody,upstreamSignal,ownsValidation;
+  let observation,requestBody,upstreamSignal,ownsValidation,awaitingTool=false;
   const workflow=req.url===workflowPath;
   const calendar=req.url===calendarPath;
   const mcpRequest=req.url==='/mcp'||workflow||calendar;
@@ -541,6 +542,9 @@ async function broker(r,path){
      throw error('MCP not granted',403);
     if(req.method!=='POST')return send(res,405,{code:'STATELESS_MCP_POST_ONLY'});
     requestBody=await body(req);
+    if(tenant.mcp.authMode==='native-runtime'&&(requestBody.jsonrpc!=='2.0'||
+      (requestBody.method!=='notifications/initialized'&&typeof requestBody.id!=='string'&&!Number.isSafeInteger(requestBody.id))))
+     throw error('Invalid MCP request',400);
     if(calendar){
      if(requestBody.method==='tools/call'&&!calendarTools.includes(requestBody.params?.name))throw error('Calendar tool not available',403);
      if(!['initialize','notifications/initialized','ping','tools/list','tools/call'].includes(requestBody.method))throw error('Calendar method not available',403);
@@ -698,32 +702,40 @@ async function broker(r,path){
     if(reservation)settlements.dispatch(reservation);
     const post=resume=>fetch(url,{method:'POST',headers:resume?{...headers,'X-Workflow-Resume':resume}:headers,
       body:request,signal:upstreamSignal,redirect:'error'});
-    const upstream=managed?await requestModelGateway(url,{headers,body:request,signal:upstreamSignal})
-     :workflow && requestBody.method==='tools/call' && requestBody.params.name==='execute_template'
-       ?await executeWorkflow(post,upstreamSignal,()=>live(r)):await post();
+    if(mcpRequest&&tenant.mcp.authMode==='native-runtime'){
+     const dispatch=workflow&&requestBody.method==='tools/call'&&requestBody.params.name==='execute_template'
+       ?()=>executeWorkflow(post,upstreamSignal,()=>live(r)):post;
+     awaitingTool=requestBody.method==='tools/call';
+     const {status,value}=await exchangeMcp(requestBody,dispatch,upstreamSignal,()=>live(r),
+      method=>event(r,'runtime.tool.reconnecting',{name:method,requestId:requestBody.id}));
+     awaitingTool=false;
+     if(!value){res.writeHead(status);return res.end();}
+     if(requestBody.method==='tools/list'&&r.contract.engineType==='OPENCODE'){
+      const tools=selectCatalog(value.result.tools,name=>calendar?calendarTools.includes(name)
+       :r.contract.runtimeTools?.includes(name)&&workflow===templateWorkflowTools.includes(name));
+      value.result.tools=tools;
+      event(r,'runtime.tool.catalog',{name:calendar?'system_calendar':workflow?'template_workflow':'runtime_resources',
+       requestId:requestBody.id,size:tools.length,bytes:Buffer.byteLength(JSON.stringify(tools)),sha256:jsonHash(tools)});
+     }
+     if(requestBody.method==='tools/call'&&(requestBody.params.name==='web_download'||workflow&&requestBody.params.name==='get_dataset')&&!value.result.isError){
+      const result=JSON.parse(value.result.content[0].text);value.result.content[0].text=JSON.stringify(await stageNativeDownload(join(cfg.workerRoot,r.workerId,'workspace'),result,{uid:workerRuntime(cfg).uid,workflow}));event(r,workflow?'template.workflow.delivered':'internet.download.completed',JSON.parse(value.result.content[0].text));
+     }
+     if(requestBody.method==='tools/call'&&requestBody.params.name==='execute_published_template'&&!value.result.isError){
+      const result=JSON.parse(value.result.content[0].text);
+      const staged=await stageNativeDownload(join(cfg.workerRoot,r.workerId,'workspace'),result,{uid:workerRuntime(cfg).uid,parquet:true});
+      value.result.content[0].text=JSON.stringify(staged);
+      event(r,'template.query.delivered',staged);
+     }
+     if(requestBody.method==='tools/call')event(r,'runtime.tool.completed',{tool:requestBody.params.name,requestId:requestBody.id,isError:value.result?.isError??false});
+     return send(res,status,value);
+    }
+    const upstream=managed?await requestModelGateway(url,{headers,body:request,signal:upstreamSignal}):await post();
     if(modelProfile&&upstream.ok&&r.contract.analysisMetadataPath){
      const receipts=evidenceModelReceipts(requestBody);
      if(receipts.length)try{event(r,'model.request.evidence_observed',{requestId,requestSha256:jsonHash(requestBody),receipts});}catch{}
     }
     observation?.headers(managed?upstream.headers.get('x-request-id'):undefined,
      managed?upstream.headers.get('x-gateway-error-code'):undefined);
-    if(mcpRequest&&tenant.mcp.authMode==='native-runtime'){
-     const chunks=[];let size=0;for await(const chunk of upstream.body??[]){size+=chunk.length;if(size>2*1024*1024){controller.abort();throw Error('Runtime MCP response byte budget exceeded');}chunks.push(chunk);}const bytes=Buffer.concat(chunks);if(!bytes.length){res.writeHead(upstream.status);return res.end();}if(!live(r))throw error('Task lease inactive',403);
-     const value=runtimeMcpReply(bytes,upstream.status);
-     if(requestBody.method==='tools/list'&&r.contract.engineType==='OPENCODE'&&Array.isArray(value.result?.tools))
-      value.result.tools=value.result.tools.filter(tool=>calendar?calendarTools.includes(tool?.name):r.contract.runtimeTools?.includes(tool?.name)&&workflow===templateWorkflowTools.includes(tool?.name));
-     if(requestBody.method==='tools/call'&&(requestBody.params.name==='web_download'||workflow&&requestBody.params.name==='get_dataset')&&upstream.ok&&value.result&&!value.result.isError){
-      const result=JSON.parse(value.result.content[0].text);value.result.content[0].text=JSON.stringify(await stageNativeDownload(join(cfg.workerRoot,r.workerId,'workspace'),result,{uid:workerRuntime(cfg).uid,workflow}));event(r,workflow?'template.workflow.delivered':'internet.download.completed',JSON.parse(value.result.content[0].text));
-     }
-     if(requestBody.method==='tools/call'&&requestBody.params.name==='execute_published_template'&&upstream.ok&&value.result&&!value.result.isError){
-      const result=JSON.parse(value.result.content[0].text);
-      const staged=await stageNativeDownload(join(cfg.workerRoot,r.workerId,'workspace'),result,{uid:workerRuntime(cfg).uid,parquet:true});
-      value.result.content[0].text=JSON.stringify(staged);
-      event(r,'template.query.delivered',staged);
-     }
-     if(requestBody.method==='tools/call')event(r,'runtime.tool.completed',{tool:requestBody.params.name,requestId:requestBody.id,isError:value.result?.isError??upstream.status>=400});
-     return send(res,upstream.status,value);
-    }
     res.writeHead(upstream.status,{'content-type':upstream.headers.get('content-type')??'application/json'});
     try{
      const write=async(chunk,terminal)=>{
@@ -745,9 +757,9 @@ async function broker(r,path){
   }catch(e){
    observation?.finish({errorType:e.name??'UpstreamError',errorCode:modelFailure(e)});
    if(!res.headersSent&&mcpRequest&&requestBody?.method==='tools/call'){
-    const code=[401,403,409].includes(e.status)?'RUNTIME_AUTHORIZATION_REJECTED':/integrity|hash/i.test(e.message)?'DOWNLOAD_INTEGRITY_MISMATCH':/symlink|path changed/i.test(e.message)?'DOWNLOAD_PATH_REJECTED':/byte budget/i.test(e.message)?'DOWNLOAD_RESOURCE_LIMIT':'RUNTIME_TOOL_UNAVAILABLE';
-    event(r,'runtime.tool.failed',{tool:requestBody.params?.name,requestId:requestBody.id,code});
-    send(res,e.status??200,{jsonrpc:'2.0',id:requestBody.id,result:{isError:true,content:[{type:'text',text:JSON.stringify({status:'ERROR',errorCode:code,guidance:'No verified file was delivered by this call. Inspect authorization or resource limits and choose a currently authorized alternative.'})}]}});
+    const code=[401,403,409].includes(e.status)?'RUNTIME_AUTHORIZATION_REJECTED':awaitingTool?'RUNTIME_TOOL_OUTCOME_UNKNOWN':/integrity|hash/i.test(e.message)?'DOWNLOAD_INTEGRITY_MISMATCH':/symlink|path changed/i.test(e.message)?'DOWNLOAD_PATH_REJECTED':/byte budget/i.test(e.message)?'DOWNLOAD_RESOURCE_LIMIT':'RUNTIME_TOOL_UNAVAILABLE';
+    event(r,'runtime.tool.failed',{tool:requestBody.params?.name,requestId:requestBody.id,code,isError:true});
+    send(res,e.status??200,{jsonrpc:'2.0',id:requestBody.id,result:{isError:true,content:[{type:'text',text:JSON.stringify({status:'ERROR',errorCode:code,guidance:code==='RUNTIME_TOOL_OUTCOME_UNKNOWN'?'Execution may have completed. Check the existing receipt before any new invocation.':'No verified file was delivered by this call. Inspect authorization or resource limits and choose a currently authorized alternative.'})}]}});
    }else if(!res.headersSent)send(res,e.status??502,{code:e.status?'BROKER_DENIED':'UPSTREAM_UNAVAILABLE'});else res.destroy();
   }finally{if(ownsValidation)validatingNode=false;}
  });
@@ -786,7 +798,8 @@ async function allocate(r){
     workspacePackages=staged;
     if(entries.size){
      r.skillPins=skillPins(entries);
-     for(const {skill} of entries.values())event(r,'skills.discovered',{
+     for(const {skill,skillId,version} of entries.values())event(r,'skills.discovered',{
+      skillId,version,bytes:skill.resources[0].size,sha256:skill.resources[0].digest.slice(7),
       name:skill.frontmatter.name,discovery:'OPENCODE_MCP_SKILLS',digest:skill.resources[0].digest});
     }
    }

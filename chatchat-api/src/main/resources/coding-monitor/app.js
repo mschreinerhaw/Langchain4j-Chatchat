@@ -38,7 +38,7 @@ else {
  running.value='ACTIVE';
  running.after(new Option('\u505c\u6b62\u5f85\u786e\u8ba4','STOPPING'));
 }
-const labels={SEALED_PENDING_VALIDATION:"Native sealed; awaiting acceptance",CREATED:'已创建',RUNNING:'执行中',COMPLETED:'已完成',PARTIAL:'部分完成',FAILED:'失败',CANCELLED:'已取消',BUDGET_EXCEEDED:'超时 / 资源限制',TASK_STARTED:'任务开始',MODEL_REQUEST_STARTED:'模型请求',MODEL_REQUEST_COMPLETED:'模型回执',TOOL_STARTED:'工具开始',TOOL_COMPLETED:'工具完成',FILE_CHANGED:'文件修改',COMMAND_STARTED:'命令执行',COMMAND_COMPLETED:'执行回执',ERROR_OCCURRED:'执行失败',REPAIR_ATTEMPTED:'修复证据',ARTIFACT_UPLOADED:'成果上传',DELIVERY_VALIDATED:'技术交付',TASK_COMPLETED:'任务完成',TASK_FAILED:'任务失败',TASK_CANCELLED:'任务取消',OBSERVATION:'执行记录'};
+const labels={SEALED_PENDING_VALIDATION:"Native sealed; awaiting acceptance",CREATED:'已创建',RUNNING:'执行中',COMPLETED:'已完成',PARTIAL:'部分成功',FAILED:'失败',CANCELLED:'已停止',BUDGET_EXCEEDED:'失败（超时或资源限制）',TASK_STARTED:'任务开始',MODEL_REQUEST_STARTED:'模型请求',MODEL_REQUEST_COMPLETED:'模型回执',TOOL_STARTED:'工具开始',TOOL_COMPLETED:'工具完成',FILE_CHANGED:'文件修改',COMMAND_STARTED:'命令执行',COMMAND_COMPLETED:'执行回执',ERROR_OCCURRED:'执行失败',REPAIR_ATTEMPTED:'修复证据',ARTIFACT_UPLOADED:'成果上传',DELIVERY_VALIDATED:'技术交付',TASK_COMPLETED:'任务完成',TASK_FAILED:'任务失败',TASK_CANCELLED:'任务取消',OBSERVATION:'执行记录'};
 const progressLabels={MODEL_REQUEST_STARTED:'已发出模型请求，等待响应',MODEL_REQUEST_COMPLETED:'已收到模型响应',TOOL_STARTED:'工具执行中',TOOL_COMPLETED:'已收到工具结果',COMMAND_STARTED:'命令执行中',COMMAND_COMPLETED:'已收到命令回执',ARTIFACT_UPLOADED:'已上传产物，等待归档',DELIVERY_VALIDATED:'技术交付完成'};
 Object.assign(labels,{PAUSED_BUDGET:'等待授权继续',RECOVERING_MODEL:'正在接续任务',WAITING_MODEL:'等待模型恢复'});
 let token=sessionStorage.getItem(storage)||'',page=0,total=0,selected=null,events=new Map(),cursor=0,stream=null,refreshTimer=null,objectUrl=null;
@@ -74,7 +74,7 @@ const taskAction=row=>row.currentAction===nativeStopUnknown
 function badge(value,pending,reconciling,reason){
  if(!terminalStatuses.has(value)&&pending)return text('span','\u505c\u6b62\u5f85\u786e\u8ba4','badge STOPPING');
  if(value==='RUNNING'&&reconciling)return text('span','\u6267\u884c\u5f85\u5bf9\u8d26','badge STOPPING');
- if(value==='BUDGET_EXCEEDED'&&reason==='DEADLINE_EXCEEDED')return text('span','任务总时限到期','badge '+value);
+ if(value==='BUDGET_EXCEEDED'&&reason==='DEADLINE_EXCEEDED')return text('span','失败（超时）','badge '+value);
  return text('span',labels[value]||value,'badge '+value);
 }
 function stopStream(){if(stream)stream.abort();stream=null;clearTimeout(refreshTimer);refreshTimer=null;}
@@ -266,7 +266,7 @@ async function loadList(){
 }
 const platformStates={SUBMITTED:'排队中',AUTHORIZING:'权限检查',PLANNING:'规划中',PLAN_VALIDATING:'计划校验',
  WAITING_APPROVAL:'等待确认',EXECUTING:'执行中',EVALUATING:'结果检查',REPAIRING:'修复中',DELIVERING:'交付中',
- SUCCEEDED:'已完成',PARTIAL:'部分完成',FAILED:'失败',CANCELLED:'已取消',REJECTED:'已拒绝'};
+ SUCCEEDED:'已完成',PARTIAL:'部分成功',FAILED:'失败',CANCELLED:'已停止',REJECTED:'已拒绝'};
 const platformTerminal=new Set(['SUCCEEDED','PARTIAL','FAILED','CANCELLED','REJECTED']);
 const platformModes={CHAT:'普通问答',FILE_ANALYSIS:'附件分析',MCP_ANALYSIS:'业务数据分析',CODING:'独立代码任务'};
 const routingReasons={AGENT_MCP_BINDING_REQUIRES_INTERPRETATION:'需要解析助手绑定的业务工具',DIRECT_MODEL:'直接回答',ANSWERED_WITHOUT_TOOLS:'文本即可回答',EXPLICIT_TOOL:'已选择工具',ACCEPTED_PLAN:'已确认计划'};
@@ -287,7 +287,7 @@ const pageGroups=[
  ['active','进行中','M2 12h5l3-8 4 16 3-8h5'],
  ['success','已完成','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6'],
  ['attention','需关注','M12 3 2 21h20L12 3zM12 9v5m0 3v.2'],
- ['cancelled','已取消','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12']
+ ['cancelled','已停止','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12']
 ];
 function taskGroup(task){
  switch(task.canonicalState){
@@ -298,7 +298,7 @@ function taskGroup(task){
  }
 }
 function statusChip(task){
- return text('span',platformStatus(task),'badge state-'+taskGroup(task)+(task.canonicalState==='FAILED'?' failed':''));
+ return text('span',platformStatus(task),'badge state-'+taskGroup(task)+(['FAILED','REJECTED'].includes(task.canonicalState)?' failed':''));
 }
 function taskIdControl(id){
  const button=text('button',id,'copy-id');
@@ -316,7 +316,7 @@ function renderPlatformRows(result){
   const button=text('button','','stat '+key);
   button.type='button';
   button.setAttribute('aria-pressed',String(pageGroup===key));
-  if(key==='attention')button.title='等待确认、部分完成、失败或已拒绝';
+  if(key==='attention')button.title='等待确认、部分成功、失败或已拒绝';
   const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
   icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
   const shape=document.createElementNS(icon.namespaceURI,'path');shape.setAttribute('d',path);icon.append(shape);

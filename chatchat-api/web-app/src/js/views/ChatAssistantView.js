@@ -960,6 +960,15 @@ function normalizeEventStatus(event = {}) {
   return String((event || {}).status || "").toUpperCase();
 }
 
+function deliveryTone(status) {
+  if (["SUCCESS", "COMPLETED", "SUCCEEDED"].includes(status)) return "done";
+  if (["PARTIAL", "PARTIAL_SUCCESS"].includes(status)) return "partial";
+  if (["CANCELLED", "KILLED"].includes(status)) return "cancelled";
+  if (["FAILED", "DLQ", "REJECTED", "EMPTY", "NO_PRESENTABLE_RESULT", "TIMEOUT_CANCELLED",
+    "BUDGET_EXCEEDED", "TIME_BUDGET_EXHAUSTED", "MODEL_BUDGET_EXHAUSTED"].includes(status)) return "error";
+  return null;
+}
+
 function statusTitle(status) {
   switch (status) {
     case "PENDING":
@@ -972,8 +981,13 @@ function statusTitle(status) {
       return "\u7b49\u5f85\u5de5\u5177\u6267\u884c";
     case "WAIT_CONFIRMATION":
       return "\u7b49\u5f85\u6743\u9650\u786e\u8ba4";
+    case "COMPLETED":
+    case "SUCCEEDED":
     case "SUCCESS":
-      return "\u6267\u884c\u5b8c\u6210";
+      return "✔ 已完成";
+    case "TIMEOUT_CANCELLED":
+    case "BUDGET_EXCEEDED":
+      return "执行失败（超时或资源限制）";
     case "INPUT_REQUIRED":
       return "\u9700\u8981\u786e\u8ba4\u4efb\u52a1\u76ee\u6807";
     case "PARTIAL":
@@ -1316,13 +1330,11 @@ function agentEventToExecutionStep(event = {}) {
     };
   }
   if (type === "RESULT") {
-    const noResult = status === "EMPTY" || status === "NO_PRESENTABLE_RESULT";
-    const budgetExhausted = status === "TIME_BUDGET_EXHAUSTED" || status === "MODEL_BUDGET_EXHAUSTED";
     return {
       ...base,
       title: statusTitle(status),
       detail: compactText(payload.executionResult?.message || payload.message || "", 96),
-      status: noResult ? "empty" : (budgetExhausted ? "error" : "partial")
+      status: deliveryTone(status) || "partial"
     };
   }
   if (type === "RUNTIME_SUBMITTED") {
@@ -1338,7 +1350,7 @@ function agentEventToExecutionStep(event = {}) {
       ...base,
       title: type === "RUNTIME_COMPLETED" ? "Runtime \u6267\u884c\u5b8c\u6210" : "\u4efb\u52a1\u4e8b\u4ef6\u6d41\u5b8c\u6210",
       detail: status === "FAILED" ? TASK_FAILURE_NOTICE : compactText(payload.message || "", 96),
-      status: status === "FAILED" ? "error" : "done"
+      status: deliveryTone(status) || "done"
     };
   }
   if (type === "ERROR") {
@@ -1350,12 +1362,11 @@ function agentEventToExecutionStep(event = {}) {
     };
   }
   if (type === "STATUS") {
-    const failed = ["FAILED", "CANCELLED", "KILLED", "TIME_BUDGET_EXHAUSTED", "MODEL_BUDGET_EXHAUSTED", "NO_PRESENTABLE_RESULT"].includes(status);
     return {
       ...base,
       title: statusTitle(status),
       detail: status === "FAILED" ? TASK_FAILURE_NOTICE : compactText(payload.message || displayToolName || "", 96),
-      status: failed ? (status === "CANCELLED" || status === "KILLED" ? "cancelled" : "error") : "active"
+      status: deliveryTone(status) || "active"
     };
   }
   if (type === "HEARTBEAT") {

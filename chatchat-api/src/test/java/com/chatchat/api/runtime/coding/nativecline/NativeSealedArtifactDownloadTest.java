@@ -65,6 +65,9 @@ class NativeSealedArtifactDownloadTest {
             CodingRuntimeContext.NATIVE_USER_ATTACHMENTS, true));
         var remote = JsonNodeFactory.instance.objectNode();
         assertThat(NativeS3CodingAdapter.prioritizeAnalysisDelivery(contract, remote, false)).isFalse();
+        remote.putObject("native").put("status", "turn_completed");
+        assertThat(NativeS3CodingAdapter.prioritizeAnalysisDelivery(contract, remote, false)).isTrue();
+        remote.remove("native");
         remote.putObject("delivery");
         assertThat(NativeS3CodingAdapter.prioritizeAnalysisDelivery(contract, remote, false)).isTrue();
     }

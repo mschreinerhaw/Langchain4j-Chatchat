@@ -40,7 +40,7 @@ public class NativeBasicReport {
     }
 
     static boolean eligible(CodingTaskOutcome outcome) {
-        return Set.of(CodingTaskOutcome.Status.FAILED,CodingTaskOutcome.Status.BUDGET_EXCEEDED).contains(outcome.status())
+        return Set.of(CodingTaskOutcome.Status.FAILED,CodingTaskOutcome.Status.PARTIAL,CodingTaskOutcome.Status.BUDGET_EXCEEDED).contains(outcome.status())
             &&NativeCodingTasks.canExposeSupplyEvidence(outcome)
             &&outcome.executionControl().executorStopped()
             &&outcome.resultDatasetRef()==null;

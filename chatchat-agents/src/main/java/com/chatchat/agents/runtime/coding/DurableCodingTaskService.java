@@ -850,14 +850,14 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     }
 
     public CodingTaskOutcome finishStoppedWithoutExecution(KernelDataScope scope,String taskId,long expectedRevision,String failureSummary) {
-        if(failureSummary!=null)bounded(failureSummary,"failure summary");
+        String diagnostic=stopDiagnostic(failureSummary);
         return mutateTask(scope,taskId,STOP,task -> {
             if (task.outcome.status().terminal()) return;
             revision(task,expectedRevision);
             require(task.outcome.executionControl().stopReason()!=null,INVALID_STATE_TRANSITION,"Stop request is required");
             require(task.operations.values().stream().noneMatch(op->op.startIntent),EXECUTION_OUTCOME_UNKNOWN,"A start intent requires execution-node reconciliation");
             Status target=stopStatus(task.outcome.executionControl().stopReason());
-            String summary=target==Status.FAILED&&failureSummary!=null?failureSummary:"Stopped before any external dispatch";
+            String summary=target==Status.FAILED&&diagnostic!=null?diagnostic:"Stopped before any external dispatch";
             advance(task,TASK_FINISHED,task.outcome.executionControl().stopReason(),summary,null,List.of(),
                 copy(task,target,task.outcome.executionControl().stopReason(),control(task,true,false),null));
         }).outcome;
@@ -871,19 +871,19 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
 
     public CodingTaskOutcome finishStoppedAfterReconciliation(KernelDataScope scope,String taskId,
         CodingJournal.Lease lease,long expectedRevision,String failureSummary) {
-        if(failureSummary!=null)bounded(failureSummary,"failure summary");
+        String diagnostic=stopDiagnostic(failureSummary);
         return mutateTask(scope,taskId,WORKER,task -> {
             if (task.outcome.status().terminal()) return;
             revision(task,expectedRevision); fence(task,lease);
             var stop=task.outcome.executionControl().stopReason();
             require(stop!=null,INVALID_STATE_TRANSITION,"Stop request is required");
             require(!unresolved(task),EXECUTION_OUTCOME_UNKNOWN,"Started operation still needs stop proof");
-            Status target=stopStatus(stop);
+            Status target=reconciledStatus(stop,task.outcome.startedAt()!=null,task.privateState.get(NATIVE_PARTIAL_DELIVERY));
             String summary=switch(stop){
                 case DEADLINE_EXCEEDED -> "Runtime execution deadline reached";
                 case BUDGET_EXCEEDED -> "Runtime execution budget exhausted";
                 case CANCEL_REQUESTED -> "Runtime cancellation requested";
-                default -> failureSummary!=null?failureSummary:"Worker stopped; all started operations reconciled";
+                default -> diagnostic!=null?diagnostic:"Worker stopped; all started operations reconciled";
             };
             advance(task,TASK_FINISHED,stop,summary,null,List.of(),
                 copy(task,target,stop,control(task,true,false),null));
@@ -1381,6 +1381,26 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
         var budget=task.contract.budget();
         return CodingLimit.unlimited(budget.maxModelCalls())||CodingLimit.unlimited(budget.maxToolCalls())||CodingLimit.unlimited(budget.maxCodeExecutions());
     }
+    static String stopDiagnostic(String value) {
+        if(value==null || value.isBlank())return null;
+        int end=Math.min(512,value.length());
+        if(Character.isHighSurrogate(value.charAt(end-1)))end--;
+        String bounded=value.substring(0,end);
+        return bounded.isBlank()?null:bounded;
+    }
+
+    public static boolean hasArchivedOutput(com.fasterxml.jackson.databind.JsonNode receipt) {
+        if(receipt==null || !"PARTIALLY_ARCHIVED".equals(receipt.path("status").asText()))return false;
+        var ids=receipt.path("assetIds");
+        if(ids.isArray())for(var id:ids)if(id.isTextual()&&!id.asText().isBlank())return true;
+        return false;
+    }
+
+    static Status reconciledStatus(CodingErrorCode reason, boolean started, com.fasterxml.jackson.databind.JsonNode receipt) {
+        if(reason==CANCEL_REQUESTED)return Status.CANCELLED;
+        return started && hasArchivedOutput(receipt)?Status.PARTIAL:stopStatus(reason);
+    }
+
     private static Status stopStatus(CodingErrorCode reason){return reason==CANCEL_REQUESTED?Status.CANCELLED:reason==EXECUTION_FAILED?Status.FAILED:Status.BUDGET_EXCEEDED;}
     private void deadline(CodingJournal.Task task) {
         var budget=task.contract.budget();

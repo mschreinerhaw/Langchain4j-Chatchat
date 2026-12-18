@@ -56,3 +56,11 @@ test("fatal task events and explicit terminal status events still terminate poll
   assert.equal(isTerminalAgentEvent({ type: "STATUS", status: "KILLED" }), true);
   assert.equal(isTerminalAgentEvent({ type: "RUNTIME_CONFIRMATION", status: "WAIT_CONFIRMATION" }), true);
 });
+
+test('restored snapshots distinguish stopped, empty, timed out and partial deliveries', () => {
+  for (const [status, canonicalState] of [['PARTIAL_SUCCESS','PARTIAL'], ['CANCELLED','CANCELLED'],
+    ['TIMEOUT_CANCELLED','FAILED'], ['NO_PRESENTABLE_RESULT','FAILED'], ['BUDGET_EXCEEDED','FAILED']]) {
+    const event = terminalEventForSnapshot([{type:'ANSWER', status:'SUCCESS'}], {status,canonicalState});
+    assert.equal(event.status, status);
+  }
+});

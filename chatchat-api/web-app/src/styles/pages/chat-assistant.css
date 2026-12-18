@@ -1367,10 +1367,21 @@
 }
 
 .runtime-stage-grid li.error .runtime-step-glyph,
-.runtime-stage-grid li.timeout .runtime-step-glyph,
-.runtime-stage-grid li.cancelled .runtime-step-glyph {
+.runtime-stage-grid li.timeout .runtime-step-glyph {
   background: #ef4444;
   box-shadow: 0 0 0 1px #ef4444;
+}
+
+.runtime-stage-grid li.cancelled .runtime-step-glyph {
+  background: #e4e7ec;
+  box-shadow: 0 0 0 1px #98a2b3;
+  color: #475467;
+}
+
+.runtime-stage-grid li.partial .runtime-step-glyph {
+  background: #fff3db;
+  box-shadow: 0 0 0 1px #e7ad47;
+  color: #884900;
 }
 
 .runtime-stage-grid li > div {
@@ -2153,7 +2164,7 @@
 .analysis-progress span.partial::before,
 .analysis-progress span.empty::before {
   content: "i";
-  background: rgba(47, 124, 246, 0.12);
+  background: #fff3db;
   color: #1d5ed8;
   font-weight: 900;
   font-family: Arial, sans-serif;
@@ -2165,8 +2176,9 @@
 }
 
 .analysis-progress span.partial b,
-.analysis-progress span.partial small {
-  color: #1d5ed8;
+.analysis-progress span.partial small,
+.analysis-progress span.partial::before {
+  color: #884900;
 }
 
 .analysis-progress span.empty b,

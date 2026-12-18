@@ -379,7 +379,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .badge:before{content:'';width:6px;height:6px;background:currentColor;border-radius:100%}
 .badge.state-success,.badge.COMPLETED{background:#e3f7ed;color:#087551}
 .badge.state-attention,.badge.PARTIAL{background:#fff3db;color:#995108}
-.badge.failed,.badge.FAILED{background:#ffebec;color:#bb283c}
+.badge.state-success:before,.badge.COMPLETED:before{content:"✔";background:none;width:auto;height:auto;font-size:12px}
+.badge.failed,.badge.FAILED,.badge.BUDGET_EXCEEDED{background:#ffebec;color:#bb283c}
 .badge.state-active,.badge.RUNNING{background:#e6efff;color:#2059bf}
 .badge.state-cancelled,.badge.CANCELLED{background:#edf0f5;color:#56647b}
 #platform-task-empty,#empty{text-align:center;color:var(--quiet);padding:32px}

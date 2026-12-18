@@ -3015,7 +3015,9 @@ public class AgentTaskService {
         boolean hasFailedToolOutput = response != null && response.getToolTraces() != null
             && response.getToolTraces().stream().anyMatch(trace -> trace != null && !trace.isSuccess());
         boolean hasObservations = metadataList(response == null ? null : response.getMetadata(), "observations");
-        boolean hasArtifact = hasAnswer || hasSources || hasToolOutput || hasObservations;
+        boolean hasSuccessfulTool = hasToolOutput && response.getToolTraces().stream()
+            .anyMatch(trace -> trace != null && trace.isSuccess());
+        boolean hasArtifact = hasAnswer || hasSources || hasSuccessfulTool || hasObservations;
         String explicitTerminalStatus = explicitExecutionTerminalStatus(response, agentMetadata);
         String workflowStatus = workflowOutcomeStatus(metadata);
         String projectedPublicStatus = normalizeStatus(firstTextValue(
@@ -3036,6 +3038,11 @@ public class AgentTaskService {
                 ? "PARTIAL_SUCCESS"
                 : (fatalExecutionBlocked ? "FAILED"
                     : (hasAnswer ? "SUCCESS" : (hasArtifact ? "PARTIAL" : "NO_PRESENTABLE_RESULT")))));
+        if (budgetExhausted && hasArtifact && !unpublishedV2 && fallback.isEmpty() && !nativeDeliveryFailed
+                && !fatalExecutionBlocked && !"FAILED".equals(workflowStatus)
+                && !"NO_PRESENTABLE_RESULT".equals(projectedPublicStatus) && !"EMPTY".equals(projectedPublicStatus)) {
+            status = "PARTIAL_SUCCESS";
+        }
         String message = switch (status) {
             case "SUCCESS" -> "Agent task completed";
             case "FAILED" -> "Agent task failed before required tool workflow completed";
@@ -3069,6 +3076,7 @@ public class AgentTaskService {
         }
         Map<String, Object> flags = new LinkedHashMap<>();
         if (!fallback.isEmpty()) flags.put("analysisFallback", fallback);
+        if (budgetExhausted) flags.put("stopReason", explicitTerminalStatus);
         flags.put("hasAnswer", hasAnswer);
         flags.put("hasInsight", hasAnswer && !fatalExecutionBlocked
             && List.of("SUCCESS", "PARTIAL", "PARTIAL_SUCCESS").contains(status));
@@ -3105,7 +3113,7 @@ public class AgentTaskService {
             agentMetadata == null ? null : agentMetadata.get("stopReason"),
             agentMetadata == null ? null : agentMetadata.get("executionStatus")
         ));
-        if (stopReason.contains("TIME_BUDGET") || stopReason.contains("TIMED_OUT")) {
+        if (stopReason.contains("TIME_BUDGET") || stopReason.contains("TIMED_OUT") || "DEADLINE_EXCEEDED".equals(stopReason)) {
             return "TIME_BUDGET_EXHAUSTED";
         }
         if (stopReason.contains("MODEL_BUDGET")) {

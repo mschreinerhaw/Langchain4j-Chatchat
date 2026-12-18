@@ -865,10 +865,10 @@ export function runtimeObservationPresentation(runtimePayload = {}) {
       : type.endsWith("_FAILED") ? "FAILED" : "COMPLETED");
     return {
       title: state === "STARTED" ? "分析全部数据" : state === "COMPLETED"
-        ? "全部数据分析完成" : state === "CANCELLED" ? "数据分析已取消" : "数据分析未完成",
+        ? "全部数据分析完成" : state === "CANCELLED" ? "数据分析已停止" : ["PARTIAL", "PARTIAL_SUCCESS"].includes(state) ? "数据分析部分成功" : "数据分析未完成",
       toolName: "analysis_graph",
       status: state === "STARTED" ? "active" : state === "COMPLETED"
-        ? "done" : state === "CANCELLED" ? "cancelled" : "error"
+        ? "done" : state === "CANCELLED" ? "cancelled" : ["PARTIAL", "PARTIAL_SUCCESS"].includes(state) ? "partial" : "error"
     };
   }
   if (eventKind === "KNOWLEDGE_SKILLS") {

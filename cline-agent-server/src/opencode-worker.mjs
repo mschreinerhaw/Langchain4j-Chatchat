@@ -159,7 +159,10 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
       const message = typeof nativeError?.message === 'string' && nativeError.message.trim();
       const summaryLimit = nativeError?.type === 'compaction.failed'
         && message === 'Compaction summary reached the output token limit';
-      const error = Error(summaryLimit
+      const emptySummary = nativeError?.type === 'compaction.failed' && message === 'Compaction produced no summary';
+      const error = Error(emptySummary
+        ? '上下文压缩未生成摘要，本轮分析未完成。'
+        : summaryLimit
         ? 'OpenCode 上下文压缩摘要达到模型输出上限，未能完成本轮任务。'
         : message || (interrupted ? 'Native execution was interrupted' : 'OpenCode did not complete the bound turn'));
       if (failed || interrupted) error.openCodeFailure = {

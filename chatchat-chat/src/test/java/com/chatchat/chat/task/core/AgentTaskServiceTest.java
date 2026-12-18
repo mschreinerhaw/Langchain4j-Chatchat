@@ -287,6 +287,22 @@ class AgentTaskServiceTest {
     }
 
     @Test
+    void deadlineKeepsPublishedAnswerAndDoesNotInventAnEmptyDelivery() throws Exception {
+        AgentTaskService service = taskService(mock(AgentEventBus.class), mock(AgentEventStore.class),
+            mock(AgentTaskLatestRepository.class), mock(TaskConfirmRepository.class), new ObjectMapper());
+        Method compile = AgentTaskService.class.getDeclaredMethod("compileExecutionResult", InteractionResponse.class);
+        compile.setAccessible(true);
+        for (String answer : List.of("", "Verified subtotal 375")) {
+            InteractionResponse response = InteractionResponse.builder().answer(answer)
+                .metadata(Map.of("agent", Map.of("stopReason", "DEADLINE_EXCEEDED"))).build();
+            Object contract = compile.invoke(service, response);
+            Method status = contract.getClass().getDeclaredMethod("status");
+            status.setAccessible(true);
+            assertThat(status.invoke(contract)).isEqualTo(answer.isEmpty() ? "TIME_BUDGET_EXHAUSTED" : "PARTIAL_SUCCESS");
+        }
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void nativeAnalysisDeliveryFailureWinsOverSuccessProjectionAndExplanatoryAnswer() throws Exception {
         AgentTaskService service = taskService(mock(AgentEventBus.class), mock(AgentEventStore.class),

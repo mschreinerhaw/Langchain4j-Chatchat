@@ -1354,6 +1354,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
 
     static boolean prioritizeAnalysisDelivery(CodingTaskContract contract,JsonNode remote,boolean sealing){
         var context=contract.runtimeContext();
+        // Start sealing completed attachment turns before replaying the monitor backlog.
+        // Keep text receipts and direct execution checkpoints on their original path.
+        if(Boolean.TRUE.equals(context.get(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS))
+                && "turn_completed".equals(remote.path("native").path("status").asText())
+                && !NativeExecutionCatalog.isDirect(contract) && !NativeSiloTaskService.textDelivery(contract))return true;
         return (CodingRuntimeContext.isNativeAnalysis(context)||Boolean.TRUE.equals(context.get(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS)))
             &&(sealing||remote.hasNonNull("delivery")||remote.path("nodeValidation").path("valid").asBoolean());
     }
@@ -2493,8 +2498,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(!stopDiagnostic.isBlank())failureSummary+=" ("+stopDiagnostic+")";
         }
         var archive=state(r,PARTIAL_DELIVERY);
-        boolean preserved=prior.startedAt()!=null&&archive!=null&&archive.path("assetIds").size()>0
-            &&(WORKER_STOPPED_WITHOUT_DELIVERY.equals(reason)||reason.startsWith("OUTPUT_CONTRACT_VIOLATION"));
+        boolean preserved=prior.startedAt()!=null&&DurableCodingTaskService.hasArchivedOutput(archive);
         var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);var proposal=new CodingTaskOutcome(prior.schemaVersion(),prior.taskId(),prior.scope(),prior.contractSha256(),preserved?Status.PARTIAL:Status.FAILED,prior.revision()+1,prior.lastEventSequence()+1,prior.createdAt(),at,prior.startedAt(),at,false,
             reason.startsWith("OUTPUT_CONTRACT_VIOLATION")||reason.startsWith("STRUCTURE_REPAIR_")||"NODE_VALIDATION_RECEIPT_MISMATCH".equals(reason)?CodingErrorCode.OUTPUT_CONTRACT_VIOLATION:
                 "NODE_VALIDATOR_FAILED".equals(reason)?CodingErrorCode.ADAPTER_UNAVAILABLE:
@@ -2596,6 +2600,20 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }catch(RuntimeException unavailable){
             incomplete=true;
             log.warn("Stopped Native inventory unavailable for task {} ({})",r.c.taskId(),unavailable.getClass().getSimpleName());
+        }
+        // A final inventory can fail after the same run already published a stable preview.
+        if(files.isEmpty() && !completedText){
+            try{
+                var scope=r.c.scope();
+                if(permitsBasicReport(scope,r.c.taskId())){
+                    for(var kind:List.of(UserAssetService.Kind.ARTIFACT,UserAssetService.Kind.CODE)){
+                        evidence.assets.list(UserAssetService.Owner.of(scope),kind,r.c.taskId(),100).stream()
+                            .filter(f->scope.runId().equals(f.runId()) && f.incrementalNativeArtifact()
+                                && "AVAILABLE".equals(f.state()) && f.size()>0)
+                            .limit(32-files.size()).forEach(f->files.add(f.id()));
+                    }
+                }
+            }catch(RuntimeException unavailable){incomplete=true;}
         }
         tasks.recordNativePartialDelivery(r.c.scope(),r.c.taskId(),r.lease,proof,json.valueToTree(Map.of(
             "status",files.isEmpty()?(incomplete?"PARTIAL_ARCHIVE_FAILED":"NOT_ARCHIVED"):"PARTIALLY_ARCHIVED",

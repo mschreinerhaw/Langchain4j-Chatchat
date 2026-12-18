@@ -46,13 +46,13 @@ public enum AgentExecutionState {
         Map.entry("SUCCESS", SUCCEEDED),
         Map.entry("COMPLETED", SUCCEEDED),
         Map.entry("PARTIAL_SUCCESS", PARTIAL),
-        Map.entry("EMPTY", PARTIAL),
-        Map.entry("NO_PRESENTABLE_RESULT", PARTIAL),
+        Map.entry("EMPTY", FAILED),
+        Map.entry("NO_PRESENTABLE_RESULT", FAILED),
         Map.entry("INPUT_REQUIRED", PARTIAL),
         Map.entry("COMPLETED_WITH_PARTIAL_EVIDENCE", PARTIAL),
         Map.entry("TIME_BUDGET_EXHAUSTED", FAILED),
         Map.entry("MODEL_BUDGET_EXHAUSTED", FAILED),
-        Map.entry("TIMEOUT_CANCELLED", CANCELLED),
+        Map.entry("TIMEOUT_CANCELLED", FAILED),
         Map.entry("KILLED", CANCELLED),
         Map.entry("DLQ", FAILED)
     );

@@ -13,6 +13,7 @@ const TERMINAL_STATUSES = new Set([
   "EMPTY",
   "NO_PRESENTABLE_RESULT",
   "INPUT_REQUIRED",
+  "BUDGET_EXCEEDED",
   "TIME_BUDGET_EXHAUSTED",
   "MODEL_BUDGET_EXHAUSTED",
   "FAILED",
@@ -29,9 +30,9 @@ export function isTerminalAgentTaskSnapshot(snapshot = {}) {
 function outcome(status) {
   const value = String(status || '').toUpperCase();
   if (['SUCCESS', 'SUCCEEDED', 'COMPLETED'].includes(value)) return 'success';
-  if (['PARTIAL', 'PARTIAL_SUCCESS', 'EMPTY', 'NO_PRESENTABLE_RESULT'].includes(value)) return 'partial';
-  if (['CANCELLED', 'KILLED', 'TIMEOUT_CANCELLED'].includes(value)) return 'cancelled';
-  if (['FAILED', 'DLQ', 'TIME_BUDGET_EXHAUSTED', 'MODEL_BUDGET_EXHAUSTED'].includes(value)) return 'failed';
+  if (['PARTIAL', 'PARTIAL_SUCCESS'].includes(value)) return 'partial';
+  if (['CANCELLED', 'KILLED'].includes(value)) return 'cancelled';
+  if (['FAILED', 'DLQ', 'TIMEOUT_CANCELLED', 'EMPTY', 'NO_PRESENTABLE_RESULT', 'BUDGET_EXCEEDED', 'TIME_BUDGET_EXHAUSTED', 'MODEL_BUDGET_EXHAUSTED'].includes(value)) return 'failed';
   if (['WAIT_CONFIRMATION', 'WAITING_CONFIRM', 'WAITING_APPROVAL'].includes(value)) return 'waiting';
   return value;
 }

@@ -1001,7 +1001,7 @@ export default {
       const status = String(message.status || "").toLowerCase();
       const terminalStatus = [
         "completed", "success", "partial", "empty", "failed", "cancelled",
-        "killed", "rejected", "timeout_cancelled", "no_presentable_result", "error", "timeout", "timed_out", "time_budget_exhausted", "model_budget_exhausted", "succeeded", "partial_success"
+        "killed", "rejected", "budget_exceeded", "timeout_cancelled", "no_presentable_result", "error", "timeout", "timed_out", "time_budget_exhausted", "model_budget_exhausted", "succeeded", "partial_success"
       ].includes(status);
       if (message.executionTerminal || terminalStatus || this.isStoppedMessage(message)) {
         return false;
@@ -1017,7 +1017,7 @@ export default {
       const parentStatus = String(message.status || "").toLowerCase();
       if (message.executionTerminal || [
         "completed", "success", "partial", "empty", "failed", "cancelled",
-        "killed", "rejected", "timeout_cancelled", "no_presentable_result", "error", "timeout", "timed_out", "time_budget_exhausted", "model_budget_exhausted", "succeeded", "partial_success"
+        "killed", "rejected", "budget_exceeded", "timeout_cancelled", "no_presentable_result", "error", "timeout", "timed_out", "time_budget_exhausted", "model_budget_exhausted", "succeeded", "partial_success"
       ].includes(parentStatus)) {
         return false;
       }
@@ -1040,11 +1040,11 @@ export default {
       const parentStatus = String(message.status || "").toLowerCase();
       const terminal = message.executionTerminal || [
         "completed", "success", "partial", "empty", "failed", "cancelled",
-        "killed", "rejected", "timeout_cancelled", "no_presentable_result", "error", "timeout", "timed_out", "time_budget_exhausted", "model_budget_exhausted", "succeeded", "partial_success"
+        "killed", "rejected", "budget_exceeded", "timeout_cancelled", "no_presentable_result", "error", "timeout", "timed_out", "time_budget_exhausted", "model_budget_exhausted", "succeeded", "partial_success"
       ].includes(parentStatus);
-      const terminalStepStatus = ["failed"].includes(parentStatus)
-        ? "error" : ["cancelled", "killed", "rejected", "timeout_cancelled"].includes(parentStatus)
-          ? "cancelled" : "done";
+      const terminalStepStatus = ["cancelled", "killed"].includes(parentStatus) ? "cancelled"
+        : ["partial", "partial_success"].includes(parentStatus) ? "partial"
+          : ["completed", "success", "succeeded"].includes(parentStatus) ? "done" : "error";
       const openStatuses = new Set([
         "active", "pending", "running", "repairing", "streaming",
         "processing", "executing", "finalizing", "wait", "waiting"

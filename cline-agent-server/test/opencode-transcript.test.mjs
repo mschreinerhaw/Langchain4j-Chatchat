@@ -175,6 +175,22 @@ test('a truncated compaction never publishes intermediate text as a successful a
     ()=>true,()=>{},new AbortController().signal,()=>{}), /上下文压缩摘要达到模型输出上限/);
 });
 
+test('an empty compaction never publishes intermediate text as a successful answer',async()=>{
+  const api = {
+    async *subscribe() {
+      yield {type:'session.text.ended',data:{sessionID:'ses_test',text:'intermediate'}};
+      yield {type:'session.execution.failed',data:{sessionID:'ses_test',error:{
+        type:'compaction.failed',message:'Compaction produced no summary'}}};
+    },
+    async prompt(id,prompt) { return {data:{id:prompt.id,sessionID:id}}; },
+    async wait() { await new Promise(resolve=>setImmediate(resolve)); },
+    async message() { return {data:user('msg_test')}; },
+    async status() { return {data:{outcome:'failed'}}; },
+  };
+  await assert.rejects(runOpenCodeTurn(api,'ses_test','msg_test',{text:'Analyze',imageAttachments:[]},
+    ()=>true,()=>{},new AbortController().signal,()=>{}), /上下文压缩未生成摘要/);
+});
+
 for (const source of ['event','history','older-turn','interrupted']) {
   test('OpenCode attributes terminal diagnostics to the current turn ('+source+')', async () => {
     const nativeError = {type:'upstream',status:503,message:'Gateway rejected the stream',response:{body:'private body'}};

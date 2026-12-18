@@ -279,3 +279,42 @@ test('a stopped SQLite checkpoint includes committed WAL content and excludes cr
  finally{check.close();}
  await assert.rejects(backupStoppedOpenCodeDatabase(profile,recovered,1024*1024),{code:'EEXIST'});
 });
+
+test('OpenCode Worker loss preserves the same interrupted Session and its output behind the stop fence',
+ {skip:process.platform!=='linux'},async t=>{
+ const {root,old,next,previous,current}=await fixture(t);
+ const profile=join(old,'state',previous.nativeSessionId);
+ const id='ses_retained', route='b'.repeat(64);
+ for(const record of [previous,current]){
+  record.modelRouteSha256=route;
+  Object.assign(record.contract,{engineType:'OPENCODE',toolPermissions:['python_execute']});
+ }
+ Object.assign(previous,{workerState:'STOPPED',workerTerminationReason:'worker-lost'});
+ await writeFile(join(profile,'session.json'),JSON.stringify({id:previous.nativeSessionId,
+  workspaceRef:'project',status:'running',nativeSessionId:id}));
+ await mkdir(join(old,'workspace/output'));
+ await writeFile(join(old,'workspace/output/progress.txt'),'step one');
+ const directory=join(profile,'opencode/data/opencode');
+ await mkdir(directory,{recursive:true});
+ const {DatabaseSync}=await import('node:sqlite');
+ const db=new DatabaseSync(join(directory,'opencode.db'));
+ try{
+  db.exec('PRAGMA journal_mode=WAL; CREATE TABLE session_v2(id TEXT PRIMARY KEY)');
+  db.prepare('INSERT INTO session_v2 VALUES (?)').run(id);
+  const stage=()=>stageCodingRecovery(root,previous,current,process.getuid());
+  previous.stopProof.allocationFenced=false;
+  await assert.rejects(stage,{status:409});
+  previous.stopProof.allocationFenced=true;
+  current.modelRouteSha256='c'.repeat(64);
+  await assert.rejects(stage,{status:409});
+  current.modelRouteSha256=route;
+  const recovery=await stage();
+  assert.equal(recovery.mode,'NATIVE_HISTORY');
+  assert.equal(recovery.nativeTaskId,id);
+  assert.equal(await readFile(join(next,'workspace/output/progress.txt'),'utf8'),'step one');
+  assert.equal(await readFile(join(next,'workspace/input/signed.json'),'utf8'),'fresh input');
+  const restored=new DatabaseSync(join(next,'state/coding-recovery/data/opencode/opencode.db'),{readOnly:true});
+  try{assert.equal(restored.prepare('SELECT id FROM session_v2').get().id,id);}
+  finally{restored.close();}
+ }finally{db.close();}
+});

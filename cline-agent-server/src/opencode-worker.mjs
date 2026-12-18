@@ -1,4 +1,5 @@
 import {runtimeProvider, skillServer, skillServerConfig, waitForSkillCatalog} from './opencode-discovery.mjs';
+import {turnCompaction} from './opencode-compaction/index.mjs';
 import {waitForShellResults, waitForTurn} from './opencode-long-task.mjs';
 import { createHash } from 'node:crypto';
 import {collaborationGrant, waitForCollaboration} from './opencode-collaboration/index.mjs';
@@ -316,6 +317,7 @@ export async function openCodeWorker(config, session) {
         ? [new URL('./opencode-workspace/', import.meta.url).href] : []),
     ],
     default_agent: agent,
+    ...turnCompaction(agent),
     ...(config.openCodeOciShell===true?{shell:'/opt/runtime-os/coding-node/service/src/oci-shell-client.mjs'}:{}),
     permissions,
     // Keep the profile used by persisted sessions available on continuation.

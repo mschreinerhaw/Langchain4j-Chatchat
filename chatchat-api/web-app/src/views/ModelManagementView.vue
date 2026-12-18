@@ -283,7 +283,7 @@
             <label v-if="form.type === 'chat'" class="feature-form-field"
               ><span>最大输出 Token</span
               ><input v-model.number="form.maxTokens" type="number" min="1" step="1"
-            /><small class="model-field-hint">默认 4096。</small></label>
+            /><small class="model-field-hint">长任务建议设为 16384，默认 4096。</small></label>
             <label v-if="form.type === 'chat'" class="feature-form-field"
               ><span>模型上下文窗口（Token）</span
               ><input v-model.number="form.contextWindowTokens" type="number" min="2" step="1"
@@ -294,9 +294,11 @@
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px">
                 <label class="feature-form-field"><span>非压缩请求上限（Token）</span>
                   <input v-model.number="form.openCodeRegularTokens" type="number" min="1" :max="form.maxTokens" placeholder="跟随模型" />
+                  <small class="model-field-hint">建议设为 16384，减少长代码和报告被截断的情况。</small>
                 </label>
                 <label class="feature-form-field"><span>压缩摘要上限（Token）</span>
                   <input v-model.number="form.openCodeCompactionTokens" type="number" min="1" :max="form.maxTokens" placeholder="跟随模型" />
+                  <small class="model-field-hint">建议设为 16384，为长会话的压缩摘要预留空间。</small>
                 </label>
               </div>
               <small class="model-field-hint">保存并发布后对新任务生效。提高模型最大输出前，请先确认供应商和网关支持该值。</small>

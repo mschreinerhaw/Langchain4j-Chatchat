@@ -174,6 +174,9 @@ describe('model request timeout form',()=>{
     try{
       const root=app.mount(host);const view=root.$.subTree.component.proxy;
       view.openCreate();
+      await nextTick();
+      const hints = [...host.querySelectorAll('input + small.model-field-hint')];
+      expect(hints.filter(hint => hint.textContent.includes('建议设为 16384'))).toHaveLength(3);
       expect(view.form.maxTokens).toBe(4096);
       expect(view.form.contextWindowTokens).toBe(32768);
       expect(view.tokenPreset).toBe("low");

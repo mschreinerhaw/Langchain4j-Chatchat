@@ -1,5 +1,7 @@
 # 分析报告正文归属
 
+> 本文的 Markdown 格式和补写规则适用于 ReportComposer 链路。OpenCode 原生分析任务的多格式交付、阶段性成果与续执行条件见[报告交付与收尾规范](opencode-report-delivery.md)。两条链路均由模型负责业务结论。
+
 分析报告的完整正文必须由模型撰写并直接返回 Markdown。证据治理不能要求撰写模型同时填报 findings/driverReview JSON，更不能把模型分析退化为 Runtime 逐字段拼装的数据说明。
 
 - 新请求的交付物是完整 Markdown；旧协议的 `reportMarkdown` 只作兼容解包。claims、数据目录和引用绑定是独立的证据与审计元数据，不预先视为已发布结论。

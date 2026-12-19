@@ -20,6 +20,19 @@ class OpenSearchEmbeddingClientTest {
     private HttpServer server;
 
     @Test
+    void independentCatalogEmbeddingDoesNotTurnOnOpenSearch() throws Exception {
+        successfulServer();
+        var properties=embeddingProperties(2);
+        properties.setEngine("lucene");
+        var client=new OpenSearchEmbeddingClient(properties,objectMapper);
+        assertThat(client.enabled()).isFalse();
+        assertThat(client.embed("natural language")).isEmpty();
+        assertThat(client.embedForCatalog("natural language",client.snapshot())).containsExactly(0.1F,0.2F);
+        client.snapshot().setEnabled(false);
+        assertThat(client.embedForCatalog("natural language",client.snapshot())).isEmpty();
+    }
+
+    @Test
     void changingEndpointDoesNotReuseAnotherEmbeddingSpacesCachedVector() throws Exception {
         successfulServer();
         SearchProperties properties = embeddingProperties(2);

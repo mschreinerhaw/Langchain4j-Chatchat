@@ -15,6 +15,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 final class WorkflowCatalogIndex {
     private static final long RETENTION_MS = java.time.Duration.ofHours(24).toMillis();
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    WorkflowCatalogVectors vectors;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final boolean enabled;
@@ -54,7 +56,14 @@ final class WorkflowCatalogIndex {
     boolean enabled() { return enabled; }
 
     record Hit(String id,String key) {}
-    record Window(String policy,Hit anchor,List<Hit> hits) {}
+    record Window(String policy,Hit anchor,List<Hit> hits,String ranking) {
+        Window(String policy,Hit anchor,List<Hit> hits) { this(policy,anchor,hits,""); }
+    }
+
+    void publish(String scope,String policy,Collection<Entry> entries,String tenant) {
+        publish(scope,policy,entries);
+        if(postgres && vectors!=null && !entries.isEmpty()) vectors.enqueue(scope,tenant,entries);
+    }
 
     static String text(Entry e) {
         return (e.label()+" "+e.row().path("title").asText()+" "+e.template()+" "+
@@ -87,6 +96,14 @@ final class WorkflowCatalogIndex {
 
     Window select(String scope,JsonNode args,String after) {
         if(!enabled) return null;
+        boolean semantic=args.path("semantic").asBoolean(false);
+        String[] cursor=args.path("cursor").asText("").split(":");
+        if(semantic && (after.isEmpty() || cursor.length==4)) {
+            Window ranked=postgres && vectors!=null ? vectors.search(scope,args,after) : null;
+            if(!after.isEmpty() && (ranked==null || !ranked.ranking().equals(cursor[2])))
+                throw new IllegalArgumentException("Restart the query without a cursor");
+            if(ranked!=null) return ranked;
+        }
         return tx.execute(status -> {
             var policies=jdbc.queryForList("""
                 select policy_version from workflow_catalog_snapshot

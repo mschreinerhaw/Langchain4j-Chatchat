@@ -46,8 +46,11 @@ public class OpenSearchEmbeddingClient {
     public boolean enabled() { return enabled(snapshot()); }
 
     private boolean enabled(SearchProperties.OpenSearch.Embedding config) {
-        return properties.isOpenSearchEngine()
-            && config.isEnabled()
+        return properties.isOpenSearchEngine() && endpointEnabled(config);
+    }
+
+    private boolean endpointEnabled(SearchProperties.OpenSearch.Embedding config) {
+        return config.isEnabled()
             && EmbeddingSpace.acceptsEndpoint(config.getEndpoint())
             && hasText(config.getApiKey())
             && hasText(config.getModel())
@@ -64,7 +67,12 @@ public class OpenSearchEmbeddingClient {
     }
 
     public List<Float> embed(String input, SearchProperties.OpenSearch.Embedding config) {
-        if (!enabled(config) || !hasText(input)) return List.of();
+        return enabled(config) ? embedForCatalog(input,config) : List.of();
+    }
+
+    /** Uses the published embedding endpoint independently of the search engine. */
+    public List<Float> embedForCatalog(String input, SearchProperties.OpenSearch.Embedding config) {
+        if (!endpointEnabled(config) || !hasText(input)) return List.of();
         String text = truncate(input.trim(), Math.max(1, config.getMaxInputChars()));
         String space = EmbeddingSpace.identity(
             config.getEndpoint(), config.getModel(), config.getDimension());

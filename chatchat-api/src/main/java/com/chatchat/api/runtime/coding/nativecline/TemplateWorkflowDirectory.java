@@ -35,7 +35,9 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
         String label() { return row.path("assetName").asText(); }
     }
     record Directory(String release,Map<String,Entry> entries,String policy) {}
-    record Selection(Map<String,Entry> entries,List<WorkflowCatalogIndex.Hit> hits) {}
+    record Selection(Map<String,Entry> entries,List<WorkflowCatalogIndex.Hit> hits,String ranking) {
+        Selection(Map<String,Entry> entries,List<WorkflowCatalogIndex.Hit> hits) { this(entries,hits,""); }
+    }
 
     private String scopeId(KernelDataScope scope,String agent,String release,Map<?,?> pins) {
         return business.evidence().hash(List.of(scope.tenantId(),scope.userId(),agent,release,pins.get(PIN),pins.get(POLICY)));
@@ -53,7 +55,7 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
             pins.put(PIN,business.evidence().hash(d.entries.keySet()));
             if(index.enabled() && d.policy!=null && pins.size()<256) {
                 pins.put(POLICY,d.policy);
-                index.publish(scopeId(scope,agent,d.release,pins),d.policy,d.entries.values());
+                index.publish(scopeId(scope,agent,d.release,pins),d.policy,d.entries.values(),scope.tenantId());
             }
             return Map.of("agentId",agent,"releaseId",d.release,"resources",pins);
         } catch (RuntimeException failure) {
@@ -82,7 +84,7 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
         var window=index.select(scope,args,after);
         if(window==null) {
             var verified=live(task);
-            index.publish(scope,(String)pins.get(POLICY),verified.values());
+            index.publish(scope,(String)pins.get(POLICY),verified.values(),task.scope().tenantId());
             window=index.select(scope,args,after);
             if(window==null) return null;
         }
@@ -99,7 +101,7 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
         if(window.anchor()!=null) requireCurrent(current,window.anchor());
         var visible=new TreeMap<String,Entry>();
         for(var hit:window.hits()) visible.put(hit.id(),requireCurrent(current,hit));
-        return new Selection(visible,window.hits());
+        return new Selection(visible,window.hits(),window.ranking());
     }
 
     private static Entry requireCurrent(Directory current,WorkflowCatalogIndex.Hit hit) {

@@ -42,6 +42,21 @@ class WorkflowCatalogIndexTest {
                 Map.of(last.id(),entries.get(last.id())),List.of(last)));
         assertEquals(-1,service.call(task,"list_templates",next).get("nextOffset"));
         String denied="AUTHORIZATION_DENIED_OR_RELEASE_CHANGED";
+        var semantic=args.deepCopy().put("semantic",true).put("query","natural language");
+        var ordered=List.of(last,hits.get(0));
+        when(directory.select(task,semantic,"")).thenReturn(new TemplateWorkflowDirectory.Selection(entries,ordered,"d".repeat(64)));
+        var firstRanked=service.call(task,"list_templates",semantic);
+        assertEquals("semantic",firstRanked.get("searchMode"));
+        assertEquals(last.id(),json.valueToTree(firstRanked).at("/items/0/templateId").asText());
+        var resume=semantic.deepCopy().put("cursor",(String)firstRanked.get("nextCursor"));
+        when(directory.select(task,resume,last.id())).thenReturn(new TemplateWorkflowDirectory.Selection(
+                Map.of(hits.get(0).id(),entries.get(hits.get(0).id())),List.of(hits.get(0)),"d".repeat(64)));
+        assertEquals(-1,service.call(task,"list_templates",resume).get("nextOffset"));
+        assertEquals(denied,service.call(task,"list_templates",resume.deepCopy().put("semantic",false)).get("error"));
+        assertThrows(IllegalArgumentException.class,()->TemplateWorkflowMcp.validate("list_templates",args.deepCopy().put("semantic",true)));
+        var unavailable=args.deepCopy().put("query","item").put("semantic",true);
+        when(directory.select(task,unavailable,"")).thenReturn(new TemplateWorkflowDirectory.Selection(entries,hits));
+        assertEquals("literal",service.call(task,"list_templates",unavailable).get("searchMode"));
         assertEquals(denied,service.call(task,"list_templates",next.deepCopy().put("query","new")).get("error"));
         when(task.taskId()).thenReturn("other");
         assertEquals(denied,service.call(task,"list_templates",next).get("error"));
@@ -49,6 +64,14 @@ class WorkflowCatalogIndexTest {
         when(task.scope()).thenReturn(new com.chatchat.common.kernel.KernelDataScope("tenant","other","trace",null,"run",null,Map.of()));
         assertEquals(denied,service.call(task,"list_templates",next).get("error"));
         org.mockito.Mockito.verify(directory,never()).live(any());
+    }
+
+    @Test void semanticInputContainsOnlyTheAuthoredFields() {
+        var row=json.createObjectNode().put("title","中文简称").put("description","Skills 描述")
+                .put("templateKey","sql:english_name").put("assetName","internal")
+                .put("sqlTemplate","not for embedding").put("password","protected");
+        var entry=new TemplateWorkflowDirectory.Entry("item","asset","internal","d","e",1,"p",row);
+        assertEquals("中文简称\nenglish_name\nSkills 描述",WorkflowCatalogVectors.input(entry));
     }
 
     @Test void projectedWindowsAreIsolatedOrderedAndLiteral() throws Exception {
@@ -65,7 +88,7 @@ class WorkflowCatalogIndexTest {
             entries.put(id,new TemplateWorkflowDirectory.Entry(id,"asset","internal","d","e",1,"p",row));
             hits.add(new WorkflowCatalogIndex.Hit(id,key));
         }
-        var page=new WorkflowCatalogIndex.Window("policy",hits.get(0),hits.subList(1,3));
+        var page=new WorkflowCatalogIndex.Window("policy",hits.get(0),hits.subList(1,3),"d".repeat(64));
         var d=new TemplateWorkflowDirectory.Directory("release",entries,"policy");
         assertEquals(Set.of("item","more"),TemplateWorkflowDirectory.verifySelection(d,"release","policy",page).entries().keySet());
         assertThrows(SecurityException.class,()->TemplateWorkflowDirectory.verifySelection(d,"changed","policy",page));

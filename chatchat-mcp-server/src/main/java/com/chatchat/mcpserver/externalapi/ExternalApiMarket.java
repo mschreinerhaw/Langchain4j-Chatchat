@@ -16,6 +16,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.function.BiConsumer;
+import com.fasterxml.jackson.databind.JsonNode;
 
 @Service
 @Slf4j
@@ -30,7 +32,7 @@ public class ExternalApiMarket {
     private final HttpEndpointConfigService gateways;
 
     public record Source(String id,ExternalApiSource config,long lastAttempt,String result) {}
-    public record Item(String id,String name,String title,String status,String serviceId,String revision,boolean changed) {}
+    public record Item(String id,String name,String title,String status,String serviceId,String revision,boolean changed,String version) {}
     public record Page(List<Item> items,long total) {}
     public record Review(String revision,String gatewayId,String toolName,boolean readOnlyVerified) {}
     public record Stats(int received,int changed,int missing,int invalid) {}
@@ -49,6 +51,11 @@ public class ExternalApiMarket {
             service_id varchar(64), reviewed_revision varchar(64))
             """);
         db.execute("create table if not exists mcp_external_read_review (service_id varchar(64) primary key, fingerprint varchar(64) not null)");
+        db.execute("""
+            create table if not exists mcp_external_inbox(
+            source_id varchar(36) not null, id varchar(64) not null, definition text not null,
+            primary key(source_id,id))
+            """);
         db.execute("create index if not exists idx_external_source_page on mcp_external_candidate(source_id,name,id)");
     }
 
@@ -74,12 +81,16 @@ public class ExternalApiMarket {
             if (db.queryForObject("select count(*) from mcp_external_candidate where source_id=? and service_id is not null",
                     Integer.class,id)>0) throw new IllegalStateException("已注册模板的来源只能暂停同步");
             db.update("delete from mcp_external_candidate where source_id=?",id);
+            db.update("delete from mcp_external_inbox where source_id=?",id);
             db.update("delete from mcp_external_source where id=?",id);
         });
         log.info("Unregistered external API source removed actor={} source={}",actor,id);
     }
 
     void schedule(String id,int minutes,String actor) {
+        if (minutes!=0 && decode(db.queryForObject("select config from mcp_external_source where id=?",
+                String.class,id),ExternalApiSource.class).format()==ExternalApiSource.Format.PUSH)
+            throw new IllegalArgumentException("Push sources require manual synchronization");
         if (minutes<0 || minutes>10080 || db.update(
             "update mcp_external_source set interval_minutes=?,next_due=? where id=?",minutes,
             System.currentTimeMillis()+minutes*60000L,id)!=1) throw new IllegalArgumentException("Invalid schedule");
@@ -93,6 +104,52 @@ public class ExternalApiMarket {
             try { sync(id,"scheduler",true); }
             catch (RuntimeException ignored) { /* Failure recorded independently of the rolled-back snapshot. */ }
         }
+    }
+
+    // Store only the validated definition. A separate sync promotes the inbox to the market.
+    int receive(String source,JsonNode rows,String actor) {
+        if (rows==null || !rows.isArray() || rows.isEmpty() || rows.size()>500)
+            throw new IllegalArgumentException("Expected 1-500 API definitions");
+        return tx.execute(transaction->{
+            if (lock(source).format()!=ExternalApiSource.Format.PUSH)
+                throw new IllegalArgumentException("Not a push source");
+            Set<String> keys=new HashSet<>();
+            int added=0;
+            for (JsonNode row:rows) {
+                if (!row.isObject()) throw new IllegalArgumentException("Invalid row");
+                row.fieldNames().forEachRemaining(field->{
+                    if (!Set.of("id","api_id","api_name","description","state","params","response_columns","version").contains(field))
+                        throw new IllegalArgumentException("Unknown metadata field");
+                });
+                String id=field(row,"id",180), state=field(row,"state",1);
+                if (id.isBlank() || !keys.add(id) || !Set.of("0","1").contains(state))
+                    throw new IllegalArgumentException("Invalid or duplicate identity or state");
+                var definition=contracts.normalize(new ExternalApiReader.Metadata(id,field(row,"api_id",128),
+                    field(row,"api_name",200),field(row,"description",2000),field(row,"params",65536),
+                    field(row,"response_columns",65536),state,field(row,"version",100)));
+                if ("INVALID".equals(definition.status())) throw new IllegalArgumentException("Invalid API definition");
+                String key=hash(source+"|"+id), data=encode(definition);
+                if (db.update("update mcp_external_inbox set definition=? where source_id=? and id=?",data,source,key)==0) {
+                    db.update("insert into mcp_external_inbox(source_id,id,definition) values(?,?,?)",source,key,data);
+                    added++;
+                }
+            }
+            if (added>0 && db.queryForObject("select count(*) from mcp_external_inbox where source_id=?",Integer.class,source)>100000)
+                throw new IllegalArgumentException("Source limit exceeded");
+            log.info("External API import actor={} source={} count={} added={}",actor,source,rows.size(),added);
+            return rows.size();
+        });
+    }
+
+    private static String field(JsonNode row,String name,int limit) {
+        var value=row.path(name);
+        if (value.isNull() || value.isMissingNode()) return "";
+        boolean schema=name.equals("params") || name.equals("response_columns");
+        if (!value.isTextual() && !value.isIntegralNumber() && !(schema && value.isContainerNode()))
+            throw new IllegalArgumentException("Invalid metadata type");
+        String text=value.isContainerNode()?value.toString():value.asText().strip();
+        if (text.length()>limit) throw new IllegalArgumentException("Metadata field too large");
+        return text;
     }
 
     Stats sync(String id,String actor,boolean scheduled) {
@@ -110,9 +167,7 @@ public class ExternalApiMarket {
                     (RowCallbackHandler)r->missing.add(r.getString(1)),id);
                 int[] counts=new int[3];
                 try {
-                    reader.read(source,row->{
-                        String key=hash(id+"|"+row.id());
-                        var item=contracts.normalize(row);
+                    BiConsumer<String,ExternalApiContract.Definition> accept=(key,item)->{
                         String data=encode(item), revision=hash(data);
                         counts[0]++;
                         if ("INVALID".equals(item.status())) counts[2]++;
@@ -126,7 +181,13 @@ public class ExternalApiMarket {
                                 item.name(),item.title(),item.status(),revision,data,key,id);
                         }
                         counts[1]++;
-                    });
+                    };
+                    if (source.format()==ExternalApiSource.Format.PUSH) {
+                        db.query("select id,definition from mcp_external_inbox where source_id=?",
+                            (RowCallbackHandler)r->accept.accept(r.getString(1),decode(r.getString(2),ExternalApiContract.Definition.class)),id);
+                    } else {
+                        reader.read(source,row->accept.accept(hash(id+"|"+row.id()),contracts.normalize(row)));
+                    }
                 } catch (Exception failed) { throw new IllegalStateException("Metadata read failed"); }
                 db.batchUpdate("update mcp_external_candidate set state='MISSING' where id=?",previous.keySet(),250,
                     (p,key)->p.setString(1,key));
@@ -156,12 +217,25 @@ public class ExternalApiMarket {
     }
 
     Page list(String source,String query,int page) {
+        return list(source,query,page,"");
+    }
+
+    Page list(String source,String query,int page,String status) {
         if (page<1 || page>100000 || query.length()>120) throw new IllegalArgumentException("Invalid page");
         String term="%"+query.strip().toLowerCase(Locale.ROOT).replace("!","!!").replace("%","!%").replace("_","!_")+"%";
         String where=" from mcp_external_candidate where source_id=? and (lower(name) like ? escape '!' or lower(title) like ? escape '!')";
-        var rows=db.query("select id,name,title,state,service_id,revision,reviewed_revision"+where+" order by name,id limit 30 offset ?",(r,n)->
+        where+=switch (status) {
+            case "" -> "";
+            case "registered" -> " and service_id is not null";
+            case "available" -> " and service_id is null and state='REVIEW'";
+            case "blocked" -> " and service_id is null and state<>'REVIEW'";
+            case "changed" -> " and service_id is not null and reviewed_revision<>revision";
+            default -> throw new IllegalArgumentException("Invalid market status");
+        };
+        var rows=db.query("select id,name,title,state,service_id,revision,reviewed_revision,definition"+where+" order by name,id limit 30 offset ?",(r,n)->
             new Item(r.getString("id"),r.getString("name"),r.getString("title"),r.getString("state"),r.getString("service_id"),
-                r.getString("revision"),r.getString("service_id")!=null && !r.getString("revision").equals(r.getString("reviewed_revision"))),
+                r.getString("revision"),r.getString("service_id")!=null && !r.getString("revision").equals(r.getString("reviewed_revision")),
+                decode(r.getString("definition"),ExternalApiContract.Definition.class).version()),
             source,term,term,(page-1)*30);
         return new Page(rows,db.queryForObject("select count(*)"+where,Long.class,source,term,term));
     }

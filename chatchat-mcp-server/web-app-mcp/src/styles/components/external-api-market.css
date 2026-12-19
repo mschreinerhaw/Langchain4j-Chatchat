@@ -1,5 +1,8 @@
 .market-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:16px 0; }
 .market-toolbar .el-select, .market-toolbar .el-input { width:min(360px,100%); }
+.market-toolbar .market-status { width:160px; }
+.external-market .el-alert { margin-bottom:16px; }
+.external-market code { overflow-wrap:anywhere; }
 .market-fields { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); margin:12px 0; }
 pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:30vh; overflow:auto; }
 .external-market .el-pagination { margin-top:16px; }

@@ -1,56 +1,103 @@
 <template>
   <section v-loading="busy" class="workspace-panel external-market">
     <header class="panel-heading">
-      <div><h2>外部 API 接入中心</h2>
-        <p>同步来源定义后，逐项审核并绑定网关。新模板默认停用，测试和授权仍在平台完成。</p>
+      <div v-if="importing">
+        <h2>API 批量导入</h2>
+        <p>接收外部系统推送，或从已授权数据库定期读取接口定义。请到 API 市场同步并注册。</p>
       </div>
-      <el-button type="primary" @click="openSource">接入来源</el-button>
+      <div v-else>
+        <h2>API 市场</h2>
+        <p>同步当前来源的接口定义。注册状态仅反映本来源的绑定，历史模板可在模板目录查看。</p>
+      </div>
+      <div v-if="importing">
+        <el-button v-if="current" @click="$emit('market')">前往 API 市场</el-button>
+        <el-button type="primary" @click="openSource">新增来源</el-button>
+      </div>
+      <div v-else>
+        <el-button :disabled="!current" @click="sync">同步</el-button>
+        <el-button type="primary" :disabled="!picks.length" @click="inspect(picks[0],picks.slice(1))">
+          注册选中{{ picks.length ? '（'+picks.length+'）' : '' }}
+        </el-button>
+      </div>
     </header>
-    <el-empty v-if="!sources.length" description="可接入标准表、LiveData 表或已有业务视图" />
+    <el-empty v-if="!sources.length" description="尚未配置 API 来源">
+      <el-button v-if="!importing" @click="$emit('import')">前往 API 批量导入</el-button>
+    </el-empty>
     <template v-else>
       <div class="market-toolbar">
-        <el-select v-model="selected" placeholder="选择来源" @change="selectSource">
-          <el-option v-for="s in sources" :key="s.id" :value="s.id" :label="s.config.name+' · '+s.config.tableName" />
+        <el-select v-model="selected" filterable placeholder="选择来源" @change="selectSource">
+          <el-option v-for="s in sources" :key="s.id" :value="s.id"
+            :label="s.config.name+' · '+(s.config.format==='PUSH'?'接口推送':s.config.tableName)" />
         </el-select>
-        <el-button @click="sync">立即同步</el-button>
-        <el-popconfirm title="移除来源和未注册的候选项？已注册来源只能暂停。" @confirm="removeSource">
-          <template #reference><el-button type="danger" plain>移除来源</el-button></template>
-        </el-popconfirm>
-        <span>每隔</span><el-input-number v-model="minutes" :min="0" :max="10080" :precision="0" />
-        <span>分钟，0 为暂停</span><el-button @click="schedule">保存周期</el-button>
+        <template v-if="importing">
+          <el-popconfirm title="移除来源、待同步数据和未注册的候选项？" @confirm="removeSource">
+            <template #reference><el-button type="danger" plain>移除来源</el-button></template>
+          </el-popconfirm>
+          <template v-if="!push">
+            <span>每隔</span><el-input-number v-model="minutes" :min="0" :max="10080" :precision="0" />
+            <span>分钟，0 为暂停</span><el-button @click="schedule">保存周期</el-button>
+          </template>
+        </template>
+        <template v-else>
+          <el-input v-model.trim="query" clearable placeholder="搜索中文简称或英文名称" @keyup.enter="search" @clear="search" />
+          <el-select v-model="status" class="market-status" clearable placeholder="全部状态" @change="search">
+            <el-option label="已注册" value="registered" />
+            <el-option label="可注册" value="available" />
+            <el-option label="不可注册" value="blocked" />
+            <el-option label="定义已变更" value="changed" />
+          </el-select>
+          <el-button @click="search">查询</el-button>
+        </template>
       </div>
       <el-alert :closable="false" :type="current?.result==='FAILED'?'error':'info'" :title="summary" />
-      <div class="market-toolbar">
-        <el-input v-model.trim="query" clearable placeholder="搜索中文简称或英文名称" @keyup.enter="search" @clear="search" />
-        <el-button @click="search">查询</el-button>
-      </div>
-      <el-table :data="items" stripe empty-text="暂无匹配的接口">
-        <el-table-column prop="title" label="中文简称" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="name" label="英文名称" min-width="170" show-overflow-tooltip />
-        <el-table-column label="来源状态" min-width="130">
-          <template #default="{row}">{{ labels[row.status] }}</template>
-        </el-table-column>
-        <el-table-column label="平台注册" min-width="140">
-          <template #default="{row}">{{ row.changed?'定义已变更':row.serviceId?'已生成模板':'未注册' }}</template>
-        </el-table-column>
-        <el-table-column width="125" label="操作">
-          <template #default="{row}"><el-button link type="primary" :disabled="['INVALID','MISSING'].includes(row.status)" @click="inspect(row)">查看定义</el-button></template>
-        </el-table-column>
-      </el-table>
-      <el-pagination :current-page="page" :page-size="30" :total="total" layout="total, prev, pager, next" @current-change="go" />
+      <template v-if="importing && push">
+        <p>POST <code>{{ endpoint }}</code></p>
+        <p>仅管理员可提交 JSON 数组，每批最多 500 条。相同 id 更新，未提交的保留。state 为 0 表示源端已发布，1 表示已下架。</p>
+        <el-input v-model="payload" type="textarea" :rows="7" placeholder='[{"id":"1","api_id":"example","api_name":"示例","description":"说明查询能力","state":0}]' />
+        <div class="market-toolbar"><el-button type="primary" :disabled="!payload.trim()" @click="receive">提交导入</el-button>{{ receipt }}</div>
+      </template>
+      <template v-if="!importing">
+        <el-table :data="items" stripe border empty-text="暂无匹配接口，请检查来源或点击同步" @selection-change="picks=$event">
+          <el-table-column type="selection" width="46" :selectable="eligible" />
+          <el-table-column prop="title" label="API" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="name" label="英文名称" min-width="175" show-overflow-tooltip />
+          <el-table-column label="来源状态" min-width="136">
+            <template #default="{row}">{{ row.status==='REVIEW'?'已发布':labels[row.status] }}</template>
+          </el-table-column>
+          <el-table-column label="注册状态" min-width="128">
+            <template #default="{row}">
+              <el-tag :type="row.changed?'warning':row.serviceId?'success':'info'">
+                {{ row.changed?'定义已变更':row.serviceId?'已注册':eligible(row)?'可注册':'不可注册' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="version" label="版本" min-width="120" show-overflow-tooltip />
+          <el-table-column width="175" label="操作">
+            <template #default="{row}">
+              <el-button link type="primary" :disabled="['INVALID','MISSING'].includes(row.status)" @click="inspect(row)">
+                {{ eligible(row)?'审核注册':'查看定义' }}
+              </el-button>
+              <el-button v-if="row.serviceId" link type="primary" @click="$emit('test',row)">请求测试</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-pagination :current-page="page" :page-size="30" :total="total" layout="total, prev, pager, next" @current-change="go" />
+      </template>
     </template>
-    <el-dialog v-model="creating" title="接入外部 API 来源" width="min(680px,94vw)" append-to-body>
+    <el-dialog v-model="creating" title="新增 API 来源" width="min(680px,94vw)" append-to-body>
       <el-form label-position="top">
         <el-form-item label="来源名称"><el-input v-model.trim="form.name" maxlength="100" /></el-form-item>
-        <el-form-item label="元数据库资产">
-          <el-select v-model="form.datasourceId" filterable><el-option v-for="a in databases" :key="a.id" :value="a.id" :label="a.name || a.id" /></el-select>
-        </el-form-item>
         <el-form-item label="接入方式">
           <el-radio-group v-model="form.format" @change="preset">
+            <el-radio-button value="PUSH">接口推送</el-radio-button>
             <el-radio-button value="STANDARD">标准表</el-radio-button>
-            <el-radio-button value="LIVEDATA">LiveData 兼容</el-radio-button>
             <el-radio-button value="MAPPED">关联表或视图</el-radio-button>
           </el-radio-group>
+        </el-form-item>
+        <p v-if="form.format==='PUSH'">保存后获取批量导入地址。</p>
+        <template v-else>
+        <el-form-item label="元数据库资产">
+          <el-select v-model="form.datasourceId" filterable><el-option v-for="a in databases" :key="a.id" :value="a.id" :label="a.name || a.id" /></el-select>
         </el-form-item>
         <el-form-item label="表或视图名称"><el-input v-model.trim="form.tableName" placeholder="可使用 schema.table" /></el-form-item>
         <template v-if="form.format==='MAPPED'">
@@ -67,14 +114,16 @@
             </el-form-item>
           </div>
         </template>
-        <p v-else>读取 {{ form.format==='LIVEDATA'?'dedup_row_id':'id' }}、api_id、api_name、description、params、response_columns、version、state。</p>
+        <p v-else>读取 id、api_id、api_name、description、params、response_columns、version、state。</p>
         <el-form-item label="自动同步间隔（分钟，0 为仅手动）"><el-input-number v-model="form.intervalMinutes" :min="0" :max="10080" :precision="0" /></el-form-item>
+        </template>
       </el-form>
-      <template #footer><el-button @click="creating=false">取消</el-button><el-button type="primary" :loading="busy" @click="create">保存并同步</el-button></template>
+      <template #footer><el-button @click="creating=false">取消</el-button><el-button type="primary" :loading="busy" @click="create">保存来源</el-button></template>
     </el-dialog>
     <el-dialog v-model="reviewing" title="审核外部定义" width="min(720px,94vw)" append-to-body>
       <template v-if="detail">
         <h3>{{ detail.title }} · {{ detail.name }}</h3>
+        <p v-if="canRegister">注册后模板默认停用，测试通过后再启用和授权。</p>
         <p>{{ detail.description }}</p>
         <p>来源版本 {{ detail.version || '未提供' }}</p>
         <el-tabs><el-tab-pane label="请求参数"><pre>{{ JSON.stringify(detail.input,null,2) }}</pre></el-tab-pane>
@@ -90,7 +139,7 @@
         </el-form>
       </template>
       <template #footer><el-button @click="reviewing=false">关闭</el-button>
-        <el-button v-if="canRegister" type="primary" :loading="busy" :disabled="!review.readOnlyVerified || !review.gatewayId || !review.toolName" @click="register">生成停用模板</el-button>
+        <el-button v-if="canRegister" type="primary" :loading="busy" :disabled="!review.readOnlyVerified || !review.gatewayId || !review.toolName" @click="register">{{ queue.length?'注册并审核下一项（剩余 '+queue.length+'）':'注册为停用模板' }}</el-button>
       </template>
     </el-dialog>
   </section>

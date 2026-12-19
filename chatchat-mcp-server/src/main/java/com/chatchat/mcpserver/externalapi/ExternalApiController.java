@@ -41,6 +41,11 @@ public class ExternalApiController {
         market.schedule(source,minutes,admin(request));
         return ApiResponse.success(true);
     }
+    @PostMapping("/{source}/imports")
+    public ApiResponse<?> receive(HttpServletRequest request,@PathVariable("source") String source,
+                                  @RequestBody com.fasterxml.jackson.databind.JsonNode rows) {
+        return ApiResponse.success(market.receive(source,rows,admin(request)));
+    }
     @PostMapping("/{source}/sync")
     public ApiResponse<?> sync(HttpServletRequest request,@PathVariable("source") String source) {
         return ApiResponse.success(market.sync(source,admin(request),false));
@@ -48,9 +53,10 @@ public class ExternalApiController {
     @GetMapping("/{source}/items")
     public ApiResponse<?> items(HttpServletRequest request,@PathVariable("source") String source,
                                 @RequestParam(name="q",defaultValue="") String query,
+                                @RequestParam(name="status",defaultValue="") String status,
                                 @RequestParam(name="page",defaultValue="1") int page) {
         admin(request);
-        return ApiResponse.success(market.list(source,query,page));
+        return ApiResponse.success(market.list(source,query,page,status));
     }
     @GetMapping("/{source}/items/{id}")
     public ApiResponse<?> detail(HttpServletRequest request,@PathVariable("source") String source,

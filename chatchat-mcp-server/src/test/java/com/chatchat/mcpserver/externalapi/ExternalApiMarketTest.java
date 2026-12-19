@@ -153,6 +153,37 @@ class ExternalApiMarketTest {
         }
     }
 
+    @Test void inboxIsScopedAtomicAndVisibleOnlyAfterSync() throws Exception {
+        var push=new ExternalApiSource("system",null,null,ExternalApiSource.Format.PUSH,null,null,0);
+        String id=market.add(push,"admin"), other=market.add(push,"admin");
+        var rows=json.readTree("""
+            [{"id":1,"api_id":"lookup","api_name":"Lookup","description":"Read","state":0,
+              "params":{"type":"object","properties":{}},"version":"v1"}]
+            """);
+        assertThrows(IllegalArgumentException.class,()->market.receive(market.add(source,"admin"),rows,"admin"));
+        assertThrows(IllegalArgumentException.class,()->market.schedule(id,1,"admin"));
+        assertEquals(1,market.receive(id,rows,"admin"));
+        assertEquals(0,market.list(id,"",1).total());
+        assertEquals(0,market.sync(other,"admin",false).received());
+        assertEquals(1,market.sync(id,"admin",false).changed());
+        assertEquals("v1",market.list(id,"",1,"available").items().get(0).version());
+        market.receive(id,rows,"admin");
+        assertEquals(0,market.sync(id,"admin",false).changed());
+        var batch=json.createArrayNode();
+        batch.addObject().put("id",1).put("api_id","lookup").put("api_name","Lookup").put("state",1);
+        batch.add(batch.get(0));
+        assertThrows(IllegalArgumentException.class,()->market.receive(id,batch,"admin"));
+        assertEquals(0,market.sync(id,"admin",false).changed());
+        batch.remove(1);
+        market.receive(id,batch,"admin");
+        assertEquals(1,market.sync(id,"admin",false).changed());
+        assertEquals(1,market.list(id,"",1,"blocked").total());
+        assertEquals(0,market.list(id,"",1,"registered").total());
+        market.remove(id,"admin");
+        assertEquals(0,db.queryForObject("select count(*) from mcp_external_inbox",Integer.class));
+        verifyNoInteractions(services,gateways);
+    }
+
     @Test void tenThousandRowsPageAndApplyOnlyOneRevisionChange() {
         db.execute("delete from apis");
         db.execute("""
@@ -180,6 +211,7 @@ class ExternalApiMarketTest {
         when(auth.username(req)).thenReturn("operator");
         var controller=new ExternalApiController(market,auth);
         assertThrows(ResponseStatusException.class,()->controller.sources(req));
+        assertThrows(ResponseStatusException.class,()->controller.receive(req,"source",json.createArrayNode()));
         assertThrows(ResponseStatusException.class,()->controller.add(req,source));
         assertTrue(market.sources().isEmpty());
     }

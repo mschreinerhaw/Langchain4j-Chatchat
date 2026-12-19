@@ -1,7 +1,7 @@
 import ExternalApiMarket from '../../components/ExternalApiMarket.vue';
 import { getUser } from '../../services/session';
 import { skillFields } from '../../utils/skill-contract';
-﻿import CrudCatalog from '../../components/CrudCatalog.vue';
+import CrudCatalog from '../../components/CrudCatalog.vue';
 import ApiTestParameterDialog from '../../components/ApiTestParameterDialog.vue';
 import CategoryCardPager from '../../components/CategoryCardPager.vue';
 import { apiServicesApi as api, assetsApi } from '../../services/api';
@@ -29,18 +29,7 @@ export default {
       allServices: [],
       selectedCategory: '',
       gatewayAssets: [],
-      livedataApis: [],
-      livedataKeyword: '',
-      livedataStatus: '',
-      livedataPage: 1,
-      livedataPageSize: 20,
-      selectedLivedata: new Set(),
-      overwriteExisting: false,
-      livedataConfig: null,
-      livedataSqlAssets: [],
-      livedataDatasourceDialogOpen: false,
-      selectedLivedataDatasourceId: '',
-      selectedLivedataGatewayId: '',
+      marketSource: '',
       defaults: {
         enabled: true,
         cacheEnabled: false,
@@ -152,65 +141,6 @@ export default {
         }))
       ];
     },
-    filteredLivedata() {
-      const keyword = this.livedataKeyword.toLowerCase();
-      return this.livedataApis.filter(item => {
-        const status = item.registered ? 'registered' : (item.canRegister ? 'available' : 'unavailable');
-        if (this.livedataStatus && status !== this.livedataStatus) return false;
-        if (!keyword) return true;
-        return [
-          'name', 'apiName', 'apiId', 'title', 'toolName', 'serviceName', 'methodName', 'namespace'
-        ].some(key => String(item[key] || '').toLowerCase().includes(keyword));
-      });
-    },
-    paginatedLivedata() {
-      const maxPage = Math.max(1, Math.ceil(this.filteredLivedata.length / this.livedataPageSize));
-      const page = Math.min(this.livedataPage, maxPage);
-      const start = (page - 1) * this.livedataPageSize;
-      return this.filteredLivedata.slice(start, start + this.livedataPageSize);
-    },
-    currentLivedataPageSelectableIds() {
-      return this.paginatedLivedata
-        .filter(item => item.canRegister)
-        .map(item => item.id);
-    },
-    isCurrentLivedataPageSelected() {
-      return this.currentLivedataPageSelectableIds.length > 0
-        && this.currentLivedataPageSelectableIds.every(id => this.selectedLivedata.has(id));
-    },
-    isCurrentLivedataPageIndeterminate() {
-      const selectedCount = this.currentLivedataPageSelectableIds
-        .filter(id => this.selectedLivedata.has(id)).length;
-      return selectedCount > 0 && selectedCount < this.currentLivedataPageSelectableIds.length;
-    },
-    livedataDatasourceOptions() {
-      return this.livedataSqlAssets
-        .filter(asset => asset.enabled !== false)
-        .map(asset => ({
-          value: asset.id,
-          label: [asset.name || asset.title || asset.toolName || asset.id, asset.environment, asset.databaseType]
-            .filter(Boolean)
-            .join(' / ')
-        }));
-    },
-    livedataGatewayOptions() {
-      return this.gatewayAssets
-        .filter(asset => asset.enabled !== false)
-        .map(asset => ({
-          value: asset.id,
-          label: [asset.name || asset.title || asset.toolName || asset.id, asset.environment, asset.urlTemplate]
-            .filter(Boolean)
-            .join(' / ')
-        }));
-    }
-  },
-  watch: {
-    livedataKeyword() {
-      this.livedataPage = 1;
-    },
-    livedataStatus() {
-      this.livedataPage = 1;
-    }
   },
   mounted() {
     this.loadGatewayAssets();
@@ -230,10 +160,12 @@ export default {
       }
     },
     async refreshAfterRegistration() {
-      this.selectedCategory = '';
-      this.activeTab = 'services';
-      await this.$nextTick();
-      this.$refs.catalog?.replaceItems?.(await this.listServices());
+      try {
+        this.$refs.catalog?.replaceItems?.(await this.listServices());
+        this.$emit('notify', { type: 'success', message: '已注册为停用模板，请测试后再启用和授权' });
+      } catch (error) {
+        this.$emit('error', error);
+      }
     },
     async listServices() {
       const services = await api.list() || [];
@@ -261,137 +193,20 @@ export default {
     async testService(item, args) {
       return api.test(item.id, args);
     },
-    async loadLivedata() {
+    async testMarketService(row) {
+      if (this.busy) return;
       this.busy = true;
       try {
-        const [config, sqlAssets, gatewayAssets] = await Promise.all([
-          api.getLivedataConfig(),
-          assetsApi.listSql(),
-          assetsApi.listHttp()
-        ]);
-        if (!config?.enabled) {
-          throw new Error('LiveData 后台未启用，请先启用 LiveData 配置。');
-        }
-        this.livedataConfig = config;
-        this.livedataSqlAssets = sqlAssets || [];
-        this.gatewayAssets = gatewayAssets || [];
-        const configuredAssetExists = this.livedataSqlAssets.some(asset =>
-          asset.enabled !== false && asset.id === config.datasourceId
-        );
-        this.selectedLivedataDatasourceId = configuredAssetExists ? config.datasourceId : '';
-        const configuredGatewayExists = this.gatewayAssets.some(asset =>
-          asset.enabled !== false && asset.id === config.gatewayId
-        );
-        this.selectedLivedataGatewayId = configuredGatewayExists ? config.gatewayId : '';
-        this.livedataDatasourceDialogOpen = true;
-      } catch (error) {
-        this.$emit('error', error);
-      } finally {
-        this.busy = false;
-      }
-    },
-    async confirmLivedataDatasource() {
-      if (!this.selectedLivedataDatasourceId || !this.selectedLivedataGatewayId || !this.livedataConfig) return;
-      this.busy = true;
-      try {
-        this.livedataConfig = await api.saveLivedataConfig({
-          ...this.livedataConfig,
-          datasourceId: this.selectedLivedataDatasourceId,
-          gatewayId: this.selectedLivedataGatewayId
-        });
-        this.livedataApis = await api.listLivedata() || [];
-        this.livedataPage = 1;
-        this.selectedLivedata = new Set();
-        this.livedataDatasourceDialogOpen = false;
-        this.$emit('notify', {
-          title: 'LiveData API 加载成功',
-          message: `已加载 ${this.livedataApis.length} 个可注册 API`
-        });
-      } catch (error) {
-        this.$emit('error', error);
-      } finally {
-        this.busy = false;
-      }
-    },
-    toggleLivedata(id) {
-      const next = new Set(this.selectedLivedata);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      this.selectedLivedata = next;
-    },
-    toggleCurrentLivedataPage(checked) {
-      const next = new Set(this.selectedLivedata);
-      this.currentLivedataPageSelectableIds.forEach(id => {
-        if (checked) next.add(id);
-        else next.delete(id);
-      });
-      this.selectedLivedata = next;
-    },
-    changeLivedataPageSize(size) {
-      this.livedataPageSize = size;
-      this.livedataPage = 1;
-    },
-    async registerSelected() {
-      this.busy = true;
-      try {
-        const requested = this.selectedLivedata.size;
-        const result = await api.registerLivedata([...this.selectedLivedata], this.overwriteExisting);
-        if (!result?.registered) {
-          const details = result?.errors?.length ? `：${result.errors.join('；')}` : '';
-          throw new Error(`没有 API 注册成功，跳过 ${result?.skipped || 0} 个，未找到 ${result?.missing || 0} 个${details}`);
-        }
-        this.$emit('notify', {
-          title: '注册成功',
-          message: `提交 ${requested} 个，成功 ${result.registered} 个，跳过 ${result.skipped || 0} 个，未找到 ${result.missing || 0} 个`
-        });
-        if (result.errors?.length) {
-          this.$emit('result', { title: '部分 LiveData API 注册失败', value: result });
-        }
-        this.selectedLivedata = new Set();
-        this.livedataApis = await api.listLivedata() || [];
-        this.activeTab = 'services';
-        await this.$nextTick();
-        this.$refs.catalog.keyword = '';
-        this.$refs.catalog.page = 1;
-        await this.$refs.catalog.load();
-      } catch (error) {
-        this.$emit('error', error);
-      } finally {
-        this.busy = false;
-      }
-    },
-    async syncLivedataParameters() {
-      this.busy = true;
-      try {
-        const result = await api.syncLivedataParameters();
-        await this.loadCategories();
-        await this.$refs.catalog?.load?.();
-        this.$emit('notify', {
-          title: 'API 参数同步完成',
-          message: `匹配 ${result?.matched || 0} 个，更新 ${result?.updated || 0} 个，未变化 ${result?.unchanged || 0} 个`
-        });
-        if (result?.errors?.length) {
-          this.$emit('result', { title: '部分 API 参数同步失败', value: result });
-        }
-      } catch (error) {
-        this.$emit('error', error);
-      } finally {
-        this.busy = false;
-      }
-    },
-    async testLivedata(row) {
-      try {
+        const service = (await api.list()).find(item => item.id === row.serviceId);
+        if (!service) throw new Error('模板已移除，请刷新市场');
+        const title = service.title || service.toolName;
         const args = await this.$refs.apiTestParameterDialog.open({
-          title: `${row.apiName || row.title || row.toolName || 'LiveData API'} 请求测试`,
-          schema: row.inputSchemaJson
+          title: title + ' 请求测试',
+          schema: service.inputSchema || service.inputSchemaJson
         });
-        this.busy = true;
-        const result = await api.testLivedata(row.id, args);
+        const result = await this.testService(service, args);
         this.$emit('notify', buildTestNotification(result));
-        this.$emit('result', {
-          title: `${row.apiName || row.title || row.toolName || 'LiveData API'} 请求测试结果`,
-          value: result
-        });
+        this.$emit('result', { title: title + ' 请求测试结果', value: result });
       } catch (error) {
         if (error !== 'cancel' && error !== 'close') this.$emit('error', error);
       } finally {

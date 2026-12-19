@@ -120,29 +120,6 @@ export const apiServicesApi = {
   refresh: () => apiFetch(`${API_BASE}/api-services/refresh`, { method: 'POST' }),
   rebuildIndex: () => apiFetch(`${SEARCH_INDEX_URL}/api-services/rebuild`, { method: 'POST' }),
   listCategories: () => apiFetch(`${API_BASE}/business-categories`),
-  listLivedata: () => apiFetch(`${API_BASE}/livedata-apis`),
-  getLivedataConfig: () => apiFetch(`${API_BASE}/livedata-apis/config`),
-  saveLivedataConfig: (config) =>
-    apiFetch(`${API_BASE}/livedata-apis/config`, {
-      method: 'PUT',
-      body: JSON.stringify(config || {})
-    }),
-  registerLivedata: (ids, overwriteExisting) =>
-    apiFetch(`${API_BASE}/livedata-apis/register`, {
-      method: 'POST',
-      body: JSON.stringify({ ids, overwriteExisting })
-    }),
-  syncLivedataParameters: () =>
-    apiFetch(`${API_BASE}/livedata-apis/sync-parameters`, { method: 'POST' }),
-  testLivedata: (id, args) =>
-    apiFetch(`${API_BASE}/livedata-apis/${encodeURIComponent(id)}/test`, {
-      method: 'POST',
-      body: JSON.stringify(args || {})
-    }),
-  deleteLivedataRegistration: (id) =>
-    apiFetch(`${API_BASE}/livedata-apis/${encodeURIComponent(id)}/registration`, {
-      method: 'DELETE'
-    })
 };
 
 export const mcpServicesApi = {

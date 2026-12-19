@@ -20,6 +20,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -46,6 +47,30 @@ class LivedataApiRegistrationServiceTest {
         properties.setEnabled(true);
         when(configService.current()).thenReturn(properties);
         when(configService.findApis()).thenReturn(List.of(definition));
+    }
+
+    @Test
+    void importNeverOverwritesExistingGatewayOrEnablesSourceAssets() {
+        var settings = new LivedataConfig();
+        settings.setGatewayId("source");
+        var source = gateway("source","base");
+        source.setEnabled(true);
+        when(configService.getConfig()).thenReturn(settings);
+        when(gatewayConfigService.getById("source")).thenReturn(source);
+        var generated = gateway("generated","gateway");
+        generated.setEnabled(true);
+        var api = apiService(null,"orders",null);
+        when(mapper.toGatewayConfig(definition,source)).thenReturn(generated);
+        when(mapper.toApiServiceConfig(definition)).thenReturn(api);
+        when(gatewayConfigService.findByToolName("gateway")).thenReturn(Optional.of(generated),Optional.empty());
+        when(gatewayConfigService.create(generated)).thenReturn(generated);
+        service.register(List.of("source-1"),false);
+        verify(gatewayConfigService,never()).create(generated);
+        service.register(List.of("source-1"),false);
+        verify(apiServiceConfigService).create(api);
+        assertThat(api.isEnabled()).isFalse();
+        assertThat(generated.isEnabled()).isFalse();
+        assertThat(api.getGatewayId()).isEqualTo("generated");
     }
 
     @Test

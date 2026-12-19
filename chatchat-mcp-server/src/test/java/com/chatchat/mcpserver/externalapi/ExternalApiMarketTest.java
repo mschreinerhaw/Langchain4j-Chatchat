@@ -1,0 +1,168 @@
+package com.chatchat.mcpserver.externalapi;
+
+import com.chatchat.mcpserver.admin.AdminMenuAccessService;
+import com.chatchat.mcpserver.api.registry.*;
+import com.chatchat.mcpserver.livedata.LivedataApiConfigMapper;
+import com.chatchat.mcpserver.ops.http.*;
+import com.chatchat.mcpserver.sql.datasource.*;
+import com.chatchat.tools.builtin.DynamicJdbcDriverLoader;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.*;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ExternalApiMarketTest {
+    final DriverManagerDataSource data=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
+    final JdbcTemplate db=new JdbcTemplate(data);
+    final ApiServiceConfigService services=mock(ApiServiceConfigService.class);
+    final HttpEndpointConfigService gateways=mock(HttpEndpointConfigService.class);
+    final ObjectMapper json=new ObjectMapper();
+    ExternalApiMarket market;
+    final ExternalApiSource source=new ExternalApiSource("demo","ds","apis",ExternalApiSource.Format.STANDARD,null,null,1);
+
+    @BeforeEach void setup() {
+        var assets=mock(SqlDatasourceConfigService.class);
+        var driver=mock(DynamicJdbcDriverLoader.class);
+        var asset=new SqlDatasourceConfig();
+        asset.setJdbcUrl("jdbc:unused");
+        when(assets.getEnabled("ds")).thenReturn(asset);
+        when(driver.createDataSource(any(),any(),any(),any())).thenReturn(data);
+        market=new ExternalApiMarket(db,new TransactionTemplate(new DataSourceTransactionManager(data)),json,
+            new ExternalApiReader(assets,driver),new ExternalApiContract(json,new LivedataApiConfigMapper(json,null)),services,gateways);
+        market.init();
+        db.execute("""
+            create table apis(dedup_row_id bigint,id bigint,api_id varchar,api_name varchar,description varchar,
+                state int,params varchar,response_columns varchar,version varchar,is_public int,sql_content varchar)
+            """);
+        db.update("insert into apis values(1,42,'quote','行情','只读行情',0,?,?,'1',0,'never execute')",
+            "[{\"key\":\"ticker\",\"name\":\"代码\",\"required\":true}]","[{\"name\":\"price\",\"type\":\"double\"}]");
+    }
+
+    @Test void scheduledImportIsIsolatedAndAtomic() {
+        var id=market.add(source,"admin");
+        market.poll();
+        var item=market.list(id,"quo",1).items().get(0);
+        assertEquals("REVIEW",item.status());
+        var detail=market.detail(id,item.id(),item.revision());
+        assertTrue(detail.input().at("/properties/ticker").isObject());
+        assertTrue(detail.output().at("/properties/price").isObject());
+        assertFalse(detail.toString().contains("never execute"));
+        assertEquals(0,market.sync(id,"admin",false).changed());
+        db.update("update apis set description='changed'");
+        db.update("insert into apis select * from apis");
+        assertThrows(IllegalStateException.class,()->market.sync(id,"admin",false));
+        assertEquals("FAILED",market.sources().get(0).result());
+        assertEquals(item,market.list(id,"",1).items().get(0));
+        market.schedule(id,0,"admin");
+        db.update("delete from apis");
+        market.poll();
+        assertEquals(1,market.sync(id,"admin",false).missing());
+        assertEquals("MISSING",market.list(id,"",1).items().get(0).status());
+        assertThrows(RuntimeException.class,()->market.detail(id,item.id(),item.revision()));
+        verifyNoInteractions(services,gateways);
+    }
+
+    @Test void legacyRowsUsePhysicalIdentityAndNeverAutoEnable() {
+        db.update("insert into apis select 2,id,api_id,api_name,description,1,params,response_columns,version,0,null from apis");
+        String id=market.add(new ExternalApiSource("old","ds","apis",ExternalApiSource.Format.LIVEDATA,null,null,0),"admin");
+        assertEquals(2,market.sync(id,"admin",false).changed());
+        var page=market.list(id,"",1);
+        assertEquals(2,page.total());
+        var item=page.items().stream().filter(i->i.status().equals("UNPUBLISHED")).findFirst().orElseThrow();
+        assertThrows(IllegalArgumentException.class,()->market.register(id,item.id(),
+            new ExternalApiMarket.Review(item.revision(),"gateway","quote",true),"admin"));
+        verifyNoInteractions(services,gateways);
+    }
+
+    @Test void joinsOnlyAllowExplicitIdentifiers() {
+        db.execute("create table labels(ref bigint,label varchar)");
+        db.execute("insert into labels values(42,'关联说明')");
+        var join=new ExternalApiSource.Join("labels","id","ref");
+        var mapped=new ExternalApiSource("joined","ds","apis",ExternalApiSource.Format.MAPPED,
+            Map.of("id","id","name","api_id","title","api_name","description","related.label","state","state"),join,0);
+        String id=market.add(mapped,"admin");
+        market.sync(id,"admin",false);
+        var item=market.list(id,"",1).items().get(0);
+        assertEquals("关联说明",market.detail(id,item.id(),item.revision()).description());
+        assertThrows(IllegalArgumentException.class,()->new ExternalApiSource("x","ds","apis; drop table apis",
+            ExternalApiSource.Format.STANDARD,null,null,0));
+        assertThrows(IllegalArgumentException.class,()->new ExternalApiSource("x","ds","apis",
+            ExternalApiSource.Format.MAPPED,mapped.columns(),new ExternalApiSource.Join("labels","id","ref or true"),0));
+    }
+
+    @Test void draftPinnedToRevisionAndNeverUpdatedBySync() {
+        String id=market.add(source,"admin");
+        market.sync(id,"admin",false);
+        var old=market.list(id,"",1).items().get(0);
+        db.update("update apis set version='2'");
+        market.sync(id,"admin",false);
+        assertThrows(RuntimeException.class,()->market.register(id,old.id(),
+            new ExternalApiMarket.Review(old.revision(),"g","tool",true),"admin"));
+        var item=market.list(id,"",1).items().get(0);
+        var gateway=new HttpEndpointConfig();
+        gateway.setId("g"); gateway.setEnabled(true);
+        when(gateways.getById("g")).thenReturn(gateway);
+        when(services.createExternalDraft(any())).thenAnswer(i->{
+            ApiServiceConfig draft=i.getArgument(0);
+            assertFalse(draft.isEnabled());assertEquals("g",draft.getGatewayId());
+            assertNull(draft.getUrlTemplate());assertNull(draft.getHeadersJson());
+            draft.setId("new");return draft;
+        });
+        var review=new ExternalApiMarket.Review(item.revision(),"g","tool",true);
+        assertEquals("new",market.register(id,item.id(),review,"admin"));
+        assertThrows(IllegalArgumentException.class,()->market.register(id,item.id(),review,"admin"));
+        db.update("update apis set description='updated'");
+        market.sync(id,"admin",false);
+        assertTrue(market.list(id,"",1).items().get(0).changed());
+        assertThrows(IllegalStateException.class,()->market.remove(id,"admin"));
+        verify(services).createExternalDraft(any());
+        verifyNoMoreInteractions(services);
+    }
+
+    @Test void invalidAndCredentialFieldsNeverEnterCandidateDescriptions() {
+        String id=market.add(source,"admin");
+        for(String bad:List.of("not-json","[{\"key\":\"access_token\"}]","{\"properties\":[],\"type\":\"object\"}")) {
+            db.update("update apis set params=?",bad);
+            assertEquals(1,market.sync(id,"admin",false).invalid());
+            assertEquals("INVALID",market.list(id,"",1).items().get(0).status());
+        }
+    }
+
+    @Test void tenThousandRowsPageAndApplyOnlyOneRevisionChange() {
+        db.execute("delete from apis");
+        db.execute("""
+            insert into apis(id,api_id,api_name,description,state,version)
+            select x,concat('api_',x),'title','skill',0,'v1' from system_range(1,10000)
+            """);
+        String id=market.add(source,"admin");
+        assertEquals(new ExternalApiMarket.Stats(10000,10000,0,0),market.sync(id,"admin",false));
+        var page=market.list(id,"",334);
+        assertEquals(10000,page.total());
+        assertEquals(10,page.items().size());
+        db.update("update apis set version='v2' where id=5000");
+        assertEquals(new ExternalApiMarket.Stats(10000,1,0,0),market.sync(id,"admin",false));
+        assertEquals(1,market.list(id,"api_5000",1).total());
+        market.remove(id,"admin");
+        assertTrue(market.sources().isEmpty());
+        assertEquals(0,market.list(id,"",1).total());
+        verifyNoInteractions(services,gateways);
+    }
+
+    @Test void nonAdministratorCannotListOrBindSources() {
+        var auth=mock(AdminMenuAccessService.class);
+        var req=new MockHttpServletRequest();
+        when(auth.enabled(req)).thenReturn(true);
+        when(auth.username(req)).thenReturn("operator");
+        var controller=new ExternalApiController(market,auth);
+        assertThrows(ResponseStatusException.class,()->controller.sources(req));
+        assertThrows(ResponseStatusException.class,()->controller.add(req,source));
+        assertTrue(market.sources().isEmpty());
+    }
+}

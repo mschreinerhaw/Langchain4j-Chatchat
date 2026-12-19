@@ -46,6 +46,7 @@ public class LivedataConfigService implements LivedataSettingsProvider {
         if (config.getDatasourceId() != null) {
             datasourceConfigService.getEnabled(config.getDatasourceId());
         }
+        boolean sameGateway = java.util.Objects.equals(config.getGatewayId(), blankToNull(request.getGatewayId()));
         config.setGatewayId(blankToNull(request.getGatewayId()));
         if (config.getGatewayId() != null) {
             HttpEndpointConfig gateway = gatewayConfigService.getById(config.getGatewayId());
@@ -60,11 +61,11 @@ public class LivedataConfigService implements LivedataSettingsProvider {
         config.setServicePathTemplate(firstText(request.getServicePathTemplate(), "/service/{serviceName}/call"));
         config.setLoginEnabled(request.isLoginEnabled());
         config.setLoginPath(firstText(request.getLoginPath(), "/login"));
-        config.setLoginId(blankToNull(request.getLoginId()));
-        config.setLoginPwd(blankToNull(request.getLoginPwd()));
+        if (!sameGateway || request.getLoginId() != null) config.setLoginId(blankToNull(request.getLoginId()));
+        if (!sameGateway || request.getLoginPwd() != null) config.setLoginPwd(blankToNull(request.getLoginPwd()));
         config.setLoginTimeoutMs(clamp(request.getLoginTimeoutMs(), 1000, 60000, 10000));
         config.setSessionTtlSeconds(clamp(request.getSessionTtlSeconds(), 60, 86400, 1800));
-        config.setAmsToken(blankToNull(request.getAmsToken()));
+        if (!sameGateway || request.getAmsToken() != null) config.setAmsToken(blankToNull(request.getAmsToken()));
         config.setDefaultNamespace(firstText(request.getDefaultNamespace(), "livedata"));
         config.setToolNamePrefix(firstText(request.getToolNamePrefix(), "livedata_"));
         config.setPublishedState(request.getPublishedState());

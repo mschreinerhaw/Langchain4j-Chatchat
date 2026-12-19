@@ -50,12 +50,15 @@
       />
     </el-tab-pane>
 
-    <el-tab-pane label="LiveData 导入" name="livedata">
+    <el-tab-pane v-if="marketAdmin" label="外部 API 市场" name="external" lazy>
+      <ExternalApiMarket @error="$emit('error', $event)" @registered="refreshAfterRegistration" />
+    </el-tab-pane>
+    <el-tab-pane v-if="marketAdmin" label="LiveData 兼容管理" name="livedata">
       <section class="workspace-panel">
         <header class="panel-heading">
           <div>
             <h2>LiveData 导入</h2>
-            <p>从 LiveData API 列表批量注册 MCP API 服务。</p>
+            <p>保留既有 LiveData 网关接入。新来源请在外部 API 市场配置，批量注册的模板默认停用。</p>
           </div>
           <div class="panel-actions">
             <el-button plain :disabled="busy" :loading="busy" @click="syncLivedataParameters">
@@ -87,7 +90,7 @@
             <el-option label="可注册" value="available" />
             <el-option label="不可注册" value="unavailable" />
           </el-select>
-          <el-checkbox v-model="overwriteExisting">覆盖同名工具</el-checkbox>
+
         </div>
 
         <el-table

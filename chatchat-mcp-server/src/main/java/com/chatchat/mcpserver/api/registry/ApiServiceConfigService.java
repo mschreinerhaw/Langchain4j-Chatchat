@@ -94,11 +94,25 @@ public class ApiServiceConfigService {
     }
 
     /**
-     * Creates the create.
+     * Creates a disabled template without mutating a shared gateway.
      *
      * @param draft the draft value
      * @return the created create
      */
+    @Transactional
+    public ApiServiceConfig createExternalDraft(ApiServiceConfig draft) {
+        if (draft.getGatewayId() == null || draft.getGatewayId().isBlank())
+            throw new IllegalArgumentException("Enabled gateway required");
+        HttpEndpointConfig gateway = gatewayConfigService.getById(draft.getGatewayId());
+        if (!gateway.isEnabled()) throw new IllegalArgumentException("Enabled gateway required");
+        if (!hasDeclaredParameters(draft.getInputSchemaJson()) && hasDeclaredParameters(gateway.getInputSchemaJson()))
+            throw new IllegalArgumentException("Review the missing input contract before binding this gateway");
+        draft.setEnabled(false);
+        validate(draft, null);
+        // A draft must not change the referenced gateway's category or settings.
+        return repository.save(draft);
+    }
+
     @Transactional
     public ApiServiceConfig create(ApiServiceConfig draft) {
         validate(draft, null);

@@ -113,11 +113,11 @@ public class LivedataApiController {
             config.getServicePathTemplate(),
             config.isLoginEnabled(),
             config.getLoginPath(),
-            config.getLoginId(),
-            config.getLoginPwd(),
+            null, // LoginId stays in Java
+            null, // LoginPwd stays in Java
             config.getLoginTimeoutMs(),
             config.getSessionTtlSeconds(),
-            config.getAmsToken(),
+            null, // AmsToken stays in Java
             config.getDefaultNamespace(),
             config.getToolNamePrefix(),
             config.getPublishedState(),

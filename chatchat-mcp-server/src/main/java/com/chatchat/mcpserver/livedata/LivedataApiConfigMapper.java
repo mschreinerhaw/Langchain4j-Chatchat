@@ -279,6 +279,25 @@ public class LivedataApiConfigMapper {
      * @param params the params value
      * @return the converted input schema
      */
+    /** Converts only field declarations, without resolving gateway or login settings. */
+    public String externalSchema(String raw, boolean input) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            JsonNode root = objectMapper.readTree(raw);
+            if (!root.isArray() && !root.isObject()) throw new IllegalArgumentException();
+            int count = extractParamNodes(root).size();
+            if (count == 0 && !root.isEmpty()) throw new IllegalArgumentException();
+            var settings = new LivedataAutoRegistrationProperties();
+            settings.setExposeAmsTokenParameter(false);
+            String schema = input ? toInputSchema(parseParams(raw), settings) : toOutputSchema(raw);
+            if (count > 0 && (schema == null || objectMapper.readTree(schema).path("properties").size() != count))
+                throw new IllegalArgumentException();
+            return schema;
+        } catch (Exception invalid) {
+            throw new IllegalArgumentException("Invalid LiveData field contract");
+        }
+    }
+
     private String toInputSchema(List<ParamDefinition> params, LivedataAutoRegistrationProperties properties) {
         Map<String, Object> schema = new LinkedHashMap<>();
         Map<String, Object> propertiesNode = new LinkedHashMap<>();
@@ -591,7 +610,11 @@ public class LivedataApiConfigMapper {
      * @return the operation result
      */
     private String safeUrlSegment(String value) {
-        return value == null ? "" : value.trim();
+        String segment = value == null ? "" : value.trim();
+        if (!segment.matches("[A-Za-z0-9_.-]*") || ".".equals(segment) || "..".equals(segment)) {
+            throw new IllegalArgumentException("Invalid LiveData route segment");
+        }
+        return segment;
     }
 
     /**

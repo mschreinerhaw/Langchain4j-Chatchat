@@ -47,6 +47,8 @@ public class AdminMenuAccessService {
     }
     public boolean allows(HttpServletRequest request,String path,String method){
         if(!enabled(request))return false;
+        if(prefix(path,"/api/v1/livedata-apis") || prefix(path,"/api/v1/api-services/external-sources"))
+            return "admin".equalsIgnoreCase(username(request));
         if(superAdmin(request))return true;
         if(path.startsWith("/api/v1/admin/auth/") || path.equals("/api/v1/license/menus"))return true;
         Set<String> keys=keys(request);

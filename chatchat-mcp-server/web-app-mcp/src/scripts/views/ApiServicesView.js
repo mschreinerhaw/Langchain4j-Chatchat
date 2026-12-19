@@ -1,3 +1,5 @@
+import ExternalApiMarket from '../../components/ExternalApiMarket.vue';
+import { getUser } from '../../services/session';
 import { skillFields } from '../../utils/skill-contract';
 ﻿import CrudCatalog from '../../components/CrudCatalog.vue';
 import ApiTestParameterDialog from '../../components/ApiTestParameterDialog.vue';
@@ -15,13 +17,14 @@ const objectSchema = {
 
 export default {
   name: 'ApiServicesView',
-  components: { CrudCatalog, ApiTestParameterDialog, CategoryCardPager },
+  components: { ExternalApiMarket, CrudCatalog, ApiTestParameterDialog, CategoryCardPager },
   emits: ['notify', 'error', 'result'],
   data() {
     return {
       api,
       busy: false,
       activeTab: 'services',
+      marketAdmin: getUser().toLowerCase() === 'admin',
       categories: [],
       allServices: [],
       selectedCategory: '',
@@ -225,6 +228,12 @@ export default {
       } catch (error) {
         this.$emit('error', error);
       }
+    },
+    async refreshAfterRegistration() {
+      this.selectedCategory = '';
+      this.activeTab = 'services';
+      await this.$nextTick();
+      this.$refs.catalog?.replaceItems?.(await this.listServices());
     },
     async listServices() {
       const services = await api.list() || [];

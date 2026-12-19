@@ -13,10 +13,6 @@ import com.chatchat.tools.livedata.LivedataApiDefinition;
 import com.chatchat.tools.livedata.LivedataAutoRegistrationProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -41,17 +37,6 @@ public class LivedataApiRegistrationService {
     private final McpTemplateLuceneIndexService templateIndexService;
     private final McpAssetLuceneIndexService assetIndexService;
 
-    @Order(Ordered.HIGHEST_PRECEDENCE + 300)
-    @EventListener(ApplicationReadyEvent.class)
-    public void synchronizeParameterContractsOnStartup() {
-        try {
-            LivedataParameterSyncResult result = synchronizeRegisteredParameterContracts();
-            log.info("LiveData API parameter contracts synchronized on startup: {}", result);
-        } catch (Exception ex) {
-            log.warn("LiveData API parameter contract synchronization deferred: {}", ex.getMessage(), ex);
-        }
-    }
-
     /**
      * Lists the candidates.
      *
@@ -73,16 +58,21 @@ public class LivedataApiRegistrationService {
      * @param overwriteExisting the overwrite existing value
      * @return the operation result
      */
+    @org.springframework.transaction.annotation.Transactional
     public LivedataRegistrationResult register(List<String> ids, Boolean overwriteExisting) {
         ensureEnabled();
         if (ids == null || ids.isEmpty()) {
             throw new IllegalArgumentException("ids is required");
         }
 
-        boolean overwrite = overwriteExisting == null ? configService.current().isOverwriteExisting() : overwriteExisting;
+        if (Boolean.TRUE.equals(overwriteExisting)) {
+            throw new IllegalArgumentException("Existing services cannot be overwritten by import");
+        }
         Map<String, LivedataApiDefinition> definitions = new LinkedHashMap<>();
         for (LivedataApiDefinition definition : configService.findApis()) {
-            definitions.put(sourceId(definition), definition);
+            if (definitions.putIfAbsent(sourceId(definition), definition) != null) {
+                throw new IllegalArgumentException("Ambiguous LiveData identity. Use the market with dedup_row_id");
+            }
         }
 
         int registered = 0;
@@ -97,26 +87,19 @@ public class LivedataApiRegistrationService {
                 missing++;
                 continue;
             }
-            try {
-                HttpEndpointConfig gateway = gatewayConfigService.upsertByToolName(
-                    mapper.toGatewayConfig(definition, sourceGateway));
-                ApiServiceConfig config = mapper.toApiServiceConfig(definition, gateway.getId());
-                boolean exists = apiServiceConfigService.existsByToolName(config.getToolName());
-                if (exists && !overwrite) {
-                    skipped++;
-                    continue;
-                }
-                apiServiceConfigService.upsertByToolName(config);
-                registered++;
-            } catch (Exception ex) {
+            HttpEndpointConfig gateway = mapper.toGatewayConfig(definition, sourceGateway);
+            ApiServiceConfig config = mapper.toApiServiceConfig(definition);
+            if (apiServiceConfigService.existsByToolName(config.getToolName())
+                    || gatewayConfigService.findByToolName(gateway.getToolName()).isPresent()) {
                 skipped++;
-                errors.add(displayName(definition) + ": " + ex.getMessage());
-                log.warn("Skip livedata API {} during manual registration: {}", displayName(definition), ex.getMessage());
+                continue;
             }
-        }
-
-        if (registered > 0) {
-            publisher.refresh();
+            // The administrator must review both generated assets before either becomes callable.
+            gateway.setEnabled(false);
+            config.setEnabled(false);
+            config.setGatewayId(gatewayConfigService.create(gateway).getId());
+            apiServiceConfigService.create(config);
+            registered++;
         }
         return new LivedataRegistrationResult(ids.size(), registered, skipped, missing, errors);
     }

@@ -28,6 +28,7 @@ class McpControllerSurfaceContractTest {
         "com.chatchat.mcpserver.database.category.DataQueryCategoryAdminController",
         "com.chatchat.mcpserver.license.LicenseAdminController",
         "com.chatchat.mcpserver.livedata.LivedataApiController",
+        "com.chatchat.mcpserver.externalapi.ExternalApiController",
         "com.chatchat.mcpserver.market.MarketInternalController",
         "com.chatchat.mcpserver.market.SecurityMasterAdminController",
         "com.chatchat.mcpserver.mcp.McpServiceController",

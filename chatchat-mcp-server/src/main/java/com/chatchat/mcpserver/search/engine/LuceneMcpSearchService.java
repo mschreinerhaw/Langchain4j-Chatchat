@@ -149,7 +149,9 @@ public class LuceneMcpSearchService {
             return List.of();
         }
         try {
-            if (!templateIndexExists()) {
+            // Only the private Lucene cache may bootstrap from a read. A discovery
+            // request must never populate a shared index from its scoped snapshot.
+            if (!openSearchSelected() && !templateIndexExists()) {
                 upsertTemplates(docs);
             }
             return searchTemplates(request);
@@ -213,7 +215,7 @@ public class LuceneMcpSearchService {
         }
         lastSearchDiagnostic.remove();
         try {
-            if (!databaseQueryTemplateIndexExists()) {
+            if (!openSearchSelected() && !databaseQueryTemplateIndexExists()) {
                 upsertDatabaseQueryTemplates(docs);
             }
             return searchDatabaseQueryTemplates(request);

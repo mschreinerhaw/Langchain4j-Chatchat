@@ -44,9 +44,7 @@ public final class BoundTemplateCandidateRetriever {
     private double score(TemplateAssetCatalogService.TemplateAsset asset, List<String> signals) {
         if (signals.isEmpty()) return 0.0;
         String text = String.join(" ", List.of(
-            safe(asset.templateId()), safe(asset.title()), safe(asset.description()),
-            safe(asset.category()), safe(asset.businessCategoryCode()),
-            safe(asset.businessCategoryName()), String.valueOf(asset.parameterSchema())))
+            safe(asset.templateId()), safe(asset.title()), safe(asset.description())))
             .toLowerCase(Locale.ROOT);
         Set<String> documentTerms = terms(text);
         double score = 0.0;
@@ -110,7 +108,7 @@ public final class BoundTemplateCandidateRetriever {
 
     private String fingerprint(List<String> signals, String policyVersion) {
         try {
-            String value = safe(policyVersion) + "|" + String.join("|", signals);
+            String value = "skills-v1|" + safe(policyVersion) + "|" + String.join("|", signals);
             byte[] digest = MessageDigest.getInstance("SHA-256")
                 .digest(value.getBytes(StandardCharsets.UTF_8));
             return java.util.HexFormat.of().formatHex(digest, 0, 8);

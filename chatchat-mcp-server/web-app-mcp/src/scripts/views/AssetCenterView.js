@@ -30,11 +30,8 @@ export default {
       activeTab: 'ssh',
       activeTemplateTab: 'ssh-template',
       visitedTabs: ['ssh'],
-      visitedTemplateTabs: ['ssh-template'],
+      templateVersions: {},
       busyAction: '',
-      sshCommandTemplates: [],
-      sqlOpsTemplates: [],
-      sqlOpsTemplatesLoaded: false,
       businessCategories: [],
       enterpriseScenarioOptions: [],
       enterpriseMetadataStatusLoaded: false,
@@ -180,9 +177,6 @@ export default {
       commandTemplateDefaults: { enabled: false, parameterSchemaJson: objectSchemaText },
       sqlTemplateDefaults: { enabled: false, databaseType: 'generic', parameterSchemaJson: objectSchemaText },
       jmxTemplateDefaults: { enabled: false, serviceUrl: '', username: '', password: '', timeoutMs: 10000, queriesJson: '[]' },
-      toggleCommandTemplate: templateToggle(api.listCommandTemplates, api.saveCommandTemplate),
-      toggleSqlTemplate: templateToggle(api.listSqlTemplates, api.saveSqlTemplate),
-      toggleJmxTemplate: templateToggle(api.listJmxTemplates, api.saveJmxTemplate),
       sshColumns: [
         { key: 'name', label: '资产名称' },
         { key: 'categoryId', label: '业务分类', formatter: value => this.categoryLabel(value) },
@@ -209,12 +203,23 @@ export default {
         { key: 'environment', label: '环境' },
         { key: 'enabled', label: '状态', type: 'badge', formatter: value => value === false ? '停用' : '启用' }
       ],
-      commandTemplateColumns: executionColumns(),
-      sqlTemplateColumns: executionColumns([{ key: 'databaseType', label: '数据库类型' }]),
-      jmxTemplateColumns: executionColumns()
     };
   },
   computed: {
+    executionCatalogs() {
+      return [
+        executionCatalog('ssh-template', 'SSH 命令模板', this.commandTemplateFields, this.commandTemplateDefaults,
+          api.listCommandTemplates, api.saveCommandTemplate, api.deleteCommandTemplate),
+        executionCatalog('sql-template', 'SQL 运维模板', this.sqlTemplateFields, this.sqlTemplateDefaults,
+          api.listSqlTemplates, api.saveSqlTemplate, api.deleteSqlTemplate, {
+            columns: executionColumns([{ key: 'databaseType', label: '数据库类型' }])
+          }),
+        executionCatalog('jmx-template', 'JMX 协议模板', this.jmxTemplateFields, this.jmxTemplateDefaults,
+          api.listJmxTemplates, api.saveJmxTemplate, api.deleteJmxTemplate, {
+            testAction: api.testJmxTemplate, formTestAction: api.testJmxTemplate, formTestLabel: '测试 JMX 连接'
+          })
+      ];
+    },
     businessCategoryOptions() {
       return this.businessCategories
         .filter(category => category.enabled !== false)
@@ -341,23 +346,12 @@ export default {
   },
   mounted() {
     this.loadBusinessCategories();
-    this.loadSshCommandTemplates();
   },
   watch: {
     activeTab(tab) {
       if (!this.visitedTabs.includes(tab)) this.visitedTabs.push(tab);
-      if (tab === 'templates' && !this.visitedTemplateTabs.includes(this.activeTemplateTab)) {
-        this.visitedTemplateTabs.push(this.activeTemplateTab);
-      }
-      if (tab === 'sql' || (tab === 'templates' && this.activeTemplateTab === 'sql-template')) {
-        this.loadSqlOpsTemplates();
-      }
       if (tab === 'index-search') this.loadEnterpriseMetadataStatus();
     },
-    activeTemplateTab(tab) {
-      if (!this.visitedTemplateTabs.includes(tab)) this.visitedTemplateTabs.push(tab);
-      if (tab === 'sql-template') this.loadSqlOpsTemplates();
-    }
   },
   methods: {
     async loadBusinessCategories() {
@@ -382,22 +376,6 @@ export default {
         this.enterpriseScenarioOptions = [];
       }
     },
-    async loadSshCommandTemplates() {
-      try {
-        this.sshCommandTemplates = await api.listCommandTemplates() || [];
-      } catch (error) {
-        this.$emit('error', error);
-      }
-    },
-    async loadSqlOpsTemplates() {
-      if (this.sqlOpsTemplatesLoaded) return;
-      try {
-        this.sqlOpsTemplates = await api.listSqlTemplates() || [];
-        this.sqlOpsTemplatesLoaded = true;
-      } catch (error) {
-        this.$emit('error', error);
-      }
-    },
     testHttp(item, args) {
       return api.testHttp(item, args);
     },
@@ -406,9 +384,6 @@ export default {
     },
     testSsh(item) {
       return api.testSsh(item);
-    },
-    testJmxTemplate(item) {
-      return api.testJmxTemplate(item);
     },
     async refreshOpsTools() {
       await this.runAction('ops', () => api.refreshOps(), '运维/API网关工具已刷新');
@@ -528,11 +503,8 @@ export default {
         const result = await api.importTemplateDsl(this.templateImport);
         this.templateImportResult = prettyJson(result, {});
         this.$emit('notify', { title: '模板导入完成' });
-        if (this.templateImport.templateType === 'LINUX_CMD') {
-          await this.loadSshCommandTemplates();
-        } else {
-          await this.loadSqlOpsTemplates();
-        }
+        const tab = { LINUX_CMD: 'ssh-template', SQL_OPS: 'sql-template' }[this.templateImport.templateType];
+        if (tab) this.templateVersions[tab] = (this.templateVersions[tab] || 0) + 1;
       } catch (error) {
         this.$emit('error', error);
       } finally {
@@ -718,6 +690,13 @@ function httpCategoryOptions() {
     { value: 'ops', label: '运维接口' },
     { value: 'other', label: '其他' }
   ];
+}
+
+function executionCatalog(name, title, formFields, defaults, listAction, saveAction, removeAction, extra = {}) {
+  return {
+    name, title, formFields, defaults, listAction, saveAction, removeAction,
+    columns: executionColumns(), toggleAction: templateToggle(listAction, saveAction), ...extra
+  };
 }
 
 function executionColumns(extra = []) {

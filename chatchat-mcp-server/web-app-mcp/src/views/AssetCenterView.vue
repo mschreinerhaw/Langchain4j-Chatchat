@@ -15,20 +15,6 @@
             <el-button plain :loading="busyAction === 'sql'" @click="refreshSqlTools"
               >刷新数据库工具</el-button
             >
-            <el-button
-              plain
-              type="primary"
-              :loading="busyAction === 'asset-index'"
-              @click="openAssetIndexRebuild"
-              >重建资产索引</el-button
-            >
-            <el-button
-              plain
-              type="primary"
-              :loading="busyAction === 'template-index'"
-              @click="rebuildTemplateIndex"
-              >重建模板索引</el-button
-            >
           </div>
         </div>
       </template>
@@ -39,7 +25,7 @@
         <el-tab-pane label="HTTP / 微服务网关" name="http" />
         <el-tab-pane label="执行模板" name="templates" />
         <el-tab-pane v-if="canImport" label="元数据导入" name="metadata-import" />
-        <el-tab-pane label="索引检索" name="index-search" />
+        <el-tab-pane label="辅助索引" name="index-search" />
       </el-tabs>
     </el-card>
 
@@ -71,9 +57,6 @@
       :test-action="testSsh"
       :form-test-action="testSsh"
       form-test-label="测试连接"
-      :rebuild-action="api.rebuildSelectedSshAssetIndexes"
-      rebuild-requires-selection
-      rebuild-label="重建服务器索引"
       @notify="$emit('notify', $event)"
       @error="$emit('error', $event)"
       @result="$emit('result', $event)"
@@ -107,9 +90,6 @@
       :form-test-action="testSql"
       form-test-label="测试连接"
       :extra-actions="sqlExtraActions"
-      :rebuild-action="api.rebuildSelectedSqlAssetIndexes"
-      rebuild-requires-selection
-      rebuild-label="重建数据库索引"
       @notify="$emit('notify', $event)"
       @error="$emit('error', $event)"
       @result="$emit('result', $event)"
@@ -144,9 +124,6 @@
       :test-action="testHttp"
       :form-test-action="testHttp"
       form-test-label="测试请求"
-      :rebuild-action="api.rebuildSelectedHttpAssetIndexes"
-      rebuild-requires-selection
-      rebuild-label="重建网关索引"
       @notify="$emit('notify', $event)"
       @error="$emit('error', $event)"
       @result="$emit('result', $event)"
@@ -160,91 +137,18 @@
       <header class="panel-heading">
         <div>
           <h2>执行模板</h2>
-          <p>统一维护 SSH 命令模板、SQL 运维模板和 JMX 协议监控模板。</p>
+          <p>按名称或 Skills 描述查找模板。启用后仍需通过执行授权。</p>
         </div>
-        <div class="panel-actions">
-          <el-button plain :loading="busyAction === 'template-index'" @click="rebuildTemplateIndex"
-            >重建模板索引</el-button
-          >
-          <el-button type="primary" plain @click="openTemplateImport">导入模板</el-button>
-        </div>
+        <el-button plain @click="openTemplateImport">导入模板</el-button>
       </header>
-
       <el-tabs v-model="activeTemplateTab" class="workspace-tabs">
-        <el-tab-pane label="SSH 命令模板" name="ssh-template" lazy>
+        <el-tab-pane v-for="catalog in executionCatalogs" :key="catalog.name" :label="catalog.title" :name="catalog.name" lazy>
           <CrudCatalog
-            v-if="visitedTemplateTabs.includes('ssh-template')"
-            key="ssh-command-template-catalog"
-            title="SSH 命令模板"
-            subtitle="填写命令和参数，仅在已授权的服务器上执行。"
+            :key="catalog.name + ':' + (templateVersions[catalog.name] || 0)"
+            v-bind="catalog"
             search-placeholder="搜索中文简称、英文名称或 Skills 描述"
-            :columns="commandTemplateColumns"
-            :form-fields="commandTemplateFields"
-            :defaults="commandTemplateDefaults"
             :list-filters="assetEnabledListFilters"
             :searchable-fields="['title', 'code', 'description']"
-            :toggle-action="toggleCommandTemplate"
-            :list-action="api.listCommandTemplates"
-            :initial-items="sshCommandTemplates"
-            :load-on-mount="false"
-            :save-action="api.saveCommandTemplate"
-            :remove-action="api.deleteCommandTemplate"
-            :rebuild-action="api.rebuildSelectedCommandTemplateIndexes"
-            rebuild-requires-selection
-            rebuild-label="重建模板索引"
-            @loaded="sshCommandTemplates = $event"
-            @notify="$emit('notify', $event)"
-            @error="$emit('error', $event)"
-          />
-        </el-tab-pane>
-        <el-tab-pane label="SQL 运维模板" name="sql-template" lazy>
-          <CrudCatalog
-            v-if="visitedTemplateTabs.includes('sql-template')"
-            key="sql-ops-template-catalog"
-            title="SQL 运维模板"
-            subtitle="填写 SQL 和参数，执行范围由数据源授权控制。"
-            search-placeholder="搜索中文简称、英文名称或 Skills 描述"
-            :columns="sqlTemplateColumns"
-            :form-fields="sqlTemplateFields"
-            :defaults="sqlTemplateDefaults"
-            :list-filters="assetEnabledListFilters"
-            :searchable-fields="['title', 'code', 'description']"
-            :toggle-action="toggleSqlTemplate"
-            :list-action="api.listSqlTemplates"
-            :initial-items="sqlOpsTemplates"
-            :load-on-mount="false"
-            :save-action="api.saveSqlTemplate"
-            :remove-action="api.deleteSqlTemplate"
-            :rebuild-action="api.rebuildSelectedSqlTemplateIndexes"
-            rebuild-requires-selection
-            @loaded="sqlOpsTemplates = $event"
-            rebuild-label="重建模板索引"
-            @notify="$emit('notify', $event)"
-            @error="$emit('error', $event)"
-          />
-        </el-tab-pane>
-        <el-tab-pane label="JMX 协议模板" name="jmx-template" lazy>
-          <CrudCatalog
-            v-if="visitedTemplateTabs.includes('jmx-template')"
-            key="jmx-template-catalog"
-            title="JMX 协议模板"
-            subtitle="配置 JMX 连接并测试只读属性查询。"
-            search-placeholder="搜索中文简称、英文名称或 Skills 描述"
-            :columns="jmxTemplateColumns"
-            :form-fields="jmxTemplateFields"
-            :defaults="jmxTemplateDefaults"
-            :list-filters="assetEnabledListFilters"
-            :searchable-fields="['title', 'code', 'description']"
-            :toggle-action="toggleJmxTemplate"
-            :list-action="api.listJmxTemplates"
-            :save-action="api.saveJmxTemplate"
-            :remove-action="api.deleteJmxTemplate"
-            :rebuild-action="api.rebuildSelectedJmxTemplateIndexes"
-            rebuild-requires-selection
-            rebuild-label="重建模板索引"
-            :test-action="testJmxTemplate"
-            :form-test-action="testJmxTemplate"
-            form-test-label="测试 JMX 连接"
             @notify="$emit('notify', $event)"
             @error="$emit('error', $event)"
             @result="$emit('result', $event)"
@@ -260,10 +164,12 @@
     >
       <header class="panel-heading">
         <div>
-          <h2>索引检索测试</h2>
-          <p>直接查询当前系统本地索引，查看 MCP 检索实际返回的结构化结果。</p>
+          <h2>辅助索引</h2>
+          <p>用于检索诊断和索引维护。模板浏览、编辑和授权无需重建索引。</p>
         </div>
-        <el-space>
+        <el-space wrap>
+          <el-button plain :loading="busyAction === 'asset-index'" @click="openAssetIndexRebuild">重建资产索引</el-button>
+          <el-button plain :loading="busyAction === 'template-index'" @click="rebuildTemplateIndex">重建模板索引</el-button>
           <el-button
             v-if="search.indexType === 'enterprise_metadata'"
             plain

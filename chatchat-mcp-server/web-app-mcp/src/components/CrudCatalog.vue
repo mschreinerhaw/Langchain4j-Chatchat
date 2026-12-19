@@ -62,7 +62,7 @@
       </div>
     </template>
 
-    <div class="bulk-row">
+    <div v-if="batchRemove || rebuildRequiresSelection" class="bulk-row">
       <el-text type="info"
         >共 {{ items.length }} 条，匹配 {{ filtered.length }} 条，已选择
         {{ selectedIds.size }} 条</el-text
@@ -92,7 +92,7 @@
       empty-text="暂无数据"
       @selection-change="handleSelectionChange"
     >
-      <el-table-column type="selection" width="48" :selectable="(row) => !row.readOnly" />
+      <el-table-column v-if="batchRemove || rebuildRequiresSelection" type="selection" width="48" :selectable="(row) => !row.readOnly" />
       <el-table-column
         v-for="column in columns"
         :key="column.key"

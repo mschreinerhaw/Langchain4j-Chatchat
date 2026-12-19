@@ -14,6 +14,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 class BoundTemplateCandidateRetrieverTest {
 
     @Test
+    void usesTheSameSkillsFieldsAcrossTypesWithoutRankingOnLegacyLabelsOrParameterNames() {
+        for (String type : List.of("ssh_host", "sql_datasource", "api_service", "database_query")) {
+            var legacy = new TemplateAssetCatalogService.TemplateAsset(
+                type + ":A", type, "A", "first", "unrelated", "needle", "needle", "needle", Map.of("needle", "string"));
+            var described = new TemplateAssetCatalogService.TemplateAsset(
+                type + ":B", type, "B", "second", "needle", "", "", "", Map.of());
+            var result = new BoundTemplateCandidateRetriever().recall(
+                List.of(legacy, described), Set.of("A", "B"), Map.of("query", "needle"), 1, "v1");
+            assertThat(result.templates()).containsExactly(described);
+            assertThat(result.candidateUniverseCount()).isEqualTo(2);
+        }
+    }
+
+    @Test
     void ranksAndPagesOnlyInsideLargeBoundUniverse() {
         List<TemplateAssetCatalogService.TemplateAsset> assets = new ArrayList<>();
         Set<String> allowed = new LinkedHashSet<>();

@@ -26,6 +26,10 @@
 
 OpenCode 的 search_assets 和 list_templates 通过 Java 的 TemplateWorkflowDirectory.live 读取当前用户、租户、Agent 和发布版本的授权交集。按数据源分页查看中文简称、英文编码和最多 256 个 Unicode 码点的描述。查询条件匹配完整描述，hasMoreDescription 标明预览省略。describe_template 按授权模板 ID 读取完整说明和契约。执行前重新校验授权、参数、审批和回执。Skills 描述没有变成可执行的 SKILL.md。
 
+执行模板页按页签加载 SSH、SQL 运维或 JMX 模板。类型定义提供表单、默认值、读写接口和可选测试动作，列表统一按简称、英文名称、Skills 描述搜索。资产与执行模板页面的索引维护集中在「辅助索引」，导入模板后刷新对应列表即可。
+
+已绑定子工具的候选检索只在 Java 复核的可用集合内按 templateId、title、description 匹配。历史分类与参数结构不参与排序，参数契约仍用于调用校验。更换排序版本后，请从第一页重新获取游标。旧版发现工具查询远端 OpenSearch 时，缺失索引不再触发当前请求批量写入模板。显式索引维护、同步和私有 Lucene 缓存仍保留。
+
 数据库管理页搜索改用持久化字段。OpenSearch 的索引诊断和辅助检索继续独立提供，无法向 OpenCode 的授权目录增加条目。未更改旧版独立发现工具的排序策略，也没有停用作为业务数据源的 OpenSearch。
 
 ## 验证范围

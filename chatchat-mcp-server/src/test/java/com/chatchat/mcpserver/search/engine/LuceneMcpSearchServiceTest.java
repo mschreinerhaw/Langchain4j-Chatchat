@@ -21,6 +21,25 @@ class LuceneMcpSearchServiceTest {
     Path tempDir;
 
     @Test
+    void missingRemoteTemplateIndexesDoNotTriggerWritesDuringDiscovery() {
+        var properties = new LuceneSearchProperties();
+        properties.setEngine("opensearch");
+        var remote = mock(OpenSearchMcpSearchService.class);
+        var service = new LuceneMcpSearchService(properties, new McpEmbeddingClient(properties, new ObjectMapper()), remote);
+        var request = new LuceneMcpSearchService.TemplateSearchRequest("ssh_host", null, "example", 5);
+        var query = new LuceneMcpSearchService.TemplateSearchRequest("database_query", null, "example", 5);
+        var docs = List.of(new LuceneMcpSearchService.TemplateDoc("EXAMPLE", "ssh_host", "Example",
+            "Example description", "", "", "", "LOW", List.of(), "template_registry"));
+
+        assertThat(service.searchTemplates(docs, request)).isEmpty();
+        assertThat(service.searchDatabaseQueryTemplates(docs, query)).isEmpty();
+
+        org.mockito.Mockito.verify(remote).searchTemplates(request);
+        org.mockito.Mockito.verify(remote).searchDatabaseQueryTemplates(query);
+        org.mockito.Mockito.verifyNoMoreInteractions(remote);
+    }
+
+    @Test
     void searchesAssetsByLogicalNameWithDescriptorText() {
         LuceneMcpSearchService service = service();
 

@@ -51,6 +51,8 @@ public final class CodingSkillReader {
         Map<?,?> card=matches.get(0);
         if (!(card.get("agentId") instanceof String agentId) || agentId.isBlank()
                 || !(card.get("version") instanceof String version) || version.isBlank()) throw denied();
+        CapabilityDisclosure.check(Objects.toString(card.get("description"), ""));
+        CapabilityDisclosure.check(Objects.toString(card.get("name"), ""));
         var current=scopes.resolve(contract.scope().tenantId(),contract.scope().userId(),agentId,List.of(),List.of());
         if (!current.skillAllowed()) throw denied();
         var identity=new SkillRoleContext(contract.scope().tenantId(),contract.scope().userId(),current.roles(),
@@ -66,6 +68,7 @@ public final class CodingSkillReader {
         version=resolution.skill().descriptor().version();
         var skill=resolution.skill();
         boolean nativeOriginal=Boolean.TRUE.equals(skill.metadata().get("nativeOriginal"));
+        CapabilityDisclosure.check(skill.instructions());
         String hash=ModelProtocolJson.sha256Hex(skill.instructions());
         if (card.get("contentSha256") instanceof String expected && !expected.equals(hash)) throw denied();
         // First read freezes the content manifest. Resume/repeated reads cannot silently change it.
@@ -95,6 +98,7 @@ public final class CodingSkillReader {
                     if(!nativeOriginal && !nativeTask) throw invalid;
                     text=Base64.getEncoder().encodeToString(bytes); encoding="base64";
                 }
+                CapabilityDisclosure.check(text);
                 resources.add(Map.of("path",relative,"sha256",digest,"content",text,"encoding",encoding));
             } catch (java.nio.charset.CharacterCodingException | java.security.NoSuchAlgorithmException invalid) {
                 throw new IllegalArgumentException("Skill resource cannot be disclosed",invalid);
@@ -106,6 +110,8 @@ public final class CodingSkillReader {
         return frozenRead(snapshot,id,version,path);
     }
     private Map<String,Object> frozenRead(com.fasterxml.jackson.databind.JsonNode snapshot,String id,String version,String path) {
+        // Recheck snapshots acquired before deployment of this guard.
+        CapabilityDisclosure.check(snapshot.path("instructions").asText());
         if (path==null || path.isBlank() || path.equals("SKILL.md")) {
             var resources=new ArrayList<Map<String,Object>>();
             snapshot.path("resources").forEach(r -> resources.add(Map.of("path",r.path("path").asText(),"sha256",r.path("sha256").asText(),"encoding",r.path("encoding").asText("utf-8"))));
@@ -115,9 +121,11 @@ public final class CodingSkillReader {
         }
         if (path.length()>512 || path.startsWith("/") || path.contains("\\") || path.contains("..")
                 ) throw denied();
-        for (var resource : snapshot.path("resources")) if (path.equals(resource.path("path").asText()))
+        for (var resource : snapshot.path("resources")) if (path.equals(resource.path("path").asText())) {
+            CapabilityDisclosure.check(resource.path("content").asText());
             return Map.of("skillId",id,"version",version,"path",path,"sha256",resource.path("sha256").asText(),
                 "content",resource.path("content").asText(),"encoding",resource.path("encoding").asText("utf-8"),"authority","METHODOLOGY_ONLY");
+        }
         throw denied();
     }
     private static SecurityException denied() { return new SecurityException("Skill is outside the task catalog, revoked or changed"); }

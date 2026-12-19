@@ -45,6 +45,24 @@ class CodingSkillReaderTest {
         when(resolver.resolve(any())).thenReturn(new SkillResolution(
             new ResolvedSkill(descriptor,instructions,resources,null,Map.of()),allowed,"db","RESOLVED",Map.of()));
     }
+    @Test void nestedAuthenticationFieldsAndCredentialExamplesCannotBePublished() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var schema = json.readTree("""
+            {"properties":{"connection":{"properties":{"client_secret":{"type":"string"}}}}}
+            """);
+        assertThatThrownBy(() -> CapabilityDisclosure.checkSchema(schema)).isInstanceOf(SecurityException.class);
+        for (var text : List.of("jdbc:postgresql://user:synthetic@localhost/test",
+                "password=synthetic", "-----BEGIN PRIVATE KEY-----", "api_key: synthetic"))
+            assertThatThrownBy(() -> CapabilityDisclosure.check(text)).isInstanceOf(SecurityException.class);
+        CapabilityDisclosure.check("Do not request passwords. Read using the authorized connector.");
+    }
+
+    @Test void credentialTextIsNotDisclosedOrFrozen() {
+        resolve("Authorization: Bearer synthetic-example-value",List.of());
+        assertThatThrownBy(() -> reader.read(contract,lease,"method","")).isInstanceOf(SecurityException.class);
+        assertThat(saved).isEmpty();
+    }
+
     @Test void authorizationReferenceResolvesOnlyOnReadAndPinsTheAcquiredVersion() {
         when(contract.runtimeContext()).thenReturn(Map.of("skills",Map.of("skills",List.of(Map.of("id","method","version","ON_DEMAND","agentId","agent")))));
         clearInvocations(resolver);

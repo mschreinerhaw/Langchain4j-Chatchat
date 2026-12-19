@@ -70,6 +70,36 @@ class AgentRuntimeTemplateDslImportServiceTest {
     );
 
     @Test
+    void duplicateNamesFailBeforeAnyBatchWrite() {
+        String dsl = """
+            [{"templateCode":"name","datasourceId":"db","sqlSteps":[{"sqlContent":"select 1"}]},
+             {"templateCode":"NAME","datasourceId":"db","sqlSteps":[{"sqlContent":"select 2"}]}]
+            """;
+        var request = new AgentRuntimeTemplateDslImportService.ImportRequest(dsl,"DATABASE_QUERY",null,null,true);
+        assertThat(service.validate(request).errors().toString()).contains("duplicate template code");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.importTemplate(request))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(databaseQueryConfigService, org.mockito.Mockito.never()).create(any());
+    }
+
+    @Test
+    void batchCannotOverwriteExistingWorkflows() {
+        var workflow = new DatabaseQueryConfig();
+        workflow.setId("stable");
+        workflow.setToolName("existing");
+        when(databaseQueryConfigService.listAll()).thenReturn(List.of(workflow));
+        String dsl = """
+            [{"templateCode":"existing","datasourceId":"db","sqlSteps":[{"sqlContent":"select 1"}]}]
+            """;
+        var request = new AgentRuntimeTemplateDslImportService.ImportRequest(dsl,"DATABASE_QUERY",null,null,true);
+        assertThat(service.validate(request).errors().toString()).contains("already exists");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.importTemplate(request))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(databaseQueryConfigService, org.mockito.Mockito.never()).update(any(),any());
+        verify(databaseQueryConfigService, org.mockito.Mockito.never()).create(any());
+    }
+
+    @Test
     void importsLinuxDslIntoCommandTemplateRegistry() {
         when(commandTemplateService.listAll()).thenReturn(List.of());
         when(commandTemplateService.save(any(CommandTemplateConfig.class))).thenAnswer(invocation -> {

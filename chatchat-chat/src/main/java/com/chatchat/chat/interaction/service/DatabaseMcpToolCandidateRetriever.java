@@ -104,6 +104,8 @@ public class DatabaseMcpToolCandidateRetriever implements McpToolCandidateRetrie
                     .contains(tool.getLocalToolName())).isPresent();
         Set<String> verifiedAllowedNames = allowedNames.stream().filter(stillAllowed)
             .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        // Directory callers request authorization only. Do not consult a ranking provider.
+        if (limit == 0) return new Selection(managed, verifiedAllowedNames, List.of());
         List<String> ranked = AuthorizedRetrieval.select(
             AuthorizedRetrieval.Scope.restricted(user.getTenantId(), user.getId(), roleIds,
                 verifiedAllowedNames),

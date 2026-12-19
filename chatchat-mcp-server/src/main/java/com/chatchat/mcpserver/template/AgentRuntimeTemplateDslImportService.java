@@ -105,7 +105,8 @@ public class AgentRuntimeTemplateDslImportService {
             sqlPublisher.refresh();
             templateIndexService.upsertSqlTemplates(List.of((SqlTemplateConfig) saved));
         } else {
-            DatabaseQueryConfig config = existingDatabaseQuery(plan.templateCode());
+            DatabaseQueryConfig config = request.createOnly() ? new DatabaseQueryConfig()
+                : existingDatabaseQuery(plan.templateCode());
             config.setToolName(plan.templateCode());
             config.setTitle(plan.templateName());
             config.setDatasourceId(firstText(text(root.get("datasourceId")), text(root.get("datasource_id")), request.datasourceId()));
@@ -177,6 +178,11 @@ public class AgentRuntimeTemplateDslImportService {
         if (registry == null) {
             errors.add("templateType is unsupported: " + plan.templateType());
         }
+        if (request.createOnly()) {
+            if (!"database_query_template".equals(registry)) errors.add("Expected a database query template");
+            else if (existingDatabaseQuery(templateCode).getId() != null)
+                errors.add("Template already exists. Edit the original workflow instead of importing over it.");
+        }
         validateSteps(plan, registry, errors);
         if ("database_query_template".equals(registry)
             && firstText(text(root.get("datasourceId")), text(root.get("datasource_id")), request.datasourceId()) == null) {
@@ -209,10 +215,13 @@ public class AgentRuntimeTemplateDslImportService {
         }
         List<String> errors = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+        Set<String> codes = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         List<Map<String, Object>> templates = new ArrayList<>();
         for (int index = 0; index < items.size(); index++) {
             ValidationResult item = validateInternal(items.get(index), requireImportReady);
             int position = index + 1;
+            if (request.createOnly() && item.valid() && !codes.add(item.plan().templateCode()))
+                errors.add("template[" + position + "]: duplicate template code");
             item.errors().forEach(error -> errors.add("template[" + position + "]: " + error));
             item.warnings().forEach(warning -> warnings.add("template[" + position + "]: " + warning));
             Map<String, Object> normalized = new LinkedHashMap<>(item.normalized());
@@ -459,7 +468,7 @@ public class AgentRuntimeTemplateDslImportService {
                     ModelProtocolJson.compact(value),
                     text(map.get("templateType")) == null ? request.templateType() : null,
                     request.targetRegistry(),
-                    request.datasourceId()
+                    request.datasourceId(), request.createOnly()
                 ));
             }
             return items;
@@ -629,8 +638,12 @@ public class AgentRuntimeTemplateDslImportService {
         String dsl,
         String templateType,
         String targetRegistry,
-        String datasourceId
+        String datasourceId,
+        boolean createOnly
     ) {
+        public ImportRequest(String dsl, String templateType, String targetRegistry, String datasourceId) {
+            this(dsl, templateType, targetRegistry, datasourceId, false);
+        }
     }
 
     public record ValidationResult(

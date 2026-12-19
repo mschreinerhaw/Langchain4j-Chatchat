@@ -8,6 +8,7 @@ import com.chatchat.chat.interaction.service.McpToolCandidateRetriever;
 import com.chatchat.common.kernel.KernelDataScope;
 import com.chatchat.common.mcp.capability.McpDynamicCapabilityRoute;
 import com.chatchat.common.mcp.catalog.McpToolCatalogQueryPort;
+import com.chatchat.api.runtime.coding.CapabilityDisclosure;
 import com.chatchat.common.retrieval.ResourceAuthorizationPort;
 import com.chatchat.common.runtime.coding.CodingTaskContract;
 import com.chatchat.common.tool.*;
@@ -81,7 +82,7 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
         // Relevance ranking is not an ACL. Discover all granted bindings, even outside the top-K.
         if(bound.stream().noneMatch(n->TemplateToolNames.remote(n)!=null ||
                 registry.hasTool(n) && TemplateWorkflowMetadata.fixedScope(registry.getToolMetadata(n)).isPresent())) return result;
-        var allowed = new HashSet<>(policy.retrieve(request,List.copyOf(bound),1).allowedNames());
+        var allowed = new HashSet<>(policy.retrieve(request,List.copyOf(bound),0).allowedNames());
         allowed.retainAll(bound);
         var disabled=new HashSet<String>();
         if(skill.toolConfigs()!=null) skill.toolConfigs().stream().filter(t->Boolean.FALSE.equals(t.enabled()))
@@ -101,7 +102,7 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
                 .filter(n->parents.contains(TemplateWorkflowMetadata.publisher(registry.getToolMetadata(n)).get("templateDiscoveryTool")))
                 .distinct().toList();
             if(!dependencies.isEmpty()) {
-                var authorized=policy.retrieve(request,dependencies,1).allowedNames();
+                var authorized=policy.retrieve(request,dependencies,0).allowedNames();
                 dependencies.stream().filter(authorized::contains).forEach(allowed::add);
             }
         }
@@ -177,6 +178,14 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
         String key=row.path("key").asText(), resource=row.path("templateKey").asText();
         int pos=key.lastIndexOf('@');
         if(pos<=0 || pos==key.length()-1 || !resource.matches("[^:]+:.+") || row.path("revision").asText().isBlank()) return;
+        try {
+            for (String field : List.of("templateKey","assetName","title","description"))
+                CapabilityDisclosure.check(row.path(field).asText());
+            CapabilityDisclosure.checkSchema(row.path("inputSchema"));
+            CapabilityDisclosure.checkSchema(row.path("parameterSchema"));
+        } catch (SecurityException unsafe) {
+            return;
+        }
         String target=key.substring(pos+1);
         String asset=business.evidence().hash(List.of(resource.split(":",2)[0],target));
         String id=business.evidence().hash(List.of(key,resource,row.path("revision").asText(),release,discovery,executor,plugin));

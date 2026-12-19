@@ -56,8 +56,12 @@ class DatabaseMcpToolCandidateRetrieverTest {
         var retriever = new DatabaseMcpToolCandidateRetriever(tools, permissions, users, userRoles,
             roles, index, mock(ToolWorkflowContractCatalog.class));
         ReflectionTestUtils.setField(retriever, "resourceAuthorization", grants);
-        var result = retriever.retrieve(InteractionRequest.builder().tenantId("tenant-1")
-            .userId("user-1").query("lookup").build(), List.of("online", "disabled"), 3);
+        var request = InteractionRequest.builder().tenantId("tenant-1").userId("user-1").query("lookup").build();
+        var directory = retriever.retrieve(request, List.of("online", "disabled"), 0);
+        verifyNoInteractions(index);
+        assertThat(directory.rankedNames()).isEmpty();
+        var result = retriever.retrieve(request, List.of("online", "disabled"), 3);
+        assertThat(directory.allowedNames()).isEqualTo(result.allowedNames());
         if (scenario.equals("valid")) {
             assertThat(result.allowedNames()).containsExactly("online");
             assertThat(result.rankedNames()).containsExactly("online");

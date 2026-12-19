@@ -43,6 +43,7 @@ public class AgentRuntimeTemplateDslAdminController {
     private AgentRuntimeTemplateDslImportService.ImportRequest asDatabaseQuery(
         AgentRuntimeTemplateDslImportService.ImportRequest request) {
         return new AgentRuntimeTemplateDslImportService.ImportRequest(
-            request.dsl(), "DATABASE_QUERY", request.targetRegistry(), request.datasourceId());
+            request.dsl(), "DATABASE_QUERY", request.targetRegistry(), request.datasourceId(),
+            request.dsl() != null && request.dsl().stripLeading().startsWith("["));
     }
 }

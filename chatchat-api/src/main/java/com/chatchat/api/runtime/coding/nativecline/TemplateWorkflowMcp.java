@@ -78,7 +78,6 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             validate(tool,args);
             if(resume!=null) {
                 if(!tool.equals("execute_template") || !resume.matches("[0-9a-f]{64}")) throw new SecurityException();
-                if(approvals.waitingFor(task,resume)) return waiting(resume);
             }
             var entries=directory.live(task);
             if(tool.equals("search_assets") || tool.equals("list_templates")) return page(entries,tool,args);
@@ -88,6 +87,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             var schema=e.row().has("inputSchema")?e.row().get("inputSchema"):e.row().path("parameterSchema");
             if(tool.equals("describe_template")) {
                 var metadata=TemplateWorkflowMetadata.publisher(directory.registry().getToolMetadata(e.executor()));
+                com.chatchat.api.runtime.coding.CapabilityDisclosure.checkSchema(json.valueToTree(metadata.get("outputSchema")));
                 return Map.of("templateId",e.id(),"title",e.row().path("title"),"code",e.template(),"description",e.row().path("description"),
                     "parameters",schema,"outputSchema",metadata.getOrDefault("outputSchema",Map.of()),
                     "assetId",e.assetId(),"assetName",e.label(),"revision",e.row().path("revision"));
@@ -168,6 +168,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         }
         String id=evidence.hash(List.of(c.taskId(),e.id(),new TreeMap<>(compiled.parameters())));
         if(resume!=null && !id.equals(resume)) throw new SecurityException();
+        if(resume!=null && approvals.waitingFor(c,resume)) return waiting(resume);
         String key=STATE+id;
         var lease=tasks.ownership(c.scope(),c.taskId());
         var pending=json.valueToTree(Map.of("executionId",id,"templateId",e.id(),"status","IN_PROGRESS_OR_UNKNOWN"));

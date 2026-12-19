@@ -14,21 +14,48 @@ const tool={name:'test',description:'Offline work/ or output/ HTML; page-relativ
    properties:{action:{type:'string',enum:['click','fill','press','text','exact','chart','bars','route','reload','value']},selector:{type:'string'},value:{type:'string'}}}}
  }}};
 
+// An MCP section can be larger than a model token count. Keep the independent
+// request envelope and file byte limits, and count Unicode code points as JSON Schema does.
+const sectionLimit=16*1024;
 const chunkTool={name:'chunk',description:'Build long web files in sections. Omit content to resume (hash and tail). Create without hash; append with previous sha256. Stale writes rejected.',
  inputSchema:{type:'object',additionalProperties:false,required:['path'],properties:{
-  path:{type:'string'},content:{type:'string',maxLength:1800},sha256:{type:'string'}}}};
+  path:{type:'string'},content:{type:'string',maxLength:sectionLimit},sha256:{type:'string'}}}};
+
+// Pin each directory before descending. Recursive mkdir on an unchecked path
+// could follow a workspace symlink before the final file identity check.
+async function openSection(path,flags,create){
+ const parts=path.split('/');
+ const name=parts.pop();
+ const directory=constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW;
+ let parent=await open('/workspace',directory);
+ try{
+  for(const part of parts){
+   const child='/proc/self/fd/'+parent.fd+'/'+part;
+   if(create){
+    try{await mkdir(child,{mode:0o700});}
+    catch(error){if(error.code!=='EEXIST')throw error;}
+   }
+   const next=await open(child,directory);
+   await parent.close();
+   parent=next;
+  }
+  return await open('/proc/self/fd/'+parent.fd+'/'+name,flags|constants.O_NOFOLLOW|constants.O_NONBLOCK,0o600);
+ }finally{await parent.close();}
+}
 
 async function chunk({path,content,sha256}){
- if(typeof path!=='string'||path.length>400||!/^(work|output)\/[\p{L}\p{N}_-][\p{L}\p{N}_. -]*\.(html|js|mjs|css)$/u.test(path)
-    ||content!==undefined&&(typeof content!=='string'||!content.length||content.length>1800))throw Error('Invalid web section');
- const file=resolve('/workspace',path),dir=resolve(file,'..');
- if(await realpath(dir)!==dir)throw Error('Invalid directory');
+ if(typeof path!=='string'||path.length>400||!/^(work|output)\//.test(path)
+    ||!/\.(html|js|mjs|css)$/.test(path)
+    ||!path.split('/').every(part=>/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(part)))throw Error('Invalid web section path');
+ if(content!==undefined&&(typeof content!=='string'||!content.length||!content.isWellFormed()||[...content].length>sectionLimit))
+  throw Error('Invalid web section content');
+ const file=resolve('/workspace',path);
  const create=content!==undefined&&sha256===undefined;
  const flags=content===undefined?constants.O_RDONLY:constants.O_RDWR|constants.O_APPEND|(create?constants.O_CREAT|constants.O_EXCL:0);
- const fd=await open(file,flags|constants.O_NOFOLLOW|constants.O_NONBLOCK,0o600);
+ const fd=await openSection(path,flags,create);
  try{
   const info=await fd.stat();
-  if(!info.isFile()||info.nlink!==1||info.size+Buffer.byteLength(content??'')>2097152||
+  if(!info.isFile()||info.nlink!==1||info.size>2097152||
      await realpath('/proc/self/fd/'+fd.fd)!==file)throw Error('Invalid web file');
   const before=await fd.readFile();
   const hash=createHash('sha256').update(before);
@@ -41,6 +68,7 @@ async function chunk({path,content,sha256}){
      return {status:'PASSED',path,bytes:before.length,sha256:hash.digest('hex'),alreadyApplied:true};
     throw Error('Stale section; inspect current hash before continuing');
    }
+   if(before.length+Buffer.byteLength(content)>2097152)throw Error('Web file exceeds 2 MiB');
    await fd.writeFile(content);
    await fd.sync();
    hash.update(content);

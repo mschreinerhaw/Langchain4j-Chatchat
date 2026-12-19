@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {mkdir,readFile} from 'node:fs/promises';
+import {mkdir,readFile,symlink,stat} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
@@ -18,6 +18,10 @@ function client(){
   const exit=once(child,'exit');
   child.kill('SIGKILL');
   assert.equal((await exit)[1],'SIGKILL');
+ },async sectionLimit(){
+  child.stdin.write(JSON.stringify({id:++id,method:'tools/list'})+'\n');
+  const {result}=JSON.parse((await reader.next()).value);
+  return result.tools.find(tool=>tool.name==='chunk').inputSchema.properties.content.maxLength;
  },async send(path,content,sha256,discard=false){
   child.stdin.write(JSON.stringify({id:++id,method:'tools/call',params:{name:'chunk',arguments:{path,content,sha256}}})+'\n');
   if(discard)return;
@@ -40,7 +44,29 @@ try{
  await mcp.send(js,'document.querySelector("button").onclick=()=>{total.textContent="36";document.querySelector("canvas").getContext("2d").fillRect(5,5,100,60)};',resumed.sha256);
  await assert.rejects(mcp.send(js,'duplicate',first.sha256),/Stale/);
  await assert.rejects(mcp.send('input/x.js','bad'));
- await assert.rejects(mcp.send(js,'x'.repeat(1801)));
+ const limit=await mcp.sectionLimit();
+ const nested='output/pages/v2/index.html';
+ const header='<!DOCTYPE html><style>'+'/*abc*/'.repeat(1400)+'</style>';
+ const created=await mcp.send(nested,header);
+ const body='<p>example</p>';
+ const appended=await mcp.send(nested,body,created.sha256);
+ assert.equal((await mcp.send(nested,body,created.sha256)).alreadyApplied,true);
+ assert.equal(appended.sha256,createHash('sha256').update(header+body).digest('hex'));
+ assert.equal(await readFile('/workspace/'+nested,'utf8'),header+body);
+ await assert.rejects(mcp.send(nested,'bad',created.sha256),/Stale/);
+ await assert.rejects(mcp.send('output/unknown/absent.css'));
+ await assert.rejects(stat('/workspace/output/unknown'),{code:'ENOENT'});
+ const unicode='a'.repeat(limit-1)+'\u{1F600}';
+ assert.equal((await mcp.send('work/assets/style.css',unicode)).bytes,Buffer.byteLength(unicode));
+ await assert.rejects(mcp.send('output/too-long.js','x'.repeat(limit+1)),/content/);
+ for(const bad of ['output/../escape.js','output/.hidden/file.js','work//file.js','output/pages/a.py','/workspace/work/x.js'])
+  await assert.rejects(mcp.send(bad,'bad'));
+ await symlink('/workspace/work','/workspace/output/linked');
+ await assert.rejects(mcp.send('output/linked/escape/file.js','bad'));
+ await assert.rejects(stat('/workspace/work/escape'),{code:'ENOENT'});
+ await symlink('/workspace/'+nested,'/workspace/work/linked.html');
+ await assert.rejects(mcp.send('work/linked.html','bad',appended.sha256));
+ console.log('Nested sections, Unicode limits, hash receipts and path isolation verified');
  const large='work/pricing.js';
  let state=await mcp.send(large,'const rates=[];\n'), expected='const rates=[];\n';
  for(let page=0;page<100;page++){

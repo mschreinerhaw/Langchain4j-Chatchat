@@ -1,3 +1,4 @@
+import TemplateGrants from '../../components/TemplateGrants.vue';
 import MetadataImport from '../../components/MetadataImport.vue';
 import { getUser } from '../../services/session';
 import { skillFields } from '../../utils/skill-contract';
@@ -20,7 +21,7 @@ const livedataDynamicSessionBody = JSON.stringify({
 
 export default {
   name: 'AssetCenterView',
-  components: { CrudCatalog, ModalPanel, MetadataImport },
+  components: { CrudCatalog, ModalPanel, MetadataImport, TemplateGrants },
   emits: ['notify', 'error', 'result'],
   data() {
     return {
@@ -99,6 +100,10 @@ export default {
         { value: 'api_service', label: 'API 服务资产索引' }
       ],
       sqlExtraActions: [
+        ...(getUser().toLowerCase() === 'admin' ? [{
+          key: 'template-grants', label: '模板授权', type: 'primary', disabled: row => !row?.id,
+          open: row => this.$refs.templateGrants.open(row.id)
+        }] : []),
         {
           key: 'refresh-metadata',
           label: '刷新元数据',

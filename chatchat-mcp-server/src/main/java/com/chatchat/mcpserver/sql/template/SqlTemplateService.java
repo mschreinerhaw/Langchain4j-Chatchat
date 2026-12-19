@@ -413,9 +413,12 @@ public class SqlTemplateService {
         List<String> allowedTemplates = readTemplateAllowlist(datasource.getAllowedTemplatesJson());
         if (!allowedTemplates.isEmpty()
             && !allowedTemplates.contains(template.getCode().trim().toUpperCase(Locale.ROOT))) {
-            throw new IllegalArgumentException("SQL template " + template.getCode()
-                + " is not allowed by datasource asset " + datasource.getName());
+            throw new IllegalArgumentException(authorizationMessage(datasource));
         }
+    }
+
+    public static String authorizationMessage(SqlDatasourceConfig asset) {
+        return "当前模板未获得「"+asset.getName()+"」的执行授权，请前往数据库资产 → 模板授权进行配置。";
     }
 
     /** Saving an inert draft needs a valid binding; execution still requires the full allowlist. */
@@ -426,14 +429,11 @@ public class SqlTemplateService {
         String templateType = SqlDatasourceConfigService.normalizeDatabaseTypeToken(template.getDatabaseType());
         String datasourceType = SqlDatasourceConfigService.normalizeDatabaseTypeToken(datasource.getDatabaseType());
         if (!"generic".equals(templateType) && !templateType.equals(datasourceType)) {
-            throw new IllegalArgumentException("SQL template " + template.getCode()
-                + " requires databaseType=" + templateType + ", but datasource "
-                + datasource.getName() + " is databaseType=" + datasourceType);
+            throw new IllegalArgumentException("模板要求 "+templateType+"，当前数据库资产「"+datasource.getName()+"」类型为 "+datasourceType+"。");
         }
         String boundDatasourceId = blankToNull(template.getDatasourceId());
         if (boundDatasourceId != null && !boundDatasourceId.equals(datasource.getId())) {
-            throw new IllegalArgumentException("SQL template " + template.getCode()
-                + " is bound to another datasource asset");
+            throw new IllegalArgumentException("当前模板已绑定其他数据库资产，请核对模板的数据源配置。");
         }
     }
 
@@ -564,7 +564,7 @@ public class SqlTemplateService {
         return "sql_diagnostic";
     }
 
-    private boolean isDefaultCode(String code) {
+    public boolean isDefaultCode(String code) {
         String normalized = code == null ? "" : code.trim().toUpperCase(Locale.ROOT);
         return defaults().stream().anyMatch(template -> template.code().equals(normalized));
     }

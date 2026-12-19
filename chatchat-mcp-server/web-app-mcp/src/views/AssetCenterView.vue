@@ -1,5 +1,6 @@
 <template>
   <div class="view-stack">
+    <TemplateGrants v-if="canImport" ref="templateGrants" @changed="$refs.sqlCatalog.load()" />
     <el-card class="workspace-panel el-workspace-card" shadow="never">
       <template #header>
         <div class="panel-heading">
@@ -79,6 +80,7 @@
     />
 
     <CrudCatalog
+      ref="sqlCatalog"
       v-if="visitedTabs.includes('sql')"
       v-show="activeTab === 'sql'"
       title="数据库资产"

@@ -232,9 +232,10 @@ public class SqlTemplateAuthoringService {
     }
     private SqlDatasourceConfig authorizedDatasource(SqlTemplateConfig row,boolean execution) {
         var value=datasources.getEnabled(row.getDatasourceId());
-        if(!authorization.callerAllowsOperation("sql_query_execute","sql_datasource",value.getId(),"read"))throw new SecurityException("Datasource execution is not authorized");
+        if(!authorization.callerAllowsOperation("sql_query_execute","sql_datasource",value.getId(),"read"))throw new SecurityException("当前发布者没有该数据库资产的只读执行权限，请联系管理员核对资源授权。");
         templates.validateAuthoringBinding(row,value);
-        if(execution&&!templates.isCompatible(row,value))throw new SecurityException("Datasource binding or template allowlist is not effective");return value;
+        if(execution&&!templates.isCompatible(row,value))throw new SecurityException(SqlTemplateService.authorizationMessage(value));
+        return value;
     }
     private void apply(SqlTemplateConfig row,Write input) {
         String sql=required(input.sqlTemplate(),200_000);var schema=input.parameterSchema();

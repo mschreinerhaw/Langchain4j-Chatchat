@@ -1,0 +1,12 @@
+.grant-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+}
+.grant-tools .el-input { flex: 1 1 220px; }
+.grant-tools .el-select { width: 160px; }
+.grant-code { color: var(--el-text-color-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.el-pagination { margin-top: 12px; justify-content: flex-end; }

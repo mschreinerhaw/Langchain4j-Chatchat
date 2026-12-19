@@ -651,6 +651,7 @@ export default {
       return typeof action.disabled === 'function' ? action.disabled(row) : !!action.disabled;
     },
     async runExtraAction(action, row) {
+      if (action?.open) return action.open(row);
       if (!action || typeof action.run !== 'function') return;
       if (this.busy || this.rowOperation) return;
       this.rowOperation = { type: 'extra', rowId: row.id, actionKey: action.key || '' };

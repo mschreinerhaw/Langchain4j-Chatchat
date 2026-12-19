@@ -13,5 +13,8 @@ public interface SqlDatasourceConfigRepository extends JpaRepository<SqlDatasour
 
     Optional<SqlDatasourceConfig> findByToolNameIgnoreCase(String toolName);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    Optional<SqlDatasourceConfig> findOneById(String id);
+
     long countByCategoryId(String categoryId);
 }

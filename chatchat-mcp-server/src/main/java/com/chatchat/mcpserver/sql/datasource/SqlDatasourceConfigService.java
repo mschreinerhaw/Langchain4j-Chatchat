@@ -55,6 +55,8 @@ public class SqlDatasourceConfigService {
 
     @Transactional
     public SqlDatasourceConfig create(SqlDatasourceConfig config) {
+        if(config.getId()!=null && !config.getId().isBlank() && repository.existsById(config.getId()))
+            throw new IllegalArgumentException("数据库资产已存在");
         normalize(config, null);
         SqlDatasourceConfig saved = repository.save(config);
         metadataAssetRegistryService.syncDefaultForDatasource(saved);
@@ -64,7 +66,12 @@ public class SqlDatasourceConfigService {
 
     @Transactional
     public SqlDatasourceConfig update(String id, SqlDatasourceConfig request) {
-        SqlDatasourceConfig config = getById(id);
+        SqlDatasourceConfig config = repository.findOneById(id)
+            .orElseThrow(() -> new IllegalArgumentException("数据库资产不存在"));
+        if(request.getAllowedTemplatesJson()!=null && !java.util.Objects.equals(
+                normalizeJsonArray(request.getAllowedTemplatesJson(), "allowedTemplates"),
+                normalizeJsonArray(config.getAllowedTemplatesJson(), "allowedTemplates")))
+            throw new IllegalArgumentException("模板授权已变化或请求包含授权变更，请刷新后通过数据库资产 → 模板授权进行配置。");
         config.setName(firstText(request.getName(), config.getName()));
         config.setToolName(firstText(request.getToolName(), config.getToolName()));
         config.setTitle(firstText(request.getTitle(), config.getTitle()));
@@ -91,7 +98,6 @@ public class SqlDatasourceConfigService {
         config.setSensitiveTablesJson(normalizeJsonArray(request.getSensitiveTablesJson(), "sensitiveTables"));
         config.setSensitiveFieldsJson(normalizeJsonArray(request.getSensitiveFieldsJson(), "sensitiveFields"));
         config.setAllowedTablesJson(normalizeJsonArray(request.getAllowedTablesJson(), "allowedTables"));
-        config.setAllowedTemplatesJson(normalizeJsonArray(request.getAllowedTemplatesJson(), "allowedTemplates"));
         config.setGovernanceJson(normalizeJsonObject(request.getGovernanceJson(), "governance"));
         normalize(config, id);
         SqlDatasourceConfig saved = repository.save(config);

@@ -232,7 +232,8 @@ class SqlTemplateAuthoringServiceTest {
     @Test void draftCanBeSavedForAllowlistApprovalButCannotExecuteBeforeApproval() throws Exception {
         datasource.setAllowedTemplatesJson("[\"EXISTING_ONLY\"]");var row=create("select {{value}}");
         assertThat(row.isEnabled()).isFalse();
-        assertThatThrownBy(()->service.test("tenant","owner",row.getId(),action(row,Map.of("value",1)))).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(()->service.test("tenant","owner",row.getId(),action(row,Map.of("value",1))))
+            .isInstanceOf(SecurityException.class).hasMessageContaining("「controlled-h2」").hasMessageContaining("数据库资产 → 模板授权");
         verifyNoInteractions(audit);
     }
     @Test void databaseLockContentionIsASafeVersionConflict() throws Exception {

@@ -7,7 +7,7 @@
       ><el-button type="primary" @click="createApiTemplate">新建 API 模板</el-button></header
     >
     <ol
-      ><li><strong>1 · 维护模板</strong><span>选择网关资产，配置业务名称、分类与参数。</span></li
+      ><li><strong>1 · 维护模板</strong><span>选择网关资产，填写名称、Skills 描述与请求参数。</span></li
       ><li><strong>2 · 测试并启用</strong><span>在下方列表测试接口，确认结果后启用模板。</span></li
       ><li
         ><strong>3 · 发布模板查询工具</strong
@@ -43,7 +43,7 @@
         :test-action="testService"
         :rebuild-action="api.rebuildIndex"
         rebuild-label="重建索引"
-        form-subtitle="维护 API 子模板的名称、分类与调用参数。测试并启用后，可在 MCP 工具发布中将其加入指定角色的可查询子模板集合。"
+        form-subtitle="选择网关并填写调用参数，保存后在列表中测试。"
         @notify="$emit('notify', $event)"
         @error="$emit('error', $event)"
         @result="$emit('result', $event)"

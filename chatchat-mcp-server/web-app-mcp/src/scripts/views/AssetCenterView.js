@@ -1,3 +1,4 @@
+import { skillFields } from '../../utils/skill-contract';
 import CrudCatalog from '../../components/CrudCatalog.vue';
 import ModalPanel from '../../components/ModalPanel.vue';
 import { assetsApi as api, newsApi } from '../../services/api';
@@ -274,12 +275,9 @@ export default {
       ];
     },
     sshFields() {
-      return [
+      return skillFields('ssh', [
         { key: 'name', label: '资产名称', required: true, placeholder: '如 生产订单服务器', help: '资产名称使用业务可读名称，可用中文；工具名称才使用系统规范编码。' },
         { key: 'toolName', label: '工具名称', placeholder: '如 ssh_hive01', help: '服务器资产工具名按 ssh_ 前缀命名，例如 ssh_hive01、ssh_order_prod；只使用小写字母、数字和下划线，保存后会用于工具发布。' },
-        { key: 'title', label: '显示名称', placeholder: '如 生产订单服务器 SSH', help: '展示给用户和模型看的名称，可用中文；未填写时通常按资产名称展示。' },
-        { key: 'categoryId', label: '业务分类', type: 'select', required: true, options: () => this.businessCategoryOptions, placeholder: '选择统一业务分类', help: '服务器、数据库、API 资产和模板共用同一分类主数据。' },
-        { key: 'enabled', label: '状态', type: 'select', options: boolOptions() },
         { key: 'description', label: '工具描述', type: 'textarea', span: 'col-12', placeholder: '说明这台主机可用于哪些运维场景', help: '描述越清晰，模型越容易在合适场景选择该资产。' },
         { key: 'hostname', label: 'Host', required: true, placeholder: '如 10.10.1.23 或 server.example.com', help: '填写 MCP server 所在网络可访问的 IP 或域名，不要带 ssh://。' },
         { key: 'port', label: '端口', type: 'number', min: 1, step: 1, placeholder: '22', help: 'SSH 端口，必须是 1-65535 的数字。' },
@@ -289,34 +287,12 @@ export default {
         { key: 'privateKey', label: '私钥', type: 'textarea', required: form => String(form.authType || '').toUpperCase() === 'PRIVATE_KEY', rows: 5, span: 'col-12', placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----', help: '私钥认证时填写完整 PEM/OpenSSH 私钥内容。' },
         { key: 'passphrase', label: '私钥口令', placeholder: '私钥有口令时填写' },
         { key: 'hostKeyFingerprint', label: 'Host Key 指纹', placeholder: '如 SHA256:xxxx', help: '可选；填写后会校验主机指纹，提升连接安全性。' },
-        { key: 'environment', label: '环境', type: 'select', options: envOptions() },
-        { key: 'runtimeAction', label: '运行策略', type: 'select', options: runtimeActionOptions() },
-        { key: 'connectTimeoutMs', label: '连接超时秒', type: 'number', min: 1, step: 1, unitScale: 1000, help: '页面按秒填写，保存和测试时自动换算为毫秒。' },
-        { key: 'commandTimeoutMs', label: '命令超时秒', type: 'number', min: 1, step: 1, unitScale: 1000, help: '页面按秒填写，保存和测试时自动换算为毫秒。' },
-        { key: 'tags', label: '标签', span: 'col-12', placeholder: '输入逗号分隔标签，如 prod,core-api', help: '用于页面搜索、资产分组和人工识别，不参与角色授权。' },
-        {
-          key: 'allowedCommandsJson',
-          label: '允许命令模板',
-          type: 'templatePicker',
-          itemKey: 'code',
-          items: () => this.sshCommandTemplates,
-          filterKey: 'category',
-          filterLabel: '用途分类',
-          filterOptions: commandCategoryOptions,
-          span: 'col-12',
-          help: '从已维护的 SSH 命令模板中筛选并勾选，保存时自动生成 JSON。'
-        },
-        { key: 'routingLabelsJson', label: '路由标签', type: 'jsonStringList', placeholder: '输入标签，如 linux、prod', span: 'col-md-6', help: '用于资产检索和路由匹配。' },
-        { key: 'capabilitiesJson', label: '能力标签', type: 'jsonStringList', required: true, requiredAnyOf: ['linux_command_execute', 'ssh', 'linux'], requiredAnyOfMessage: '服务器能力标签必须包含 ssh 或 linux_command_execute', placeholder: '输入能力，如 ssh、diagnostic', span: 'col-md-6', help: '描述该资产可提供的能力。' }
-      ].map(field => ({ ...field, ...assetFieldLayout('ssh', field.key) }));
+      ]);
     },
     sqlFields() {
-      return [
+      return skillFields('sql', [
         { key: 'name', label: '资产名称', required: true, placeholder: '如 生产交易库', help: '资产名称使用业务可读名称，可用中文；工具名称才使用系统规范编码。' },
         { key: 'toolName', label: '工具名称', placeholder: '如 db_query_mysql_metadata_prod', help: '数据库资产工具名按 db_query_ 前缀命名，建议格式 db_query_<数据库类型>_<用途>_<环境>，例如 db_query_mysql_metadata_prod；只使用小写字母、数字和下划线。' },
-        { key: 'title', label: '显示名称', placeholder: '如 生产交易数据库', help: '展示给用户和模型看的名称，可用中文；未填写时通常按资产名称展示。' },
-        { key: 'categoryId', label: '业务分类', type: 'select', required: true, options: () => this.businessCategoryOptions, placeholder: '选择统一业务分类', help: '用于资产发现、模板分类检索和执行目标约束。' },
-        { key: 'enabled', label: '状态', type: 'select', options: boolOptions() },
         { key: 'description', label: '工具描述', type: 'textarea', span: 'col-12', placeholder: '说明该数据源包含哪些业务数据，以及允许查询的范围', help: '建议写清楚库用途、数据敏感性和适用查询场景。' },
         { key: 'jdbcUrl', label: '连接地址', required: true, span: 'col-12', placeholder: 'JDBC URL、bolt://host:7687 或 https://host:9200', help: '关系库填写 JDBC URL；Neo4j 填写 Bolt/neo4j 地址；OpenSearch、Elasticsearch 填写 HTTP(S) 基础地址。账号和密码在下方维护。' },
         {
@@ -334,64 +310,16 @@ export default {
         } },
         { key: 'username', label: '只读账号', placeholder: '如 readonly_user', help: '建议配置只读账号，避免使用 DDL/DML 权限账号。' },
         { key: 'password', label: '密码', type: 'password', placeholder: '数据库账号密码' },
-        { key: 'environment', label: '环境', type: 'select', options: envOptions() },
-        { key: 'runtimeAction', label: '运行策略', type: 'select', options: runtimeActionOptions() },
-        { key: 'defaultTimeoutSeconds', label: '默认超时秒', type: 'number', min: 1, step: 1, placeholder: '30', help: '查询执行超时时间，建议 10-60 秒。' },
-        { key: 'defaultMaxRows', label: '默认最大行数', type: 'number', min: 1, step: 100, placeholder: '1000', help: '限制查询返回行数，避免大结果集拖慢服务。' },
-        { key: 'metadataScopeType', label: '元数据索引范围', type: 'select', options: form => metadataScopeOptions(form),
-          initialize: form => { const options = metadataScopeOptions(form); if (options.length === 1) form.metadataScopeType = options[0].value; },
-          placeholder: '选择元数据索引范围', help: '决定系统采集哪些命名空间；连接与认证复用当前资产。' },
-        {
-          key: 'metadataScopeValue',
-          label: '索引范围',
-          type: 'metadataScopePicker',
-          span: 'col-12',
-          placeholder: form => metadataScopeHint(form),
-          extractOptions: extractSqlMetadataScopeOptions,
-          help: form => metadataScopeHint(form) + '。多个范围用逗号分隔；检索引擎只采集 Mapping 和字段能力，图库属性标记为观察结构。'
-        },
-        { key: 'metadataAutoRefreshEnabled', label: '元数据自动刷新', type: 'select', options: boolOptions('定时自动刷新', '手动刷新') },
-        { key: 'metadataRefreshIntervalMinutes', label: '刷新间隔分钟', type: 'number', min: 5, step: 5, placeholder: '60', help: '启用自动刷新时生效，最小 5 分钟。' },
-        {
-          key: 'allowedTemplatesJson',
-          label: '允许 SQL 运维模板',
-          type: 'templatePicker',
-          itemKey: 'code',
-          items: () => this.sqlOpsTemplates,
-          filterKey: 'databaseType',
-          filterLabel: '数据库类型',
-          filterOptions: databaseTypeOptions(),
-          filterDefaultFromForm: 'databaseType',
-          pickerSubtitle: '按数据库类型过滤并勾选允许该资产使用的 SQL 运维模板。',
-          span: 'col-12',
-          help: '从已维护的 SQL 运维模板中按数据库类型筛选并勾选，保存时自动生成 JSON。'
-        },
-        { key: 'allowedTablesJson', label: form => isNativeQueryAsset(form) ? '元数据允许对象' : '允许表', type: 'jsonStringList', placeholder: '输入对象名或完整路径', span: 'col-md-6', help: '表、节点标签、关系类型或索引的元数据白名单；为空表示不额外限制。' },
-        { key: 'sensitiveTablesJson', label: form => isNativeQueryAsset(form) ? '敏感对象' : '敏感表', type: 'jsonStringList', placeholder: '输入敏感对象名或完整路径', span: 'col-md-6', help: '敏感对象不进入统一元数据检索与模板上下文。' },
-        { key: 'sensitiveFieldsJson', label: '敏感字段', type: 'jsonStringList', placeholder: '输入字段名，如 phone、id_card', span: 'col-md-6', help: '用于标记敏感字段，可按 表.字段 或字段名填写。' },
-        { key: 'routingLabelsJson', label: '路由标签', type: 'jsonStringList', placeholder: '输入标签，如 mysql、prod', span: 'col-md-6', help: '用于资产检索和路由匹配。' },
-        { key: 'capabilitiesJson', label: '能力标签', type: 'jsonStringList', required: true, requiredAnyOf: ['sql_query_execute', 'sql_exec', 'sql', 'jdbc', 'database_query', 'cypher_query', 'search_query'], requiredAnyOfMessage: '数据库能力标签必须包含 SQL、Cypher 或检索查询能力', placeholder: '输入能力，如 sql、cypher_query、search_query', span: 'col-md-6', help: '描述该资产可提供的能力。' }
-      ].map(field => ({ ...field, ...assetFieldLayout('sql', field.key),
-        ...(['allowedTemplatesJson'].includes(field.key)
-          ? { visible: form => !isNativeQueryAsset(form) } : {})
-      }));
+      ]);
     },
     httpFields() {
-      return [
+      return skillFields('http', [
         { key: 'name', label: '资产名称', required: true, placeholder: '如 订单中心网关接口', help: '资产名称使用业务可读名称，可用中文；工具名称才使用系统规范编码。' },
         { key: 'toolName', label: '工具名称', placeholder: '如 http_query_monitor_status', help: 'API 网关资产工具名按 http_ 前缀命名，查询类接口建议使用 http_query_<业务能力>，例如 http_query_monitor_status；只使用小写字母、数字和下划线。' },
-        { key: 'title', label: '显示名称', placeholder: '如 订单中心 API 网关', help: '展示给用户和模型看的名称，可用中文；未填写时通常按资产名称展示。' },
-        { key: 'categoryId', label: '业务分类', type: 'select', required: true, options: () => this.businessCategoryOptions, placeholder: '选择统一业务分类', help: 'API 网关资产与 API 服务模板共用同一分类。' },
         { key: 'technicalType', label: '技术分类', type: 'select', required: true, options: httpTechnicalTypeOptions(), placeholder: '选择微服务或普通 HTTP', help: '用于区分微服务接口与普通 HTTP 请求，并会写入检索索引和模型可见的资产元数据。' },
-        { key: 'enabled', label: '状态', type: 'select', options: boolOptions() },
         { key: 'description', label: '工具描述', type: 'textarea', span: 'col-12', placeholder: '说明该 API 可查询或执行的业务能力', help: '建议写清楚接口用途、输入参数含义和返回结果范围。' },
         { key: 'method', label: '方法', type: 'select', required: true, options: methodOptions(), placeholder: '选择 HTTP 方法' },
         { key: 'urlTemplate', label: 'URL 模板', required: true, span: 'col-12', placeholder: '如 https://api.example.com/orders/{orderId}', help: '填写完整 HTTP/HTTPS 地址；路径变量使用 {参数名}，参数名需和入参 Schema 保持一致。' },
-        { key: 'environment', label: '环境', type: 'select', options: envOptions() },
-        { key: 'category', label: '分类', type: 'select', options: httpCategoryOptions(), placeholder: '选择接口分类', help: '按接口用途选择分类；请求方法、URL 和认证信息在当前资产中统一维护。' },
-        { key: 'runtimeAction', label: '运行策略', type: 'select', options: httpRuntimeActionOptions(), placeholder: '选择执行策略', help: '只读适合查询接口；执行前确认适合可能产生业务影响的接口。' },
-        { key: 'timeoutMs', label: '超时毫秒', type: 'number', min: 1, step: 1000, placeholder: '10000', help: '请求超时时间，单位毫秒；10000 表示 10 秒。' },
-        { key: 'tags', label: '标签', placeholder: '输入逗号分隔标签，如 gateway,prod', help: '用于页面搜索、资产分组和人工识别，不参与角色授权。' },
         {
           key: 'headersJson',
           label: '请求头',
@@ -401,18 +329,13 @@ export default {
           help: '按键值对维护请求头，可从常用请求头中选择后再修改；保存时自动生成 Headers JSON。'
         },
         { key: 'inputSchemaJson', label: '入参 Schema', type: 'jsonSchemaString', span: 'col-md-6', help: '参数名必须和 URL 模板、Body 模板里的占位符一致；保存时自动生成 JSON Schema。' },
-        { key: 'outputSchemaJson', label: '结果 Schema', type: 'jsonSchemaString', span: 'col-md-6', help: '可视化维护接口返回字段，供需求覆盖评审和模型解释结果使用。' },
-        { key: 'capabilitySpecJson', label: '能力说明', type: 'jsonObjectString', span: 'col-md-6', help: '描述业务能力、适用场景和意图别名，不包含真实 URL 或认证信息。' },
-        { key: 'dependencySpecJson', label: '依赖说明', type: 'jsonObjectString', span: 'col-md-6', help: '描述前置能力、参数来源和调用顺序，供 Runtime 生成依赖 DAG。' },
         {
           key: 'bodyTemplate', label: 'Body 模板', type: 'textarea', rows: 5, span: 'col-12',
           placeholder: '{\n  "sessionId": "{{sessionId}}",\n  "orderId": "{{orderId}}"\n}',
           textPresets: [{ label: '使用 LiveData 动态 sessionId', value: livedataDynamicSessionBody }],
           help: 'POST/PUT/PATCH 可填写 JSON 模板；普通变量使用 {{参数名}} 并由调用方动态传入。LiveData 会话请使用 {{__livedata_session_id}}，服务端会在每次调用时自动获取并在失效后刷新，禁止填写固定 sessionId；GET 通常留空。'
         },
-        { key: 'routingLabelsJson', label: '路由标签', type: 'jsonStringList', placeholder: '输入标签，如 gateway、prod', span: 'col-md-6', help: '用于资产检索和路由匹配。' },
-        { key: 'capabilitiesJson', label: '能力标签', type: 'jsonStringList', required: true, requiredAnyOf: ['http_request', 'http', 'rest', 'api_call'], requiredAnyOfMessage: 'API 网关能力标签必须包含 http 或 http_request', placeholder: '输入能力，如 http、api', span: 'col-md-6', help: '描述该资产可提供的能力。' }
-      ].map(field => ({ ...field, ...assetFieldLayout('http', field.key) }));
+      ]);
     },
     sqlTemplateListFilters() {
       return [
@@ -763,100 +686,6 @@ export default {
     }
   }
 };
-
-function assetFieldLayout(assetType, key) {
-  const basic = {
-    section: 'basic',
-    sectionTitle: '基础信息',
-    sectionSubtitle: '先填写业务可识别的信息，描述默认保持轻量。'
-  };
-  const connection = {
-    section: 'connection',
-    sectionTitle: assetType === 'http' ? '网关连接' : '连接配置',
-    sectionSubtitle: '测试按钮会使用这里的当前表单内容发起真实校验。'
-  };
-  const runtime = {
-    section: 'runtime',
-    sectionTitle: '运行策略',
-    sectionSubtitle: '控制环境、超时和执行策略。'
-  };
-  const metadata = {
-    section: 'metadata',
-    sectionTitle: '元数据范围',
-    sectionSubtitle: '测试连接后可勾选探测到的库或 Schema。'
-  };
-  const request = {
-    section: 'request',
-    sectionTitle: '请求参数',
-    sectionSubtitle: '维护请求头、入参和 Body 模板。'
-  };
-  const authorization = {
-    section: 'authorization',
-    sectionTitle: '授权与标签',
-    sectionSubtitle: '按需展开维护模板、路由和能力标签。'
-  };
-
-  const layouts = {
-    ssh: {
-      description: { ...basic, rows: 2 },
-      hostname: connection,
-      port: { ...connection, compact: true },
-      username: connection,
-      authType: connection,
-      password: connection,
-      privateKey: { ...connection, rows: 3 },
-      passphrase: connection,
-      hostKeyFingerprint: connection,
-      environment: runtime,
-      runtimeAction: runtime,
-      connectTimeoutMs: { ...runtime, span: 'col-md-6' },
-      commandTimeoutMs: { ...runtime, span: 'col-md-6' },
-      tags: runtime,
-      allowedCommandsJson: authorization,
-      routingLabelsJson: authorization,
-      capabilitiesJson: authorization
-    },
-    sql: {
-      description: { ...basic, rows: 2 },
-      jdbcUrl: connection,
-      driverClass: connection,
-      databaseType: connection,
-      username: connection,
-      password: connection,
-      environment: runtime,
-      runtimeAction: runtime,
-      defaultTimeoutSeconds: { ...runtime, span: 'col-md-6' },
-      defaultMaxRows: { ...runtime, span: 'col-md-6' },
-      metadataScopeType: metadata,
-      metadataScopeValue: metadata,
-      metadataAutoRefreshEnabled: metadata,
-      metadataRefreshIntervalMinutes: { ...metadata, compact: true },
-      allowedTemplatesJson: authorization,
-      allowedTablesJson: authorization,
-      sensitiveTablesJson: authorization,
-      sensitiveFieldsJson: authorization,
-      routingLabelsJson: authorization,
-      capabilitiesJson: authorization
-    },
-    http: {
-      description: { ...basic, rows: 2 },
-      method: connection,
-      urlTemplate: connection,
-      environment: runtime,
-      category: runtime,
-      runtimeAction: runtime,
-      timeoutMs: { ...runtime, compact: true },
-      tags: runtime,
-      headersJson: request,
-      inputSchemaJson: request,
-      bodyTemplate: { ...request, rows: 3 },
-      routingLabelsJson: authorization,
-      capabilitiesJson: authorization
-    }
-  };
-
-  return layouts[assetType]?.[key] || basic;
-}
 
 function boolOptions(trueLabel = '启用', falseLabel = '停用') {
   return [{ value: true, label: trueLabel }, { value: false, label: falseLabel }];

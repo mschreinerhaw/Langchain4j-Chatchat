@@ -200,7 +200,7 @@ class DatabaseQueryConfigServiceTest {
     }
 
     @Test
-    void searchesDatabaseQueryTemplatesThroughLucene() {
+    void searchesPersistedTemplatesWithOrWithoutAnIndex() {
         DatabaseQueryConfigService searchable = new DatabaseQueryConfigService(
             repository,
             apiServiceConfigRepository,
@@ -228,6 +228,8 @@ class DatabaseQueryConfigServiceTest {
 
         List<DatabaseQueryConfig> result = searchable.search("operations health status");
 
+        assertThat(service.search("operations health status")).containsExactly(status);
+        assertThat(service.search("ORDER_RECENT")).containsExactly(orders);
         assertThat(result).extracting(DatabaseQueryConfig::getId).startsWith("query-1");
     }
 

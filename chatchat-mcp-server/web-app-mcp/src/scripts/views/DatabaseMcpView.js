@@ -1,3 +1,4 @@
+import { skillFields, skillBatch } from '../../utils/skill-contract';
 ﻿import CrudCatalog from "../../components/CrudCatalog.vue";
 import { assetsApi, databaseApi as api } from "../../services/api";
 import CategoryCardPager from "../../components/CategoryCardPager.vue";
@@ -64,7 +65,7 @@ export default {
       },
       dslBody: "",
       dslDatasourceId: "",
-      dslTargetRegistry: "",
+      validatedBatch: "",
       dslResult: "",
       defaults: {
         sourceKind: "MANUAL",
@@ -73,8 +74,8 @@ export default {
         datasourceId: "",
         categoryId: "",
         capabilityCategory: "",
-        domain: "finance",
-        businessScope: "面向金融业务分析的只读数据查询能力。",
+
+
         tags: [],
         indexTags: [],
         maxRows: 50,
@@ -137,34 +138,6 @@ export default {
           section: "basic",
         },
         {
-          key: "categoryId",
-          label: "能力分类",
-          type: "select",
-          required: true,
-          options: () => this.categoryOptions,
-          placeholder: "选择金融数据能力分类",
-          help: "分类参与能力隔离、MCP 元数据发布、索引过滤和 Agent Tool Discovery。",
-          section: "basic",
-        },
-        {
-          key: "domain",
-          label: "业务领域",
-          required: true,
-          placeholder: "如 finance",
-          help: "用于领域隔离和索引过滤，金融数据能力默认填写 finance。",
-          section: "basic",
-        },
-        {
-          key: "businessScope",
-          label: "业务范围",
-          type: "textarea",
-          required: true,
-          span: "col-12",
-          placeholder: "说明能力适用的业务边界、数据范围和不适用场景。",
-          help: "业务范围参与 BM25 与 kNN 混合检索。",
-          section: "basic",
-        },
-        {
           key: "description",
           label: "工具描述",
           type: "textarea",
@@ -172,17 +145,6 @@ export default {
           span: "col-12",
           placeholder: "说明查询用途、适用场景、返回字段含义和数据口径。",
           help: "描述会参与工具检索，建议包含业务对象、指标口径和使用限制。",
-          section: "basic",
-        },
-        {
-          key: "implementationSteps",
-          label: "功能实现步骤",
-          type: "textarea",
-          required: true,
-          rows: 4,
-          span: "col-12",
-          placeholder: "1. 查询客户基础信息。\n2. 查询客户资产汇总。\n3. 汇总多个结果集进行分析。",
-          help: "集合层业务步骤说明会与依赖执行计划、查询语句和结果数据一起返回给模型。",
           section: "basic",
         },
         {
@@ -195,26 +157,6 @@ export default {
           section: "query",
           sectionTitle: "查询流程编排",
           sectionSubtitle: "维护查询节点、执行依赖、独立参数映射和结果集业务语义。",
-        },
-        {
-          key: "tags",
-          label: "业务标签",
-          type: "jsonStringList",
-          payloadAsArray: true,
-          span: "col-md-6",
-          placeholder: "输入债券、收益率、客户、核验等标签",
-          help: "作为 MCP metadata 标签参与工具发现。",
-          section: "query",
-        },
-        {
-          key: "indexTags",
-          label: "索引标签",
-          type: "jsonStringList",
-          payloadAsArray: true,
-          span: "col-md-6",
-          placeholder: "输入检索同义词、业务对象和指标口径",
-          help: "专用于 BM25 与 kNN 能力索引，可补充工具名称中没有出现的业务表达。",
-          section: "query",
         },
         {
           key: "queryParameters",
@@ -231,88 +173,34 @@ export default {
           help: queryProfile.parameterHint,
           section: "query",
         },
-        {
-          key: "enabled",
-          label: "启用状态",
-          type: "select",
-          options: [
-            { value: true, label: "启用" },
-            { value: false, label: "停用" },
-          ],
-          help: "停用后不会作为 MCP 工具发布。",
-          section: "runtime",
-          sectionTitle: "运行策略",
-          sectionSubtitle: "控制查询发布状态、返回规模和执行超时。",
-        },
-        {
-          key: "maxRows",
-          label: "最大行数",
-          type: "number",
-          min: 1,
-          step: 1,
-          placeholder: "50",
-          help: "用户可为当前模板自定义返回行数；执行时服务端会强制限制在 chatchat.tools.database-query.min-rows 与 max-rows 之间。",
-          section: "runtime",
-        },
-        {
-          key: "timeoutSeconds",
-          label: "执行超时（秒）",
-          type: "number",
-          min: 1,
-          step: 1,
-          placeholder: "30",
-          help: "查询执行超时时间，建议按业务复杂度控制在 5-60 秒内。",
-          section: "runtime",
-        },
       ],
     };
   },
   computed: {
+    batchKey() {
+      return JSON.stringify([this.dslDatasourceId, this.dslBody]);
+    },
     sharedFormFields() {
-      const common = new Set(["title", "description", "categoryId", "datasourceId", "toolName"]);
-      const simple = this.queryFamily === "relational";
-      const fields = this.formFields
-        .filter((field) => !simple || !["implementationSteps", "sqlSteps"].includes(field.key))
-        .map((field) => ({
-          ...field,
-          section: simple && ["tags", "indexTags"].includes(field.key) ? "basic" : field.section,
-          visible: (form) =>
-            common.has(field.key) ||
-            (simple && field.type === "databaseParamConfig") ||
-            form.sourceKind !== "SQL_STUDIO",
-          readonly: (form) =>
-            form.sourceKind === "SQL_STUDIO" && ["datasourceId", "toolName"].includes(field.key),
-        }));
-      fields.unshift({
-        key: "sourceLabel",
-        label: "模板来源",
-        readonly: true,
-        section: "basic",
-        sectionTitle: "基础信息",
+      const profile = databaseQueryProfile(null, this.queryFamily);
+      const fields = this.formFields.map(field => ({
+        ...field,
+        visible: form => field.key !== "sqlSteps" || (form.sourceKind !== "SQL_STUDIO" && !!form.sqlSteps?.length),
+        readonly: form => form.sourceKind === "SQL_STUDIO" && ["datasourceId", "toolName"].includes(field.key),
+      }));
+      fields.push({
+        key: "sqlTemplate",
+        label: profile.queryLabel,
+        type: "databaseSqlEditor",
+        required: true,
+        span: "col-12",
+        section: "query",
+        visible: form => !form.sqlSteps?.length || form.sourceKind === "SQL_STUDIO",
+        readonly: form => form.sourceKind === "SQL_STUDIO",
+        help: form => form.sourceKind === "SQL_STUDIO"
+          ? "请在 SQL Studio 源工程修改语句与参数。"
+          : profile.hint,
       });
-      if (simple)
-        fields.unshift({
-          key: "sqlTemplate",
-          label: "SQL 语句",
-          type: "databaseSqlEditor",
-          required: true,
-          span: "col-12",
-          section: "query",
-          sectionTitle: "SQL 查询",
-          sectionSubtitle: "输入 SQL，选择参数后执行查询。",
-          readonly: (form) => form.sourceKind === "SQL_STUDIO",
-          help: (form) =>
-            form.sourceKind === "SQL_STUDIO"
-              ? "来自 SQL Studio 源文件；修改 SQL 或参数定义请在源工程创建修订。"
-              : "支持只读 SQL，统一使用 {{参数名}} 引用参数，参数外无需加引号。",
-        });
-      return simple
-        ? [
-            ...fields.filter((field) => field.section === "basic"),
-            ...fields.filter((field) => field.section === "runtime"),
-            ...fields.filter((field) => field.section === "query"),
-          ]
-        : fields;
+      return skillFields('query', fields);
     },
     pageTitle() {
       return this.section === "calendar"
@@ -687,20 +575,30 @@ export default {
       await this.runDsl(api.validateDsl, "批量导入内容校验完成");
     },
     async importDsl() {
+      if (this.validatedBatch !== this.batchKey) return;
       await this.runDsl(api.importDsl, "批量导入完成");
       await this.$refs.catalog?.load?.();
     },
     async runDsl(action, message) {
+      const key = this.batchKey;
+      this.validatedBatch = "";
+      this.busy = true;
+      this.dslResult = "";
       try {
         const result = await action({
-          dsl: this.dslBody,
+          dsl: skillBatch(this.dslBody, this.dslDatasourceId),
           datasourceId: this.dslDatasourceId || undefined,
-          targetRegistry: this.dslTargetRegistry || undefined,
         });
-        this.dslResult = prettyJson(result, {});
+        if (key !== this.batchKey) return;
+        if (action === api.validateDsl && result.valid) this.validatedBatch = key;
+        const issues = result.errors?.length ? result.errors : result.warnings;
+        this.dslResult = issues?.length ? issues.join("\n") : message;
+        if (result.valid === false) return;
         this.$emit("notify", { title: message });
       } catch (error) {
         this.$emit("error", error);
+      } finally {
+        this.busy = false;
       }
     },
     async run(action, message) {

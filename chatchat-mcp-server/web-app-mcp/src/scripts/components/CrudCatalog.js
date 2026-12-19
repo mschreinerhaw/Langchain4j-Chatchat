@@ -163,11 +163,14 @@ export default {
       });
       return sections;
     },
+    sqlSyntax() {
+      return ['relational', 'trino'].includes(this.queryFamily);
+    },
     hasSimpleSqlEditor() {
       return this.visibleFormFields.some(field => field.type === 'databaseSqlEditor');
     },
     hasDatabaseWorkflowField() {
-      return this.formFields.some(field => field.type === 'databaseSqlSteps');
+      return this.visibleFormFields.some(field => field.type === 'databaseSqlSteps');
     },
     databaseSystemParamSourceOptions() {
       return this.databaseParamSourceOptions.filter(option => option.value !== 'user_input');
@@ -450,7 +453,7 @@ export default {
     },
     prepareFormSections() {
       this.collapsedFormSections = this.formSections
-        .filter(section => defaultSectionCollapsed(section.key) || (this.hasSimpleSqlEditor && section.key !== 'query'))
+        .filter(section => !this.formFields[0]?.skillKind && (defaultSectionCollapsed(section.key) || (this.hasSimpleSqlEditor && section.key !== 'query')))
         .map(section => section.key);
     },
     async saveForm() {
@@ -472,6 +475,10 @@ export default {
     },
     formPayload() {
       const payload = { ...this.form };
+      if (this.formFields[0]?.skillKind) {
+        if (this.formFields.some(field => field.key === 'name')) payload.title = payload.name;
+        if (this.formPreviewType === 'databaseQuery') payload.implementationSteps ||= payload.description;
+      }
       this.visibleFormFields.filter(field => field.type === 'json').forEach(field => {
         payload[field.key] = parseJsonObject(this.jsonDraft[field.key], field.defaultValue ?? {});
       });
@@ -512,7 +519,7 @@ export default {
         payload[field.key] = Number.isFinite(value) ? Math.round(value * field.unitScale) : payload[field.key];
       });
       if (this.hasSimpleSqlEditor && this.form.sourceKind !== 'SQL_STUDIO') {
-        payload.sqlTemplate = normalizeSqlParameters(payload.sqlTemplate);
+        if (this.sqlSyntax) payload.sqlTemplate = normalizeSqlParameters(payload.sqlTemplate);
         payload.sqlSteps = [];
         payload.sqlStepsJson = null;
         payload.implementationSteps = payload.implementationSteps || '执行 SQL 查询并返回结果。';
@@ -541,7 +548,7 @@ export default {
         if (args !== undefined) this.form.parameters = args;
         this.formTestResult = result;
         this.databasePreviewActiveTab = this.databasePreviewResultSets[0]?.previewKey || '';
-        this.formFields.filter(field => field.type === 'databaseSqlSteps').forEach(field => {
+        this.visibleFormFields.filter(field => field.type === 'databaseSqlSteps').forEach(field => {
           this.databaseSqlSideTabs[field.key] = 'test';
         });
         if (!isTestFailure(result)) this.updateMetadataScopeOptions(result);
@@ -753,7 +760,7 @@ export default {
         .map(row => String(row.name || '').trim())
         .filter(Boolean);
 
-      const workflowField = this.formFields.find(field => field.type === 'databaseSqlSteps');
+      const workflowField = this.visibleFormFields.find(field => field.type === 'databaseSqlSteps');
       const steps = workflowField ? this.databaseSqlSteps(workflowField) : [];
       this.repairEmptyStaticMappingsFromFlowInputs(paramField, steps);
       steps.forEach((step, stepIndex) => {
@@ -1190,7 +1197,7 @@ export default {
       const name = String(entry?.name || '').trim();
       if (!name) return;
       const defaultSource = String(entry?.defaultSource || 'user_input');
-      const workflowField = this.formFields.find(field => field.type === 'databaseSqlSteps');
+      const workflowField = this.visibleFormFields.find(field => field.type === 'databaseSqlSteps');
       if (!workflowField) return;
       this.databaseSqlSteps(workflowField).forEach(step => {
         (step.parameterMappings || []).forEach(mapping => {
@@ -1292,7 +1299,7 @@ export default {
     handleDatabaseFlowInputRequiredChange(param) {
       const name = String(param?.name || '').trim();
       if (!name) return;
-      this.formFields.filter(field => field.type === 'databaseSqlSteps').forEach(field => {
+      this.visibleFormFields.filter(field => field.type === 'databaseSqlSteps').forEach(field => {
         this.databaseSqlSteps(field).forEach(step => {
           (step.parameterMappings || []).forEach(mapping => {
             const sourceType = String(mapping?.sourceType || 'USER_INPUT').toUpperCase();
@@ -1311,7 +1318,7 @@ export default {
         if (param) param._previousName = name;
         return;
       }
-      const workflowField = this.formFields.find(field => field.type === 'databaseSqlSteps');
+      const workflowField = this.visibleFormFields.find(field => field.type === 'databaseSqlSteps');
       if (workflowField) {
         this.databaseSqlSteps(workflowField).forEach(step => {
           (step.parameterMappings || []).forEach(mapping => {
@@ -1365,7 +1372,7 @@ export default {
       this.formTestResult = null;
     },
     normalizeSimpleSql() {
-      if (this.form.sourceKind !== 'SQL_STUDIO') this.form.sqlTemplate = normalizeSqlParameters(this.form.sqlTemplate);
+      if (this.sqlSyntax && this.form.sourceKind !== 'SQL_STUDIO') this.form.sqlTemplate = normalizeSqlParameters(this.form.sqlTemplate);
     },
     syncDatabaseParamsFromSql(field, notifyUser = false, targetSqlCode = '') {
       const rows = [...(this.schemaDraft[field.key] || [])];
@@ -2216,14 +2223,13 @@ const DATABASE_DIRECT_DYNAMIC_TOKEN = /^(?:today|natural_date|month|month_start|
 function extractDatabaseQueryParameters(sql, sourceType = 'RELATIONAL') {
   const params = new Map();
   const text = String(sql || '');
-  const namedPattern = sourceType === 'GRAPH' ? /(^|[^$])\$([A-Za-z_][A-Za-z0-9_]*)\b/g
-    : sourceType === 'UNSTRUCTURED' ? /$^/g : /(^|[^:]):([A-Za-z_][A-Za-z0-9_]*)\b/g;
+  const namedPattern = /(^|[^$])\$([A-Za-z_][A-Za-z0-9_]*)\b/g;
   let match;
   if (sourceType !== 'GRAPH' && sourceType !== 'UNSTRUCTURED') {
     sqlParameterTokens(text).forEach(token => params.set(token.name,
       databaseQueryParamDescriptor(token.name, DATABASE_DYNAMIC_PARAMS.has(token.name), token.name)));
   }
-  while ((sourceType === 'GRAPH' || sourceType === 'UNSTRUCTURED') && (match = namedPattern.exec(text)) !== null) {
+  while (sourceType === 'GRAPH' && (match = namedPattern.exec(text)) !== null) {
     const name = match[2];
     params.set(name, databaseQueryParamDescriptor(name, DATABASE_DYNAMIC_PARAMS.has(name), name));
   }

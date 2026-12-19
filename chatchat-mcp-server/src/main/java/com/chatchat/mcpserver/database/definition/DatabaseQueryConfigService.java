@@ -109,27 +109,16 @@ public class DatabaseQueryConfigService {
         if (keyword == null) {
             return listAll();
         }
-        List<DatabaseQueryConfig> all = listAll();
-        if (luceneSearchService == null || !luceneSearchService.enabled()) {
-            return List.of();
-        }
-        List<DatabaseQueryConfig> indexable = all.stream()
-            .filter(item -> item.getId() != null && !item.getId().isBlank())
-            .toList();
-        Map<String, DatabaseQueryConfig> byId = indexable.stream()
-            .collect(java.util.stream.Collectors.toMap(
-                DatabaseQueryConfig::getId,
-                item -> item,
-                (first, ignored) -> first,
-                java.util.LinkedHashMap::new
-            ));
-        return luceneSearchService.searchDatabaseQueryTemplates(
-                indexable.stream().map(this::templateDoc).toList(),
-                new LuceneMcpSearchService.TemplateSearchRequest("database_query", null, keyword, 50)
-            ).stream()
-            .map(hit -> byId.get(hit.id()))
-            .filter(item -> item != null)
-            .toList();
+        // Admin lookup uses persisted fields. Index availability and ranking
+        // must never determine which templates exist.
+        String[] terms = keyword.toLowerCase(java.util.Locale.ROOT).split("\\s+");
+        return listAll().stream().filter(item -> {
+            String fields = java.util.stream.Stream.of(item.getToolName(), item.getTitle(), item.getDescription(),
+                    item.getBusinessGroupName(), item.getBusinessGroupDescription())
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.joining(" "))
+                .toLowerCase(java.util.Locale.ROOT);
+            return java.util.Arrays.stream(terms).allMatch(fields::contains);
+        }).toList();
     }
 
     /**

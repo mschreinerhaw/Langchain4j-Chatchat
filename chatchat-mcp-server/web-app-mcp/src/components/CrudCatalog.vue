@@ -198,7 +198,7 @@
                 <strong>{{ section.title }}</strong>
                 <small v-if="section.subtitle">{{ section.subtitle }}</small>
               </span>
-              <span class="form-section-count"
+              <span v-if="!formFields[0]?.skillKind" class="form-section-count"
                 >{{ renderedSectionFields(section).length }} 个配置区</span
               >
             </button>
@@ -494,7 +494,16 @@
                         SQL；保存后将替换为单条 SQL 查询。</p
                       >
                       <div class="database-simple-editor">
+                        <el-input
+                          v-if="!sqlSyntax"
+                          v-model="form[field.key]"
+                          type="textarea"
+                          :rows="8"
+                          :placeholder="databaseQueryProfile.placeholder"
+                          @input="syncSimpleSqlParams"
+                        />
                         <SqlQueryEditor
+                          v-else
                           v-model="form[field.key]"
                           :readonly="isFieldReadonly(field)"
                           :parameters="schemaDraft.queryParameters || []"
@@ -507,20 +516,19 @@
                           <el-popover placement="bottom-start" :width="640" trigger="click">
                             <template #reference>
                               <el-button text type="primary"
-                                >SQL 参数 ·
+                                >查询参数 ·
                                 {{ schemaDraft.queryParameters?.length || 0 }}</el-button
                               >
                             </template>
                             <div class="database-simple-params">
-                              <strong>SQL 参数</strong>
+                              <strong>查询参数</strong>
                               <p class="field-help">{{
                                 isFieldReadonly(field)
                                   ? "沿用 SQL Studio 参数定义，填写测试值后执行查询。"
                                   : databaseQueryProfile.parameterHint
                               }}</p>
                               <div v-if="!schemaDraft.queryParameters?.length" class="field-help"
-                                ><span v-pre
-                                  >暂无参数，在 SQL 中输入 {{ 参数名 }} 即可添加。</span
+                                ><span>暂无参数，请在语句中引用参数。</span
                                 ></div
                               >
                               <div

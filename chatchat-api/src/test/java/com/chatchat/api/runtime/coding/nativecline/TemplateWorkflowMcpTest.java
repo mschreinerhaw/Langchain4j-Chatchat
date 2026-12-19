@@ -131,6 +131,18 @@ class TemplateWorkflowMcpTest {
         assertEquals(1,TemplateWorkflowMcp.page(entries,"search_assets",args.put("assetName","共享账本")).get("total"));
     }
 
+    @Test void authorizedDirectoryShowsSkillPreviewAndSearchesFullDescription() {
+        var row=json.createObjectNode().put("templateKey","sql:orders").put("assetName","门店")
+                .put("title","订单").put("description","查".repeat(255)+"🔍按日期");
+        var e=new TemplateWorkflowDirectory.Entry("id","store","private","group","executor",1,"plugin",row);
+        var args=json.createObjectNode().put("assetId","store").put("query","日期");
+        var result=json.valueToTree(TemplateWorkflowMcp.page(Map.of("id",e),"list_templates",args));
+        assertEquals("orders",result.at("/items/0/code").asText());
+        assertEquals("查".repeat(255)+"🔍",result.at("/items/0/description").asText());
+        assertTrue(result.at("/items/0/hasMoreDescription").asBoolean());
+        assertEquals(0,TemplateWorkflowMcp.page(Map.of("id",e),"list_templates",args.put("assetId","other")).get("total"));
+    }
+
     @Test void transportAndTruncationAreNotBusinessFacts() throws Exception {
         var response=json.readTree("""
             {"success":true,"dataCompleteness":{"complete":true,"gatewayTruncated":true},

@@ -1,3 +1,4 @@
+import { skillFields } from '../../utils/skill-contract';
 ﻿import CrudCatalog from '../../components/CrudCatalog.vue';
 import ApiTestParameterDialog from '../../components/ApiTestParameterDialog.vue';
 import CategoryCardPager from '../../components/CategoryCardPager.vue';
@@ -68,7 +69,7 @@ export default {
   },
   computed: {
     formFields() {
-      return [
+      return skillFields('api', [
         {
           key: 'toolName',
           label: '工具名称',
@@ -121,86 +122,7 @@ export default {
           sectionTitle: '请求参数',
           sectionSubtitle: '维护模型需要传入的业务参数，保存时自动生成 JSON Schema。'
         },
-        {
-          key: 'categoryId',
-          label: '业务分类',
-          type: 'select',
-          required: true,
-          options: () => this.categoryOptions,
-          placeholder: '选择 API 业务分类',
-          help: '模板检索会先按该分类缩小候选集，再在分类内进行语义排序。',
-          section: 'group',
-          sectionTitle: '业务分类',
-          sectionSubtitle: '分类是模板检索的强边界，可避免不同业务接口相互干扰。'
-        },
-        {
-          key: 'outputSchema',
-          label: '返回字段',
-          type: 'jsonSchema',
-          defaultValue: objectSchema,
-          span: 'col-12',
-          namePlaceholder: '如 customerId、riskLevel',
-          descriptionPlaceholder: '说明返回字段的业务含义和单位',
-          emptyText: '暂无返回字段。需求覆盖分析需要返回字段时点击“新增参数”。',
-          help: '用于判断 API 是否能提供需求需要的数据，不会作为请求参数发送。',
-          section: 'capability',
-          sectionTitle: '能力与结果',
-          sectionSubtitle: '以可视化方式描述 API 能做什么、返回什么以及依赖哪些前置能力。'
-        },
-        {
-          key: 'capabilitySpec',
-          label: '能力说明',
-          type: 'jsonObject',
-          span: 'col-12',
-          keyPlaceholder: '如 businessObject、operation、intentAliases',
-          valuePlaceholder: '如 客户、查询画像、客户信息/客户画像',
-          emptyText: '暂无能力标签，点击“新增键值”配置。',
-          help: '建议维护业务对象、操作、适用场景和意图别名；这些内容参与 API 能力检索。',
-          section: 'capability'
-        },
-        {
-          key: 'dependencySpec',
-          label: '依赖说明',
-          type: 'jsonObject',
-          span: 'col-12',
-          keyPlaceholder: '如 dependsOn、preconditions、parameterSources',
-          valuePlaceholder: '如 customer_profile_api 或 需先取得 customerId',
-          emptyText: '无前置依赖时可以留空。',
-          help: '描述前置 API、调用条件和参数来源，用于生成多 API 执行 DAG。',
-          section: 'capability'
-        },
-        {
-          key: 'enabled',
-          label: '启用',
-          type: 'select',
-          required: true,
-          options: boolOptions(),
-          help: '停用后不会作为 MCP 工具发布。',
-          section: 'runtime',
-          sectionTitle: '运行策略',
-          sectionSubtitle: '控制发布状态和查询缓存策略。'
-        },
-        {
-          key: 'cacheEnabled',
-          label: '查询缓存',
-          type: 'select',
-          required: true,
-          options: boolOptions(),
-          help: '适合只读查询接口；会按请求参数缓存结果。',
-          section: 'runtime'
-        },
-        {
-          key: 'cacheTtlSeconds',
-          label: '缓存有效期（秒）',
-          type: 'number',
-          required: form => form.cacheEnabled === true,
-          min: 1,
-          step: 1,
-          placeholder: '300',
-          help: '缓存开启时生效，单位秒。',
-          section: 'runtime'
-        }
-      ];
+      ]);
     },
     gatewayOptions() {
       const options = [];

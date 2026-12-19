@@ -9,7 +9,7 @@
     />
 
     <el-card
-      v-if="activeTab !== 'queries'"
+      v-if="activeTab === 'calendar'"
       class="workspace-panel el-workspace-card"
       shadow="never"
     >
@@ -20,7 +20,7 @@
             <p v-if="section === 'queries'"
               >统一管理查询模板，支持 SQL Studio 和手工配置两种来源。</p
             >
-            <p v-else>沿用原有交易日历和批量导入配置流程。</p>
+            <p v-else>维护交易日历并测试日期函数。</p>
           </div>
         </div>
       </template>
@@ -116,7 +116,7 @@
           >
         </el-descriptions>
         <p v-if="studioDetail.sourceKind === 'SQL_STUDIO'" class="database-query-help"
-          >名称、描述和分类可在当前列表编辑，测试使用同一参数窗口；查询内容由来源工程维护。</p
+          >中文简称和 Skills 描述可在当前列表编辑，测试使用同一参数窗口；查询内容由来源工程维护。</p
         >
         <el-collapse
           v-model="detailSections"
@@ -280,11 +280,11 @@
       <header class="panel-heading">
         <div>
           <h2>批量导入</h2>
-          <p>批量校验并导入数据库查询模板。</p>
+          <p>每项填写中文简称 title、英文名称 toolName、Skills 描述 description 和查询语句 query。先校验，再导入并在模板列表测试。</p>
         </div>
         <div class="panel-actions">
           <el-button plain :disabled="busy" @click="validateDsl">校验内容</el-button>
-          <el-button type="primary" :disabled="busy" @click="importDsl">批量导入</el-button>
+          <el-button type="primary" :disabled="busy || validatedBatch !== batchKey" @click="importDsl">批量导入</el-button>
         </div>
       </header>
       <el-row :gutter="12">
@@ -305,14 +305,6 @@
             />
           </el-select>
         </el-col>
-        <el-col v-if="false" :xs="24" :md="12">
-          <label class="form-label">目标数据源 ID</label>
-          <el-input v-model.trim="dslDatasourceId" placeholder="可选；导入数据库查询模板时使用" />
-        </el-col>
-        <el-col :xs="24" :md="12">
-          <label class="form-label">目标注册表</label>
-          <el-input v-model.trim="dslTargetRegistry" placeholder="可选" />
-        </el-col>
         <el-col :xs="24">
           <el-input
             v-model="dslBody"
@@ -320,7 +312,7 @@
             type="textarea"
             :rows="10"
             spellcheck="false"
-            placeholder="粘贴批量导入 JSON"
+            placeholder='[{"title":"订单统计","toolName":"order_count","description":"统计订单总量，返回订单数","query":"SELECT COUNT(*) FROM orders"}]'
           />
         </el-col>
       </el-row>

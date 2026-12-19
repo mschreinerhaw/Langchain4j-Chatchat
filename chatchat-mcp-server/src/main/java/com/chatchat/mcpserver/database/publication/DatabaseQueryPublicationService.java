@@ -49,13 +49,18 @@ public class DatabaseQueryPublicationService {
     private void refresh(DatabaseQueryConfig saved, boolean fullIndexRefresh) {
         try {
             publisher.refresh();
+        } catch (Exception ex) {
+            log.error("Database query publication failed id={}", saved == null ? null : saved.getId(), ex);
+            return;
+        }
+        try {
             if (fullIndexRefresh) {
                 templateIndexService.refreshDatabaseQueryTemplateIndex();
             } else {
                 templateIndexService.upsertDatabaseQueryTemplates(List.of(saved));
             }
         } catch (Exception ex) {
-            log.error("Database query publication refresh failed databaseQueryId={}: {}",
+            log.error("Database query auxiliary index refresh failed after publication databaseQueryId={}: {}",
                 saved == null ? null : saved.getId(), ex.getMessage(), ex);
         }
     }

@@ -252,7 +252,7 @@ public class DatabaseQueryToolSpecFactory {
         values.put("templateId", config.getToolName());
         values.put("publishedToolName", publishedToolName);
         values.put("intent", firstText(config.getTemplateIntent(), "general_query"));
-        values.put("domain", firstText(config.getDomain(), "finance"));
+        values.put("domain", firstText(config.getDomain(), ""));
         values.put("category", firstText(config.getCapabilityCategory(),
             firstText(config.getBusinessGroup(), "data_asset_exploration")));
         values.put("businessScope", firstText(config.getBusinessScope(), ""));
@@ -319,34 +319,7 @@ public class DatabaseQueryToolSpecFactory {
     }
 
     private String description(DatabaseQueryConfig config) {
-        String description = firstText(config.getDescription(), "执行只读数据库查询。");
-        String groupCode = firstText(config.getBusinessGroup(), "default");
-        String groupName = firstText(config.getBusinessGroupName(), groupCode);
-        String groupDescription = firstText(config.getBusinessGroupDescription(), "");
-        String businessScope = firstText(config.getBusinessScope(), "");
-        String implementationSteps = firstText(config.getImplementationSteps(), "");
-        StringBuilder builder = new StringBuilder(description)
-            .append(" 业务领域：").append(domainName(config.getDomain()))
-            .append("。能力分类：")
-            .append(groupName)
-            .append("（")
-            .append(firstText(config.getCapabilityCategory(), groupCode))
-            .append("）");
-        if (!groupDescription.isBlank()) {
-            builder.append("。分类用途：").append(groupDescription);
-        }
-        if (!businessScope.isBlank() && !businessScope.equals(description)) {
-            builder.append("。适用范围：").append(businessScope);
-        }
-        if (!implementationSteps.isBlank()) {
-            builder.append("。实现步骤：").append(implementationSteps);
-        }
-        return builder.toString();
-    }
-
-    private String domainName(String domain) {
-        String value = firstText(domain, "finance");
-        return "finance".equalsIgnoreCase(value) ? "金融" : value;
+        return firstText(config.getDescription(), config.getTitle());
     }
 
     private String firstText(String value, String fallback) {

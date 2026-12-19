@@ -19,6 +19,25 @@ class CommandTemplateServiceTest {
     private final CommandTemplateConfigRepository repository = mock(CommandTemplateConfigRepository.class);
 
     @Test
+    void catalogRefreshPreservesAuthoredSkillsOnCurrentDefinition() {
+        var current = new CommandTemplateConfig();
+        current.setCode("CHECK_BLOCK");
+        current.setCommandTemplate("lsblk");
+        current.setTitle("自定义简称");
+        current.setDescription("自定义用途及参数边界");
+        current.setEnabled(false);
+        current.setParameterSchemaJson("{}");
+        when(repository.findAll()).thenReturn(List.of(current));
+
+        new CommandTemplateService(repository, new ObjectMapper(), new CommandTemplateSeedProperties()).listAll();
+
+        assertThat(current.getTitle()).isEqualTo("自定义简称");
+        assertThat(current.getDescription()).isEqualTo("自定义用途及参数边界");
+        assertThat(current.getParameterSchemaJson()).isEqualTo("{}");
+        assertThat(current.isEnabled()).isFalse();
+    }
+
+    @Test
     void listAllSynchronizesDefaultsFromOneBulkRead() {
         CommandTemplateSeedProperties properties = new CommandTemplateSeedProperties();
         CommandTemplateService service = new CommandTemplateService(repository, new ObjectMapper(), properties);

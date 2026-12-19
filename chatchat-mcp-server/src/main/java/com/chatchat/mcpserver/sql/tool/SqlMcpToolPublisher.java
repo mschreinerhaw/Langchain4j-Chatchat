@@ -1069,7 +1069,6 @@ public class SqlMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
             "semantic", sqlTemplateSemanticMetadata(template),
             "binding", mutableMap("datasourceId", blankToNull(template.getDatasourceId())),
             "templateDsl", templateDslMetadata(template),
-            "intentSignals", readStringList(template.getIntentSignalsJson()),
             "parameterSchema", parameterSchema,
             "evidencePolicy", evidencePolicy,
             "requiredParameters", requiredParameters,
@@ -1118,8 +1117,7 @@ public class SqlMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
         String category = firstText(template.getCategory(), "sql_diagnostic");
         Map<String, Object> parameterSchema = readJsonObject(template.getParameterSchemaJson());
         boolean requiresTable = parameterRequired(parameterSchema, "tableName", "table_name");
-        List<String> signals = readStringList(template.getIntentSignalsJson());
-        boolean metadataIntent = containsIgnoreCase(category, "metadata") || containsAnyIgnoreCase(signals, "metadata", "schema", "column", "describe");
+        boolean metadataIntent = containsIgnoreCase(category, "metadata");
         String targetLevel = requiresTable ? "TABLE" : targetLevelFromCategory(category);
         String operation = requiresTable && metadataIntent ? "TABLE_METADATA_QUERY" : operationFromCategory(category);
         return mutableMap(
@@ -1177,20 +1175,6 @@ public class SqlMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
         return "INSTANCE_DIAGNOSTIC_QUERY";
     }
 
-    private boolean containsAnyIgnoreCase(List<String> values, String... needles) {
-        if (values == null || values.isEmpty() || needles == null) {
-            return false;
-        }
-        for (String value : values) {
-            for (String needle : needles) {
-                if (containsIgnoreCase(value, needle)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
     private boolean containsIgnoreCase(String value, String needle) {
         return value != null && needle != null
             && value.toLowerCase(Locale.ROOT).contains(needle.toLowerCase(Locale.ROOT));
@@ -1216,7 +1200,7 @@ public class SqlMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
         return mutableMap(
             "source", "database_ops_template_search.templates[].templateId",
             "allowedSet", "authorizedSqlTemplates[].templateId or authorizedSqlTemplatesByAsset[].templates[].templateId",
-            "selectionFields", List.of("templateId", "name", "description", "databaseType", "intentSignals",
+            "selectionFields", List.of("templateId", "name", "description", "databaseType",
                 "parameterSchema", "requiredParameters", "parameterContract", "invocationExample"),
             "mustUseDiscoveredTemplate", true,
             "metadataWorkflow", "For table structure analysis, discover schemas/tables first (for example MYSQL_SCHEMA_TABLE_OVERVIEW or MYSQL_TABLE_LOCATION), then call the table metadata template with the resolved schemaName.",
@@ -1307,21 +1291,6 @@ public class SqlMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
             // Fall through to stable empty schema.
         }
         return Map.of("type", "object", "properties", Map.of(), "required", List.of());
-    }
-
-    private List<String> readStringList(String json) {
-        if (json == null || json.isBlank()) {
-            return List.of();
-        }
-        try {
-            return objectMapper.readValue(json, new TypeReference<List<String>>() {}).stream()
-                .filter(value -> value != null && !value.isBlank())
-                .map(String::trim)
-                .distinct()
-                .toList();
-        } catch (Exception ignored) {
-            return List.of();
-        }
     }
 
     private String normalizeCode(String value) {

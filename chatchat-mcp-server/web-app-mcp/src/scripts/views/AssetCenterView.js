@@ -177,35 +177,12 @@ export default {
         capabilitiesJson: '["api_gateway","http","http_request"]',
         governanceJson: ''
       },
-      commandTemplateDefaults: {
-        enabled: true,
-        riskLevel: 'LOW',
-        category: 'system_diagnostic',
-        runtimeAction: 'confirm_required',
-        parameterSchemaJson: objectSchemaText,
-        intentSignalsJson: '[]'
-      },
-      sqlTemplateDefaults: {
-        enabled: true,
-        riskLevel: 'MEDIUM',
-        category: 'sql_diagnostic',
-        databaseType: 'generic',
-        parameterSchemaJson: objectSchemaText,
-        routingLabelsJson: '[]',
-        intentSignalsJson: '[]'
-      },
-      jmxTemplateDefaults: {
-        enabled: false,
-        serviceUrl: 'service:jmx:rmi:///jndi/rmi://127.0.0.1:9999/jmxrmi',
-        username: '',
-        password: '',
-        category: 'java_monitoring',
-        riskLevel: 'LOW',
-        runtimeAction: 'readonly',
-        timeoutMs: 10000,
-        queriesJson: '[]',
-        intentSignalsJson: '[]'
-      },
+      commandTemplateDefaults: { enabled: false, parameterSchemaJson: objectSchemaText },
+      sqlTemplateDefaults: { enabled: false, databaseType: 'generic', parameterSchemaJson: objectSchemaText },
+      jmxTemplateDefaults: { enabled: false, serviceUrl: '', username: '', password: '', timeoutMs: 10000, queriesJson: '[]' },
+      toggleCommandTemplate: templateToggle(api.listCommandTemplates, api.saveCommandTemplate),
+      toggleSqlTemplate: templateToggle(api.listSqlTemplates, api.saveSqlTemplate),
+      toggleJmxTemplate: templateToggle(api.listJmxTemplates, api.saveJmxTemplate),
       sshColumns: [
         { key: 'name', label: '资产名称' },
         { key: 'categoryId', label: '业务分类', formatter: value => this.categoryLabel(value) },
@@ -232,30 +209,9 @@ export default {
         { key: 'environment', label: '环境' },
         { key: 'enabled', label: '状态', type: 'badge', formatter: value => value === false ? '停用' : '启用' }
       ],
-      commandTemplateColumns: [
-        { key: 'code', label: '模板编号', type: 'code' },
-        { key: 'title', label: '模板名称' },
-        { key: 'commandTemplate', label: '命令内容', formatter: value => previewText(value, 96) },
-        { key: 'category', label: '分类' },
-        { key: 'riskLevel', label: '风险' },
-        { key: 'enabled', label: '状态', type: 'badge', formatter: value => value === false ? '停用' : '启用' }
-      ],
-      sqlTemplateColumns: [
-        { key: 'code', label: '模板编号', type: 'code' },
-        { key: 'title', label: '模板名称' },
-        { key: 'sqlTemplate', label: 'SQL 内容', formatter: value => previewText(value, 96) },
-        { key: 'databaseType', label: '数据库类型' },
-        { key: 'riskLevel', label: '风险' },
-        { key: 'enabled', label: '状态', type: 'badge', formatter: value => value === false ? '停用' : '启用' }
-      ],
-      jmxTemplateColumns: [
-        { key: 'code', label: '模板编号', type: 'code' },
-        { key: 'title', label: '模板名称' },
-        { key: 'serviceUrl', label: 'JMX 服务器地址', formatter: value => previewText(value, 72) },
-        { key: 'category', label: '分类' },
-        { key: 'riskLevel', label: '风险' },
-        { key: 'enabled', label: '状态', type: 'badge', formatter: value => value === false ? '停用' : '启用' }
-      ]
+      commandTemplateColumns: executionColumns(),
+      sqlTemplateColumns: executionColumns([{ key: 'databaseType', label: '数据库类型' }]),
+      jmxTemplateColumns: executionColumns()
     };
   },
   computed: {
@@ -346,134 +302,31 @@ export default {
         },
       ]);
     },
-    sqlTemplateListFilters() {
-      return [
-        {
-          key: 'category',
-          label: '分类',
-          placeholder: '按分类筛选',
-          options: sqlTemplateCategoryOptions()
-        }
-      ];
-    },
-    commandTemplateListFilters() {
-      return [
-        {
-          key: 'category',
-          label: '用途分类',
-          placeholder: '按用途筛选',
-          options: commandCategoryOptions()
-        }
-      ];
-    },
     commandTemplateFields() {
-      return [
-        { key: 'code', label: '模板编号', required: true },
-        { key: 'title', label: '模板名称', required: true },
-        { key: 'enabled', label: '状态', type: 'select', options: boolOptions() },
-        { key: 'riskLevel', label: '风险等级', type: 'select', options: riskLevelOptions() },
-        { key: 'category', label: '分类', type: 'select', options: commandCategoryOptions() },
-        { key: 'runtimeAction', label: '运行策略', type: 'select', options: runtimeActionOptions() },
-        { key: 'description', label: '描述', type: 'textarea', span: 'col-12' },
+      return executionFields('commandTemplate', [
         { key: 'commandTemplate', label: '命令模板', type: 'textarea', required: true, rows: 7, span: 'col-12' },
-        {
-          key: 'parameterSchemaJson',
-          label: '参数 Schema',
-          type: 'jsonSchemaString',
-          span: 'col-12',
-          emptyText: '暂无命令参数，点击下方按钮新增。',
-          namePlaceholder: '参数名，如 serviceName',
-          descriptionPlaceholder: '参数用途和取值说明',
-          help: '可视化维护参数名称、类型、是否必填和说明，保存时自动生成 JSON Schema。'
-        },
-        {
-          key: 'intentSignalsJson',
-          label: '意图信号',
-          type: 'jsonStringList',
-          span: 'col-12',
-          placeholder: '输入意图词，如服务状态、磁盘空间、日志检查',
-          help: '输入后按回车添加，可逐项删除；保存时自动生成 JSON 数组。'
-        }
-      ];
+        parameterSchemaField()
+      ]);
     },
     sqlTemplateFields() {
-      return [
-        { key: 'code', label: '模板编号', required: true },
-        { key: 'title', label: '模板名称', required: true },
-        { key: 'enabled', label: '状态', type: 'select', options: boolOptions() },
-        { key: 'riskLevel', label: '风险等级', type: 'select', options: riskLevelOptions() },
-        { key: 'category', label: '分类', type: 'select', options: sqlTemplateCategoryOptions() },
-        { key: 'databaseType', label: '数据库类型', type: 'select', options: databaseTypeOptions() },
-        { key: 'datasourceId', label: '绑定数据源 ID' },
-        { key: 'description', label: '描述', type: 'textarea', span: 'col-12' },
+      return executionFields('sqlTemplate', [
+        { key: 'databaseType', label: '数据库类型', type: 'select', required: true, options: databaseTypeOptions() },
+        { key: 'datasourceId', label: '绑定数据源 ID', placeholder: '留空沿用资产授权范围' },
         { key: 'sqlTemplate', label: 'SQL 模板', type: 'textarea', required: true, rows: 8, span: 'col-12' },
-        {
-          key: 'parameterSchemaJson',
-          label: '参数 Schema',
-          type: 'jsonSchemaString',
-          span: 'col-12',
-          section: 'advanced',
-          sectionTitle: '参数与检索配置',
-          sectionSubtitle: '用可视化方式维护参数、路由标签和意图信号。'
-        },
-        {
-          key: 'routingLabelsJson',
-          label: '路由标签',
-          type: 'jsonStringList',
-          placeholder: '输入标签，如 sql、metadata、mysql',
-          span: 'col-md-6',
-          section: 'advanced',
-          sectionTitle: '参数与检索配置',
-          help: '用于模板检索和路由匹配，保存时自动生成 JSON。'
-        },
-        {
-          key: 'intentSignalsJson',
-          label: '意图信号',
-          type: 'jsonStringList',
-          placeholder: '输入意图词，如 表大小、慢查询、字段血缘',
-          span: 'col-md-6',
-          section: 'advanced',
-          sectionTitle: '参数与检索配置',
-          help: '用于提升自然语言检索命中率，保存时自动生成 JSON。'
-        }
-      ];
-    },
-    jmxTemplateListFilters() {
-      return [
-        {
-          key: 'category',
-          label: '监控分类',
-          placeholder: '按分类筛选',
-          options: jmxTemplateCategoryOptions()
-        },
-        {
-          key: 'enabled',
-          label: '启用状态',
-          placeholder: '全部状态',
-          options: boolOptions()
-        }
-      ];
+        parameterSchemaField()
+      ]);
     },
     jmxTemplateFields() {
-      return [
-        { key: 'code', label: '模板编号', required: true, placeholder: '如 JMX_KAFKA_BROKER_OVERVIEW' },
-        { key: 'title', label: '模板名称', required: true },
-        { key: 'enabled', label: '状态', type: 'select', options: boolOptions() },
-        { key: 'category', label: '分类', type: 'select', options: jmxTemplateCategoryOptions() },
-        { key: 'riskLevel', label: '风险等级', type: 'select', options: riskLevelOptions(), disabled: true },
-        { key: 'runtimeAction', label: '运行策略', type: 'select', options: [{ value: 'readonly', label: '只读' }], disabled: true },
-        { key: 'description', label: '描述', type: 'textarea', span: 'col-12' },
+      return executionFields('jmxTemplate', [
         {
           key: 'serviceUrl',
           label: 'JMX 服务器地址',
           required: true,
           span: 'col-12',
           placeholder: 'service:jmx:rmi:///jndi/rmi://127.0.0.1:9999/jmxrmi',
-          help: '默认 Kafka 地址仅为占位值；请修改为实际 Broker 可访问的 JMX Service URL 后再启用。'
         },
         { key: 'username', label: 'JMX 用户名', placeholder: '未启用认证时留空' },
         { key: 'password', label: 'JMX 密码', type: 'password', placeholder: '留空表示不修改已保存密码' },
-        { key: 'timeoutMs', label: '超时毫秒', type: 'number', min: 1000, step: 1000, placeholder: '10000' },
         {
           key: 'queriesJson',
           label: 'MBean 查询清单',
@@ -483,14 +336,7 @@ export default {
           span: 'col-12',
           help: 'JSON 数组；每项包含 name、objectName、attributes。objectName 支持 JMX 通配符。只执行属性读取，不调用 MBean 操作。'
         },
-        {
-          key: 'intentSignalsJson',
-          label: '监控意图',
-          type: 'jsonStringList',
-          span: 'col-12',
-          placeholder: '输入 Kafka 监控、副本不同步、分区离线等意图词'
-        }
-      ];
+      ]);
     }
   },
   mounted() {
@@ -743,14 +589,6 @@ function authTypeOptions() {
   return ['PASSWORD', 'PRIVATE_KEY'].map(value => ({ value, label: value }));
 }
 
-function runtimeActionOptions() {
-  return [
-    { value: 'confirm_required', label: '执行前确认' },
-    { value: 'readonly', label: '只读' },
-    { value: 'auto_execute', label: '自动执行' }
-  ];
-}
-
 function httpRuntimeActionOptions() {
   return [
     { value: 'readonly', label: '只读' },
@@ -882,44 +720,36 @@ function httpCategoryOptions() {
   ];
 }
 
-function riskLevelOptions() {
-  return ['LOW', 'MEDIUM', 'HIGH'].map(value => ({ value, label: value }));
-}
-
-function commandCategoryOptions() {
+function executionColumns(extra = []) {
   return [
-    { value: 'host_diagnostic', label: '服务器基础' },
-    { value: 'system_diagnostic', label: '系统负载' },
-    { value: 'service_diagnostic', label: '服务状态' },
-    { value: 'process_diagnostic', label: '进程/JVM' },
-    { value: 'middleware_diagnostic', label: '中间件' },
-    { value: 'container_diagnostic', label: '容器/Docker' },
-    { value: 'k8s_diagnostic', label: 'Kubernetes' },
-    { value: 'network_diagnostic', label: '网络端口' },
-    { value: 'storage_diagnostic', label: '磁盘挂载' },
-    { value: 'log_diagnostic', label: '日志分析' },
-    { value: 'other', label: '其他' }
+    { key: 'title', label: '中文简称' },
+    { key: 'code', label: '英文名称', type: 'code' },
+    { key: 'description', label: 'Skills 描述', formatter: value => previewText(value, 128) },
+    ...extra,
+    { key: 'enabled', label: '状态', type: 'badge', formatter: value => value === false ? '停用' : '启用' }
   ];
 }
 
-function sqlTemplateCategoryOptions() {
-  return [
-    { value: 'sql_diagnostic', label: 'SQL 诊断', matches: ['connection', 'instance', 'lock'] },
-    { value: 'metadata', label: '元数据' },
-    { value: 'performance', label: '性能分析' },
-    { value: 'capacity', label: '容量分析', matches: ['storage', 'capacity'] },
-    { value: 'business_check', label: '业务核查' },
-    { value: 'other', label: '其他' }
-  ];
+function executionFields(kind, fields) {
+  return skillFields(kind, [
+    { key: 'title' },
+    { key: 'code', help: '使用字母、数字、下划线或短横线，保存后作为模板标识。', readonly: form => !!form.id },
+    { key: 'description', type: 'textarea' },
+    ...fields
+  ]);
 }
 
-function jmxTemplateCategoryOptions() {
-  return [
-    { value: 'java_monitoring', label: 'Java/JVM 监控' },
-    { value: 'kafka_monitoring', label: 'Kafka 监控' },
-    { value: 'middleware_monitoring', label: '中间件监控' },
-    { value: 'other', label: '其他' }
-  ];
+function parameterSchemaField() {
+  return { key: 'parameterSchemaJson', label: '执行参数', type: 'jsonSchemaString', span: 'col-12',
+    emptyText: '无参数可留空。', descriptionPlaceholder: '参数用途和取值说明' };
+}
+
+function templateToggle(list, save) {
+  return async (id, enabled) => {
+    const current = (await list()).find(item => item.id === id);
+    if (!current || current.publicationGroupId) throw Error('模板不存在或由发布流程管理');
+    return save({ ...current, enabled });
+  };
 }
 
 function previewText(value, maxLength = 80) {

@@ -35,3 +35,18 @@ test('metadata-only saves omit historical workflows, credentials, policy and tes
   assert.equal(queryContent(before, before), null);
   assert.deepEqual(queryContent({...before, sqlSteps:[]}, before), {sqlSteps:[]});
 });
+
+test('execution templates use stable codes and only expose Skills and execution inputs', () => {
+  for (const [kind, inputs] of Object.entries({
+    commandTemplate: ['commandTemplate', 'parameterSchemaJson'],
+    sqlTemplate: ['databaseType', 'datasourceId', 'sqlTemplate', 'parameterSchemaJson'],
+    jmxTemplate: ['serviceUrl', 'username', 'password', 'queriesJson'],
+  })) {
+    const keys = ['title', 'code', 'description', ...inputs];
+    const fields = skillFields(kind, [...keys, 'category', 'enabled', 'intentSignalsJson',
+      'riskLevel', 'routingLabelsJson', 'runtimeAction', 'toolName'].map(key => ({ key })));
+    assert.deepEqual(fields.map(f => f.key), keys);
+    assert.deepEqual(fields.slice(0, 3).map(f => f.label), ['中文简称', '英文名称', 'Skills 描述']);
+    assert(fields.slice(0, 3).every(f => f.required));
+  }
+});

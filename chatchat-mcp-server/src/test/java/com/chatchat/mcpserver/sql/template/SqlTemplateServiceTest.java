@@ -31,6 +31,25 @@ class SqlTemplateServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
+    void catalogRefreshPreservesAuthoredSkillsOnCurrentDefinition() {
+        var current = new SqlTemplateConfig();
+        current.setCode("MYSQL_SHOW_STATUS");
+        current.setSqlTemplate("SHOW STATUS");
+        current.setTitle("自定义简称");
+        current.setDescription("自定义用途及参数边界");
+        current.setEnabled(false);
+        current.setParameterSchemaJson("{}");
+        when(repository.findAll()).thenReturn(List.of(current));
+
+        service(new SqlTemplateSeedProperties()).listAll();
+
+        assertThat(current.getTitle()).isEqualTo("自定义简称");
+        assertThat(current.getDescription()).isEqualTo("自定义用途及参数边界");
+        assertThat(current.getParameterSchemaJson()).isEqualTo("{}");
+        assertThat(current.isEnabled()).isFalse();
+    }
+
+    @Test
     void invalidParameterSchemaIsRejectedInsteadOfSilentlyDisabled() {
         SqlTemplateService service = service(new SqlTemplateSeedProperties());
         SqlTemplateConfig config = template("BROKEN_SCHEMA");

@@ -510,7 +510,13 @@ export default {
         payload[field.key] = rowsToObject(this.objectDraft[field.key] || []);
       });
       this.visibleFormFields.filter(field => field.type === 'jsonSchemaString').forEach(field => {
-        payload[field.key] = JSON.stringify(rowsToSchema(this.schemaDraft[field.key] || []));
+        const rows = this.schemaDraft[field.key] || [];
+        // Keep constraints not represented by the visual editor on metadata-only edits.
+        if (field.key === 'parameterSchemaJson' && this.editingId && this.formFields[0]?.skillKind) {
+          const original = schemaToRows(parseObjectValue(this.form[field.key], objectSchema()));
+          if (JSON.stringify(rows) === JSON.stringify(original)) return;
+        }
+        payload[field.key] = JSON.stringify(rowsToSchema(rows));
       });
       this.visibleFormFields.filter(field => field.type === 'jsonSchema').forEach(field => {
         payload[field.key] = rowsToSchema(this.schemaDraft[field.key] || []);

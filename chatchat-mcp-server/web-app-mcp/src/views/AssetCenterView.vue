@@ -176,20 +176,14 @@
             v-if="visitedTemplateTabs.includes('ssh-template')"
             key="ssh-command-template-catalog"
             title="SSH 命令模板"
-            subtitle="维护 Linux 命令模板、参数 Schema、风险等级和意图信号。"
-            search-placeholder="搜索模板编号、名称、描述、分类或意图信号"
+            subtitle="填写命令和参数，仅在已授权的服务器上执行。"
+            search-placeholder="搜索中文简称、英文名称或 Skills 描述"
             :columns="commandTemplateColumns"
             :form-fields="commandTemplateFields"
             :defaults="commandTemplateDefaults"
-            :list-filters="commandTemplateListFilters"
-            :searchable-fields="[
-              'code',
-              'title',
-              'description',
-              'category',
-              'riskLevel',
-              'intentSignalsJson',
-            ]"
+            :list-filters="assetEnabledListFilters"
+            :searchable-fields="['title', 'code', 'description']"
+            :toggle-action="toggleCommandTemplate"
             :list-action="api.listCommandTemplates"
             :initial-items="sshCommandTemplates"
             :load-on-mount="false"
@@ -208,21 +202,14 @@
             v-if="visitedTemplateTabs.includes('sql-template')"
             key="sql-ops-template-catalog"
             title="SQL 运维模板"
-            subtitle="维护 SQL 运维查询模板、数据库类型、路由标签和意图信号。"
-            search-placeholder="搜索模板编号、名称、描述、分类、数据库类型或意图信号"
+            subtitle="填写 SQL 和参数，执行范围由数据源授权控制。"
+            search-placeholder="搜索中文简称、英文名称或 Skills 描述"
             :columns="sqlTemplateColumns"
             :form-fields="sqlTemplateFields"
             :defaults="sqlTemplateDefaults"
-            :list-filters="sqlTemplateListFilters"
-            :searchable-fields="[
-              'code',
-              'title',
-              'description',
-              'category',
-              'databaseType',
-              'datasourceId',
-              'intentSignalsJson',
-            ]"
+            :list-filters="assetEnabledListFilters"
+            :searchable-fields="['title', 'code', 'description']"
+            :toggle-action="toggleSqlTemplate"
             :list-action="api.listSqlTemplates"
             :initial-items="sqlOpsTemplates"
             :load-on-mount="false"
@@ -241,20 +228,14 @@
             v-if="visitedTemplateTabs.includes('jmx-template')"
             key="jmx-template-catalog"
             title="JMX 协议模板"
-            subtitle="维护 Java/Kafka 的只读 JMX 连接地址、MBean 属性清单和监控意图。"
-            search-placeholder="搜索模板编号、名称、服务器地址、分类或监控意图"
+            subtitle="配置 JMX 连接并测试只读属性查询。"
+            search-placeholder="搜索中文简称、英文名称或 Skills 描述"
             :columns="jmxTemplateColumns"
             :form-fields="jmxTemplateFields"
             :defaults="jmxTemplateDefaults"
-            :list-filters="jmxTemplateListFilters"
-            :searchable-fields="[
-              'code',
-              'title',
-              'description',
-              'serviceUrl',
-              'category',
-              'intentSignalsJson',
-            ]"
+            :list-filters="assetEnabledListFilters"
+            :searchable-fields="['title', 'code', 'description']"
+            :toggle-action="toggleJmxTemplate"
             :list-action="api.listJmxTemplates"
             :save-action="api.saveJmxTemplate"
             :remove-action="api.deleteJmxTemplate"

@@ -178,19 +178,16 @@ public class CommandTemplateService {
     }
 
     private void refreshDefaultTemplate(CommandTemplateConfig existing, DefaultTemplate template) {
+        // A catalog read must not reset authored Skills or bindings on an up-to-date definition.
+        // Continue migrating obsolete bundled executables through the existing repair path.
+        if (Objects.equals(existing.getCommandTemplate(), template.command())
+            && existing.getTitle() != null && !existing.getTitle().isBlank()
+            && existing.getDescription() != null && !existing.getDescription().isBlank()) {
+            return;
+        }
         String parameterSchema = writeJson(template.schema());
         String category = categoryFromCode(template.code());
         String intentSignals = writeJson(intentSignals(template));
-        if (Objects.equals(existing.getTitle(), template.title())
-            && Objects.equals(existing.getDescription(), template.description())
-            && Objects.equals(existing.getCommandTemplate(), template.command())
-            && Objects.equals(existing.getParameterSchemaJson(), parameterSchema)
-            && Objects.equals(existing.getRiskLevel(), "LOW")
-            && Objects.equals(existing.getCategory(), category)
-            && Objects.equals(existing.getIntentSignalsJson(), intentSignals)
-            && Objects.equals(existing.getRuntimeAction(), "confirm_required")) {
-            return;
-        }
         existing.setTitle(template.title());
         existing.setDescription(template.description());
         existing.setCommandTemplate(template.command());

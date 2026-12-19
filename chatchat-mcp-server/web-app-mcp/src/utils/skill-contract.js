@@ -1,6 +1,13 @@
 // Display only authoring inputs. Keep existing release, access and execution
 // settings on the draft so editing a label cannot reset a stored policy.
+const executionInputs = {
+  commandTemplate: ['commandTemplate', 'parameterSchemaJson'],
+  sqlTemplate: ['databaseType', 'datasourceId', 'sqlTemplate', 'parameterSchemaJson'],
+  jmxTemplate: ['serviceUrl', 'username', 'password', 'queriesJson'],
+};
+
 const inputs = {
+  ...executionInputs,
   ssh: ['hostname', 'port', 'username', 'authType', 'password', 'privateKey', 'passphrase', 'hostKeyFingerprint'],
   sql: ['databaseType', 'driverClass', 'jdbcUrl', 'username', 'password', 'metadataScopeValue'],
   http: ['technicalType', 'method', 'urlTemplate', 'headersJson', 'bodyTemplate', 'inputSchemaJson'],
@@ -11,19 +18,21 @@ const inputs = {
 export function skillFields(kind, fields) {
   const byKey = new Map(fields.map(field => [field.key, field]));
   const title = byKey.has('name') ? 'name' : 'title';
-  const labels = { [title]: '中文简称', toolName: '英文名称', description: 'Skills 描述' };
+  const execution = Object.hasOwn(executionInputs, kind);
+  const identifier = execution ? 'code' : 'toolName';
+  const labels = { [title]: '中文简称', [identifier]: '英文名称', description: 'Skills 描述' };
   return [...Object.keys(labels), ...inputs[kind]].filter(key => byKey.has(key)).map(key => {
     const field = byKey.get(key);
     if (labels[key]) return {
       ...field, skillKind: kind, label: labels[key], required: true, section: 'basic', sectionTitle: '名称与用途',
       sectionSubtitle: '', span: key === 'description' ? 'col-12' : 'col-md-6',
-      help: key === 'toolName' ? field.help : '',
+      help: key === identifier ? field.help : '',
       ...(key === 'description' ? { rows: 4,
         placeholder: '说明适用场景、所需参数、返回数据和使用边界。请勿填写密码或令牌。' } : {}),
     };
     const query = field.section === 'query';
     const result = { ...field, section: query ? 'query' : 'connection',
-      sectionTitle: query ? '查询与测试' : '数据源配置', sectionSubtitle: '' };
+      sectionTitle: execution ? '执行配置' : query ? '查询与测试' : '数据源配置', sectionSubtitle: '' };
     if (kind === 'ssh' && ['password', 'privateKey', 'passphrase'].includes(key)) {
       result.visible = form => form.authType === (key === 'password' ? 'PASSWORD' : 'PRIVATE_KEY');
       if (key === 'passphrase') result.type = 'password';

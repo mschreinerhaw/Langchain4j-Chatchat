@@ -137,9 +137,7 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
         meta.put("templates", jmxTemplateService.listEnabled().stream().map(template -> mutableMap(
             "templateId", template.getCode(),
             "name", template.getTitle(),
-            "description", template.getDescription(),
-            "category", template.getCategory(),
-            "intentSignals", readStringList(template.getIntentSignalsJson())
+            "description", template.getDescription()
         )).toList());
         meta.put("forbiddenTargetFields", List.of("serviceUrl", "url", "host", "hostname", "ip", "address", "username", "password"));
         meta.put("rawConnectionSpecReturned", false);
@@ -537,7 +535,6 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
             "category", firstText(template.getCategory(), "host_diagnostic"),
             "riskLevel", firstText(template.getRiskLevel(), "LOW"),
             "runtimeAction", firstText(template.getRuntimeAction(), "confirm_required"),
-            "intentSignals", readStringList(template.getIntentSignalsJson()),
             "parameterSchema", parameterSchema,
             "requiredParameters", requiredParameters,
             "parameterContract", mutableMap(
@@ -563,7 +560,7 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
         return mutableMap(
             "source", "ssh_template_query.templates[].templateId",
             "allowedSet", "authorizedCommandTemplates[].templateId or authorizedCommandTemplatesByAsset[].templates[].templateId",
-            "selectionFields", List.of("templateId", "name", "description", "intentSignals", "parameterSchema", "requiredParameters", "parameterContract", "invocationExample"),
+            "selectionFields", List.of("templateId", "name", "description", "parameterSchema", "requiredParameters", "parameterContract", "invocationExample"),
             "mustUseDiscoveredTemplate", true,
             "onNoMatch", "call ssh_template_query with executionContext; if no authorized template is returned, explain that no existing authorized template can satisfy the request",
             "doNotInventTemplateNames", true
@@ -612,21 +609,6 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
             // Fall through to stable empty schema.
         }
         return Map.of("type", "object", "properties", Map.of(), "required", List.of());
-    }
-
-    private List<String> readStringList(String json) {
-        if (json == null || json.isBlank()) {
-            return List.of();
-        }
-        try {
-            return objectMapper.readValue(json, new TypeReference<List<String>>() {}).stream()
-                .filter(value -> value != null && !value.isBlank())
-                .map(String::trim)
-                .distinct()
-                .toList();
-        } catch (Exception ignored) {
-            return List.of();
-        }
     }
 
     private String firstText(String value, String fallback) {

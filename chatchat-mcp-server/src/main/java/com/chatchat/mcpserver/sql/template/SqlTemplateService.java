@@ -352,23 +352,17 @@ public class SqlTemplateService {
     }
 
     private void refreshDefaultTemplate(SqlTemplateConfig existing, DefaultTemplate template) {
+        // A catalog read must not reset authored Skills or bindings on an up-to-date definition.
+        // Continue migrating obsolete bundled executables through the existing repair path.
+        if (Objects.equals(existing.getSqlTemplate(), template.sql())
+            && existing.getTitle() != null && !existing.getTitle().isBlank()
+            && existing.getDescription() != null && !existing.getDescription().isBlank()) {
+            return;
+        }
         String parameterSchema = writeJson(template.schema());
         String routingLabels = writeJson(template.routingLabels());
         String intentSignals = writeJson(template.intentSignals());
         String evidencePolicy = writeJson(template.evidencePolicy());
-        if (Objects.equals(existing.getTitle(), template.title())
-            && Objects.equals(existing.getDescription(), template.description())
-            && Objects.equals(existing.getSqlTemplate(), template.sql())
-            && Objects.equals(existing.getParameterSchemaJson(), parameterSchema)
-            && Objects.equals(existing.getRiskLevel(), template.riskLevel())
-            && Objects.equals(existing.getCategory(), template.category())
-            && Objects.equals(existing.getDatabaseType(), template.databaseType())
-            && Objects.equals(existing.getRoutingLabelsJson(), routingLabels)
-            && Objects.equals(existing.getIntentSignalsJson(), intentSignals)
-            && Objects.equals(existing.getEvidencePolicyJson(), evidencePolicy)
-            && existing.getDatasourceId() == null) {
-            return;
-        }
         existing.setTitle(template.title());
         existing.setDescription(template.description());
         existing.setSqlTemplate(template.sql());

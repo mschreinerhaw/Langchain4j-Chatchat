@@ -10,6 +10,7 @@ import com.chatchat.common.mcp.contract.McpTemplateBindingEvidence;
 import com.chatchat.common.mcp.runtime.McpAnalysisPayload;
 import com.chatchat.common.runtime.coding.*;
 import com.chatchat.common.tool.*;
+import com.chatchat.common.security.McpScopeExpression;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.*;
 import java.util.*;
@@ -235,6 +236,18 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                 "hasMoreDescription",end<description.length());
     }
 
+    // Mirror the catalog check for SQL queries using only the live Java binding.
+    static Map<String,Object> executionScope(Entry entry,String tenant) {
+        if (!"sql-template-workflow.v1".equals(entry.plugin())) return Map.of();
+        String key=entry.row().path("templateKey").asText();
+        if (!key.startsWith("database_query:") && !key.startsWith("sql_datasource:")) return Map.of();
+        if (!"read".equals(entry.row().path("operationLevel").asText()) || entry.target().isBlank()
+                || tenant==null || tenant.isBlank()) throw new SecurityException();
+        var scope=McpScopeExpression.of("sql_datasource","execute","query",tenant,entry.target(),"read");
+        if (!scope.equals(McpScopeExpression.parse(scope.value()))) throw new SecurityException();
+        return Map.of("scopeExpression",scope.value());
+    }
+
     private Map<String,Object> execute(CodingTaskContract c,Map<String,Entry> entries,Entry e,JsonNode schema,JsonNode input,String resume) {
         if(!schema.isObject()) throw new IllegalArgumentException();
         var params=json.convertValue(input,MAP);
@@ -249,10 +262,12 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                     && !json.valueToTree(params.get(k)).equals(json.valueToTree(compiled.parameters().get(k))))) return Map.of("error","UNVERIFIED_PARAMETERS");
         var args=new LinkedHashMap<String,Object>();
         var attrs=new LinkedHashMap<String,Object>();
+        var context=new LinkedHashMap<String,Object>();
         if(e.discovery().isEmpty()) {
             args.putAll(compiled.parameters());
             args.put(TemplateToolNames.EXPECTED_RELEASE,e.row().path("id").asText());
         } else {
+            context.putAll(executionScope(e,c.scope().tenantId()));
             var meta=directory.registry().getToolMetadata(e.executor());
             boolean byId=meta.getParameters()!=null && meta.getParameters().stream().anyMatch(p->"templateId".equals(p.getName()));
             args.put(byId?"templateId":"template",e.template());
@@ -295,7 +310,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             attrs.put("toolRegistryRevisions",Map.of(e.executor(),e.revision()));
             var invocation=ToolRuntimeRequest.builder().toolName(e.executor()).requestId(id)
                 .runtimeMode("analysis").allowedTools(List.of(e.executor())).tenantId(c.scope().tenantId()).userId(c.scope().userId())
-                .toolInput(ToolInput.builder().requestId(id).userId(c.scope().userId()).parameters(args).build()).attributes(attrs).build();
+                .toolInput(ToolInput.builder().requestId(id).userId(c.scope().userId()).parameters(args).context(context).build()).attributes(attrs).build();
             if(decision!=null && !"APPROVED".equals(decision.status())) {
                 result.put("status",decision.status());
                 result.put("approvalStatus",decision.status());

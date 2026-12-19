@@ -65,6 +65,14 @@ class TemplateAssetCatalogServiceTest {
         assertThat(service.assignedTemplates(keys)).extracting(TemplateAssetCatalogService.BoundTemplate::templateKey)
             .containsExactly("database_query:example");
         org.mockito.Mockito.verify(sources,org.mockito.Mockito.times(3)).listEnabled();
+        when(sources.listEnabled()).thenReturn(List.of());
+        assertThat(service.assignedTemplates(keys)).isEmpty();
+        when(queries.hasManagedSource(query)).thenReturn(true);
+        assertThat(service.assignedTemplates(keys)).extracting(TemplateAssetCatalogService.BoundTemplate::key)
+            .containsExactly("database_query:example@asset");
+        when(authorization.callerAllows(org.mockito.ArgumentMatchers.eq("sql_query_execute"),
+            org.mockito.ArgumentMatchers.notNull())).thenReturn(false);
+        assertThat(service.assignedTemplates(keys)).isEmpty();
     }
 
     @Test

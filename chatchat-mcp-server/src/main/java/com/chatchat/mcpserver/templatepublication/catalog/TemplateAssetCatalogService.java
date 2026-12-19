@@ -145,7 +145,15 @@ public class TemplateAssetCatalogService {
                 case DATABASE_QUERY -> {
                     for (var template : byName.getOrDefault(asset.templateId(),List.of())) {
                         var datasource = bySource.get(template.getDatasourceId());
-                        if (datasource == null) continue;
+                        if (datasource == null) {
+                            String id=template.getDatasourceId();
+                            if (id == null || id.isBlank() || !databaseQueryConfigService.hasManagedSource(template)) continue;
+                            if (!management && !authorizationService.callerAllows("sql_query_execute",
+                                McpScopeExpression.of(SQL,"execute","query",caller.tenantId(),id,"read"))) continue;
+                            result.add(bound(asset,id,id,"sql_query_execute",
+                                Map.of("datasourceId",id,"template",template.getToolName(),"permissionLevel","read"),template));
+                            continue;
+                        }
                         if (!management && !authorizationService.callerAllows("sql_query_execute",
                             McpScopeExpression.of(SQL, "execute", "query", caller.tenantId(), datasource.getId(), "read"))) continue;
                         result.add(bound(asset, datasource.getId(), datasource.getName(), "sql_query_execute",

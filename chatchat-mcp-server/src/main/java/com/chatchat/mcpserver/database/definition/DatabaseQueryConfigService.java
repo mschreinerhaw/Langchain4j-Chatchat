@@ -941,6 +941,12 @@ public class DatabaseQueryConfigService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
+    /** Only sources explicitly handled by the managed executor may omit a physical JDBC asset. */
+    public boolean hasManagedSource(DatabaseQueryConfig config) {
+        return config != null && config.isEnabled() && isInternalFinancialMarketDatasource(config)
+            && dataReadiness(config).ready();
+    }
+
     private boolean hasUsableDatasource(DatabaseQueryConfig config) {
         if (isInternalFinancialMarketDatasource(config)) {
             return dataReadiness(config).ready();

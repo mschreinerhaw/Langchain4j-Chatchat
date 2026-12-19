@@ -14,6 +14,18 @@ class TemplateWorkflowMcpTest {
     private final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
     private final String id="a".repeat(64);
 
+    @Test void sqlPolicyScopeComesFromBoundTargetAndCatalogLevel() {
+        var row=json.createObjectNode().put("templateKey","database_query:example").put("operationLevel","read");
+        var entry=new TemplateWorkflowDirectory.Entry("id","asset","bound-db","group","executor",1,"sql-template-workflow.v1",row);
+        assertEquals(Map.of("scopeExpression","mcp:sql_datasource:execute:query@tenant=t;domain=bound-db;level=read"),
+                TemplateWorkflowMcp.executionScope(entry,"t"));
+        assertThrows(SecurityException.class,()->TemplateWorkflowMcp.executionScope(entry,"t;domain=other"));
+        row.put("operationLevel","write");
+        assertThrows(SecurityException.class,()->TemplateWorkflowMcp.executionScope(entry,"t"));
+        row.remove("operationLevel");
+        assertThrows(SecurityException.class,()->TemplateWorkflowMcp.executionScope(entry,"t"));
+    }
+
     @Test void durableApprovalSurvivesInstanceChangesAndIsConsumedOnce() {
         var db=new DriverManagerDataSource("jdbc:h2:mem:approval-"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE","sa","");
         new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(

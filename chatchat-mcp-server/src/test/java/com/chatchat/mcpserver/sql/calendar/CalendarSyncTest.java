@@ -76,4 +76,20 @@ class CalendarSyncTest {
         assertEquals("FAILED",service.status().state().status());
         assertEquals(2,service.status().working().count());
     }
+
+    @Test void singleTableFilesNeverModifyOtherCalendar() throws Exception {
+        var trade=CalendarData.Kind.TRADING;
+        var work=CalendarData.Kind.WORKING;
+        var original=parse(SQL);
+        assertThrows(IllegalArgumentException.class,()->CalendarFiles.parse("SQL",SQL.getBytes(StandardCharsets.UTF_8),trade));
+        var combined=CalendarFiles.workbook(original);
+        var selected=CalendarFiles.parse("EXCEL",combined,work);
+        assertEquals(java.util.Set.of(work),selected.rows.keySet());
+        var single=CalendarFiles.workbook(original,trade);
+        assertThrows(IllegalArgumentException.class,()->CalendarFiles.parse("EXCEL",single,work));
+        service.apply(CalendarFiles.parse("EXCEL",single,trade),null,"EXCEL",0,"admin",false);
+        service.apply(selected,null,"EXCEL",1,"admin",false);
+        assertEquals(4,service.snapshot().data().rows.get(trade).size());
+        assertEquals(2,service.snapshot().data().rows.get(work).size());
+    }
 }

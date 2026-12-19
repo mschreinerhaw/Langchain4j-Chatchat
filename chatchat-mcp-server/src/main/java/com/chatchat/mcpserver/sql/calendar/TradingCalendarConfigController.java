@@ -39,19 +39,20 @@ public class TradingCalendarConfigController {
     }
 
     @PostMapping("/file")
-    public ApiResponse<?> file(HttpServletRequest r,@RequestParam("format") String format,
+    public ApiResponse<?> file(HttpServletRequest r,@RequestParam("format") String format,@RequestParam("table") String table,
                                @RequestParam("revision") long revision,@RequestParam("preview") boolean preview)throws IOException{
         String actor=admin(r);
-        var data=CalendarFiles.parse(format,r.getInputStream().readNBytes(5_000_001));
+        var data=CalendarFiles.parse(format,r.getInputStream().readNBytes(5_000_001),CalendarData.Kind.of(table));
         return ApiResponse.success(calendars.apply(data,null,format,revision,actor,preview));
     }
 
     @GetMapping("/excel")
-    public ResponseEntity<byte[]> download(HttpServletRequest r,@RequestParam(value="export",defaultValue="false") boolean export)throws IOException{
+    public ResponseEntity<byte[]> download(HttpServletRequest r,@RequestParam(value="export",defaultValue="false") boolean export,
+            @RequestParam(value="table",required=false) String table)throws IOException{
         admin(r);
         return ResponseEntity.ok().header("Content-Disposition","attachment; filename=calendar.xlsx")
             .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
-            .body(CalendarFiles.workbook(export?calendars.snapshot().data():new CalendarData()));
+            .body(CalendarFiles.workbook(export?calendars.snapshot().data():new CalendarData(),table==null?null:CalendarData.Kind.of(table)));
     }
 
     @PostMapping("/function-test")

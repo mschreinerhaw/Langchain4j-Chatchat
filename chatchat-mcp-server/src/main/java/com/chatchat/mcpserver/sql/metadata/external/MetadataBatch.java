@@ -43,11 +43,21 @@ final class MetadataBatch {
             case TABLE -> List.of("table",required(row,"datasource_id"),row.getOrDefault("db_name",""),row.getOrDefault("schema_name",""),name);
             case FIELD -> List.of("field",required(row,"table_id"),name);
         };
-        var target=switch(kind){case SOURCE -> sources;case TABLE -> tables;case FIELD -> fields;};
+        var target=rows(kind);
         if (!paths.add(path) || target.putIfAbsent(id,row)!=null)
             throw new IllegalArgumentException(kind.table+" 标识或对象路径重复");
         if (sources.size()>1000 || tables.size()>20000 || fields.size()>100000)
             throw new IllegalArgumentException("超出单批元数据容量");
+    }
+
+    Map<String,Map<String,String>> rows(Kind kind) {
+        return switch(kind){case SOURCE -> sources;case TABLE -> tables;case FIELD -> fields;};
+    }
+
+    void requireOnly(Kind selected) {
+        for(var kind:Kind.values())if(kind!=selected && !rows(kind).isEmpty())
+            throw new IllegalArgumentException("仅允许导入 "+selected.table+"，请拆分 SQL 文件");
+        if(rows(selected).isEmpty())throw new IllegalArgumentException("未读取到 "+selected.table+" 数据");
     }
 
     void validate() {

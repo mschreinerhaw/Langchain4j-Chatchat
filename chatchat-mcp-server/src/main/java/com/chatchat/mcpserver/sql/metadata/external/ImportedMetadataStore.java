@@ -85,6 +85,29 @@ public class ImportedMetadataStore {
         return decode(db.queryForObject("select config from mcp_meta_import where id=? for update",String.class,id),Config.class);
     }
 
+    // Serialize file batches per source. Revalidate the combined snapshot before replacing the index.
+    void merge(String id,MetadataBatch incoming,String actor){
+        tx.executeWithoutResult(t->{
+            var config=lock(id);
+            if("DB".equals(config.format()))throw new IllegalArgumentException("数据库来源不能追加文件");
+            var merged=new MetadataBatch();
+            java.util.function.BiConsumer<MetadataBatch.Kind,Map<String,String>> retain=(kind,row)->{
+                if(!incoming.rows(kind).containsKey(row.get("id")))merged.add(kind,row);
+            };
+            db.query("select info from mcp_meta_source where batch=?",r->{
+                retain.accept(MetadataBatch.Kind.SOURCE,decode(r.getString(1),Map.class));
+            },id);
+            db.query("select document from mcp_meta_document where batch=?",r->{
+                var doc=decode(r.getString(1),Document.class);
+                retain.accept(MetadataBatch.Kind.TABLE,doc.table());
+                for(var field:doc.fields())retain.accept(MetadataBatch.Kind.FIELD,field);
+            },id);
+            for(var kind:MetadataBatch.Kind.values())
+                incoming.rows(kind).values().forEach(row->merged.add(kind,row));
+            save(id,config,merged,actor);
+        });
+    }
+
     void reload(String id,MetadataBatch batch,String actor){
         tx.executeWithoutResult(t->{
             Config c=lock(id);
@@ -128,7 +151,10 @@ public class ImportedMetadataStore {
         } catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}
         if(!revision.equals(db.queryForObject("select revision from mcp_meta_import where id=?",String.class,id))){
             clear(id);
-            batch.sources.forEach((sid,row)->db.update("insert into mcp_meta_source(batch,sid,info) values(?,?,?)",id,sid,encode(row)));
+            db.batchUpdate("insert into mcp_meta_source(batch,sid,info) values(?,?,?)",
+                batch.sources.values(),200,(p,row)->{
+                    p.setString(1,id);p.setString(2,row.get("id"));p.setString(3,encode(row));
+                });
             var fields=batch.fields.values().stream().collect(java.util.stream.Collectors.groupingBy(r->r.get("table_id")));
             db.batchUpdate("insert into mcp_meta_document(batch,sid,tid,document,search_text) values(?,?,?,?,?)",
                 batch.tables.values(),200,(p,row)->{

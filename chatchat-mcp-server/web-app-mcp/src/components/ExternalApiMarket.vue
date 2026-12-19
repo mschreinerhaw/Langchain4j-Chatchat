@@ -86,17 +86,23 @@
       <el-form label-position="top">
         <el-form-item label="来源名称"><el-input v-model.trim="form.name" :disabled="existing" maxlength="100" /></el-form-item>
         <el-form-item label="接入方式">
-          <el-radio-group v-model="mode" :disabled="busy" @change="clearFile">
+          <el-radio-group v-model="mode" :disabled="busy" @change="target='ld_dataservice_api';clearFile()">
             <el-radio-button v-if="!existing" value="DB">数据库同步</el-radio-button>
             <el-radio-button value="DDL">SQL 文件导入</el-radio-button>
             <el-radio-button value="EXCEL">Excel 导入导出</el-radio-button>
           </el-radio-group>
         </el-form-item>
         <template v-if="mode!=='DB'">
+          <el-form-item label="目标表" required>
+            <el-select v-model="target" :disabled="busy" :filterable="mode==='DDL'" :allow-create="mode==='DDL'" @change="clearFile">
+              <el-option label="接口定义 · ld_dataservice_api" value="ld_dataservice_api" />
+              <el-option v-if="mode==='DDL'" label="通用接口定义 · external_api" value="external_api" />
+            </el-select>
+          </el-form-item>
           <div class="import-instructions">
             <span v-if="mode==='DDL'">请选择包含 INSERT INTO … VALUES 的 UTF-8 文件。仅解析接口定义，不执行 SQL。</span>
             <template v-else>
-              <span>在模板的第一张表填写数据，保留表头。</span>
+              <span>在模板的 API 工作表填写数据，保留表头。</span>
               <el-button link type="primary" @click="download(true)">下载 Excel 模板</el-button>
             </template>
           </div>
@@ -113,7 +119,7 @@
             </el-button>
             <div class="import-info" aria-live="polite">
               <strong>{{ upload ? upload.name : '或将文件拖到此处' }}</strong>
-              <span>{{ upload ? fileSize : mode==='DDL' ? '.sql · 最多 200 万字符，文件上限 5 MB' : '.xlsx · 文件上限 5 MB' }}</span>
+              <span>{{ upload ? fileSize : mode==='DDL' ? '.sql · 文件上限 5 MB' : '.xlsx · 文件上限 5 MB' }}</span>
             </div>
             <el-button v-if="upload" link type="danger" :disabled="busy" @click="clearFile">移除</el-button>
           </div>
@@ -148,7 +154,7 @@
         <p v-else>读取 {{ liveTable ? 'dedup_row_id' : 'id' }}、api_id、api_name、description、params、response_columns、version、state。</p>
         <el-form-item label="自动同步间隔（分钟，0 为仅手动）"><el-input-number v-model="form.intervalMinutes" :min="0" :max="10080" :precision="0" /></el-form-item>
         </template>
-        <p v-if="mode!=='DB'">每批最多 500 条。相同 id 更新，未提交的记录保留。导入后需在 API 市场同步。</p>
+        <p v-if="mode!=='DB'">每个文件最多 10,000 条，超过请分文件导入同一来源。相同 id 更新，未提交的记录保留。导入后需在 API 市场同步。</p>
       </el-form>
       <template #footer><el-button @click="creating=false">取消</el-button><el-button type="primary" :loading="busy" :disabled="!ready" @click="create">{{ mode==='DB'?'保存来源':'确认导入' }}</el-button></template>
     </el-dialog>

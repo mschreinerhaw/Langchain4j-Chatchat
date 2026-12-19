@@ -52,15 +52,21 @@
           <el-form-item label="自动同步间隔（分钟，0 为仅手动）"><el-input-number v-model="form.minutes" :min="0" :max="10080" :precision="0" /></el-form-item>
         </template>
         <template v-else>
-          <p v-if="mode==='SQL'">使用 UTF-8 文件，支持两张日历表的 INSERT INTO … VALUES。省略列名时按模板顺序提供全部九列。</p>
-          <p v-else><el-button link type="primary" @click="download(false)">下载 Excel 模板</el-button> 保留工作表名称和表头，日期填写 yyyyMMdd 整数。</p>
-          <div class="import-picker" @dragover.prevent @drop.prevent="!busy && choose($event.dataTransfer.files)">
+          <el-form-item label="目标表" required>
+            <el-select v-model="target" placeholder="请选择一张日历表" :disabled="busy">
+              <el-option label="交易日历 · t_ld_trading_calendar" value="t_ld_trading_calendar" />
+              <el-option label="工作日历 · t_ld_working_calendar" value="t_ld_working_calendar" />
+            </el-select>
+          </el-form-item>
+          <p v-if="mode==='SQL'">UTF-8 文件仅允许所选表的 INSERT INTO … VALUES。省略列名时按模板顺序提供全部九列。</p>
+          <p v-else><el-button link type="primary" @click="download(false,target)" :disabled="!target">下载单表模板</el-button> 仅读取选中的工作表。保留工作表名称和表头，日期填写 yyyyMMdd 整数。</p>
+          <div v-if="target" class="import-picker" @dragover.prevent @drop.prevent="!busy && choose($event.dataTransfer.files)">
             <input ref="picker" hidden type="file" :accept="extension" @change="choose($event.target.files)" />
             <el-button type="primary" plain @click="$refs.picker.click()">{{ file?'更换文件':'选择文件' }}</el-button>
             <div class="import-info"><strong>{{ file?.name || '或拖入文件' }}</strong><span>{{ extension }} · 上限 5 MB</span></div>
             <el-button v-if="file" link type="danger" @click="file=null;preview=null">移除</el-button>
           </div>
-          <p>按自然日更新文件中的记录，其他日期保留。导入后暂停数据库定时同步。</p>
+          <p>可按连续日期分文件导入，只更新所选表中提交的日期。导入后暂停数据库定时同步。</p>
         </template>
         <el-alert v-if="preview" type="success" :closable="false" title="源数据校验通过">
           <p>交易日历 · {{ range(preview.trading) }}</p><p>工作日历 · {{ range(preview.working) }}</p>

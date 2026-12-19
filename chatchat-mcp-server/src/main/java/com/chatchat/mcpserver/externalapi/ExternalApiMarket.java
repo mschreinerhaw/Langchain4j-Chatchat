@@ -109,12 +109,19 @@ public class ExternalApiMarket {
 
     // Store only the validated definition. A separate sync promotes the inbox to the market.
     int receive(String source,JsonNode rows,String actor) {
-        if (rows==null || !rows.isArray() || rows.isEmpty() || rows.size()>500)
-            throw new IllegalArgumentException("Expected 1-500 API definitions");
+        return receive(source,rows,actor,500);
+    }
+
+    private int receive(String source,JsonNode rows,String actor,int limit) {
+        if (rows==null || !rows.isArray() || rows.isEmpty() || rows.size()>limit)
+            throw new IllegalArgumentException("Expected 1-"+limit+" API definitions");
         return tx.execute(transaction->{
             if (!lock(source).format().manual())
                 throw new IllegalArgumentException("Not a push source");
             Set<String> keys=new HashSet<>();
+            var existing=new HashSet<>(db.queryForList("select id from mcp_external_inbox where source_id=?",String.class,source));
+            var updates=new ArrayList<Object[]>(500);
+            var inserts=new ArrayList<Object[]>(500);
             int added=0;
             int index=0;
             for (JsonNode row:rows) {
@@ -132,13 +139,18 @@ public class ExternalApiMarket {
                     field(row,"response_columns",65536),state,field(row,"version",100)));
                 if ("INVALID".equals(definition.status())) throw new IllegalArgumentException("第 "+index+" 条的名称、描述或参数定义不合规");
                 String key=hash(source+"|"+id), data=encode(definition);
-                if (db.update("update mcp_external_inbox set definition=?,external_id=? where source_id=? and id=?",data,id,source,key)==0) {
-                    db.update("insert into mcp_external_inbox(source_id,id,definition,external_id) values(?,?,?,?)",source,key,data,id);
-                    added++;
+                if(existing.contains(key))updates.add(new Object[]{data,id,source,key});
+                else {
+                    inserts.add(new Object[]{source,key,data,id});
+                    if(existing.size()+(++added)>100000)throw new IllegalArgumentException("Source limit exceeded");
+                }
+                if(index%500==0 || index==rows.size()){
+                    if(!updates.isEmpty())db.batchUpdate("update mcp_external_inbox set definition=?,external_id=? where source_id=? and id=?",updates);
+                    if(!inserts.isEmpty())db.batchUpdate("insert into mcp_external_inbox(source_id,id,definition,external_id) values(?,?,?,?)",inserts);
+                    updates.clear();
+                    inserts.clear();
                 }
             }
-            if (added>0 && db.queryForObject("select count(*) from mcp_external_inbox where source_id=?",Integer.class,source)>100000)
-                throw new IllegalArgumentException("Source limit exceeded");
             log.info("External API import actor={} source={} count={} added={}",actor,source,rows.size(),added);
             return rows.size();
         });
@@ -150,7 +162,7 @@ public class ExternalApiMarket {
         return tx.execute(transaction->{
             String id=source==null || source.isBlank()
                 ? add(new ExternalApiSource(name,null,null,format,null,null,0),actor) : source;
-            return new ImportResult(id,receive(id,rows,actor));
+            return new ImportResult(id,receive(id,rows,actor,10_000));
         });
     }
 

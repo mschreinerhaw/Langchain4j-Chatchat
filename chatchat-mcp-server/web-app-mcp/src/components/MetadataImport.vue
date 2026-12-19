@@ -6,7 +6,7 @@
         <p>导入数据源、表和字段描述。导入后仅管理员可预览，绑定已登记的资产后可供授权探索。</p>
       </div>
       <div>
-        <el-button @click="template">下载 Excel 模板</el-button>
+        <el-button @click="template()">下载 Excel 模板</el-button>
         <el-button type="primary" @click="open(false)">新增来源</el-button>
       </div>
     </header>
@@ -22,7 +22,7 @@
           <span>分钟，0 为暂停</span>
           <el-button @click="action('/schedule?minutes='+minutes,'PUT')">保存周期</el-button>
         </template>
-        <el-button v-else @click="open(true)">重新导入</el-button>
+        <el-button v-else @click="open(true)">继续导入</el-button>
         <el-popconfirm title="移除此外部快照及探索绑定？已登记资产不受影响。" @confirm="action('','DELETE')">
           <template #reference><el-button type="danger" plain>移除来源</el-button></template>
         </el-popconfirm>
@@ -102,16 +102,23 @@
           <p>可使用同列名视图。数据库只读取 Excel 模板所列字段。</p>
         </template>
         <template v-else>
-          <p v-if="form.format==='SQL'">上传含三张表带列名 INSERT INTO 的 UTF-8 文件。仅解析字面量，不执行 SQL。</p>
-          <p v-else>依次填写三张工作表，保留表头，长 ID 按文本填写。<el-button type="primary" link @click="template">下载 Excel 模板</el-button></p>
-          <div class="import-picker" @dragover.prevent @drop.prevent="choose($event.dataTransfer.files)">
+          <el-form-item label="目标表" required>
+            <el-select v-model="form.target" placeholder="请选择一张元数据表" :disabled="busy" @change="file=null">
+              <el-option v-for="(table,i) in ['ld_datasource','ld_rs_table','ld_rs_table_column']" :key="table"
+                :value="table" :label="tableLabels[i]+' · '+table" :disabled="i>0 && (!replacing || (i===2 && !current?.tables))" />
+            </el-select>
+          </el-form-item>
+          <p>先导入数据源，再在同一来源点击「继续导入」，依次添加数据表和字段。相同 ID 更新，未提交的记录保留。</p>
+          <p v-if="form.format==='SQL'">仅支持所选表带列名的 INSERT INTO … VALUES，使用 UTF-8 文件。</p>
+          <p v-else>仅读取所选工作表，保留表头，长 ID 使用文本。<el-button type="primary" link :disabled="!form.target" @click="template(form.target)">下载单表模板</el-button></p>
+          <div v-if="form.target" class="import-picker" @dragover.prevent @drop.prevent="!busy && choose($event.dataTransfer.files)">
             <input ref="picker" hidden type="file" :accept="extension" @change="choose($event.target.files)" />
             <el-button type="primary" plain @click="$refs.picker.click()">{{ file?'更换文件':'选择文件' }}</el-button>
             <div class="import-info"><strong>{{ file?.name || '或将文件拖到此处' }}</strong><span>{{ extension }} · 上限 5 MB</span></div>
             <el-button v-if="file" link type="danger" @click="file=null">移除</el-button>
           </div>
         </template>
-        <el-alert :closable="false" title="请勿上传密码、证书或连接配置。每次导入完整快照，内容变化后需重新绑定探索。" />
+        <el-alert :closable="false" title="请勿上传密码、证书或连接配置。内容变化后需重新绑定探索。" />
       </el-form>
       <template #footer>
         <el-button @click="editing=false">取消</el-button>

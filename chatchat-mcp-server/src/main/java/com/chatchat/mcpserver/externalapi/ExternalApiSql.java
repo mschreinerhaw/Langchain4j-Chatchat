@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import net.sf.jsqlparser.expression.*;
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList;
 import net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList;
-import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import com.chatchat.mcpserver.imports.ImportFiles;
 import net.sf.jsqlparser.statement.create.table.CreateTable;
 import net.sf.jsqlparser.statement.insert.Insert;
 import net.sf.jsqlparser.statement.select.Values;
@@ -16,41 +16,44 @@ import java.util.*;
 final class ExternalApiSql {
     private ExternalApiSql() {}
 
-    static ArrayNode parse(String sql) {
-        if (sql==null || sql.isBlank() || sql.length()>2_000_000)
-            throw new IllegalArgumentException("请填写不超过 200 万字符的 SQL");
+    static ArrayNode parse(String sql) {return parse(sql,null);}
+
+    static ArrayNode parse(String sql,String targetTable) {
+        if (sql==null || sql.isBlank() || sql.length()>5_242_880)
+            throw new IllegalArgumentException("请选择不超过 5 MB 的 SQL 文件");
         var result=JsonNodeFactory.instance.arrayNode();
-        String table=null;
-        List<String> declared=null;
-        try {
-            for (var statement:CCJSqlParserUtil.parseStatements(sql)) {
-                if (statement instanceof CreateTable create && table==null && create.getSelect()==null
-                        && create.getColumnDefinitions()!=null) {
-                    table=name(create.getTable().getFullyQualifiedName());
-                    declared=create.getColumnDefinitions().stream().map(c->name(c.getColumnName())).toList();
-                    if (new HashSet<>(declared).size()!=declared.size()) throw invalid();
-                } else if (statement instanceof Insert insert && insert.getSelect() instanceof Values values
-                        && insert.getReturningClause()==null && insert.getConflictAction()==null
-                        && insert.getOutputClause()==null && insert.getWithItemsList()==null
-                        && (insert.getDuplicateUpdateSets()==null || insert.getDuplicateUpdateSets().isEmpty())) {
-                    String target=name(insert.getTable().getFullyQualifiedName());
-                    if (table==null) table=target;
-                    if (!table.equals(target)) throw invalid();
-                    var columns=insert.getColumns()==null?declared:
-                        insert.getColumns().stream().map(c->name(c.getColumnName())).toList();
-                    if (columns==null || columns.size()!=new HashSet<>(columns).size()
-                            || (declared!=null && !declared.containsAll(columns))) throw invalid();
-                    var expressions=values.getExpressions();
-                    if (expressions instanceof ParenthesedExpressionList<?>) add(result,columns,expressions);
-                    else for (var expression:expressions) {
-                        if (!(expression instanceof ParenthesedExpressionList<?> row)) throw invalid();
-                        add(result,columns,row);
-                    }
-                } else throw invalid();
-            }
-        } catch (net.sf.jsqlparser.JSQLParserException ex) {
-            throw invalid();
+        class Schema {
+            String table;
+            List<String> declared;
         }
+        var schema=new Schema();
+        ImportFiles.statements(sql,statement->{
+            if (statement instanceof CreateTable create && schema.table==null && create.getSelect()==null
+                    && create.getColumnDefinitions()!=null) {
+                schema.table=name(create.getTable().getFullyQualifiedName());
+                schema.declared=create.getColumnDefinitions().stream().map(c->name(c.getColumnName())).toList();
+                if (new HashSet<>(schema.declared).size()!=schema.declared.size()) throw invalid();
+            } else if (statement instanceof Insert insert && insert.getSelect() instanceof Values values
+                    && insert.getReturningClause()==null && insert.getConflictAction()==null
+                    && insert.getOutputClause()==null && insert.getWithItemsList()==null
+                    && (insert.getDuplicateUpdateSets()==null || insert.getDuplicateUpdateSets().isEmpty())) {
+                String target=name(insert.getTable().getFullyQualifiedName());
+                if (targetTable!=null && !targetTable.equalsIgnoreCase(name(insert.getTable().getName())))
+                    throw new IllegalArgumentException("SQL 文件只能包含 "+targetTable+" 的数据");
+                if (schema.table==null) schema.table=target;
+                if (!schema.table.equals(target)) throw invalid();
+                var columns=insert.getColumns()==null?schema.declared:
+                    insert.getColumns().stream().map(c->name(c.getColumnName())).toList();
+                if (columns==null || columns.size()!=new HashSet<>(columns).size()
+                        || (schema.declared!=null && !schema.declared.containsAll(columns))) throw invalid();
+                var expressions=values.getExpressions();
+                if (expressions instanceof ParenthesedExpressionList<?>) add(result,columns,expressions);
+                else for (var expression:expressions) {
+                    if (!(expression instanceof ParenthesedExpressionList<?> row)) throw invalid();
+                    add(result,columns,row);
+                }
+            } else throw invalid();
+        });
         if (result.isEmpty()) throw new IllegalArgumentException("建表语句仅定义结构，请补充 INSERT INTO … VALUES 数据");
         return result;
     }
@@ -60,7 +63,7 @@ final class ExternalApiSql {
     }
 
     private static void add(ArrayNode result,List<String> columns,ExpressionList<?> values) {
-        if (columns.size()!=values.size() || result.size()>=500) throw invalid();
+        if (columns.size()!=values.size() || result.size()>=10_000) throw invalid();
         var row=result.addObject();
         boolean physical=columns.contains("dedup_row_id");
         for (int i=0;i<columns.size();i++) {
@@ -78,6 +81,6 @@ final class ExternalApiSql {
     }
 
     private static IllegalArgumentException invalid() {
-        return new IllegalArgumentException("仅支持单表 CREATE TABLE 和最多 500 行的 INSERT VALUES，值限字符串、整数或 NULL");
+        return new IllegalArgumentException("仅支持单表 CREATE TABLE 和最多 10000 行的 INSERT VALUES，值限字符串、整数或 NULL");
     }
 }

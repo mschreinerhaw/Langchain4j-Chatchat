@@ -168,4 +168,27 @@ class ImportedMetadataTest {
         var book=MetadataInputs.excel(MetadataInputs.template());
         assertThrows(IllegalArgumentException.class,book::validate);
     }
+
+    @Test void singleTableBatchesPreserveParentsAndValidateBeforeCommit() throws Exception {
+        var parts=SQL.split(";");
+        var first=MetadataInputs.sql(parts[0]);
+        first.requireOnly(MetadataBatch.Kind.SOURCE);
+        assertThrows(IllegalArgumentException.class,()->MetadataInputs.sql(SQL).requireOnly(MetadataBatch.Kind.SOURCE));
+        String id=store.create(new ImportedMetadataStore.Config("demo","SQL",null,null,0),first,"admin");
+        store.merge(id,MetadataInputs.sql(parts[1]),"admin");
+        store.merge(id,MetadataInputs.sql(parts[2]),"admin");
+        var fields=new StringBuilder();
+        for(int i=100;i<2100;i++)fields.append("insert into ld_rs_table_column (id,table_id,name) values (")
+            .append(i).append(",2,'column_").append(i).append("');");
+        store.merge(id,MetadataInputs.sql(fields.toString()),"admin");
+        var saved=store.list().get(0);
+        assertEquals(2002,saved.fields());
+        assertEquals(3,saved.tables());
+        assertThrows(IllegalArgumentException.class,()->store.merge(id,MetadataInputs.sql(parts[2].replace("(10,2","(10,999")),"admin"));
+        assertEquals(saved,store.list().get(0));
+        var bytes=MetadataInputs.template(MetadataBatch.Kind.TABLE);
+        assertThrows(IllegalArgumentException.class,()->MetadataInputs.excel(bytes,MetadataBatch.Kind.FIELD));
+        var empty=MetadataInputs.excel(bytes,MetadataBatch.Kind.TABLE);
+        assertThrows(IllegalArgumentException.class,()->empty.requireOnly(MetadataBatch.Kind.TABLE));
+    }
 }

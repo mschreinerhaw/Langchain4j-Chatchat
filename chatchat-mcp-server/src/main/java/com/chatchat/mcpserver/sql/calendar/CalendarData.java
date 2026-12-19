@@ -38,6 +38,7 @@ final class CalendarData {
     void validate(){
         if(rows.isEmpty())throw new IllegalArgumentException("未读取到日历数据");
         rows.forEach((kind,table)->{
+            if(table.size()>100000)throw new IllegalArgumentException("单张日历最多 10 万行");
             Integer previous=null;
             for(Integer[] row:table.values()){
                 if(previous!=null && row[0].intValue()!=row[1].intValue() && !previous.equals(row[1]))

@@ -37,11 +37,11 @@ public class ImportedMetadataController {
     }
 
     @GetMapping("/template")
-    public ResponseEntity<byte[]> download(HttpServletRequest r) throws IOException {
+    public ResponseEntity<byte[]> download(HttpServletRequest r,@RequestParam(name="table",required=false) String table) throws IOException {
         admin(r);
         return ResponseEntity.ok().header("Content-Disposition","attachment; filename=metadata.xlsx")
             .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
-            .body(MetadataInputs.template());
+            .body(MetadataInputs.template(table==null?null:MetadataBatch.Kind.of(table)));
     }
 
     @GetMapping("/databases")
@@ -56,16 +56,19 @@ public class ImportedMetadataController {
     }
 
     @PostMapping("/file")
-    public ApiResponse<?> upload(HttpServletRequest r,@RequestParam("format") String format,
+    public ApiResponse<?> upload(HttpServletRequest r,@RequestParam("format") String format,@RequestParam("table") String table,
         @RequestParam(name="name",required=false) String name,@RequestParam(name="id",required=false) String id) throws IOException {
         String actor=admin(r);
         if(!Set.of("SQL","EXCEL").contains(format))throw new IllegalArgumentException("请选择 SQL 或 Excel");
+        var kind=MetadataBatch.Kind.of(table);
         byte[] bytes=r.getInputStream().readNBytes(5_000_001);
         if(bytes.length>5_000_000)throw new IllegalArgumentException("文件超过 5 MB");
-        var batch=format.equals("EXCEL")?MetadataInputs.excel(bytes):
+        var batch=format.equals("EXCEL")?MetadataInputs.excel(bytes,kind):
             MetadataInputs.sql(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().replaceFirst("^\uFEFF",""));
+        batch.requireOnly(kind);
+        if(id==null && kind!=MetadataBatch.Kind.SOURCE)throw new IllegalArgumentException("请先导入数据源表，再选择该来源继续导入");
         if(id==null)return ApiResponse.success(store.create(new ImportedMetadataStore.Config(name,format,null,null,0),batch,actor));
-        store.reload(id,batch,actor);
+        store.merge(id,batch,actor);
         return ApiResponse.success(id);
     }
 

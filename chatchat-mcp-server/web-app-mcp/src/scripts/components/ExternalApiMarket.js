@@ -15,7 +15,7 @@ export default {
   data() {
     return {
       busy:false, creating:false, reviewing:false, sources:[], databases:[], gateways:[],
-      selected:this.initialSource, status:'', picks:[], queue:[], mode:'DB', existing:false, upload:null, dragging:false, fileError:'', receipt:'', minutes:0, page:1, query:'', total:0, items:[], form:{}, columns:{}, linked:false,
+      selected:this.initialSource, status:'', picks:[], queue:[], mode:'DB', existing:false, target:'ld_dataservice_api', upload:null, dragging:false, fileError:'', receipt:'', minutes:0, page:1, query:'', total:0, items:[], form:{}, columns:{}, linked:false,
       relation:{}, detail:null, row:null, review:{},
       labels:{INCOMPLETE:'缺少 Skills 描述',REVIEW:'待审核', UNPUBLISHED:'源端未发布', MISSING:'源端缺失', INVALID:'定义不合规'},
       fields:{id:'唯一标识',name:'英文名称',title:'中文简称',description:'Skills 描述',state:'发布状态（0 已发布）',
@@ -33,7 +33,7 @@ export default {
     },
     ready(){
       if(!this.form.name?.trim())return false;
-      if(this.mode!=='DB')return !!this.upload;
+      if(this.mode!=='DB')return !!this.upload && !!this.target;
       return !!this.form.datasourceId && !!this.form.database && !!this.form.tableName;
     },
     current(){ return this.sources.find(s=>s.id===this.selected); },
@@ -110,6 +110,7 @@ export default {
     schedule(){this.run(async()=>{await send('/'+this.selected+'/schedule?minutes='+this.minutes,'PUT');await this.refresh();});},
     openSource(existing=false){
       this.existing=existing;
+      this.target='ld_dataservice_api';
       this.mode=existing?(this.current.config.format==='DDL'?'DDL':'EXCEL'):'DB';
       this.form={name:existing?this.current.config.name:'',datasourceId:'',format:'STANDARD',database:'',tableName:'ld_dataservice_api',intervalMinutes:0};
       this.linked=false; this.relation={}; this.clearFile(); this.receipt='';
@@ -137,22 +138,9 @@ export default {
     async importFile(){
       const query=new URLSearchParams(this.existing?{source:this.selected}:{name:this.form.name});
       const ddl=this.mode==='DDL';
-      let body=this.upload;
-      if(ddl){
-        try{
-          body=new TextDecoder('utf-8',{fatal:true}).decode(await this.upload.arrayBuffer());
-        }catch{
-          this.fileError='无法读取 SQL 文件，请另存为 UTF-8 后重试';
-          return;
-        }
-        if(!body.trim() || body.length>2000000){
-          this.fileError='SQL 内容不能为空或超过 200 万字符';
-          return;
-        }
-      }
+      query.set('table',this.target);
       const result=await apiFetch(root+(ddl?'/ddl?':'/excel?')+query,{
-        method:'POST',body,
-        headers:{'Content-Type':ddl?'text/plain; charset=UTF-8':'application/octet-stream'}
+        method:'POST',body:this.upload,headers:{'Content-Type':'application/octet-stream'}
       });
       this.selected=result.source;
       this.receipt='已导入 '+result.count+' 条定义，请前往 API 市场点击同步。';

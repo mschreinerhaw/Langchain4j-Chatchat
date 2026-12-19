@@ -46,15 +46,20 @@ public class ExternalApiController {
     }
     @PostMapping("/ddl")
     public ApiResponse<?> ddl(HttpServletRequest request,@RequestParam(name="source",required=false) String source,
-                              @RequestParam(name="name",required=false) String name,@RequestBody String sql) {
+                              @RequestParam(name="name",required=false) String name,@RequestParam("table") String table) throws IOException {
         String actor=admin(request);
-        return ApiResponse.success(market.importRows(source,name,ExternalApiSource.Format.DDL,ExternalApiSql.parse(sql),actor));
+        if(!table.matches("[A-Za-z_][A-Za-z_0-9]{0,62}"))throw new IllegalArgumentException("请选择或填写接口表名");
+        byte[] bytes=request.getInputStream().readNBytes(5_242_881);
+        if(bytes.length>5_242_880)throw new IllegalArgumentException("SQL 文件不能超过 5 MB");
+        String sql=java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().replaceFirst("^\uFEFF","");
+        return ApiResponse.success(market.importRows(source,name,ExternalApiSource.Format.DDL,ExternalApiSql.parse(sql,table),actor));
     }
 
     @PostMapping("/excel")
     public ApiResponse<?> excel(HttpServletRequest request,@RequestParam(name="source",required=false) String source,
-                                @RequestParam(name="name",required=false) String name) throws IOException {
+                                @RequestParam(name="name",required=false) String name,@RequestParam("table") String table) throws IOException {
         String actor=admin(request);
+        if(!"ld_dataservice_api".equals(table))throw new IllegalArgumentException("请选择 API 接口表");
         byte[] bytes=request.getInputStream().readNBytes(5_242_881);
         return ApiResponse.success(market.importRows(source,name,ExternalApiSource.Format.EXCEL,ExternalApiWorkbook.read(bytes),actor));
     }

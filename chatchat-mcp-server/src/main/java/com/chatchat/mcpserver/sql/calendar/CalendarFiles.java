@@ -3,7 +3,7 @@ package com.chatchat.mcpserver.sql.calendar;
 import com.chatchat.mcpserver.sql.calendar.CalendarData.Kind;
 import net.sf.jsqlparser.expression.*;
 import net.sf.jsqlparser.expression.operators.relational.*;
-import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import com.chatchat.mcpserver.imports.ImportFiles;
 import net.sf.jsqlparser.statement.insert.Insert;
 import net.sf.jsqlparser.statement.select.Values;
 import org.apache.poi.ss.usermodel.*;
@@ -13,32 +13,35 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.zip.ZipInputStream;
 
 final class CalendarFiles {
     private CalendarFiles(){}
 
     static CalendarData parse(String format,byte[] bytes) {
+        return parse(format,bytes,null);
+    }
+    static CalendarData parse(String format,byte[] bytes,Kind target) {
         if(bytes.length==0 || bytes.length>5_000_000)throw new IllegalArgumentException("请选择 5 MB 以内的非空文件");
         try {
             return switch(format) {
-                case "SQL" -> sql(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().replaceFirst("^\uFEFF",""));
-                case "EXCEL" -> excel(bytes);
+                case "SQL" -> sql(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().replaceFirst("^\uFEFF",""),target);
+                case "EXCEL" -> excel(bytes,target);
                 default -> throw new IllegalArgumentException("未知文件类型");
             };
-        }catch(IOException | net.sf.jsqlparser.JSQLParserException e){
+        }catch(IOException e){
             throw new IllegalArgumentException("无法解析日历文件，请检查 UTF-8 SQL 或 Excel 模板格式");
         }
     }
 
-    private static CalendarData sql(String sql) throws net.sf.jsqlparser.JSQLParserException {
+    private static CalendarData sql(String sql,Kind target) {
         var data=new CalendarData();
-        for(var stmt:CCJSqlParserUtil.parseStatements(sql)){
+        ImportFiles.statements(sql,stmt->{
             if(!(stmt instanceof Insert insert) || !(insert.getSelect() instanceof Values values)
                     || insert.getWithItemsList()!=null || insert.getConflictAction()!=null || insert.getReturningClause()!=null
                     || insert.getOutputClause()!=null || (insert.getDuplicateUpdateSets()!=null && !insert.getDuplicateUpdateSets().isEmpty()))
                 throw new IllegalArgumentException("仅支持日历表 INSERT INTO … VALUES 语句");
             Kind kind=Kind.of(identifier(insert.getTable().getName()));
+            if(target!=null && target!=kind)throw new IllegalArgumentException("仅允许导入 "+target.table+"，请拆分 SQL 文件");
             var columns=insert.getColumns()==null?kind.columns:
                 insert.getColumns().stream().map(c->identifier(c.getColumnName())).toList();
             if(!kind.columns.containsAll(columns) || new HashSet<>(columns).size()!=columns.size())
@@ -49,7 +52,7 @@ final class CalendarFiles {
                 if(!(value instanceof ParenthesedExpressionList<?> row))throw new IllegalArgumentException("请使用 VALUES 数据行");
                 addSql(data,kind,columns,row);
             }
-        }
+        });
         return data;
     }
     private static String identifier(String name){
@@ -72,12 +75,13 @@ final class CalendarFiles {
         catch(NumberFormatException e){throw new IllegalArgumentException("日历字段须为整数，日期使用 yyyyMMdd");}
     }
 
-    static byte[] workbook(CalendarData data) throws IOException {
+    static byte[] workbook(CalendarData data) throws IOException {return workbook(data,null);}
+    static byte[] workbook(CalendarData data,Kind target) throws IOException {
         try(var book=new XSSFWorkbook();var out=new ByteArrayOutputStream()){
             var heading=book.createCellStyle();
             heading.setFillForegroundColor(IndexedColors.LIGHT_CORNFLOWER_BLUE.getIndex());
             heading.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            for(Kind kind:Kind.values()){
+            for(Kind kind:target==null?Kind.values():new Kind[]{target}){
                 var sheet=book.createSheet(kind.table);
                 sheet.createFreezePane(0,1);
                 var header=sheet.createRow(0);
@@ -100,39 +104,15 @@ final class CalendarFiles {
         }
     }
 
-    private static CalendarData excel(byte[] bytes) throws IOException {
-        try(var zip=new ZipInputStream(new ByteArrayInputStream(bytes))){
-            int size=0,entries=0;
-            var buf=new byte[8192];
-            while(zip.getNextEntry()!=null){
-                if(++entries>100)throw new IOException();
-                for(int n;(n=zip.read(buf))!=-1;)if((size+=n)>40_000_000)throw new IOException();
-            }
-        }
+    private static CalendarData excel(byte[] bytes,Kind target) {
         var data=new CalendarData();
-        try(var book=new XSSFWorkbook(new ByteArrayInputStream(bytes))){
-            if(book.isMacroEnabled() || !book.getExternalLinksTable().isEmpty())throw new IOException();
-            for(var sheet:book){
-                Kind kind=Kind.of(sheet.getSheetName());
-                var header=sheet.getRow(0);
-                if(header==null || header.getLastCellNum()!=9)throw new IOException();
-                for(int i=0;i<9;i++)if(!kind.columns.get(i).equalsIgnoreCase(text(header.getCell(i))))throw new IOException();
-                for(var line:sheet){
-                    if(line.getRowNum()==0)continue;
-                    if(line.getLastCellNum()>9)throw new IOException();
-                    var row=new Integer[9];
-                    for(int i=0;i<9;i++)row[i]=integer(text(line.getCell(i)));
-                    if(Arrays.stream(row).anyMatch(Objects::nonNull))data.add(kind,row);
-                }
-            }
+        for(Kind kind:target==null?Kind.values():new Kind[]{target}){
+            ImportFiles.sheet(bytes,kind.table,kind.columns,40_000_000,values->{
+                var row=new Integer[9];
+                for(int i=0;i<9;i++)row[i]=integer(values.get(i));
+                data.add(kind,row);
+            });
         }
         return data;
-    }
-    private static String text(Cell cell) throws IOException {
-        if(cell==null || cell.getCellType()==CellType.BLANK)return "";
-        if(cell.getCellType()==CellType.STRING)return cell.getStringCellValue().strip();
-        if(cell.getCellType()==CellType.NUMERIC && !DateUtil.isCellDateFormatted(cell))
-            return java.math.BigDecimal.valueOf(cell.getNumericCellValue()).stripTrailingZeros().toPlainString();
-        throw new IOException();
     }
 }

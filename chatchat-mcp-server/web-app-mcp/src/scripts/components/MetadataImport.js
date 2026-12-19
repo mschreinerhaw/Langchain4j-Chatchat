@@ -23,7 +23,7 @@ export default {
     source(){ return this.sources.find(s=>s.sid===this.sid); },
     extension(){ return this.form.format==='SQL'?'.sql':'.xlsx'; },
     path(){return '/'+this.id+'/'+this.sid;},
-    ready(){return this.form.name && (this.form.format==='DB'?this.form.assetId && this.form.database && this.form.tables.every(t=>t):this.file);}
+    ready(){return this.form.name && (this.form.format==='DB'?this.form.assetId && this.form.database && this.form.tables.every(t=>t):this.form.target && this.file);}
   },
   mounted(){this.run(()=>this.load());},
   methods:{
@@ -51,7 +51,7 @@ export default {
       this.replacing=replace;
       this.file=null;
       this.form={name:replace?this.current.config.name:'',format:replace?this.current.config.format:'DB',
-        assetId:'',database:'',minutes:0,tables:['ld_datasource','ld_rs_table','ld_rs_table_column']};
+        target:replace?'':'ld_datasource',assetId:'',database:'',minutes:0,tables:['ld_datasource','ld_rs_table','ld_rs_table_column']};
       this.editing=true;
       if(!replace)this.run(async()=>{this.assets=await send('/assets');});
     },
@@ -66,13 +66,13 @@ export default {
       }
       this.file=f;
     },
-    template(){
+    template(table){
       this.run(async()=>{
-        const r=await fetch(root+'/template',{headers:{Authorization:'Bearer '+getToken()}});
+        const r=await fetch(root+'/template'+(table?'?table='+table:''),{headers:{Authorization:'Bearer '+getToken()}});
         if(!r.ok || !r.headers.get('content-type')?.includes('spreadsheetml'))throw new Error('下载模板失败');
         const link=document.createElement('a');
         link.href=URL.createObjectURL(await r.blob());
-        link.download='元数据导入模板.xlsx';
+        link.download=(table || '元数据导入模板')+'.xlsx';
         link.click();
         setTimeout(()=>URL.revokeObjectURL(link.href),1000);
       });
@@ -80,9 +80,9 @@ export default {
     submit(){
       this.run(async()=>{
         const f=this.form;
-        if(f.format==='DB')this.id=await send('/database','POST',f);
+        if(f.format==='DB')this.id=await send('/database','POST',{...f,target:undefined});
         else{
-          const params=new URLSearchParams({format:f.format,name:f.name});
+          const params=new URLSearchParams({format:f.format,name:f.name,table:f.target});
           if(this.replacing)params.set('id',this.id);
           this.id=await apiFetch(root+'/file?'+params,{method:'POST',body:this.file,headers:{'Content-Type':'application/octet-stream'}});
         }

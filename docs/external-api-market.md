@@ -12,7 +12,7 @@
 
 ## SQL 文件导入
 
-点击「选择文件」或拖入含 INSERT INTO … VALUES 的 UTF-8 .sql 文件（支持 BOM，最多 5 MB、200 万字符、500 条）。推荐显式列名。省略列名时，同一文件需要先给出对应的 CREATE TABLE。平台解析字面量，不连接数据库执行脚本。单独的 CREATE TABLE 没有接口数据行。支持字符串、整数、NULL，字符串内的单引号用两个单引号表示。额外列仅参与定位，SQL、地址和请求头等不进入定义。存在 dedup_row_id 列时使用它作为唯一标识。
+选择目标表（默认 ld_dataservice_api，可选 external_api 或输入其他接口表名），上传该表的 UTF-8 .sql 文件（支持 BOM，最多 5 MB、10000 条）。文件中的 INSERT INTO … VALUES 必须指向同一张表。推荐显式列名。省略列名时，同一文件需要先给出对应的 CREATE TABLE。平台解析字面量，不连接数据库执行脚本。单独的 CREATE TABLE 没有接口数据行。支持字符串、整数、NULL，字符串内的单引号用两个单引号表示。额外列仅参与定位，SQL、地址和请求头等不进入定义。存在 dedup_row_id 列时使用它作为唯一标识。
 
 ```sql
 INSERT INTO external_api (id, api_id, api_name, description, state, version) VALUES
@@ -24,7 +24,7 @@ INSERT INTO external_api (id, api_id, api_name, description, state, version) VAL
 1. 在「API 批量导入」点击「下载 Excel 模板」。外部维护人员在第一张表 API 填写，第二张表有字段说明。保留表头及顺序，长 ID 用文本填写。
 2. 选择「新增来源 → Excel 导入导出」，填写来源名称、选择 .xlsx 文件，点击「确认导入」。文件不超过 5 MB，禁止宏、外部链接及数据公式。
 3. 选择来源后可「导出 Excel」。手动来源导出暂存定义，保留原 ID。数据库来源导出上次同步快照中有效且未缺失的定义，使用稳定的平台候选标识，可另建手动来源维护。导出不包含网关、凭据、授权和审批。单元格超出 Excel 长度限制时停止导出。
-4. 对已有手动来源使用「继续导入」，可在 SQL 文件和 Excel 间切换。单批最多 500 条，大文件拆批时保留表头。按来源和 id 更新，未提交项保留。下架时提交完整定义并设 state 为 1。重复 id 和不合规数据会回滚整批。导入后到市场同步。
+4. 对已有手动来源使用「继续导入」，可在 SQL 文件和 Excel 间切换。单个文件最多 10000 条，大文件拆批时保留表头。Java 分批写入，每 500 条提交给 JDBC，整个文件使用同一个事务。文件上传接口需要 table 参数，Excel 固定传 ld_dataservice_api，读取名为 API 的工作表。按来源和 id 更新，未提交项保留。下架时提交完整定义并设 state 为 1。重复 id 和不合规数据会回滚整批。导入后到市场同步。
 
 原有 JSON 推送接口仅保留管理端兼容性。历史模板没有来源绑定的仍在模板目录维护，不按同名自动关联。
 

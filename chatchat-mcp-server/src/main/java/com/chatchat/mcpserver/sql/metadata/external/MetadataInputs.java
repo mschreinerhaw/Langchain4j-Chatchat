@@ -5,7 +5,7 @@ import com.chatchat.tools.builtin.DynamicJdbcDriverLoader;
 import lombok.RequiredArgsConstructor;
 import net.sf.jsqlparser.expression.*;
 import net.sf.jsqlparser.expression.operators.relational.*;
-import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import com.chatchat.mcpserver.imports.ImportFiles;
 import net.sf.jsqlparser.statement.insert.Insert;
 import net.sf.jsqlparser.statement.select.Values;
 import org.apache.poi.ss.usermodel.*;
@@ -14,7 +14,6 @@ import org.springframework.stereotype.Component;
 import java.io.*;
 import java.sql.*;
 import java.util.*;
-import java.util.zip.ZipInputStream;
 import static com.chatchat.mcpserver.sql.metadata.external.MetadataBatch.Kind;
 
 @Component
@@ -70,23 +69,21 @@ class MetadataInputs {
     static MetadataBatch sql(String text) {
         if(text.length()>5_000_000) throw new IllegalArgumentException("SQL 文件过大");
         var batch=new MetadataBatch();
-        try {
-            for(var statement:CCJSqlParserUtil.parseStatements(text)) {
-                if(!(statement instanceof Insert insert) || insert.getColumns()==null || !(insert.getSelect() instanceof Values values)
-                        || insert.getWithItemsList()!=null || insert.getConflictAction()!=null || insert.getReturningClause()!=null
-                        || insert.getOutputClause()!=null || (insert.getDuplicateUpdateSets()!=null && !insert.getDuplicateUpdateSets().isEmpty()))
-                    throw invalidSql();
-                Kind kind=Kind.of(identifier(insert.getTable().getName()));
-                var columns=insert.getColumns().stream().map(c->identifier(c.getColumnName())).toList();
-                if(new HashSet<>(columns).size()!=columns.size()) throw invalidSql();
-                var expressions=values.getExpressions();
-                if(expressions instanceof ParenthesedExpressionList<?>) add(batch,kind,columns,expressions);
-                else for(var value:expressions) {
-                    if(!(value instanceof ParenthesedExpressionList<?> row))throw invalidSql();
-                    add(batch,kind,columns,row);
-                }
+        ImportFiles.statements(text,statement->{
+            if(!(statement instanceof Insert insert) || insert.getColumns()==null || !(insert.getSelect() instanceof Values values)
+                    || insert.getWithItemsList()!=null || insert.getConflictAction()!=null || insert.getReturningClause()!=null
+                    || insert.getOutputClause()!=null || (insert.getDuplicateUpdateSets()!=null && !insert.getDuplicateUpdateSets().isEmpty()))
+                throw invalidSql();
+            Kind kind=Kind.of(identifier(insert.getTable().getName()));
+            var columns=insert.getColumns().stream().map(c->identifier(c.getColumnName())).toList();
+            if(new HashSet<>(columns).size()!=columns.size()) throw invalidSql();
+            var expressions=values.getExpressions();
+            if(expressions instanceof ParenthesedExpressionList<?>) add(batch,kind,columns,expressions);
+            else for(var value:expressions) {
+                if(!(value instanceof ParenthesedExpressionList<?> row))throw invalidSql();
+                add(batch,kind,columns,row);
             }
-        } catch(net.sf.jsqlparser.JSQLParserException ex) { throw invalidSql(); }
+        });
         return batch;
     }
 
@@ -109,11 +106,12 @@ class MetadataInputs {
         batch.add(kind,row);
     }
 
-    static byte[] template() throws IOException {
+    static byte[] template() throws IOException {return template(null);}
+    static byte[] template(Kind target) throws IOException {
         try(var book=new XSSFWorkbook();var out=new ByteArrayOutputStream()) {
             var style=book.createCellStyle();
             style.setDataFormat(book.createDataFormat().getFormat("@"));
-            for(var kind:Kind.values()) {
+            for(var kind:target==null?Kind.values():new Kind[]{target}) {
                 var sheet=book.createSheet(kind.table);
                 sheet.createFreezePane(0,1);
                 var header=sheet.createRow(0);
@@ -128,44 +126,16 @@ class MetadataInputs {
         }
     }
 
-    static MetadataBatch excel(byte[] input) {
+    static MetadataBatch excel(byte[] input){return excel(input,null);}
+    static MetadataBatch excel(byte[] input,Kind target) {
         var batch=new MetadataBatch();
-        try {
-            try(var zip=new ZipInputStream(new ByteArrayInputStream(input))) {
-                int total=0,entries=0;
-                var buf=new byte[8192];
-                while(zip.getNextEntry()!=null){
-                    if(++entries>100)throw new IOException();
-                    for(int n;(n=zip.read(buf))!=-1;)if((total+=n)>32_000_000)throw new IOException();
-                }
-            }
-            try(var book=new XSSFWorkbook(new ByteArrayInputStream(input))) {
-                if(book.isMacroEnabled() || !book.getExternalLinksTable().isEmpty())throw new IOException();
-                for(var kind:Kind.values()) {
-                    var sheet=book.getSheet(kind.table);
-                    if(sheet==null || sheet.getRow(0)==null)throw new IOException();
-                    for(int i=0;i<kind.keys.size();i++)if(!kind.keys.get(i).equals(cell(sheet.getRow(0).getCell(i))))throw new IOException();
-                    for(var line:sheet) {
-                        if(line.getRowNum()==0)continue;
-                        var row=new HashMap<String,String>();
-                        for(int i=0;i<kind.keys.size();i++){
-                            String value=cell(line.getCell(i));
-                            if(!value.isBlank())row.put(kind.keys.get(i),value);
-                        }
-                        if(!row.isEmpty())batch.add(kind,row);
-                    }
-                }
-            }
-        } catch(IOException | RuntimeException failure) {
-            throw new IllegalArgumentException("请检查模板三张工作表、关联标识与数据格式，禁止公式和宏，长数字使用文本");
+        for(var kind:target==null?Kind.values():new Kind[]{target}){
+            ImportFiles.sheet(input,kind.table,kind.keys,32_000_000,values->{
+                var row=new HashMap<String,String>();
+                for(int i=0;i<kind.keys.size();i++)row.put(kind.keys.get(i),values.get(i));
+                batch.add(kind,row);
+            });
         }
         return batch;
-    }
-    private static String cell(Cell cell) throws IOException {
-        if(cell==null || cell.getCellType()==CellType.BLANK)return "";
-        if(cell.getCellType()==CellType.STRING)return cell.getStringCellValue();
-        if(cell.getCellType()==CellType.NUMERIC && Math.abs(cell.getNumericCellValue())<1e15)
-            return java.math.BigDecimal.valueOf(cell.getNumericCellValue()).stripTrailingZeros().toPlainString();
-        throw new IOException();
     }
 }

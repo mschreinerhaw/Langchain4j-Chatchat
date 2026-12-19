@@ -13,7 +13,7 @@ export default {
   data(){
     return {
       admin:getUser().toLowerCase()==='admin',busy:false,editing:false,mode:'DB',
-      current:null,preview:null,assets:[],form:{},file:null,date:'',decision:null,
+      target:'',current:null,preview:null,assets:[],form:{},file:null,date:'',decision:null,
       functionName:'trade_date',value:'',
       functions:['trade_date','trade_date-1','trade_date+1','today','natural_date','month','month_start','month_end'],
       modes:{DB:'数据库同步',SQL:'SQL 文件',EXCEL:'Excel',NONE:'尚未导入'}
@@ -21,10 +21,11 @@ export default {
   },
   computed:{
     extension(){return this.mode==='SQL'?'.sql':'.xlsx';},
-    ready(){return this.mode==='DB'?this.form.assetId && this.form.database && Number.isInteger(this.form.minutes):!!this.file;}
+    ready(){return this.mode==='DB'?this.form.assetId && this.form.database && Number.isInteger(this.form.minutes):!!this.file && !!this.target;}
   },
   watch:{
-    mode(){this.file=null;this.preview=null;},
+    target(){this.file=null;this.preview=null;},
+    mode(){this.target='';this.file=null;this.preview=null;},
     form:{deep:true,handler(){this.preview=null;}}
   },
   mounted(){if(this.admin)this.refresh();},
@@ -39,7 +40,7 @@ export default {
     open(){
       this.run(async()=>{
         this.form={...this.current.state.source};
-        this.mode='DB';this.file=null;this.preview=null;
+        this.mode='DB';this.target='';this.file=null;this.preview=null;
         this.editing=true;
         this.assets=await apiFetch(API_BASE+'/sql/metadata-imports/assets');
       });
@@ -59,19 +60,19 @@ export default {
       this.run(async()=>{
         const params=new URLSearchParams({preview,revision:this.current.state.revision});
         const result=this.mode==='DB'?await post('/sync?'+params,this.form)
-          :await apiFetch(root+'/file?'+params+'&format='+this.mode,{method:'POST',body:this.file,headers:{'Content-Type':'application/octet-stream'}});
+          :await apiFetch(root+'/file?'+params+'&format='+this.mode+'&table='+this.target,{method:'POST',body:this.file,headers:{'Content-Type':'application/octet-stream'}});
         if(preview){this.preview=result;return;}
         this.current=result;this.editing=false;this.file=null;this.decision=null;this.value='';
         this.$emit('notify',{type:'success',message:'日历已更新'});
       });
     },
-    download(exportData){
+    download(exportData,table){
       this.run(async()=>{
-        const r=await fetch(root+'/excel?export='+exportData,{headers:{Authorization:'Bearer '+getToken()}});
+        const r=await fetch(root+'/excel?export='+exportData+(table?'&table='+table:''),{headers:{Authorization:'Bearer '+getToken()}});
         if(!r.ok || !r.headers.get('content-type')?.includes('spreadsheetml'))throw new Error('日历下载失败');
         const link=document.createElement('a');
         link.href=URL.createObjectURL(await r.blob());
-        link.download=exportData?'交易日历与工作日历.xlsx':'日历导入模板.xlsx';
+        link.download=exportData?'交易日历与工作日历.xlsx':(table || '日历导入模板')+'.xlsx';
         link.click();
         setTimeout(()=>URL.revokeObjectURL(link.href),1000);
       });

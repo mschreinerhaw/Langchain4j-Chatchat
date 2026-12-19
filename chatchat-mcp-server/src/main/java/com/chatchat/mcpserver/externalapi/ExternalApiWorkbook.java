@@ -3,12 +3,11 @@ package com.chatchat.mcpserver.externalapi;
 import com.fasterxml.jackson.databind.node.*;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import com.chatchat.mcpserver.imports.ImportFiles;
 
 import java.io.*;
 import java.util.*;
 import java.util.function.Consumer;
-import java.util.zip.ZipInputStream;
 
 final class ExternalApiWorkbook {
     static final List<String> FIELDS=List.of("id","api_id","api_name","description","state","params","response_columns","version");
@@ -19,54 +18,13 @@ final class ExternalApiWorkbook {
     static ArrayNode read(byte[] bytes) {
         if (bytes.length>5_242_880) throw new IllegalArgumentException("Excel 文件不能超过 5 MB");
         var rows=JsonNodeFactory.instance.arrayNode();
-        try {
-            try (var zip=new ZipInputStream(new ByteArrayInputStream(bytes))) {
-                int entries=0;
-                long total=0;
-                while (zip.getNextEntry()!=null) {
-                    byte[] buffer=new byte[8192];
-                    for (int n;(n=zip.read(buffer))!=-1;) {
-                        total+=n;
-                        if (total>24_000_000) throw new IllegalArgumentException("工作簿过大");
-                    }
-                    if (++entries>100) throw new IllegalArgumentException("工作簿过大");
-                }
-            }
-            try (var book=new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
-                if (book.isMacroEnabled() || !book.getExternalLinksTable().isEmpty()) throw new IllegalArgumentException("不支持宏和外部链接");
-                var sheet=book.getSheetAt(0);
-                var header=sheet.getRow(0);
-                if (header==null || header.getLastCellNum()!=FIELDS.size()) throw templateError();
-                for (int i=0;i<FIELDS.size();i++) if (!FIELDS.get(i).equals(text(header.getCell(i)))) throw templateError();
-                for (var line:sheet) {
-                    if (line.getRowNum()==0) continue;
-                    if (line.getLastCellNum()>FIELDS.size()) throw templateError();
-                    var row=JsonNodeFactory.instance.objectNode();
-                    for (int i=0;i<FIELDS.size();i++) {
-                        String value=text(line.getCell(i));
-                        if (!value.isBlank()) row.put(FIELDS.get(i),value);
-                    }
-                    if (!row.isEmpty()) rows.add(row);
-                    if (rows.size()>500) throw new IllegalArgumentException("每批最多 500 条，请拆分文件");
-                }
-            }
-        } catch (IOException | org.apache.poi.UnsupportedFileFormatException | org.apache.poi.ooxml.POIXMLException ex) {
-            throw templateError();
-        }
-        if (rows.isEmpty()) throw new IllegalArgumentException("请在第一张表填写 API 数据");
+        ImportFiles.sheet(bytes,"API",FIELDS,24_000_000,values->{
+            if(rows.size()>=10_000)throw new IllegalArgumentException("每个文件最多 10000 条，请拆分文件");
+            var row=rows.addObject();
+            for(int i=0;i<FIELDS.size();i++)if(!values.get(i).isBlank())row.put(FIELDS.get(i),values.get(i));
+        });
+        if(rows.isEmpty())throw new IllegalArgumentException("请在 API 工作表填写数据");
         return rows;
-    }
-
-    private static String text(Cell cell) {
-        if (cell==null || cell.getCellType()==CellType.BLANK) return "";
-        if (cell.getCellType()==CellType.STRING) return cell.getStringCellValue().strip();
-        if (cell.getCellType()==CellType.NUMERIC && Math.abs(cell.getNumericCellValue())<1e15)
-            return java.math.BigDecimal.valueOf(cell.getNumericCellValue()).stripTrailingZeros().toPlainString();
-        throw new IllegalArgumentException("请使用文本格式，禁止公式或超长数字单元格");
-    }
-
-    private static IllegalArgumentException templateError() {
-        return new IllegalArgumentException("请使用下载的 .xlsx 模板并保留第一行列名和顺序");
     }
 
     static byte[] write(Consumer<Consumer<List<String>>> data) {

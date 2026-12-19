@@ -278,4 +278,25 @@ class ExternalApiMarketTest {
         assertThrows(ResponseStatusException.class,()->controller.add(req,source));
         assertTrue(market.sources().isEmpty());
     }
+
+    @Test void fileImportBatchesAreAtomicAndTableBound() {
+        var sql=new StringBuilder("INSERT INTO ld_dataservice_api(id,api_id,api_name,description,state) VALUES ");
+        for(int i=0;i<1200;i++){
+            if(i>0)sql.append(",");
+            sql.append("(").append(i).append(",'api_").append(i).append("','查询','说明',0)");
+        }
+        assertThrows(IllegalArgumentException.class,()->ExternalApiSql.parse(sql.toString(),"external_api"));
+        var rows=ExternalApiSql.parse(sql.toString(),"ld_dataservice_api");
+        assertEquals("api_500",rows.get(500).get("api_id").asText());
+        var tricky=sql.toString().replace("说明","带有 ''引号'' 和 ),( 的文本");
+        assertEquals("带有 '引号' 和 ),( 的文本",ExternalApiSql.parse(tricky).get(999).get("description").asText());
+        assertThrows(IllegalArgumentException.class,()->ExternalApiSql.parse(tricky+";DELETE FROM ld_dataservice_api;"));
+        var source=market.importRows(null,"bulk",ExternalApiSource.Format.DDL,rows,"admin").source();
+        var excel=ExternalApiWorkbook.read(market.export(source,"admin"));
+        assertEquals(1200,excel.size());
+        assertEquals(1200,market.importRows(source,null,ExternalApiSource.Format.EXCEL,excel,"admin").count());
+        rows.add(rows.get(0));
+        assertThrows(IllegalArgumentException.class,()->market.importRows(null,"invalid",ExternalApiSource.Format.DDL,rows,"admin"));
+        assertEquals(1200,db.queryForObject("select count(*) from mcp_external_inbox",Integer.class));
+    }
 }

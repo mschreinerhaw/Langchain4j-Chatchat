@@ -164,6 +164,27 @@ public class DatabaseQueryConfigService {
      * @param draft the draft value
      * @return the updated update
      */
+    /** Presence-aware content edits. Publication, credentials and policy use separate controls. */
+    @Transactional
+    public DatabaseQueryConfig editContent(String id, DatabaseQueryConfig draft, java.util.Set<String> fields) {
+        DatabaseQueryConfig current = getById(id);
+        if (current.isEnabled() && (fields.contains("sqlTemplate") || fields.contains("sqlSteps") || fields.contains("inputSchema")))
+            throw new IllegalArgumentException("Disable the template before changing its execution contract");
+        if (fields.contains("toolName") && !java.util.Objects.equals(current.getToolName(), draft.getToolName()))
+            throw new IllegalArgumentException("Published tool identity cannot be renamed");
+        if (fields.contains("title")) current.setTitle(normalizeRequired(draft.getTitle(), "title"));
+        if (fields.contains("description")) current.setDescription(normalizeRequired(draft.getDescription(), "description"));
+        if (fields.contains("datasourceId") && !java.util.Objects.equals(current.getDatasourceId(),draft.getDatasourceId()))
+            throw new IllegalArgumentException("Changing a bound datasource requires a new definition");
+        if (fields.contains("sqlTemplate") || fields.contains("sqlSteps") || fields.contains("inputSchema")) {
+            if (fields.contains("sqlTemplate")) current.setSqlTemplate(draft.getSqlTemplate());
+            if (fields.contains("sqlSteps")) current.setSqlStepsJson(draft.getSqlStepsJson());
+            if (fields.contains("inputSchema")) current.setInputSchemaJson(draft.getInputSchemaJson());
+            validate(current, id);
+        }
+        return repository.save(current);
+    }
+
     @Transactional
     public DatabaseQueryConfig update(String id, DatabaseQueryConfig draft) {
         DatabaseQueryConfig current = getById(id);
@@ -309,9 +330,6 @@ public class DatabaseQueryConfigService {
         config.setTitle(blankToNull(config.getTitle()) == null ? toolName : config.getTitle().trim());
         config.setDatasourceId(blankToNull(config.getDatasourceId()));
         config.setDescription(normalizeRequired(config.getDescription(), "description"));
-        config.setImplementationSteps(normalizeRequired(config.getImplementationSteps(), "implementationSteps"));
-        config.setBusinessScope(firstText(blankToNull(config.getBusinessScope()), config.getDescription()));
-        config.setDomain(firstText(blankToNull(config.getDomain()), "finance"));
         config.setIndexTagsJson(normalizeJsonArray(config.getIndexTagsJson(), "indexTags"));
         if (categoryService != null) {
             String selectedCategory = firstText(blankToNull(config.getCategoryId()),

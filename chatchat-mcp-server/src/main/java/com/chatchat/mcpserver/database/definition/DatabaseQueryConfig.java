@@ -42,7 +42,7 @@ public class DatabaseQueryConfig {
     private String capabilityCategory;
 
     @Column(length = 128)
-    private String domain = "finance";
+    private String domain;
 
     @Column(length = 1000)
     private String businessScope;

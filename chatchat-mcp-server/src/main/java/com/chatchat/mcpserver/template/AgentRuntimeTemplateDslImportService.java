@@ -111,32 +111,41 @@ public class AgentRuntimeTemplateDslImportService {
             config.setTitle(plan.templateName());
             config.setDatasourceId(firstText(text(root.get("datasourceId")), text(root.get("datasource_id")), request.datasourceId()));
             config.setDescription(firstText(text(root.get("description")), plan.templateName()));
-            config.setImplementationSteps(text(root.get("implementationSteps")));
-            config.setBusinessGroup(firstText(text(root.get("businessGroup")), text(root.get("category")), "default"));
-            config.setBusinessGroupName(firstText(text(root.get("businessGroupName")), text(root.get("category")), "default"));
-            config.setBusinessGroupDescription(text(root.get("businessGroupDescription")));
-            config.setSqlTemplate(dsl);
-            config.setSqlStepsJson(sqlSteps.isEmpty() ? null : jsonArrayObjects(sqlSteps));
-            config.setInputSchemaJson(jsonObject(root.get("parameterSchema"), emptyParameterSchema()));
-            config.setGovernanceJson(jsonObject(firstPresent(root, "governance", "analysisPolicy"), Map.of()));
-            config.setRoutingLabelsJson(jsonArray(stringList(firstPresent(root, "routingLabels", "labels"))));
-            config.setCapabilitiesJson(jsonArray(List.of("database_query", "sql_query_execute", "agent_runtime_dsl")));
-            config.setTemplateIntent(firstText(text(root.get("intent")), text(root.get("templateIntent")), "general_query"));
-            config.setDatabaseType(firstText(text(root.get("databaseType")), plan.targetType(), "generic"));
-            config.setTagsJson(jsonArray(intentSignals(root, plan)));
-            config.setRiskLevel(firstText(plan.riskLevel(), "read_only"));
-            config.setOwner(firstText(text(root.get("owner")), "admin"));
-            config.setRating(number(root.get("rating"), 0.0));
-            config.setUsageCount(longNumber(root.get("usageCount"), 0L));
-            config.setMaxRows(integer(root.get("maxRows"), 50));
-            config.setTimeoutSeconds(firstInt(plan.timeoutSeconds(), integer(root.get("timeoutSeconds"), 30)));
-            config.setEnabled(bool(root.get("enabled"), true));
+            if (!request.createOnly()) config.setImplementationSteps(text(root.get("implementationSteps")));
+            if (request.createOnly()) {
+                config.setSqlTemplate(sqlSteps.isEmpty() ? dsl : sqlSteps.get(0).getSqlContent());
+                config.setSqlStepsJson(sqlSteps.isEmpty() ? null : jsonArrayObjects(sqlSteps));
+                config.setInputSchemaJson(jsonObject(root.get("parameterSchema"), emptyParameterSchema()));
+                config.setEnabled(false);
+            } else {
+                config.setBusinessGroup(firstText(text(root.get("businessGroup")), text(root.get("category")), "default"));
+                config.setBusinessGroupName(firstText(text(root.get("businessGroupName")), text(root.get("category")), "default"));
+                config.setBusinessGroupDescription(text(root.get("businessGroupDescription")));
+                config.setSqlTemplate(dsl);
+                config.setSqlStepsJson(sqlSteps.isEmpty() ? null : jsonArrayObjects(sqlSteps));
+                config.setInputSchemaJson(jsonObject(root.get("parameterSchema"), emptyParameterSchema()));
+                config.setGovernanceJson(jsonObject(firstPresent(root, "governance", "analysisPolicy"), Map.of()));
+                config.setRoutingLabelsJson(jsonArray(stringList(firstPresent(root, "routingLabels", "labels"))));
+                config.setCapabilitiesJson(jsonArray(List.of("database_query", "sql_query_execute", "agent_runtime_dsl")));
+                config.setTemplateIntent(firstText(text(root.get("intent")), text(root.get("templateIntent")), "general_query"));
+                config.setDatabaseType(firstText(text(root.get("databaseType")), plan.targetType(), "generic"));
+                config.setTagsJson(jsonArray(intentSignals(root, plan)));
+                config.setRiskLevel(firstText(plan.riskLevel(), "read_only"));
+                config.setOwner(firstText(text(root.get("owner")), "admin"));
+                config.setRating(number(root.get("rating"), 0.0));
+                config.setUsageCount(longNumber(root.get("usageCount"), 0L));
+                config.setMaxRows(integer(root.get("maxRows"), 50));
+                config.setTimeoutSeconds(firstInt(plan.timeoutSeconds(), integer(root.get("timeoutSeconds"), 30)));
+                config.setEnabled(bool(root.get("enabled"), true));
+            }
             saved = config.getId() == null
                 ? databaseQueryConfigService.create(config)
                 : databaseQueryConfigService.update(config.getId(), config);
             savedId = ((DatabaseQueryConfig) saved).getId();
-            databaseQueryPublisher.refresh();
-            templateIndexService.upsertDatabaseQueryTemplates(List.of((DatabaseQueryConfig) saved));
+            if (!request.createOnly()) {
+                databaseQueryPublisher.refresh();
+                templateIndexService.upsertDatabaseQueryTemplates(List.of((DatabaseQueryConfig) saved));
+            }
         }
         return new ImportResult(
             true,
@@ -182,6 +191,15 @@ public class AgentRuntimeTemplateDslImportService {
             if (!"database_query_template".equals(registry)) errors.add("Expected a database query template");
             else if (existingDatabaseQuery(templateCode).getId() != null)
                 errors.add("Template already exists. Edit the original workflow instead of importing over it.");
+        }
+        if (request.createOnly()) {
+            if (text(root.get("description")) == null || text(root.get("description")).isBlank()) errors.add("description is required");
+            if (text(root.get("templateName")) == null || text(root.get("templateName")).isBlank()) errors.add("templateName is required");
+            for (String key : root.keySet()) {
+                if (!Set.of("templateCode","templateName","description","templateType","datasourceId",
+                        "implementationSteps","sqlSteps","parameterSchema","steps").contains(key))
+                    errors.add("Unsupported field: " + key);
+            }
         }
         validateSteps(plan, registry, errors);
         if ("database_query_template".equals(registry)

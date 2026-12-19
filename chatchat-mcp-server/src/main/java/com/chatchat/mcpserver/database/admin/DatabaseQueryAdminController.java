@@ -78,30 +78,28 @@ public class DatabaseQueryAdminController {
      * @return the created create
      */
     @PostMapping
-    public ApiResponse<DatabaseQueryView> create(@RequestBody DatabaseQueryUpsertRequest request) {
-        DatabaseQueryConfig saved = configService.create(fromRequest(request));
-        refreshPublishedTemplates(saved);
-        return ApiResponse.success(toView(saved), "Database query registered");
+    public ApiResponse<DatabaseQueryView> create(@RequestBody Map<String,Object> fields) {
+        DatabaseQueryConfig draft = content(fields);
+        if (draft.getTitle() == null || draft.getTitle().isBlank()) throw new IllegalArgumentException("title is required");
+        draft.setEnabled(false);
+        DatabaseQueryConfig saved = configService.create(draft);
+        return ApiResponse.success(toView(saved), "Database query saved as disabled");
     }
 
-    /**
-     * Updates the update.
-     *
-     * @param id the id value
-     * @param request the request value
-     * @return the updated update
-     */
     @PutMapping("/{id}")
     public ApiResponse<DatabaseQueryView> update(@PathVariable("id") String id,
-                                                 @RequestBody DatabaseQueryUpsertRequest request) {
-        DatabaseQueryConfig current = configService.getById(id);
-        DatabaseQueryConfig draft = fromRequest(request);
-        if (request.cacheEnabled() == null) draft.setCacheEnabled(current.isCacheEnabled());
-        if (request.cacheTtlSeconds() == null) draft.setCacheTtlSeconds(current.getCacheTtlSeconds());
-        if (request.cacheStorage() == null || request.cacheStorage().isBlank()) draft.setCacheStorage(current.getCacheStorage());
-        DatabaseQueryConfig saved = configService.update(id, draft);
+                                                 @RequestBody Map<String,Object> fields) {
+        DatabaseQueryConfig saved = configService.editContent(id, content(fields), fields.keySet());
         refreshPublishedTemplates(saved);
         return ApiResponse.success(toView(saved), "Database query updated");
+    }
+
+    private DatabaseQueryConfig content(Map<String,Object> fields) {
+        var allowed = java.util.Set.of("toolName", "title", "description", "datasourceId",
+            "sqlTemplate", "sqlSteps", "inputSchema");
+        if (fields.isEmpty() || !allowed.containsAll(fields.keySet()) || fields.values().stream().anyMatch(java.util.Objects::isNull))
+            throw new IllegalArgumentException("Only query definition fields may be changed");
+        return fromRequest(objectMapper.convertValue(fields, DatabaseQueryUpsertRequest.class));
     }
 
     /**

@@ -3,7 +3,7 @@
     <header class="panel-heading">
       <div v-if="importing">
         <h2>API 批量导入</h2>
-        <p>从数据库、DDL 语句或 Excel 导入接口定义，再到 API 市场同步并注册。</p>
+        <p>从数据库、SQL 文件或 Excel 导入接口定义，再到 API 市场同步并注册。</p>
       </div>
       <div v-else>
         <h2>API 市场</h2>
@@ -86,21 +86,38 @@
       <el-form label-position="top">
         <el-form-item label="来源名称"><el-input v-model.trim="form.name" :disabled="existing" maxlength="100" /></el-form-item>
         <el-form-item label="接入方式">
-          <el-radio-group v-model="mode">
+          <el-radio-group v-model="mode" :disabled="busy" @change="clearFile">
             <el-radio-button v-if="!existing" value="DB">数据库同步</el-radio-button>
-            <el-radio-button value="DDL">DDL 语句导入</el-radio-button>
+            <el-radio-button value="DDL">SQL 文件导入</el-radio-button>
             <el-radio-button value="EXCEL">Excel 导入导出</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <template v-if="mode==='DDL'">
-          <p>粘贴 CREATE TABLE 和配套的 INSERT INTO … VALUES，或仅粘贴带列名的 INSERT。只解析数据，不执行 SQL。</p>
-          <el-input v-model="payload" type="textarea" :rows="9" placeholder="CREATE TABLE external_api (id bigint, api_id varchar(128), api_name varchar(200), description text, state int);&#10;INSERT INTO external_api VALUES (1, 'example', '示例', '查询示例数据', 0);" />
-        </template>
-        <template v-else-if="mode==='EXCEL'">
-          <el-button link type="primary" @click="download(true)">下载 Excel 模板</el-button>
-          <p>请在第一张表填写数据并保留表头，仅支持 5 MB 以内的 .xlsx 文件。</p>
-          <input type="file" accept=".xlsx" aria-label="选择 Excel 文件" @change="upload=$event.target.files[0]" />
-          <span v-if="upload">{{ upload.name }}</span>
+        <template v-if="mode!=='DB'">
+          <div class="import-instructions">
+            <span v-if="mode==='DDL'">请选择包含 INSERT INTO … VALUES 的 UTF-8 文件。仅解析接口定义，不执行 SQL。</span>
+            <template v-else>
+              <span>在模板的第一张表填写数据，保留表头。</span>
+              <el-button link type="primary" @click="download(true)">下载 Excel 模板</el-button>
+            </template>
+          </div>
+          <div class="import-picker" :class="{ 'is-over': dragging, 'has-file': upload }"
+            @dragover.prevent="dragging=true" @dragleave.prevent="dragging=false"
+            @drop.prevent="chooseFile($event.dataTransfer.files)">
+            <input ref="fileInput" type="file" hidden :accept="extension" :disabled="busy"
+              @change="chooseFile($event.target.files)" />
+            <el-button type="primary" plain :disabled="busy" @click="$refs.fileInput.click()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+              </svg>
+              {{ upload?'更换文件':'选择文件' }}
+            </el-button>
+            <div class="import-info" aria-live="polite">
+              <strong>{{ upload ? upload.name : '或将文件拖到此处' }}</strong>
+              <span>{{ upload ? fileSize : mode==='DDL' ? '.sql · 最多 200 万字符，文件上限 5 MB' : '.xlsx · 文件上限 5 MB' }}</span>
+            </div>
+            <el-button v-if="upload" link type="danger" :disabled="busy" @click="clearFile">移除</el-button>
+          </div>
+          <p v-if="fileError" role="alert" class="import-error">{{ fileError }}</p>
         </template>
         <template v-else>
         <el-form-item label="数据表结构">

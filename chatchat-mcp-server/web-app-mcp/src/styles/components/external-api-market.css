@@ -6,3 +6,29 @@
 .market-fields { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); margin:12px 0; }
 pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:30vh; overflow:auto; }
 .external-market .el-pagination { margin-top:16px; }
+
+.import-instructions, .import-picker {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap;
+  margin:12px 0;
+}
+.import-instructions { justify-content:space-between; line-height:1.6; }
+.import-picker {
+  padding:18px;
+  border:1px dashed var(--el-border-color-darker);
+  border-radius:8px;
+  background:var(--el-fill-color-lighter);
+  transition:background-color .15s, border-color .15s;
+}
+.import-picker:hover, .import-picker:focus-within, .import-picker.is-over {
+  border-color:var(--el-color-primary);
+  background:var(--el-color-primary-light-9);
+}
+.import-picker.has-file { border-style:solid; }
+.import-picker svg { margin-right:6px; }
+.import-info { display:grid; gap:4px; flex:1 1 175px; min-width:0; }
+.import-info strong { font-weight:500; color:var(--el-text-color-primary); overflow-wrap:anywhere; }
+.import-info span { font-size:13px; color:var(--el-text-color-secondary); }
+.import-error { color:var(--el-color-danger); margin:0 0 10px; }

@@ -13,7 +13,7 @@ export default {
   data() {
     return {
       busy:false, creating:false, reviewing:false, sources:[], databases:[], gateways:[],
-      selected:this.initialSource, status:'', picks:[], queue:[], mode:'DB', existing:false, upload:null, payload:'', receipt:'', minutes:0, page:1, query:'', total:0, items:[], form:{}, columns:{}, linked:false,
+      selected:this.initialSource, status:'', picks:[], queue:[], mode:'DB', existing:false, upload:null, dragging:false, fileError:'', receipt:'', minutes:0, page:1, query:'', total:0, items:[], form:{}, columns:{}, linked:false,
       relation:{}, detail:null, row:null, review:{},
       labels:{INCOMPLETE:'缺少 Skills 描述',REVIEW:'待审核', UNPUBLISHED:'源端未发布', MISSING:'源端缺失', INVALID:'定义不合规'},
       fields:{id:'唯一标识',name:'英文名称',title:'中文简称',description:'Skills 描述',state:'发布状态（0 已发布）',
@@ -22,10 +22,15 @@ export default {
   },
   computed:{
     manual(){ return ['EXCEL','DDL','PUSH'].includes(this.current?.config.format); },
+    extension(){ return this.mode==='DDL'?'.sql':'.xlsx'; },
+    fileSize(){
+      const bytes=this.upload?.size || 0;
+      if(bytes<1024)return bytes+' B';
+      return bytes<1048576?(bytes/1024).toFixed(1)+' KB':(bytes/1048576).toFixed(2)+' MB';
+    },
     ready(){
       if(!this.form.name?.trim())return false;
-      if(this.mode==='DDL')return !!this.payload.trim();
-      if(this.mode==='EXCEL')return !!this.upload;
+      if(this.mode!=='DB')return !!this.upload;
       return !!this.form.datasourceId && !!this.form.tableName;
     },
     current(){ return this.sources.find(s=>s.id===this.selected); },
@@ -63,10 +68,10 @@ export default {
     selectSource(){
       this.$emit('source',this.selected);
       this.minutes=this.current.config.intervalMinutes;
-      this.payload=''; this.receipt=''; this.query=''; this.status=''; this.search();
+       this.receipt=''; this.query=''; this.status=''; this.search();
     },
     sourceLabel(s){
-      const kind=({EXCEL:'Excel',DDL:'DDL',PUSH:'手动导入'})[s.config.format] || s.config.tableName;
+      const kind=({EXCEL:'Excel',DDL:'SQL 文件',PUSH:'手动导入'})[s.config.format] || s.config.tableName;
       return s.config.name+' · '+kind;
     },
     download(template){
@@ -95,7 +100,7 @@ export default {
     removeSource(){
       this.run(async()=>{
         await send('/'+this.selected,'DELETE');
-        this.selected='';this.payload='';this.receipt='';this.page=1;this.items=[];this.query='';
+        this.selected='';this.receipt='';this.page=1;this.items=[];this.query='';
         await this.refresh();await this.list();
       });
     },
@@ -104,16 +109,46 @@ export default {
       this.existing=existing;
       this.mode=existing?(this.current.config.format==='DDL'?'DDL':'EXCEL'):'DB';
       this.form={name:existing?this.current.config.name:'',datasourceId:'',format:'STANDARD',tableName:'external_api',intervalMinutes:0};
-      this.linked=false; this.relation={}; this.upload=null; this.payload=''; this.receipt='';
+      this.linked=false; this.relation={}; this.clearFile(); this.receipt='';
       this.columns={id:'id',name:'api_id',title:'api_name',description:'description',state:'state'};
       this.creating=true;
       if(!existing)this.run(async()=>{this.databases=(await assetsApi.listSql()).filter(a=>a.enabled);});
     },
+    clearFile(){
+      this.upload=null;
+      this.dragging=false;
+      this.fileError='';
+      if(this.$refs.fileInput)this.$refs.fileInput.value='';
+    },
+    chooseFile(files){
+      this.dragging=false;
+      if(this.busy || !files?.length)return;
+      const file=files[0], count=files.length;
+      this.clearFile();
+      if(count!==1)this.fileError='每次请选择一个文件';
+      else if(!file.name.toLowerCase().endsWith(this.extension))this.fileError='请选择 '+this.extension+' 文件';
+      else if(!file.size)this.fileError='文件为空，请重新选择';
+      else if(file.size>5*1024*1024)this.fileError='文件超过 5 MB，请拆分后导入';
+      else this.upload=file;
+    },
     async importFile(){
       const query=new URLSearchParams(this.existing?{source:this.selected}:{name:this.form.name});
       const ddl=this.mode==='DDL';
+      let body=this.upload;
+      if(ddl){
+        try{
+          body=new TextDecoder('utf-8',{fatal:true}).decode(await this.upload.arrayBuffer());
+        }catch{
+          this.fileError='无法读取 SQL 文件，请另存为 UTF-8 后重试';
+          return;
+        }
+        if(!body.trim() || body.length>2000000){
+          this.fileError='SQL 内容不能为空或超过 200 万字符';
+          return;
+        }
+      }
       const result=await apiFetch(root+(ddl?'/ddl?':'/excel?')+query,{
-        method:'POST',body:ddl?this.payload:this.upload,
+        method:'POST',body,
         headers:{'Content-Type':ddl?'text/plain; charset=UTF-8':'application/octet-stream'}
       });
       this.selected=result.source;
@@ -130,7 +165,7 @@ export default {
           if(this.linked)data.join=this.relation;
         }
         this.selected=await send('','POST',data);
-        this.creating=false;this.payload='';this.receipt='';await this.refresh();
+        this.creating=false;this.receipt='';await this.refresh();
       });
     },
     inspect(row,queue=[]){

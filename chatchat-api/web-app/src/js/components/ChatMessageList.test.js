@@ -121,6 +121,32 @@ it('replaces a persisted report-contract error with the completed task report', 
   }
 });
 
+it('opens an authorized HTML bundle before registered notes and does not fetch JSON when Markdown is available', async () => {
+  const taskId = 'native-' + 'a'.repeat(64);
+  const message = {id:'registered-notes', role:'assistant', status:'completed', executionTerminal:true,
+    content:'Registered notes', steps:[{openCodeActivity:{taskId,runId:'run',stage:'ANALYZE'}}]};
+  const file = {id:'c'.repeat(64),taskId,runId:'run',kind:'ARTIFACT',state:'AVAILABLE',fileName:'data.json'};
+  const fetch = vi.fn(async path => path.endsWith('/report-bundle') ? {ok:false,status:404} : ({
+    ok:true,headers:new Headers(),json:async()=>({code:200,data:{terminal:true,files:[],archivedFiles:[file],
+      archivedPresentationFallback:false,archivedJsonFileId:file.id,
+      archivedHtmlReport:{entryFileId:'b'.repeat(64),entryPath:'output/page.html',taskId,runId:'run'},
+      archivedReportMarkdown:'# Supporting notes',finalText:'Native answer'}})
+  }));
+  vi.stubGlobal('fetch', fetch);
+  const host=document.createElement('div');
+  const app=createApp(ChatMessageListVue,{messages:[message]});
+  try {
+    await app.mount(host).refreshLiveResults();
+    await vi.waitFor(() => expect(host.querySelector('.html-report-viewer .native-recovered-answer h1')?.textContent)
+      .toBe('Supporting notes'));
+    expect(fetch.mock.calls.some(([path]) => path.endsWith('/content'))).toBe(false);
+    expect(host.textContent).not.toContain('Native answer');
+  } finally {
+    app.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('tries the authorized HTML first and falls back to Markdown when its bundle is unavailable', async () => {
   const taskId = 'native-' + 'a'.repeat(64);
   const fileId = 'b'.repeat(64);

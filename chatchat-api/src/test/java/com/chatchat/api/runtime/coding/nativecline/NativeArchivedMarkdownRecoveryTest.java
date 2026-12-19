@@ -137,6 +137,16 @@ class NativeArchivedMarkdownRecoveryTest {
     }
 
     @Test
+    void ordersReportsByFormatWithoutChangingOrderWithinAFormat() {
+        var json = asset("data", "run", "values.json", "a", 10);
+        var md = asset("notes", "run", "notes.md", "b", 10);
+        var html = asset("page", "run", "page.HTML", "c", 10);
+        var second = asset("chart", "run", "chart.json", "d", 10);
+        assertThat(NativeCodingTasks.preferredArtifactVersions(List.of(json, md, html, second)))
+            .containsExactly(html, md, json, second);
+    }
+
+    @Test
     void prefersSealedFileForTheSamePathAndBytesAndKeepsOtherVersions() {
         var original = asset("original", "run", "report.md", "same", 10);
         var changed = new UserAssetService.File("changed", "ARTIFACT", "report.md", "text/markdown", "changed", 11,

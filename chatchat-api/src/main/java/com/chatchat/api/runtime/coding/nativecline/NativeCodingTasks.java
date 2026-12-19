@@ -395,7 +395,9 @@ public final class NativeCodingTasks {
                 .sorted(archivedReportOrder()).findFirst().ifPresent(file -> result.put("archivedJsonFileId", file.id()));
             if (result.containsKey("archivedHtmlReport") || result.containsKey("archivedReportMarkdown")
                     || result.containsKey("archivedJsonFileId"))
-                result.put("archivedPresentationFallback", !hasRegisteredReport(scope, task, latest));
+                // A registered Markdown row can be supporting notes for an HTML delivery.
+                result.put("archivedPresentationFallback", result.containsKey("archivedHtmlReport")
+                    || !hasRegisteredReport(scope, task, latest));
             if (!result.containsKey("finalText"))
                 nativeAnalysisAnswer(scope, task, latest, contract.runtimeContext()).ifPresent(answer -> result.put("finalText", answer));
         }
@@ -836,7 +838,13 @@ public final class NativeCodingTasks {
                 return first.id().compareTo(next.id()) <= 0 ? first : next;
             });
         }
-        return List.copyOf(selected.values());
+        return selected.values().stream().sorted(Comparator.comparingInt(NativeCodingTasks::reportPriority)).toList();
+    }
+
+    private static int reportPriority(UserAssetService.File file) {
+        if (!"ARTIFACT".equals(file.kind()) || file.fileName() == null) return 3;
+        String name = file.fileName().toLowerCase(Locale.ROOT);
+        return name.endsWith(".html") ? 0 : name.endsWith(".md") ? 1 : name.endsWith(".json") ? 2 : 3;
     }
 
     private static String nativeArtifactPath(UserAssetService.File file) {
@@ -923,7 +931,9 @@ public final class NativeCodingTasks {
                 if (bytes.length != authorized.size() || !UserAssetService.hash(bytes).equals(authorized.sha256())) continue;
                 NativeMarkdownReport.references(bytes);
                 assets.checkTaskPreviewDisclosure(scope, bytes);
-                return Optional.of(Map.of("reportMarkdown", new String(bytes, StandardCharsets.UTF_8),
+                String markdown = new String(bytes, StandardCharsets.UTF_8);
+                if (markdown.isBlank()) continue;
+                return Optional.of(Map.of("reportMarkdown", markdown,
                     "analysisStatus", "PARTIAL", "originalReportAssetId", authorized.id(),
                     "originalReportPath", NativeHtmlReport.path(authorized),
                     "originalReportSha256", authorized.sha256(), "businessEvaluated", false));

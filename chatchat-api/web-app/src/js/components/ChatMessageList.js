@@ -443,16 +443,7 @@ export default {
                 stdout: stopped && !result.stdout?.length ? current?.stdout || [] : result.stdout,
                 files: current && (result.filesAvailable === false || (stopped && !result.files?.length))
                   ? current.files || [] : result.files});
-              if (result.terminal) {
-                const candidates = this.archivedResultItems(latest).filter(file =>
-                  this.isArchivedJson(file) && this.canPreviewArchivedResult(file));
-                const json = candidates.find(file => file.id === result.archivedJsonFileId)
-                  || candidates.find(file => file.fileName.toLowerCase() === 'result.json')
-                  || (!this.hasDeliveryContent(latest) && !this.recoveredNativeAnswer(latest) ? candidates[0] : null);
-                if (json && !this.archivedJsonPreviews.has(latest.id) && !this.archivedJsonLoads.has(latest.id)) {
-                  void this.openArchivedResult(latest, json, true);
-                }
-              }
+              if (result.terminal && !this.recoveredHtmlReport(latest)) this.loadReportJson(latest);
             }
           } catch (error) {
             if (!request.signal.aborted && [401, 403, 404].includes(error.status)) this.liveResults.delete(message.id);
@@ -521,14 +512,32 @@ export default {
       const result = this.liveResults.get(message.id);
       const missingRegisteredReport = target && result?.terminal && result.taskId === target.taskId
         && result.runId === target.runId && result.archivedPresentationFallback === true;
-      return !this.isExecutionRunning(message) && (reportError || missingRegisteredReport || !this.hasDeliveryContent(message));
+      return !this.isExecutionRunning(message) && (reportError || missingRegisteredReport || !!this.recoveredHtmlReport(message) || !this.hasDeliveryContent(message));
+    },
+    reportImages(message, paths, displayed) {
+      const html = this.recoveredHtmlReport(message);
+      if (!html) return;
+      this.archivedHtmlImages.set(message.id, {id: html.entryFileId, paths, displayed});
+      if (!displayed) this.loadReportJson(message);
+    },
+    loadReportJson(message) {
+      const result = this.liveResults.get(message.id);
+      if (result?.archivedReportMarkdown || this.archivedJsonPreviews.has(message.id)
+          || this.archivedJsonLoads.has(message.id)) return;
+      const candidates = this.archivedResultItems(message).filter(file =>
+        this.isArchivedJson(file) && this.canPreviewArchivedResult(file));
+      const json = candidates.find(file => file.id === result?.archivedJsonFileId)
+        || candidates.find(file => file.fileName.toLowerCase() === 'result.json')
+        || (!this.hasDeliveryContent(message) && !this.recoveredNativeAnswer(message) ? candidates[0] : null);
+      if (json) void this.openArchivedResult(message, json, true);
     },
     recoveredHtmlReport(message) {
-      if (!this.canRecoverReport(message)) return null;
+      if (this.isExecutionRunning(message)) return null;
       const target = this.liveResultsTarget(message, true);
       const result = this.liveResults.get(message.id);
       const html = result?.archivedHtmlReport;
-      return target && result?.terminal && html?.taskId === target.taskId && html.runId === target.runId ? html : null;
+      return target && result?.terminal && result.taskId === target.taskId && result.runId === target.runId
+        && html?.taskId === target.taskId && html.runId === target.runId ? html : null;
     },
     recoveredJsonReport(message) {
       if (!this.canRecoverReport(message)) return null;
@@ -543,6 +552,7 @@ export default {
       const result = this.liveResults.get(message.id);
       if (!target || !result?.terminal || result.taskId !== target.taskId || result.runId !== target.runId) return '';
       if (result.archivedReportMarkdown) return result.archivedReportMarkdown;
+      if (this.archivedJsonLoads.has(message.id)) return '';
       if (this.messageVisualReport(message)?.htmlReport && !this.recoveredHtmlReport(message)) return '';
       return this.recoveredJsonReport(message) || this.archivedResultMarkdown(message) ? '' : result.finalText || '';
     },

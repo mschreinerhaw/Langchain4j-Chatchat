@@ -1136,15 +1136,16 @@ async function loadFiles(){
  const renderFile=(container,file)=>{
 const item=document.createElement('article');item.className='file';const name=document.createElement('div');name.append(text('strong',file.fileName),text('small',`${file.kind} · ${file.state} · ${number(file.size)} 字节`),text('small','SHA-256 '+file.sha256));const actions=document.createElement('div');
   const view=text('button','预览');view.onclick=()=>preview(file.id,file.fileName).catch(error=>notice(error.message));const download=text('button','下载');download.onclick=()=>downloadFile(file).catch(error=>notice(error.message));actions.append(view,download);item.append(name,actions);container.append(item); };
+ const priority=file=>({html:0,md:1,json:2})[/\.(html|md|json)$/i.exec(file.fileName)?.[1]?.toLowerCase()]??3;
  const fileGroups=[
-  ['交付物',files.filter(file=>!['DATASET','CONTEXT','LOG'].includes(file.kind)),true],
+  ['交付物',files.filter(file=>!['DATASET','CONTEXT','LOG'].includes(file.kind)).sort((a,b)=>priority(a)-priority(b)),true],
   ['数据输入',files.filter(file=>['DATASET','CONTEXT'].includes(file.kind)),false],
   ['内部运行日志',files.filter(file=>file.kind==='LOG'),false],
  ];
  for(const [label,entries,open] of fileGroups){
   if(!entries.length)continue;
   const group=document.createElement('details');group.open=open;
-  group.append(text('summary',`${label} ? ${entries.length}`));
+  group.append(text('summary',`${label} · ${entries.length}`));
   for(const file of entries)renderFile(group,file);
   $('files').append(group);
  }

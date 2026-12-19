@@ -48,6 +48,7 @@ public class ExternalApiMarket {
             state varchar(20) not null, revision varchar(64) not null, definition text not null,
             service_id varchar(64), reviewed_revision varchar(64))
             """);
+        db.execute("create table if not exists mcp_external_read_review (service_id varchar(64) primary key, fingerprint varchar(64) not null)");
         db.execute("create index if not exists idx_external_source_page on mcp_external_candidate(source_id,name,id)");
     }
 
@@ -189,6 +190,8 @@ public class ExternalApiMarket {
             draft.setInputSchemaJson(encode(definition.input()));
             draft.setOutputSchemaJson(encode(definition.output()));
             var saved=services.createExternalDraft(draft);
+            db.update("insert into mcp_external_read_review(service_id,fingerprint) values(?,?)",
+                saved.getId(),ExternalApiReview.fingerprint(saved,gateway));
             db.update("update mcp_external_candidate set service_id=?,reviewed_revision=? where id=?",saved.getId(),review.revision(),key);
             log.info("External API draft actor={} source={} item={} revision={} gateway={} service={}",
                 actor,source,key,review.revision(),gateway.getId(),saved.getId());

@@ -11,6 +11,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class LivedataApiConfigMapperTest {
 
+    @Test void convertsDeclaredNumericTextDefaultWithoutChangingStringCodes() throws Exception {
+        var json=new ObjectMapper();
+        var mapper=new LivedataApiConfigMapper(json,null);
+        var schema=json.readTree(mapper.externalSchema("""
+            [{"key":"delta","type":"number","default":"-2"},{"key":"code","type":"string","default":"002"}]
+            """,true));
+        assertThat(schema.at("/properties/delta/default").isNumber()).isTrue();
+        assertThat(schema.at("/properties/code/default").asText()).isEqualTo("002");
+    }
+
     @Test
     void appendsSourceDescriptionAfterCriticalLivedataMetadata() {
         LivedataAutoRegistrationProperties properties = new LivedataAutoRegistrationProperties();

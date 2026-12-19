@@ -53,6 +53,8 @@ public class ApiInvokeService {
     private final TemplateParameterValidator parameterValidator;
     private final HttpEndpointConfigService gatewayConfigService;
     private TemplateParameterWorkflow parameterWorkflow;
+    @Autowired private com.chatchat.mcpserver.externalapi.ExternalApiReview reviews;
+    @Autowired private com.chatchat.mcpserver.authorization.McpAuthorizationService authorization;
 
     @Autowired
     void configureTemplateParameterWorkflow(TemplateParameterWorkflow parameterWorkflow) {
@@ -532,6 +534,13 @@ public class ApiInvokeService {
             if (!gateway.isEnabled()) {
                 throw new IllegalStateException("API gateway asset is disabled: " + config.getGatewayId());
             }
+            if (reviews!=null) {
+                boolean reviewed=reviews.reviewed(config,gateway);
+                if (com.chatchat.mcpserver.mcp.McpInvocationContext.current()!=null
+                        && !authorization.authorizeResolvedResource("api_template_execute","api_service",
+                            config.getId(),reviewed ? "read" : "write").allowed())
+                    throw new SecurityException("API execution scope denied");
+            }
             return new ApiHttpTransport(
                 gateway.getId(),
                 gateway.getName(),
@@ -542,6 +551,7 @@ public class ApiInvokeService {
                 gateway.getTimeoutMs() <= 0 ? 10000 : gateway.getTimeoutMs()
             );
         }
+        if (reviews!=null) reviews.reviewed(config,null);
         return new ApiHttpTransport(
             null,
             null,

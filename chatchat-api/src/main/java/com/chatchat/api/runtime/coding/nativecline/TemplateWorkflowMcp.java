@@ -236,14 +236,18 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                 "hasMoreDescription",end<description.length());
     }
 
-    // Mirror the catalog check for SQL queries using only the live Java binding.
+    // Mirror the catalog check for read-only template queries using only the live Java binding.
     static Map<String,Object> executionScope(Entry entry,String tenant) {
-        if (!"sql-template-workflow.v1".equals(entry.plugin())) return Map.of();
         String key=entry.row().path("templateKey").asText();
-        if (!key.startsWith("database_query:") && !key.startsWith("sql_datasource:")) return Map.of();
+        boolean api="api-template-workflow.v1".equals(entry.plugin()) && key.startsWith("api_service:")
+                && "read".equals(entry.row().path("operationLevel").asText());
+        boolean sql="sql-template-workflow.v1".equals(entry.plugin())
+                && (key.startsWith("database_query:") || key.startsWith("sql_datasource:"));
+        if (!api && !sql) return Map.of();
         if (!"read".equals(entry.row().path("operationLevel").asText()) || entry.target().isBlank()
                 || tenant==null || tenant.isBlank()) throw new SecurityException();
-        var scope=McpScopeExpression.of("sql_datasource","execute","query",tenant,entry.target(),"read");
+        var scope=McpScopeExpression.of(api ? "api_service" : "sql_datasource","execute",
+                api ? "invoke" : "query",tenant,entry.target(),"read");
         if (!scope.equals(McpScopeExpression.parse(scope.value()))) throw new SecurityException();
         return Map.of("scopeExpression",scope.value());
     }

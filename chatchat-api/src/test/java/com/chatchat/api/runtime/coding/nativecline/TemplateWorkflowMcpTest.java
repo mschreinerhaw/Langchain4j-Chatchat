@@ -14,6 +14,15 @@ class TemplateWorkflowMcpTest {
     private final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
     private final String id="a".repeat(64);
 
+    @Test void apiReadScopeUsesTheBoundServiceAndNeverDowngradesWrites() {
+        var row=json.createObjectNode().put("templateKey","api_service:example").put("operationLevel","read");
+        var e=new TemplateWorkflowDirectory.Entry("id","asset","bound-api","group","executor",1,"api-template-workflow.v1",row);
+        assertEquals(Map.of("scopeExpression","mcp:api_service:execute:invoke@tenant=t;domain=bound-api;level=read"),
+                TemplateWorkflowMcp.executionScope(e,"t"));
+        row.put("operationLevel","write");
+        assertTrue(TemplateWorkflowMcp.executionScope(e,"t").isEmpty());
+    }
+
     @Test void sqlPolicyScopeComesFromBoundTargetAndCatalogLevel() {
         var row=json.createObjectNode().put("templateKey","database_query:example").put("operationLevel","read");
         var entry=new TemplateWorkflowDirectory.Entry("id","asset","bound-db","group","executor",1,"sql-template-workflow.v1",row);

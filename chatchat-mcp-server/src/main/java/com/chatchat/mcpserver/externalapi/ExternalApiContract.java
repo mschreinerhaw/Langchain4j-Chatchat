@@ -23,11 +23,11 @@ class ExternalApiContract {
 
     Definition normalize(ExternalApiReader.Metadata row) {
         try {
-            if (!row.name().matches("[A-Za-z_][A-Za-z0-9_-]{0,127}") || row.title().isBlank()
-                    || row.description().isBlank()) throw new IllegalArgumentException();
+            if (!row.name().matches("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}") || row.title().isBlank()) throw new IllegalArgumentException();
             safe(row.name()); safe(row.title()); safe(row.description()); safe(row.version());
             return new Definition(row.name(),row.title(),row.description(),schema(row.input(),true),
-                schema(row.output(),false),row.version(),"0".equals(row.state()) ? "REVIEW" : "UNPUBLISHED");
+                schema(row.output(),false),row.version(),!"0".equals(row.state()) ? "UNPUBLISHED"
+                    : row.description().isBlank() ? "INCOMPLETE" : "REVIEW");
         } catch (Exception invalid) {
             // Never echo malformed rows, raw schemas, parser diagnostics or credentials.
             return new Definition("","","",null,null,"","INVALID");

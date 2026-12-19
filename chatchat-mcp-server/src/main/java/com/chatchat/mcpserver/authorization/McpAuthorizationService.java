@@ -177,12 +177,16 @@ public class McpAuthorizationService {
 
     /** Final executor target wins over caller-supplied scope, after deterministic resource resolution. */
     public AuthorizationDecision authorizeResolvedResource(String toolName,String assetType,String resourceId) {
+        return authorizeResolvedResource(toolName,assetType,resourceId,null);
+    }
+
+    public AuthorizationDecision authorizeResolvedResource(String toolName,String assetType,String resourceId,String operationLevel) {
         if(resourceId==null || resourceId.isBlank())return AuthorizationDecision.denyDecision("Resolved resource identity is missing");
         try {
             var snapshot=Snapshot.from(fetchExecutionSnapshot());snapshotRef.set(snapshot);
             var principal=principal(Map.of(),snapshot);
             var requested=requestedScope(toolName,Map.of(),principal);
-            var actual=McpScopeExpression.of(assetType,requested.capability(),requested.action(),principal.tenantId(),resourceId,requested.level());
+            var actual=McpScopeExpression.of(assetType,requested.capability(),requested.action(),principal.tenantId(),resourceId,operationLevel==null ? requested.level() : operationLevel);
             return evaluateAuthorization("chatchat-mcp-server",toolName,Map.of(),snapshot,actual);
         } catch(Exception ex) {
             if(ex instanceof InterruptedException)Thread.currentThread().interrupt();

@@ -13,7 +13,7 @@ export default {
       busy:false, creating:false, reviewing:false, sources:[], databases:[], gateways:[],
       selected:'', minutes:0, page:1, query:'', total:0, items:[], form:{}, columns:{}, linked:false,
       relation:{}, detail:null, row:null, review:{},
-      labels:{REVIEW:'待审核', UNPUBLISHED:'源端未发布', MISSING:'源端缺失', INVALID:'定义不合规'},
+      labels:{INCOMPLETE:'缺少 Skills 描述',REVIEW:'待审核', UNPUBLISHED:'源端未发布', MISSING:'源端缺失', INVALID:'定义不合规'},
       fields:{id:'唯一标识',name:'英文名称',title:'中文简称',description:'Skills 描述',state:'发布状态（0 已发布）',
         input:'参数（可选）',output:'返回字段（可选）',version:'版本（可选）'}
     };

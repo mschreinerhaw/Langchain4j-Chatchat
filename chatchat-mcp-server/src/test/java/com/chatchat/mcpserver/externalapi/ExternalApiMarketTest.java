@@ -117,13 +117,31 @@ class ExternalApiMarketTest {
         });
         var review=new ExternalApiMarket.Review(item.revision(),"g","tool",true);
         assertEquals("new",market.register(id,item.id(),review,"admin"));
+        var captured=org.mockito.ArgumentCaptor.forClass(ApiServiceConfig.class);
+        verify(services).createExternalDraft(captured.capture());
+        var guard=new ExternalApiReview(db);
+        assertTrue(guard.reviewed(captured.getValue(),gateway));
+        gateway.setUrlTemplate("https://changed.invalid");
+        assertThrows(SecurityException.class,()->guard.reviewed(captured.getValue(),gateway));
+        assertThrows(SecurityException.class,()->guard.reviewed(captured.getValue(),null));
         assertThrows(IllegalArgumentException.class,()->market.register(id,item.id(),review,"admin"));
         db.update("update apis set description='updated'");
         market.sync(id,"admin",false);
         assertTrue(market.list(id,"",1).items().get(0).changed());
         assertThrows(IllegalStateException.class,()->market.remove(id,"admin"));
-        verify(services).createExternalDraft(any());
+        guard.detach("new");
+        assertNull(market.list(id,"",1).items().get(0).serviceId());
         verifyNoMoreInteractions(services);
+    }
+
+    @Test void missingSkillsTextPreservesIdentityButCannotRegister() {
+        db.update("update apis set api_id='example.v2',description=null");
+        var id=market.add(source,"admin");
+        market.sync(id,"admin",false);
+        var item=market.list(id,"example.v2",1).items().get(0);
+        assertEquals("INCOMPLETE",item.status());
+        assertThrows(IllegalArgumentException.class,()->market.register(id,item.id(),
+            new ExternalApiMarket.Review(item.revision(),"g","tool",true),"admin"));
     }
 
     @Test void invalidAndCredentialFieldsNeverEnterCandidateDescriptions() {

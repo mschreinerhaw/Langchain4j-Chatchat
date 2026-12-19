@@ -53,6 +53,7 @@ public class TemplateAssetCatalogService {
     private final HttpEndpointConfigService httpEndpointConfigService;
     private final DatabaseQueryConfigService databaseQueryConfigService;
     private final ApiServiceConfigService apiServiceConfigService;
+    @Autowired private com.chatchat.mcpserver.externalapi.ExternalApiReview reviews;
     private final PythonTemplateCatalog pythonTemplateCatalog;
     private final BusinessCategoryService businessCategoryService;
     private final SshHostConfigService sshHostConfigService;
@@ -162,12 +163,16 @@ public class TemplateAssetCatalogService {
                 }
                 case API -> {
                     for (var template : apiServiceConfigService.listEnabled()) {
-                        if (!asset.templateId().equals(template.getToolName()) || !management && !authorizationService.callerAllowsOperation(
-                            "api_template_execute", API, template.getId(), httpLevel(template.getMethod()))) continue;
+                        if (!asset.templateId().equals(template.getToolName())) continue;
                         var gateway = httpEndpointConfigService.listEnabled().stream().filter(item -> item.getId().equals(template.getGatewayId())).findFirst();
                         if (template.getGatewayId() != null && !template.getGatewayId().isBlank() && gateway.isEmpty()) continue;
+                        String level;
+                        try {
+                            level=reviews!=null && reviews.reviewed(template,gateway.orElse(null)) ? "read" : httpLevel(template.getMethod());
+                        } catch (SecurityException changed) { continue; }
+                        if (!management && !authorizationService.callerAllowsOperation("api_template_execute", API, template.getId(), level)) continue;
                         result.add(bound(asset, template.getId(), template.getTitle(), "api_template_execute",
-                            Map.of("templateId", template.getToolName(), "permissionLevel", httpLevel(template.getMethod())), template, gateway.orElse(null)));
+                            Map.of("templateId", template.getToolName(), "permissionLevel", level), template, gateway.orElse(null)));
                     }
                 }
                 case PYTHON -> {
@@ -269,8 +274,15 @@ public class TemplateAssetCatalogService {
     public Optional<Map<String, Object>> publishedApiTarget(TemplateAsset asset) {
         if (!API.equals(asset.assetType())) return Optional.empty();
         return apiServiceConfigService.findByToolName(asset.templateId())
-            .filter(service -> service.isEnabled() && authorizationService.callerAllowsOperation(
-                "api_template_execute", API, service.getId(), httpLevel(service.getMethod())))
+            .filter(service -> {
+                if (!service.isEnabled()) return false;
+                try {
+                    boolean read=reviews!=null && service.getGatewayId()!=null
+                        && reviews.reviewed(service,httpEndpointConfigService.getById(service.getGatewayId()));
+                    return authorizationService.callerAllowsOperation("api_template_execute",API,service.getId(),
+                        read ? "read" : httpLevel(service.getMethod()));
+                } catch (SecurityException changed) { return false; }
+            })
             .map(service -> targetContext(service.getId(), service.getToolName(), null));
     }
 

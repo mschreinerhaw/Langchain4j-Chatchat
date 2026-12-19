@@ -483,6 +483,17 @@ public class LivedataApiConfigMapper {
         String description = readText(node, "description", "desc", "comment", "label", "title", "name", "nameCn", "paramNameCn");
         boolean required = readRequired(node);
         Object defaultValue = readDefaultValue(node);
+        if (defaultValue instanceof String text && !text.isBlank()) {
+            String literal=text.trim();
+            try {
+                if ("integer".equals(type)) defaultValue=new java.math.BigInteger(literal);
+                if ("number".equals(type)) defaultValue=new java.math.BigDecimal(literal);
+                if ("boolean".equals(type) && ("true".equalsIgnoreCase(literal) || "false".equalsIgnoreCase(literal)))
+                    defaultValue=Boolean.valueOf(literal);
+            } catch (NumberFormatException invalid) {
+                // Preserve invalid defaults for the existing parameter validator to reject.
+            }
+        }
         return new ParamDefinition(name, type, description, required, defaultValue);
     }
 

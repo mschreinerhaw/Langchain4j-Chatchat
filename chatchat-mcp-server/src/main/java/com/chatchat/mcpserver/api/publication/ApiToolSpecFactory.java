@@ -141,6 +141,7 @@ public class ApiToolSpecFactory extends AbstractRuntimeBridge<TemplateServiceCal
     private Map<String, Object> apiTemplateGatewayMeta() {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("schemaVersion", "api_template_execute.v1");
+        meta.put("authorizationScope", Map.of("assetType","api_service","capability","execute","action","invoke"));
         meta.put("resultKind", "RAW_RECORDS");
         meta.put("resultSchemaRef", "tool_execution_result.v1");
         meta.put("resultEntityKind", "execution_result");

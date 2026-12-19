@@ -34,6 +34,8 @@ public class ApiServiceConfigService {
     private static final Set<String> ALLOWED_METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
 
     private final ApiServiceConfigRepository repository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.mcpserver.externalapi.ExternalApiReview reviews;
     private final ToolRegistry toolRegistry;
     private final ObjectMapper objectMapper;
     private final HttpEndpointConfigService gatewayConfigService;
@@ -231,6 +233,7 @@ public class ApiServiceConfigService {
      */
     @Transactional
     public void delete(String id) {
+        if (reviews!=null) reviews.detach(id);
         repository.deleteById(id);
     }
 
@@ -254,6 +257,7 @@ public class ApiServiceConfigService {
             return 0;
         }
         List<ApiServiceConfig> existing = repository.findAllById(normalizedIds);
+        if (reviews!=null) existing.forEach(item->reviews.detach(item.getId()));
         repository.deleteAll(existing);
         return existing.size();
     }

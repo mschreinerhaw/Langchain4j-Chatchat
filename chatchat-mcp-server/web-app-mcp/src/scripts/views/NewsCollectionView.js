@@ -155,17 +155,23 @@ export default {
       return this.collectionTemplates.find(template => template.code === this.selectedCollectionTemplateCode) || null;
     }
   },
-  mounted() { this.load(); },
+  mounted() { this.load(); this.loadPresets(); },
   beforeUnmount() { this.collectionViewActive = false; },
   methods: {
+    async loadPresets() {
+      try {
+        [this.presets, this.patternPresets, this.collectionTemplates] = await Promise.all([
+          newsApi.listPresets(), newsApi.listPatternPresets(), newsApi.listCollectionTemplates()
+        ]);
+      } catch (error) { this.$emit('error', error); }
+    },
     async load() {
       this.loading = true;
       try {
-        [this.sources, this.presets, this.patternPresets, this.collectionTemplates] = await Promise.all([
-          newsApi.listSources(), newsApi.listPresets(), newsApi.listPatternPresets(), newsApi.listCollectionTemplates()
-        ]);
+        this.sources = await newsApi.listSources();
+        return true;
       }
-      catch (error) { this.$emit('error', error); }
+      catch (error) { this.$emit('error', error); return false; }
       finally {
         const lastPage = Math.max(1, Math.ceil(this.filteredSources.length / this.pageSize));
         if (this.page > lastPage) this.page = lastPage;
@@ -173,8 +179,8 @@ export default {
       }
     },
     async refreshSources() {
-      await this.load();
-      this.$emit('notify', { title: '资讯采集数据已刷新' });
+      this.loadPresets();
+      if (await this.load()) this.$emit('notify', { title: '资讯源列表已刷新' });
     },
     async openLogs() {
       this.logDialogOpen = true;

@@ -20,6 +20,15 @@ public interface NewsCollectRecordRepository extends JpaRepository<NewsCollectRe
 
     long countBySourceId(Long sourceId);
 
+    interface SourceCount {
+        Long getSourceId();
+        long getTotal();
+    }
+
+    @Query("select r.sourceId as sourceId, count(r) as total from NewsCollectRecordEntity r " +
+           "where r.sourceId in :ids group by r.sourceId")
+    List<SourceCount> countsBySource(@Param("ids") List<Long> ids);
+
     Page<NewsCollectRecordEntity> findAllByOrderByIdDesc(Pageable pageable);
 
     Page<NewsCollectRecordEntity> findBySourceIdOrderByIdDesc(Long sourceId, Pageable pageable);

@@ -20,6 +20,21 @@ class NewsCollectLogRetentionServiceTest {
     private NewsCollectRecordRepository repository;
 
     @Test
+    void groupsCountsOnlyForRequestedSources() {
+        var now = Instant.now();
+        repository.save(record("one", now));
+        repository.save(record("two", now));
+        var other = record("other", now);
+        other.setSourceId(2L);
+        repository.save(other);
+        assertThat(repository.countsBySource(java.util.List.of(1L, 3L))).singleElement()
+            .satisfies(count -> {
+                assertThat(count.getSourceId()).isEqualTo(1L);
+                assertThat(count.getTotal()).isEqualTo(2L);
+            });
+    }
+
+    @Test
     void deletesOnlyRecordsOlderThanTheSevenDayCutoff() {
         Instant now = Instant.parse("2026-07-19T00:00:00Z");
         NewsCollectRecordEntity expired = repository.save(record("expired-hash", now.minus(8, ChronoUnit.DAYS)));

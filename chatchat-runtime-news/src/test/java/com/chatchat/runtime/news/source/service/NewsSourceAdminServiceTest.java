@@ -18,6 +18,28 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class NewsSourceAdminServiceTest {
+    @Test
+    void readsAllCountsOnceAndKeepsZeroCountSourcesInOrder() {
+        var sources = mock(NewsSourceRepository.class);
+        var records = mock(NewsCollectRecordRepository.class);
+        var service = new NewsSourceAdminService(sources, mock(NewsSourceRuleRepository.class), records, new ObjectMapper());
+        assertThat(service.list(1L)).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(records);
+        var first = new NewsSourceEntity();
+        first.setId(9L);
+        var second = new NewsSourceEntity();
+        second.setId(4L);
+        when(sources.findByCapabilityIdOrderByUpdatedAtDesc(1L)).thenReturn(java.util.List.of(first, second));
+        var count = mock(NewsCollectRecordRepository.SourceCount.class);
+        when(count.getSourceId()).thenReturn(4L);
+        when(count.getTotal()).thenReturn(123L);
+        when(records.countsBySource(java.util.List.of(9L, 4L))).thenReturn(java.util.List.of(count));
+        assertThat(service.list(1L)).extracting(NewsSourceAdministration.NewsSourceView::collectedRecords)
+            .containsExactly(0L, 123L);
+        org.mockito.Mockito.verify(records).countsBySource(java.util.List.of(9L, 4L));
+        org.mockito.Mockito.verifyNoMoreInteractions(records);
+    }
+
 
     @Test
     void exposesAndPersistsCollectionDescriptionWithoutAddingASchemaColumn() throws Exception {

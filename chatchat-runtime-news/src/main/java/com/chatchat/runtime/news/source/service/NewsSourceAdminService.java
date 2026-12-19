@@ -37,7 +37,12 @@ public class NewsSourceAdminService implements NewsSourceAdministration {
     }
 
     public List<NewsSourceView> list(Long capabilityId) {
-        return sourceRepository.findByCapabilityIdOrderByUpdatedAtDesc(capabilityId).stream().map(this::view).toList();
+        var sources = sourceRepository.findByCapabilityIdOrderByUpdatedAtDesc(capabilityId);
+        if (sources.isEmpty()) return List.of();
+        var counts = new java.util.HashMap<Long, Long>();
+        recordRepository.countsBySource(sources.stream().map(NewsSourceEntity::getId).toList())
+            .forEach(row -> counts.put(row.getSourceId(), row.getTotal()));
+        return sources.stream().map(source -> view(source, counts.getOrDefault(source.getId(), 0L))).toList();
     }
 
     public NewsRecordPage records(Long sourceId, int page, int size) {
@@ -181,6 +186,10 @@ public class NewsSourceAdminService implements NewsSourceAdministration {
     }
 
     private NewsSourceView view(NewsSourceEntity entity) {
+        return view(entity, recordRepository.countBySourceId(entity.getId()));
+    }
+
+    private NewsSourceView view(NewsSourceEntity entity, long count) {
         Map<String, Object> configuration = Map.of();
         try {
             if (entity.getConfigurationJson() != null && !entity.getConfigurationJson().isBlank()) {
@@ -190,7 +199,7 @@ public class NewsSourceAdminService implements NewsSourceAdministration {
         String collectionDescription = trim(configuration.get("collectionDescription") instanceof String value ? value : null);
         return new NewsSourceView(entity.getId(), entity.getCapabilityId(), entity.getSourceCode(), entity.getSourceName(),
             entity.getSourceType(), entity.getEntryUrl(), collectionDescription, entity.getAllowedDomain(), entity.getScheduleCron(), entity.isEnabled(),
-            configuration, entity.getLastCollectedAt(), recordRepository.countBySourceId(entity.getId()), entity.getUpdatedAt());
+            configuration, entity.getLastCollectedAt(), count, entity.getUpdatedAt());
     }
 
     private NewsRuleView ruleView(NewsSourceRuleEntity rule) {

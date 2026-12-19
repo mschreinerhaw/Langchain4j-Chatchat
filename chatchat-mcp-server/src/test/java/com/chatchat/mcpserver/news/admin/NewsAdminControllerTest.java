@@ -4,7 +4,6 @@ import com.chatchat.mcpserver.news.catalog.NewsCollectionTemplateCatalog;
 import com.chatchat.mcpserver.news.catalog.NewsExtractionPatternCatalog;
 import com.chatchat.mcpserver.news.runtime.NewsRuntimeClient;
 import com.chatchat.mcpserver.news.catalog.NewsSourcePresetCatalog;
-import com.chatchat.mcpserver.news.catalog.NewsSourcePresetSeeder;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -22,7 +21,6 @@ class NewsAdminControllerTest {
     @Test
     void keepsMcpAdminApiWhileProxyingToIndependentRuntime() throws Exception {
         NewsRuntimeClient runtime = mock(NewsRuntimeClient.class);
-        NewsSourcePresetSeeder presetSeeder = mock(NewsSourcePresetSeeder.class);
         var rule = new ObjectMapper().readTree("{\"sourceId\":42}");
         when(runtime.get("/sources")).thenReturn(new ObjectMapper().readTree("[]"));
         when(runtime.get("/sources/42/rule")).thenReturn(rule);
@@ -35,10 +33,11 @@ class NewsAdminControllerTest {
             .thenReturn(com.chatchat.common.tool.ToolOutput.success(java.util.Map.of("count", 0, "items", java.util.List.of())));
 
         var mvc = standaloneSetup(new NewsAdminController(runtime, mock(NewsSourcePresetCatalog.class),
-            new NewsExtractionPatternCatalog(), new NewsCollectionTemplateCatalog(), presetSeeder)).build();
+            new NewsExtractionPatternCatalog(), new NewsCollectionTemplateCatalog())).build();
         mvc.perform(get("/api/v1/news/sources"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data").isArray());
-        verify(presetSeeder).seedMissingPresets();
+        verify(runtime).get("/sources");
+        org.mockito.Mockito.verifyNoMoreInteractions(runtime);
 
         mvc.perform(get("/api/v1/news/sources/42/rule"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.sourceId").value(42));

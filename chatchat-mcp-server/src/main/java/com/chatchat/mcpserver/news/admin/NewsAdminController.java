@@ -4,7 +4,6 @@ import com.chatchat.mcpserver.news.catalog.NewsCollectionTemplateCatalog;
 import com.chatchat.mcpserver.news.catalog.NewsExtractionPatternCatalog;
 import com.chatchat.mcpserver.news.runtime.NewsRuntimeClient;
 import com.chatchat.mcpserver.news.catalog.NewsSourcePresetCatalog;
-import com.chatchat.mcpserver.news.catalog.NewsSourcePresetSeeder;
 
 import com.chatchat.common.response.ApiResponse;
 import com.chatchat.common.tool.ToolInput;
@@ -21,22 +20,18 @@ public class NewsAdminController {
     private final NewsSourcePresetCatalog presetCatalog;
     private final NewsExtractionPatternCatalog patternCatalog;
     private final NewsCollectionTemplateCatalog collectionTemplateCatalog;
-    private final NewsSourcePresetSeeder presetSeeder;
 
     public NewsAdminController(NewsRuntimeClient runtime, NewsSourcePresetCatalog presetCatalog,
                                NewsExtractionPatternCatalog patternCatalog,
-                               NewsCollectionTemplateCatalog collectionTemplateCatalog,
-                               NewsSourcePresetSeeder presetSeeder) {
+                               NewsCollectionTemplateCatalog collectionTemplateCatalog) {
         this.runtime = runtime;
         this.presetCatalog = presetCatalog;
         this.patternCatalog = patternCatalog;
         this.collectionTemplateCatalog = collectionTemplateCatalog;
-        this.presetSeeder = presetSeeder;
     }
 
     @GetMapping("/sources")
     public ApiResponse<JsonNode> list() {
-        presetSeeder.seedMissingPresets();
         return ApiResponse.success(runtime.get("/sources"));
     }
     @PostMapping("/sources")

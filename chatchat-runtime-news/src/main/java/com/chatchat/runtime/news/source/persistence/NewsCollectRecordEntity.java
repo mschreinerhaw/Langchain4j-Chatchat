@@ -23,7 +23,10 @@ import java.time.Instant;
 @Table(
     name = "news_collect_record",
     uniqueConstraints = @UniqueConstraint(name = "uk_news_url_hash", columnNames = "url_hash"),
-    indexes = @Index(name = "idx_news_collect_record_collected_at", columnList = "collected_at")
+    indexes = {
+        @Index(name = "idx_news_collect_record_collected_at", columnList = "collected_at"),
+        @Index(name = "idx_news_collect_record_source_id", columnList = "source_id")
+    }
 )
 public class NewsCollectRecordEntity {
 

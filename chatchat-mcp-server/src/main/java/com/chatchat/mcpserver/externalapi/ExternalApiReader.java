@@ -1,6 +1,8 @@
 package com.chatchat.mcpserver.externalapi;
 
 import com.chatchat.mcpserver.sql.datasource.SqlDatasourceConfigService;
+import com.chatchat.mcpserver.sql.datasource.SqlDatasourceConfig;
+import com.chatchat.mcpserver.sql.metadata.external.ImportNamespaces;
 import com.chatchat.tools.builtin.DynamicJdbcDriverLoader;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -19,16 +21,17 @@ class ExternalApiReader {
     void read(ExternalApiSource source, Consumer<Metadata> accept) throws SQLException {
         var asset=assets.getEnabled(source.datasourceId());
         scan(drivers.createDataSource(asset.getJdbcUrl(),asset.getUsername(),asset.getPassword(),asset.getDriverClass()),
-            source,accept);
+            source,accept,asset);
     }
 
     record Metadata(String id,String name,String title,String description,String input,String output,String state,String version) {}
 
-    static void scan(DataSource db,ExternalApiSource source,Consumer<Metadata> accept) throws SQLException {
+    private static void scan(DataSource db,ExternalApiSource source,Consumer<Metadata> accept,SqlDatasourceConfig asset) throws SQLException {
         try (var connection=db.getConnection()) {
             connection.setReadOnly(true);
             connection.setAutoCommit(false);
-            try (var stmt=connection.prepareStatement(source.select())) {
+            String prefix=ImportNamespaces.prefix(connection,asset,source.database());
+            try (var stmt=connection.prepareStatement(source.select(prefix))) {
                 stmt.setFetchSize(256);
                 stmt.setQueryTimeout(60);
                 stmt.setMaxRows(100001);

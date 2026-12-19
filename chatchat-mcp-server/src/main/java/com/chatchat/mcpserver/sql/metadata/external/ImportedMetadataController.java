@@ -44,9 +44,15 @@ public class ImportedMetadataController {
             .body(MetadataInputs.template());
     }
 
+    @GetMapping("/databases")
+    public ApiResponse<?> databases(HttpServletRequest r,@RequestParam("assetId") String assetId){
+        admin(r);
+        return ApiResponse.success(store.databases(assetId));
+    }
+
     @PostMapping("/database")
     public ApiResponse<?> database(HttpServletRequest r,@RequestBody ImportedMetadataStore.Config c){
-        return ApiResponse.success(store.create(new ImportedMetadataStore.Config(c.name(),"DB",c.assetId(),c.tables(),c.minutes()),null,admin(r)));
+        return ApiResponse.success(store.create(new ImportedMetadataStore.Config(c.name(),"DB",c.assetId(),c.tables(),c.minutes(),c.database()),null,admin(r)));
     }
 
     @PostMapping("/file")

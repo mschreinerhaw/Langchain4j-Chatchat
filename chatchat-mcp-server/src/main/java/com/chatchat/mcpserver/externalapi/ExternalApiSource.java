@@ -4,7 +4,11 @@ import java.util.*;
 
 /** Identifiers only. Related columns can reference the single, explicitly bound lookup table. */
 public record ExternalApiSource(String name, String datasourceId, String tableName, Format format,
-                                Map<String,String> columns, Join join, int intervalMinutes) {
+                                Map<String,String> columns, Join join, int intervalMinutes,String database) {
+    public ExternalApiSource(String name,String datasourceId,String tableName,Format format,
+                             Map<String,String> columns,Join join,int intervalMinutes) {
+        this(name,datasourceId,tableName,format,columns,join,intervalMinutes,null);
+    }
     public enum Format { STANDARD, LIVEDATA, MAPPED, PUSH, DDL, EXCEL;
         boolean manual() { return this==PUSH || this==DDL || this==EXCEL; }
     }
@@ -23,6 +27,11 @@ public record ExternalApiSource(String name, String datasourceId, String tableNa
         if (name == null || name.isBlank() || name.length()>100 || datasourceId == null || datasourceId.isBlank()
                 || datasourceId.length()>64 || format==null || intervalMinutes<0 || intervalMinutes>10080)
             throw new IllegalArgumentException("Invalid API source");
+        if(database!=null){
+            if(format.manual() || database.isBlank())throw new IllegalArgumentException("请选择数据库");
+            identifier(tableName);
+            if(join!=null)identifier(join.tableName());
+        }
         table(tableName);
         if (format != Format.MAPPED) {
             if (join != null) throw new IllegalArgumentException("Join requires mapped format");
@@ -55,15 +64,16 @@ public record ExternalApiSource(String name, String datasourceId, String tableNa
             throw new IllegalArgumentException("Expected a simple SQL identifier");
     }
 
-    String select() {
+    String select() { return select(""); }
+    String select(String prefix) {
         if (format.manual()) throw new IllegalStateException("Push sources have no SQL projection");
         var projection=new StringJoiner(", ");
         for (String field:FIELDS) {
             String col=columns.get(field);
             projection.add(col==null ? "NULL" : col.startsWith("related.") ? col : "src."+col);
         }
-        String sql="select "+projection+" from "+tableName+" src";
-        if (join!=null) sql+=" left join "+join.tableName()+" related on src."+join.localColumn()+"=related."+join.remoteColumn();
+        String sql="select "+projection+" from "+prefix+tableName+" src";
+        if (join!=null) sql+=" left join "+prefix+join.tableName()+" related on src."+join.localColumn()+"=related."+join.remoteColumn();
         return sql;
     }
 }

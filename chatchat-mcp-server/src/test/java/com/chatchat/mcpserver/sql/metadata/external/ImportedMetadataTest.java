@@ -76,6 +76,25 @@ class ImportedMetadataTest {
         assertNull(store.discovery(asset));
         assertThrows(IllegalArgumentException.class,()->store.bind(id,"1",new ImportedMetadataStore.Binding("local","local-only",revision),"admin"));
     }
+    @Test void databaseOptionsAndAllThreeTablesFollowAssetScope() throws Exception {
+        db.execute("create schema \"Chosen\"");
+        for(var kind:MetadataBatch.Kind.values()){
+            String cols=String.join("\" varchar, \"",kind.keys);
+            db.execute("create table \"Chosen\".\""+kind.table+"\" (\""+cols+"\" varchar)");
+        }
+        db.execute("insert into \"Chosen\".\"ld_datasource\" values('1','source','mysql','info','0')");
+        asset.setMetadataScopeValue("Chosen");
+        when(drivers.createDataSource(any(),any(),any(),any())).thenReturn(ds);
+        assertEquals(List.of("Chosen"),store.databases("local"));
+        var config=new ImportedMetadataStore.Config("test","DB","local",Arrays.stream(MetadataBatch.Kind.values()).map(k->k.table).toList(),1,"Chosen");
+        String id=store.create(config,null,"admin");
+        store.schedule(id,5);
+        assertEquals("Chosen",store.list().get(0).config().database());
+        asset.setMetadataScopeValue("PUBLIC");
+        assertThrows(IllegalArgumentException.class,()->store.reload(id,null,"admin"));
+        assertEquals(1,store.list().get(0).sources());
+    }
+
     @Test void jdbcReadsProjectedColumnsAndKeepsPreviousSnapshot() throws Exception {
         for(var kind:MetadataBatch.Kind.values()){
             String cols=String.join("\" varchar, \"",kind.keys);

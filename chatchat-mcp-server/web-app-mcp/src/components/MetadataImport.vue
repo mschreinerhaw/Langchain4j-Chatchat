@@ -14,7 +14,7 @@
     <template v-else>
       <div class="market-toolbar">
         <el-select v-model="id" filterable placeholder="元数据来源" @change="run(load)">
-          <el-option v-for="b in batches" :key="b.id" :value="b.id" :label="b.config.name+' · '+formats[b.config.format]" />
+          <el-option v-for="b in batches" :key="b.id" :value="b.id" :label="[b.config.name,b.config.database,formats[b.config.format]].filter(Boolean).join(' · ')" />
         </el-select>
         <template v-if="current.config.format==='DB'">
           <el-button @click="action('/sync','POST')">立即同步</el-button>
@@ -92,6 +92,7 @@
               <el-option v-for="a in assets" :key="a.id" :label="a.name" :value="a.id" />
             </el-select>
           </el-form-item>
+          <ImportDatabase v-model="form.database" :asset-id="form.assetId" @error="$emit('error',$event)" />
           <div class="market-fields">
             <el-form-item v-for="(label,i) in tableLabels" :key="label" :label="label">
               <el-input v-model.trim="form.tables[i]" />

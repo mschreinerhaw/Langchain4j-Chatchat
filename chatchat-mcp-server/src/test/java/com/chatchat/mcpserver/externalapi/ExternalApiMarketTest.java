@@ -69,6 +69,23 @@ class ExternalApiMarketTest {
         verifyNoInteractions(services,gateways);
     }
 
+    @Test void selectedDatabaseControlsManualAndScheduledApiReads() {
+        db.execute("create schema IMPORT_DB");
+        db.execute("create table IMPORT_DB.ld_dataservice_api as select * from apis");
+        db.update("update IMPORT_DB.ld_dataservice_api set api_id='selected_only'");
+        var input=new ExternalApiSource("selection","ds","ld_dataservice_api",ExternalApiSource.Format.LIVEDATA,null,null,1,"IMPORT_DB");
+        String id=market.add(input,"admin");
+        assertEquals(1,market.sync(id,"admin",false).received());
+        assertEquals("IMPORT_DB",market.sources().get(0).config().database());
+        assertEquals("selected_only",market.list(id,"",1).items().get(0).name());
+        db.update("update IMPORT_DB.ld_dataservice_api set api_id='scheduled'");
+        db.update("update mcp_external_source set next_due=1");
+        market.poll();
+        assertEquals("scheduled",market.list(id,"",1).items().get(0).name());
+        assertThrows(IllegalArgumentException.class,()->new ExternalApiSource("bad","ds","other.apis",
+            ExternalApiSource.Format.STANDARD,null,null,0,"IMPORT_DB"));
+    }
+
     @Test void legacyRowsUsePhysicalIdentityAndNeverAutoEnable() {
         db.update("insert into apis select 2,id,api_id,api_name,description,1,params,response_columns,version,0,null from apis");
         String id=market.add(new ExternalApiSource("old","ds","apis",ExternalApiSource.Format.LIVEDATA,null,null,0),"admin");

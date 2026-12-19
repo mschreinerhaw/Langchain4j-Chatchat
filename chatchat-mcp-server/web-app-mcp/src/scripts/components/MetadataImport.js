@@ -1,3 +1,4 @@
+import ImportDatabase from '../../components/ImportDatabase.vue';
 import { API_BASE } from '../../services/config';
 import { apiFetch } from '../../services/http';
 import { getToken } from '../../services/session';
@@ -6,6 +7,7 @@ const root=API_BASE+'/sql/metadata-imports';
 const send=(path,method='GET',value)=>apiFetch(root+path,{method,body:JSON.stringify(value)});
 
 export default {
+  components: { ImportDatabase },
   name:'MetadataImport',
   emits:['assets','error','notify'],
   data(){
@@ -21,7 +23,7 @@ export default {
     source(){ return this.sources.find(s=>s.sid===this.sid); },
     extension(){ return this.form.format==='SQL'?'.sql':'.xlsx'; },
     path(){return '/'+this.id+'/'+this.sid;},
-    ready(){return this.form.name && (this.form.format==='DB'?this.form.assetId && this.form.tables.every(t=>t):this.file);}
+    ready(){return this.form.name && (this.form.format==='DB'?this.form.assetId && this.form.database && this.form.tables.every(t=>t):this.file);}
   },
   mounted(){this.run(()=>this.load());},
   methods:{
@@ -49,7 +51,7 @@ export default {
       this.replacing=replace;
       this.file=null;
       this.form={name:replace?this.current.config.name:'',format:replace?this.current.config.format:'DB',
-        assetId:'',minutes:0,tables:['ld_datasource','ld_rs_table','ld_rs_table_column']};
+        assetId:'',database:'',minutes:0,tables:['ld_datasource','ld_rs_table','ld_rs_table_column']};
       this.editing=true;
       if(!replace)this.run(async()=>{this.assets=await send('/assets');});
     },

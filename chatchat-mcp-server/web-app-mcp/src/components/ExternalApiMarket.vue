@@ -129,7 +129,8 @@
         <el-form-item label="元数据库资产">
           <el-select v-model="form.datasourceId" filterable><el-option v-for="a in databases" :key="a.id" :value="a.id" :label="a.name || a.id" /></el-select>
         </el-form-item>
-        <el-form-item label="表或视图名称"><el-input v-model.trim="form.tableName" placeholder="可使用 schema.table" /></el-form-item>
+        <ImportDatabase v-model="form.database" :asset-id="form.datasourceId" @error="$emit('error',$event)" />
+        <el-form-item label="表或视图名称"><el-input v-model.trim="form.tableName" placeholder="填写所选库内的表名或视图名" /></el-form-item>
         <template v-if="form.format==='MAPPED'">
           <el-checkbox v-model="linked">关联另一张表</el-checkbox>
           <div v-if="linked" class="market-fields">
@@ -144,7 +145,7 @@
             </el-form-item>
           </div>
         </template>
-        <p v-else>读取 id、api_id、api_name、description、params、response_columns、version、state。</p>
+        <p v-else>读取 {{ liveTable ? 'dedup_row_id' : 'id' }}、api_id、api_name、description、params、response_columns、version、state。</p>
         <el-form-item label="自动同步间隔（分钟，0 为仅手动）"><el-input-number v-model="form.intervalMinutes" :min="0" :max="10080" :precision="0" /></el-form-item>
         </template>
         <p v-if="mode!=='DB'">每批最多 500 条。相同 id 更新，未提交的记录保留。导入后需在 API 市场同步。</p>

@@ -24,7 +24,11 @@ public class ImportedMetadataStore {
     private final ObjectMapper json;
     private final MetadataInputs inputs;
     private final SqlDatasourceConfigService assets;
-    public record Config(String name,String format,String assetId,List<String> tables,int minutes) {}
+    public record Config(String name,String format,String assetId,List<String> tables,int minutes,String database) {
+        public Config(String name,String format,String assetId,List<String> tables,int minutes) {
+            this(name,format,assetId,tables,minutes,null);
+        }
+    }
     public record Source(String id,Config config,long updated,String revision,String status,int sources,int tables,int fields) {}
     record Document(Map<String,String> table,List<Map<String,String>> fields) {}
     record Binding(String assetId,String password,String revision) {
@@ -49,6 +53,8 @@ public class ImportedMetadataStore {
             """);
     }
 
+    List<String> databases(String assetId){return inputs.databases(assetId);}
+
     List<?> assets(){
         return assets.listEnabled().stream().map(a->Map.of("id",a.getId(),"name",a.getName(),
             "type",Objects.toString(a.getDatabaseType(),"generic"),"scope",MetadataScopes.defaults(a))).toList();
@@ -67,7 +73,7 @@ public class ImportedMetadataStore {
         boolean jdbc="DB".equals(config.format());
         if(!jdbc && data==null || jdbc && (config.assetId()==null || config.tables()==null))
             throw new IllegalArgumentException("来源配置不完整");
-        var batch=jdbc?inputs.database(config.assetId(),config.tables()):data;
+        var batch=jdbc?inputs.database(config.assetId(),config.tables(),config.database()):data;
         return tx.execute(t->{
             db.update("insert into mcp_meta_import values(?,?,0,0,'','NEW',0,0,0)",id,encode(config));
             save(id,config,batch,actor);
@@ -84,7 +90,7 @@ public class ImportedMetadataStore {
             Config c=lock(id);
             if("scheduler".equals(actor) && db.queryForObject("select due from mcp_meta_import where id=?",Long.class,id)>System.currentTimeMillis())return;
             if("DB".equals(c.format())!=(batch==null))throw new IllegalArgumentException("导入方式与来源不匹配");
-            save(id,c,batch==null?inputs.database(c.assetId(),c.tables()):batch,actor);
+            save(id,c,batch==null?inputs.database(c.assetId(),c.tables(),c.database()):batch,actor);
         });
     }
 
@@ -105,7 +111,7 @@ public class ImportedMetadataStore {
             Config c=lock(id);
             if(!"DB".equals(c.format()) || minutes<0 || minutes>10080)throw new IllegalArgumentException("无效的同步周期");
             db.update("update mcp_meta_import set config=?,due=? where id=?",
-                encode(new Config(c.name(),c.format(),c.assetId(),c.tables(),minutes)),due(minutes),id);
+                encode(new Config(c.name(),c.format(),c.assetId(),c.tables(),minutes,c.database())),due(minutes),id);
         });
     }
 

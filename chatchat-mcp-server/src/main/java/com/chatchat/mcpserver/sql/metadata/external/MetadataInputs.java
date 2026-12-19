@@ -23,7 +23,17 @@ class MetadataInputs {
     private final SqlDatasourceConfigService assets;
     private final DynamicJdbcDriverLoader drivers;
 
-    MetadataBatch database(String assetId,List<String> names) {
+    List<String> databases(String assetId) {
+        var asset=assets.getEnabled(assetId);
+        try(var connection=drivers.createDataSource(asset.getJdbcUrl(),asset.getUsername(),asset.getPassword(),asset.getDriverClass()).getConnection()){
+            connection.setReadOnly(true);
+            return ImportNamespaces.available(connection,asset);
+        } catch(SQLException ex){
+            throw new IllegalArgumentException("无法读取数据库列表，请检查连接及读取权限");
+        }
+    }
+
+    MetadataBatch database(String assetId,List<String> names,String database) {
         var asset=assets.getEnabled(assetId);
         var result=new MetadataBatch();
         if(names.size()!=3 || names.stream().anyMatch(n->!n.matches("[A-Za-z_][A-Za-z0-9_]{0,62}([.][A-Za-z_][A-Za-z0-9_]{0,62})?")))
@@ -31,10 +41,13 @@ class MetadataInputs {
         try(var c=drivers.createDataSource(asset.getJdbcUrl(),asset.getUsername(),asset.getPassword(),asset.getDriverClass()).getConnection()) {
             c.setReadOnly(true);
             c.setAutoCommit(false);
+            String prefix=ImportNamespaces.prefix(c,asset,database);
+            if(database!=null && names.stream().anyMatch(n->n.contains(".")))
+                throw new IllegalArgumentException("选库后只需填写表名");
             String q=c.getMetaData().getIdentifierQuoteString().strip();
             for(var kind:Kind.values()) {
                 String projection=q+String.join(q+","+q,kind.keys)+q;
-                String table=q+names.get(kind.ordinal()).replace(".",q+"."+q)+q;
+                String table=prefix+q+names.get(kind.ordinal()).replace(".",q+"."+q)+q;
                 try(var statement=c.prepareStatement("select "+projection+" from "+table)) {
                     statement.setFetchSize(512);
                     statement.setQueryTimeout(60);

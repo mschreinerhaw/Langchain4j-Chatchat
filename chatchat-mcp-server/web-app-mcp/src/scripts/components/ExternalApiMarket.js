@@ -1,3 +1,4 @@
+import ImportDatabase from '../../components/ImportDatabase.vue';
 import { API_BASE } from '../../services/config';
 import { apiFetch } from '../../services/http';
 import { getToken } from '../../services/session';
@@ -7,6 +8,7 @@ const root = API_BASE + '/api-services/external-sources';
 const send = (path, method, value) => apiFetch(root + path, { method, body: JSON.stringify(value) });
 
 export default {
+  components: { ImportDatabase },
   name: 'ExternalApiMarket',
   props: { importing: Boolean, initialSource: String },
   emits: ['error', 'registered', 'source', 'import', 'market', 'test'],
@@ -21,6 +23,7 @@ export default {
     };
   },
   computed:{
+    liveTable(){ return this.form.format==='STANDARD' && this.form.tableName==='ld_dataservice_api'; },
     manual(){ return ['EXCEL','DDL','PUSH'].includes(this.current?.config.format); },
     extension(){ return this.mode==='DDL'?'.sql':'.xlsx'; },
     fileSize(){
@@ -31,7 +34,7 @@ export default {
     ready(){
       if(!this.form.name?.trim())return false;
       if(this.mode!=='DB')return !!this.upload;
-      return !!this.form.datasourceId && !!this.form.tableName;
+      return !!this.form.datasourceId && !!this.form.database && !!this.form.tableName;
     },
     current(){ return this.sources.find(s=>s.id===this.selected); },
     canRegister(){ return this.detail?.status==='REVIEW' && !this.row?.serviceId; },
@@ -72,7 +75,7 @@ export default {
     },
     sourceLabel(s){
       const kind=({EXCEL:'Excel',DDL:'SQL 文件',PUSH:'手动导入'})[s.config.format] || s.config.tableName;
-      return s.config.name+' · '+kind;
+      return [s.config.name,s.config.database,kind].filter(Boolean).join(' · ');
     },
     download(template){
       this.run(async()=>{
@@ -108,11 +111,11 @@ export default {
     openSource(existing=false){
       this.existing=existing;
       this.mode=existing?(this.current.config.format==='DDL'?'DDL':'EXCEL'):'DB';
-      this.form={name:existing?this.current.config.name:'',datasourceId:'',format:'STANDARD',tableName:'external_api',intervalMinutes:0};
+      this.form={name:existing?this.current.config.name:'',datasourceId:'',format:'STANDARD',database:'',tableName:'ld_dataservice_api',intervalMinutes:0};
       this.linked=false; this.relation={}; this.clearFile(); this.receipt='';
       this.columns={id:'id',name:'api_id',title:'api_name',description:'description',state:'state'};
       this.creating=true;
-      if(!existing)this.run(async()=>{this.databases=(await assetsApi.listSql()).filter(a=>a.enabled);});
+      if(!existing)this.run(async()=>{this.databases=await apiFetch(API_BASE+'/sql/metadata-imports/assets');});
     },
     clearFile(){
       this.upload=null;
@@ -160,6 +163,7 @@ export default {
       this.run(async()=>{
         if(this.mode!=='DB')return this.importFile();
         const data={...this.form};
+        if(this.liveTable)data.format='LIVEDATA';
         if(data.format==='MAPPED'){
           data.columns=Object.fromEntries(Object.entries(this.columns).filter(([,v])=>v));
           if(this.linked)data.join=this.relation;

@@ -643,13 +643,42 @@ class NativeS3CodingAdapterTest {
         assertOpenCodeConsoleDelivery(true, "The verified result is 42.");
     }
 
-    @Test void openCodeReportCompletesANormalTurnWithNoDisplayableOutput() throws Exception {
-        assertOpenCodeConsoleDelivery(false, "");
+    @Test void emptyReportTurnCannotPublishASuccessPlaceholder() throws Exception {
+        enableOpenCode();
+        nativeCompletionText="";
+        noDeliveryFiles=true;
+        var result=runDelivery("empty-console",Map.of(),List.of("REPORT"),Map.of("model",Map.of("codingEngine","OPENCODE")));
+        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+        assertThat(result.resultDatasetRef()).isNull();
+        assertThat(messageCalls).hasValue(1);
     }
 
-    @Test void openCodeReportDeliversVerifiedPythonStdoutWhenFinalTextIsEmpty() throws Exception {
-        commandStdout="Computed total: 42";
-        assertOpenCodeConsoleDelivery(false, "");
+    boolean closeoutFixture;
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"text","empty","stopped","lost","staged","calls","tokens","wrongTurn"})
+    void emptyAnalysisCanOnlyCloseOutOnTheOriginalLiveTurn(String mode) throws Exception {
+        enableOpenCode();
+        closeoutFixture=true;
+        nativeCompletionText="";
+        noDeliveryFiles=true;
+        workerExitsAfterTurn="stopped".equals(mode);
+        loseRepairResponse="lost".equals(mode);
+        String task="closeout-"+mode;
+        var context=new LinkedHashMap<>(analysisReportRules());
+        context.put("model",Map.of("codingEngine","OPENCODE"));
+        var result=runDelivery(task,Map.of(),List.of("REPORT"),context);
+        boolean sent=Set.of("text","empty","lost").contains(mode);
+        assertThat(messageCalls).as(result.summary()).hasValue(sent?2:1);
+        assertThat(allocations).hasValue(1);
+        if(sent)assertThat(continuationFences.get("delivery-rejection-v1")).isEqualTo(
+            json.valueToTree(Map.of("taskId","turn-1","epoch","native-epoch")));
+        if(sent&&!"empty".equals(mode)){
+            assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+            assertThat(consoleResultRow(result).path("reportMarkdown").asText()).isEqualTo("Recovered answer");
+        }else{
+            assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+            assertThat(result.resultDatasetRef()).isNull();
+        }
     }
 
     @Test void openCodeTextAnalysisDeliversVerifiedPythonStdoutWithoutAssistantText() throws Exception {
@@ -776,8 +805,10 @@ class NativeS3CodingAdapterTest {
             capabilities.put(CodingRuntimeContext.REPORT_EVIDENCE_INDEX,
                 Map.of("assetId",file.id(),"sha256",file.sha256(),"size",file.size()));
         }
+        boolean limited=closeoutFixture&&Set.of("closeout-calls","closeout-tokens").contains(task);
         var budget=new CodingTaskContract.Budget("b",Instant.now().plusSeconds(90).truncatedTo(
-            java.time.temporal.ChronoUnit.MILLIS),-1,-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024);
+            java.time.temporal.ChronoUnit.MILLIS),limited?(task.endsWith("calls")?1:2):-1,
+            limited?(task.endsWith("tokens")?64:128):-1,-1,-1,"unlimited","USD",-1,1024*1024,1024*1024);
         var contract=authorized(()->capture.capture(fixture.scope,task,List.of(input.id()),"Analyze the supplied input",
             "published-model",budget,Map.of("profile","artifact-integrity-v1"),deliverables,schema,capabilities));
         authorized(()->adapter.submit(contract));
@@ -1139,6 +1170,17 @@ class NativeS3CodingAdapterTest {
                 if(blockStatus&&messaged){blockedStatus.countDown();releaseStatus.await(5,java.util.concurrent.TimeUnit.SECONDS);}
                 reply(exchange,200,liveStopLost||failAfterDispatch&&messaged?Map.of("workerState","RECOVERABLE"):state());return;
             }
+            if(closeoutFixture&&path.endsWith("/live-deliverables")){
+                reply(exchange,200,Map.of("sessionId",grant.path("sessionId").asText(),"artifacts",
+                    grant.path("taskId").asText().endsWith("staged")?List.of(Map.of("path","output/chart.png")):List.of()));
+                return;
+            }
+            if(closeoutFixture&&messageReceipts.size()==2&&path.endsWith("/observations")
+                    &&exchange.getRequestURI().getRawQuery().contains("afterEventId=1")){
+                reply(exchange,200,Map.of("events",List.of(Map.of("eventId",2,"eventType","turn.completed","taskId","turn-2",
+                    "sessionId","native-session","epoch","native-epoch","payload",Map.of("reason","completed",
+                    "text",grant.path("taskId").asText().endsWith("empty")?"":"Recovered answer"))),"nextEventId",2,"hasMore",false));return;
+            }
             if(path.endsWith("/observations")||path.endsWith("/receipts")){
                 if(validatedAnalysisDelivery&&messaged&&path.endsWith("/observations"))
                     (deliveryUploads.get()==2?coreAfterUpload:coreBeforeUpload).incrementAndGet();
@@ -1167,7 +1209,7 @@ class NativeS3CodingAdapterTest {
                                 "stdout",Map.of("size",bytes.length,"sha256",UserAssetService.hash(bytes)))));
                     }
                     int eventId=events.size()+1;
-                    events.add(Map.of("eventId",eventId,"eventType","turn.completed","taskId",unboundCompletion?"another-turn":"native-task",
+                    events.add(Map.of("eventId",eventId,"eventType","turn.completed","taskId",unboundCompletion?"another-turn":closeoutFixture?"turn-1":"native-task",
                         "sessionId","native-session","epoch","native-epoch",
                         "payload",Map.of("reason","completed","text",nativeCompletionText)));
                     reply(exchange,200,Map.of("events",events,"nextEventId",eventId,"hasMore",false));return;
@@ -1206,7 +1248,7 @@ class NativeS3CodingAdapterTest {
                     }
                     reply(exchange,200,Map.of("events",List.of(row,lateStart),"nextEventId",2,"hasMore",false));return;
                 }
-                if(path.endsWith("/receipts")&&grant.has("studioBudget")&&messaged
+                if(path.endsWith("/receipts")&&(grant.has("studioBudget")||closeoutFixture)&&messaged
                         &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
                     var metering=Map.of("totalTokens",64);
                     var row=Map.of("eventId",1,"eventType","model.request.completed","requestId","studio-request",
@@ -1232,7 +1274,7 @@ class NativeS3CodingAdapterTest {
                 if(dropBeforeAccept){dropBeforeAccept=false;exchange.close();return;}
                 String key=exchange.getRequestHeaders().getFirst("Idempotency-Key");
                 if(request.hasNonNull("continuation"))continuationFences.put(key,request.get("continuation"));
-                var accepted=Map.<String,Object>of("taskId","native-task","status","accepted");
+                var accepted=Map.<String,Object>of("taskId",closeoutFixture?"turn-"+(messageReceipts.size()+1):"native-task","status","accepted");
                 messageReceipts.putIfAbsent(key,accepted);
                 if(repairSchema&&key.equals("delivery-rejection-v1"))
                     output="{\"value\":42}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -1289,7 +1331,7 @@ class NativeS3CodingAdapterTest {
             reply(exchange,404,Map.of("path",path));
         }catch(Exception failed){reply(exchange,500,Map.of("error",failed.toString()));}
     }
-    private Map<String,Object> state(){if(stopReadyAt>0&&System.nanoTime()>=stopReadyAt)sealed=true;var state=new LinkedHashMap<String,Object>();state.put("workerState",sealed?"STOPPED":messaged?asynchronousStop?"RUNNING":"COMPLETED":"READY");state.put("native",Map.of("sessionId","native-session","epoch","native-epoch","messageReceipts",true,"turnFencing",true,"codingDelivery",true,"taskId","turn-"+messageReceipts.size(),"status",messaged?asynchronousStop?"running":"turn_completed":"idle"));if(sealed){if(manifest!=null)state.put("delivery",manifest);state.put("stopProof",Map.of("containerId","a".repeat(64),"running",false));}else if(stopReadyAt>0){state.put("stopProof",Map.of("containerId","a".repeat(64),"running",true));}
+    private Map<String,Object> state(){if(stopReadyAt>0&&System.nanoTime()>=stopReadyAt)sealed=true;var state=new LinkedHashMap<String,Object>();state.put("workerState",sealed?"STOPPED":messaged?asynchronousStop?"RUNNING":"COMPLETED":"READY");state.put("native",Map.of("sessionId","native-session","epoch","native-epoch","messageReceipts",true,"turnFencing",true,"codingDelivery",true,"taskId",closeoutFixture&&grant.path("taskId").asText().endsWith("wrongTurn")?"wrong":"turn-"+messageReceipts.size(),"status",messaged?asynchronousStop?"running":"turn_completed":"idle"));if(sealed){if(manifest!=null)state.put("delivery",manifest);state.put("stopProof",Map.of("containerId","a".repeat(64),"running",false));}else if(stopReadyAt>0){state.put("stopProof",Map.of("containerId","a".repeat(64),"running",true));}
         if(validatedAnalysisDelivery&&messaged)state.put("nodeValidation",Map.of("schemaVersion","native_node_validation.v1","valid",true,
             "taskId",grant.path("taskId").asText(),"sessionId",grant.path("sessionId").asText(),"contractVersion","data-analysis.v1",
             "nativeSessionId","native-session","epoch","native-epoch","inputSnapshotVersion",grant.path("deliveryBinding").path("inputSnapshotVersion").asText(),

@@ -735,9 +735,12 @@ public final class NativeCodingTasks {
                 && outcome.executionControl().executorStopped() && adapter.permitsBasicReport(scope, task)) {
             var output = archivedExecutionOutput(scope, task);
             var report = stoppedCharts(scope, task, runtimeContext, files);
-            if (!output.isEmpty() || report.isPresent()) {
+            boolean savedFile = settledAnalysis(outcome, runtimeContext)
+                && hasVerifiedStageFile(scope, task, displayedArtifacts);
+            if (!output.isEmpty() || report.isPresent() || savedFile) {
                 StringBuilder markdown = new StringBuilder("## 阶段性成果\n\n"
-                    + "分析已终止，以下是本次执行保存的程序输出或图表。业务结论尚未完成核对。");
+                    + "本次分析未完成正式报告交付，以下成果尚未核对业务结论。");
+                if (savedFile) markdown.append("\n\n已保留本次任务的输出文件，可在「交付产物」中预览或下载。");
                 for (String text : output) {
                     markdown.append("\n\n**Python stdout**\n\n");
                     text.lines().forEach(line -> markdown.append("    ").append(line).append('\n'));
@@ -890,6 +893,29 @@ public final class NativeCodingTasks {
             }
         }
         return List.copyOf(previews);
+    }
+
+    // Only claim a partial output after checking its original object and disclosure policy.
+    // Never expose logs, source code, input snapshots or cross-run files as a report.
+    boolean hasVerifiedStageFile(KernelDataScope scope, String task, List<UserAssetService.File> files) {
+        long remainingBytes = 16L * 1024 * 1024;
+        for (var file : files) {
+            if (!task.equals(file.taskId()) || !scope.runId().equals(file.runId())
+                    || !isRecoverableReport(file, "", remainingBytes)) continue;
+            remainingBytes -= file.size();
+            try {
+                var original = assets.get(UserAssetService.Owner.of(scope), file.id());
+                if (!file.equals(original)) continue;
+                var bytes = assets.readTask(scope, task, file.id());
+                if (bytes.length != file.size() || !UserAssetService.hash(bytes).equals(file.sha256())) continue;
+                assets.checkTaskPreviewDisclosure(scope, bytes);
+                return true;
+            } catch (IllegalArgumentException | IllegalStateException | SecurityException
+                     | org.springframework.web.server.ResponseStatusException unavailable) {
+                // A missing or revoked file cannot substantiate a partial delivery.
+            }
+        }
+        return false;
     }
 
     Optional<Map<String,Object>> stoppedCharts(KernelDataScope scope, String task,

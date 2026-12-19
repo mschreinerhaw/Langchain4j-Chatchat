@@ -56,6 +56,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private long codingModelStageCalls=-1;
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.generic-model-resume-calls:-1}")
     private long codingModelResumeCalls=-1;
+    private static final String CLOSEOUT="native-s3:report-closeout";
+    private static final String CLOSEOUT_SEND="native-s3:report-closeout-send";
     private static final String ANALYSIS_COMPLETION="native-s3:analysis-completion";
     public static final String TEXT_COMPLETION="native-s3:text-completion";
     public static final String PARTIAL_DELIVERY=DurableCodingTaskService.NATIVE_PARTIAL_DELIVERY;
@@ -614,6 +616,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     var observed=observedSessionBinding(currentBinding,remote,run.c.scope().runId(),run.c.taskId());
                     if(!observed.equals(currentBinding)) save(run,BINDING,observed);
                 }
+                if(!sealing && !remote.hasNonNull("delivery") && CodingRuntimeContext.isNativeAnalysis(c.runtimeContext())){
+                    var pending=state(run,CLOSEOUT);
+                    if(pending!=null&&!pending.hasNonNull("ack")){
+                        dispatchCloseout(run,remote,activeBinding,pending);
+                        Thread.sleep(500);
+                        continue;
+                    }
+                }
                 boolean deliveryReady=sealing||"turn_completed".equals(nativeStatus)||remote.hasNonNull("delivery");
                 if (deliveryReady && prioritizeAnalysisDelivery(run.c, remote, sealing)) {
                     if (deliverRecoverably(run,remote)) return;
@@ -665,7 +675,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 ||CodingRuntimeContext.isNativeAnalysis(context)||context.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE))
             &&!context.containsKey("publishedTemplate")&&!context.containsKey("internetSearch")&&!context.containsKey("documentSearch")&&!context.containsKey("businessResources")
             &&r.c.authorization().networkPolicy()==CodingTaskContract.NetworkPolicy.NONE
-            &&state(r,ANALYSIS_COMPLETION)==null&&state(r,PLAN_CHECKPOINT)==null
+            &&state(r,ANALYSIS_COMPLETION)==null&&state(r,NATIVE_TURN_COMPLETION)==null&&state(r,PLAN_CHECKPOINT)==null
             &&state(r,"native-s3:message-intent")!=null
             &&"RUNNING".equals(workspace.get(r.c.scope(),r.c.taskId()).status());
     }
@@ -1166,7 +1176,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         // callback must reconcile that callback through its own execution contract.
         return state(r,"native-s3:message-intent")!=null
             && state(r,ANALYSIS_REPLAY)==null
-            && state(r,ANALYSIS_COMPLETION)==null
+            && state(r,ANALYSIS_COMPLETION)==null&&state(r,NATIVE_TURN_COMPLETION)==null
             && CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext())
             && !r.c.runtimeContext().containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
             && !r.c.runtimeContext().containsKey("publishedTemplate")
@@ -1698,6 +1708,84 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         return false;
     }
+    // Only a verified, empty, completed report turn may receive a delivery rejection.
+    // Never resend the objective, recreate a worker, or reinterpret a schema/permission failure.
+    private boolean prepareCloseout(Run r,JsonNode remote,JsonNode turn,String code){
+        if(!CodingRuntimeContext.isNativeAnalysis(r.c.runtimeContext())
+                ||!r.c.objective().deliverables().equals(List.of("REPORT"))
+                ||!turn.path("payload").path("text").asText().isBlank()
+                ||state(r,CLOSEOUT)!=null||state(r,ANALYSIS_COMPLETION)==null
+                ||!canContinueTurn(remote,turn)||!poll(r,"provider",true)||!closeoutAllowed(r))return false;
+        var scope=r.c.scope();
+        var task=r.c.taskId();
+        var owner=com.chatchat.api.assets.UserAssetService.Owner.of(scope);
+        if(evidence.assets.list(owner,com.chatchat.api.assets.UserAssetService.Kind.ARTIFACT,task,100).stream()
+                .anyMatch(file->scope.runId().equals(file.runId())&&file.archivedNativeOriginal()
+                    &&"AVAILABLE".equals(file.state())&&file.size()>0))return false;
+        // The preview may have missed an incremental file. Preserve it before considering more model work.
+        JsonNode staged;
+        try{staged=liveDeliverables(scope,task,true);}
+        catch(NativeS3NodeClient.NodeException | NativeS3NodeClient.TransportException unavailable){return false;}
+        if(staged==null||!staged.isArray()||!staged.isEmpty())return false;
+        save(r,CLOSEOUT,Map.of("code",code,"sessionId",turn.path("sessionId").asText(),
+            "taskId",turn.path("taskId").asText(),"epoch",turn.path("epoch").asText(),
+            "eventId",turn.path("eventId").asText()));
+        return true;
+    }
+    private static boolean canContinueTurn(JsonNode remote,JsonNode turn){
+        var nativeState=remote.path("native");
+        return !workerStopped(remote)&&!invalidProviderRequest(remote)&&!outputLimitReached(remote)
+            &&nativeState.path("messageReceipts").asBoolean()&&nativeState.path("turnFencing").asBoolean()
+            &&"turn_completed".equals(nativeState.path("status").asText())
+            &&List.of("taskId","epoch","sessionId").stream().allMatch(key->
+                !turn.path(key).asText("").isBlank()&&turn.path(key).equals(nativeState.path(key)));
+    }
+    private boolean closeoutAllowed(Run r){
+        var current=outcome(r);
+        var budget=r.c.budget();
+        var used=current.usage().consumed();
+        return !current.status().terminal()&&!current.cancellationRequested()&&current.executionControl().stopReason()==null
+            &&(!budget.hasDeadline()||Instant.now().isBefore(budget.deadlineAt()))
+            &&remaining(budget.maxModelCalls(),used.modelCalls())!=0
+            &&remaining(budget.maxModelTokens(),used.modelTokens())!=0
+            &&(current.usage().meteringComplete()||CodingLimit.unlimited(budget.maxModelTokens()))
+            &&activeIdentity(r.c)&&permitsBasicReport(r.c.scope(),r.c.taskId());
+    }
+    private void dispatchCloseout(Run r,JsonNode remote,JsonNode binding,JsonNode pending){
+        boolean sent=state(r,CLOSEOUT_SEND)!=null;
+        if(!remote.path("native").path("messageReceipts").asBoolean()
+                ||!binding.path("sessionId").equals(state(r,ANALYSIS_COMPLETION).path("sessionId"))
+                ||!pending.path("sessionId").equals(binding.path("receiptSessionId"))
+                ||!pending.path("epoch").equals(binding.path("receiptEpoch"))
+                ||!sent&&(!canContinueTurn(remote,pending)||!closeoutAllowed(r))){
+            stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,null);
+            return;
+        }
+        var fence=json.createObjectNode();
+        fence.set("taskId",pending.get("taskId"));
+        fence.set("epoch",pending.get("epoch"));
+        // Send only the actual validator code. On an ambiguous response probe the
+        // original idempotency key; a missing receipt never authorizes a second turn.
+        var ack=sendWithReceipt(r,remote,binding.path("grant").asText(),binding.path("sessionId").asText(),
+            "delivery-rejection-v1",pending.path("code").asText(),!sent,CLOSEOUT_SEND,fence);
+        if(ack==null){
+            // A lost POST response and a transient receipt outage can occur together.
+            // Persist the probe bound across controller restarts. Never retry the POST.
+            int probes=pending.path("probes").asInt()+1;
+            if(probes>=3)stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,null);
+            else save(r,CLOSEOUT,((ObjectNode)pending.deepCopy()).put("probes",probes));
+            return;
+        }
+        if(!"accepted".equals(ack.path("status").asText())||ack.path("taskId").asText("").isBlank()
+                ||ack.path("taskId").equals(pending.path("taskId")))throw new DeliveryRejected("Invalid closeout receipt");
+        guarded(r,()->{
+            save(r,"native-s3:message-ack",ack);
+            save(r,NATIVE_TURN_COMPLETION,null);
+            save(r,CLOSEOUT,((ObjectNode)pending.deepCopy()).set("ack",ack));
+            return null;
+        });
+    }
+
     private boolean deliverRecoverably(Run r,JsonNode remote){
         try{return deliver(r,remote);}
         catch(RuntimeException unavailable){
@@ -1741,7 +1829,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                                 ||"CODING_ARTIFACT_REQUIRED".equals(invalid.protocolCode()))
                                 &&consoleDeliveryAllowed(r)){
                             if(!poll(r,"core",true))return stopDeliveryIfRequested(r);
-                            if(boundCompletedTurn(r).isPresent()){
+                            var turn=boundCompletedTurn(r);
+                            if(turn.isPresent()){
+                                if(prepareCloseout(r,remote,turn.get(),invalid.protocolCode()))return false;
                                 stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,null);
                                 return true;
                             }
@@ -2465,16 +2555,17 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             var receipt=boundCompletedTurn(r);
             if(!stopRequested(r)&&receipt.isPresent()&&permitsBasicReport(r.c.scope(),r.c.taskId())){
                 String answer=receipt.get().path("payload").path("text").asText();
-                if(answer.isBlank()){
+                if(answer.isBlank()&&NativeSiloTaskService.textDelivery(r.c)){
                     var output=NativeCodingTasks.archivedExecutionOutput(tasks,evidence.assets,r.c.scope(),r.c.taskId());
                     answer=output.isEmpty()?"Agent 已正常结束，本次没有返回可展示的文本。"
                         :"## 控制台输出\n\n"+output.stream()
                             .map(text->text.lines().map(line->"    "+line).collect(java.util.stream.Collectors.joining("\n")))
                             .collect(java.util.stream.Collectors.joining("\n\n"));
                 }
-                archiveStoppedArtifacts(r,b,remote,proof,true);
+                if(answer.isBlank())reason="报告交付未完成：未找到可用报告，原生回合未返回正文。已停止自动执行。";
+                else archiveStoppedArtifacts(r,b,remote,proof,true);
                 enforceDeadline(r);
-                if(!stopRequested(r)){
+                if(!answer.isBlank()&&!stopRequested(r)){
                     commitTextCompletion(r,b,proof,receipt.get(),answer,true);
                     return;
                 }

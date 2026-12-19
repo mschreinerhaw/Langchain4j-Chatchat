@@ -137,6 +137,20 @@ class NativeArchivedMarkdownRecoveryTest {
     }
 
     @Test
+    void stageDeliveryRequiresTaskScopedVerifiedReadableOutput() {
+        byte[] bytes = "total,42".getBytes(StandardCharsets.UTF_8);
+        var file = asset("file", "run", "snapshot.csv", UserAssetService.hash(bytes), bytes.length);
+        assertThat(coding.hasVerifiedStageFile(scope, "other", List.of(file))).isFalse();
+        verifyNoInteractions(assets);
+        when(assets.get(UserAssetService.Owner.of(scope), "file")).thenReturn(file);
+        when(assets.readTask(scope, "task", "file")).thenReturn(new byte[bytes.length], bytes);
+        assertThat(coding.hasVerifiedStageFile(scope, "task", List.of(file))).isFalse();
+        assertThat(coding.hasVerifiedStageFile(scope, "task", List.of(file))).isTrue();
+        org.mockito.Mockito.doThrow(new SecurityException()).when(assets).checkTaskPreviewDisclosure(scope,bytes);
+        assertThat(coding.hasVerifiedStageFile(scope, "task", List.of(file))).isFalse();
+    }
+
+    @Test
     void ordersReportsByFormatWithoutChangingOrderWithinAFormat() {
         var json = asset("data", "run", "values.json", "a", 10);
         var md = asset("notes", "run", "notes.md", "b", 10);

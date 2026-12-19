@@ -28,7 +28,8 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
     public static final String ENFORCEMENT_LIMITATION = "A2 enforces cumulative admission reservations only; "
         + "model/process hard limits, instantaneous memory and disk enforcement require execution-node adapters.";
     private static final int EVENT_PAGE_SIZE = 256;
-    private static final int HOT_EVENTS = 2 * EVENT_PAGE_SIZE;
+    // Keep the current page only. Completed pages remain available under the original cursor keys.
+    private static final int HOT_EVENTS = EVENT_PAGE_SIZE;
     private static final TypeReference<List<CodingExecutionEvent>> EVENT_PAGE = new TypeReference<>() {};
     private static final int MAX_TASKS = 64, MAX_OPERATIONS = 256, EVENT_HISTORY = 8192;
     private static final Set<String> NATIVE_TELEMETRY_GROUPS=Set.of("model","model-admission","execution","repair","evidence-flow");
@@ -957,6 +958,22 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
         if (result.size()<limit)
             result.addAll(task.events.stream().limit(limit-result.size()).toList());
         return List.copyOf(result);
+    }
+
+    public record NativePollState(com.fasterxml.jackson.databind.JsonNode binding,long cursor,boolean replay) {}
+
+    /** Read the immutable execution identity and channel position from one fenced journal revision.
+     * Every observation still independently checks the lease, session, epoch and cursor on commit. */
+    public NativePollState nativePollState(KernelDataScope scope,String taskId,CodingJournal.Lease lease,String channel) {
+        access.require(scope,WORKER);
+        require(Set.of("core","provider").contains(channel),CONTRACT_INVALID,"Invalid Native channel");
+        var task=task(readTask(scope,taskId,READ),taskId);
+        fence(task,lease);
+        var binding=task.privateState.get("native-s3:binding");
+        require(binding!=null&&!binding.isNull(),INVALID_STATE_TRANSITION,"Native session binding required");
+        var position=task.privateState.get("native-s3:read:"+channel);
+        return new NativePollState(binding.deepCopy(),position==null?0:position.path("sequence").asLong(),
+            task.privateState.containsKey("native-s3:analysis-replay")||task.privateState.containsKey("native-s3:coding-recovery"));
     }
 
     public CodingJournal.Lease ownership(KernelDataScope scope,String taskId) { return task(readTask(scope,taskId,READ),taskId).lease; }

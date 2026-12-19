@@ -1384,7 +1384,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private boolean poll(Run r,String channel,boolean yieldOnStop,int maxPages,boolean archivedCore){
         if(yieldOnStop&&stopProjection(r))return false;
         maintainLease(r);
-        var b=state(r,BINDING);long after=cursor(r,channel);for(int page=0;page<maxPages;page++){
+        var pollState=tasks.nativePollState(r.c.scope(),r.c.taskId(),r.lease,channel);
+        var b=pollState.binding();
+        long after=pollState.cursor();
+        for(int page=0;page<maxPages;page++){
             if(yieldOnStop&&stopProjection(r))return false;
             maintainLease(r);
             int limit="core".equals(channel)&&NativeSiloTaskService.studio(r.c)?16:maxPages==1?32:128;
@@ -1423,7 +1426,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 if (archivedCore && Set.of("command.started", "command.completed").contains(type)
                         && !pythonCommand(event.path("payload"))) continue;
                 maintainLease(r);
-                observe(r,channel,event,archivedCore);
+                observe(r,channel,event,archivedCore,pollState);
             }
             if(yieldOnStop&&stopProjection(r))return false;
             if(!unprojected.isEmpty())evidence.archive(r.c,channel+"-events","native-"+channel+"-events.json",
@@ -1443,7 +1446,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var command = payload.path("command");
         return (command.path("executable").asText() + " " + command.path("args")).matches("(?is).*(?:python|pytest).*");
     }
-    private void observe(Run r,String channel,JsonNode event,boolean archivedCore){
+    private void observe(Run r,String channel,JsonNode event,boolean archivedCore,
+                         DurableCodingTaskService.NativePollState pollState){
+        var execution=pollState.binding();
         String type=event.path("eventType").asText();
         JsonNode p=channel.equals("provider")?event:event.path("payload");
         boolean commandEvent=channel.equals("core")&&Set.of("command.started","command.completed").contains(type);
@@ -1456,7 +1461,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var rawAsset=evidence.archive(r.c,channel+"-event-"+event.path("eventId").asText(),"native-"+channel+"-receipt.json",evidence.bytes(event)).id();
         if ("core".equals(channel) && "turn.completed".equals(type)) {
             var ack=state(r,"native-s3:message-ack");
-            var binding = state(r, BINDING);
+            var binding = execution;
             if(ack!=null&&ack.hasNonNull("taskId")&&ack.path("taskId").equals(event.path("taskId"))
                     &&binding.hasNonNull("receiptSessionId")&&binding.path("receiptSessionId").equals(event.path("sessionId"))
                     &&binding.hasNonNull("receiptEpoch")&&binding.path("receiptEpoch").equals(event.path("epoch"))
@@ -1465,7 +1470,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 save(r,NATIVE_TURN_COMPLETION,Map.of("status","COMPLETED","eventId",event.path("eventId").asText(),"assetId",rawAsset));
         }
         String operation=null,group=null,telemetryId=null;CodingJournal.OperationKind kind=null;Counters actual=null;boolean complete=false,metered=false;
-        var projected=new LinkedHashMap<String,Object>();projected.put("nativeEventType",type);projected.put("sessionId",state(r,BINDING).path("sessionId").asText());projected.put("detailAssetId",rawAsset);var execution=state(r,BINDING);for(String field:List.of("nodeId","workerId","executionEpoch","workflowId","fencingToken"))if(execution.has(field))projected.put(field,json.convertValue(execution.get(field),Object.class));
+        var projected=new LinkedHashMap<String,Object>();projected.put("nativeEventType",type);projected.put("sessionId",execution.path("sessionId").asText());projected.put("detailAssetId",rawAsset);for(String field:List.of("nodeId","workerId","executionEpoch","workflowId","fencingToken"))if(execution.has(field))projected.put(field,json.convertValue(execution.get(field),Object.class));
         if(r.c.scope().attributes().get("traceId") instanceof String traceId)projected.put("traceId",traceId);
         String normalized="OBSERVATION",summary=type;
         if ("core".equals(channel) && "studio.draft.updated".equals(type) && NativeSiloTaskService.studio(r.c)
@@ -1601,10 +1606,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 if(p.hasNonNull(field))projected.put(field,p.path(field).asText());
             summary="Model request received evidence receipts";
         }
-        if(operation!=null&&(state(r,ANALYSIS_REPLAY)!=null||state(r,CODING_RECOVERY)!=null))
+        if(operation!=null&&pollState.replay())
             operation="replay-"+evidence.hash(List.of(execution.path("sessionId").asText(),operation));
-        var proof=new LinkedHashMap<String,Object>();proof.put("taskId",r.c.taskId());proof.put("sessionId",state(r,BINDING).path("sessionId").asText());proof.put("operationId",operation==null?"observation":operation);proof.put("stopped",complete);proof.put("source",channel.equals("provider")?(type.startsWith("model.request.")&&operation!=null?"PROVIDER_HTTP_OBSERVATION":"RUNTIME_CAPABILITY_OBSERVATION"):"NATIVE_ROOT_HOST_OBSERVATION");proof.put("nativeEventId",event.path("eventId").asText());proof.put("rawAssetId",rawAsset);proof.put("sha256",evidence.hash(event));
-        String ref=evidence.register(r.c,NativeS3ExecutionProofVerifier.TYPE,state(r,BINDING).path("sessionId").asText()+":"+channel+":"+event.path("eventId").asText(),proof,List.of(r.c.inputSnapshotRef()));
+        var proof=new LinkedHashMap<String,Object>();proof.put("taskId",r.c.taskId());proof.put("sessionId",execution.path("sessionId").asText());proof.put("operationId",operation==null?"observation":operation);proof.put("stopped",complete);proof.put("source",channel.equals("provider")?(type.startsWith("model.request.")&&operation!=null?"PROVIDER_HTTP_OBSERVATION":"RUNTIME_CAPABILITY_OBSERVATION"):"NATIVE_ROOT_HOST_OBSERVATION");proof.put("nativeEventId",event.path("eventId").asText());proof.put("rawAssetId",rawAsset);proof.put("sha256",evidence.hash(event));
+        String ref=evidence.register(r.c,NativeS3ExecutionProofVerifier.TYPE,execution.path("sessionId").asText()+":"+channel+":"+event.path("eventId").asText(),proof,List.of(r.c.inputSnapshotRef()));
         if(operation!=null)projected.put("operationId",operation);
         if(p.hasNonNull("toolName"))projected.put("tool",p.path("toolName").asText());
         for(String field:List.of("status","startedAt","finishedAt","durationMs"))if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
@@ -1633,7 +1638,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var usage=operation==null?null:new DurableCodingTaskService.NativeUsage(operation,kind,actual,complete,metered);
         maintainLease(r);
         var observation=new DurableCodingTaskService.NativeObservation(channel,event.path("eventId").asLong(),event.path("eventId").asText(),evidence.hash(event),ref,normalized,summary.substring(0,Math.min(2048,summary.length())),projected,usage,group,telemetryId,telemetry);
-        guarded(r,()->tasks.recordNativeObservation(r.c.scope(),r.c.taskId(),r.lease,outcome(r).revision(),observation));
+        var committed=guarded(r,()->tasks.recordNativeObservation(r.c.scope(),r.c.taskId(),r.lease,outcome(r).revision(),observation));
         if("model".equals(group)&&complete){
             var total=p.path("usage").path("totalTokens");
             String receiptId=execution.path("analysisModelBudget").asBoolean()||execution.path("codingModelBudget").asBoolean()?
@@ -1641,7 +1646,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             quota.settle(r.c.scope(),r.c.taskId(),receiptId,total.isIntegralNumber()&&total.canConvertToLong()&&total.longValue()>0?total.longValue():null,
                 p.path("providerDispatched").isBoolean()&&!p.path("providerDispatched").booleanValue());
         }
-        if("execution".equals(group)&&complete&&outcome(r).executionControl().stopReason()==null)linkRepair(r,telemetry);
+        if("execution".equals(group)&&complete&&committed.executionControl().stopReason()==null)linkRepair(r,telemetry);
     }
     /** Derive diagnostics from the actual captured process streams. A shell
      * wrapper's zero exit code is retained, including when it masks Python. */

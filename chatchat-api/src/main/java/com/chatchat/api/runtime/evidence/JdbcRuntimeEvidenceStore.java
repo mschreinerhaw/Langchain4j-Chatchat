@@ -64,14 +64,26 @@ public class JdbcRuntimeEvidenceStore implements EvidenceStorePort, AnalysisProg
         int count = ((Number)envelope.get("chunkCount")).intValue();
         if (count <= 0) throw new IllegalStateException("Execution checkpoint chunks are invalid");
         var content = new StringBuilder();
-        for (int index = 0; index < count; index++) {
-            var chunk = entry(entryId(partition(scope), "EXEC_PAYLOAD", checksum + ":" + index));
-            if (chunk.isEmpty()) throw new IllegalStateException("Execution checkpoint payload is missing");
-            verify(chunk);
-            var payload = decode(chunk.get("record_json"), Map.class);
-            if (!checksum.equals(payload.get("contentSha256")) || ((Number)payload.get("index")).intValue() != index)
-                throw new IllegalStateException("Execution checkpoint payload identity is invalid");
-            content.append((String)payload.get("value"));
+        // Bound each query, and restore manifest order independently of the database's row order.
+        for (int offset = 0; offset < count;) {
+            int batch = Math.min(32, count - offset);
+            var ids = new String[batch];
+            for (int i = 0; i < batch; i++)
+                ids[i] = entryId(partition(scope), "EXEC_PAYLOAD", checksum + ":" + (offset + i));
+            var chunks = new HashMap<String,Map<String,Object>>();
+            String slots = String.join(",", Collections.nCopies(batch, "?"));
+            for (var chunk : jdbc.queryForList("select * from runtime_evidence_entry where id in (" + slots + ")", (Object[]) ids))
+                chunks.put((String)chunk.get("id"), chunk);
+            for (String id : ids) {
+                int index = offset++;
+                var chunk = chunks.get(id);
+                if (chunk == null) throw new IllegalStateException("Execution checkpoint payload is missing");
+                verify(chunk);
+                var payload = decode(chunk.get("record_json"), Map.class);
+                if (!checksum.equals(payload.get("contentSha256")) || ((Number)payload.get("index")).intValue() != index)
+                    throw new IllegalStateException("Execution checkpoint payload identity is invalid");
+                content.append((String)payload.get("value"));
+            }
         }
         if (!checksum.equals(hash(content.toString()))) throw new IllegalStateException("Execution checkpoint payload checksum is invalid");
         return Optional.of(content.toString());

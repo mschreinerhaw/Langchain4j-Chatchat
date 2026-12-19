@@ -93,6 +93,28 @@ class JdbcRuntimeEvidenceStoreTest {
         assertThat(jdbc.queryForObject("select count(*) from runtime_evidence_entry where entry_kind='EXEC_PAYLOAD'", Integer.class)).isEqualTo(before);
     }
 
+    @Test void checkpointPayloadReadsAreBoundedAndIndependentOfRowOrder() {
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var observer = new JdbcTemplate(datasource) {
+            @Override public List<Map<String,Object>> queryForList(String sql, Object... args) {
+                var rows = super.queryForList(sql, args);
+                if (!rows.isEmpty() && "EXEC_PAYLOAD".equals(rows.get(0).get("entry_kind"))) {
+                    reads.incrementAndGet();
+                    java.util.Collections.reverse(rows);
+                }
+                return rows;
+            }
+        };
+        var reader = new JdbcRuntimeEvidenceStore(observer, new ObjectMapper(), new DataSourceTransactionManager(datasource));
+        var value = new StringBuilder();
+        for (int i=0; i<35; i++) value.append(String.valueOf((char)('A'+i%26)).repeat(131072));
+        store.compareAndSetExecutionCheckpoint(scope, "many", null, value.toString());
+        assertThat(reader.readExecutionCheckpoint(scope,"many")).contains(value.toString());
+        assertThat(reads.get()).isEqualTo(2);
+        jdbc.update("delete from runtime_evidence_entry where entry_kind='EXEC_PAYLOAD'");
+        assertThatThrownBy(()->reader.readExecutionCheckpoint(scope,"many")).hasMessageContaining("missing");
+    }
+
     @Test void readingLargeReceiptCannotRaceReplacementAndPayloadCleanup() throws Exception {
         String content = "x".repeat(3 * 1024 * 1024);
         store.compareAndSetExecutionCheckpoint(scope, "large", null, content);

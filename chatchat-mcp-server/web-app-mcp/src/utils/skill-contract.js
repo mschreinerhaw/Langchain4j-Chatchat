@@ -49,10 +49,23 @@ export function skillBatch(text, datasourceId) {
     if (typeof source !== 'string' || !source.trim()) fail('缺少数据源');
     return {
       templateType: 'DATABASE_QUERY', templateName: row.title.trim(), templateCode: code,
-      description: row.description.trim(), implementationSteps: row.description.trim(),
+      description: row.description.trim(),
       datasourceId: source.trim(),
       sqlSteps: [{ sqlCode: 'query', sqlName: row.title.trim(), sqlDescription: row.description.trim(),
         sqlContent: row.query.trim(), executionOrder: 1 }],
     };
   }));
+}
+
+// Compare normalized editor snapshots, not raw historical workflows against
+// the editor's defaults. Omitted fields never become empty patches.
+export function queryContent(payload, original) {
+  const changes = {};
+  for (const key of ['toolName', 'title', 'description', 'datasourceId', 'sqlTemplate', 'sqlSteps', 'inputSchema']) {
+    if (payload[key] !== undefined && JSON.stringify(payload[key]) !== JSON.stringify(original?.[key])) {
+      changes[key] = payload[key];
+    }
+  }
+  if (original && !Object.keys(changes).length) return null;
+  return changes;
 }

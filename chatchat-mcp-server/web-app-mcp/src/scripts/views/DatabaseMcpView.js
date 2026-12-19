@@ -1,4 +1,4 @@
-import { skillFields, skillBatch } from '../../utils/skill-contract';
+import { skillFields, skillBatch, queryContent } from '../../utils/skill-contract';
 ﻿import CrudCatalog from "../../components/CrudCatalog.vue";
 import { assetsApi, databaseApi as api } from "../../services/api";
 import CategoryCardPager from "../../components/CategoryCardPager.vue";
@@ -185,7 +185,7 @@ export default {
       const fields = this.formFields.map(field => ({
         ...field,
         visible: form => field.key !== "sqlSteps" || (form.sourceKind !== "SQL_STUDIO" && !!form.sqlSteps?.length),
-        readonly: form => form.sourceKind === "SQL_STUDIO" && ["datasourceId", "toolName"].includes(field.key),
+        readonly: form => !!form.id && ["datasourceId", "toolName"].includes(field.key),
       }));
       fields.push({
         key: "sqlTemplate",
@@ -315,8 +315,11 @@ export default {
         expectedActiveReleaseId: row.publicationId,
       };
     },
-    async saveQuery(payload) {
-      if (payload.sourceKind !== "SQL_STUDIO") return api.save(payload);
+    async saveQuery(payload, original) {
+      if (payload.sourceKind !== "SQL_STUDIO") {
+        const changes = queryContent(payload, original);
+        return changes ? api.save({ id: payload.id, ...changes }) : payload;
+      }
       const parameters = payload.parameters || {};
       return api.actStudioPublication(
         payload.templateId,

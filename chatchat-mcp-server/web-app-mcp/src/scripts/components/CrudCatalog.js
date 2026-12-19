@@ -79,6 +79,8 @@ export default {
       metadataScopeKeyword: '',
       metadataScopeOpenKey: '',
       formTestResult: null,
+      initialQuery: null,
+      draftRevision: 0,
       databasePreviewActiveTab: '',
       databaseSqlSelectedIndexes: {},
       databaseSqlActiveTabs: {},
@@ -300,6 +302,16 @@ export default {
     }
   },
   watch: {
+    ...Object.fromEntries(['form', 'schemaDraft', 'objectDraft', 'listDraft', 'jsonDraft'].map(key => [key, {
+      deep: true,
+      flush: 'sync',
+      handler() {
+        if (this.formFields[0]?.skillKind) {
+          this.draftRevision++;
+          this.formTestResult = null;
+        }
+      }
+    }])),
     keyword() {
       this.page = 1;
     },
@@ -380,6 +392,8 @@ export default {
       this.databasePreviewActiveTab = '';
       this.prepareJsonDraft();
       this.prepareFormSections();
+      this.initialQuery = this.editingId && this.formFields[0]?.skillKind === 'query' && this.form.sourceKind !== 'SQL_STUDIO'
+        ? JSON.parse(JSON.stringify(this.formPayload())) : null;
       this.formOpen = true;
     },
     async openEdit(item) {
@@ -395,6 +409,8 @@ export default {
       this.databasePreviewActiveTab = '';
       this.prepareJsonDraft();
       this.prepareFormSections();
+      this.initialQuery = this.editingId && this.formFields[0]?.skillKind === 'query' && this.form.sourceKind !== 'SQL_STUDIO'
+        ? JSON.parse(JSON.stringify(this.formPayload())) : null;
       this.formOpen = true;
     },
     prepareJsonDraft() {
@@ -463,7 +479,8 @@ export default {
       this.busy = true;
       try {
         const payload = this.formPayload();
-        const saved = await this.saveAction(payload);
+        const saved = this.formFields[0]?.skillKind === 'query'
+          ? await this.saveAction(payload, this.initialQuery) : await this.saveAction(payload);
         this.formOpen = false;
         this.$emit('notify', { title: '保存成功', message: saved?.title || saved?.toolName || saved?.name || '' });
         await this.load();
@@ -477,7 +494,6 @@ export default {
       const payload = { ...this.form };
       if (this.formFields[0]?.skillKind) {
         if (this.formFields.some(field => field.key === 'name')) payload.title = payload.name;
-        if (this.formPreviewType === 'databaseQuery') payload.implementationSteps ||= payload.description;
       }
       this.visibleFormFields.filter(field => field.type === 'json').forEach(field => {
         payload[field.key] = parseJsonObject(this.jsonDraft[field.key], field.defaultValue ?? {});
@@ -522,7 +538,6 @@ export default {
         if (this.sqlSyntax) payload.sqlTemplate = normalizeSqlParameters(payload.sqlTemplate);
         payload.sqlSteps = [];
         payload.sqlStepsJson = null;
-        payload.implementationSteps = payload.implementationSteps || '执行 SQL 查询并返回结果。';
       }
       return payload;
     },
@@ -544,7 +559,9 @@ export default {
           })
           : undefined;
         this.busy = true;
+        const revision = this.draftRevision;
         const result = await this.formTestAction(payload, args);
+        if (this.draftRevision !== revision) return;
         if (args !== undefined) this.form.parameters = args;
         this.formTestResult = result;
         this.databasePreviewActiveTab = this.databasePreviewResultSets[0]?.previewKey || '';

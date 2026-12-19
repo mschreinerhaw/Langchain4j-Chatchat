@@ -112,3 +112,20 @@ test('guard does not classify writes, mutable paths, clock reads or interpolated
     assert.doesNotThrow(()=>run(),command);
   }
 });
+
+test('break a mutable shell loop without fabricating success or blocking other sessions', async () => {
+  const hooks = {};
+  await plugin.setup({tool:{hook(name,fn){hooks[name]=fn;}}});
+  const event={sessionID:'main',tool:'shell',input:{command:'python3 update.py'}};
+  const before=hooks['execute.before'];
+  for(let i=0;i<3;i++){
+    before(event);
+    hooks['execute.after']({...event,status:'completed',result:{
+      metadata:{exit:0,truncated:false,status:'completed'},content:[{type:'text',text:'done'}]}});
+  }
+  assert.throws(()=>before(event),/No command executed/);
+  assert.doesNotThrow(()=>before({...event,sessionID:'child'}));
+  assert.doesNotThrow(()=>before({...event,input:{command:'python3 inspect.py'}}));
+  hooks['execute.after']({...event,tool:'read',status:'completed'});
+  assert.doesNotThrow(()=>before(event));
+});

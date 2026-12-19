@@ -568,7 +568,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 if(remote.hasNonNull("nodeValidationTerminal"))throw new DeliveryRejected(remote.path("nodeValidationTerminal").asText());
                 boolean sealing=remote.path("deliveryInProgress").asBoolean()||state(run,SEAL_INTENT)!=null;
                 if(!sealing&&tryStoppedConsoleCompletion(run,remote))return;
-                if(!sealing&&!remote.hasNonNull("delivery")&&modelWaitEligible(run)
+                if(!sealing&&!remote.hasNonNull("delivery")&&!invalidProviderRequest(remote)&&modelWaitEligible(run)
                         &&("STOPPED".equals(remote.path("workerState").asText())
                             ||"RECOVERABLE".equals(remote.path("workerState").asText())&&!remote.hasNonNull("startFailure"))
                         && parkForModelFailure(run,activeBinding)){
@@ -577,7 +577,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 }
                 boolean recoverCoding=canResumeCoding(run,activeBinding,remote);
                 if(!sealing&&!remote.hasNonNull("delivery")&&(workerNeedsRecovery(remote)||"STOPPED".equals(remote.path("workerState").asText()))
-                        &&!outputLimitReached(remote)&&(recoverCoding||canReplayAnalysis(run))){
+                        &&!invalidProviderRequest(remote)&&!outputLimitReached(remote)&&(recoverCoding||canReplayAnalysis(run))){
                     if(stopForInactiveIdentity(run))return;
                     replaceStoppedBinding(run,activeBinding,false,recoverCoding,remote);
                     if (!ensureSession(run)) return;
@@ -1123,9 +1123,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         catch(IllegalStateException unavailable){if(unavailable.getCause()==null)throw unavailable;restart=true;}
         if(!restart)return true; // Observe the original live Session.
         if(remote!=null&&tryStoppedConsoleCompletion(r,remote))return false;
-        if(modelWaitEligible(r)&&parkForModelFailure(r,prior))return awaitModelResume(r);
+        if(!invalidProviderRequest(remote)&&modelWaitEligible(r)&&parkForModelFailure(r,prior))return awaitModelResume(r);
         if(state(r,STARTUP_RETRY)!=null&&state(r,"native-s3:message-intent")==null)return true;
-        if(state(r,"native-s3:message-intent")!=null&&!recoverCoding&&(outputLimitReached(remote)||!canReplayAnalysis(r))){
+        if(state(r,"native-s3:message-intent")!=null&&(invalidProviderRequest(remote)||!recoverCoding&&(outputLimitReached(remote)||!canReplayAnalysis(r)))){
             var stopped=recoveryStop(r,prior,prior.path("nodeId").asText("default"));
             if(remote!=null)for(String field:List.of("workerTerminationReason","workerStopDiagnostic"))
                 if(remote.hasNonNull(field))((ObjectNode)stopped).set(field,remote.path(field));
@@ -2497,7 +2497,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     latest.map(value->value.path("finishedAt").asText()).orElse(""))>=0)
                 .max(Comparator.comparing(receipt->receipt.path("timestamp").asText()));
             failureSummary=rejection.map(NativeS3CodingAdapter::modelAdmissionFailureSummary).orElse(failureSummary);
-            if(outputLimitReached(stopObservation) && rejection.isEmpty()) {
+            if(invalidProviderRequest(stopObservation)) {
+                failureSummary="模型服务拒绝了当前请求，已停止自动重算。"+stopDiagnostic;
+            } else if(outputLimitReached(stopObservation) && rejection.isEmpty()) {
                 failureSummary="OpenCode 原生续写后仍达到单次模型输出上限，未能完整提交成果。请分段生成长报告或拆分大型工具调用。";
             } else if(!stopDiagnostic.isBlank())failureSummary+=" ("+stopDiagnostic+")";
         }
@@ -2511,6 +2513,19 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposal);
         archiveRecoveryCheckpoint(r,proof);
     }
+    // A deterministic request rejection cannot be repaired by replaying the original
+    // objective in a fresh workspace. Do not infer a rejection from free-form tool text.
+    static boolean invalidProviderRequest(JsonNode observation) {
+        if(observation==null)return false;
+        for(var failure:List.of(observation.path("workerStopDiagnostic").path("nativeFailure"),
+                                observation.path("native").path("failure"))){
+            if(!"OPENCODE".equals(failure.path("engine").asText()))continue;
+            if("provider.invalid-request".equals(failure.path("type").asText())
+                    ||failure.path("httpStatus").asInt()==400)return true;
+        }
+        return false;
+    }
+
     static boolean outputLimitReached(JsonNode observation) {
         if (observation == null) return false;
         var failure = observation.path("workerStopDiagnostic").path("nativeFailure");

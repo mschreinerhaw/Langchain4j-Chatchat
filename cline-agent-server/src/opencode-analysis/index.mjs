@@ -52,8 +52,13 @@ export default {
     // identical query on the same immutable input cannot add evidence.
     await tool.hook('execute.before', event => {
       const last = previous.get(event.sessionID);
-      if (!last?.fixed || event.tool !== 'shell' || !event.input ||
+      if (!last || event.tool !== 'shell' || !event.input ||
           last.input !== hash(event.input) || Date.now() - last.at > 120000) return;
+      // Never reuse a mutable command's result or report a skipped operation as successful.
+      if (!last.fixed) {
+        if (last.count >= 3) throw Error('Repeated shell operation blocked: three consecutive identical successful executions with unchanged output. No command executed.');
+        return;
+      }
       throw Error('Duplicate snapshot query skipped. Two consecutive executions already returned identical output.');
     });
     await tool.hook('execute.after', event => {

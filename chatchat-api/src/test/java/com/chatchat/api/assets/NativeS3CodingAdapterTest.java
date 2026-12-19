@@ -415,7 +415,7 @@ class NativeS3CodingAdapterTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"STOPPED","404","RECOVERABLE","UNFENCED","PERSISTENT"})
+    @org.junit.jupiter.params.provider.ValueSource(strings={"STOPPED","404","RECOVERABLE","UNFENCED","PERSISTENT","INVALID_DIRECT","INVALID_RETRY"})
     void interruptedAnalysisRecoversOnlyAfterVerifiedStop(String failure){
         dispatchedAnalysisFailure=failure;
         String task="native-analysis-replay";
@@ -433,10 +433,17 @@ class NativeS3CodingAdapterTest {
                 public String workflowId(){return "analysis-replay-test-workflow";}
                 public void heartbeat(String phase,String node,String session,String epoch){}
             };
-            if(!Set.of("RECOVERABLE","PERSISTENT").contains(failure)){
+            if(!Set.of("RECOVERABLE","PERSISTENT","INVALID_DIRECT").contains(failure)){
                 assertThatThrownBy(()->adapter.runManaged(fixture.scope,task,control))
                     .isInstanceOf(NativeS3NodeClient.NodeException.class);
                 attempt.incrementAndGet();
+            }
+            if(failure.startsWith("INVALID_")){
+                var result=adapter.runManaged(fixture.scope,task,control);
+                assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+                assertThat(allocations).hasValue(1);
+                assertThat(messageCalls).hasValue(1);
+                return null;
             }
             if("UNFENCED".equals(failure)){
                 assertThatThrownBy(()->adapter.runManaged(fixture.scope,task,control))
@@ -1108,6 +1115,12 @@ class NativeS3CodingAdapterTest {
                                 "message","Native Session interrupted")));
                         }else stopped.put("workerTerminationReason","worker-lost");
                         reply(exchange,200,stopped);return;
+                    }
+                    if("INVALID_DIRECT".equals(dispatchedAnalysisFailure)
+                            ||"INVALID_RETRY".equals(dispatchedAnalysisFailure)&&reportedInitialTransportFailure){
+                        reply(exchange,200,Map.of("workerState","STOPPED","workerStopDiagnostic",
+                            Map.of("nativeFailure",Map.of("engine","OPENCODE","type","provider.invalid-request","httpStatus",400))));
+                        return;
                     }
                     if(!reportedInitialTransportFailure&&!"STOPPED_DIRECT".equals(dispatchedAnalysisFailure)){
                         reportedInitialTransportFailure=true;

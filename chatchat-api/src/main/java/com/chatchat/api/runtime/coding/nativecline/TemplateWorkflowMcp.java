@@ -41,7 +41,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         var props=new LinkedHashMap<String,Object>();
         for(String field:fields) props.put(field,switch(field) {
             case "parameters" -> Map.of("type","object");
-            case "cursor" -> Map.of("type","string","pattern","^[0-9]{1,9}:[0-9a-f]{64}$");
+            case "cursor" -> Map.of("type","string","pattern","^[0-9]{1,9}:(?:[0-9a-f]{64}:)?[0-9a-f]{64}$");
             case "limit" -> Map.of("type","integer","minimum",1,"maximum",20);
             case "type" -> Map.of("type","string","minLength",1,"maxLength",64);
             case "offset" -> Map.of("type","integer","minimum",0);
@@ -62,7 +62,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             var v=pair.getValue();
             if(!((Map<?,?>)schema.get("properties")).containsKey(pair.getKey()) || !switch(pair.getKey()) {
                 case "parameters" -> v.isObject();
-                case "cursor" -> !args.has("offset") && v.isTextual() && v.asText().matches("[0-9]{1,9}:[0-9a-f]{64}");
+                case "cursor" -> !args.has("offset") && v.isTextual() && v.asText().matches("[0-9]{1,9}:(?:[0-9a-f]{64}:)?[0-9a-f]{64}");
                 case "limit" -> v.isIntegralNumber() && v.canConvertToInt() && v.intValue()>=1 && v.intValue()<=20;
                 case "type" -> v.isTextual() && !v.asText().isBlank() && v.asText().length()<=64;
                 case "offset" -> v.isIntegralNumber() && v.canConvertToInt() && v.intValue()>=0;
@@ -85,7 +85,16 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             if(resume!=null) {
                 if(!tool.equals("execute_template") || !resume.matches("[0-9a-f]{64}")) throw new SecurityException();
             }
-            var entries=directory.live(task);
+            boolean listing=tool.equals("list_templates");
+            String cursor=args.path("cursor").asText("");
+            String[] parts=cursor.split(":",-1);
+            boolean seek=listing && parts.length==3;
+            if(seek && !parts[2].equals(cursorHash(task,args,parts[0],parts[1]))) throw new SecurityException();
+            var selection=(listing && (cursor.isEmpty() || seek)) || tool.equals("describe_template")
+                    ? directory.select(task,args,seek?parts[1]:"") : null;
+            if(seek && selection==null) throw new SecurityException();
+            if(listing && selection!=null) return indexedPage(task,args,selection,seek?Integer.parseInt(parts[0]):args.path("offset").asInt());
+            var entries=selection==null ? directory.live(task) : selection.entries();
             if(tool.equals("search_assets") || tool.equals("list_templates")) {
                 String snapshot=evidence.hash(List.of(task.scope().tenantId(),task.scope().userId(),task.taskId(),
                         task.runtimeContext().get("businessResources"),entries.keySet(),tool,
@@ -125,6 +134,33 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                 .toLowerCase(Locale.ROOT).replaceAll("[\\s_./-]+"," ").strip();
     }
 
+    private String cursorHash(CodingTaskContract task,JsonNode args,String offset,String lastId) {
+        if(!(task.runtimeContext().get("businessResources") instanceof Map<?,?> grant)
+                || !(grant.get("resources") instanceof Map<?,?> pins)
+                || !pins.containsKey(TemplateWorkflowDirectory.POLICY)) throw new SecurityException();
+        return evidence.hash(List.of(task.scope().tenantId(),task.scope().userId(),task.taskId(),
+                grant.get("agentId"),grant.get("releaseId"),pins.get(TemplateWorkflowDirectory.PIN),
+                pins.get(TemplateWorkflowDirectory.POLICY),args.path("assetId").asText(),
+                args.path("type").asText(),args.path("query").asText(),args.path("limit").asInt(20),offset,lastId));
+    }
+
+    private Map<String,Object> indexedPage(CodingTaskContract task,JsonNode args,
+                                             TemplateWorkflowDirectory.Selection selection,int start) {
+        var local=(com.fasterxml.jackson.databind.node.ObjectNode)args.deepCopy();
+        local.remove(List.of("cursor","offset"));
+        var page=new LinkedHashMap<>(page(selection.entries(),"list_templates",local));
+        if(!Objects.equals(page.remove("total"),selection.hits().size())) throw new SecurityException();
+        // No aggregate over unverified rows. Only advertise continuation after reauthorizing the lookahead.
+        int count=((List<?>)page.get("items")).size();
+        if(selection.hits().size()>count) {
+            int offset=Math.addExact(start,count);
+            String last=selection.hits().get(count-1).id();
+            page.put("nextOffset",offset);
+            page.put("nextCursor",offset+":"+last+":"+cursorHash(task,args,Integer.toString(offset),last));
+        }
+        return page;
+    }
+
     static Map<String,Object> scopedPage(Map<String,Entry> entries,String tool,JsonNode args,String snapshot) {
         var request=(com.fasterxml.jackson.databind.node.ObjectNode) args.deepCopy();
         if (args.has("cursor")) {
@@ -157,8 +193,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             if(!assets && args.has("assetId") && !e.assetId().equals(args.path("assetId").asText())) continue;
             String key=e.row().path("templateKey").asText();
             if(!type.isEmpty() && !key.startsWith(type+":")) continue;
-            if(!query.isEmpty() && !(e.label()+" "+e.row().path("title").asText()+" "+e.template()+" "+
-                    e.row().path("description").asText()).toLowerCase(Locale.ROOT).contains(query)) continue;
+            if(!query.isEmpty() && !WorkflowCatalogIndex.text(e).contains(query)) continue;
             if(assets) {
                 sources.put(e.assetId(),e.label());
                 continue;

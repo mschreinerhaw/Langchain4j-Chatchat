@@ -23,7 +23,8 @@ import org.springframework.stereotype.Service;
 @Service
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToolCandidateRetriever policy,
-        AgentTemplateToolPolicy direct, ToolRegistry registry, McpToolCatalogQueryPort catalog) {
+        AgentTemplateToolPolicy direct, ToolRegistry registry, McpToolCatalogQueryPort catalog, WorkflowCatalogIndex index) {
+    static final String POLICY = "template_workflow:policy";
     static final String PIN = "template_workflow:catalog";
     private static final TemplateWorkflowPluginRegistry PLUGINS = TemplateWorkflowPluginRegistry.load();
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TemplateWorkflowDirectory.class);
@@ -33,11 +34,16 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
         String template() { return row.path("templateKey").asText().split(":",2)[1]; }
         String label() { return row.path("assetName").asText(); }
     }
-    record Directory(String release,Map<String,Entry> entries) {}
+    record Directory(String release,Map<String,Entry> entries,String policy) {}
+    record Selection(Map<String,Entry> entries,List<WorkflowCatalogIndex.Hit> hits) {}
+
+    private String scopeId(KernelDataScope scope,String agent,String release,Map<?,?> pins) {
+        return business.evidence().hash(List.of(scope.tenantId(),scope.userId(),agent,release,pins.get(PIN),pins.get(POLICY)));
+    }
 
     public Map<String,Object> snapshot(KernelDataScope scope,String agent,Map<String,Object> original) {
         try {
-            var d = resolve(scope,agent);
+            var d = resolve(scope,agent,null);
             if (d.entries.isEmpty()) return original;
             var pins = new TreeMap<String,String>();
             if (original.get("resources") instanceof Map<?,?> existing) {
@@ -45,6 +51,10 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
                 existing.forEach((k,v)->pins.put(k.toString(),v.toString()));
             }
             pins.put(PIN,business.evidence().hash(d.entries.keySet()));
+            if(index.enabled() && d.policy!=null && pins.size()<256) {
+                pins.put(POLICY,d.policy);
+                index.publish(scopeId(scope,agent,d.release,pins),d.policy,d.entries.values());
+            }
             return Map.of("agentId",agent,"releaseId",d.release,"resources",pins);
         } catch (RuntimeException failure) {
             if (Thread.currentThread().isInterrupted() || failure instanceof java.util.concurrent.CancellationException) throw failure;
@@ -56,15 +66,51 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
     Map<String,Entry> live(CodingTaskContract task) {
         if (!(task.runtimeContext().get("businessResources") instanceof Map<?,?> grant)
                 || !(grant.get("resources") instanceof Map<?,?> pins) || !pins.containsKey(PIN)) throw new SecurityException();
-        var d = resolve(task.scope(),(String)grant.get("agentId"));
+        var d = resolve(task.scope(),(String)grant.get("agentId"),null);
+        if(pins.containsKey(POLICY) && !Objects.equals(d.policy,pins.get(POLICY))) throw new SecurityException();
         if (!d.release.equals(grant.get("releaseId")) || !business.evidence().hash(d.entries.keySet()).equals(pins.get(PIN)))
             throw new SecurityException();
         return d.entries;
     }
 
-    private Directory resolve(KernelDataScope s,String agent) {
+    Selection select(CodingTaskContract task,JsonNode args,String after) {
+        if (!(task.runtimeContext().get("businessResources") instanceof Map<?,?> grant)
+                || !(grant.get("resources") instanceof Map<?,?> pins) || !pins.containsKey(PIN)) throw new SecurityException();
+        if(!pins.containsKey(POLICY)) return null; // Existing tasks retain their original full-snapshot checks.
+        String agent=(String)grant.get("agentId"), release=(String)grant.get("releaseId");
+        String scope=scopeId(task.scope(),agent,release,pins);
+        var window=index.select(scope,args,after);
+        if(window==null) {
+            var verified=live(task);
+            index.publish(scope,(String)pins.get(POLICY),verified.values());
+            window=index.select(scope,args,after);
+            if(window==null) return null;
+        }
+        var keys=new TreeSet<String>();
+        if(window.anchor()!=null) keys.add(window.anchor().key());
+        for(var hit:window.hits()) keys.add(hit.key());
+        var current=resolve(task.scope(),agent,keys);
+        return verifySelection(current,release,(String)pins.get(POLICY),window);
+    }
+
+    static Selection verifySelection(Directory current,String release,String policy,WorkflowCatalogIndex.Window window) {
+        if(!release.equals(current.release) || !window.policy().equals(current.policy)
+                || !window.policy().equals(policy)) throw new SecurityException();
+        if(window.anchor()!=null) requireCurrent(current,window.anchor());
+        var visible=new TreeMap<String,Entry>();
+        for(var hit:window.hits()) visible.put(hit.id(),requireCurrent(current,hit));
+        return new Selection(visible,window.hits());
+    }
+
+    private static Entry requireCurrent(Directory current,WorkflowCatalogIndex.Hit hit) {
+        var entry=current.entries.get(hit.id());
+        if(entry==null || !hit.key().equals(entry.row.path("templateKey").asText())) throw new SecurityException();
+        return entry;
+    }
+
+    private Directory resolve(KernelDataScope s,String agent,Set<String> requested) {
         var release = business.published(s,agent).orElseThrow(SecurityException::new);
-        var result = new Directory(release.releaseId(),new TreeMap<>());
+        var result = new Directory(release.releaseId(),new TreeMap<>(),null);
         var skill = release.skill();
         var bound = new HashSet<String>();
         if (skill.boundMcpToolNames()!=null) bound.addAll(skill.boundMcpToolNames());
@@ -173,6 +219,18 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
                 s.tenantId(),s.userId(),roles,Set.copyOf(routes.keySet()),agent));
         keys.retainAll(routes.keySet());
         if(keys.isEmpty()) return result;
+        // Hash the complete active binding set before narrowing the read. Order from the control plane is not stable.
+        var versions=new TreeMap<String,List<String>>();
+        var routeIds=new HashMap<Route,String>();
+        for(String key:keys) for(var route:routes.get(key)) {
+            String version=routeIds.computeIfAbsent(route,r->business.evidence().hash(List.of(
+                    r.discovery(),r.executor(),r.plugin(),r.revision(),registry.getToolRevision(r.executor()))));
+            versions.computeIfAbsent(version,ignored->new ArrayList<>()).add(key);
+        }
+        String policyVersion=business.evidence().hash(List.of(new TreeSet<>(roles),result.entries.keySet(),versions));
+        var scoped=new Directory(result.release,result.entries,policyVersion);
+        if(requested!=null) keys.retainAll(requested);
+        if(keys.isEmpty()) return scoped;
         var rows=business.client().request("POST","/api/v1/template-capabilities/assigned"+suffix,
                 business.json().valueToTree(keys));
         if(!rows.isArray()) throw new SecurityException();
@@ -183,7 +241,7 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
                 add(result,row,route.discovery(),route.executor(),route.plugin(),route.revision());
         }
         LOG.debug("Authorized template directory agent={} groups={} entries={}",agent,providers.size(),result.entries.size());
-        return result;
+        return scoped;
     }
 
     private void add(Directory d,JsonNode row,String discovery,String executor,String plugin,String release) {

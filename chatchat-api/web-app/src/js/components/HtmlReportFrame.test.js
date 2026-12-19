@@ -53,7 +53,7 @@ it('shows verified original HTML as inert text even when report assembly fails',
  } finally { app.unmount();host.remove(); }
 });
 it('uses the system palette in an embedded sandbox without removing delivered scripts', async () => {
- loadHtmlReport.mockResolvedValueOnce('<html><body><h1>Report</h1><script>document.title="Chart";</script></body></html>');
+ loadHtmlReport.mockResolvedValueOnce('<html><head><style>.hero .sub b{color:white}</style></head><body><header class="hero"><h1>Report</h1><div class="sub"><span><b>Value</b></span><span class="badge">Tag</span></div></header><script>document.title="Chart";</script></body></html>');
  const host=document.createElement('div');document.body.append(host);
  const app=createApp({render:()=>h(HtmlReportFrame,{report:{entryPath:'report.html'},embedded:true})});
  try {
@@ -61,6 +61,13 @@ it('uses the system palette in an embedded sandbox without removing delivered sc
   const frame=host.querySelector('iframe');
   expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
   expect(frame.getAttribute('srcdoc')).toContain('color-scheme: light');
+  const preview=new DOMParser().parseFromString(frame.getAttribute('srcdoc'),'text/html');
+  const sample=document.createElement('div');
+  sample.append(...preview.querySelectorAll('style, header'));
+  host.append(sample);
+  for(const element of sample.querySelectorAll('.sub, .sub b, .badge')){
+   expect(getComputedStyle(element).color).toBe('rgb(51, 78, 112)');
+  }
   expect(frame.getAttribute('srcdoc')).toContain('<h1>Report</h1>');
   expect(frame.getAttribute('srcdoc')).toContain('document.title="Chart";');
  } finally { app.unmount();host.remove(); }

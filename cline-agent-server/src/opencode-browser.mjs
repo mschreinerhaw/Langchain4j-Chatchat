@@ -2,7 +2,8 @@ import {createInterface} from 'node:readline';
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
 import {open,realpath,mkdir,writeFile} from 'node:fs/promises';
-import {resolve,posix} from 'node:path';
+import {bundle} from './browser-bundle.mjs';
+import {resolve} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {frames} from './oci-shell-wire.mjs';
@@ -76,43 +77,6 @@ async function chunk({path,content,sha256}){
   return {status:'PASSED',path,bytes:before.length+Buffer.byteLength(content??''),sha256:hash.digest('hex'),
    ...(content===undefined?{tail:before.subarray(-480).toString()}: {})};
  }finally{await fd.close();}
-}
-
-async function bundle({path,assets=[],steps=[],viewport='desktop'}){
- if(!Array.isArray(assets)||assets.length>16||!Array.isArray(steps)||steps.length>40||typeof path!=='string'||!path.endsWith('.html'))
-  throw Error('Expected HTML and bounded interaction steps');
- // Accept both native absolute paths and HTML-relative names without normalizing traversal.
- const relative=name=>{
-  if(typeof name!=='string'||name.includes('\\')||name.split('/').includes('..'))throw Error('Invalid project asset');
-  return name.replace(/^\/workspace\//,'').replace(/^\.\//,'');
- };
- path=relative(path);
- if(!/^(work|output)\//.test(path))throw Error('Use work/index.html or output/index.html as the preview entry');
- assets=assets.map(name=>{
-  const value=relative(name);
-  if(value.startsWith('/'))throw Error('Expected a workspace or page-relative asset');
-  return /^(work|output)\//.test(value)?value:posix.dirname(path)+'/'+value;
- });
- const files=Object.create(null);
- let remaining=2*1024*1024;
- for(const name of new Set([path,...assets.slice().sort()])){
-  if(typeof name!=='string'||name.length>400||!/^(work|output)\//.test(name)||!/\.(html|js|mjs|css|json|svg)$/.test(name)
-     ||!name.split('/').every(p=>/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(p)))throw Error('Invalid preview path');
-  const file=resolve('/workspace',name);
-  const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-  try{
-   const stat=await handle.stat();
-   if(!stat.isFile()||stat.nlink!==1||await realpath('/proc/self/fd/'+handle.fd)!==file||stat.size>remaining)
-    throw Error('Expected local regular files up to 2 MiB');
-   const data=Buffer.alloc(stat.size);
-   if((await handle.read(data)).bytesRead!==data.length)throw Error('Preview source changed');
-   files[name]=data.toString('utf8');
-   remaining-=stat.size;
-  }finally{await handle.close();}
- }
- return {path,steps,viewport,input:JSON.stringify({path,files,steps,viewport}),
-  entrySha256:createHash('sha256').update(files[path]).digest('hex'),
-  projectSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')};
 }
 
 async function run(args){

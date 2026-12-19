@@ -26,6 +26,17 @@ body :is(header, .header, .hero, .report-header) {
   background: linear-gradient(120deg, #edf4ff, #f7faff) !important;
 }
 
+/* The embedded header has a light surface even when the archived report
+   used a dark banner. Reset nested text and badges as a pair. */
+body :is(header, .header, .hero, .report-header) :is(div, p, span, b, strong, em, i, small, time, label, a, code, li, dt, dd, .badge, .tag, .meta, .subtitle) {
+  color: #334e70 !important;
+  -webkit-text-fill-color: currentColor !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  text-shadow: none !important;
+  opacity: 1 !important;
+}
+
 body :is(h1, h2, h3, h4) { color: #183454 !important; overflow-wrap: anywhere; }
 body h1 { font-size: clamp(20px, 3.6vw, 30px) !important; }
 body :is(p, small, .muted, .subtitle, .meta, .label) { color: #4b617e !important; overflow-wrap: anywhere; }

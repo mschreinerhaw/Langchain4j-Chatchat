@@ -1,4 +1,5 @@
 // This entry point runs ONLY in the networkless OCI child, with no task mounts.
+import {rasterMime} from './browser-bundle.mjs';
 import {spawn} from 'node:child_process';
 import {setTimeout as wait} from 'node:timers/promises';
 
@@ -54,11 +55,14 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
    const url=new URL(p.request.url);
    let key;
    try{key=decodeURIComponent(url.pathname.slice(1));}catch{}
-   const type=mime[key?.split('.').pop()];
+   const extension=key?.split('.').pop().toLowerCase();
+   const imageType=rasterMime.get(extension);
+   const type=imageType||mime[extension];
    const send=options=>call('Fetch.fulfillRequest',{requestId:p.requestId,...options}).catch(e=>failure(e.message));
    if(url.origin===origin&&Object.hasOwn(files,key)&&typeof type==='string'&&typeof files[key]==='string'){
-    void send({responseCode:200,responseHeaders:[{name:'Content-Type',value:type+'; charset=utf-8'},
-     {name:'Content-Security-Policy',value:csp}],body:Buffer.from(files[key]).toString('base64')});
+    void send({responseCode:200,responseHeaders:[{name:'Content-Type',value:imageType||type+'; charset=utf-8'},
+     {name:'X-Content-Type-Options',value:'nosniff'},
+     {name:'Content-Security-Policy',value:csp}],body:imageType?files[key]:Buffer.from(files[key]).toString('base64')});
    }else{
     if(url.pathname!=='/favicon.ico')failure('Unavailable resource '+url.pathname);
     void send({responseCode:404,body:''});
@@ -135,6 +139,9 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
    results.push({action,selector,actual:typeof actual==='string'?short(actual):'clicked'});
    await wait(90);
   }
+  const images=await call('Runtime.evaluate',{returnByValue:true,
+   expression:'Array.from(document.images).filter(i=>i.currentSrc&&i.complete&&!i.naturalWidth).length'});
+  if(images.result?.value>0)failure('Undecodable images: '+images.result.value);
   const {cssContentSize,cssVisualViewport}=await call('Page.getLayoutMetrics');
   const overflow=Math.max(0,Math.round(cssContentSize.width-cssVisualViewport.clientWidth));
   if(overflow>1)failure('Horizontal overflow: '+overflow+'px');

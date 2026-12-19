@@ -3,11 +3,12 @@ import {createHash} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {mkdir,readFile,symlink,stat} from 'node:fs/promises';
+import {mkdir,readFile,symlink,stat,writeFile} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 
+import {bundle} from '../src/browser-bundle.mjs';
 const script=name=>fileURLToPath(new URL('../src/'+name+'.mjs',import.meta.url));
 await mkdir('/workspace/work',{recursive:true});
 let id=0;
@@ -107,6 +108,32 @@ for(const viewport of ['desktop','tablet','phone','overflow','blank']){
  if(viewport==='blank')assert.match(receipt.errors.join(' '),/Missing element/);
  assert.ok(receipt.data.startsWith('iVBOR'));
  console.log(viewport,receipt.status,receipt.width,receipt.height,receipt.overflow);
+}
+// Exercise the same workspace reader and Chromium transport used by the MCP tool.
+{
+ const path='output/raster-report.html', asset='chart/plot.png';
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+ await mkdir('/workspace/output/chart',{recursive:true});
+ await writeFile('/workspace/'+path,`<meta name="viewport" content="width=device-width"><img src="chart/plot.png" onload="document.querySelector('#ok').textContent=this.naturalWidth"><p id="ok"></p>`);
+ const file='/workspace/output/'+asset;
+ await writeFile(file,png);
+ const render=({input})=>JSON.parse(spawnSync(process.execPath,[script('browser-preview')],
+  {input,timeout:35000,maxBuffer:6*1024*1024}).stdout);
+ for(const viewport of ['desktop','phone']){
+  const project=await bundle({path,assets:[asset],viewport,steps:[{action:'exact',selector:'#ok',value:'1'}]});
+  assert.deepEqual(Buffer.from(JSON.parse(project.input).files['output/'+asset],'base64'),png);
+  const result=render(project);
+  assert.equal(result.status,'PASSED',JSON.stringify(result.errors));
+ }
+ assert.equal(render(await bundle({path})).status,'FAILED');
+ await writeFile(file,'invalid image');
+ assert.equal(render(await bundle({path,assets:[asset]})).status,'FAILED');
+ await symlink(file,'/workspace/output/link.png');
+ for(const name of ['../plot.png','link.png','chart/data.exe'])
+  await assert.rejects(bundle({path,assets:[name]}));
+ await writeFile(file,Buffer.alloc(2097152));
+ await assert.rejects(bundle({path,assets:[asset]}),/2 MiB/);
+ console.log('Raster transport, decode, missing resources, isolation and size limits verified');
 }
 const project={
  [entry]:'<input id="n"><button onclick="localStorage.n=document.querySelector(\'#n\').value;location.href=\'report.html?year=2026#totals\'">Run</button>',

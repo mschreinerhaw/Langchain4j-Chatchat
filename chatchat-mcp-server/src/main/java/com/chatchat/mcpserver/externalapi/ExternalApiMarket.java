@@ -56,6 +56,7 @@ public class ExternalApiMarket {
             source_id varchar(36) not null, id varchar(64) not null, definition text not null,
             primary key(source_id,id))
             """);
+        db.execute("alter table mcp_external_inbox add column if not exists external_id varchar(180)");
         db.execute("create index if not exists idx_external_source_page on mcp_external_candidate(source_id,name,id)");
     }
 
@@ -89,7 +90,7 @@ public class ExternalApiMarket {
 
     void schedule(String id,int minutes,String actor) {
         if (minutes!=0 && decode(db.queryForObject("select config from mcp_external_source where id=?",
-                String.class,id),ExternalApiSource.class).format()==ExternalApiSource.Format.PUSH)
+                String.class,id),ExternalApiSource.class).format().manual())
             throw new IllegalArgumentException("Push sources require manual synchronization");
         if (minutes<0 || minutes>10080 || db.update(
             "update mcp_external_source set interval_minutes=?,next_due=? where id=?",minutes,
@@ -111,11 +112,13 @@ public class ExternalApiMarket {
         if (rows==null || !rows.isArray() || rows.isEmpty() || rows.size()>500)
             throw new IllegalArgumentException("Expected 1-500 API definitions");
         return tx.execute(transaction->{
-            if (lock(source).format()!=ExternalApiSource.Format.PUSH)
+            if (!lock(source).format().manual())
                 throw new IllegalArgumentException("Not a push source");
             Set<String> keys=new HashSet<>();
             int added=0;
+            int index=0;
             for (JsonNode row:rows) {
+                index++;
                 if (!row.isObject()) throw new IllegalArgumentException("Invalid row");
                 row.fieldNames().forEachRemaining(field->{
                     if (!Set.of("id","api_id","api_name","description","state","params","response_columns","version").contains(field))
@@ -123,14 +126,14 @@ public class ExternalApiMarket {
                 });
                 String id=field(row,"id",180), state=field(row,"state",1);
                 if (id.isBlank() || !keys.add(id) || !Set.of("0","1").contains(state))
-                    throw new IllegalArgumentException("Invalid or duplicate identity or state");
+                    throw new IllegalArgumentException("第 "+index+" 条的 id 重复、为空或 state 不是 0 / 1");
                 var definition=contracts.normalize(new ExternalApiReader.Metadata(id,field(row,"api_id",128),
                     field(row,"api_name",200),field(row,"description",2000),field(row,"params",65536),
                     field(row,"response_columns",65536),state,field(row,"version",100)));
-                if ("INVALID".equals(definition.status())) throw new IllegalArgumentException("Invalid API definition");
+                if ("INVALID".equals(definition.status())) throw new IllegalArgumentException("第 "+index+" 条的名称、描述或参数定义不合规");
                 String key=hash(source+"|"+id), data=encode(definition);
-                if (db.update("update mcp_external_inbox set definition=? where source_id=? and id=?",data,source,key)==0) {
-                    db.update("insert into mcp_external_inbox(source_id,id,definition) values(?,?,?)",source,key,data);
+                if (db.update("update mcp_external_inbox set definition=?,external_id=? where source_id=? and id=?",data,id,source,key)==0) {
+                    db.update("insert into mcp_external_inbox(source_id,id,definition,external_id) values(?,?,?,?)",source,key,data,id);
                     added++;
                 }
             }
@@ -139,6 +142,30 @@ public class ExternalApiMarket {
             log.info("External API import actor={} source={} count={} added={}",actor,source,rows.size(),added);
             return rows.size();
         });
+    }
+
+    record ImportResult(String source,int count) {}
+
+    ImportResult importRows(String source,String name,ExternalApiSource.Format format,JsonNode rows,String actor) {
+        return tx.execute(transaction->{
+            String id=source==null || source.isBlank()
+                ? add(new ExternalApiSource(name,null,null,format,null,null,0),actor) : source;
+            return new ImportResult(id,receive(id,rows,actor));
+        });
+    }
+
+    byte[] export(String source,String actor) {
+        var config=decode(db.queryForObject("select config from mcp_external_source where id=?",
+            String.class,source),ExternalApiSource.class);
+        String sql=config.format().manual()
+            ? "select coalesce(external_id,id),definition from mcp_external_inbox where source_id=? order by id"
+            : "select id,definition from mcp_external_candidate where source_id=? and state not in ('MISSING','INVALID') order by name,id";
+        log.info("External API workbook export actor={} source={}",actor,source);
+        return ExternalApiWorkbook.write(append->db.query(sql,(RowCallbackHandler)r->{
+            var item=decode(r.getString(2),ExternalApiContract.Definition.class);
+            append.accept(List.of(r.getString(1),item.name(),item.title(),item.description(),
+                "UNPUBLISHED".equals(item.status())?"1":"0",encode(item.input()),encode(item.output()),item.version()));
+        },source));
     }
 
     private static String field(JsonNode row,String name,int limit) {
@@ -182,7 +209,7 @@ public class ExternalApiMarket {
                         }
                         counts[1]++;
                     };
-                    if (source.format()==ExternalApiSource.Format.PUSH) {
+                    if (source.format().manual()) {
                         db.query("select id,definition from mcp_external_inbox where source_id=?",
                             (RowCallbackHandler)r->accept.accept(r.getString(1),decode(r.getString(2),ExternalApiContract.Definition.class)),id);
                     } else {

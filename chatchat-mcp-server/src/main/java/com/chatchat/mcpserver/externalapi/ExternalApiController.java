@@ -5,6 +5,9 @@ import com.chatchat.mcpserver.admin.AdminMenuAccessService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
+import java.io.IOException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -41,6 +44,31 @@ public class ExternalApiController {
         market.schedule(source,minutes,admin(request));
         return ApiResponse.success(true);
     }
+    @PostMapping("/ddl")
+    public ApiResponse<?> ddl(HttpServletRequest request,@RequestParam(name="source",required=false) String source,
+                              @RequestParam(name="name",required=false) String name,@RequestBody String sql) {
+        String actor=admin(request);
+        return ApiResponse.success(market.importRows(source,name,ExternalApiSource.Format.DDL,ExternalApiSql.parse(sql),actor));
+    }
+
+    @PostMapping("/excel")
+    public ApiResponse<?> excel(HttpServletRequest request,@RequestParam(name="source",required=false) String source,
+                                @RequestParam(name="name",required=false) String name) throws IOException {
+        String actor=admin(request);
+        byte[] bytes=request.getInputStream().readNBytes(5_242_881);
+        return ApiResponse.success(market.importRows(source,name,ExternalApiSource.Format.EXCEL,ExternalApiWorkbook.read(bytes),actor));
+    }
+
+    @GetMapping("/excel")
+    public ResponseEntity<byte[]> download(HttpServletRequest request,@RequestParam(name="source",required=false) String source) {
+        String actor=admin(request);
+        byte[] bytes=source==null?ExternalApiWorkbook.write(append->{}):market.export(source,actor);
+        return ResponseEntity.ok().header("Content-Disposition","attachment; filename="+(source==null?"api-template.xlsx":"apis.xlsx"))
+            .header("Cache-Control","no-store")
+            .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+            .body(bytes);
+    }
+
     @PostMapping("/{source}/imports")
     public ApiResponse<?> receive(HttpServletRequest request,@PathVariable("source") String source,
                                   @RequestBody com.fasterxml.jackson.databind.JsonNode rows) {

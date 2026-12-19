@@ -5,7 +5,9 @@ import java.util.*;
 /** Identifiers only. Related columns can reference the single, explicitly bound lookup table. */
 public record ExternalApiSource(String name, String datasourceId, String tableName, Format format,
                                 Map<String,String> columns, Join join, int intervalMinutes) {
-    public enum Format { STANDARD, LIVEDATA, MAPPED, PUSH }
+    public enum Format { STANDARD, LIVEDATA, MAPPED, PUSH, DDL, EXCEL;
+        boolean manual() { return this==PUSH || this==DDL || this==EXCEL; }
+    }
     public record Join(String tableName, String localColumn, String remoteColumn) {}
     private static final List<String> FIELDS = List.of("id","name","title","description","input","output","state","version");
     private static final Map<String,String> STANDARD = Map.of(
@@ -13,7 +15,7 @@ public record ExternalApiSource(String name, String datasourceId, String tableNa
         "input","params","output","response_columns","state","state","version","version");
 
     public ExternalApiSource {
-        if (format==Format.PUSH) {
+        if (format!=null && format.manual()) {
             if (intervalMinutes!=0 || join!=null) throw new IllegalArgumentException("Push sources require manual synchronization");
             datasourceId="push";
             tableName="inbox";
@@ -54,7 +56,7 @@ public record ExternalApiSource(String name, String datasourceId, String tableNa
     }
 
     String select() {
-        if (format==Format.PUSH) throw new IllegalStateException("Push sources have no SQL projection");
+        if (format.manual()) throw new IllegalStateException("Push sources have no SQL projection");
         var projection=new StringJoiner(", ");
         for (String field:FIELDS) {
             String col=columns.get(field);

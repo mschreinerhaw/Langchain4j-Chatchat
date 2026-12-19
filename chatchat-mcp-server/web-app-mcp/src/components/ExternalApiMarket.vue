@@ -3,15 +3,16 @@
     <header class="panel-heading">
       <div v-if="importing">
         <h2>API 批量导入</h2>
-        <p>接收外部系统推送，或从已授权数据库定期读取接口定义。请到 API 市场同步并注册。</p>
+        <p>从数据库、DDL 语句或 Excel 导入接口定义，再到 API 市场同步并注册。</p>
       </div>
       <div v-else>
         <h2>API 市场</h2>
         <p>同步当前来源的接口定义。注册状态仅反映本来源的绑定，历史模板可在模板目录查看。</p>
       </div>
       <div v-if="importing">
+        <el-button @click="download(true)">下载 Excel 模板</el-button>
         <el-button v-if="current" @click="$emit('market')">前往 API 市场</el-button>
-        <el-button type="primary" @click="openSource">新增来源</el-button>
+        <el-button type="primary" @click="openSource()">新增来源</el-button>
       </div>
       <div v-else>
         <el-button :disabled="!current" @click="sync">同步</el-button>
@@ -27,13 +28,15 @@
       <div class="market-toolbar">
         <el-select v-model="selected" filterable placeholder="选择来源" @change="selectSource">
           <el-option v-for="s in sources" :key="s.id" :value="s.id"
-            :label="s.config.name+' · '+(s.config.format==='PUSH'?'接口推送':s.config.tableName)" />
+            :label="sourceLabel(s)" />
         </el-select>
         <template v-if="importing">
           <el-popconfirm title="移除来源、待同步数据和未注册的候选项？" @confirm="removeSource">
             <template #reference><el-button type="danger" plain>移除来源</el-button></template>
           </el-popconfirm>
-          <template v-if="!push">
+          <el-button v-if="manual" @click="openSource(true)">继续导入</el-button>
+          <el-button :disabled="!manual && !current?.lastAttempt" @click="download(false)">导出 Excel</el-button>
+          <template v-if="!manual">
             <span>每隔</span><el-input-number v-model="minutes" :min="0" :max="10080" :precision="0" />
             <span>分钟，0 为暂停</span><el-button @click="schedule">保存周期</el-button>
           </template>
@@ -50,12 +53,7 @@
         </template>
       </div>
       <el-alert :closable="false" :type="current?.result==='FAILED'?'error':'info'" :title="summary" />
-      <template v-if="importing && push">
-        <p>POST <code>{{ endpoint }}</code></p>
-        <p>仅管理员可提交 JSON 数组，每批最多 500 条。相同 id 更新，未提交的保留。state 为 0 表示源端已发布，1 表示已下架。</p>
-        <el-input v-model="payload" type="textarea" :rows="7" placeholder='[{"id":"1","api_id":"example","api_name":"示例","description":"说明查询能力","state":0}]' />
-        <div class="market-toolbar"><el-button type="primary" :disabled="!payload.trim()" @click="receive">提交导入</el-button>{{ receipt }}</div>
-      </template>
+      <el-alert v-if="importing && receipt" :title="receipt" type="success" :closable="false" />
       <template v-if="!importing">
         <el-table :data="items" stripe border empty-text="暂无匹配接口，请检查来源或点击同步" @selection-change="picks=$event">
           <el-table-column type="selection" width="46" :selectable="eligible" />
@@ -84,18 +82,33 @@
         <el-pagination :current-page="page" :page-size="30" :total="total" layout="total, prev, pager, next" @current-change="go" />
       </template>
     </template>
-    <el-dialog v-model="creating" title="新增 API 来源" width="min(680px,94vw)" append-to-body>
+    <el-dialog v-model="creating" :title="existing?'继续导入':'新增 API 来源'" destroy-on-close width="min(680px,94vw)" append-to-body>
       <el-form label-position="top">
-        <el-form-item label="来源名称"><el-input v-model.trim="form.name" maxlength="100" /></el-form-item>
+        <el-form-item label="来源名称"><el-input v-model.trim="form.name" :disabled="existing" maxlength="100" /></el-form-item>
         <el-form-item label="接入方式">
-          <el-radio-group v-model="form.format" @change="preset">
-            <el-radio-button value="PUSH">接口推送</el-radio-button>
-            <el-radio-button value="STANDARD">标准表</el-radio-button>
-            <el-radio-button value="MAPPED">关联表或视图</el-radio-button>
+          <el-radio-group v-model="mode">
+            <el-radio-button v-if="!existing" value="DB">数据库同步</el-radio-button>
+            <el-radio-button value="DDL">DDL 语句导入</el-radio-button>
+            <el-radio-button value="EXCEL">Excel 导入导出</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <p v-if="form.format==='PUSH'">保存后获取批量导入地址。</p>
+        <template v-if="mode==='DDL'">
+          <p>粘贴 CREATE TABLE 和配套的 INSERT INTO … VALUES，或仅粘贴带列名的 INSERT。只解析数据，不执行 SQL。</p>
+          <el-input v-model="payload" type="textarea" :rows="9" placeholder="CREATE TABLE external_api (id bigint, api_id varchar(128), api_name varchar(200), description text, state int);&#10;INSERT INTO external_api VALUES (1, 'example', '示例', '查询示例数据', 0);" />
+        </template>
+        <template v-else-if="mode==='EXCEL'">
+          <el-button link type="primary" @click="download(true)">下载 Excel 模板</el-button>
+          <p>请在第一张表填写数据并保留表头，仅支持 5 MB 以内的 .xlsx 文件。</p>
+          <input type="file" accept=".xlsx" aria-label="选择 Excel 文件" @change="upload=$event.target.files[0]" />
+          <span v-if="upload">{{ upload.name }}</span>
+        </template>
         <template v-else>
+        <el-form-item label="数据表结构">
+          <el-radio-group v-model="form.format">
+            <el-radio value="STANDARD">标准表</el-radio>
+            <el-radio value="MAPPED">自定义列、关联表或视图</el-radio>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="元数据库资产">
           <el-select v-model="form.datasourceId" filterable><el-option v-for="a in databases" :key="a.id" :value="a.id" :label="a.name || a.id" /></el-select>
         </el-form-item>
@@ -117,8 +130,9 @@
         <p v-else>读取 id、api_id、api_name、description、params、response_columns、version、state。</p>
         <el-form-item label="自动同步间隔（分钟，0 为仅手动）"><el-input-number v-model="form.intervalMinutes" :min="0" :max="10080" :precision="0" /></el-form-item>
         </template>
+        <p v-if="mode!=='DB'">每批最多 500 条。相同 id 更新，未提交的记录保留。导入后需在 API 市场同步。</p>
       </el-form>
-      <template #footer><el-button @click="creating=false">取消</el-button><el-button type="primary" :loading="busy" @click="create">保存来源</el-button></template>
+      <template #footer><el-button @click="creating=false">取消</el-button><el-button type="primary" :loading="busy" :disabled="!ready" @click="create">{{ mode==='DB'?'保存来源':'确认导入' }}</el-button></template>
     </el-dialog>
     <el-dialog v-model="reviewing" title="审核外部定义" width="min(720px,94vw)" append-to-body>
       <template v-if="detail">

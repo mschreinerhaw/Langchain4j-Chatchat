@@ -1,5 +1,6 @@
 import { API_BASE } from '../../services/config';
 import { apiFetch } from '../../services/http';
+import { getToken } from '../../services/session';
 import { assetsApi } from '../../services/api';
 
 const root = API_BASE + '/api-services/external-sources';
@@ -12,7 +13,7 @@ export default {
   data() {
     return {
       busy:false, creating:false, reviewing:false, sources:[], databases:[], gateways:[],
-      selected:this.initialSource, status:'', picks:[], queue:[], payload:'', receipt:'', minutes:0, page:1, query:'', total:0, items:[], form:{}, columns:{}, linked:false,
+      selected:this.initialSource, status:'', picks:[], queue:[], mode:'DB', existing:false, upload:null, payload:'', receipt:'', minutes:0, page:1, query:'', total:0, items:[], form:{}, columns:{}, linked:false,
       relation:{}, detail:null, row:null, review:{},
       labels:{INCOMPLETE:'缺少 Skills 描述',REVIEW:'待审核', UNPUBLISHED:'源端未发布', MISSING:'源端缺失', INVALID:'定义不合规'},
       fields:{id:'唯一标识',name:'英文名称',title:'中文简称',description:'Skills 描述',state:'发布状态（0 已发布）',
@@ -20,8 +21,13 @@ export default {
     };
   },
   computed:{
-    push(){ return this.current?.config.format==='PUSH'; },
-    endpoint(){ return root+'/'+this.selected+'/imports'; },
+    manual(){ return ['EXCEL','DDL','PUSH'].includes(this.current?.config.format); },
+    ready(){
+      if(!this.form.name?.trim())return false;
+      if(this.mode==='DDL')return !!this.payload.trim();
+      if(this.mode==='EXCEL')return !!this.upload;
+      return !!this.form.datasourceId && !!this.form.tableName;
+    },
     current(){ return this.sources.find(s=>s.id===this.selected); },
     canRegister(){ return this.detail?.status==='REVIEW' && !this.row?.serviceId; },
     summary(){
@@ -59,12 +65,23 @@ export default {
       this.minutes=this.current.config.intervalMinutes;
       this.payload=''; this.receipt=''; this.query=''; this.status=''; this.search();
     },
-    receive(){
+    sourceLabel(s){
+      const kind=({EXCEL:'Excel',DDL:'DDL',PUSH:'手动导入'})[s.config.format] || s.config.tableName;
+      return s.config.name+' · '+kind;
+    },
+    download(template){
       this.run(async()=>{
-        JSON.parse(this.payload);
-        const count=await apiFetch(this.endpoint,{method:'POST',body:this.payload});
-        this.payload='';
-        this.receipt='已接收 '+count+' 条定义，请到 API 市场同步。';
+        const path=root+'/excel'+(template?'':'?source='+encodeURIComponent(this.selected));
+        const response=await fetch(path,{headers:{Authorization:'Bearer '+getToken()}});
+        if(!response.ok || !response.headers.get('content-type')?.includes('spreadsheetml')){
+          const error=await response.json().catch(()=>({}));
+          throw new Error(error.message || '下载失败，请检查登录状态和来源');
+        }
+        const url=URL.createObjectURL(await response.blob());
+        const link=document.createElement('a');
+        link.href=url; link.download=template?'API导入模板.xlsx':'API定义.xlsx';
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(url),1000);
       });
     },
     eligible(row){ return row.status==='REVIEW' && !row.serviceId; },
@@ -83,24 +100,30 @@ export default {
       });
     },
     schedule(){this.run(async()=>{await send('/'+this.selected+'/schedule?minutes='+this.minutes,'PUT');await this.refresh();});},
-    openSource(){
-      this.run(async()=>{
-        this.databases=[];
-        this.form={name:'',datasourceId:'',format:'PUSH',tableName:'',intervalMinutes:0};
-        this.linked=false; this.relation={};
-        this.columns={id:'id',name:'api_id',title:'api_name',description:'description',state:'state'};
-        this.creating=true;
-      });
+    openSource(existing=false){
+      this.existing=existing;
+      this.mode=existing?(this.current.config.format==='DDL'?'DDL':'EXCEL'):'DB';
+      this.form={name:existing?this.current.config.name:'',datasourceId:'',format:'STANDARD',tableName:'external_api',intervalMinutes:0};
+      this.linked=false; this.relation={}; this.upload=null; this.payload=''; this.receipt='';
+      this.columns={id:'id',name:'api_id',title:'api_name',description:'description',state:'state'};
+      this.creating=true;
+      if(!existing)this.run(async()=>{this.databases=(await assetsApi.listSql()).filter(a=>a.enabled);});
     },
-    async preset(format){
-      this.form.tableName=({STANDARD:'external_api'})[format] || '';
-      if(format==='PUSH')this.form.intervalMinutes=0;
-      else if(!this.databases.length)await this.run(async()=>{
-        this.databases=(await assetsApi.listSql()).filter(a=>a.enabled);
+    async importFile(){
+      const query=new URLSearchParams(this.existing?{source:this.selected}:{name:this.form.name});
+      const ddl=this.mode==='DDL';
+      const result=await apiFetch(root+(ddl?'/ddl?':'/excel?')+query,{
+        method:'POST',body:ddl?this.payload:this.upload,
+        headers:{'Content-Type':ddl?'text/plain; charset=UTF-8':'application/octet-stream'}
       });
+      this.selected=result.source;
+      this.receipt='已导入 '+result.count+' 条定义，请前往 API 市场点击同步。';
+      this.creating=false;
+      await this.refresh();
     },
     create(){
       this.run(async()=>{
+        if(this.mode!=='DB')return this.importFile();
         const data={...this.form};
         if(data.format==='MAPPED'){
           data.columns=Object.fromEntries(Object.entries(this.columns).filter(([,v])=>v));

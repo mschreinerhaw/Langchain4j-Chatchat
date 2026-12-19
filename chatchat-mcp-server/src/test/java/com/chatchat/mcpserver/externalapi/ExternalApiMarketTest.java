@@ -184,6 +184,52 @@ class ExternalApiMarketTest {
         verifyNoInteractions(services,gateways);
     }
 
+    @Test void ddlValuesRoundTripAndDoNotExecute() {
+        String ddl="CREATE TABLE external_api(id bigint,api_id varchar(80),api_name varchar(80),description text,state int);";
+        assertThrows(IllegalArgumentException.class,()->ExternalApiSql.parse(ddl));
+        assertThrows(IllegalArgumentException.class,()->ExternalApiSql.parse("DROP TABLE apis"));
+        assertThrows(IllegalArgumentException.class,()->ExternalApiSql.parse(ddl+"insert into external_api values (1,'x','X',current_user(),0)"));
+        var rows=ExternalApiSql.parse(ddl+"insert into external_api values (1234567890123456789,'abc','标题','A''s',0),(2,'def','测试','a',1)");
+        assertEquals(2,rows.size());
+        assertEquals("A's",rows.get(0).get("description").asText());
+        String id=market.importRows(null,"ddl",ExternalApiSource.Format.DDL,rows,"admin").source();
+        assertEquals(0,market.list(id,"",1).total());
+        assertEquals(2,market.sync(id,"admin",false).changed());
+        var excel=ExternalApiWorkbook.read(market.export(id,"admin"));
+        assertTrue(excel.toString().contains("1234567890123456789"));
+        market.importRows(id,null,ExternalApiSource.Format.EXCEL,excel,"admin");
+        assertEquals(0,market.sync(id,"admin",false).changed());
+        assertEquals(1,market.list(id,"",1,"available").total());
+        assertEquals(1,market.list(id,"",1,"blocked").total());
+        assertThrows(IllegalArgumentException.class,()->market.importRows(null,"bad",ExternalApiSource.Format.EXCEL,
+            json.createArrayNode().addObject().put("id",1),"admin"));
+        assertEquals(1,market.sources().size());
+        verifyNoInteractions(services,gateways);
+    }
+
+    @Test void workbookTemplateRejectsFormulasAndImportsText() throws Exception {
+        byte[] template=ExternalApiWorkbook.write(append->{});
+        try (var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(template))) {
+            var line=book.getSheetAt(0).createRow(1);
+            line.createCell(0).setCellValue("001");
+            line.createCell(1).setCellValue("query");
+            line.createCell(2).setCellValue("查询");
+            line.createCell(3).setCellValue("说明");
+            line.createCell(4).setCellValue(0);
+            var out=new java.io.ByteArrayOutputStream();
+            book.write(out);
+            var rows=ExternalApiWorkbook.read(out.toByteArray());
+            assertEquals("001",rows.get(0).get("id").asText());
+            var id=market.importRows(null,"Excel",ExternalApiSource.Format.EXCEL,rows,"admin").source();
+            assertEquals(1,market.sync(id,"admin",false).received());
+            line.getCell(3).setCellFormula("1+1");
+            out.reset();
+            book.write(out);
+            assertThrows(IllegalArgumentException.class,()->ExternalApiWorkbook.read(out.toByteArray()));
+        }
+        assertEquals(1,ExternalApiSql.parse("insert into a (id,api_id,api_name,description,state) values (1,'a','b','c',0)").size());
+    }
+
     @Test void tenThousandRowsPageAndApplyOnlyOneRevisionChange() {
         db.execute("delete from apis");
         db.execute("""

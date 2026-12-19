@@ -44,6 +44,8 @@ public class DynamicDateParamService {
     private final DynamicJdbcDriverLoader driverLoader;
     private final TradingCalendarConfigService tradingCalendarConfigService;
     private final Clock clock;
+    @Autowired
+    private CalendarSyncService syncedCalendar;
     private final ConcurrentMap<String, TradingCalendarCache> calendarCache = new ConcurrentHashMap<>();
 
     @Autowired
@@ -111,6 +113,7 @@ public class DynamicDateParamService {
                     throw new IllegalArgumentException("Unsupported dynamic date parameter: " + token);
                 }
                 int today = Integer.parseInt(formatDate(currentDate));
+                if(syncedCalendar!=null) yield String.valueOf(syncedCalendar.snapshot().offset(today,tradeOffset(token)));
                 TradingCalendarSource source = datasource == null ? tradingCalendarSource(null)
                     : new TradingCalendarSource(datasource, firstText(calendarSql, TradingCalendarConfig.DEFAULT_SQL));
                 if (source.datasource() == null) throw new IllegalArgumentException("请先配置交易日数据源模板");
@@ -128,6 +131,11 @@ public class DynamicDateParamService {
         if (date == null) {
             throw new IllegalArgumentException("交易日判断日期不能为空");
         }
+        if(syncedCalendar!=null){
+            int n=Integer.parseInt(formatDate(date));
+            int mapped=syncedCalendar.snapshot().offset(n,0);
+            return new TradingDayDecision(date,n==mapped,mapped);
+        }
         TradingCalendar calendar = tradingCalendar(tradingCalendarSource(null));
         int basicDate = Integer.parseInt(formatDate(date));
         int index = Arrays.binarySearch(calendar.naturalDays(), basicDate);
@@ -140,6 +148,7 @@ public class DynamicDateParamService {
 
     /** Single cached snapshot for a public query. No fallback to a natural date on missing coverage. */
     public java.util.function.Function<LocalDate,CalendarFlags> maintainedCalendar() {
+        if(syncedCalendar!=null)return syncedCalendar.snapshot()::flags;
         var config=tradingCalendarConfigService.current();
         if(!config.isEnabled()) throw new IllegalStateException("Calendar disabled");
         var source=new TradingCalendarSource(tradingCalendarConfigService.datasource(config),config.getSqlTemplate());
@@ -261,6 +270,7 @@ public class DynamicDateParamService {
 
     private String tradeDate(SqlDatasourceConfig datasource, LocalDate currentDate, int offset) {
         int today = Integer.parseInt(formatDate(currentDate));
+        if(syncedCalendar!=null)return String.valueOf(syncedCalendar.snapshot().offset(today,offset));
         return String.valueOf(tradingCalendar(datasource).find(today, offset));
     }
 

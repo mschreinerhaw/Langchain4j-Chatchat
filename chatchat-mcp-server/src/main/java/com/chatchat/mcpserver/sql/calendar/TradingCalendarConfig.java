@@ -14,7 +14,7 @@ import java.time.Instant;
 public class TradingCalendarConfig {
 
     public static final String DEFAULT_ID = "default";
-    public static final String DEFAULT_SQL = "select ZRR,JYR from dsc_cfg.t_xtjyr order by ZRR";
+    public static final String DEFAULT_SQL = "select ZRR,JYR from t_ld_trading_calendar order by ZRR";
 
     @Id
     @Column(length = 64)

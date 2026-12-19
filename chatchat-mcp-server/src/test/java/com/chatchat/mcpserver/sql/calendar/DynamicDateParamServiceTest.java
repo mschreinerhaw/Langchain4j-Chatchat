@@ -43,9 +43,8 @@ class DynamicDateParamServiceTest {
         String jdbcUrl = "jdbc:h2:mem:dynamic_trade_days;DB_CLOSE_DELAY=-1";
         try (var connection = DriverManager.getConnection(jdbcUrl, "sa", "");
              Statement statement = connection.createStatement()) {
-            statement.execute("create schema dsc_cfg");
-            statement.execute("create table dsc_cfg.t_xtjyr (ZRR int primary key, JYR int not null)");
-            statement.execute("insert into dsc_cfg.t_xtjyr (ZRR, JYR) values " +
+            statement.execute("create table t_ld_trading_calendar (ZRR int primary key, JYR int not null)");
+            statement.execute("insert into t_ld_trading_calendar (ZRR, JYR) values " +
                 "(20260703, 20260703), " +
                 "(20260704, 20260703), " +
                 "(20260705, 20260703), " +

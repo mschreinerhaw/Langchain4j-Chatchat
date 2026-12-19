@@ -325,22 +325,6 @@ export const databaseApi = {
       method: 'POST',
       body: JSON.stringify(request || {})
     }),
-  getTradingCalendar: () => apiFetch(`${API_BASE}/dynamic-date-params/trading-calendar/config`),
-  saveTradingCalendar: (config) =>
-    apiFetch(`${API_BASE}/dynamic-date-params/trading-calendar/config`, {
-      method: 'PUT',
-      body: JSON.stringify(config || {})
-    }),
-  testTradingCalendar: (config) =>
-    apiFetch(`${API_BASE}/dynamic-date-params/trading-calendar/test`, {
-      method: 'POST',
-      body: JSON.stringify(config || {})
-    }),
-  testTradingCalendarFunction: (config) =>
-    apiFetch(`${API_BASE}/dynamic-date-params/trading-calendar/function-test`, {
-      method: 'POST',
-      body: JSON.stringify(config || {})
-    })
 };
 
 export const cacheApi = {

@@ -1,5 +1,6 @@
 import { skillFields, skillBatch, queryContent } from '../../utils/skill-contract';
-﻿import CrudCatalog from "../../components/CrudCatalog.vue";
+import CalendarImport from "../../components/CalendarImport.vue";
+import CrudCatalog from "../../components/CrudCatalog.vue";
 import { assetsApi, databaseApi as api } from "../../services/api";
 import CategoryCardPager from "../../components/CategoryCardPager.vue";
 import ModalPanel from "../../components/ModalPanel.vue";
@@ -16,7 +17,7 @@ const internalFinancialDatasource = {
 
 export default {
   name: "DatabaseMcpView",
-  components: { CrudCatalog, CategoryCardPager, ModalPanel },
+  components: { CalendarImport, CrudCatalog, CategoryCardPager, ModalPanel },
   props: {
     queryFamily: { type: String, default: "relational" },
     section: { type: String, default: "queries" },
@@ -56,13 +57,6 @@ export default {
       categories: [],
       allQueries: [],
       selectedCategory: "",
-      calendarFunctionName: "trade_date",
-      calendarQueryTestPassed: false,
-      calendar: {
-        enabled: true,
-        datasourceId: "",
-        sqlTemplate: "select ZRR,JYR from dsc_cfg.t_xtjyr order by ZRR",
-      },
       dslBody: "",
       dslDatasourceId: "",
       validatedBatch: "",
@@ -264,25 +258,15 @@ export default {
           })),
       ];
     },
-    tradingCalendarFunctionOptions() {
-      return [
-        { value: "trade_date", label: "当前交易日 trade_date" },
-        { value: "trade_date-1", label: "上一交易日 trade_date-1" },
-        { value: "trade_date+1", label: "下一交易日 trade_date+1" },
-        { value: "today", label: "当天自然日 today" },
-        { value: "month", label: "当前月份 month" },
-        { value: "month_start", label: "当月第一天 month_start" },
-        { value: "month_end", label: "当月最后一天 month_end" },
-      ];
-    },
   },
   mounted() {
+    if(this.section==="calendar")return;
     this.loadSqlAssets();
     this.loadQuerySources();
     this.loadCategories();
-    this.loadTradingCalendar();
   },
   activated() {
+    if(this.section==="calendar")return;
     this.loadSqlAssets();
     this.loadQuerySources();
     this.loadCategories();
@@ -514,9 +498,6 @@ export default {
         this.$emit("error", error);
       }
     },
-    async refreshTradingCalendar() {
-      await Promise.all([this.loadSqlAssets(), this.loadTradingCalendar()]);
-    },
     testSaved(item, args) {
       if (item.sourceKind === "SQL_STUDIO") return this.testStudio(item, args);
       return api.testSaved(item.id, args);
@@ -532,47 +513,6 @@ export default {
         timeoutSeconds: payload.timeoutSeconds,
         datasourceId: payload.datasourceId,
       });
-    },
-    async loadTradingCalendar() {
-      this.busy = true;
-      try {
-        await this.loadSqlAssets();
-        this.calendar = { ...this.calendar, ...((await api.getTradingCalendar()) || {}) };
-        this.resetCalendarFunctionTestState();
-      } catch (error) {
-        this.$emit("error", error);
-      } finally {
-        this.busy = false;
-      }
-    },
-    async saveCalendar() {
-      await this.run(() => api.saveTradingCalendar(this.calendar), "交易日历配置已保存");
-      this.resetCalendarFunctionTestState();
-    },
-    async testCalendar() {
-      const result = await this.runTest(() => api.testTradingCalendar(this.calendar), {
-        successTitle: "交易日历查询通过",
-        failureTitle: "交易日历查询失败",
-      });
-      this.calendarQueryTestPassed = !!result?.success;
-      if (result) this.$emit("result", { title: "交易日历测试结果", value: result });
-    },
-    async testCalendarFunction() {
-      const result = await this.runTest(
-        () =>
-          api.testTradingCalendarFunction({
-            ...this.calendar,
-            functionName: this.calendarFunctionName,
-          }),
-        {
-          successTitle: "交易日函数测试通过",
-          failureTitle: "交易日函数测试失败",
-        }
-      );
-      if (result) this.$emit("result", { title: "交易日函数测试结果", value: result });
-    },
-    resetCalendarFunctionTestState() {
-      this.calendarQueryTestPassed = false;
     },
     async validateDsl() {
       await this.runDsl(api.validateDsl, "批量导入内容校验完成");

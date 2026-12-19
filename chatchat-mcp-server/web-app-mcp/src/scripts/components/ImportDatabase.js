@@ -15,6 +15,7 @@ export default {
   methods: {
     async load() {
       const request = ++this.request;
+      const saved = request === 1 ? this.modelValue : '';
       this.$emit('update:modelValue', '');
       this.names = [];
       this.loading = !!this.assetId;
@@ -24,7 +25,8 @@ export default {
         const names = await apiFetch(API_BASE + '/sql/metadata-imports/databases?' + query);
         if (request !== this.request) return;
         this.names = names;
-        if (names.length === 1) this.$emit('update:modelValue', names[0]);
+        if (saved && names.includes(saved)) this.$emit('update:modelValue', saved);
+        else if (names.length === 1) this.$emit('update:modelValue', names[0]);
       } catch (error) {
         if (request === this.request) this.$emit('error', error);
       } finally {

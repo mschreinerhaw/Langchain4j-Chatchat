@@ -41,6 +41,25 @@ class DatabaseQueryConfigServiceTest {
     );
 
     @Test
+    void assignedNamesUseBoundedBatchesWithoutFullTableFallback() {
+        assertThat(service.listAssigned(java.util.Set.of())).isEmpty();
+        var names=java.util.stream.IntStream.range(0,1025).mapToObj(i->"item_"+i)
+            .collect(java.util.stream.Collectors.toSet());
+        var seen=new java.util.HashSet<String>();
+        when(repository.findByEnabledTrueAndToolNameInOrderByToolNameAsc(any())).thenAnswer(call->{
+            List<String> batch=call.getArgument(0);
+            assertThat(batch.size()).isBetween(1,512);
+            seen.addAll(batch);
+            return List.of();
+        });
+        assertThat(service.listAssigned(names)).isEmpty();
+        assertThat(seen).isEqualTo(names);
+        org.mockito.Mockito.verify(repository,org.mockito.Mockito.times(3))
+            .findByEnabledTrueAndToolNameInOrderByToolNameAsc(any());
+        org.mockito.Mockito.verifyNoMoreInteractions(repository);
+    }
+
+    @Test
     void rejectsDatabaseQueryWithoutDatasourceAsset() {
         DatabaseQueryConfig draft = query();
         draft.setDatasourceId(null);

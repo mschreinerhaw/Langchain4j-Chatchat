@@ -51,13 +51,13 @@
   {
     "id": "builtin:data-acquisition",
     "name": "data-acquisition",
-    "description": "Receive and verify authorized Native Runtime JSONL snapshots, summarize fields, and preserve evidence references and coverage.",
-    "version": "1.0.2",
+    "description": "Discover assigned data capabilities, inspect their contracts, and verify authorized Runtime snapshots and evidence.",
+    "version": "1.1.0",
     "origin": "SYSTEM_BUILTIN",
     "category": "Runtime OS",
     "displayName": "授权数据获取",
     "source": "Runtime OS",
-    "sourceVersion": "1.0.2",
+    "sourceVersion": "1.1.0",
     "builtin": true,
     "enabled": true,
     "resources": [

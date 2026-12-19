@@ -127,6 +127,17 @@ public class DatabaseQueryConfigService {
      * @return the enabled list
      */
     @Transactional(readOnly = true)
+    public List<DatabaseQueryConfig> listAssigned(java.util.Set<String> names) {
+        var ordered = names.stream().sorted().toList();
+        var result = new java.util.ArrayList<DatabaseQueryConfig>();
+        for (int start = 0; start < ordered.size(); start += 512) {
+            var batch = ordered.subList(start, Math.min(start + 512, ordered.size()));
+            repository.findByEnabledTrueAndToolNameInOrderByToolNameAsc(batch).stream()
+                .filter(this::hasUsableDatasource).forEach(result::add);
+        }
+        return result;
+    }
+
     public List<DatabaseQueryConfig> listEnabled() {
         return repository.findByEnabledTrueOrderByToolNameAsc().stream()
             .filter(this::hasUsableDatasource)

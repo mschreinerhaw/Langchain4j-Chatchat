@@ -14,6 +14,8 @@ public interface DatabaseQueryConfigRepository extends JpaRepository<DatabaseQue
      */
     List<DatabaseQueryConfig> findAllByOrderByToolNameAsc();
 
+    List<DatabaseQueryConfig> findByEnabledTrueAndToolNameInOrderByToolNameAsc(List<String> names);
+
     /**
      * Finds the by enabled true order by tool name asc.
      *

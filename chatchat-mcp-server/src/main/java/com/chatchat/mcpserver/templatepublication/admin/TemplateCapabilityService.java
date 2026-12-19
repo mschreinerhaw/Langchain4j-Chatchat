@@ -51,6 +51,13 @@ public class TemplateCapabilityService {
     @org.springframework.beans.factory.annotation.Autowired
     private TemplateQueryBindingService legacyBindings;
 
+    public List<Map<String,Object>> assigned(String tenant,String actor,Set<String> keys) {
+        try (var ignored = callers.open(tenant,actor)) {
+            return catalog.assignedTemplates(Set.copyOf(keys)).stream()
+                .map(TemplateAssetCatalogService.BoundTemplate::publicView).toList();
+        }
+    }
+
     public List<Map<String, Object>> templates(String tenant, String actor, boolean management) {
         try (var ignored = callers.open(tenant, actor)) {
             return catalog.businessTemplates(management).stream().map(TemplateAssetCatalogService.BoundTemplate::publicView).toList();

@@ -130,11 +130,9 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
         }
         if (providers.isEmpty()) return result;
         var bindings=business.client().request("GET","/api/v1/template-query-publications",null);
-        Map<String,List<JsonNode>> targets=new HashMap<>();
-        for(var row:business.client().request("GET","/api/v1/template-capabilities/templates"+suffix,null))
-            targets.computeIfAbsent(row.path("templateKey").asText(),k->new ArrayList<>()).add(row);
-        var keys=business.grants().allowedIdsForAgent(ResourceAuthorizationPort.TEMPLATE,s.tenantId(),s.userId(),roles,
-                Set.copyOf(targets.keySet()),agent);
+        // Resolve Workflow Plugin and binding identity before fetching any definitions.
+        record Route(String discovery,String executor,String plugin,String revision) {}
+        var routes=new TreeMap<String,List<Route>>();
         for(var provider:providers) {
             String name=provider.localToolName();
             var meta=registry.getToolMetadata(name);
@@ -164,11 +162,25 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
                         || !roles.contains(binding.path("roleId").asText())
                         || !("ROLE".equals(binding.path("subjectType").asText()) ||
                             ("USER".equals(binding.path("subjectType").asText()) && s.userId().equals(binding.path("userId").asText())))) continue;
-                for(var key:binding.path("templateKeys")) if(keys.contains(key.asText()))
-                    for(var row:targets.getOrDefault(key.asText(),List.of()))
-                        add(result,row,name,matches.firstKey(),matches.firstEntry().getValue(),
-                            binding.path("id").asText()+":"+binding.path("revision").asText());
+                var selected=new Route(name,matches.firstKey(),matches.firstEntry().getValue(),
+                    binding.path("id").asText()+":"+binding.path("revision").asText());
+                for(var key:binding.path("templateKeys")) if(key.isTextual() && !key.asText().isBlank())
+                    routes.computeIfAbsent(key.asText(),k->new ArrayList<>()).add(selected);
             }
+        }
+        if(routes.isEmpty()) return result;
+        var keys=new TreeSet<>(business.grants().allowedIdsForAgent(ResourceAuthorizationPort.TEMPLATE,
+                s.tenantId(),s.userId(),roles,Set.copyOf(routes.keySet()),agent));
+        keys.retainAll(routes.keySet());
+        if(keys.isEmpty()) return result;
+        var rows=business.client().request("POST","/api/v1/template-capabilities/assigned"+suffix,
+                business.json().valueToTree(keys));
+        if(!rows.isArray()) throw new SecurityException();
+        for(var row:rows) {
+            var key=row.path("templateKey").asText();
+            if(!keys.contains(key)) throw new SecurityException();
+            for(var route:routes.get(key))
+                add(result,row,route.discovery(),route.executor(),route.plugin(),route.revision());
         }
         LOG.debug("Authorized template directory agent={} groups={} entries={}",agent,providers.size(),result.entries.size());
         return result;

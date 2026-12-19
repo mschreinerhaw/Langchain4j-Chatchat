@@ -29,6 +29,45 @@ import static org.mockito.Mockito.when;
 
 class TemplateAssetCatalogServiceTest {
     @Test
+    void assignmentNarrowsQueriesAndDoesNotReplaceCallerGrants() {
+        var authorization=mock(McpAuthorizationService.class);
+        var queries=mock(DatabaseQueryConfigService.class);
+        var sources=mock(SqlDatasourceConfigService.class);
+        var db=new com.chatchat.mcpserver.sql.datasource.SqlDatasourceConfig();
+        db.setId("asset");
+        db.setName("Source");
+        db.setDatabaseType("mysql");
+        when(sources.listEnabled()).thenReturn(List.of(db));
+        var service=new TemplateAssetCatalogService(mock(CommandTemplateService.class),mock(SqlTemplateService.class),
+            mock(HttpEndpointConfigService.class),queries,mock(ApiServiceConfigService.class),
+            mock(PythonTemplateCatalog.class),mock(BusinessCategoryService.class),mock(SshHostConfigService.class),
+            sources,authorization,new ObjectMapper());
+        var keys=java.util.Set.of("database_query:example");
+        assertThat(service.assignedTemplates(java.util.Set.of())).isEmpty();
+        assertThat(service.assignedTemplates(keys)).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(queries);
+        when(authorization.currentCallerContext()).thenReturn(new McpAuthorizationService.CallerAuthorizationContext(
+            "tenant-1","user-1","member",List.of("role-1")));
+        var query=new com.chatchat.mcpserver.database.definition.DatabaseQueryConfig();
+        query.setToolName("example");
+        query.setDatasourceId("asset");
+        when(queries.listAssigned(java.util.Set.of("example"))).thenReturn(List.of(query));
+        assertThat(service.assignedTemplates(keys)).isEmpty();
+        org.mockito.Mockito.verify(queries).listAssigned(java.util.Set.of("example"));
+        org.mockito.Mockito.verifyNoMoreInteractions(queries);
+        var grants=mock(com.chatchat.common.retrieval.ResourceAuthorizationPort.class);
+        ReflectionTestUtils.setField(service,"templateAuthorization",grants);
+        when(grants.allowedIds(com.chatchat.common.retrieval.ResourceAuthorizationPort.TEMPLATE,
+            "tenant-1","user-1",java.util.Set.of(),keys)).thenReturn(keys);
+        assertThat(service.assignedTemplates(keys)).isEmpty();
+        when(authorization.callerAllows(org.mockito.ArgumentMatchers.eq("sql_query_execute"),
+            org.mockito.ArgumentMatchers.notNull())).thenReturn(true);
+        assertThat(service.assignedTemplates(keys)).extracting(TemplateAssetCatalogService.BoundTemplate::templateKey)
+            .containsExactly("database_query:example");
+        org.mockito.Mockito.verify(sources,org.mockito.Mockito.times(3)).listEnabled();
+    }
+
+    @Test
     void resolvesOnlyOneRegisteredHostInTheRequestedEnvironment() {
         var hosts = mock(SshHostConfigService.class);
         var docker = new com.chatchat.mcpserver.ops.ssh.SshHostConfig();

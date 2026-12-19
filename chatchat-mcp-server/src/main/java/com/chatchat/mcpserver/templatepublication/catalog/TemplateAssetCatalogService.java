@@ -6,6 +6,7 @@ import com.chatchat.mcpserver.category.BusinessCategoryService;
 import com.chatchat.mcpserver.authorization.McpAuthorizationService;
 import com.chatchat.common.security.McpScopeExpression;
 import com.chatchat.mcpserver.database.definition.DatabaseQueryConfigService;
+import com.chatchat.mcpserver.database.definition.DatabaseQueryConfig;
 import com.chatchat.mcpserver.external.ExternalMcpRegistryService;
 import com.chatchat.mcpserver.external.ExternalMcpService;
 import com.chatchat.mcpserver.external.ExternalMcpToolPublisher;
@@ -16,6 +17,7 @@ import com.chatchat.mcpserver.ops.ssh.SshHostConfig;
 import com.chatchat.mcpserver.python.PythonMcpToolPublisher;
 import com.chatchat.mcpserver.python.PythonTemplateCatalog;
 import com.chatchat.mcpserver.sql.datasource.SqlDatasourceConfigService;
+import com.chatchat.mcpserver.sql.datasource.SqlDatasourceConfig;
 import com.chatchat.mcpserver.sql.template.SqlTemplateService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -64,9 +66,26 @@ public class TemplateAssetCatalogService {
 
     /** Business catalog intersects template grants with the actual asset ACL; never returns secrets. */
     public List<BoundTemplate> businessTemplates(boolean management) {
+        return businessTemplates(management,null);
+    }
+
+    /** Assignment may narrow the caller ACL, never replace it. An empty selection grants nothing. */
+    public List<BoundTemplate> assignedTemplates(Set<String> keys) {
+        return keys.isEmpty() ? List.of() : businessTemplates(false,Set.copyOf(keys));
+    }
+
+    private List<BoundTemplate> businessTemplates(boolean management,Set<String> keys) {
         var caller = authorizationService.currentCallerContext();
         if (caller == null || caller.userId() == null || caller.tenantId() == null) return List.of();
-        var entries = entries().stream().filter(entry -> entry.tenantId() == null
+        var queries = keys == null ? databaseQueryConfigService.listEnabled() :
+            databaseQueryConfigService.listAssigned(keys.stream().filter(k -> k.startsWith(DATABASE_QUERY + ":"))
+                .map(k -> k.substring(DATABASE_QUERY.length()+1)).collect(Collectors.toSet()));
+        var byName = queries.stream().collect(Collectors.groupingBy(DatabaseQueryConfig::getToolName));
+        var datasources = sqlDatasourceConfigService.listEnabled();
+        var bySource = datasources.stream().collect(Collectors.toMap(SqlDatasourceConfig::getId,
+            Function.identity(), (first, other) -> first));
+        var entries = entries(queries,datasources).stream().filter(e -> keys == null || keys.contains(e.asset().key()))
+            .filter(entry -> entry.tenantId() == null
             || entry.tenantId().equals(caller.tenantId())).toList();
         Set<String> candidates = entries.stream().map(entry -> entry.asset().key()).collect(Collectors.toSet());
         Set<String> allowed = management ? candidates : templateAuthorization == null ? Set.of()
@@ -107,7 +126,7 @@ public class TemplateAssetCatalogService {
                     var template = sqlTemplateService.listEnabled().stream()
                         .filter(t -> t.getCode().equals(asset.templateId())).findFirst().orElse(null);
                     if (template == null) continue;
-                    for (var datasource : sqlDatasourceConfigService.listEnabled()) {
+                    for (var datasource : datasources) {
                         var templateAllowlist = readIds(datasource.getAllowedTemplatesJson());
                         if (!templateAllowlist.isEmpty() && !templateAllowlist.contains(template.getCode())
                             || !sqlTemplateService.isCompatible(template, datasource)) continue;
@@ -124,10 +143,8 @@ public class TemplateAssetCatalogService {
                     .forEach(t -> result.add(bound(asset, t.getId(), t.getName(), "http_request_execute",
                         Map.of("endpointId", t.getId(), "template", t.getToolName(), "permissionLevel", httpLevel(t.getMethod())), t)));
                 case DATABASE_QUERY -> {
-                    for (var template : databaseQueryConfigService.listEnabled()) {
-                        if (!asset.templateId().equals(template.getToolName())) continue;
-                        var datasource = sqlDatasourceConfigService.listEnabled().stream()
-                            .filter(item -> item.getId().equals(template.getDatasourceId())).findFirst().orElse(null);
+                    for (var template : byName.getOrDefault(asset.templateId(),List.of())) {
+                        var datasource = bySource.get(template.getDatasourceId());
                         if (datasource == null) continue;
                         if (!management && !authorizationService.callerAllows("sql_query_execute",
                             McpScopeExpression.of(SQL, "execute", "query", caller.tenantId(), datasource.getId(), "read"))) continue;
@@ -436,13 +453,16 @@ public class TemplateAssetCatalogService {
     }
 
     private List<CatalogEntry> entries() {
+        return entries(databaseQueryConfigService.listEnabled(),sqlDatasourceConfigService.listEnabled());
+    }
+
+    private List<CatalogEntry> entries(List<DatabaseQueryConfig> queries,List<SqlDatasourceConfig> datasources) {
         List<BusinessCategory> businessCategories = businessCategoryService.listEnabled();
         Map<String, BusinessCategory> categoriesById = businessCategories.stream()
             .collect(Collectors.toMap(BusinessCategory::getId, Function.identity()));
         Map<String, BusinessCategory> categoriesByCode = businessCategories.stream()
             .collect(Collectors.toMap(item -> normalize(item.getCode()), Function.identity(), (left, right) -> left));
         var hosts = sshHostConfigService.listEnabled();
-        var datasources = sqlDatasourceConfigService.listEnabled();
         List<CatalogEntry> result = new ArrayList<>();
         commandTemplateService.listEnabled().forEach(item -> result.add(entry(asset(
             SSH, item.getCode(), item.getTitle(), item.getDescription(), item.getCategory(),
@@ -467,7 +487,7 @@ public class TemplateAssetCatalogService {
                     item.getCategoryId(), item.getCategory(), item.getCategory()), item.getInputSchemaJson()),
                 List.of(new AuthorizationRef(templateId, HTTP, "execute", "request", item.getId()))));
         });
-        databaseQueryConfigService.listEnabled().forEach(item -> result.add(entry(asset(
+        queries.forEach(item -> result.add(entry(asset(
             DATABASE_QUERY, item.getToolName(), item.getTitle(), item.getDescription(), item.getCapabilityCategory(),
             category(categoriesById, categoriesByCode, item.getCategoryId(),
                 firstText(item.getCapabilityCategory(), item.getBusinessGroup()), item.getBusinessGroupName()),

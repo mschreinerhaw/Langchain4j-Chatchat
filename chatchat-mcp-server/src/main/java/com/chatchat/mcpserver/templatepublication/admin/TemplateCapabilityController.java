@@ -16,6 +16,11 @@ public class TemplateCapabilityController {
         if (input.tenantId()==null || input.actorId()==null || input.agentId()==null) return ApiResponse.success(false);
         return ApiResponse.success(service.canReuseSnapshots(input.tenantId(), input.actorId(), input.agentId(), input.releases()));
     }
+    @PostMapping("/assigned")
+    public ApiResponse<List<Map<String,Object>>> assigned(@RequestParam("tenantId") String tenant,
+            @RequestParam("actorId") String actor, @RequestBody java.util.Set<String> keys) {
+        return ApiResponse.success(service.assigned(tenant,actor,keys));
+    }
     @GetMapping("/templates") public ApiResponse<List<Map<String,Object>>> templates(@RequestParam("tenantId") String tenant,
         @RequestParam("actorId") String actor, @RequestParam(value="management", defaultValue="false") boolean management) {
         return ApiResponse.success(service.templates(tenant, actor, management));

@@ -143,6 +143,27 @@ class TemplateWorkflowMcpTest {
         assertEquals(0,TemplateWorkflowMcp.page(Map.of("id",e),"list_templates",args.put("assetId","other")).get("total"));
     }
 
+    @Test void largeDirectoryOnlyRendersTheRequestedPreviews() {
+        var entries=new TreeMap<String,TemplateWorkflowDirectory.Entry>();
+        var row=json.createObjectNode().put("templateKey","sql:source").put("revision","1")
+                .put("assetName","source").put("description","😀".repeat(300));
+        for(int i=100000;i<200000;i++) {
+            var key=Integer.toString(i);
+            entries.put(key,new TemplateWorkflowDirectory.Entry(key,key,"private","group","executor",1,"plugin",row));
+        }
+        var args=json.createObjectNode().put("limit",2).put("type","sql").put("offset",99998);
+        TemplateWorkflowMcp.validate("list_templates",args);
+        var result=json.valueToTree(TemplateWorkflowMcp.page(entries,"list_templates",args));
+        assertEquals(100000,result.path("total").asInt());
+        assertEquals(2,result.path("items").size());
+        assertEquals("199999",result.at("/items/1/templateId").asText());
+        assertEquals("😀".repeat(256),result.at("/items/0/description").asText());
+        assertEquals(-1,result.path("nextOffset").asInt());
+        assertEquals(0,TemplateWorkflowMcp.page(entries,"list_templates",args.put("type","api")).get("total"));
+        for(int size:new int[]{-1,0,21}) assertThrows(IllegalArgumentException.class,
+                ()->TemplateWorkflowMcp.validate("list_templates",args.put("limit",size)));
+    }
+
     @Test void assignedTemplatesAreTraversableWithoutRediscoveringAssets() {
         var entries=new TreeMap<String,TemplateWorkflowDirectory.Entry>();
         for(int i=0;i<47;i++) {

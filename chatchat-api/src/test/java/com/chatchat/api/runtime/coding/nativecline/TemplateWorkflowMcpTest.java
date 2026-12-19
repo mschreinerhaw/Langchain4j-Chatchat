@@ -143,6 +143,32 @@ class TemplateWorkflowMcpTest {
         assertEquals(0,TemplateWorkflowMcp.page(Map.of("id",e),"list_templates",args.put("assetId","other")).get("total"));
     }
 
+    @Test void assignedTemplatesAreTraversableWithoutRediscoveringAssets() {
+        var entries=new TreeMap<String,TemplateWorkflowDirectory.Entry>();
+        for(int i=0;i<47;i++) {
+            String key=String.format("%064x",i);
+            var row=json.createObjectNode().put("templateKey","sql:example_"+i).put("revision","7")
+                    .put("assetName","来源_"+i).put("title","名称").put("description","字段粒度");
+            entries.put(key,new TemplateWorkflowDirectory.Entry(key,key,"private","group","executor",1,"plugin",row));
+        }
+        var args=json.createObjectNode();
+        var ids=new HashSet<String>();
+        String snapshot="a".repeat(64);
+        do {
+            TemplateWorkflowMcp.validate("list_templates",args);
+            var result=json.valueToTree(TemplateWorkflowMcp.scopedPage(entries,"list_templates",args,snapshot));
+            for (var item:result.get("items")) {
+                assertTrue(ids.add(item.get("templateId").asText()));
+                assertEquals("7",item.get("revision").asText());
+                assertEquals("sql",item.get("type").asText());
+            }
+            if (!result.has("nextCursor")) break;
+            args.put("cursor",result.path("nextCursor").asText());
+            assertThrows(SecurityException.class,()->TemplateWorkflowMcp.scopedPage(entries,"list_templates",args,"b".repeat(64)));
+        } while(true);
+        assertEquals(entries.keySet(),ids);
+    }
+
     @Test void transportAndTruncationAreNotBusinessFacts() throws Exception {
         var response=json.readTree("""
             {"success":true,"dataCompleteness":{"complete":true,"gatewayTruncated":true},

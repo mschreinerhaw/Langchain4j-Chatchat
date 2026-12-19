@@ -72,8 +72,8 @@ class AgentRuntimeTemplateDslImportServiceTest {
     @Test
     void duplicateNamesFailBeforeAnyBatchWrite() {
         String dsl = """
-            [{"templateCode":"name","datasourceId":"db","sqlSteps":[{"sqlContent":"select 1"}]},
-             {"templateCode":"NAME","datasourceId":"db","sqlSteps":[{"sqlContent":"select 2"}]}]
+            [{"templateCode":"name","templateName":"test","description":"test","datasourceId":"db","sqlSteps":[{"sqlContent":"select 1"}]},
+             {"templateCode":"NAME","templateName":"test","description":"test","datasourceId":"db","sqlSteps":[{"sqlContent":"select 2"}]}]
             """;
         var request = new AgentRuntimeTemplateDslImportService.ImportRequest(dsl,"DATABASE_QUERY",null,null,true);
         assertThat(service.validate(request).errors().toString()).contains("duplicate template code");
@@ -89,7 +89,7 @@ class AgentRuntimeTemplateDslImportServiceTest {
         workflow.setToolName("existing");
         when(databaseQueryConfigService.listAll()).thenReturn(List.of(workflow));
         String dsl = """
-            [{"templateCode":"existing","datasourceId":"db","sqlSteps":[{"sqlContent":"select 1"}]}]
+            [{"templateCode":"existing","templateName":"test","description":"test","datasourceId":"db","sqlSteps":[{"sqlContent":"select 1"}]}]
             """;
         var request = new AgentRuntimeTemplateDslImportService.ImportRequest(dsl,"DATABASE_QUERY",null,null,true);
         assertThat(service.validate(request).errors().toString()).contains("already exists");

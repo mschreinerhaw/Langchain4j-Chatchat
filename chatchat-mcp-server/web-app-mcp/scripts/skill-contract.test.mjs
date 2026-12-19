@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skillFields, skillBatch } from '../src/utils/skill-contract.js';
+import { skillFields, skillBatch, queryContent } from '../src/utils/skill-contract.js';
 
 test('each authoring form excludes publication and policy controls', () => {
   for (const [kind, required] of Object.entries({
@@ -27,4 +27,11 @@ test('batch rejects incomplete and conflicting definitions', () => {
   assert.throws(() => skillBatch(JSON.stringify([row])));
   assert.throws(() => skillBatch(JSON.stringify([row,{...row,toolName:'ORDERS'}]),'source'));
   assert.throws(() => skillBatch(JSON.stringify([{...row,description:' '}]),'source'));
+});
+
+test('metadata-only saves omit historical workflows, credentials, policy and test arguments', () => {
+  const before = {...row, sqlSteps:[{parameters:{}, dependencies:['a']}], governance:{}, password:'hidden', enabled:true};
+  assert.deepEqual(queryContent({...before, description:'changed', parameters:{id:2}}, before), {description:'changed'});
+  assert.equal(queryContent(before, before), null);
+  assert.deepEqual(queryContent({...before, sqlSteps:[]}, before), {sqlSteps:[]});
 });

@@ -52,12 +52,7 @@ class DatabaseQueryToolSpecFactoryTest {
 
         assertThat(spec.tool().description())
             .contains("查询基金在不同渠道的净值差异记录")
-            .contains("业务领域：金融")
-            .contains("能力分类：数据核验")
-            .contains("data_validation")
-            .contains("分类用途：用于跨渠道基金净值一致性核验")
-            .contains("适用范围：基金产品净值一致性核验")
-            .contains("实现步骤：比较各渠道净值并返回差异")
+            .doesNotContain("业务领域", "能力分类", "分类用途", "适用范围", "实现步骤")
             .doesNotContain("Domain:", "Capability category:", "Business group:", "Group context:");
         assertThat(spec.tool().name()).isEqualTo("data_validation_fund_nav_check");
         assertThat(spec.tool().title()).isEqualTo("【数据核验】基金净值一致性核验");

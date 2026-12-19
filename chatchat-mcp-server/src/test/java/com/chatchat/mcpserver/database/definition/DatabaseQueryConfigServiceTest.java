@@ -233,6 +233,25 @@ class DatabaseQueryConfigServiceTest {
         assertThat(result).extracting(DatabaseQueryConfig::getId).startsWith("query-1");
     }
 
+    @Test
+    void metadataEditLeavesBindingsAndWorkflowBytesUnchanged() {
+        var current=query();
+        current.setId("stable");
+        current.setSqlStepsJson("[{\"sqlCode\":\"keep\"}]");
+        current.setGovernanceJson("{\"approval\":true}");
+        current.setEnabled(true);
+        when(repository.findById("stable")).thenReturn(java.util.Optional.of(current));
+        var edit=new DatabaseQueryConfig();
+        edit.setDescription("updated");
+        service.editContent("stable",edit,java.util.Set.of("description"));
+        assertThat(current.getDescription()).isEqualTo("updated");
+        assertThat(current.getSqlStepsJson()).isEqualTo("[{\"sqlCode\":\"keep\"}]");
+        assertThat(current.getGovernanceJson()).isEqualTo("{\"approval\":true}");
+        assertThat(current.isEnabled()).isTrue();
+        assertThatThrownBy(() -> service.editContent("stable",edit,java.util.Set.of("sqlSteps")))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private DatabaseQueryConfig query() {
         DatabaseQueryConfig config = new DatabaseQueryConfig();
         config.setToolName("query_orders");

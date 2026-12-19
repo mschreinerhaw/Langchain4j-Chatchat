@@ -30,6 +30,8 @@ public class SqlMetadataDiscoveryService {
     private final LuceneMcpSearchService search;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.chatchat.mcpserver.templatepublication.catalog.TemplateAssetCatalogService templates;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.mcpserver.sql.metadata.external.ImportedMetadataStore imports;
     private record Projection(Object tables,Object columns,long collected,String policy,List<Map<String,Object>> rows,String version) {}
     private final Map<String,Projection> projections=new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -115,7 +117,11 @@ public class SqlMetadataDiscoveryService {
             }
         }
         // Capture exactly one index revision. Do not mix columns from a subsequent refresh into this response.
-        MetadataIndex index = indexes.indexFor(asset);
+        // Admin-bound external snapshots are discovery evidence only. Live verification,
+        // collection, physical resolution and execution continue to use the registered asset.
+        MetadataIndex external=imports==null || Set.of("REFRESH","VERIFY_LIVE_SCHEMA").contains(operation)
+            ? null : imports.discovery(asset);
+        MetadataIndex index = external==null ? indexes.indexFor(asset) : external;
         if(operation.equals("VERIFY_LIVE_SCHEMA")){
             String reason=text(arguments,"reason"),name=text(arguments,"tableName");
             if(reason==null||reason.isBlank()||reason.length()>512||name==null)throw new IllegalArgumentException("Live verification requires an exact table and a bounded reason");
@@ -151,13 +157,13 @@ public class SqlMetadataDiscoveryService {
         Map<String, Object> provenance = new LinkedHashMap<>();
         provenance.put("assetRef", asset.getId());
         provenance.put("snapshotId", snapshot);
-        provenance.put("source", "registered_metadata_index");
+        provenance.put("source", external==null?"registered_metadata_index":"external_metadata_snapshot");
         provenance.put("sourceDialect", SqlDatasourceConfigService.normalizeDatabaseTypeToken(asset.getDatabaseType()));
         provenance.put("collectedAt", index.refreshedAtMs() > 0 ? java.time.Instant.ofEpochMilli(index.refreshedAtMs()).toString() : null);
         provenance.put("sourceUpdatedAt", null); // Collection time is not a database DDL timestamp.
         if(operation.equals("GET_METADATA_FRESHNESS")){
             var state=new LinkedHashMap<String,Object>();state.put("snapshotId",snapshot);state.put("collectedAt",index.refreshedAtMs());
-            state.put("ageMs",Math.max(0,System.currentTimeMillis()-index.refreshedAtMs()));state.put("source","REGISTERED_METADATA_INDEX");
+            state.put("ageMs",Math.max(0,System.currentTimeMillis()-index.refreshedAtMs()));state.put("source",external==null?"REGISTERED_METADATA_INDEX":"EXTERNAL_METADATA_SNAPSHOT");
             state.put("completeness",index.tableColumns().values().stream().mapToLong(List::size).sum()>=50000?"TRUNCATED":"COLLECTED");
             state.put("viewDefinitions","NOT_COLLECTED");state.put("sourceUpdatedAt","UNKNOWN");
             return result(arguments,List.of(state),snapshot,List.of(provenance),page,size,"SUCCEEDED");
@@ -216,7 +222,7 @@ public class SqlMetadataDiscoveryService {
                 matches=tables.stream().filter(t->matches(arguments,t,"database")&&matches(arguments,t,"schema")).toList();
             }
             long lookup=System.nanoTime();
-            var indexed=search.indexedMetadata(asset.getId(),matches.stream().map(t->t.get("tableRef").toString()).toList(),query,related?null:text(arguments,"tableName"));
+            Optional<List<Map<String,Object>>> indexed=external!=null?Optional.empty():search.indexedMetadata(asset.getId(),matches.stream().map(t->t.get("tableRef").toString()).toList(),query,related?null:text(arguments,"tableName"));
             if(indexed.isPresent()){
                 var visible=matches.stream().collect(Collectors.toMap(t->t.get("tableRef").toString(),t->t));
                 var read=indexed.get();

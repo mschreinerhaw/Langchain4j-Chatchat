@@ -1,3 +1,5 @@
+import MetadataImport from '../../components/MetadataImport.vue';
+import { getUser } from '../../services/session';
 import { skillFields } from '../../utils/skill-contract';
 import CrudCatalog from '../../components/CrudCatalog.vue';
 import ModalPanel from '../../components/ModalPanel.vue';
@@ -18,11 +20,12 @@ const livedataDynamicSessionBody = JSON.stringify({
 
 export default {
   name: 'AssetCenterView',
-  components: { CrudCatalog, ModalPanel },
+  components: { CrudCatalog, ModalPanel, MetadataImport },
   emits: ['notify', 'error', 'result'],
   data() {
     return {
       api,
+      canImport: getUser().toLowerCase() === 'admin',
       activeTab: 'ssh',
       activeTemplateTab: 'ssh-template',
       visitedTabs: ['ssh'],
@@ -310,6 +313,7 @@ export default {
         } },
         { key: 'username', label: '只读账号', placeholder: '如 readonly_user', help: '建议配置只读账号，避免使用 DDL/DML 权限账号。' },
         { key: 'password', label: '密码', type: 'password', placeholder: '数据库账号密码' },
+        { key: 'metadataScopeValue', label: '元数据范围', placeholder: '绑定外部元数据时填写数据库名或库.模式，多个用逗号分隔' },
       ]);
     },
     httpFields() {

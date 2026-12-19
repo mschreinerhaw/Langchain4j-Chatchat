@@ -2,7 +2,7 @@
 // settings on the draft so editing a label cannot reset a stored policy.
 const inputs = {
   ssh: ['hostname', 'port', 'username', 'authType', 'password', 'privateKey', 'passphrase', 'hostKeyFingerprint'],
-  sql: ['databaseType', 'driverClass', 'jdbcUrl', 'username', 'password'],
+  sql: ['databaseType', 'driverClass', 'jdbcUrl', 'username', 'password', 'metadataScopeValue'],
   http: ['technicalType', 'method', 'urlTemplate', 'headersJson', 'bodyTemplate', 'inputSchemaJson'],
   api: ['gatewayId', 'inputSchema'],
   query: ['datasourceId', 'sqlTemplate', 'sqlSteps', 'queryParameters'],

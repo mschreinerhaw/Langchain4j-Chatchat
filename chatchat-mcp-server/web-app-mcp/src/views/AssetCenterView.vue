@@ -37,10 +37,13 @@
         <el-tab-pane label="数据库资产" name="sql" />
         <el-tab-pane label="HTTP / 微服务网关" name="http" />
         <el-tab-pane label="执行模板" name="templates" />
+        <el-tab-pane v-if="canImport" label="元数据导入" name="metadata-import" />
         <el-tab-pane label="索引检索" name="index-search" />
       </el-tabs>
     </el-card>
 
+    <MetadataImport v-if="canImport && activeTab==='metadata-import'" @assets="activeTab='sql'"
+      @error="$emit('error',$event)" @notify="$emit('notify',$event)" />
     <CrudCatalog
       v-if="visitedTabs.includes('ssh')"
       v-show="activeTab === 'ssh'"

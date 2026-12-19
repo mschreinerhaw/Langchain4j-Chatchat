@@ -1,20 +1,4 @@
 <template>
-  <section v-if="activeTab === 'services'" class="workspace-panel api-publishing-guide">
-    <header class="panel-heading">
-      <div>
-        <h2>API 能力模板</h2>
-        <p>在此维护 API 子模板，再到 MCP 工具发布中创建可查询这些子模板的工具。</p>
-      </div>
-    </header>
-    <ol
-      ><li><strong>1 · 维护模板</strong><span>选择网关资产，填写名称、Skills 描述与请求参数。</span></li
-      ><li><strong>2 · 测试并启用</strong><span>在下方列表测试接口，确认结果后启用模板。</span></li
-      ><li
-        ><strong>3 · 发布模板查询工具</strong
-        ><span>新建 MCP 工具 → 选择父级执行能力与角色 → 勾选子模板集合 → 校验、测试与发布。</span></li
-      ></ol
-    >
-  </section>
   <CategoryCardPager
     v-if="activeTab === 'services'"
     :cards="categoryCards"
@@ -64,4 +48,3 @@
 </template>
 
 <script src="../scripts/views/ApiServicesView.js"></script>
-<style scoped src="../styles/views/api-services.css"></style>

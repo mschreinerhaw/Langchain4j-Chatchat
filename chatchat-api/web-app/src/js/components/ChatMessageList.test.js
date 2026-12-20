@@ -121,6 +121,35 @@ it('replaces a persisted report-contract error with the completed task report', 
   }
 });
 
+it('defaults to the newest distinct authorized HTML and switches only on demand',async()=>{
+  const taskId='native-'+'a'.repeat(64);
+  const message={id:'versions',role:'assistant',status:'completed',executionTerminal:true,content:'Summary',
+    steps:[{openCodeActivity:{taskId,runId:'run',stage:'ANALYZE'}}]};
+  const file=(letter,createdAt)=>({id:letter.repeat(64),taskId,runId:'run',kind:'ARTIFACT',state:'AVAILABLE',size:512,
+    sourceRef:'coding-node:v1:output/'+letter+'.html',fileName:letter+'.html',createdAt,sha256:letter.repeat(64)});
+  const older=file('e',1), latest=file('a',3);
+  const fetch=vi.fn(async path=>path.endsWith('/report-bundle') ? {ok:false,status:404} : ({
+    ok:true,headers:new Headers(),json:async()=>({code:200,data:{terminal:true,files:[],
+      archivedFiles:[older,latest,{...file('b',2),sha256:latest.sha256},{...file('c',4),runId:'other'},
+        {...file('d',5),state:'DELETED'}],
+      archivedHtmlReport:{entryFileId:older.id,entryPath:'output/e.html',taskId,runId:'run'}}})
+  }));
+  vi.stubGlobal('fetch',fetch);
+  const host=document.createElement('div');
+  const app=createApp(ChatMessageListVue,{messages:[message]});
+  try{
+    await app.mount(host).refreshLiveResults();
+    await vi.waitFor(()=>expect(host.querySelector('.report-versions select')?.value).toBe(latest.id));
+    const select=host.querySelector('.report-versions select');
+    expect(select.options.length).toBe(2);
+    expect(fetch.mock.calls.some(([url])=>url.includes(older.id))).toBe(false);
+    select.value=older.id;
+    select.dispatchEvent(new Event('change'));
+    await vi.waitFor(()=>expect(fetch.mock.calls.some(([url])=>url.includes(older.id+'/report-bundle'))).toBe(true));
+    expect(select.value).toBe(older.id);
+  }finally{app.unmount();vi.unstubAllGlobals();}
+});
+
 it('opens an authorized HTML bundle before registered notes and does not fetch JSON when Markdown is available', async () => {
   const taskId = 'native-' + 'a'.repeat(64);
   const message = {id:'registered-notes', role:'assistant', status:'completed', executionTerminal:true,

@@ -1,7 +1,7 @@
 import {computed,inject,ref,watch,onBeforeUnmount} from 'vue';
 import {loadHtmlReport,loadOriginalHtmlReport} from '../utils/htmlReport';
 import canvasTheme from '../../styles/components/embedded-report.css.txt?raw';
-export default {props:{report:{type:Object,required:true},embedded:Boolean},emits:['image-paths'],setup(props,{emit}){
+export default {props:{report:{type:Object,required:true},embedded:Boolean,versions:Array},emits:['image-paths','select-version'],setup(props,{emit}){
   const frame=ref(null),viewer=ref(null),frameHeight=ref(480);const document=ref(''),loading=ref(false),error=ref('');let controller;
   const source=ref(null),sourceError=ref(''),loadingSource=ref(false);
   let sourceRequest;

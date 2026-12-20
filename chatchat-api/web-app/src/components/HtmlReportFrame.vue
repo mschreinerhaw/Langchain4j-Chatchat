@@ -1,6 +1,13 @@
 <template>
   <section ref="viewer" class="html-report-viewer" aria-label="交互式分析报告">
     <header v-if="document || report.entryFileId" aria-label="报告操作">
+      <label v-if="versions?.length > 1" class="report-versions">报告版本
+        <select :value="report.entryFileId" :title="report.entryPath" @change="$emit('select-version', $event.target.value)">
+          <option v-for="(version, index) in versions" :key="version.entryFileId" :value="version.entryFileId">
+            {{ index === 0 ? '最新 · ' : '' }}版本 {{ versions.length - index }} · {{ version.entryPath.replace(/^output\//, '') }}
+          </option>
+        </select>
+      </label>
       <button v-if="document" type="button" @click="fullscreen">全屏查看</button>
       <button v-if="report.entryFileId" type="button" :disabled="loadingSource" :aria-expanded="source !== null" @click="toggleSource">
         {{ source === null ? '查看报告原文' : '收起报告原文' }}

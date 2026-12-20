@@ -307,6 +307,7 @@
           v-native-report-images="reportImageScope(message)"
           class="message-delivery-content">
         <HtmlReportFrame v-if="recoveredHtmlReport(message)" :report="recoveredHtmlReport(message)"
+          :versions="liveResults.get(message.id)?.htmlVersions" @select-version="selectReportVersion(message, $event)"
           @image-paths="(paths, displayed) => reportImages(message, paths, displayed)">
           <template #fallback>
             <div v-if="recoveredNativeAnswer(message)" class="message-markdown native-recovered-answer"

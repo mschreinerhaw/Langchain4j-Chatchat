@@ -1,10 +1,24 @@
 import test from 'node:test';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,symlink,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,utimes,symlink,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {buildDeliveryManifest,discoverContractDelivery,selectContractPaths} from '../src/delivery-manifest.mjs';
+test('OpenCode registers newest same-format report last even with earlier filename',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'versions-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ await mkdir(join(root,'output'));
+ const rules=[{directory:'output',type:'REPORT',formats:['html'],minCount:1,maxCount:10,htmlCompanions:{}}];
+ for(const [name,time] of [['a',300],['z',100],['b',200]]){
+  const path=join(root,'output',name+'.html');
+  await writeFile(path,name);
+  await utimes(path,time,time);
+ }
+ const files=await discoverContractDelivery(root,rules,undefined,true);
+ assert.deepEqual(files.map(f=>f.path),['output/z.html','output/b.html','output/a.html']);
+});
+
 test('auto discovery folds only digest-matched dashboard aliases and retains named files',async()=>{
  const root=await mkdtemp(join(tmpdir(),'dashboard-alias-'));
  const rules=[{directory:'output',type:'REPORT',formats:['html'],minCount:1,maxCount:10,htmlCompanions:{}}];

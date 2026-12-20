@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {posix} from 'node:path';
 import {bundle} from './browser-bundle.mjs';
 
-// Only inspect unambiguous report entries. Never send a whole workspace to Chromium.
+// Inspect only the newest HTML revision. Never send a whole workspace to Chromium.
 async function findEntry(root){
  const entries=[];
  const queue=[root];
@@ -18,11 +18,13 @@ async function findEntry(root){
    if(item.name.startsWith('.'))continue;
    const name=dir+'/'+item.name;
    if(item.isDirectory()&&name.split('/').length<6)queue.push(name);
-   if(item.isFile()&&name.endsWith('.html'))entries.push(name);
+   if(item.isFile()&&name.endsWith('.html')){
+    const stat=await lstat('/workspace/'+name);
+    if(stat.isFile() && stat.nlink===1 && stat.size)entries.push({name,time:stat.mtimeMs});
+   }
   }
  }
- if(entries.length>8)throw Error('Too many HTML entries');
- return entries.sort((a,b)=>a.split('/').length-b.split('/').length||a.localeCompare(b));
+ return entries.sort((a,b)=>b.time-a.time||(a.name<b.name?-1:a.name>b.name?1:0)).map(entry=>entry.name);
 }
 
 export async function deliveryCheck(execute,allowCompanion=false){
@@ -51,12 +53,6 @@ export async function deliveryCheck(execute,allowCompanion=false){
    assets.add(asset);
    if(assets.size>16)throw Error('Too many report assets');
   }
-  // Self-contained copies can be archived under several paths. Relative assets
-  // can differ between directories even if the HTML itself matches.
-  for(const copy of entries.slice(1)){
-   if(assets.size||(await bundle({path:copy})).entrySha256!==entrySha256)
-    throw Error('Multiple distinct HTML entries');
-  }
   if(assets.size)project=await bundle({path,assets:[...assets]});
   if(project.entrySha256!==entrySha256)throw Error('Entry changed during preview');
   const result=await execute(project);
@@ -64,6 +60,6 @@ export async function deliveryCheck(execute,allowCompanion=false){
    status:result.status,width:result.width,height:result.height,overflow:result.overflow,
    results:[],errors:(result.errors??[]).slice(0,3).map(message=>String(message).slice(0,160))};
  }catch{
-  return {status:'UNAVAILABLE',entry:path,entrySha256,errors:['Cannot establish an unambiguous offline preview'],results:[]};
+  return {status:'UNAVAILABLE',entry:path,entrySha256,errors:['Cannot prepare offline preview for selected report'],results:[]};
  }
 }

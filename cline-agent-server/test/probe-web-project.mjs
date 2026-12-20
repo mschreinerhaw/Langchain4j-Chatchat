@@ -141,9 +141,11 @@ try{
  const nested='output/pages/v2/index.html';
  const header='<!DOCTYPE html><style>'+'/*abc*/'.repeat(1400)+'</style>';
  const created=await mcp.send(nested,header);
- let executed=false;
- assert.equal((await deliveryCheck(()=>{executed=true;})).status,'UNAVAILABLE');
- assert.equal(executed,false);
+ const {utimes}=await import('node:fs/promises');
+ await utimes('/workspace/'+nested,2000000000,2000000000);
+ const latest=await deliveryCheck(project=>{assert.equal(project.path,nested);return {status:'PASSED'};});
+ assert.equal(latest.entry,nested);
+ assert.equal(latest.status,'PASSED');
  const body='<p>example</p>';
  const appended=await mcp.send(nested,body,created.sha256);
  assert.equal((await mcp.send(nested,body,created.sha256)).alreadyApplied,true);

@@ -129,6 +129,7 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
  }
  if(selection?.some(item=>!rules.some(rule=>item.path.startsWith(rule.directory+'/'))))
   throw Error('Selected artifact is outside the signed delivery directories');
+ const modified=new Map();
  let entries=0;
  async function scan(path,rule,inventory,depth){
   if(++entries>1000||depth>16)throw Error('Delivery inventory is too large');
@@ -143,6 +144,7 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
   }
   if(byExtension&&(!signedArtifactType(path,rule)||!stat.size))return;
   if(!stat.isFile()||!stat.size||stat.nlink!==1)throw Error('Delivery requires nonempty unlinked regular files');
+  if(selectReport)modified.set(path,stat.mtimeMs);
   if(!selectReport||rule.type!=='REPORT'||signedArtifactType(path,rule))inventoryFile(path,rule,inventory);
  }
  function inventoryFile(path,rule,inventory,selectedType){
@@ -161,6 +163,7 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
    if(stat.isSymbolicLink())throw Error('Symlink delivery denied');
    if(index===segments.length-1){
     if(!stat.isFile()||!stat.size||stat.nlink!==1)throw Error('Delivery requires nonempty unlinked regular files');
+    if(selectReport)modified.set(item.path,stat.mtimeMs);
    }else if(!stat.isDirectory())throw Error('Expected a regular directory in the selected artifact path');
   }
   inventoryFile(item.path,rule,inventory,item.type);
@@ -190,7 +193,7 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
   if(inventory.primary.length===0)throw missingDeliverable(rule);
   if(selectReport && rule.type==='REPORT' && rule.maxCount===1){
    const rank=({path})=>path.toLowerCase().endsWith('.html')?0:1;
-   inventory.primary.sort((a,b)=>rank(a)-rank(b)||(a.path<b.path?-1:a.path>b.path?1:0));
+   inventory.primary.sort((a,b)=>rank(a)-rank(b)||modified.get(b.path)-modified.get(a.path)||(a.path<b.path?-1:a.path>b.path?1:0));
    const extras=inventory.primary.splice(1);
    files.push(...extras.map(item=>({...item,type:'AUXILIARY'})));
    // Keep the other format's legal companions available as originals.
@@ -210,7 +213,19 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
   }
   files.push(...inventory.primary,...inventory.companions);
  }
- return files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+ files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+ // Silo registers in manifest order. Keep the latest revision last within
+ // each format without changing other files' slots or the signed wire schema.
+ if(selectReport){
+  for(const suffix of ['.html','.md','.json']){
+   const slots=[];
+   files.forEach((file,i)=>{if(file.path.toLowerCase().endsWith(suffix))slots.push(i);});
+   const versions=slots.map(i=>files[i]).sort((a,b)=>modified.get(a.path)-modified.get(b.path)
+     ||(a.path<b.path?1:a.path>b.path?-1:0));
+   slots.forEach((slot,i)=>{files[slot]=versions[i];});
+  }
+ }
+ return files;
 }
 function missingDeliverable(rule){
  const required=rule.minCount===1&&rule.maxCount===1?`exactly one ${rule.type} file`:`${rule.minCount} to ${rule.maxCount} ${rule.type} files`;

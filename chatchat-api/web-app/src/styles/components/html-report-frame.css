@@ -1,7 +1,11 @@
 .html-report-viewer{width:100%;min-width:0;background:transparent}
 .html-report-viewer iframe{display:block;width:100%;border:0;background:transparent}
 .html-report-viewer p{padding:20px;color:#718096}
-.html-report-viewer header{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:0 0 8px;font-size:13px;color:#718096}
+.report-versions{display:flex;align-items:center;gap:8px;margin-right:auto;max-width:100%;min-width:0;color:#475569;white-space:nowrap}
+.report-versions select{min-width:0;max-width:min(360px,60vw);height:32px;padding:0 8px;border:1px solid #d6e2f3;border-radius:8px;background:#f5f8ff;color:#2456a6;font:inherit;text-overflow:ellipsis;cursor:pointer}
+.report-versions select:hover{border-color:#8ab2ef}
+.report-versions select:focus-visible{outline:2px solid #4d7bb5;outline-offset:2px}
+.html-report-viewer header{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:12px;padding:0 0 8px;font-size:13px;color:#718096}
 .html-report-viewer button{border:0;border-radius:4px;padding:4px 6px;background:transparent;color:#4d7bb5;cursor:pointer;font:inherit}
 .html-report-viewer button:hover{background:#edf4ff}
 .html-report-viewer button:focus-visible{outline:2px solid #4d7bb5;outline-offset:2px}

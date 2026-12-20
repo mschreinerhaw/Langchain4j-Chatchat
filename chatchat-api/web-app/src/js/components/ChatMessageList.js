@@ -131,6 +131,29 @@ markdown.renderer.rules.fence = (tokens, idx) => {
   ].join("");
 };
 
+// The authorized live-results endpoint must have supplied a valid HTML entry.
+// Every switch still opens the selected asset via its own report-bundle request.
+function htmlVersions(result, target) {
+  const primary = result.archivedHtmlReport;
+  if (!result.terminal || !primary?.entryFileId || primary.taskId !== target.taskId || primary.runId !== target.runId) return [];
+  const candidates = (result.archivedFiles || []).filter(file => file.kind === 'ARTIFACT' && file.state === 'AVAILABLE'
+    && file.taskId === target.taskId && file.runId === target.runId && /^[a-f0-9]{64}$/.test(file.id)
+    && file.size > 0 && file.size <= 8 * 1024 * 1024 && /\.html$/i.test(archivePath(file)))
+    .sort((a,b) => Number(b.sourceRef.startsWith('coding-node:')) - Number(a.sourceRef.startsWith('coding-node:'))
+      || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+  const versions = [], seen = new Set();
+  if (!candidates.some(file => file.id === primary.entryFileId)) versions.push(primary);
+  for (const file of candidates) {
+    const path = archivePath(file);
+    // Identical HTML in different directories may depend on different relative assets.
+    const key = /^[a-f0-9]{64}$/.test(file.sha256) ? path.slice(0,path.lastIndexOf('/')) + '/' + file.sha256 : file.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    versions.push({...primary,entryFileId:file.id,entryPath:path});
+  }
+  return versions;
+}
+
 export default {
   name: "ChatMessageList",
   provide() {
@@ -437,7 +460,8 @@ export default {
             const active = latest && this.liveResultsTarget(latest, true);
             if (!request.signal.aborted && active?.taskId === target.taskId && active.runId === target.runId) {
               const stopped = this.isStoppedMessage(latest);
-              this.liveResults.set(message.id, {...result, taskId: target.taskId,
+              const versions = htmlVersions(result, target);
+              this.liveResults.set(message.id, {...result, htmlVersions: versions, archivedHtmlReport: versions[0], taskId: target.taskId,
                 runId: target.runId,
                 questions: result.questions ?? (current?.taskId === target.taskId ? current.questions : []),
                 stdout: stopped && !result.stdout?.length ? current?.stdout || [] : result.stdout,
@@ -530,6 +554,12 @@ export default {
         || candidates.find(file => file.fileName.toLowerCase() === 'result.json')
         || (!this.hasDeliveryContent(message) && !this.recoveredNativeAnswer(message) ? candidates[0] : null);
       if (json) void this.openArchivedResult(message, json, true);
+    },
+    selectReportVersion(message, id) {
+      const result = this.liveResults.get(message.id);
+      const version = result?.htmlVersions?.find(report => report.entryFileId === id);
+      if (!version || !this.recoveredHtmlReport(message)) return;
+      result.archivedHtmlReport = version;
     },
     recoveredHtmlReport(message) {
       if (this.isExecutionRunning(message)) return null;
@@ -3390,7 +3420,7 @@ export default {
           sourceElement,
           message,
           conversationId: this.conversationId,
-          reference: this.messageVisualReport(message)?.htmlReport?.entryFileId,
+          reference: this.recoveredHtmlReport(message)?.entryFileId || this.messageVisualReport(message)?.htmlReport?.entryFileId,
           fileName: answerPdfFileName(message, sourceElement)
         });
       } catch (error) {

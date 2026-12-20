@@ -14,7 +14,7 @@ import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,renameSync,c
 import {join} from 'node:path';
 import {createHash,randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
 import {modelInfoPath, taskModelInfo, discoverTaskModel, partitionSkills, skillPins, skillPath, skillRpc} from './opencode-discovery.mjs';
-import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictPlanningModelTools,validatesOpenCodeArtifact,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest,openCodeResourceTools,workflowPath,templateWorkflowTools,calendarPath,calendarTools} from './task-contract.mjs';
+import {compactPlanningReadHistory,isNativeAnalysis,isNativeCoding,isInterpretationPlanning,matchesPlanningSubmission,restrictAnalysisModelTools,restrictPlanningModelTools,validatesOpenCodeArtifact,verifyContract,authorizeSession,contractHash,holdsCapacity,signContract,studioMcpPermission,publishedTemplatePermission,hasTaskDeadline,permitsNativeBrokerRequest,openCodeResourceTools,workflowPath,templateWorkflowTools,calendarPath,calendarTools} from './task-contract.mjs';
 import {executeWorkflow} from './workflow-approval.mjs';
 import {DockerEngine,workerContainerSpec} from './docker-engine.mjs';
 import {WorkerExecutorClient} from './worker-executor-client.mjs';
@@ -610,12 +610,13 @@ async function broker(r,path){
     }
     url=profile.baseUrl.replace('{sessionId}',r.contract.sessionId).replace(/\/$/,'')+req.url.slice('/model/v1'.length);headers={'Authorization':'Bearer '+profile.apiKey,'content-type':'application/json'};
     if(r.execution&&!r.execution.roundId)await recoverAcceptedExecutionRound(r);
+    restrictAnalysisModelTools(r.contract,requestBody);
     restrictPlanningModelTools(r.contract,requestBody,r.execution?.roundId
      &&r.execution.phase.expiresAt>Date.now()?mcpPrefix+executionMcpTool:undefined);
     if(planning)compactPlanningReadHistory(r.contract,requestBody,
      existsSync(join(cfg.workerRoot,r.workerId,'workspace',interpretationPlanArtifact.path)));
     ({reasoning,limit:outputLimit}=prepareRuntimeModelRequest(requestBody,profile,
-     req.url.endsWith('/responses'),r.contract.engineType,req.headers));
+     req.url.endsWith('/responses'),r.contract.engineType,req.headers,r.contract.openCodeWritePolicy));
     admitStudioModel(r,requestBody,req.url.endsWith('/responses'));
    }else throw error('Broker route not found',404);
    if(!live(r))throw error('Task lease inactive',403);

@@ -82,6 +82,9 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.open-code-oci-shell-switch-file:}")
     private String openCodeOciShellSwitchFile = "";
 
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.open-code-write-policy-file:/run/ros-runtime-switches/opencode-write-policy.json}")
+    private String openCodeWritePolicyFile = "";
+
     static boolean openCodeShellAvailable(boolean enabled, String switchFile) {
         if (!enabled || switchFile.isBlank()) return enabled;
         try {
@@ -1052,6 +1055,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         if(recoverCoding)grant.put("resumeCodingSession",previousSession);
         if(kind!=null)grant.put("nativeTaskKind",kind);
+        if(openCode && analysis && !grant.containsKey("openCodeStudio")){
+            var writePolicy=OpenCodeWritePolicy.resolve(openCodeWritePolicyFile,json,
+                frozen.get("selectedModel").toString(),c.scope().tenantId(),c.scope().userId(),c.scope().runId(),c.taskId());
+            if(!writePolicy.isEmpty()) grant.put("openCodeWritePolicy",writePolicy);
+        }
         if(CodingEngineType.fromContext(c.runtimeContext())==CodingEngineType.OPENCODE&&"GENERIC".equals(kind)
                 &&nodeArtifactContract==null&&Boolean.TRUE.equals(c.runtimeContext().get(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS)))
             grant.put("openCodeAttachments",true);

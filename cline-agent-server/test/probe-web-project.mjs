@@ -23,6 +23,7 @@ function client(...args){
  },async sectionLimit(){
   child.stdin.write(JSON.stringify({id:++id,method:'tools/list'})+'\n');
   const {result}=JSON.parse((await reader.next()).value);
+  if(args.includes('--sections-only'))assert.deepEqual(result.tools.map(t=>t.name),['chunk']);
   return result.tools.find(tool=>tool.name==='chunk').inputSchema.properties.content.maxLength;
  },async send(path,content,sha256,discard=false,options={}){
   child.stdin.write(JSON.stringify({id:++id,method:'tools/call',params:{name:'chunk',arguments:{path,content,sha256,...options}}})+'\n');
@@ -33,8 +34,45 @@ function client(...args){
  }};
 }
 const entry='work/index.html',js='work/app.js',css='work/app.css';
+await mkdir('/tmp/section-test',{mode:0o700});
+const resume=()=>client('--output-tokens','4096','--work-scripts','--draft-dir','/tmp/section-test');
+const restored='work/resume.py';
+let reconnect=resume();
+try{
+ const first=await reconnect.send(restored,'x=42\n',undefined,false,{part:1});
+ await reconnect.interrupt();
+ reconnect=resume();
+ assert.equal((await reconnect.send(restored)).sha256,first.sha256);
+ assert.equal((await reconnect.send(restored,'x=42\n',undefined,false,{part:1})).nextPart,2);
+ await assert.rejects(reconnect.send(restored,'x=1',undefined,false,{part:1}),/Conflicting/);
+ const last=()=>reconnect.send(restored,'print(x)',undefined,false,{part:2,final:true});
+ const committed=await last();
+ await reconnect.interrupt();
+ reconnect=resume();
+ assert.deepEqual(await last(),committed);
+ assert.equal(committed.sha256,createHash('sha256').update('x=42\nprint(x)').digest('hex'));
+ assert.equal(await readFile('/workspace/'+restored,'utf8'),'x=42\nprint(x)');
+ console.log('Numbered section interruption and lost acknowledgement verified');
+}finally{reconnect.close();}
+const advised=client('--output-tokens','4096','--sections-only','--chunk-target','1800');
+try{
+ const complete=await advised.send('work/complete.md','x'.repeat(3200),undefined,false,{part:1,final:true});
+ assert.equal(complete.nextSectionChars,1800);
+ assert.equal(complete.bytes,3200);
+ assert.equal(await readFile('/workspace/work/complete.md','utf8'),'x'.repeat(3200));
+ await assert.rejects(advised.send('work/too-big.md','a'.repeat(16385)),/content/);
+}finally{advised.close();}
+const standalone=client('--output-tokens','4096','--sections-only');
+try{
+ assert.equal(await standalone.sectionLimit(),2048);
+ await assert.rejects(standalone.send('work/no-grant.py','print(0)'),/Invalid web section path/);
+ assert.equal((await standalone.send('work/notes.md','sample',undefined,false,{part:1,final:true})).published,true);
+}finally{standalone.close();}
 let mcp=client('--output-tokens','4096','--work-scripts');
 try {
+ for(const ext of ['md','json','csv','txt','svg'])
+  assert.equal((await mcp.send('output/result/note.'+ext,'{}',undefined,false,{part:1,final:true})).published,true);
+ await assert.rejects(mcp.send('output/large.md','x'.repeat(2049)),/content/);
  const draft='work/numbered.py';
  const section=(part,content,final=false)=>mcp.send(draft,content,undefined,false,{part,final});
  const start=await section(1,'x=6\n');

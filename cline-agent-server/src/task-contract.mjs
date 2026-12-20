@@ -64,6 +64,29 @@ const PARAMETER_SUBMIT_DESCRIPTION='Call this after saving '+PARAMETER_ARTIFACT+
  +'This is relative to /workspace. The host validates the actual JSON and already created the delivery manifest. No shell commands are required.';
 const EDITOR_LIMIT_GUIDANCE=' Each old_text or new_text field is limited to '
  +NATIVE_EDITOR_TEXT_LIMIT+' UTF-16 code units. For longer artifacts, use multiple bounded edits.';
+// Native write and edit share the editor grant. Narrow only the advertised
+// function set of Java-designated analysis turns, never the message history.
+export function restrictAnalysisModelTools(contract,request){
+ if(contract.engineType!=='OPENCODE'||!isNativeAnalysis(contract)||contract.openCodeStudio||
+    contract.openCodeWritePolicy?.disableNativeWrite!==true)return;
+ const isWrite=t=>t?.type==='function'&&(t.function?.name??t.name)==='write';
+ if(Array.isArray(request.tools))request.tools=request.tools.filter(t=>!isWrite(t));
+ const choice=request.tool_choice;
+ if(isWrite(choice))request.tool_choice='auto';
+ else if(choice?.type==='allowed_tools'){
+  const allowed=choice.allowed_tools??choice;
+  if(Array.isArray(allowed.tools)){
+   allowed.tools=allowed.tools.filter(t=>!isWrite(t));
+   if(!allowed.tools.length)throw Object.assign(Error('No permitted tools in requested selection'),{status:403});
+  }
+ }
+ if(Array.isArray(request.tools)&&!request.tools.length){
+  delete request.tools;
+  delete request.tool_choice;
+  delete request.parallel_tool_calls;
+ }
+}
+
 export function restrictPlanningModelTools(contract,request,executionTool){
  const parameterBinding=contract.nodeArtifactContract==='parameter-binding.v1';
  if(contract.engineType==='OPENCODE'||(!isInterpretationPlanning(contract)&&!parameterBinding)||!Array.isArray(request.tools))return;
@@ -148,6 +171,14 @@ export function verifyContract(token,key,now=Date.now(),{allowExpired=false}={})
  let c;try{c=JSON.parse(Buffer.from(parts[0],'base64url').toString());}catch{return fail();}
  if(![1,2].includes(c.version)||!['tenantId','userId','taskId','sessionId','workspaceRef','modelProfile'].every(k=>typeof c[k]==='string'&&identifier.test(c[k])))return fail();
  if(c.engineType!==undefined&&(!['CLINE','OPENCODE'].includes(c.engineType)||c.version!==2))return fail();
+ if(c.openCodeWritePolicy!==undefined){
+  const p=c.openCodeWritePolicy;
+  if(!p||c.engineType!=='OPENCODE'||!isNativeAnalysis(c)||c.openCodeStudio||
+     Object.keys(p).sort().join(',')!=='disableNativeWrite,enableChunkWrite,recommendedChunkTokens'||
+     typeof p.disableNativeWrite!=='boolean'||typeof p.enableChunkWrite!=='boolean'||
+     (p.disableNativeWrite&&!p.enableChunkWrite)||!Number.isSafeInteger(p.recommendedChunkTokens)||
+     p.recommendedChunkTokens<1||p.recommendedChunkTokens>16384)return fail();
+ }
  if(c.openCodeOciShell!==undefined&&(c.openCodeOciShell!==true||c.engineType!=='OPENCODE'
      ||!c.toolPermissions?.includes('python_execute')||c.nodeArtifactContract||c.openCodeStudio
      ||isInterpretationPlanning(c)))return fail();

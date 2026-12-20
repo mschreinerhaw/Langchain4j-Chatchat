@@ -88,16 +88,15 @@ export function applyPublishedReasoning(body,profile,responses=false,engine){
 }
 
 // Resolve limits once, before model admission, hashing and provider dispatch.
-// The model sees the native write and the resumable writer side by side.
-// Keep the native implementation, ordering, authorization and history intact.
+// Apply field bounds to the tools remaining after task-specific filtering.
 // A schema bound guides generation, it is not permission to use a partial call.
-function boundAnalysisWrites(tools, limit) {
+function boundAnalysisWrites(tools, limit, policy) {
  if(!Array.isArray(tools)||!Number.isSafeInteger(limit)||limit<1)return;
  const definitions=tools.filter(t=>t?.type==='function').map(t=>t.function??t);
  const chunk=definitions.find(t=>t.name==='runtime_browser_chunk');
  const section=chunk?.parameters?.properties?.content?.maxLength;
  if(!Number.isSafeInteger(section)||section<1)return;
- const bound=Math.min(section,Math.max(1,Math.floor(limit/2)));
+ const bound=Math.min(section,policy?.recommendedChunkTokens??section,Math.max(1,Math.floor(limit/2)));
  for(const tool of definitions){
   const field=tool.name==='runtime_python_execute'?'source':
    ['write','runtime_browser_chunk'].includes(tool.name)?'content':null;
@@ -106,7 +105,7 @@ function boundAnalysisWrites(tools, limit) {
  }
 }
 
-export function prepareRuntimeModelRequest(body,profile,responses,engine,headers){
+export function prepareRuntimeModelRequest(body,profile,responses,engine,headers,policy){
  const nativeLimit=[body.max_tokens,body.max_completion_tokens,body.max_output_tokens]
   .filter(n=>Number.isSafeInteger(n)&&n>0).sort((a,b)=>a-b)[0];
  const stageLimit=engine==='OPENCODE'
@@ -118,7 +117,7 @@ export function prepareRuntimeModelRequest(body,profile,responses,engine,headers
  },responses,engine);
  const reasoning=applyRuntimeReasoning(body,profile,responses,engine,headers);
  const limit=responses?body.max_output_tokens:body.max_tokens;
- if(engine==='OPENCODE' && reasoning.executionStage!=='COMPACTION')boundAnalysisWrites(body.tools,limit);
+ if(engine==='OPENCODE' && reasoning.executionStage!=='COMPACTION')boundAnalysisWrites(body.tools,limit,policy);
  if(reasoning.executionStage==='COMPACTION'){
   if(nativeLimit!==undefined)reasoning.nativeMaxOutputTokens=nativeLimit;
   if(limit!==undefined)reasoning.maxOutputTokens=limit;

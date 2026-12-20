@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
-import {permitsNativeBrokerRequest} from '../src/task-contract.mjs';
+import analysis from '../src/opencode-analysis/write-policy/index.mjs';
+import {permitsNativeBrokerRequest,restrictAnalysisModelTools} from '../src/task-contract.mjs';
 import compaction from '../src/opencode-compaction/index.mjs';
 
 const contract = {
@@ -50,4 +51,60 @@ test('compaction annotation stays on its own native request', async () => {
   const requests = ['chat', 'compaction', 'chat'].map(kind => ({kind, headers:{}}));
   await Promise.all(requests.map(request => annotate(request)));
   assert.deepEqual(requests.map(r => r.headers), [{}, {'x-runtime-opencode-compaction':'1'}, {}]);
+});
+
+test('analysis removes only whole-file write before Chat or Responses dispatch', async () => {
+  const scope={...contract,nativeTaskKind:'DATA_ANALYSIS',openCodeWritePolicy:{
+    disableNativeWrite:true,enableChunkWrite:true,recommendedChunkTokens:1800}};
+  for(const def of [name=>({type:'function',function:{name}}),name=>({type:'function',name})]){
+    const keep=['edit','runtime_browser_chunk','runtime_python_execute','read','custom_write'].map(def);
+    const request={tools:[def('write'),...keep],tool_choice:def('write'),max_tokens:4096,
+      messages:[{role:'assistant',tool_calls:[def('write')]}]};
+    const original=structuredClone(request);
+    for(const c of [{...scope,openCodeWritePolicy:undefined},
+      {...scope,openCodeWritePolicy:{...scope.openCodeWritePolicy,disableNativeWrite:false}},
+      {...scope,engineType:'CLINE'},{...scope,openCodeStudio:true},
+      ...['GENERIC','INTERPRETATION_PLANNING','ATTACHMENTS'].map(nativeTaskKind=>({...scope,nativeTaskKind}))]){
+      restrictAnalysisModelTools(c,request);
+      assert.deepEqual(request,original);
+    }
+    restrictAnalysisModelTools(scope,request);
+    assert.deepEqual(request,{...original,tools:keep,tool_choice:'auto'});
+    const selection={type:'allowed_tools',tools:[def('write'),def('edit')]};
+    restrictAnalysisModelTools(scope,{tools:[...keep,def('write')],tool_choice:selection});
+    assert.deepEqual(selection.tools,[def('edit')]);
+    assert.throws(()=>restrictAnalysisModelTools(scope,{tool_choice:{
+      type:'allowed_tools',allowed_tools:{tools:[def('write')]}
+    }}),{status:403});
+    const legacy={tools:[def('write')],parallel_tool_calls:true,tool_choice:'required'};
+    restrictAnalysisModelTools({...contract,openCodeWritePolicy:scope.openCodeWritePolicy,analysisMetadataPath:'input/data/0/data-supply-manifest.json'},legacy);
+    assert.deepEqual(legacy,{});
+  }
+  const hooks={};
+  await analysis.setup({tool:{hook(name,fn){hooks[name]=fn;}}});
+  assert.throws(()=>hooks['execute.before']({tool:'write'}),/disabled/);
+  for(const tool of ['edit','runtime_browser_chunk','runtime_python_execute'])
+    assert.doesNotThrow(()=>hooks['execute.before']({tool}));
+});
+
+test('analysis can use bounded sections without obtaining shell, browser or Python privileges',()=>{
+  const grants=(agent,toolPermissions)=>openCodeWorkerPermissions({...contract,openCodeWritePolicy:{enableChunkWrite:true},openCodeOciShell:false,toolPermissions},agent)
+    .permissions.filter(p=>p.effect==='allow').map(p=>p.action);
+  const edit=['read_files','editor'];
+  const allowed=grants('runtime-analysis',edit);
+  assert(allowed.includes('runtime_browser_chunk')&&allowed.includes('edit'));
+  for(const name of ['runtime_browser_test','runtime_python_execute','shell'])assert(!allowed.includes(name));
+  assert(!grants('runtime-analysis',['read_files']).includes('runtime_browser_chunk'));
+  assert(!grants('runtime-coding',edit).includes('runtime_browser_chunk'));
+});
+
+test('no policy keeps the native profile, opting out of sections leaves browser test available',()=>{
+  const native=openCodeWorkerPermissions(contract,'runtime-analysis');
+  assert.equal(native.policy,undefined);
+  const explicit=openCodeWorkerPermissions({...contract,openCodeWritePolicy:{
+    disableNativeWrite:false,enableChunkWrite:false,recommendedChunkTokens:1800}},'runtime-analysis');
+  assert.equal(explicit.sections,false);
+  assert.equal(explicit.browser,true);
+  assert(!explicit.permissions.some(p=>p.action==='runtime_browser_chunk'));
+  assert(explicit.permissions.some(p=>p.action==='edit'&&p.effect==='allow'));
 });

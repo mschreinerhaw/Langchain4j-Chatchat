@@ -255,3 +255,11 @@ test('analysis write contracts respect the actual dispatch ceiling without chang
   assert.deepEqual(copy,list);
  }
 });
+
+test('a signed chunk target only lowers the generation hint and never raises output tokens',()=>{
+ const content={type:'string',maxLength:16384};
+ const body={tools:[{type:'function',name:'runtime_browser_chunk',parameters:{properties:{content}}}],max_output_tokens:4096};
+ prepareRuntimeModelRequest(body,{maxTokens:4096},true,'OPENCODE',{}, {recommendedChunkTokens:1800});
+ assert.equal(content.maxLength,1800);
+ assert.equal(body.max_output_tokens,4096);
+});

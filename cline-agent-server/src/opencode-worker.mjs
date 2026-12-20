@@ -235,6 +235,8 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
   const codeMode = agent === 'runtime-analysis' && config.openCodeQuestions === true && resources.length > 0;
   const browser = config.openCodeOciShell===true && agent!=='runtime-planning' && !config.openCodeStudio
     && ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
+  const policy = agent==='runtime-analysis' && !config.openCodeStudio ? config.openCodeWritePolicy : undefined;
+  const sections = policy ? policy.enableChunkWrite && ['editor','read_files'].every(p=>config.toolPermissions.includes(p)) : browser;
   const canExplore = agent !== 'runtime-planning' && !config.openCodeStudio &&
     config.toolPermissions.includes('read_files') && config.toolPermissions.includes('python_execute');
   const sameScope = canExplore && config.openCodeOciShell===true && config.toolPermissions.includes('editor');
@@ -252,7 +254,8 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     ...(sameScope ? [allow('subagent', 'runtime-shell')] : []),
     ...delegates.map(a => allow('subagent', 'business-' + a.id)),
     ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
-    ...(browser ? [allow('runtime_browser_test'),allow('runtime_browser_chunk')] : []),
+    ...(browser ? [allow('runtime_browser_test')] : []),
+    ...(sections ? [allow('runtime_browser_chunk')] : []),
     ...(config.toolPermissions.includes('editor') ? [allow('edit', config.openCodeStudio ? 'work/studio/*' : '*')] : []),
     deny('edit', 'input/*'), deny('edit', '.agents/*'), deny('edit', '.opencode/*'), deny('edit', 'opencode.json*'),
   ];
@@ -282,7 +285,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
       permissions:[deny('*'), ...nativeReadTools],
     };
   }
-  return { permissions, profiles, resources, codeMode, browser, workflows, collaboration };
+  return { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration };
 }
 
 export async function openCodeWorker(config, session) {
@@ -303,7 +306,14 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode, browser, workflows, collaboration } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const draftDir=agent==='runtime-analysis' && sections ? join(session.dir,'section-store') : undefined;
+  if(draftDir){
+    await mkdir(draftDir,{mode:0o700,recursive:true});
+    if(!(await lstat(draftDir)).isDirectory()||await realpath(draftDir)!==draftDir)
+      throw Error('Invalid section store');
+    await chown(draftDir,coreUid,coreUid);
+  }
   const reportSections = await acceptsReportSections(config, session.workspace);
   if (reportSections) permissions.push({action:'runtime_report_section',resource:'*',effect:'allow'});
   await writeFile(configFile, JSON.stringify({
@@ -311,6 +321,7 @@ export async function openCodeWorker(config, session) {
     plugins: [
       new URL('./opencode-compaction/', import.meta.url).href,
       ...(collaboration ? [new URL('./opencode-collaboration/',import.meta.url).href] : []),
+      ...(policy?.disableNativeWrite ? [new URL('./opencode-analysis/write-policy/',import.meta.url).href] : []),
       ...(agent === 'runtime-analysis' && config.analysisMetadataPath && !config.openCodeStudio
         ? [new URL('./opencode-analysis/', import.meta.url).href] : []),
       ...(config.toolPermissions.includes('editor') && !config.openCodeStudio && agent !== 'runtime-planning'
@@ -334,9 +345,14 @@ export async function openCodeWorker(config, session) {
         type: 'remote', url: 'http://127.0.0.1:18329'+calendarPath, protocol: 'legacy', codemode: false, pool: false,
         headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
       },
-      ...(browser ? {runtime_browser:{
+      ...(sections||browser ? {runtime_browser:{
         type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),
-          ...(agent === 'runtime-analysis' ? ['--output-tokens',String(maxOutputTokens),'--work-scripts'] : [])],
+          ...(agent === 'runtime-analysis' ? ['--output-tokens',String(maxOutputTokens),
+            ...(config.toolPermissions.includes('python_execute') ? ['--work-scripts'] : []),
+            ...(browser ? [] : ['--sections-only']),
+            ...(sections ? [] : ['--browser-only']),
+            ...(draftDir ? ['--draft-dir',draftDir] : []),
+            ...(policy ? ['--chunk-target',String(policy.recommendedChunkTokens)] : [])] : [])],
         cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},
       }} : {}),
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {

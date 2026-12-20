@@ -351,3 +351,19 @@ test('compaction records native and forwarded output caps independently',()=>{
  assert.equal(events[0].requestContext.nativeMaxOutputTokens,8192);
  assert.equal(events[0].requestContext.forwardedMaxOutputTokens,4096);
 });
+
+test('length before a complete tool argument or Markdown reply is never proof of a completed decision',()=>{
+ for(const name of ['write','edit','apply_patch','runtime_python_execute','runtime_browser_chunk',null]){
+  const events=[];
+  const body={stream:true,messages:[],max_tokens:4096,tools:['analysis__analyze_evidence',name].filter(Boolean).map(name=>({type:'function',function:{name}}))};
+  const receipt=modelReceipt({model:'example',body,request:JSON.stringify(body),emit:(_,payload)=>events.push(payload)});
+  const delta=name?{tool_calls:[{index:0,id:'call_test',type:'function',function:{name,arguments:'{"value":"unfinished-private'}}]}:{content:'# unfinished-private'};
+  const frame={choices:[{index:0,delta,finish_reason:'length'}]};
+  receipt.observe(Buffer.from('data: '+JSON.stringify(frame)+'\n\ndata: [DONE]\n\n'));
+  receipt.finish({httpStatus:200});
+  const end=events.at(-1);
+  assert.equal(end.finishReason,'length');
+  assert.equal(end.evidenceDecision,'UNDETERMINED');
+  assert.doesNotMatch(JSON.stringify(events),/unfinished-private/);
+ }
+});

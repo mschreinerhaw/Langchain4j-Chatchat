@@ -22,12 +22,18 @@ const tool={name:'test',description:'Offline work/ or output/ HTML; page-relativ
 // Preserve the transport ceiling for already generated, complete requests.
 const sectionLimit=16*1024;
 const outputTokens=process.argv[2]==='--output-tokens'?Number(process.argv[3]):undefined;
+const targetIndex=process.argv.indexOf('--chunk-target');
+const target=targetIndex>0?Number(process.argv[targetIndex+1]):undefined;
 const sectionSize=Number.isSafeInteger(outputTokens)&&outputTokens>0
-  ? Math.min(sectionLimit, Math.max(1, Math.floor(outputTokens/2))) : sectionLimit;
+  ? Math.min(sectionLimit, target??sectionLimit, Math.max(1, Math.floor(outputTokens/2))) : sectionLimit;
 const scripts=Number.isSafeInteger(outputTokens) && outputTokens>0 && process.argv.includes('--work-scripts');
-const chunkTool={name:'chunk',description:`Write HTML, CSS, JS${scripts?', or Python source under work/':''} in resumable sections of up to ${sectionSize} characters. Numbered sections: part starts at 1; final=true publishes a new file atomically. Legacy direct create without hash; append with previous sha256. Omit content for current hash and tail. Stale writes rejected.`,
+// A complete, valid MCP call may exceed the preferred generation size.
+// Keep a separate transport ceiling; never reconstruct a truncated call.
+const acceptedSize=targetIndex>0?sectionLimit:sectionSize;
+const analysisSections=scripts||process.argv.includes('--sections-only');
+const chunkTool={name:'chunk',description:`Write HTML, CSS, JS${analysisSections?', Markdown, JSON, text, CSV, SVG':''}${scripts?', or Python source under work/':''} in resumable sections (target ${sectionSize} characters). Numbered sections: part starts at 1; final=true publishes a new file atomically. Legacy direct create without hash; append with previous sha256. Omit content for current hash and tail. Stale writes rejected.`,
  inputSchema:{type:'object',additionalProperties:false,required:['path'],properties:{
-  path:{type:'string'},content:{type:'string',minLength:1,maxLength:sectionSize},sha256:{type:'string'},part:{type:'integer',minimum:1,maximum:128},final:{type:'boolean'}}}};
+  path:{type:'string'},content:{type:'string',minLength:1,maxLength:acceptedSize},sha256:{type:'string'},part:{type:'integer',minimum:1,maximum:128},final:{type:'boolean'}}}};
 
 // Pin each directory before descending. Recursive mkdir on an unchecked path
 // could follow a workspace symlink before the final file identity check.
@@ -61,10 +67,52 @@ async function openSection(path,flags,create,publish){
  }finally{await parent.close();}
 }
 
-// Drafts stay private to the task's MCP process, outside the delivery tree.
-const drafts=new Map();
-const published=new Map();
+// The parent supplies a private directory outside the workspace. No tool
+// argument can select it. Commit each acknowledged part before returning.
 const digest=data=>createHash('sha256').update(data).digest('hex');
+let journal;
+function store(kind){
+ if(!journal)return new Map();
+ const query=journal.prepare('SELECT data,checksum FROM sections WHERE kind=? AND path=?');
+ const save=journal.prepare('INSERT OR REPLACE INTO sections(kind,path,data,checksum) VALUES(?,?,?,?)');
+ return {
+  get(path){
+   const row=query.get(kind,path);
+   if(!row)return;
+   if(row.checksum!==digest(JSON.stringify([kind,path,row.data])))throw Error('Section record checksum mismatch');
+   return JSON.parse(row.data);
+  },
+  set(path,value){
+   const data=JSON.stringify(value);
+   save.run(kind,path,data,digest(JSON.stringify([kind,path,data])));
+  },
+  delete(path){journal.prepare('DELETE FROM sections WHERE kind=? AND path=?').run(kind,path);},
+  get size(){return journal.prepare('SELECT count(*) AS n FROM sections WHERE kind=?').get(kind).n;},
+  keys(){return journal.prepare('SELECT path FROM sections WHERE kind=? ORDER BY rowid LIMIT 1').all(kind).map(r=>r.path).values();}
+ };
+}
+const dirFlag=process.argv.indexOf('--draft-dir');
+if(dirFlag>0){
+ const dir=process.argv[dirFlag+1];
+ if(process.getuid()!==10001||!dir.startsWith('/')||dir.startsWith('/workspace/')||dir==='/workspace'||await realpath(dir)!==dir)
+  throw Error('Invalid draft directory');
+ const {DatabaseSync}=await import('node:sqlite');
+ journal=new DatabaseSync(dir+'/drafts.sqlite');
+ journal.exec('PRAGMA busy_timeout=3000; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS sections(kind TEXT,path TEXT,data TEXT,checksum TEXT,PRIMARY KEY(kind,path))');
+}
+const drafts=store('draft'), published=store('published');
+async function writeChunk(args){
+ if(!journal)return chunk(args);
+ journal.exec('BEGIN IMMEDIATE');
+ try{
+  const result=await chunk(args);
+  journal.exec('COMMIT');
+  return result;
+ }catch(error){
+  journal.exec('ROLLBACK');
+  throw error;
+ }
+}
 async function existingSection(path,part,content,final){
  let fd;
  try{fd=await openSection(path,constants.O_RDONLY,false);}
@@ -79,7 +127,7 @@ async function existingSection(path,part,content,final){
 }
 async function section(path,content,part,final){
  if(!Number.isSafeInteger(part)||part<1||part>128||typeof final!=='boolean'||typeof content!=='string'
-    ||[...content].length>sectionSize)throw Error('Invalid numbered section');
+    ||[...content].length>acceptedSize)throw Error('Invalid numbered section');
  const parts=drafts.get(path)??[];
  if(!parts.length){
   const receipt=await existingSection(path,part,content,final);
@@ -106,9 +154,9 @@ async function section(path,content,part,final){
 
 async function chunk({path,content,sha256,part,final}){
  if(typeof path!=='string'||path.length>400||!/^(work|output)\//.test(path)
-    ||(!/\.(html|js|mjs|css)$/.test(path) && !(scripts && path.startsWith('work/') && path.endsWith('.py')))
+    ||(!/\.(html|js|mjs|css)$/.test(path) && !(analysisSections && /\.(md|json|txt|csv|svg)$/.test(path)) && !(scripts && path.startsWith('work/') && path.endsWith('.py')))
     ||!path.split('/').every(part=>/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(part)))throw Error('Invalid web section path');
- if(content!==undefined&&(typeof content!=='string'||!content.length||!content.isWellFormed()||[...content].length>sectionLimit))
+ if(content!==undefined&&(typeof content!=='string'||!content.length||!content.isWellFormed()||[...content].length>acceptedSize))
   throw Error('Invalid web section content');
  if(part!==undefined||final!==undefined){
   if(sha256!==undefined)throw Error('Mixed section protocols');
@@ -117,7 +165,7 @@ async function chunk({path,content,sha256,part,final}){
  const draft=drafts.get(path);
  if(draft){
   if(content!==undefined||sha256!==undefined)throw Error('Numbered draft active; next part '+(draft.length+1));
-  return {status:'PASSED',path,published:false,nextPart:draft.length+1,tail:draft.join('').slice(-480)};
+  return {status:'PASSED',path,published:false,nextPart:draft.length+1,sha256:digest(draft.join('')),tail:draft.join('').slice(-480)};
  }
  const file=resolve('/workspace',path);
  const create=content!==undefined&&sha256===undefined;
@@ -186,6 +234,7 @@ async function execute({input,projectSha256},capture=true){
  }finally{clearTimeout(timer);socket.destroy();}
 }
 
+const availableTools=process.argv.includes('--sections-only')?[chunkTool]:process.argv.includes('--browser-only')?[tool]:[tool,chunkTool];
 if(process.getuid()!==10001)throw Error('Restricted Worker required');
 if(process.argv[2]==='--delivery-check'){
  const {deliveryCheck}=await import('./delivery-browser.mjs');
@@ -197,10 +246,10 @@ if(process.argv[2]==='--delivery-check'){
   if(request.id===undefined)continue;
   let result;
   if(request.method==='initialize')result={protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'runtime-browser',version:'1.0.0'}};
-  else if(request.method==='tools/list')result={tools:[tool,chunkTool]};
+  else if(request.method==='tools/list')result={tools:availableTools};
   else if(request.method==='ping')result={};
-  else if(request.method==='tools/call'&&[tool.name,chunkTool.name].includes(request.params.name)&&line.length<=32768){
-   const receipt=await (request.params.name===tool.name?run:chunk)(request.params.arguments);
+  else if(request.method==='tools/call'&&availableTools.some(t=>t.name===request.params.name)&&line.length<=32768){
+   const receipt=await (request.params.name===tool.name?run:writeChunk)(request.params.arguments);
    if(request.params.name===chunkTool.name)receipt.nextSectionChars=sectionSize;
    result={isError:receipt.status!=='PASSED',content:[{type:'text',text:JSON.stringify(receipt)}]};
   }else throw Error('Unsupported request');

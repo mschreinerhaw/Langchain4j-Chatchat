@@ -112,6 +112,7 @@ async function prepare(c,b,resolvedImage){
   if(c.openCodeOciShell===true)privateConfig.openCodeOciShell=true;
   if(c.openCodeStudio)privateConfig.openCodeStudio=c.openCodeStudio;
   if(c.nativeAnalysisText===true)privateConfig.nativeAnalysisText=true;
+  if(c.openCodeWritePolicy)privateConfig.openCodeWritePolicy=c.openCodeWritePolicy;
   if(c.openCodeQuestions===true)privateConfig.openCodeQuestions=true;
  privateConfig.openCodeAgent=isNativeAnalysis(c)?'runtime-analysis'
    :isInterpretationPlanning(c)||c.nodeArtifactContract?'runtime-planning'

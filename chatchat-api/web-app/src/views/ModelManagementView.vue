@@ -267,23 +267,41 @@
         </div>
         <div class="model-form-section">
           <h3>运行参数</h3>
-          <div class="model-form-grid">
-            <label v-if="form.type === 'embedding'" class="feature-form-field"
-              ><span>向量维度</span
-              ><input v-model.number="form.dimension" required type="number" min="1"
-            /></label>
-            <label class="feature-form-field"
-              ><span>模型请求总时限（分钟）</span
-              ><input v-model.number="requestTimeoutMinutes" required type="number" :min="form.type === 'chat' ? -1 : 0" max="20" step="any"
-            /><small v-if="form.type === 'chat'" class="model-field-hint">-1 表示 Java 不设置总时限。Gateway 和任务预算仍各自生效。</small></label>
-            <label v-if="form.type === 'chat'" class="feature-form-field"
-              ><span>最大输出 Token</span
-              ><input v-model.number="form.maxTokens" type="number" min="1" step="1"
-            /><small class="model-field-hint">长任务建议设为 16384，默认 4096。</small></label>
-            <label v-if="form.type === 'chat'" class="feature-form-field"
-              ><span>模型上下文窗口（Token）</span
-              ><input v-model.number="form.contextWindowTokens" type="number" min="2" step="1"
-            /></label>
+          <div class="model-form-grid model-runtime-grid">
+            <label class="feature-form-field">
+              <span>模型请求总时限（分钟）</span>
+              <input v-model.number="requestTimeoutMinutes" required type="number" :min="form.type === 'chat' ? -1 : 0" max="20" step="any" />
+              <small v-if="form.type === 'chat'" class="model-field-hint">默认 5 分钟，-1 取消 Java 层时限。</small>
+            </label>
+            <label class="feature-form-field">
+              <span>最大重试次数</span>
+              <input v-model.number="form.maxRetries" type="number" min="0" />
+              <small v-if="form.type === 'chat'" class="model-field-hint">重试仍受网关限制和任务预算约束。</small>
+            </label>
+            <label v-if="form.type === 'embedding'" class="feature-form-field model-field-wide">
+              <span>向量维度</span>
+              <input v-model.number="form.dimension" required type="number" min="1" />
+            </label>
+            <label v-if="form.type === 'chat'" class="feature-form-field">
+              <span>最大输出 Token</span>
+              <input v-model.number="form.maxTokens" type="number" min="1" step="1" />
+              <small class="model-field-hint">长任务建议设为 16384，默认 4096。</small>
+            </label>
+            <label v-if="form.type === 'chat'" class="feature-form-field">
+              <span>模型上下文窗口（Token）</span>
+              <input v-model.number="form.contextWindowTokens" type="number" min="2" step="1" />
+              <small class="model-field-hint">须大于最大输出 Token。</small>
+            </label>
+            <div v-if="form.type === 'chat'" class="feature-form-field model-field-wide">
+              <span><label for="model-token-preset">上下文初始值档位</label></span>
+              <div class="model-token-controls">
+                <select id="model-token-preset" v-model="tokenPreset" name="tokenPreset" aria-describedby="model-token-hint" @change="applyTokenPreset()">
+                  <option v-for="level in reasoningLevels" :key="level.value" :value="level.value">{{ level.label }}</option>
+                </select>
+                <button type="button" class="feature-button" :disabled="saving" aria-describedby="model-token-hint" @click="applyTokenPreset(true)">同步 Token 初始值</button>
+              </div>
+              <small id="model-token-hint" class="model-field-hint">选择档位会调整上下文窗口。点击同步还会将最大输出恢复为 4096。保存并发布后生效。</small>
+            </div>
             <details v-if="form.type === 'chat'" class="model-opencode-options">
               <summary>高级参数</summary>
               <p class="model-field-hint">留空沿用原生请求。分阶段限额只能降低输出上限，仍受模型最大输出、上下文剩余空间和任务预算约束。</p>
@@ -299,23 +317,7 @@
               </div>
               <small class="model-field-hint">保存并发布后对新任务生效。提高模型最大输出前，请先确认供应商和网关支持该值。</small>
             </details>
-            <label v-if="form.type === 'chat'" class="feature-form-field">
-              <span>上下文初始值档位</span>
-              <select v-model="tokenPreset" name="tokenPreset" @change="applyTokenPreset()">
-                <option v-for="level in reasoningLevels" :key="level.value" :value="level.value">{{ level.label }}</option>
-              </select>
-              <small class="model-field-hint">以低档为起点，可按服务端实际限制调整。</small>
-            </label>
-            <div v-if="form.type === 'chat'" class="feature-form-field">
-              <button type="button" class="feature-button" :disabled="saving" @click="applyTokenPreset(true)">同步 Token 初始值</button>
-              <small class="model-field-hint">同步两个 Token 字段，保存并发布后生效。</small>
-            </div>
-            <label v-if="form.type === 'chat'" class="feature-form-field"
-              ><span>最大重试次数</span
-              ><input v-model.number="form.maxRetries" type="number" min="0"
-            /></label>
           </div>
-          <p class="model-form-hint">单次模型 API 请求的最长等待时间，默认 300 秒。此配置适用于 Chat、Agent、Runtime OS、OpenCode 等所有使用该模型的功能。</p>
           <p v-if="form.type === 'embedding'" class="model-form-hint"
             >修改已建索引的向量维度后，需要重建对应索引。</p
           >

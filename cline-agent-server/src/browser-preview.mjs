@@ -137,18 +137,42 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
      {type,x:actual.x,y:actual.y,button:'left',clickCount:1});
    }else if(typeof actual!=='string'){failure('Invalid interaction result');break;}
    results.push({action,selector,actual:typeof actual==='string'?short(actual):'clicked'});
-   await wait(90);
+   if(['click','fill','press'].includes(action))await wait(90);
   }
   const images=await call('Runtime.evaluate',{returnByValue:true,
    expression:'Array.from(document.images).filter(i=>i.currentSrc&&i.complete&&!i.naturalWidth).length'});
   if(images.result?.value>0)failure('Undecodable images: '+images.result.value);
   const {cssContentSize,cssVisualViewport}=await call('Page.getLayoutMetrics');
   const overflow=Math.max(0,Math.round(cssContentSize.width-cssVisualViewport.clientWidth));
-  if(overflow>1)failure('Horizontal overflow: '+overflow+'px');
+  if(overflow>1){
+   const diagnostic=await call('Runtime.evaluate',{returnByValue:true,expression:'('+overflowSources.toString()+')()'});
+   const sources=diagnostic.result?.value;
+   failure('Horizontal overflow: '+overflow+'px'+(sources?' at '+sources:''));
+  }
   if(viewport!=='desktop'&&cssVisualViewport.clientWidth>width+1)failure('Layout wider than device; check viewport meta');
   const {data}=await call('Page.captureScreenshot',{format:'png'});
   return {status:errors.length?'FAILED':'PASSED',viewport,width,height,overflow,results,errors,logs,data};
  }finally{chrome.kill('SIGKILL');}
+}
+
+// Report geometry, never cell contents. Ignore overflow clipped inside scrollable panels.
+function overflowSources(){
+ const edge=document.documentElement.clientWidth-window.scrollX;
+ const found=[];
+ const nodes=document.body?.getElementsByTagName('*');
+ for(let i=0;nodes&&i<Math.min(nodes.length,2500);i++){
+  const el=nodes[i],box=el.getBoundingClientRect();
+  if(!box.width||box.right<=edge+1)continue;
+  let clipped=false;
+  for(let p=el.parentElement;p&&p!==document.body;p=p.parentElement){
+   if(getComputedStyle(p).overflowX!=='visible'&&p.getBoundingClientRect().right<=edge+1){clipped=true;break;}
+  }
+  if(clipped)continue;
+  const marker=el.id?'#'+el.id:el.classList[0]?'.'+el.classList[0]:'';
+  found.push({right:box.right,label:el.localName+marker.slice(0,42)+' ('+Math.round(box.width)+'px)'});
+  if(found.length>=80)break;
+ }
+ return [...new Set(found.sort((a,b)=>b.right-a.right).map(x=>x.label))].slice(0,3).join(', ');
 }
 
 // Evaluated in the page. Arguments are JSON data, never a model-supplied expression.
@@ -246,7 +270,21 @@ async function probe({action,selector,value}){
   }
   await new Promise(resolve=>setTimeout(resolve,60));
  }
- throw Error('Missing element or expected text '+selector+' '+value);
+ if(!document.querySelector(selector)){
+  // HTML parsers recover from unclosed attribute quotes without a JS exception.
+  const elements=document.getElementsByTagName('*');
+  const ids=[];
+  for(let i=0;i<Math.min(elements.length,3000);i++){
+   const node=elements[i];
+   const attr=node.getAttributeNames().find(name=>/["']/.test(name));
+   if(attr&&/^#[\w-]+$/.test(selector)&&attr.toLowerCase().replace(/["']+$/,'')===selector.slice(1).toLowerCase()){
+    throw Error('Missing selector '+selector+'; malformed HTML attribute on <'+node.localName+'>: '+attr.slice(0,64)+'; check attribute quotes');
+   }
+   if(selector.startsWith('#')&&node.id&&ids.length<6&&node.id.startsWith(selector.slice(1,4)))ids.push(node.id.slice(0,28));
+  }
+  throw Error('Missing selector '+selector+(ids.length?'; related IDs: '+ids.join(', '):''));
+ }
+ throw Error('Element present but not ready for '+action+' '+selector);
 }
 
 const deadline=setTimeout(()=>process.exit(124),25000);

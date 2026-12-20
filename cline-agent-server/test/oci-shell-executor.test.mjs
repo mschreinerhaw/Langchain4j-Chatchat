@@ -81,7 +81,7 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
   parent=await docker.create(executor,{Image:image,User:'10001:10001',Entrypoint:['node'],
    Cmd:['-e','setInterval(()=>{},1000)'],HostConfig:{NetworkMode:'none',ReadonlyRootfs:true,CapDrop:['ALL']}});
   await docker.call('POST','/containers/'+parent+'/start');
-  await supervisor.activate({...browserGrant,taskId:'test-task',sessionId:'test-session',expiresAt:Date.now()+45000},workerId,owner,parent);
+  await supervisor.activate({...browserGrant,taskId:'test-task',sessionId:'test-session',expiresAt:Date.now()+90000},workerId,owner,parent);
   // EOF on stdin is ordinary. Only a lost caller should end a quiet shell.
   const abandoned=await connect('echo started; sleep 60',{stdin:'',liveness:true});
   const stream=frames(abandoned);
@@ -104,6 +104,15 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
    cfg.openCodeWorkerImage=process.env.RUNTIME_BROWSER_TEST_IMAGE;
    cfg.resources={...resources,memoryBytes:1024**3,pidsLimit:160};
    Object.assign(cfg.ociShell,{memoryBytes:512*1024**2,pidsLimit:64,nanoCpus:500000000});
+   const diagnostic=await connect('',{browser:true,liveness:true,stdin:JSON.stringify({
+    path:'work/check.html',files:{'work/check.html':
+     '<div class="wrap id="grid""><table id="wide" style="width:1600px"><tr><td>fixture</td></tr></table></div>'},
+    steps:[{action:'text',selector:'#grid',value:'fixture'}]})});
+   const chunks=[];
+   for await(const {channel,bytes} of frames(diagnostic))if(channel===1)chunks.push(bytes);
+   const errors=JSON.parse(Buffer.concat(chunks)).errors.join(' ');
+   assert.match(errors,/Missing selector #grid; malformed HTML attribute/);
+   assert.match(errors,/Horizontal overflow: .*table#wide/);
    for(const broken of [true,false]){
     const files={'work/app.html':'<style>html{scroll-behavior:smooth} body{padding-top:1300px}</style><input id="x"><button id="add">Add</button><p id="total"></p><script src="a.js"></script>',
      'work/a.js':'add.onclick=()=>{'+(broken?'console.error("bad state");throw Error("missing price")':'total.textContent=Number(x.value)+2')+'}'};

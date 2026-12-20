@@ -20,6 +20,22 @@ const progressIndex = process.argv.indexOf('--progress-dir');
 const helpers = createSource && datasetProfile && progressIndex>0 ? await import('./analysis-progress.mjs') : null;
 const progress = helpers ? await helpers.progressStore(process.argv[progressIndex+1]) : null;
 const dashboard = progress && process.argv.includes('--dashboard');
+// Only the signed HTML analysis profile uses this result directory.
+// Pin its parent under the runner UID; never follow a redirected output path.
+if (dashboard) {
+  const output = workspace+'/output';
+  await mkdir(output,{recursive:true,mode:0o700});
+  const parent = await open(output,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+  try {
+    const fd = '/proc/self/fd/'+parent.fd;
+    if (await realpath(fd)!==output) throw Error('Invalid result parent');
+    try { await mkdir(fd+'/result',{mode:0o700}); }
+    catch (error) {
+      if (error.code!=='EEXIST' || !(await lstat(fd+'/result')).isDirectory())
+        throw Error('Invalid result directory');
+    }
+  } finally { await parent.close(); }
+}
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
@@ -206,7 +222,8 @@ async function execute(input, render=false) {
       } catch {}
     }
     const resume = progress && args[2]==='--report-help' ? await progress.status().catch(()=>null) : null;
-    return resultContent({exitCode, ...(resume?.files.length ? {progress:resume} : {}), stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
+    const datasets = dashboard && relative && !failure ? await progress.datasets().catch(()=>[]) : [];
+    return resultContent({exitCode, ...(datasets.length ? {dashboardInputs:datasets} : {}), ...(resume?.files.length ? {progress:resume} : {}), stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
       ...(args[2]==='--dataset-path'?{operation:'dataset.profile'}:{}),
       ...(!failure && stdout.saved ? {stdoutFile:stdout.saved} : {}), ...(signal ? {signal} : {}),
       ...(failure ? {status:'FAILED',error:sdkCode ? failure+' ('+sdkCode+')' : failure} : {})});

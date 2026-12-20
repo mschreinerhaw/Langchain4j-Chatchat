@@ -201,8 +201,20 @@ async function chunk({path,content,sha256,part,final}){
 
 const progressIndex = process.argv.indexOf('--progress-dir');
 let progress;
+if(progressIndex>0) {
+ tool.inputSchema.properties.dashboardChecks={type:'boolean',
+  description:'Run the matching SDK dashboard filter, tab, range and reset checks together. Alternative to steps.'};
+}
 async function run(args){
  const project=await bundle(args);
+ if(args.dashboardChecks===true){
+  if(progressIndex<1 || args.steps?.length)throw Error('Use dashboardChecks alone on an authorized dashboard');
+  progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
+  // Check the exact immutable bytes sent to the browser, without a second file read.
+  project.steps=progress.checks(project.entrySha256);
+  project.input=JSON.stringify({...JSON.parse(project.input),steps:project.steps});
+  if(project.input.length>3000000)throw Error('Encoded preview too large');
+ }
  const receipt=await execute(project);
  if(progressIndex>0){
   try{

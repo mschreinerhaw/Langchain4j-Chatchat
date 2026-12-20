@@ -118,16 +118,41 @@ def render(spec):
     if not isinstance(spec, dict):
         raise ValueError("Expected a dashboard object")
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
+    source = {"mode": "inline"}
     if "rowsFile" in spec:
         path = spec["rowsFile"]
-        if "rows" in spec or not isinstance(path, str) or not re.fullmatch(r"work/[\w-][\w.-]*\.json", path):
-            raise ValueError("Choose inline rows or a work/name.json array")
-        work = os.open("work", flags)
+        if "rows" in spec or not isinstance(path, str) or not re.fullmatch(
+                r"(?:work|output/result)/[\w-][\w. -]{0,126}\.json", path):
+            raise ValueError("Choose inline rows or one JSON file in work/ or output/result/")
+        # Open each directory separately. O_NOFOLLOW on the final file alone
+        # would still allow symlinks in the intermediate path.
+        parts = path.split("/")
+        folder = os.open(parts[0], flags)
         try:
-            spec = dict(spec)
-            spec["rows"] = json.loads(read_regular(work, spec.pop("rowsFile")[5:], 1048576))
+            for part in parts[1:-1]:
+                parent = folder
+                folder = os.open(part, flags, dir_fd=parent)
+                os.close(parent)
+            data = read_regular(folder, parts[-1], 1048576)
         finally:
-            os.close(work)
+            os.close(folder)
+        spec = dict(spec)
+        spec.pop("rowsFile")
+        digest = hashlib.sha256(data).hexdigest()
+        if spec.pop("rowsSha256", digest) != digest:
+            raise ValueError("Dataset revision changed; check runtime_python_status")
+        source = dict(mode="file", rowsFile=path, rowsSha256=digest)
+        records = json.loads(data)
+        if "rowsKey" in spec:
+            key = spec.pop("rowsKey")
+            if not isinstance(records, dict) or not isinstance(key, str) or key not in records:
+                raise ValueError("rowsKey must be a top-level array field")
+            source["rowsKey"] = key
+            records = records[key]
+        if not isinstance(records, list):
+            keys = [k[:64] for k, v in records.items() if isinstance(v, list)][:4] if isinstance(records, dict) else []
+            raise ValueError(f"Expected a JSON array. Available rowsKey fields: {keys}")
+        spec["rows"] = records
     config = Dashboard.model_validate(spec)
     page = config.report()
     Path("output").mkdir(exist_ok=True)
@@ -173,8 +198,15 @@ def render(spec):
                     checks.append(dict(action="text", selector=".board output", value=f"{count} / {len(config.rows)}"))
         if config.tabs:
             checks.append(dict(action="click", selector=selectors["detailsTab"]))
+            checks.append(dict(action="text", selector=".board table", value=config.x[:64]))
+            checks.append(dict(action="click", selector=selectors["chartsTab"]))
+        if len(config.rows) > 1:
+            checks.append(dict(action="click", selector=selectors["reset"]))
+            checks.append(dict(action="fill", selector=selectors["start"], value=str(len(config.rows)-1)))
+            checks.append(dict(action="text", selector=".board output", value=f"1 / {len(config.rows)}"))
         checks.append(dict(action="click", selector=selectors["reset"]))
-        return dict(path="output/" + name, sha256=sha, bytes=len(data), rows=len(config.rows),
+        checks.append(dict(action="text", selector=".board output", value=f"{len(config.rows)} / {len(config.rows)}"))
+        return dict(path="output/" + name, source=source, sha256=sha, bytes=len(data), rows=len(config.rows),
                     charts=len(config.charts), filters=len(config.filters), tabs=config.tabs,
                     chartTypes=[item.type for item in config.charts],
                     liveMetrics=sum(getattr(m, "scope", "visible") == "visible" for m in cards),

@@ -40,7 +40,7 @@ assert.deepEqual(report.selectors.filters,["[data-column='1']"]);
 assert.deepEqual(report.bindings,{axis:'period',dropdowns:['group'],fixed:[],aggregates:[]});
 assert.equal(createHash('sha256').update(readFileSync(report.path)).digest('hex'),report.sha256);
 writeFileSync('work/table.json',JSON.stringify(rows));
-assert.deepEqual(call('dashboard',{...spec,rowsFile:'work/table.json'}).report,report);
+assert.equal(call('dashboard',{...spec,rowsFile:'work/table.json'}).report.sha256,report.sha256);
 assert.equal(call('status').files.find(f=>f.path===report.path).sdkMarkup,'dashboard');
 symlinkSync('table.json','work/link.json');
 for(const bad of [{rowsFile:'work/link.json'},{rowsFile:'../a.json'},{rows,script:'alert()'},{rows,x:'missing'}])
@@ -68,4 +68,35 @@ const controls=store.browser(report.sha256,{status:'FAILED',viewport:'desktop'})
 assert.deepEqual(controls.steps,report.browserSteps);
 assert.equal(controls.previousPass.viewport,'phone');
 assert.deepEqual(controls.options,[['A','B']]);
+assert.deepEqual(store.checks(report.sha256),report.browserSteps);
+assert.throws(()=>store.checks('0'.repeat(64)),/No matching/);
+writeFileSync(path,'import json\nwith open("output/result/computed.json","w") as f: json.dump({"series":'+JSON.stringify(rows).replace('null','None')+'}, f)');
+const execution=call('execute',{path});
+assert.equal(execution.exitCode,0);
+const dataset=execution.dashboardInputs[0];
+assert.equal(dataset.arguments.rowsFile,'output/result/computed.json');
+assert.equal(dataset.arguments.rowsKey,'series');
+assert.equal(dataset.count,2);
+assert.deepEqual(dataset.columns,['period','group','value','change']);
+assert.ok(!JSON.stringify(execution.dashboardInputs).includes('P1'));
+const reuse={...spec,...dataset.arguments};
+assert.equal(call('dashboard',reuse).report.sha256,report.sha256);
+const result=call('status').dashboards[0];
+assert.equal(result.sourceState,'matched');
+assert.deepEqual(result.source,{mode:'file',...dataset.arguments});
+writeFileSync(dataset.arguments.rowsFile,'[]');
+assert.equal(call('status').dashboards[0].sourceState,'changed');
+assert.ok(rpc('dashboard',reuse).result.isError);
+const {bundle}=await import('../src/browser-bundle.mjs');
+for(const viewport of ['desktop','phone']){
+  const project=await bundle({path:report.path,viewport});
+  const input={...JSON.parse(project.input),steps:store.checks(project.entrySha256)};
+  const rendered=spawnSync(process.execPath,[fileURLToPath(new URL('../src/browser-preview.mjs',import.meta.url))],
+    {input:JSON.stringify(input),encoding:'utf8',maxBuffer:6*1024*1024,timeout:35000});
+  assert.equal(rendered.status,0,rendered.stderr);
+  const preview=JSON.parse(rendered.stdout);
+  assert.equal(preview.status,'PASSED',JSON.stringify(preview.errors));
+  assert.equal(preview.results.length,report.browserSteps.length);
+  console.log(viewport,preview.status,preview.results.length);
+}
 console.log('PASS',report);

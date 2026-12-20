@@ -112,3 +112,22 @@ python tests/verify_offline_browser.py output/dashboard.html output/multiple.htm
 - `runtime_python_status.dashboards` 在最近 32 条回执中按摘要查找仍在扫描范围内的成品，最多返回 3 种不同内容和对应路径。同一文件改名后仍可复用，内容修改后旧选择器不再视为当前状态。历史 receipts 仍保留原始记录。
 - 运行 `python examples/linked_metrics.py` 可生成 `output/linked-metrics.html`，其中展示了固定总量、按筛选范围计算的合计与均值、组合图和明细。
 - `runtime_python_status` 可在压缩后按需查询脚本、产物和回执。`runtime_python_execute` 调用 analysis_sdk 的 --report-help 时如发现文件也会返回进度。
+
+### 第四阶段 · 计算结果复用与交互检查
+
+具备看板权限的任务成功执行 Python 脚本后，回执可包含 dashboardInputs。该字段是工作区中可复用的候选文件，可能包含此前脚本的输出。仅返回路径、摘要、数组字段、数量和列名。最多列出两个文件，每文件两个数组，每数组至多 12 个列名。status 可重新检查当前文件。工具不推断行的业务含义。
+
+例如已生成 output/result/series.json，内容为 {"points":[{"period":"P1","amount":12},{"period":"P2","amount":18}]}，可调用 runtime_python_dashboard。
+
+```json
+{
+  "title": "趋势", "rowsFile": "output/result/series.json", "rowsKey": "points",
+  "fileName": "trend.html", "x": "period", "charts": [{"type":"line","y":"amount"}]
+}
+```
+
+- 根数组省略 rowsKey。rowsKey 只选择一个顶层字段，不执行表达式。可传入回执的 rowsSha256 绑定内容版本。文件限 work 或 output/result 目录下的单链接普通 JSON，最大 1 MiB。目录与文件均禁止符号链接。
+- 已获浏览器授权的任务可调用 runtime_browser_test，传入 {"path":"output/trend.html","dashboardChecks":true}。这会在一次真实浏览器会话里执行对应版本的交互步骤。摘要不匹配或回执已过期时拒绝快捷检查。自定义步骤仍可单独使用。
+- 交互检查依据配置覆盖分类选项、明细切换、区间和重置。它验证界面状态，不评判用户的业务结论。
+
+dashboardInputs 的每项提供可直接合入看板请求的 arguments 对象，内含 rowsFile、可选 rowsKey 和 rowsSha256。候选最多两项。生成回执的 source.mode 表示 inline 或 file。file 模式记录实际读取字节的摘要。进度查询按文件摘要重新核对来源，matched 表示来源仍匹配，changed 表示来源已变，unknown 表示当前扫描无法确认。该核对不涉及业务数据正确性。

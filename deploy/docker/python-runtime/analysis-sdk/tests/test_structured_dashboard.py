@@ -75,6 +75,35 @@ def test_scopes(tmp_path, monkeypatch):
     assert [m["scope"] for m in receipt["bindings"]["aggregates"]] == ["all", "visible"]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="worker uses Linux directory descriptors")
+def test_result_file(tmp_path, monkeypatch):
+    import json
+    import hashlib
+    monkeypatch.chdir(tmp_path)
+    spec = fixture()
+    rows = spec.pop("rows")
+    folder = Path("output/result")
+    folder.mkdir(parents=True)
+    source = folder / "series data.json"
+    source.write_text(json.dumps({"items": rows}))
+    sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    config = dict(spec, rowsKey="items", rowsFile=str(source), rowsSha256=sha)
+    receipt = render(config)
+    assert receipt["sha256"] == render(fixture())["sha256"]
+    assert receipt["source"] == dict(mode="file", rowsKey="items", rowsFile=str(source), rowsSha256=sha)
+    for patch in [dict(rowsKey="other"), dict(rowsFile="input/data.json"), dict(rows=rows),
+                  dict(rowsFile="output/result/../data.json"), dict(rowsSha256="0"*64)]:
+        with pytest.raises(ValueError):
+            render({**config, **patch})
+    source.write_text("[]")
+    with pytest.raises(ValueError, match="revision changed"):
+        render(config)
+    folder.rename("outside")
+    folder.symlink_to("../outside")
+    with pytest.raises(OSError):
+        render(config)
+
+
 if __name__ == "__main__":
     render(scoped())
     shutil.copyfile(render(linked())["path"], "output/linked.html")

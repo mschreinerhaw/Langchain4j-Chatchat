@@ -538,7 +538,7 @@
     "id": "builtin:report-generation",
     "name": "report-generation",
     "description": "Compose Markdown and PNG deliverables or standalone offline HTML with Python analysis_sdk.Report, linked ECharts dashboards, filters, tabs, themes, metric cards and tables.",
-    "version": "1.9.1",
+    "version": "1.10.0",
     "origin": "SYSTEM_BUILTIN",
     "category": "Report",
     "displayName": "确定性报告生成",

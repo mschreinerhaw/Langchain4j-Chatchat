@@ -286,10 +286,13 @@ async function startWorker(s){
 async function checkDeliveredPage(s){
  if(!config.openCodeOciShell||config.openCodeStudio||!['runtime-analysis','runtime-coding'].includes(config.openCodeAgent)
     ||config.coreUid!==10001||!['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p)))return;
+ const rule=deliveryRulesFor(config)?.find(r=>r.directory==='output'&&r.type==='REPORT');
+ const companion=config.openCodeAgent==='runtime-analysis'&&rule?.formats.includes('html')&&rule.formats.includes('md')
+   &&rule.maxCount>1&&rule.htmlCompanions?.CHART?.includes('png');
  const id='delivery-browser-'+randomUUID();
  let receipt;
  try{
-  const {stdout}=await promisify(execFile)(process.execPath,[fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),'--delivery-check'],
+  const {stdout}=await promisify(execFile)(process.execPath,[fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),'--delivery-check',...(companion?['--allow-html-companion']:[])],
    {cwd:s.workspace,uid:config.coreUid,gid:config.coreGid,env:{PATH:'/usr/local/bin:/usr/bin:/bin',HOME:'/tmp'},
     timeout:40000,killSignal:'SIGKILL',maxBuffer:16384});
   receipt=JSON.parse(stdout);

@@ -238,7 +238,7 @@ const availableTools=process.argv.includes('--sections-only')?[chunkTool]:proces
 if(process.getuid()!==10001)throw Error('Restricted Worker required');
 if(process.argv[2]==='--delivery-check'){
  const {deliveryCheck}=await import('./delivery-browser.mjs');
- console.log(JSON.stringify(await deliveryCheck(project=>execute(project,false))));
+ console.log(JSON.stringify(await deliveryCheck(project=>execute(project,false),process.argv.includes('--allow-html-companion'))));
 }else for await(const line of createInterface({input:process.stdin})){
  let request;
  try{

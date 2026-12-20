@@ -8,7 +8,7 @@ COPY cline-agent-server/src/task-contract.mjs cline-agent-server/src/governance-
 COPY coding-agent-node/src/skill-distribution.js /opt/runtime-os/coding-node/coding-agent-node/src/
 COPY coding-agent-node/skills/ /opt/runtime-os/coding-node/coding-agent-node/skills/
 COPY cline-agent-server/scripts/verify-bundled-skills.mjs /opt/runtime-os/coding-node/service/scripts/
-COPY cline-agent-server/src/delivery-manifest.mjs cline-agent-server/src/workflow-approval.mjs cline-agent-server/src/opencode-worker.mjs cline-agent-server/src/opencode-discovery.mjs cline-agent-server/src/opencode-report.py cline-agent-server/src/server.mjs /opt/runtime-os/coding-node/service/src/
+COPY cline-agent-server/src/markdown-companion.py cline-agent-server/src/delivery-browser.mjs cline-agent-server/src/opencode-browser.mjs cline-agent-server/src/opencode-python-entry.py cline-agent-server/src/delivery-manifest.mjs cline-agent-server/src/workflow-approval.mjs cline-agent-server/src/opencode-worker.mjs cline-agent-server/src/opencode-discovery.mjs cline-agent-server/src/opencode-report.py cline-agent-server/src/server.mjs /opt/runtime-os/coding-node/service/src/
 COPY cline-agent-server/src/opencode-collaboration/ /opt/runtime-os/coding-node/service/src/opencode-collaboration/
 COPY cline-agent-server/src/opencode-analysis/ /opt/runtime-os/coding-node/service/src/opencode-analysis/
 COPY cline-agent-server/src/frontend-proxy.mjs /opt/runtime-os/coding-node/service/src/

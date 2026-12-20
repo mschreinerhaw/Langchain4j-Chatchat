@@ -98,16 +98,18 @@ it('matches the archived entry digest without presenting a business verdict', as
   try {
     dom.window.eval(resource('workbench.js'));
     const shell=dom.window.createAgentWorkbench({});
-    shell.detail({engineType:'OPENCODE',outcome:{validationStatus:'INCONCLUSIVE'}});
+    shell.detail({engineType:'OPENCODE',chartOutputMode:'MARKDOWN_PNG',outcome:{validationStatus:'INCONCLUSIVE'}});
     const sha256='a'.repeat(64);
     shell.events(new Map([[1,{sequence:1,nativeEventType:'tool.completed',tool:'runtime_browser_test',
       toolCallId:'delivery-browser-probe',workbench:{result:JSON.stringify({entrySha256:sha256,status:'PASSED',results:[],errors:[]})}}]]));
     shell.visible(true);
     const metrics=dom.window.document.querySelector('#wb-metrics');
     for (const [digest,label,kind] of [['b'.repeat(64),'未匹配归档版本','ARTIFACT'],[sha256,'通过','ARTIFACT'],[sha256,'通过','CODE'],[sha256,'等待归档核对','INPUT']]) {
-      shell.files([{kind,fileName:'page.html',sha256:digest,id:'f'}]);
+      shell.files([{kind,fileName:'page.html',size:140,sha256:digest,id:'f'}]);
       await new Promise(resolve=>dom.window.setTimeout(resolve,160));
       expect(metrics.textContent).toContain('离线渲染'+label);
+      expect(metrics.textContent).toContain('配置偏好Markdown + PNG');
+      expect(metrics.textContent).toContain('归档格式'+(kind==='ARTIFACT'?'HTML':'暂无归档文件'));
       expect(metrics.textContent).not.toMatch(/业务校验|INCONCLUSIVE|未判定/);
     }
   } finally { dom.window.close(); }

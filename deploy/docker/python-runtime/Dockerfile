@@ -20,7 +20,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         fontconfig \
-        fonts-noto-cjk \
+        fonts-noto-cjk fonts-wqy-microhei \
         curl \
         wget \
         git \

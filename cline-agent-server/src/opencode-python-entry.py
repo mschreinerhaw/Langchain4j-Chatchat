@@ -60,8 +60,39 @@ def local_open(original):
     return open_file
 
 
+def workbook_styles():
+    # CSS hex literals are unambiguous for opaque RGB. Preserve all native
+    # ARGB values, theme indexes and rejection of malformed/ambiguous colors.
+    import re
+    from copy import copy
+    from openpyxl.styles.colors import RGB
+    from openpyxl.styles.proxy import StyleProxy
+    from openpyxl.styles.styleable import StyleDescriptor
+    original = RGB.__set__
+
+    def assign(self, instance, value):
+        if isinstance(value, str) and re.fullmatch(r"#[a-fA-F0-9]{6}", value):
+            value = value[1:]
+        return original(self, instance, value)
+
+    # A cell exposes a read-only proxy. Only detach it at the point of
+    # assignment to another cell, never change the source style in place.
+    set_style = StyleDescriptor.__set__
+
+    def assign_style(self, instance, value):
+        if isinstance(value, StyleProxy):
+            value = copy(value)
+        return set_style(self, instance, value)
+
+    RGB.__set__ = assign
+    StyleDescriptor.__set__ = assign_style
+
+
 if __name__ == "__main__":
     sys.argv.pop(0)
     builtins.open = local_open(builtins.open)
     io.open = local_open(io.open)
+    with open(sys.argv[0], "rb") as source:
+        if b"openpyxl" in source.read(2 * 1024 * 1024):
+            workbook_styles()
     runpy.run_path(sys.argv[0], run_name="__main__")

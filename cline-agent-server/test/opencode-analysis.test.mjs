@@ -53,6 +53,12 @@ test('index keeps delivery constraints, coverage and citations, leaving explicit
     resultSchema:{required:['reportMarkdown']},datasets:[entry]};
   await writeFile(file,JSON.stringify(manifest));
   assert.equal(inventoryPreview(root,{path}),undefined);
+  const medium={...entry,datasetReference:'d1',sha256:'abc',semantics:{fields:'z'.repeat(3500)}};
+  await writeFile(file,JSON.stringify({...manifest,datasets:[medium],analysisCatalog:{dataset_refs:[{...medium,inputStatus:'FAILED'}]}}));
+  const view=JSON.parse(inventoryPreview(root,{path}).split('\n')[1]);
+  assert.equal(view.analysisCatalog.dataset_refs[0].inputStatus,'FAILED');
+  assert.equal(view.analysisCatalog.dataset_refs[0].semantics,undefined);
+  assert.equal(view.datasets[0].sha256,'abc');
   const original = JSON.stringify({...manifest,datasets:[{...entry,semantics:{fields:'a'.repeat(40000)},verifiedSnapshotFacts:['example']}]});
   await writeFile(file,original);
   const index = inventoryPreview(root,{path});

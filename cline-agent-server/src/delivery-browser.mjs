@@ -1,4 +1,6 @@
 import {lstat,opendir,realpath} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {posix} from 'node:path';
 import {bundle} from './browser-bundle.mjs';
 
@@ -23,15 +25,22 @@ async function findEntry(root){
  return entries.sort((a,b)=>a.split('/').length-b.split('/').length||a.localeCompare(b));
 }
 
-export async function deliveryCheck(execute){
+export async function deliveryCheck(execute,allowCompanion=false){
  let path,entrySha256;
  try{
   let entries=await findEntry('output');
   if(!entries.length)entries=await findEntry('work');
+  let derived;
+  if(!entries.length&&allowCompanion){
+   const script=fileURLToPath(new URL('./markdown-companion.py',import.meta.url));
+   derived=JSON.parse(execFileSync('/usr/local/bin/python3',['-I','-B',script],{cwd:'/workspace',timeout:6000,maxBuffer:4096,encoding:'utf8'}));
+   if(derived)entries=await findEntry('output');
+  }
   path=entries[0];
   if(!path)return null;
   let project=await bundle({path});
   entrySha256=project.entrySha256;
+  if(derived&&derived.sha256!==entrySha256)throw Error('Companion changed');
   const html=JSON.parse(project.input).files[path];
   const assets=new Set();
   for(const match of html.matchAll(/<(?:script|link|img|source)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"']+)["']/ig)){
@@ -51,7 +60,7 @@ export async function deliveryCheck(execute){
   if(assets.size)project=await bundle({path,assets:[...assets]});
   if(project.entrySha256!==entrySha256)throw Error('Entry changed during preview');
   const result=await execute(project);
-  return {entry:path,entrySha256,projectSha256:project.projectSha256,viewport:'desktop',
+  return {entry:path,entrySha256,...(derived?{markdownSha256:derived.source}:{}),projectSha256:project.projectSha256,viewport:'desktop',
    status:result.status,width:result.width,height:result.height,overflow:result.overflow,
    results:[],errors:(result.errors??[]).slice(0,3).map(message=>String(message).slice(0,160))};
  }catch{

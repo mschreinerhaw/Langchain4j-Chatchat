@@ -232,6 +232,17 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    return last.nativeEventType==='tool.completed'&&proof.status==='PASSED'&&proof.errors?.length===0?'通过':'未通过';
   }catch{return '无法确认';}
  }
+ function archivedFormats() {
+  const formats=new Set();
+  for(const file of artifacts){
+   if(file.kind!=='ARTIFACT'||!file.size||!file.sha256)continue;
+   const ext=/\.([a-z0-9]{1,12})$/i.exec(file.fileName)?.[1]?.toLowerCase();
+   if(ext)formats.add(ext);
+  }
+  const priority=['html','md','json'];
+  return [...priority.filter(ext=>formats.has(ext)),...[...formats].filter(ext=>!priority.includes(ext)).sort()]
+    .map(ext=>ext==='md'?'Markdown':ext.toUpperCase()).join(' · ') || '暂无归档文件';
+ }
  function metrics(events) {
   const receipts = orderedReceipts(detail?.modelReceipts), last = receipts.at(-1);
   const configured = events.findLast(row => row.nativeEventType === 'context.configured')?.workbench;
@@ -240,7 +251,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   const end = detail?.outcome?.endedAt && Date.parse(detail.outcome.endedAt);
   const items = [
    ['Agent', detail?.engineType], ['模型', last?.providerModel || last?.model || configured?.model],
-   ['报告输出', ({MARKDOWN_PNG:'Markdown + PNG',HTML_PNG:'HTML + PNG',HTML_JS:'HTML + JS'})[detail?.chartOutputMode]],
+   ['归档格式', archivedFormats()], ['配置偏好', ({MARKDOWN_PNG:'Markdown + PNG',HTML_PNG:'HTML + PNG',HTML_JS:'HTML + JS'})[detail?.chartOutputMode]],
    ['报告归档', detail?.formalArtifactDeliveryStatus], ['离线渲染',renderCheck(events)],
    ['已校验 PNG', count(detail?.reportValidation?.pngCount)], ['数据分析耗时', null], ['绘图耗时', null], ['报告编写耗时', null],
    ['Task ID', detail?.taskId], ['Session ID', detail?.coreSessionId || detail?.sessionId],

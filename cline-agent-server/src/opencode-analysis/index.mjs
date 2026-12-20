@@ -13,7 +13,7 @@ export function inventoryPreview(root, input) {
   const path = join(root, relative);
   try {
     const stat = lstatSync(path);
-    if (!stat.isFile() || stat.size < 32768 || stat.size > 16777216 || realpathSync(path) !== path) return;
+    if (!stat.isFile() || stat.size < 4096 || stat.size > 16777216 || realpathSync(path) !== path) return;
     const manifest = JSON.parse(readFileSync(path, 'utf8'));
     if (manifest.schemaVersion !== 'native-data-supply-inventory.v1' || !Array.isArray(manifest.datasets)) return;
     const datasets = [];
@@ -21,7 +21,21 @@ export function inventoryPreview(root, input) {
       if (!entry.path || !entry.contextPath) return;
       datasets.push(entry);
     }
-    const index = JSON.stringify({...manifest, datasets});
+    const view={...manifest,datasets};
+    const catalog=manifest.analysisCatalog;
+    // The direct-analysis catalog repeats the same immutable dataset inventory.
+    // Keep statuses, paths and all non-duplicate fields visible.
+    if(Array.isArray(catalog?.dataset_refs)){
+      const refs=new Map(datasets.map(d=>[d.datasetReference,d]));
+      view.analysisCatalog={...catalog,dataset_refs:catalog.dataset_refs.map(ref=>{
+        const original=ref.datasetReference&&refs.get(ref.datasetReference);
+        if(!original||ref.path!==original.path||ref.sha256!==original.sha256)return ref;
+        return Object.fromEntries(Object.entries(ref).filter(([k,v])=>
+          ['datasetReference','path','contextPath','inputStatus'].includes(k)||
+          (!['semantics','verifiedSnapshotFacts'].includes(k)&&JSON.stringify(v)!==JSON.stringify(original[k]))));
+      })};
+    }
+    const index = JSON.stringify(view);
     if (Buffer.byteLength(index) > Math.min(stat.size * 0.75, 48000)) return;
     return 'Runtime inventory index for ' + relative + ' (not the raw file). ' +
       'Dataset semantics are in each contextPath. Full semantics and verifiedSnapshotFacts ' +

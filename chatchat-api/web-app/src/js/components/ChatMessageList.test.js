@@ -468,11 +468,17 @@ it('displays stdout before report files, updates the same file, and removes prev
     await nextTick();
     expect([...host.querySelectorAll('.chat-live-results h1')].map(el=>el.textContent)).toEqual(['Updated']);
     result={...result,files:[{path:'output/report/report.html',kind:'html',
-      content:'<h1>HTML ready</h1><script>fetch("https://outside.invalid")</script><img src="https://outside.invalid/chart.png">'}]};
+      content:'<h1>HTML ready</h1><script>fetch("https://outside.invalid")</script><img src="https://outside.invalid/chart.png"><img src="../chart/local.png">'},
+      {path:'output/chart/local.png',kind:'png',content:'AA=='},
+      {path:'output/chart/copy.png',kind:'png',content:'AA=='},
+      {path:'output/chart/other.png',kind:'png',content:'AQ=='}
+    ]};
     await component.refreshLiveResults();
     await nextTick();
     const preview=host.querySelector('.chat-live-results iframe');
     expect(preview.getAttribute('sandbox')).toBe('');
+    expect(preview.getAttribute('srcdoc')).toContain('data:image/png;base64,AA==');
+    expect([...host.querySelectorAll('.chat-live-results img')].map(img=>img.alt)).toEqual(['other.png']);
     expect(preview.getAttribute('srcdoc')).toContain('<h1>HTML ready</h1>');
     expect(preview.getAttribute('srcdoc')).not.toMatch(/<script|outside\.invalid/);
     message.content='Final answer';

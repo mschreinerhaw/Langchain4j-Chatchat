@@ -65,3 +65,20 @@ it('assembles responsive and lazy images from delivered files',async()=>{
  expect(document.querySelector('picture img').getAttribute('src')).toMatch(/^data:image\/png;base64,/);
  expect(document.querySelector('body > img').getAttribute('src')).toMatch(/^data:image\/gif;base64,/);
 });
+
+it('only folds marked adjacent snapshots while a single chart is rendered',async()=>{
+ const html=await assembleHtmlReport(await bundle('<div><div _echarts_instance_="one"><canvas></canvas></div></div><img alt="图（静态版）" src="a.png"><img alt="other" src="a.png">',{'output/site/a.png':'abc'}));
+ const doc=new DOMParser().parseFromString(html,'text/html');
+ const init=[...doc.scripts].find(s=>s.textContent.includes('data-chart-fallback'));
+ const img=doc.querySelector('img');
+ const canvas=doc.querySelector('canvas');
+ img.getBoundingClientRect=canvas.getBoundingClientRect=()=>({width:120,height:80});
+ new Function('document',init.textContent)(doc);
+ doc.dispatchEvent(new Event('DOMContentLoaded'));
+ expect(doc.querySelectorAll('details img')).toHaveLength(1);
+ expect(doc.querySelector('details img')).toBe(img);
+ canvas.remove();
+ await Promise.resolve();
+ expect(doc.querySelector('details')).toBeNull();
+ expect(doc.images).toHaveLength(2);
+});

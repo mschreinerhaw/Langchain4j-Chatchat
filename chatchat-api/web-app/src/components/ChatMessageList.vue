@@ -280,7 +280,7 @@
             <div v-else-if="file.kind === 'md'" v-native-report-images="reportImageScope(message, file.path)"
               class="message-markdown" v-html="renderLiveReport(file.content)"></div>
             <template v-else-if="file.kind === 'html'">
-              <iframe sandbox="" :title="file.path.split('/').at(-1)" :srcdoc="renderLiveHtml(file, liveResultItems(message).files)"></iframe>
+              <iframe sandbox="" :title="file.path.split('/').at(-1)" :srcdoc="file.preview"></iframe>
               <button type="button" :disabled="!pdfExportAllowed" @click="downloadLiveReport(file)">下载 {{ file.path.split('/').at(-1) }}</button>
             </template>
           </article>

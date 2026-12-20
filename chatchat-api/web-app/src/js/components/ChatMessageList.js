@@ -688,7 +688,12 @@ export default {
       const scope = this.reportImageScope(message);
       if (!scope) return files;
       const inlineImages = new Set();
+      const previews = new Map();
       for (const file of files) {
+        if (file.kind === 'html') {
+          previews.set(file, this.renderLiveHtml(file, files, inlineImages));
+          continue;
+        }
         if (file.kind !== 'md') continue;
         for (const token of liveReportMarkdown.parse(file.content, {})) {
           for (const child of token.children || []) {
@@ -696,9 +701,16 @@ export default {
           }
         }
       }
-      return files.filter(file => file.kind !== 'png' || !inlineImages.has(file.path));
+      const shown = new Set(files.filter(file => file.kind === 'png' && inlineImages.has(file.path))
+        .map(file => file.content));
+      return files.filter(file => {
+        if (file.kind !== 'png') return true;
+        if (shown.has(file.content)) return false;
+        shown.add(file.content);
+        return true;
+      }).map(file => previews.has(file) ? {...file, preview: previews.get(file)} : file);
     },
-    renderLiveHtml(file, files) {
+    renderLiveHtml(file, files, inlineImages) {
       const template = document.createElement('template');
       template.innerHTML = file.content;
       const images = new Map(files.filter(item => item.kind === 'png').map(item => [item.path, item.content]));
@@ -716,7 +728,10 @@ export default {
           const resolved = new URL(source, `https://report.invalid/${file.path}`);
           const image = resolved.origin === 'https://report.invalid'
             && images.get(decodeURIComponent(resolved.pathname.slice(1)));
-          if (image) element.src = 'data:image/png;base64,' + image;
+          if (image) {
+            element.src = 'data:image/png;base64,' + image;
+            inlineImages.add(decodeURIComponent(resolved.pathname.slice(1)));
+          }
         } catch { /* Unresolved images can still appear in the formal report. */ }
       }
       return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"

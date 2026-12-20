@@ -1,13 +1,15 @@
 ---
 name: python-data-analysis
-description: Analyze authorized datasets, compute and save results per dataset, and produce independent static charts and evidence-based reports.
+description: Analyze authorized datasets, compute results and produce static charts or offline HTML_JS with analysis_sdk.Report and charts.
 metadata:
-  version: 1.5.4
+  version: 1.5.5
 ---
 
 # Python data analysis in Runtime OS
 
 Use this capability when the objective requires dataset exploration, calculations or charts. Choose the methods warranted by the question and evidence. For reusable program design and tests, also consider `python-code-development`.
+
+For authorized interactive HTML reports, the optional offline ECharts components in `analysis_sdk` provide `Report` and `charts`. See [the SDK reference](references/analysis-sdk.md) or run module `analysis_sdk` with `--report-help` for signatures. Static report modes keep their existing format.
 
 ## Input and evidence
 

@@ -168,3 +168,15 @@ Markdown 原文限 256 KiB，最多 16 个 PNG，最终 HTML 不超过 2 MiB。�
 - 221 真实模型首轮 att-1-72c7535d-8c96-4c2f-b860-a45e40aad8b0 使用相同模拟数据。20 次调用、197,093 Token、233 秒。没有 length，但事件 #61 将 source 传给 write，脚本被完整重写。此后加入字段兼容。该轮成本高于前次 173,913 Token，不能单凭截断次数评估成本。
 - 加入字段兼容后的真实任务 att-1-03cd3457-1d6a-42b6-9611-0df71b28db8a 共 15 次调用、129,446 Token、182 秒。首次写入脚本使用 1,589 输出 Token，Python 首次成功，全部阶段未见工具失败或输出截断。归档下载校验通过，包含 Markdown、PNG、Excel 和 JSON。不能从回执确认模型是否使用导出函数，也不能据单次差异推断因果。
 - 该任务报告位于 output/result/，图片引用为 chart/ 下的文件，缺少附加 HTML。离线派生现在优先使用文档相对路径，仅在未命中时接受 output/ 下实际存在的相同 chart/ 相对路径，不按文件名模糊查找。最终 fmt54c 镜像用原件在隔离工作区回放，Chromium 验收通过，溢出为 0，源摘要匹配。未回写历史记录，未在该路径修复后重新发起模型调用。
+
+### 第一阶段离线报告 SDK 验收（2026-12-20）
+
+分析组件和用法见 [Analysis SDK](../../deploy/docker/python-runtime/analysis-sdk/README.md)。Worker 提供 SDK、离线资源和 Python 工具。Broker 通过原有 stageNativeSkills 下发 Skills，两个镜像应同步更新。以任务 skills.discovered 核对实际版本。原生 write 和单次 4,096 Token 限制保持不变。对单文件 ECharts 报告，浏览器可见文字不足以证明离线可用。使用 [离线回归脚本](../../deploy/docker/python-runtime/analysis-sdk/tests/verify_offline_browser.py) 对可信测试文件在断网浏览器检查外部资源、实际图表数量、绘制情况和横向溢出。
+
+221 使用 qwen3.6-plus 和同一组六个月模拟数据验证。用户问题指定离线 ECharts HTML、指标卡和明细表，未要求使用 SDK。
+
+- att-1-c91db210-6a75-4e0e-912d-69108709ea64 未发现本地库，尝试联网失败，发生截断后停止实验。
+- att-1-0a3d223c-0dcb-4688-9c75-3c18d0bfd3f9 仅更新 Worker。模型自行生成的页面引用外部 CDN，即使浏览器文本断言通过，仍不满足离线要求。
+- att-1-35396aef-c189-4923-bf45-c3a1dc39bed9 同步 Broker 后，确认 python-data-analysis 1.5.5 和 report-generation 1.6.3。模型自主调用 --report-help 和 Python，19 次请求、191,013 Token、196 秒，未观察到截断或工具失败。归档中两份同内容 HTML 的 SHA-256 均为 9bfc8d7dde0778118bd4adf32b774cd249bbb0f5fac1f401be9421a2acff9fe7。下载回读核对内嵌脚本与本地 ECharts 版本一致。1280 和 390 像素宽度下均绘制两张图，无外部依赖或横向溢出。另有 JSON。未强制合并模型自行命名的文件。
+
+以上是单轮观察，不能推断所有模型的采用率或稳定成本收益。技术验收不判断业务结论。

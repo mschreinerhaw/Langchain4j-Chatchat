@@ -18,7 +18,8 @@ const tokens = sectionArg >= 0 ? Number(process.argv[sectionArg + 1]) : 0;
 const sourceLimit = Number.isSafeInteger(tokens) && tokens > 0 ? Math.min(16384,Math.max(1,Math.floor(tokens/2))) : 16384;
 const tool = {
   name: 'execute',
-  description: 'Run a workspace Python file or the bundled analysis_sdk CLI using the preinstalled analysis Python runtime. '
+  description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
+    + (createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. Report(title).add(charts.line(df,x,y)).save("output/report.html") embeds JS, CSS and data. Report.metrics, table and themes: module analysis_sdk args ["--report-help"]. charts.echarts_js() provides local JS for custom HTML. ' : '')
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
       : 'Pass a .py path, never a dataset. ') + (createSource
@@ -34,7 +35,7 @@ const tool = {
         description:'Python source for a NEW work/<name>.py (bare filenames resolve under work/), created exclusively before execution. Omit for existing files.'}} : {}),
       module: { type: 'string', enum: ['analysis_sdk'] },
       args: { type: 'array', items: { type: 'string' }, maxItems: 2,
-        description: 'Optional SDK arguments: --help, --discover, --profile-all, --explore, --dataset <reference>, or --query-request work/<file>.json' },
+        description: 'Optional SDK arguments: --help, --report-help, --discover, --profile-all, --explore, --dataset <reference>, or --query-request work/<file>.json' },
     },
     oneOf: [{ required: ['path'], not: { anyOf: [{ required: ['module'] }, { required: ['args'] }] } },
       { required: ['module'], not: { anyOf: [{ required: ['path'] }, { required: ['source'] }] } }],
@@ -68,7 +69,7 @@ async function pythonArguments(input) {
       throw Error('Invalid analysis_sdk arguments');
     const [option, value] = args;
     if (args.length === 0
-        || args.length === 1 && ['--help', '--discover', '--profile-all', '--explore'].includes(option)
+        || args.length === 1 && ['--help', '--report-help', '--discover', '--profile-all', '--explore'].includes(option)
         || args.length === 2 && option === '--dataset' && value.length > 0 && !value.startsWith('-')
         || args.length === 2 && option === '--query-request' && safePath(value)
           && value.startsWith('work/') && value.endsWith('.json'))

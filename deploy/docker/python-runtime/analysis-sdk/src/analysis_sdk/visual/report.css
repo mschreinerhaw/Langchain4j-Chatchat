@@ -1,0 +1,29 @@
+*{box-sizing:border-box}
+body{--bg:#f2f5fa;--paper:#fff;--ink:#152b46;--dim:#465d74;--edge:#dce4ee;--accent:#1859b7;--second:#087e78;--radius:14px;margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,"Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere}
+.financial{--accent:#065852;--second:#92550e;--radius:4px;--bg:#f3f6f4}
+.dashboard{--bg:#0a1324;--paper:#142139;--ink:#f0f6ff;--dim:#b3c6dc;--edge:#324360;--accent:#80bbff;--second:#51dacb;color-scheme:dark}
+.presentation{font-size:20px;--accent:#5635af;--second:#be4b12;--radius:20px}
+.minimal,.print{--radius:0;--bg:white;--accent:#1d435b}
+.print{font-size:14px}
+main{margin:auto;padding:clamp(14px,4vw,55px);max-width:1400px;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+header{border-top:5px solid var(--accent);padding:1.4em 0 .6em;color:var(--dim)}
+h1,h2,strong{line-height:1.32;margin:0;color:var(--ink);letter-spacing:-.02em}
+h1{font-size:clamp(1.65em,3.3vw,2.65em);margin-bottom:.24em}
+h2{font-size:1.35em;margin-top:.7em}
+.metrics,.columns{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+.columns{grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))}
+article,aside,figure,.card{margin:0;padding:clamp(14px,2vw,24px);min-width:0;background:var(--paper);border:1px solid var(--edge);border-radius:var(--radius)}
+aside{border-left:4px solid var(--accent);white-space:pre-line}
+.note{border-left-color:#d99024}
+.card{color:var(--dim)}
+strong{font-size:inherit}
+.card strong{display:block;font-size:1.85em;color:var(--accent);margin-top:.24em}
+.chart{width:100%;height:350px}
+figcaption,caption{font-weight:650;text-align:left;margin-bottom:.6em}
+article,pre{overflow:auto}
+article>:first-child{margin-top:0}article>:last-child{margin-bottom:0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:.65em 1em;border-bottom:1px solid var(--edge);text-align:right;white-space:nowrap}
+td:first-child,th:first-child{text-align:left}th{color:var(--dim)}
+@media(max-width:600px){.chart{height:280px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.card strong{font-size:1.35em}}
+@media print{body{background:white}main{padding:0;display:block}figure,aside,.card,tr{break-inside:avoid}main>*{margin-bottom:12px}article{overflow:visible}td,th{white-space:normal;overflow-wrap:anywhere}}

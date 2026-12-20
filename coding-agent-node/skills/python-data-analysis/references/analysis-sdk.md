@@ -1,5 +1,20 @@
 # Analysis SDK
 
+## Optional HTML_JS components
+
+```python
+from analysis_sdk import Report, charts
+page = Report(title, theme="professional", subtitle=scope)
+page.summary(findings).metrics([{"label": label, "value": total, "unit": unit}])
+page.columns(charts.line(df, x, y), charts.bar(df, x, y))
+page.section(section_title).table(df).markdown(conclusions)
+page.save("output/report.html")
+```
+
+Supply your own authorized DataFrame and column names. No network, external JS or companion files are required. Markdown inside this component is text and tables, without external links, images or raw HTML. Keep the rendered file within 2 MiB. Use the advertised offline browser check. Standalone PNG, spreadsheet and Markdown deliverables remain separate. Use custom code for other layouts. Run `python -m analysis_sdk --report-help` for chart types and themes.
+
+## Snapshot access
+
 Use the exact dataset references shown in the task inventory. The SDK verifies the transport-bound manifest and checks the size, SHA-256 and row count of each selected snapshot. For a missing source, inspect the supply facts and continue with other authorized sources where possible. Handle incomplete input explicitly. Use `allow_partial=True` only when the requested calculation can use partial data and the report explains its coverage. Preserve IDs as strings and specify Decimal scale for money.
 
 Run `python -m analysis_sdk` to list the task catalog and environment versions. Add `--dataset` with an exact reference to obtain a column profile and evidence receipt.

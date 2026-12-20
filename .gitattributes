@@ -92,3 +92,4 @@ coding-agent-node/skills/report-generation/references/** text eol=lf
 
 # Native Linux Shell entrypoint is executed through its shebang.
 cline-agent-server/src/oci-shell-client.mjs text eol=lf
+deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/visual/echarts.min.js binary

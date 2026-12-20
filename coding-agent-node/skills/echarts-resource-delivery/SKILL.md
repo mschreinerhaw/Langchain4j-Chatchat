@@ -1,13 +1,17 @@
 ---
 name: echarts-resource-delivery
-description: Build interactive ECharts reports with the Runtime OS Frontend Resource Hub, render them in the system HTML viewer, and package runnable HTML, CSS, JavaScript and authorized chart data for offline download.
+description: Build interactive ECharts reports with the installed Python analysis_sdk offline library or the Runtime OS Frontend Resource Hub.
 metadata:
-  version: 1.0.0
+  version: 1.0.1
 ---
 
 # ECharts reports with Frontend Resource Hub
 
 Use when the task authorizes HTML reports or downloadable interactive charts and the presentation calls for a chart. Follow the task's report mode, chart preferences and artifact contract. For a financial report, load `financial-visualization` for chart choice, units and market conventions. Load `chart-designer` and `report-designer` when advertised for layout and professional report helpers.
+
+## Offline Python option
+
+For authorized standalone HTML_JS reports in the Python runtime, `from analysis_sdk import Report, charts` provides the pinned offline ECharts build, layout and themes. Run module `analysis_sdk` with args `["--report-help"]` for signatures. `charts.echarts_js()` returns the local classic script for a custom renderer. The Resource Hub workflow below applies when using Hub assets.
 
 ## Select resources and build the report
 

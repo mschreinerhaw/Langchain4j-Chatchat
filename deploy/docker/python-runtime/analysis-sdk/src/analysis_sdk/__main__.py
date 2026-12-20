@@ -68,7 +68,12 @@ def main():
     operation.add_argument("--discover", action="store_true", help="Show the authorized program discovery receipt")
     operation.add_argument("--query-request", help="Execute a JSON query request under work/ on authorized snapshots")
     operation.add_argument("--explore", action="store_true", help="Run work/analysis/probe.json and save a scratch result")
+    operation.add_argument("--report-help", action="store_true", help="Offline HTML report components")
     args = parser.parse_args()
+    if args.report_help:
+        from .report import help_text
+        print(help_text())
+        return 0
     tool = ("analysis.explore" if args.explore else "analysis.query" if args.query_request else "analysis.discover" if args.discover else
             "analysis.profile" if args.dataset or args.dataset_path or args.profile_all else "analysis.describe")
     started = perf_counter_ns()

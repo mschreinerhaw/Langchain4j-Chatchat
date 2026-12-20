@@ -12,6 +12,15 @@ await mkdir('work');
 await mkdir('output/chart',{recursive:true});
 await writeFile('work/test.py',`
 from matplotlib import font_manager, pyplot
+from runtime_export import xlsx, png
+import pandas as pd
+import io
+from openpyxl import load_workbook
+df=pd.DataFrame({'label':['=1+2','b'],'value':[1.5,2]})
+sheet=load_workbook(io.BytesIO(xlsx(df))).active
+assert sheet['A2'].data_type=='s' and sheet['A2'].value=='=1+2' and sheet['B2'].value==1.5
+assert png(df,'label','value').startswith(bytes.fromhex('89504e47'))
+assert not pyplot.get_fignums()
 from openpyxl.styles import Color, Font
 from openpyxl import Workbook, load_workbook
 assert font_manager.findfont('WenQuanYi Micro Hei',fallback_to_default=False)
@@ -55,5 +64,12 @@ assert.equal(result.markdownSha256,sha(md));
 assert.equal(await readFile('output/report.md','utf8'),md);
 assert(!page.includes('<script>'));
 assert(page.includes('<table>')&&page.includes('data:image/png;base64,'));
+assert.equal((await deliveryCheck(execute,true)).entrySha256,result.entrySha256);
+await unlink(result.entry);
+await unlink('output/report.md');
+await mkdir('output/result');
+await writeFile('output/result/report.md',md.replace('chart/chart.png','other/chart.png'));
+assert.equal(await deliveryCheck(execute,true),null);
+await writeFile('output/result/report.md',md);
 assert.equal((await deliveryCheck(execute,true)).entrySha256,result.entrySha256);
 console.log('Python, chart, workbook, offline rendering, isolation and repeat verification passed');

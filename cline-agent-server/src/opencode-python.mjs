@@ -21,7 +21,9 @@ const tool = {
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI using the preinstalled analysis Python runtime. '
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
-      : 'Pass a .py path, never a dataset. ') + 'Reuse verified stdout via stdoutFile (check SHA-256) before rerunning unchanged work.',
+      : 'Pass a .py path, never a dataset. ') + (createSource
+      ? 'work/ scripts: from runtime_export import xlsx, png. xlsx(df) (no index) and png(df,x,y,kind="line",title="") return bytes for Path.write_bytes; df is a pandas DataFrame. '
+      : '') + 'Reuse verified stdout via stdoutFile (check SHA-256) before rerunning unchanged work.',
   inputSchema: {
     type: 'object', additionalProperties: false,
     properties: {

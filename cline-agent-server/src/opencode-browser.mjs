@@ -29,7 +29,7 @@ const sectionSize=Number.isSafeInteger(outputTokens)&&outputTokens>0
 const scripts=Number.isSafeInteger(outputTokens) && outputTokens>0 && process.argv.includes('--work-scripts');
 // A complete, valid MCP call may exceed the preferred generation size.
 // Keep a separate transport ceiling; never reconstruct a truncated call.
-const acceptedSize=targetIndex>0?sectionLimit:sectionSize;
+const acceptedSize=scripts||targetIndex>0?sectionLimit:sectionSize;
 const analysisSections=scripts||process.argv.includes('--sections-only');
 const chunkTool={name:'chunk',description:`Write HTML, CSS, JS${analysisSections?', Markdown, JSON, text, CSV, SVG':''}${scripts?', or Python source under work/':''} in resumable sections (target ${sectionSize} characters). Numbered sections: part starts at 1; final=true publishes a new file atomically. Legacy direct create without hash; append with previous sha256. Omit content for current hash and tail. Stale writes rejected.`,
  inputSchema:{type:'object',additionalProperties:false,required:['path'],properties:{
@@ -135,8 +135,11 @@ async function section(path,content,part,final){
  }
  if(part===128&&!final)throw Error('Section 128 must be final');
  if(!parts.length&&drafts.size>=8)throw Error('Too many open drafts');
- if(part>parts.length+1)throw Error('Missing section; next part '+(parts.length+1));
- if(part<=parts.length&&(content!==parts[part-1]||final))throw Error('Conflicting section');
+ if(part>parts.length+1 || (part<=parts.length&&(content!==parts[part-1]||final))){
+  const reason=part>parts.length+1?'Missing':'Conflicting';
+  throw Error(reason+' section; next part '+(parts.length+1)+'; committed bytes '+Buffer.byteLength(parts.join(''))+
+    '; path alone returns draft tail');
+ }
  const next=part<=parts.length?parts:[...parts,content];
  const data=next.join('');
  if(Buffer.byteLength(data)>2097152)throw Error('File exceeds 2 MiB');

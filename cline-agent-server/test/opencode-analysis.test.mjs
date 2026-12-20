@@ -5,6 +5,24 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import plugin, {inventoryPreview} from '../src/opencode-analysis/index.mjs';
 
+test('analysis accepts only unambiguous complete Python write aliases', async () => {
+  let before;
+  await plugin.setup({tool:{hook(name, fn) { if (name === 'execute.before') before = fn; }}});
+  const run = (input,tool='write') => {
+    const event={tool,input};
+    before(event);
+    return event.input;
+  };
+  const ok={path:'work/alias.py',source:'print(42)'};
+  assert.deepEqual(run(ok),{path:ok.path,content:ok.source});
+  for(const patch of [{path:'../alias.py'},{path:'input/script.py'},{path:'report.html'},
+    {source:' '},{source:'x'.repeat(16385)},{content:''},{extra:1},{source:'x\0'}]){
+    const value={...ok,...patch};
+    assert.equal(run(value),value);
+  }
+  assert.equal(run(ok,'runtime_python_execute'),ok);
+});
+
 async function observer() {
   let hook;
   await plugin.setup({tool:{hook(name, fn) { if (name === 'execute.after') hook = fn; }}});

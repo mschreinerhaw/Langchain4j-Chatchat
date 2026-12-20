@@ -44,7 +44,7 @@ try{
  reconnect=resume();
  assert.equal((await reconnect.send(restored)).sha256,first.sha256);
  assert.equal((await reconnect.send(restored,'x=42\n',undefined,false,{part:1})).nextPart,2);
- await assert.rejects(reconnect.send(restored,'x=1',undefined,false,{part:1}),/Conflicting/);
+ await assert.rejects(reconnect.send(restored,'x=1',undefined,false,{part:1}),/Conflicting section; next part 2; committed bytes 5/);
  const last=()=>reconnect.send(restored,'print(x)',undefined,false,{part:2,final:true});
  const committed=await last();
  await reconnect.interrupt();
@@ -72,7 +72,13 @@ let mcp=client('--output-tokens','4096','--work-scripts');
 try {
  for(const ext of ['md','json','csv','txt','svg'])
   assert.equal((await mcp.send('output/result/note.'+ext,'{}',undefined,false,{part:1,final:true})).published,true);
- await assert.rejects(mcp.send('output/large.md','x'.repeat(2049)),/content/);
+ await assert.rejects(mcp.send('work/large.py','x'.repeat(16385)),/content/);
+ const long='#'+'a'.repeat(5000)+'\n';
+ const stage=await mcp.send('work/long.py',long,undefined,false,{part:1,final:false});
+ assert.equal(stage.nextSectionChars,2048);
+ assert.equal((await mcp.send('work/long.py')).nextPart,2);
+ await mcp.send('work/long.py','pass',undefined,false,{part:2,final:true});
+ assert.equal(await readFile('/workspace/work/long.py','utf8'),long+'pass');
  const draft='work/numbered.py';
  const section=(part,content,final=false)=>mcp.send(draft,content,undefined,false,{part,final});
  const start=await section(1,'x=6\n');
@@ -93,8 +99,8 @@ try {
  await mcp.send(py,'print(value*7)\n',first.sha256);
  assert.equal(await readFile('/workspace/'+py,'utf8'),'value=6\nprint(value*7)\n');
  await assert.rejects(mcp.send('output/report.py','print(0)'));
- const size=await mcp.sectionLimit();
- assert.equal(size,2048);
+ assert.equal(await mcp.sectionLimit(),16384);
+ const size=stage.nextSectionChars;
  const file='output/sections/test.html';
  const html='<html><body>'+'<p>sample</p>'.repeat(800)+'</body></html>';
  let state;

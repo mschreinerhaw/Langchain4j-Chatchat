@@ -60,6 +60,49 @@ def local_open(original):
     return open_file
 
 
+def xlsx(frame):
+    """Return an Excel workbook in memory. Keep untrusted text as literals."""
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+    import pandas as pd
+
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet("Data")
+    sheet.freeze_panes = "A2"
+
+    def cell(value):
+        if isinstance(value, str):
+            if len(value) > 32767:
+                raise ValueError("Excel cell exceeds 32767 characters")
+            literal = WriteOnlyCell(sheet, value=value)
+            literal.data_type = "s"
+            return literal
+        return None if pd.isna(value) else value
+
+    if not 1 <= len(frame.columns) <= 16384 or len(frame) >= 1048576:
+        raise ValueError("DataFrame exceeds Excel sheet dimensions")
+    sheet.append([cell(str(name)) for name in frame.columns])
+    for row in frame.itertuples(index=False, name=None):
+        sheet.append([cell(item) for item in row])
+    data = io.BytesIO()
+    book.save(data)
+    return data.getvalue()
+
+
+def png(frame, x, y, kind="line", title=""):
+    """Use the caller's columns and row order. Never select or aggregate data."""
+    from matplotlib import pyplot as plt
+
+    data = io.BytesIO()
+    fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
+    try:
+        frame.plot(x=x, y=y, kind=kind, title=title, ax=ax)
+        fig.savefig(data, format="png", dpi=144)
+    finally:
+        plt.close(fig)
+    return data.getvalue()
+
+
 def workbook_styles():
     # CSS hex literals are unambiguous for opaque RGB. Preserve all native
     # ARGB values, theme indexes and rejection of malformed/ambiguous colors.
@@ -89,6 +132,10 @@ def workbook_styles():
 
 
 if __name__ == "__main__":
+    from types import ModuleType
+    exports = ModuleType("runtime_export")
+    exports.xlsx, exports.png = xlsx, png
+    sys.modules["runtime_export"] = exports
     sys.argv.pop(0)
     builtins.open = local_open(builtins.open)
     io.open = local_open(io.open)

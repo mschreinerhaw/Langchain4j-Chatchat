@@ -84,6 +84,10 @@ def render(root):
             if child.type == "image":
                 src = unquote(child.attrGet("src") or "")
                 path = posixpath.normpath(posixpath.join(posixpath.dirname(report), src))
+                # Nested reports may refer to a chart relative to output/.
+                # Prefer the document directory. Never guess by basename.
+                if path not in charts and src.startswith("chart/") and src in charts:
+                    path = src
                 if path not in charts:
                     return None
                 child.attrSet("src", embed(path))

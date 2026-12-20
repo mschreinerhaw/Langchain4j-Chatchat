@@ -65,6 +65,7 @@ try {
   assert.equal(state.nextSectionChars,size);
  }
  assert.equal(await readFile('/workspace/'+file,'utf8'),html);
+ await writeFile('/workspace/output/copy.html',html);
  const check=await deliveryCheck(({input})=>{
   const result=spawnSync(process.execPath,[script('browser-preview')],{input,timeout:35000,maxBuffer:6*1024*1024});
   return JSON.parse(result.stdout);

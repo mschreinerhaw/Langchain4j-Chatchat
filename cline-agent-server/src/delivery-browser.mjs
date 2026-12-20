@@ -19,14 +19,16 @@ async function findEntry(root){
    if(item.isFile()&&name.endsWith('.html'))entries.push(name);
   }
  }
- if(entries.length>1)throw Error('Multiple HTML entries');
- return entries[0];
+ if(entries.length>8)throw Error('Too many HTML entries');
+ return entries.sort((a,b)=>a.split('/').length-b.split('/').length||a.localeCompare(b));
 }
 
 export async function deliveryCheck(execute){
  let path,entrySha256;
  try{
-  path=await findEntry('output')??await findEntry('work');
+  let entries=await findEntry('output');
+  if(!entries.length)entries=await findEntry('work');
+  path=entries[0];
   if(!path)return null;
   let project=await bundle({path});
   entrySha256=project.entrySha256;
@@ -39,6 +41,12 @@ export async function deliveryCheck(execute){
    if(!asset.startsWith(path.split('/')[0]+'/')||asset===path)continue;
    assets.add(asset);
    if(assets.size>16)throw Error('Too many report assets');
+  }
+  // Self-contained copies can be archived under several paths. Relative assets
+  // can differ between directories even if the HTML itself matches.
+  for(const copy of entries.slice(1)){
+   if(assets.size||(await bundle({path:copy})).entrySha256!==entrySha256)
+    throw Error('Multiple distinct HTML entries');
   }
   if(assets.size)project=await bundle({path,assets:[...assets]});
   if(project.entrySha256!==entrySha256)throw Error('Entry changed during preview');

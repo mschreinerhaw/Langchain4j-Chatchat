@@ -43,7 +43,7 @@ describe('Python chart isolation and file authorization',()=>{
  it('reads only opaque file IDs with authorization and verifies declared size',async()=>{
    const fetch=vi.fn().mockResolvedValue({ok:true,arrayBuffer:async()=>new Uint8Array([1,2,3]).buffer});vi.stubGlobal('fetch',fetch);
    await readReportArtifact({fileId:'file_1',size:3});expect(fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer scoped-token');
-   expect(fetch.mock.calls[0][0]).toBe('/api/v1/interactions/user-assets/file_1/content');
+   expect(fetch.mock.calls[0][0]).toBe('/api/v1/interactions/user-assets/file_1/content?preview=true');
    await expect(readReportArtifact({fileId:'../other',size:3})).rejects.toThrow();
    await expect(readReportArtifact({fileId:'file_1',size:2})).rejects.toThrow();
    fetch.mockResolvedValue({ok:false,status:403});await expect(readReportArtifact({fileId:'file_1',size:3})).rejects.toThrow('无权访问');

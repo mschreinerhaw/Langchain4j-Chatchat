@@ -19,6 +19,9 @@ public class UserAssetController {
     private final ObjectAccessService access;
     private final AssetStorageProperties limits;
     @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.chatchat.api.enterprise.controller.ReportExportController reportExports;
+    @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.chatchat.api.datascience.python.PythonDataScienceService> python;
     private UserAssetService.Owner owner(HttpServletRequest request){return new UserAssetService.Owner(access.tenant(request),access.user(request));}
     @GetMapping("/space") public ApiResponse<?> space(HttpServletRequest request){return ApiResponse.success(assets.space(owner(request)));}
@@ -47,6 +50,15 @@ public class UserAssetController {
     @GetMapping("/{id}/content") public ResponseEntity<byte[]> download(HttpServletRequest request,@PathVariable("id") String id){
         var owner=owner(request);var file=assets.get(owner,id);
         requirePublicContent(file);
+        if (file.archivedNativeOriginal()) {
+            if ("true".equals(request.getParameter("preview")) && "ARTIFACT".equals(file.kind())
+                    && file.size() <= 8388608 && file.fileName().matches("(?i).+\\.(html|png|json)")) {
+                return ResponseEntity.ok().contentType(MediaType.TEXT_PLAIN).cacheControl(CacheControl.noStore())
+                    .header("X-Content-Type-Options","nosniff").header("Content-Security-Policy","default-src 'none'; sandbox")
+                    .body(assets.read(owner,id));
+            }
+            reportExports.requireFileDownload(request,id);
+        }
         if(file.hasHtmlContent()&&!file.archivedNativeOriginal())
             throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN,"HTML reports are available for viewing and PDF export");
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).cacheControl(CacheControl.noStore())
@@ -71,6 +83,7 @@ public class UserAssetController {
                 || !entry.fileName().toLowerCase(java.util.Locale.ROOT).endsWith(".md")
                 || entry.sourceRef()==null || !entry.sourceRef().startsWith("coding-node:"))
             throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN,"Not a sealed Markdown report");
+        reportExports.requireFileDownload(request,id);
         var bytes=new java.io.ByteArrayOutputStream();
         try(var zip=new java.util.zip.ZipOutputStream(bytes)){
             com.chatchat.api.runtime.coding.nativecline.NativeMarkdownReport.writeZip(assets,owner,entry,zip);

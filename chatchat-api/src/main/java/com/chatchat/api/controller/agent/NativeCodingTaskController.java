@@ -24,6 +24,9 @@ import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.*;
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 public final class NativeCodingTaskController {
     @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.chatchat.api.enterprise.controller.ReportExportController reportExports;
+    @org.springframework.beans.factory.annotation.Autowired
     private com.chatchat.api.runtime.coding.data.NativePublishedTemplate templates;
     private final com.chatchat.api.runtime.coding.nativecline.NativeTaskCapabilities capabilities;
     private final NativeCodingTasks coding;private final CodingInvocationContext identity;
@@ -160,6 +163,25 @@ public final class NativeCodingTaskController {
             @PathVariable("taskId")String task,@PathVariable("assetId")String assetId){
         var scope=scope(http,run);
         var file=identity.as(scope,Set.of(READ),()->authorized(()->coding.deliveryAsset(scope,task,assetId)));
+        if ("true".equals(http.getParameter("preview"))) {
+            var name = file.fileName().toLowerCase(Locale.ROOT);
+            if ("ARTIFACT".equals(file.kind()) && name.endsWith(".xlsx") && file.size() <= 4194304) {
+                return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_JSON)
+                    .body(out -> {
+                        var bytes = new java.io.ByteArrayOutputStream();
+                        coding.copyDeliveryAsset(scope,task,assetId,bytes);
+                        ReportSheetPreview.write(bytes.toByteArray(),out);
+                    });
+            }
+            if (!"ARTIFACT".equals(file.kind()) || !((name.endsWith(".png") && file.size() <= 8388608)
+                    || ((name.endsWith(".md") || name.endsWith(".json") || name.endsWith(".txt") || name.endsWith(".csv"))
+                    && file.size() <= 262144))) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .contentType(name.endsWith(".png") ? MediaType.IMAGE_PNG : MediaType.TEXT_PLAIN)
+                .header("X-Content-Type-Options","nosniff").header("Content-Security-Policy","default-src 'none'; sandbox")
+                .body(out->coding.copyDeliveryAsset(scope,task,assetId,out));
+        }
+        reportExports.requireFileDownload(http,assetId);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_OCTET_STREAM)
             .header("X-Content-Type-Options","nosniff").contentLength(file.size())
             .header(HttpHeaders.CONTENT_DISPOSITION,ContentDisposition.attachment().filename(file.fileName(),StandardCharsets.UTF_8).build().toString())

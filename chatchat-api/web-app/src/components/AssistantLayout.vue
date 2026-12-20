@@ -5,7 +5,7 @@
       'sidebar-collapsed': sidebarCollapsed,
       'workspace-studio': layoutType === 'studio',
       'workspace-management': layoutType === 'management',
-      'assistant-right-collapsed': rightPanelCollapsed,
+      'assistant-right-collapsed': true,
       'portal-frame-no-sidebar': embedLayout?.hideSidebar,
       'portal-frame-no-navigation': embedLayout?.hideNavigation,
       'portal-frame-no-logout': embedLayout?.hideLogout,
@@ -57,13 +57,6 @@
         <slot />
       </section>
 
-      <aside v-if="layoutType === 'assistant'" class="assistant-right">
-        <slot
-          name="right-panel"
-          :collapsed="rightPanelCollapsed"
-          :toggle-collapsed="toggleRightPanel"
-        />
-      </aside>
     </main>
   </div>
 </template>

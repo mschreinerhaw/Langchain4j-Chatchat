@@ -31,7 +31,7 @@ export async function downloadMarkdownReport(id) {
 export async function readReportArtifact(asset,signal){
   if(!/^[A-Za-z0-9_-]{1,100}$/.test(asset?.fileId||'') || !(asset.size>0&&asset.size<=8*1024*1024))throw new Error('图表文件引用无效');
   const auth=getStoredAuthSession();
-  const response=await fetch(`/api/v1/interactions/user-assets/${encodeURIComponent(asset.fileId)}/content`,{signal,headers:{...(auth?.token?{Authorization:`Bearer ${auth.token}`} : {}),...workspaceHeaders()}});
+  const response=await fetch(`/api/v1/interactions/user-assets/${encodeURIComponent(asset.fileId)}/content?preview=true`,{signal,headers:{...(auth?.token?{Authorization:`Bearer ${auth.token}`} : {}),...workspaceHeaders()}});
   if(!response.ok)throw new Error(response.status===403||response.status===404?'无权访问此图表或文件已移除':`图表读取失败（${response.status}）`);
   const bytes=await response.arrayBuffer();if(bytes.byteLength!==asset.size)throw new Error('图表文件大小与已校验产物不一致');
   return bytes;

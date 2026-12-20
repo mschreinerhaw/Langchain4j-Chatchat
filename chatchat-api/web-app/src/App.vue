@@ -137,20 +137,6 @@
       <span>新建对话</span>
     </button>
 
-    <template #right-panel="{ collapsed, toggleCollapsed }">
-      <RightPanel
-        v-if="workspaceReady && currentWorkspace?.layoutType === 'assistant' && chatView !== 'businessHome'"
-        :collapsed="collapsed"
-        :tenant-id="tenantId"
-        :user-id="userId"
-        @ask-ai="handleAskAiFromSearch"
-        @navigate="handleNavigate"
-        @open-document="handleOpenDocumentShortcut"
-        @open-favorite="handleOpenFavoriteShortcut"
-        @select-agent="handleSelectAgentShortcut"
-        @toggle-collapsed="toggleCollapsed"
-      />
-    </template>
   </AssistantLayout>
 </template>
 

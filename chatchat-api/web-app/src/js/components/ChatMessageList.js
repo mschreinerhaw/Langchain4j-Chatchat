@@ -26,13 +26,14 @@ import { selectCompleteMessageContent } from "../utils/messageContentSelection.j
 import { answerPdfFileName, exportRenderedAnswerToPdf } from "../utils/answerPdfExport.js";
 import { apiRequest, getStoredAuthSession } from "../../services/api.js";
 import { requestedOpenPage } from "../../services/portalLogin.js";
+import ReportFiles from "../../components/ReportFiles.vue";
 import AssetDataPreview from "../../components/AssetDataPreview.vue";
 import { enhanceResultTables as enhanceSharedResultTables } from "../utils/resultTableEnhancer.js";
 import { stripInternalDocumentRefs as stripInternalDisplayMetadata } from "../utils/internalDocumentRefs.js";
 import { normalizeMarkdownTables } from "../utils/markdownTableNormalizer.js";
 import { unwrapMarkdownDocument } from "../utils/markdownDocument.js";
 import { collapseRecordCoverageEvidenceHtml } from "../utils/recordCoverageEvidence.js";
-import { archivePath, archivedPngUrl, chatReportImageScope, imagePath, nativeReportImages, reportImagePlaceholder } from "../utils/chatReportImages.js";
+import { archivePath, chatReportImageScope, imagePath, nativeReportImages, reportImagePlaceholder } from "../utils/chatReportImages.js";
 import { BUSINESS_STEPS, REVIEW_STAGES, businessEventPresentation, businessTaskProgress,
   executionWorkbench as projectExecutionWorkbench, executionStatusLabel, stageReviewCards, userEventTimeline,
   latestOpenCodeAnalysisOutput, openCodeActivity, openCodeReceipt, publicAnalysisPreviewText, publicPlanningError, userFacingTimelineActivity } from "../utils/runtimeObservationPresentation.js";
@@ -186,6 +187,7 @@ export default {
     ChatAttachmentCards,
     JsonResultPreview,
     AssetDataPreview,
+    ReportFiles,
     KnowledgeCitationDialog,
     PythonVisualReport,
     ReportMarkdown,
@@ -250,7 +252,6 @@ export default {
       liveResultsTimer: null,
       liveResultsRequest: null,
       liveResults: new Map(),
-      archivedResultPreview: null,
       archivedJsonPreviews: new Map(),
       archivedHtmlImages: new Map(),
       archivedJsonLoads: new Map(),
@@ -384,7 +385,6 @@ export default {
   beforeUnmount() {
     window.clearInterval(this.liveResultsTimer);
     this.liveResultsRequest?.abort();
-    this.clearArchivedResultPreview();
     this.archivedJsonLoads.clear();
     if (this.copiedResetTimer) {
       window.clearTimeout(this.copiedResetTimer);
@@ -443,7 +443,6 @@ export default {
       for (const id of this.archivedJsonLoads.keys()) {
         if (!this.liveResults.has(id)) this.archivedJsonLoads.delete(id);
       }
-      if (this.archivedResultPreview && !visible.has(this.archivedResultPreview.messageId)) this.clearArchivedResultPreview();
       if (!candidates.length) return;
       const request = new AbortController();
       this.liveResultsRequest = request;
@@ -518,12 +517,17 @@ export default {
       const existingReport = (this.hasCompletedDelivery(message) && this.messageHasRenderableContent(message))
         || this.messageVisualReport(message) || this.messageUiArtifact(message);
       return (result.archivedFiles || []).filter(file => file.state === 'AVAILABLE' && file.kind === 'ARTIFACT'
-        && (!existingReport || this.isArchivedJson(file)
-          || file.sourceRef?.startsWith('coding-node-partial:') && /\.html$/i.test(file.fileName || ''))
+        && (!existingReport || this.isArchivedJson(file) || archivePath(file))
         && file.taskId === target.taskId && file.runId === target.runId && /^[a-f0-9]{64}$/.test(file.id || ''));
     },
     archivedResultFiles(message) {
-      return this.archivedResultItems(message).filter(file => !this.isArchivedJson(file));
+      const versions = this.liveResults.get(message.id)?.htmlVersions || [];
+      return this.archivedResultItems(message).filter(file => {
+        if (/\.html$/i.test(file.fileName)) return versions.some(v => v.entryFileId === file.id);
+        return /\.(md|xlsx|xls|docx?|pdf|pptx?|png|jpe?g|webp|csv|txt|zip)$/i.test(file.fileName)
+          || (this.isArchivedJson(file) && archivePath(file));
+      }).sort((a,b) => Number(/\.html$/i.test(b.fileName)) - Number(/\.html$/i.test(a.fileName))
+        || b.createdAt - a.createdAt);
     },
     hasCompletedDelivery(message) {
       return ['completed', 'success', 'succeeded'].includes(String(message.status || '').toLowerCase());
@@ -594,10 +598,6 @@ export default {
       return (/\.md$/i.test(artifact.fileName) || this.isArchivedJson(artifact))
         && (!artifact.size || artifact.size <= 256 * 1024);
     },
-    clearArchivedResultPreview() {
-      if (this.archivedResultPreview?.url) URL.revokeObjectURL(this.archivedResultPreview.url);
-      this.archivedResultPreview = null;
-    },
     parsedArchivedResult(message) {
       const preview = this.archivedJsonPreviews.get(message.id);
       return preview && this.archivedResultItems(message).some(file => file.id === preview.fileId) ? preview : null;
@@ -611,35 +611,23 @@ export default {
       return this.parsedArchivedResult(message)?.markdown || '';
     },
     async openArchivedResult(message, artifact, preview = false) {
+      if (preview ? !this.isArchivedJson(artifact) : !this.pdfExportAllowed) return;
       if (!this.archivedResultItems(message).some(file => file.id === artifact.id)) return;
-      const jsonPreview = preview && this.isArchivedJson(artifact);
-      const load = jsonPreview ? Symbol() : null;
+      const load = preview ? Symbol() : null;
       if (load) this.archivedJsonLoads.set(message.id, load);
       this.archivedResultError = null;
       try {
         const blob = await apiRequest(
-          `/coding/tasks/runs/${artifact.runId}/${artifact.taskId}/delivery/${artifact.id}/content`,
-          {responseType: 'blob', workspaceContext: this.workspaceContext, cache: 'no-store'}
+          `/coding/tasks/runs/${artifact.runId}/${artifact.taskId}/delivery/${artifact.id}/content${preview ? '?preview=true' : ''}`,
+          {responseType: preview ? 'reportPreview' : 'blob', workspaceContext: this.workspaceContext, cache: 'no-store'}
         );
         const latest = this.messages.find(item => item.id === message.id);
         if (!latest || !this.archivedResultItems(latest).some(file => file.id === artifact.id)) return;
         if (preview) {
-          if (jsonPreview) {
-            if (blob.size > 256 * 1024) throw new Error('Archived result exceeds preview limits');
-            const source = await blob.text();
-            if (this.archivedJsonLoads.get(message.id) === load) {
-              this.archivedJsonPreviews.set(message.id, {fileId: artifact.id, ...parseAnalysisResult(source)});
-            }
-            return;
-          }
-          this.clearArchivedResultPreview();
-          if (/\.png$/i.test(artifact.fileName || '')) {
-            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName, url: await archivedPngUrl(blob)};
-          } else if (/\.md$/i.test(artifact.fileName) && blob.size <= 256 * 1024) {
-            this.archivedResultPreview = {messageId: message.id, name: artifact.fileName,
-              path: archivePath(artifact), markdown: await blob.text()};
-          } else {
-            throw new Error('Archived result exceeds preview limits');
+          if (blob.size > 256 * 1024) throw new Error('Archived result exceeds preview limits');
+          const source = await blob.text();
+          if (this.archivedJsonLoads.get(message.id) === load) {
+            this.archivedJsonPreviews.set(message.id, {fileId: artifact.id, ...parseAnalysisResult(source)});
           }
           return;
         }
@@ -649,7 +637,8 @@ export default {
         link.download = artifact.fileName;
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      } catch {
+      } catch (error) {
+        if (!preview && error.status === 403) this.pdfExportAllowed = false;
         if (!load || this.archivedJsonLoads.get(message.id) === load) this.archivedResultError = message.id;
       } finally {
         if (load && this.archivedJsonLoads.get(message.id) === load) this.archivedJsonLoads.delete(message.id);
@@ -722,6 +711,7 @@ export default {
         content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">${template.innerHTML}`;
     },
     downloadLiveReport(file) {
+      if (!this.pdfExportAllowed) return;
       const url = URL.createObjectURL(new Blob([file.content], {type: 'application/octet-stream'}));
       const link = document.createElement('a');
       link.href = url;

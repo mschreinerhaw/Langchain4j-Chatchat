@@ -1,0 +1,27 @@
+.report-files{max-width:100%;font-size:14px;color:#334155}
+.report-files summary,.report-files button,.report-files li,.file-preview header{display:flex;align-items:center;gap:10px}
+.report-files summary{width:fit-content;cursor:pointer;font-weight:600;padding:8px 4px;list-style:none}
+.report-files summary::-webkit-details-marker{display:none}
+.report-files summary span{font-size:12px;background:#edf2f8;color:#506784;padding:1px 7px;border-radius:12px}
+.report-files:not([open]) summary svg:last-child{transform:rotate(-90deg)}
+.report-files ul{list-style:none;margin:0;padding:0;max-height:248px;overflow:auto}
+.report-files li{border-radius:9px;padding:3px 6px;gap:4px}
+.report-files li:hover{background:#f5f7fa}
+.report-files li.current{background:#eef4ff}
+.report-files button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent;padding:8px;border-radius:6px}
+.report-files button:focus-visible{outline:2px solid #3373ec;outline-offset:-2px}
+.report-files .file-open{flex:1;min-width:0;text-align:left}
+.file-open span,.file-preview strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.file-open svg{color:#3675d5;flex-shrink:0}
+.file-open svg.xlsx,.file-open svg.xls,.file-open svg.csv{color:#138458}
+.file-open small{margin-left:auto;white-space:nowrap;color:#65758b}
+.report-files button:not(:disabled):hover{color:#205abe}
+.report-files .file-download:disabled{color:#a8b2c0;background:#f1f3f6;cursor:not-allowed}
+.file-preview{margin-top:8px;padding:12px;border:1px solid #dfe6f0;border-radius:10px}
+.file-preview header{justify-content:space-between}
+.file-preview pre,.file-preview .sheet{overflow:auto;max-height:360px}
+.file-preview pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.file-preview img{display:block;max-width:100%;max-height:430px;margin:auto}
+.sheet table{border-collapse:collapse;font-size:13px}
+.sheet td{border:1px solid #dde5ef;white-space:pre;padding:6px 10px}
+.sheet tr:first-child{background:#f3f6fa;font-weight:600}

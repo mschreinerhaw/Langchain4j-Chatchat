@@ -278,28 +278,17 @@
               class="message-markdown" v-html="renderLiveReport(file.content)"></div>
             <template v-else-if="file.kind === 'html'">
               <iframe sandbox="" :title="file.path.split('/').at(-1)" :srcdoc="renderLiveHtml(file, liveResultItems(message).files)"></iframe>
-              <button type="button" @click="downloadLiveReport(file)">下载 {{ file.path.split('/').at(-1) }}</button>
+              <button type="button" :disabled="!pdfExportAllowed" @click="downloadLiveReport(file)">下载 {{ file.path.split('/').at(-1) }}</button>
             </template>
           </article>
         </section>
         <section v-if="archivedResultFiles(message).length || archivedJsonPreview(message) && !recoveredJsonReport(message) || archivedResultError === message.id"
           class="analysis-live-preview chat-archived-results" aria-label="分析成果">
-          <h4>{{ archivedResultFiles(message).length ? '已归档成果' : '分析结果' }}</h4>
-          <ul v-if="archivedResultFiles(message).length">
-            <li v-for="file in archivedResultFiles(message)" :key="file.id">
-              <span>{{ file.fileName }}</span>
-              <button v-if="canPreviewArchivedResult(file)" type="button"
-                @click="openArchivedResult(message, file, true)">查看</button>
-              <button type="button" @click="openArchivedResult(message, file)">下载</button>
-            </li>
-          </ul>
+          <ReportFiles v-if="archivedResultFiles(message).length" :files="archivedResultFiles(message)"
+            :allowed="pdfExportAllowed" :workspace-context="workspaceContext"
+            :active-id="recoveredHtmlReport(message)?.entryFileId"
+            @select-html="selectReportVersion(message, $event)" @download="openArchivedResult(message, $event)" />
           <p v-if="archivedResultError === message.id" role="status">成果读取失败，请重试。</p>
-          <figure v-if="archivedResultPreview?.messageId === message.id && archivedResultPreview.url">
-            <img :src="archivedResultPreview.url" :alt="archivedResultPreview.name" />
-          </figure>
-          <div v-else-if="archivedResultPreview?.messageId === message.id" class="message-markdown"
-            v-native-report-images="reportImageScope(message, archivedResultPreview.path)"
-            v-html="renderLiveReport(archivedResultPreview.markdown)"></div>
           <JsonResultPreview v-if="archivedJsonPreview(message) && !recoveredJsonReport(message)" :key="archivedJsonPreview(message).fileId"
             :result="archivedJsonPreview(message)" />
         </section>

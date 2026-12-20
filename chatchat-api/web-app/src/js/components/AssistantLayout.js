@@ -8,8 +8,7 @@ export default {
   },
   data() {
     return {
-      sidebarCollapsed: false,
-      rightPanelCollapsed: true
+      sidebarCollapsed: false
     };
   },
   props: {
@@ -81,10 +80,5 @@ export default {
   ],
   watch: {
     activeView: {immediate:true,handler(view,previous){if(view==='dataExploration')this.sidebarCollapsed=true;else if(previous==='dataExploration')this.sidebarCollapsed=false;}},
-  },
-  methods: {
-    toggleRightPanel() {
-      this.rightPanelCollapsed = !this.rightPanelCollapsed;
-    }
   }
 };

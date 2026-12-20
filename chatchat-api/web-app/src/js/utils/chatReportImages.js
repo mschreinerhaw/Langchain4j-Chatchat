@@ -122,8 +122,8 @@ function updateImages(element, { value: scope }) {
     }
     const controller = new AbortController();
     item.controller = controller;
-    apiRequest(`/coding/tasks/runs/${file.runId}/${file.taskId}/delivery/${file.id}/content`, {
-      responseType: "blob", workspaceContext: scope.workspaceContext, cache: "no-store", signal: controller.signal
+    apiRequest(`/coding/tasks/runs/${file.runId}/${file.taskId}/delivery/${file.id}/content?preview=true`, {
+      responseType: "reportPreview", workspaceContext: scope.workspaceContext, cache: "no-store", signal: controller.signal
     }).then(archivedPngUrl).then(url => {
       if (controller.signal.aborted) URL.revokeObjectURL(url);
       else {

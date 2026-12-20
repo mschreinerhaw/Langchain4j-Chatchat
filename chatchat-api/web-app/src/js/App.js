@@ -4,7 +4,6 @@ import {
 } from "../services/portalLogin";
 import SystemAuthView from "../views/SystemAuthView.vue";
 import AssistantLayout from "../components/AssistantLayout.vue";
-import RightPanel from "../components/RightPanel.vue";
 import LoginView from "../views/LoginView.vue";
 import WorkspacesView from "../views/WorkspacesView.vue";
 import BusinessWorkspaceNavigation from "../components/BusinessWorkspaceNavigation.vue";
@@ -190,7 +189,6 @@ export default {
     Layers3,
     LoginView,
     Plus,
-    RightPanel,
     WorkspacesView,
   },
   directives: {

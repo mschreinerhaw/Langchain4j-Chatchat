@@ -66,6 +66,14 @@ public class ReportExportController {
         return ApiResponse.success(Map.of("allowed", allowed(user, policy(user.tenantId()))));
     }
 
+    public void requireFileDownload(HttpServletRequest request, String fileId) {
+        var user = identity(request);
+        var policy = policy(user.tenantId());
+        boolean granted = allowed(user, policy) && stillAllowed(request, user, policy);
+        audit(user, "file-download", fileId, granted ? "authorized" : "denied", "policyVersion=" + policy.version());
+        if (!granted) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Report download not permitted");
+    }
+
     @GetMapping("/permission-center/report-exports")
     public ApiResponse<?> settings(HttpServletRequest request) {
         var user = manager(request);

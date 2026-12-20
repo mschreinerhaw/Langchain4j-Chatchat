@@ -1457,7 +1457,7 @@
   min-height: 0;
   margin-left: var(--sidebar-width);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--right-panel-width);
+  grid-template-columns: minmax(0, 1fr);
   gap: clamp(10px, 1.2vw, 16px);
   padding: clamp(6px, 1vw, 12px) clamp(12px, 1.5vw, 22px) clamp(14px, 1.6vw, 24px) 0;
   overflow: hidden;

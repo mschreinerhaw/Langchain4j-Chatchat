@@ -58,6 +58,11 @@ export async function apiRequest(path, options = {}) {
     }
   });
 
+  if (options.responseType === "reportPreview" && response.ok) {
+    const type = response.headers.get("content-type")?.split(";")[0];
+    if (!["text/plain", "image/png", "application/json"].includes(type)) throw new Error("Invalid preview type");
+    return response.blob();
+  }
   if (options.responseType === "blob" && response.ok) {
     if (response.headers.get("content-type")?.split(";")[0] !== "application/octet-stream")
       throw new Error("????????????");

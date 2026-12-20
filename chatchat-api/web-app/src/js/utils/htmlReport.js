@@ -8,7 +8,7 @@ export async function loadOriginalHtmlReport(descriptor, signal) {
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(descriptor?.entryFileId || '')) throw new Error('报告入口无效');
   const auth = getStoredAuthSession();
   const headers = { ...(auth?.token ? { Authorization: `Bearer ${auth.token}` } : {}), ...workspaceHeaders() };
-  const response = await fetch(`/api/v1/interactions/user-assets/${encodeURIComponent(descriptor.entryFileId)}/content`, { signal, headers });
+  const response = await fetch(`/api/v1/interactions/user-assets/${encodeURIComponent(descriptor.entryFileId)}/content?preview=true`, { signal, headers });
   if (!response.ok) throw new Error('无法读取已归档的报告原文');
   return response.text();
 }

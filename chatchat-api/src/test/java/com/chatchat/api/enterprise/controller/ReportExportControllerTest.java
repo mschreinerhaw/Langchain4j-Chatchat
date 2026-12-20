@@ -61,6 +61,23 @@ class ReportExportControllerTest {
     }
 
     @Test
+    void downloadsCheckCurrentRoleAndAuditRevocation() throws Exception {
+        var user = request("tenant-a", false, "reader");
+        var id = "a".repeat(64);
+        assertThatThrownBy(() -> controller.requireFileDownload(user, id)).isInstanceOf(ResponseStatusException.class);
+        controller.save(request("tenant-a", true, "admin"),
+            new ReportExportController.Policy(false, "", Set.of("reader"), 0));
+        when(identities.isActiveIdentity("tenant-a", "user")).thenReturn(true);
+        when(identities.getUserView("user")).thenReturn((UserView) user.getAttribute(ApiAuthenticationFilter.CURRENT_USER_VIEW));
+        controller.requireFileDownload(user, id);
+        verify(audits).saveAndFlush(argThat(event -> "authorized".equals(event.getResult()) && id.equals(event.getResourceId())));
+        when(identities.isActiveIdentity("tenant-a", "user")).thenReturn(false);
+        assertThatThrownBy(() -> controller.requireFileDownload(user, id)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> controller.requireFileDownload(request("tenant-b", false, "reader"), id))
+            .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
     void printViewRequiresAnArchivedReportAndBoundedChartSelections() {
         var selected = new ReportExportSource.ChartView(1, 40d, 100d, List.of(1), "T-002");
         var invalid = new ReportExportSource.ChartView(1, 80d, 10d, List.of(), null);

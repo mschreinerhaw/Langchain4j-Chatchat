@@ -33,7 +33,7 @@ it('reopens inline Markdown charts through the authorized delivery API and ignor
     steps: [{ openCodeActivity: { taskId, runId, stage: 'ANALYZE' } }] };
   const fetch = vi.fn(async path => ({
     ok: true,
-    headers: new Headers({ 'Content-Type': path.endsWith('/content') ? 'application/octet-stream' : 'application/json' }),
+    headers: new Headers({ 'Content-Type': path.endsWith('/content?preview=true') ? 'image/png' : 'application/json' }),
     json: async () => ({ code: 200, data: { terminal: true, files: [], archivedFiles: [entry, first, second, extra, foreign] } }),
     blob: async () => png
   }));
@@ -55,9 +55,9 @@ it('reopens inline Markdown charts through the authorized delivery API and ignor
       .map(image => [image.alt, image.getAttribute('src')])).toEqual([
       ['Trend', 'blob:trend'], ['Start', 'blob:start'], ['extra.png', 'blob:extra']
     ]));
-    const paths = fetch.mock.calls.map(([path]) => path).filter(path => path.endsWith('/content'));
+    const paths = fetch.mock.calls.map(([path]) => path).filter(path => path.endsWith('/content?preview=true'));
     expect(paths).toEqual([first, second, extra].map(file => expect.stringContaining(
-      `/runs/${runId}/${taskId}/delivery/${file.id}/content`)));
+      `/runs/${runId}/${taskId}/delivery/${file.id}/content?preview=true`)));
     expect(host.textContent).toContain('Foreign');
     expect(host.textContent).toContain('External');
     await component.refreshLiveResults();
@@ -168,7 +168,7 @@ it('opens an authorized HTML bundle before registered notes and does not fetch J
     await app.mount(host).refreshLiveResults();
     await vi.waitFor(() => expect(host.querySelector('.html-report-viewer .native-recovered-answer h1')?.textContent)
       .toBe('Supporting notes'));
-    expect(fetch.mock.calls.some(([path]) => path.endsWith('/content'))).toBe(false);
+    expect(fetch.mock.calls.some(([path]) => path.endsWith('/content?preview=true'))).toBe(false);
     expect(host.textContent).not.toContain('Native answer');
   } finally {
     app.unmount();
@@ -208,7 +208,7 @@ it('presents recovered JSON of any basename before the native reply', async () =
     content:'Original native reply',steps:[{openCodeActivity:{taskId,runId:'run',stage:'ANALYZE'}}]};
   const source='{"records":42}';
   vi.stubGlobal('fetch',vi.fn(async path=>({
-    ok:true,headers:new Headers({'Content-Type':path.endsWith('/content')?'application/octet-stream':'application/json'}),
+    ok:true,headers:new Headers({'Content-Type':path.endsWith('/content?preview=true')?'text/plain':'application/json'}),
     json:async()=>({code:200,data:{terminal:true,files:[],archivedFiles:[file],archivedPresentationFallback:true,
       archivedJsonFileId:file.id,finalText:message.content}}),
     blob:async()=>({size:source.length,text:async()=>source})
@@ -234,7 +234,7 @@ it('automatically renders the authorized result.json alongside the final answer'
     content:'Final answer', steps:[{openCodeActivity:{taskId, runId, stage:'ANALYZE'}}]};
   const original = '{"count":9007199254740993,"decimal":0.1234567890123456789,"items":[{"name":"<img src=x>"}]}';
   const fetch = vi.fn(async path => ({
-    ok:true, headers:new Headers({'Content-Type':path.endsWith('/content') ? 'application/octet-stream' : 'application/json'}),
+    ok:true, headers:new Headers({'Content-Type':path.endsWith('/content?preview=true') ? 'text/plain' : 'application/json'}),
     json:async () => ({code:200,data:{terminal:true,files:[],archivedFiles:[
       artifact, {...artifact,id:'c'.repeat(64),fileName:'report.md'},
       {...artifact,id:'d'.repeat(64),runId:'foreign',fileName:'foreign.json'}
@@ -273,7 +273,7 @@ it('automatically renders the authorized result.json alongside the final answer'
     expect(results.textContent).not.toMatch(/result\.json|个字段|查看 JSON 原文|下载/);
     expect(results.querySelector('ul, pre')).toBeNull();
     expect(host.textContent).toContain('Final answer');
-    expect(fetch.mock.calls.some(([path]) => path.endsWith('/delivery/' + artifact.id + '/content'))).toBe(true);
+    expect(fetch.mock.calls.some(([path]) => path.endsWith('/delivery/' + artifact.id + '/content?preview=true'))).toBe(true);
   } finally {
     app.unmount();
     vi.unstubAllGlobals();
@@ -294,7 +294,7 @@ it.each(['native-text', 'json-only', 'native-text-with-json', 'malformed-json', 
     : hasMarkdown ? JSON.stringify({reportMarkdown:'# Snapshot\n\n**Three rows**',
       ...(kind === 'markdown-with-native' ? {rows:3} : {})}) : '{"rows":3}';
   const fetch = vi.fn(async path => ({
-    ok:true, headers:new Headers({'Content-Type':path.endsWith('/content') ? 'application/octet-stream' : 'application/json'}),
+    ok:true, headers:new Headers({'Content-Type':path.endsWith('/content?preview=true') ? 'text/plain' : 'application/json'}),
     json:async () => ({code:200,data:{terminal:true,archivedFiles:archived,
       finalText:jsonOnly ? '' : kind === 'markdown-with-native'
         ? '## Snapshot\n\nThree rows' : '## Finished with OpenCode'}}),

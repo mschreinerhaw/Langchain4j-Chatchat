@@ -77,12 +77,16 @@ it('renders native compaction alongside ordinary model events', async () => {
       [1,{...start,sequence:1}],
       [2,{...start,sequence:2,type:'MODEL_REQUEST_COMPLETED',nativeEventType:'model.request.completed',
         observedStatus:'SUCCEEDED',durationMs:18000,usage:{totalTokens:900}}],
-      [3,{...start,sequence:3,executionStage:'PRIMARY_ANALYSIS'}]
+      [3,{...start,sequence:3,executionStage:'PRIMARY_ANALYSIS'}],
+      [4,{sequence:4,nativeEventType:'tool.failed',tool:'write',workbench:{error:'The tool call was not executed because the output token limit (stop reason: length) was reached'}}],
+      [5,{sequence:5,nativeEventType:'tool.failed',tool:'write',workbench:{error:'No space left on device'}}]
     ]));
     shell.visible(true);
     await new Promise(resolve => dom.window.setTimeout(resolve, 160));
     const events = dom.window.document.querySelector('#wb-events');
-    expect(events.querySelectorAll('.wb-card')).toHaveLength(3);
+    expect(events.querySelectorAll('.wb-card')).toHaveLength(5);
+    expect(events.querySelector('[data-sequence="4"] strong').textContent).toContain('未执行');
+    expect(events.querySelector('[data-sequence="5"] strong').textContent).toContain('失败');
     expect(events.textContent).toContain('正在请求模型');
     for (const label of ['正在压缩上下文','上下文压缩完成','18.0 秒','900 Token']) expect(events.textContent).toContain(label);
   } finally { dom.window.close(); }

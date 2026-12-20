@@ -365,6 +365,16 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
     card.append(el('strong', title || '运行事件'));
     const call = starts.get(toolKey(row));
     const details = {...(call?.workbench || {}), ...view};
+    const truncatedWrite = label==='tool.failed' && ['write','runtime_browser_chunk'].includes(row.tool) &&
+     /^The tool call was not executed because the output token limit/i.test(String(details.error || '').trim());
+    if (truncatedWrite) {
+     card.firstChild.textContent = toolTitle + ' · 输出截断，未执行';
+     card.append(el('p','模型在生成参数时达到单次输出上限，本次没有写入文件。长网页可分段写入，从上次成功的回执继续。','error'));
+     const evidence=el('details');
+     evidence.append(el('summary','查看原始错误'),el('pre',details.error));
+     card.append(evidence);
+     delete details.error;
+    }
     if(browser){
      let receipt;
      try{receipt=JSON.parse(view.result || view.error);}catch{}

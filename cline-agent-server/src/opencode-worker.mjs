@@ -335,7 +335,8 @@ export async function openCodeWorker(config, session) {
         headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
       },
       ...(browser ? {runtime_browser:{
-        type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url))],
+        type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),
+          ...(agent === 'runtime-analysis' ? ['--output-tokens',String(maxOutputTokens)] : [])],
         cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},
       }} : {}),
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {

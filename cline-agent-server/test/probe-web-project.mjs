@@ -12,8 +12,8 @@ import {bundle} from '../src/browser-bundle.mjs';
 const script=name=>fileURLToPath(new URL('../src/'+name+'.mjs',import.meta.url));
 await mkdir('/workspace/work',{recursive:true});
 let id=0;
-function client(){
- const child=spawn(process.execPath,[script('opencode-browser')],{stdio:['pipe','pipe','inherit']});
+function client(...args){
+ const child=spawn(process.execPath,[script('opencode-browser'),...args],{stdio:['pipe','pipe','inherit']});
  const reader=createInterface({input:child.stdout})[Symbol.asyncIterator]();
  return {close:()=>child.stdin.end(),async interrupt(){
   const exit=once(child,'exit');
@@ -32,7 +32,21 @@ function client(){
  }};
 }
 const entry='work/index.html',js='work/app.js',css='work/app.css';
-let mcp=client();
+let mcp=client('--output-tokens','4096');
+try {
+ const size=await mcp.sectionLimit();
+ assert.equal(size,2048);
+ const file='output/sections/test.html';
+ const html='<html><body>'+'<p>sample</p>'.repeat(800)+'</body></html>';
+ let state;
+ for(let i=0;i<html.length;i+=size){
+  state=await mcp.send(file,html.slice(i,i+size),state?.sha256);
+  assert.equal(state.nextSectionChars,size);
+ }
+ assert.equal(await readFile('/workspace/'+file,'utf8'),html);
+ console.log('Bounded sections verified for 4096 output tokens');
+}finally{mcp.close();}
+mcp=client();
 try{
  await mcp.send(entry,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="app.css"><h1>Orders</h1><button>Add</button><p>0</p><canvas></canvas><script type="module" src="app.js"></script>');
  await mcp.send(css,'body{max-width:900px;margin:20px auto;font:18px sans-serif}canvas{max-width:100%}');

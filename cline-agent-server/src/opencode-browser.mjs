@@ -17,10 +17,16 @@ const tool={name:'test',description:'Offline work/ or output/ HTML; page-relativ
 
 // An MCP section can be larger than a model token count. Keep the independent
 // request envelope and file byte limits, and count Unicode code points as JSON Schema does.
+// Advertise a conservative section size for analysis. A character count is
+// not a token count. Leave room for JSON, tool metadata and non-ASCII text.
+// Preserve the transport ceiling for already generated, complete requests.
 const sectionLimit=16*1024;
-const chunkTool={name:'chunk',description:'Build long web files in sections. Omit content to resume (hash and tail). Create without hash; append with previous sha256. Stale writes rejected.',
+const outputTokens=process.argv[2]==='--output-tokens'?Number(process.argv[3]):undefined;
+const sectionSize=Number.isSafeInteger(outputTokens)&&outputTokens>0
+  ? Math.min(sectionLimit, Math.max(1, Math.floor(outputTokens/2))) : sectionLimit;
+const chunkTool={name:'chunk',description:`Write HTML, CSS or JS in resumable sections of up to ${sectionSize} characters. Create without hash; append with previous sha256. Omit content for current hash and tail. Stale writes rejected.`,
  inputSchema:{type:'object',additionalProperties:false,required:['path'],properties:{
-  path:{type:'string'},content:{type:'string',maxLength:sectionLimit},sha256:{type:'string'}}}};
+  path:{type:'string'},content:{type:'string',minLength:1,maxLength:sectionSize},sha256:{type:'string'}}}};
 
 // Pin each directory before descending. Recursive mkdir on an unchecked path
 // could follow a workspace symlink before the final file identity check.
@@ -129,6 +135,7 @@ for await(const line of createInterface({input:process.stdin})){
   else if(request.method==='ping')result={};
   else if(request.method==='tools/call'&&[tool.name,chunkTool.name].includes(request.params.name)&&line.length<=32768){
    const receipt=await (request.params.name===tool.name?run:chunk)(request.params.arguments);
+   if(request.params.name===chunkTool.name)receipt.nextSectionChars=sectionSize;
    result={isError:receipt.status!=='PASSED',content:[{type:'text',text:JSON.stringify(receipt)}]};
   }else throw Error('Unsupported request');
   console.log(JSON.stringify({jsonrpc:'2.0',id:request.id,result}));

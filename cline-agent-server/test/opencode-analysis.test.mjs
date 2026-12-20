@@ -154,6 +154,22 @@ test('break a mutable shell loop without fabricating success or blocking other s
   assert.doesNotThrow(()=>before(event));
 });
 
+test('snapshot repeats require same session, range and native result and allow full retry',async()=>{
+  const emit=await observer();
+  const input={path:'input/data/3/source-2.jsonl',offset:5,limit:50};
+  const text='a'.repeat(21000);
+  const read=(session='s',page=input,value=text)=>emit(session,'',value,{tool:'read',input:page});
+  assert.equal(read(),text);
+  emit('s','ls','done');
+  assert.equal(read('child'),text);
+  assert.equal(read('s',{...input,offset:6}),text);
+  assert.equal(read('s',input,text+'b'),text+'b');
+  const duplicate=read();
+  assert.equal(JSON.parse(duplicate).type,'snapshot_repeat');
+  assert.ok(duplicate.length<1200);
+  assert.equal(read(),text);
+});
+
 test('default large snapshot reads are bounded without changing explicit pages or failure receipts', async () => {
   const emit=await observer();
   const text='行'.repeat(14500)+'end';
@@ -163,7 +179,8 @@ test('default large snapshot reads are bounded without changing explicit pages o
   assert.equal(preview.partial,true);
   assert.equal(preview.nativeResultBytes,Buffer.byteLength(text));
   assert.ok(Buffer.byteLength(preview.nativeReadPrefix)<=3072);
-  assert.equal(read({path:process.cwd()+'/'+path}),read({path}));
+  assert.equal(JSON.parse(read({path:process.cwd()+'/'+path})).count,2);
+  assert.equal(JSON.parse(read({path})).count,3);
   assert.equal(read({path},'failed'),text);
   for(const input of [{path,offset:1},{path,limit:2},{path:'work/source-1.jsonl'},{path:'../'+path}])
     assert.equal(read(input),text);

@@ -33,7 +33,7 @@ export const dashboardTool = {
 
 export const statusTool = {
   name:'status',
-  description:'Read task-local progress after compaction or interruption. Existing work scripts, source revisions, Python execution receipts, report components and output files. No execution or file contents.',
+  description:'Read task-local progress after compaction or interruption. Mounted snapshot paths and sizes, directory availability, existing work scripts, source revisions, Python execution receipts, report components and output files. No execution or file contents.',
   inputSchema:{type:'object',additionalProperties:false,properties:{}}
 };
 
@@ -81,6 +81,34 @@ async function inspect(path, describe=false) {
     }
     return item;
   } finally { await handle.close(); }
+}
+
+// Bounded metadata only. Never walk links or read snapshot contents.
+async function mountedInputs() {
+  const base='/workspace/input/data';
+  const snapshots=[];
+  try {
+    if (await realpath(base)!==base) return {state:'unavailable'};
+    let scanned=0;
+    for await (const dir of await opendir(base)) {
+      if (++scanned>64) return {state:'partial',snapshots};
+      if (!dir.isDirectory() || !/^\d{1,9}$/.test(dir.name)) continue;
+      const parent=base+'/'+dir.name;
+      if (await realpath(parent)!==parent) continue;
+      for await (const entry of await opendir(parent)) {
+        if (++scanned>64 || snapshots.length>=8) return {state:'partial',snapshots};
+        if (!entry.isFile() || !/^source-\d+\.jsonl?$/.test(entry.name)) continue;
+        const path=parent+'/'+entry.name;
+        const fd=await open(path, constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+        try {
+          const info=await fd.stat();
+          if (info.isFile() && info.nlink===1 && await realpath('/proc/self/fd/'+fd.fd)===path)
+            snapshots.push({path:path.slice('/workspace/'.length),bytes:info.size});
+        } finally { await fd.close(); }
+      }
+    }
+    return {state:'scanned',snapshots};
+  } catch (e) { return {state:e.code==='ENOENT'?'missing':'unavailable',snapshots}; }
 }
 
 export async function progressStore(directory) {
@@ -141,12 +169,16 @@ export async function progressStore(directory) {
       const receipts = last.all().map(row=>JSON.parse(row.value));
       const files = [];
       let partial = false;
-      for (const dir of ['work','output','output/result']) {
+      const directories={};
+      for (const dir of ['work','output','output/result','output/chart','output/report']) {
         const base = '/workspace/'+dir;
         try {
-          if (await realpath(base) !== base) continue;
+          directories[dir]='unavailable';
+          if (await realpath(base) !== base) { partial=true; continue; }
+          directories[dir]='empty';
           let scanned=0, included=0;
           for await (const entry of await opendir(base)) {
+            directories[dir]='nonempty';
             if (++scanned > 256 || included >= 12) { partial=true; break; }
             if (!entry.isFile() || !/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,126}\.(?:py|json|html|md|png|xlsx)$/u.test(entry.name)) continue;
             const item = await inspect(dir+'/'+entry.name,files.filter(f=>f.arrays).length<2);
@@ -159,7 +191,7 @@ export async function progressStore(directory) {
             files.push(item);
             included++;
           }
-        } catch (err) { if (err.code !== 'ENOENT') partial=true; }
+        } catch (err) { if (err.code === 'ENOENT') directories[dir]='missing'; else { directories[dir]='unavailable'; partial=true; } }
       }
       // Match by content even after a rename. Never report stale selectors for a changed file.
       const seen = new Set();
@@ -181,7 +213,7 @@ export async function progressStore(directory) {
       }
       const recent = receipts.slice(0,8).map(r=>r.report
         ? {...r,report:{path:r.report.path,sha256:r.report.sha256}} : r);
-      return {files,receipts:recent,dashboards,partial};
+      return {inputs:await mountedInputs(),directories,files,receipts:recent,dashboards,partial};
     }
   };
 }

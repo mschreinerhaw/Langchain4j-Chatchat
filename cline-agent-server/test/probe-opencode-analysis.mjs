@@ -13,7 +13,8 @@ const path = 'input/data/0/data-supply-manifest.json';
 const command = `python3 -c "print(open('input/data/0/sample.jsonl').read())"`;
 const dataset = 'input/data/0/source-1.jsonl';
 const calls = [['read',{path}], ...Array.from({length:7},()=>['shell',{command}]),
-  ['read',{path,offset:1,limit:1}], ['read',{path:dataset}], ['read',{path:dataset,offset:48,limit:1}]];
+  ['read',{path,offset:1,limit:1}], ['read',{path:dataset}], ['read',{path:dataset,offset:48,limit:1}],
+  ['read',{path:dataset}], ...Array.from({length:3},()=>['read',{path:dataset,offset:2,limit:12}])];
 const root = await mkdtemp(join(tmpdir(),'analysis-probe-'));
 const workspace = join(root,'workspace'), profile = join(root,'profile'), configFile = join(root,'config.json');
 let receipts = [];
@@ -68,6 +69,10 @@ try {
     assert.match(receipts[9],/snapshot_preview/);
     assert.ok(receipts[9].length < 4096);
     assert.match(receipts[10],/"row":48/);
+    assert.match(receipts[11],/snapshot_repeat/);
+    assert.match(receipts[13],/snapshot_repeat/);
+    assert.equal(receipts[12],receipts[14]);
+    console.log('PASS: duplicate page and full retry',receipts[12].length,receipts[13].length,receipts[14].length);
     console.log('PASS: bounded JSONL preview and raw page',receipts[9].length);
     console.log('PASS: native inventory, two successful reads, five skipped duplicates, explicit raw read');
   } finally { await native.close(); }

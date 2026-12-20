@@ -75,11 +75,34 @@ function fixedSnapshot(input) {
   } catch { return false; }
 }
 
+// Only after native authorization and execution. Retain digests, never page data.
+export function snapshotHistory(root) {
+  const pages = new Map();
+  return (sessionID,input,text) => {
+    if (typeof input?.path !== 'string' || Object.keys(input).some(k=>!['path','offset','limit'].includes(k))) return;
+    const path = input.path.startsWith(root+'/') ? input.path.slice(root.length+1) : input.path.replace(/^\.\//,'');
+    if (!/^input\/data\/\d+\/source-\d+\.jsonl?$/.test(path) || Buffer.byteLength(text)<2048) return;
+    const nativeResultSha256 = hash(text);
+    const key = hash([sessionID,path,input.offset,input.limit,nativeResultSha256]);
+    const count = (pages.get(key) ?? 0)+1;
+    pages.delete(key);
+    if (pages.size>=128) pages.delete(pages.keys().next().value);
+    pages.set(key,count);
+    // A deliberate retry of an explicit page can recover its full contents after compaction.
+    if (count===1 || (('offset' in input || 'limit' in input) && count%2===1)) return;
+    return JSON.stringify({type:'snapshot_repeat',path,count,partial:true,nativeResultSha256,
+      nativeResultBytes:Buffer.byteLength(text),offset:input.offset,limit:input.limit,
+      access:{fullFile:path,page:'Retry explicit page for full text or change offset/limit'},
+      nativeReadPrefix:Buffer.from(text).subarray(0,640).toString('utf8').replace(/\uFFFD$/,'')});
+  };
+}
+
 export default {
   id: 'runtime-analysis',
   async setup({tool}) {
     const root = process.cwd();
     const previous = new Map();
+    const repeat = snapshotHistory(root);
     // A second successful execution is an independent check. A third
     // identical query on the same immutable input cannot add evidence.
     await tool.hook('execute.before', event => {
@@ -110,7 +133,7 @@ export default {
       if (event.status !== 'completed' || result?.content?.length !== 1 ||
           result.content[0].type !== 'text' || typeof result.content[0].text !== 'string') return;
       if (name === 'read') {
-        const index = snapshotPreview(root, input, result.content[0].text) ?? inventoryPreview(root, input);
+        const index = repeat(sessionID,input,result.content[0].text) ?? snapshotPreview(root, input, result.content[0].text) ?? inventoryPreview(root, input);
         if (index) result.content = [{type:'text', text:index}];
         return;
       }

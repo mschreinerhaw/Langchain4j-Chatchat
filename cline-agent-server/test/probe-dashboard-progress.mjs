@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 // Run only inside a disposable worker with a fresh workspace.
 process.chdir('/workspace');
-for(const path of ['work','/tmp/state','/tmp/other']) mkdirSync(path);
+for(const path of ['/tmp/state','/tmp/other']) mkdirSync(path);
 const args=['--create-source','--dataset-profile','--progress-dir','/tmp/state','--dashboard'];
 function rpc(name,values={},flags=args){
   const req={jsonrpc:'2.0',id:1,method:name?'tools/call':'tools/list',params:{name,arguments:values}};
@@ -19,6 +19,14 @@ const call=(...args)=>JSON.parse(rpc(...args).result.content[0].text);
 assert.deepEqual(rpc(null,{},[]).result.tools.map(t=>t.name),['execute']);
 assert.ok(rpc('dashboard',{},args.slice(0,-1)).error);
 assert.match(call('execute',{path:'analysis_sdk'}).error,/without path/);
+mkdirSync('input/data/0',{recursive:true});
+writeFileSync('input/data/0/source-1.jsonl','{}');
+symlinkSync('/etc/passwd','input/data/0/source-2.jsonl');
+const initial=call('status');
+assert.equal(initial.directories.work,'empty');
+assert.equal(initial.directories['output/result'],'empty');
+assert.equal(initial.directories['output/chart'],'missing');
+assert.deepEqual(initial.inputs.snapshots,[{path:'input/data/0/source-1.jsonl',bytes:2}]);
 const path='work/a.py';
 writeFileSync(path,'from analysis_sdk import Report\nprint(1)');
 const state=()=>call('status').files.find(f=>f.path===path);
@@ -27,6 +35,14 @@ assert.equal(call('execute',{path}).exitCode,0);
 assert.equal(state().execution,'succeeded');
 const help=call('execute',{module:'analysis_sdk',args:['--report-help']});
 assert.equal(help.progress.files.find(f=>f.path===path).execution,'succeeded');
+const queries=[false,false,true].map((fullHelp,id)=>JSON.stringify({id,method:'tools/call',
+  params:{name:'execute',arguments:{module:'analysis_sdk',args:['--report-help'],fullHelp}}}));
+const series=spawnSync(process.execPath,[fileURLToPath(new URL('../src/opencode-python.mjs',import.meta.url)),...args],
+  {encoding:'utf8',input:queries.join('\n')+'\n'});
+const [first,second,third]=series.stdout.trim().split('\n').map(line=>JSON.parse(JSON.parse(line).result.content[0].text));
+assert.equal(second.cached,true);
+assert.ok(second.stdout.length<first.stdout.length);
+assert.equal(first.stdout,third.stdout);
 writeFileSync(path,'raise ValueError()');
 assert.equal(state().execution,'changed');
 assert.equal(call('execute',{path}).exitCode,1);

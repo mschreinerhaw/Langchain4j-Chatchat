@@ -23,6 +23,9 @@ const dashboard = progress && process.argv.includes('--dashboard');
 // Only the signed HTML analysis profile uses this result directory.
 // Pin its parent under the runner UID; never follow a redirected output path.
 if (dashboard) {
+  const work=workspace+'/work';
+  await mkdir(work,{recursive:true,mode:0o700});
+  if (await realpath(work)!==work) throw Error('Invalid work directory');
   const output = workspace+'/output';
   await mkdir(output,{recursive:true,mode:0o700});
   const parent = await open(output,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
@@ -55,6 +58,7 @@ const tool = {
       ...(createSource ? {source:{type:'string',minLength:1,maxLength:sourceLimit,
         description:'Python source for a NEW work/<name>.py (bare filenames resolve under work/), created exclusively before execution. Omit for existing files.'}} : {}),
       module: { type: 'string', enum: ['analysis_sdk'] },
+      ...(progress?{fullHelp:{type:'boolean',description:'Include full signatures on repeated --report-help.'}}:{}),
       args: { type: 'array', items: { type: 'string' }, maxItems: 2,
         description: 'Optional SDK arguments: --help, --report-help, --discover, --profile-all, --explore, --dataset <reference>, or --query-request work/<file>.json' },
     },
@@ -65,6 +69,8 @@ const tool = {
 
 async function pythonArguments(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid Python arguments');
+  if (Object.hasOwn(input,'fullHelp') && (!progress || typeof input.fullHelp!=='boolean'
+      || input.module!=='analysis_sdk' || input.args?.[0]!=='--report-help')) throw Error('Invalid fullHelp option');
   let path = input.path;
   if (typeof path === 'string') {
     if (path.startsWith(workspace + '/')) path = path.slice(workspace.length + 1);
@@ -171,12 +177,19 @@ async function capture(stream, name) {
   }
 }
 
+// SDK signatures are static for this MCP process. Refresh file state on every hit.
+let reportHelp;
 async function execute(input, render=false) {
   let args;
   try {
     args = render ? ['-m','analysis_sdk.dashboard'] : await pythonArguments(input);
   } catch (error) {
     return resultContent({ status: 'FAILED', error: error.message, exitCode: null, stdout: '', stderr: '' });
+  }
+  const help = progress && args[0]==='-m' && args[2]==='--report-help';
+  if (help && reportHelp && !input.fullHelp) {
+    return resultContent({cached:true,exitCode:0,stdout:reportHelp,stderr:'',
+      progress:await progress.status().catch(()=>null)});
   }
   const useEntry = createSource && args[0].startsWith(workspace+'/work/');
   const entry = useEntry ? [fileURLToPath(new URL('./opencode-python-entry.py',import.meta.url))] : [];
@@ -220,6 +233,9 @@ async function execute(input, render=false) {
         const receipt=JSON.parse(stdout.text);
         if (receipt.schemaVersion==='analysis-tool-receipt.v1' && /^[A-Z0-9_]{1,64}$/.test(receipt.code)) sdkCode=receipt.code;
       } catch {}
+    }
+    if (help && !failure && !stdout.saved && !stderr.text) {
+      reportHelp=stdout.text.split('\n').slice(0,10).join('\n')+'\n[Cached overview. fullHelp:true returns all signatures.]';
     }
     const resume = progress && args[2]==='--report-help' ? await progress.status().catch(()=>null) : null;
     const datasets = dashboard && relative && !failure ? await progress.datasets().catch(()=>[]) : [];

@@ -43,6 +43,14 @@ const [first,second,third]=series.stdout.trim().split('\n').map(line=>JSON.parse
 assert.equal(second.cached,true);
 assert.ok(second.stdout.length<first.stdout.length);
 assert.equal(first.stdout,third.stdout);
+const sdkHelp=spawnSync(process.execPath,[fileURLToPath(new URL('../src/opencode-python.mjs',import.meta.url)),...args],
+  {encoding:'utf8',input:queries.join('\n').replaceAll('--report-help','--help')+'\n'});
+const [a,b,c]=sdkHelp.stdout.trim().split('\n').map(line=>JSON.parse(JSON.parse(line).result.content[0].text));
+assert.equal(b.cached,true);
+assert.equal(a.stdout,c.stdout);
+assert.ok(b.stdout.length<a.stdout.length);
+console.log('help stdout bytes',Buffer.byteLength(a.stdout),Buffer.byteLength(b.stdout),
+  'report-help stdout bytes',Buffer.byteLength(first.stdout),Buffer.byteLength(second.stdout));
 writeFileSync(path,'raise ValueError()');
 assert.equal(state().execution,'changed');
 assert.equal(call('execute',{path}).exitCode,1);
@@ -140,3 +148,16 @@ for(const viewport of ['desktop','phone']){
 }
 assert.equal(runs,4);
 console.log('PASS',report);
+
+const signed=[...args,'--report-rule',JSON.stringify({minCount:1,formats:['html','md']})];
+const job='work/snapshot.py';
+writeFileSync(job,`import os
+from PIL import Image
+os.makedirs('output/chart',exist_ok=True)
+Image.new('RGB',(320,200)).save('output/chart/snapshot.png')
+`);
+const observedFiles=call('execute',{path:job},signed).outputSnapshot;
+assert.deepEqual(observedFiles.observed.find(r=>r.path==='output/chart/snapshot.png').pngHeader,{width:320,height:200});
+assert.ok(Buffer.byteLength(JSON.stringify(observedFiles))<=1600);
+assert.equal(call('execute',{path:job}).outputSnapshot,undefined);
+console.log('PASS output snapshot bytes',Buffer.byteLength(JSON.stringify(observedFiles)));

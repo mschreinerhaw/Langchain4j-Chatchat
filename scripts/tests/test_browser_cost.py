@@ -37,3 +37,13 @@ class BrowserCostTest(unittest.TestCase):
         self.assertIsNone(cost([event("a", 0), event("a", 5, "TOOL_COMPLETED"),
                                 event("delivery-browser-b", 8, "TOOL_COMPLETED")], 100)["under15Pct"])
         self.assertTrue(cost([event("a", 0), event("a", 5, "TOOL_COMPLETED")], 100)["under15Pct"])
+
+    def test_after_first_preview(self):
+        after = runpy.run_path(str(Path(__file__).resolve().parents[1] / "audit-opencode-run.py"))["after_first_preview"]
+        rows = [event("a", 10, "TOOL_FAILED"), event("delivery-browser-final", 20, "TOOL_COMPLETED")]
+        self.assertIsNone(after(rows, [], 100))
+        rows.extend([event("b", 30, "TOOL_COMPLETED"), event("c", 31)])
+        rounds = [{"startMs": 29, "usage": {"totalTokens": 100}},
+                  {"startMs": 31, "usage": {"totalTokens": 20}}, {"startMs": 42, "usage": {}}]
+        self.assertEqual(after(rows, rounds, 100), dict(firstPassMs=30, remainingMs=70,
+                         modelRequests=2, observedTokens=20, unmetered=1, toolStarts={"runtime_browser_test": 1}))

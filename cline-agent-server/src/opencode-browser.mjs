@@ -262,6 +262,10 @@ async function run(args){
  if(verifyBrowser&&!args.viewports&&!receipt.reused){
   receipt.batchOption={viewports:['desktop','phone'],insteadOf:'viewport'};
  }
+ if(progressIndex>0 && receipt.status==='PASSED'){
+  const {reportRule,outputSummary}=await import('./analysis-progress.mjs');
+  receipt.outputSnapshot=await outputSummary(progress,reportRule(process.argv));
+ }
  receipt.elapsedMs=Date.now()-started;
  return {...receipt,entry:project.path,entrySha256:project.entrySha256};
 }

@@ -60,7 +60,7 @@ const tool = {
       ...(createSource ? {source:{type:'string',minLength:1,maxLength:sourceLimit,
         description:'Python source for a NEW work/<name>.py (bare filenames resolve under work/), created exclusively before execution. Omit for existing files.'}} : {}),
       module: { type: 'string', enum: ['analysis_sdk'] },
-      ...(progress?{fullHelp:{type:'boolean',description:'Include full signatures on repeated --report-help.'}}:{}),
+      ...(progress?{fullHelp:{type:'boolean',description:'Include full output on repeated --help or --report-help.'}}:{}),
       args: { type: 'array', items: { type: 'string' }, maxItems: 2,
         description: 'Optional SDK arguments: --help, --report-help, --discover, --profile-all, --explore, --dataset <reference>, or --query-request work/<file>.json' },
     },
@@ -72,7 +72,7 @@ const tool = {
 async function pythonArguments(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid Python arguments');
   if (Object.hasOwn(input,'fullHelp') && (!progress || typeof input.fullHelp!=='boolean'
-      || input.module!=='analysis_sdk' || input.args?.[0]!=='--report-help')) throw Error('Invalid fullHelp option');
+      || input.module!=='analysis_sdk' || !['--help','--report-help'].includes(input.args?.[0]))) throw Error('Invalid fullHelp option');
   let path = input.path;
   if (typeof path === 'string') {
     if (path.startsWith(workspace + '/')) path = path.slice(workspace.length + 1);
@@ -180,7 +180,9 @@ async function capture(stream, name) {
 }
 
 // SDK signatures are static for this MCP process. Refresh file state on every hit.
-let reportHelp;
+const helpCache=new Map();
+const rule=dashboard?helpers.reportRule(process.argv):undefined;
+const outputSnapshot=()=>rule?helpers.outputSummary(progress,rule):undefined;
 async function execute(input, render=false) {
   let args;
   try {
@@ -188,10 +190,10 @@ async function execute(input, render=false) {
   } catch (error) {
     return resultContent({ status: 'FAILED', error: error.message, exitCode: null, stdout: '', stderr: '' });
   }
-  const help = progress && args[0]==='-m' && args[2]==='--report-help';
-  if (help && reportHelp && !input.fullHelp) {
-    return resultContent({cached:true,exitCode:0,stdout:reportHelp,stderr:'',
-      progress:await progress.status().catch(()=>null)});
+  const help = progress && args[0]==='-m' && ['--help','--report-help'].includes(args[2]) ? args[2] : null;
+  if (help && helpCache.has(help) && !input.fullHelp) {
+    return resultContent({cached:true,exitCode:0,stdout:helpCache.get(help),stderr:'',
+      outputSnapshot:await outputSnapshot()});
   }
   const useEntry = createSource && args[0].startsWith(workspace+'/work/');
   const entry = useEntry ? [fileURLToPath(new URL('./opencode-python-entry.py',import.meta.url))] : [];
@@ -226,7 +228,7 @@ async function execute(input, render=false) {
       try { progress.save(receipt); } catch { receipt.progressSaved=false; }
       if (render) {
         if (failure) return {isError:true,content:[{type:'text',text:stdout.text || failure}]};
-        return resultContent({...receipt,browserBatch:helpers.browserBatch(receipt.report.path)});
+        return resultContent({...receipt,outputSnapshot:await outputSnapshot(),browserBatch:helpers.browserBatch(receipt.report.path)});
       }
     }
     let sdkCode;
@@ -237,11 +239,11 @@ async function execute(input, render=false) {
       } catch {}
     }
     if (help && !failure && !stdout.saved && !stderr.text) {
-      reportHelp=stdout.text.split('\n').slice(0,10).join('\n')+'\n[Cached overview. fullHelp:true returns all signatures.]';
+      helpCache.set(help,stdout.text.split('\n').slice(0,10).join('\n')+'\n[Cached overview. fullHelp:true returns full help.]');
     }
     const resume = progress && args[2]==='--report-help' ? await progress.status().catch(()=>null) : null;
     const datasets = dashboard && relative && !failure ? await progress.datasets().catch(()=>[]) : [];
-    return resultContent({exitCode, ...(datasets.length ? {dashboardInputs:datasets} : {}), ...(resume?.files.length ? {progress:resume} : {}), stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
+    return resultContent({exitCode, ...(!failure && relative?{outputSnapshot:await outputSnapshot()}:{}), ...(datasets.length ? {dashboardInputs:datasets} : {}), ...(resume?.files.length ? {progress:resume} : {}), stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
       ...(args[2]==='--dataset-path'?{operation:'dataset.profile'}:{}),
       ...(!failure && stdout.saved ? {stdoutFile:stdout.saved} : {}), ...(signal ? {signal} : {}),
       ...(failure ? {status:'FAILED',error:sdkCode ? failure+' ('+sdkCode+')' : failure} : {})});

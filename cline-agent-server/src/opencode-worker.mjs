@@ -313,6 +313,11 @@ export async function openCodeWorker(config, session) {
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
   const { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration, progress, dashboard } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  // Project the signed minimum only. File discovery never authorizes or seals delivery.
+  const reportRule=dashboard && config.deliveryRules.length===1 ? config.deliveryRules[0] : null;
+  const reportArgs=reportRule?['--report-rule',JSON.stringify({
+    minCount:reportRule.minCount,formats:reportRule.formats
+  })]:[];
   const progressDir = progress ? join(session.dir,'analysis-progress') : undefined;
   if(progressDir){
     await mkdir(progressDir,{mode:0o700,recursive:true});
@@ -364,7 +369,7 @@ export async function openCodeWorker(config, session) {
             ...(config.toolPermissions.includes('python_execute') ? ['--work-scripts'] : []),
             ...(browser ? [] : ['--sections-only']),
             ...(sections ? [] : ['--browser-only']),
-            ...(dashboard && browser ? ['--progress-dir',progressDir] : []),
+            ...(dashboard && browser ? ['--progress-dir',progressDir,...reportArgs] : []),
             ...(draftDir ? ['--draft-dir',draftDir] : []),
             ...(policy ? ['--chunk-target',String(policy.recommendedChunkTokens)] : [])] : [])],
         cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},
@@ -373,7 +378,7 @@ export async function openCodeWorker(config, session) {
         type: 'local', command: [process.execPath, python,
           ...(progressDir ? ['--progress-dir',progressDir] : []),
           ...(progressDir && draftDir ? ['--draft-dir',draftDir] : []),
-          ...(dashboard ? ['--dashboard'] : []),
+          ...(dashboard ? ['--dashboard',...reportArgs] : []),
           ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('editor')
             ? ['--create-source','--output-tokens',String(maxOutputTokens)] : []),
           ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('read_files')

@@ -15,7 +15,7 @@ process.chdir('/workspace');
 mkdirSync('/tmp/state');
 const script=name=>fileURLToPath(new URL('../src/'+name+'.mjs',import.meta.url));
 const message=(id,name,args)=>JSON.stringify({id,method:'tools/call',params:{name,arguments:args}})+'\n';
-const flags=['--progress-dir','/tmp/state'];
+const flags=['--progress-dir','/tmp/state','--report-rule',JSON.stringify({minCount:1,formats:['html','md']})];
 const render=spawnSync(process.execPath,[script('opencode-python'),...flags,'--create-source','--dataset-profile','--dashboard'],
   {encoding:'utf8',input:message(1,'dashboard',{title:'Test',rows:[{x:'a',y:1},{x:'b',y:2}],x:'x',charts:[{type:'line',y:'y'}]})});
 const {report,browserBatch}=JSON.parse(JSON.parse(render.stdout).result.content[0].text);
@@ -49,7 +49,10 @@ async function check(overrides={}){
   return result;
 }
 try {
-  assert.ok((await check()).screenshot);
+  const initial=await check();
+  assert.ok(initial.screenshot);
+  assert.deepEqual(initial.outputSnapshot.platformRule,{directory:'output',minimumReports:1,alternativeFormats:['html','md']});
+  assert.equal(initial.outputSnapshot.observed[0].browserHistory.desktop,'succeeded');
   assert.equal((await check()).reused,true);
   assert.equal(launches,1);
   const hooks={};
@@ -87,11 +90,18 @@ try {
   appendFileSync('work/phone.js',' ');
   assert.deepEqual((await check(options)).executedViews,['phone']);
   assert.deepEqual((await check(options)).executedViews,[]);
+  const status=async()=> (await (await import('../src/analysis-progress.mjs')).progressStore('/tmp/state')).status();
   const steps=[{action:'text',selector:'body',value:'ready',viewport:'phone'}];
   const mixed=await check({...options,steps});
   assert.deepEqual(mixed.executedViews,['phone']);
   assert.deepEqual(mixed.reports.map(r=>r.verifiedSteps),[0,1]);
   assert.match((await check({...options,steps:[{...steps[0],viewport:'tablet'}]})).message,/viewport/);
+  const custom='output/custom.html';
+  copyFileSync(path,custom);
+  const page=await check({...options,path:custom,assets:['work/phone.js'],viewports:['desktop']});
+  assert.equal(page.outputSnapshot.observed.find(f=>f.path===custom).browserHistory.desktop,'succeeded');
+  appendFileSync(custom,' ');
+  assert.equal((await status()).files.find(f=>f.path===custom).browserHistory,undefined);
   appendFileSync(report.path,' ');
   assert.match((await check()).message,/No matching dashboard/);
   console.log('PASS: compact discovery, reuse, fresh, viewport, explicit steps and changed revision');

@@ -59,3 +59,19 @@ test('self-contained copies reuse only path-independent checks',async()=>{
  await run(a,html,steps);
  assert.equal((await run(b,html,steps)).reused,undefined);
 });
+
+test('output snapshot is bounded, optional and cannot claim delivery',async()=>{
+ const {outputSummary,reportRule}=await import('../src/analysis-progress.mjs');
+ const rule=reportRule(['--report-rule',JSON.stringify({minCount:1,formats:['html','md']})]);
+ const report={path:'output/index.html',bytes:30,browserHistory:{phone:'succeeded'},content:'secret'};
+ const png={path:'output/x.png',bytes:40,pngHeader:{width:40,height:50}};
+ const store={status:async()=>({files:[png,report,...Array(15).fill(png)],partial:false})};
+ assert.equal(await outputSummary(store,undefined),undefined);
+ const result=await outputSummary(store,rule);
+ assert.equal(result.partial,true);
+ assert.equal(result.observed[0].path,report.path);
+ assert.equal(result.observed[1].pngHeader.width,40);
+ assert.ok(result.observed.length<=8);
+ assert.ok(!JSON.stringify(result).includes('secret'));
+ assert.deepEqual((await outputSummary({},rule)),{platformRule:rule,partial:true});
+});

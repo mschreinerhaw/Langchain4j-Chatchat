@@ -93,6 +93,22 @@ def browser_cost(timeline, elapsed):
                 and elapsed and elapsed > 0 else None)
 
 
+def after_first_preview(timeline, rounds, elapsed):
+    """Measure subsequent work without assuming it was unnecessary."""
+    first = min((e["atMs"] for e in timeline if e.get("tool") == "runtime_browser_test"
+                 and e.get("type") == "TOOL_COMPLETED" and e.get("atMs") is not None
+                 and not str(e.get("toolCallId")).startswith("delivery-browser-")), default=None)
+    if first is None:
+        return None
+    later = [row for row in rounds if row.get("startMs") is not None and row["startMs"] >= first]
+    tools = Counter(e.get("tool", "unclassified") for e in timeline if e.get("type") == "TOOL_STARTED"
+                    and e.get("atMs") is not None and e["atMs"] >= first)
+    tokens = [row["usage"].get("totalTokens") for row in later]
+    return dict(firstPassMs=first, remainingMs=elapsed-first if elapsed is not None else None,
+                modelRequests=len(later), toolStarts=dict(tools),
+                observedTokens=sum(t for t in tokens if t is not None), unmetered=tokens.count(None))
+
+
 def audit(api, row):
     path = f"/coding-monitor/tasks/{row['runId']}/{row['taskId']}"
     detail = api(path)
@@ -173,6 +189,7 @@ def audit(api, row):
         "reason": outcome.get("reasonCode"), "formalArtifactStatus": detail.get("formalArtifactDeliveryStatus"),
         "elapsedMs": milliseconds(ended, created),
         "browserCost": browser_cost(timeline, milliseconds(ended, created)),
+        "afterFirstPreview": after_first_preview(timeline, rounds, milliseconds(ended, created)),
         "providerIntervalUnionMs": sum(milliseconds(end, start) for start, end in intervals),
         "observedProviderTokens": sum(item["usage"].get("totalTokens") or 0 for item in rounds),
         "providerUsageReceipts": sum(item["usage"].get("totalTokens") is not None for item in rounds),

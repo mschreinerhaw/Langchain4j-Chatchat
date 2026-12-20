@@ -61,7 +61,7 @@ function rowSets(data) {
   } catch { return []; }
 }
 
-async function inspect(path, describe=false) {
+async function inspect(path, describe=false,metadataOnly=false) {
   const file = '/workspace/' + path;
   if (await realpath(file) !== file) return;
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -69,13 +69,19 @@ async function inspect(path, describe=false) {
     const info = await handle.stat();
     if (!info.isFile() || info.nlink !== 1 || await realpath('/proc/self/fd/'+handle.fd) !== file) return;
     const item = {path, bytes:info.size};
-    if (info.size > 2097152) return item;
-    const data = Buffer.alloc(info.size);
-    if ((await handle.read(data)).bytesRead !== info.size) return item;
-    item.sha256 = createHash('sha256').update(data).digest('hex');
+    if(metadataOnly && !path.endsWith('.html') && !path.endsWith('.png'))return item;
+    if (info.size > 2097152 && !(metadataOnly && path.endsWith('.png'))) return item;
+    const data = Buffer.alloc(metadataOnly && path.endsWith('.png')?Math.min(33,info.size):info.size);
+    if ((await handle.read(data)).bytesRead !== data.length) return item;
+    if(data.length===info.size)item.sha256 = createHash('sha256').update(data).digest('hex');
     if (describe && path.endsWith('.json') && data.length<=1048576 && /^(work|output\/result)\//.test(path)) {
       const arrays=rowSets(data);
       if (arrays.length) item.arrays=arrays;
+    }
+    if (path.endsWith('.png') && data.length>=33 &&
+        data.toString('hex',0,8)==='89504e470d0a1a0a' && data.readUInt32BE(8)===13 &&
+        data.toString('ascii',12,16)==='IHDR'){
+      item.pngHeader={width:data.readUInt32BE(16),height:data.readUInt32BE(20)};
     }
     if (path.endsWith('.py')) {
       // Source references are hints, never proof of execution.
@@ -199,6 +205,36 @@ async function draftIndex(dir) {
   finally { db?.close(); }
 }
 
+export function reportRule(args) {
+  const index=args.indexOf('--report-rule');
+  if(index<0)return;
+  const rule=JSON.parse(args[index+1]);
+  if(!Number.isSafeInteger(rule.minCount)||rule.minCount<1||!Array.isArray(rule.formats)||
+    !rule.formats.includes('html')||!rule.formats.every(f=>/^[a-z0-9]{1,12}$/.test(f)))return;
+  return {directory:'output',minimumReports:rule.minCount,alternativeFormats:rule.formats};
+}
+
+// Observations only. Never infer that a requested attachment or business objective is satisfied.
+export async function outputSummary(store,rule){
+  if(!rule)return;
+  try{
+    const {files,partial}=await store.status({outputsOnly:true});
+    const outputs=files.filter(f=>f.bytes>0);
+    const primary=f=>rule.alternativeFormats.includes(f.path.split('.').at(-1));
+    outputs.sort((a,b)=>Number(primary(b))-Number(primary(a)));
+    const summary={platformRule:rule,observed:[],partial};
+    for(const {path,bytes,pngHeader,browserHistory} of outputs){
+      const item={path,bytes,pngHeader,browserHistory};
+      if(summary.observed.length>=8||Buffer.byteLength(JSON.stringify(summary))+Buffer.byteLength(JSON.stringify(item))>1600){
+        summary.partial=true;
+        break;
+      }
+      summary.observed.push(item);
+    }
+    return summary;
+  }catch{return {platformRule:rule,partial:true};}
+}
+
 export async function progressStore(directory,draftDir) {
   if (!directory.startsWith('/') || directory.startsWith('/workspace/') || directory === '/workspace'
       || await realpath(directory) !== directory) throw Error('Invalid task progress directory');
@@ -224,14 +260,14 @@ export async function progressStore(directory,draftDir) {
       if (!/^[a-f0-9]{64}$/.test(entrySha256)) return;
       const history = last.all().map(row=>JSON.parse(row.value));
       const report = history.find(r=>r.report?.sha256===entrySha256)?.report;
-      if (!report) return;
+      if (!report && !project?.path) return;
       const passed = receipt.status==='PASSED';
       const previousPass = history.find(r=>r.browserSha256===entrySha256 && r.status==='succeeded'
         && project?.check && r.viewport===receipt.viewport && r.projectSha256===project.projectSha256 && r.check===project.check);
       this.save({component:'browser',browserSha256:entrySha256,at:new Date().toISOString(),
         entry:project?.path,projectSha256:project?.projectSha256,check:project?.check,
         viewport:receipt.viewport,status:passed?'succeeded':'failed',steps:receipt.results?.length});
-      if (!passed) return {selectors:report.selectors,options:report.optionExamples,
+      if (!passed && report) return {selectors:report.selectors,options:report.optionExamples,
         rangeValues:report.rangeValues,steps:report.browserSteps,previousPass};
     },
     async datasets() {
@@ -255,12 +291,13 @@ export async function progressStore(directory,draftDir) {
       }
       return results;
     },
-    async status() {
+    async status({outputsOnly=false}={}) {
       const receipts = last.all().map(row=>JSON.parse(row.value));
       const files = [];
       let partial = false;
       const directories={};
       for (const dir of ['work','output','output/result','output/chart','output/report']) {
+        if(outputsOnly && dir==='work')continue;
         const base = '/workspace/'+dir;
         try {
           directories[dir]='unavailable';
@@ -270,19 +307,32 @@ export async function progressStore(directory,draftDir) {
           for await (const entry of await opendir(base)) {
             directories[dir]='nonempty';
             if (++scanned > 256 || included >= 12) { partial=true; break; }
-            if (!entry.isFile() || !/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,126}\.(?:py|json|html|md|png|xlsx)$/u.test(entry.name)) continue;
-            const item = await inspect(dir+'/'+entry.name,files.filter(f=>f.arrays).length<2);
-            if (!item) continue;
+            if(outputsOnly && entry.isDirectory() && !(dir==='output' && ['report','chart','result'].includes(entry.name)))partial=true;
+            if (!entry.isFile() || !/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,126}\.(?:py|json|html|md|png|xlsx|pdf|docx|csv|svg)$/u.test(entry.name)){
+              if(outputsOnly && !entry.isDirectory())partial=true;
+              continue;
+            }
+            const item = await inspect(dir+'/'+entry.name,!outputsOnly && files.filter(f=>f.arrays).length<2,outputsOnly);
+            if (!item) {partial=true;continue;}
             if (item.path.endsWith('.py')) {
               const prior = receipts.find(r=>r.script === item.path);
               item.execution = !prior || !item.sha256 || !prior.sourceSha256 ? 'unknown'
                 : prior.sourceSha256 === item.sha256 ? prior.status : 'changed';
+            }
+            if(item.sha256 && item.path.endsWith('.html')){
+              const checks=new Map();
+              for(const r of receipts){
+                if(r.browserSha256===item.sha256 && r.entry===item.path && r.viewport && !checks.has(r.viewport))
+                  checks.set(r.viewport,r.status);
+              }
+              if(checks.size)item.browserHistory=Object.fromEntries(checks);
             }
             files.push(item);
             included++;
           }
         } catch (err) { if (err.code === 'ENOENT') directories[dir]='missing'; else { directories[dir]='unavailable'; partial=true; } }
       }
+      if(outputsOnly)return {files,partial};
       // Match by content even after a rename. Never report stale selectors for a changed file.
       const seen = new Set();
       const dashboards = [];

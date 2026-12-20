@@ -1,0 +1,12 @@
+[Unit]
+Description=Reclaim expired managed API images and unused Docker build cache
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=DOCKER_HOST=unix:///var/run/docker.sock
+UMask=0077
+ExecStart=/usr/bin/flock -n /run/lock/chatchat-api-image.lock /usr/bin/bash /opt/ros21/api-release/cleanup_docker_images.sh --managed-api --min-age-days 7 --reference /opt/ros21/recovery/docker-run/ros18100.json --reference /opt/ros21/recovery/docker-run/explicit/start-runtime-os.sh --reference /opt/ros21/compose.json --execute
+ExecStart=/usr/bin/flock -n /run/lock/chatchat-api-image.lock /usr/bin/docker builder prune --force --filter until=168h
+ExecStart=/usr/bin/df -h /opt

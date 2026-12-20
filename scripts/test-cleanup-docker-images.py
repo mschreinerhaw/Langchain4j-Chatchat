@@ -55,6 +55,18 @@ class CleanupTest(unittest.TestCase):
                                      '--config-dir', str(root), *(extra or [])], env=env, text=True, capture_output=True)
             return result, json.loads(fixture.read_text())
 
+    def test_managed_api_retains_three_latest_and_ignores_unmanaged_images(self):
+        rows = [image('sha256:' + str(i)*64, ['chatchat-api:build'+str(i)],
+                      '2001-01-0'+str(i)+'T00:00:00Z', {'com.chatchat.release':'api-v1'})
+                for i in range(1, 6)]
+        rows.append(image('legacy', ['chatchat-api:legacy'], '2099-01-01T00:00:00Z'))
+        result, data = self.run_script(rows, execute=True, config='1'*12, extra=['--managed-api'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(data['removed'], ['sha256:'+'2'*64])
+        result, data = self.run_script(rows, execute=True, extra=['--managed-api','--reference','/missing-config-test'])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(data['removed'], [])
+
     def apps(self):
         return [image('old', ['runtime-os-api:old']),
                 image('new1', ['runtime-os-api:new1'], '2098-01-01T00:00:00Z'),

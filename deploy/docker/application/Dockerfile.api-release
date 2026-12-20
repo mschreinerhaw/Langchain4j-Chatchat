@@ -1,0 +1,19 @@
+# This target must never derive from a previous business release.
+FROM runtime-os-api-runtime:17.0.18-sql30
+RUN test ! -e /srv/app/app.jar && groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app \
+    && mkdir -p /srv/app/config /srv/app/data /srv/app/logs && chown -R app:app /srv/app
+WORKDIR /srv/app
+ENV LANG=C.UTF-8 TZ=Asia/Shanghai \
+    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8" \
+    SERVER_SHUTDOWN=graceful SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE=30s \
+    SPRING_JPA_HIBERNATE_DDL_AUTO=validate SPRING_PROFILES_ACTIVE=prod \
+    CHATCHAT_DATASOURCE_CONFIG=datasource-postgresql.yml \
+    CHATCHAT_RUNTIME_CODING_UNIFIED_CATALOG_SEMANTIC_ENABLED=true \
+    CHATCHAT_RUNTIME_CODING_UNIFIED_CATALOG_SEMANTICENABLED=true
+USER 10001:10001
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 CMD bash -c 'echo > /dev/tcp/127.0.0.1/${SERVER_PORT:-8080}' || exit 1
+ENTRYPOINT ["java","-jar","/srv/app/app.jar"]
+ARG JAR_SHA256
+LABEL com.chatchat.release=api-v1 com.chatchat.jar.sha256=$JAR_SHA256
+COPY --chown=10001:10001 --chmod=0644 app.jar /srv/app/app.jar

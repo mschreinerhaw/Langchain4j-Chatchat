@@ -42,10 +42,10 @@ def refs(image):
             if ref != '<none>:<none>']
 
 
-def configuration(stage, keep_file):
+def configuration(stage, keep_file, references):
     # Missing/unreadable deployment configuration aborts before deleting anything.
     required = [stage / 'compose.yaml', stage / 'config/deployment.env']
-    files = set(required)
+    files = set(required) | set(references)
     files.update(p for p in (stage / 'config').rglob('*')
                  if p.is_file() and p.suffix.lower() in ('.yaml', '.yml', '.json', '.env', '.properties', '.conf'))
     text = '\n'.join(p.read_text(encoding='utf-8') for p in sorted(files))
@@ -56,8 +56,14 @@ def configuration(stage, keep_file):
     return text, patterns
 
 
-def protections(image, used, config, patterns, newest, cutoff):
+def protections(image, used, config, patterns, newest, cutoff, managed_api):
     identity, tags = image['Id'], refs(image)
+    if managed_api:
+        labels = image.get('Config', {}).get('Labels') or {}
+        if labels.get('com.chatchat.release') != 'api-v1' or not tags:
+            return '非托管 API 版本'
+        if identity[7:19] in config:
+            return '部署配置引用短 ID'
     if identity in used:
         return '任意容器引用（包括已停止/回滚容器）'
     if identity in config or any(ref in config for ref in tags):
@@ -75,7 +81,7 @@ def protections(image, used, config, patterns, newest, cutoff):
     if not tags and str(labels.get('com.chatchat.cleanup', '')).lower() != 'true':
         return '无标签镜像来源不明'
     if identity in newest:
-        return '每个应用仓库至少保留最新两份'
+        return '托管 API 保留最新三份' if managed_api else '每个应用仓库至少保留最新两份'
     try:
         # Docker Created may include nanoseconds; retention uses seconds.
         timestamp = datetime.fromisoformat(image['Created'][:19] + '+00:00')
@@ -93,6 +99,8 @@ def main():
     mode.add_argument('--execute', action='store_true', help='执行已通过保护检查的镜像清理')
     parser.add_argument('--config-dir', type=Path, default=Path('/opt/runtime-os-docker-stage'))
     parser.add_argument('--keep-file', type=Path, help='额外保留的镜像名/摘要/glob，每行一项；不覆盖内置保护')
+    parser.add_argument('--managed-api', action='store_true', help='Only API releases built by build-api-release.sh')
+    parser.add_argument('--reference', type=Path, action='append', default=[], help='Required extra deployment configuration')
     parser.add_argument('--min-age-days', type=int, default=3)
     args = parser.parse_args()
     if args.min_age_days < 1:
@@ -100,20 +108,25 @@ def main():
     keep_file = args.keep_file
     if keep_file is None and Path('/opt/cleanup_docker_images.keep').exists():
         keep_file = Path('/opt/cleanup_docker_images.keep')
+    if args.managed_api:
+        APP_REPOS.clear()
+        APP_REPOS.add('chatchat-api')
     docker('info')
-    config, patterns = configuration(args.config_dir, keep_file)
+    config, patterns = configuration(args.config_dir, keep_file, args.reference)
     containers, images = objects('container'), objects('image')
     used = {value['Image'] for value in containers}
     newest = set()
     for repo in APP_REPOS:
         group = [image for image in images if any(repository(ref) == repo for ref in refs(image))]
-        newest.update(image['Id'] for image in sorted(group, key=lambda v: v.get('Created', ''), reverse=True)[:2])
+        if args.managed_api:
+            group = [i for i in group if (i.get('Config', {}).get('Labels') or {}).get('com.chatchat.release') == 'api-v1']
+        newest.update(image['Id'] for image in sorted(group, key=lambda v: v.get('Created', ''), reverse=True)[:3 if args.managed_api else 2])
     cutoff = datetime.now(timezone.utc) - timedelta(days=args.min_age_days)
     print('模式：' + ('执行' if args.execute else '预览；不会删除任何内容'))
     print('保留全部容器；禁止 force、prune，不清理卷/网络/构建缓存。')
     candidates = []
     for image in images:
-        reason = protections(image, used, config, patterns, newest, cutoff)
+        reason = protections(image, used, config, patterns, newest, cutoff, args.managed_api)
         description = image['Id'] + ' ' + ', '.join(refs(image))
         print(('[保护] ' + description + '：' + reason) if reason else '[候选] ' + description)
         if reason is None:
@@ -124,9 +137,9 @@ def main():
             # Refresh all references/configuration and the image immediately before removal.
             # Any Docker/config read failure aborts. Never interpret failed reads as empty.
             used = {value['Image'] for value in objects('container')}
-            config, patterns = configuration(args.config_dir, keep_file)
+            config, patterns = configuration(args.config_dir, keep_file, args.reference)
             current = json.loads(docker('image', 'inspect', candidate['Id']))[0]
-            reason = protections(current, used, config, patterns, newest, cutoff)
+            reason = protections(current, used, config, patterns, newest, cutoff, args.managed_api)
             if reason:
                 print('[跳过] ' + current['Id'] + '：' + reason)
                 skipped += 1

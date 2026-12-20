@@ -8,6 +8,7 @@ import {createInterface} from 'node:readline';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 
+import {deliveryCheck} from '../src/delivery-browser.mjs';
 import {bundle} from '../src/browser-bundle.mjs';
 const script=name=>fileURLToPath(new URL('../src/'+name+'.mjs',import.meta.url));
 await mkdir('/workspace/work',{recursive:true});
@@ -23,8 +24,8 @@ function client(...args){
   child.stdin.write(JSON.stringify({id:++id,method:'tools/list'})+'\n');
   const {result}=JSON.parse((await reader.next()).value);
   return result.tools.find(tool=>tool.name==='chunk').inputSchema.properties.content.maxLength;
- },async send(path,content,sha256,discard=false){
-  child.stdin.write(JSON.stringify({id:++id,method:'tools/call',params:{name:'chunk',arguments:{path,content,sha256}}})+'\n');
+ },async send(path,content,sha256,discard=false,options={}){
+  child.stdin.write(JSON.stringify({id:++id,method:'tools/call',params:{name:'chunk',arguments:{path,content,sha256,...options}}})+'\n');
   if(discard)return;
   const reply=JSON.parse((await reader.next()).value);
   if(reply.error)throw Error(reply.error.message);
@@ -34,6 +35,21 @@ function client(...args){
 const entry='work/index.html',js='work/app.js',css='work/app.css';
 let mcp=client('--output-tokens','4096','--work-scripts');
 try {
+ const draft='work/numbered.py';
+ const section=(part,content,final=false)=>mcp.send(draft,content,undefined,false,{part,final});
+ const start=await section(1,'x=6\n');
+ assert.equal(start.nextPart,2);
+ assert.equal(start.published,false);
+ assert.equal((await section(1,'x=6\n')).nextPart,2);
+ await assert.rejects(section(3,'bad',true),/Missing/);
+ await assert.rejects(section(1,'wrong'),/Conflicting/);
+ await assert.rejects(stat('/workspace/'+draft),{code:'ENOENT'});
+ assert.equal((await mcp.send(draft)).nextPart,2);
+ assert.equal((await section(2,'print(x*7)',true)).published,true);
+ assert.equal(await readFile('/workspace/'+draft,'utf8'),'x=6\nprint(x*7)');
+ assert.equal((await section(2,'print(x*7)',true)).published,true);
+ await assert.rejects(section(1,'wrong'),/already exists/);
+ await assert.rejects(section(1,'wrong',true));
  const py='work/parts.py';
  const first=await mcp.send(py,'value=6\n');
  await mcp.send(py,'print(value*7)\n',first.sha256);
@@ -49,6 +65,13 @@ try {
   assert.equal(state.nextSectionChars,size);
  }
  assert.equal(await readFile('/workspace/'+file,'utf8'),html);
+ const check=await deliveryCheck(({input})=>{
+  const result=spawnSync(process.execPath,[script('browser-preview')],{input,timeout:35000,maxBuffer:6*1024*1024});
+  return JSON.parse(result.stdout);
+ });
+ assert.equal(check.status,'PASSED');
+ assert.equal(check.entrySha256,state.sha256);
+ assert.equal(check.data,undefined);
  console.log('Bounded sections verified for 4096 output tokens');
 }finally{mcp.close();}
 mcp=client();
@@ -68,6 +91,9 @@ try{
  const nested='output/pages/v2/index.html';
  const header='<!DOCTYPE html><style>'+'/*abc*/'.repeat(1400)+'</style>';
  const created=await mcp.send(nested,header);
+ let executed=false;
+ assert.equal((await deliveryCheck(()=>{executed=true;})).status,'UNAVAILABLE');
+ assert.equal(executed,false);
  const body='<p>example</p>';
  const appended=await mcp.send(nested,body,created.sha256);
  assert.equal((await mcp.send(nested,body,created.sha256)).alreadyApplied,true);

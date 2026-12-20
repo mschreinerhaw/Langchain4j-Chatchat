@@ -283,6 +283,26 @@ async function startWorker(s){
   hostCapabilities:{workspace:true,editorUI:false,diagnostics:false,backgroundShell:true}});
  emit(s,'context.configured',{model:config.model,contextWindow:config.modelOptions?.contextWindow??null,maxOutputTokens:config.modelOptions?.maxOutputTokens??null});
 }
+async function checkDeliveredPage(s){
+ if(!config.openCodeOciShell||config.openCodeStudio||!['runtime-analysis','runtime-coding'].includes(config.openCodeAgent)
+    ||config.coreUid!==10001||!['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p)))return;
+ const id='delivery-browser-'+randomUUID();
+ let receipt;
+ try{
+  const {stdout}=await promisify(execFile)(process.execPath,[fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),'--delivery-check'],
+   {cwd:s.workspace,uid:config.coreUid,gid:config.coreGid,env:{PATH:'/usr/local/bin:/usr/bin:/bin',HOME:'/tmp'},
+    timeout:40000,killSignal:'SIGKILL',maxBuffer:16384});
+  receipt=JSON.parse(stdout);
+ }catch{
+  receipt={status:'UNAVAILABLE',errors:['Offline browser did not return a receipt'],results:[]};
+ }
+ if(!receipt||s.status!=='running')return;
+ const passed=receipt.status==='PASSED'&&receipt.errors?.length===0;
+ const value=redactDiagnosticText(JSON.stringify(receipt),[openCodeLocalCredential]);
+ emit(s,passed?'tool.completed':'tool.failed',{toolName:'runtime_browser_test',toolCallId:id,
+  nativeSessionId:s.openCode.id,...(passed?{output:value}:{error:value})});
+}
+
 function recordOpenCodePython(s, invocation, result){
  const file=result?.scriptPath ?? invocation.path;
  if(typeof file!=='string'||file.length>512||!file.endsWith('.py')||!result
@@ -620,6 +640,8 @@ const server=http.createServer(async(req,res)=>{
       if(s.status!=='running')return;
       await writeStudioProposal(s.workspace,files,text,python?'python':'sql');
      }
+     if(s.status!=='running')return;
+     await checkDeliveredPage(s);
      if(s.status!=='running')return;
      status(s,'turn_completed');emit(s,'turn.completed',{reason:'completed',text,deliveryValidated:false});
     }).catch(error=>failure(s,error));

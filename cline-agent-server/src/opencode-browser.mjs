@@ -1,7 +1,7 @@
 import {createInterface} from 'node:readline';
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
-import {open,realpath,mkdir,writeFile} from 'node:fs/promises';
+import {open,realpath,mkdir,writeFile,link,unlink} from 'node:fs/promises';
 import {bundle} from './browser-bundle.mjs';
 import {resolve} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
@@ -25,13 +25,13 @@ const outputTokens=process.argv[2]==='--output-tokens'?Number(process.argv[3]):u
 const sectionSize=Number.isSafeInteger(outputTokens)&&outputTokens>0
   ? Math.min(sectionLimit, Math.max(1, Math.floor(outputTokens/2))) : sectionLimit;
 const scripts=Number.isSafeInteger(outputTokens) && outputTokens>0 && process.argv.includes('--work-scripts');
-const chunkTool={name:'chunk',description:`Write HTML, CSS, JS${scripts?', or Python source under work/':''} in resumable sections of up to ${sectionSize} characters. Create without hash; append with previous sha256. Omit content for current hash and tail. Stale writes rejected.`,
+const chunkTool={name:'chunk',description:`Write HTML, CSS, JS${scripts?', or Python source under work/':''} in resumable sections of up to ${sectionSize} characters. Numbered sections: part starts at 1; final=true publishes a new file atomically. Legacy direct create without hash; append with previous sha256. Omit content for current hash and tail. Stale writes rejected.`,
  inputSchema:{type:'object',additionalProperties:false,required:['path'],properties:{
-  path:{type:'string'},content:{type:'string',minLength:1,maxLength:sectionSize},sha256:{type:'string'}}}};
+  path:{type:'string'},content:{type:'string',minLength:1,maxLength:sectionSize},sha256:{type:'string'},part:{type:'integer',minimum:1,maximum:128},final:{type:'boolean'}}}};
 
 // Pin each directory before descending. Recursive mkdir on an unchecked path
 // could follow a workspace symlink before the final file identity check.
-async function openSection(path,flags,create){
+async function openSection(path,flags,create,publish){
  const parts=path.split('/');
  const name=parts.pop();
  const directory=constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW;
@@ -47,16 +47,78 @@ async function openSection(path,flags,create){
    await parent.close();
    parent=next;
   }
-  return await open('/proc/self/fd/'+parent.fd+'/'+name,flags|constants.O_NOFOLLOW|constants.O_NONBLOCK,0o600);
+  const base='/proc/self/fd/'+parent.fd+'/';
+  if(publish){
+   const temp=base+'.section-'+randomUUID();
+   const fd=await open(temp,'wx',0o600);
+   try{
+    await fd.writeFile(publish);await fd.sync();
+    await link(temp,base+name);
+   }finally{await fd.close();await unlink(temp);}
+   return;
+  }
+  return await open(base+name,flags|constants.O_NOFOLLOW|constants.O_NONBLOCK,0o600);
  }finally{await parent.close();}
 }
 
-async function chunk({path,content,sha256}){
+// Drafts stay private to the task's MCP process, outside the delivery tree.
+const drafts=new Map();
+const published=new Map();
+const digest=data=>createHash('sha256').update(data).digest('hex');
+async function existingSection(path,part,content,final){
+ let fd;
+ try{fd=await openSection(path,constants.O_RDONLY,false);}
+ catch(error){if(error.code==='ENOENT')return;throw error;}
+ try{
+  const prior=published.get(path);
+  const info=await fd.stat();
+  if(final&&prior?.part===part&&prior.last===digest(content)&&info.isFile()&&info.nlink===1&&
+     info.size===prior.receipt.bytes&&digest(await fd.readFile())===prior.receipt.sha256)return prior.receipt;
+  throw Error('File already exists. Numbered sections require a new path; edit the existing file in place.');
+ }finally{await fd.close();}
+}
+async function section(path,content,part,final){
+ if(!Number.isSafeInteger(part)||part<1||part>128||typeof final!=='boolean'||typeof content!=='string'
+    ||[...content].length>sectionSize)throw Error('Invalid numbered section');
+ const parts=drafts.get(path)??[];
+ if(!parts.length){
+  const receipt=await existingSection(path,part,content,final);
+  if(receipt)return receipt;
+ }
+ if(part===128&&!final)throw Error('Section 128 must be final');
+ if(!parts.length&&drafts.size>=8)throw Error('Too many open drafts');
+ if(part>parts.length+1)throw Error('Missing section; next part '+(parts.length+1));
+ if(part<=parts.length&&(content!==parts[part-1]||final))throw Error('Conflicting section');
+ const next=part<=parts.length?parts:[...parts,content];
+ const data=next.join('');
+ if(Buffer.byteLength(data)>2097152)throw Error('File exceeds 2 MiB');
+ const receipt={status:'PASSED',path,published:final,bytes:Buffer.byteLength(data),
+  sha256:digest(data),...(!final?{nextPart:next.length+1}:{})};
+ if(final){
+  try{await openSection(path,0,true,data);}
+  catch(error){if(error.code==='EEXIST')drafts.delete(path);throw error;}
+  if(published.size>=128)published.delete(published.keys().next().value);
+  published.set(path,{part,last:digest(content),receipt});
+  drafts.delete(path);
+ }else drafts.set(path,next);
+ return receipt;
+}
+
+async function chunk({path,content,sha256,part,final}){
  if(typeof path!=='string'||path.length>400||!/^(work|output)\//.test(path)
     ||(!/\.(html|js|mjs|css)$/.test(path) && !(scripts && path.startsWith('work/') && path.endsWith('.py')))
     ||!path.split('/').every(part=>/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(part)))throw Error('Invalid web section path');
  if(content!==undefined&&(typeof content!=='string'||!content.length||!content.isWellFormed()||[...content].length>sectionLimit))
   throw Error('Invalid web section content');
+ if(part!==undefined||final!==undefined){
+  if(sha256!==undefined)throw Error('Mixed section protocols');
+  return section(path,content,part,final===undefined?false:final);
+ }
+ const draft=drafts.get(path);
+ if(draft){
+  if(content!==undefined||sha256!==undefined)throw Error('Numbered draft active; next part '+(draft.length+1));
+  return {status:'PASSED',path,published:false,nextPart:draft.length+1,tail:draft.join('').slice(-480)};
+ }
  const file=resolve('/workspace',path);
  const create=content!==undefined&&sha256===undefined;
  const flags=content===undefined?constants.O_RDONLY:constants.O_RDWR|constants.O_APPEND|(create?constants.O_CREAT|constants.O_EXCL:0);
@@ -89,10 +151,10 @@ async function chunk({path,content,sha256}){
 async function run(args){
  const project=await bundle(args);
  const receipt=await execute(project);
- return receipt.status==='FAILED'?{...receipt,entry:project.path,entrySha256:project.entrySha256}:receipt;
+ return {...receipt,entry:project.path,entrySha256:project.entrySha256};
 }
 
-async function execute({input,projectSha256}){
+async function execute({input,projectSha256},capture=true){
  const socket=createConnection({path:'/run/runtime-os/oci-shell/execution.sock',allowHalfOpen:true});
  const timer=setTimeout(()=>socket.destroy(Error('Browser timeout')),42000);
  socket.on('error',()=>{});
@@ -110,7 +172,7 @@ async function execute({input,projectSha256}){
   }
   if(exit!==0)throw Error('Browser execution unavailable');
   const {data,...receipt}=JSON.parse(Buffer.concat(chunks).toString());
-  if(data){
+  if(data && capture){
    const png=Buffer.from(data,'base64');
    if(png.toString('hex',0,8)!=='89504e470d0a1a0a')throw Error('Invalid screenshot');
    const name='work/preview-'+randomUUID()+'.png';
@@ -125,7 +187,10 @@ async function execute({input,projectSha256}){
 }
 
 if(process.getuid()!==10001)throw Error('Restricted Worker required');
-for await(const line of createInterface({input:process.stdin})){
+if(process.argv[2]==='--delivery-check'){
+ const {deliveryCheck}=await import('./delivery-browser.mjs');
+ console.log(JSON.stringify(await deliveryCheck(project=>execute(project,false))));
+}else for await(const line of createInterface({input:process.stdin})){
  let request;
  try{
   request=JSON.parse(line);

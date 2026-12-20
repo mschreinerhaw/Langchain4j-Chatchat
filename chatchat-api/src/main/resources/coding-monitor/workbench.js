@@ -219,6 +219,19 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   const observed = receipts.map(item => item.usage?.[field]).filter(Number.isFinite);
   return observed.length ? observed.reduce((sum, value) => sum + value, 0) : null;
  }
+ function renderCheck(events) {
+  const entries=artifacts.filter(f=>['ARTIFACT','CODE'].includes(f.kind)&&/\.html$/i.test(f.fileName));
+  const proofs=events.filter(e=>e.tool==='runtime_browser_test'&&e.toolCallId?.startsWith('delivery-browser-'));
+  const last=proofs.at(-1);
+  if(!last)return '未执行';
+  try{
+   const proof=JSON.parse(last.workbench?.result || last.workbench?.error);
+   if(!['PASSED','FAILED'].includes(proof.status))return '无法确认';
+   if(!entries.length)return '等待归档核对';
+   if(!/^[a-f0-9]{64}$/.test(proof.entrySha256)||!entries.some(f=>f.sha256===proof.entrySha256))return '未匹配归档版本';
+   return last.nativeEventType==='tool.completed'&&proof.status==='PASSED'&&proof.errors?.length===0?'通过':'未通过';
+  }catch{return '无法确认';}
+ }
  function metrics(events) {
   const receipts = orderedReceipts(detail?.modelReceipts), last = receipts.at(-1);
   const configured = events.findLast(row => row.nativeEventType === 'context.configured')?.workbench;
@@ -228,7 +241,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   const items = [
    ['Agent', detail?.engineType], ['模型', last?.providerModel || last?.model || configured?.model],
    ['报告输出', ({MARKDOWN_PNG:'Markdown + PNG',HTML_PNG:'HTML + PNG',HTML_JS:'HTML + JS'})[detail?.chartOutputMode]],
-   ['报告归档', detail?.formalArtifactDeliveryStatus], ['产物校验', detail?.reportValidation?.status || detail?.outcome?.validationStatus],
+   ['报告归档', detail?.formalArtifactDeliveryStatus], ['离线渲染',renderCheck(events)], ['业务校验',detail?.outcome?.validationStatus==='INCONCLUSIVE'?'未判定':detail?.outcome?.validationStatus],
    ['已校验 PNG', count(detail?.reportValidation?.pngCount)], ['数据分析耗时', null], ['绘图耗时', null], ['报告编写耗时', null],
    ['Task ID', detail?.taskId], ['Session ID', detail?.coreSessionId || detail?.sessionId],
    ['Turn ID', detail?.observedRoundId],
@@ -353,7 +366,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
     if (view.parentSessionId) card.append(el('p', '父会话 ' + view.parentSessionId, 'wb-muted'));
    } else {
     const browser = (row.tool || row.summary)==='runtime_browser_test';
-    const toolTitle = browser ? '浏览器验收' : row.tool==='runtime_browser_chunk' ? '分段写入' : row.tool || (row.toolCallId ? '工具' : undefined);
+    const toolTitle = browser ? (row.toolCallId?.startsWith('delivery-browser-')?'交付前离线渲染':'浏览器验收') : row.tool==='runtime_browser_chunk' ? '分段写入' : row.tool || (row.toolCallId ? '工具' : undefined);
     const title = ({'session.created':'OpenCode 会话已创建','worker.ready':'执行环境已就绪','task.accepted':'任务已接收',
       'runtime.tool.catalog':'工具目录已加载','runtime.tool.completed':'运行时工具已返回'})[label] ||
      (label === 'turn.completed' ? '原生回合完成' :
@@ -375,6 +388,14 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
      card.append(evidence);
      delete details.error;
     }
+    if(row.tool==='runtime_browser_chunk'&&label==='tool.completed'){
+     try{
+      const part=JSON.parse(view.result);
+      if(part.published===false&&Number.isInteger(part.nextPart))
+       card.append(el('p','草稿已暂存，下一段编号 '+part.nextPart+'，尚未生成文件','wb-muted'));
+      if(part.published===true)card.append(el('p','分段写入完成，已生成文件','wb-muted'));
+     }catch{}
+    }
     if(browser){
      let receipt;
      try{receipt=JSON.parse(view.result || view.error);}catch{}
@@ -382,7 +403,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
      const screen=({desktop:'桌面',phone:'手机',tablet:'平板'})[viewport] || '自定义';
      if(Array.isArray(receipt?.results)&&Array.isArray(receipt.errors)){
       const ok=label==='tool.completed' && receipt.status==='PASSED' && !receipt.errors.length;
-      card.append(el('p',screen+' · '+(ok?'通过':'未通过')+' · 已执行 '+receipt.results.length+' 步',ok?'wb-muted':'error'));
+      card.append(el('p',screen+' · '+(ok?'通过':receipt.status==='UNAVAILABLE'?'无法确认':'未通过')+(receipt.results.length?' · 已执行 '+receipt.results.length+' 步':''),ok?'wb-muted':'error'));
       if(receipt.projectSha256)card.append(el('small','工程版本 '+String(receipt.projectSha256).slice(0,12),'wb-muted'));
       const list=el('details');
       list.append(el('summary','操作与实际结果'));

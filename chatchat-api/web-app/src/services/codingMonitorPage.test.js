@@ -91,3 +91,24 @@ it('renders native compaction alongside ordinary model events', async () => {
     for (const label of ['正在压缩上下文','上下文压缩完成','18.0 秒','900 Token']) expect(events.textContent).toContain(label);
   } finally { dom.window.close(); }
 });
+
+
+it('separates offline rendering from business validation and matches the archived entry digest', async () => {
+  const dom = new JSDOM(resource('index.html'), { url:'http://localhost/monitor', runScripts:'outside-only' });
+  try {
+    dom.window.eval(resource('workbench.js'));
+    const shell=dom.window.createAgentWorkbench({});
+    shell.detail({engineType:'OPENCODE',outcome:{validationStatus:'INCONCLUSIVE'}});
+    const sha256='a'.repeat(64);
+    shell.events(new Map([[1,{sequence:1,nativeEventType:'tool.completed',tool:'runtime_browser_test',
+      toolCallId:'delivery-browser-probe',workbench:{result:JSON.stringify({entrySha256:sha256,status:'PASSED',results:[],errors:[]})}}]]));
+    shell.visible(true);
+    const metrics=dom.window.document.querySelector('#wb-metrics');
+    for (const [digest,label,kind] of [['b'.repeat(64),'未匹配归档版本','ARTIFACT'],[sha256,'通过','ARTIFACT'],[sha256,'通过','CODE'],[sha256,'等待归档核对','INPUT']]) {
+      shell.files([{kind,fileName:'page.html',sha256:digest,id:'f'}]);
+      await new Promise(resolve=>dom.window.setTimeout(resolve,160));
+      expect(metrics.textContent).toContain('离线渲染'+label);
+      expect(metrics.textContent).toContain('业务校验未判定');
+    }
+  } finally { dom.window.close(); }
+});

@@ -21,7 +21,12 @@ it('browses bounded sheets without a download grant and keeps the download actio
       dialog.showModal=()=>{dialog.open=true;};
       dialog.close=()=>{dialog.open=false;};
     }
-    host.querySelector('.files-trigger').click();
+    const trigger=host.querySelector('.files-trigger');
+    expect(trigger.textContent.trim()).toBe('');
+    expect(trigger.querySelector('svg')).not.toBeNull();
+    expect(trigger.getAttribute('aria-label')).toContain('1 个文件');
+    expect(trigger.title).toContain('查看会话文件（1）');
+    trigger.click();
     expect(drawer.open).toBe(true);
     expect(preview.open).toBe(false);
     const button=host.querySelector('.file-download');

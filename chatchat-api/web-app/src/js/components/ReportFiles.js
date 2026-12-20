@@ -1,12 +1,12 @@
 import { ref, watch, onBeforeUnmount } from 'vue';
-import { Paperclip, FileSpreadsheet, FileText, FileCode2, Image, Download, PanelRight, X } from '@lucide/vue';
+import { Paperclip, FileSpreadsheet, FileText, FileCode2, Image, Download, X } from '@lucide/vue';
 import { apiRequest } from '../../services/api';
 import { archivedPngUrl } from '../utils/chatReportImages';
 
 import HtmlReportFrame from '../../components/HtmlReportFrame.vue';
 
 export default {
-  components: {HtmlReportFrame, Paperclip, Download, PanelRight, X},
+  components: {HtmlReportFrame, Paperclip, Download, X},
   props: {files: {type:Array, required:true}, allowed:Boolean, workspaceContext:Object},
   emits: ['download'],
   setup(props) {

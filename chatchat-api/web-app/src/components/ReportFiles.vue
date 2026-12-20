@@ -1,7 +1,12 @@
 <template>
   <div class="report-files">
-    <button type="button" class="files-trigger" aria-haspopup="dialog" title="查看会话文件" @click="drawer.showModal()">
-      <PanelRight :size="18"/>文件 <span>{{ files.length }}</span>
+    <button type="button" class="files-trigger" aria-haspopup="dialog" :title="'查看会话文件（' + files.length + '）'"
+      :aria-label="'查看会话文件，共 ' + files.length + ' 个文件'" @click="drawer.showModal()">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <circle cx="5.5" cy="6.5" r="3"/><circle cx="5.5" cy="17.5" r="3"/>
+        <path d="M12 6.5h9.5M12 17.5h6"/>
+      </svg>
     </button>
     <dialog ref="drawer" class="files-drawer" aria-label="会话文件" @click.self="drawer.close()">
       <div class="drawer-body">

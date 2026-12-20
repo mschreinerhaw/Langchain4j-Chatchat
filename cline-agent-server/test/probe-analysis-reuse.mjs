@@ -1,0 +1,73 @@
+// Disposable network-free Worker only. Run as uid 10001 with tmpfs /workspace,
+// /run/runtime-os/oci-shell and a root-owned OPENCODE_CONFIG.progress fixture
+// containing {"id":"root","progressDir":"/tmp/state"}.
+import assert from 'node:assert/strict';
+import {spawnSync,spawn} from 'node:child_process';
+import {createServer} from 'node:net';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
+import {fileURLToPath} from 'node:url';
+import {mkdirSync,appendFileSync} from 'node:fs';
+import plugin from '../src/opencode-analysis/index.mjs';
+import {writeFrame} from '../src/oci-shell-wire.mjs';
+
+process.chdir('/workspace');
+mkdirSync('/tmp/state');
+const script=name=>fileURLToPath(new URL('../src/'+name+'.mjs',import.meta.url));
+const message=(id,name,args)=>JSON.stringify({id,method:'tools/call',params:{name,arguments:args}})+'\n';
+const flags=['--progress-dir','/tmp/state'];
+const render=spawnSync(process.execPath,[script('opencode-python'),...flags,'--create-source','--dataset-profile','--dashboard'],
+  {encoding:'utf8',input:message(1,'dashboard',{title:'Test',rows:[{x:'a',y:1},{x:'b',y:2}],x:'x',charts:[{type:'line',y:'y'}]})});
+const {report}=JSON.parse(JSON.parse(render.stdout).result.content[0].text);
+assert.ok(report);
+let launches=0;
+const server=createServer({allowHalfOpen:true},async socket=>{
+  const chunks=[];
+  socket.on('data',chunk=>chunks.push(chunk));
+  await once(socket,'end');
+  const raw=Buffer.concat(chunks);
+  launches++;
+  const result=spawnSync(process.execPath,[script('browser-preview')],{
+    input:raw.subarray(raw.indexOf(10)+1),timeout:35000,maxBuffer:6*1024*1024});
+  assert.equal(result.status,0);
+  await writeFrame(socket,1,result.stdout);
+  await writeFrame(socket,3,Buffer.from([0]));
+  socket.end();
+});
+server.listen('/run/runtime-os/oci-shell/execution.sock');
+await once(server,'listening');
+const child=spawn(process.execPath,[script('opencode-browser'),'--browser-only',...flags]);
+const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+let id=0;
+async function check(overrides={}){
+  child.stdin.write(message(++id,'test',{path:report.path,dashboardChecks:true,...overrides}));
+  const reply=JSON.parse((await lines.next()).value);
+  if(reply.error)return reply.error;
+  const result=JSON.parse(reply.result.content[0].text);
+  assert.equal(result.status,'PASSED',JSON.stringify(result.errors));
+  return result;
+}
+try {
+  assert.ok((await check()).screenshot);
+  assert.equal((await check()).reused,true);
+  assert.equal(launches,1);
+  const hooks={};
+  const bus={hook(name,fn){hooks[name]=fn;}};
+  await plugin.setup({session:bus,tool:bus});
+  hooks['model.request']({kind:'compaction',sessionID:'root'});
+  const result={content:[{type:'text',text:'raw'}]};
+  hooks['execute.after']({sessionID:'root',tool:'glob',status:'completed',result});
+  const state=JSON.parse(result.content[1].text);
+  assert.equal(state.dashboards[0].checks[0].status,'succeeded');
+  assert.equal(state.dashboards[0].path,report.path);
+  assert.ok((await check({fresh:true})).screenshot);
+  assert.ok((await check({viewport:'phone'})).screenshot);
+  assert.ok((await check({dashboardChecks:false,steps:report.browserSteps})).screenshot);
+  assert.equal(launches,4);
+  appendFileSync(report.path,' ');
+  assert.match((await check()).message,/No matching dashboard/);
+  console.log('PASS: compact discovery, reuse, fresh, viewport, explicit steps and changed revision');
+} finally {
+  child.stdin.end();
+  server.close();
+}

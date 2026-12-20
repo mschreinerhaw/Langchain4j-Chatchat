@@ -372,6 +372,7 @@ export async function openCodeWorker(config, session) {
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {
         type: 'local', command: [process.execPath, python,
           ...(progressDir ? ['--progress-dir',progressDir] : []),
+          ...(progressDir && draftDir ? ['--draft-dir',draftDir] : []),
           ...(dashboard ? ['--dashboard'] : []),
           ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('editor')
             ? ['--create-source','--output-tokens',String(maxOutputTokens)] : []),
@@ -402,6 +403,11 @@ export async function openCodeWorker(config, session) {
   };
   try {
     const id = session.resumeNativeTaskId ?? 'ses_' + createHash('sha256').update(session.id).digest('hex').slice(0, 32);
+    if (progressDir) {
+      const marker=configFile+'.progress';
+      await writeFile(marker,JSON.stringify({id,progressDir,draftDir}),{flag:'wx',mode:0o440});
+      await chown(marker,0,coreUid);
+    }
     const signal = AbortSignal.timeout(15000);
     // A native Session with a title does not start an auxiliary title-generation request.
     const title = config.toolPermissions.length === 0 ? 'Runtime OS conversation'

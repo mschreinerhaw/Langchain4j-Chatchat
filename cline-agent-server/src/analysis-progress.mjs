@@ -111,7 +111,52 @@ async function mountedInputs() {
   } catch (e) { return {state:e.code==='ENOENT'?'missing':'unavailable',snapshots}; }
 }
 
-export async function progressStore(directory) {
+// Only live process memory can serve an earlier SDK check. The persistent
+// ledger is discovery metadata, never a substitute for a browser run.
+export function dashboardHistory() {
+  const passed=new Map();
+  return async function verify(project, fresh, execute) {
+    const key=project.check;
+    if(!key) return execute(project);
+    const previous=passed.get(key);
+    if(!fresh && previous && Date.now()-previous.at<300000) {
+      return {status:'PASSED',reused:true,executed:false,checkedAt:new Date(previous.at).toISOString(),
+        projectSha256:project.projectSha256,viewport:project.viewport,verifiedSteps:project.steps.length,
+        width:previous.width,height:previous.height,overflow:previous.overflow};
+    }
+    passed.delete(key);
+    const result=await execute(project);
+    if(result.status==='PASSED' && result.viewport===project.viewport &&
+        result.results?.length===project.steps.length && result.projectSha256===project.projectSha256) {
+      if(passed.size>=12) passed.delete(passed.keys().next().value);
+      passed.set(key,{at:Date.now(),width:result.width,height:result.height,overflow:result.overflow});
+    }
+    return result;
+  };
+}
+
+// A numbered draft is not a workspace file until final publication.
+async function draftIndex(dir) {
+  if (!dir || !dir.startsWith('/') || dir.startsWith('/workspace/') || dir==='/workspace') return [];
+  const file=dir+'/drafts.sqlite';
+  let db;
+  try {
+    if(await realpath(file)!==file) return [];
+    db=new DatabaseSync(file,{readOnly:true});
+    const items=[];
+    for(const {path,data,checksum} of db.prepare("SELECT path,data,checksum FROM sections WHERE kind='draft' LIMIT 8").iterate()){
+      if(path.length>400 || !/^(work|output)\//.test(path) || path.split('/').includes('..') ||
+        createHash('sha256').update(JSON.stringify(['draft',path,data])).digest('hex')!==checksum) continue;
+      const parts=JSON.parse(data);
+      if(!Array.isArray(parts) || !parts.length || parts.length>=128 || !parts.every(p=>typeof p==='string')) continue;
+      items.push({path,published:false,nextPart:parts.length+1,bytes:Buffer.byteLength(parts.join('')),tool:'runtime_browser_chunk'});
+    }
+    return items;
+  } catch { return []; }
+  finally { db?.close(); }
+}
+
+export async function progressStore(directory,draftDir) {
   if (!directory.startsWith('/') || directory.startsWith('/workspace/') || directory === '/workspace'
       || await realpath(directory) !== directory) throw Error('Invalid task progress directory');
   const db = new DatabaseSync(directory+'/progress.sqlite');
@@ -132,14 +177,16 @@ export async function progressStore(directory) {
       if (!match?.report?.browserSteps?.length) throw Error('No matching dashboard revision. Supply explicit steps.');
       return match.report.browserSteps;
     },
-    browser(entrySha256, receipt) {
+    browser(entrySha256, receipt, project) {
       if (!/^[a-f0-9]{64}$/.test(entrySha256)) return;
       const history = last.all().map(row=>JSON.parse(row.value));
       const report = history.find(r=>r.report?.sha256===entrySha256)?.report;
       if (!report) return;
       const passed = receipt.status==='PASSED';
-      const previousPass = history.find(r=>r.browserSha256===entrySha256 && r.status==='succeeded');
+      const previousPass = history.find(r=>r.browserSha256===entrySha256 && r.status==='succeeded'
+        && project?.check && r.viewport===receipt.viewport && r.projectSha256===project.projectSha256 && r.check===project.check);
       this.save({component:'browser',browserSha256:entrySha256,at:new Date().toISOString(),
+        entry:project?.path,projectSha256:project?.projectSha256,check:project?.check,
         viewport:receipt.viewport,status:passed?'succeeded':'failed',steps:receipt.results?.length});
       if (!passed) return {selectors:report.selectors,options:report.optionExamples,
         rangeValues:report.rangeValues,steps:report.browserSteps,previousPass};
@@ -206,14 +253,21 @@ export async function progressStore(directory) {
         const current=source?.rowsFile && files.find(f=>f.path===source.rowsFile);
         const sourceState=!source?.rowsFile ? undefined : !current?.sha256 ? 'unknown'
           : source.rowsSha256===current.sha256 ? 'matched' : 'changed';
-        dashboards.push({paths,sha256:report.sha256,chartTypes:report.chartTypes,source,sourceState,
+        const checks=[];
+        for(const r of receipts){
+          if(r.browserSha256!==report.sha256 || !paths.includes(r.entry) || !r.check ||
+              checks.some(c=>c.viewport===r.viewport && c.path===r.entry)) continue;
+          checks.push({path:r.entry,viewport:r.viewport,status:r.status,steps:r.steps,at:r.at});
+          if(checks.length===3)break;
+        }
+        dashboards.push({paths,checks,sha256:report.sha256,chartTypes:report.chartTypes,source,sourceState,
           liveMetrics:report.liveMetrics,bindings:report.bindings,selectors:report.selectors,browserSteps:report.browserSteps,
           optionExamples:report.optionExamples,rangeValues:report.rangeValues});
         if (dashboards.length===3) break;
       }
       const recent = receipts.slice(0,8).map(r=>r.report
         ? {...r,report:{path:r.report.path,sha256:r.report.sha256}} : r);
-      return {inputs:await mountedInputs(),directories,files,receipts:recent,dashboards,partial};
+      return {drafts:await draftIndex(draftDir),inputs:await mountedInputs(),directories,files,receipts:recent,dashboards,partial};
     }
   };
 }

@@ -149,7 +149,7 @@ async function section(path,content,part,final){
   try{await openSection(path,0,true,data);}
   catch(error){if(error.code==='EEXIST')drafts.delete(path);throw error;}
   if(published.size>=128)published.delete(published.keys().next().value);
-  published.set(path,{part,last:digest(content),receipt});
+  published.set(path,{part,last:digest(content),prefix:digest(parts.join('')),receipt});
   drafts.delete(path);
  }else drafts.set(path,next);
  return receipt;
@@ -162,7 +162,14 @@ async function chunk({path,content,sha256,part,final}){
  if(content!==undefined&&(typeof content!=='string'||!content.length||!content.isWellFormed()||[...content].length>acceptedSize))
   throw Error('Invalid web section content');
  if(part!==undefined||final!==undefined){
-  if(sha256!==undefined)throw Error('Mixed section protocols');
+  if(sha256!==undefined){
+   const parts=drafts.get(path)??[];
+   const prior=published.get(path);
+   const replay=!parts.length && final===true && prior?.part===part && prior?.prefix===sha256;
+   if(!replay && (!Number.isSafeInteger(part) || part<2 || part>parts.length+1 ||
+       sha256!==digest(parts.slice(0,part-1).join(''))))
+    throw Error('Draft prefix mismatch; path alone returns current draft tail and nextPart');
+  }
   return section(path,content,part,final===undefined?false:final);
  }
  const draft=drafts.get(path);
@@ -200,8 +207,10 @@ async function chunk({path,content,sha256,part,final}){
 }
 
 const progressIndex = process.argv.indexOf('--progress-dir');
-let progress;
+let progress, verifyDashboard;
 if(progressIndex>0) {
+ tool.description=tool.description.replace('Fresh browser per call.', 'Fresh browser except identical SDK checks within five minutes.');
+ tool.inputSchema.properties.fresh={type:'boolean',description:'Force a new browser run for dashboardChecks, including a new screenshot.'};
  tool.inputSchema.properties.dashboardChecks={type:'boolean',
   description:'Run the matching SDK dashboard filter, tab, range and reset checks together. Alternative to steps.'};
 }
@@ -212,14 +221,19 @@ async function run(args){
   progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
   // Check the exact immutable bytes sent to the browser, without a second file read.
   project.steps=progress.checks(project.entrySha256);
+  if(!args.assets?.length) {
+    project.check=digest(JSON.stringify([project.projectSha256,project.viewport,project.steps]));
+    verifyDashboard ??= (await import('./analysis-progress.mjs')).dashboardHistory();
+  }
   project.input=JSON.stringify({...JSON.parse(project.input),steps:project.steps});
   if(project.input.length>3000000)throw Error('Encoded preview too large');
  }
- const receipt=await execute(project);
+ const receipt=project.check ? await verifyDashboard(project,args.fresh,execute) : await execute(project);
+ if(receipt.reused)return {...receipt,entry:project.path,entrySha256:project.entrySha256};
  if(progressIndex>0){
   try{
    progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
-   const controls=progress.browser(project.entrySha256,receipt);
+   const controls=progress.browser(project.entrySha256,receipt,project);
    if(controls)receipt.dashboardControls=controls;
   }catch{receipt.progressSaved=false;}
  }

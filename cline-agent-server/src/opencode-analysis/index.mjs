@@ -97,9 +97,50 @@ export function snapshotHistory(root) {
   };
 }
 
+// Metadata is attached to a native exploration result only once per compaction.
+// Read the worker's root binding, never a directory supplied by a tool call.
+export function resumeDiscovery(binding, summary) {
+  let pending=false;
+  return {
+    request(request) {
+      if(request.kind==='compaction' && request.sessionID===binding.id) pending=true;
+    },
+    after(event) {
+      if(!pending || event.sessionID!==binding.id || event.status!=='completed') return;
+      if(event.tool==='runtime_python_status') {pending=false;return;}
+      if(!['read','glob','shell'].includes(event.tool) || !Array.isArray(event.result?.content)
+          || event.result.isError || (event.tool==='shell' && event.result.metadata?.exit!==0)) return;
+      pending=false;
+      try {
+        const text=summary(binding.progressDir);
+        if(text) event.result.content=[...event.result.content,{type:'text',text}];
+      } catch { /* Optional metadata must not invalidate a successful read. */ }
+    }
+  };
+}
+
+function progressBinding(){
+  try {
+    const path=process.env.OPENCODE_CONFIG+'.progress';
+    const info=lstatSync(path);
+    if(info.uid!==0 || !info.isFile() || (info.mode & 0o022) || info.size>2048) return;
+    return JSON.parse(readFileSync(path,'utf8'));
+  } catch { return; }
+}
+
 export default {
   id: 'runtime-analysis',
-  async setup({tool}) {
+  async setup({tool,session}) {
+    let discovery;
+    if(session) await session.hook('model.request',request=>{
+      if(request.kind!=='compaction') return;
+      const binding=progressBinding();
+      if(!binding) return;
+      discovery ??= resumeDiscovery(binding,dir=>execFileSync('/usr/local/bin/node',
+        [fileURLToPath(new URL('./resume.mjs',import.meta.url)),dir,binding.draftDir??''],
+        {env:{},timeout:2000,maxBuffer:4096,encoding:'utf8',stdio:['ignore','pipe','ignore']}));
+      discovery.request(request);
+    });
     const root = process.cwd();
     const previous = new Map();
     const repeat = snapshotHistory(root);
@@ -125,7 +166,7 @@ export default {
       }
       throw Error('Duplicate snapshot query skipped. Two consecutive executions already returned identical output.');
     });
-    await tool.hook('execute.after', event => {
+    function projectResult(event) {
       const {sessionID, tool:name, input, result} = event;
       if (!sessionID) return;
       const last = previous.get(sessionID);
@@ -152,6 +193,10 @@ export default {
         result.content = [{type:'text',text:'[Runtime execution receipt: identical command, exit 0 and identical output ' +
           count + ' times consecutively in this session. No new output.]\n' + text}];
       }
+    }
+    await tool.hook('execute.after', event=>{
+      projectResult(event);
+      discovery?.after(event);
     });
   },
 };

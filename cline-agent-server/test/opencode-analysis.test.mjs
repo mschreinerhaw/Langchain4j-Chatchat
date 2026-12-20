@@ -3,7 +3,27 @@ import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, writeFile, rm, symlink, readFile, realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import plugin, {inventoryPreview} from '../src/opencode-analysis/index.mjs';
+import plugin, {inventoryPreview,resumeDiscovery} from '../src/opencode-analysis/index.mjs';
+
+test('compaction discovery is root-only, once, additive, and ignores failed reads',()=>{
+  const hooks=resumeDiscovery({id:'root'},()=> 'metadata');
+  function read(sessionID='root',status='completed',tool='read'){
+    const result={content:[{type:'text',text:'original'}]};
+    hooks.after({sessionID,status,tool,result});
+    return result.content.map(c=>c.text);
+  }
+  const request=sessionID=>hooks.request({kind:'compaction',sessionID});
+  request('child');
+  assert.deepEqual(read(),['original']);
+  request('root');
+  assert.deepEqual(read('child'),['original']);
+  assert.deepEqual(read('root','error'),['original']);
+  assert.deepEqual(read(),['original','metadata']);
+  assert.deepEqual(read(),['original']);
+  request('root');
+  read('root','completed','runtime_python_status');
+  assert.deepEqual(read(),['original']);
+});
 
 test('analysis accepts only unambiguous complete Python write aliases', async () => {
   let before;

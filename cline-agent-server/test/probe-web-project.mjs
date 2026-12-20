@@ -45,8 +45,13 @@ try{
  assert.equal((await reconnect.send(restored)).sha256,first.sha256);
  assert.equal((await reconnect.send(restored,'x=42\n',undefined,false,{part:1})).nextPart,2);
  await assert.rejects(reconnect.send(restored,'x=1',undefined,false,{part:1}),/Conflicting section; next part 2; committed bytes 5/);
- const last=()=>reconnect.send(restored,'print(x)',undefined,false,{part:2,final:true});
+ const {progressStore}=await import('../src/analysis-progress.mjs');
+ const progress=await progressStore('/tmp/section-test','/tmp/section-test');
+ assert.deepEqual((await progress.status()).drafts,[{path:restored,published:false,nextPart:2,bytes:5,tool:'runtime_browser_chunk'}]);
+ await assert.rejects(reconnect.send(restored,'print(x)','0'.repeat(64),false,{part:2,final:true}),/prefix mismatch/);
+ const last=()=>reconnect.send(restored,'print(x)',first.sha256,false,{part:2,final:true});
  const committed=await last();
+ assert.deepEqual((await progress.status()).drafts,[]);
  await reconnect.interrupt();
  reconnect=resume();
  assert.deepEqual(await last(),committed);

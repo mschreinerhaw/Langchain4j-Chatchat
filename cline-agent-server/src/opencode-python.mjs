@@ -18,7 +18,9 @@ const tokens = sectionArg >= 0 ? Number(process.argv[sectionArg + 1]) : 0;
 const sourceLimit = Number.isSafeInteger(tokens) && tokens > 0 ? Math.min(16384,Math.max(1,Math.floor(tokens/2))) : 16384;
 const progressIndex = process.argv.indexOf('--progress-dir');
 const helpers = createSource && datasetProfile && progressIndex>0 ? await import('./analysis-progress.mjs') : null;
-const progress = helpers ? await helpers.progressStore(process.argv[progressIndex+1]) : null;
+const draftIndex=process.argv.indexOf('--draft-dir');
+const progress = helpers ? await helpers.progressStore(process.argv[progressIndex+1],
+  draftIndex>0 ? process.argv[draftIndex+1] : undefined) : null;
 const dashboard = progress && process.argv.includes('--dashboard');
 // Only the signed HTML analysis profile uses this result directory.
 // Pin its parent under the runner UID; never follow a redirected output path.

@@ -447,14 +447,18 @@
   .business-note-workspace:has(.business-note-list) { grid-template-columns: minmax(180px, 25%) minmax(0, 1fr); }
 }
 
-.workspace-business .business-workspace .chat-view > .message-panel,
 .workspace-business .business-workspace .prompt-card.prompt-simple-tools {
   width: var(--business-chat-width);
   max-width: none;
 }
 
 .workspace-business .business-workspace .chat-view > .message-panel {
-  padding: clamp(10px, 1.2vw, 18px);
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(10px, 1.2vw, 18px) var(--business-chat-gutter);
+}
+
+.business-workspace .chat-view > .message-panel:has(> .report-files) {
+  margin-top: 48px;
 }
 
 .workspace-business .business-workspace .prompt-card.prompt-simple-tools {
@@ -519,10 +523,9 @@
   container-type: inline-size;
   min-width: 0;
   padding: clamp(12px, 2vw, 22px);
-  border: 1px solid var(--business-line);
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 5px 18px #203e710b;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 
 .business-result-canvas .message-delivery-content { min-width: 0; }
@@ -611,7 +614,7 @@
   }
   .workspace-business .business-floating-new-chat span { display: none; }
   .workspace-business .business-panel { padding-bottom: 24px; }
-  .workspace-business .business-workspace > .chat-view { padding-top: 48px; }
+  .workspace-business .business-workspace > .chat-view:not(:has(.report-files)) { padding-top: 48px; }
   .business-side-nav button { justify-content: center; padding: 0; }
   .business-side-nav button span { display: none; }
 }

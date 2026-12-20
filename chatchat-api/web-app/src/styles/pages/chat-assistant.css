@@ -1,4 +1,5 @@
 .chat-view {
+  container: conversation / inline-size;
   position: relative;
   height: 100%;
   min-height: 0;
@@ -9,8 +10,11 @@
   overflow: hidden;
 }
 
-.chat-view:has(> .message-panel > .report-files) {
-  padding-top: 54px;
+/* Keep the file control outside the text column when there is no side gutter. */
+@container conversation (max-width: 1140px) {
+  .chat-view > .message-panel:has(> .report-files) {
+    margin-top: 48px;
+  }
 }
 
 .history-detail-state {
@@ -577,24 +581,24 @@
 }
 
 .message-panel {
-  width: min(860px, calc(100% - 28px));
-  max-width: 860px;
+  width: 100%;
   min-width: 0;
   flex: 1 1 auto;
   min-height: 0;
-  height: auto;
-  max-height: none;
   display: grid;
+  grid-template-columns: minmax(0, 1004px);
+  justify-content: center;
   align-content: start;
   gap: 14px;
-  margin: 0 auto;
-  padding: 18px;
+  padding: 18px 32px;
   overflow-x: hidden;
   overflow-y: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: var(--shadow);
+}
+
+.chat-message.assistant .message-bubble {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 
 .chat-message {
@@ -5621,7 +5625,6 @@
   gap: 6px;
 }
 
-.assistant-app.assistant-right-collapsed .message-panel,
 .assistant-app.assistant-right-collapsed .response-references,
 .assistant-app.assistant-right-collapsed .chat-error,
 .assistant-app.assistant-right-collapsed .chat-status-notice,
@@ -6409,7 +6412,8 @@
     width: 100%;
   }
 
-  .message-panel,
+  .message-panel { padding-inline: 14px; }
+
   .chat-session-actions,
   .response-references,
   .chat-error,

@@ -65,3 +65,24 @@ it('folds the original errors while keeping request identifiers visible', () => 
     dom.window.close();
   }
 });
+
+it('renders native compaction without exposing ordinary provider events as workbench cards', async () => {
+  const dom = new JSDOM(resource('index.html'), { url:'http://localhost/monitor', runScripts:'outside-only' });
+  try {
+    dom.window.eval(resource('workbench.js'));
+    const shell = dom.window.createAgentWorkbench({});
+    shell.detail({engineType:'OPENCODE'});
+    const start = {type:'MODEL_REQUEST_STARTED',nativeEventType:'model.request.started',executionStage:'COMPACTION'};
+    shell.events(new Map([
+      [1,{...start,sequence:1}],
+      [2,{...start,sequence:2,type:'MODEL_REQUEST_COMPLETED',nativeEventType:'model.request.completed',
+        observedStatus:'SUCCEEDED',durationMs:18000,usage:{totalTokens:900}}],
+      [3,{...start,sequence:3,executionStage:'PRIMARY_ANALYSIS'}]
+    ]));
+    shell.visible(true);
+    await new Promise(resolve => dom.window.setTimeout(resolve, 160));
+    const events = dom.window.document.querySelector('#wb-events');
+    expect(events.querySelectorAll('.wb-card')).toHaveLength(2);
+    for (const label of ['正在压缩上下文','上下文压缩完成','18.0 秒','900 Token']) expect(events.textContent).toContain(label);
+  } finally { dom.window.close(); }
+});

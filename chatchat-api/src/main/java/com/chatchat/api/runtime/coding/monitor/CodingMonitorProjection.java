@@ -325,7 +325,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         if("native.node.validation".equals(payload.get("nativeEventType")))
             for(String field:List.of("attempt","contractVersion","validatorVersion","sha256","previousSha256","inventorySha256","codes","terminal","code"))
                 if(payload.containsKey(field))result.put(field,payload.get(field));
-        for(String key:List.of("detailAssetId","nativeEvidenceRef","requestId","model","providerModel","usage","durationMs","exitCode","command","path","fileSha256","errorSummary","repairEvidence","source"))
+        for(String key:List.of("detailAssetId","nativeEvidenceRef","requestId","model","providerModel","executionStage","usage","durationMs","exitCode","command","path","fileSha256","errorSummary","repairEvidence","source"))
             if(payload.containsKey(key)){Object value=payload.get(key);result.put(key,value instanceof String text&&text.length()>4096?text.substring(0,4096):value);}
         for(String key:List.of("workerId","traceId","executionEpoch","gatewayRequestId","providerDispatched","requestSha256","runtimeVersion","skillId","version","name","tool"))
             if(payload.get(key) instanceof String value&&value.length()<=256)result.put(key,value);

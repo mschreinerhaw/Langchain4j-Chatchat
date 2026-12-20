@@ -39,6 +39,11 @@ else {
  running.after(new Option('\u505c\u6b62\u5f85\u786e\u8ba4','STOPPING'));
 }
 const labels={SEALED_PENDING_VALIDATION:"Native sealed; awaiting acceptance",CREATED:'已创建',RUNNING:'执行中',COMPLETED:'已完成',PARTIAL:'部分成功',FAILED:'失败',CANCELLED:'已停止',BUDGET_EXCEEDED:'失败（超时或资源限制）',TASK_STARTED:'任务开始',MODEL_REQUEST_STARTED:'模型请求',MODEL_REQUEST_COMPLETED:'模型回执',TOOL_STARTED:'工具开始',TOOL_COMPLETED:'工具完成',FILE_CHANGED:'文件修改',COMMAND_STARTED:'命令执行',COMMAND_COMPLETED:'执行回执',ERROR_OCCURRED:'执行失败',REPAIR_ATTEMPTED:'修复证据',ARTIFACT_UPLOADED:'成果上传',DELIVERY_VALIDATED:'技术交付',TASK_COMPLETED:'任务完成',TASK_FAILED:'任务失败',TASK_CANCELLED:'任务取消',OBSERVATION:'执行记录'};
+function compressionLabel(row){
+ if(row.executionStage!=='COMPACTION')return '';
+ if(row.type==='MODEL_REQUEST_STARTED')return '正在压缩上下文';
+ return row.observedStatus==='SUCCEEDED'?'上下文压缩完成':'上下文压缩未完成';
+}
 const progressLabels={MODEL_REQUEST_STARTED:'已发出模型请求，等待响应',MODEL_REQUEST_COMPLETED:'已收到模型响应',TOOL_STARTED:'工具执行中',TOOL_COMPLETED:'已收到工具结果',COMMAND_STARTED:'命令执行中',COMMAND_COMPLETED:'已收到命令回执',ARTIFACT_UPLOADED:'已上传产物，等待归档',DELIVERY_VALIDATED:'技术交付完成'};
 Object.assign(labels,{PAUSED_BUDGET:'等待授权继续',RECOVERING_MODEL:'正在接续任务',WAITING_MODEL:'等待模型恢复'});
 let token=sessionStorage.getItem(storage)||'',page=0,total=0,selected=null,events=new Map(),cursor=0,stream=null,refreshTimer=null,objectUrl=null;
@@ -610,7 +615,7 @@ function taskProgress(task,rows){
  if(reconciliationPending(out))return '正在核对上一次执行结果';
  if(out.status==='CREATED')return '等待调度';
  const active=rows.findLast(row=>Object.hasOwn(progressLabels,row.type));
- if(active)return progressLabels[active.type];
+ if(active)return compressionLabel(active)||progressLabels[active.type];
  if(out.usage?.consumed?.modelCalls>0||out.usage?.consumed?.toolCalls>0)return '任务执行中，等待新的业务进度';
  const activity=task.workflow?.pendingActivities?.find(row=>row.attempt>1);
  if(activity)return `等待首个模型请求 · 调度第 ${activity.attempt} 次尝试`;
@@ -754,7 +759,7 @@ function renderTimeline(){
  for(const row of rows){
   const item=text('article','','event');item.append(text('time',date(row.occurredAt)));const body=document.createElement('div');
   const phaseStatus=row.observedStatus||{'tool.completed':'SUCCEEDED','tool.failed':'FAILED'}[row.nativeEventType]||row.status;
-  body.append(text('strong',stage[row.nativeEventType]||labels[row.type]||row.type));
+  body.append(text('strong',compressionLabel(row)||stage[row.nativeEventType]||labels[row.type]||row.type));
   body.append(text('small',[
    labels[phaseStatus]||phaseStatus,typeof row.durationMs==='number'?latency(row.durationMs):null,
    row.toolCallId?'Tool '+row.toolCallId:null,row.requestId?'请求 '+row.requestId:null

@@ -11,8 +11,9 @@ const executable = process.argv[2];
 assert(executable);
 const path = 'input/data/0/data-supply-manifest.json';
 const command = `python3 -c "print(open('input/data/0/sample.jsonl').read())"`;
+const dataset = 'input/data/0/source-1.jsonl';
 const calls = [['read',{path}], ...Array.from({length:7},()=>['shell',{command}]),
-  ['read',{path,offset:1,limit:1}]];
+  ['read',{path,offset:1,limit:1}], ['read',{path:dataset}], ['read',{path:dataset,offset:48,limit:1}]];
 const root = await mkdtemp(join(tmpdir(),'analysis-probe-'));
 const workspace = join(root,'workspace'), profile = join(root,'profile'), configFile = join(root,'config.json');
 let receipts = [];
@@ -36,6 +37,8 @@ try {
   await mkdir(profile);
   await mkdir(join(workspace,'input/data/0'),{recursive:true});
   await writeFile(join(workspace,'input/data/0/sample.jsonl'),'12345\n');
+  await writeFile(join(workspace,dataset),Array.from({length:48},(_,i)=>
+    JSON.stringify({row:i+1,value:'x'.repeat(880)})).join('\n'));
   await writeFile(join(workspace,path),JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
     datasets:[{path:'input/data/0/sample.jsonl',contextPath:'input/data/0/meta.json',
       semantics:{fields:'large'.repeat(8000)}}]},null,2));
@@ -62,6 +65,10 @@ try {
     assert.match(receipts[2],/verified twice/);
     for (const receipt of receipts.slice(3,8)) assert.match(receipt,/Duplicate snapshot query skipped/);
     assert.match(receipts[8],/1: \{/);
+    assert.match(receipts[9],/snapshot_preview/);
+    assert.ok(receipts[9].length < 4096);
+    assert.match(receipts[10],/"row":48/);
+    console.log('PASS: bounded JSONL preview and raw page',receipts[9].length);
     console.log('PASS: native inventory, two successful reads, five skipped duplicates, explicit raw read');
   } finally { await native.close(); }
 } finally {

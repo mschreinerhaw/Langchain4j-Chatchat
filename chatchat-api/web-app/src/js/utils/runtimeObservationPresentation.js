@@ -493,6 +493,12 @@ export function openCodeReceipt(event) {
   if (type === 'AGENT_THOUGHT' && typeof receipt.publicActivity === 'string') {
     return {...provenance, id: `${metadata.taskId}:thought:${eventId}`, label: '思考', text: receipt.publicActivity};
   }
+  if (receipt.executionStage === 'COMPACTION' && ['MODEL_REQUEST_STARTED', 'MODEL_REQUEST_COMPLETED'].includes(type)) {
+    const label = type === 'MODEL_REQUEST_STARTED' ? '正在压缩上下文' :
+      receipt.status === 'SUCCEEDED' ? '上下文压缩完成' : '上下文压缩未完成';
+    const text = Number.isFinite(receipt.durationMs) ? '用时 ' + executionDuration(receipt.durationMs) : '';
+    return {...provenance, id: `${metadata.taskId}:event:${eventId}`, label, text};
+  }
   const label = Object.hasOwn(OPEN_CODE_ACTIVITY_LABELS, type) ? OPEN_CODE_ACTIVITY_LABELS[type] : '';
   if (!label) return null;
   const tool = /^[a-z_][a-z0-9_.-]{0,100}$/i.test(receipt.tool || '') ? receipt.tool : '';

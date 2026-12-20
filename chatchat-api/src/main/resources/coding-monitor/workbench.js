@@ -99,7 +99,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
  const eventTime = row => row.nativeOccurredAt || row.occurredAt;
  const safePath = value => typeof value === 'string' && /^[\p{L}\p{N}_ .@()+-]+(?:\/[\p{L}\p{N}_ .@()+-]+)*$/u.test(value)
   && !value.split('/').some(part => part.trim().startsWith('.'));
- const observable = row => row.workbench?.text || row.tool || row.toolCallId ||
+ const observable = row => row.executionStage === 'COMPACTION' || row.workbench?.text || row.tool || row.toolCallId ||
   /^(skill\.|turn\.completed|delivery\.|s3\.delivery|native\.coding\.recovery|runtime\.phase|agent\.child\.session)/.test(row.nativeEventType || '') ||
   ['ERROR_OCCURRED','FILE_CHANGED','TASK_STARTED','TASK_FINISHED','TASK_COMPLETED','TASK_FAILED','TASK_CANCELLED'].includes(row.type);
  let detail, rows, artifacts, visible = false, timer, generation = 0, viewId = 0, objectUrl;
@@ -330,7 +330,16 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    const repeatedAnswer = label==='turn.completed' && exhibit.some(previous =>
     !includedInFinal.has(previous) && previous.sequence<row.sequence && previous.workbench?.text===view.text);
    let card;
-   if (view.text && (label === 'native.event' || label === 'turn.completed' && !repeatedAnswer)) {
+   if (row.executionStage === 'COMPACTION') {
+    card = el('article', undefined, 'wb-card');
+    const started = row.type === 'MODEL_REQUEST_STARTED';
+    const title = started ? '正在压缩上下文' : row.observedStatus === 'SUCCEEDED' ? '上下文压缩完成' : '上下文压缩未完成';
+    card.append(el('strong', title));
+    const metrics = [row.providerModel || row.model,
+     typeof row.durationMs === 'number' ? (row.durationMs / 1000).toFixed(1) + ' 秒' : '',
+     Number.isFinite(row.usage?.totalTokens) ? row.usage.totalTokens.toLocaleString() + ' Token' : ''];
+    card.append(el('p', metrics.filter(Boolean).join(' · '), 'wb-muted'));
+   } else if (view.text && (label === 'native.event' || label === 'turn.completed' && !repeatedAnswer)) {
     card = el('article', undefined, 'wb-message');
     const engine=detail?.engineType==='CLINE'?'Cline':'Agent';
     card.append(el('strong', label==='turn.completed'?engine+' · 原生回合完成':engine), renderAnswer(view.text));

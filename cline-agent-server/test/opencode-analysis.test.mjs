@@ -129,3 +129,19 @@ test('break a mutable shell loop without fabricating success or blocking other s
   hooks['execute.after']({...event,tool:'read',status:'completed'});
   assert.doesNotThrow(()=>before(event));
 });
+
+test('default large snapshot reads are bounded without changing explicit pages or failure receipts', async () => {
+  const emit=await observer();
+  const text='行'.repeat(14500)+'end';
+  const path='input/data/0/source-1.jsonl';
+  const read=(input,status='completed')=>emit('main','',text,{tool:'read',input,status});
+  const preview=JSON.parse(read({path}));
+  assert.equal(preview.partial,true);
+  assert.equal(preview.nativeResultBytes,Buffer.byteLength(text));
+  assert.ok(Buffer.byteLength(preview.nativeReadPrefix)<=3072);
+  assert.equal(read({path:process.cwd()+'/'+path}),read({path}));
+  assert.equal(read({path},'failed'),text);
+  for(const input of [{path,offset:1},{path,limit:2},{path:'work/source-1.jsonl'},{path:'../'+path}])
+    assert.equal(read(input),text);
+  assert.equal(emit('main','','small',{tool:'read',input:{path}}),'small');
+});

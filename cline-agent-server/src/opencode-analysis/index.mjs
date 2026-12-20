@@ -31,6 +31,24 @@ export function inventoryPreview(root, input) {
   }
 }
 
+// Project only the successful native read result. Never reopen a file or
+// bypass native path/permission checks. Explicit ranges retain native semantics.
+export function snapshotPreview(root, input, text) {
+  if (typeof input?.path !== 'string' || Object.keys(input).some(key => key !== 'path')) return;
+  const path = input.path.replace(/^\.\//, '');
+  const relative = path.startsWith(root + '/') ? path.slice(root.length + 1) : path;
+  if (!/^input\/data\/\d+\/source-\d+\.jsonl$/.test(relative) || Buffer.byteLength(text) <= 6144) return;
+  const prefix = Buffer.from(text).subarray(0, 3072).toString('utf8').replace(/\uFFFD$/, '');
+  const boundary = prefix.lastIndexOf('\n');
+  const sample = boundary >= 1024 ? prefix.slice(0, boundary) : prefix;
+  return JSON.stringify({
+    type: 'snapshot_preview', path: relative, format: 'jsonl', partial: true,
+    nativeResultBytes: Buffer.byteLength(text), nativeResultSha256: hash(text),
+    access: {page: {path: relative, offset: 1, limit: 5}, fullFile: relative},
+    nativeReadPrefix: sample
+  });
+}
+
 const parser = fileURLToPath(new URL('./snapshot_query.py', import.meta.url));
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -69,7 +87,7 @@ export default {
       if (event.status !== 'completed' || result?.content?.length !== 1 ||
           result.content[0].type !== 'text' || typeof result.content[0].text !== 'string') return;
       if (name === 'read') {
-        const index = inventoryPreview(root, input);
+        const index = snapshotPreview(root, input, result.content[0].text) ?? inventoryPreview(root, input);
         if (index) result.content = [{type:'text', text:index}];
         return;
       }

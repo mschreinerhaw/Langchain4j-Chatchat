@@ -508,3 +508,17 @@ it("shows Java workflow assembly rejection in the planning timeline", () => {
     }
   })).toEqual({ title: "工作流组装失败", toolName: "dag_validation", status: "warning" });
 });
+
+it('shows native compaction separately from ordinary analysis and retains its latency', () => {
+  const activity = { executionStage:'COMPACTION', normalizedType:'MODEL_REQUEST_STARTED' };
+  const receipt = () => openCodeReceipt({eventId:'event',payload:{metadata:{openCode:true,
+    nodeType:'DATA_ANALYSIS',workerActivity:activity}}});
+  expect(receipt().label).toBe('正在压缩上下文');
+  Object.assign(activity,{normalizedType:'MODEL_REQUEST_COMPLETED',status:'SUCCEEDED',durationMs:18000});
+  expect(receipt().label).toBe('上下文压缩完成');
+  expect(receipt().text).toContain('18');
+  activity.status='FAILED';
+  expect(receipt().label).toBe('上下文压缩未完成');
+  activity.executionStage='PRIMARY_ANALYSIS';
+  expect(receipt().label).toBe('模型响应已返回');
+});

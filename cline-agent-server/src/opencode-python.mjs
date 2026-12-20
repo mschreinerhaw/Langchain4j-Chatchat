@@ -226,7 +226,7 @@ async function execute(input, render=false) {
       try { progress.save(receipt); } catch { receipt.progressSaved=false; }
       if (render) {
         if (failure) return {isError:true,content:[{type:'text',text:stdout.text || failure}]};
-        return resultContent(receipt);
+        return resultContent({...receipt,browserBatch:helpers.browserBatch(receipt.report.path)});
       }
     }
     let sdkCode;

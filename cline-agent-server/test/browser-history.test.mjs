@@ -38,3 +38,24 @@ test('browser reuse is scoped to successful checks, loaded dependencies and the 
  await run();
  assert.equal(calls,10);
 });
+
+test('self-contained copies reuse only path-independent checks',async()=>{
+ const verify=dashboardHistory();
+ const run=(path,html,steps=[],fresh=false)=>verify({path,steps,viewport:'desktop',
+  input:JSON.stringify({path,files:{[path]:html}}),projectSha256:path},fresh,async p=>({
+   status:'PASSED',projectSha256:path,viewport:p.viewport,results:steps,dependencies:[path]
+  }));
+ const a='work/draft.html',b='output/result.html';
+ const html='<h1>Title</h1>';
+ await run(a,html);
+ assert.equal((await run(b,html)).checkedEntry,a);
+ assert.equal((await run(b,html,[],true)).reused,undefined);
+ assert.equal((await run(a,html+'!')).reused,undefined);
+ for(const other of ['<script>document.title=location.href</script>','<img src="x.png">','<body onload="f()">']){
+  await run(a,other);
+  assert.equal((await run(b,other)).reused,undefined);
+ }
+ const steps=[{action:'route',value:'/work/draft.html'}];
+ await run(a,html,steps);
+ assert.equal((await run(b,html,steps)).reused,undefined);
+});

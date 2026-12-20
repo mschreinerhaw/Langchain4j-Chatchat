@@ -100,6 +100,7 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   await ready;
   await wait(180);
   for(const step of steps){
+   if(batch&&step.viewport!==undefined&&step.viewport!==viewport)continue;
    const {action,selector='',value=''}=step;
    if(typeof selector!=='string'||selector.length>240||typeof value!=='string'||value.length>512)throw Error('Invalid step');
    if(!selector.trim()&&action!=='reload'&&action!=='route'){

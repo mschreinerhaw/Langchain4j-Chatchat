@@ -10,8 +10,21 @@ def event(key, at, kind="TOOL_STARTED", **extra):
 
 
 class BrowserCostTest(unittest.TestCase):
+    def test_batch_adoption_ignores_delivery_and_page_content(self):
+        read = runpy.run_path(str(Path(__file__).resolve().parents[1] / "audit-opencode-run.py"))["browser_receipt"]
+        report = {"entry": "output/a.html", "reports": [
+            {"viewport": "phone", "reused": True, "executed": False, "checkedEntry": "work/b.html"},
+            {"viewport": "desktop", "logs": ["private"]}]}
+        stats = read(report, "a")
+        self.assertEqual(stats, dict(browserViews=2, reusedViews=1, copiedViews=1))
+        self.assertEqual(read(report, "delivery-browser-b"), {})
+        self.assertEqual(read("truncated", "c"), {})
+        cost_result = cost([event("a", 2), event("a", 3, "TOOL_COMPLETED", **stats)], 500)
+        self.assertEqual(cost_result["multiViewportCalls"], 1)
+        self.assertEqual(cost_result["copiedViews"], 1)
+
     def test_parallel_calls_and_delivery(self):
-        result = cost([event("a", 10), event("b", 20), event("b", 30, "TOOL_FAILED"),
+        result = cost([event("a", 10), event("b", 20), event("b", 30, "ERROR_OCCURRED", nativeEventType="tool.failed"),
                        event("a", 45, "TOOL_COMPLETED"),
                        event("delivery-browser-c", 160, "TOOL_COMPLETED", browserElapsedMs=10)], 1000)
         self.assertEqual(result["browserWaitMs"], 45)

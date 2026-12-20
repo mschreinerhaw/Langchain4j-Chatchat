@@ -25,7 +25,7 @@ try{
    ]};
   }
   else if(url.pathname.endsWith('/artifacts'))data={items:[]};
-  else if(url.pathname.endsWith('/tasks/run/done'))data={taskId:'done',runId:'run',name:'done',outcome:{status:'COMPLETED',lastEventSequence:72,
+  else if(url.pathname.endsWith('/tasks/run/done'))data={taskId:'done',runId:'run',name:'done',formalArtifactDeliveryStatus:'ARCHIVED',outcome:{status:'COMPLETED',lastEventSequence:72,
    validationStatus:'PASSED'},assessment:{verdict:'FAILED',scores:{evidence:72},causes:['DATA_QUALITY'],findings:[{metricId:'metric',code:'SOURCE_MISMATCH'}]},
    evidenceTrace:[{status:'UNKNOWN',toolCallId:'fixture-tool',sessionId:'first-session',observedAt:'2026-12-06T04:00:03Z'}],
    modelReceipts:[{requestId:'request',model:'fixture-model',durationMs:100,usage:{inputTokens:84,outputTokens:36,totalTokens:120},
@@ -35,10 +35,10 @@ try{
    if(id==='denied'){await route.fulfill({status:403,json:{code:403,message:'Forbidden fixture'}});return;}
    const row=rows.find(x=>x.taskId===id);if(id==='active')row.status='CANCELLED';else row.stopPending=true;
    data={outcome:{status:row.status},stopState:id==='active'?'TERMINAL':'STOPPING'};
-  }else {const name=url.searchParams.get('name');if(name==='stale')await new Promise(r=>setTimeout(r,300));const listed=url.searchParams.get('metric')==='assessed'?rows.slice(2,3):name==='latest'?rows.slice(1,3):rows;data={items:listed,total:listed.length};}
+  }else {const name=url.searchParams.get('name');if(name==='stale')await new Promise(r=>setTimeout(r,300));const listed=url.searchParams.get('metric')==='finished'?rows.slice(2,3):name==='latest'?rows.slice(1,3):rows;data={items:listed,total:listed.length};}
   await route.fulfill({json:{code:200,data}});
  });
- await page.goto('http://monitor.test/monitor/');await page.locator('#rows tr').nth(3).waitFor();
+ await page.goto('http://monitor.test/monitor/');await page.locator('#view-coding-tasks').click();await page.locator('#rows tr').nth(3).waitFor();
  const column=page.locator('#list th.submitter');
  assert.equal(await column.textContent(),'提交用户');
  const submitters=page.locator('#rows tr td:nth-child(3)');
@@ -50,31 +50,32 @@ try{
  page.once('dialog',dialog=>dialog.dismiss());await page.locator('.stop-task').first().click();assert.equal(calls.length,0);
  await page.locator('#select-all').check();await page.waitForFunction(()=>document.querySelector('#selection-count').textContent.includes('3'));
  page.once('dialog',dialog=>dialog.accept());await page.locator('#stop-selected').click();
- await page.waitForFunction(()=>document.querySelector('#stop-result').textContent.includes('已处理 3/3'));
+ await page.waitForFunction(()=>document.querySelector('#stop-result').textContent.includes('已终止 1/3'));
  assert.deepEqual(calls.sort(),['active','denied','unknown']);assert.ok(!calls.includes('done'));
- assert.match(await page.locator('#stop-result').textContent(),/停止待确认 1 · 失败 1/);
+ assert.match(await page.locator('#stop-result').textContent(),/停止待确认 1 · 请求失败 1/);
  assert.equal(await page.locator('#rows input:checked').count(),1);
- assert.match(await page.locator('#rows tr').nth(0).textContent(),/已取消/);
+ assert.match(await page.locator('#rows tr').nth(0).textContent(),/已停止/);
  assert.match(await page.locator('#rows tr').nth(1).textContent(),/停止待确认/);
  assert.match(await page.locator('#rows tr').nth(3).textContent(),/Forbidden fixture/);
  await page.locator('#filters input[name=name]').fill('stale');await page.locator('#filters button').click();
  await page.locator('#filters input[name=name]').fill('latest');await page.locator('#filters button').click();
  await page.waitForTimeout(600);assert.equal(await page.locator('#rows tr').count(),2);
  assert.equal(await page.locator('#rows input:checked').count(),0);assert.equal(await page.locator('#stop-selected').isDisabled(),true);
- await page.getByRole('button',{name:/独立业务验收通过率/}).click();
+ await page.getByRole('button',{name:/完成任务/}).click();
  await page.waitForFunction(()=>document.querySelectorAll('#rows tr').length===1);
  assert.match(await page.locator('#rows').textContent(),/done/);
- await page.getByRole('button',{name:'done',exact:true}).click();
+ await page.getByTitle('done',{exact:true}).click();
+ await page.locator('#timeline-panel > summary').click();
  await page.getByText('跨 Worker 恢复',{exact:true}).waitFor();
  await page.getByRole('button',{name:'加载更早事件'}).click();
  await page.getByText('任务开始',{exact:true}).waitFor();
  await page.getByRole('tab',{name:'模型指标'}).click();
- await page.getByText('72 / 100',{exact:true}).waitFor();
- assert.equal(await page.getByText('未评估',{exact:true}).count(),8);
+ assert.equal(await page.getByText('72 / 100',{exact:true}).count(),0);
+ assert.equal(await page.getByText('未评估',{exact:true}).count(),0);
  assert.match(await page.locator('#usage').textContent(),/结算 Token120/);
  await page.getByRole('tab',{name:'结果诊断'}).click();
- await page.getByText('SOURCE_MISMATCH',{exact:false}).waitFor();
- assert.match(await page.locator('#judgment').textContent(),/未通过.*数据质量/);
+ assert.equal(await page.getByText('SOURCE_MISMATCH',{exact:false}).count(),0);
+ assert.match(await page.locator('#judgment').textContent(),/任务状态已完成.*技术交付状态ARCHIVED/);
  assert.match(await page.locator('#evidence-trace').textContent(),/已在实际请求中核对/);
  assert.equal(await page.getByText('HIDDEN_CHAIN_SENTINEL',{exact:true}).count(),0);
  assert.deepEqual(errors,[]);console.log('PASS: controls, overview filtering, accessible tabs, archived timeline and independent diagnostics (mocked API regression)');

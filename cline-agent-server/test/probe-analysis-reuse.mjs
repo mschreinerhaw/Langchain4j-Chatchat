@@ -18,7 +18,7 @@ const message=(id,name,args)=>JSON.stringify({id,method:'tools/call',params:{nam
 const flags=['--progress-dir','/tmp/state'];
 const render=spawnSync(process.execPath,[script('opencode-python'),...flags,'--create-source','--dataset-profile','--dashboard'],
   {encoding:'utf8',input:message(1,'dashboard',{title:'Test',rows:[{x:'a',y:1},{x:'b',y:2}],x:'x',charts:[{type:'line',y:'y'}]})});
-const {report}=JSON.parse(JSON.parse(render.stdout).result.content[0].text);
+const {report,browserBatch}=JSON.parse(JSON.parse(render.stdout).result.content[0].text);
 assert.ok(report);
 let launches=0;
 const server=createServer({allowHalfOpen:true},async socket=>{
@@ -73,14 +73,25 @@ try {
   const cold=await check({fresh:true,viewports:['desktop','phone','tablet']});
   assert.equal(cold.reports.length,3);
   console.log({sdkBatchMs:cold.elapsedMs,sdkWarmMs:warm.elapsedMs});
+  assert.deepEqual(browserBatch,{path:report.path,viewports:['desktop','phone'],dashboardChecks:true});
+  const {copyFileSync}=await import('node:fs');
+  copyFileSync(report.path,'work/copied.html');
+  const copy=await check({...browserBatch,path:'work/copied.html'});
+  assert.deepEqual(copy.executedViews,[]);
+  assert.equal(copy.reports[0].checkedEntry,report.path);
   const path='work/incremental.html';
-  appendFileSync(path,'<meta name="viewport" content="width=device-width"><script>if(innerWidth<500)document.head.append(Object.assign(document.createElement("script"),{src:"phone.js"}))</script>');
+  appendFileSync(path,'<meta name="viewport" content="width=device-width"><script>if(innerWidth<500)document.head.append(Object.assign(document.createElement("script"),{src:"phone.js"}))</script><p>ready</p>');
   appendFileSync('work/phone.js','document.title="phone";');
   const options={path,dashboardChecks:false,viewports:['desktop','phone'],assets:['phone.js']};
   assert.deepEqual((await check(options)).executedViews,options.viewports);
   appendFileSync('work/phone.js',' ');
   assert.deepEqual((await check(options)).executedViews,['phone']);
   assert.deepEqual((await check(options)).executedViews,[]);
+  const steps=[{action:'text',selector:'body',value:'ready',viewport:'phone'}];
+  const mixed=await check({...options,steps});
+  assert.deepEqual(mixed.executedViews,['phone']);
+  assert.deepEqual(mixed.reports.map(r=>r.verifiedSteps),[0,1]);
+  assert.match((await check({...options,steps:[{...steps[0],viewport:'tablet'}]})).message,/viewport/);
   appendFileSync(report.path,' ');
   assert.match((await check()).message,/No matching dashboard/);
   console.log('PASS: compact discovery, reuse, fresh, viewport, explicit steps and changed revision');

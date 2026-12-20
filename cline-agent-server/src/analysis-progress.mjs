@@ -5,9 +5,13 @@ import {DatabaseSync} from 'node:sqlite';
 
 const text = {type:'string'};
 const names = {type:'array',items:text};
+export function browserBatch(path) {
+  return {path,viewports:['desktop','phone'],dashboardChecks:true};
+}
+
 export const dashboardTool = {
   name:'dashboard',
-  description:'Build a deliverable offline HTML in output/ with bundled ECharts, CSS, linked hover, dropdowns, range, reset and tabs. No installation or copy needed. All row fields displayed. Use dashboardInputs arguments from Python receipts for exact file rows (work/ or output/result/ JSON), or supply inline rows. Returns path, bindings and optional browserSteps for one browser test.',
+  description:'Build a deliverable offline HTML in output/ with bundled ECharts, CSS, linked hover, dropdowns, range, reset and tabs. No installation or copy needed. All row fields displayed. Use dashboardInputs arguments from Python receipts for exact file rows (work/ or output/result/ JSON), or supply inline rows. Returns path, bindings and optional browserBatch arguments for desktop + phone in one runtime_browser_test.',
   inputSchema:{type:'object',additionalProperties:false,required:['title','x','charts'],properties:{
     title:text,subtitle:text,summary:text,theme:{type:'string',enum:['professional','financial','dashboard','minimal','presentation','print']},
     fileName:{type:'string',maxLength:96,description:'Final .html filename without directories. Existing files never overwritten.'},
@@ -121,7 +125,16 @@ export function dashboardHistory() {
     const {files}=JSON.parse(project.input);
     const names=Object.keys(files);
     const fingerprints=new Map(names.map(name=>[name,hash(files[name])]));
-    const key=view=>hash([project.path,names,view,project.steps,!!project.dashboardChecks]);
+    // Only a closed, single-file document can move without changing asset resolution.
+    // Custom scripts can inspect location, so allow scripting only for digest-bound SDK checks.
+    const html=files[project.path];
+    const portable=names.length===1 && typeof html==='string' &&
+      !project.steps.some(step=>step.action==='route') &&
+      (project.dashboardChecks || !/(?:<\s*(?:script|base|meta\b[^>]*http-equiv|iframe|object|embed|svg|math)|\bon[\w-]+\s*=|\b(?:href|src|srcset|action|poster|background|data)\s*=|url\s*\(|@import|\\)/i.test(html));
+    const identity=portable?['document',fingerprints.get(project.path)]:['project',project.path,names];
+    const stepsFor=view=>project.steps.filter(step=>!step.viewport||step.viewport===view)
+      .map(({viewport,...step})=>step);
+    const key=view=>hash([identity,view,stepsFor(view),!!project.dashboardChecks]);
     const reports=new Map();
     const missing=[];
     for(const view of views){
@@ -130,7 +143,7 @@ export function dashboardHistory() {
           previous.dependencies.every(([name,sha])=>fingerprints.get(name)===sha)){
         reports.set(view,{...previous.summary,reused:true,executed:false,
           checkedAt:new Date(previous.at).toISOString(),projectSha256:project.projectSha256,
-          checkedProjectSha256:previous.projectSha256});
+          checkedEntry:previous.entry,checkedProjectSha256:previous.projectSha256});
       }else{
         passed.delete(key(view));
         missing.push(view);
@@ -148,13 +161,13 @@ export function dashboardHistory() {
         const view=missing[i];
         if(batch && r.viewport!==view)throw Error('Unexpected viewport');
         reports.set(view,r);
-        if(r.status!=='PASSED'||r.viewport!==view||r.results?.length!==project.steps.length||
+        if(r.status!=='PASSED'||r.viewport!==view||r.results?.length!==stepsFor(view).length||
             result.projectSha256!==project.projectSha256)continue;
         const used=new Set([project.path,...(r.dependencies??names)]);
         if(passed.size>=24)passed.delete(passed.keys().next().value);
-        passed.set(key(view),{at:Date.now(),projectSha256:project.projectSha256,
-          dependencies:names.filter(name=>used.has(name)).map(name=>[name,fingerprints.get(name)]),
-          summary:{status:'PASSED',viewport:view,verifiedSteps:project.steps.length,
+        passed.set(key(view),{at:Date.now(),entry:project.path,projectSha256:project.projectSha256,
+          dependencies:portable?[]:names.filter(name=>used.has(name)).map(name=>[name,fingerprints.get(name)]),
+          summary:{status:'PASSED',viewport:view,verifiedSteps:stepsFor(view).length,
             width:r.width,height:r.height,overflow:r.overflow}});
       }
     }
@@ -290,7 +303,7 @@ export async function progressStore(directory,draftDir) {
           checks.push({path:r.entry,viewport:r.viewport,status:r.status,steps:r.steps,at:r.at});
           if(checks.length===3)break;
         }
-        dashboards.push({paths,checks,sha256:report.sha256,chartTypes:report.chartTypes,source,sourceState,
+        dashboards.push({paths,checks,browserBatch:paths.length?browserBatch(paths[0]):undefined,sha256:report.sha256,chartTypes:report.chartTypes,source,sourceState,
           liveMetrics:report.liveMetrics,bindings:report.bindings,selectors:report.selectors,browserSteps:report.browserSteps,
           optionExamples:report.optionExamples,rangeValues:report.rangeValues});
         if (dashboards.length===3) break;

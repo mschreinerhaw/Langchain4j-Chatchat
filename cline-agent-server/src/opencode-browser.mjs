@@ -211,9 +211,11 @@ async function chunk({path,content,sha256,part,final}){
 const progressIndex = process.argv.indexOf('--progress-dir');
 let progress, verifyBrowser;
 if(progressIndex>0) {
- tool.description=tool.description.replace('Fresh browser per call.', 'Batch viewports share one offline browser without screenshots. Successful checks reusable for 5 min per viewport and loaded assets.');
+ tool.description=tool.description.replace('Fresh browser per call.', 'viewports:["desktop","phone"] runs both in one call without screenshots; accepts SDK browserBatch. Successful checks reusable for 5 min per viewport and loaded assets.');
+ tool.inputSchema.properties.steps.items.properties.viewport={
+  ...tool.inputSchema.properties.viewport,description:'Optional for batches. Run this step only on the specified viewport.'};
  tool.inputSchema.properties.viewports={type:'array',items:tool.inputSchema.properties.viewport,
-  minItems:1,maxItems:3,uniqueItems:true,description:'Instead of viewport. Same steps or SDK dashboardChecks on each, isolated page per size.'};
+  minItems:1,maxItems:3,uniqueItems:true,description:'Multiple sizes in one browser. Shared steps, per-step viewport or SDK dashboardChecks. Isolated page per size.'};
  tool.inputSchema.properties.fresh={type:'boolean',description:'Bypass reuse. Single viewport runs capture a screenshot.'};
  tool.inputSchema.properties.dashboardChecks={type:'boolean',
   description:'Run the matching SDK dashboard filter, tab, range and reset checks together. Alternative to steps.'};
@@ -226,6 +228,8 @@ async function run(args){
     (args.viewports!==undefined&&(progressIndex<1||args.viewport!==undefined||!Array.isArray(args.viewports))))
    throw Error('Use viewport or 1-3 distinct viewports');
  const project=await bundle({...args,viewport:args.viewports??views[0]});
+ if(project.steps.some(step=>step.viewport!==undefined&&(!args.viewports||!views.includes(step.viewport))))
+  throw Error('Step viewport must belong to the batch');
  if(args.dashboardChecks===true){
   if(progressIndex<1 || args.steps?.length)throw Error('Use dashboardChecks alone on an authorized dashboard');
   progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
@@ -239,9 +243,12 @@ async function run(args){
    if(report.reused||!report.viewport)continue;
    // A batch reports pass counts, not repeated page text or console output.
    const compact=receipt.reports && report.status==='PASSED';
+   const steps=project.steps.filter(step=>!step.viewport||step.viewport===report.viewport)
+    .map(({viewport,...step})=>step);
+   report.checkSha256=digest(JSON.stringify([project.projectSha256,report.viewport,steps]));
    try{
     progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
-    const check=digest(JSON.stringify([project.projectSha256,report.viewport,project.steps]));
+    const check=report.checkSha256;
     const controls=progress.browser(project.entrySha256,report,{...project,check});
     if(controls)report.dashboardControls=controls;
    }catch{report.progressSaved=false;}
@@ -251,6 +258,9 @@ async function run(args){
     delete report.logs;
    }
   }
+ }
+ if(verifyBrowser&&!args.viewports&&!receipt.reused){
+  receipt.batchOption={viewports:['desktop','phone'],insteadOf:'viewport'};
  }
  receipt.elapsedMs=Date.now()-started;
  return {...receipt,entry:project.path,entrySha256:project.entrySha256};

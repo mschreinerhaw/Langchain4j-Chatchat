@@ -23,13 +23,35 @@ def select(record, keys):
     return {key: record[key] for key in keys if key in record}
 
 
+def browser_receipt(raw, call_id):
+    """Retain only counts. Report paths, screenshots and page contents stay out of the audit."""
+    try:
+        receipt = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return {}
+    if not isinstance(receipt, dict):
+        return {}
+    if str(call_id).startswith("delivery-browser-"):
+        elapsed = receipt.get("elapsedMs")
+        return {"browserElapsedMs": elapsed} if type(elapsed) is int else {}
+    views = receipt.get("reports", [receipt])
+    if not isinstance(views, list) or not 1 <= len(views) <= 3 or any(
+            not isinstance(view, dict) or view.get("viewport") not in ("desktop", "tablet", "phone")
+            for view in views):
+        return {}
+    reused = [v for v in views if v.get("reused") is True and v.get("executed") is False]
+    return dict(browserViews=len(views), reusedViews=len(reused),
+                copiedViews=sum(bool(v.get("checkedEntry")) and bool(receipt.get("entry"))
+                                and v["checkedEntry"] != receipt["entry"] for v in reused))
+
+
 def browser_cost(timeline, elapsed):
     """Measure browser waits and the wider edit/recheck window separately."""
     pending, intervals = {}, []
     unmatched = failures = timed_receipts = 0
     for event in timeline:
         key = event.get("toolCallId")
-        kind = event.get("type")
+        kind = "TOOL_FAILED" if event.get("nativeEventType") == "tool.failed" else event.get("type")
         if event.get("tool") != "runtime_browser_test" and key not in pending:
             continue
         at = event.get("atMs")
@@ -59,7 +81,12 @@ def browser_cost(timeline, elapsed):
     window = end - min(intervals)[0] if intervals else None
     def percent(ms):
         return round(ms * 100 / elapsed, 2) if ms is not None and elapsed and elapsed > 0 else None
-    return dict(pairedCalls=len(intervals)-timed_receipts, timedDeliveryChecks=timed_receipts, unmatchedEvents=unmatched, failures=failures,
+    observed = [e for e in timeline if e.get("browserViews")]
+    return dict(observedModelChecks=len(observed),
+                multiViewportCalls=sum(e["browserViews"] > 1 for e in observed),
+                reusedViews=sum(e.get("reusedViews", 0) for e in observed),
+                copiedViews=sum(e.get("copiedViews", 0) for e in observed),
+                pairedCalls=len(intervals)-timed_receipts, timedDeliveryChecks=timed_receipts, unmatchedEvents=unmatched, failures=failures,
                 browserWaitMs=busy, observedWaitPct=percent(busy), firstToLastCheckMs=window,
                 observedWindowPct=percent(window),
                 under15Pct=(window * 100 < elapsed * 15) if window is not None and not unmatched
@@ -81,18 +108,14 @@ def audit(api, row):
         for event in page["events"]:
             item = select(event, ("sequence", "type", "nativeEventType", "source", "status", "toolCallId"))
             item["atMs"] = milliseconds(instant(event.get("occurredAt")), created)
-            if item.get("type", "").startswith("TOOL_"):
-                name = event.get("summary", "")
+            native_failure = item.get("nativeEventType") == "tool.failed"
+            if native_failure or item.get("type", "").startswith("TOOL_"):
+                name = event.get("tool") or event.get("summary", "")
                 if re.fullmatch(r"[a-zA-Z0-9_:.\-]{1,80}", name):
                     item["tool"] = name
-            if item.get("tool") == "runtime_browser_test" and str(item.get("toolCallId")).startswith("delivery-browser-"):
-                raw = (event.get("workbench") or {}).get("result")
-                try:
-                    receipt = json.loads(raw) if isinstance(raw, str) else raw
-                except ValueError:
-                    receipt = None
-                if isinstance(receipt, dict) and type(receipt.get("elapsedMs")) is int:
-                    item["browserElapsedMs"] = receipt["elapsedMs"]
+            if item.get("tool") == "runtime_browser_test" and (native_failure or item.get("type") in ("TOOL_COMPLETED", "TOOL_FAILED")):
+                view = event.get("workbench") or {}
+                item.update(browser_receipt(view.get("result") or view.get("error"), item.get("toolCallId")))
             timeline.append(item)
         if page["nextSequence"] <= cursor:
             raise ValueError("Monitor cursor did not advance")
@@ -137,7 +160,7 @@ def audit(api, row):
         executions.append(row_item)
     result_ids = {call for item in rounds for call in item["toolResultCallIds"]}
     last_request_at = max((item["startMs"] for item in rounds if item["startMs"] is not None), default=-1)
-    closed = [item for item in timeline if item.get("type") in ("TOOL_COMPLETED", "TOOL_FAILED")
+    closed = [item for item in timeline if (item.get("nativeEventType") == "tool.failed" or item.get("type") in ("TOOL_COMPLETED", "TOOL_FAILED"))
               and item.get("toolCallId")]
     delivery = {
         "closed": len(closed),

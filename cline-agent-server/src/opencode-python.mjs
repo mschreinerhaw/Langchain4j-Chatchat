@@ -86,7 +86,9 @@ async function pythonArguments(input) {
     return ['-m', 'analysis_sdk', '--dataset-path', path];
   }
   if (!safePath(path) || !path.endsWith('.py') || Object.hasOwn(input, 'module') || Object.hasOwn(input, 'args'))
-    throw Error('Expected a workspace-relative Python source file');
+    throw Error(path === 'analysis_sdk'
+      ? 'analysis_sdk is a module. For report help use {"module":"analysis_sdk","args":["--report-help"]} without path.'
+      : 'Expected a workspace-relative Python source file');
   const file = resolve(workspace, path);
   try {
     if (Object.hasOwn(input,'source')) {

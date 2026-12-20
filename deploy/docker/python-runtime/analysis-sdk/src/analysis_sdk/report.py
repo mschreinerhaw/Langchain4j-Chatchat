@@ -164,7 +164,30 @@ class Report:
             aligned.append(dict(item, data=values))
         return Chart(dict(chart.option, xAxis=dict(axis, data=labels), series=aligned), chart.title)
 
-    def dashboard(self, df, x, charts, filters=(), columns=2, tabs=True):
+    @staticmethod
+    def _live_cards(df, items):
+        if not items:
+            return ""
+        if len(items) > 24:
+            raise ValueError("At most 24 live metrics")
+        cards = []
+        for item in items:
+            key, op = item["field"], item["op"]
+            digits = item.get("digits", 2)
+            if key not in df or op not in ("sum", "mean", "min", "max", "count"):
+                raise ValueError("Expected a known metric field and aggregation")
+            if type(digits) is not int or not 0 <= digits <= 6:
+                raise ValueError("Expected 0 to 6 decimal places")
+            values = _clean(df[key].tolist())
+            if any(v is not None and (type(v) not in (float, int) or
+                   (type(v) is int and abs(v) > 9007199254740991)) for v in values):
+                raise ValueError("Live metrics require numeric values or null within JS precision")
+            cards.append(f'<div class="card"><span>{_text(item["label"])}</span>'
+                         f'<strong data-aggregate="{_text(op)}" data-field="{list(df.columns).index(key)}" '
+                         f'data-digits="{digits}">—</strong><small>{_text(item.get("unit", ""))}</small></div>')
+        return '<div class="metrics" aria-live="polite">' + "".join(cards) + '</div>'
+
+    def dashboard(self, df, x, charts, filters=(), columns=2, tabs=True, live_metrics=()):
         """Link ordered category charts to a detail table. All df columns are included."""
         charts = list(charts)
         filters = [filters] if isinstance(filters, str) else list(filters)
@@ -174,6 +197,7 @@ class Report:
             raise ValueError("Dashboard columns must be 1 to 4")
         labels = _clean(list(df[x]))
         charts = [self._aligned(chart, labels) for chart in charts]
+        cards = self._live_cards(df, live_metrics)
         controls = []
         for key in filters:
             index = list(df.columns).index(key)
@@ -187,7 +211,7 @@ class Report:
         table = self._table(df)
         content = self._panels([("图表", grid), ("明细", table)]) if tabs else grid + table
         return self._append(f'<section class="board" data-axis="{list(df.columns).index(x)}">'
-                            '<div class="controls">' + "".join(controls) + '</div>' + content + '</section>')
+                            '<div class="controls">' + "".join(controls) + '</div>' + cards + content + '</section>')
 
     def render(self):
         scripts = ""
@@ -238,6 +262,7 @@ def help_text():
         'r.save("output/report.html")',
         "Complete standalone HTML including ECharts, CSS, JS and all df columns.",
         "dashboard includes linked hover, click focus, x range selectors, category dropdowns, reset and chart/detail tabs.",
+        'Optional live_metrics=[dict(label="Average",field=y,op="mean")] follows visible rows. Combo: charts.combo(df,x,bar,line).',
         "Same df/order for line, bar, area, stacked_bar or combo. tabs=False shows table below.",
         'Other layouts before save: r.add(charts.line(df,x,y)).table(df) or r.tabs({"Trend": chart, "Details": df})',
         "Custom HTML only: charts.echarts_script() includes script tags. echarts_js() is raw JS without tags.",

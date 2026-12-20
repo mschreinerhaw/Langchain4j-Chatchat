@@ -94,11 +94,16 @@ python tests/verify_offline_browser.py output/dashboard.html output/multiple.htm
     {"period":"P1","group":"A","value":12,"delta":null},
     {"period":"P2","group":"B","value":15,"delta":3}
   ],
-  "charts": [{"type":"line","y":"value"},{"type":"bar","y":"delta"}]
+  "charts": [{"type":"combo","y":["value","delta"]}],
+  "liveMetrics": [{"label":"选中区间均值","field":"value","op":"mean","digits":2}]
 }
 ```
 
 - 也可把 rows 替换为 `"rowsFile":"work/series.json"`，使用已计算的 JSON 数组。限 1 MiB、5000 行、64 列，所有行字段一致。所有列都会交付，仅提供可展示的数据。横轴遵循行顺序，纵轴接受数值和 null。
-- 支持 line、bar、area、stacked_bar，最多 12 张图。可选 metrics、summary、subtitle、theme、columns 和 tabs。筛选只改变可见行，静态指标与摘要保持不变。复杂交互仍可用 Python SDK 或自编代码。
-- 回执含 output 下的文件路径、字节数、SHA-256 和浏览器选择器。同内容重复调用复用文件，目标已被修改则报冲突。已有文件不会被覆盖。
+- 支持 line、bar、area、stacked_bar 和 combo，最多 12 张图。combo 的 y 依次为左轴柱形和右轴折线的两个不同字段。可选 metrics、summary、subtitle、theme、columns 和 tabs。静态指标与摘要保持不变。
+- liveMetrics 最多 24 项，按筛选、区间和点击聚焦后的可见行更新。sum、mean、min、max 和 count 只统计有效数值，空集显示破折号，count 显示 0。digits 控制最大小数位数（0 到 6，默认 2）。unit 仅展示单位。使用浏览器浮点运算，需要精确十进制的结果请在 Python 中计算。不会重算原始行的比率或变化量。
+- Python 编程方式使用 `Report.dashboard(..., live_metrics=[dict(label="均值", field="value", op="mean")])` 和 `charts.combo(df, "period", "value", "delta")`。
+- 回执含 output 下的文件路径、字节数、SHA-256、浏览器选择器和 bindings。bindings 列出横轴、分组下拉字段、固定指标和联动指标（名称截取前 64 个字符），便于核对结构。同内容重复调用复用文件，目标已被修改则报冲突。已有文件不会被覆盖。
+- `runtime_python_status.dashboards` 在最近 32 条回执中按摘要查找仍在扫描范围内的成品，最多返回 3 种不同内容和对应路径。同一文件改名后仍可复用，内容修改后旧选择器不再视为当前状态。历史 receipts 仍保留原始记录。
+- 运行 `python examples/linked_metrics.py` 可生成 `output/linked-metrics.html`，其中展示了固定总量、按筛选范围计算的合计与均值、组合图和明细。
 - `runtime_python_status` 可在压缩后按需查询脚本、产物和回执。`runtime_python_execute` 调用 analysis_sdk 的 --report-help 时如发现文件也会返回进度。

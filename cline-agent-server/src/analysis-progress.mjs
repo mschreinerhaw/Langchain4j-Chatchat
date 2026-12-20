@@ -11,10 +11,17 @@ export const dashboardTool = {
   inputSchema:{type:'object',additionalProperties:false,required:['title','x','charts'],properties:{
     title:text,subtitle:text,summary:text,theme:{type:'string',enum:['professional','financial','dashboard','minimal','presentation','print']},
     rows:{type:'array',items:{type:'object',additionalProperties:true},maxItems:5000},
-    rowsFile:text,x:{type:'string',description:'Category column in display order'},filters:names,
+    rowsFile:text,x:{type:'string',description:'Ordered axis field. Its range controls are automatic.'},
+    filters:{...names,maxItems:8,description:'Dropdown grouping columns, independent of the x range. Include each grouping field in every row.'},
     charts:{type:'array',minItems:1,maxItems:12,items:{type:'object',additionalProperties:false,required:['type','y'],properties:{
-      type:{type:'string',enum:['line','bar','area','stacked_bar']},y:{oneOf:[text,names]},title:text}}},
-    metrics:{type:'array',maxItems:24,items:{type:'object',additionalProperties:false,required:['label','value'],properties:{
+      type:{type:'string',enum:['line','bar','area','stacked_bar','combo']},
+      y:{oneOf:[text,names],description:'For dual axis combo use [bar field, line field]'},title:text}}},
+    liveMetrics:{type:'array',maxItems:24,description:'Cards over filtered numeric values. Ignore nulls. metrics stays fixed.',
+      items:{type:'object',additionalProperties:false,required:['label','field','op'],properties:{
+        label:text,field:text,op:{type:'string',enum:['sum','mean','min','max','count']},
+        digits:{type:'integer',minimum:0,maximum:6},unit:text}}},
+    metrics:{type:'array',maxItems:24,description:'Fixed overall values, displayed alongside liveMetrics when both are supplied.',
+      items:{type:'object',additionalProperties:false,required:['label','value'],properties:{
       label:text,value:{oneOf:[text,{type:'number'}]},unit:text,format:{type:'string',enum:['percent'],description:'Numeric ratio'}}}},
     tabs:{type:'boolean'},columns:{type:'integer',minimum:1,maximum:4}
   }}
@@ -54,7 +61,7 @@ export async function progressStore(directory) {
   const db = new DatabaseSync(directory+'/progress.sqlite');
   db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS receipts(seq INTEGER PRIMARY KEY, value TEXT)');
   const insert = db.prepare('INSERT INTO receipts(value) VALUES(?)');
-  const last = db.prepare('SELECT value FROM receipts ORDER BY seq DESC LIMIT 8');
+  const last = db.prepare('SELECT value FROM receipts ORDER BY seq DESC LIMIT 32');
   return {
     async source(path) {
       return (await inspect(path).catch(()=>null))?.sha256;
@@ -87,7 +94,20 @@ export async function progressStore(directory) {
           }
         } catch (err) { if (err.code !== 'ENOENT') partial=true; }
       }
-      return {files,receipts,partial};
+      // Match by content even after a rename. Never report stale selectors for a changed file.
+      const seen = new Set();
+      const dashboards = [];
+      for (const receipt of receipts) {
+        const report = receipt.report;
+        if (!report || seen.has(report.sha256)) continue;
+        const paths = files.filter(f=>f.sha256===report.sha256).map(f=>f.path);
+        if (!paths.length) continue;
+        seen.add(report.sha256);
+        dashboards.push({paths,sha256:report.sha256,chartTypes:report.chartTypes,
+          liveMetrics:report.liveMetrics,bindings:report.bindings,selectors:report.selectors});
+        if (dashboards.length===3) break;
+      }
+      return {files,receipts:receipts.slice(0,8),dashboards,partial};
     }
   };
 }

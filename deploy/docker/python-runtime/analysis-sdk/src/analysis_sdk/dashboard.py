@@ -20,9 +20,17 @@ class Fields(BaseModel):
 
 
 class Series(Fields):
-    type: Literal["line", "bar", "area", "stacked_bar"]
+    type: Literal["line", "bar", "area", "stacked_bar", "combo"]
     y: str | list[str] = Field(min_length=1)
     title: str = ""
+
+
+class LiveMetric(Fields):
+    label: str
+    field: str
+    op: Literal["sum", "mean", "min", "max", "count"]
+    digits: int = Field(default=2, ge=0, le=6)
+    unit: str = ""
 
 
 class Metric(Fields):
@@ -44,6 +52,7 @@ class Dashboard(Fields):
     theme: str = "professional"
     summary: str = ""
     metrics: list[Metric] = Field(default_factory=list, max_length=24)
+    liveMetrics: list[LiveMetric] = Field(default_factory=list, max_length=24)
     x: str
     filters: list[str] = Field(default_factory=list, max_length=8)
     charts: list[Series] = Field(min_length=1, max_length=12)
@@ -70,13 +79,19 @@ class Dashboard(Fields):
                 raise ValueError("y must reference 1 to 16 row fields")
             if any(row[k] is not None and type(row[k]) not in (int, float) for row in self.rows for k in keys):
                 raise ValueError("y values must be numbers or null")
-            parts.append(builders[item.type](frame, self.x, keys, item.title))
+            if item.type == "combo":
+                if len(set(keys)) != 2 or len(keys) != 2:
+                    raise ValueError("combo requires y=[bar field, line field]")
+                parts.append(charts.combo(frame, self.x, *keys, title=item.title))
+            else:
+                parts.append(builders[item.type](frame, self.x, keys, item.title))
         page = Report(self.title, self.theme, self.subtitle)
         if self.metrics:
             page.metrics([m.model_dump() for m in self.metrics])
         if self.summary:
             page.summary(self.summary)
-        return page.dashboard(frame, self.x, parts, self.filters, self.columns, self.tabs)
+        return page.dashboard(frame, self.x, parts, self.filters, self.columns, self.tabs,
+                              live_metrics=[m.model_dump() for m in self.liveMetrics])
 
 
 def read_regular(directory, name, limit):
@@ -122,6 +137,8 @@ def render(spec):
                     raise ValueError("Output conflict; existing file unchanged") from None
         selectors = dict(chart=".board .chart", start="[data-start]", end="[data-end]",
                          reset="[data-reset]", visibleRows=".board tbody tr:not([hidden])")
+        if config.liveMetrics:
+            selectors["liveMetrics"] = "[data-aggregate]"
         if config.filters:
             selectors["filters"] = ["[data-column='%d']" % list(config.rows[0]).index(key)
                                     for key in config.filters]
@@ -129,6 +146,11 @@ def render(spec):
             selectors.update(chartsTab="[role=tab]:first-child", detailsTab="[role=tab]:last-child")
         return dict(path="output/" + name, sha256=sha, bytes=len(data), rows=len(config.rows),
                     charts=len(config.charts), filters=len(config.filters), tabs=config.tabs,
+                    chartTypes=[item.type for item in config.charts], liveMetrics=len(config.liveMetrics),
+                    bindings=dict(axis=config.x[:64], dropdowns=[key[:64] for key in config.filters],
+                                  fixed=[m.label[:64] for m in config.metrics],
+                                  live=[dict(label=m.label[:64], field=m.field[:64], op=m.op)
+                                        for m in config.liveMetrics]),
                     selectors=selectors)
     finally:
         os.close(root)

@@ -82,6 +82,25 @@
       const values = new Set(rows.map(row => cell(row, f.dataset.column)));
       for (const value of values) f.add(new Option(value || '（空）', 'v' + value));
     }
+    const metrics = [...board.querySelectorAll('[data-aggregate]')].map(node => {
+      const {aggregate, field, digits} = node.dataset;
+      const values = rows.map(row => Number(cell(row, field)));
+      const format = new Intl.NumberFormat('zh-CN', {maximumFractionDigits:Number(digits)});
+      return indices => {
+        let total = 0, count = 0, min = Infinity, max = -Infinity;
+        for (const i of indices) {
+          const value = values[i];
+          if (!Number.isFinite(value)) continue;
+          total += value;
+          min = Math.min(min, value);
+          max = Math.max(max, value);
+          count++;
+        }
+        const value = aggregate === 'count' ? count : !count ? NaN
+          : {sum:total, mean:total/count, min, max}[aggregate];
+        node.textContent = Number.isFinite(value) ? format.format(value) : '—';
+      };
+    });
     let focused = -1;
     let indices = [];
     function refresh() {
@@ -94,6 +113,7 @@
       board.querySelector('output').textContent = indices.length
         ? (focused >= 0 ? label(rows[focused]) + ' · ' : '') + indices.length + ' / ' + rows.length + ' 条'
         : '暂无匹配数据';
+      for (const update of metrics) update(indices);
       for (const node of nodes) {
         const initial = configs.get(node);
         charts.get(node).setOption({

@@ -45,6 +45,38 @@ def verify(page, directory):
         page.click("[data-reset]")
         assert len(page.evaluate(data)[0]) == 6
         print(width, "linked selection, range, empty set, reset and tabs passed")
+    if (directory / "linked.html").exists():
+        for width in (390, 1280):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.goto((directory / "linked.html").as_uri())
+            page.wait_for_selector(".chart canvas")
+            cards = page.locator("[data-aggregate]")
+            assert cards.all_text_contents() == ["288", "48", "30", "63", "5"]
+            page.select_option("[data-column]", index=2)
+            assert cards.all_text_contents() == ["177", "59", "54", "63", "3"]
+            assert page.locator("main > .metrics strong").inner_text() == "288"
+            page.select_option("[data-end]", index=1)
+            assert cards.all_text_contents() == ["—", "—", "—", "—", "0"]
+            page.click("[data-reset]")
+            page.select_option("[data-end]", index=0)
+            assert cards.all_text_contents() == ["30", "30", "30", "30", "0"]
+            page.click("[data-reset]")
+            assert page.evaluate("document.body.scrollWidth <= innerWidth")
+            assert page.eval_on_selector(".chart", """n=>{
+              const opt=echarts.getInstanceByDom(n).getOption();
+              return opt.yAxis.length===2 && opt.series[1].yAxisIndex===1;
+            }""")
+            point = page.eval_on_selector(".chart", """n=>{
+              const [x,y]=echarts.getInstanceByDom(n).convertToPixel({seriesIndex:0}, [1,20]);
+              return {x,y};
+            }""")
+            page.locator(".chart canvas").first.click(position=point)
+            assert cards.all_text_contents() == ["45", "45", "45", "45", "1"]
+            page.click("[role=tab]:last-child")
+            assert page.locator("tbody tr:visible").count() == 1
+            page.click("[data-reset]")
+            assert cards.all_text_contents() == ["288", "48", "30", "63", "5"]
+            print(width, "live metrics, focus, static total and dual axis passed")
     page.goto((directory / "multiple.html").as_uri())
     page.locator(".board").first.locator("[data-column]").select_option(index=1)
     assert page.locator(".board").first.locator("tbody tr:visible").count() == 1

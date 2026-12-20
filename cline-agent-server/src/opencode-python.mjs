@@ -16,10 +16,15 @@ const datasetProfile = process.argv.includes('--dataset-profile');
 const sectionArg = process.argv.indexOf('--output-tokens');
 const tokens = sectionArg >= 0 ? Number(process.argv[sectionArg + 1]) : 0;
 const sourceLimit = Number.isSafeInteger(tokens) && tokens > 0 ? Math.min(16384,Math.max(1,Math.floor(tokens/2))) : 16384;
+const progressIndex = process.argv.indexOf('--progress-dir');
+const helpers = createSource && datasetProfile && progressIndex>0 ? await import('./analysis-progress.mjs') : null;
+const progress = helpers ? await helpers.progressStore(process.argv[progressIndex+1]) : null;
+const dashboard = progress && process.argv.includes('--dashboard');
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
-    + (createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
+    + (dashboard ? 'Offline dashboards: runtime_python_dashboard renders directly from rows. Workspace receipts: runtime_python_status. Custom Python: analysis_sdk.Report, charts; module analysis_sdk args ["--report-help"]. ' :
+       createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
       : 'Pass a .py path, never a dataset. ') + (createSource
@@ -148,15 +153,17 @@ async function capture(stream, name) {
   }
 }
 
-async function execute(input) {
+async function execute(input, render=false) {
   let args;
   try {
-    args = await pythonArguments(input);
+    args = render ? ['-m','analysis_sdk.dashboard'] : await pythonArguments(input);
   } catch (error) {
     return resultContent({ status: 'FAILED', error: error.message, exitCode: null, stdout: '', stderr: '' });
   }
   const useEntry = createSource && args[0].startsWith(workspace+'/work/');
   const entry = useEntry ? [fileURLToPath(new URL('./opencode-python-entry.py',import.meta.url))] : [];
+  const relative = args[0].startsWith(workspace+'/') ? args[0].slice(workspace.length+1) : undefined;
+  const sourceSha256 = relative && progress ? await progress.source(relative) : undefined;
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
         PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
@@ -164,15 +171,31 @@ async function execute(input) {
         OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
         POLARS_MAX_THREADS: '2', RAYON_NUM_THREADS: '2',
       },
-      stdio: ['ignore','pipe','pipe'], timeout: 120000, killSignal: 'SIGKILL',
+      stdio: [render?'pipe':'ignore','pipe','pipe'], timeout: 120000, killSignal: 'SIGKILL',
   });
   try {
+    if(render){
+      child.stdin.on('error',()=>{});
+      child.stdin.end(JSON.stringify(input));
+    }
     const [[exitCode, signal], stdout, stderr] = await Promise.all([
       once(child,'close'), capture(child.stdout,'stdout'), capture(child.stderr,'stderr'),
     ]);
     const failure = child.killed ? 'Python exceeded the execution time limit' :
       signal ? 'Python was terminated by ' + signal : exitCode !== 0 ? 'Python exited with code ' + exitCode : null;
     const scriptPath = args[0].startsWith(workspace + '/') ? args[0].slice(workspace.length+1) : undefined;
+    if (progress && (relative || render || args[2]==='--report-help')) {
+      const receipt = {at:new Date().toISOString(),status:failure?'failed':'succeeded',exitCode,
+        ...(relative ? {script:relative, sourceSha256, stdoutFile:stdout.saved} :
+          {component:render?'dashboard':'report-help'})};
+      if (render && !failure) receipt.report = JSON.parse(stdout.text);
+      // A lost index must not trigger an automatic rerun of completed Python.
+      try { progress.save(receipt); } catch { receipt.progressSaved=false; }
+      if (render) {
+        if (failure) return {isError:true,content:[{type:'text',text:stdout.text || failure}]};
+        return resultContent(receipt);
+      }
+    }
     let sdkCode;
     if (failure && args[0]==='-m') {
       try {
@@ -180,7 +203,8 @@ async function execute(input) {
         if (receipt.schemaVersion==='analysis-tool-receipt.v1' && /^[A-Z0-9_]{1,64}$/.test(receipt.code)) sdkCode=receipt.code;
       } catch {}
     }
-    return resultContent({exitCode, stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
+    const resume = progress && args[2]==='--report-help' ? await progress.status().catch(()=>null) : null;
+    return resultContent({exitCode, ...(resume?.files.length ? {progress:resume} : {}), stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
       ...(args[2]==='--dataset-path'?{operation:'dataset.profile'}:{}),
       ...(!failure && stdout.saved ? {stdoutFile:stdout.saved} : {}), ...(signal ? {signal} : {}),
       ...(failure ? {status:'FAILED',error:sdkCode ? failure+' ('+sdkCode+')' : failure} : {})});
@@ -204,10 +228,16 @@ for await (const line of input) {
       case 'initialize': result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool] }; break;
+      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
       case 'tools/call':
-        if (request.params?.name !== tool.name) throw Error('Tool not available');
-        result = await execute(request.params.arguments);
+        if (progress && request.params?.name==='status') {
+          result = resultContent(await progress.status());
+        } else if (dashboard && request.params?.name==='dashboard') {
+          result = await execute(request.params.arguments, true);
+        } else {
+          if (request.params?.name !== tool.name) throw Error('Tool not available');
+          result = await execute(request.params.arguments);
+        }
         break;
       default: send({ id: request.id, error: { code: -32601, message: 'Unknown method' } }); continue;
     }

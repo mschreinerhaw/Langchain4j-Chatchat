@@ -235,6 +235,10 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
   const codeMode = agent === 'runtime-analysis' && config.openCodeQuestions === true && resources.length > 0;
   const browser = config.openCodeOciShell===true && agent!=='runtime-planning' && !config.openCodeStudio
     && ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
+  const progress = agent==='runtime-analysis' && !config.openCodeStudio &&
+    ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
+  const dashboard = progress && config.chartOutputMode==='HTML_JS' && !config.composableReport &&
+    config.deliveryRules?.some(r=>r.directory==='output' && r.type==='REPORT' && r.formats.includes('html'));
   const policy = agent==='runtime-analysis' && !config.openCodeStudio ? config.openCodeWritePolicy : undefined;
   const sections = policy ? policy.enableChunkWrite && ['editor','read_files'].every(p=>config.toolPermissions.includes(p)) : browser;
   const canExplore = agent !== 'runtime-planning' && !config.openCodeStudio &&
@@ -254,6 +258,8 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     ...(sameScope ? [allow('subagent', 'runtime-shell')] : []),
     ...delegates.map(a => allow('subagent', 'business-' + a.id)),
     ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
+    ...(progress ? [allow('runtime_python_status')] : []),
+    ...(dashboard ? [allow('runtime_python_dashboard')] : []),
     ...(browser ? [allow('runtime_browser_test')] : []),
     ...(sections ? [allow('runtime_browser_chunk')] : []),
     ...(config.toolPermissions.includes('editor') ? [allow('edit', config.openCodeStudio ? 'work/studio/*' : '*')] : []),
@@ -285,7 +291,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
       permissions:[deny('*'), ...nativeReadTools],
     };
   }
-  return { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration };
+  return { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration, progress, dashboard };
 }
 
 export async function openCodeWorker(config, session) {
@@ -306,7 +312,14 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration, progress, dashboard } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const progressDir = progress ? join(session.dir,'analysis-progress') : undefined;
+  if(progressDir){
+    await mkdir(progressDir,{mode:0o700,recursive:true});
+    if(!(await lstat(progressDir)).isDirectory()||await realpath(progressDir)!==progressDir)
+      throw Error('Invalid progress store');
+    await chown(progressDir,coreUid,coreUid);
+  }
   const draftDir=agent==='runtime-analysis' && sections ? join(session.dir,'section-store') : undefined;
   if(draftDir){
     await mkdir(draftDir,{mode:0o700,recursive:true});
@@ -357,6 +370,8 @@ export async function openCodeWorker(config, session) {
       }} : {}),
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {
         type: 'local', command: [process.execPath, python,
+          ...(progressDir ? ['--progress-dir',progressDir] : []),
+          ...(dashboard ? ['--dashboard'] : []),
           ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('editor')
             ? ['--create-source','--output-tokens',String(maxOutputTokens)] : []),
           ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('read_files')

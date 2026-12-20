@@ -2,13 +2,14 @@
 name: report-generation
 description: "Compose Markdown and PNG deliverables or standalone offline HTML with Python analysis_sdk.Report, linked ECharts dashboards, filters, tabs, themes, metric cards and tables."
 metadata:
-  version: 1.7.0
+  version: 1.8.0
 ---
 
 # Report generation
 
 Only use results, citations and PNGs verified for the requested targets and period. Report gaps separately for each target. Support qualitative judgments with explicit criteria and evidence. Organize findings, figures, comparisons and limitations in the order that best answers the task. Explain relationships in the narrative using verified results, including when the available evidence cannot establish a relationship. Write Markdown directly or pass findings, summary DataFrames and chart references to the preinstalled `analysis_sdk.reporting` library. Deliver once the report and required results are ready. Extra figures and layout iterations are optional.
 
+- When advertised, `runtime_python_dashboard` renders a single offline report directly from a data-only object. It includes linked charts, range, category filters, reset and chart/detail tabs, and returns a file path and digest. All row fields are displayed. Example: `{"title":"Overview","x":"period","filters":["group"],"rows":[{"period":"P1","group":"A","value":2,"change":null}],"charts":[{"type":"line","y":"value"},{"type":"bar","y":"change"}]}`. Replace rows with rowsFile for a computed JSON array in work/. `runtime_python_status` shows current files, script revisions and recent receipts after compaction. Source references do not prove execution.
 - For a linked ECharts dashboard, `r = Report(title, theme="dashboard")`, `r.dashboard(df, x, [charts.line(df,x,y), charts.bar(df,x,z)], filters=[category])`, `r.save("output/report.html")`. Use column names and one ordered DataFrame of displayable columns only. Includes range, category filters, reset, linked hover, click focus and chart/detail tabs. Separate views can use `r.tabs({"Trend": chart, "Rows": df})`.
 - For HTML_JS, `from analysis_sdk import Report, charts` provides offline ECharts and responsive components. For example, `Report(title).add(charts.line(df, x, y)).save("output/report.html")` uses column names x and y. Optional signatures and examples are available via runtime_python_execute with module analysis_sdk and args ["--report-help"]. Custom HTML remains supported.
 - Follow the task's selected format and signed delivery directory. Choose meaningful filenames for the Markdown report and its PNG files, or for the HTML report when `HTML_PNG` or `HTML_JS` is selected. The SDK's HTML template is offline and static. Add interactivity only when useful and permitted by the selected HTML mode.

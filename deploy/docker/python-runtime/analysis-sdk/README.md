@@ -82,3 +82,23 @@ python tests/verify_offline_browser.py output/dashboard.html output/multiple.htm
 ```
 - 若某个序列省略缺失观测，允许其横轴为看板标签的唯一、有序子集。缺失点按 null 留空，不补零、不擅自重排。无法确定映射的重复键、乱序键或额外标签会报错。
 - 自行编写 HTML 时，`charts.echarts_script()` 返回包含 script 标签的完整元素，`charts.echarts_js()` 仅返回 JavaScript 源码。后者直接写到 HTML 正文会使浏览器将脚本当成文本。
+
+### 用结构化配置生成交互看板
+
+授权的 HTML_JS 分析任务可调用 `runtime_python_dashboard`。下例生成含联动图表、分类筛选、区间选择、重置和明细标签页的离线 HTML。
+
+```json
+{
+  "title": "变化趋势", "x": "period", "filters": ["group"],
+  "rows": [
+    {"period":"P1","group":"A","value":12,"delta":null},
+    {"period":"P2","group":"B","value":15,"delta":3}
+  ],
+  "charts": [{"type":"line","y":"value"},{"type":"bar","y":"delta"}]
+}
+```
+
+- 也可把 rows 替换为 `"rowsFile":"work/series.json"`，使用已计算的 JSON 数组。限 1 MiB、5000 行、64 列，所有行字段一致。所有列都会交付，仅提供可展示的数据。横轴遵循行顺序，纵轴接受数值和 null。
+- 支持 line、bar、area、stacked_bar，最多 12 张图。可选 metrics、summary、subtitle、theme、columns 和 tabs。筛选只改变可见行，静态指标与摘要保持不变。复杂交互仍可用 Python SDK 或自编代码。
+- 回执含 output 下的文件路径、字节数、SHA-256 和浏览器选择器。同内容重复调用复用文件，目标已被修改则报冲突。已有文件不会被覆盖。
+- `runtime_python_status` 可在压缩后按需查询脚本、产物和回执。`runtime_python_execute` 调用 analysis_sdk 的 --report-help 时如发现文件也会返回进度。

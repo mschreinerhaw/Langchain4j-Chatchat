@@ -93,7 +93,7 @@
     "id": "builtin:python-data-analysis",
     "name": "python-data-analysis",
     "description": "Analyze authorized datasets, compute results and produce static charts or offline HTML_JS with analysis_sdk.Report and charts.",
-    "version": "1.5.6",
+    "version": "1.5.7",
     "origin": "SYSTEM_BUILTIN",
     "category": "Python",
     "references": [
@@ -538,7 +538,7 @@
     "id": "builtin:report-generation",
     "name": "report-generation",
     "description": "Compose Markdown and PNG deliverables or standalone offline HTML with Python analysis_sdk.Report, linked ECharts dashboards, filters, tabs, themes, metric cards and tables.",
-    "version": "1.7.0",
+    "version": "1.8.0",
     "origin": "SYSTEM_BUILTIN",
     "category": "Report",
     "displayName": "确定性报告生成",

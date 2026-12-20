@@ -1,0 +1,146 @@
+"""Render one data-only dashboard specification inside the authorized analysis worker."""
+import hashlib
+import json
+import os
+import re
+import stat
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from . import Report, charts
+from .report import THEMES
+
+
+class Fields(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False, str_max_length=4096)
+
+
+class Series(Fields):
+    type: Literal["line", "bar", "area", "stacked_bar"]
+    y: str | list[str] = Field(min_length=1)
+    title: str = ""
+
+
+class Metric(Fields):
+    label: str
+    value: float | int | str
+    unit: str = ""
+    format: Literal["percent"] | None = None
+
+    @model_validator(mode="after")
+    def validate_percent(self):
+        if self.format and isinstance(self.value, str):
+            raise ValueError("percent requires a numeric ratio")
+        return self
+
+
+class Dashboard(Fields):
+    title: str = Field(min_length=1)
+    subtitle: str = ""
+    theme: str = "professional"
+    summary: str = ""
+    metrics: list[Metric] = Field(default_factory=list, max_length=24)
+    x: str
+    filters: list[str] = Field(default_factory=list, max_length=8)
+    charts: list[Series] = Field(min_length=1, max_length=12)
+    columns: int = Field(default=2, ge=1, le=4)
+    tabs: bool = True
+    rows: list[dict[str, int | float | str | bool | None]] = Field(min_length=1, max_length=5000)
+
+    def report(self):
+        import pandas as pd
+
+        if self.theme not in THEMES:
+            raise ValueError("Unsupported theme")
+        fields = self.rows[0].keys()
+        if len(fields) > 64 or any(row.keys() != fields for row in self.rows):
+            raise ValueError("Use consistent row fields (up to 64), with null for missing observations")
+        if not {self.x, *self.filters}.issubset(fields):
+            raise ValueError("x and filters must be row fields")
+        frame = pd.DataFrame(self.rows, dtype=object)
+        builders = {name: getattr(charts, name) for name in ("line", "area", "bar", "stacked_bar")}
+        parts = []
+        for item in self.charts:
+            keys = [item.y] if isinstance(item.y, str) else item.y
+            if not set(keys).issubset(fields) or len(keys) > 16:
+                raise ValueError("y must reference 1 to 16 row fields")
+            if any(row[k] is not None and type(row[k]) not in (int, float) for row in self.rows for k in keys):
+                raise ValueError("y values must be numbers or null")
+            parts.append(builders[item.type](frame, self.x, keys, item.title))
+        page = Report(self.title, self.theme, self.subtitle)
+        if self.metrics:
+            page.metrics([m.model_dump() for m in self.metrics])
+        if self.summary:
+            page.summary(self.summary)
+        return page.dashboard(frame, self.x, parts, self.filters, self.columns, self.tabs)
+
+
+def read_regular(directory, name, limit):
+    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
+            raise ValueError("Expected a bounded, single-link regular file")
+        data = stream.read(limit + 1)
+        if len(data) != info.st_size:
+            raise ValueError("File changed while reading")
+        return data
+
+
+def render(spec):
+    if not isinstance(spec, dict):
+        raise ValueError("Expected a dashboard object")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
+    if "rowsFile" in spec:
+        path = spec["rowsFile"]
+        if "rows" in spec or not isinstance(path, str) or not re.fullmatch(r"work/[\w-][\w.-]*\.json", path):
+            raise ValueError("Choose inline rows or a work/name.json array")
+        work = os.open("work", flags)
+        try:
+            spec = dict(spec)
+            spec["rows"] = json.loads(read_regular(work, spec.pop("rowsFile")[5:], 1048576))
+        finally:
+            os.close(work)
+    config = Dashboard.model_validate(spec)
+    page = config.report()
+    Path("output").mkdir(exist_ok=True)
+    root = os.open("output", flags)
+    try:
+        with TemporaryDirectory(dir=f"/proc/self/fd/{root}") as directory:
+            file = page.save(Path(directory) / "report.html")
+            data = file.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            name = f"dashboard-{sha[:16]}.html"
+            try:
+                os.link(file, name, dst_dir_fd=root)
+            except FileExistsError:
+                if read_regular(root, name, 2097152) != data:
+                    raise ValueError("Output conflict; existing file unchanged") from None
+        selectors = dict(chart=".board .chart", start="[data-start]", end="[data-end]",
+                         reset="[data-reset]", visibleRows=".board tbody tr:not([hidden])")
+        if config.filters:
+            selectors["filters"] = ["[data-column='%d']" % list(config.rows[0]).index(key)
+                                    for key in config.filters]
+        if config.tabs:
+            selectors.update(chartsTab="[role=tab]:first-child", detailsTab="[role=tab]:last-child")
+        return dict(path="output/" + name, sha256=sha, bytes=len(data), rows=len(config.rows),
+                    charts=len(config.charts), filters=len(config.filters), tabs=config.tabs,
+                    selectors=selectors)
+    finally:
+        os.close(root)
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(render(json.load(sys.stdin))))
+    except ValidationError as exc:
+        first = exc.errors(include_input=False, include_context=False)[0]
+        print(json.dumps({"error": first["type"], "at": first["loc"][:4]}))
+        sys.exit(1)
+    except (ValueError, OSError, TypeError) as exc:
+        print(json.dumps({"error": str(exc)[:180] if type(exc) is ValueError else "Check dashboard inputs and paths"}))
+        sys.exit(1)

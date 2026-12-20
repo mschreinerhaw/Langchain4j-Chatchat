@@ -2,7 +2,7 @@
 name: python-data-analysis
 description: Analyze authorized datasets, compute results and produce static charts or offline HTML_JS with analysis_sdk.Report and charts.
 metadata:
-  version: 1.5.6
+  version: 1.5.7
 ---
 
 # Python data analysis in Runtime OS
@@ -10,6 +10,8 @@ metadata:
 Use this capability when the objective requires dataset exploration, calculations or charts. Choose the methods warranted by the question and evidence. For reusable program design and tests, also consider `python-code-development`.
 
 For authorized interactive HTML reports, the optional offline ECharts components in `analysis_sdk` provide `Report` and `charts`. See [the SDK reference](references/analysis-sdk.md) or run module `analysis_sdk` with `--report-help` for signatures. Static report modes keep their existing format.
+
+When available, `runtime_python_status` lists work scripts, revision-matched execution receipts, component references and outputs without rerunning anything. `runtime_python_dashboard` accepts inline rows or a flat JSON array from work/name.json plus column bindings for a complete interactive HTML.
 
 ## Input and evidence
 

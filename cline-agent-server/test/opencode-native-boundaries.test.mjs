@@ -11,6 +11,21 @@ const contract = {
   runtimeTools: ['business_agents'],
 };
 
+test('analysis helpers inherit signed capabilities and the HTML delivery scope', () => {
+  const config = {...contract, chartOutputMode:'HTML_JS',
+    deliveryRules:[{directory:'output',type:'REPORT',formats:['html']}]};
+  const grants = (patch={},agent='runtime-analysis') => openCodeWorkerPermissions({...config,...patch},agent)
+    .permissions.filter(p=>p.effect==='allow').map(p=>p.action);
+  assert.ok(grants().includes('runtime_python_dashboard'));
+  assert.ok(grants().includes('runtime_python_status'));
+  for (const patch of [{chartOutputMode:'HTML_PNG'}, {deliveryRules:[]}, {composableReport:true},
+    {deliveryRules:[{directory:'output/report',type:'REPORT',formats:['html']}]}])
+    assert.ok(!grants(patch).includes('runtime_python_dashboard'));
+  for(const actions of [grants({},'runtime-planning'),grants({openCodeStudio:true}),
+    ...['read_files','editor','python_execute'].map(key=>grants({toolPermissions:contract.toolPermissions.filter(t=>t!==key)}))])
+    assert.ok(!actions.some(a=>['runtime_python_status','runtime_python_dashboard'].includes(a)));
+});
+
 test('task broker permits bound model discovery without exposing gateway inventory', () => {
   for (const route of ['chat/completions', 'responses'])
     assert.equal(permitsNativeBrokerRequest(contract, 'POST', '/model/v1/' + route), true);

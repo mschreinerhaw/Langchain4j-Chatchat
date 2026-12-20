@@ -1,0 +1,93 @@
+import {constants} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {open, opendir, realpath} from 'node:fs/promises';
+import {DatabaseSync} from 'node:sqlite';
+
+const text = {type:'string'};
+const names = {type:'array',items:text};
+export const dashboardTool = {
+  name:'dashboard',
+  description:'Render one offline interactive HTML with ECharts, linked hover, category dropdowns, range, reset, chart/detail tabs and metrics. One call embeds JS and CSS. All row fields are delivered. Pass rows or rowsFile (work/name.json array). Returns output path and SHA-256.',
+  inputSchema:{type:'object',additionalProperties:false,required:['title','x','charts'],properties:{
+    title:text,subtitle:text,summary:text,theme:{type:'string',enum:['professional','financial','dashboard','minimal','presentation','print']},
+    rows:{type:'array',items:{type:'object',additionalProperties:true},maxItems:5000},
+    rowsFile:text,x:{type:'string',description:'Category column in display order'},filters:names,
+    charts:{type:'array',minItems:1,maxItems:12,items:{type:'object',additionalProperties:false,required:['type','y'],properties:{
+      type:{type:'string',enum:['line','bar','area','stacked_bar']},y:{oneOf:[text,names]},title:text}}},
+    metrics:{type:'array',maxItems:24,items:{type:'object',additionalProperties:false,required:['label','value'],properties:{
+      label:text,value:{oneOf:[text,{type:'number'}]},unit:text,format:{type:'string',enum:['percent'],description:'Numeric ratio'}}}},
+    tabs:{type:'boolean'},columns:{type:'integer',minimum:1,maximum:4}
+  }}
+};
+
+export const statusTool = {
+  name:'status',
+  description:'Read task-local progress after compaction or interruption. Existing work scripts, source revisions, Python execution receipts, report components and output files. No execution or file contents.',
+  inputSchema:{type:'object',additionalProperties:false,properties:{}}
+};
+
+async function inspect(path) {
+  const file = '/workspace/' + path;
+  if (await realpath(file) !== file) return;
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink !== 1 || await realpath('/proc/self/fd/'+handle.fd) !== file) return;
+    const item = {path, bytes:info.size};
+    if (info.size > 2097152) return item;
+    const data = Buffer.alloc(info.size);
+    if ((await handle.read(data)).bytesRead !== info.size) return item;
+    item.sha256 = createHash('sha256').update(data).digest('hex');
+    if (path.endsWith('.py')) {
+      // Source references are hints, never proof of execution.
+      item.references = [...new Set(data.toString().match(/\b(?:analysis_sdk|dashboard|echarts_js|echarts_script|Report|metrics|tabs)\b/g))];
+    } else if (path.endsWith('.html') && data.includes('id="echarts-license"')) {
+      item.sdkMarkup = data.includes('class="board"') ? 'dashboard' : 'report';
+    }
+    return item;
+  } finally { await handle.close(); }
+}
+
+export async function progressStore(directory) {
+  if (!directory.startsWith('/') || directory.startsWith('/workspace/') || directory === '/workspace'
+      || await realpath(directory) !== directory) throw Error('Invalid task progress directory');
+  const db = new DatabaseSync(directory+'/progress.sqlite');
+  db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS receipts(seq INTEGER PRIMARY KEY, value TEXT)');
+  const insert = db.prepare('INSERT INTO receipts(value) VALUES(?)');
+  const last = db.prepare('SELECT value FROM receipts ORDER BY seq DESC LIMIT 8');
+  return {
+    async source(path) {
+      return (await inspect(path).catch(()=>null))?.sha256;
+    },
+    save(receipt) {
+      insert.run(JSON.stringify(receipt));
+      db.exec('DELETE FROM receipts WHERE seq <= (SELECT MAX(seq) FROM receipts)-32');
+    },
+    async status() {
+      const receipts = last.all().map(row=>JSON.parse(row.value));
+      const files = [];
+      let partial = false;
+      for (const dir of ['work','output','output/result']) {
+        const base = '/workspace/'+dir;
+        try {
+          if (await realpath(base) !== base) continue;
+          let scanned=0, included=0;
+          for await (const entry of await opendir(base)) {
+            if (++scanned > 256 || included >= 12) { partial=true; break; }
+            if (!entry.isFile() || !/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,126}\.(?:py|json|html|md|png|xlsx)$/u.test(entry.name)) continue;
+            const item = await inspect(dir+'/'+entry.name);
+            if (!item) continue;
+            if (item.path.endsWith('.py')) {
+              const prior = receipts.find(r=>r.script === item.path);
+              item.execution = !prior || !item.sha256 || !prior.sourceSha256 ? 'unknown'
+                : prior.sourceSha256 === item.sha256 ? prior.status : 'changed';
+            }
+            files.push(item);
+            included++;
+          }
+        } catch (err) { if (err.code !== 'ENOENT') partial=true; }
+      }
+      return {files,receipts,partial};
+    }
+  };
+}

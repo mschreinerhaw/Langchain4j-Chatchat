@@ -62,9 +62,12 @@ test('current interpretation leaves identifiers in the intent and excludes tool 
  }
 });
 
-test('lean interpretation requires just an intent and up to four keyword strings',async()=>{
- const lean={user_intent:'Inspect the database engine on lab-db_42',asset_keywords:['lab-db_42']};
+test('lean interpretation requires data scope, intent and up to four keyword strings',async()=>{
+ const lean={data_scope:'EXTERNAL',user_intent:'Inspect the database engine on lab-db_42',asset_keywords:['lab-db_42']};
  assert.equal((await run('interpretation.v3',lean)).valid,true);
+ assert.equal((await run('interpretation.v3',{...lean,data_scope:undefined})).valid,false);
+ for(const data_scope of ['INPUT_ONLY','EXTERNAL'])assert.equal((await run('interpretation.v3',{...lean,data_scope})).valid,true);
+ assert.equal((await run('interpretation.v3',{...lean,data_scope:'other'})).valid,false);
  assert.equal((await run('interpretation.v3',{...lean,asset_keywords:[]})).valid,true);
  assert.equal((await run('interpretation.v3',{...lean,asset_keywords:['a','b','c','d','e']})).valid,false);
  assert.equal((await run('interpretation.v3',{...lean,required_data:[]})).valid,false);

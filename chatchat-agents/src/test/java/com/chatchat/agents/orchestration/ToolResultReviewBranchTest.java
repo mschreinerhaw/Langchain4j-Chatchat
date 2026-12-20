@@ -184,25 +184,31 @@ class ToolResultReviewBranchTest {
             Map.of("templateId", "assets", "parameterSchema", Map.of("type", "object")),
             Map.of("templateId", "trades", "parameterSchema", Map.of("type", "object")));
         var governed = Map.of("templates", templates, "publicationScope", Map.of("completeSupply", true));
-        var review = review("template_query", true, Map.of(
+        var parameters = mock(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.class);
+        var engine = engine();
+        engine.setClineTemplateParameterPort(parameters);
+        when(parameters.selectTemplates(any(), any(), any(Integer.class), any(), any(), any(), any()))
+            .thenReturn(List.of(Map.of("templateId", "assets")));
+        var review = engine.reviewNativeDiscovery("Inspect", Map.of(), testScope(), "model", () -> false,
+            new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query", true, Map.of(
             "schemaVersion", com.chatchat.common.mcp.runtime.McpAnalysisPayload.SCHEMA_VERSION,
-            "data", governed, "rawData", Map.of("templates", List.of(Map.of("templateId", "transport-only")))));
+            "data", governed, "rawData", Map.of("templates", List.of(Map.of("templateId", "transport-only"))))), Map.of(), 1, 1));
 
-        assertThat(review.metadata()).containsEntry("candidateDecisionOwner", "PUBLISHER")
-            .containsEntry("selectedTemplateIds", List.of("assets", "trades"))
+        assertThat(review.metadata()).containsEntry("candidateDecisionOwner", "CLINE")
+            .containsEntry("selectedTemplateIds", List.of("assets"))
             .doesNotContainKeys("modelSelectedTemplateIds", "parameterProtocols");
         var projected = new com.chatchat.agents.runtime.plan.selection.EvidenceBasedTemplateCandidateEvaluator()
             .evaluate(governed, review.metadata());
-        assertThat(projected.selectedIds()).containsExactly("assets", "trades");
+        assertThat(projected.selectedIds()).containsExactly("assets");
         var projection = (Map<?, ?>) projected.output();
-        assertThat(projection.get("templates")).isEqualTo(templates);
+        assertThat(projection.get("templates")).isEqualTo(List.of(templates.get(0)));
         var selection = (Map<?, ?>) projection.get("runtimeTemplateSelection");
-        assertThat(selection.get("selectionAuthority")).isEqualTo("runtime_published_data_supply");
+        assertThat(selection.get("selectionAuthority")).isEqualTo("model_selection_validated");
         verifyNoInteractions(model);
     }
 
     @Test
-    void namedTemplateScopesTheSupplyCountWithoutPrefixMatches() {
+    void reviewedSubsetScopesTheSupplyCount() {
         metadata("template_query", Map.of(ToolWorkflowContract.METADATA_KEY,
             ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "fixture", "template_query.v1"),
             com.chatchat.common.mcp.capability.McpTemplateSelectionScope.METADATA_KEY,
@@ -210,14 +216,19 @@ class ToolResultReviewBranchTest {
         var output = Map.of("templates",List.of(Map.of("templateId","template-11","supplyMode","REQUIRED"),
             Map.of("templateId","template-1","supplyMode","REQUIRED")),
             "publicationScope",Map.of("completeSupply",true),"dataSupply",Map.of("requiredTemplateCount",2));
-        var review = engine().reviewNativeDiscovery("Query template-11.", Map.of(), testScope(), null, () -> false,
+        var engine = engine();
+        var selector = mock(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.class);
+        engine.setClineTemplateParameterPort(selector);
+        when(selector.selectTemplates(any(), any(), any(Integer.class), any(), any(), any(), any()))
+            .thenReturn(List.of(Map.of("templateId", "template-11")));
+        var review = engine.reviewNativeDiscovery("Query template-11.", Map.of(), testScope(), null, () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query",true,output),Map.of(),1,1));
         assertThat(review.metadata()).containsEntry("selectedTemplateIds",List.of("template-11"))
             .containsEntry("publishedSupplyCounts",Map.of("publicationRequiredTemplateCount",2,"requiredTemplateCount",1));
     }
 
     @Test
-    void fixedPublicationKeepsTheAuthorizedCatalogAndItsSupplyCounts() {
+    void fixedPublicationWithoutSelectorCannotSupplyTheCatalog() {
         metadata("template_query", Map.of(ToolWorkflowContract.METADATA_KEY,
             ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "fixture", "template_query.v1"),
             com.chatchat.common.mcp.capability.McpTemplateSelectionScope.METADATA_KEY,
@@ -229,9 +240,7 @@ class ToolResultReviewBranchTest {
         var review = engine().reviewNativeDiscovery("Analyze", Map.of(), testScope(), null, () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query", true, output),
                 Map.of(), 1, 1));
-        assertThat(review.metadata()).containsEntry("selectedTemplateIds",
-            templates.stream().map(value -> value.get("templateId")).toList())
-            .containsEntry("publishedSupplyCounts", Map.of("requiredTemplateCount", 20));
+        assertThat(review.metadata()).doesNotContainKeys("publishedDataSupply", "publishedSupplyCounts");
     }
 
     @Test
@@ -251,7 +260,7 @@ class ToolResultReviewBranchTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void fixedPublicationAdmitsTemplatesWithoutModelSelection(boolean hasRequiredParameter) {
+    void fixedPublicationSelectsBeforeBinding(boolean hasRequiredParameter) {
         metadata("template_query", Map.of(ToolWorkflowContract.METADATA_KEY,
             ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "fixture", "template_query.v1"),
             com.chatchat.common.mcp.capability.McpTemplateSelectionScope.METADATA_KEY,
@@ -267,18 +276,19 @@ class ToolResultReviewBranchTest {
         var output = Map.of("publicationScope", Map.of("completeSupply", true),
             "templates", List.of(Map.of("templateId", "innodb", "supplyMode", "REQUIRED",
                 "parameterSchema", schema), Map.of("templateId", "buffer_pool", "supplyMode", "REQUIRED")));
+        when(parameters.selectTemplates(any(), any(), any(Integer.class), any(), any(), any(), any()))
+            .thenReturn(List.of(Map.of("templateId", "innodb"), Map.of("templateId", "buffer_pool")));
         var review = engine.reviewNativeDiscovery("Inspect the supplied metrics.", Map.of("authorizationAgentId", "agent"),
             scope, "model", () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query", true, output),
                 Map.of(), 1, 1));
-        assertThat(review.metadata()).containsEntry("candidateDecisionOwner", "PUBLISHER")
+        assertThat(review.metadata()).containsEntry("candidateDecisionOwner", "CLINE")
             .containsEntry("selectedTemplateIds", List.of("innodb", "buffer_pool"))
             .doesNotContainKey("parameterProtocols");
-        verifyNoInteractions(parameters);
         verifyNoInteractions(model);
     }
 
-    @Test void fixedPublicationRetainsEveryRequiredTemplateWithoutInvokingCline() {
+    @Test void fixedPublicationRetainsOnlyReviewedIds() {
         metadata("template_query", Map.of(ToolWorkflowContract.METADATA_KEY,
             ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY, "fixture", "template_query.v1"),
             com.chatchat.common.mcp.capability.McpTemplateSelectionScope.METADATA_KEY,
@@ -291,15 +301,17 @@ class ToolResultReviewBranchTest {
         var templates = java.util.stream.IntStream.range(0, 30)
             .mapToObj(i -> Map.of("templateId", "template-" + i, "supplyMode", i < 20 ? "REQUIRED" : "OPTIONAL")).toList();
         var output = Map.of("templates", templates, "publicationScope", Map.of("completeSupply", true));
+        when(parameters.selectTemplates(any(), any(), any(Integer.class), any(), any(), any(), any()))
+            .thenReturn(List.of(Map.of("templateId", "template-4")));
         var review = engine.reviewNativeDiscovery("Show orders", Map.of("authorizationAgentId", "agent"), scope, "model", () -> false,
             new InterpretationPlanRuntime.StepReviewRequest(null, null, execution("template_query", true, output),
                 Map.of(), 1, 1));
 
         assertThat(review.metadata()).containsEntry("selectedTemplateIds",
-            templates.stream().map(value -> value.get("templateId")).toList())
-            .containsEntry("candidateDecisionOwner", "PUBLISHER")
+            List.of("template-4"))
+            .containsEntry("candidateDecisionOwner", "CLINE")
             .doesNotContainKey("parameterProtocols");
-        verifyNoInteractions(parameters, model);
+        verifyNoInteractions(model);
     }
 
     @ParameterizedTest

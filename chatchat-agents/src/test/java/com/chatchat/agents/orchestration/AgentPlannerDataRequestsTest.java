@@ -405,12 +405,7 @@ class AgentPlannerDataRequestsTest {
                 progress.accept(Map.of("eventKind", "CODING_TRACE", "nodeType", "CATALOG_SELECTION"));
                 assertThat(owner).isEqualTo(scope);
                 assertThat(candidates).extracting(entry -> entry.get("templateId")).containsExactly(name);
-                if (malformedInterpretation) {
-                    assertThat(explanation.path("user_intent").asText()).isEqualTo(query);
-                    assertThat(explanation.path("required_data").size()).isZero();
-                } else {
-                    assertThat(explanation.path("required_data").get(0).asText()).isEqualTo("account status");
-                }
+                assertThat(explanation.path("required_data").get(0).asText()).isEqualTo("account status");
                 return List.of(name);
             }
         });
@@ -422,16 +417,43 @@ class AgentPlannerDataRequestsTest {
             new AgentPlanningRequest.PlanEnhancementContext(scope, "model",
                 () -> 60_000, () -> false, observed::add));
         var decision = runtime.plan(request).decision();
+        if (malformedInterpretation) {
+            assertThat(order).containsExactly("interpret");
+            assertThat(decision.executionPlan()).containsEntry("plannerEnhancementStatus", "INVALID_INTERPRETATION");
+            return;
+        }
         assertThat(order).containsExactly("interpret", "select");
         assertThat(observed).extracting(event -> event.get("nodeType") + ":" + event.getOrDefault("eventState", event.get("eventKind")))
             .containsExactly("INTERPRETATION:RUNNING", "INTERPRETATION:CODING_TRACE",
-                malformedInterpretation ? "INTERPRETATION:FAILED" : "INTERPRETATION:COMPLETED",
+                "INTERPRETATION:COMPLETED",
                 "CATALOG_SELECTION:RUNNING", "CATALOG_SELECTION:CODING_TRACE", "CATALOG_SELECTION:COMPLETED",
                 "WORKFLOW_ASSEMBLY:RUNNING", "WORKFLOW_ASSEMBLY:COMPLETED");
         assertThat(decision.executionPlan()).containsEntry("interpretationPlanValid", true);
         assertThat(decision.interpretationPlan().steps().get(0).input())
             .containsOnlyKeys(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE)
             .containsEntry(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE, "release-1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void suppliedInputsDoNotTriggerDiscoveryOrOverrideMandatoryWorkflow(boolean mandatory) {
+        planner.setPlanEnhancement(request ->
+            new com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.Result(
+                "DELIVERED", "task", "hash", """
+                {"user_intent":"Summarize supplied values","asset_keywords":[],"data_scope":"INPUT_ONLY"}
+                """, 1, 20));
+        var scope = new com.chatchat.common.kernel.KernelDataScope("tenant", "user", "request", null, "run", null, Map.of());
+        var decision = planner.plan(new AgentPlanningRequest(new NativePlanningBudget(new java.util.LinkedHashMap<>(), 0, 0),
+            "Use supplied values", "", List.of("external"), List.of(), List.of(), List.of(),
+            mandatory ? List.of("external") : List.of(), mandatory, false, null, null, Map.of("taskType", "DATA_ANALYSIS"),
+            new AgentPlanningRequest.PlanEnhancementContext(scope, "model", () -> 60_000, () -> false))).decision();
+        if (mandatory) {
+            assertThat(decision.executionPlan()).containsEntry("plannerEnhancementStatus", "INPUT_ONLY_WORKFLOW_CONFLICT");
+        } else {
+            assertThat(decision.executionPlan()).containsEntry("plannerEnhancementInputOnly", true)
+                .doesNotContainKey("plannerEnhancementContextAnswer");
+            assertThat(decision.interpretationPlan().steps()).allMatch(step -> !step.mcpToolAction());
+        }
     }
 
     @Test

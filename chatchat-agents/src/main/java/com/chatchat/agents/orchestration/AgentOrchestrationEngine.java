@@ -1214,6 +1214,11 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             return answerFinalizer.finishExecution(failure.message(), traces, metadata, observations);
         }
         requireRuntimePlanExecutionAuthority(planningAudit);
+        if (Boolean.TRUE.equals(planningAudit.get("plannerEnhancementInputOnly"))) {
+            if (decision.interpretationPlan().plan().steps().stream().anyMatch(InterpretationPlan.Step::mcpToolAction))
+                throw new IllegalStateException("Input-only plan cannot acquire external data");
+            requestRuntimeAttributes.put("plannerEnhancementInputOnly", true);
+        }
         if (Boolean.TRUE.equals(planningAudit.get("plannerEnhancementContextAnswer"))
                 && plannerCompletedTools.isEmpty() && traces.isEmpty()) {
             metadata.put("contextAnswerHandoff", true);
@@ -2816,32 +2821,19 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     }
 
     private InterpretationPlanRuntime.StepReview attachPublishedSupplyScope(
-            String toolName, Map<?, ?> publication, List<Map<String, Object>> candidates,
+            String toolName, Map<?, ?> publication,
             InterpretationPlanRuntime.StepReview review) {
         if (TemplateWorkflowMetadata.fixedScope(toolMetadataOrNull(toolName)).isEmpty()) return review;
         if (!Boolean.TRUE.equals(asMap(publication.get("publicationScope")).get("completeSupply"))) return review;
         var metadata = new LinkedHashMap<>(review.metadata());
         var selected = new LinkedHashSet<>(stringList(metadata.get("selectedTemplateIds")));
         if (selected.isEmpty()) return review;
-        var required = candidates.stream().filter(template -> "REQUIRED".equals(template.get("supplyMode")))
-            .map(template -> stringValue(template.get("templateId"))).filter(Objects::nonNull).distinct().toList();
-        if (!selected.containsAll(required)) {
-            return InterpretationPlanRuntime.StepReview.accepted("Cline did not cover the required published templates.",
-                Map.of("candidateSelectionErrorCode", "CLINE_REQUIRED_TEMPLATE_SELECTION_INCOMPLETE",
-                    "candidateSelectionError", "One or more required published templates are missing from the selection.",
-                    "selectedTemplateIds", List.of(), "mcpDiscoverySucceeded", true));
-        }
         var supply = new LinkedHashMap<>(asMap(publication.get("dataSupply")));
-        if ("USER".equals(metadata.get("candidateDecisionOwner"))) {
-            supply.put("publicationRequiredTemplateCount",supply.getOrDefault("requiredTemplateCount",0));
-            supply.put("requiredTemplateCount",selected.size());
-        }
-        metadata.put("publishedSupplyCounts",supply);
-        var optional = candidates.stream()
-            .filter(template -> "OPTIONAL".equals(template.get("supplyMode")))
-            .map(template -> stringValue(template.get("templateId"))).filter(Objects::nonNull)
-            .filter(id -> !selected.contains(id)).distinct().toList();
-        metadata.put("publishedOptionalTemplateIds", optional);
+        supply.put("publicationRequiredTemplateCount", supply.getOrDefault("requiredTemplateCount", 0));
+        supply.put("requiredTemplateCount", selected.size());
+        metadata.put("publishedSupplyCounts", supply);
+        // Preserve the publisher's target bindings, never expand the reviewed set.
+        metadata.put("publishedDataSupply", true);
         return new InterpretationPlanRuntime.StepReview(review.satisfied(), review.reason(), metadata);
     }
 
@@ -2874,32 +2866,11 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                         "selectedTemplateIds", List.of()));
                 }
                 runtimeGuard.checkCancelled(cancelled);
-                if (TemplateWorkflowMetadata.fixedScope(toolMetadataOrNull(execution.toolName())).isPresent()
-                        && Boolean.TRUE.equals(asMap(catalog.get("publicationScope")).get("completeSupply"))) {
-                    List<String> chosen = candidates.stream()
-                        .map(candidate -> stringValue(firstObject(candidate, "templateId", "template_id", "id")))
-                        .filter(Objects::nonNull).distinct().toList();
-                    // A named subset is resolved only against the authorized publication.
-                    var named = chosen.stream().filter(id -> id.length()>=4 && query!=null &&
-                        java.util.regex.Pattern.compile("(?<![A-Za-z0-9_-])"+java.util.regex.Pattern.quote(id)+"(?![A-Za-z0-9_-])")
-                            .matcher(query).find()).toList();
-                    if (!named.isEmpty() && named.size()<chosen.size()) {
-                        var scoped = candidates.stream().filter(item -> named.contains(stringValue(firstObject(item,"templateId","template_id","id")))).toList();
-                        var explicit = InterpretationPlanRuntime.StepReview.accepted("Explicit published template selection.",
-                            Map.of("candidateDecisionOwner","USER","candidateSelectionStatus","SELECTED",
-                                "selectedTemplateIds",named,"mcpDiscoverySucceeded",true));
-                        return attachPublishedSupplyScope(execution.toolName(),catalog,scoped,explicit);
-                    }
-                    var publication = InterpretationPlanRuntime.StepReview.accepted("Using the authorized published template set.",
-                        Map.of("candidateDecisionOwner", "PUBLISHER", "candidateSelectionStatus", "SELECTED",
-                            "publishedDataSupply", true, "selectedTemplateIds", chosen, "mcpDiscoverySucceeded", true));
-                    return attachPublishedSupplyScope(execution.toolName(), catalog, candidates, publication);
-                }
                 if (clineTemplateParameters == null) return InterpretationPlanRuntime.requireClineToolResultSelection(request);
                 var context = discoveryCatalogContext(request, catalog);
                 var review = selectClineTemplates(execution, query, scope, modelName,
                     cancelled, candidates, context);
-                return attachPublishedSupplyScope(execution.toolName(), catalog, candidates, review);
+                return attachPublishedSupplyScope(execution.toolName(), catalog, review);
             }
         }
         return InterpretationPlanRuntime.requireClineToolResultSelection(request);
@@ -2961,7 +2932,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                     "title", Objects.toString(firstObject(candidate, "title", "name"), ""),
                     "description", Objects.toString(firstObject(candidate, "description", "summary"), ""),
                     "parameterSchema", asMap(firstObject(candidate, "parameterSchema", "inputSchema", "schema"))));
-                if (candidate.get("supplyMode") instanceof String mode) descriptor.put("supplyMode", mode);
+                // Publication coverage is not a task requirement. Only expose selection metadata.
                 var previous = descriptors.putIfAbsent(id, Map.copyOf(descriptor));
                 if (previous != null && !previous.equals(descriptor))
                     throw new IllegalArgumentException("Ambiguous template descriptor");

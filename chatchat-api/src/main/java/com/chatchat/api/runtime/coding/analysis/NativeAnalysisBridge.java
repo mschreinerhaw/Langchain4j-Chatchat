@@ -677,7 +677,11 @@ public final class NativeAnalysisBridge {
                 capabilitySnapshot.put(CodingRuntimeContext.ANALYSIS_CONTINUATION_ORIGIN, planningOrigin);
             if (context.query() != null && !context.query().isBlank())
                 capabilitySnapshot.put("nativeUserObjective", context.query());
-            if (!openCode || programBinding != null) capabilitySnapshot.remove("businessResources");
+            if (!openCode || programBinding != null
+                    || Boolean.TRUE.equals(context.runtimeAttributes().get("plannerEnhancementInputOnly"))) {
+                capabilitySnapshot.remove("businessResources");
+                capabilitySnapshot.remove("workflowSnapshots");
+            }
             if (programBinding != null) capabilitySnapshot.put(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM, programBinding);
             if (types.contains("RESULT")) capabilitySnapshot.put("analysisSchemaInInventory",true);
             capabilitySnapshot.put("analysisReportLanguage",com.chatchat.api.runtime.coding.nativecline.NativeReportLanguage.resolve(context.query(),context.metadata(),context.runtimeAttributes()));

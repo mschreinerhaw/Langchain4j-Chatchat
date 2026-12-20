@@ -211,7 +211,7 @@ public final class NativeCodingTasks {
             limits.modelCalls(), maxTokens, -1, 0, "unlimited", "USD", -1, 3L * 1024 * 1024 * 1024, limits.planBytes());
         String objective = "Read input/data/0/planning-context.json and write output/interpretation_plan.json. "
             + (lean
-                ? "Return only user_intent (concise business objective) and asset_keywords (up to four literal asset names "
+                ? "Return data_scope (INPUT_ONLY when limited to supplied inputs or no external data is needed, EXTERNAL when retrieval is needed), user_intent (concise business objective) and asset_keywords (up to four literal asset names "
                     + "or instance identifiers from the question). Keep each full name and instance suffix as written. "
                     + "Exclude surrounding asset-type words that are outside the name, operation names, diagnostic terms "
                     + "and record parameters. Use [] when no asset is named. "

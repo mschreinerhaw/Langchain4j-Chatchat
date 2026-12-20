@@ -254,6 +254,8 @@ public class AgentPlanner implements AgentPlanningPort {
             try {
                 interpretation = readInterpretation(result.planJson(), result.legacyInterpretation());
             } catch (java.io.IOException | IllegalArgumentException invalid) {
+                if (!result.legacyInterpretation())
+                    return planningFailure(validation, "INVALID_INTERPRETATION", result, elapsedMs);
                 interpretationFailure = "INVALID_INTERPRETATION";
             }
         }
@@ -299,11 +301,15 @@ public class AgentPlanner implements AgentPlanningPort {
         String activeNode = "WORKFLOW_ASSEMBLY";
         try {
             var configured = configuredCatalogTools(validation);
+            boolean inputOnly = "INPUT_ONLY".equals(interpretation.path("data_scope").asText());
+            if (inputOnly && (!configured.isEmpty() || requiresExternalEvidence(request, validation))) {
+                return planningFailure(validation, "INPUT_ONLY_WORKFLOW_CONFLICT", result, elapsedMs);
+            }
             boolean configuredTemplates = configured.stream().anyMatch(this::configuredTemplateCapability);
             boolean leanInterpretation = interpretation.has("asset_keywords") && !interpretation.has("required_data");
             boolean select = recovered ? configured.isEmpty()
                 : !configuredTemplates && (leanInterpretation || !interpretation.path("required_data").isEmpty());
-            var candidates = !select ? List.<Map<String, Object>>of()
+            var candidates = inputOnly || !select ? List.<Map<String, Object>>of()
                 : validation.availableTools().stream().distinct().filter(name -> !configured.contains(name))
                     .map(this::catalogTool).toList();
             List<String> chosen = List.of();
@@ -346,7 +352,7 @@ public class AgentPlanner implements AgentPlanningPort {
             activeNode = "WORKFLOW_ASSEMBLY";
             reportNode(context, activeNode, "RUNNING");
             boolean contextOnly = runtimeTools.isEmpty() && interpretation.path("required_data").isEmpty();
-            if (contextOnly && !canAnswerFromContext(request, validation, recovered)) {
+            if (contextOnly && !inputOnly && !canAnswerFromContext(request, validation, recovered)) {
                 String reason = recovered ? "INTERPRETATION_INPUT_REQUIRED" : "NO_MATCHING_AUTHORIZED_CAPABILITY";
                 decision = invalidPlannerDecision(null, reason,
                     "No authorized Catalog capability matched the required data.", validation);
@@ -355,7 +361,8 @@ public class AgentPlanner implements AgentPlanningPort {
                     assetKeywords(interpretation, originalQuestion));
                 if (contextOnly && !plannerPlanInvalid(decision)) {
                     var audit = new LinkedHashMap<>(decision.executionPlan());
-                    audit.put("plannerEnhancementContextAnswer", true);
+                    if (inputOnly) audit.put("plannerEnhancementInputOnly", true);
+                    else audit.put("plannerEnhancementContextAnswer", true);
                     decision = planWithAudit(decision, audit);
                 }
             }
@@ -431,22 +438,28 @@ public class AgentPlanner implements AgentPlanningPort {
 
     private boolean canAnswerFromContext(AgentPlanningRequest request, PlannerValidationContext validation,
                                          boolean recovered) {
-        if (validation.requireToolBeforeFinal() || validation.requireDocumentWebVerification()
-                || Boolean.TRUE.equals(request.runtimeAttributes().get(
-                    com.chatchat.common.tool.TemplateToolNames.REQUIRES_PUBLISHED_EXECUTION))) return false;
-        var declared = request.runtimeAttributes().get(com.chatchat.common.runtime.capability.ProblemAnalysisPlan.METADATA_KEY);
-        if (declared instanceof com.chatchat.common.runtime.capability.ProblemAnalysisPlan plan
-                && plan.tasks().stream().anyMatch(task -> !task.dataRequirements().isEmpty()
-                    || task.intent() == com.chatchat.common.runtime.capability.ProblemAnalysisPlan.Intent.ACTION_EXECUTION)) return false;
-        Object files = request.runtimeAttributes().get(
-            com.chatchat.agents.orchestration.analysis.governance.FileAnalysisDependencies.AUTHORIZED_FILES);
-        if (files instanceof com.chatchat.common.runtime.capability.ProblemAnalysisPlan.FileAnalysis filePlan) {
-            return filePlan.toolDataDependency()
-                != com.chatchat.common.runtime.capability.ProblemAnalysisPlan.ToolDataDependency.REQUIRED;
-        }
+        if (requiresExternalEvidence(request, validation)) return false;
+        if (request.runtimeAttributes().get(
+                com.chatchat.agents.orchestration.analysis.governance.FileAnalysisDependencies.AUTHORIZED_FILES)
+                instanceof com.chatchat.common.runtime.capability.ProblemAnalysisPlan.FileAnalysis) return true;
         Object taskType = request.runtimeAttributes().get("taskType");
         if ("DATA_ANALYSIS".equals(taskType)) return false;
         return !recovered || "QA".equals(taskType) || validation.availableTools().isEmpty();
+    }
+
+    private boolean requiresExternalEvidence(AgentPlanningRequest request, PlannerValidationContext validation) {
+        if (validation.requireToolBeforeFinal() || validation.requireDocumentWebVerification()
+                || Boolean.TRUE.equals(request.runtimeAttributes().get(
+                    com.chatchat.common.tool.TemplateToolNames.REQUIRES_PUBLISHED_EXECUTION))) return true;
+        var declared = request.runtimeAttributes().get(com.chatchat.common.runtime.capability.ProblemAnalysisPlan.METADATA_KEY);
+        if (declared instanceof com.chatchat.common.runtime.capability.ProblemAnalysisPlan plan
+                && plan.tasks().stream().anyMatch(task -> !task.dataRequirements().isEmpty()
+                    || task.intent() == com.chatchat.common.runtime.capability.ProblemAnalysisPlan.Intent.ACTION_EXECUTION)) return true;
+        Object files = request.runtimeAttributes().get(
+            com.chatchat.agents.orchestration.analysis.governance.FileAnalysisDependencies.AUTHORIZED_FILES);
+        return files instanceof com.chatchat.common.runtime.capability.ProblemAnalysisPlan.FileAnalysis filePlan
+            && filePlan.toolDataDependency()
+                == com.chatchat.common.runtime.capability.ProblemAnalysisPlan.ToolDataDependency.REQUIRED;
     }
 
     private void reportNode(AgentPlanningRequest.PlanEnhancementContext context, String type, String state) {
@@ -483,7 +496,7 @@ public class AgentPlanner implements AgentPlanningPort {
                 return PlanValidationFeedback.passed();
             } catch (java.io.IOException | IllegalArgumentException invalid) {
                 return PlanValidationFeedback.rejected(true, List.of(new PlanValidationFeedback.Issue(
-                    "INVALID_INTERPRETATION", "$", lean ? "Supply only user_intent and asset_keywords."
+                    "INVALID_INTERPRETATION", "$", lean ? "Supply user_intent, asset_keywords and data_scope (INPUT_ONLY or EXTERNAL)."
                         : legacy
                         ? "Supply user_intent, asset_keywords and required_data, with optional analysis_requirement."
                         : "Supply user_intent and required_data, with optional analysis_requirement.")));
@@ -546,7 +559,10 @@ public class AgentPlanner implements AgentPlanningPort {
         var value = ModelProtocolJson.strictTreeReader(objectMapper).readTree(content);
         if (value != null && !legacy && value.has("asset_keywords") && !value.has("required_data")) {
             var terms = value.path("asset_keywords");
-            if (value.size() != 2 || !value.path("user_intent").isTextual()
+            boolean scoped = value.has("data_scope");
+            if (scoped && !Set.of("INPUT_ONLY", "EXTERNAL").contains(value.path("data_scope").asText("")))
+                throw new IllegalArgumentException("Invalid data_scope");
+            if (value.size() != (scoped ? 3 : 2) || !value.path("user_intent").isTextual()
                     || value.path("user_intent").textValue().isBlank()
                     || !terms.isArray() || terms.size() > ClineSearchInput.MAX_TERMS)
                 throw new IllegalArgumentException("Invalid intent and asset keywords");
@@ -584,7 +600,7 @@ public class AgentPlanner implements AgentPlanningPort {
         var configured = new LinkedHashSet<>(context.mandatoryTools());
         for (var node : authoritativeWorkflowNodes(context.authoritativeWorkflowDag())) {
             String tool = firstObject(node, "tool", "toolName").toString();
-            if (!Boolean.FALSE.equals(node.get("required")) || configuredTemplateCapability(tool)) configured.add(tool);
+            if (!Boolean.FALSE.equals(node.get("required"))) configured.add(tool);
         }
         return configured;
     }

@@ -209,6 +209,9 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
                 String fields = outcome.summary().substring(prefix.length());
                 if (fields.matches("[A-Za-z0-9_. ,\\-]{1,300}")) status = "TEMPLATE_PARAMETERS_REQUIRED: " + fields;
             }
+            if (!legacy && INTERPRETATION_CONTRACT.equals(version)
+                    && java.util.Set.of("OUTPUT_CONTRACT_VIOLATION", "CONTEXT_TOO_LARGE", "INVALID_INTERPRETATION").contains(status))
+                status = "UNVERIFIED_DATA_SCOPE";
             return new Result(status, taskId, null, null, calls, tokens);
         }
         var sealed = workspace.get(scope, taskId);
@@ -227,6 +230,19 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         }
         String status = tasks.directExecution(scope, taskId) == null ? "DELIVERED" : JAVA_EXECUTION_COMPLETED;
         var normalized = tasks.normalizedInterpretation(scope, taskId, artifact.sha256());
+        if (!legacy && INTERPRETATION_CONTRACT.equals(version)) {
+            try {
+                var verified = normalized == null
+                    ? com.chatchat.agents.protocol.ModelProtocolJson.strictTreeReader(
+                        new com.fasterxml.jackson.databind.ObjectMapper()).readTree(content)
+                    : normalized;
+                if (verified == null || !java.util.Set.of("INPUT_ONLY", "EXTERNAL")
+                        .contains(verified.path("data_scope").asText("")))
+                    return new Result("UNVERIFIED_DATA_SCOPE", taskId, null, null, calls, tokens);
+            } catch (java.io.IOException invalid) {
+                return new Result("UNVERIFIED_DATA_SCOPE", taskId, null, null, calls, tokens);
+            }
+        }
         String plan = normalized == null ? new String(content, StandardCharsets.UTF_8) : normalized.toString();
         return new Result(status, taskId, artifact.sha256(), plan, calls, tokens, legacy);
     }

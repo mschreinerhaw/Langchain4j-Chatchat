@@ -53,7 +53,8 @@ public final class EvidenceBasedTemplateCandidateEvaluator {
             evaluations, metadata.get("parameterProtocols"));
         // Keep admitted identities. Parameter failures belong to individual
         // invocation preflight receipts, not to discovery or independent siblings.
-        String supplyAuthority = Boolean.TRUE.equals(metadata.get("publishedDataSupply"))
+        String supplyAuthority = !"CLINE".equals(metadata.get("candidateDecisionOwner"))
+            && Boolean.TRUE.equals(metadata.get("publishedDataSupply"))
             ? "runtime_published_data_supply" : null;
         Projection projection = project(output, selectedIds, deferredIds, rejectedIds, evaluations, 0, supplyAuthority);
         if (!projection.applied()) {
@@ -118,7 +119,8 @@ public final class EvidenceBasedTemplateCandidateEvaluator {
         result.put("objectType",TemplateMatchAnalysis.OBJECT_TYPE);result.put("event",TemplateMatchAnalysis.EVENT_TYPE);
         result.put("globalAnalysisContext",metadata.getOrDefault("templateRequirementAnalysisContext",Map.of()));
         result.put("userQuestion",metadata.get("originalUserQuestion"));
-        result.put("selectionAuthority", Boolean.TRUE.equals(metadata.get("publishedDataSupply"))?"PUBLISHER":"MODEL");
+        result.put("selectionAuthority", !"CLINE".equals(metadata.get("candidateDecisionOwner"))
+            && Boolean.TRUE.equals(metadata.get("publishedDataSupply")) ? "PUBLISHER" : "MODEL");
         result.put("selectedTemplateIds",selectedIds);
         result.put("excludedTemplateIds",rejectedIds);result.put("candidateEvaluations",evaluations);
         Map<String,Map<String,Object>> byId=new LinkedHashMap<>();

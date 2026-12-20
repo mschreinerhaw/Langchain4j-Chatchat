@@ -28,6 +28,19 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class NativeDiscoveryReviewTest {
+    private static com.chatchat.common.kernel.KernelDataScope progressScope(
+            com.chatchat.common.kernel.KernelDataScope original) {
+        return org.mockito.ArgumentMatchers.argThat(actual -> {
+            if (actual == null) return false;
+            var attributes = new java.util.LinkedHashMap<>(actual.attributes());
+            var observer = attributes.remove(com.chatchat.agents.orchestration.tool.ClineTemplateParameterPort.PROGRESS_OBSERVER);
+            return observer instanceof java.util.function.Consumer<?> &&
+                original.equals(new com.chatchat.common.kernel.KernelDataScope(actual.tenantId(),actual.userId(),
+                    actual.requestId(),actual.conversationId(),actual.runId(),actual.environment(),attributes));
+        });
+    }
+
+
     private static final Map<String, Object> TEMPLATE = Map.of(
         "templateId", "approved", "title", "Capacity", "description", "Read capacity",
         "parameterSchema", Map.of("type", "object"));
@@ -88,7 +101,7 @@ class NativeDiscoveryReviewTest {
 
     @Test
     void selectsAuthorizedCandidatesWithoutExtractingParameters() {
-        when(cline.selectTemplates(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+        when(cline.selectTemplates(progressScope(scope), eq("model"), eq(2), eq("Show capacity"),
             eq(List.of(TEMPLATE)), any(),
             eq(cancelled))).thenReturn(List.of(TEMPLATE));
 
@@ -105,7 +118,7 @@ class NativeDiscoveryReviewTest {
 
     @Test
     void rejectsAChoiceOutsideTheAuthorizedCatalog() {
-        when(cline.selectTemplates(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+        when(cline.selectTemplates(progressScope(scope), eq("model"), eq(2), eq("Show capacity"),
             any(), any(),
             eq(cancelled))).thenReturn(List.of(Map.of("templateId", "unknown")));
 
@@ -117,7 +130,7 @@ class NativeDiscoveryReviewTest {
 
     @Test
     void surfacesEvidencePublicationFailureWithoutAdmittingTemplates() {
-        when(cline.selectTemplates(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+        when(cline.selectTemplates(progressScope(scope), eq("model"), eq(2), eq("Show capacity"),
             any(), any(),
             eq(cancelled))).thenThrow(new ClineTemplateParameterPort.EvidencePublicationException());
 
@@ -131,7 +144,7 @@ class NativeDiscoveryReviewTest {
 
     @Test
     void sendsTheCurrentAuthorizedCatalogPageToCline() {
-        when(cline.selectTemplates(eq(scope), eq("model"), eq(2), eq("Show capacity"),
+        when(cline.selectTemplates(progressScope(scope), eq("model"), eq(2), eq("Show capacity"),
             eq(List.of(TEMPLATE)), eq(Map.of("publicationScope", Map.of("completeSupply", false),
                 "hasMoreTemplates", true)),
             eq(cancelled))).thenReturn(List.of(TEMPLATE));
@@ -152,19 +165,37 @@ class NativeDiscoveryReviewTest {
     }
 
     @Test
-    void usesTheCompletePublishedTemplateSetWithoutAskingClineToSelectOrBind() {
+    void scopesFixedSupplyToModelSelection() {
+        var candidates = fixedCandidates();
+        when(cline.selectTemplates(progressScope(scope), eq("model"), eq(2), eq("Show capacity"),
+            any(), any(), eq(cancelled))).thenReturn(List.of(TEMPLATE));
+        assertThat(review(false, candidates, true).metadata())
+            .containsEntry("selectedTemplateIds", List.of("approved"))
+            .containsEntry("candidateDecisionOwner", "CLINE")
+            .containsEntry("publishedDataSupply", true)
+            .doesNotContainKey("publishedOptionalTemplateIds");
+    }
+
+    @Test
+    void emptyOrForeignSelectionNeverFallsBackToPublication() {
+        var candidates = fixedCandidates();
+        when(cline.selectTemplates(any(), any(), eq(2), any(), any(), any(), any()))
+            .thenReturn(List.of()).thenReturn(List.of(Map.of("templateId", "foreign")));
+        for (int i = 0; i < 2; i++) {
+            assertThat(review(false, candidates, true).metadata())
+                .containsEntry("selectedTemplateIds", List.of())
+                .containsKey("candidateSelectionErrorCode")
+                .doesNotContainKey("publishedDataSupply");
+        }
+    }
+
+    private List<Map<String, Object>> fixedCandidates() {
         var tool = mock(ToolMetadata.class);
         when(tool.getMetadata()).thenReturn(Map.of(McpTemplateSelectionScope.METADATA_KEY,
             McpTemplateSelectionScope.fixedBinding("sql_datasource").toMetadata()));
         when(registry.getToolMetadata("authorized_template_search")).thenReturn(tool);
-        var candidates = List.of(TEMPLATE, Map.<String, Object>of("templateId", "extra", "supplyMode", "OPTIONAL"),
-            Map.<String, Object>of("templateId", "required", "supplyMode", "REQUIRED"));
-
-        assertThat(review(false, candidates, true).metadata())
-            .containsEntry("selectedTemplateIds", List.of("approved", "extra", "required"))
-            .containsEntry("candidateDecisionOwner", "PUBLISHER")
-            .containsEntry("publishedDataSupply", true).doesNotContainKey("parameterProtocols");
-        verifyNoInteractions(cline, legacyModel);
+        return List.of(TEMPLATE, Map.of("templateId", "extra", "supplyMode", "OPTIONAL"),
+            Map.of("templateId", "required", "supplyMode", "REQUIRED"));
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -181,7 +212,7 @@ class NativeDiscoveryReviewTest {
             "mcpToolMeta", Map.of("capabilityManifest", Map.of(
                 "version", "capability_manifest.v1", "operations", List.of("search"))))).build());
         var discovery = mock(ClineDiscoveryPort.class);
-        when(discovery.propose(eq(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS),
+        when(discovery.propose(progressScope(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS),
             any(), eq(cancelled))).thenAnswer(call -> {
                 assertThat(call.<Map<String, Object>>getArgument(4)).containsEntry("retrievalPurpose", "KNOWLEDGE");
                 if ("echo".equals(channel)) return Map.of("queryTerms", List.of(question + "?"));
@@ -207,7 +238,7 @@ class NativeDiscoveryReviewTest {
             assertThatThrownBy(() -> engine.enrichPlanSearchInput(question, request, scope, "model", cancelled))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("CLINE_SEARCH_TERMS_UNAVAILABLE");
         }
-        verify(discovery).propose(eq(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), eq(cancelled));
+        verify(discovery).propose(progressScope(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), eq(cancelled));
         verifyNoInteractions(cline, legacyModel);
     }
 
@@ -223,7 +254,7 @@ class NativeDiscoveryReviewTest {
             "mcpToolMeta", Map.of("capabilityManifest", Map.of("version", "capability_manifest.v1",
                 "operations", List.of("search", "read_dataset"))))).build());
         var discovery = mock(ClineDiscoveryPort.class);
-        when(discovery.propose(eq(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS),
+        when(discovery.propose(progressScope(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS),
             any(), eq(cancelled))).thenAnswer(call -> {
                 assertThat(call.<Map<String, Object>>getArgument(4)).containsEntry("includeFinancialDataDecision", true)
                     .containsEntry("question", question);
@@ -240,7 +271,7 @@ class NativeDiscoveryReviewTest {
         assertThat(engine.enrichPlanSearchInput(question, input, scope, "model", cancelled))
             .containsEntry("query", "relevant evidence")
             .containsEntry("financial_data_required", required);
-        verify(discovery).propose(eq(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), eq(cancelled));
+        verify(discovery).propose(progressScope(scope), eq("model"), eq(1), eq(ClineDiscoveryPort.Stage.SEARCH_TERMS), any(), eq(cancelled));
         verifyNoInteractions(cline, legacyModel);
     }
 

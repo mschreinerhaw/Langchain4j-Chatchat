@@ -225,8 +225,10 @@ def validate(request):
         return errors
     contract = request["contractVersion"]
     if contract == "interpretation.v3":
-        if set(value) != {"user_intent", "asset_keywords"}:
-            issue("INVALID_FIELDS", "$", "Expected user_intent and asset_keywords only", "Keep exactly those two fields")
+        if set(value) != {"data_scope", "user_intent", "asset_keywords"}:
+            issue("INVALID_FIELDS", "$", "Expected user_intent, asset_keywords and data_scope", "Use declared fields only")
+        if "data_scope" in value and value["data_scope"] not in ("INPUT_ONLY", "EXTERNAL"):
+            issue("INVALID_SCOPE", "$.data_scope", "Invalid data scope", "Use INPUT_ONLY or EXTERNAL")
         if not text(value.get("user_intent")):
             issue("INVALID_TYPE", "$.user_intent", "Expected a concise business objective", "Describe the user's objective")
         terms = value.get("asset_keywords")

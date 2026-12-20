@@ -2,7 +2,7 @@
 name: python-data-analysis
 description: Analyze authorized datasets, compute results and produce static charts or offline HTML_JS with analysis_sdk.Report and charts.
 metadata:
-  version: 1.5.5
+  version: 1.5.6
 ---
 
 # Python data analysis in Runtime OS

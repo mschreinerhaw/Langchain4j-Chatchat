@@ -19,7 +19,7 @@ const sourceLimit = Number.isSafeInteger(tokens) && tokens > 0 ? Math.min(16384,
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
-    + (createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. Report(title).add(charts.line(df,x,y)).save("output/report.html") embeds JS, CSS and data. Report.metrics, table and themes: module analysis_sdk args ["--report-help"]. charts.echarts_js() provides local JS for custom HTML. ' : '')
+    + (createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
       : 'Pass a .py path, never a dataset. ') + (createSource

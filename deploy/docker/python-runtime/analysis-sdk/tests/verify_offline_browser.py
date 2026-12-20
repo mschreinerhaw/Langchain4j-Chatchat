@@ -16,13 +16,17 @@ def verify(browser, path):
         page.goto(path.resolve().as_uri())
         for width in (1280, 390):
             page.set_viewport_size({"width": width, "height": 850})
+            # Inspect each SDK pane at its visible width, including lazy charts.
+            for tab in page.locator('.tabs [role="tab"]').all():
+                tab.click()
+                page.wait_for_timeout(100)
             page.wait_for_timeout(400)
             result = page.evaluate("""() => {
                 const nodes = [...document.querySelectorAll('[_echarts_instance_]')];
                 const drawn = nodes.filter(node => {
                     const c = window.echarts?.getInstanceByDom(node);
                     return c && c.getWidth() > 0 && c.getHeight() > 0 &&
-                        Math.abs(c.getWidth() - node.clientWidth) < 2 &&
+                        (node.closest('[hidden]') || Math.abs(c.getWidth() - node.clientWidth) < 2) &&
                         c.getZr().storage.getDisplayList().length > 0;
                 });
                 return {

@@ -4,11 +4,21 @@
   const options = JSON.parse(document.getElementById('options').textContent);
   const charts = new Map();
   const observer = new ResizeObserver(entries => {
-    for (const entry of entries) charts.get(entry.target).resize();
+    for (const entry of entries) if (entry.contentRect.width) charts.get(entry.target).resize();
   });
+  const configs = new Map();
+  function draw(node) {
+    if (node.closest('[hidden]')) return;
+    let chart = charts.get(node);
+    if (!chart) {
+      chart = echarts.init(node, document.body.classList.contains('dashboard') ? 'dark' : null);
+      charts.set(node, chart);
+      chart.setOption(configs.get(node));
+      observer.observe(node);
+    } else chart.resize();
+  }
   options.forEach((option, i) => {
     const node = document.getElementById('chart-' + i);
-    const chart = echarts.init(node, document.body.classList.contains('dashboard') ? 'dark' : null);
     const series = [].concat(option.series || []);
     const legend = series.length > 1 && series.some(s => s.name);
     const config = {
@@ -21,10 +31,101 @@
       animation: false
     };
     if (option.tooltip !== false) {
-      config.tooltip = {trigger: 'item', ...option.tooltip, renderMode: 'richText'};
+      config.tooltip = {trigger: node.closest('.board') ? 'axis' : 'item', ...option.tooltip, renderMode: 'richText'};
     }
-    chart.setOption(config);
-    charts.set(node, chart);
-    observer.observe(node);
+    if (node.closest('.board')) {
+      for (const s of series) if (s.type === 'line') s.showSymbol = true;
+    }
+    configs.set(node, config);
+    draw(node);
+  });
+
+  document.querySelectorAll('[role=tablist]').forEach(list => {
+    const tabs = Array.from(list.children);
+    function select(active) {
+      for (const tab of tabs) {
+        const panel = document.getElementById(tab.getAttribute('aria-controls'));
+        const on = tab === active;
+        tab.tabIndex = on ? 0 : -1;
+        tab.setAttribute('aria-selected', String(on));
+        panel.hidden = !on;
+        if (on) panel.querySelectorAll('.chart').forEach(draw);
+      }
+    }
+    tabs.forEach((tab, i) => {
+      tab.onclick = () => select(tab);
+      tab.onkeydown = e => {
+        const next = {ArrowLeft:i-1, ArrowRight:i+1, Home:0, End:tabs.length-1}[e.key];
+        if (!Number.isInteger(next)) return;
+        e.preventDefault();
+        const target = tabs[(next + tabs.length) % tabs.length];
+        select(target);
+        target.focus();
+      };
+    });
+  });
+
+  document.querySelectorAll('.board').forEach(board => {
+    const nodes = [...board.querySelectorAll('.chart')];
+    const rows = [...board.querySelectorAll('tbody tr')];
+    const start = board.querySelector('[data-start]');
+    const end = board.querySelector('[data-end]');
+    const filters = [...board.querySelectorAll('[data-column]')];
+    const cell = (row, index) => row.cells[index].textContent;
+    const label = row => cell(row, board.dataset.axis);
+    rows.forEach((row, i) => {
+      start.add(new Option(label(row), i));
+      end.add(new Option(label(row), i));
+    });
+    for (const f of filters) {
+      f.add(new Option('全部', ''));
+      const values = new Set(rows.map(row => cell(row, f.dataset.column)));
+      for (const value of values) f.add(new Option(value || '（空）', 'v' + value));
+    }
+    let focused = -1;
+    let indices = [];
+    function refresh() {
+      indices = [];
+      rows.forEach((row, i) => {
+        row.hidden = i < +start.value || i > +end.value || (focused >= 0 && focused !== i)
+          || filters.some(f => f.value && f.value !== 'v' + cell(row, f.dataset.column));
+        if (!row.hidden) indices.push(i);
+      });
+      board.querySelector('output').textContent = indices.length
+        ? (focused >= 0 ? label(rows[focused]) + ' · ' : '') + indices.length + ' / ' + rows.length + ' 条'
+        : '暂无匹配数据';
+      for (const node of nodes) {
+        const initial = configs.get(node);
+        charts.get(node).setOption({
+          xAxis: {data:indices.map(i => initial.xAxis.data[i])},
+          series:initial.series.map(s => ({data:indices.map(i => s.data[i])}))
+        }, {silent:true});
+      }
+    }
+    if (nodes.length > 1) echarts.connect(nodes.map(node => charts.get(node)));
+    for (const node of nodes) {
+      charts.get(node).on('click', event => {
+        if (event.componentType !== 'series' || !Number.isInteger(indices[event.dataIndex])) return;
+        focused = focused < 0 ? indices[event.dataIndex] : -1;
+        refresh();
+      });
+    }
+    board.onchange = e => {
+      if (+start.value > +end.value) {
+        if (e.target === start) end.value = start.value;
+        else start.value = end.value;
+      }
+      focused = -1;
+      refresh();
+    };
+    const reset = () => {
+      start.selectedIndex = 0;
+      end.selectedIndex = rows.length - 1;
+      filters.forEach(f => f.selectedIndex = 0);
+      focused = -1;
+      refresh();
+    };
+    board.querySelector('[data-reset]').onclick = reset;
+    reset();
   });
 })();

@@ -51,6 +51,7 @@ class Report:
         self.title, self.theme, self.subtitle = title, theme, subtitle
         self._blocks = []
         self._options = []
+        self._tabs = 0
 
     def _append(self, block):
         self._blocks.append(block)
@@ -88,12 +89,16 @@ class Report:
         return self._append('<div class="metrics">' + "".join(cards) + "</div>")
 
     def table(self, df, title=""):
+        return self._append(self._table(df, title))
+
+    @staticmethod
+    def _table(df, title=""):
         head = "".join(f"<th>{_text(c)}</th>" for c in df.columns)
         rows = []
         for row in df.itertuples(index=False, name=None):
             rows.append("<tr>" + "".join(f"<td>{_text(v)}</td>" for v in row) + "</tr>")
-        return self._append(f'<article><table><caption>{_text(title)}</caption><thead><tr>{head}</tr>'
-                            f'</thead><tbody>{"".join(rows)}</tbody></table></article>')
+        return (f'<article><table><caption>{_text(title)}</caption><thead><tr>{head}</tr>'
+                f'</thead><tbody>{"".join(rows)}</tbody></table></article>')
 
     def _chart(self, chart):
         if not isinstance(chart, Chart):
@@ -109,6 +114,81 @@ class Report:
     def columns(self, *charts):
         return self._append('<div class="columns">' + "".join(map(self._chart, charts)) + '</div>')
 
+    def _panels(self, items):
+        self._tabs += 1
+        buttons, panels = [], []
+        for i, (label, content) in enumerate(items):
+            key = f"tabs-{self._tabs}-{i}"
+            buttons.append(f'<button type="button" role="tab" id="{key}" aria-controls="{key}-panel" '
+                           f'aria-selected="{str(i == 0).lower()}" tabindex="{0 if i == 0 else -1}">'
+                           f'{_text(label)}</button>')
+            panels.append(f'<div role="tabpanel" id="{key}-panel" aria-labelledby="{key}" '
+                          f'tabindex="0"{" hidden" if i else ""}>{content}</div>')
+        return ('<div class="tabs"><div role="tablist" aria-label="视图">' + "".join(buttons)
+                + '</div>' + "".join(panels) + '</div>')
+
+    def tabs(self, views):
+        """Named tabs of independent charts or DataFrames."""
+        if not views:
+            raise ValueError("At least one view is required")
+        return self._append(self._panels(
+            (label, self._chart(value) if isinstance(value, Chart) else self._table(value))
+            for label, value in views.items()))
+
+    @staticmethod
+    def _aligned(chart, labels):
+        axis = chart.option.get("xAxis")
+        series = chart.option.get("series")
+        keys = _clean(axis.get("data")) if isinstance(axis, dict) else None
+        if (not isinstance(keys, list) or axis.get("type") != "category"
+                or not isinstance(series, list) or not series
+                or any(s.get("type") not in ("bar", "line") or len(s.get("data", [])) != len(keys)
+                       or s.get("stack") == "change" for s in series)):
+            raise ValueError("Dashboard needs category line, area, bar, stacked_bar or combo charts")
+        if keys == labels:
+            return chart
+        # Sparse charts can omit observations. Never guess among duplicate labels
+        # or re-order a series. Null points preserve the original scale and gaps.
+        if not keys or any(type(k) not in (str, int, float) for k in labels + keys):
+            raise ValueError("Expected nonempty scalar category keys")
+        positions = {key: i for i, key in enumerate(labels)}
+        indices = [positions.get(k, -1) for k in keys]
+        if (len(positions) != len(labels) or -1 in indices
+                or any(a >= b for a, b in zip(indices, indices[1:]))):
+            raise ValueError("Categories must be an unambiguous ordered subset of the dashboard axis")
+        aligned = []
+        for item in series:
+            values = [None] * len(labels)
+            for i, value in zip(indices, item["data"], strict=True):
+                values[i] = value
+            aligned.append(dict(item, data=values))
+        return Chart(dict(chart.option, xAxis=dict(axis, data=labels), series=aligned), chart.title)
+
+    def dashboard(self, df, x, charts, filters=(), columns=2, tabs=True):
+        """Link ordered category charts to a detail table. All df columns are included."""
+        charts = list(charts)
+        filters = [filters] if isinstance(filters, str) else list(filters)
+        if not charts or df.empty or not df.columns.is_unique or x not in df:
+            raise ValueError("Expected charts and a nonempty table with unique columns and x")
+        if type(columns) is not int or not 1 <= columns <= 4:
+            raise ValueError("Dashboard columns must be 1 to 4")
+        labels = _clean(list(df[x]))
+        charts = [self._aligned(chart, labels) for chart in charts]
+        controls = []
+        for key in filters:
+            index = list(df.columns).index(key)
+            controls.append(f'<label>{_text(key)}<select data-column="{index}"></select></label>')
+        controls.extend(['<label>从<select data-start></select></label>',
+                         '<label>至<select data-end></select></label>',
+                         '<button type="button" data-reset>重置</button>',
+                         '<output aria-live="polite"></output>'])
+        grid = (f'<div class="board-grid" style="--cols:{columns}">'
+                + "".join(map(self._chart, charts)) + '</div>')
+        table = self._table(df)
+        content = self._panels([("图表", grid), ("明细", table)]) if tabs else grid + table
+        return self._append(f'<section class="board" data-axis="{list(df.columns).index(x)}">'
+                            '<div class="controls">' + "".join(controls) + '</div>' + content + '</section>')
+
     def render(self):
         scripts = ""
         if self._options:
@@ -117,6 +197,8 @@ class Report:
             scripts = (f'<script type="application/json" id="options">{data}</script>'
                        f'<script>{echarts_js()}</script><script>{_asset("render.js")}</script>'
                        f'<template id="echarts-license">{_text(_asset("LICENSE.echarts"))}</template>')
+        elif self._tabs:
+            scripts = f'<script type="application/json" id="options">[]</script><script>{_asset("render.js")}</script>'
         title = _text(self.title)
         return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
                 '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -146,14 +228,19 @@ class Report:
 def help_text():
     from inspect import signature
     from . import charts
-    methods = ("section", "summary", "metrics", "add", "columns", "table", "notice", "markdown", "save")
+    methods = ("section", "summary", "metrics", "add", "columns", "table", "notice", "markdown", "tabs", "dashboard", "save")
     return "\n".join([
         "Offline HTML_JS, single file <= 2 MiB. No network. DataFrame column names, original order.",
         "from analysis_sdk import Report, charts",
-        'r = Report(title, theme="professional", subtitle="")',
-        'r.metrics([{"label":"Total","value":total}]).summary(findings)',
-        'r.add(charts.line(df, x, y, title)).table(df).save("output/report.html")',
-        "charts.echarts_js() returns the bundled JS string for custom inline scripts.",
+        'r = Report(title, theme="dashboard")',
+        'r.metrics([{"label":"Total","value":total}])',
+        'r.dashboard(df, x, [charts.line(df,x,y), charts.bar(df,x,z)], filters=[category])',
+        'r.save("output/report.html")',
+        "Complete standalone HTML including ECharts, CSS, JS and all df columns.",
+        "dashboard includes linked hover, click focus, x range selectors, category dropdowns, reset and chart/detail tabs.",
+        "Same df/order for line, bar, area, stacked_bar or combo. tabs=False shows table below.",
+        'Other layouts before save: r.add(charts.line(df,x,y)).table(df) or r.tabs({"Trend": chart, "Details": df})',
+        "Custom HTML only: charts.echarts_script() includes script tags. echarts_js() is raw JS without tags.",
         "Themes: " + ", ".join(THEMES),
         "Components: " + ", ".join(name + str(signature(getattr(Report, name))).replace("self, ", "")
                                    for name in methods),

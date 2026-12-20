@@ -13,6 +13,8 @@ page.save("output/report.html")
 
 Supply your own authorized DataFrame and column names. No network, external JS or companion files are required. Markdown inside this component is text and tables, without external links, images or raw HTML. Keep the rendered file within 2 MiB. Use the advertised offline browser check. Standalone PNG, spreadsheet and Markdown deliverables remain separate. Use custom code for other layouts. Run `python -m analysis_sdk --report-help` for chart types and themes.
 
+Use `page.dashboard(df, x, [charts.line(df,x,y), charts.bar(df,x,z)], filters=[category], columns=2)` for linked charts with matching rows, range and category filters, reset and detail tabs. The full DataFrame ships in the HTML, including initially hidden rows. Select only authorized display columns first. Independent views: `page.tabs({"A": chart, "B": df})`.
+
 ## Snapshot access
 
 Use the exact dataset references shown in the task inventory. The SDK verifies the transport-bound manifest and checks the size, SHA-256 and row count of each selected snapshot. For a missing source, inspect the supply facts and continue with other authorized sources where possible. Handle incomplete input explicitly. Use `allow_partial=True` only when the requested calculation can use partial data and the report explains its coverage. Preserve IDs as strings and specify Decimal scale for money.

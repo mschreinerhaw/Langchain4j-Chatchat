@@ -12,6 +12,11 @@ def echarts_js():
     return lib.decode("utf-8")
 
 
+def echarts_script():
+    """An inline HTML script element containing the offline library."""
+    return "<script>" + echarts_js() + "</script>"
+
+
 @dataclass(frozen=True)
 class Chart:
     option: dict

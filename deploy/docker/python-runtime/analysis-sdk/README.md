@@ -53,3 +53,32 @@ page.save("output/report.html")
 - `charts.custom(option)` 接收可信的 JSON 配置，不执行字符串回调。代码可以通过 `charts.echarts_js()` 取得同版本离线脚本自行布局。静态模式继续使用 `analysis_sdk.reporting`。组件不会替代单独要求的 Markdown、Excel 和 PNG 文件。
 - 普通文本、表格和标题进行 HTML 转义。内置 Markdown 不加载外部图片、不启用链接或原始 HTML。非有限浮点图表数据转为 null。报告超过离线预览的 2 MiB 限制时保存失败，原文件保持不变。可按任务需求精简表格或图表点数。
 - 资源来自仓库的 `docs/professional-reports-20261114/native-operations/assets/`，与 221 Frontend Resource Hub 版本核对。升级资源时同步更新许可证、脚本摘要和浏览器测试。使用 `python tests/test_visual_report.py` 验证，传入空目录可生成六套主题的浏览器测试样例。
+
+## 离线交互看板
+
+```python
+from analysis_sdk import Report, charts
+
+page = Report(title, theme="dashboard")
+page.dashboard(
+    df, x,
+    [charts.line(df, x, y, trend_title), charts.bar(df, x, z, change_title)],
+    filters=[category], columns=2, tabs=True,
+)
+page.save("output/report.html")
+```
+
+- x、y、z 和 category 是列名。先选取允许交付的列和行，再按需要排序、计算指标。每个看板内的图表必须使用同一 DataFrame 的相同行序。横轴和行数会校验。支持 line、area、bar、stacked_bar 和 combo。看板之间保持独立。
+- 鼠标悬停可联动查看。点击数据点聚焦该行，再点或重置可恢复。分类筛选和起止位置取交集，表格跟随图表。范围按原始行序选择，重复的横轴值不会合并。筛选不重新计算环比或静态指标卡。
+- columns 为 1 至 4，窄屏自动减列。tabs=True 提供图表和明细两页，tabs=False 将明细置于图表下方。使用 `page.tabs({"趋势": chart, "明细": df})` 可创建独立视图。方向键、Home 和 End 可切换页签。
+- 数据全部嵌入 HTML。筛选和隐藏视图只影响呈现，不提供访问控制。仍由 Java 决定授权范围。不要传入无权交付的行和字段。
+- [可运行示例](examples/interactive_report.py) 使用模拟数据。安装 Python Playwright 和 Chromium 后，在 SDK 目录中执行以下命令，使用本机 Chrome 时可设置 BROWSER_CHANNEL=chrome。
+
+```sh
+python examples/interactive_report.py
+python tests/test_dashboard.py
+python tests/verify_dashboard_browser.py output
+python tests/verify_offline_browser.py output/dashboard.html output/multiple.html
+```
+- 若某个序列省略缺失观测，允许其横轴为看板标签的唯一、有序子集。缺失点按 null 留空，不补零、不擅自重排。无法确定映射的重复键、乱序键或额外标签会报错。
+- 自行编写 HTML 时，`charts.echarts_script()` 返回包含 script 标签的完整元素，`charts.echarts_js()` 仅返回 JavaScript 源码。后者直接写到 HTML 正文会使浏览器将脚本当成文本。

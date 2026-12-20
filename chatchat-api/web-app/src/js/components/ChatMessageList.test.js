@@ -649,10 +649,12 @@ it('streams OpenCode analysis receipts and replaces draft text when the final pa
     await append(finalizedPart);
     const preview = host.querySelector('.analysis-live-preview');
     expect(preview.textContent).not.toContain('正在核对三条记录');
+    expect(preview.getAttribute('aria-label')).toBe('Agent 过程输出');
     expect(preview.textContent).toContain('已核对三条记录 <script>');
     expect(preview.querySelector('script')).toBeNull();
     await append({eventId:'analysis-preview',sequence:7,attemptId,type:'STAGE_OUTPUT',
       payload:{stage:'ANALYZE',section:'answer-preview',index:0,text:'复核完成：三条记录。'}});
+    expect(preview.getAttribute('aria-label')).toBe('分析成果预览');
     expect(preview.textContent).toContain('复核完成：三条记录。');
     expect(host.querySelector('.chat-stage-markdown')?.textContent || '').not.toContain('复核完成');
     await append(...Array.from({length:12}, (_, index) => receipt(8+index,'TOOL_STARTED',{tool:`tool_${index}`})));

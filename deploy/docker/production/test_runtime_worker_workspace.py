@@ -3,9 +3,11 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 
-native_config = runpy.run_path(str(Path(__file__).with_name("runtime-docker-run.py")))["native_config"]
+runtime = runpy.run_path(str(Path(__file__).with_name("runtime-docker-run.py")))
+native_config = runtime["native_config"]
 
 
 class WorkerWorkspaceTest(unittest.TestCase):
@@ -24,3 +26,21 @@ class WorkerWorkspaceTest(unittest.TestCase):
                 config.write_text(json.dumps(dict(policy, **invalid)))
                 with self.assertRaises(ValueError):
                     native_config(native)
+
+
+    def test_cached_shell_must_support_the_worker_report_library(self):
+        seed = runtime["seed_native"]
+        def response(digest="", code=0):
+            return Mock(returncode=code, stdout=digest)
+        for shell, error in [(response("a"*64), None), (response(code=1), "OCI Shell"),
+                             (response("b"*64), "different offline")]:
+            command = Mock(side_effect=[response() for _ in range(6)] + [response("a"*64), shell])
+            with patch.dict(seed.__globals__, docker=command):
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        seed({"socket": "/test"}, ["legacy", "worker", "shell"])
+                else:
+                    seed({"socket": "/test"}, ["legacy", "worker", "shell"])
+            for call, image in zip(command.call_args_list[-2:], ["worker", "shell"]):
+                self.assertIn(image, call.args)
+                self.assertEqual(call.kwargs["host"], "unix:///test")

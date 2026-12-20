@@ -91,6 +91,14 @@ ensure_service() {
         docker image save "$image" | command docker --host "$worker_host" image load >/dev/null
       fi
     done
+    if (( ${#worker_images[@]} == 3 )); then
+      local digest expected=""
+      for image in "${worker_images[@]:1}"; do
+        digest=$(command docker --host "$worker_host" run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint python "$image" -IB -c "$report_probe") || die "Offline SDK probe failed for $image"
+        [[ "$digest" =~ ^[a-f0-9]{64}$ && "${expected:-$digest}" == "$digest" ]] || die "Incompatible Worker and Shell ECharts builds"
+        expected=$digest
+      done
+    fi
   fi
 }
 """
@@ -136,6 +144,8 @@ def export(manifest, destination, env_dir, standby=None):
         blocks.append(f"worker_host={quote('unix://' + native['socket'])}")
         blocks.append(f"executor_socket={quote(config['socketPath'])}")
         blocks.append("worker_images=(" + " ".join(map(quote, images)) + ")")
+        if len(images) == 3:
+            blocks.append("report_probe=" + quote(launcher["REPORT_PROBE"]))
         checks.extend(f"test -d {quote(path)} || die {quote('Missing Worker directory: ' + path)}" for path in mounts)
     for name, network in manifest["networks"].items():
         signature = quote(network_signature(network))

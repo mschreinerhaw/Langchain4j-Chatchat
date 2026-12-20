@@ -342,6 +342,7 @@
         <div v-else-if="archivedResultMarkdown(message)" class="message-markdown archived-result-markdown"
           v-html="renderLiveReport(archivedResultMarkdown(message))"></div>
         <LiveAnalysisPreview v-else-if="analysisPreview(message)" :content="analysisPreview(message)"
+          :label="stageReplayTargets.get(message.id)?.cards.some(stage => stage.answerPreview) ? '分析成果预览' : 'Agent 过程输出'"
           :render-markdown="content => renderMarkdown(content, message, true)"
           @click="handleMarkdownClick($event, message)" />
         <figure v-for="image in standaloneReportImages(message)" :key="image.path" class="message-report-chart">

@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 from matplotlib import pyplot as plt
 
+from analysis_sdk import Report, charts
 from analysis_sdk.reporting import Chart, Section, render_report, save_png
 
 
@@ -17,6 +18,12 @@ frame = pd.DataFrame({"标题": ["一月", "<二月>|001"], "金额": [7, 16]})
 assert [cell.strip() for cell in frame.to_markdown(index=False).splitlines()[0].strip("|").split("|")] == list(frame.columns)
 with TemporaryDirectory() as temp:
     root = Path(temp)
+    # Run in both the standalone OCI Shell and Native Worker images.
+    interactive = Report("Offline SDK check")
+    interactive.columns(charts.bar(frame, "标题", "金额"))
+    html = interactive.render()
+    assert charts.echarts_script() in html and 'id="options"' in html
+    assert "<script src=" not in html
     chart = Chart("charts/monthly.png", "月度金额")
     figure, axis = plt.subplots(layout="constrained")
     axis.bar(frame["标题"], frame["金额"])

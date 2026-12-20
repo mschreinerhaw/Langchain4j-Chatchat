@@ -292,6 +292,29 @@ def native_config(native):
     return images
 
 
+REPORT_PROBE = (
+    "import hashlib; from analysis_sdk import Report, charts; "
+    "r = Report('offline'); r.columns(charts.bar({'x':[1],'y':[2]}, 'x', 'y')); "
+    "assert charts.echarts_script() in r.render(); "
+    "print(hashlib.sha256(charts.echarts_js().encode()).hexdigest())"
+)
+
+
+def verify_report_images(host, worker, shell):
+    """Probe the actual pinned images, including previously cached Shell images."""
+    hashes = []
+    for role, image in (("OpenCode Worker", worker), ("OCI Shell", shell)):
+        result = docker("run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+                        "--security-opt", "no-new-privileges", "--entrypoint", "python",
+                        image, "-IB", "-c", REPORT_PROBE, host=host, check=False)
+        digest = result.stdout.strip()
+        if result.returncode or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError(f"{role} failed the offline analysis_sdk.Report/charts probe")
+        hashes.append(digest)
+    if hashes[0] != hashes[1]:
+        raise ValueError("OpenCode Worker and OCI Shell contain different offline ECharts builds")
+
+
 def seed_native(native, images):
     host = "unix://" + native["socket"]
     for digest in images:
@@ -303,6 +326,8 @@ def seed_native(native, images):
             if save.wait() or load.returncode:
                 raise ValueError("Could not seed the dedicated Worker daemon")
         docker("image", "inspect", digest, host=host)
+    if len(images) == 3:
+        verify_report_images(host, images[1], images[2])
 
 
 def executor_ready(native):

@@ -1,6 +1,6 @@
 <template>
-  <section class="analysis-live-preview" aria-label="分析成果预览">
-    <p>分析成果预览</p>
+  <section class="analysis-live-preview" :aria-label="label">
+    <p>{{ label }}</p>
     <div class="message-markdown" v-html="renderMarkdown(content)"></div>
   </section>
 </template>

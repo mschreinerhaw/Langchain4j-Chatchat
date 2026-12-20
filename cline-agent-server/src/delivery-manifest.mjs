@@ -90,6 +90,33 @@ export async function selectContractPaths(workspace,rules,paths){
  return [...selected.values()];
 }
 
+// Auto-discovered SDK snapshots may have a user-named copy. Keep all explicitly
+// named files and leave the workspace and signed selection manifests untouched.
+async function withoutDashboardAliases(root, files) {
+ const generated = /^output\/dashboard-([a-f0-9]{16})\.html$/;
+ if (!files.some(f => generated.test(f.path))) return files;
+ const html = files.filter(f => f.type==='REPORT' && /\.html$/i.test(f.path));
+ if (html.length < 2) return files;
+ const sizes = new Map();
+ for (const file of html) {
+  const {size} = await lstat(join(root,file.path));
+  if (size>2097152) continue;
+  if (!sizes.has(size)) sizes.set(size,[]);
+  sizes.get(size).push(file);
+ }
+ const aliases=new Set();
+ for (const group of sizes.values()) {
+  if (!group.some(f=>generated.test(f.path)) || group.every(f=>generated.test(f.path))) continue;
+  const entries=await hashDeliveryArtifacts(root,group);
+  const named=new Set(entries.filter(f=>!generated.test(f.path)).map(f=>f.sha256));
+  for (const {path,sha256} of entries) {
+   const match=generated.exec(path);
+   if(match && sha256.startsWith(match[1]) && named.has(sha256)) aliases.add(path);
+  }
+ }
+ return files.filter(f=>!aliases.has(f.path));
+}
+
 export async function discoverContractDelivery(workspace,rules,selectionOverride,selectReport=false){
  if(!validDeliveryRules(rules))throw Error('Invalid host delivery rules');
  const root=await realpath(workspace),files=[];
@@ -156,7 +183,8 @@ export async function discoverContractDelivery(workspace,rules,selectionOverride
    const discovered=[...inventory.primary,...inventory.companions];
    if(discovered.length<rule.minCount||discovered.length>rule.maxCount)
     throw Object.assign(Error('Write at least one supported delivery file under output/.'),{code:'ARTIFACT_REQUIRED',artifactPath:'output'});
-   files.push(...discovered);
+   const unique = rule.minCount===1 ? await withoutDashboardAliases(root,discovered) : discovered;
+   files.push(...unique);
    continue;
   }
   if(inventory.primary.length===0)throw missingDeliverable(rule);

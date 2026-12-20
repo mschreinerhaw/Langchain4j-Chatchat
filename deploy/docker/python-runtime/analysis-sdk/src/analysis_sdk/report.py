@@ -178,13 +178,17 @@ class Report:
                 raise ValueError("Expected a known metric field and aggregation")
             if type(digits) is not int or not 0 <= digits <= 6:
                 raise ValueError("Expected 0 to 6 decimal places")
+            scope = item.get("scope", "visible")
+            if scope not in ("all", "visible"):
+                raise ValueError("Expected all or visible aggregation scope")
             values = _clean(df[key].tolist())
             if any(v is not None and (type(v) not in (float, int) or
                    (type(v) is int and abs(v) > 9007199254740991)) for v in values):
                 raise ValueError("Live metrics require numeric values or null within JS precision")
             cards.append(f'<div class="card"><span>{_text(item["label"])}</span>'
                          f'<strong data-aggregate="{_text(op)}" data-field="{list(df.columns).index(key)}" '
-                         f'data-digits="{digits}">—</strong><small>{_text(item.get("unit", ""))}</small></div>')
+                         f'data-scope="{scope}" data-digits="{digits}">—</strong>'
+                         f'<small>{_text(item.get("unit", ""))}</small></div>')
         return '<div class="metrics" aria-live="polite">' + "".join(cards) + '</div>'
 
     def dashboard(self, df, x, charts, filters=(), columns=2, tabs=True, live_metrics=()):

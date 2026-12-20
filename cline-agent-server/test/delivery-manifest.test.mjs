@@ -1,9 +1,28 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,symlink,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {buildDeliveryManifest,discoverContractDelivery,selectContractPaths} from '../src/delivery-manifest.mjs';
+test('auto discovery folds only digest-matched dashboard aliases and retains named files',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'dashboard-alias-'));
+ const rules=[{directory:'output',type:'REPORT',formats:['html'],minCount:1,maxCount:10,htmlCompanions:{}}];
+ try{
+  await mkdir(join(root,'output'));
+  const data='offline',sha=createHash('sha256').update(data).digest('hex');
+  const generated='output/dashboard-'+sha.slice(0,16)+'.html';
+  await writeFile(join(root,generated),data);
+  assert.equal((await discoverContractDelivery(root,rules))[0].path,generated);
+  for(const name of ['one','two','dashboard-0000000000000000'])
+   await writeFile(join(root,'output',name+'.html'),data);
+  const files=await discoverContractDelivery(root,rules);
+  assert.equal(files.length,3);
+  assert.ok(!files.some(f=>f.path===generated));
+  await writeFile(join(root,generated),'edited!');
+  assert.equal((await discoverContractDelivery(root,rules)).length,4);
+ }finally{await rm(root,{force:true,recursive:true});}
+});
 const binding={taskId:'task-1',runId:'run-2',tenantId:'tenant-3',inputSnapshotVersion:'snapshot-4',deliveryVersion:'delivery-5'};
 const session={id:'session',epoch:'epoch',status:'turn_completed',journal:{events:[{eventId:'1',epoch:'epoch',eventType:'tool.completed'},{eventId:'2',epoch:'epoch',eventType:'turn.completed'}]}};
 test('file delivery discovers supported outputs by suffix without a report or a selection manifest',async()=>{

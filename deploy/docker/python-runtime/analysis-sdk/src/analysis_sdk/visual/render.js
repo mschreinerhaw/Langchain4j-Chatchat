@@ -80,15 +80,22 @@
     for (const f of filters) {
       f.add(new Option('全部', ''));
       const values = new Set(rows.map(row => cell(row, f.dataset.column)));
-      for (const value of values) f.add(new Option(value || '（空）', 'v' + value));
+      let empty = '__empty__';
+      while (values.has(empty)) empty += '_';
+      for (const value of values) {
+        const option = new Option(value || '（空）', value || empty);
+        option.dataset.match = value;
+        f.add(option);
+      }
     }
     const metrics = [...board.querySelectorAll('[data-aggregate]')].map(node => {
       const {aggregate, field, digits} = node.dataset;
       const values = rows.map(row => Number(cell(row, field)));
       const format = new Intl.NumberFormat('zh-CN', {maximumFractionDigits:Number(digits)});
+      const all = node.dataset.scope === 'all' ? rows.map((_, i) => i) : null;
       return indices => {
         let total = 0, count = 0, min = Infinity, max = -Infinity;
-        for (const i of indices) {
+        for (const i of all || indices) {
           const value = values[i];
           if (!Number.isFinite(value)) continue;
           total += value;
@@ -107,7 +114,7 @@
       indices = [];
       rows.forEach((row, i) => {
         row.hidden = i < +start.value || i > +end.value || (focused >= 0 && focused !== i)
-          || filters.some(f => f.value && f.value !== 'v' + cell(row, f.dataset.column));
+          || filters.some(f => f.selectedIndex > 0 && f.selectedOptions[0].dataset.match !== cell(row, f.dataset.column));
         if (!row.hidden) indices.push(i);
       });
       board.querySelector('output').textContent = indices.length

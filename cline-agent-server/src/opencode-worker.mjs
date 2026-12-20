@@ -364,6 +364,7 @@ export async function openCodeWorker(config, session) {
             ...(config.toolPermissions.includes('python_execute') ? ['--work-scripts'] : []),
             ...(browser ? [] : ['--sections-only']),
             ...(sections ? [] : ['--browser-only']),
+            ...(dashboard && browser ? ['--progress-dir',progressDir] : []),
             ...(draftDir ? ['--draft-dir',draftDir] : []),
             ...(policy ? ['--chunk-target',String(policy.recommendedChunkTokens)] : [])] : [])],
         cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},

@@ -7,20 +7,22 @@ const text = {type:'string'};
 const names = {type:'array',items:text};
 export const dashboardTool = {
   name:'dashboard',
-  description:'Render one offline interactive HTML with ECharts, linked hover, category dropdowns, range, reset, chart/detail tabs and metrics. One call embeds JS and CSS. All row fields are delivered. Pass rows or rowsFile (work/name.json array). Returns output path and SHA-256.',
+  description:'Build a deliverable offline HTML in output/ with bundled ECharts, CSS, linked hover, dropdowns, range, reset and tabs. No installation or copy needed. All row fields displayed. Pass rows or rowsFile (work/name.json array). Returns path, bindings and optional browserSteps for one browser test.',
   inputSchema:{type:'object',additionalProperties:false,required:['title','x','charts'],properties:{
     title:text,subtitle:text,summary:text,theme:{type:'string',enum:['professional','financial','dashboard','minimal','presentation','print']},
+    fileName:{type:'string',maxLength:96,description:'Final .html filename without directories. Existing files never overwritten.'},
     rows:{type:'array',items:{type:'object',additionalProperties:true},maxItems:5000},
     rowsFile:text,x:{type:'string',description:'Ordered axis field. Its range controls are automatic.'},
     filters:{...names,maxItems:8,description:'Dropdown grouping columns, independent of the x range. Include each grouping field in every row.'},
     charts:{type:'array',minItems:1,maxItems:12,items:{type:'object',additionalProperties:false,required:['type','y'],properties:{
       type:{type:'string',enum:['line','bar','area','stacked_bar','combo']},
       y:{oneOf:[text,names],description:'For dual axis combo use [bar field, line field]'},title:text}}},
-    liveMetrics:{type:'array',maxItems:24,description:'Cards over filtered numeric values. Ignore nulls. metrics stays fixed.',
-      items:{type:'object',additionalProperties:false,required:['label','field','op'],properties:{
+    aggregates:{type:'array',maxItems:24,description:'Numeric cards ignoring nulls. Same field/op can appear in both scopes.',
+      items:{type:'object',additionalProperties:false,required:['label','field','op','scope'],properties:{
+        scope:{type:'string',enum:['all','visible'],description:'all = entire dataset unchanged. visible = responds to selection.'},
         label:text,field:text,op:{type:'string',enum:['sum','mean','min','max','count']},
         digits:{type:'integer',minimum:0,maximum:6},unit:text}}},
-    metrics:{type:'array',maxItems:24,description:'Fixed overall values, displayed alongside liveMetrics when both are supplied.',
+    metrics:{type:'array',maxItems:24,description:'Fixed literals supplied by caller. For calculated cards use aggregates.',
       items:{type:'object',additionalProperties:false,required:['label','value'],properties:{
       label:text,value:{oneOf:[text,{type:'number'}]},unit:text,format:{type:'string',enum:['percent'],description:'Numeric ratio'}}}},
     tabs:{type:'boolean'},columns:{type:'integer',minimum:1,maximum:4}
@@ -70,6 +72,18 @@ export async function progressStore(directory) {
       insert.run(JSON.stringify(receipt));
       db.exec('DELETE FROM receipts WHERE seq <= (SELECT MAX(seq) FROM receipts)-32');
     },
+    browser(entrySha256, receipt) {
+      if (!/^[a-f0-9]{64}$/.test(entrySha256)) return;
+      const history = last.all().map(row=>JSON.parse(row.value));
+      const report = history.find(r=>r.report?.sha256===entrySha256)?.report;
+      if (!report) return;
+      const passed = receipt.status==='PASSED';
+      const previousPass = history.find(r=>r.browserSha256===entrySha256 && r.status==='succeeded');
+      this.save({component:'browser',browserSha256:entrySha256,at:new Date().toISOString(),
+        viewport:receipt.viewport,status:passed?'succeeded':'failed',steps:receipt.results?.length});
+      if (!passed) return {selectors:report.selectors,options:report.optionExamples,
+        rangeValues:report.rangeValues,steps:report.browserSteps,previousPass};
+    },
     async status() {
       const receipts = last.all().map(row=>JSON.parse(row.value));
       const files = [];
@@ -104,10 +118,13 @@ export async function progressStore(directory) {
         if (!paths.length) continue;
         seen.add(report.sha256);
         dashboards.push({paths,sha256:report.sha256,chartTypes:report.chartTypes,
-          liveMetrics:report.liveMetrics,bindings:report.bindings,selectors:report.selectors});
+          liveMetrics:report.liveMetrics,bindings:report.bindings,selectors:report.selectors,browserSteps:report.browserSteps,
+          optionExamples:report.optionExamples,rangeValues:report.rangeValues});
         if (dashboards.length===3) break;
       }
-      return {files,receipts:receipts.slice(0,8),dashboards,partial};
+      const recent = receipts.slice(0,8).map(r=>r.report
+        ? {...r,report:{path:r.report.path,sha256:r.report.sha256}} : r);
+      return {files,receipts:recent,dashboards,partial};
     }
   };
 }

@@ -2,12 +2,12 @@
 name: report-generation
 description: "Compose Markdown and PNG deliverables or standalone offline HTML with Python analysis_sdk.Report, linked ECharts dashboards, filters, tabs, themes, metric cards and tables."
 metadata:
-  version: 1.9.0
+  version: 1.9.1
 ---
 
 # Report generation
 
-- In runtime_python_dashboard, optional liveMetrics=[{"label":"Average","field":"value","op":"mean"}] follows filters, range and click selection (sum, mean, min, max, count of numeric values, nulls skipped). Fixed metrics stay global. A dual-axis chart uses {"type":"combo","y":["amount","change"]} for bars and line. The Python dashboard equivalent takes live_metrics. runtime_python_status.dashboards lists matching files and selectors for reuse when available.
+- runtime_python_dashboard includes ECharts offline. Optional fileName names the final deliverable. Each aggregates card uses { "label":"Average","field":"value","op":"mean","scope":"all" } for the whole dataset or scope "visible" for interactive selections (sum, mean, min, max, count). filters names grouping columns independent of x. Dual axes use {"type":"combo","y":["amount","change"]}. The receipt and runtime_python_status.dashboards include bindings and browserSteps when available.
 
 Only use results, citations and PNGs verified for the requested targets and period. Report gaps separately for each target. Support qualitative judgments with explicit criteria and evidence. Organize findings, figures, comparisons and limitations in the order that best answers the task. Explain relationships in the narrative using verified results, including when the available evidence cannot establish a relationship. Write Markdown directly or pass findings, summary DataFrames and chart references to the preinstalled `analysis_sdk.reporting` library. Deliver once the report and required results are ready. Extra figures and layout iterations are optional.
 

@@ -33,6 +33,10 @@ class LiveMetric(Fields):
     unit: str = ""
 
 
+class Aggregate(LiveMetric):
+    scope: Literal["all", "visible"]
+
+
 class Metric(Fields):
     label: str
     value: float | int | str
@@ -53,6 +57,8 @@ class Dashboard(Fields):
     summary: str = ""
     metrics: list[Metric] = Field(default_factory=list, max_length=24)
     liveMetrics: list[LiveMetric] = Field(default_factory=list, max_length=24)
+    aggregates: list[Aggregate] = Field(default_factory=list, max_length=24)
+    fileName: str | None = Field(default=None, max_length=96)
     x: str
     filters: list[str] = Field(default_factory=list, max_length=8)
     charts: list[Series] = Field(min_length=1, max_length=12)
@@ -63,6 +69,8 @@ class Dashboard(Fields):
     def report(self):
         import pandas as pd
 
+        if self.fileName is not None and not re.fullmatch(r"[\w-][\w. -]*\.html", self.fileName):
+            raise ValueError("fileName must be a plain HTML filename")
         if self.theme not in THEMES:
             raise ValueError("Unsupported theme")
         fields = self.rows[0].keys()
@@ -91,7 +99,7 @@ class Dashboard(Fields):
         if self.summary:
             page.summary(self.summary)
         return page.dashboard(frame, self.x, parts, self.filters, self.columns, self.tabs,
-                              live_metrics=[m.model_dump() for m in self.liveMetrics])
+                              live_metrics=[m.model_dump() for m in self.aggregates + self.liveMetrics])
 
 
 def read_regular(directory, name, limit):
@@ -129,7 +137,7 @@ def render(spec):
             file = page.save(Path(directory) / "report.html")
             data = file.read_bytes()
             sha = hashlib.sha256(data).hexdigest()
-            name = f"dashboard-{sha[:16]}.html"
+            name = config.fileName or f"dashboard-{sha[:16]}.html"
             try:
                 os.link(file, name, dst_dir_fd=root)
             except FileExistsError:
@@ -137,20 +145,44 @@ def render(spec):
                     raise ValueError("Output conflict; existing file unchanged") from None
         selectors = dict(chart=".board .chart", start="[data-start]", end="[data-end]",
                          reset="[data-reset]", visibleRows=".board tbody tr:not([hidden])")
-        if config.liveMetrics:
-            selectors["liveMetrics"] = "[data-aggregate]"
+        cards = config.aggregates + config.liveMetrics
+        if any(getattr(m, "scope", "visible") == "visible" for m in cards):
+            selectors["liveMetrics"] = "[data-scope=visible]"
+        if any(getattr(m, "scope", "visible") == "all" for m in cards):
+            selectors["overall"] = "[data-scope=all]"
+        if config.metrics:
+            selectors["fixed"] = "main > .metrics strong"
         if config.filters:
             selectors["filters"] = ["[data-column='%d']" % list(config.rows[0]).index(key)
                                     for key in config.filters]
         if config.tabs:
             selectors.update(chartsTab="[role=tab]:first-child", detailsTab="[role=tab]:last-child")
+        # These values match the DOM, including the zero-based range controls.
+        options = [list(dict.fromkeys(str(row[key]) for row in config.rows
+                                     if str(row[key]) and len(str(row[key])) <= 48))[:6]
+                   for key in config.filters]
+        checks = []
+        if config.filters:
+            key = config.filters[0]
+            value = next((row[key] for row in config.rows if isinstance(row[key], str)
+                          and 0 < len(row[key]) <= 64), None)
+            if value is not None:
+                checks.append(dict(action="fill", selector=selectors["filters"][0], value=value))
+                if all(isinstance(row[key], str) for row in config.rows):
+                    count = sum(row[key] == value for row in config.rows)
+                    checks.append(dict(action="text", selector=".board output", value=f"{count} / {len(config.rows)}"))
+        if config.tabs:
+            checks.append(dict(action="click", selector=selectors["detailsTab"]))
+        checks.append(dict(action="click", selector=selectors["reset"]))
         return dict(path="output/" + name, sha256=sha, bytes=len(data), rows=len(config.rows),
                     charts=len(config.charts), filters=len(config.filters), tabs=config.tabs,
-                    chartTypes=[item.type for item in config.charts], liveMetrics=len(config.liveMetrics),
+                    chartTypes=[item.type for item in config.charts],
+                    liveMetrics=sum(getattr(m, "scope", "visible") == "visible" for m in cards),
+                    browserSteps=checks, optionExamples=options, rangeValues=[0, len(config.rows)-1],
                     bindings=dict(axis=config.x[:64], dropdowns=[key[:64] for key in config.filters],
                                   fixed=[m.label[:64] for m in config.metrics],
-                                  live=[dict(label=m.label[:64], field=m.field[:64], op=m.op)
-                                        for m in config.liveMetrics]),
+                                  aggregates=[dict(label=m.label[:64], field=m.field[:64], op=m.op,
+                                                   scope=getattr(m, "scope", "visible")) for m in cards]),
                     selectors=selectors)
     finally:
         os.close(root)

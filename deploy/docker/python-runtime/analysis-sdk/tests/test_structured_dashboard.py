@@ -16,6 +16,9 @@ def fixture():
 
 
 @pytest.mark.parametrize("patch", [
+    dict(fileName="../bad.html"), dict(fileName="path/file.html"),
+    dict(aggregates=[dict(label="x", field="count", op="sum")]),
+    dict(aggregates=[dict(label="x", field="count", op="sum", scope="auto")]),
     dict(x="other"), dict(filters=["other"]), dict(columns=True), dict(rows=[]),
     dict(charts=[dict(type="combo", y="count")]),
     dict(charts=[dict(type="combo", y=["count", "count"])]),
@@ -55,6 +58,24 @@ def test_linked():
     assert series[1]["data"][0] is None
 
 
+def scoped():
+    return dict(linked(), liveMetrics=[], fileName="scoped.html", aggregates=[
+        dict(label=scope, field="count", op="sum", scope=scope) for scope in ("all", "visible")
+    ])
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="worker uses Linux directory descriptors")
+def test_scopes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    receipt = render(scoped())
+    assert receipt["path"] == "output/scoped.html"
+    assert receipt["liveMetrics"] == 1
+    assert receipt["browserSteps"][0]["value"] == "A"
+    assert receipt["browserSteps"][1]["value"] == "3 / 6"
+    assert [m["scope"] for m in receipt["bindings"]["aggregates"]] == ["all", "visible"]
+
+
 if __name__ == "__main__":
+    render(scoped())
     shutil.copyfile(render(linked())["path"], "output/linked.html")
     shutil.copyfile(render(fixture())["path"], "output/dashboard.html")

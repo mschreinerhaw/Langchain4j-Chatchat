@@ -45,6 +45,19 @@ def verify(page, directory):
         page.click("[data-reset]")
         assert len(page.evaluate(data)[0]) == 6
         print(width, "linked selection, range, empty set, reset and tabs passed")
+    if (directory / "scoped.html").exists():
+        for width in (390, 1280):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.goto((directory / "scoped.html").as_uri())
+            page.wait_for_selector(".chart canvas")
+            page.select_option("[data-column]", value="A")
+            assert page.locator(".board output").inner_text().startswith("3 / 6")
+            assert page.locator("[data-scope=all]").inner_text() == "288"
+            assert page.locator("[data-scope=visible]").inner_text() == "111"
+            page.click("[role=tab]:last-child")
+            page.click("[data-reset]")
+            assert page.locator("[data-scope=visible]").inner_text() == "288"
+            print(width, "explicit scopes passed")
     if (directory / "linked.html").exists():
         for width in (390, 1280):
             page.set_viewport_size({"width": width, "height": 900})

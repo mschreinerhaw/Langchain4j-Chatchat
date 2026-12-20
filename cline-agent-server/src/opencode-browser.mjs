@@ -199,9 +199,18 @@ async function chunk({path,content,sha256,part,final}){
  }finally{await fd.close();}
 }
 
+const progressIndex = process.argv.indexOf('--progress-dir');
+let progress;
 async function run(args){
  const project=await bundle(args);
  const receipt=await execute(project);
+ if(progressIndex>0){
+  try{
+   progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
+   const controls=progress.browser(project.entrySha256,receipt);
+   if(controls)receipt.dashboardControls=controls;
+  }catch{receipt.progressSaved=false;}
+ }
  return {...receipt,entry:project.path,entrySha256:project.entrySha256};
 }
 

@@ -242,20 +242,25 @@ async function run(args){
 
 async function execute({input,projectSha256},capture=true){
  const socket=createConnection({path:'/run/runtime-os/oci-shell/execution.sock',allowHalfOpen:true});
- const timer=setTimeout(()=>socket.destroy(Error('Browser timeout')),42000);
+ let admitted=false;
+ const queueTimer=setTimeout(()=>socket.destroy(Error('Browser not started: task Shell queue busy (8s)')),8000);
+ const timer=setTimeout(()=>socket.destroy(Error('Browser execution deadline exceeded (42s including queue)')),42000);
  socket.on('error',()=>{});
  try{
   await once(socket,'connect');
-  socket.end(JSON.stringify({argv:['--runtime-browser-v1'],environment:{},cwd:'/workspace'})+'\n'+input);
+  socket.end(JSON.stringify({liveness:true,argv:['--runtime-browser-v1'],environment:{},cwd:'/workspace'})+'\n'+input);
   const chunks=[];
   let size=0,exit;
   for await(const {channel,bytes} of frames(socket)){
+   if(channel===4){admitted=true;clearTimeout(queueTimer);continue;}
    if(channel===3)exit=bytes[0];
    if(channel!==1)continue;
    size+=bytes.length;
    if(size>6*1024*1024)throw Error('Oversize preview');
    chunks.push(bytes);
   }
+  if(!admitted)throw Error('Browser executor unavailable before admission');
+  if(exit===124)throw Error('Browser rendering timed out');
   if(exit!==0)throw Error('Browser execution unavailable');
   const {data,...receipt}=JSON.parse(Buffer.concat(chunks).toString());
   if(data && capture){
@@ -269,7 +274,7 @@ async function execute({input,projectSha256},capture=true){
    receipt.sha256=createHash('sha256').update(png).digest('hex');
   }
   return {...receipt,projectSha256};
- }finally{clearTimeout(timer);socket.destroy();}
+ }finally{clearTimeout(queueTimer);clearTimeout(timer);socket.destroy();}
 }
 
 const availableTools=process.argv.includes('--sections-only')?[chunkTool]:process.argv.includes('--browser-only')?[tool]:[tool,chunkTool];

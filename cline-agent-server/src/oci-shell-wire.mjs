@@ -20,9 +20,9 @@ export async function* frames(stream,docker=false) {
     input.copy(header,used,offset,offset+count);used+=count;offset+=count;
     if(used!==headerSize)continue;
     channel=header[0];remaining=header.readUInt32BE(docker?4:1);used=0;
-    if(remaining>maxFrameBytes||![1,2,...(docker?[]:[3])].includes(channel)||!remaining)
+    if(remaining>maxFrameBytes||![1,2,...(docker?[]:[3,4])].includes(channel)||!remaining)
      throw Error('Invalid confined Shell stream frame');
-    if(channel===3&&remaining!==1)throw Error('Invalid Shell exit frame');
+    if(channel>=3&&remaining!==1)throw Error('Invalid Shell control frame');
    }
    const count=Math.min(remaining,input.length-offset);
    if(count){yield {channel,bytes:input.subarray(offset,offset+count)};offset+=count;remaining-=count;}
@@ -34,8 +34,8 @@ export async function* frames(stream,docker=false) {
 export async function writeFrame(stream,channel,bytes) {
  const header=Buffer.alloc(5);
  header[0]=channel;header.writeUInt32BE(bytes.length,1);
- await writeBytes(stream,header);
- await writeBytes(stream,bytes);
+ // Never interleave a heartbeat between a header and its payload.
+ await writeBytes(stream,Buffer.concat([header,bytes]));
 }
 
 export async function readShellRequest(iterator) {

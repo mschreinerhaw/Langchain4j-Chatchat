@@ -72,7 +72,7 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
   socket.on('error',()=>{});
   try{await once(socket,'connect');}
   finally{await directory.close();}
-  socket.write(JSON.stringify({argv:options.browser?['--runtime-browser-v1']:['-c',command],cwd:options.cwd??'/workspace/work',
+  socket.write(JSON.stringify({liveness:options.liveness,argv:options.browser?['--runtime-browser-v1']:['-c',command],cwd:options.cwd??'/workspace/work',
    environment:options.env??{TERM:'xterm-fixture'}})+'\n');
   if(options.stdin!==undefined)socket.end(options.stdin);
   return socket;
@@ -82,15 +82,33 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
    Cmd:['-e','setInterval(()=>{},1000)'],HostConfig:{NetworkMode:'none',ReadonlyRootfs:true,CapDrop:['ALL']}});
   await docker.call('POST','/containers/'+parent+'/start');
   await supervisor.activate({...browserGrant,taskId:'test-task',sessionId:'test-session',expiresAt:Date.now()+45000},workerId,owner,parent);
+  // EOF on stdin is ordinary. Only a lost caller should end a quiet shell.
+  const abandoned=await connect('echo started; sleep 60',{stdin:'',liveness:true});
+  const stream=frames(abandoned);
+  assert.equal((await stream.next()).value.channel,4);
+  assert.equal((await stream.next()).value.channel,1);
+  const stale=await connect('touch stale-command',{stdin:'',liveness:true});
+  stale.destroy();
+  abandoned.destroy();
+  const since=Date.now();
+  const next=await connect('sleep 2; test ! -e stale-command',{stdin:'',liveness:true});
+  const channels=[];
+  for await(const {channel,bytes} of frames(next)){
+   channels.push(channel);
+   if(channel===3)assert.equal(bytes[0],0);
+  }
+  assert.ok(channels.filter(c=>c===4).length>=2);
+  assert.equal(channels.at(-1),3);
+  assert.ok(Date.now()-since<15000,'orphan blocked the next operation');
   if(process.env.RUNTIME_BROWSER_TEST_IMAGE){
    cfg.openCodeWorkerImage=process.env.RUNTIME_BROWSER_TEST_IMAGE;
    cfg.resources={...resources,memoryBytes:1024**3,pidsLimit:160};
    Object.assign(cfg.ociShell,{memoryBytes:512*1024**2,pidsLimit:64,nanoCpus:500000000});
    for(const broken of [true,false]){
-    const files={'work/app.html':'<input id="x"><button id="add">Add</button><p id="total"></p><script src="a.js"></script>',
+    const files={'work/app.html':'<style>html{scroll-behavior:smooth} body{padding-top:1300px}</style><input id="x"><button id="add">Add</button><p id="total"></p><script src="a.js"></script>',
      'work/a.js':'add.onclick=()=>{'+(broken?'console.error("bad state");throw Error("missing price")':'total.textContent=Number(x.value)+2')+'}'};
     const steps=[{action:'fill',selector:'#x',value:'3'},{action:'click',selector:'#add'},{action:'text',selector:'#total',value:'5'}];
-    const socket=await connect('',{browser:true,stdin:JSON.stringify({path:'work/app.html',files,steps})});
+    const socket=await connect('',{browser:true,liveness:true,stdin:JSON.stringify({path:'work/app.html',files,steps})});
     const data=[];
     for await(const {channel,bytes} of frames(socket)){
      if(channel===1)data.push(bytes);

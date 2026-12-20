@@ -156,7 +156,7 @@ async function probe({action,selector,value}){
  for(let i=0;i<20;i++){
   const el=document.querySelector(selector);
   if(el){
-   el.scrollIntoView({block:'center'});
+   el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
    const box=el.getBoundingClientRect();
    const x=box.left+box.width/2,y=box.top+box.height/2;
    if(action==='bars'){
@@ -223,7 +223,13 @@ async function probe({action,selector,value}){
    }
    if(action==='click'||action==='fill'){
     if(el instanceof HTMLOptionElement)throw Error('Use fill on the parent select with an option value');
-    if(el.matches(':disabled')||!el.contains(document.elementFromPoint(x,y)))throw Error('Blocked or disabled '+selector);
+    const hit=document.elementFromPoint(x,y);
+    if(el.matches(':disabled')||!el.contains(hit)){
+     if(i<19){await new Promise(resolve=>setTimeout(resolve,60));continue;}
+     if(el.matches(':disabled'))throw Error('Disabled control '+selector);
+     if(!box.width||!box.height)throw Error('Hidden or empty control '+selector);
+     throw Error('Blocked '+selector+' at center by '+(hit?.tagName||'outside viewport'));
+    }
     if(action==='click')return {x,y};
     el.focus();
     const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value')?.set;

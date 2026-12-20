@@ -96,11 +96,13 @@ export class OciShellExecutor {
     return;
    }
    task.clients.add(socket);
+   const queuedAt=Date.now();
    task.tail=task.tail.then(async()=>{
     if(task.closed||socket.destroyed)return;
+    socket.queueMs=Date.now()-queuedAt;
     try{await this.execute(task,socket);}
     catch(error){
-     const category=this.category(error);
+     const category=socket.lostCaller?'disconnected':this.category(error);
      if(category==='infrastructure'&&!socket.browser&&!task.closed&&socket.phase!=='validate'&&socket.phase!=='receipt'){
       this.failures=(this.failures??0)+1;
       if(this.failures>=3){
@@ -109,7 +111,7 @@ export class OciShellExecutor {
       }
      }
      this.audit('oci-shell.execution-unavailable',{workerId,sessionId:contract.sessionId,taskId:contract.taskId,
-      phase:socket.phase,category,status:error.status??error.dockerStatus,code:error.code,
+      phase:socket.phase,queueMs:socket.queueMs,category,status:error.status??error.dockerStatus,code:error.code,
       detail:String(error.dockerMessage??error.message).slice(-2048)});
      if(!socket.destroyed&&!task.closed){
       await writeFrame(socket,2,Buffer.from('OCI Shell '+category+' at '+socket.phase+'\n'));
@@ -195,13 +197,25 @@ export class OciShellExecutor {
   connection.phase='validate';
   const stdin=connection.iterator({destroyOnReturn:false});
   const signal=AbortSignal.timeout(Math.max(1,Math.min(2_147_000_000,task.contract.expiresAt-Date.now())));
-  let attached,keep=false;
+  let attached,heartbeat,keep=false;
   const interrupt=()=>{connection.destroy();attached?.destroy();};
   signal.addEventListener('abort',interrupt,{once:true});
   const disconnect=()=>attached?.destroy();
   connection.once('close',disconnect);
   try{
    const request=await readShellRequest(stdin);
+   // FIN is also normal stdin EOF. Probe half-open peers without imposing
+   // an idle limit on silent computations. Legacy clients never see channel 4.
+   if(request.request?.liveness===true){
+    delete request.request.liveness;
+    const pulse=async()=>{
+     try{await writeFrame(connection,4,Buffer.from([1]));}
+     catch{connection.lostCaller=true;interrupt();}
+    };
+    await pulse();
+    if(connection.lostCaller)throw invalid('Caller left the Shell queue',409);
+    heartbeat=setInterval(()=>{if(!connection.writableLength)void pulse();},1500);
+   }
    const browser=connection.browser=request.request?.argv?.length===1&&request.request.argv[0]==='--runtime-browser-v1';
    const workspace=join(this.cfg.workersRoot,task.workerId,'workspace');
    const rootStat=await lstat(workspace);
@@ -232,7 +246,7 @@ export class OciShellExecutor {
    });
    check();
    connection.phase='start';
-   this.audit('oci-shell.dispatch',{workerId:task.workerId,containerId:task.id,execId:id,browser});
+   this.audit('oci-shell.dispatch',{queueMs:connection.queueMs,workerId:task.workerId,containerId:task.id,execId:id,browser});
    attached=await this.docker.attach(id,!browser);
    attached.on('error',()=>connection.destroy());
    check();
@@ -269,11 +283,13 @@ export class OciShellExecutor {
    if(!browser){this.failures=0;this.openUntil=0;}
    const retire=browser||[124,137].includes(state.ExitCode);
    if(retire)await this.discard(task);
+   clearInterval(heartbeat);
    connection.phase='receipt';
    await writeFrame(connection,3,Buffer.from([state.ExitCode]));
    connection.end();
    keep=!retire;
   }finally{
+   clearInterval(heartbeat);
    signal.removeEventListener('abort',interrupt);
    connection.off('close',disconnect);
    attached?.destroy();

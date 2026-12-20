@@ -16,12 +16,13 @@ try{
  await once(connection,'connect');
  const environment=Object.fromEntries(shellEnvironment.filter(key=>process.env[key]!==undefined)
   .map(key=>[key,process.env[key]]));
- const request=Buffer.from(JSON.stringify({argv:process.argv.slice(2),cwd:process.cwd(),environment})+'\n');
+ const request=Buffer.from(JSON.stringify({liveness:true,argv:process.argv.slice(2),cwd:process.cwd(),environment})+'\n');
  if(request.length>maxRequestBytes)throw Error('Shell arguments exceed transport limit');
  await writeBytes(connection,request);
  stdin=process.stdin.pipe(connection);
  let exit;
  for await(const {channel,bytes} of frames(connection)){
+  if(channel===4)continue;
   if(channel===3){if(exit!==undefined)throw Error('Duplicate Shell exit status');exit=bytes[0];continue;}
   if(exit!==undefined)throw Error('Shell output follows its exit status');
   await writeBytes(channel===1?process.stdout:process.stderr,bytes);

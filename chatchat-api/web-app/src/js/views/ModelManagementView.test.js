@@ -149,22 +149,23 @@ describe('model request timeout form',()=>{
       expect(Object.keys(savePlatformModel.mock.calls.at(-1)[0])).not.toContain('searchApiKey');
     }finally{app.unmount();savePlatformModel.mockClear();}
   });
-  it('shows and saves Agent Harness for each chat model and hides it for embedding models',async()=>{
+  it('hides the harness while saving OpenCode for chat models',async()=>{
     const host=document.createElement('div'),app=createApp({render:()=>h(View)});
     try{
       const root=app.mount(host);const view=root.$.subTree.component.proxy;
       const harness=()=>host.querySelector('input[name="codingEngine"]');
       view.openCreate();await nextTick();
-      expect(harness().value).toBe('OpenCode');
+      expect(harness()).toBeNull();
       view.form.name='new-chat';
       await view.save();
       expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({name:'new-chat',codingEngine:'OPENCODE'});
       view.openEdit({name:'legacy',type:'chat',codingEngine:'CLINE'});await nextTick();
-      expect(harness().readOnly).toBe(true);
-      expect(harness().value).toBe('OpenCode');
+      expect(host.textContent).not.toContain('Agent Harness');
+      expect(host.querySelector('.model-opencode-options > summary').textContent).toBe('\u9ad8\u7ea7\u53c2\u6570');
+      expect(harness()).toBeNull();
       await view.save();expect(savePlatformModel.mock.calls.at(-1)[0]).toMatchObject({name:'legacy',codingEngine:'OPENCODE'});
       view.openEdit({name:'saved',type:'chat',codingEngine:'OPENCODE'});await nextTick();
-      expect(harness().value).toBe('OpenCode');
+      expect(harness()).toBeNull();
       view.openEdit({name:'embedding',type:'embedding'});await nextTick();
       expect(harness()).toBeNull();
     }finally{app.unmount();savePlatformModel.mockClear();}

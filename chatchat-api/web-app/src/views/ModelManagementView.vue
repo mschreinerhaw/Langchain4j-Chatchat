@@ -122,10 +122,6 @@
         </div>
         <p class="model-description">{{ model.description || "暂无能力与适用范围描述" }}</p>
         <dl class="model-details">
-          <div v-if="model.type === 'chat'">
-            <dt>Agent Harness</dt>
-            <dd>OpenCode</dd>
-          </div>
           <div
             ><dt>服务端模型</dt
             ><dd :title="model.providerModel || model.name">{{
@@ -289,7 +285,7 @@
               ><input v-model.number="form.contextWindowTokens" type="number" min="2" step="1"
             /></label>
             <details v-if="form.type === 'chat'" class="model-opencode-options">
-              <summary>OpenCode 高级参数</summary>
+              <summary>高级参数</summary>
               <p class="model-field-hint">留空沿用原生请求。分阶段限额只能降低输出上限，仍受模型最大输出、上下文剩余空间和任务预算约束。</p>
               <div class="model-opencode-fields">
                 <label class="feature-form-field"><span>非压缩请求上限（Token）</span>
@@ -318,11 +314,6 @@
               ><span>最大重试次数</span
               ><input v-model.number="form.maxRetries" type="number" min="0"
             /></label>
-            <label v-if="form.type === 'chat'" class="feature-form-field">
-              <span>Agent Harness</span>
-              <input name="codingEngine" value="OpenCode" readonly />
-              <small class="model-field-hint">用于采用此模型配置的新 Coding Agent 任务。</small>
-            </label>
           </div>
           <p class="model-form-hint">单次模型 API 请求的最长等待时间，默认 300 秒。此配置适用于 Chat、Agent、Runtime OS、OpenCode 等所有使用该模型的功能。</p>
           <p v-if="form.type === 'embedding'" class="model-form-hint"

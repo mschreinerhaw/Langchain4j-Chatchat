@@ -16,6 +16,14 @@ it('browses bounded sheets without a download grant and keeps the download actio
   const app=createApp({render:()=>h(ReportFiles,{files:[file],allowed:allowed.value,onDownload:download})});
   try {
     app.mount(host);
+    const drawer=host.querySelector('.files-drawer'), preview=host.querySelector('.file-preview');
+    for(const dialog of [drawer,preview]){
+      dialog.showModal=()=>{dialog.open=true;};
+      dialog.close=()=>{dialog.open=false;};
+    }
+    host.querySelector('.files-trigger').click();
+    expect(drawer.open).toBe(true);
+    expect(preview.open).toBe(false);
     const button=host.querySelector('.file-download');
     expect(button.disabled).toBe(true);
     button.click();
@@ -24,6 +32,12 @@ it('browses bounded sheets without a download grant and keeps the download actio
     await vi.waitFor(()=>expect(host.querySelector('td')?.textContent).toBe('<img src=x>'));
     expect(host.querySelector('img')).toBeNull();
     expect(fetch.mock.calls[0][0]).toBe('/api/v1/coding/tasks/runs/run/task/delivery/file/content?preview=true');
+    expect(preview.open).toBe(true);
+    expect(preview.querySelector('.file-download').disabled).toBe(true);
+    preview.dispatchEvent(new Event('cancel',{cancelable:true}));
+    await nextTick();
+    expect(preview.open).toBe(false);
+    expect(drawer.open).toBe(true);
     allowed.value=true;
     await nextTick();
     button.click();

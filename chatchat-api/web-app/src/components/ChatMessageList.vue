@@ -1,5 +1,8 @@
 <template>
   <section class="message-panel" aria-live="polite">
+    <ReportFiles v-if="conversationFiles.length" :key="conversationId" :files="conversationFiles"
+      :allowed="pdfExportAllowed" :workspace-context="workspaceContext"
+      @download="openArchivedResult($event.message, $event)" />
     <KnowledgeCitationDialog v-if="knowledgeCitation" :citation-id="knowledgeCitation" @close="knowledgeCitation = ''" />
     <article
       v-for="message in messages"
@@ -282,12 +285,8 @@
             </template>
           </article>
         </section>
-        <section v-if="archivedResultFiles(message).length || archivedJsonPreview(message) && !recoveredJsonReport(message) || archivedResultError === message.id"
+        <section v-if="archivedJsonPreview(message) && !recoveredJsonReport(message) || archivedResultError === message.id"
           class="analysis-live-preview chat-archived-results" aria-label="分析成果">
-          <ReportFiles v-if="archivedResultFiles(message).length" :files="archivedResultFiles(message)"
-            :allowed="pdfExportAllowed" :workspace-context="workspaceContext"
-            :active-id="recoveredHtmlReport(message)?.entryFileId"
-            @select-html="selectReportVersion(message, $event)" @download="openArchivedResult(message, $event)" />
           <p v-if="archivedResultError === message.id" role="status">成果读取失败，请重试。</p>
           <JsonResultPreview v-if="archivedJsonPreview(message) && !recoveredJsonReport(message)" :key="archivedJsonPreview(message).fileId"
             :result="archivedJsonPreview(message)" />

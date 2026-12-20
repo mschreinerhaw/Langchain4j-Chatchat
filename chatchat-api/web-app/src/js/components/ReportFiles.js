@@ -1,19 +1,23 @@
 import { ref, watch, onBeforeUnmount } from 'vue';
-import { Paperclip, FileSpreadsheet, FileText, FileCode2, Image, Download, ChevronDown, X } from '@lucide/vue';
+import { Paperclip, FileSpreadsheet, FileText, FileCode2, Image, Download, PanelRight, X } from '@lucide/vue';
 import { apiRequest } from '../../services/api';
 import { archivedPngUrl } from '../utils/chatReportImages';
 
+import HtmlReportFrame from '../../components/HtmlReportFrame.vue';
+
 export default {
-  components: {Paperclip, Download, ChevronDown, X},
-  props: {files: {type:Array, required:true}, allowed:Boolean, activeId:String, workspaceContext:Object},
-  emits: ['select-html','download'],
-  setup(props,{emit}) {
+  components: {HtmlReportFrame, Paperclip, Download, PanelRight, X},
+  props: {files: {type:Array, required:true}, allowed:Boolean, workspaceContext:Object},
+  emits: ['download'],
+  setup(props) {
+    const drawer=ref(null), preview=ref(null);
     const selected=ref(null), url=ref(''), text=ref(''), sheet=ref(null), notice=ref('');
     let request;
     const extension=file=>file.fileName.split('.').at(-1).toLowerCase();
     const icon=file=>({xlsx:FileSpreadsheet,xls:FileSpreadsheet,csv:FileSpreadsheet,html:FileCode2,png:Image}[extension(file)] || FileText);
     const size=n=>n>=1048576 ? (n/1048576).toFixed(1)+' MB' : n ? Math.ceil(n/1024)+' KB' : '';
     function close(){
+      if(preview.value?.open) preview.value.close();
       request?.abort();
       if(url.value) URL.revokeObjectURL(url.value);
       selected.value=sheet.value=null;
@@ -22,15 +26,14 @@ export default {
     watch(()=>props.files, files=>{
       if(selected.value && !files.some(f=>f.id===selected.value.id)) close();
     });
-    watch(()=>props.activeId,close);
+
     onBeforeUnmount(close);
     async function browse(file) {
-      const same=selected.value?.id===file.id;
       close();
-      if(same) return;
-      const ext=extension(file);
-      if(ext==='html'){emit('select-html',file.id);return;}
       selected.value=file;
+      preview.value.showModal();
+      if(file.report) return;
+      const ext=extension(file);
       const limit={png:8388608,xlsx:4194304,md:262144,json:262144,txt:262144,csv:262144}[ext];
       if(!limit || file.size>limit){notice.value='该文件暂不支持在线预览。';return;}
       const current=new AbortController();
@@ -55,6 +58,6 @@ export default {
         if(!current.signal.aborted)notice.value='文件预览失败，请重新打开。';
       }
     }
-    return {selected,url,text,sheet,notice,extension,icon,size,browse,close};
+    return {drawer,preview,selected,url,text,sheet,notice,extension,icon,size,browse,close};
   }
 };

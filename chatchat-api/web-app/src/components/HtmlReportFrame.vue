@@ -15,7 +15,8 @@
     </header>
     <p v-if="loading" role="status">正在加载分析报告…</p>
     <template v-else-if="error">
-      <p role="status">部分交互或预览功能暂不可用，可查看报告原文。</p>
+      <p v-if="error === '报告依赖文件缺失'" role="status">归档缺少报告依赖文件，无法交互预览。可查看报告原文。</p>
+      <p v-else role="status">部分交互或预览功能暂不可用，可查看报告原文。</p>
       <slot name="fallback" />
     </template>
     <iframe v-if="document" ref="frame" :srcdoc="frameDocument" :style="{height: frameHeight + 'px'}" title="交互式分析报告" sandbox="allow-scripts" referrerpolicy="no-referrer" credentialless allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'" />

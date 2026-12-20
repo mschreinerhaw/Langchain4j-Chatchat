@@ -40,12 +40,13 @@ it('shows the delivered fallback instead of a technical error when assembly fail
 it('shows verified original HTML as inert text even when report assembly fails',async()=>{
  const original='<script>throw Error("report script")</script><p>Original text</p>';
  const report={entryPath:'report.html',entryFileId:'sealed-report'};
- loadHtmlReport.mockRejectedValueOnce(new Error('unavailable attachment'));
+ loadHtmlReport.mockRejectedValueOnce(new Error('报告依赖文件缺失'));
  loadOriginalHtmlReport.mockResolvedValueOnce(original);
  const host=document.createElement('div');document.body.append(host);
  const app=createApp({render:()=>h(HtmlReportFrame,{report})});
  try {
   app.mount(host);await Promise.resolve();await nextTick();
+  expect(host.textContent).toContain('归档缺少报告依赖文件');
   host.querySelector('button').click();await Promise.resolve();await nextTick();
   expect(loadOriginalHtmlReport).toHaveBeenCalledWith(report,expect.any(AbortSignal));
   expect(host.querySelector('pre').textContent).toBe(original);

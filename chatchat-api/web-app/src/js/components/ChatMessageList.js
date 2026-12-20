@@ -268,6 +268,18 @@ export default {
     };
   },
   computed: {
+    conversationFiles() {
+      const seen = new Set();
+      return [...this.messages].reverse().flatMap(message => {
+        if (!this.liveResults.has(message.id)) return [];
+        const versions = this.liveResults.get(message.id).htmlVersions || [];
+        return this.archivedResultFiles(message).filter(file => {
+          if (seen.has(file.id)) return false;
+          seen.add(file.id);
+          return true;
+        }).map(file => ({...file, message, report: versions.find(v => v.entryFileId === file.id)}));
+      });
+    },
     displayUserId() {
       if (requestedOpenPage()) return getStoredAuthSession()?.user?.displayName || "门户用户";
       return this.userId || "default-user";

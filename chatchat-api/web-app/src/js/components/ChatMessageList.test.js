@@ -12,6 +12,21 @@ import { renderArtifactHtml, renderArtifactMarkdownHtml } from "../ui-artifact/r
 const markdown = new MarkdownIt({ breaks: true });
 const methods = ChatMessageList.methods;
 
+it('groups current conversation files newest message first and preserves the matching report descriptor', () => {
+  const messages = [{id:'old'}, {id:'recent'}, {id:'pending'}];
+  const version = {entryFileId:'new-file'};
+  const state = {
+    messages,
+    liveResults: new Map([['old',{}], ['recent',{htmlVersions:[version]}], ['outside',{}]]),
+    archivedResultFiles: message => message.id === 'recent' ? [{id:'new-file'}] : [{id:'new-file'},{id:'old-file'}]
+  };
+  const files = ChatMessageList.computed.conversationFiles.call(state);
+  expect(files.map(file=>file.id)).toEqual(['new-file','old-file']);
+  expect(files[0].report).toBe(version);
+  expect(files[0].message).toBe(messages[1]);
+  expect(messages[0].id).toBe('old');
+});
+
 it('reopens inline Markdown charts through the authorized delivery API and ignores foreign references', async () => {
   const taskId = 'native-' + 'a'.repeat(64);
   const runId = 'chart-run';
@@ -87,8 +102,8 @@ it('reopens authorized archived outputs for a failed native turn with a final su
     const component=app.mount(host);
     await component.refreshLiveResults();
     await nextTick();
-    expect(host.querySelector('.chat-archived-results').textContent).toContain('report.md');
-    expect(host.querySelector('.chat-archived-results').textContent).not.toContain('foreign.md');
+    expect(host.querySelector('.files-drawer').textContent).toContain('report.md');
+    expect(host.querySelector('.files-drawer').textContent).not.toContain('foreign.md');
     expect(host.querySelector('.chat-live-results')).toBeNull();
     expect(fetch.mock.calls.some(([path])=>path.endsWith(`/runs/${runId}/${taskId}/live-results`))).toBe(true);
   } finally {

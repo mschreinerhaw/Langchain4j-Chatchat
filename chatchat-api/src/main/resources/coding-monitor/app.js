@@ -576,7 +576,7 @@ const workbench=window.createAgentWorkbench?.({
 });
 function selectDetailTab(name,focus=false){
  workbench?.visible(name==='workbench');
- if(name==='diagnosis')void loadDiagnosisHistory();
+ if((name==='diagnosis'||name==='workbench')&&selected?.outcome)void loadDiagnosisHistory();
  for(const tab of detailTabs){
   const button=$('tab-'+tab),pane=$('pane-'+tab);if(!button||!pane)continue;
   const active=tab===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;pane.hidden=!active;
@@ -600,7 +600,7 @@ async function openTask(runId,taskId){
  selectDetailTab('process');$('timeline-panel').open=false;$('artifacts-panel').open=false;
  await loadDetail();if(!selected||generation!==detailGeneration)return;
  await loadEvents(Math.max(0,(selected.outcome.lastEventSequence||0)-64));if(!selected||generation!==detailGeneration)return;
- if(!$('pane-diagnosis')?.hidden)void loadDiagnosisHistory();
+ if(!$('pane-diagnosis')?.hidden||!$('pane-workbench')?.hidden)void loadDiagnosisHistory();
  await loadFiles();if(selected&&generation===detailGeneration)startStream();
 }
 function facts(values){const dl=document.createElement('dl');dl.className='facts';for(const [name,value]of values){const div=document.createElement('div');div.append(text('dt',name),text('dd',value));dl.append(div);}return dl;}
@@ -747,7 +747,7 @@ async function loadEvents(after=0,before=null){
  const generation=detailGeneration,url=route('/events')+'?'+(before===null?'afterSequence='+after:'beforeSequence='+before)+'&limit=128';
  const data=await request(url);if(selected&&generation===detailGeneration)mergeEvents(data.events);
 }
-function mergeEvents(rows){for(const row of rows||[]){if(!Number.isSafeInteger(row.sequence))continue;events.set(row.sequence,row);cursor=Math.max(cursor,row.sequence);}renderTimeline();renderRepairs();renderDiagnosis();workbench?.events(events);}
+function mergeEvents(rows){for(const row of rows||[]){if(!Number.isSafeInteger(row.sequence))continue;events.set(row.sequence,row);cursor=Math.max(cursor,row.sequence);}renderTimeline();renderRepairs();renderDiagnosis();refreshWorkbenchEvents();}
 function detailButton(assetId,label='查看原始回执'){const button=text('button',label);button.onclick=()=>preview(assetId,label).catch(error=>notice(error.message));return button;}
 function renderTimeline(){
  const fragment=document.createDocumentFragment(),rows=[...events.values()].sort((a,b)=>a.sequence-b.sequence);
@@ -978,8 +978,16 @@ async function loadDiagnosisHistory(){
  }catch{state.error=true;}
  finally{
   state.loading=false;
-  if(selected&&generation===detailGeneration){renderDiagnosis();renderRepairs();}
+  if(selected&&generation===detailGeneration){
+   refreshWorkbenchEvents();
+   if(state.error&&!$('pane-workbench')?.hidden)notice('历史事件加载未完成，可点击加载更早事件重试');
+   renderDiagnosis();renderRepairs();
+  }
  }
+}
+function refreshWorkbenchEvents(){
+ const history=diagnosisHistory?.generation===detailGeneration?diagnosisHistory.rows:null;
+ workbench?.events(history?.size?new Map([...history,...events]):events);
 }
 function diagnosticEvents(){
  const history=diagnosisHistory?.generation===detailGeneration?diagnosisHistory.rows:[];

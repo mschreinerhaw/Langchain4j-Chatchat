@@ -66,7 +66,7 @@ it('folds the original errors while keeping request identifiers visible', () => 
   }
 });
 
-it('renders native compaction without exposing ordinary provider events as workbench cards', async () => {
+it('renders native compaction alongside ordinary model events', async () => {
   const dom = new JSDOM(resource('index.html'), { url:'http://localhost/monitor', runScripts:'outside-only' });
   try {
     dom.window.eval(resource('workbench.js'));
@@ -82,7 +82,8 @@ it('renders native compaction without exposing ordinary provider events as workb
     shell.visible(true);
     await new Promise(resolve => dom.window.setTimeout(resolve, 160));
     const events = dom.window.document.querySelector('#wb-events');
-    expect(events.querySelectorAll('.wb-card')).toHaveLength(2);
+    expect(events.querySelectorAll('.wb-card')).toHaveLength(3);
+    expect(events.textContent).toContain('正在请求模型');
     for (const label of ['正在压缩上下文','上下文压缩完成','18.0 秒','900 Token']) expect(events.textContent).toContain(label);
   } finally { dom.window.close(); }
 });

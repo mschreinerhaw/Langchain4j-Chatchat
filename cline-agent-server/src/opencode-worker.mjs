@@ -339,7 +339,9 @@ export async function openCodeWorker(config, session) {
         cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},
       }} : {}),
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {
-        type: 'local', command: [process.execPath, python], cwd: '/workspace', codemode: false,
+        type: 'local', command: [process.execPath, python,
+          ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('editor')
+            ? ['--create-source'] : [])], cwd: '/workspace', codemode: false,
         protocol: 'legacy', timeout: { execution: 130000 },
       } } : {}),
       ...(workflows ? { template_workflow: {

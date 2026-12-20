@@ -99,7 +99,8 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
  const eventTime = row => row.nativeOccurredAt || row.occurredAt;
  const safePath = value => typeof value === 'string' && /^[\p{L}\p{N}_ .@()+-]+(?:\/[\p{L}\p{N}_ .@()+-]+)*$/u.test(value)
   && !value.split('/').some(part => part.trim().startsWith('.'));
- const observable = row => row.executionStage === 'COMPACTION' || row.workbench?.text || row.tool || row.toolCallId ||
+ const modelEvent = row => ['MODEL_REQUEST_STARTED','MODEL_REQUEST_COMPLETED'].includes(row.type);
+ const observable = row => modelEvent(row) || ['session.created','worker.ready','task.accepted','runtime.tool.catalog','runtime.tool.completed'].includes(row.nativeEventType) || row.workbench?.text || row.tool || row.toolCallId ||
   /^(skill\.|turn\.completed|delivery\.|s3\.delivery|native\.coding\.recovery|runtime\.phase|agent\.child\.session)/.test(row.nativeEventType || '') ||
   ['ERROR_OCCURRED','FILE_CHANGED','TASK_STARTED','TASK_FINISHED','TASK_COMPLETED','TASK_FAILED','TASK_CANCELLED'].includes(row.type);
  let detail, rows, artifacts, visible = false, timer, generation = 0, viewId = 0, objectUrl;
@@ -330,10 +331,12 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    const repeatedAnswer = label==='turn.completed' && exhibit.some(previous =>
     !includedInFinal.has(previous) && previous.sequence<row.sequence && previous.workbench?.text===view.text);
    let card;
-   if (row.executionStage === 'COMPACTION') {
+   if (modelEvent(row)) {
     card = el('article', undefined, 'wb-card');
     const started = row.type === 'MODEL_REQUEST_STARTED';
-    const title = started ? '正在压缩上下文' : row.observedStatus === 'SUCCEEDED' ? '上下文压缩完成' : '上下文压缩未完成';
+    const title = row.executionStage === 'COMPACTION'
+      ? (started ? '正在压缩上下文' : row.observedStatus === 'SUCCEEDED' ? '上下文压缩完成' : '上下文压缩未完成')
+      : (started ? '正在请求模型' : row.observedStatus === 'SUCCEEDED' ? '模型响应已返回' : '模型请求未完成');
     card.append(el('strong', title));
     const metrics = [row.providerModel || row.model,
      typeof row.durationMs === 'number' ? (row.durationMs / 1000).toFixed(1) + ' 秒' : '',
@@ -351,11 +354,13 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    } else {
     const browser = (row.tool || row.summary)==='runtime_browser_test';
     const toolTitle = browser ? '浏览器验收' : row.tool==='runtime_browser_chunk' ? '分段写入' : row.tool || (row.toolCallId ? '工具' : undefined);
-    const title = label === 'turn.completed' ? '原生回合完成' :
+    const title = ({'session.created':'OpenCode 会话已创建','worker.ready':'执行环境已就绪','task.accepted':'任务已接收',
+      'runtime.tool.catalog':'工具目录已加载','runtime.tool.completed':'运行时工具已返回'})[label] ||
+     (label === 'turn.completed' ? '原生回合完成' :
      label?.startsWith('skill.') ? 'Skill · ' + (row.name || row.skillId || label) :
      toolTitle ? toolTitle + ' · ' + ({'tool.started':'调用','tool.completed':'回执','tool.failed':'失败'}[label] || label) :
      ({TASK_STARTED:'任务开始',TASK_FINISHED:'任务结束',TASK_COMPLETED:'任务完成',TASK_FAILED:'任务失败',
-       TASK_CANCELLED:'任务取消',ERROR_OCCURRED:'执行异常',FILE_CHANGED:'文件变更'}[row.type] || row.summary || label);
+       TASK_CANCELLED:'任务取消',ERROR_OCCURRED:'执行异常',FILE_CHANGED:'文件变更'}[row.type] || row.summary || label));
     card = el('article', undefined, 'wb-card');
     card.append(el('strong', title || '运行事件'));
     const call = starts.get(toolKey(row));
@@ -381,6 +386,8 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
       delete details.error;
      }else if(label==='tool.started')card.append(el('p',screen+' · 离线 Chromium','wb-muted'));
     }
+    if (label==='tool.failed' && row.tool==='runtime_python_execute' && details.error?.includes('Python source file was not found'))
+     card.append(el('p','未找到 Python 脚本，本次未启动解释器。请核对脚本创建记录和工作区相对路径。','error'));
     if (row.toolCallId) card.append(el('p','Tool Call ID · '+row.toolCallId,'wb-muted'));
     if (row.resultBytes!=null) card.append(el('small','Core 工具输出 '+count(row.resultBytes)+' B','wb-muted'));
     const sent=modelInputs.get(row.sessionId+':'+row.toolCallId);

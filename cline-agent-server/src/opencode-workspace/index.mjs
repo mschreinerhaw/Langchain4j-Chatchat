@@ -8,8 +8,15 @@ const aliases = [
   ['/work/', 'work/'], ['/output/', 'output/'],
 ];
 
+function scriptPath(path) {
+  const relative = path.replace(/^(?:\/workspace\/|\.\/)/, '');
+  if (/^(?:scripts\/)?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.py$/u.test(relative)) return relative;
+}
+
 export function workspacePath(path) {
   if (typeof path !== 'string' || /[\\:\x00-\x1f\x7f]/.test(path)) return;
+  const script = scriptPath(path);
+  if (script) return 'work/' + script;
   const alias = aliases.find(([prefix]) => path.startsWith(prefix));
   if (!alias) return;
   const parts = path.slice(alias[0].length).split('/');
@@ -79,9 +86,11 @@ export async function registerWorkspacePaths(tool, root, restore) {
     if (restore) {
       const snapshot = restore();
       restore = undefined;
-      for (const alias of snapshot?.paths ?? []) written.add(JSON.stringify([snapshot.id, alias]));
+      for (const alias of snapshot?.paths ?? []) written.add(JSON.stringify([snapshot.id, scriptPath(alias) ?? alias]));
     }
-    const key = JSON.stringify([event.sessionID, path]);
+    const script = scriptPath(path);
+    if (script && !safeTarget(root, script, false)) return;
+    const key = JSON.stringify([event.sessionID, script ?? path]);
     const owned = written.has(key);
     if ((!owned && event.tool !== 'write') || !safeTarget(root, target, owned)) return;
     event.input = {...event.input, path: target};

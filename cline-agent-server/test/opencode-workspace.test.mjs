@@ -76,3 +76,16 @@ test('native reads keep their requested range, including omitted limits', async 
     assert.deepEqual(event.input,input);
   }
 });
+
+test('scratch scripts share relative and absolute spellings only after a successful write', async t => {
+  const {root, run} = await fixture(t);
+  for (const name of ['calc.py','scripts/explore.py']) {
+    assert.equal(run(name,'runtime_python_execute'),name);
+    assert.equal(run('/workspace/'+name),'work/'+name);
+    assert.equal(run('./'+name,'runtime_python_execute'),'work/'+name);
+    assert.equal(run(name,'read','other'),name);
+  }
+  await writeFile(join(root,'exists.py'),'original');
+  for (const path of ['exists.py','input/calc.py','../calc.py','scripts/../a.py','scripts/data.csv'])
+    assert.equal(run(path),path);
+});

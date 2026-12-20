@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -9,6 +10,7 @@ const workspace = '/workspace';
 const python = '/usr/local/bin/python3';
 const safePath = path => typeof path === 'string' && path.length <= 512
   && path.split('/').every(part => /^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_. -]*$/u.test(part) && part.trim() === part);
+const createSource = process.argv.includes('--create-source');
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI using the preinstalled analysis Python runtime. '
@@ -17,16 +19,22 @@ const tool = {
     type: 'object', additionalProperties: false,
     properties: {
       path: { type: 'string', description: 'Python source file relative to the workspace or under /workspace/' },
+      ...(createSource ? {source:{type:'string',minLength:1,maxLength:16384,
+        description:'Python source for a NEW work/<name>.py, created exclusively before execution. Omit for existing files.'}} : {}),
       module: { type: 'string', enum: ['analysis_sdk'] },
       args: { type: 'array', items: { type: 'string' }, maxItems: 2,
         description: 'Optional SDK arguments: --help, --discover, --profile-all, --explore, --dataset <reference>, or --query-request work/<file>.json' },
     },
     oneOf: [{ required: ['path'], not: { anyOf: [{ required: ['module'] }, { required: ['args'] }] } },
-      { required: ['module'], not: { required: ['path'] } }],
+      { required: ['module'], not: { anyOf: [{ required: ['path'] }, { required: ['source'] }] } }],
   },
 };
 
 async function pythonArguments(input) {
+  if (input && Object.hasOwn(input,'source') && (!createSource || typeof input.source !== 'string'
+      || !input.source.trim() || input.source.length > 16384 || !/^work\/[^/]+\.py$/.test(input.path)
+      || !safePath(input.path) || Object.keys(input).some(k=>!['path','source'].includes(k))))
+    throw Error('Source creation requires an authorized new work/<name>.py and nonempty source.');
   if (input?.module === 'analysis_sdk' && !Object.hasOwn(input, 'path')) {
     const args = Object.hasOwn(input, 'args') ? input.args : [];
     if (!Array.isArray(args) || args.length > 2
@@ -48,10 +56,23 @@ async function pythonArguments(input) {
     throw Error('Expected a workspace-relative Python source file');
   const file = resolve(workspace, path);
   try {
+    if (Object.hasOwn(input,'source')) {
+      const work = resolve(workspace,'work');
+      await mkdir(work,{recursive:true});
+      if (await realpath(work)!==work) throw Error('Invalid workspace');
+      const dir = await open(work, constants.O_DIRECTORY | constants.O_NOFOLLOW);
+      try {
+        const handle = await open('/proc/self/fd/' + dir.fd + '/' + path.slice(5), 'wx', 0o600);
+        try { await handle.writeFile(input.source); await handle.sync(); }
+        finally { await handle.close(); }
+      } finally { await dir.close(); }
+    }
     const info = await lstat(file);
     if (await realpath(file) === file && info.isFile() && info.nlink === 1) return [file];
   } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw Error('Python source file was not found in the workspace');
+    if (error.code === 'EEXIST') throw Error('Source already exists. No overwrite or execution performed.');
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw Error('Python source file was not found in the workspace: '+path+
+      (createSource ? '. Provide source with a new work/<name>.py or use an existing file.' : '. An existing .py file is required.'));
     if (error.code === 'EACCES' || error.code === 'EPERM') throw Error('Python source file is not readable');
     throw Error('Could not inspect the Python source file');
   }

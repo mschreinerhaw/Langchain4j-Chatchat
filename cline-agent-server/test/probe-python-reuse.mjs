@@ -9,8 +9,11 @@ await mkdir('/workspace/work',{recursive:true});
 async function execute(name,code){
  const path='work/'+name+'.py';
  await writeFile('/workspace/'+path,code,{flag:'wx'});
- const input=JSON.stringify({id:1,jsonrpc:'2.0',method:'tools/call',params:{name:'execute',arguments:{path}}})+'\n';
- const reply=JSON.parse(execFileSync(process.execPath,[tool],{input,encoding:'utf8',timeout:30000}));
+ return call({path});
+}
+function call(args,create=false){
+ const input=JSON.stringify({id:1,jsonrpc:'2.0',method:'tools/call',params:{name:'execute',arguments:args}})+'\n';
+ const reply=JSON.parse(execFileSync(process.execPath,create?[tool,"--create-source"]:[tool],{input,encoding:'utf8',timeout:30000}));
  return JSON.parse(reply.result.content[0].text);
 }
 const initial=await execute('compute',`import json
@@ -36,3 +39,13 @@ assert.notEqual(changed.exitCode,0);
 assert.match(changed.stderr,/changed output/);
 assert.equal(await readFile('/workspace/work/runs','utf8'),'1');
 console.log('Reused verified output, rejected modified bytes, one producer run');
+
+const script={path:'work/fresh.py',source:'print(42)'};
+assert.match(call({path:script.path}).error,/not found/);
+assert.equal(call(script).status,'FAILED');
+for (const path of ['input/a.py','work/../a.py','work/sub/a.py','work/a.js'])
+  assert.equal(call({...script,path},true).status,'FAILED');
+assert.equal(call(script,true).stdout.trim(),'42');
+assert.match(call({...script,source:'print(0)'},true).error,/already exists/);
+assert.equal(call({path:script.path}).stdout.trim(),'42');
+console.log('Verified creation scope, execution and overwrite protection');

@@ -35,7 +35,7 @@ describe('Python diagnostics from real receipt shapes', () => {
     expect(rows).toHaveLength(4); expect(rows[2].state).toBe('RESULT_VALIDATION_FAILED');
     expect(repairs.map(r => [r.from.ordinal,r.to.ordinal])).toEqual([[1,2],[2,3],[3,4]]);
     expect(pythonSummary(rows,repairs)).toMatchObject({total:4,processSucceeded:2,processFailed:2,outputFailed:1,repairs:3,repairFailed:2,
-      latestVersion:4,lastValidation:'INCONCLUSIVE',lastError:{diagnosticCode:'OUTPUT_CONTRACT'}});
+      latestVersion:4,lastError:{diagnosticCode:'OUTPUT_CONTRACT'}});
     expect(codeVersions([],rows).map(v => v.scriptVersion)).toEqual([1,2,3,4]);
   });
   it('deduplicates feedback and prefers the durable API over an older event copy', () => {

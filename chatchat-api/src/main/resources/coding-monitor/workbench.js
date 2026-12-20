@@ -241,7 +241,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   const items = [
    ['Agent', detail?.engineType], ['模型', last?.providerModel || last?.model || configured?.model],
    ['报告输出', ({MARKDOWN_PNG:'Markdown + PNG',HTML_PNG:'HTML + PNG',HTML_JS:'HTML + JS'})[detail?.chartOutputMode]],
-   ['报告归档', detail?.formalArtifactDeliveryStatus], ['离线渲染',renderCheck(events)], ['业务校验',detail?.outcome?.validationStatus==='INCONCLUSIVE'?'未判定':detail?.outcome?.validationStatus],
+   ['报告归档', detail?.formalArtifactDeliveryStatus], ['离线渲染',renderCheck(events)],
    ['已校验 PNG', count(detail?.reportValidation?.pngCount)], ['数据分析耗时', null], ['绘图耗时', null], ['报告编写耗时', null],
    ['Task ID', detail?.taskId], ['Session ID', detail?.coreSessionId || detail?.sessionId],
    ['Turn ID', detail?.observedRoundId],

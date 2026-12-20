@@ -106,7 +106,7 @@ describe('Coding task monitor page', () => {
     expect(host.querySelectorAll('.python-execution')).toHaveLength(2);
     expect(host.textContent).toContain('KeyError');expect(host.textContent).toContain('FIELD_ACCESS');
     expect(host.textContent).toContain('analysis_v1.py:2');expect(host.textContent).toContain('原始日志不可用');
-    expect(host.textContent).toContain('未独立验证通过');expect(host.querySelectorAll('.python-repair')).toHaveLength(1);
+    expect(host.textContent).not.toMatch(/业务校验|未独立验证通过|INCONCLUSIVE|结果校验/);expect(host.querySelectorAll('.python-repair')).toHaveLength(1);
     (host.querySelector('.python-repair button') as HTMLButtonElement).click();
     await vi.waitFor(()=>expect(host.querySelector('.python-code-diff')).not.toBeNull());
     expect(fetchCodingCode).toHaveBeenCalledWith('run','coding-1','cline-1');

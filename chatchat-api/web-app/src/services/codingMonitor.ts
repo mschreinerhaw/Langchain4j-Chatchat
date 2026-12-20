@@ -168,7 +168,6 @@ export function pythonSummary(executions: PythonExecution[], repairs: PythonRepa
     repairs: Math.max(repairs.length, 0, ...stopped.map(e => e.feedback?.repair?.attemptsUsed ?? 0)),
     repairFailed: repairs.filter(e => e.to.feedback?.resultAvailable === false).length,
     lastError: [...stopped].reverse().find(e => e.feedback?.error)?.feedback?.error,
-    lastValidation: stopped.at(-1)?.feedback?.validationStatus,
     latestVersion: executions.at(-1)?.script?.scriptVersion };
 }
 export function pythonTimeline(executions: PythonExecution[], repairs: PythonRepair[], events: CodingEvent[]) {
@@ -185,7 +184,7 @@ export function pythonTimeline(executions: PythonExecution[], repairs: PythonRep
     } else if (pythonDispatch(event)) label = `已请求第 ${row.ordinal} 次 Python 执行（Java 派发意图，不是启动证明）`;
     else if (p.type === 'EXECUTION_FEEDBACK' && row.feedback) {
       const f = row.feedback;
-      label = f.resultAvailable === true ? '进程执行成功，产物已归档；业务校验见回执'
+      label = f.resultAvailable === true ? '进程执行成功，产物已归档'
         : f.status === 'SUCCEEDED' ? f.resultAvailable === false
           ? `进程退出成功，产物校验失败：${f.error?.diagnosticCode ?? 'OUTPUT_CONTRACT'}` : '进程退出成功，产物验证未记录'
         : `执行${f.status === 'TIMED_OUT' ? '超时' : f.status === 'CANCELLED' ? '取消' : '失败'}：${f.error?.exceptionType || f.error?.diagnosticCode || '历史任务未记录原因'}`;

@@ -93,7 +93,7 @@ it('renders native compaction alongside ordinary model events', async () => {
 });
 
 
-it('separates offline rendering from business validation and matches the archived entry digest', async () => {
+it('matches the archived entry digest without presenting a business verdict', async () => {
   const dom = new JSDOM(resource('index.html'), { url:'http://localhost/monitor', runScripts:'outside-only' });
   try {
     dom.window.eval(resource('workbench.js'));
@@ -108,7 +108,7 @@ it('separates offline rendering from business validation and matches the archive
       shell.files([{kind,fileName:'page.html',sha256:digest,id:'f'}]);
       await new Promise(resolve=>dom.window.setTimeout(resolve,160));
       expect(metrics.textContent).toContain('离线渲染'+label);
-      expect(metrics.textContent).toContain('业务校验未判定');
+      expect(metrics.textContent).not.toMatch(/业务校验|INCONCLUSIVE|未判定/);
     }
   } finally { dom.window.close(); }
 });

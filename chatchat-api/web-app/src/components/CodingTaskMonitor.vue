@@ -37,7 +37,7 @@
         <p v-if="!operationalTasks.length">该运行暂无 Coding 委派记录。</p>
         <article v-for="task in operationalTasks" :key="task.taskId">
           <strong>{{ task.taskId }}</strong>
-          <p>真实委派状态：{{ task.status }} · 结果校验：{{ task.validationStatus || '未记录' }}</p>
+          <p>真实委派状态：{{ task.status }}</p>
           <p v-if="task.reasonCode">记录的原因码：{{ task.reasonCode }}</p>
           <p>开始：{{ time(task.startedAt) }} · 结束：{{ time(task.endedAt) }} · 最后更新：{{ time(task.updatedAt) }}</p>
           <p>模型调用：{{ task.consumed?.modelCalls ?? '未记录' }} · 工具调用：{{ task.consumed?.toolCalls ?? '未记录' }} · Python 执行：{{ task.consumed?.codeExecutions ?? '未记录' }}</p>
@@ -79,7 +79,6 @@
           <div><dt>尝试编号</dt><dd>{{ selected.attemptId }}</dd></div>
           <div><dt>当前阶段</dt><dd aria-live="polite">{{ stageLabels[stage] || stage }}</dd></div>
           <div><dt>服务端状态</dt><dd>{{ selected.outcome.status }}</dd></div>
-          <div><dt>结果校验</dt><dd>{{ selected.outcome.validationStatus || '未记录' }}</dd></div>
           <div><dt>创建时间</dt><dd>{{ time(selected.outcome.createdAt) }}</dd></div>
           <div><dt>运行时长</dt><dd>{{ elapsed }} 秒</dd></div>
           <div><dt>异常 / 停止原因</dt><dd>{{ selected.modelWait?.reason || selected.outcome.reasonCode || selected.outcome.executionControl?.stopReason || '无' }}</dd></div>
@@ -103,9 +102,8 @@
           <div><dt>已取消执行</dt><dd>{{ diagnostics.cancelled }}</dd></div>
           <div><dt>当前代码版本</dt><dd>{{ diagnostics.latestVersion ? 'v' + diagnostics.latestVersion : versions.at(-1)?.scriptVersion ? 'v' + versions.at(-1)?.scriptVersion : '未记录' }}</dd></div>
           <div><dt>最后一次错误分类（保留历史）</dt><dd>{{ diagnostics.lastError?.category || '未记录错误' }} · {{ diagnostics.lastError?.diagnosticCode || '—' }}</dd></div>
-          <div><dt>最后一次产物验证</dt><dd>{{ diagnostics.lastValidation || '尚无验证回执' }}</dd></div>
         </dl>
-        <p>进程退出成功不等于产物有效，也不等于业务结论已验证。模型调用成功不会计入 Python 执行次数。</p>
+        <p>进程退出成功不等于产物有效。模型调用成功不会计入 Python 执行次数。</p>
         <p>执行次数按已派发的执行尝试去重；等待执行器回执的请求不计为进程成功或失败。</p>
         <p v-if="!executions.length">历史任务未记录 Python 执行反馈或调度证据；不会根据模型事件补造执行记录。</p>
         <details v-for="execution in executions" :key="execution.executionId" class="python-execution"
@@ -125,8 +123,7 @@
             <div><dt>异常类型</dt><dd>{{ execution.feedback?.error?.exceptionType || '未记录异常类型' }}</dd></div>
             <div><dt>错误分类 / 诊断错误码</dt><dd>{{ execution.feedback?.error?.category || '无已记录错误' }} / {{ execution.feedback?.error?.diagnosticCode || '—' }}</dd></div>
             <div><dt>进程状态</dt><dd>{{ execution.feedback?.status || '等待真实停止回执' }}</dd></div>
-            <div><dt>产物状态 / 验证</dt><dd>{{ execution.feedback?.outputStatus || (execution.feedback?.resultAvailable ? '已归档' : '无已验证产物') }} / {{ execution.feedback?.validationStatus || '未记录' }}</dd></div>
-            <div><dt>业务校验</dt><dd>{{ execution.feedback?.businessValidationPassed === true ? '回执记录通过' : '未独立验证通过' }}</dd></div>
+            <div><dt>产物状态</dt><dd>{{ execution.feedback?.outputStatus || (execution.feedback?.resultAvailable ? '已归档' : '无已验证产物') }}</dd></div>
           </dl>
           <p v-if="timingErrors[execution.executionId]">{{ timingErrors[execution.executionId] }}</p>
           <p v-if="execution.feedback?.error" class="diagnostic-message">安全错误消息：{{ execution.feedback.error.message }}</p>
@@ -145,7 +142,7 @@
         <article v-for="repair in repairs" :key="repair.to.executionId" class="python-repair" :data-repair-execution="repair.to.executionId">
           <strong>失败执行 {{ repair.from.ordinal }}（{{ repair.from.script ? 'v' + repair.from.script.scriptVersion : '版本未记录' }}） → 后续执行 {{ repair.to.ordinal }}（{{ repair.to.script ? 'v' + repair.to.script.scriptVersion : '版本未记录' }}）</strong>
           <p>{{ repair.from.executionId }} → {{ repair.to.executionId }}</p>
-          <p>{{ repair.status }} · 后续产物校验 {{ repair.to.feedback?.validationStatus || '待回执' }} · 业务校验 {{ repair.to.feedback?.businessValidationPassed === true ? '回执通过' : '未独立验证通过' }}</p>
+          <p>{{ repair.status }} · 后续产物状态 {{ repair.to.feedback?.outputStatus || '待回执' }}</p>
           <button type="button" @click="selectRepair(repair)">查看修复 Diff</button>
         </article>
         <h4>Python 执行时间线</h4>
@@ -243,7 +240,7 @@
         <h4 ref="codePanel">代码工作区 · {{ version?.fileName || code?.fileName || '待提交' }}</h4>
         <p v-if="!versions.length">尚无完整代码版本。模型请求期间显示 CODING，返回完整工具参数后显示代码。</p>
         <label v-if="versions.length">版本 <select v-model="selectedOperation"><option v-for="(version, index) in versions" :key="version.operationId" :value="version.operationId">v{{ version.scriptVersion ?? index + 1 }} · {{ version.fileName }} · {{ stageLabels[version.state] || version.state }} · {{ time(version.generatedAt) }}</option></select></label>
-        <p v-if="version">SHA-256：{{ version.hash }} · {{ stageLabels[version.state] || version.state }} · 校验 {{ version.validationStatus || '待回执' }} {{ version.outputStatus || '' }}</p>
+        <p v-if="version">SHA-256：{{ version.hash }} · {{ stageLabels[version.state] || version.state }} {{ version.outputStatus || '' }}</p>
         <p v-if="codeError" role="alert">{{ codeError }} <button @click="loadCode">重读源码</button></p>
         <nav v-if="code"><button @click="showDiff = false">完整源码</button><button @click="loadDiff" :disabled="!previousVersion">与上一版本对比</button></nav>
         <p v-if="code?.redacted">源码中的凭据已脱敏；展示文本不用于执行或哈希计算。</p>

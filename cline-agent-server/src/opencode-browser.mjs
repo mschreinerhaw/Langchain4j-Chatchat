@@ -12,7 +12,9 @@ const tool={name:'test',description:'Offline work/ or output/ HTML; page-relativ
   path:{type:'string'},assets:{type:'array',items:{type:'string'},maxItems:16},
   viewport:{type:'string',enum:['desktop','tablet','phone']},
   steps:{type:'array',maxItems:40,items:{type:'object',required:['action'],additionalProperties:false,
-   properties:{action:{type:'string',enum:['click','fill','press','text','exact','chart','bars','route','reload','value']},selector:{type:'string'},value:{type:'string'}}}}
+   properties:{action:{type:'string',enum:['click','fill','press','text','exact','chart','bars','route','reload','value']},selector:{type:'string',
+     description:'CSS selector, never visible text. For text use body or a specific element. For bars select the parent SVG or chart container, not individual rects.'},
+    value:{type:'string',description:'Expected text, input or option value, key, route, or JSON number array for bars.'}}}}
  }}};
 
 // An MCP section can be larger than a model token count. Keep the independent
@@ -207,36 +209,50 @@ async function chunk({path,content,sha256,part,final}){
 }
 
 const progressIndex = process.argv.indexOf('--progress-dir');
-let progress, verifyDashboard;
+let progress, verifyBrowser;
 if(progressIndex>0) {
- tool.description=tool.description.replace('Fresh browser per call.', 'Fresh browser except identical SDK checks within five minutes.');
- tool.inputSchema.properties.fresh={type:'boolean',description:'Force a new browser run for dashboardChecks, including a new screenshot.'};
+ tool.description=tool.description.replace('Fresh browser per call.', 'Batch viewports share one offline browser without screenshots. Successful checks reusable for 5 min per viewport and loaded assets.');
+ tool.inputSchema.properties.viewports={type:'array',items:tool.inputSchema.properties.viewport,
+  minItems:1,maxItems:3,uniqueItems:true,description:'Instead of viewport. Same steps or SDK dashboardChecks on each, isolated page per size.'};
+ tool.inputSchema.properties.fresh={type:'boolean',description:'Bypass reuse. Single viewport runs capture a screenshot.'};
  tool.inputSchema.properties.dashboardChecks={type:'boolean',
   description:'Run the matching SDK dashboard filter, tab, range and reset checks together. Alternative to steps.'};
 }
 async function run(args){
- const project=await bundle(args);
+ const started=Date.now();
+ const views=args.viewports??[args.viewport??'desktop'];
+ if(!Array.isArray(views)||views.length<1||views.length>3||new Set(views).size!==views.length||
+    views.some(v=>!['desktop','tablet','phone'].includes(v))||
+    (args.viewports!==undefined&&(progressIndex<1||args.viewport!==undefined||!Array.isArray(args.viewports))))
+   throw Error('Use viewport or 1-3 distinct viewports');
+ const project=await bundle({...args,viewport:args.viewports??views[0]});
  if(args.dashboardChecks===true){
   if(progressIndex<1 || args.steps?.length)throw Error('Use dashboardChecks alone on an authorized dashboard');
   progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
-  // Check the exact immutable bytes sent to the browser, without a second file read.
   project.steps=progress.checks(project.entrySha256);
-  if(!args.assets?.length) {
-    project.check=digest(JSON.stringify([project.projectSha256,project.viewport,project.steps]));
-    verifyDashboard ??= (await import('./analysis-progress.mjs')).dashboardHistory();
-  }
-  project.input=JSON.stringify({...JSON.parse(project.input),steps:project.steps});
-  if(project.input.length>3000000)throw Error('Encoded preview too large');
+  project.dashboardChecks=true;
  }
- const receipt=project.check ? await verifyDashboard(project,args.fresh,execute) : await execute(project);
- if(receipt.reused)return {...receipt,entry:project.path,entrySha256:project.entrySha256};
+ if(progressIndex>0)verifyBrowser ??= (await import('./analysis-progress.mjs')).dashboardHistory();
+ const receipt=verifyBrowser?await verifyBrowser(project,args.fresh,execute):await execute(project);
  if(progressIndex>0){
-  try{
-   progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
-   const controls=progress.browser(project.entrySha256,receipt,project);
-   if(controls)receipt.dashboardControls=controls;
-  }catch{receipt.progressSaved=false;}
+  for(const report of receipt.reports??[receipt]){
+   if(report.reused||!report.viewport)continue;
+   // A batch reports pass counts, not repeated page text or console output.
+   const compact=receipt.reports && report.status==='PASSED';
+   try{
+    progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
+    const check=digest(JSON.stringify([project.projectSha256,report.viewport,project.steps]));
+    const controls=progress.browser(project.entrySha256,report,{...project,check});
+    if(controls)report.dashboardControls=controls;
+   }catch{report.progressSaved=false;}
+   if(compact){
+    report.verifiedSteps=report.results.length;
+    delete report.results;
+    delete report.logs;
+   }
+  }
  }
+ receipt.elapsedMs=Date.now()-started;
  return {...receipt,entry:project.path,entrySha256:project.entrySha256};
 }
 

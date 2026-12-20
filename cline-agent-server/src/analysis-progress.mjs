@@ -111,27 +111,57 @@ async function mountedInputs() {
   } catch (e) { return {state:e.code==='ENOENT'?'missing':'unavailable',snapshots}; }
 }
 
-// Only live process memory can serve an earlier SDK check. The persistent
-// ledger is discovery metadata, never a substitute for a browser run.
+// Reuse is process-local. Persisted progress is discovery metadata only.
 export function dashboardHistory() {
   const passed=new Map();
-  return async function verify(project, fresh, execute) {
-    const key=project.check;
-    if(!key) return execute(project);
-    const previous=passed.get(key);
-    if(!fresh && previous && Date.now()-previous.at<300000) {
-      return {status:'PASSED',reused:true,executed:false,checkedAt:new Date(previous.at).toISOString(),
-        projectSha256:project.projectSha256,viewport:project.viewport,verifiedSteps:project.steps.length,
-        width:previous.width,height:previous.height,overflow:previous.overflow};
+  const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  return async function verify(project,fresh,execute) {
+    const batch=Array.isArray(project.viewport);
+    const views=batch?project.viewport:[project.viewport];
+    const {files}=JSON.parse(project.input);
+    const names=Object.keys(files);
+    const fingerprints=new Map(names.map(name=>[name,hash(files[name])]));
+    const key=view=>hash([project.path,names,view,project.steps,!!project.dashboardChecks]);
+    const reports=new Map();
+    const missing=[];
+    for(const view of views){
+      const previous=passed.get(key(view));
+      if(!fresh && previous && Date.now()-previous.at<300000 &&
+          previous.dependencies.every(([name,sha])=>fingerprints.get(name)===sha)){
+        reports.set(view,{...previous.summary,reused:true,executed:false,
+          checkedAt:new Date(previous.at).toISOString(),projectSha256:project.projectSha256,
+          checkedProjectSha256:previous.projectSha256});
+      }else{
+        passed.delete(key(view));
+        missing.push(view);
+      }
     }
-    passed.delete(key);
-    const result=await execute(project);
-    if(result.status==='PASSED' && result.viewport===project.viewport &&
-        result.results?.length===project.steps.length && result.projectSha256===project.projectSha256) {
-      if(passed.size>=12) passed.delete(passed.keys().next().value);
-      passed.set(key,{at:Date.now(),width:result.width,height:result.height,overflow:result.overflow});
+    if(missing.length){
+      const viewport=batch?missing:missing[0];
+      const input=JSON.stringify({path:project.path,files,steps:project.steps,viewport});
+      if(input.length>3000000)throw Error('Encoded preview too large');
+      const result=await execute({...project,input,viewport});
+      if(batch && !result.reports)return result;
+      const rendered=batch?result.reports:[result];
+      if(rendered.length!==missing.length)throw Error('Incomplete browser batch');
+      for(const [i,r] of rendered.entries()){
+        const view=missing[i];
+        if(batch && r.viewport!==view)throw Error('Unexpected viewport');
+        reports.set(view,r);
+        if(r.status!=='PASSED'||r.viewport!==view||r.results?.length!==project.steps.length||
+            result.projectSha256!==project.projectSha256)continue;
+        const used=new Set([project.path,...(r.dependencies??names)]);
+        if(passed.size>=24)passed.delete(passed.keys().next().value);
+        passed.set(key(view),{at:Date.now(),projectSha256:project.projectSha256,
+          dependencies:names.filter(name=>used.has(name)).map(name=>[name,fingerprints.get(name)]),
+          summary:{status:'PASSED',viewport:view,verifiedSteps:project.steps.length,
+            width:r.width,height:r.height,overflow:r.overflow}});
+      }
     }
-    return result;
+    if(!batch)return reports.get(views[0]);
+    const ordered=views.map(v=>reports.get(v));
+    return {status:ordered.every(r=>r.status==='PASSED')?'PASSED':'FAILED',
+      projectSha256:project.projectSha256,reports:ordered,executedViews:missing};
   };
 }
 

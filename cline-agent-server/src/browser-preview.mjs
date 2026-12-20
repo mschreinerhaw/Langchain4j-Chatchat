@@ -8,10 +8,10 @@ const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'tex
 const csp="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'";
 const short=value=>String(value).slice(0,240);
 async function inspect({path,files,steps=[],viewport='desktop'}) {
- const sizes=new Map([['desktop',[1200,800]],['tablet',[768,1024]],['phone',[390,844]]]);
- if(!sizes.has(viewport))throw Error('Unknown viewport');
- const [width,height]=sizes.get(viewport);
- if(!Array.isArray(steps)||steps.length>40||typeof files?.[path]!=='string')throw Error('Invalid preview');
+ const batch=Array.isArray(viewport);
+ const views=batch?viewport:[viewport];
+ if(!views.length||views.length>3||new Set(views).size!==views.length||
+    views.some(v=>!['desktop','tablet','phone'].includes(v)))throw Error('Unknown viewport');
  // Chromium's namespace sandbox is unavailable under the locked-down OCI policy.
  // Use a private pipe, never expose a DevTools socket or load a file URL.
  const chrome=spawn('/usr/bin/chromium',['--headless','--no-sandbox','--no-zygote','--single-process',
@@ -19,7 +19,8 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   '--disable-extensions','--disable-sync','--no-first-run','--no-default-browser-check','--renderer-process-limit=1',
   '--user-data-dir=/tmp/preview','--remote-debugging-pipe','about:blank'],
   {stdio:['ignore','ignore','ignore','pipe','pipe'],env:{HOME:'/tmp',PATH:'/usr/bin:/bin',LANG:'C.UTF-8'}});
- const pending=new Map(), errors=[], logs=[], results=[];
+ const pending=new Map();
+ let errors, logs, results, dependencies;
  let sequence=0,sessionId,buffer='',loaded;
  const failure=message=>{if(errors.length<10)errors.push(short(message));};
  function call(method,params={}){
@@ -60,6 +61,7 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
    const type=imageType||mime[extension];
    const send=options=>call('Fetch.fulfillRequest',{requestId:p.requestId,...options}).catch(e=>failure(e.message));
    if(url.origin===origin&&Object.hasOwn(files,key)&&typeof type==='string'&&typeof files[key]==='string'){
+    dependencies.add(key);
     void send({responseCode:200,responseHeaders:[{name:'Content-Type',value:imageType||type+'; charset=utf-8'},
      {name:'X-Content-Type-Options',value:'nosniff'},
      {name:'Content-Security-Policy',value:csp}],body:imageType?files[key]:Buffer.from(files[key]).toString('base64')});
@@ -79,10 +81,19 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
    event(JSON.parse(packet));
   }
  });
- try{
+ async function render(viewport){
+  const sizes=new Map([['desktop',[1200,800]],['tablet',[768,1024]],['phone',[390,844]]]);
+  const [width,height]=sizes.get(viewport);
+  if(!Array.isArray(steps)||steps.length>40||typeof files?.[path]!=='string')throw Error('Invalid preview');
+  errors=[];logs=[];results=[];dependencies=new Set([path]);loaded=null;
+  const started=Date.now();
   const {targetId}=await call('Target.createTarget',{url:'about:blank'});
   ({sessionId}=await call('Target.attachToTarget',{targetId,flatten:true}));
   for(const domain of ['Page','Runtime','Fetch'])await call(domain+'.enable');
+  if(views.length>1){
+   await call('Storage.clearDataForOrigin',{origin,storageTypes:'all'});
+   await call('Network.setCacheDisabled',{cacheDisabled:true});
+  }
   await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:viewport!=='desktop'});
   const ready=new Promise(resolve=>{loaded=resolve;});
   await call('Page.navigate',{url:origin+'/'+path.split('/').map(encodeURIComponent).join('/')});
@@ -150,8 +161,17 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
    failure('Horizontal overflow: '+overflow+'px'+(sources?' at '+sources:''));
   }
   if(viewport!=='desktop'&&cssVisualViewport.clientWidth>width+1)failure('Layout wider than device; check viewport meta');
-  const {data}=await call('Page.captureScreenshot',{format:'png'});
-  return {status:errors.length?'FAILED':'PASSED',viewport,width,height,overflow,results,errors,logs,data};
+  const {data}=batch?{}:await call('Page.captureScreenshot',{format:'png'});
+  sessionId=undefined;
+  if(views.length>1)await call('Target.closeTarget',{targetId});
+  return {status:errors.length?'FAILED':'PASSED',viewport,width,height,overflow,results,errors,logs,data,
+    dependencies:[...dependencies],renderMs:Date.now()-started};
+ }
+ try{
+  if(!Array.isArray(viewport))return await render(viewport);
+  const reports=[];
+  for(const view of views)reports.push(await render(view));
+  return {status:reports.every(r=>r.status==='PASSED')?'PASSED':'FAILED',reports};
  }finally{chrome.kill('SIGKILL');}
 }
 
@@ -281,6 +301,9 @@ async function probe({action,selector,value}){
     throw Error('Missing selector '+selector+'; malformed HTML attribute on <'+node.localName+'>: '+attr.slice(0,64)+'; check attribute quotes');
    }
    if(selector.startsWith('#')&&node.id&&ids.length<6&&node.id.startsWith(selector.slice(1,4)))ids.push(node.id.slice(0,28));
+  }
+  if(action==='text' && selector.trim() && document.body?.innerText.includes(selector)){
+   throw Error('Missing CSS selector. Visible text belongs in value; use selector "body" or a narrower CSS selector.');
   }
   throw Error('Missing selector '+selector+(ids.length?'; related IDs: '+ids.join(', '):''));
  }

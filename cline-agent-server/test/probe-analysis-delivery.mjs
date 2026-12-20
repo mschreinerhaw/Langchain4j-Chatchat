@@ -58,6 +58,7 @@ assert.equal((await deliveryCheck(execute,true)).status,'UNAVAILABLE');
 await unlink('output/escape.png');
 const result=await deliveryCheck(execute,true);
 assert.equal(result.status,'PASSED',JSON.stringify(result));
+assert.ok(Number.isInteger(result.elapsedMs)&&result.elapsedMs>0);
 const page=await readFile(result.entry,'utf8');
 assert.equal(sha(page),result.entrySha256);
 assert.equal(result.markdownSha256,sha(md));

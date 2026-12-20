@@ -55,9 +55,10 @@ export async function deliveryCheck(execute,allowCompanion=false){
   }
   if(assets.size)project=await bundle({path,assets:[...assets]});
   if(project.entrySha256!==entrySha256)throw Error('Entry changed during preview');
+  const started=Date.now();
   const result=await execute(project);
   return {entry:path,entrySha256,...(derived?{markdownSha256:derived.source}:{}),projectSha256:project.projectSha256,viewport:'desktop',
-   status:result.status,width:result.width,height:result.height,overflow:result.overflow,
+   elapsedMs:Date.now()-started,status:result.status,width:result.width,height:result.height,overflow:result.overflow,
    results:[],errors:(result.errors??[]).slice(0,3).map(message=>String(message).slice(0,160))};
  }catch{
   return {status:'UNAVAILABLE',entry:path,entrySha256,errors:['Cannot prepare offline preview for selected report'],results:[]};

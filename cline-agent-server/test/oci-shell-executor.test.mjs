@@ -113,6 +113,25 @@ test('actual Docker argv, stdin, stdout, stderr, exit, mount guards and cancel',
    const errors=JSON.parse(Buffer.concat(chunks)).errors.join(' ');
    assert.match(errors,/Missing selector #grid; malformed HTML attribute/);
    assert.match(errors,/Horizontal overflow: .*table#wide/);
+   const views=['desktop','tablet','phone'];
+   async function benchmark(viewport){
+    const start=Date.now();
+    const socket=await connect('',{browser:true,liveness:true,stdin:JSON.stringify({viewport,path:'work/check.html',
+      files:{'work/check.html':'<meta name="viewport" content="width=device-width"><script>if(localStorage.seen)throw Error("state leak");localStorage.seen=1</script><link rel="stylesheet" media="(max-width:500px)" href="a.css"><div id="main">ready</div>',
+       'work/a.css':'body{margin:0}'},steps:[{action:'text',selector:'#main',value:'ready'}]})});
+    const chunks=[];
+    for await(const {channel,bytes} of frames(socket))if(channel===1)chunks.push(bytes);
+    const result=JSON.parse(Buffer.concat(chunks));
+    assert.equal(result.status,'PASSED',JSON.stringify(result.errors??result.reports??result.error));
+    if(Array.isArray(viewport)){
+      assert.deepEqual(result.reports.map(r=>r.viewport),views);
+      assert.ok(result.reports.every(r=>!r.data&&r.dependencies.includes('work/check.html')));
+    }
+    return Date.now()-start;
+   }
+   let separateMs=0;
+   for(const v of views)separateMs+=await benchmark(v);
+   console.log({separateMs,batchMs:await benchmark(views)});
    for(const broken of [true,false]){
     const files={'work/app.html':'<style>html{scroll-behavior:smooth} body{padding-top:1300px}</style><input id="x"><button id="add">Add</button><p id="total"></p><script src="a.js"></script>',
      'work/a.js':'add.onclick=()=>{'+(broken?'console.error("bad state");throw Error("missing price")':'total.textContent=Number(x.value)+2')+'}'};

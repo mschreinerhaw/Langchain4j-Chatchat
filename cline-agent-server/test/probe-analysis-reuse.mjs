@@ -27,6 +27,7 @@ const server=createServer({allowHalfOpen:true},async socket=>{
   await once(socket,'end');
   const raw=Buffer.concat(chunks);
   launches++;
+  await writeFrame(socket,4,Buffer.from([1]));
   const result=spawnSync(process.execPath,[script('browser-preview')],{
     input:raw.subarray(raw.indexOf(10)+1),timeout:35000,maxBuffer:6*1024*1024});
   assert.equal(result.status,0);
@@ -64,6 +65,22 @@ try {
   assert.ok((await check({viewport:'phone'})).screenshot);
   assert.ok((await check({dashboardChecks:false,steps:report.browserSteps})).screenshot);
   assert.equal(launches,4);
+  const batch=await check({viewports:['phone','desktop','tablet']});
+  assert.deepEqual(batch.executedViews,['tablet']);
+  assert.equal(launches,5);
+  const warm=await check({viewports:['desktop','phone','tablet']});
+  assert.deepEqual(warm.executedViews,[]);
+  const cold=await check({fresh:true,viewports:['desktop','phone','tablet']});
+  assert.equal(cold.reports.length,3);
+  console.log({sdkBatchMs:cold.elapsedMs,sdkWarmMs:warm.elapsedMs});
+  const path='work/incremental.html';
+  appendFileSync(path,'<meta name="viewport" content="width=device-width"><script>if(innerWidth<500)document.head.append(Object.assign(document.createElement("script"),{src:"phone.js"}))</script>');
+  appendFileSync('work/phone.js','document.title="phone";');
+  const options={path,dashboardChecks:false,viewports:['desktop','phone'],assets:['phone.js']};
+  assert.deepEqual((await check(options)).executedViews,options.viewports);
+  appendFileSync('work/phone.js',' ');
+  assert.deepEqual((await check(options)).executedViews,['phone']);
+  assert.deepEqual((await check(options)).executedViews,[]);
   appendFileSync(report.path,' ');
   assert.match((await check()).message,/No matching dashboard/);
   console.log('PASS: compact discovery, reuse, fresh, viewport, explicit steps and changed revision');

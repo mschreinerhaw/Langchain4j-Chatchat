@@ -23,6 +23,49 @@ def select(record, keys):
     return {key: record[key] for key in keys if key in record}
 
 
+def browser_cost(timeline, elapsed):
+    """Measure browser waits and the wider edit/recheck window separately."""
+    pending, intervals = {}, []
+    unmatched = failures = timed_receipts = 0
+    for event in timeline:
+        key = event.get("toolCallId")
+        kind = event.get("type")
+        if event.get("tool") != "runtime_browser_test" and key not in pending:
+            continue
+        at = event.get("atMs")
+        if kind == "TOOL_STARTED":
+            if not key or key in pending or at is None:
+                unmatched += 1
+            else:
+                pending[key] = at
+        elif kind in ("TOOL_COMPLETED", "TOOL_FAILED"):
+            failures += kind == "TOOL_FAILED"
+            start = pending.pop(key, None)
+            if start is None and at is not None and str(key).startswith("delivery-browser-"):
+                duration = event.get("browserElapsedMs")
+                if type(duration) is int and 0 <= duration <= min(at, 42000):
+                    start = at - duration
+                    timed_receipts += 1
+            if start is None or at is None or at < start:
+                unmatched += 1
+            else:
+                intervals.append((start, at))
+    unmatched += len(pending)
+    end = None
+    busy = 0
+    for start, stop in sorted(intervals):
+        busy += max(0, stop - (max(start, end) if end is not None else start))
+        end = max(end, stop) if end is not None else stop
+    window = end - min(intervals)[0] if intervals else None
+    def percent(ms):
+        return round(ms * 100 / elapsed, 2) if ms is not None and elapsed and elapsed > 0 else None
+    return dict(pairedCalls=len(intervals)-timed_receipts, timedDeliveryChecks=timed_receipts, unmatchedEvents=unmatched, failures=failures,
+                browserWaitMs=busy, observedWaitPct=percent(busy), firstToLastCheckMs=window,
+                observedWindowPct=percent(window),
+                under15Pct=(window * 100 < elapsed * 15) if window is not None and not unmatched
+                and elapsed and elapsed > 0 else None)
+
+
 def audit(api, row):
     path = f"/coding-monitor/tasks/{row['runId']}/{row['taskId']}"
     detail = api(path)
@@ -42,6 +85,14 @@ def audit(api, row):
                 name = event.get("summary", "")
                 if re.fullmatch(r"[a-zA-Z0-9_:.\-]{1,80}", name):
                     item["tool"] = name
+            if item.get("tool") == "runtime_browser_test" and str(item.get("toolCallId")).startswith("delivery-browser-"):
+                raw = (event.get("workbench") or {}).get("result")
+                try:
+                    receipt = json.loads(raw) if isinstance(raw, str) else raw
+                except ValueError:
+                    receipt = None
+                if isinstance(receipt, dict) and type(receipt.get("elapsedMs")) is int:
+                    item["browserElapsedMs"] = receipt["elapsedMs"]
             timeline.append(item)
         if page["nextSequence"] <= cursor:
             raise ValueError("Monitor cursor did not advance")
@@ -98,6 +149,7 @@ def audit(api, row):
         "taskId": row["taskId"], "engineVersion": detail.get("engineVersion"), "status": outcome["status"],
         "reason": outcome.get("reasonCode"), "formalArtifactStatus": detail.get("formalArtifactDeliveryStatus"),
         "elapsedMs": milliseconds(ended, created),
+        "browserCost": browser_cost(timeline, milliseconds(ended, created)),
         "providerIntervalUnionMs": sum(milliseconds(end, start) for start, end in intervals),
         "observedProviderTokens": sum(item["usage"].get("totalTokens") or 0 for item in rounds),
         "providerUsageReceipts": sum(item["usage"].get("totalTokens") is not None for item in rounds),

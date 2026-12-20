@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {dashboardHistory} from '../src/analysis-progress.mjs';
+
+test('browser reuse is scoped to successful checks, loaded dependencies and the current process',async()=>{
+ const verify=dashboardHistory();
+ const path='output/index.html';
+ const files={[path]:'hello','output/style.css':'a','output/b.js':'b'};
+ let calls=0;
+ let status='PASSED';
+ const execute=async p=>{
+  calls++;
+  return {status,projectSha256:p.projectSha256,viewport:p.viewport,results:p.steps,dependencies:[path,'output/style.css']};
+ };
+ const run=(options={},fresh=false,check=verify)=>check({
+  path,steps:[],viewport:'desktop',input:JSON.stringify({path,files}),projectSha256:'bundle-'+calls,...options
+ },fresh,execute);
+ await run();
+ files['output/b.js']='changed';
+ assert.equal((await run()).reused,true);
+ assert.equal(calls,1);
+ files['output/style.css']='updated';
+ await run();
+ files[path]='new entry';
+ await run();
+ await run({steps:[{action:'reload'}]});
+ await run({dashboardChecks:true});
+ await run({},false,dashboardHistory());
+ assert.equal(calls,6);
+ status='FAILED';
+ await run({},true);
+ await run();
+ status='PASSED';
+ await run();
+ assert.equal(calls,9);
+ assert.equal((await run()).executed,false);
+ delete files['output/b.js'];
+ await run();
+ assert.equal(calls,10);
+});

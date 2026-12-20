@@ -284,12 +284,12 @@ async function startWorker(s){
  emit(s,'context.configured',{model:config.model,contextWindow:config.modelOptions?.contextWindow??null,maxOutputTokens:config.modelOptions?.maxOutputTokens??null});
 }
 function recordOpenCodePython(s, invocation, result){
- const file=invocation.path;
+ const file=result?.scriptPath ?? invocation.path;
  if(typeof file!=='string'||file.length>512||!file.endsWith('.py')||!result
     ||(!Number.isInteger(result.exitCode)&&!/^SIG[A-Z0-9]+$/.test(result.signal)))return;
  const recordId=randomUUID(), emitCommand=(type,payload)=>emit(s,type,payload);
  commandEvidence(s,{type:'started',recordId,source:'OPENCODE_PYTHON_TOOL_RECEIPT',cwd:s.workspace,
-  startedAt:new Date(invocation.startedAt).toISOString(),command:{executable:'/usr/local/bin/python3',args:['-I','-B',file]}},emitCommand);
+  startedAt:new Date(invocation.startedAt).toISOString(),command:{executable:'/usr/local/bin/python3',args:['-I','-B',...(result.workspaceEntry?[fileURLToPath(new URL('./opencode-python-entry.py',import.meta.url))]:[]),file]}},emitCommand);
  for(const stream of ['stdout','stderr'])commandEvidence(s,{type:'data',recordId,stream,data:Buffer.from(result[stream])},emitCommand);
  commandEvidence(s,{type:'completed',recordId,exitCode:result.exitCode,signal:result.signal??null,
   finishedAt:new Date().toISOString(),durationMs:Date.now()-invocation.startedAt},emitCommand);

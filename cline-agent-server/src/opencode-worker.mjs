@@ -336,13 +336,15 @@ export async function openCodeWorker(config, session) {
       },
       ...(browser ? {runtime_browser:{
         type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),
-          ...(agent === 'runtime-analysis' ? ['--output-tokens',String(maxOutputTokens)] : [])],
+          ...(agent === 'runtime-analysis' ? ['--output-tokens',String(maxOutputTokens),'--work-scripts'] : [])],
         cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},
       }} : {}),
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {
         type: 'local', command: [process.execPath, python,
           ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('editor')
-            ? ['--create-source'] : [])], cwd: '/workspace', codemode: false,
+            ? ['--create-source','--output-tokens',String(maxOutputTokens)] : []),
+          ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('read_files')
+            ? ['--dataset-profile'] : [])], cwd: '/workspace', codemode: false,
         protocol: 'legacy', timeout: { execution: 130000 },
       } } : {}),
       ...(workflows ? { template_workflow: {

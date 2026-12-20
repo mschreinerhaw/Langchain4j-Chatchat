@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -11,16 +12,24 @@ const python = '/usr/local/bin/python3';
 const safePath = path => typeof path === 'string' && path.length <= 512
   && path.split('/').every(part => /^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_. -]*$/u.test(part) && part.trim() === part);
 const createSource = process.argv.includes('--create-source');
+const datasetProfile = process.argv.includes('--dataset-profile');
+const sectionArg = process.argv.indexOf('--output-tokens');
+const tokens = sectionArg >= 0 ? Number(process.argv[sectionArg + 1]) : 0;
+const sourceLimit = Number.isSafeInteger(tokens) && tokens > 0 ? Math.min(16384,Math.max(1,Math.floor(tokens/2))) : 16384;
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI using the preinstalled analysis Python runtime. '
-    + 'Use input/ for authorized snapshots and output/ for deliverables. Pass a .py path, never a dataset. Reuse verified stdout via stdoutFile (check SHA-256) before rerunning unchanged work.',
+    + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
+      ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
+      : 'Pass a .py path, never a dataset. ') + 'Reuse verified stdout via stdoutFile (check SHA-256) before rerunning unchanged work.',
   inputSchema: {
     type: 'object', additionalProperties: false,
     properties: {
-      path: { type: 'string', description: 'Python source file relative to the workspace or under /workspace/' },
-      ...(createSource ? {source:{type:'string',minLength:1,maxLength:16384,
-        description:'Python source for a NEW work/<name>.py, created exclusively before execution. Omit for existing files.'}} : {}),
+      path: { type: 'string', maxLength:512, description: datasetProfile
+        ? 'Workspace .py script, or registered input dataset path for profiling without source'
+        : 'Python source file relative to the workspace or under /workspace/' },
+      ...(createSource ? {source:{type:'string',minLength:1,maxLength:sourceLimit,
+        description:'Python source for a NEW work/<name>.py (bare filenames resolve under work/), created exclusively before execution. Omit for existing files.'}} : {}),
       module: { type: 'string', enum: ['analysis_sdk'] },
       args: { type: 'array', items: { type: 'string' }, maxItems: 2,
         description: 'Optional SDK arguments: --help, --discover, --profile-all, --explore, --dataset <reference>, or --query-request work/<file>.json' },
@@ -31,9 +40,24 @@ const tool = {
 };
 
 async function pythonArguments(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid Python arguments');
+  let path = input.path;
+  if (typeof path === 'string') {
+    if (path.startsWith(workspace + '/')) path = path.slice(workspace.length + 1);
+    if (path.startsWith('./')) path = path.slice(2);
+  }
+  const bare = safePath(path) && !path.includes('/') && path.endsWith('.py');
+  if (bare && createSource) {
+    // Never shadow an existing entry, including symlinks, in the original directory.
+    try { await lstat(resolve(workspace,path)); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw Error('Could not inspect Python source path');
+      path = 'work/' + path;
+    }
+  }
   if (input && Object.hasOwn(input,'source') && (!createSource || typeof input.source !== 'string'
-      || !input.source.trim() || input.source.length > 16384 || !/^work\/[^/]+\.py$/.test(input.path)
-      || !safePath(input.path) || Object.keys(input).some(k=>!['path','source'].includes(k))))
+      || !input.source.trim() || input.source.length > 16384 || !/^work\/[^/]+\.py$/.test(path)
+      || !safePath(path) || Object.keys(input).some(k=>!['path','source'].includes(k))))
     throw Error('Source creation requires an authorized new work/<name>.py and nonempty source.');
   if (input?.module === 'analysis_sdk' && !Object.hasOwn(input, 'path')) {
     const args = Object.hasOwn(input, 'args') ? input.args : [];
@@ -49,9 +73,10 @@ async function pythonArguments(input) {
       return ['-m', 'analysis_sdk', ...args];
     throw Error('Invalid analysis_sdk operation');
   }
-  // Native read/write accept absolute paths inside the authorized workspace.
-  const path = typeof input?.path === 'string' && input.path.startsWith(workspace + '/')
-    ? input.path.slice(workspace.length + 1) : input?.path;
+  if (datasetProfile && safePath(path) && path.startsWith('input/') && !path.endsWith('.py')
+      && Object.keys(input).length === 1) {
+    return ['-m', 'analysis_sdk', '--dataset-path', path];
+  }
   if (!safePath(path) || !path.endsWith('.py') || Object.hasOwn(input, 'module') || Object.hasOwn(input, 'args'))
     throw Error('Expected a workspace-relative Python source file');
   const file = resolve(workspace, path);
@@ -127,7 +152,9 @@ async function execute(input) {
   } catch (error) {
     return resultContent({ status: 'FAILED', error: error.message, exitCode: null, stdout: '', stderr: '' });
   }
-  const child = spawn(python, ['-I', '-B', ...args], {
+  const useEntry = createSource && args[0].startsWith(workspace+'/work/');
+  const entry = useEntry ? [fileURLToPath(new URL('./opencode-python-entry.py',import.meta.url))] : [];
+  const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
         PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
         MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', MATPLOTLIBRC: '/opt/chatchat/matplotlib',
@@ -142,9 +169,18 @@ async function execute(input) {
     ]);
     const failure = child.killed ? 'Python exceeded the execution time limit' :
       signal ? 'Python was terminated by ' + signal : exitCode !== 0 ? 'Python exited with code ' + exitCode : null;
-    return resultContent({exitCode, stdout:stdout.text, stderr:stderr.text,
+    const scriptPath = args[0].startsWith(workspace + '/') ? args[0].slice(workspace.length+1) : undefined;
+    let sdkCode;
+    if (failure && args[0]==='-m') {
+      try {
+        const receipt=JSON.parse(stdout.text);
+        if (receipt.schemaVersion==='analysis-tool-receipt.v1' && /^[A-Z0-9_]{1,64}$/.test(receipt.code)) sdkCode=receipt.code;
+      } catch {}
+    }
+    return resultContent({exitCode, stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
+      ...(args[2]==='--dataset-path'?{operation:'dataset.profile'}:{}),
       ...(!failure && stdout.saved ? {stdoutFile:stdout.saved} : {}), ...(signal ? {signal} : {}),
-      ...(failure ? {status:'FAILED',error:failure} : {})});
+      ...(failure ? {status:'FAILED',error:sdkCode ? failure+' ('+sdkCode+')' : failure} : {})});
   } catch {
     child.kill('SIGKILL');
     return resultContent({status:'FAILED',error:'Python could not start or persist its output',exitCode:null,stdout:'',stderr:''});

@@ -32,8 +32,13 @@ function client(...args){
  }};
 }
 const entry='work/index.html',js='work/app.js',css='work/app.css';
-let mcp=client('--output-tokens','4096');
+let mcp=client('--output-tokens','4096','--work-scripts');
 try {
+ const py='work/parts.py';
+ const first=await mcp.send(py,'value=6\n');
+ await mcp.send(py,'print(value*7)\n',first.sha256);
+ assert.equal(await readFile('/workspace/'+py,'utf8'),'value=6\nprint(value*7)\n');
+ await assert.rejects(mcp.send('output/report.py','print(0)'));
  const size=await mcp.sectionLimit();
  assert.equal(size,2048);
  const file='output/sections/test.html';

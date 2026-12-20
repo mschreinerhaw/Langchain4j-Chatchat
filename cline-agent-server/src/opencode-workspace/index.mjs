@@ -8,15 +8,16 @@ const aliases = [
   ['/work/', 'work/'], ['/output/', 'output/'],
 ];
 
-function scriptPath(path) {
+function scratchPath(path) {
   const relative = path.replace(/^(?:\/workspace\/|\.\/)/, '');
+  if (/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*\.(?:html|css|js|mjs)$/u.test(relative)) return relative;
   if (/^(?:scripts\/)?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.py$/u.test(relative)) return relative;
 }
 
 export function workspacePath(path) {
   if (typeof path !== 'string' || /[\\:\x00-\x1f\x7f]/.test(path)) return;
-  const script = scriptPath(path);
-  if (script) return 'work/' + script;
+  const scratch = scratchPath(path);
+  if (scratch) return 'work/' + scratch;
   const alias = aliases.find(([prefix]) => path.startsWith(prefix));
   if (!alias) return;
   const parts = path.slice(alias[0].length).split('/');
@@ -79,22 +80,25 @@ export async function registerWorkspacePaths(tool, root, restore) {
   const written = new Set();
   const pending = new Map();
   await tool.hook('execute.before', event => {
-    if (!['write', 'read', 'edit', 'runtime_python_execute'].includes(event.tool)) return;
+    if (!['write', 'read', 'edit', 'runtime_python_execute', 'runtime_browser_test', 'runtime_browser_chunk'].includes(event.tool)) return;
     const path = event.input?.path;
     const target = workspacePath(path);
     if (!target) return;
+    if (event.tool.startsWith('runtime_browser_') && !scratchPath(path)) return;
+    const creating = event.tool === 'write' || (event.tool === 'runtime_browser_chunk'
+      && typeof event.input.content === 'string' && event.input.sha256 === undefined);
     if (restore) {
       const snapshot = restore();
       restore = undefined;
-      for (const alias of snapshot?.paths ?? []) written.add(JSON.stringify([snapshot.id, scriptPath(alias) ?? alias]));
+      for (const alias of snapshot?.paths ?? []) written.add(JSON.stringify([snapshot.id, scratchPath(alias) ?? alias]));
     }
-    const script = scriptPath(path);
-    if (script && !safeTarget(root, script, false)) return;
-    const key = JSON.stringify([event.sessionID, script ?? path]);
+    const scratch = scratchPath(path);
+    if (scratch && !safeTarget(root, scratch, false)) return;
+    const key = JSON.stringify([event.sessionID, scratch ?? path]);
     const owned = written.has(key);
-    if ((!owned && event.tool !== 'write') || !safeTarget(root, target, owned)) return;
+    if ((!owned && !creating) || !safeTarget(root, target, owned)) return;
     event.input = {...event.input, path: target};
-    if (event.tool === 'write') pending.set(JSON.stringify([event.sessionID, event.id]), key);
+    if (creating) pending.set(JSON.stringify([event.sessionID, event.id]), key);
   });
   await tool.hook('execute.after', event => {
     const call = JSON.stringify([event.sessionID, event.id]);

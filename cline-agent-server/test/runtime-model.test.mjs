@@ -238,3 +238,20 @@ test('stage limits preserve native and signed ceilings for both provider protoco
   }
  }
 });
+
+test('analysis write contracts respect the actual dispatch ceiling without changing native calls',()=>{
+ const def=(name,field='content',maxLength)=>({type:'function',function:{name,parameters:{properties:{
+  [field]:{type:'string',...(maxLength?{maxLength}:{})}}}}});
+ const tools=[def('write'),def('runtime_browser_chunk','content',2048),def('runtime_python_execute','source'),def('edit')];
+ const original=structuredClone(tools);
+ const body={tools,max_tokens:3000,messages:[]};
+ prepareRuntimeModelRequest(body,{maxTokens:4096},false,'OPENCODE',{});
+ assert.deepEqual(tools.map(t=>Object.values(t.function.parameters.properties)[0].maxLength),[1500,1500,1500,undefined]);
+ assert.equal(body.max_tokens,3000);
+ assert.deepEqual(body.messages,[]);
+ for(const list of [original.slice(0,1), original]){
+  const copy=structuredClone(list);
+  prepareRuntimeModelRequest({tools:copy},{maxTokens:4096},false,'OPENCODE',list.length>1?{'x-runtime-opencode-compaction':'1'}:{});
+  assert.deepEqual(copy,list);
+ }
+});

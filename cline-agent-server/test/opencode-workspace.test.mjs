@@ -89,3 +89,19 @@ test('scratch scripts share relative and absolute spellings only after a success
   for (const path of ['exists.py','input/calc.py','../calc.py','scripts/../a.py','scripts/data.csv'])
     assert.equal(run(path),path);
 });
+
+test('web files and previews use only verified task-local writes', async t => {
+  const {root, run} = await fixture(t);
+  const page = 'page one.html';
+  assert.equal(run(page,'runtime_browser_test'),page);
+  assert.equal(run(page),'work/'+page);
+  await writeFile(join(root,'work',page),'<html></html>');
+  assert.equal(run('/workspace/'+page,'runtime_browser_test'),'work/'+page);
+  assert.equal(run(page,'runtime_browser_test','other'),page);
+  assert.equal(run('./logic.js','runtime_browser_chunk'),'work/logic.js');
+  assert.equal(run('style.css'),'work/style.css');
+  await writeFile(join(root,'work','old.html'),'kept');
+  for (const name of ['old.html','nested/page.html','input/index.html','../x.js','.config.js']) {
+    assert.equal(run(name),name);
+  }
+});

@@ -63,13 +63,14 @@ def main():
     parser.add_argument("--workspace", default=".")
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--dataset", help="Profile one exact dataset reference")
+    operation.add_argument("--dataset-path", help="Profile an exact registered snapshot path")
     operation.add_argument("--profile-all", action="store_true", help="Profile the authorized catalog without printing rows")
     operation.add_argument("--discover", action="store_true", help="Show the authorized program discovery receipt")
     operation.add_argument("--query-request", help="Execute a JSON query request under work/ on authorized snapshots")
     operation.add_argument("--explore", action="store_true", help="Run work/analysis/probe.json and save a scratch result")
     args = parser.parse_args()
     tool = ("analysis.explore" if args.explore else "analysis.query" if args.query_request else "analysis.discover" if args.discover else
-            "analysis.profile" if args.dataset or args.profile_all else "analysis.describe")
+            "analysis.profile" if args.dataset or args.dataset_path or args.profile_all else "analysis.describe")
     started = perf_counter_ns()
     result = {"schemaVersion": "analysis-tool-receipt.v1", "tool": tool, "sdkVersion": __version__}
     try:
@@ -83,6 +84,11 @@ def main():
             result.update(run_query(ctx, args.query_request))
         elif args.discover:
             result["discovery"] = ctx.analysis_programs
+        elif args.dataset_path is not None:
+            entry = next((item for item in ctx.list_datasets() if item.path == args.dataset_path), None)
+            if entry is None:
+                raise AnalysisError("DATASET_NOT_FOUND", "Path is not registered in this task inventory")
+            result.update(evidence=ctx.evidence(entry.id), profile=ctx.profile(ctx.load_dataset(entry.id)))
         elif args.dataset:
             result.update(evidence=ctx.evidence(args.dataset),
                           profile=ctx.profile(ctx.load_dataset(args.dataset)))

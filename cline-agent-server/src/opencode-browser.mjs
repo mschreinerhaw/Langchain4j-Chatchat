@@ -24,7 +24,8 @@ const sectionLimit=16*1024;
 const outputTokens=process.argv[2]==='--output-tokens'?Number(process.argv[3]):undefined;
 const sectionSize=Number.isSafeInteger(outputTokens)&&outputTokens>0
   ? Math.min(sectionLimit, Math.max(1, Math.floor(outputTokens/2))) : sectionLimit;
-const chunkTool={name:'chunk',description:`Write HTML, CSS or JS in resumable sections of up to ${sectionSize} characters. Create without hash; append with previous sha256. Omit content for current hash and tail. Stale writes rejected.`,
+const scripts=Number.isSafeInteger(outputTokens) && outputTokens>0 && process.argv.includes('--work-scripts');
+const chunkTool={name:'chunk',description:`Write HTML, CSS, JS${scripts?', or Python source under work/':''} in resumable sections of up to ${sectionSize} characters. Create without hash; append with previous sha256. Omit content for current hash and tail. Stale writes rejected.`,
  inputSchema:{type:'object',additionalProperties:false,required:['path'],properties:{
   path:{type:'string'},content:{type:'string',minLength:1,maxLength:sectionSize},sha256:{type:'string'}}}};
 
@@ -52,7 +53,7 @@ async function openSection(path,flags,create){
 
 async function chunk({path,content,sha256}){
  if(typeof path!=='string'||path.length>400||!/^(work|output)\//.test(path)
-    ||!/\.(html|js|mjs|css)$/.test(path)
+    ||(!/\.(html|js|mjs|css)$/.test(path) && !(scripts && path.startsWith('work/') && path.endsWith('.py')))
     ||!path.split('/').every(part=>/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(part)))throw Error('Invalid web section path');
  if(content!==undefined&&(typeof content!=='string'||!content.length||!content.isWellFormed()||[...content].length>sectionLimit))
   throw Error('Invalid web section content');

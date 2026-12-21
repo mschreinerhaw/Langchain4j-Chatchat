@@ -12,6 +12,25 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SessionArtifactCatalogTest {
+    @Test void uploadRootsRequireCurrentOriginalAndFrozenDigest() {
+        var digest = "a".repeat(64);
+        var upload = new UserAssetService.File("id","DOCUMENT","a.xlsx","type",digest,2,"AVAILABLE","","","upload",1);
+        assertTrue(NativeSessionArtifactCatalog.uploadedRoot(upload,digest));
+        assertFalse(NativeSessionArtifactCatalog.uploadedRoot(upload,"b".repeat(64)));
+        assertFalse(NativeSessionArtifactCatalog.uploadedRoot(new UserAssetService.File(
+            "id","DOCUMENT","a.xlsx","type",digest,2,"AVAILABLE","task","run","upload",1),digest));
+        assertFalse(NativeSessionArtifactCatalog.uploadedRoot(new UserAssetService.File(
+            "id","DOCUMENT","a.xlsx","type",digest,2,"DELETED","","","upload",1),digest));
+    }
+
+    @Test void outlineIncludesOnlySharedScalarLabels() {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var rows = "[{\"group\":\"private\",\"total\":1,\"partial\":2,\"nested\":[]},{\"group\":null,\"total\":3,\"nested\":0}]";
+        assertEquals(java.util.List.of("group","total"),NativeSessionArtifactCatalog.recordFields(mapper,rows.getBytes()));
+        for (var sample : java.util.List.of("[]","[1]","{}","[{\"x\":1,\"x\":2}]","[{\"x\":1}][]"))
+            assertTrue(NativeSessionArtifactCatalog.recordFields(mapper,sample.getBytes()).isEmpty());
+    }
+
     @Test void disabledAgentOrRevokedAccessBlocksDiscoveryAndMountBeforeLookup() {
         var access = mock(EnterpriseAdminService.class);
         var skills = mock(SkillCatalogService.class);

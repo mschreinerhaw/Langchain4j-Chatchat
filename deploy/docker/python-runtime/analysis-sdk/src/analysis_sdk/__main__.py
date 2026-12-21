@@ -73,9 +73,10 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
               for ref in refs}
     frames = {ref: pair[0] for ref, pair in loaded.items()}
     cache_key = None
-    if direct and request.resultPath is None and request.reportPath is None and os.getenv("SDK_FRAME_CHANNEL") == "3":
+    facts = {}
+    if direct and os.getenv("SDK_FRAME_CHANNEL") == "3":
         from .engine import reusable_select
-        if reusable_select(request.sql, request.tables):
+        if reusable_select(request.sql, request.tables, facts) and request.resultPath is None and request.reportPath is None:
             identity = [request.model_dump(), scratch, ctx.snapshot_id, [loaded[r][1]["sha256"] for r in refs]]
             scope = sha256((ctx.workspace / "input/manifest.json").read_bytes()).digest()
             cache_key = sha256(b"query-v1:" + scope + json.dumps(identity).encode()).digest()
@@ -106,6 +107,13 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     extra = {}
     if direct:
         extra.update(resultRef=outputs[0], resultFormat=request.resultFormat)
+        if facts:
+            functions = facts.pop("functionsByIndex", {})
+            if functions:
+                facts["aggregates"] = {rows.column_names[int(i)]: fn for i, fn in functions.items()
+                                       if int(i) < rows.num_columns and len(rows.column_names[int(i)]) <= 48}
+            if len(json.dumps(facts).encode()) <= 512:
+                extra["outerSelect"] = facts
         # Preview only the computed result, using the artifact's exact JSON conventions.
         # Keep wide values out of the model context and preserve the receipt envelope.
         sample = rows.slice(0, 3)
@@ -317,7 +325,7 @@ def main():
                 if _version_pair([item for item in files if item["format"] not in ("TEXT", "XLS")]):
                     result["comparison"] = {"operation": "compare"}
                 page = files[:24]
-                for item in page[:4]:
+                for item in [f for f in page if f.get("operation") == "content"][:4]:
                     if item.get("operation") == "content" and item["status"] == "MOUNTED":
                         outline = _content_outline(item, args.workspace)
                         if outline and len(json.dumps(page + [outline], ensure_ascii=False).encode()) < 5900:

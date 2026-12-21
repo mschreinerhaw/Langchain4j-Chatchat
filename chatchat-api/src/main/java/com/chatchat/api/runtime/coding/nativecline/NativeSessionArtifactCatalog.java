@@ -45,13 +45,60 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
             var visible = discover(request, context, skill);
             var refs = new HashMap<String, String>();
             for (var file : visible) refs.put(file.file().id(), file.item().ref());
+            var outlines = new HashMap<String,List<String>>();
+            int remaining = 3;
+            for (var candidate : visible) {
+                var file = candidate.file();
+                if (remaining > 0 && file.size() <= 65536 && file.fileName().toLowerCase(Locale.ROOT).endsWith(".json")) {
+                    remaining--;
+                    outlines.put(file.id(), resultFields(candidate));
+                }
+            }
             return visible.stream().map(candidate -> {
                 var item = candidate.item();
                 var inputs = visibleInputs(candidate.inputIds(), refs);
-                return new Item(item.ref(), item.name(), item.bytes(), item.createdAt(), item.sha256Prefix(), inputs, candidate.deliveryRank());
+                return new Item(item.ref(), item.name(), item.bytes(), item.createdAt(), item.sha256Prefix(), inputs, candidate.deliveryRank(),
+                    outlines.getOrDefault(candidate.file().id(), List.of()));
             }).toList();
         } catch (RuntimeException unavailable) {
             log.warn("Session catalog unavailable request={} reason={}", context.requestId(), unavailable.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
+    // File names alone do not identify a calculation. Never disclose values during routing.
+    private List<String> resultFields(Candidate candidate) {
+        var scope = candidate.scope();
+        var file = candidate.file();
+        try {
+            return identity.as(scope, Set.of(READ), () -> {
+                if (!file.equals(coding.deliveryAsset(scope, file.taskId(), file.id()))) return List.of();
+                byte[] bytes = assets.readTask(scope, file.taskId(), file.id());
+                assets.checkTaskPreviewDisclosure(scope, bytes);
+                return recordFields(json, bytes);
+            });
+        } catch (RuntimeException denied) {
+            if (Thread.currentThread().isInterrupted() || denied instanceof java.util.concurrent.CancellationException) throw denied;
+            return List.of();
+        }
+    }
+
+    static List<String> recordFields(ObjectMapper mapper, byte[] bytes) {
+        if (bytes.length > 65536) return List.of();
+        try {
+            com.fasterxml.jackson.databind.JsonNode rows = mapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .readTree(bytes);
+            if (rows == null || !rows.isArray() || rows.isEmpty() || !rows.get(0).isObject()) return List.of();
+            var fields = new ArrayList<String>();
+            var keys = rows.get(0).fieldNames();
+            while (keys.hasNext() && fields.size() < 8) {
+                String key = keys.next();
+                if (key.matches("[\\p{L}_][\\p{L}\\p{N}_ .%()-]{0,31}")) fields.add(key);
+            }
+            for (var row : rows) fields.removeIf(key -> !row.has(key) || row.get(key).isContainerNode());
+            return List.copyOf(fields);
+        } catch (java.io.IOException invalid) {
             return List.of();
         }
     }
@@ -201,6 +248,8 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
             var parents = new ArrayList<String>();
             for (var input : inputs) {
                 var file = assets.get(owner, input.assetId());
+                // continuationInputs already reverified the owner-bound original and frozen digest.
+                if (uploadedRoot(file, input.sha256())) continue;
                 if (inputs.size() == 1 && task.equals(file.taskId()) && scope.runId().equals(file.runId())
                     && "DATASET".equals(file.kind()) && ("native-empty-input:" + task).equals(file.sourceRef())) continue;
                 if (file.taskId() == null || file.runId() == null || !eligibleFile(file.runId(), file.taskId(), file))
@@ -217,6 +266,11 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
                 inputsByTask.put(task, inputs.stream().map(i -> i.assetId()).toList());
             return List.copyOf(parents);
         });
+    }
+
+    static boolean uploadedRoot(UserAssetService.File file, String frozenDigest) {
+        return UserAssetService.isUserManaged(file) && "AVAILABLE".equals(file.state())
+            && frozenDigest != null && frozenDigest.matches("[a-f0-9]{64}") && frozenDigest.equals(file.sha256());
     }
 
     private static boolean matches(KernelDataScope scope, String task, String request) {

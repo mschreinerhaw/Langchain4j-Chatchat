@@ -132,7 +132,7 @@ async function inspectExcel(tool,input={}){
 
 const filesTool = {
   name:'files',
-  description:tableHint+(formats?'Mounted: '+formats+'. ':'')+excelHint+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or current file outlines on a fresh mount; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
+  description:tableHint+(formats?'Mounted: '+formats+'. ':'')+excelHint+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or mounted outlines. Inspect sharedFields on prior JSON results and use content for exact values when sufficient; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
     operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
@@ -451,7 +451,6 @@ function serveFrames(channel){
   });
 }
 // Supply a usable binding only when this task actually exposes SQL tools.
-const recentQueries=new Map();
 const hintedRefs=new Set();
 function queryHint(items){
   if(!tableRefs) return {};
@@ -479,16 +478,14 @@ async function sdkCall(name,input={}){
     if(name==='analysis_catalog') Object.assign(receipt,queryHint(receipt.tables??[]));
     if(receipt.computation && receipt.status==='SUCCEEDED' && receipt.resultRef){
       const {computation,resultRef,rows,fields,preview,previewComplete,resultFormat}=receipt;
-      const summary={resultRef,rows,resultFormat,fields:fields.slice(0,12),previewComplete:false};
+      const summary={resultRef,rows,resultFormat,outerSelect:receipt.outerSelect,fields:fields.slice(0,12),previewComplete:false};
       if(previewComplete)Object.assign(summary,{preview,previewComplete});
       // Historical observations only. Replaying SQL always rechecks inputs and artifact bytes in the SDK.
       if(Buffer.byteLength(JSON.stringify(summary))<=1536){
-        recentQueries.delete(resultRef.path);
-        recentQueries.set(resultRef.path,summary);
-        if(recentQueries.size>3)recentQueries.delete(recentQueries.keys().next().value);
+        await progress.rememberQuery(summary).catch(()=>{});
       }
       if(computation==='reused'){
-        return resultContent({status:receipt.status,tool:receipt.tool,computation,resultRef,rows,fields,
+        return resultContent({status:receipt.status,tool:receipt.tool,computation,resultRef,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -496,7 +493,7 @@ async function sdkCall(name,input={}){
     if(receipt.scratch && receipt.status==='SUCCEEDED' && receipt.resultRef){
       // Keep input evidence and the verified result locator, omit duplicated paths and runtime metadata.
       const {status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch}=receipt;
-      return resultContent({status,tool,computation:receipt.computation,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
+      return resultContent({status,tool,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
         ...(name==='analysis_explore'?{outputs:receipt.outputs}:{})});
     }
     return resultContent(receipt);
@@ -614,7 +611,8 @@ for await (const line of input) {
         } else if (progress && request.params?.name==='status') {
           const status=await progress.status();
           const receipts=await recentFiles();
-          result=resultContent({...status,...(recentQueries.size?{pastQueryReceipts:[...recentQueries.values()]}:{}),
+          const pastQueryReceipts=tableRefs?await progress.recentQueries().catch(()=>[]):[];
+          result=resultContent({...status,...(pastQueryReceipts.length?{pastQueryReceipts}:{}),
             ...(receipts.length?{fileReceipts:receipts}:{})});
         } else if (excelTools.some(t=>t.name===request.params?.name)) {
           result = await inspectExcel(excelTools.find(t=>t.name===request.params.name),request.params.arguments);

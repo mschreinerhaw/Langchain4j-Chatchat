@@ -20,6 +20,9 @@ def test_query_reuse_eligibility_and_sql_repair():
     from analysis_sdk.engine import reusable_select, query
 
     assert reusable_select("select count(*), sum(n) from t where n > ?", {"t"})
+    facts = {}
+    assert reusable_select("select k,sum(n) as total from t where n>7 group by k limit 2", {"t"}, facts)
+    assert facts == {"grouped": True, "outerFilter": True, "limited": True, "functionsByIndex": {"1": "sum"}}
     for sql in ("select random() from t", "select current_timestamp", "select uuid()",
                 "select * from t using sample 1 rows", "select * from other", "select 1; select 2"):
         assert not reusable_select(sql, {"t"}), sql

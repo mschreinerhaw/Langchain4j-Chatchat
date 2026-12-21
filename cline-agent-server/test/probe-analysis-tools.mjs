@@ -85,6 +85,7 @@ for(const authorized of [false,"text",true]){
       assert.equal(receipt.scratch,true,JSON.stringify(receipt));
       assert.match(receipt.resultRef.path,/^work[/]analysis[/]exploration[/]/);
       assert.equal(receipt.preview[0].n,2);
+      assert.match(receipt.outerSelect.aggregates.n,/^count/);
       const explicit=await rpc('analysis_query',{...q,resultPath:'output/result/selected.json'});
       assert.equal(explicit.dashboardInputs.rowsFile,'output/result/selected.json');
       continue;
@@ -97,6 +98,8 @@ for(const authorized of [false,"text",true]){
     assert.equal((await rpc('analysis_profile',{dataset:'sample'})).profile.rows,2);
     assert.ok((await rpc('analysis_profile',{all:true,dataset:'sample'})).error);
     assert.equal((await rpc('analysis_discover')).status,'SUCCEEDED');
+    const restored=(await rpc('status')).pastQueryReceipts;
+    assert.ok(restored.some(r=>r.preview?.[0]?.n===2 && r.outerSelect.aggregates.n.startsWith('count')));
     const q={tables:{x:'sample'},sql:'select n from x where n > ?',parameters:[3]};
     const a=await rpc('analysis_explore',q), b=await rpc('analysis_explore',q);
     assert.equal(a.rows,1,JSON.stringify(a));
@@ -108,6 +111,7 @@ for(const authorized of [false,"text",true]){
     assert.equal((await rpc('status')).pastQueryReceipts.at(-1).previewComplete,true);
     assert.equal((await rpc('analysis_explore',{...q,parameters:[0]})).rows,2);
     writeFileSync(a.resultRef.path,'[]');
+    assert.ok(!(await rpc('status')).pastQueryReceipts?.some(r=>r.resultRef.path===a.resultRef.path));
     const replaced=await rpc('analysis_explore',q);
     assert.equal(replaced.computation,'computed');
     assert.notEqual(replaced.resultRef.path,a.resultRef.path);
@@ -122,6 +126,7 @@ for(const authorized of [false,"text",true]){
     assert.equal(result.outputs.length,2);
     assert.deepEqual(JSON.parse(readFileSync(result.outputs[0].path)),[{n:4}]);
     const files=await rpc('files');
+    assert.deepEqual(files.files.find(x=>x.path.endsWith('lookup.json')).outline.sharedFields,['k','weight']);
     const csv=files.files.find(x=>x.format==='CSV').tableRef;
     const parquet=files.files.find(x=>x.format==='PARQUET').tableRef;
     const book=await rpc('excel_inspect',{name:'book.xlsx',headerRow:2});
@@ -165,6 +170,7 @@ print(query("SELECT CAST(sum(n) AS BIGINT) AS total FROM t", tables={"t":df}).to
     assert.ok(!arrays.dashboardInputs);
     assert.ok((await rpc('analysis_query',{...combined,tables:{a:csv+'x'}})).error);
     writeFileSync(snapshot.path,'tampered');
+    assert.equal((await rpc('status')).pastQueryReceipts,undefined);
     assert.ok((await rpc('analysis_query',join)).error);
     writeFileSync(f.path,'tampered');
     assert.ok((await rpc('analysis_query',combined)).error);

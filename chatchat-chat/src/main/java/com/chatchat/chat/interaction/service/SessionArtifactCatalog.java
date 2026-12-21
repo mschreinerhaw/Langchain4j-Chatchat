@@ -7,9 +7,15 @@ import java.util.List;
 
 public interface SessionArtifactCatalog {
     int MAX_SELECTION = 3;
-    record Item(String ref, String name, long bytes, long createdAt, String sha256Prefix, List<String> inputRefs, int deliveryRank) {
+    record Item(String ref, String name, long bytes, long createdAt, String sha256Prefix, List<String> inputRefs, int deliveryRank,
+                List<String> resultFields) {
+        public Item(String ref, String name, long bytes, long createdAt, String sha256Prefix,
+                    List<String> inputRefs, int deliveryRank) {
+            this(ref,name,bytes,createdAt,sha256Prefix,inputRefs,deliveryRank,List.of());
+        }
         public Item {
             inputRefs = List.copyOf(inputRefs);
+            resultFields = List.copyOf(resultFields);
         }
         public Item(String ref, String name, long bytes, long createdAt, String sha256Prefix) {
             this(ref, name, bytes, createdAt, sha256Prefix, List.of(), 0);

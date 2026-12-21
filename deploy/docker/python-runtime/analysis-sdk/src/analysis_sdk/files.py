@@ -264,8 +264,16 @@ def _load(path, fmt, size, row_count, fields, encoding, overrides, limit):
 
 
 def read_file(name: str | Path, *, workspace: str | Path = ".", encoding: str | None = None,
-              schema_overrides=None, allow_partial: bool = False) -> pl.DataFrame:
-    """Return a Polars DataFrame for an exact mounted path or unique basename."""
+              schema_overrides=None, allow_partial: bool = False, sheet: str | None = None,
+              header_row: int = 1) -> pl.DataFrame:
+    """Read a mounted file as Polars. For Excel supply an exact sheet name."""
+    if sheet is not None:
+        if not isinstance(sheet, str) or not sheet or encoding is not None or schema_overrides is not None or allow_partial:
+            raise AnalysisError("INVALID_REQUEST", "For Excel use read_file(name, sheet='...', header_row=1)")
+        from .excel import read_sheet
+        return read_sheet(name, sheet, header_row=header_row, workspace=workspace)
+    if header_row != 1:
+        raise AnalysisError("INVALID_REQUEST", "header_row requires a sheet name")
     path, bound, fmt, entry = _resolve(name, workspace, allow_partial)
     return _load(path, fmt, bound.size, entry.row_count if entry else None,
                  entry.fields if entry else (), encoding, dict(schema_overrides or {}), None)[0]
@@ -291,7 +299,13 @@ def _content_outline(item, workspace):
         if isinstance(value, dict):
             return {"keyCount": len(value), "keys": [key[:40] for key in islice(value, 8)]}
         if isinstance(value, list):
-            return {"items": len(value)}
+            outline = {"items": len(value)}
+            if value and all(isinstance(row, dict) for row in value):
+                fields = [key for key in islice(value[0], 12) if len(key) <= 48 and all(
+                    key in row and not isinstance(row[key], (dict, list)) for row in value)]
+                if fields:
+                    outline["sharedFields"] = fields
+            return outline
         return {"scalar": True}
     except (AnalysisError, OSError, ValueError, RecursionError):
         return None

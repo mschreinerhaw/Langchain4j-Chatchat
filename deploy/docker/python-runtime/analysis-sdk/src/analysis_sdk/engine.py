@@ -8,7 +8,7 @@ import pyarrow as pa
 from .errors import AnalysisError
 
 
-def reusable_select(sql, aliases):
+def reusable_select(sql, aliases, facts=None):
     """Opt in only parsed SELECTs over supplied frames and known stable functions."""
     import json
     allowed = set("sum avg count count_star min max round abs floor ceil coalesce nullif "
@@ -37,7 +37,27 @@ def reusable_select(sql, aliases):
         with duckdb.connect(":memory:", config={"threads": "1", "enable_external_access": "false",
                             "autoinstall_known_extensions": "false", "autoload_known_extensions": "false"}) as db:
             tree = json.loads(db.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0])
-        return not tree["error"] and len(tree["statements"]) == 1 and stable(tree)
+        if tree["error"] or len(tree["statements"]) != 1:
+            return False
+        if facts is not None:
+            node = tree["statements"][0]["node"]
+            if node.get("type") == "SELECT_NODE":
+                facts.update(grouped=bool(node.get("group_expressions") or node.get("group_sets")
+                                          or node.get("aggregate_handling") == "FORCE_AGGREGATES"))
+                # Describe outer expressions only. Do not copy predicates, literals or SQL.
+                for key in ("where_clause", "having", "qualify"):
+                    if node.get(key):
+                        facts["outerFilter"] = True
+                if any("LIMIT" in m["type"] for m in node.get("modifiers", [])):
+                    facts["limited"] = True
+                aggregates = {}
+                for i, expr in enumerate(node.get("select_list", [])[:12]):
+                    fn = expr.get("function_name")
+                    if fn in {"count", "count_star", "sum", "avg", "min", "max", "median", "stddev", "variance"}:
+                        aggregates[str(i)] = fn
+                if aggregates and not any(e.get("class") == "STAR" for e in node.get("select_list", [])):
+                    facts["functionsByIndex"] = aggregates
+        return stable(tree)
     except (duckdb.Error, KeyError, ValueError, RecursionError, TypeError):
         return False
 

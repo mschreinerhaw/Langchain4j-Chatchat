@@ -391,6 +391,13 @@ class DirectModelGatewayTest {
             () -> DirectModelGateway.workspaceSelection(route, items));
     }
 
+    @Test void routingIncludesOnlyAvailableFieldHints() {
+        var hint = new SessionArtifactCatalog.Item("a","a.json",50,5,"",List.of(),1,List.of("key","total"));
+        var files = DirectModelGateway.historyVersions(List.of(hint,new SessionArtifactCatalog.Item("b","b.json",50,4)));
+        assertThat(files.get(0)).containsEntry("resultFields",List.of("key","total"));
+        assertThat(files.get(1)).doesNotContainKey("resultFields");
+    }
+
     @Test void visibleVersionsAreGroupedAndNeverGrantAccess() {
         var older = new SessionArtifactCatalog.Item("old","a.csv",15,1,"0000000000000000");
         var latest = new SessionArtifactCatalog.Item("new","a.csv",15,2,"1111111111111111");
@@ -439,7 +446,9 @@ class DirectModelGatewayTest {
             mock(org.springframework.beans.factory.ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(catalog);
         var request = InteractionRequest.builder().modelName("published").query("Compare versions").build();
-        var context = InteractionContext.builder().build();
+        var context = InteractionContext.builder().history(List.of(
+            new ConversationMemoryService.MessageSnapshot("assistant", "protected", 2L,
+                Map.of("protectedTurn", true, "turnAttachmentIds", List.of("owned-asset"))))).build();
         when(catalog.list(request, context, null)).thenReturn(List.of(
             new SessionArtifactCatalog.Item("0123456789abcdef1234", "file.csv", 10, 1),
             new SessionArtifactCatalog.Item("b", "file.csv", 10, 2)));

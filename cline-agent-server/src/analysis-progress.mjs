@@ -37,7 +37,7 @@ export const dashboardTool = {
 
 export const statusTool = {
   name:'status',
-  description:'Read task-local progress after compaction or interruption. Mounted snapshot paths and sizes, directory availability, existing work scripts, source revisions, Python execution receipts, report components and output files. No execution or file contents.',
+  description:'Read task-local progress after compaction or interruption. Mounted snapshot paths and sizes, directory availability, existing work scripts, source revisions, Python execution receipts, report components and output files. Includes verified recent SQL summaries with result fields and small complete previews. No execution.',
   inputSchema:{type:'object',additionalProperties:false,properties:{}}
 };
 
@@ -93,7 +93,7 @@ async function inspect(path, describe=false,metadataOnly=false) {
   } finally { await handle.close(); }
 }
 
-// Only use the Java-mounted input inventory. Never cache data across MCP processes.
+// Only use the Java-mounted input inventory. Use file identities only within this task and mounted workspace.
 async function identity(path) {
   const absolute='/workspace/'+path;
   if (!path.startsWith('input/') || path.length>512 || /[\\:\x00-\x1f]/.test(path)
@@ -363,11 +363,33 @@ export async function progressStore(directory,draftDir) {
       || await realpath(directory) !== directory) throw Error('Invalid task progress directory');
   const db = new DatabaseSync(directory+'/progress.sqlite');
   db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS receipts(seq INTEGER PRIMARY KEY, value TEXT)');
+  db.exec('CREATE TABLE IF NOT EXISTS queries(path TEXT PRIMARY KEY, scope TEXT, value TEXT)');
   const insert = db.prepare('INSERT INTO receipts(value) VALUES(?)');
   const last = db.prepare('SELECT value FROM receipts ORDER BY seq DESC LIMIT 32');
   return {
     async source(path) {
       return (await inspect(path).catch(()=>null))?.sha256;
+    },
+    async rememberQuery(summary) {
+      const scope=await inventoryKey();
+      if(!scope)return;
+      db.prepare('INSERT OR REPLACE INTO queries VALUES(?,?,?)')
+        .run(summary.resultRef.path,createHash('sha256').update(scope).digest('hex'),JSON.stringify(summary));
+      db.exec('DELETE FROM queries WHERE rowid NOT IN (SELECT rowid FROM queries ORDER BY rowid DESC LIMIT 3)');
+    },
+    async recentQueries() {
+      const scope=await inventoryKey();
+      if(!scope)return [];
+      const rows=db.prepare('SELECT value FROM queries WHERE scope=? ORDER BY rowid')
+        .all(createHash('sha256').update(scope).digest('hex'));
+      const valid=[];
+      for(const row of rows){
+        const summary=JSON.parse(row.value);
+        const {path,sha256}=summary.resultRef;
+        const live=await inspect(path).catch(()=>null);
+        if(live?.sha256===sha256)valid.push(summary);
+      }
+      return valid;
     },
     save(receipt) {
       insert.run(JSON.stringify(receipt));

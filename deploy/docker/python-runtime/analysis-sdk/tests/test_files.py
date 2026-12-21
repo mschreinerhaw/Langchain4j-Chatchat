@@ -242,8 +242,13 @@ def test_excel_inventory_named_sheet_profile_and_frame(tmp_path):
     assert profile["columns"][1]["types"]["formula"] == 1
     df = read_sheet("report.xlsx", "明细", header_row=2, workspace=tmp_path)
     assert df.rows() == [("001", 4), ("002", None)]
+    assert read_file("report.xlsx", sheet="明细", header_row=2, workspace=tmp_path).equals(df)
+    with pytest.raises(AnalysisError):
+        read_file("report.xlsx", sheet="明细", allow_partial=True, workspace=tmp_path)
     with pytest.raises(AnalysisError):
         read_sheet("report.xlsx", "unknown", workspace=tmp_path)
     (tmp_path / "input/a/report.xlsx").write_bytes(b"changed")
+    with pytest.raises(AnalysisError):
+        read_file("report.xlsx", sheet="明细", header_row=2, workspace=tmp_path)
     with pytest.raises(AnalysisError):
         workbook("report.xlsx", workspace=tmp_path)

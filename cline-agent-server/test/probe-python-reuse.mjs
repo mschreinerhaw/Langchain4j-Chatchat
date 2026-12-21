@@ -61,6 +61,18 @@ assert.match(changed.stderr,/changed output/);
 assert.equal(await readFile('/workspace/work/runs','utf8'),'1');
 console.log('Reused verified output, rejected modified bytes, one producer run');
 
+const inline={source:'with open("work/count","a") as f: f.write("1")\nprint(42)'};
+assert.match(call(inline).error,/not authorized/);
+for (const args of [{path:null},{path:''},{path:'../out.py'},{module:'analysis_sdk'},{args:[]},{source:' '},{source:'x'.repeat(16385)}])
+  assert.equal(call({...inline,...args},true).status,'FAILED');
+const first=call(inline,true);
+assert.equal(first.stdout.trim(),'42',first.error);
+assert.match(first.scriptPath,/^work\/inline-[a-f0-9]{64}\.py$/);
+assert.equal(await readFile('/workspace/'+first.scriptPath,'utf8'),inline.source);
+assert.match(call(inline,true).error,/already exists/);
+assert.equal(await readFile('/workspace/work/count','utf8'),'1');
+assert.notEqual(call({source:'print(43)'},true).scriptPath,first.scriptPath);
+
 const script={path:'work/fresh.py',source:'print(42)'};
 assert.match(call({path:script.path}).error,/not found/);
 assert.equal(call(script).status,'FAILED');

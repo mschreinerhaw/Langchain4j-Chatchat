@@ -67,13 +67,15 @@ const tool = {
         ? 'Workspace .py script, or registered input dataset path for profiling without source'
         : 'Python source file relative to the workspace or under /workspace/' },
       ...(createSource ? {source:{type:'string',minLength:1,maxLength:sourceLimit,
-        description:'Python source for a NEW work/<name>.py (bare filenames resolve under work/), created exclusively before execution. Omit for existing files.'}} : {}),
+        description:'Pass source alone for an auto-named work/ script, or add a new work/<name>.py path. Use path alone to rerun an existing script.'}} : {}),
       module: { type: 'string', enum: ['analysis_sdk'] },
       ...(progress?{fullHelp:{type:'boolean',description:'Include full output on repeated --help or --report-help.'}}:{}),
       args: { type: 'array', items: { type: 'string' }, maxItems: 2,
         description: 'Optional SDK arguments: --files, --preview <name>, --help, --report-help, --discover, --profile-all, --explore, --dataset <reference>, or --query-request work/<file>.json' },
     },
-    oneOf: [{ required: ['path'], not: { anyOf: [{ required: ['module'] }, { required: ['args'] }] } },
+    oneOf: [
+      ...(createSource ? [{ required: ['source'], maxProperties: 1 }] : []),
+      { required: ['path'], not: { anyOf: [{ required: ['module'] }, { required: ['args'] }] } },
       { required: ['module'], not: { anyOf: [{ required: ['path'] }, { required: ['source'] }] } }],
   },
 };
@@ -261,7 +263,20 @@ async function pythonArguments(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid Python arguments');
   if (Object.hasOwn(input,'fullHelp') && (!progress || typeof input.fullHelp!=='boolean'
       || input.module!=='analysis_sdk' || !['--help','--report-help'].includes(input.args?.[0]))) throw Error('Invalid fullHelp option');
+  const hasSource = Object.hasOwn(input,'source');
   let path = input.path;
+  if (hasSource) {
+    if (!createSource) throw Error('Source creation is not authorized. Use an existing script path.');
+    if (Object.keys(input).some(k=>!['path','source'].includes(k)))
+      throw Error('Use source alone or with a new script path. SDK module arguments belong in a separate call.');
+    if (typeof input.source !== 'string' || !input.source.trim()) throw Error('Expected nonempty Python source.');
+    if (input.source.length > 16384) throw Error('Source exceeds 16384 characters. Save the script in sections and execute by path.');
+    // Retries must collide with the original exclusive create, never run twice silently.
+    if (!Object.hasOwn(input,'path')) {
+      const digest = createHash('sha256').update(input.source).digest('hex');
+      path = 'work/inline-' + digest + '.py';
+    }
+  }
   if (typeof path === 'string') {
     if (path.startsWith(workspace + '/')) path = path.slice(workspace.length + 1);
     if (path.startsWith('./')) path = path.slice(2);
@@ -275,10 +290,8 @@ async function pythonArguments(input) {
       path = 'work/' + path;
     }
   }
-  if (input && Object.hasOwn(input,'source') && (!createSource || typeof input.source !== 'string'
-      || !input.source.trim() || input.source.length > 16384 || !/^work\/[^/]+\.py$/.test(path)
-      || !safePath(path) || Object.keys(input).some(k=>!['path','source'].includes(k))))
-    throw Error('Source creation requires an authorized new work/<name>.py and nonempty source.');
+  if (hasSource && (!safePath(path) || !/^work\/[^/]+\.py$/.test(path)))
+    throw Error('Use a new work/<name>.py path or omit path for automatic naming.');
   if (input?.module === 'analysis_sdk' && !Object.hasOwn(input, 'path')) {
     const args = Object.hasOwn(input, 'args') ? input.args : [];
     if (!Array.isArray(args) || args.length > 3
@@ -309,7 +322,7 @@ async function pythonArguments(input) {
       : 'Expected a workspace-relative Python source file');
   const file = resolve(workspace, path);
   try {
-    if (Object.hasOwn(input,'source')) {
+    if (hasSource) {
       const work = resolve(workspace,'work');
       await mkdir(work,{recursive:true});
       if (await realpath(work)!==work) throw Error('Invalid workspace');
@@ -326,7 +339,7 @@ async function pythonArguments(input) {
     if (error.code === 'EEXIST') {
       if (progress && input.source && await progress.source(path)===createHash('sha256').update(input.source).digest('hex'))
         throw Error('Identical script already at '+path+'. Not run. Check runtime_python_status or execute by path only.');
-      throw Error('Source already exists. No overwrite or execution performed.');
+      throw Error('Source already exists at '+path+'. No overwrite or execution performed. Check the file before running by path only.');
     }
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw Error('Python source file was not found in the workspace: '+path+
       (createSource ? '. Provide source with a new work/<name>.py or use an existing file.' : '. An existing .py file is required.'));

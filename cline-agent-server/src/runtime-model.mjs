@@ -102,6 +102,14 @@ function boundAnalysisWrites(tools, limit, policy) {
    ['write','runtime_browser_chunk'].includes(tool.name)?'content':null;
   const value=field&&tool.parameters?.properties?.[field];
   if(value?.type==='string'&&(value.maxLength===undefined||value.maxLength>bound))value.maxLength=bound;
+  if(tool.name==='write' && value?.type==='string' && chunk.parameters.properties.part && chunk.parameters.properties.final){
+   const hint='For long new files supported by runtime_browser_chunk';
+   if(!value.description?.includes(hint)){
+    value.description=[value.description,
+     hint+', send one short part per call starting at 1, final=true only on the last. After truncation omit content to check saved progress.']
+     .filter(Boolean).join(' ');
+   }
+  }
  }
 }
 

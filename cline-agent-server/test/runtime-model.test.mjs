@@ -243,12 +243,18 @@ test('analysis write contracts respect the actual dispatch ceiling without chang
  const def=(name,field='content',maxLength)=>({type:'function',function:{name,parameters:{properties:{
   [field]:{type:'string',...(maxLength?{maxLength}:{})}}}}});
  const tools=[def('write'),def('runtime_browser_chunk','content',2048),def('runtime_python_execute','source'),def('edit')];
+ Object.assign(tools[1].function.parameters.properties,{part:{type:'integer'},final:{type:'boolean'}});
+ tools[0].function.parameters.properties.content.description='File content.';
  const original=structuredClone(tools);
  const body={tools,max_tokens:3000,messages:[]};
  prepareRuntimeModelRequest(body,{maxTokens:4096},false,'OPENCODE',{});
  assert.deepEqual(tools.map(t=>Object.values(t.function.parameters.properties)[0].maxLength),[1500,1500,1500,undefined]);
  assert.equal(body.max_tokens,3000);
  assert.deepEqual(body.messages,[]);
+ const content=tools[0].function.parameters.properties.content;
+ assert.match(content.description,/^File content.*runtime_browser_chunk.*final=true/);
+ prepareRuntimeModelRequest(body,{maxTokens:4096},false,'OPENCODE',{});
+ assert.equal(content.description.split('runtime_browser_chunk').length,2);
  for(const list of [original.slice(0,1), original]){
   const copy=structuredClone(list);
   prepareRuntimeModelRequest({tools:copy},{maxTokens:4096},false,'OPENCODE',list.length>1?{'x-runtime-opencode-compaction':'1'}:{});

@@ -127,6 +127,9 @@ async function existingSection(path,part,content,final){
   throw Error('File already exists. Numbered sections require a new path; edit the existing file in place.');
  }finally{await fd.close();}
 }
+function draftStatus(count){
+ return {nextPart:count+1,hint:'Draft only. Continue with the same path and nextPart as part. Set final=true on the last part before read, edit or execute.'};
+}
 async function section(path,content,part,final){
  if(!Number.isSafeInteger(part)||part<1||part>128||typeof final!=='boolean'||typeof content!=='string'
     ||[...content].length>acceptedSize)throw Error('Invalid numbered section');
@@ -146,7 +149,7 @@ async function section(path,content,part,final){
  const data=next.join('');
  if(Buffer.byteLength(data)>2097152)throw Error('File exceeds 2 MiB');
  const receipt={status:'PASSED',path,published:final,bytes:Buffer.byteLength(data),
-  sha256:digest(data),...(!final?{nextPart:next.length+1}:{})};
+  sha256:digest(data),...(!final?draftStatus(next.length):{})};
  if(final){
   try{await openSection(path,0,true,data);}
   catch(error){if(error.code==='EEXIST')drafts.delete(path);throw error;}
@@ -177,7 +180,7 @@ async function chunk({path,content,sha256,part,final}){
  const draft=drafts.get(path);
  if(draft){
   if(content!==undefined||sha256!==undefined)throw Error('Numbered draft active; next part '+(draft.length+1));
-  return {status:'PASSED',path,published:false,nextPart:draft.length+1,sha256:digest(draft.join('')),tail:draft.join('').slice(-480)};
+  return {status:'PASSED',path,published:false,...draftStatus(draft.length),sha256:digest(draft.join('')),tail:draft.join('').slice(-480)};
  }
  const file=resolve('/workspace',path);
  const create=content!==undefined&&sha256===undefined;

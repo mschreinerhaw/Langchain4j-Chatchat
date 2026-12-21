@@ -40,9 +40,13 @@ const restored='work/resume.py';
 let reconnect=resume();
 try{
  const first=await reconnect.send(restored,'x=42\n',undefined,false,{part:1});
+ assert.match(first.hint,/final=true/);
+ assert.equal(first.nextPart,2);
  await reconnect.interrupt();
  reconnect=resume();
- assert.equal((await reconnect.send(restored)).sha256,first.sha256);
+ const draft=await reconnect.send(restored);
+ assert.equal(draft.sha256,first.sha256);
+ assert.equal(draft.hint,first.hint);
  assert.equal((await reconnect.send(restored,'x=42\n',undefined,false,{part:1})).nextPart,2);
  await assert.rejects(reconnect.send(restored,'x=1',undefined,false,{part:1}),/Conflicting section; next part 2; committed bytes 5/);
  const {progressStore}=await import('../src/analysis-progress.mjs');
@@ -202,7 +206,7 @@ for(const viewport of ['desktop','tablet','phone','overflow','blank']){
  const receipt=JSON.parse(result.stdout);
  assert.equal(receipt.status,bad?'FAILED':'PASSED',JSON.stringify(receipt.errors));
  if(viewport==='overflow')assert.ok(receipt.overflow>0);
- if(viewport==='blank')assert.match(receipt.errors.join(' '),/Missing element/);
+ if(viewport==='blank')assert.match(receipt.errors.join(' '),/Element present but not ready for chart canvas/);
  assert.ok(receipt.data.startsWith('iVBOR'));
  console.log(viewport,receipt.status,receipt.width,receipt.height,receipt.overflow);
 }

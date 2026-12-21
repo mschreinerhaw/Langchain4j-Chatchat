@@ -79,7 +79,7 @@ const tool = {
 
 const filesTool = {
   name:'files',
-  description:(formats?'Mounted: '+formats+'. ':'')+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
+  description:(formats?'Mounted: '+formats+'. ':'')+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or current file outlines on a fresh mount; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
     operation:{type:'string',enum:['preview','content','compare','stats','first','recent'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
@@ -118,7 +118,16 @@ async function recentFiles(receiptId){
 
 async function inspectFiles(input={}) {
   if(input && typeof input==='object' && Object.keys(input).length===1){
-    if(input.operation==='recent')return resultContent({receipts:await recentFiles()});
+    if(input.operation==='recent'){
+      const receipts=await recentFiles();
+      if(receipts.length)return resultContent({receipts});
+      // A new task has no process-local receipts. Use the SDK's authorized inventory.
+      const listing=await inspectFiles({});
+      if(listing.isError)return resultContent({receipts,inventoryUnavailable:true});
+      const {files,total,comparison}=JSON.parse(listing.content[0].text);
+      const items=files.slice(0,4);
+      return resultContent({receipts,files:items,total,truncated:total>items.length,comparison});
+    }
     if(typeof input.receiptId==='string' && /^[a-f0-9-]{36}$/.test(input.receiptId))return recentFiles(input.receiptId);
   }
   if (!input || typeof input!=='object' || Array.isArray(input)

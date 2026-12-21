@@ -129,14 +129,15 @@ try {
   assert.ok(size(large)>4096);
   assert.equal(large.rows.length,2);
   assert.equal(large.sha256,entry(other,wide).sha256);
-  const doc=recent.replace('table.csv','review.json');
+  const doc='input/data/0/review.json';
   const md=recent.replace('table.csv','notes.md');
   const nested=Buffer.from(JSON.stringify({versions:[{text:'x'.repeat(2000)}],count:2}));
   const markdown=Buffer.from('# Test\nDetails');
   writeFileSync(doc,nested);
   writeFileSync(md,markdown);
   manifest([entry(doc,nested),entry(md,markdown)]);
-  const catalogHit=await call('files');
+  const catalogHit=await call('files',{operation:'recent'});
+  assert.deepEqual(catalogHit.receipts,[]);
   assert.deepEqual(catalogHit.files[0].outline,{keyCount:2,keys:['versions','count']});
   assert.deepEqual(catalogHit.files[1].outline,{lines:2});
   assert.equal((await call('files')).cached,true);

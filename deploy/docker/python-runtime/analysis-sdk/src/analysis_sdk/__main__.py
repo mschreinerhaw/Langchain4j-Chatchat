@@ -145,7 +145,7 @@ def main():
                     result["comparison"] = {"operation": "compare"}
                 page = files[:24]
                 for item in page[:4]:
-                    if item.get("selectedVersion") and item.get("operation") == "content":
+                    if item.get("operation") == "content" and item["status"] == "MOUNTED":
                         outline = _content_outline(item, args.workspace)
                         if outline and len(json.dumps(page + [outline], ensure_ascii=False).encode()) < 5900:
                             item["outline"] = outline

@@ -62,6 +62,21 @@ public final class LightCodingMonitorController {
             return operation.get();
         });
     }
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.api.security.ObjectAccessService objectAccess;
+
+    private boolean tenantMonitor(HttpServletRequest request){
+        return objectAccess!=null&&objectAccess.canManageTasks(request);
+    }
+    @GetMapping("/observation")
+    public ApiResponse<?> observation(HttpServletRequest request,@RequestParam(name="runId",defaultValue="")String run,
+            @RequestParam(name="taskId")String task,@RequestParam(name="after",defaultValue="0")long after){
+        if(task.isBlank()||task.length()>256||run.length()>256||after<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        String tenant=attribute(request,ApiAuthenticationFilter.CURRENT_TENANT_ID);
+        String user=attribute(request,ApiAuthenticationFilter.CURRENT_USER_ID);
+        return ApiResponse.success(projection.observation(tenant,user,tenantMonitor(request),run,task,after)
+            .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND)));
+    }
     @GetMapping("/tasks") public ApiResponse<?> list(HttpServletRequest request,
             @RequestParam(name="name",defaultValue="")String name,@RequestParam(name="status",defaultValue="")String status,
             @RequestParam(name="from",defaultValue="0")long from,@RequestParam(name="to",defaultValue="9223372036854775807")long to,
@@ -79,7 +94,7 @@ public final class LightCodingMonitorController {
         dimensions(model,runtime,skill);
         if(!Set.of("","finished","requests","tokens","duration","tools").contains(metric))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        return ApiResponse.success(projection.list(tenantId,userId,username,name,status,from,to,page,size,metric,model,runtime,skill,studio,
+        return ApiResponse.success(projection.list(tenantId,userId,username,name,status,from,to,page,size,metric,model,runtime,skill,studio,tenantMonitor(request),
             row->Map.of()));
     }
     @org.springframework.beans.factory.annotation.Autowired
@@ -109,7 +124,7 @@ public final class LightCodingMonitorController {
         String user=attribute(request,ApiAuthenticationFilter.CURRENT_USER_ID);
         dimensions(model,runtime,skill);
         if(from<0||to<from||to-from>32L*86400000L)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        return ApiResponse.success(projection.overview(tenant,user,from,to,model,runtime,skill,row->Map.of()));
+        return ApiResponse.success(projection.overview(tenant,user,from,to,model,runtime,skill,tenantMonitor(request),row->Map.of()));
     }
     @GetMapping("/scheduler/nodes") public ApiResponse<?> nodes(HttpServletRequest request){
         attribute(request,ApiAuthenticationFilter.CURRENT_TENANT_ID);attribute(request,ApiAuthenticationFilter.CURRENT_USER_ID);

@@ -161,9 +161,13 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
     }
     public Map<String,Object> list(String tenant,String user,String username,String query,String status,long from,long to,int page,int size,
             String metric,String model,String runtime,String skill,String studio,Function<Map<String,Object>,Map<String,Object>> assess){
+        return list(tenant,user,username,query,status,from,to,page,size,metric,model,runtime,skill,studio,false,assess);
+    }
+    public Map<String,Object> list(String tenant,String user,String username,String query,String status,long from,long to,int page,int size,
+            String metric,String model,String runtime,String skill,String studio,boolean tenantWide,Function<Map<String,Object>,Map<String,Object>> assess){
         size=Math.max(1,Math.min(size,100));page=Math.max(0,page);
         String timeColumn=Set.of("finished","duration").contains(metric)?"ended_at":"created_at";
-        String where=" where tenant_id=? and user_id=? and lower(task_name) like ? and (?='' or status=?) and "+timeColumn+">=? and "+timeColumn+"<=?";
+        String where=" where tenant_id=? and (?=1 or user_id=?) and (lower(task_name) like ? or lower(run_id) like ? or lower(task_id) like ?) and (?='' or status=?) and "+timeColumn+">=? and "+timeColumn+"<=?";
         // Studio owns these run namespaces across legacy and OpenCode task IDs.
         where+=switch(studio){
             case "" -> "";
@@ -179,37 +183,69 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             filter="";
             where+=" and status in ('CREATED','RUNNING') and summary_json like '%\"stopPending\":true%'";
         }
-        Object[] args={tenant,user,"%"+Objects.toString(query,"").toLowerCase(Locale.ROOT)+"%",filter,filter,from,to};
+        String term="%"+Objects.toString(query,"").toLowerCase(Locale.ROOT)+"%";
+        Object[] args={tenant,tenantWide&&studio.isEmpty()?1:0,user,term,term,term,filter,filter,from,to};
         if(!metric.isBlank()||!model.isBlank()||!runtime.isBlank()||!skill.isBlank()){
             var items=new ArrayList<Map<String,Object>>();
             long[] total={0};
             int pageSize=size, offset=Math.multiplyExact(page,size);
-            jdbc.query("select summary_json from runtime_coding_task_view"+where+" order by created_at desc,id",
+            jdbc.query("select summary_json,user_id from runtime_coding_task_view"+where+" order by created_at desc,id",
                 (org.springframework.jdbc.core.RowCallbackHandler) raw->{
                     var row=decode(raw.getString(1));var judgment=assess.apply(row);
                     if(matches(row,judgment,metric,model,runtime,skill)){
                         long position=total[0]++;
-                        if(position>=offset&&items.size()<pageSize)items.add(listItem(row,user,username,judgment));
+                        if(position>=offset&&items.size()<pageSize)items.add(listItem(row,raw.getString(2),user,username,judgment));
                     }
                 },args);
             return Map.of("studio",studio,"items",items,"total",total[0],"page",page,"size",size,"projectionLagging",lagging);
         }
         var parameters=new ArrayList<>(Arrays.asList(args));parameters.add(size);parameters.add(Math.multiplyExact(page,size));
-        // The query is owner-scoped, so the authenticated username identifies the stored submitter.
         var items = jdbc.queryForList("select summary_json,user_id from runtime_coding_task_view"+where+
             " order by created_at desc,id limit ? offset ?",parameters.toArray()).stream().map(row -> {
                 var item=decode(row.get("summary_json"));
-                return listItem(item,user,username,assess.apply(item));
+                return listItem(item,row.get("user_id").toString(),user,username,assess.apply(item));
             }).toList();
         return Map.of("studio",studio,"items",items,"total",jdbc.queryForObject("select count(*) from runtime_coding_task_view"+where,Long.class,args),"page",page,"size",size,"projectionLagging",lagging);
     }
-    private static Map<String,Object> listItem(Map<String,Object> row,String user,String username,Map<String,Object> assessment){
+    private static Map<String,Object> listItem(Map<String,Object> row,String user,String viewer,String username,Map<String,Object> assessment){
+        if(!user.equals(viewer))return observerSummary(row,user);
         var item=new LinkedHashMap<>(row);
         item.remove("inputSnapshotRef");item.remove("resultDatasetRef");
         item.put("submitterUserId",user);
         item.put("independentVerdict",assessment.get("verdict"));
         if(username!=null&&!username.isBlank())item.put("submitterUsername",username);
         return item;
+    }
+    // An administrator can observe execution without acquiring the owner's task capabilities.
+    private static Map<String,Object> observerSummary(Map<String,Object> row,String owner){
+        var item=new LinkedHashMap<>(row);
+        item.keySet().retainAll(Set.of("name","runId","taskId","status","modelRequests","tokens","confirmedTokenLowerBound",
+            "createdAt","startedAt","endedAt","updatedAt","durationMs","engineType","stopPending","deliveryMode","lastSequence"));
+        var observed=CodingMonitorMetrics.map(row.get("observed"));
+        var counts=new LinkedHashMap<String,Object>();
+        for(String key:List.of("models","toolCalls","pythonExecutions"))
+            if(observed.containsKey(key))counts.put(key,observed.get(key));
+        item.put("observed",counts);
+        item.put("submitterUserId",owner);
+        if("TEXT".equals(row.get("deliveryMode")))item.put("name","OpenCode 文本回合");
+        item.put("readOnly",true);
+        item.put("canStop",false);
+        return item;
+    }
+    public Optional<Map<String,Object>> observation(String tenant,String viewer,boolean tenantWide,String run,String task,long after){
+        var rows=jdbc.queryForList("select run_id,user_id,summary_json from runtime_coding_task_view "+
+            "where tenant_id=? and (?=1 or user_id=?) and task_id=? and (?='' or run_id=?) limit 2",
+            tenant,tenantWide?1:0,viewer,task,run,run);
+        if(rows.size()!=1)return Optional.empty();
+        var row=rows.get(0);
+        String owner=row.get("user_id").toString(),runId=row.get("run_id").toString();
+        if(owner.equals(viewer))return Optional.of(Map.of("own",true,"runId",runId));
+        var timeline=events(tenant,owner,runId,task,after,100).stream().map(event->{
+            var safe=new LinkedHashMap<>(event);
+            safe.keySet().retainAll(Set.of("sequence","occurredAt","nativeEventType","type","tool","status","durationMs","exitCode"));
+            return safe;
+        }).toList();
+        return Optional.of(Map.of("summary",observerSummary(decode(row.get("summary_json")),owner),"events",timeline));
     }
     private static boolean matches(Map<String,Object> row,Map<String,Object> assessment,String metric,
             String model,String runtime,String skill){
@@ -236,9 +272,13 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
     }
     public Map<String,Object> overview(String tenant,String user,long from,long to,String model,String runtime,String skill,
             Function<Map<String,Object>,Map<String,Object>> assess){
+        return overview(tenant,user,from,to,model,runtime,skill,false,assess);
+    }
+    public Map<String,Object> overview(String tenant,String user,long from,long to,String model,String runtime,String skill,
+            boolean tenantWide,Function<Map<String,Object>,Map<String,Object>> assess){
         var counts=new long[13];var independent=new long[4];
         var models=new TreeSet<String>();var runtimes=new TreeSet<String>();var skills=new TreeSet<String>();
-        jdbc.query("select created_at,ended_at,summary_json from runtime_coding_task_view where tenant_id=? and user_id=? "+
+        jdbc.query("select created_at,ended_at,summary_json from runtime_coding_task_view where tenant_id=? and (?=1 or user_id=?) "+
                 "and ((created_at between ? and ?) or (ended_at between ? and ?) or status='RUNNING')",
             (org.springframework.jdbc.core.RowCallbackHandler) raw->{
                 var row=decode(raw.getString("summary_json"));var observed=CodingMonitorMetrics.map(row.get("observed"));
@@ -271,7 +311,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                     independent[i*2]+=CodingMonitorMetrics.number(evaluated.get("numerator"));
                     independent[i*2+1]+=CodingMonitorMetrics.number(evaluated.get("denominator"));
                 }
-            },tenant,user,from,to,from,to);
+            },tenant,tenantWide?1:0,user,from,to,from,to);
         var view=new LinkedHashMap<String,Object>();
         view.put("running",counts[12]==0?null:counts[0]);view.put("completion",CodingMonitorMetrics.rate(counts[2],counts[1]));
         view.put("requests",counts[3]==0?null:counts[3]);view.put("tokens",counts[5]==0?null:counts[4]);view.put("meteredRequests",counts[5]);

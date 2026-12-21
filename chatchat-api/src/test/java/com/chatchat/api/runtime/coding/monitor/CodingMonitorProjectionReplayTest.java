@@ -97,6 +97,25 @@ class CodingMonitorProjectionReplayTest {
         assertThat(sql.get("items").toString()).contains("sql-generation-x");
     }
 
+    @Test void tenantObserverSeesScopedMetricsAndSanitizedTimelineOnly(){
+        Fixture f=new Fixture();
+        when(f.outcome.executionControl().stopReason()).thenReturn(null);
+        f.publish(f.event("private-output"));
+        var monitor=f.projection;
+        assertThat(monitor.list("tenant","admin","admin","","",0,Long.MAX_VALUE,0,20)).containsEntry("total",0L);
+        var page=monitor.list("tenant","admin","admin","task","ACTIVE",0,Long.MAX_VALUE,0,20,"","","","","",true,row->Map.of());
+        assertThat(page).containsEntry("total",1L);
+        assertThat(page.get("items").toString()).contains("submitterUserId=owner","readOnly=true","canStop=false")
+            .doesNotContain("private-output","submitterUsername=admin");
+        assertThat(monitor.overview("tenant","admin",0,Long.MAX_VALUE,"","","",true,row->Map.of()).get("running").toString()).isEqualTo("1");
+        assertThat(monitor.observation("tenant","admin",false,"run","task",0)).isEmpty();
+        assertThat(monitor.observation("other","admin",true,"run","task",0)).isEmpty();
+        assertThat(monitor.observation("tenant","admin",true,"wrong","task",0)).isEmpty();
+        assertThat(monitor.observation("tenant","admin",true,"","task",0).orElseThrow().get("events").toString())
+            .contains("sequence=").doesNotContain("private-output","workbench","evidenceRefs","summary");
+        assertThat(monitor.observation("tenant","owner",false,"","task",0).orElseThrow()).containsEntry("own",true);
+    }
+
     static class Fixture {
         final JdbcTemplate jdbc=spy(new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1")));
         final KernelDataScope scope=new KernelDataScope("tenant","owner",null,null,"run",null,Map.of());

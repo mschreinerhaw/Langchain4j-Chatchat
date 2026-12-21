@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodically reconcile ROS21 shared API network after restarts
+
+[Timer]
+OnActiveSec=15s
+OnUnitInactiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

@@ -23,7 +23,9 @@ class TestOperations(unittest.TestCase):
         return self.running if args[1]=="ps" else ""
 
     def test_restart_order(self):
-        ops.lifecycle("restart",lambda step: None)
+        with patch.object(ops,"reconcile") as reconcile:
+            ops.lifecycle("restart",lambda step: None)
+            reconcile.assert_called_once()
         prefix="dc up -d --no-deps --pull never --wait --wait-timeout 240 "
         self.assertEqual(self.calls[1:-1],[
             "dc stop worker1 worker2",
@@ -41,6 +43,22 @@ class TestOperations(unittest.TestCase):
             ops.lifecycle("stop",lambda s:None)
         self.assertFalse(self.calls)
 
+    def test_namespace_drift_with_same_container_id(self):
+        rows = {k: ("peer","t","net:[1]","container:api","img") for k in ops.PEERS}
+        rows["api"] = ("api","t","net:[2]","bridge","img")
+        self.assertEqual(ops.stale_peers(rows),list(ops.PEERS))
+        with patch.object(ops,"network_snapshot",return_value=rows),self.assertRaises(RuntimeError):
+            ops.lifecycle("network-check",lambda s:None)
+        self.assertFalse(self.calls)
+
+    def test_network_repair_drains_and_resumes_on_second_idle_failure(self):
+        with patch.object(ops,"network_snapshot",return_value={"worker1":("w","t","net","mode","")}), \
+             patch.object(ops,"stale_peers",return_value=["worker1"]), \
+             patch.object(ops,"read",return_value={"services":{"worker1":{"image":"app"}}}), \
+             patch.object(ops,"idle",side_effect=[None,RuntimeError("busy")]), self.assertRaisesRegex(RuntimeError,"busy"):
+            ops.lifecycle("network-repair",lambda s:None)
+        self.assertEqual(self.calls[-2:],["dc stop worker1 worker2","dc start worker1 worker2"])
+
     def test_new_work_restores_only_running_workers(self):
         self.running="worker1"
         with patch.object(ops,"idle",side_effect=[None,RuntimeError("busy")]),self.assertRaises(RuntimeError):
@@ -57,6 +75,14 @@ class TestOperations(unittest.TestCase):
             lock=Path(temp)/"lock"
             with ops.lock(lock), self.assertRaises(RuntimeError), ops.lock(lock):
                 pass
+
+    def test_network_repair_refuses_image_change(self):
+        with patch.object(ops,"network_snapshot",return_value={"worker2":("w","t","net","mode","different")}), \
+             patch.object(ops,"stale_peers",return_value=["worker2"]), \
+             patch.object(ops,"read",return_value={"services":{"worker2":{"image":"app"}}}), \
+             self.assertRaisesRegex(RuntimeError,"Image drift"):
+            ops.lifecycle("network-repair",lambda s:None)
+        self.assertFalse(any("stop" in c or " up " in c for c in self.calls))
 
     def test_requires_preflight(self):
         with TemporaryDirectory() as temp,patch.object(ops,"STATE",Path(temp)),self.assertRaisesRegex(RuntimeError,"30"):

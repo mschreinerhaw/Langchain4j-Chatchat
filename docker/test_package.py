@@ -53,6 +53,10 @@ class ReleaseTests(unittest.TestCase):
         with tarfile.open(archive) as tar:
             tar.extractall(self.base, filter="data")
         folder = self.base / archive.name[:-7]
+        self.assertTrue((folder / "scheduler.py").is_file())
+        for name in ("install-network.sh", "ros21-network.service", "ros21-network.timer"):
+            self.assertTrue((folder / name).is_file())
+        self.assertIn("scheduler.py", (folder / "install.sh").read_text(encoding="utf-8"))
         self.assertFalse((folder / ".env").exists())
         self.assertNotIn("SECRET", (folder / "install-config/manual-install.env").read_text())
         for line in (folder / "SHA256SUMS").read_text().splitlines():

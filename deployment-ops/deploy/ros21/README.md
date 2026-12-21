@@ -1,5 +1,7 @@
 # ROS21 单机运维
 
+安装时同步启用 [共享网络巡检与自动修复](NETWORK.md)。管理员可使用 `ros21 network-check` 检查，或使用 `ros21 network-repair` 安全修复。控制台现有检查、启动、重启、升级和回退操作也会核对实际共享网络。
+
 适用 Linux、systemd、Docker Compose v2、Java 17、/usr/bin/python3 3.11 以上，控制台数据盘须独立挂载在 /mnt/disk01。控制台和 ROS21 必须在同一主机。离线包不包含 Java、Docker、业务镜像或客户配置。
 
 ## 安装与接管

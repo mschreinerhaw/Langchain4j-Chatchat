@@ -1,5 +1,7 @@
 # ROS21 单机离线部署
 
+部署完成后自动启用 ros21-network.timer，约每 30 秒核对实际共享网络。巡检、维护暂停和恢复步骤见包内 NETWORK.md。
+
 适用于新装 Linux amd64。默认安装目录为 `/opt/ros21`，项目名为 `runtime-manual-21`。已有站点使用与安装基线匹配的增量包。不要用全量包覆盖现有目录。
 
 ## 构建机
@@ -40,6 +42,9 @@ bash install.sh install
 ```bash
 cd /opt/ros21
 bash ops.sh status
+bash ops.sh scheduler  # 在 Docker 宿主机只读检查共享网络命名空间、Temporal 连接和队列轮询
+bash ops.sh network-check
+bash ops.sh network-repair
 bash ops.sh check
 bash ops.sh logs api worker1
 bash ops.sh disk

@@ -31,6 +31,7 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
     private final NativeCodingTasks coding;
     private final CodingInvocationContext identity;
     private final UserAssetService assets;
+    private final org.springframework.beans.factory.ObjectProvider<TemplateWorkflowDirectory> directories;
 
     private record Candidate(KernelDataScope scope, UserAssetService.File file) {
         Item item() {
@@ -70,47 +71,115 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
         String session = context.conversationId();
         if (skill == null || session == null || session.isBlank() || !TaskRouter.currentAttachments(request).isEmpty()
             || !skills.isPublished(skill.id()) || !access.canAccessAgent(request.getUserId(), skill.id())) return List.of();
+        // Ancestors may predate the visible window. Resolve only from the same owner/session/agent.
         var rows = jdbc.queryForList("""
             select final_notification_json from agent_task_latest
             where tenant_id=? and user_id=? and session_id=? and agent_id=?
               and status in ('SUCCESS','NO_PRESENTABLE_RESULT','PARTIAL_SUCCESS')
               and (final_notification_json like '%"reportArchive"%' or final_notification_json like '%"sessionDelivery"%')
-            order by create_time desc limit 5
+            order by create_time desc, task_id desc limit 64
             """, String.class, request.getTenantId(), request.getUserId(), session, skill.id());
-        var candidates = new ArrayList<Candidate>();
+        var archives = new LinkedHashMap<String,Archive>();
         for (String row : rows) {
             try {
                 var root = json.readTree(row);
-                var archive = root.has("sessionDelivery") ? root.path("sessionDelivery") : root.path("reportArchive");
-                String run = archive.path("runId").asText("");
-                String task = archive.path("taskId").asText("");
+                var ref = root.has("sessionDelivery") ? root.path("sessionDelivery") : root.path("reportArchive");
+                String run = ref.path("runId").asText("");
+                String task = ref.path("taskId").asText("");
                 if (run.isBlank() || run.equals(context.requestId())) continue;
                 var scope = new KernelDataScope(request.getTenantId(), request.getUserId(), run, session, run, null, Map.of());
-                String key = NativeCodingTasks.taskId(scope, "conversation-coding-v1");
-                if (!key.equals(task) && !("temporal-" + key).equals(task)) continue;
-                candidates.addAll(identity.as(scope, Set.of(READ),
-                    () -> eligible(scope, task, archive.path("entryFileId").asText(""))));
-            } catch (Exception denied) {
+                archives.putIfAbsent(task, new Archive(scope, task, ref.path("entryFileId").asText("")));
+            } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
+                log.debug("Skipped malformed session archive request={}", context.requestId());
+            }
+        }
+        var graph = new Lineage();
+        var candidates = new ArrayList<Candidate>();
+        for (var archive : archives.values().stream().limit(5).toList()) {
+            try {
+                graph.verify(archive.task(), task -> parents(archives.get(task), skill.id()));
+                var scope = archive.scope();
+                var files = assets.list(UserAssetService.Owner.of(scope), UserAssetService.Kind.ARTIFACT, archive.task(), 100)
+                    .stream().filter(file -> eligibleFile(scope.runId(), archive.task(), file)).toList();
+                if (files.isEmpty()) continue;
+                identity.as(scope, Set.of(READ), () -> coding.deliveryAsset(scope, archive.task(),
+                    archive.entry().isBlank() ? files.get(0).id() : archive.entry()));
+                files.forEach(file -> candidates.add(new Candidate(scope, file)));
+            } catch (RuntimeException denied) {
+                if (Thread.currentThread().isInterrupted() || denied instanceof java.util.concurrent.CancellationException) throw denied;
                 log.debug("Session archive skipped request={} reason={}", context.requestId(), denied.getClass().getSimpleName());
             }
         }
         return candidates.stream().distinct().limit(16).toList();
     }
 
-    private List<Candidate> eligible(KernelDataScope scope, String task, String entry) {
-        var contract = capture.prepared(scope, task);
-        if (!scope.conversationId().equals(contract.scope().conversationId())) return List.of();
-        var snapshot = capture.requireAuthorized(contract);
-        var owner = UserAssetService.Owner.of(scope);
-        // Until upstream ACLs can be revalidated, only accept standalone jobs without external inputs.
-        if (!(snapshot.get("originalFileIds") instanceof List<?> ids) || ids.size() != 1
-            || !("native-empty-input:" + task).equals(assets.get(owner, ids.get(0).toString()).sourceRef())) return List.of();
-        if (!entry.isBlank()) coding.deliveryAsset(scope, task, entry);
-        assets.checkTaskPreviewDisclosure(scope, new byte[0]);
-        var files = assets.list(owner, UserAssetService.Kind.ARTIFACT, task, 100).stream()
-            .filter(file -> eligibleFile(scope.runId(), task, file)).map(file -> new Candidate(scope, file)).toList();
-        if (entry.isBlank() && !files.isEmpty()) coding.deliveryAsset(scope, task, files.get(0).file().id());
-        return files;
+    private record Archive(KernelDataScope scope, String task, String entry) {}
+
+    // Per discovery or mount only. A shared ancestor must never carry authorization across requests.
+    static final class Lineage {
+        private final Set<String> visiting = new HashSet<>();
+        private final Map<String,Integer> heights = new HashMap<>();
+        private int remaining = 32;
+
+        int verify(String task, java.util.function.Function<String,List<String>> parents) {
+            if (heights.containsKey(task)) return heights.get(task);
+            if (visiting.size() >= 8 || --remaining < 0 || !visiting.add(task)) throw new SecurityException();
+            try {
+                int height = 1;
+                for (String parent : parents.apply(task)) height = Math.max(height, 1 + verify(parent, parents));
+                if (height > 8) throw new SecurityException();
+                heights.put(task, height);
+                return height;
+            } finally {
+                visiting.remove(task);
+            }
+        }
+    }
+
+    private List<String> parents(Archive archive, String agent) {
+        if (archive == null) throw new SecurityException();
+        var scope = archive.scope();
+        var task = archive.task();
+        return identity.as(scope, Set.of(READ), () -> {
+            var contract = capture.prepared(scope, task);
+            var origin = contract.scope();
+            if (!task.equals(contract.taskId()) || !scope.tenantId().equals(origin.tenantId())
+                || !scope.userId().equals(origin.userId()) || !scope.runId().equals(origin.runId())
+                || !scope.conversationId().equals(origin.conversationId())) throw new SecurityException();
+            var inputs = capture.continuationInputs(contract);
+            assets.checkTaskPreviewDisclosure(scope, new byte[0]);
+            if (inputs.isEmpty()) throw new SecurityException();
+            var owner = UserAssetService.Owner.of(scope);
+            if (!matches(scope, task, "conversation-coding-v1")) {
+                if (!matches(scope, task, "primary-data-analysis-visual-v1")
+                    && !matches(scope, task, "primary-data-analysis-v1")) throw new SecurityException();
+                var files = inputs.stream().map(i -> assets.get(owner, i.assetId())).toList();
+                WorkflowSnapshotLineage.require(contract, agent, files, directories.getObject());
+                return List.<String>of();
+            }
+            if (inputs.size() > MAX_SELECTION) throw new SecurityException();
+            var parents = new ArrayList<String>();
+            for (var input : inputs) {
+                var file = assets.get(owner, input.assetId());
+                if (inputs.size() == 1 && task.equals(file.taskId()) && scope.runId().equals(file.runId())
+                    && "DATASET".equals(file.kind()) && ("native-empty-input:" + task).equals(file.sourceRef())) continue;
+                if (file.taskId() == null || file.runId() == null || !eligibleFile(file.runId(), file.taskId(), file))
+                    throw new SecurityException();
+                var parent = new KernelDataScope(scope.tenantId(), scope.userId(), file.runId(),
+                    scope.conversationId(), file.runId(), null, Map.of());
+                identity.as(parent, Set.of(READ), () -> {
+                    if (!file.equals(coding.deliveryAsset(parent, file.taskId(), file.id()))) throw new SecurityException();
+                    return file.id();
+                });
+                parents.add(file.taskId());
+            }
+            return List.copyOf(parents);
+        });
+    }
+
+    private static boolean matches(KernelDataScope scope, String task, String request) {
+        String key = NativeCodingTasks.taskId(scope, request);
+        return key.equals(task) || ("temporal-" + key).equals(task);
     }
 
     static boolean eligibleFile(String run, String task, UserAssetService.File file) {

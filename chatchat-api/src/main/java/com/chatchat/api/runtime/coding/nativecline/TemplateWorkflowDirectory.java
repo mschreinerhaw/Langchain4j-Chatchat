@@ -57,6 +57,15 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
                 pins.put(POLICY,d.policy);
                 index.publish(scopeId(scope,agent,d.release,pins),d.policy,d.entries.values(),scope.tenantId());
             }
+            if (pins.size() < 256 && d.policy != null) {
+                try {
+                    pins.put(WorkflowSnapshotLineage.PIN, WorkflowSnapshotLineage.policy(this, scope, d.policy));
+                } catch (RuntimeException unavailable) {
+                    if (Thread.currentThread().isInterrupted() || unavailable instanceof java.util.concurrent.CancellationException)
+                        throw unavailable;
+                    LOG.debug("No reusable snapshot policy for agent={}", agent);
+                }
+            }
             return Map.of("agentId",agent,"releaseId",d.release,"resources",pins);
         } catch (RuntimeException failure) {
             if (Thread.currentThread().isInterrupted() || failure instanceof java.util.concurrent.CancellationException) throw failure;
@@ -73,6 +82,18 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
         if (!d.release.equals(grant.get("releaseId")) || !business.evidence().hash(d.entries.keySet()).equals(pins.get(PIN)))
             throw new SecurityException();
         return d.entries;
+    }
+
+    Map<String,Entry> historical(CodingTaskContract task, String agent) {
+        if (!(task.runtimeContext().get("businessResources") instanceof Map<?,?> grant)
+            || !agent.equals(grant.get("agentId")) || !(grant.get("resources") instanceof Map<?,?> pins)
+            || !pins.containsKey(WorkflowSnapshotLineage.PIN)) throw new SecurityException();
+        var current = resolve(task.scope(), agent, null);
+        if (current.policy == null || !current.release.equals(grant.get("releaseId"))
+            || !business.evidence().hash(current.entries.keySet()).equals(pins.get(PIN))
+            || !WorkflowSnapshotLineage.policy(this, task.scope(), current.policy).equals(pins.get(WorkflowSnapshotLineage.PIN)))
+            throw new SecurityException();
+        return current.entries;
     }
 
     Selection select(CodingTaskContract task,JsonNode args,String after) {

@@ -4,8 +4,29 @@ WITH views AS (
   SELECT id, task_id, status FROM runtime_coding_task_view
   WHERE tenant_id = :'tenant_id' AND user_id = :'user_id' AND run_id = :'run_id'
 ), events AS (
-  SELECT v.task_id, e.native_type AS kind, e.event_json::jsonb AS j
+  SELECT v.task_id, e.sequence, e.native_type AS kind, e.event_json::jsonb AS j
   FROM views v JOIN runtime_coding_event_view e ON e.view_id = v.id
+), mounted AS (
+  -- A directory hit alone proves nothing. Require an actual snapshot copy of a
+  -- different run's sealed artifact with the same owner, byte size and digest.
+  SELECT DISTINCT f.task_id, a.id, f.size_bytes
+  FROM views v
+  JOIN runtime_workspace_file f ON f.task_id=v.task_id AND f.run_id=:'run_id'
+  JOIN runtime_workspace_file a ON a.id=split_part(f.source_ref, ':', 2)
+    AND a.workspace_id=f.workspace_id AND a.run_id<>f.run_id
+    AND a.kind='ARTIFACT' AND a.source_ref LIKE 'coding-node:%'
+    AND a.sha256=f.sha256 AND a.size_bytes=f.size_bytes
+  WHERE f.kind='DATASET' AND f.source_ref LIKE 'coding-node-input:%'
+    AND EXISTS (SELECT 1 FROM runtime_coding_task_view parent
+      WHERE parent.tenant_id=:'tenant_id' AND parent.user_id=:'user_id'
+        AND parent.run_id=a.run_id AND parent.task_id=a.task_id)
+), reuse AS (
+  SELECT count(*) AS mounted_prior_files, coalesce(sum(size_bytes),0) AS mounted_prior_bytes,
+    (SELECT count(*) FROM events t WHERE t.kind='tool.completed' AND t.j->>'tool'='read'
+      AND EXISTS (SELECT 1 FROM events c WHERE c.task_id=t.task_id AND c.sequence<t.sequence
+        AND c.kind='model.request.completed' AND c.j->>'executionStage'='COMPACTION'
+        AND c.j->>'observedStatus'='SUCCEEDED')) AS reads_after_compaction
+  FROM mounted
 ), requests AS (
   SELECT count(*) AS responses,
     count(*) FILTER (WHERE j->>'observedStatus'='SUCCEEDED') AS successful_responses,
@@ -35,7 +56,7 @@ WITH views AS (
         AND j->>'tool'='read' AND j->>'resultSha256' IS NOT NULL) AS repeated_read_results
   FROM events
 )
-SELECT :'run_id' AS run_id, requests.*, billing.*, tools.*,
+SELECT :'run_id' AS run_id, requests.*, billing.*, tools.*, reuse.*,
   (pending=0 AND unknown_charges=0 AND missing_usage=0 AND responses=settled_requests
     AND responses>0 AND total_tokens IS NOT DISTINCT FROM settled) AS totals_reconciled
-FROM requests CROSS JOIN billing CROSS JOIN tools WHERE EXISTS (SELECT 1 FROM views);
+FROM requests CROSS JOIN billing CROSS JOIN tools CROSS JOIN reuse WHERE EXISTS (SELECT 1 FROM views);

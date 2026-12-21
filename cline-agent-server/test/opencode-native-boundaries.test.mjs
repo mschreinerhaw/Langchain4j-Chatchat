@@ -124,3 +124,16 @@ test('no policy keeps the native profile, opting out of sections leaves browser 
   assert(!explicit.permissions.some(p=>p.action==='runtime_browser_chunk'));
   assert(explicit.permissions.some(p=>p.action==='edit'&&p.effect==='allow'));
 });
+
+test('file inspection for standalone work inherits read and Python without progress or editing',()=>{
+  for(const agent of ['runtime-coding','runtime-attachments']) {
+    const permissions=(toolPermissions,openCodeStudio=false)=>openCodeWorkerPermissions(
+      {...contract,toolPermissions,openCodeStudio},agent).permissions.filter(p=>p.effect==='allow').map(p=>p.action);
+    const grants=permissions(['read_files','python_execute']);
+    assert.ok(grants.includes('runtime_python_files'));
+    assert.ok(!grants.includes('runtime_python_status') && !grants.includes('edit'));
+    assert.ok(!permissions(['read_files']).includes('runtime_python_files'));
+    assert.ok(!permissions(['python_execute']).includes('runtime_python_files'));
+    assert.ok(!permissions(['read_files','python_execute'],true).includes('runtime_python_files'));
+  }
+});

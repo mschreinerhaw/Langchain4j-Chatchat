@@ -17,9 +17,11 @@ const sectionArg = process.argv.indexOf('--output-tokens');
 const tokens = sectionArg >= 0 ? Number(process.argv[sectionArg + 1]) : 0;
 const sourceLimit = Number.isSafeInteger(tokens) && tokens > 0 ? Math.min(16384,Math.max(1,Math.floor(tokens/2))) : 16384;
 const progressIndex = process.argv.indexOf('--progress-dir');
-const helpers = createSource && datasetProfile && progressIndex>0 ? await import('./analysis-progress.mjs') : null;
+const hasProgress = createSource && datasetProfile && progressIndex>0;
+const fileInspection = hasProgress || process.argv.includes('--mounted-files');
+const helpers = fileInspection ? await import('./analysis-progress.mjs') : null;
 const draftIndex=process.argv.indexOf('--draft-dir');
-const progress = helpers ? await helpers.progressStore(process.argv[progressIndex+1],
+const progress = hasProgress ? await helpers.progressStore(process.argv[progressIndex+1],
   draftIndex>0 ? process.argv[draftIndex+1] : undefined) : null;
 const dashboard = progress && process.argv.includes('--dashboard');
 // Only the signed HTML analysis profile uses this result directory.
@@ -46,8 +48,8 @@ const tool = {
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
     + (dashboard ? 'Offline dashboards: runtime_python_dashboard renders directly from rows. Workspace receipts: runtime_python_status. Custom Python: analysis_sdk.Report, charts; module analysis_sdk args ["--report-help"]. ' :
        createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
-    + (progress ? 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
-    + 'from analysis_sdk import read_file; df=read_file(name) returns Polars. df.iter_rows(named=True) yields dicts. '
+    + (fileInspection ? 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
+    + 'from analysis_sdk import read_file; df=read_file(name) handles BOM and returns Polars. df.iter_rows(named=True) yields dicts. '
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
       : 'Pass a .py path, never a dataset. ') + (createSource
@@ -71,9 +73,10 @@ const tool = {
   },
 };
 
+const formats=fileInspection ? await helpers.fileCapabilities().catch(()=>'') : '';
 const filesTool = {
   name:'files',
-  description:'Inspect authorized data files without writing a script. Omit name to list. Supply CSV, Excel, JSON, Parquet or Arrow name for encoding, column types and sample rows.',
+  description:(formats?'Mounted: '+formats+'. ':'')+'Inspect file versions, BOM/encoding, column types and sample rows without a script. Omit name to list. Python analysis_sdk.read_file(name) handles BOM.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
     full:{type:'boolean',description:'Include sample rows again on a cache hit.'}
@@ -88,13 +91,40 @@ async function inspectFiles(input={}) {
   const preview=Object.hasOwn(input,'name');
   const response=await execute({module:'analysis_sdk',args:preview?['--preview',input.name]:['--files']});
   const result=JSON.parse(response.content[0].text);
-  if(result.exitCode!==0)return {isError:true,content:[{type:'text',text:result.error || 'File inspection failed'}]};
+  if(result.exitCode!==0) {
+    let message=result.error || 'File inspection failed';
+    try {
+      const {code,detail}=JSON.parse(result.stdout);
+      if(['AMBIGUOUS_FILE','UNSUPPORTED_ENCODING','DATASET_INCOMPLETE','DATASET_NOT_FOUND','RESOURCE_LIMIT'].includes(code))
+        message=code+': '+detail;
+      if(code==='SCHEMA_MISMATCH')message+='; check file integrity, delimiter, headers or JSON structure.';
+    } catch {}
+    return {isError:true,content:[{type:'text',text:message}]};
+  }
   const data=JSON.parse(result.stdout);
   if(!preview)return resultContent({files:data.files,total:data.total,truncated:data.truncated});
-  const {path,encoding,fields}=data.preview;
+  const {path,encoding,fields,sha256Prefix}=data.preview;
   if(result.cached && !input.full)
-    return resultContent({cached:true,path,encoding,fields:fields.map(f=>[f.name,f.type]),sample:'Use full:true to repeat rows.'});
+    return resultContent({cached:true,path,encoding,sha256Prefix,fields:fields.map(f=>[f.name,f.type]),sample:'Use full:true to repeat rows.'});
   return resultContent({...data.preview,python:'analysis_sdk.read_file(name) returns polars.DataFrame'});
+}
+
+async function readDiagnostic(stderr) {
+  const kind=/^(KeyError|ColumnNotFoundError|UnicodeDecodeError|FileNotFoundError|JSONDecodeError|ParserError):/m
+    .exec(stderr.trimEnd().split('\n').at(-1))?.[1];
+  if (!kind) return;
+  const hints={
+    KeyError:'Check key spelling and column headers, including a possible leading BOM.',
+    ColumnNotFoundError:'Check the exact column names and delimiter.',
+    UnicodeDecodeError:'Check the detected text encoding.',
+    FileNotFoundError:'Check the mounted paths. Use exact input/ paths for duplicate names.',
+    JSONDecodeError:'Check JSON versus JSONL and the failing record.',
+    ParserError:'Check delimiter, quoting and row widths.',
+  };
+  const bom=['KeyError','ColumnNotFoundError','UnicodeDecodeError'].includes(kind)
+    ? await helpers.inputBom().catch(()=>null) : null;
+  return {kind,check:hints[kind],...(bom?{mountedInputBom:bom}:{}),
+    inspect:'runtime_python_files',reader:'analysis_sdk.read_file(name)'};
 }
 
 async function pythonArguments(input) {
@@ -229,7 +259,7 @@ async function execute(input, render=false) {
     return resultContent({cached:true,exitCode:0,stdout:helpCache.get(help),stderr:'',
       outputSnapshot:await outputSnapshot()});
   }
-  const key = progress && args[2]==='--preview' ? await helpers.previewKey(args[3]) : null;
+  const key = fileInspection && args[2]==='--preview' ? await helpers.previewKey(args[3]) : null;
   if (key && previewCache.has(key))
     return resultContent({cached:true,exitCode:0,stdout:previewCache.get(key),stderr:''});
   const useEntry = createSource && args[0].startsWith(workspace+'/work/');
@@ -282,9 +312,10 @@ async function execute(input, render=false) {
     if (help && !failure && !stdout.saved && !stderr.text) {
       helpCache.set(help,stdout.text.split('\n').slice(0,10).join('\n')+'\n[Cached overview. fullHelp:true returns full help.]');
     }
+    const diagnostic = fileInspection && relative && failure ? await readDiagnostic(stderr.text) : null;
     const resume = progress && args[2]==='--report-help' ? await progress.status().catch(()=>null) : null;
     const datasets = dashboard && relative && !failure ? await progress.datasets().catch(()=>[]) : [];
-    return resultContent({exitCode, ...(!failure && relative?{outputSnapshot:await outputSnapshot()}:{}), ...(datasets.length ? {dashboardInputs:datasets} : {}), ...(resume?.files.length ? {progress:resume} : {}), stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
+    return resultContent({exitCode, ...(diagnostic?{diagnostic}:{}), ...(!failure && relative?{outputSnapshot:await outputSnapshot()}:{}), ...(datasets.length ? {dashboardInputs:datasets} : {}), ...(resume?.files.length ? {progress:resume} : {}), stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
       ...(args[2]==='--dataset-path'?{operation:'dataset.profile'}:{}),
       ...(!failure && stdout.saved ? {stdoutFile:stdout.saved} : {}), ...(signal ? {signal} : {}),
       ...(failure ? {status:'FAILED',error:sdkCode ? failure+' ('+sdkCode+')' : failure} : {})});
@@ -308,11 +339,11 @@ for await (const line of input) {
       case 'initialize': result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
+      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool]:[]),...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
       case 'tools/call':
         if (progress && request.params?.name==='status') {
           result = resultContent(await progress.status());
-        } else if (progress && request.params?.name==='files') {
+        } else if (fileInspection && request.params?.name==='files') {
           result = await inspectFiles(request.params.arguments);
         } else if (dashboard && request.params?.name==='dashboard') {
           result = await execute(request.params.arguments, true);

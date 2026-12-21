@@ -7,7 +7,11 @@ import java.util.List;
 
 public interface SessionArtifactCatalog {
     int MAX_SELECTION = 3;
-    record Item(String ref, String name, long bytes, long createdAt) {}
+    record Item(String ref, String name, long bytes, long createdAt, String sha256Prefix) {
+        public Item(String ref, String name, long bytes, long createdAt) {
+            this(ref, name, bytes, createdAt, "");
+        }
+    }
     List<Item> list(InteractionRequest request, InteractionContext context, SkillDefinition skill);
     List<String> resolve(InteractionRequest request, InteractionContext context, SkillDefinition skill, List<String> refs);
 }

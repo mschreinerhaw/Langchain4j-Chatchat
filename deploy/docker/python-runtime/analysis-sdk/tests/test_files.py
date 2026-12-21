@@ -130,3 +130,29 @@ def test_preview_reuse_is_bounded_and_verified(tmp_path, monkeypatch):
     mount(tmp_path, {path: b"n\n2"})
     assert preview_file(path, workspace=tmp_path)["rows"] == [[2]]
     assert len(calls) == 4
+
+
+def test_content_identity_and_read_diagnostics(tmp_path):
+    data = "列\n甲".encode("utf-8-sig")
+    mount(tmp_path, {"input/1/a.csv": data, "input/2/a.csv": b"x\n1",
+                     "input/3/data.json": b'{"private": '})
+    listing = {item["path"]: item for item in list_files(workspace=tmp_path)}
+    sample = preview_file("input/1/a.csv", workspace=tmp_path)
+    assert sample["sha256Prefix"] == listing["input/1/a.csv"]["sha256Prefix"] == sha256(data).hexdigest()[:16]
+    assert sample["sha256Prefix"] != listing["input/2/a.csv"]["sha256Prefix"]
+    with pytest.raises(AnalysisError, match="AMBIGUOUS_FILE"):
+        preview_file("a.csv", workspace=tmp_path)
+    with pytest.raises(AnalysisError, match="Invalid JSON record") as ex:
+        read_file("data.json", workspace=tmp_path)
+    assert "private" not in str(ex.value)
+    mount(tmp_path, {"input/1/a.csv": b"x\n\xff"})
+    with pytest.raises(AnalysisError, match="UNSUPPORTED_ENCODING"):
+        read_file("a.csv", workspace=tmp_path, encoding="utf-8")
+
+
+def test_version_uses_platform_parent_not_mount_index(tmp_path):
+    path = "input/data/0/selected-v2-of-2-created-2026-12-21T05-12-08.932Z/sample.csv"
+    mount(tmp_path, {path: b"x\n1"})
+    for item in [preview_file("sample.csv", workspace=tmp_path), list_files(workspace=tmp_path)[0]]:
+        assert item["selectedVersion"] == item["selectedCount"] == 2
+        assert item["createdUtc"] == "2026-12-21T05:12:08.932Z"

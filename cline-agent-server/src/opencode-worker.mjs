@@ -237,6 +237,8 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     && ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
   const progress = agent==='runtime-analysis' && !config.openCodeStudio &&
     ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
+  const fileInspection = progress || (['runtime-coding','runtime-attachments'].includes(agent)
+    && !config.openCodeStudio && ['read_files','python_execute'].every(p=>config.toolPermissions.includes(p)));
   const dashboard = progress && config.chartOutputMode==='HTML_JS' && !config.composableReport &&
     config.deliveryRules?.some(r=>r.directory==='output' && r.type==='REPORT' && r.formats.includes('html'));
   const policy = agent==='runtime-analysis' && !config.openCodeStudio ? config.openCodeWritePolicy : undefined;
@@ -258,7 +260,8 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     ...(sameScope ? [allow('subagent', 'runtime-shell')] : []),
     ...delegates.map(a => allow('subagent', 'business-' + a.id)),
     ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
-    ...(progress ? [allow('runtime_python_status'),allow('runtime_python_files')] : []),
+    ...(progress ? [allow('runtime_python_status')] : []),
+    ...(fileInspection ? [allow('runtime_python_files')] : []),
     ...(dashboard ? [allow('runtime_python_dashboard')] : []),
     ...(browser ? [allow('runtime_browser_test')] : []),
     ...(sections ? [allow('runtime_browser_chunk')] : []),
@@ -291,7 +294,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
       permissions:[deny('*'), ...nativeReadTools],
     };
   }
-  return { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration, progress, dashboard };
+  return { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration, progress, dashboard, fileInspection };
 }
 
 export async function openCodeWorker(config, session) {
@@ -312,7 +315,7 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration, progress, dashboard } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   // Project the signed minimum only. File discovery never authorizes or seals delivery.
   const reportRule=dashboard && config.deliveryRules.length===1 ? config.deliveryRules[0] : null;
   const reportArgs=reportRule?['--report-rule',JSON.stringify({
@@ -376,6 +379,7 @@ export async function openCodeWorker(config, session) {
       }} : {}),
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {
         type: 'local', command: [process.execPath, python,
+          ...(fileInspection ? ['--mounted-files'] : []),
           ...(progressDir ? ['--progress-dir',progressDir] : []),
           ...(progressDir && draftDir ? ['--draft-dir',draftDir] : []),
           ...(dashboard ? ['--dashboard',...reportArgs] : []),

@@ -35,7 +35,8 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
 
     private record Candidate(KernelDataScope scope, UserAssetService.File file) {
         Item item() {
-            return new Item(file.id().substring(0, 20), file.fileName(), file.size(), file.createdAt());
+            return new Item(file.id().substring(0, 20), file.fileName(), file.size(), file.createdAt(),
+                file.sha256() != null && file.sha256().matches("[0-9a-fA-F]{64}") ? file.sha256().substring(0, 16) : "");
         }
     }
 
@@ -110,6 +111,8 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
                 log.debug("Session archive skipped request={} reason={}", context.requestId(), denied.getClass().getSimpleName());
             }
         }
+        candidates.sort(Comparator.comparingLong((Candidate candidate) -> candidate.file().createdAt())
+            .reversed().thenComparing(candidate -> candidate.file().id()));
         return catalogWindow(candidates, candidate -> candidate.file().fileName());
     }
 

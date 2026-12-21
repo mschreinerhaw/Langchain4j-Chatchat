@@ -19,7 +19,7 @@ const manifest=files=>writeFileSync('input/manifest.json',JSON.stringify({
 manifest([{path,size:Buffer.byteLength(contents),objectVersion:'v1',
   sha256:createHash('sha256').update(contents).digest('hex')}]);
 const child=spawn(process.execPath,[fileURLToPath(new URL('../src/opencode-python.mjs',import.meta.url)),
-  '--create-source','--dataset-profile','--progress-dir','/tmp/state'],{stdio:['pipe','pipe','inherit']});
+  ...(process.argv.includes('--standalone')?['--mounted-files']:['--create-source','--dataset-profile','--progress-dir','/tmp/state'])],{stdio:['pipe','pipe','inherit']});
 const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
 let id=0;
 async function call(name,args={}) {
@@ -30,10 +30,12 @@ async function call(name,args={}) {
 }
 const preview=name=>call('execute',{module:'analysis_sdk',args:['--preview',name]});
 try {
-  assert.deepEqual((await call('status')).inputs.snapshots,[{path,bytes:contents.length}]);
+  if(!process.argv.includes("--standalone")) assert.deepEqual((await call('status')).inputs.snapshots,[{path,bytes:contents.length}]);
   child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/list'})+'\n');
   const catalog=JSON.parse((await lines.next()).value).result.tools;
-  assert.ok(catalog.some(t=>t.name==='files'));
+  const tool=catalog.find(t=>t.name==='files');
+  assert.match(tool.description,/CSV x1/);
+  assert.ok(!tool.description.includes(path));
   assert.equal((await call('files')).files[0].path,path);
   const first=await preview('汇总.csv');
   assert.equal(first.exitCode,0,first.stderr);
@@ -48,16 +50,36 @@ try {
   const size=value=>Buffer.byteLength(JSON.stringify(value));
   assert.ok(size(compact)<size(full));
   console.log('Full and repeated preview bytes',size(full),size(compact));
-  const script={path:'work/once.py',source:'print(1)'};
-  assert.equal((await call('execute',script)).exitCode,0);
-  assert.match((await call('execute',script)).error,/Identical script/);
+  if(process.argv.includes('--standalone')) {
+    assert.deepEqual(catalog.map(t=>t.name),['execute','files']);
+    mkdirSync('work',{recursive:true});
+  } else {
+    const script={path:'work/once.py',source:'print(1)'};
+    assert.equal((await call('execute',script)).exitCode,0);
+    assert.match((await call('execute',script)).error,/Identical script/);
+  }
   writeFileSync(path,'a,b\n3,4');
   assert.match((await preview(path)).error,/SCHEMA_MISMATCH/);
   writeFileSync(path,contents);
   assert.equal((await preview(path)).exitCode,0);
+  const marked=Buffer.from('\ufeff'+contents);
+  writeFileSync(path,marked);
+  const sha256=createHash('sha256').update(marked).digest('hex');
+  manifest([{path,size:marked.length,sha256,objectVersion:'v2'}]);
+  writeFileSync('work/bom.py',"raise KeyError('a')");
+  const failure=await call('execute',{path:'work/bom.py'});
+  assert.equal(failure.exitCode,1);
+  assert.equal(failure.diagnostic.mountedInputBom.encoding,'utf-8-sig');
+  assert.equal(failure.diagnostic.mountedInputBom.sha256Prefix,sha256.slice(0,16));
+  const sample=await call('files',{name:path});
+  assert.equal(sample.encoding,'utf-8-sig');
+  assert.equal(sample.sha256Prefix,sha256.slice(0,16));
+  writeFileSync(path,contents);
+  const stale=await call('execute',{path:'work/bom.py'});
+  assert.equal(stale.diagnostic.mountedInputBom,undefined);
   manifest([]);
   assert.match((await preview(path)).error,/DATASET_NOT_FOUND/);
-  assert.deepEqual((await call('status')).inputs.snapshots,[]);
+  if(!process.argv.includes("--standalone")) assert.deepEqual((await call('status')).inputs.snapshots,[]);
   console.log('Preview reuse, file replacement and revocation passed');
 } finally {
   child.stdin.end();

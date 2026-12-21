@@ -4,6 +4,7 @@ import codecs
 import csv
 import io
 import math
+import re
 import json
 from itertools import islice
 from functools import lru_cache
@@ -36,10 +37,21 @@ def _catalog(workspace):
     return ctx, files
 
 
+def _version(path):
+    # Only the platform-generated parent marker carries ordering metadata.
+    match = re.fullmatch(
+        r"input/data/\d+/selected-v([1-9]\d?)-of-([1-9]\d?)-created-"
+        r"(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d(?:\.\d+)?Z)/[^/]+", path)
+    if not match or int(match[1]) > int(match[2]):
+        return {}
+    return {"selectedVersion": int(match[1]), "selectedCount": int(match[2]),
+            "createdUtc": f"{match[3]}:{match[4]}:{match[5]}"}
+
+
 def list_files(*, workspace: str | Path = ".") -> list[dict]:
     """List mounted tabular inputs without opening their contents."""
     _, files = _catalog(workspace)
-    return [{"path": path, "format": fmt, "bytes": bound.size,
+    return [{"path": path, **_version(path), "format": fmt, "bytes": bound.size, "sha256Prefix": bound.sha256[:16],
              "status": entry.status if entry else "MOUNTED"}
             for path, (bound, fmt, entry) in files.items()]
 
@@ -118,7 +130,7 @@ def _delimited(text, fmt, overrides, limit, cut, direct):
     reader = csv.reader(stream, delimiter=separator, strict=True)
     header = next(reader, [])
     if not header or any(not name for name in header) or len(set(header)) != len(header):
-        raise ValueError("Missing or duplicate column names")
+        raise AnalysisError("SCHEMA_MISMATCH", "Missing or duplicate column names")
     if limit is not None:
         end = stream.tell()
         for _ in range(limit):
@@ -204,7 +216,7 @@ def _read(path, fmt, overrides, *, fields=(), limit=None, encoding=None):
             while header and header[-1] is None:
                 header.pop()
             if not header or None in header or len(set(header)) != len(header):
-                raise ValueError("Missing or duplicate column names")
+                raise AnalysisError("SCHEMA_MISMATCH", "Missing or duplicate column names")
             return pl.DataFrame([row[:len(header)] for row in rows], schema=list(map(str, header)), orient="row"), None
         finally:
             book.close()
@@ -225,7 +237,15 @@ def _load(path, fmt, size, row_count, fields, encoding, overrides, limit):
         if overrides.keys() - set(frame.columns):
             raise AnalysisError("FIELD_NOT_FOUND", "Unknown column in schema_overrides")
         return frame.cast(overrides) if overrides else frame, encoding
-    except (ValueError, OSError, csv.Error, pl.exceptions.PolarsError, RecursionError) as error:
+    except UnicodeDecodeError as error:
+        raise AnalysisError("UNSUPPORTED_ENCODING",
+                            f"Invalid {error.encoding} bytes. Check BOM or specify encoding in read_file().") from error
+    except json.JSONDecodeError as error:
+        raise AnalysisError("SCHEMA_MISMATCH",
+                            f"Invalid {fmt} record at column {error.colno}. Check JSON versus JSONL.") from error
+    except csv.Error as error:
+        raise AnalysisError("SCHEMA_MISMATCH", "Malformed delimited record. Check quoting and delimiter.") from error
+    except (ValueError, OSError, pl.exceptions.PolarsError, RecursionError) as error:
         raise AnalysisError("SCHEMA_MISMATCH", f"Cannot read input as {fmt} ({type(error).__name__})") from error
 
 
@@ -265,7 +285,7 @@ def preview_file(name: str | Path, *, workspace: str | Path = ".",
 @lru_cache(maxsize=16)
 def _preview(path, relative, version, digest, size, fmt, row_count, fields, encoding, rows):
     frame, encoding = _load(path, fmt, size, row_count, fields, encoding, {}, 32)
-    result = {"path": relative, "format": fmt, "encoding": encoding, "bytes": size,
+    result = {"path": relative, **_version(relative), "sha256Prefix": digest[:16], "format": fmt, "encoding": encoding, "bytes": size,
               "sampleRows": frame.height, "fields": [], "rows": [], "truncated": False}
     for name, dtype in frame.schema.items():
         if len(name) > 120 or len(result["fields"]) >= 32:

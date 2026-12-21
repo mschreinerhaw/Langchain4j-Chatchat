@@ -134,6 +134,44 @@ export async function previewKey(name) {
   } catch { return null; }
 }
 
+// Tool schemas contain fixed format labels only, never untrusted names or row values.
+export async function fileCapabilities() {
+  const {files}=await inventory();
+  const counts=new Map();
+  for(const {path} of files) {
+    const match=/\.(csv|tsv|jsonl?|ndjson|arrow|ipc|feather|parquet|xlsx)$/i.exec(path);
+    if (!match || /\/(data-supply-manifest|source-\d+-context|manifest)\.json$/.test(path)) continue;
+    const format=match[1].toUpperCase();
+    counts.set(format,(counts.get(format)??0)+1);
+  }
+  return [...counts].map(([format,count])=>format+' x'+count).join(', ');
+}
+
+// Only diagnose a single small mounted text input. Verify its registered bytes
+// before reporting a signature. This does not prove the failing code used it.
+export async function inputBom() {
+  const {files,version}=await inventory();
+  const text=files.filter(f=>/\.(csv|tsv|jsonl|ndjson)$/i.test(f.path));
+  if(text.length!==1 || files.some(f=>f.path.endsWith('/data-supply-manifest.json')))return;
+  const {path,size,sha256}=text[0];
+  if(!Number.isSafeInteger(size)||size<2||size>65536)return;
+  const before=await identity(path);
+  const file=await open('/workspace/'+path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try {
+    const info=await file.stat();
+    if(!info.isFile()||info.size!==size||await realpath('/proc/self/fd/'+file.fd)!=='/workspace/'+path)return;
+    const bytes=Buffer.alloc(size);
+    if((await file.read(bytes,0,size,0)).bytesRead!==size ||
+       createHash('sha256').update(bytes).digest('hex')!==sha256 ||
+       before!==await identity(path)||version!==await identity('input/manifest.json'))return;
+    const prefix=bytes.subarray(0,4).toString('hex');
+    for(const [mark,encoding] of [['fffe0000','utf-32'],['0000feff','utf-32'],['efbbbf','utf-8-sig'],
+      ['fffe','utf-16'],['feff','utf-16']]) {
+      if(prefix.startsWith(mark))return {encoding,sha256Prefix:sha256.slice(0,16)};
+    }
+  } finally { await file.close(); }
+}
+
 // Bounded metadata only. Never walk links or read snapshot contents.
 async function mountedInputs() {
   const base='/workspace/input/data';

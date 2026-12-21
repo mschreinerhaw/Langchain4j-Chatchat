@@ -122,7 +122,7 @@ public class SiloCodingWorkspaceService {
             String digest=original.sha256();
             String objectKey=taskPrefix(scope.tenantId(),scope.userId(),task,scope.runId(),epoch)+"/input/"+i+"/"+digest;
             var copy=assets.storeTaskInput(owner,task,scope.runId(),"coding-node-input:"+original.id()+":"+epoch,original,objectKey);
-            String path=frozen.isEmpty()?"input/data/"+i+"/"+copy.fileName():frozen.get(i).path();
+            String path=frozen.isEmpty()?inputPath(originals,i):frozen.get(i).path();
             if(!digest.equals(copy.sha256()))throw new SecurityException("Frozen input digest changed during capture");
             inputs.add(new Input(copy.id(),path,copy.size(),copy.sha256(),assets.taskInputVersion(scope,task,copy.id())));
         }
@@ -131,6 +131,26 @@ public class SiloCodingWorkspaceService {
         if(!checkpoints.compareAndSetExecutionCheckpoint(scope,key(task),null,encode(state))){var existing=get(scope,task);if(!snapshot.equals(existing.snapshotVersion()))throw new IllegalStateException("Immutable task input conflict");return existing;}
         return state;
     }
+    // Mount order is chosen by the caller, not chronological. Label only
+    // colliding history artifacts, keeping the original basename and bytes.
+    static String inputPath(List<UserAssetService.File> originals, int index) {
+        var file = originals.get(index);
+        String root = "input/data/" + index + "/";
+        if ("ARTIFACT".equals(file.kind())) {
+            var versions = originals.stream()
+                .filter(other -> "ARTIFACT".equals(other.kind()) && file.fileName().equals(other.fileName()))
+                .sorted(Comparator.comparingLong(UserAssetService.File::createdAt)
+                    .thenComparing(UserAssetService.File::id, Comparator.reverseOrder()))
+                .toList();
+            if (versions.size() > 1) {
+                String stamp = java.time.Instant.ofEpochMilli(file.createdAt()).toString().replace(':', '-');
+                root += "selected-v" + (versions.indexOf(file) + 1) + "-of-" + versions.size()
+                    + "-created-" + stamp + "/";
+            }
+        }
+        return root + file.fileName();
+    }
+
     public List<InputCapability> inputCapabilities(KernelDataScope scope,String task,String epoch){
         var state=running(scope,task,epoch);return state.inputs().stream().map(input->new InputCapability(input,assets.taskInputCapability(scope,task,input.assetId(),900))).toList();
     }

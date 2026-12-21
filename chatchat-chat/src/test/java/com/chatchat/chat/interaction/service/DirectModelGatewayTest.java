@@ -390,4 +390,21 @@ class DirectModelGatewayTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
             () -> DirectModelGateway.workspaceSelection(route, items));
     }
+
+    @Test void visibleVersionsAreGroupedAndNeverGrantAccess() {
+        var older = new SessionArtifactCatalog.Item("old","a.csv",15,1,"0000000000000000");
+        var latest = new SessionArtifactCatalog.Item("new","a.csv",15,2,"1111111111111111");
+        var other = new SessionArtifactCatalog.Item("other","b.csv",15,3);
+        var files = List.of(older,other,latest);
+        var items = DirectModelGateway.historyVersions(files);
+        assertThat(items.get(0)).containsEntry("ref","new").containsEntry("latest",true)
+            .containsEntry("visibleVersion",2).containsEntry("sha256Prefix",latest.sha256Prefix());
+        assertThat(items.get(1)).containsEntry("ref","old").containsEntry("latest",false);
+        assertThat(items.get(2)).doesNotContainKey("visibleVersion");
+        var route = JSON.createObjectNode().put("type","CODING");
+        var refs = route.putArray("historyFiles").add(latest.sha256Prefix());
+        assertThatThrownBy(() -> DirectModelGateway.selection(route,files)).isInstanceOf(IllegalArgumentException.class);
+        refs.removeAll().add("old");
+        assertThat(DirectModelGateway.selection(route,files)).containsExactly("old");
+    }
 }

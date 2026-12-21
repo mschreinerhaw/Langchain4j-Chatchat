@@ -22,9 +22,17 @@ path = resolve_file("汇总.csv")              # 已校验路径，供自选读�
 
 ### OpenCode 文件工具
 
-在有分析进度工具权限的任务中，`runtime_python_files` 复用原有 Python SDK。空参数列出文件，`{"name":"汇总.csv"}` 返回字段、样例及编码。相同快照再次查询默认仅返回字段类型和路径等摘要，需要再次取样时使用 `{"name":"汇总.csv","full":true}`。既有 `runtime_python_execute` CLI 接口保持原回执格式。
+在具有分析进度工具权限的任务，以及同时获准读取文件和执行 Python 的独立编码或附件任务中，`runtime_python_files` 复用原有 Python SDK。空参数列出文件，`{"name":"汇总.csv"}` 返回字段、样例及编码。相同快照再次查询默认仅返回字段类型和路径等摘要，需要再次取样时使用 `{"name":"汇总.csv","full":true}`。既有 `runtime_python_execute` CLI 接口保持原回执格式。
 
 使用 `runtime_python_execute` 的 source 创建脚本时，若目标位置已有完全相同的脚本，工具给出已有路径和状态查询入口，不覆盖文件、不重复执行。可由 OpenCode 自主选择检查执行记录、按路径运行或编辑脚本。此检查不拦截原生 write 或 edit。
+
+### 文件版本及读取诊断
+
+同名文件仍须使用完整的 `input/` 路径。清单与预览的 `sha256Prefix` 是内容摘要前 16 个十六进制字符，用于对应会话目录里的文件。同内容的多个版本可能拥有相同前缀。引用、权限和完整性校验仍使用原平台机制。目录中的 `visibleVersion` 仅表示本轮可见同名文件的序号，时间相同的最新文件会同时标为 `latest`。
+
+同一任务选择多个同名历史产物时，新建工作区使用形如 `input/data/0/selected-v2-of-2-created-2026-12-21T01-02-03Z/汇总.csv` 的路径。`0` 表示挂载顺序，`v2-of-2` 表示所选同名文件中按创建时间排序的第二份，时间按 UTC 表示。排序号只在本次选择中有效。SDK 的文件列表和首次预览直接提供 selectedVersion、selectedCount 和 createdUtc，无需手写时间解析。单文件、冻结回放及已存在的任务检查点保留原路径。
+
+分析工具目录仅公布挂载格式与数量。脚本发生常见的文件、字段、编码或解析异常时，Python 工具保留原退出码和错误输出，附带 `diagnostic` 供模型判断。独立文件任务只有一个不超过 64 KiB 的 CSV、TSV、JSONL 或 NDJSON 候选时，相关异常可附带校验过的 `mountedInputBom`。该信息只描述挂载输入，无法证明脚本使用了它。不会自动执行脚本、修改文件或替模型更换版本。
 
 ### Polars 类型与预览复用
 
@@ -36,6 +44,7 @@ from analysis_sdk import read_file
 
 df = read_file("汇总.csv", schema_overrides={"编号": pl.String})
 print(df.height, df.schema)
+first = df.row(0, named=True) if df.height else {}  # 已是字典，无需再次转换
 valid = df.filter(pl.col("数值").is_not_null())
 totals = valid.group_by("编号").agg(pl.col("数值").sum())
 for record in totals.iter_rows(named=True):

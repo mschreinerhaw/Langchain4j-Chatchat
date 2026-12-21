@@ -302,7 +302,20 @@ public class AgentChatModeHandler implements InteractionModeHandler {
         if (Boolean.TRUE.equals(result.metadata().get("contextAnswerHandoff"))
                 && toolPolicy.requiredTools().isEmpty()
                 && (result.toolTraces() == null || result.toolTraces().isEmpty())) {
-            var answer = directAnswerWorkflow.execute(request, context, skill);
+            var originalInput = request.getToolInput();
+            boolean inputOnly = Boolean.TRUE.equals(result.metadata().get("plannerEnhancementInputOnly"));
+            InteractionResponse answer;
+            try {
+                if (inputOnly) {
+                    var restricted = new LinkedHashMap<String, Object>();
+                    if (originalInput != null) restricted.putAll(originalInput);
+                    restricted.put("plannerEnhancementInputOnly", true);
+                    request.setToolInput(restricted);
+                }
+                answer = directAnswerWorkflow.execute(request, context, skill);
+            } finally {
+                if (inputOnly) request.setToolInput(originalInput);
+            }
             var audit = new LinkedHashMap<>(answer.getMetadata() == null ? Map.of() : answer.getMetadata());
             result.metadata().forEach((key, value) -> {
                 if (key.startsWith("plannerEnhancement")) audit.putIfAbsent(key, value);

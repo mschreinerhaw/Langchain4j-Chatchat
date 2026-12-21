@@ -119,7 +119,9 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
         if(withAttachments)attrs.put("nativeOriginalAssetIds",List.copyOf((List<?>)internal.get(com.chatchat.api.assets.AssetAnalysisInputs.IDS)));
         attrs.put("contextOnlyAnswer", true); // This route cannot delegate external business queries.
         if(agent!=null&&agent.id()!=null&&!agent.id().isBlank())attrs.put("authorizationAgentId",agent.id());
-        if(!withAttachments && sqlSource==null && agent!=null && agent.id()!=null && !agent.id().isBlank())
+        boolean inputOnly = Boolean.TRUE.equals(internal.get("plannerEnhancementInputOnly"));
+        if (inputOnly) attrs.put("plannerEnhancementInputOnly", true);
+        if(!inputOnly && !withAttachments && sqlSource==null && agent!=null && agent.id()!=null && !agent.id().isBlank())
             attrs.put("knowledgeAgentId",agent.id());
         if(attrs.containsKey("knowledgeAgentId")) {
             var resourcePolicy=com.chatchat.common.retrieval.AgentResourcePolicy.read(agent.workflowConfig());

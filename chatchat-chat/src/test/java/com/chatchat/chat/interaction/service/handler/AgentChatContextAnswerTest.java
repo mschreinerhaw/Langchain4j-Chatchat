@@ -23,7 +23,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AgentChatContextAnswerTest {
-    @Test void contextAnswerHandoffUsesTheExistingQuestionAnswerWorkflow() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void contextAnswerHandoffUsesTheExistingQuestionAnswerWorkflow(boolean inputOnly) {
         var catalog = mock(SkillCatalogService.class);
         var orchestrator = mock(AgentOrchestrator.class);
         var policies = mock(AgentToolPolicyResolver.class);
@@ -41,16 +43,21 @@ class AgentChatContextAnswerTest {
             List.of(), List.of("optional_query"), Map.of(), List.of(), Map.of()));
         when(orchestrator.executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             anyInt(), any(), anyBoolean(), any())).thenReturn(new AgentOrchestrator.AgentExecutionResult(
-                "", List.of(), Map.of("contextAnswerHandoff", true,
+                "", List.of(), Map.of("contextAnswerHandoff", true, "plannerEnhancementInputOnly", inputOnly,
                     "plannerEnhancementInterpretationFailure", "INVALID_INTERPRETATION")));
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
         ReflectionTestUtils.setField(handler, "directAnswerWorkflow", direct);
-        when(direct.execute(request, context, agent)).thenReturn(
-            InteractionResponse.builder().answer("Knowledge answer").build());
+        var before = request.getToolInput();
+        when(direct.execute(request, context, agent)).thenAnswer(invocation -> {
+            if (inputOnly) assertThat(request.getToolInput()).containsEntry("plannerEnhancementInputOnly", true);
+            else assertThat(request.getToolInput()).isSameAs(before);
+            return InteractionResponse.builder().answer("Knowledge answer").build();
+        });
 
         var answer = handler.handle(request, context);
         assertThat(answer.getAnswer()).isEqualTo("Knowledge answer");
         assertThat(answer.getMetadata()).containsEntry("plannerEnhancementInterpretationFailure", "INVALID_INTERPRETATION");
+        assertThat(request.getToolInput()).isSameAs(before);
         verify(direct).execute(request, context, agent);
     }
 }

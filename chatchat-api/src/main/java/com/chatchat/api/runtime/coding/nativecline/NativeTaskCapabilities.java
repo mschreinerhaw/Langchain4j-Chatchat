@@ -56,6 +56,8 @@ public class NativeTaskCapabilities {
             value.put("reportMode","visual");value.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.read(attributes));
         }
         String agent=Objects.toString(attributes.get("authorizationAgentId"),"");
+        if (Boolean.TRUE.equals(attributes.get("plannerEnhancementInputOnly")))
+            return CodingRuntimeContext.validate(value);
         if (Boolean.TRUE.equals(attributes.get("contextOnlyAnswer"))
                 && attributes.get("nativeOriginalAssetIds") instanceof List<?> ids && !ids.isEmpty())
             return CodingRuntimeContext.validate(value);

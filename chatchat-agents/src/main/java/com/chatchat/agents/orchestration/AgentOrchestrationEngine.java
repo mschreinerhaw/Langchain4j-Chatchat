@@ -1217,9 +1217,9 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         if (Boolean.TRUE.equals(planningAudit.get("plannerEnhancementInputOnly"))) {
             if (decision.interpretationPlan().plan().steps().stream().anyMatch(InterpretationPlan.Step::mcpToolAction))
                 throw new IllegalStateException("Input-only plan cannot acquire external data");
-            requestRuntimeAttributes.put("plannerEnhancementInputOnly", true);
         }
-        if (Boolean.TRUE.equals(planningAudit.get("plannerEnhancementContextAnswer"))
+        if ((Boolean.TRUE.equals(planningAudit.get("plannerEnhancementContextAnswer"))
+                || Boolean.TRUE.equals(planningAudit.get("plannerEnhancementInputOnly")))
                 && plannerCompletedTools.isEmpty() && traces.isEmpty()) {
             metadata.put("contextAnswerHandoff", true);
             metadata.put("stopReason", "context_answer_handoff");

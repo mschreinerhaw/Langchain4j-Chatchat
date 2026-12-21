@@ -12,6 +12,18 @@ import static org.mockito.Mockito.*;
 import static org.assertj.core.api.Assertions.*;
 
 class NativeTaskCapabilitiesTest {
+    @Test void inputOnlyDoesNotResolveExternalCapabilitiesEvenWithAnAgent() {
+        var business = mock(NativeBusinessResources.class);
+        var documents = mock(com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "business", business);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "documents", documents);
+        var value = service.capture(scope, "model", Map.of("authorizationAgentId", "agent",
+                "plannerEnhancementInputOnly", true), Map.of());
+        assertThat(value).containsKeys("model", "skills")
+                .doesNotContainKeys("businessResources", "internetSearch", "internetAvailability");
+        verifyNoInteractions(business, documents, internet);
+    }
+
     @org.junit.jupiter.api.Test void documentCapabilityUsesTheSelectedAgentIndependentlyOfInternet(){
         var documents=org.mockito.Mockito.mock(com.chatchat.api.runtime.coding.knowledge.CodingDocumentSearchAccess.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"documents",documents);

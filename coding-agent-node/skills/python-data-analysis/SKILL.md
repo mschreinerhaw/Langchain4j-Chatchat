@@ -1,13 +1,13 @@
 ---
 name: python-data-analysis
-description: Analyze authorized datasets, compute results and produce static charts or offline HTML_JS with analysis_sdk.Report and charts.
+description: Use the Analysis SDK, DuckDB SQL and Polars DataFrames for verified files, joins, statistics, charts and offline reports.
 metadata:
-  version: 1.5.7
+  version: 1.5.8
 ---
 
 # Python data analysis in Runtime OS
 
-Use this capability when the objective requires dataset exploration, calculations or charts. Choose the methods warranted by the question and evidence. For reusable program design and tests, also consider `python-code-development`.
+Use this capability when the objective requires dataset exploration, calculations or charts. Prefer verified results and existing SDK operations when they cover the question. For relational analysis, runtime_python_analysis_query (when listed) accepts DuckDB SQL over tableRefs or dataset IDs. For custom calculations, analysis_sdk.read_table(ref) returns a Polars DataFrame and analysis_sdk.query(sql, tables={"t": df}) returns Arrow. Reuse complete query results for reports. Write custom code for remaining needs and choose methods appropriate to the evidence. For reusable program design and tests, also consider `python-code-development`.
 
 For authorized interactive HTML reports, the optional offline ECharts components in `analysis_sdk` provide `Report` and `charts`. See [the SDK reference](references/analysis-sdk.md) or run module `analysis_sdk` with `--report-help` for signatures. Static report modes keep their existing format.
 

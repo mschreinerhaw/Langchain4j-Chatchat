@@ -48,13 +48,15 @@ const formats=fileInspection ? await helpers.fileCapabilities().catch(()=>'') : 
 const pairHint=formats.includes('version pair candidate')
   ? 'For one selected version pair: runtime_python_files({operation:"compare"}) or Python analysis_sdk.compare_files() with no paths. '
   : '';
+const tableRefs=Boolean(progress && analysisTools.length);
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
     + (dashboard ? 'Offline dashboards: runtime_python_dashboard renders directly from rows. Workspace receipts: runtime_python_status. Custom Python: analysis_sdk.Report, charts; module analysis_sdk args ["--report-help"]. ' :
        createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
     + (fileInspection ? pairHint || 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
-    + 'from analysis_sdk import read_file; df=read_file(name) handles BOM and returns Polars. df.iter_rows(named=True) yields dicts. '
+    + (tableRefs ? 'Prefer existing SDK operations where sufficient: runtime_python_analysis_query for DuckDB joins and aggregates. For custom Python: from analysis_sdk import read_table, query; df=read_table(ref) returns Polars for a tableRef or dataset ID; query(sql,tables={"t":df}) returns Arrow. ' : '')
+    + 'analysis_sdk.read_file(name) handles BOM and returns Polars. df.iter_rows(named=True) yields dicts. '
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
       : 'Pass a .py path, never a dataset. ') + (createSource
@@ -80,7 +82,6 @@ const tool = {
   },
 };
 
-const tableRefs=Boolean(progress && analysisTools.length);
 const tableHint=tableRefs?' Returns tableRef for runtime_python_analysis_query and _explore. ':'';
 const excelAvailable=fileInspection && /\bXLSX? x/.test(formats);
 const excelHint=excelAvailable?'Excel: runtime_python_excel_inspect, _read, _profile, _search. ':'';
@@ -443,7 +444,7 @@ function queryHint(items){
   const ref=items.find(item=>item?.tableRef)?.tableRef;
   return ref ? {queryExample:{tool:'runtime_python_analysis_query',
     arguments:{tables:{t:ref},sql:'SELECT * FROM t LIMIT 5'}},
-    sqlHint:'Map another tableRef or dataset ID to a second alias for JOIN. Use actual keys and check multiplicity.'} : {};
+    sqlHint:'JOIN by mapping another alias to a tableRef or dataset ID. For custom Python use analysis_sdk.read_table(ref) for a verified Polars DataFrame.'} : {};
 }
 async function sdkCall(name,input={}){
   let argv;

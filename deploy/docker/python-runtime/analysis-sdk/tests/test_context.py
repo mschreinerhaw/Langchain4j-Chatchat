@@ -373,3 +373,34 @@ def test_query_request_joins_verified_inputs_and_enforces_output_limit(tmp_path)
     request_path.write_text(json.dumps(request), encoding="utf-8")
     with pytest.raises(AnalysisError, match="SQL_EXECUTION_ERROR"):
         run_query(ctx, "work/query.json")
+
+
+def test_read_table_and_query_preview(tmp_path):
+    from analysis_sdk import read_table, query, tables
+    from analysis_sdk.__main__ import execute_query
+
+    ctx = native_catalog(tmp_path, [
+        ("events", "jsonl", "JSON_LINES", b'{"k":1,"v":2}\n{"k":2,"v":4}\n', 2, "DELIVERED_SNAPSHOT"),
+        ("labels", "json", "JSON", b'[{"k":1,"w":3},{"k":2,"w":4}]', 2, "DELIVERED_SNAPSHOT"),
+    ])
+    ref = tables.inventory(tmp_path)["input/data/0/events.jsonl"]
+    df = read_table(ref, workspace=tmp_path)
+    assert isinstance(df, pl.DataFrame)
+    other = read_table("labels", workspace=tmp_path)
+    sql = "SELECT CAST(sum(v*w) AS BIGINT) AS n FROM a JOIN b USING(k)"
+    assert query(sql, tables={"a": df, "b": other}).to_pylist() == [{"n": 22}]
+    request = {"tables": {"a": ref, "b": "labels"}, "sql": sql}
+    result = execute_query(ctx, request, direct=True)
+    assert result["previewComplete"] and result["preview"] == [{"n": 22}]
+    assert result["preview"] == json.loads((tmp_path / result["resultRef"]["path"]).read_text())
+    request.update(sql="SELECT v FROM a CROSS JOIN b ORDER BY v", resultFormat="arrays")
+    limited = execute_query(ctx, request, direct=True)
+    assert limited["preview"] == [[2], [2], [4]] and not limited["previewComplete"]
+    request.update(sql="SELECT repeat('x', 3000) AS item FROM a")
+    assert "preview" not in execute_query(ctx, request, direct=True)
+    for invalid in ("../events.jsonl", ref + "x", ""):
+        with pytest.raises(AnalysisError):
+            read_table(invalid, workspace=tmp_path)
+    (tmp_path / "input/data/0/events.jsonl").write_bytes(b"changed")
+    with pytest.raises(AnalysisError):
+        read_table(ref, workspace=tmp_path)

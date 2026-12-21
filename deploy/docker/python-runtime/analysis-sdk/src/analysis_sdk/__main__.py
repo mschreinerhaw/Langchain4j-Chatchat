@@ -15,7 +15,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from . import AnalysisContext, AnalysisError, __version__
-from .context import _decode, _safe_path
+from .context import _decode, _safe_path, _json_value
 
 
 class QueryRequest(BaseModel):
@@ -88,9 +88,21 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     extra = {}
     if direct:
         extra.update(resultRef=outputs[0], resultFormat=request.resultFormat)
+        # Preview only the computed result, using the artifact's exact JSON conventions.
+        # Keep wide values out of the model context and preserve the receipt envelope.
+        sample = rows.slice(0, 3)
+        if sample.nbytes <= 2048:
+            values = sample.to_pylist() if request.resultFormat == "records" else data[:3]
+            encoded = json.dumps(values, default=_json_value, ensure_ascii=False, allow_nan=False)
+            if len(encoded.encode()) <= 1024:
+                extra.update(preview=json.loads(encoded), previewComplete=rows.num_rows <= 3)
         if (not exploration and request.resultFormat == "records" and rows.num_rows
                 and Path(result_path).parent == Path("output/result") and artifacts[0].stat().st_size <= 1048576):
             extra["dashboardInputs"] = dict(rowsFile=result_path, rowsSha256=outputs[0]["sha256"])
+    if "preview" in extra:
+        budget = json.dumps([extra, rows.column_names, outputs, [loaded[r][1] for r in refs]], ensure_ascii=False)
+        if len(budget.encode()) > 7200:
+            del extra["preview"], extra["previewComplete"]
     if direct and exploration:
         return {**extra, "rows": rows.num_rows, "fields": rows.column_names, "outputs": outputs,
                 "inputs": [loaded[ref][1] for ref in refs]}

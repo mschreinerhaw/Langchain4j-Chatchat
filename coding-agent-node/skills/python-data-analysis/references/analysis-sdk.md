@@ -1,5 +1,21 @@
 # Analysis SDK
 
+## Choose an existing operation when it covers the question
+
+Use only advertised capabilities and current verified receipts. A profile can answer a schema or missing-value question directly. For joins, grouping and windows, runtime_python_analysis_query accepts one DuckDB SELECT with alias-to-tableRef or dataset ID mappings. runtime_python_analysis_explore keeps scratch results out of delivery. Use the real grain and keys, check multiplicity, and distinguish a preview from the complete result. Reuse dashboardInputs or resultRef when the computation already exists.
+
+For custom statistics or transformations use the same references in Python. For example, given a current tableRef and an actual grouping column:
+
+```python
+import polars as pl
+from analysis_sdk import read_table, query
+df = read_table(ref)
+counts = df.group_by(column).len()
+rows = query("SELECT sum(len) AS n FROM t", tables={"t": counts}).to_pylist()
+```
+
+read_table returns a Polars DataFrame and query returns Arrow. Use read_file(name) for mounted filenames. Write custom code for the parts the SDK does not cover. No fixed call sequence is required.
+
 ## Optional HTML_JS components
 
 ```python
@@ -23,7 +39,7 @@ Run `python -m analysis_sdk` to list the task catalog and environment versions. 
 
 For multiple datasets use `python -m analysis_sdk --profile-all` once per input snapshot. It reports row counts, field types, null counts, evidence and per-dataset error codes without printing data rows. Reuse that response while the input snapshot version is unchanged. Use `--dataset` when the objective needs only one source.
 
-Use `python -I -m analysis_sdk --discover` to read the task's authorized program discovery receipt. For a query that needs no custom Python, write a small request under `work/` and run `python -I -m analysis_sdk --query-request work/query.json`.
+Use `python -I -m analysis_sdk --discover` to read the task's authorized program discovery receipt. If the direct SQL tool is unavailable and only registered dataset IDs are needed, write a small request under `work/` and run `python -I -m analysis_sdk --query-request work/query.json`.
 
 ```json
 {"sql":"SELECT count(*) AS total FROM accounts", "tables":{"accounts":"customer_accounts"}, "resultPath":"output/result/account-count.json", "maxRows":100}

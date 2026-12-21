@@ -66,6 +66,15 @@ def _cached(key, load):
         return frame, False
 
 
+def read_table(ref: str, *, workspace=".") -> pl.DataFrame:
+    """Resolve a current MCP tableRef or registered dataset ID to a verified Polars frame."""
+    if not isinstance(ref, str) or not ref.strip():
+        raise AnalysisError("INVALID_REQUEST", "Expected a tableRef or registered dataset ID")
+    ctx, _ = _catalog(workspace, documents=True)
+    frame, _ = load_table(ctx, ref)
+    return frame
+
+
 def load_table(ctx, ref):
     if not ref.startswith("tbl:") or any(e.id == ref for e in ctx.list_datasets()):
         ctx.verify_snapshot(ref)

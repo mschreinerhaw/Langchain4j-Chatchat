@@ -92,8 +92,8 @@
   {
     "id": "builtin:python-data-analysis",
     "name": "python-data-analysis",
-    "description": "Analyze authorized datasets, compute results and produce static charts or offline HTML_JS with analysis_sdk.Report and charts.",
-    "version": "1.5.7",
+    "description": "Use the Analysis SDK, DuckDB SQL and Polars DataFrames for verified files, joins, statistics, charts and offline reports.",
+    "version": "1.5.8",
     "origin": "SYSTEM_BUILTIN",
     "category": "Python",
     "references": [
@@ -103,7 +103,7 @@
       "scripts/static_charts.py"
     ],
     "displayName": "Python 数据分析",
-    "descriptionZh": "支持数据清洗、质量检查、统计分析、指标计算与可视化报告生成。",
+    "descriptionZh": "使用 Analysis SDK、DuckDB SQL 和 Polars DataFrame 进行数据清洗、关联查询、统计分析和可视化报告生成。",
     "source": "Runtime OS",
     "sourceVersion": "1.5.4",
     "builtin": true,

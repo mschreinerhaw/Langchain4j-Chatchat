@@ -18,7 +18,7 @@ export const analysisTools = enabled ? [
     {dataset:ref,all:{type:'boolean',const:true}}),
   tool('discover','Discover authorized analysis programs and their references.'),
   tool('explore','One bounded SELECT on authorized dataset aliases. Scratch JSON only.',query,['sql','tables']),
-  tool('query','DuckDB SQL on authorized JSONL/JSON, Excel sheets, CSV and Parquet. JOIN, GROUP BY, window functions or UNNEST in one SELECT without a script. Example: {"tables":{"a":"<tableRef>","b":"<dataset ID>"},"sql":"SELECT a.* FROM a JOIN b ON a.key=b.key"}. Use actual fields and keys. Writes JSON and optional table report. Records can feed dashboard via dashboardInputs.',
+  tool('query','DuckDB SQL on authorized JSONL/JSON, Excel sheets, CSV and Parquet. JOIN, GROUP BY, window functions or UNNEST in one SELECT without a script. Example: {"tables":{"a":"<tableRef>","b":"<dataset ID>"},"sql":"SELECT a.* FROM a JOIN b ON a.key=b.key"}. Use actual fields and keys. Returns up to 3 preview rows when small, JSON resultRef and optional report. Reuse dashboardInputs for charts.',
     {...query,resultFormat:{type:'string',enum:['records','arrays'],description:'records (default) for dashboard, arrays for positional JSON in SELECT order.'},resultPath:{type:'string',pattern:'^output/.+[.]json$'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
       title:{type:'string',minLength:1,maxLength:200}},['sql','tables'])
 ] : [];

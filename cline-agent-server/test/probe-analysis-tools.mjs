@@ -108,6 +108,12 @@ for(const authorized of [false,true]){
       sql:'SELECT CAST(sum(c.n*b.weight) AS BIGINT) AS weighted FROM a JOIN b USING(k) JOIN c USING(n)'};
     const linked=await rpc('analysis_query',join);
     assert.ok(linked.resultRef,JSON.stringify(linked));
+    assert.equal(linked.previewComplete,true);
+    assert.deepEqual(linked.preview,[{weighted:18}]);
+    const frame=await rpc('execute',{source:`from analysis_sdk import read_table, query
+df=read_table(${JSON.stringify(excel)})
+print(query("SELECT CAST(sum(n) AS BIGINT) AS total FROM t", tables={"t":df}).to_pylist()[0]["total"])`});
+    assert.equal(frame.stdout.trim(),'7',frame.stderr);
     assert.deepEqual(JSON.parse(readFileSync(linked.resultRef.path)),[{weighted:18}]);
     const combined={tables:{a:csv,b:parquet,c:excel},sql:'select cast(sum(c.n) as bigint) as total from a join b using(n) join c using(n)'};
     const trial=await rpc('analysis_explore',combined);

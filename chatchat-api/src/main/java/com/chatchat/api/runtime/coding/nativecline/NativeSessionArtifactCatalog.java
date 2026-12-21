@@ -95,7 +95,7 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
         }
         var graph = new Lineage();
         var candidates = new ArrayList<Candidate>();
-        for (var archive : archives.values().stream().limit(5).toList()) {
+        for (var archive : archives.values().stream().limit(16).toList()) {
             try {
                 graph.verify(archive.task(), task -> parents(archives.get(task), skill.id()));
                 var scope = archive.scope();
@@ -110,7 +110,15 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
                 log.debug("Session archive skipped request={} reason={}", context.requestId(), denied.getClass().getSimpleName());
             }
         }
-        return candidates.stream().distinct().limit(16).toList();
+        return catalogWindow(candidates, candidate -> candidate.file().fileName());
+    }
+
+    // Newest archive first. Keep earlier versions in the remaining catalog slots.
+    static <T> List<T> catalogWindow(List<T> candidates, java.util.function.Function<T, String> name) {
+        var latest = new LinkedHashMap<String, T>();
+        for (T candidate : candidates) latest.putIfAbsent(name.apply(candidate), candidate);
+        return java.util.stream.Stream.concat(latest.values().stream(), candidates.stream())
+            .distinct().limit(16).toList();
     }
 
     private record Archive(KernelDataScope scope, String task, String entry) {}

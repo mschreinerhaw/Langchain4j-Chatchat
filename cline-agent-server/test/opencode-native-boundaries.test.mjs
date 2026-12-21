@@ -18,12 +18,13 @@ test('analysis helpers inherit signed capabilities and the HTML delivery scope',
     .permissions.filter(p=>p.effect==='allow').map(p=>p.action);
   assert.ok(grants().includes('runtime_python_dashboard'));
   assert.ok(grants().includes('runtime_python_status'));
+  assert.ok(grants().includes('runtime_python_files'));
   for (const patch of [{chartOutputMode:'HTML_PNG'}, {deliveryRules:[]}, {composableReport:true},
     {deliveryRules:[{directory:'output/report',type:'REPORT',formats:['html']}]}])
     assert.ok(!grants(patch).includes('runtime_python_dashboard'));
   for(const actions of [grants({},'runtime-planning'),grants({openCodeStudio:true}),
     ...['read_files','editor','python_execute'].map(key=>grants({toolPermissions:contract.toolPermissions.filter(t=>t!==key)}))])
-    assert.ok(!actions.some(a=>['runtime_python_status','runtime_python_dashboard'].includes(a)));
+    assert.ok(!actions.some(a=>['runtime_python_status','runtime_python_dashboard','runtime_python_files'].includes(a)));
 });
 
 test('task broker permits bound model discovery without exposing gateway inventory', () => {

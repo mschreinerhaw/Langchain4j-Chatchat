@@ -153,4 +153,12 @@ class SessionArtifactCatalogTest {
         when(tasks.startedDataRounds(scope,"task")).thenReturn(1L);
         assertThrows(SecurityException.class,verify::run);
     }
+    @Test void duplicateReportsDoNotCrowdOutOlderDistinctInputs() {
+        var names = new java.util.ArrayList<String>();
+        for (int i=20; i>0; i--) names.add("report:" + i);
+        names.add("table:1");
+        var visible = NativeSessionArtifactCatalog.catalogWindow(names, item -> item.split(":")[0]);
+        assertEquals(16, visible.size());
+        assertEquals(java.util.List.of("report:20", "table:1", "report:19"), visible.subList(0, 3));
+    }
 }

@@ -20,6 +20,12 @@ path = resolve_file("汇总.csv")              # 已校验路径，供自选读�
 - CSV、TSV、JSON、JSONL/NDJSON 按 BOM 识别 UTF-8/16/32，无 BOM 时以头部 64 KiB 尝试 UTF-8、GB18030。自动识别有歧义时可指定 `encoding="gbk"` 等编码。支持 Parquet、Arrow IPC 和 XLSX 首张工作表。JSON 输入为对象或对象数组。
 - 预览按最多 32 条记录推断类型，文本取前 1 MiB，最多展示 32 个字段、10 行，每格 120 字符。默认返回 3 行，行内值与字段顺序一致。样本可能遗漏稀疏字段、混合类型或前导零。需要完整数据时使用 `read_file`，业务口径和筛选由分析程序决定。
 
+### OpenCode 文件工具
+
+在有分析进度工具权限的任务中，`runtime_python_files` 复用原有 Python SDK。空参数列出文件，`{"name":"汇总.csv"}` 返回字段、样例及编码。相同快照再次查询默认仅返回字段类型和路径等摘要，需要再次取样时使用 `{"name":"汇总.csv","full":true}`。既有 `runtime_python_execute` CLI 接口保持原回执格式。
+
+使用 `runtime_python_execute` 的 source 创建脚本时，若目标位置已有完全相同的脚本，工具给出已有路径和状态查询入口，不覆盖文件、不重复执行。可由 OpenCode 自主选择检查执行记录、按路径运行或编辑脚本。此检查不拦截原生 write 或 edit。
+
 ### Polars 类型与预览复用
 
 `read_file` 返回 `polars.DataFrame`。字段类型以完整读取后的 `df.schema` 为准。下面的列名仅供示例，按实际文件修改。

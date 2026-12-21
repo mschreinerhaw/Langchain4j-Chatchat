@@ -46,7 +46,8 @@ const tool = {
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
     + (dashboard ? 'Offline dashboards: runtime_python_dashboard renders directly from rows. Workspace receipts: runtime_python_status. Custom Python: analysis_sdk.Report, charts; module analysis_sdk args ["--report-help"]. ' :
        createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
-    + 'Mounted files: module analysis_sdk args ["--files"] or ["--preview",name] for encoding, fields, types and sample. Python: from analysis_sdk import read_file; df=read_file(name) handles BOM and unique names or input/ paths. Polars: df.schema, df.filter(pl.col("x")>0), df.iter_rows(named=True) yields dicts. '
+    + (progress ? 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
+    + 'from analysis_sdk import read_file; df=read_file(name) returns Polars. df.iter_rows(named=True) yields dicts. '
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
       : 'Pass a .py path, never a dataset. ') + (createSource
@@ -69,6 +70,32 @@ const tool = {
       { required: ['module'], not: { anyOf: [{ required: ['path'] }, { required: ['source'] }] } }],
   },
 };
+
+const filesTool = {
+  name:'files',
+  description:'Inspect authorized data files without writing a script. Omit name to list. Supply CSV, Excel, JSON, Parquet or Arrow name for encoding, column types and sample rows.',
+  inputSchema:{type:'object',additionalProperties:false,properties:{
+    name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
+    full:{type:'boolean',description:'Include sample rows again on a cache hit.'}
+  }}
+};
+
+async function inspectFiles(input={}) {
+  if (!input || typeof input!=='object' || Array.isArray(input)
+      || Object.keys(input).some(k=>!['name','full'].includes(k))
+      || Object.hasOwn(input,'full') && typeof input.full!=='boolean')
+    throw Error('Invalid file preview options');
+  const preview=Object.hasOwn(input,'name');
+  const response=await execute({module:'analysis_sdk',args:preview?['--preview',input.name]:['--files']});
+  const result=JSON.parse(response.content[0].text);
+  if(result.exitCode!==0)return {isError:true,content:[{type:'text',text:result.error || 'File inspection failed'}]};
+  const data=JSON.parse(result.stdout);
+  if(!preview)return resultContent({files:data.files,total:data.total,truncated:data.truncated});
+  const {path,encoding,fields}=data.preview;
+  if(result.cached && !input.full)
+    return resultContent({cached:true,path,encoding,fields:fields.map(f=>[f.name,f.type]),sample:'Use full:true to repeat rows.'});
+  return resultContent({...data.preview,python:'analysis_sdk.read_file(name) returns polars.DataFrame'});
+}
 
 async function pythonArguments(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid Python arguments');
@@ -131,7 +158,11 @@ async function pythonArguments(input) {
     const info = await lstat(file);
     if (await realpath(file) === file && info.isFile() && info.nlink === 1) return [file];
   } catch (error) {
-    if (error.code === 'EEXIST') throw Error('Source already exists. No overwrite or execution performed.');
+    if (error.code === 'EEXIST') {
+      if (progress && input.source && await progress.source(path)===createHash('sha256').update(input.source).digest('hex'))
+        throw Error('Identical script already at '+path+'. Not run. Check runtime_python_status or execute by path only.');
+      throw Error('Source already exists. No overwrite or execution performed.');
+    }
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw Error('Python source file was not found in the workspace: '+path+
       (createSource ? '. Provide source with a new work/<name>.py or use an existing file.' : '. An existing .py file is required.'));
     if (error.code === 'EACCES' || error.code === 'EPERM') throw Error('Python source file is not readable');
@@ -277,10 +308,12 @@ for await (const line of input) {
       case 'initialize': result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
+      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
       case 'tools/call':
         if (progress && request.params?.name==='status') {
           result = resultContent(await progress.status());
+        } else if (progress && request.params?.name==='files') {
+          result = await inspectFiles(request.params.arguments);
         } else if (dashboard && request.params?.name==='dashboard') {
           result = await execute(request.params.arguments, true);
         } else {

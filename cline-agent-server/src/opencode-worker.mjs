@@ -258,7 +258,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     ...(sameScope ? [allow('subagent', 'runtime-shell')] : []),
     ...delegates.map(a => allow('subagent', 'business-' + a.id)),
     ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
-    ...(progress ? [allow('runtime_python_status')] : []),
+    ...(progress ? [allow('runtime_python_status'),allow('runtime_python_files')] : []),
     ...(dashboard ? [allow('runtime_python_dashboard')] : []),
     ...(browser ? [allow('runtime_browser_test')] : []),
     ...(sections ? [allow('runtime_browser_chunk')] : []),

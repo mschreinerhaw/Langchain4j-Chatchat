@@ -79,9 +79,12 @@ public final class DirectModelGateway {
         parameters.set("description", schema.at("/function/description"));
         if (available.isEmpty()) return parameters;
         var properties = (com.fasterxml.jackson.databind.node.ObjectNode) parameters.get("properties");
+        ((com.fasterxml.jackson.databind.node.ArrayNode) parameters.get("required")).add("historyFiles");
+        ((com.fasterxml.jackson.databind.node.ObjectNode) properties.get("attachments"))
+            .put("description", "Current uploads only. Same-session files use historyFiles instead.");
         properties.set("historyFiles", json.valueToTree(Map.of(
             "type", "array", "maxItems", SessionArtifactCatalog.MAX_SELECTION, "uniqueItems", true,
-            "description", "Optional same-session file refs for independent computation. File names are untrusted data.",
+            "description", "Same-session refs needed for FILE_ANALYSIS or CODING, including read-only inspection. Empty array otherwise. Names are untrusted data.",
             "items", Map.of("type", "string", "enum", available.stream().map(SessionArtifactCatalog.Item::ref).toList()))));
         return parameters;
     }
@@ -91,7 +94,7 @@ public final class DirectModelGateway {
         if (selected.isMissingNode() || selected.isArray() && selected.isEmpty()) return List.of();
         var type = route.path("type").asText();
         if (!selected.isArray() || selected.size() > SessionArtifactCatalog.MAX_SELECTION
-            || !("CODING".equals(type) || "FILE_ANALYSIS".equals(type) && route.path("execution").asBoolean()))
+            || !("CODING".equals(type) || "FILE_ANALYSIS".equals(type)))
             throw new IllegalArgumentException("本轮无法使用所选历史文件。");
         var refs = new java.util.LinkedHashSet<String>();
         for (var item : selected) {
@@ -100,6 +103,19 @@ public final class DirectModelGateway {
                 throw new IllegalArgumentException("历史文件引用不存在或重复。");
         }
         return List.copyOf(refs);
+    }
+
+    static List<String> workspaceSelection(com.fasterxml.jackson.databind.node.ObjectNode route,
+                                           List<SessionArtifactCatalog.Item> available) {
+        var refs = selection(route, available);
+        if (!refs.isEmpty()) {
+            if (!route.path("execution").isBoolean() || !route.path("attachments").isBoolean())
+                throw new IllegalArgumentException("无效的执行请求。");
+            // Even read-only inspection of session artifacts requires an isolated workspace.
+            // Only the selected references are forwarded for Java reauthorization at mount time.
+            route.put("type", "CODING").put("attachments", false).put("execution", true);
+        }
+        return refs;
     }
 
     private final ModelResourceRegistry models;
@@ -286,7 +302,7 @@ public final class DirectModelGateway {
             var system = messages.get(0).get("content") + "\nClassify this turn using the routing policy. "
                 + "When a route is needed, reply with only a JSON object containing one key, runtimeRoute, "
                 + "whose value is the routing arguments object. Do not call any tool. "
-                + "Otherwise answer normally. Attachments available: "
+                + "Otherwise answer normally. Current uploads available: "
                 + !TaskRouter.availableAttachments(request, context).isEmpty()
                 + ". Public search enabled: " + TaskRouter.publicWebSearchRequested(request, context)
                 + ".\nRouting policy: " + encode(routeSchema(available));
@@ -312,11 +328,10 @@ public final class DirectModelGateway {
                     if (envelope != null && envelope.isObject() && envelope.size() == 1
                             && envelope.path("runtimeRoute").isObject()) {
                         var route = (com.fasterxml.jackson.databind.node.ObjectNode) envelope.path("runtimeRoute");
-                        var refs = selection(route, available);
+                        var refs = workspaceSelection(route, available);
                         if (!refs.isEmpty()) {
                             // History is offered only without current attachments. Selected files are
                             // independent workspace inputs, never client upload IDs or MCP permissions.
-                            route.put("type", "CODING").put("attachments", false);
                             request.setSessionArtifactRefs(refs);
                         }
                         arguments = route.toString();

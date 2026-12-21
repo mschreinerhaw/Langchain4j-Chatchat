@@ -369,4 +369,25 @@ class DirectModelGatewayTest {
         route.put("type","MCP_ANALYSIS");
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,()->DirectModelGateway.selection(route,items));
     }
+
+    @org.junit.jupiter.api.Test
+    void readOnlyHistoryNeedsAnIsolatedWorkspaceAndExplicitSelection() {
+        var route = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+            .put("type", "FILE_ANALYSIS").put("attachments", true).put("execution", false);
+        var items = java.util.List.of(new SessionArtifactCatalog.Item("a", "table.csv", 20, 1));
+        var refs = route.putArray("historyFiles");
+        org.junit.jupiter.api.Assertions.assertTrue(DirectModelGateway.workspaceSelection(route, items).isEmpty());
+        org.junit.jupiter.api.Assertions.assertEquals("FILE_ANALYSIS", route.path("type").asText());
+        refs.add("a");
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("a"), DirectModelGateway.workspaceSelection(route, items));
+        org.junit.jupiter.api.Assertions.assertEquals("CODING", route.path("type").asText());
+        org.junit.jupiter.api.Assertions.assertTrue(route.path("execution").asBoolean());
+        org.junit.jupiter.api.Assertions.assertFalse(route.path("attachments").asBoolean());
+        route.put("type", "PUBLIC_WEB_SEARCH");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> DirectModelGateway.workspaceSelection(route, items));
+        route.put("type", "CODING").put("execution", "false");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> DirectModelGateway.workspaceSelection(route, items));
+    }
 }

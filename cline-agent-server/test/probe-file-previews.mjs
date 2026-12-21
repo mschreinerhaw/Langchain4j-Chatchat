@@ -31,11 +31,26 @@ async function call(name,args={}) {
 const preview=name=>call('execute',{module:'analysis_sdk',args:['--preview',name]});
 try {
   assert.deepEqual((await call('status')).inputs.snapshots,[{path,bytes:contents.length}]);
+  child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/list'})+'\n');
+  const catalog=JSON.parse((await lines.next()).value).result.tools;
+  assert.ok(catalog.some(t=>t.name==='files'));
+  assert.equal((await call('files')).files[0].path,path);
   const first=await preview('汇总.csv');
   assert.equal(first.exitCode,0,first.stderr);
   const second=await preview(path);
   assert.equal(second.cached,true);
   assert.equal(first.stdout,second.stdout);
+  const compact=await call('files',{name:path});
+  assert.equal(compact.cached,true);
+  assert.equal(compact.rows,undefined);
+  const full=await call('files',{name:path,full:true});
+  assert.deepEqual(full.rows,[[1,2]]);
+  const size=value=>Buffer.byteLength(JSON.stringify(value));
+  assert.ok(size(compact)<size(full));
+  console.log('Full and repeated preview bytes',size(full),size(compact));
+  const script={path:'work/once.py',source:'print(1)'};
+  assert.equal((await call('execute',script)).exitCode,0);
+  assert.match((await call('execute',script)).error,/Identical script/);
   writeFileSync(path,'a,b\n3,4');
   assert.match((await preview(path)).error,/SCHEMA_MISMATCH/);
   writeFileSync(path,contents);

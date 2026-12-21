@@ -12,6 +12,16 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SessionArtifactCatalogTest {
+    @Test void plainCatalogIsSeparateFromMaintainedAgentAndOtherNamespaces() {
+        var original = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+            .put("mode","llm_chat").put("agentId","a").put("skillId","a");
+        assertTrue(NativeSessionArtifactCatalog.sameMode(true,"a",original));
+        assertFalse(NativeSessionArtifactCatalog.sameMode(false,"a",original));
+        assertFalse(NativeSessionArtifactCatalog.sameMode(true,"b",original));
+        assertFalse(NativeSessionArtifactCatalog.sameMode(true,"a",original.put("mode","agent_chat")));
+        assertFalse(NativeSessionArtifactCatalog.sameMode(true,"a",original.removeAll()));
+    }
+
     @Test void uploadRootsRequireCurrentOriginalAndFrozenDigest() {
         var digest = "a".repeat(64);
         var upload = new UserAssetService.File("id","DOCUMENT","a.xlsx","type",digest,2,"AVAILABLE","","","upload",1);

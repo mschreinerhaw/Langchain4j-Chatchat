@@ -131,25 +131,33 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
 
     private List<Candidate> discover(InteractionRequest request, InteractionContext context, SkillDefinition skill) {
         String session = context.conversationId();
-        if (skill == null || session == null || session.isBlank() || !TaskRouter.currentAttachments(request).isEmpty()
-            || !skills.isPublished(skill.id()) || !access.canAccessAgent(request.getUserId(), skill.id())) return List.of();
+        boolean plain = skill == null && "llm_chat".equals(request.getMode());
+        if (session == null || session.isBlank() || !TaskRouter.currentAttachments(request).isEmpty()) return List.of();
+        if (!plain && (skill == null || !skills.isPublished(skill.id())
+                || !access.canAccessAgent(request.getUserId(), skill.id()))) return List.of();
+        String agent = plain ? request.getSkillId() : skill.id();
+        if (agent == null || agent.isBlank()) return List.of();
         // Ancestors may predate the visible window. Resolve only from the same owner/session/agent.
         var rows = jdbc.queryForList("""
-            select final_notification_json from agent_task_latest
+            select final_notification_json, request_payload_json from agent_task_latest
             where tenant_id=? and user_id=? and session_id=? and agent_id=?
               and status in ('SUCCESS','NO_PRESENTABLE_RESULT','PARTIAL_SUCCESS')
               and (final_notification_json like '%"reportArchive"%' or final_notification_json like '%"sessionDelivery"%')
             order by create_time desc, task_id desc limit 64
-            """, String.class, request.getTenantId(), request.getUserId(), session, skill.id());
+            """, request.getTenantId(), request.getUserId(), session, agent);
         var archives = new LinkedHashMap<String,Archive>();
-        for (String row : rows) {
+        for (var row : rows) {
             try {
-                var root = json.readTree(row);
+                var prior = json.readTree(Objects.toString(row.get("request_payload_json"),"{}")).path("request");
+                if (!sameMode(plain, agent, prior)) continue;
+                var root = json.readTree((String)row.get("final_notification_json"));
                 var ref = root.has("sessionDelivery") ? root.path("sessionDelivery") : root.path("reportArchive");
                 String run = ref.path("runId").asText("");
                 String task = ref.path("taskId").asText("");
                 if (run.isBlank() || run.equals(context.requestId())) continue;
                 var scope = new KernelDataScope(request.getTenantId(), request.getUserId(), run, session, run, null, Map.of());
+                // Plain model chat has no maintained Agent and can only reuse its own isolated coding deliveries.
+                if (plain && (!root.has("sessionDelivery") || !matches(scope,task,"conversation-coding-v1"))) continue;
                 archives.putIfAbsent(task, new Archive(scope, task, ref.path("entryFileId").asText("")));
             } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
                 log.debug("Skipped malformed session archive request={}", context.requestId());
@@ -161,7 +169,7 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
         var batchRanks = new LinkedHashMap<String, Integer>();
         for (var archive : archives.values().stream().limit(16).toList()) {
             try {
-                graph.verify(archive.task(), task -> parents(archives.get(task), skill.id(), inputsByTask));
+                graph.verify(archive.task(), task -> parents(archives.get(task), agent, inputsByTask));
                 var scope = archive.scope();
                 var files = assets.list(UserAssetService.Owner.of(scope), UserAssetService.Kind.ARTIFACT, archive.task(), 100)
                     .stream().filter(file -> eligibleFile(scope.runId(), archive.task(), file)).toList();
@@ -266,6 +274,13 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
                 inputsByTask.put(task, inputs.stream().map(i -> i.assetId()).toList());
             return List.copyOf(parents);
         });
+    }
+
+    static boolean sameMode(boolean plain, String agent, com.fasterxml.jackson.databind.JsonNode prior) {
+        String mode = prior.path("mode").asText("");
+        if (!plain) return !"llm_chat".equalsIgnoreCase(mode);
+        return "llm_chat".equals(mode) && agent.equals(prior.path("agentId").asText())
+            && agent.equals(prior.path("skillId").asText(agent));
     }
 
     static boolean uploadedRoot(UserAssetService.File file, String frozenDigest) {

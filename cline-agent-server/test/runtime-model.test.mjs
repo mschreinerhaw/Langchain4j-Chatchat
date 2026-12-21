@@ -252,7 +252,7 @@ test('analysis write contracts respect the actual dispatch ceiling without chang
  assert.equal(body.max_tokens,3000);
  assert.deepEqual(body.messages,[]);
  const content=tools[0].function.parameters.properties.content;
- assert.match(content.description,/^File content.*runtime_browser_chunk.*final=true/);
+ assert.match(content.description,/^File content.*runtime_browser_chunk.*repeat path.*final=true/);
  prepareRuntimeModelRequest(body,{maxTokens:4096},false,'OPENCODE',{});
  assert.equal(content.description.split('runtime_browser_chunk').length,2);
  for(const list of [original.slice(0,1), original]){

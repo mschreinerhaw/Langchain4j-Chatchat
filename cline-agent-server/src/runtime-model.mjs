@@ -106,7 +106,7 @@ function boundAnalysisWrites(tools, limit, policy) {
    const hint='For long new files supported by runtime_browser_chunk';
    if(!value.description?.includes(hint)){
     value.description=[value.description,
-     hint+', send one short part per call starting at 1, final=true only on the last. After truncation omit content to check saved progress.']
+     hint+', repeat path on every call, one short part starting at 1, final=true only on the last. After truncation omit content to check saved progress.']
      .filter(Boolean).join(' ');
    }
   }

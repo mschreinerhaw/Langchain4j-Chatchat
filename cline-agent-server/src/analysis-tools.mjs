@@ -5,6 +5,10 @@ const enabled = existsSync('/opt/runtime-os/experiments/analysis-tools');
 export const polarsBranchHint = 'Polars: .then(pl.lit("label")).otherwise(pl.lit("other")) for text values; bare strings are column names.';
 
 export function polarsDiagnostic(stderr) {
+  if (/^polars\.exceptions\.DuplicateError:/m.test(stderr))
+    return {kind:'DuplicateError',check:'Use distinct .alias(...) names for aggregates. Check grouping keys and overlapping join columns (suffix=...).'};
+  if (/^TypeError: Cannot pass a dictionary as a single positional argument/m.test(stderr))
+    return {kind:'TypeError',check:'For Polars named expressions use df.select(**expressions) or df.with_columns(**expressions). For column names use df.select(list(mapping.keys())).'};
   if (!/(?:^|\n)(?:polars\.exceptions\.)?ColumnNotFoundError:/m.test(stderr)) return;
   return {kind:'ColumnNotFoundError',check:polarsBranchHint+
     ' For field references check df.columns and use pl.col(name). Split dependent expressions into consecutive with_columns calls.'};

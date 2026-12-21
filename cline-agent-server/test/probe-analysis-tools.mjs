@@ -152,6 +152,14 @@ for(const authorized of [false,"text",true]){
     assert.ok(linked.resultRef,JSON.stringify(linked));
     assert.equal(linked.previewComplete,true);
     assert.deepEqual(linked.preview,[{weighted:18}]);
+    for(const [expression,kind,hint] of [
+      ["df.select(pl.col('x').min(),pl.col('x').max())",'DuplicateError',/alias/],
+      ["df.select({'out':pl.col('x')})",'TypeError',/select\(\*\*/],
+    ]){
+      const failed=await rpc('execute',{source:"import polars as pl; df=pl.DataFrame({'x':[1,2]}); "+expression});
+      assert.equal(failed.diagnostic?.kind,kind,failed.stderr);
+      assert.match(failed.diagnostic.check,hint);
+    }
     const branch="import polars as pl; df=pl.DataFrame({'n':[0,1]}); print(df.with_columns(pl.when(pl.col('n')>0).then(VALUE).otherwise(pl.lit('no')).alias('tag'))['tag'].to_list())";
     const bad=await rpc('execute',{source:branch.replace('VALUE',"'yes'")});
     assert.equal(bad.diagnostic?.kind,'ColumnNotFoundError',JSON.stringify(bad));

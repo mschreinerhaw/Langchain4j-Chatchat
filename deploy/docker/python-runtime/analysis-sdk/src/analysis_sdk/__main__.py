@@ -227,10 +227,13 @@ def main():
                         raise AnalysisError("INVALID_REQUEST", "Expected sheet and headerRow options")
                     op, summary = "workbook", workbook(name, sheet=options.get("sheet"),
                                                        header_row=options.get("headerRow", 1), workspace=args.workspace,
-                                                       all_sheets=options.get("allSheets", False))
+                                                       all_sheets=options.get("allSheets", False), inspect_keys=DIRECT)
                     if DIRECT:
                         tables.attach_sheets(summary, args.workspace, options.get("headerRow", 1))
                     key = "columns" if "columns" in summary else "headerSamples"
+                    if "headerSamples" in summary and "keyCoverage" in summary:
+                        if len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
+                            summary.pop("keyCoverage")
                     if "profiles" in summary:
                         key = "profiles"
                         for profile in summary[key]:
@@ -239,6 +242,8 @@ def main():
                                            missing=sum(c["missing"] for c in columns),
                                            numericColumns=sum(c["numeric"] is not None for c in columns),
                                            headersTruncated=len(columns) > 12)
+                        # Coverage is optional. Never displace a sheet reference or its profile.
+                        coverage = summary.pop("keyCoverage", [])
                         # Keep the workbook summary even if individual column details exceed the envelope.
                         profiles = summary["profiles"]
                         details = [p.pop("columns") for p in profiles]
@@ -251,6 +256,12 @@ def main():
                             for profile in profiles:
                                 profile.pop("columnStats")
                             summary["columnStatsOmitted"] = True
+                        if coverage:
+                            while coverage and len(json.dumps(dict(summary, keyCoverage=coverage),
+                                                              ensure_ascii=False).encode()) > 6144:
+                                coverage.pop()
+                            if coverage:
+                                summary["keyCoverage"] = coverage
                     if len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
                         summary["sheetCount"] = len(summary.pop("sheets"))
                         summary.pop("unsampledSheets", None)

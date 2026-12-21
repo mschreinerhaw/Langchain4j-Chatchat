@@ -38,6 +38,50 @@ class ExcelAnalysisTest(unittest.TestCase):
                 self.assertEqual(batch["profiles"][0]["columns"], profile["columns"])
                 self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), profile["sourceSha256"])
 
+    def test_exact_key_coverage_excludes_missing_and_unsafe_columns(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "keys.xlsx"
+            book = Workbook()
+            left = book.active
+            left.title = "left"
+            right = book.create_sheet("right")
+            for sheet in (left, right):
+                sheet.append(["key", "mixed", "formula", "dup", "dup"])
+            for item in ["01", "02", "02", None]:
+                left.append([item, 1, "=1", 1, 1])
+            for item in ["02", "03"]:
+                right.append([item, "1", "=1", 1, 1])
+            book.save(source)
+            result = self.profile(source, "--all-sheets")
+            self.assertEqual(result["keyCoverage"], [{
+                "column": "key",
+                "left": {"sheet": "left", "distinct": 2, "nonBlankRows": 3, "maxPerKey": 2, "unmatchedRows": 1},
+                "right": {"sheet": "right", "distinct": 2, "nonBlankRows": 2, "maxPerKey": 1, "unmatchedRows": 1}}])
+            self.assertNotIn("keyCoverage", self.profile(source, "--all-sheets", "--max-rows", "2"))
+
+    def test_quick_coverage_never_claims_a_partial_sheet(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        spec = spec_from_file_location("excel_reader", HELPER)
+        reader = module_from_spec(spec)
+        spec.loader.exec_module(reader)
+        args = SimpleNamespace(list_sheets=True, header_row=1, inspect_keys=True, file=Mock())
+        args.file.stat.return_value.st_size = 1024
+
+        def run(size):
+            def rows(book, name, start):
+                yield [("text", "id")]
+                for i in range(size if name == "a" else 1):
+                    yield [("number", i)]
+            return reader.workbook_profile(None, ["a", "b"], args, rows, "excluded")
+
+        self.assertEqual(run(512)["keyCoverage"][0]["left"]["unmatchedRows"], 511)
+        self.assertNotIn("keyCoverage", run(513))
+        args.file.stat.return_value.st_size = 128 * 1024 + 1
+        self.assertNotIn("keyCoverage", run(2))
+
     def test_batch_reports_row_and_sheet_limits(self):
         with TemporaryDirectory() as directory:
             source = Path(directory) / "batch.xlsx"

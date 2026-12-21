@@ -28,7 +28,7 @@ def _reader():
     return reader
 
 
-def _inspect(name, sheet, header_row, workspace, consume=None, all_sheets=False):
+def _inspect(name, sheet, header_row, workspace, consume=None, all_sheets=False, inspect_keys=False):
     if type(all_sheets) is not bool or (all_sheets and sheet is not None):
         raise AnalysisError("INVALID_REQUEST", "Choose one sheet or all_sheets")
     if type(header_row) is not int or not 1 <= header_row <= 50000:
@@ -42,7 +42,7 @@ def _inspect(name, sheet, header_row, workspace, consume=None, all_sheets=False)
     if bound.size > reader.MAX_FILE_BYTES:
         raise AnalysisError("RESOURCE_LIMIT", "Workbook exceeds 16 MiB")
     args = SimpleNamespace(file=path, expect_sha256=bound.sha256, sheet=sheet,
-                           header_row=header_row, list_sheets=sheet is None and not all_sheets, all_sheets=all_sheets, max_rows=20000)
+                           header_row=header_row, list_sheets=sheet is None and not all_sheets, all_sheets=all_sheets, max_rows=20000, inspect_keys=inspect_keys)
     try:
         if consume is None:
             return dict(reader.analyze(args), path=bound.path, **_version(bound.path))
@@ -53,9 +53,9 @@ def _inspect(name, sheet, header_row, workspace, consume=None, all_sheets=False)
         raise AnalysisError("SCHEMA_MISMATCH", "Check worksheet name, header row and workbook format") from exc
 
 
-def workbook(name, *, sheet=None, header_row=1, all_sheets=False, workspace="."):
+def workbook(name, *, sheet=None, header_row=1, all_sheets=False, workspace=".", inspect_keys=False):
     """Return sheet/header inventory or one sheet's bounded column statistics."""
-    return _inspect(name, sheet, header_row, workspace, all_sheets=all_sheets)
+    return _inspect(name, sheet, header_row, workspace, all_sheets=all_sheets, inspect_keys=inspect_keys)
 
 
 def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None):

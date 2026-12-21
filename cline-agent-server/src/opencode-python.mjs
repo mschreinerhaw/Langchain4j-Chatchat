@@ -99,8 +99,8 @@ if(excelAvailable){
       name:{type:'string',minLength:1,maxLength:512,description:'Mounted workbook path or filename. Omit for unique workbook.'},
       ...properties,full:{type:'boolean',description:'Replay cached details.'}
     }}});
-  add('excel_inspect','Excel worksheet names and sample headers. Empty arguments for inventory.'+tableHint,{headerRow});
-  add('excel_profile','Excel row counts, field types, missing counts and numeric sums. Empty arguments batch up to 16 sheets, first 12 columns, 20000 rows per sheet. Specify sheet for detailed statistics.'+tableHint,{sheet,headerRow});
+  add('excel_inspect','Headers and tableRefs. Small workbooks may include exact row and key checks. excel_profile({}) also gives statistics.'+tableHint,{headerRow});
+  add('excel_profile','One workbook scan: headers, counts, types, missing, sums and candidate keyCoverage. Empty args: up to 16 sheets, 12 columns, 20000 rows/sheet. Specify sheet for details.'+tableHint,{sheet,headerRow});
   add('excel_read','Read Excel cells by inclusive one-based row and column numbers. Default first 10 rows x 8 columns. Up to 200 cells. Formulas and errors excluded.',
     {sheet,startRow:integer(50000),endRow:integer(50000),startColumn:integer(256),endColumn:integer(256)},['sheet']);
   add('excel_search','Locate Excel cells by case-insensitive literal substring. First 20 matches in up to 16 sheets, 20000 rows and 256 columns each. Returns sheet and A1 addresses.',
@@ -234,7 +234,15 @@ async function inspectFiles(input={},excelOptions={}) {
     const {path,bytes,sha256,format}=data.summary;
     return resultContent({cached:true,receiptId,path,bytes,sha256,format,complete:false,details:'full:true replays complete text.'});
   }
-  if(data.summary)return resultContent({cached:!!result.cached,receiptId,...data.summary,...queryHint(data.summary.headerSamples??data.summary.profiles??[data.summary])});
+  if(data.summary){
+    const summary=data.summary;
+    const hints=summary.keyCoverage ? {
+      ...queryHint(summary.headerSamples??summary.profiles??[]),
+      coverageScope:'Exact nonblank same-header values for listed pairs only. Check semantic fit. maxPerKey>1 can multiply joins. Reuse these checks.',
+      ...(tableRefs?{sqlHint:'Use sheet tableRefs in runtime_python_analysis_query. Combine related totals in one SELECT when useful.'}:{})
+    } : queryHint(summary.headerSamples??summary.profiles??[summary]);
+    return resultContent({cached:!!result.cached,receiptId,...summary,...hints});
+  }
   if(!preview){
     const receipts=await recentFiles();
     return resultContent({cached:!!result.cached,files:data.files,...queryHint(data.files??[]),total:data.total,truncated:data.truncated,comparison:data.comparison,
@@ -464,6 +472,12 @@ async function sdkCall(name,input={}){
     if(run.exitCode!==0)return fileError(JSON.stringify(receipt));
     if(receipt.datasets?.some(d=>d.errorCode))receipt.status='PARTIAL_SUCCESS';
     if(name==='analysis_catalog') Object.assign(receipt,queryHint(receipt.tables??[]));
+    if(receipt.scratch && receipt.status==='SUCCEEDED' && receipt.resultRef){
+      // Keep input evidence and the verified result locator, omit duplicated paths and runtime metadata.
+      const {status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch}=receipt;
+      return resultContent({status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
+        ...(name==='analysis_explore'?{outputs:receipt.outputs}:{})});
+    }
     return resultContent(receipt);
   } catch {
     return fileError(run.error || 'Missing SDK receipt');

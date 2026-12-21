@@ -25,6 +25,12 @@ book.active.append(['title'])
 book.active.append(['id','n'])
 book.active.append(['01',3])
 book.active.append(['02',4])
+sheet=book.create_sheet('more')
+sheet.append(['title'])
+sheet.append(['id','label'])
+sheet.append(['01','a'])
+sheet.append(['01','b'])
+sheet.append(['03','c'])
 book.save('/tmp/book.xlsx')
 pl.DataFrame({'n':[3,4]}).write_parquet('/tmp/sample.parquet')
 `]);
@@ -107,6 +113,12 @@ for(const authorized of [false,"text",true]){
     const parquet=files.files.find(x=>x.format==='PARQUET').tableRef;
     const book=await rpc('excel_inspect',{name:'book.xlsx',headerRow:2});
     const excel=book.headerSamples[0].tableRef;
+    const profile=await rpc('excel_profile',{name:'book.xlsx',headerRow:2});
+    assert.equal(profile.profiles[0].tableRef,excel);
+    assert.deepEqual(book.keyCoverage,profile.keyCoverage);
+    assert.deepEqual(profile.keyCoverage,[{column:'id',
+      left:{sheet:'Sheet',distinct:2,nonBlankRows:2,maxPerKey:1,unmatchedRows:1},
+      right:{sheet:'more',distinct:2,nonBlankRows:3,maxPerKey:2,unmatchedRows:1}}]);
     for(const ref of [csv,parquet,excel])assert.match(ref,/^tbl:/);
     const stream=catalog.tables.find(t=>t.path===snapshot.path).tableRef;
     const lookup=files.files.find(t=>t.path.endsWith('/lookup.json')).tableRef;

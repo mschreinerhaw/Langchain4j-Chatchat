@@ -5,7 +5,7 @@ from collections import Counter
 from datetime import date, time, timedelta
 from decimal import Decimal
 from hashlib import file_digest
-from itertools import islice
+from itertools import chain, islice
 import json
 import os
 from pathlib import Path
@@ -90,7 +90,72 @@ class Column:
         }
 
 
-def profile_sheet(rows, header_row, max_rows):
+class KeyCoverage:
+    """Exact counts for small complete columns. Never expose raw cell values."""
+
+    def __init__(self):
+        self.remaining = 65536
+        self.columns = {}
+
+    def add(self, index, cell):
+        if index > 12:
+            return
+        kind, value = cell
+        if kind == "blank" or value == "":
+            return
+        counts = self.columns.setdefault(index, Counter())
+        if counts is None:
+            return
+        if kind not in ("text", "number") or (kind == "text" and len(value) > 128):
+            self.columns[index] = None
+            return
+        key = (kind, value)
+        if key not in counts:
+            if not self.remaining:
+                self.columns[index] = None
+                return
+            self.remaining -= 1
+        counts[key] += 1
+
+    def finish(self, profile):
+        counts, self.columns = self.columns, {}
+        if profile["status"] != "SUCCESS":
+            return {}
+        columns = profile["columns"]
+        names = Counter(c["header"] for c in columns)
+        result = {}
+        for col in columns[:12]:
+            values = counts.get(col["column"])
+            name = col["header"]
+            if not values or not name or len(name) >= 160 or names[name] != 1:
+                continue
+            if len(col["types"]) != 1 or sum(values.values()) + col["missing"] != profile["nonEmptyRows"]:
+                continue
+            result[name] = values
+        return result
+
+
+def key_coverage(profiles, indexes):
+    checks = []
+    for i, left in enumerate(indexes):
+        for j in range(i + 1, len(indexes)):
+            right = indexes[j]
+            for name, a in left.items():
+                b = right.get(name)
+                if not b or next(iter(a))[0] != next(iter(b))[0]:
+                    continue
+                if len(checks) == 8:
+                    return checks
+                def side(index, counts, other):
+                    return dict(sheet=profiles[index]["sheet"], distinct=len(counts),
+                                nonBlankRows=sum(counts.values()),
+                                maxPerKey=max(counts.values()),
+                                unmatchedRows=sum(n for v, n in counts.items() if v not in other))
+                checks.append(dict(column=name, left=side(i, a, b), right=side(j, b, a)))
+    return checks
+
+
+def profile_sheet(rows, header_row, max_rows, coverage=None):
     header = next(rows, ())
     columns = []
     data_rows = scanned_rows = 0
@@ -116,6 +181,8 @@ def profile_sheet(rows, header_row, max_rows):
         include_columns(row)
         for column, cell in zip(columns, row):
             column.add(cell)
+            if coverage is not None:
+                coverage.add(column.index, cell)
 
     truncated_rows = next(rows, None) is not None
     return {
@@ -130,27 +197,47 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
     result = {"sheets": sheets, "formulaPolicy": formula_policy}
     if args.list_sheets:
         # Sample the selected row directly; read-only XLSX may have no dimensions.
-        headers = []
+        headers, indexes = [], []
+        # Small workbooks only: share the header iterator, never reopen a sheet.
+        quick = (getattr(args, "inspect_keys", False) and 1 < len(sheets) <= 8
+                 and args.file.stat().st_size <= 128 * 1024)
+        coverage = KeyCoverage() if quick else None
         for name in sheets[:16]:
             rows = row_reader(book, name, args.header_row)
             try:
                 row = next(rows, ())
                 headers.append({"sheet": name, "cells": [header_text(cell) for cell in row[:32]],
                                 "columnLimitReached": len(row) > 32})
+                if quick:
+                    indexes.append({})
+                    if 0 < len(row) <= 32:
+                        profile = profile_sheet(chain([row], rows), args.header_row, 512, coverage)
+                        counts = coverage.finish(profile)
+                        if profile["status"] == "SUCCESS":
+                            headers[-1]["nonEmptyRows"] = profile["nonEmptyRows"]
+                            indexes[-1] = counts
             finally:
                 rows.close()
                 if row_reader is xls_rows:
                     book.unload_sheet(name)
+        checks = key_coverage(headers, indexes)
+        if checks:
+            result["keyCoverage"] = checks
         return dict(result, status="SUCCESS", mode="inventory", headerRow=args.header_row,
                     headerSamples=headers, unsampledSheets=sheets[16:])
     if args.all_sheets and sheets:
-        profiles = []
+        profiles, indexes = [], []
+        coverage = KeyCoverage()
         for name in sheets[:16]:
-            profile = profile_sheet(row_reader(book, name, args.header_row), args.header_row, args.max_rows)
+            profile = profile_sheet(row_reader(book, name, args.header_row), args.header_row, args.max_rows, coverage)
+            indexes.append(coverage.finish(profile))
             profiles.append(dict(profile, sheet=name))
             if row_reader is xls_rows:
                 book.unload_sheet(name)
         partial = len(profiles) < len(sheets) or any(p["status"] != "SUCCESS" for p in profiles)
+        checks = key_coverage(profiles, indexes)
+        if checks:
+            result["keyCoverage"] = checks
         return dict(result, mode="workbook", profiles=profiles, skippedSheets=sheets[len(profiles):],
                     status="PARTIAL_SUCCESS" if partial else "SUCCESS")
     sheet_name = args.sheet if args.sheet is not None else next(iter(sheets), None)

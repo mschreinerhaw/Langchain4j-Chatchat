@@ -8,6 +8,7 @@ ARG EXCEL_REUSE=0
 RUN --mount=type=bind,target=/src set -eu; cd /src; \
     cp cline-agent-server/src/analysis-tools.mjs cline-agent-server/src/opencode-worker.mjs cline-agent-server/src/opencode-python.mjs /opt/runtime-os/coding-node/service/src/; \
     cd deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk; cp __init__.py __main__.py engine.py context.py excel.py sheet_cache.py tables.py /usr/local/lib/python3.11/site-packages/analysis_sdk/; \
+    cp /src/coding-agent-node/skills/excel-analysis/scripts/profile_excel.py /opt/runtime-os/coding-node/coding-agent-node/skills/excel-analysis/scripts/; \
     root=/opt/runtime-os/experiments; mkdir "$root"; \
     if [ "$ANALYSIS_TOOLS" = 1 ]; then touch "$root/analysis-tools"; fi; \
     if [ "$LAZY_SCAN" = 1 ]; then touch "$root/lazy"; fi; \

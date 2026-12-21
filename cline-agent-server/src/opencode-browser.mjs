@@ -9,11 +9,11 @@ import {constants} from 'node:fs';
 import {frames} from './oci-shell-wire.mjs';
 const tool={name:'test',description:'Offline work/ or output/ HTML; page-relative assets. Fresh browser per call. CSS steps: fill input/select by value (not option click), reload, value checks persistence in same call. press Enter/Space/Escape/ArrowUp/ArrowDown, text contains, exact equals, route checks pathname+query+hash, bars checks SVG rect data-value and heights against JSON number array.',
  inputSchema:{type:'object',required:['path'],additionalProperties:false,properties:{
-  path:{type:'string'},assets:{type:'array',items:{type:'string'},maxItems:16},
+  path:{type:'string'},assets:{type:'array',items:{type:'string'},maxItems:16,description:'List all local dependencies (JS, CSS, images, JSON) relative to the HTML file. Omit only for self-contained pages. No automatic file discovery.'},
   viewport:{type:'string',enum:['desktop','tablet','phone']},
   steps:{type:'array',maxItems:40,items:{type:'object',required:['action'],additionalProperties:false,
    properties:{action:{type:'string',enum:['click','fill','press','text','exact','chart','bars','route','reload','value']},selector:{type:'string',
-     description:'CSS selector, never visible text. For text use body or a specific element. For bars select the parent SVG or chart container, not individual rects.'},
+     description:'CSS selector, never visible text. For chart target the canvas or svg itself, not its container. exact compares element text, not attributes. Match attributes in CSS, e.g. [data-ready="1"] canvas. For bars select the parent SVG or chart container, not individual rects.'},
     value:{type:'string',description:'Expected text, input or option value, key, route, or JSON number array for bars.'}}}}
  }}};
 
@@ -268,6 +268,9 @@ async function run(args){
  if(progressIndex>0 && receipt.status==='PASSED'){
   const {reportRule,outputSummary}=await import('./analysis-progress.mjs');
   receipt.outputSnapshot=await outputSummary(progress,reportRule(process.argv));
+ }
+ if((receipt.reports??[receipt]).some(report=>report.errors?.some(error=>String(error).startsWith('Unavailable resource ')))){
+  receipt.assetHint='Check relative URLs and pass local dependencies in assets, including nested resources. Files outside the bundle are unavailable.';
  }
  receipt.elapsedMs=Date.now()-started;
  return {...receipt,entry:project.path,entrySha256:project.entrySha256};

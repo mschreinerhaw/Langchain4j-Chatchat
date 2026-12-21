@@ -24,6 +24,8 @@ function client(...args){
   child.stdin.write(JSON.stringify({id:++id,method:'tools/list'})+'\n');
   const {result}=JSON.parse((await reader.next()).value);
   if(args.includes('--sections-only'))assert.deepEqual(result.tools.map(t=>t.name),['chunk']);
+  const browser=result.tools.find(tool=>tool.name==='test');
+  if(browser)assert.match(browser.inputSchema.properties.assets.description,/relative to the HTML/);
   return result.tools.find(tool=>tool.name==='chunk').inputSchema.properties.content.maxLength;
  },async send(path,content,sha256,discard=false,options={}){
   child.stdin.write(JSON.stringify({id:++id,method:'tools/call',params:{name:'chunk',arguments:{path,content,sha256,...options}}})+'\n');

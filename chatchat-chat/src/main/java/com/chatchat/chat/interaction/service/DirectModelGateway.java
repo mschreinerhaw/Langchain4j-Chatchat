@@ -387,7 +387,14 @@ public final class DirectModelGateway {
             if (candidateText.startsWith("{") && candidateText.endsWith("}")) {
                 try {
                     var envelope = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
                         .readTree(candidateText);
+                    // Some providers return the complete file route without its outer runtimeRoute key.
+                    // Only normalize the exact workspace contract, then apply the same live reference checks.
+                    if (!available.isEmpty() && envelope != null && envelope.has("historyFiles")) {
+                        if (!bareFileRoute(envelope)) return incompleteSelection(start, turn.receipt());
+                        envelope = json.createObjectNode().set("runtimeRoute", envelope);
+                    }
                     if (envelope != null && envelope.isObject() && envelope.size() == 1
                             && envelope.path("runtimeRoute").isObject()) {
                         var route = (com.fasterxml.jackson.databind.node.ObjectNode) envelope.path("runtimeRoute");
@@ -409,12 +416,25 @@ public final class DirectModelGateway {
                     // Quoted prose and invalid candidates continue through existing route validation.
                 }
             }
+            if (arguments.isEmpty() && available.stream().anyMatch(file ->
+                    file.ref().length() == 20 && answer.contains(file.ref())))
+                return incompleteSelection(start, turn.receipt());
             if (!available.isEmpty() && arguments.isEmpty() && candidateText.matches("(?s)(?:```(?i:json)?\\s*)?\\{\\s*\"runtimeRoute\".*"))
                 return incompleteSelection(start, turn.receipt());
         }
         long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         var output = new StreamReply(answer, arguments, false, Map.of());
         return completeReply(request, context, skill, classify, output, elapsed, turn.receipt(), "OPENCODE");
+    }
+
+    static boolean bareFileRoute(com.fasterxml.jackson.databind.JsonNode value) {
+        return value.isObject() && value.size() == 6
+            && ("CODING".equals(value.path("type").textValue()) || "FILE_ANALYSIS".equals(value.path("type").textValue()))
+            && value.path("attachments").isBoolean() && !value.path("attachments").booleanValue()
+            && value.path("execution").isBoolean() && value.path("execution").booleanValue()
+            && "".equals(value.path("searchQuery").textValue())
+            && value.path("historyFileCount").isIntegralNumber()
+            && value.path("historyFiles").isArray() && !value.path("historyFiles").isEmpty();
     }
 
     private static Reply incompleteSelection(long start, Map<String, Object> receipt) {

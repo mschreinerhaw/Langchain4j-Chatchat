@@ -99,6 +99,7 @@ def main():
     operation.add_argument("--files", action="store_true", help="List mounted analysis files")
     operation.add_argument("--first", help="First named record")
     operation.add_argument("--stats", help="Full-file field statistics")
+    operation.add_argument("--compare-selected", action="store_true", help="Compare the unique mounted version pair")
     operation.add_argument("--compare", nargs=2, help="Compare two mounted paths in order")
     operation.add_argument("--preview", help="Inspect a mounted file by exact path or unique name")
     operation.add_argument("--dataset", help="Profile one exact dataset reference")
@@ -118,10 +119,10 @@ def main():
     started = perf_counter_ns()
     result = {"schemaVersion": "analysis-tool-receipt.v1", "tool": tool, "sdkVersion": __version__}
     try:
-        if args.compare or args.first is not None or args.stats is not None:
+        if args.compare_selected or args.compare or args.first is not None or args.stats is not None:
             from .files import compare_files, field_stats, first_row, _sample
-            if args.compare:
-                op, summary = "compare", compare_files(*args.compare, workspace=args.workspace)
+            if args.compare_selected or args.compare:
+                op, summary = "compare", compare_files(*(args.compare or []), workspace=args.workspace)
             elif args.first is not None:
                 op, summary = "first", _sample(first_row(args.first, workspace=args.workspace))
             else:
@@ -130,9 +131,11 @@ def main():
                 raise AnalysisError("RESOURCE_LIMIT", "Wide result. Use analysis_sdk in Python and select fields.")
             result.update(tool="analysis." + op, summary=summary)
         elif args.files or args.preview is not None:
-            from .files import list_files, preview_file
+            from .files import list_files, preview_file, _version_pair
             if args.files:
                 files = list_files(workspace=args.workspace)
+                if _version_pair(files):
+                    result["comparison"] = {"operation": "compare"}
                 page = files[:24]
                 while len(json.dumps(page, ensure_ascii=False).encode()) > 6144:
                     page.pop()

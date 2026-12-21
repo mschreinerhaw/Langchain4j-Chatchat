@@ -285,7 +285,7 @@ def preview_file(name: str | Path, *, workspace: str | Path = ".",
 @lru_cache(maxsize=16)
 def _preview(path, relative, version, digest, size, fmt, row_count, fields, encoding, rows):
     frame, encoding = _load(path, fmt, size, row_count, fields, encoding, {}, 32)
-    result = {"path": relative, **_version(relative), "sha256Prefix": digest[:16], "format": fmt, "encoding": encoding, "bytes": size,
+    result = {"path": relative, **_version(relative), "sha256Prefix": digest[:16], "sha256": digest, "format": fmt, "encoding": encoding, "bytes": size,
               "sampleRows": frame.height, "fields": [], "rows": [], "truncated": False}
     for name, dtype in frame.schema.items():
         if len(name) > 120 or len(result["fields"]) >= 32:
@@ -355,8 +355,26 @@ def _summary(name, workspace):
             "fields": {k: str(v) for k, v in frame.schema.items()}}
 
 
-def compare_files(left, right, *, workspace="."):
+def _version_pair(files):
+    """Only the two unambiguous endpoints of one Java-selected version pair."""
+    versions = sorted((f for f in files if "selectedVersion" in f), key=lambda f: f["selectedVersion"])
+    if len(versions) != 2 or [(v["selectedVersion"], v["selectedCount"]) for v in versions] != [(1, 2), (2, 2)]:
+        return None
+    a, b = versions
+    if PurePosixPath(a["path"]).name != PurePosixPath(b["path"]).name:
+        return None
+    return a["path"], b["path"]
+
+
+def compare_files(left=None, right=None, *, workspace="."):
     """Compare exact inputs in argument order. Content equality uses the entire file digest."""
+    if left is None and right is None:
+        pair = _version_pair(list_files(workspace=workspace))
+        if not pair:
+            raise AnalysisError("DISTINCT_FILES_REQUIRED", "No unique mounted version pair. Use two exact paths from list_files().")
+        left, right = pair
+    elif left is None or right is None:
+        raise AnalysisError("DISTINCT_FILES_REQUIRED", "Supply both paths or omit both for one mounted version pair.")
     a = _summary(left, workspace)
     b = _summary(right, workspace)
     if a["path"] == b["path"]:

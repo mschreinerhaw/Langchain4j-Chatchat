@@ -134,6 +134,18 @@ export async function previewKey(name) {
   } catch { return null; }
 }
 
+// Bind implicit pair comparisons to both paths and to the inventory that selected them.
+// Python alone validates the version markers, ordering, name and input digests.
+export async function pairKey() {
+  try {
+    const {files,version}=await inventory();
+    const paths=files.map(f=>f.path).filter(path=>path.includes('/selected-v'));
+    if(paths.length!==2)return null;
+    const keys=await Promise.all(paths.map(previewKey));
+    return keys.every(Boolean) && version===(await inventory()).version ? JSON.stringify(keys) : null;
+  } catch { return null; }
+}
+
 // Tool schemas contain fixed format labels only, never untrusted names or row values.
 export async function fileCapabilities() {
   const {files}=await inventory();
@@ -144,7 +156,9 @@ export async function fileCapabilities() {
     const format=match[1].toUpperCase();
     counts.set(format,(counts.get(format)??0)+1);
   }
-  return [...counts].map(([format,count])=>format+' x'+count).join(', ');
+  const labels=[...counts].map(([format,count])=>format+' x'+count);
+  if(files.filter(f=>f.path.includes('/selected-v')).length===2)labels.push('version pair candidate');
+  return labels.join(', ');
 }
 
 // Only diagnose a single small mounted text input. Verify its registered bytes

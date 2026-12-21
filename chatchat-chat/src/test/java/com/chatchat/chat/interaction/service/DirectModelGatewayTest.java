@@ -441,25 +441,46 @@ class DirectModelGatewayTest {
         var request = InteractionRequest.builder().modelName("published").query("Compare versions").build();
         var context = InteractionContext.builder().build();
         when(catalog.list(request, context, null)).thenReturn(List.of(
-            new SessionArtifactCatalog.Item("a", "file.csv", 10, 1),
+            new SessionArtifactCatalog.Item("0123456789abcdef1234", "file.csv", 10, 1),
             new SessionArtifactCatalog.Item("b", "file.csv", 10, 2)));
         org.springframework.test.util.ReflectionTestUtils.setField(gateway, "history", provider);
         org.springframework.test.util.ReflectionTestUtils.setField(gateway, "nativeDialogEnabled", true);
         org.springframework.test.util.ReflectionTestUtils.setField(gateway, "nativeDialog", port);
         String candidate = """
-            {"runtimeRoute":{"type":"CODING","attachments":false,"execution":true,"historyFileCount":2,"historyFiles":["a"]}}
+            {"runtimeRoute":{"type":"CODING","attachments":false,"execution":true,"historyFileCount":2,"historyFiles":["0123456789abcdef1234"]}}
             """;
         when(port.run(org.mockito.ArgumentMatchers.eq(request), org.mockito.ArgumentMatchers.eq(context),
             org.mockito.ArgumentMatchers.eq("published"), org.mockito.ArgumentMatchers.anyList(),
             org.mockito.ArgumentMatchers.eq("route"), org.mockito.ArgumentMatchers.eq(java.time.Duration.ZERO),
             org.mockito.ArgumentMatchers.eq(0))).thenReturn(
                 new NativeModelTurnPort.Turn("```json\n" + candidate, Map.of()),
-                new NativeModelTurnPort.Turn(candidate, Map.of()));
-        for (var message : List.of("未能确认", "实际选中 1")) {
+                new NativeModelTurnPort.Turn(candidate, Map.of()),
+                new NativeModelTurnPort.Turn("metadata 0123456789abcdef1234", Map.of()),
+                new NativeModelTurnPort.Turn("""
+                    {"type":"FILE_ANALYSIS","execution":true,"attachments":false,"searchQuery":"","historyFileCount":2,
+                     "historyFiles":["0123456789abcdef1234","b"]}
+                    """, Map.of()));
+        for (var message : List.of("未能确认", "实际选中 1", "未能确认")) {
             var reply = gateway.submit(request, context, null, true);
             assertThat(reply.route().type()).isEqualTo(TaskRouter.Type.CHAT);
             assertThat(reply.response().getAnswer()).contains(message).doesNotContain("runtimeRoute");
             assertThat(request.getSessionArtifactRefs()).isNullOrEmpty();
         }
+        var selected = gateway.submit(request, context, null, true);
+        assertThat(selected.route().type()).isEqualTo(TaskRouter.Type.CODING);
+        assertThat(request.getSessionArtifactRefs()).containsExactly("0123456789abcdef1234", "b");
+    }
+
+    @Test void bareRouteCannotAuthorizeOtherOperationsOrIncludeExtraFields() {
+        var route = JSON.createObjectNode().put("type", "CODING").put("execution", true)
+            .put("attachments", false).put("searchQuery", "").put("historyFileCount", 1);
+        route.putArray("historyFiles").add("live");
+        assertThat(DirectModelGateway.bareFileRoute(route)).isTrue();
+        assertThat(DirectModelGateway.bareFileRoute(route.deepCopy().put("extra", true))).isFalse();
+        assertThat(DirectModelGateway.bareFileRoute(route.deepCopy().put("type", "PUBLIC_WEB_SEARCH"))).isFalse();
+        assertThat(DirectModelGateway.bareFileRoute(route.deepCopy().put("execution", false))).isFalse();
+        assertThat(DirectModelGateway.bareFileRoute(route.deepCopy().put("attachments", true))).isFalse();
+        assertThatThrownBy(() -> DirectModelGateway.workspaceSelection(route, List.of()))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 }

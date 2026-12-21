@@ -43,12 +43,16 @@ if (dashboard) {
     }
   } finally { await parent.close(); }
 }
+const formats=fileInspection ? await helpers.fileCapabilities().catch(()=>'') : '';
+const pairHint=formats.includes('version pair candidate')
+  ? 'For one selected version pair: runtime_python_files({operation:"compare"}) or Python analysis_sdk.compare_files() with no paths. '
+  : '';
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
     + (dashboard ? 'Offline dashboards: runtime_python_dashboard renders directly from rows. Workspace receipts: runtime_python_status. Custom Python: analysis_sdk.Report, charts; module analysis_sdk args ["--report-help"]. ' :
        createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
-    + (fileInspection ? 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
+    + (fileInspection ? pairHint || 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
     + 'from analysis_sdk import read_file; df=read_file(name) handles BOM and returns Polars. df.iter_rows(named=True) yields dicts. '
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
@@ -73,15 +77,14 @@ const tool = {
   },
 };
 
-const formats=fileInspection ? await helpers.fileCapabilities().catch(()=>'') : '';
 const filesTool = {
   name:'files',
-  description:(formats?'Mounted: '+formats+'. ':'')+'List mounted versions (omit name), preview BOM/types/rows, compare two paths (digest, schema, counts, first rows), stats or first without glob, shell or scripts. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
+  description:(formats?'Mounted: '+formats+'. ':'')+pairHint+'List versions (empty args), preview (name), stats, first or compare. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
     operation:{type:'string',enum:['preview','compare','stats','first'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
-    compareWith:{type:'string',minLength:1,maxLength:512,description:'Second path for compare. Delta is compareWith minus name.'},
-    full:{type:'boolean',description:'Include sample rows again on a cache hit.'}
+    compareWith:{type:'string',minLength:1,maxLength:512,description:'Delta is compareWith minus name. Omit both paths for a unique version pair, earlier to later.'},
+    full:{type:'boolean',description:'Include sample rows or comparison details again on a cache hit.'}
   }}
 };
 
@@ -92,12 +95,13 @@ async function inspectFiles(input={}) {
     throw Error('Invalid file preview options');
   const preview=Object.hasOwn(input,'name');
   const operation=input.operation??(Object.hasOwn(input,'compareWith')?'compare':'preview');
-  if(!['preview','compare','stats','first'].includes(operation)
+  const selected=operation==='compare' && !preview && !Object.hasOwn(input,'compareWith');
+  if(!selected && (!['preview','compare','stats','first'].includes(operation)
       || (!preview && operation!=='preview')
-      || (operation==='compare')!==Object.hasOwn(input,'compareWith'))
+      || (operation==='compare')!==Object.hasOwn(input,'compareWith')))
     throw Error('Specify name for first/stats, name and compareWith for compare. Omit both to list mounted paths.');
-  const args=preview?['--'+operation,input.name]:['--files'];
-  if(operation==='compare')args.push(input.compareWith);
+  const args=selected?['--compare-selected']:preview?['--'+operation,input.name]:['--files'];
+  if(!selected && operation==='compare')args.push(input.compareWith);
   const response=await execute({module:'analysis_sdk',args});
   const result=JSON.parse(response.content[0].text);
   if(result.exitCode!==0) {
@@ -110,9 +114,16 @@ async function inspectFiles(input={}) {
     } catch {}
     return {isError:true,content:[{type:'text',text:message}]};
   }
+  if(result.stdoutFile)return {isError:true,content:[{type:'text',text:'Inspection receipt too large. Use analysis_sdk in Python and select fields.'}]};
   const data=JSON.parse(result.stdout);
+  if(operation==='compare' && result.cached && !input.full){
+    const {left,right,identicalContent,rowCountDelta,added,removed,typeChanges}=data.summary;
+    const compact=({path,bytes,sha256,encoding,rowCount,selectedVersion})=>({path,bytes,sha256,encoding,rowCount,selectedVersion});
+    return resultContent({cached:true,left:compact(left),right:compact(right),identicalContent,rowCountDelta,
+      added,removed,typeChanges,details:'full:true returns cached schema and first rows.'});
+  }
   if(data.summary)return resultContent({...data.summary,cached:!!result.cached});
-  if(!preview)return resultContent({files:data.files,total:data.total,truncated:data.truncated});
+  if(!preview)return resultContent({files:data.files,total:data.total,truncated:data.truncated,comparison:data.comparison});
   const {path,encoding,fields,sha256Prefix}=data.preview;
   if(result.cached && !input.full)
     return resultContent({cached:true,path,encoding,sha256Prefix,fields:fields.map(f=>[f.name,f.type]),sample:'Use full:true to repeat rows.'});
@@ -167,6 +178,7 @@ async function pythonArguments(input) {
     const [option, value] = args;
     if (args.length === 0
         || args.length === 1 && ['--files', '--help', '--report-help', '--discover', '--profile-all', '--explore'].includes(option)
+        || fileInspection && args.length===1 && option==='--compare-selected'
         || fileInspection && (args.length===3 && option==='--compare'
             || args.length===2 && ['--first','--stats'].includes(option))
           && args.slice(1).every(name=>safePath(name) && !name.startsWith('-'))
@@ -220,8 +232,7 @@ function resultContent(result) {
 
 // Keep small results intact. Once a stream exceeds its preview, spool the
 // original bytes under the same UID as Python. No privileged path reads.
-async function capture(stream, name) {
-  const limit = 4096;
+async function capture(stream, name, limit=4096) {
   const digest = createHash('sha256');
   let first = Buffer.alloc(0), last = first, size = 0, file, path;
   try {
@@ -273,6 +284,7 @@ async function execute(input, render=false) {
       outputSnapshot:await outputSnapshot()});
   }
   const inspectionKey=async()=>{
+    if(fileInspection && args[2]==='--compare-selected')return helpers.pairKey();
     if (!fileInspection || !['--preview','--stats','--first','--compare'].includes(args[2])) return null;
     const keys=await Promise.all(args.slice(3).map(name=>helpers.previewKey(name)));
     return keys.every(Boolean)?JSON.stringify([args[2],...keys]):null;
@@ -298,8 +310,10 @@ async function execute(input, render=false) {
       child.stdin.on('error',()=>{});
       child.stdin.end(JSON.stringify(input));
     }
+    // File CLI receipts carry up to 6 KiB plus their JSON envelope. Never parse a spooled preview.
+    const inspection=args[0]==='-m' && ['--files','--preview','--stats','--first','--compare','--compare-selected'].includes(args[2]);
     const [[exitCode, signal], stdout, stderr] = await Promise.all([
-      once(child,'close'), capture(child.stdout,'stdout'), capture(child.stderr,'stderr'),
+      once(child,'close'), capture(child.stdout,'stdout',inspection?8192:4096), capture(child.stderr,'stderr'),
     ]);
     const failure = child.killed ? 'Python exceeded the execution time limit' :
       signal ? 'Python was terminated by ' + signal : exitCode !== 0 ? 'Python exited with code ' + exitCode : null;

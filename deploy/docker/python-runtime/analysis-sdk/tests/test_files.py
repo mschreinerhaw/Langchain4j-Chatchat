@@ -179,3 +179,19 @@ def test_file_tools(tmp_path):
     (tmp_path / b).write_bytes(b"key,x,z\na,edit,4")
     with pytest.raises(AnalysisError):
         compare_files(a, b, workspace=tmp_path)
+
+
+def test_compare_selected_pair(tmp_path):
+    from analysis_sdk import compare_files
+    old = "input/data/1/selected-v1-of-2-created-2026-12-21T03-01-01Z/table.csv"
+    new = "input/data/0/selected-v2-of-2-created-2026-12-21T05-01-01Z/table.csv"
+    mount(tmp_path, {new: b"a\n2\n3", old: b"a\n1"})
+    diff = compare_files(workspace=tmp_path)
+    assert diff["left"]["path"] == old and diff["right"]["path"] == new
+    assert diff["rowCountDelta"] == 1
+    assert compare_files(new, old, workspace=tmp_path)["rowCountDelta"] == -1
+    assert preview_file(old, workspace=tmp_path)["sha256"] == diff["left"]["sha256"]
+    for bad in [new.replace("table", "other"), new.replace("of-2", "of-3"), new.replace("v2-", "v1-")]:
+        mount(tmp_path, {old: b"a\n1", bad: b"a\n2"})
+        with pytest.raises(AnalysisError, match="unique mounted version pair"):
+            compare_files(workspace=tmp_path)

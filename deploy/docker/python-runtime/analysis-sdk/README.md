@@ -18,8 +18,10 @@ stats = field_stats(df, columns=["编号"])   # 复用内存中的 Polars 表
 path = resolve_file("汇总.csv")              # 已校验路径，供自选读取器使用
 ```
 
-`runtime_python_files` 无参数返回已挂载目录。指定 `name` 时默认预览，可选 `operation="first"`、`"stats"` 或 `"compare"`。比较时另传 `compareWith`。CLI 对应 `--first PATH`、`--stats PATH`、`--compare LEFT RIGHT`。摘要超过 6 KiB 时改用 Python 自选字段。
+`runtime_python_files` 无参数返回已挂载目录。指定 `name` 时默认预览，可选 `operation="first"`、`"stats"` 或 `"compare"`。比较时可用 `name` 和 `compareWith` 明确指定方向。清单存在唯一一对同名、已标记为所选版本 1/2 和 2/2 的文件时，列表回执附带 `comparison` 参数，可直接传给文件工具。CLI 对应 `--first PATH`、`--stats PATH`、`--compare LEFT RIGHT`，或 `--compare-selected` 比较唯一版本对。摘要超过 6 KiB 时改用 Python 自选字段。
 
+- `compare_files()` 在已挂载文件中查找唯一的版本对，返回 `left`（较早）、`right`（较晚）及差异。两侧均包含完整 SHA-256、编码、大小、行数、字段类型和首行样本。未找到唯一版本对时会报错，不会按目录下标选取。仅限本轮挂载，无法发现未授权的历史文件。
+- 文件工具在同一进程重复调用相同的比较时返回精简结果，传 `full=true` 可重取缓存的完整字段和首行样本。清单或输入身份变化后重新验证。单文件 `preview_file` 返回完整 `sha256`，`sampleRows` 仅表示样本行数。
 - `compare_files(left, right)` 接受两个不同的已挂载路径，按传入顺序比较全文件 SHA-256、大小、编码、行数和字段，附首行样本。行数差为右减左，增删及类型变化以左侧为基准。不会按路径猜测新旧或逐行关联。首行样本长文本截到 120 字符，嵌套值仅展示类型与长度，完整首行使用 `first_row`。
 - `field_stats` 和 `first_row` 同时支持文件名与已加载的 DataFrame。前者统计整表，distinct 排除 null，嵌套类型不计算 distinct。数值列另有 min、max 和 mean。后者按文件读取时仅读首条样本，类型可能与整表推断不同。
 - 仅解析任务清单中已挂载的支持格式。重名时使用列表返回的完整相对路径。读取前核对大小及 SHA-256，因此预览仍有完整文件校验的 I/O 成本。正式读取带数据集清单的文件还会核对行数。默认拒绝不完整数据集。

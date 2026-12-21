@@ -1,3 +1,4 @@
+import {analysisTools} from './analysis-tools.mjs';
 import {runtimeProvider, skillServer, skillServerConfig, waitForSkillCatalog} from './opencode-discovery.mjs';
 import {turnCompaction} from './opencode-compaction/index.mjs';
 import {waitForShellResults, waitForTurn} from './opencode-long-task.mjs';
@@ -260,7 +261,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     ...(sameScope ? [allow('subagent', 'runtime-shell')] : []),
     ...delegates.map(a => allow('subagent', 'business-' + a.id)),
     ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
-    ...(progress ? [allow('runtime_python_status')] : []),
+    ...(progress ? [allow('runtime_python_status'),...analysisTools.map(t=>allow('runtime_python_'+t.name))] : []),
     ...(fileInspection ? [allow('runtime_python_files'),allow('runtime_python_excel_inspect'),allow('runtime_python_excel_read'),allow('runtime_python_excel_profile'),allow('runtime_python_excel_search')] : []),
     ...(dashboard ? [allow('runtime_python_dashboard')] : []),
     ...(browser ? [allow('runtime_browser_test')] : []),

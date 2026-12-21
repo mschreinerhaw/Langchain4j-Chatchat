@@ -58,16 +58,20 @@ def workbook(name, *, sheet=None, header_row=1, all_sheets=False, workspace=".")
     return _inspect(name, sheet, header_row, workspace, all_sheets=all_sheets)
 
 
-def read_sheet(name, sheet, *, header_row=1, workspace="."):
+def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None):
     """Read one named worksheet as Polars. Exclude XLSX formulas and errors."""
     def frame(book, names, args, rows, policy):
         if sheet not in names:
             raise AnalysisError("SCHEMA_MISMATCH", "Select an exact sheet name from workbook()")
+        if eligibility is not None and policy == "excluded":
+            eligibility["ok"] = book[sheet].sheet_state == "visible"
         data = rows(book, sheet, header_row)
         try:
             header = list(next(data, ()))
             while header and header[-1][0] == "blank":
                 header.pop()
+            if eligibility is not None and any(kind != "text" for kind, _ in header):
+                eligibility["ok"] = False
             columns = [str(v) if v is not None else "" for _, v in header]
             if not columns or not all(c.strip() for c in columns) or len(set(columns)) != len(columns):
                 raise AnalysisError("SCHEMA_MISMATCH", "Select a header row with unique nonempty names")
@@ -79,6 +83,8 @@ def read_sheet(name, sheet, *, header_row=1, workspace="."):
                     raise AnalysisError("RESOURCE_LIMIT", "Sheet exceeds 50000 rows")
                 if any(kind != "blank" for kind, _ in row[len(columns):]):
                     raise AnalysisError("SCHEMA_MISMATCH", "Row exceeds header width")
+                if eligibility is not None and any(kind in ("error", "formula", "date_or_time") for kind, _ in row):
+                    eligibility["ok"] = False
                 values = [None if kind in ("error", "formula") else v for kind, v in row[:len(columns)]]
                 records.append(values + [None] * (len(columns) - len(values)))
             return pl.DataFrame(records, schema=columns, orient="row", infer_schema_length=None)
@@ -158,3 +164,15 @@ def workbook_cells(name, options, *, workspace="."):
         return dict(result, matches=matches)
 
     return _inspect(name, sheet, 1, workspace, consume)
+
+# Cached bytes never leave this interpreter or enter output/, logs or Session archives.
+def read_sheet(name, sheet, *, header_row=1, workspace="."):
+    """Read a mounted sheet. Reauthorize even on a process-local cache hit."""
+    if not Path("/opt/runtime-os/experiments/excel").is_file():
+        return _read_sheet(name, sheet, header_row=header_row, workspace=workspace)
+    return _cached_sheet(name, sheet, header_row, workspace)
+
+
+def _cached_sheet(name, sheet, header_row, workspace, metrics=None):
+    from .sheet_cache import read_cached
+    return read_cached(name, sheet, header_row, workspace, _read_sheet, metrics)

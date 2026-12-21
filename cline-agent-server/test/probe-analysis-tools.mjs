@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:fs';
+import {createInterface} from 'node:readline';
+import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
+import {analysisTools} from '../src/analysis-tools.mjs';
+
+process.chdir('/workspace');
+mkdirSync('/tmp/state');
+mkdirSync('input/data/0',{recursive:true});
+const files=[];
+function mount(path,content){
+  writeFileSync(path,content);
+  const file={path,size:Buffer.byteLength(content),objectVersion:'v1',sha256:createHash('sha256').update(content).digest('hex')};
+  files.push(file);
+  return file;
+}
+const f=mount('input/data/0/a.csv','id,n\n01,3\n02,4\n');
+mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
+  datasets:[{datasetReference:'sample',path:f.path,format:'CSV',rowCount:2,bytes:f.size,sha256:f.sha256,inputStatus:'DELIVERED_SNAPSHOT'}]}));
+writeFileSync('input/manifest.json',JSON.stringify({schemaVersion:'coding_node_input.v1',inputSnapshotVersion:'s1',files}));
+const names=['analysis_catalog','analysis_profile','analysis_discover','analysis_explore','analysis_query'];
+const enabled=process.argv.includes('--enabled');
+assert.deepEqual(analysisTools.map(t=>t.name),enabled?names:[]);
+const grants=(agent,permissions,studio=false)=>openCodeWorkerPermissions({
+  engineType:'OPENCODE',openCodeStudio:studio,toolPermissions:permissions,runtimeTools:[]
+},agent).permissions.filter(p=>p.effect==='allow').map(p=>p.action);
+const full=['editor','python_execute','read_files'];
+for(const name of names.map(n=>'runtime_python_'+n)){
+  assert.equal(grants('runtime-analysis',full).includes(name),enabled);
+  for(const p of full)assert.ok(!grants('runtime-analysis',full.filter(x=>x!==p)).includes(name));
+  assert.ok(!grants('runtime-analysis',full,true).includes(name));
+  assert.ok(!grants('runtime-planning',full).includes(name));
+}
+for(const authorized of [false,true]){
+  const proc=spawn(process.execPath,['/opt/runtime-os/coding-node/service/src/opencode-python.mjs',
+    ...(authorized?['--create-source','--dataset-profile','--progress-dir','/tmp/state']:['--mounted-files'])],
+    {stdio:['pipe','pipe','inherit']});
+  const lines=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
+  let id=0;
+  async function rpc(name,args={}){
+    proc.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method:name?'tools/call':'tools/list',params:{name,arguments:args}})+'\n');
+    const reply=JSON.parse((await lines.next()).value);
+    assert.equal(reply.id,id);
+    if(!name)return reply.result.tools;
+    if(reply.error||reply.result.isError)return {error:reply.error??reply.result.content[0].text};
+    return JSON.parse(reply.result.content[0].text);
+  }
+  try{
+    const tools=await rpc();
+    console.log(authorized,createHash('sha256').update(JSON.stringify(tools)).digest('hex'));
+    if(!authorized||!enabled){
+      for(const name of names)assert.ok((await rpc(name)).error);
+      continue;
+    }
+    for(const name of names)assert.ok(tools.some(t=>t.name===name));
+    assert.ok((await rpc('analysis_catalog',{user:'other'})).error);
+    assert.equal((await rpc('analysis_catalog')).datasets.length,1);
+    assert.equal((await rpc('analysis_profile',{dataset:'sample'})).profile.rows,2);
+    assert.ok((await rpc('analysis_profile',{all:true,dataset:'sample'})).error);
+    assert.equal((await rpc('analysis_discover')).status,'SUCCEEDED');
+    const q={tables:{x:'sample'},sql:'select n from x where n > ?',parameters:[3]};
+    const a=await rpc('analysis_explore',q), b=await rpc('analysis_explore',q);
+    assert.equal(a.rows,1,JSON.stringify(a));
+    assert.notEqual(a.outputs[0].path,b.outputs[0].path);
+    assert.ok(!existsSync('output/result/query.json'));
+    for(const invalid of [{tables:{x:'other'}},{sql:'select 1;select 2'},{sql:"select * from read_csv('outside.csv')"},
+        {sql:'select unknown from x'},{resultPath:'output/../private.json'},{maxRows:0},{tenant:'other'}])
+      assert.ok((await rpc('analysis_query',{...q,...invalid})).error);
+    const result=await rpc('analysis_query',{...q,reportPath:'output/report/report.md'});
+    assert.equal(result.outputs.length,2);
+    assert.deepEqual(JSON.parse(readFileSync(result.outputs[0].path)),[{n:4}]);
+    writeFileSync(f.path,'tampered');
+    assert.ok((await rpc('analysis_query',q)).error);
+    writeFileSync('input/manifest.json','{}');
+    assert.ok((await rpc('analysis_profile',{dataset:'sample'})).error);
+  } finally {proc.stdin.end();}
+}

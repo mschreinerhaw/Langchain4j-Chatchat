@@ -1,0 +1,46 @@
+import {existsSync} from 'node:fs';
+
+// Image-owned marker. A workspace, prompt or tool argument cannot turn this on.
+const enabled = existsSync('/opt/runtime-os/experiments/analysis-tools');
+const ref = {type:'string',minLength:1,maxLength:240};
+const query = {
+  sql:{type:'string',minLength:1,maxLength:16384},
+  tables:{type:'object',minProperties:1,maxProperties:32,propertyNames:{pattern:'^[A-Za-z][A-Za-z0-9_]{0,62}$'},additionalProperties:ref},
+  parameters:{anyOf:[{type:'array'},{type:'object'}]},
+  maxRows:{type:'integer',minimum:1,maximum:10000}
+};
+function tool(name,description,properties={},required=[]){
+  return {name:'analysis_'+name,description,inputSchema:{type:'object',additionalProperties:false,properties,required}};
+}
+export const analysisTools = enabled ? [
+  tool('catalog','Authorized dataset references, coverage and schema. No data rows.'),
+  tool('profile','Field types, row and null counts. Specify dataset or all:true.',
+    {dataset:ref,all:{type:'boolean',const:true}}),
+  tool('discover','Discover authorized analysis programs and their references.'),
+  tool('explore','One bounded SELECT on authorized dataset aliases. Scratch JSON only.',query,['sql','tables']),
+  tool('query','One bounded SELECT. Map SQL aliases to dataset references. Writes JSON and optional Markdown or HTML under output/.',
+    {...query,resultPath:{type:'string',pattern:'^output/.+[.]json$'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
+      title:{type:'string',minLength:1,maxLength:200}},['sql','tables'])
+] : [];
+if(enabled) analysisTools[1].inputSchema.oneOf=[{required:['dataset']},{required:['all']}];
+
+export function sdkArgs(name,input){
+  const schema=analysisTools.find(t=>t.name===name)?.inputSchema;
+  if(!schema || !input || typeof input!=='object'||Array.isArray(input) ||
+      Object.keys(input).some(k=>!Object.hasOwn(schema.properties,k)) ||
+      schema.required.some(k=>!Object.hasOwn(input,k))) throw Error('Invalid SDK arguments');
+  switch(name){
+    case 'analysis_catalog': return [];
+    case 'analysis_discover': return ['--discover'];
+    case 'analysis_profile':
+      if(Object.keys(input).length===1){
+        if(input.all===true) return ['--profile-all'];
+        if(typeof input.dataset==='string' && input.dataset.length<=240 && input.dataset && !input.dataset.startsWith('-'))
+          return ['--dataset',input.dataset];
+      }
+      throw Error('Specify one dataset or all:true');
+    default:
+      if(Buffer.byteLength(JSON.stringify(input))>65536) throw Error('Query exceeds 64 KiB');
+      return [name==='analysis_query'?'--query-stdin':'--explore-stdin'];
+  }
+}

@@ -1,4 +1,6 @@
 import argparse
+import sys
+from uuid import uuid4
 from hashlib import file_digest
 import json
 import platform
@@ -29,11 +31,27 @@ def run_query(ctx, path, *, exploration=False):
         raw = stream.read(65_537)
     if len(raw) > 65_536:
         raise AnalysisError("RESOURCE_LIMIT", "Query request exceeds 64 KiB")
-    request = QueryRequest.model_validate(_decode(raw))
+    return execute_query(ctx, _decode(raw), exploration=exploration)
+
+
+def execute_query(ctx, payload, *, exploration=False, direct=False):
+    request = QueryRequest.model_validate(payload)
+    if direct and any(value is None for value in payload.values()):
+        raise AnalysisError("INVALID_REQUEST", "Omit unused query options")
+    if direct and exploration and "title" in payload:
+        raise AnalysisError("INVALID_REQUEST", "Exploration has no report options")
     if exploration and (request.resultPath is not None or request.reportPath is not None):
         raise AnalysisError("INVALID_REQUEST", "Exploration uses a fixed scratch result path")
     result_path = ("work/analysis/exploration/result.json" if exploration
                    else request.resultPath if request.resultPath is not None else "output/result/query.json")
+    if direct:
+        if exploration:
+            result_path = f"work/analysis/exploration/{uuid4().hex}.json"
+        for output in (result_path, request.reportPath):
+            if output is not None:
+                _safe_path(ctx.workspace, output, prefix="work" if exploration else "output")
+        for ref in request.tables.values():
+            ctx.verify_snapshot(ref)
     if not result_path.endswith(".json") or (
         request.reportPath is not None and not request.reportPath.endswith((".md", ".html"))
     ):
@@ -52,6 +70,9 @@ def run_query(ctx, path, *, exploration=False):
         with artifact.open("rb") as stream:
             outputs.append({"path": artifact.relative_to(ctx.workspace).as_posix(),
                             "sha256": file_digest(stream, "sha256").hexdigest()})
+    if direct and exploration:
+        return {"rows": rows.num_rows, "fields": rows.column_names, "outputs": outputs,
+                "inputs": [ctx.evidence(ref) for ref in refs]}
     if exploration:
         return {"rows": rows.num_rows, "fieldsCount": rows.num_columns, "outputs": outputs}
     return {"rows": rows.num_rows, "fieldsCount": rows.num_columns, "fields": rows.column_names, "outputs": outputs,
@@ -63,7 +84,13 @@ def _catalog_operation(args, result):
     result.update(pythonVersion=platform.python_version(), inputSnapshotVersion=ctx.snapshot_id)
     if isinstance(ctx.analysis_programs, dict) and "taskId" in ctx.analysis_programs:
         result["taskId"] = ctx.analysis_programs["taskId"]
-    if args.explore:
+    if args.explore_stdin or args.query_stdin:
+        result["tool"] = "analysis.explore" if args.explore_stdin else "analysis.query"
+        raw = sys.stdin.buffer.read(65537)
+        if len(raw) > 65536:
+            raise AnalysisError("RESOURCE_LIMIT", "Query request exceeds 64 KiB")
+        result.update(execute_query(ctx, _decode(raw), exploration=args.explore_stdin, direct=True))
+    elif args.explore:
         result.update(run_query(ctx, "work/analysis/probe.json", exploration=True))
     elif args.query_request:
         result.update(run_query(ctx, args.query_request))
@@ -73,16 +100,16 @@ def _catalog_operation(args, result):
         entry = next((item for item in ctx.list_datasets() if item.path == args.dataset_path), None)
         if entry is None:
             raise AnalysisError("DATASET_NOT_FOUND", "Path is not registered in this task inventory")
-        result.update(evidence=ctx.evidence(entry.id), profile=ctx.profile(ctx.load_dataset(entry.id)))
+        result.update(evidence=ctx.evidence(entry.id), profile=ctx.dataset_profile(entry.id))
     elif args.dataset:
         result.update(evidence=ctx.evidence(args.dataset),
-                      profile=ctx.profile(ctx.load_dataset(args.dataset)))
+                      profile=ctx.dataset_profile(args.dataset))
     elif args.profile_all:
         profiles = []
         for entry in ctx.list_datasets():
             summary = ctx.evidence(entry.id)
             try:
-                summary["profile"] = ctx.profile(ctx.load_dataset(entry.id))
+                summary["profile"] = ctx.dataset_profile(entry.id)
             except AnalysisError as error:
                 summary["errorCode"] = error.code
             profiles.append(summary)
@@ -109,6 +136,8 @@ def main():
     operation.add_argument("--profile-all", action="store_true", help="Profile the authorized catalog without printing rows")
     operation.add_argument("--discover", action="store_true", help="Show the authorized program discovery receipt")
     operation.add_argument("--query-request", help="Execute a JSON query request under work/ on authorized snapshots")
+    operation.add_argument("--explore-stdin", action="store_true", help=argparse.SUPPRESS)
+    operation.add_argument("--query-stdin", action="store_true", help=argparse.SUPPRESS)
     operation.add_argument("--explore", action="store_true", help="Run work/analysis/probe.json and save a scratch result")
     operation.add_argument("--report-help", action="store_true", help="Offline HTML report components")
     args = parser.parse_args()

@@ -1,3 +1,4 @@
+import {analysisTools,sdkArgs} from './analysis-tools.mjs';
 import { constants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { lstat, mkdir, open, realpath } from 'node:fs/promises';
@@ -389,10 +390,26 @@ async function inspectionKey(args){
 }
 const rule=dashboard?helpers.reportRule(process.argv):undefined;
 const outputSnapshot=()=>rule?helpers.outputSummary(progress,rule):undefined;
-async function execute(input, render=false) {
+async function sdkCall(name,input={}){
+  let argv;
+  try { argv=sdkArgs(name,input); } catch(error){return fileError('INVALID_REQUEST: '+error.message);}
+  const response=await execute(input,false,argv);
+  const run=JSON.parse(response.content[0].text);
+  if(run.stdoutFile)return resultContent({status:'PARTIAL_SUCCESS',receipt:run.stdoutFile});
+  try {
+    const receipt=JSON.parse(run.stdout);
+    if(run.exitCode!==0)return fileError(JSON.stringify(receipt));
+    if(receipt.datasets?.some(d=>d.errorCode))receipt.status='PARTIAL_SUCCESS';
+    return resultContent(receipt);
+  } catch {
+    return fileError(run.error || 'Missing SDK receipt');
+  }
+}
+
+async function execute(input, render=false, sdk=null) {
   let args;
   try {
-    args = render ? ['-m','analysis_sdk.dashboard'] : await pythonArguments(input);
+    args = sdk ? ['-m','analysis_sdk',...sdk] : render ? ['-m','analysis_sdk.dashboard'] : await pythonArguments(input);
   } catch (error) {
     return resultContent({ status: 'FAILED', error: error.message, exitCode: null, stdout: '', stderr: '' });
   }
@@ -409,6 +426,7 @@ async function execute(input, render=false) {
   const entry = useEntry ? [fileURLToPath(new URL('./opencode-python-entry.py',import.meta.url))] : [];
   const relative = args[0].startsWith(workspace+'/') ? args[0].slice(workspace.length+1) : undefined;
   const sourceSha256 = relative && progress ? await progress.source(relative) : undefined;
+  const pipe=render || sdk?.[0]?.endsWith('-stdin');
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
         PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
@@ -416,17 +434,17 @@ async function execute(input, render=false) {
         OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
         POLARS_MAX_THREADS: '2', RAYON_NUM_THREADS: '2',
       },
-      stdio: [render?'pipe':'ignore','pipe','pipe'], timeout: 120000, killSignal: 'SIGKILL',
+      stdio: [pipe?'pipe':'ignore','pipe','pipe'], timeout: 120000, killSignal: 'SIGKILL',
   });
   try {
-    if(render){
+    if(pipe){
       child.stdin.on('error',()=>{});
       child.stdin.end(JSON.stringify(input));
     }
     // File CLI receipts carry up to 6 KiB plus their JSON envelope. Never parse a spooled preview.
     const inspection=args[0]==='-m' && ['--files','--workbook','--content','--preview','--stats','--first','--compare','--compare-selected'].includes(args[2]);
     const [[exitCode, signal], stdout, stderr] = await Promise.all([
-      once(child,'close'), capture(child.stdout,'stdout',inspection?8192:4096), capture(child.stderr,'stderr'),
+      once(child,'close'), capture(child.stdout,'stdout',sdk?8192:inspection?8192:4096), capture(child.stderr,'stderr'),
     ]);
     const failure = child.killed ? 'Python exceeded the execution time limit' :
       signal ? 'Python was terminated by ' + signal : exitCode !== 0 ? 'Python exited with code ' + exitCode : null;
@@ -485,9 +503,11 @@ for await (const line of input) {
       case 'initialize': result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
+      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...analysisTools]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
       case 'tools/call':
-        if (progress && request.params?.name==='status') {
+        if (progress && analysisTools.some(t=>t.name===request.params?.name)) {
+          result=await sdkCall(request.params.name,request.params.arguments);
+        } else if (progress && request.params?.name==='status') {
           const status=await progress.status();
           const receipts=await recentFiles();
           result=resultContent({...status,...(receipts.length?{fileReceipts:receipts}:{})});

@@ -54,7 +54,7 @@ class ExcelAnalysisTest(unittest.TestCase):
             book.save(source)
             result = self.profile(source, "--all-sheets")
             self.assertEqual(result["keyCoverage"], [{
-                "column": "key",
+                "column": "key", "matchedLeftToRight": "many-to-one",
                 "left": {"sheet": "left", "distinct": 2, "nonBlankRows": 3, "maxPerKey": 2, "unmatchedRows": 1},
                 "right": {"sheet": "right", "distinct": 2, "nonBlankRows": 2, "maxPerKey": 1, "unmatchedRows": 1}}])
             self.assertNotIn("keyCoverage", self.profile(source, "--all-sheets", "--max-rows", "2"))
@@ -78,6 +78,7 @@ class ExcelAnalysisTest(unittest.TestCase):
             return reader.workbook_profile(None, ["a", "b"], args, rows, "excluded")
 
         self.assertEqual(run(512)["keyCoverage"][0]["left"]["unmatchedRows"], 511)
+        self.assertEqual(run(2)["keyCoverage"][0]["matchedLeftToRight"], "one-to-one")
         self.assertNotIn("keyCoverage", run(513))
         args.file.stat.return_value.st_size = 128 * 1024 + 1
         self.assertNotIn("keyCoverage", run(2))

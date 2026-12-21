@@ -151,7 +151,15 @@ def key_coverage(profiles, indexes):
                                 nonBlankRows=sum(counts.values()),
                                 maxPerKey=max(counts.values()),
                                 unmatchedRows=sum(n for v, n in counts.items() if v not in other))
-                checks.append(dict(column=name, left=side(i, a, b), right=side(j, b, a)))
+                matched = a.keys() & b.keys()
+                if matched:
+                    lhs = "many" if any(a[v] > 1 for v in matched) else "one"
+                    rhs = "many" if any(b[v] > 1 for v in matched) else "one"
+                    relation = f"{lhs}-to-{rhs}"
+                else:
+                    relation = "no-match"
+                checks.append(dict(column=name, matchedLeftToRight=relation,
+                                   left=side(i, a, b), right=side(j, b, a)))
     return checks
 
 

@@ -238,7 +238,7 @@ async function inspectFiles(input={},excelOptions={}) {
     const summary=data.summary;
     const hints=summary.keyCoverage ? {
       ...queryHint(summary.headerSamples??summary.profiles??[]),
-      coverageScope:'Exact nonblank same-header values for listed pairs only. Check semantic fit. maxPerKey>1 can multiply joins. Reuse these checks.',
+      coverageScope:'Observed nonblank keys, left sheet to right sheet, before filters. Preserving row counts does not imply one-to-one. Check semantic fit and reuse applicable checks.',
       ...(tableRefs?{sqlHint:'Use sheet tableRefs in runtime_python_analysis_query. Combine related totals in one SELECT when useful.'}:{})
     } : queryHint(summary.headerSamples??summary.profiles??[summary]);
     return resultContent({cached:!!result.cached,receiptId,...summary,...hints});

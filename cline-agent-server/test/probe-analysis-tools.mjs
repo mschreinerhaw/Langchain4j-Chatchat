@@ -116,7 +116,7 @@ for(const authorized of [false,"text",true]){
     const profile=await rpc('excel_profile',{name:'book.xlsx',headerRow:2});
     assert.equal(profile.profiles[0].tableRef,excel);
     assert.deepEqual(book.keyCoverage,profile.keyCoverage);
-    assert.deepEqual(profile.keyCoverage,[{column:'id',
+    assert.deepEqual(profile.keyCoverage,[{column:'id',matchedLeftToRight:'one-to-many',
       left:{sheet:'Sheet',distinct:2,nonBlankRows:2,maxPerKey:1,unmatchedRows:1},
       right:{sheet:'more',distinct:2,nonBlankRows:3,maxPerKey:2,unmatchedRows:1}}]);
     for(const ref of [csv,parquet,excel])assert.match(ref,/^tbl:/);

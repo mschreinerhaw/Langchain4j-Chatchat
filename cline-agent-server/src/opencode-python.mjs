@@ -395,7 +395,10 @@ async function sdkCall(name,input={}){
   try { argv=sdkArgs(name,input); } catch(error){return fileError('INVALID_REQUEST: '+error.message);}
   const response=await execute(input,false,argv);
   const run=JSON.parse(response.content[0].text);
-  if(run.stdoutFile)return resultContent({status:'PARTIAL_SUCCESS',receipt:run.stdoutFile});
+  if(run.stdoutFile){
+    if(run.exitCode!==0)return fileError(run.error || 'SDK failed. Diagnostic receipt: '+run.stdoutFile);
+    return resultContent({status:'PARTIAL_SUCCESS',receipt:run.stdoutFile});
+  }
   try {
     const receipt=JSON.parse(run.stdout);
     if(run.exitCode!==0)return fileError(JSON.stringify(receipt));

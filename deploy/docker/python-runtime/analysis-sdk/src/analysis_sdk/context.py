@@ -292,7 +292,7 @@ class AnalysisContext:
                 "fields": [{"name": name, "type": str(dtype), "nulls": frame[name].null_count()}
                            for name, dtype in frame.schema.items()]}
 
-    def write_result(self, data, *, path="output/result/result.json", exploration=False):
+    def write_result(self, data, *, path="output/result/result.json", exploration=False, exclusive=False):
         """Write strict UTF-8 JSON atomically using the caller's delivery schema."""
         if isinstance(data, pl.DataFrame):
             data = data.to_dicts()
@@ -300,9 +300,9 @@ class AnalysisContext:
             data = data.to_pylist()
         return self._write(path, lambda: json.dumps(data, default=_json_value, ensure_ascii=False,
                                                    allow_nan=False, indent=2) + "\n",
-                           "RESULT_VALIDATION_ERROR", prefix="work" if exploration else "output")
+                           "RESULT_VALIDATION_ERROR", prefix="work" if exploration else "output", exclusive=exclusive)
 
-    def write_report(self, title, rows, *, path="output/report/report.md", explanation=""):
+    def write_report(self, title, rows, *, path="output/report/report.md", explanation="", exclusive=False):
         """Render a repeatable table from the same rows used for the result."""
         from html import escape
         records = rows.to_dicts() if isinstance(rows, pl.DataFrame) else rows
@@ -336,9 +336,9 @@ class AnalysisContext:
                     f"{escape(title)}</title></head><body><h1>{escape(title)}</h1>"
                     f"<p>{escape(explanation)}</p><table><thead><tr>{headers}</tr></thead>"
                     f"<tbody>{body}</tbody></table></body></html>\n")
-        return self._write(path, render, "REPORT_RENDER_ERROR")
+        return self._write(path, render, "REPORT_RENDER_ERROR", exclusive=exclusive)
 
-    def _write(self, name, render, error_code, *, prefix="output"):
+    def _write(self, name, render, error_code, *, prefix="output", exclusive=False):
         temporary = None
         try:
             target = _safe_path(self.workspace, name, prefix=prefix)
@@ -348,7 +348,16 @@ class AnalysisContext:
                                     newline="\n", delete=False) as stream:
                 temporary = Path(stream.name)
                 stream.write(content)
-            temporary.replace(target)
+            if exclusive:
+                # A finished file is linked atomically. A concurrent replay may only reuse identical bytes.
+                try:
+                    target.hardlink_to(temporary)
+                except FileExistsError:
+                    _safe_path(self.workspace, name, prefix=prefix)
+                    with temporary.open("rb") as source:
+                        _verify(target, temporary.stat().st_size, file_digest(source, "sha256").hexdigest())
+            else:
+                temporary.replace(target)
             return target
         except (ValueError, TypeError, OSError) as error:
             raise AnalysisError(error_code, f"Cannot write {name}: {error}") from error

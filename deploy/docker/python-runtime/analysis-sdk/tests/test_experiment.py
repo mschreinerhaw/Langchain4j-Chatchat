@@ -63,3 +63,21 @@ def test_sheet(tmp_path, variant):
     (tmp_path/"input/x.xlsx").write_bytes(b"changed")
     with pytest.raises(AnalysisError):
         read(None)
+
+
+def test_direct_replay_and_concurrent_publish(tmp_path):
+    from analysis_sdk.__main__ import execute_query
+    ctx = native_catalog(tmp_path, [("sample", "csv", "CSV", b"v\n2\n", 1, "DELIVERED_SNAPSHOT")])
+    q = dict(sql="select v from x", tables={"x": "sample"})
+    first = execute_query(ctx, q, direct=True)
+    assert execute_query(ctx, q, direct=True)["outputs"] == first["outputs"]
+    changed = dict(q, sql="select v + 1 from x")
+    with pytest.raises(AnalysisError):
+        execute_query(ctx, dict(changed, resultPath=first["outputs"][0]["path"]), direct=True)
+    assert execute_query(ctx, changed, direct=True)["outputs"] != first["outputs"]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        paths = list(pool.map(lambda _: ctx.write_result([1], exclusive=True), range(6)))
+    assert len(set(paths)) == 1
+    with pytest.raises(AnalysisError):
+        ctx.write_result([2], exclusive=True)
+    ctx.write_result([2])  # The legacy SDK keeps its replacement semantics.

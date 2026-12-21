@@ -1,7 +1,7 @@
 import argparse
 import sys
 from uuid import uuid4
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 import platform
 from time import perf_counter_ns
@@ -47,6 +47,9 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     if direct:
         if exploration:
             result_path = f"work/analysis/exploration/{uuid4().hex}.json"
+        elif request.resultPath is None:
+            key = sha256(request.model_dump_json().encode()).hexdigest()
+            result_path = f"output/result/query-{key}.json"
         for output in (result_path, request.reportPath):
             if output is not None:
                 _safe_path(ctx.workspace, output, prefix="work" if exploration else "output")
@@ -62,9 +65,9 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                      parameters=request.parameters, max_rows=request.maxRows)
     if rows.nbytes > 16 * 1024 * 1024:
         raise AnalysisError("RESOURCE_LIMIT", "Query output exceeds the result byte budget")
-    artifacts = [ctx.write_result(rows, path=result_path, exploration=exploration)]
+    artifacts = [ctx.write_result(rows, path=result_path, exploration=exploration, exclusive=direct)]
     if request.reportPath:
-        artifacts.append(ctx.write_report(request.title, rows.to_pylist(), path=request.reportPath))
+        artifacts.append(ctx.write_report(request.title, rows.to_pylist(), path=request.reportPath, exclusive=direct))
     outputs = []
     for artifact in artifacts:
         with artifact.open("rb") as stream:

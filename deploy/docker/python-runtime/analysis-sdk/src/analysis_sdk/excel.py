@@ -28,7 +28,9 @@ def _reader():
     return reader
 
 
-def _inspect(name, sheet, header_row, workspace, consume=None):
+def _inspect(name, sheet, header_row, workspace, consume=None, all_sheets=False):
+    if type(all_sheets) is not bool or (all_sheets and sheet is not None):
+        raise AnalysisError("INVALID_REQUEST", "Choose one sheet or all_sheets")
     if type(header_row) is not int or not 1 <= header_row <= 50000:
         raise AnalysisError("INVALID_REQUEST", "Expected a one-based header row up to 50000")
     if sheet is not None and (not isinstance(sheet, str) or not 1 <= len(sheet) <= 31):
@@ -40,7 +42,7 @@ def _inspect(name, sheet, header_row, workspace, consume=None):
     if bound.size > reader.MAX_FILE_BYTES:
         raise AnalysisError("RESOURCE_LIMIT", "Workbook exceeds 16 MiB")
     args = SimpleNamespace(file=path, expect_sha256=bound.sha256, sheet=sheet,
-                           header_row=header_row, list_sheets=sheet is None, all_sheets=False, max_rows=20000)
+                           header_row=header_row, list_sheets=sheet is None and not all_sheets, all_sheets=all_sheets, max_rows=20000)
     try:
         if consume is None:
             return dict(reader.analyze(args), path=bound.path, **_version(bound.path))
@@ -51,9 +53,9 @@ def _inspect(name, sheet, header_row, workspace, consume=None):
         raise AnalysisError("SCHEMA_MISMATCH", "Check worksheet name, header row and workbook format") from exc
 
 
-def workbook(name, *, sheet=None, header_row=1, workspace="."):
+def workbook(name, *, sheet=None, header_row=1, all_sheets=False, workspace="."):
     """Return sheet/header inventory or one sheet's bounded column statistics."""
-    return _inspect(name, sheet, header_row, workspace)
+    return _inspect(name, sheet, header_row, workspace, all_sheets=all_sheets)
 
 
 def read_sheet(name, sheet, *, header_row=1, workspace="."):
@@ -83,3 +85,76 @@ def read_sheet(name, sheet, *, header_row=1, workspace="."):
         finally:
             data.close()
     return _inspect(name, sheet, header_row, workspace, frame)
+
+
+def workbook_cells(name, options, *, workspace="."):
+    """Bounded physical coordinates. Never evaluate workbook formulas."""
+    mode, sheet = options["mode"], options.get("sheet")
+    allowed = {"mode", "sheet", "headerRow"}
+    if mode == "read":
+        allowed.update(("startRow", "endRow", "startColumn", "endColumn"))
+        if not sheet or any(type(options[k]) is not int for k in options if k not in ("mode", "sheet")):
+            raise AnalysisError("INVALID_REQUEST", "Specify sheet and integer coordinates")
+        top, left = options.get("startRow", 1), options.get("startColumn", 1)
+        bottom = options.get("endRow", min(top + 9, 50000))
+        right = options.get("endColumn", min(left + 7, 256))
+        if not (1 <= top <= bottom <= 50000 and 1 <= left <= right <= 256
+                and (bottom-top+1)*(right-left+1) <= 200):
+            raise AnalysisError("INVALID_REQUEST", "Select an ordered range of up to 200 cells")
+    elif mode == "search":
+        allowed.add("query")
+        query = options.get("query")
+        if not isinstance(query, str) or not 1 <= len(query) <= 64:
+            raise AnalysisError("INVALID_REQUEST", "Expected 1 to 64 characters")
+        query = query.casefold()
+    else:
+        raise AnalysisError("INVALID_REQUEST", "Unknown workbook operation")
+    if set(options) - allowed:
+        raise AnalysisError("INVALID_REQUEST", "Unexpected cell options")
+
+    def consume(book, names, args, rows, policy):
+        from openpyxl.utils import get_column_letter
+        if sheet and sheet not in names:
+            raise AnalysisError("SCHEMA_MISMATCH", "Select an exact worksheet")
+        result = dict(mode=mode, status="SUCCESS", formulaPolicy=policy)
+        if mode == "read":
+            data = rows(book, sheet, top)
+            records = []
+            try:
+                for row in islice(data, bottom-top+1):
+                    values = []
+                    for kind, value in row[left-1:right]:
+                        if kind in ("blank", "error", "formula"):
+                            value = None
+                        elif kind == "date_or_time":
+                            value = str(value)
+                        values.append(value)
+                    records.append(values + [None] * (right-left+1-len(values)))
+            finally:
+                data.close()
+            return dict(result, sheet=sheet, startRow=top, startColumn=left, rows=records)
+        matches = []
+        if not sheet and len(names) > 16:
+            result["status"] = "PARTIAL_SUCCESS"
+        for title in ([sheet] if sheet else names[:16]):
+            data = rows(book, title, 1)
+            try:
+                for index, row in enumerate(data, 1):
+                    if index > 20000 or len(row) > 256:
+                        result["status"] = "PARTIAL_SUCCESS"
+                    if index > 20000:
+                        break
+                    for col, (kind, value) in enumerate(row[:256], 1):
+                        if kind in ("blank", "formula", "error") or query not in str(value).casefold():
+                            continue
+                        if len(matches) == 20:
+                            result["status"] = "PARTIAL_SUCCESS"
+                            return dict(result, matches=matches)
+                        matches.append(dict(sheet=title, cell=get_column_letter(col)+str(index)))
+            finally:
+                data.close()
+                if rows is _reader().xls_rows:
+                    book.unload_sheet(title)
+        return dict(result, matches=matches)
+
+    return _inspect(name, sheet, 1, workspace, consume)

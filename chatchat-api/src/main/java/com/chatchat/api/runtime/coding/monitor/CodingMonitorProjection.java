@@ -331,8 +331,8 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                 if(!calls.add(List.of(rs.getString("view_id"),CodingMonitorMetrics.string(event.get("sessionId")),
                     call.isBlank()?"#"+rs.getLong("sequence"):call)))return;
                 String tool=CodingMonitorMetrics.string(event.get("tool"));
-                String category=switch(tool){
-                    case "runtime_python_files","runtime_python_execute","glob","read","write","shell","edit","apply_patch" -> tool;
+                String category=AgentWorkbenchView.FILE_TOOLS.contains(tool) ? "runtime_python_files" : switch(tool){
+                    case "runtime_python_execute","glob","read","write","shell","edit","apply_patch" -> tool;
                     default -> "other";
                 };
                 counts.merge(category,1L,Long::sum);

@@ -12,8 +12,10 @@ public final class AgentWorkbenchView {
     private static final int LIMIT = 8192;
     private static final Set<String> LOCAL_TOOLS = Set.of(
         "read_files", "list_files", "search_files", "search_codebase", "editor", "apply_patch", "execute_command", "run_commands",
-        "runtime_python_files", "runtime_python_execute", "runtime_browser_test", "runtime_browser_chunk",
+        "runtime_python_execute", "runtime_browser_test", "runtime_browser_chunk",
         "shell", "bash", "read", "write", "edit", "glob", "grep");
+    static final Set<String> FILE_TOOLS = Set.of("runtime_python_files", "runtime_python_excel",
+        "runtime_python_excel_inspect", "runtime_python_excel_read", "runtime_python_excel_profile", "runtime_python_excel_search");
     private AgentWorkbenchView() {}
 
     public static boolean publicText(JsonNode event) {
@@ -77,11 +79,11 @@ public final class AgentWorkbenchView {
             }
             case "tool.started", "tool.completed", "tool.failed" -> {
                 String tool = payload.path("toolName").asText();
-                if (!LOCAL_TOOLS.contains(tool)) break;
+                if (!(LOCAL_TOOLS.contains(tool) || FILE_TOOLS.contains(tool))) break;
                 if (payload.path("nativeSessionId").asText().matches("ses_[A-Za-z0-9_-]{1,128}"))
                     body.put("nativeSessionId", payload.path("nativeSessionId").asText());
                 var input = payload.path("input");
-                if ("runtime_python_files".equals(tool)) {
+                if (FILE_TOOLS.contains(tool)) {
                     fileObservation(body, event.path("eventType").asText(), input, payload);
                     break;
                 }
@@ -133,7 +135,21 @@ public final class AgentWorkbenchView {
     private static void fileObservation(Map<String, Object> body, String event, JsonNode input, JsonNode payload) {
         if ("tool.started".equals(event)) {
             String operation = input.path("operation").asText(input.has("compareWith") ? "compare" : input.has("name") ? "preview" : "list");
+            operation = switch (payload.path("toolName").asText()) {
+                case "runtime_python_excel" -> "workbook";
+                case "runtime_python_excel_inspect" -> "inspect";
+                case "runtime_python_excel_read" -> "range";
+                case "runtime_python_excel_profile" -> "profile";
+                case "runtime_python_excel_search" -> "search";
+                default -> operation;
+            };
             body.put("result", switch (operation) {
+                case "inspect" -> "查看工作表目录";
+                case "range" -> "读取工作表范围";
+                case "search" -> "定位匹配单元格";
+                case "profile" -> input.has("sheet") ? "统计指定工作表" : "统计多个工作表";
+                case "workbook" -> input.path("allSheets").asBoolean() ? "统计多个工作表" :
+                    input.has("sheet") ? "统计指定工作表" : "查看工作表目录";
                 case "list" -> "查看已挂载文件";
                 case "compare" -> "比较文件版本";
                 case "preview" -> "预览文件";

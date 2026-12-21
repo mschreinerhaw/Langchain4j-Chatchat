@@ -127,18 +127,44 @@ def main():
                 from .excel import workbook
                 name, raw = args.workbook
                 options = json.loads(raw)
-                if not isinstance(options, dict) or set(options) - {"sheet", "headerRow"}:
-                    raise AnalysisError("INVALID_REQUEST", "Expected sheet and headerRow options")
-                op, summary = "workbook", workbook(name, sheet=options.get("sheet"),
-                                                   header_row=options.get("headerRow", 1), workspace=args.workspace)
-                key = "columns" if "columns" in summary else "headerSamples"
-                if len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
-                    summary["sheetCount"] = len(summary.pop("sheets"))
-                    summary.pop("unsampledSheets", None)
-                    summary["status"] = "PARTIAL_SUCCESS"
-                    summary["detailsOmitted"] = True
-                    while summary[key] and len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
-                        summary[key].pop()
+                if isinstance(options, dict) and "mode" in options:
+                    from .excel import workbook_cells
+                    op, summary = "workbook", workbook_cells(name, options, workspace=args.workspace)
+                    summary.update(path=name)
+                else:
+                    if not isinstance(options, dict) or set(options) - {"sheet", "headerRow", "allSheets"}:
+                        raise AnalysisError("INVALID_REQUEST", "Expected sheet and headerRow options")
+                    op, summary = "workbook", workbook(name, sheet=options.get("sheet"),
+                                                       header_row=options.get("headerRow", 1), workspace=args.workspace,
+                                                       all_sheets=options.get("allSheets", False))
+                    key = "columns" if "columns" in summary else "headerSamples"
+                    if "profiles" in summary:
+                        key = "profiles"
+                        for profile in summary[key]:
+                            columns = profile["columns"]
+                            profile.update(columnCount=len(columns), headers=[c["header"] for c in columns[:12]],
+                                           missing=sum(c["missing"] for c in columns),
+                                           numericColumns=sum(c["numeric"] is not None for c in columns),
+                                           headersTruncated=len(columns) > 12)
+                        # Keep the workbook summary even if individual column details exceed the envelope.
+                        profiles = summary["profiles"]
+                        details = [p.pop("columns") for p in profiles]
+                        for profile, columns in zip(profiles, details):
+                            profile["columnStats"] = [
+                                {"column": c["column"], "missing": c["missing"], "types": c["types"],
+                                 **({"sum": c["numeric"]["sum"]} if c["numeric"] else {})}
+                                for c in columns[:12]]
+                        if len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
+                            for profile in profiles:
+                                profile.pop("columnStats")
+                            summary["columnStatsOmitted"] = True
+                    if len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
+                        summary["sheetCount"] = len(summary.pop("sheets"))
+                        summary.pop("unsampledSheets", None)
+                        summary["status"] = "PARTIAL_SUCCESS"
+                        summary["detailsOmitted"] = True
+                        while summary[key] and len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
+                            summary[key].pop()
             elif args.content is not None:
                 from .files import file_content
                 op, summary = "content", file_content(args.content, workspace=args.workspace)

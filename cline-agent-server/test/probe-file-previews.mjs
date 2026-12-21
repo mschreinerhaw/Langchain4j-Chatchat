@@ -18,9 +18,9 @@ const manifest=files=>writeFileSync('input/manifest.json',JSON.stringify({
 }));
 manifest([{path,size:Buffer.byteLength(contents),objectVersion:'v1',
   sha256:createHash('sha256').update(contents).digest('hex')}]);
-const child=spawn(process.execPath,[fileURLToPath(new URL('../src/opencode-python.mjs',import.meta.url)),
+let child=spawn(process.execPath,[fileURLToPath(new URL('../src/opencode-python.mjs',import.meta.url)),
   ...(process.argv.includes('--standalone')?['--mounted-files']:['--create-source','--dataset-profile','--progress-dir','/tmp/state'])],{stdio:['pipe','pipe','inherit']});
-const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+let lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
 let id=0;
 async function call(name,args={}) {
   child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/call',params:{name,arguments:args}})+'\n');
@@ -34,6 +34,7 @@ try {
   if(!process.argv.includes("--standalone")) assert.deepEqual((await call('status')).inputs.snapshots,[{path,bytes:contents.length}]);
   child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/list'})+'\n');
   const catalog=JSON.parse((await lines.next()).value).result.tools;
+  assert.ok(!catalog.some(t=>t.name.startsWith('excel_')));
   const tool=catalog.find(t=>t.name==='files');
   assert.match(tool.description,/CSV x1/);
   assert.ok(!tool.description.includes(path));
@@ -165,16 +166,48 @@ s.append(["001",7])
 b.save(sys.stdout.buffer)`]);
   writeFileSync(excel,book);
   manifest([entry(excel,book)]);
+  child.stdin.end();
+  child=spawn(process.execPath,[fileURLToPath(new URL('../src/opencode-python.mjs',import.meta.url)),
+    ...(process.argv.includes('--standalone')?['--mounted-files']:['--create-source','--dataset-profile','--progress-dir','/tmp/state'])],{stdio:['pipe','pipe','inherit']});
+  lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/list'})+'\n');
+  const tools=(JSON.parse((await lines.next()).value)).result.tools;
+  assert.deepEqual(tools.filter(t=>t.name.startsWith('excel_')).map(t=>t.name).sort(),['excel_inspect','excel_profile','excel_read','excel_search']);
+  assert.ok(!JSON.stringify(tools).includes('report.xlsx'));
+  const direct=await call('excel_inspect');
+  assert.deepEqual(direct.sheets,['Sheet','Rows'],direct.error);
+  const batch=await call('excel_profile',{headerRow:2});
+  assert.equal(batch.profiles?.[1]?.nonEmptyRows,1,batch.error);
+  assert.deepEqual(batch.profiles[1].headers,['id','amount']);
+  assert.equal(batch.profiles[1].columnStats[1].sum,'7');
+  assert.equal(batch.profiles[1].columnStats[0].missing,0);
+  assert.equal((await call('excel_profile',{headerRow:2,sheet:''})).receiptId,batch.receiptId);
+  assert.match((await call('files',{operation:'content',name:excel})).error,/INVALID_REQUEST/);
+  assert.equal((await call('excel_profile',{headerRow:2})).cached,true);
+  assert.match((await call('excel_profile',{allSheets:true,sheet:'Rows'})).error,/INVALID_REQUEST/);
+  assert.match((await call('excel_profile',{name:'../private.xlsx'})).error,/DATASET_NOT_FOUND/);
+
+  const range={sheet:'Rows',startRow:2,endRow:3,startColumn:2,endColumn:2};
+  const cells=await call('excel_read',range);
+  assert.deepEqual(cells.rows,[['amount'],[7]],cells.error);
+  assert.equal((await call('excel_read',range)).receiptId,cells.receiptId);
+  assert.match((await call('excel_read',{...range,endRow:1})).error,/INVALID_REQUEST/);
+  const foundCell=await call('excel_search',{query:'AMou'});
+  assert.deepEqual(foundCell.matches,[{sheet:'Rows',cell:'B2'}],foundCell.error);
+  assert.deepEqual((await call('excel_search',{query:'Cover',sheet:'Rows'})).matches,[]);
   const inventory=await call('files',{name:excel,operation:'workbook'});
-  assert.deepEqual(inventory.sheets,['Sheet','Rows'],inventory.error);
+  assert.equal(inventory.cached,true);
+  assert.equal(inventory.receiptId,direct.receiptId);
   const sheetArgs={name:excel,operation:'workbook',sheet:'Rows',headerRow:2};
   const stats=await call('files',sheetArgs);
   assert.equal(stats.columns[1].numeric.sum,'7');
+  assert.equal((await call('excel_profile',{sheet:'Rows',headerRow:2})).receiptId,stats.receiptId);
   assert.equal((await call('files',sheetArgs)).cached,true);
   assert.equal((await call('files',{...sheetArgs,full:true})).columns[0].header,'id');
   assert.equal((await call('files',{...sheetArgs,sheet:'Sheet'})).cached,false);
   assert.match((await call('files',{...sheetArgs,headerRow:0})).error,/INVALID_REQUEST/);
   manifest([]);
+  assert.match((await call('excel_inspect')).error,/DATASET_NOT_FOUND/);
   assert.match((await call('files',{receiptId:stats.receiptId})).error,/RECEIPT_UNAVAILABLE/);
   assert.match((await preview(path)).error,/DATASET_NOT_FOUND/);
   if(!process.argv.includes("--standalone")) assert.deepEqual((await call('status')).inputs.snapshots,[]);

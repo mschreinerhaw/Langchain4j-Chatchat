@@ -155,6 +155,11 @@ export async function pairKey() {
   } catch { return null; }
 }
 
+export async function mountedWorkbooks(){
+  const {files}=await inventory();
+  return files.map(file=>file.path).filter(path=>/\.xlsx?$/i.test(path));
+}
+
 // Tool schemas contain fixed format labels only, never untrusted names or row values.
 export async function fileCapabilities() {
   const {files}=await inventory();

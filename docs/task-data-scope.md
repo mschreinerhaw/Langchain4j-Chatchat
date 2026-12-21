@@ -275,6 +275,23 @@ OpenCode 根据工具目录和回执自主选择操作。文件目录在存在�
 
 ### Excel 文件发现与指标边界
 
-工作台的文件 SDK（MCP）指标只统计 runtime_python_files 的已返回调用。独立执行 Excel Skill 脚本会计入 Shell，Python 脚本内部调用 analysis_sdk 不会自动增加文件工具计数。该数值为零不能单独证明模型没有使用任何封装。
+工作台的文件 SDK（MCP）指标统计 通用文件和 Excel 工具的已返回调用，Excel 不单列。独立执行 Excel Skill 脚本会计入 Shell，Python 脚本内部调用 analysis_sdk 不会自动增加文件工具计数。该数值为零不能单独证明模型没有使用任何封装。
 
 工作簿操作在已有文件工具内复用 Excel Skill 的读取器。Java 签发的工作区清单、授权文件路径和摘要校验仍然生效。模型自行决定使用清单、工作表统计、Polars 数据框或自定义代码。缓存键同时包含文件身份、工作表名称和表头行号。工具描述只公布格式信息，不包含表名或单元格值。
+
+### OpenCode 独立 Excel 工具（221）
+
+同一 runtime_python MCP 服务在已有文件检查权限和 Excel 挂载同时成立时公布以下四个工具，不增加 Shell、编辑或外部访问权限。多份文件时通过 name 指定挂载路径。工具名称由 MCP 服务前缀 runtime_python_ 和下表名称组成。
+
+| 工具 | 参数与返回 |
+| --- | --- |
+| excel_inspect | 工作表清单及表头样例，可选 headerRow |
+| excel_read | sheet 和从 1 开始的闭区间 startRow、endRow、startColumn、endColumn，默认前 10 行 8 列，最多 200 个单元格 |
+| excel_search | query 按字面子串忽略大小写，sheet 可选，返回工作表与 A1 坐标，最多 20 个匹配、16 张表、每表 20000 行和 256 列 |
+| excel_profile | 指定 sheet 获取字段统计，省略时批量处理最多 16 张表，每表 20000 个数据行 |
+
+批量统计中首 12 列的 columnStats 含列序号、缺失数、类型和数值合计。超出回执上限时检查 columnStatsOmitted、headersTruncated、detailsOmitted、skippedSheets 及 PARTIAL_SUCCESS。文件摘要校验、回执失效和单表读取继续使用同一 SDK。跨账号监控只记录固定标签和工具次数，不返回工作簿内容。
+
+独立账号、模拟附件 sample108.xlsx、qwen3.6-plus，问题仅指定离线统计各表行数、缺失、数量和金额合计与 Markdown 交付。首轮 a0af5871-4144-3e02-b882-a2c288a8caa3 在 sdk108-dev 自主使用 Excel 工具三次（两次成功），另写脚本执行一次。计入路由共 9 次模型请求、87652 Token，平台耗时 83.56 秒。该版本批量回执缺少逐列缺失数与合计，后续版本已补充。文件工具计数包含失败调用，不能用作成功率。
+
+四工具版 sdk109-dev 的同文件同问题复测 8af3376b-f5b4-3f54-9f64-4ca3129eaa6e 使用独立新会话，未提示工具名称。模型自主调用 inspect 一次、profile 两次、read 范围读取两次，另有原生 read 两次，无 Shell、文件写入或自写 Python 执行。两表共 5 行、数量合计 15、金额合计 105、金额缺失 1 项，逐表核对一致。含路由共 6 次模型请求、65018 Token、84.49 秒。单次对照 Token 减少约 25.8%，耗时未缩短。search 通过沙箱验证，本次模型未选用。验收后停用账号并撤销临时权限。

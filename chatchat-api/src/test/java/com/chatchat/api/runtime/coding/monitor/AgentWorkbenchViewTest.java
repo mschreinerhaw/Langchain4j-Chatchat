@@ -71,6 +71,16 @@ class AgentWorkbenchViewTest {
         }
     }
 
+    @Test void excelOnlyExposesOperationAndReceiptState() {
+        var event = json.createObjectNode().put("eventType","tool.started");
+        var payload = event.putObject("payload").put("toolName","runtime_python_excel_profile");
+        payload.putObject("input").put("sheet","secret");
+        assertThat(AgentWorkbenchView.observation(event)).containsEntry("result","统计指定工作表");
+        event.put("eventType","tool.completed");
+        payload.put("output","secret");
+        assertThat(AgentWorkbenchView.observation(event).toString()).doesNotContain("secret");
+    }
+
     @Test void fileDiagnosticsNeverIncludeContentsOrRawErrors() throws Exception {
         var event = json.createObjectNode().put("eventType", "tool.started");
         var payload = event.putObject("payload").put("toolName","runtime_python_files");

@@ -637,7 +637,7 @@ function renderRunMetrics(panel,row){
   ['重复读取结果',t.hashedReads?number(t.repeatOutput||0)+' / '+number(t.hashedReads):'—'],
   ['文件写入 write',number(t.write||0)],['编辑及补丁',number((t.edit||0)+(t.apply_patch||0))],
   ['Shell',number(t.shell||0)],['其他工具',number(t.other||0)]]));
- panel.append(text('p','文件 SDK 仅统计 runtime_python_files，不含脚本内调用或独立 Skill。工具按已返回的调用统计，含失败。重复读取结果按 read 回执摘要相同的次数统计，分母为有摘要的成功读取。相同内容可能来自不同文件。','muted'));
+ panel.append(text('p','文件 SDK 统计 通用文件和 Excel 工具，不含脚本内调用或独立 Skill。工具按已返回的调用统计，含失败。重复读取结果按 read 回执摘要相同的次数统计，分母为有摘要的成功读取。相同内容可能来自不同文件。','muted'));
  panel.append(text('h3','各回合明细'));
  const wrap=text('div','','table-wrap');
  const table=document.createElement('table');

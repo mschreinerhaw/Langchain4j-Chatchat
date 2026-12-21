@@ -77,8 +77,49 @@ const tool = {
   },
 };
 
-const excelHint=/\bXLSX? x/.test(formats)
-  ? 'Excel workbook(name): sheet names and header samples. Add sheet for row counts, types, missing and numeric stats. Python analysis_sdk.read_sheet(name, sheet, header_row=1) returns Polars. ' : '';
+const excelAvailable=fileInspection && /\bXLSX? x/.test(formats);
+const excelHint=excelAvailable?'Excel: runtime_python_excel_inspect, _read, _profile, _search. ':'';
+const excelTools=[];
+if(excelAvailable){
+  const sheet={type:'string',minLength:1,maxLength:31,description:'Exact worksheet name.'};
+  const integer=maximum=>({type:'integer',minimum:1,maximum});
+  const headerRow={...integer(50000),description:'One-based header row, default 1.'};
+  const add=(name,description,properties,required=[])=>excelTools.push({name,description,
+    inputSchema:{type:'object',additionalProperties:false,required,properties:{
+      name:{type:'string',minLength:1,maxLength:512,description:'Mounted workbook path or filename. Omit for unique workbook.'},
+      ...properties,full:{type:'boolean',description:'Replay cached details.'}
+    }}});
+  add('excel_inspect','Excel worksheet names and sample headers. Empty arguments for inventory.',{headerRow});
+  add('excel_profile','Excel row counts, field types, missing counts and numeric sums. Empty arguments batch up to 16 sheets, first 12 columns, 20000 rows per sheet. Specify sheet for detailed statistics.',{sheet,headerRow});
+  add('excel_read','Read Excel cells by inclusive one-based row and column numbers. Default first 10 rows x 8 columns. Up to 200 cells. Formulas and errors excluded.',
+    {sheet,startRow:integer(50000),endRow:integer(50000),startColumn:integer(256),endColumn:integer(256)},['sheet']);
+  add('excel_search','Locate Excel cells by case-insensitive literal substring. First 20 matches in up to 16 sheets, 20000 rows and 256 columns each. Returns sheet and A1 addresses.',
+    {sheet,query:{type:'string',minLength:1,maxLength:64}},['query']);
+}
+
+async function inspectExcel(tool,input={}){
+  const {properties,required}=tool.inputSchema;
+  if(!input || typeof input!=='object'||Array.isArray(input))return fileError('INVALID_REQUEST: Expected Excel arguments.');
+  input={...input};
+  for(const key of ['sheet','name'])if(input[key]==='')delete input[key];
+  for(const key of required)if(!Object.hasOwn(input,key))return fileError('INVALID_REQUEST: Missing '+key);
+  for(const [key,v] of Object.entries(input)){
+    const spec=properties[key];
+    if(!Object.hasOwn(properties,key) || (spec.type==='integer' ? !Number.isInteger(v)||v<1||v>spec.maximum :
+        typeof v!==spec.type || spec.type==='string' && (!v.length || v.length>spec.maxLength)))
+      return fileError('INVALID_REQUEST: Check Excel argument '+key);
+  }
+  const paths=await helpers.mountedWorkbooks().catch(()=>[]);
+  const matches=paths.filter(path=>!input.name || path===input.name || path.split('/').at(-1)===input.name);
+  if(!matches.length)return fileError('DATASET_NOT_FOUND: No matching mounted workbook.');
+  if(matches.length>1)return resultContent({workbooks:matches.slice(0,12),total:matches.length,truncated:matches.length>12});
+  const {sheet,headerRow,full,name,...params}=input;
+  const extra=tool.name==='excel_profile' && !sheet ? {allSheets:true} :
+    ['excel_read','excel_search'].includes(tool.name) ? {mode:tool.name.slice(6),...params} : {};
+  return inspectFiles({name:matches[0],operation:'workbook',...(sheet?{sheet}:{}),...(headerRow?{headerRow}:{}),full:!!full},extra);
+
+}
+
 const filesTool = {
   name:'files',
   description:(formats?'Mounted: '+formats+'. ':'')+excelHint+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or current file outlines on a fresh mount; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
@@ -120,7 +161,7 @@ async function recentFiles(receiptId){
   return receipts;
 }
 
-async function inspectFiles(input={}) {
+async function inspectFiles(input={},excelOptions={}) {
   if(input && typeof input==='object' && Object.keys(input).length===1){
     if(input.operation==='recent'){
       const receipts=await recentFiles();
@@ -144,13 +185,15 @@ async function inspectFiles(input={}) {
       || Object.hasOwn(input,'sheet')&&(typeof input.sheet!=='string'||!input.sheet||input.sheet.length>31)
       || Object.hasOwn(input,'headerRow')&&(!Number.isInteger(input.headerRow)||input.headerRow<1||input.headerRow>50000))
     return fileError('INVALID_REQUEST: workbook accepts an exact sheet and a one-based headerRow.');
+  if(operation==='content' && /\.xlsx?$/i.test(input.name))
+    return fileError('INVALID_REQUEST: Excel is binary. Use runtime_python_excel_profile for statistics or runtime_python_excel_read for cells.');
   const selected=operation==='compare' && !preview && !Object.hasOwn(input,'compareWith');
   if(!selected && (!['preview','workbook','content','compare','stats','first'].includes(operation)
       || (!preview && operation!=='preview')
       || (operation==='compare')!==Object.hasOwn(input,'compareWith')))
     return fileError('INVALID_REQUEST: Specify name for first/stats, name and compareWith for compare. Omit both to list mounted paths.');
   const args=selected?['--compare-selected']:preview?['--'+operation,input.name]:['--files'];
-  if(operation==='workbook')args.push(JSON.stringify({sheet:input.sheet,headerRow:input.headerRow??1}));
+  if(operation==='workbook')args.push(JSON.stringify({sheet:input.sheet,headerRow:input.headerRow??1,...excelOptions}));
   if(!selected && operation==='compare')args.push(input.compareWith);
   const response=await execute({module:'analysis_sdk',args});
   const result=JSON.parse(response.content[0].text);
@@ -158,7 +201,7 @@ async function inspectFiles(input={}) {
     let message=result.exitCode===null?'INVALID_REQUEST: Check operation, workspace-relative path and arguments.':result.error || 'File inspection failed';
     try {
       const {code,detail}=JSON.parse(result.stdout);
-      if(['DISTINCT_FILES_REQUIRED','AMBIGUOUS_FILE','UNSUPPORTED_ENCODING','DATASET_INCOMPLETE','DATASET_NOT_FOUND','RESOURCE_LIMIT'].includes(code))
+      if(['INVALID_REQUEST','DISTINCT_FILES_REQUIRED','AMBIGUOUS_FILE','UNSUPPORTED_ENCODING','DATASET_INCOMPLETE','DATASET_NOT_FOUND','RESOURCE_LIMIT'].includes(code))
         message=code+': '+detail;
       if(code==='SCHEMA_MISMATCH')message+='; check file integrity, delimiter, headers or JSON structure.';
     } catch {}
@@ -442,12 +485,14 @@ for await (const line of input) {
       case 'initialize': result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool]:[]),...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
+      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
       case 'tools/call':
         if (progress && request.params?.name==='status') {
           const status=await progress.status();
           const receipts=await recentFiles();
           result=resultContent({...status,...(receipts.length?{fileReceipts:receipts}:{})});
+        } else if (excelTools.some(t=>t.name===request.params?.name)) {
+          result = await inspectExcel(excelTools.find(t=>t.name===request.params.name),request.params.arguments);
         } else if (fileInspection && request.params?.name==='files') {
           result = await inspectFiles(request.params.arguments);
         } else if (dashboard && request.params?.name==='dashboard') {

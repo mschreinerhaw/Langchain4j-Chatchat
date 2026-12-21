@@ -131,6 +131,12 @@ test('file inspection for standalone work inherits read and Python without progr
       {...contract,toolPermissions,openCodeStudio},agent).permissions.filter(p=>p.effect==='allow').map(p=>p.action);
     const grants=permissions(['read_files','python_execute']);
     assert.ok(grants.includes('runtime_python_files'));
+    for(const excel of ['runtime_python_excel_inspect', 'runtime_python_excel_read', 'runtime_python_excel_profile', 'runtime_python_excel_search']){
+      assert.ok(grants.includes(excel));
+      assert.ok(!permissions(['read_files']).includes(excel));
+      assert.ok(!permissions(['python_execute']).includes(excel));
+      assert.ok(!permissions(['read_files','python_execute'],true).includes(excel));
+    }
     assert.ok(!grants.includes('runtime_python_status') && !grants.includes('edit'));
     assert.ok(!permissions(['read_files']).includes('runtime_python_files'));
     assert.ok(!permissions(['python_execute']).includes('runtime_python_files'));

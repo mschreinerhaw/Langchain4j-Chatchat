@@ -13,12 +13,12 @@ function tool(name,description,properties={},required=[]){
   return {name:'analysis_'+name,description,inputSchema:{type:'object',additionalProperties:false,properties,required}};
 }
 export const analysisTools = enabled ? [
-  tool('catalog','Mounted CSV/Parquet tableRefs, workbook paths and registered dataset references. No data rows.'),
+  tool('catalog','Find queryable tableRefs for JSONL/JSON_LINES, JSON, CSV, Parquet and registered snapshots. For Excel sheets use excel_inspect. No data rows.'),
   tool('profile','Field types, row and null counts. Specify dataset or all:true.',
     {dataset:ref,all:{type:'boolean',const:true}}),
   tool('discover','Discover authorized analysis programs and their references.'),
   tool('explore','One bounded SELECT on authorized dataset aliases. Scratch JSON only.',query,['sql','tables']),
-  tool('query','Aggregate, filter or join mounted data with one SELECT. Map aliases to tableRefs or dataset IDs. Writes JSON and optional table report. Records can feed dashboard via dashboardInputs.',
+  tool('query','DuckDB SQL on authorized JSONL/JSON, Excel sheets, CSV and Parquet. JOIN, GROUP BY, window functions or UNNEST in one SELECT without a script. Example: {"tables":{"a":"<tableRef>","b":"<dataset ID>"},"sql":"SELECT a.* FROM a JOIN b ON a.key=b.key"}. Use actual fields and keys. Writes JSON and optional table report. Records can feed dashboard via dashboardInputs.',
     {...query,resultFormat:{type:'string',enum:['records','arrays'],description:'records (default) for dashboard, arrays for positional JSON in SELECT order.'},resultPath:{type:'string',pattern:'^output/.+[.]json$'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
       title:{type:'string',minLength:1,maxLength:200}},['sql','tables'])
 ] : [];

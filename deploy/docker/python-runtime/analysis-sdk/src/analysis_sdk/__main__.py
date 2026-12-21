@@ -141,11 +141,28 @@ def _catalog_operation(args, result):
         result["datasets"] = profiles
     else:
         if DIRECT:
+            refs = tables.inventory(ctx.workspace)
             result["tables"] = [dict(path=p, tableRef=k) if not p.lower().endswith((".xlsx", ".xls"))
                                 else dict(path=p, selection="Use excel_inspect with headerRow for sheet tableRefs")
-                                for p, k in list(tables.inventory(ctx.workspace).items())[:24]]
-        result["datasets"] = [entry.model_dump(mode="json")
-                              for entry in ctx.list_datasets()]
+                                for p, k in list(refs.items())[:24]]
+        datasets = [entry.model_dump(mode="json") for entry in ctx.list_datasets()]
+        result["datasets"] = datasets
+        if DIRECT:
+            # Leave room for the MCP envelope. Wide metadata used to hide all refs in stdoutFile.
+            result["tableCount"] = len(refs)
+            result["datasetCount"] = len(datasets)
+            if len(json.dumps(result, ensure_ascii=False).encode()) > 7300:
+                result["metadataTruncated"] = True
+                result["datasets"] = []
+                while result["tables"] and len(json.dumps(result, ensure_ascii=False).encode()) > 5300:
+                    result["tables"].pop()
+                for item in datasets:
+                    compact = {k: item[k] for k in ("id", "path", "format", "row_count", "status")}
+                    compact["fields"] = item["fields"][:12]
+                    result["datasets"].append(compact)
+                    if len(json.dumps(result, ensure_ascii=False).encode()) > 7300:
+                        result["datasets"].pop()
+                        break
 
 
 def main():
@@ -243,7 +260,7 @@ def main():
                 files = list_files(workspace=args.workspace, documents=True)
                 refs = tables.inventory(args.workspace) if DIRECT else {}
                 for item in files:
-                    if item["format"] in ("CSV", "PARQUET") and item["path"] in refs:
+                    if item["format"] in tables.FLAT_FORMATS and item["path"] in refs:
                         item["tableRef"] = refs[item["path"]]
                     if item["format"] in ("XLSX", "EXCEL", "XLS"):
                         item["operation"] = "workbook"
@@ -265,6 +282,11 @@ def main():
                               python="from analysis_sdk import read_file; import polars as pl; "
                                      "df = read_file(name)  # Polars DataFrame, df.height, df.schema, "
                                      "df.group_by(key).agg(pl.col(value).sum()), df.iter_rows(named=True)")
+                preview = result["preview"]
+                if DIRECT and preview["format"] in tables.FLAT_FORMATS:
+                    ref = tables.inventory(args.workspace).get(preview["path"])
+                    if ref:
+                        preview["tableRef"] = ref
         else:
             _catalog_operation(args, result)
     except AnalysisError as error:

@@ -30,8 +30,11 @@ pl.DataFrame({'n':[3,4]}).write_parquet('/tmp/sample.parquet')
 `]);
   for(const file of ['book.xlsx','sample.parquet'])mount('input/data/0/'+file,readFileSync('/tmp/'+file));
 }
+const snapshot=mount('input/data/0/source.jsonl','{"n":3,"k":"a"}\n{"n":4,"k":"b"}\n');
+mount('input/data/0/lookup.json','[{"k":"a","weight":2},{"k":"b","weight":3}]');
 mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
-  datasets:[{datasetReference:'sample',path:f.path,format:'CSV',rowCount:2,bytes:f.size,sha256:f.sha256,inputStatus:'DELIVERED_SNAPSHOT'}]}));
+  datasets:[{datasetReference:'stream',path:snapshot.path,format:'JSON_LINES',rowCount:2,bytes:snapshot.size,
+    sha256:snapshot.sha256,inputStatus:'DELIVERED_SNAPSHOT',observedFields:['n','k']},{datasetReference:'sample',path:f.path,format:'CSV',rowCount:2,bytes:f.size,sha256:f.sha256,inputStatus:'DELIVERED_SNAPSHOT'}]}));
 writeFileSync('input/manifest.json',JSON.stringify({schemaVersion:'coding_node_input.v1',inputSnapshotVersion:'s1',files}));
 const names=['analysis_catalog','analysis_profile','analysis_discover','analysis_explore','analysis_query'];
 const enabled=process.argv.includes('--enabled');
@@ -69,7 +72,10 @@ for(const authorized of [false,true]){
     }
     for(const name of names)assert.ok(tools.some(t=>t.name===name));
     assert.ok((await rpc('analysis_catalog',{user:'other'})).error);
-    assert.equal((await rpc('analysis_catalog')).datasets.length,1);
+    const catalog=await rpc('analysis_catalog');
+    assert.equal(catalog.datasets.length,2);
+    assert.equal(catalog.queryExample.tool,'runtime_python_analysis_query');
+    assert.ok(!catalog.tables.some(t=>t.path.includes('manifest')));
     assert.equal((await rpc('analysis_profile',{dataset:'sample'})).profile.rows,2);
     assert.ok((await rpc('analysis_profile',{all:true,dataset:'sample'})).error);
     assert.equal((await rpc('analysis_discover')).status,'SUCCEEDED');
@@ -90,6 +96,19 @@ for(const authorized of [false,true]){
     const book=await rpc('excel_inspect',{name:'book.xlsx',headerRow:2});
     const excel=book.headerSamples[0].tableRef;
     for(const ref of [csv,parquet,excel])assert.match(ref,/^tbl:/);
+    const stream=catalog.tables.find(t=>t.path===snapshot.path).tableRef;
+    const lookup=files.files.find(t=>t.path.endsWith('/lookup.json')).tableRef;
+    assert.match(stream,/^tbl:/);
+    assert.match(lookup,/^tbl:/);
+    assert.equal(book.queryExample.arguments.tables.t,excel);
+    const preview=await rpc('files',{name:'source.jsonl'});
+    assert.equal(preview.queryExample.arguments.tables.t,stream);
+    assert.equal((await rpc('files',{name:'source.jsonl'})).tableRef,stream);
+    const join={tables:{a:stream,b:lookup,c:excel},
+      sql:'SELECT CAST(sum(c.n*b.weight) AS BIGINT) AS weighted FROM a JOIN b USING(k) JOIN c USING(n)'};
+    const linked=await rpc('analysis_query',join);
+    assert.ok(linked.resultRef,JSON.stringify(linked));
+    assert.deepEqual(JSON.parse(readFileSync(linked.resultRef.path)),[{weighted:18}]);
     const combined={tables:{a:csv,b:parquet,c:excel},sql:'select cast(sum(c.n) as bigint) as total from a join b using(n) join c using(n)'};
     const trial=await rpc('analysis_explore',combined);
     assert.equal(trial.rows,1,JSON.stringify(trial));
@@ -101,6 +120,8 @@ for(const authorized of [false,true]){
     assert.deepEqual(JSON.parse(readFileSync(arrays.resultRef.path)),[[7]]);
     assert.ok(!arrays.dashboardInputs);
     assert.ok((await rpc('analysis_query',{...combined,tables:{a:csv+'x'}})).error);
+    writeFileSync(snapshot.path,'tampered');
+    assert.ok((await rpc('analysis_query',join)).error);
     writeFileSync(f.path,'tampered');
     assert.ok((await rpc('analysis_query',combined)).error);
     assert.ok((await rpc('analysis_query',q)).error);

@@ -229,16 +229,16 @@ async function inspectFiles(input={},excelOptions={}) {
     const {path,bytes,sha256,format}=data.summary;
     return resultContent({cached:true,receiptId,path,bytes,sha256,format,complete:false,details:'full:true replays complete text.'});
   }
-  if(data.summary)return resultContent({cached:!!result.cached,receiptId,...data.summary});
+  if(data.summary)return resultContent({cached:!!result.cached,receiptId,...data.summary,...queryHint(data.summary.headerSamples??data.summary.profiles??[data.summary])});
   if(!preview){
     const receipts=await recentFiles();
-    return resultContent({cached:!!result.cached,files:data.files,total:data.total,truncated:data.truncated,comparison:data.comparison,
+    return resultContent({cached:!!result.cached,files:data.files,...queryHint(data.files??[]),total:data.total,truncated:data.truncated,comparison:data.comparison,
       ...(receipts.length?{receipts}:{})});
   }
   const {path,encoding,fields,sha256Prefix}=data.preview;
   if(result.cached && !input.full)
-    return resultContent({cached:true,receiptId,path,encoding,sha256Prefix,fields:fields.map(f=>[f.name,f.type]),sample:'Use full:true to repeat rows.'});
-  return resultContent({cached:!!result.cached,receiptId,...data.preview,python:'analysis_sdk.read_file(name) returns polars.DataFrame'});
+    return resultContent({cached:true,receiptId,path,encoding,sha256Prefix,tableRef:data.preview.tableRef,fields:fields.map(f=>[f.name,f.type]),sample:'Use full:true to repeat rows.'});
+  return resultContent({cached:!!result.cached,receiptId,...data.preview,...queryHint([data.preview]),python:'analysis_sdk.read_file(name) returns polars.DataFrame'});
 }
 
 async function readDiagnostic(stderr) {
@@ -437,6 +437,14 @@ function serveFrames(channel){
     }
   });
 }
+// Supply a usable binding only when this task actually exposes SQL tools.
+function queryHint(items){
+  if(!tableRefs) return {};
+  const ref=items.find(item=>item?.tableRef)?.tableRef;
+  return ref ? {queryExample:{tool:'runtime_python_analysis_query',
+    arguments:{tables:{t:ref},sql:'SELECT * FROM t LIMIT 5'}},
+    sqlHint:'Map another tableRef or dataset ID to a second alias for JOIN. Use actual keys and check multiplicity.'} : {};
+}
 async function sdkCall(name,input={}){
   let argv;
   try { argv=sdkArgs(name,input); } catch(error){return fileError('INVALID_REQUEST: '+error.message);}
@@ -450,6 +458,7 @@ async function sdkCall(name,input={}){
     const receipt=JSON.parse(run.stdout);
     if(run.exitCode!==0)return fileError(JSON.stringify(receipt));
     if(receipt.datasets?.some(d=>d.errorCode))receipt.status='PARTIAL_SUCCESS';
+    if(name==='analysis_catalog') Object.assign(receipt,queryHint(receipt.tables??[]));
     return resultContent(receipt);
   } catch {
     return fileError(run.error || 'Missing SDK receipt');

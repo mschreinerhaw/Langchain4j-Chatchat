@@ -12,7 +12,8 @@ from .errors import AnalysisError
 from .files import _catalog, _resolve, read_file
 
 BOOKS = {"XLS", "XLSX", "EXCEL"}
-FORMATS = BOOKS | {"CSV", "PARQUET"}
+FLAT_FORMATS = {"CSV", "PARQUET", "JSON_LINES", "JSONL", "JSON"}
+FORMATS = BOOKS | FLAT_FORMATS
 LIMIT = 8 * 1024 * 1024
 
 

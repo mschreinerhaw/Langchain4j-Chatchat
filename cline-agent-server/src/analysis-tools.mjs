@@ -2,7 +2,7 @@ import {existsSync} from 'node:fs';
 
 // Image-owned marker. A workspace, prompt or tool argument cannot turn this on.
 const enabled = existsSync('/opt/runtime-os/experiments/analysis-tools');
-const ref = {type:'string',minLength:1,maxLength:240};
+const ref = {description:'Use tableRef from files or excel_inspect/profile, or a registered dataset ID.',type:'string',minLength:1,maxLength:240};
 const query = {
   sql:{type:'string',minLength:1,maxLength:16384},
   tables:{type:'object',minProperties:1,maxProperties:32,propertyNames:{pattern:'^[A-Za-z][A-Za-z0-9_]{0,62}$'},additionalProperties:ref},
@@ -13,13 +13,13 @@ function tool(name,description,properties={},required=[]){
   return {name:'analysis_'+name,description,inputSchema:{type:'object',additionalProperties:false,properties,required}};
 }
 export const analysisTools = enabled ? [
-  tool('catalog','Authorized dataset references, coverage and schema. No data rows.'),
+  tool('catalog','Mounted CSV/Parquet tableRefs, workbook paths and registered dataset references. No data rows.'),
   tool('profile','Field types, row and null counts. Specify dataset or all:true.',
     {dataset:ref,all:{type:'boolean',const:true}}),
   tool('discover','Discover authorized analysis programs and their references.'),
   tool('explore','One bounded SELECT on authorized dataset aliases. Scratch JSON only.',query,['sql','tables']),
-  tool('query','One bounded SELECT. Map SQL aliases to dataset references. Writes JSON and optional Markdown or HTML under output/.',
-    {...query,resultPath:{type:'string',pattern:'^output/.+[.]json$'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
+  tool('query','Aggregate, filter or join mounted data with one SELECT. Map aliases to tableRefs or dataset IDs. Writes JSON and optional table report. Records can feed dashboard via dashboardInputs.',
+    {...query,resultFormat:{type:'string',enum:['records','arrays'],description:'records (default) for dashboard, arrays for positional JSON in SELECT order.'},resultPath:{type:'string',pattern:'^output/.+[.]json$'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
       title:{type:'string',minLength:1,maxLength:200}},['sql','tables'])
 ] : [];
 if(enabled) analysisTools[1].inputSchema.oneOf=[{required:['dataset']},{required:['all']}];

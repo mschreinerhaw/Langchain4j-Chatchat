@@ -1,4 +1,9 @@
 import argparse
+import os
+from pathlib import Path
+from . import tables
+
+DIRECT = os.environ.get("SDK_TABLE_REFS") == "1"
 import sys
 from uuid import uuid4
 from hashlib import file_digest, sha256
@@ -19,6 +24,7 @@ class QueryRequest(BaseModel):
     tables: Annotated[dict[Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,62}$")],
                            Annotated[str, StringConstraints(min_length=1, max_length=240)]], Field(min_length=1, max_length=32)]
     parameters: list | dict | None = None
+    resultFormat: Annotated[str, StringConstraints(pattern=r"^(records|arrays)$")] = "records"
     resultPath: str | None = None
     reportPath: str | None = None
     title: Annotated[str, StringConstraints(min_length=1, max_length=200)] = "Query results"
@@ -36,6 +42,8 @@ def run_query(ctx, path, *, exploration=False):
 
 def execute_query(ctx, payload, *, exploration=False, direct=False):
     request = QueryRequest.model_validate(payload)
+    if "resultFormat" in payload and (not direct or exploration):
+        raise AnalysisError("INVALID_REQUEST", "resultFormat requires direct query")
     if direct and any(value is None for value in payload.values()):
         raise AnalysisError("INVALID_REQUEST", "Omit unused query options")
     if direct and exploration and "title" in payload:
@@ -53,19 +61,23 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         for output in (result_path, request.reportPath):
             if output is not None:
                 _safe_path(ctx.workspace, output, prefix="work" if exploration else "output")
-        for ref in request.tables.values():
-            ctx.verify_snapshot(ref)
+
     if not result_path.endswith(".json") or (
         request.reportPath is not None and not request.reportPath.endswith((".md", ".html"))
     ):
         raise AnalysisError("INVALID_REQUEST", "Query outputs require JSON and optional Markdown or HTML paths")
     refs = tuple(dict.fromkeys(request.tables.values()))
-    frames = {ref: ctx.load_dataset(ref) for ref in refs}
+    loaded = {ref: tables.load_table(ctx, ref) if direct else (ctx.load_dataset(ref), ctx.evidence(ref))
+              for ref in refs}
+    frames = {ref: pair[0] for ref, pair in loaded.items()}
     rows = ctx.query(request.sql, tables={alias: frames[ref] for alias, ref in request.tables.items()},
                      parameters=request.parameters, max_rows=request.maxRows)
     if rows.nbytes > 16 * 1024 * 1024:
         raise AnalysisError("RESOURCE_LIMIT", "Query output exceeds the result byte budget")
-    artifacts = [ctx.write_result(rows, path=result_path, exploration=exploration, exclusive=direct)]
+    if direct and len(set(rows.column_names)) != rows.num_columns:
+        raise AnalysisError("INVALID_REQUEST", "Use unique SELECT aliases for result columns")
+    data = rows if request.resultFormat == "records" else [list(row.values()) for row in rows.to_pylist()]
+    artifacts = [ctx.write_result(data, path=result_path, exploration=exploration, exclusive=direct)]
     if request.reportPath:
         artifacts.append(ctx.write_report(request.title, rows.to_pylist(), path=request.reportPath, exclusive=direct))
     outputs = []
@@ -73,17 +85,24 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         with artifact.open("rb") as stream:
             outputs.append({"path": artifact.relative_to(ctx.workspace).as_posix(),
                             "sha256": file_digest(stream, "sha256").hexdigest()})
+    extra = {}
+    if direct:
+        extra.update(resultRef=outputs[0], resultFormat=request.resultFormat)
+        if (not exploration and request.resultFormat == "records" and rows.num_rows
+                and Path(result_path).parent == Path("output/result") and artifacts[0].stat().st_size <= 1048576):
+            extra["dashboardInputs"] = dict(rowsFile=result_path, rowsSha256=outputs[0]["sha256"])
     if direct and exploration:
-        return {"rows": rows.num_rows, "fields": rows.column_names, "outputs": outputs,
-                "inputs": [ctx.evidence(ref) for ref in refs]}
+        return {**extra, "rows": rows.num_rows, "fields": rows.column_names, "outputs": outputs,
+                "inputs": [loaded[ref][1] for ref in refs]}
     if exploration:
         return {"rows": rows.num_rows, "fieldsCount": rows.num_columns, "outputs": outputs}
-    return {"rows": rows.num_rows, "fieldsCount": rows.num_columns, "fields": rows.column_names, "outputs": outputs,
-            "inputs": [ctx.evidence(ref) for ref in refs]}
+    return {**extra, "rows": rows.num_rows, "fieldsCount": rows.num_columns, "fields": rows.column_names, "outputs": outputs,
+            "inputs": [loaded[ref][1] for ref in refs]}
 
 
 def _catalog_operation(args, result):
-    ctx = AnalysisContext.from_task(args.workspace)
+    ctx = (AnalysisContext._open(Path(args.workspace).resolve(), None, transport_only=True)
+           if DIRECT else AnalysisContext.from_task(args.workspace))
     result.update(pythonVersion=platform.python_version(), inputSnapshotVersion=ctx.snapshot_id)
     if isinstance(ctx.analysis_programs, dict) and "taskId" in ctx.analysis_programs:
         result["taskId"] = ctx.analysis_programs["taskId"]
@@ -104,6 +123,9 @@ def _catalog_operation(args, result):
         if entry is None:
             raise AnalysisError("DATASET_NOT_FOUND", "Path is not registered in this task inventory")
         result.update(evidence=ctx.evidence(entry.id), profile=ctx.dataset_profile(entry.id))
+    elif args.dataset and DIRECT and args.dataset.startswith("tbl:"):
+        frame, evidence = tables.load_table(ctx, args.dataset)
+        result.update(evidence=evidence, profile=ctx.profile(frame))
     elif args.dataset:
         result.update(evidence=ctx.evidence(args.dataset),
                       profile=ctx.dataset_profile(args.dataset))
@@ -118,6 +140,10 @@ def _catalog_operation(args, result):
             profiles.append(summary)
         result["datasets"] = profiles
     else:
+        if DIRECT:
+            result["tables"] = [dict(path=p, tableRef=k) if not p.lower().endswith((".xlsx", ".xls"))
+                                else dict(path=p, selection="Use excel_inspect with headerRow for sheet tableRefs")
+                                for p, k in list(tables.inventory(ctx.workspace).items())[:24]]
         result["datasets"] = [entry.model_dump(mode="json")
                               for entry in ctx.list_datasets()]
 
@@ -169,6 +195,8 @@ def main():
                     op, summary = "workbook", workbook(name, sheet=options.get("sheet"),
                                                        header_row=options.get("headerRow", 1), workspace=args.workspace,
                                                        all_sheets=options.get("allSheets", False))
+                    if DIRECT:
+                        tables.attach_sheets(summary, args.workspace, options.get("headerRow", 1))
                     key = "columns" if "columns" in summary else "headerSamples"
                     if "profiles" in summary:
                         key = "profiles"
@@ -213,7 +241,10 @@ def main():
             from .files import list_files, preview_file, _version_pair, _content_outline
             if args.files:
                 files = list_files(workspace=args.workspace, documents=True)
+                refs = tables.inventory(args.workspace) if DIRECT else {}
                 for item in files:
+                    if item["format"] in ("CSV", "PARQUET") and item["path"] in refs:
+                        item["tableRef"] = refs[item["path"]]
                     if item["format"] in ("XLSX", "EXCEL", "XLS"):
                         item["operation"] = "workbook"
                     if item["format"] in ("JSON", "TEXT") and item["bytes"] <= 6144:

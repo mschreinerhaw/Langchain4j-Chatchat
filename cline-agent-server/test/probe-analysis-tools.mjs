@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdirSync,writeFileSync,readFileSync,existsSync} from 'node:fs';
 import {createInterface} from 'node:readline';
@@ -17,6 +17,19 @@ function mount(path,content){
   return file;
 }
 const f=mount('input/data/0/a.csv','id,n\n01,3\n02,4\n');
+if(process.argv.includes('--enabled')){
+  execFileSync('python3',['-I','-c',`
+import openpyxl, polars as pl
+book=openpyxl.Workbook()
+book.active.append(['title'])
+book.active.append(['id','n'])
+book.active.append(['01',3])
+book.active.append(['02',4])
+book.save('/tmp/book.xlsx')
+pl.DataFrame({'n':[3,4]}).write_parquet('/tmp/sample.parquet')
+`]);
+  for(const file of ['book.xlsx','sample.parquet'])mount('input/data/0/'+file,readFileSync('/tmp/'+file));
+}
 mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
   datasets:[{datasetReference:'sample',path:f.path,format:'CSV',rowCount:2,bytes:f.size,sha256:f.sha256,inputStatus:'DELIVERED_SNAPSHOT'}]}));
 writeFileSync('input/manifest.json',JSON.stringify({schemaVersion:'coding_node_input.v1',inputSnapshotVersion:'s1',files}));
@@ -71,7 +84,25 @@ for(const authorized of [false,true]){
     const result=await rpc('analysis_query',{...q,reportPath:'output/report/report.md'});
     assert.equal(result.outputs.length,2);
     assert.deepEqual(JSON.parse(readFileSync(result.outputs[0].path)),[{n:4}]);
+    const files=await rpc('files');
+    const csv=files.files.find(x=>x.format==='CSV').tableRef;
+    const parquet=files.files.find(x=>x.format==='PARQUET').tableRef;
+    const book=await rpc('excel_inspect',{name:'book.xlsx',headerRow:2});
+    const excel=book.headerSamples[0].tableRef;
+    for(const ref of [csv,parquet,excel])assert.match(ref,/^tbl:/);
+    const combined={tables:{a:csv,b:parquet,c:excel},sql:'select cast(sum(c.n) as bigint) as total from a join b using(n) join c using(n)'};
+    const trial=await rpc('analysis_explore',combined);
+    assert.equal(trial.rows,1,JSON.stringify(trial));
+    const out=await rpc('analysis_query',combined);
+    assert.ok(out.inputs,JSON.stringify(out));
+    assert.equal(out.inputs.filter(x=>x.cacheHit).length,3);
+    assert.deepEqual(JSON.parse(readFileSync(out.dashboardInputs.rowsFile)),[{total:7}]);
+    const arrays=await rpc('analysis_query',{...combined,resultFormat:'arrays'});
+    assert.deepEqual(JSON.parse(readFileSync(arrays.resultRef.path)),[[7]]);
+    assert.ok(!arrays.dashboardInputs);
+    assert.ok((await rpc('analysis_query',{...combined,tables:{a:csv+'x'}})).error);
     writeFileSync(f.path,'tampered');
+    assert.ok((await rpc('analysis_query',combined)).error);
     assert.ok((await rpc('analysis_query',q)).error);
     writeFileSync('input/manifest.json','{}');
     assert.ok((await rpc('analysis_profile',{dataset:'sample'})).error);

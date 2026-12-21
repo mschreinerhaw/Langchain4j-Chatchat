@@ -367,3 +367,17 @@ test('length before a complete tool argument or Markdown reply is never proof of
   assert.doesNotMatch(JSON.stringify(events),/unfinished-private/);
  }
 });
+
+test('observe query disclosure on actual requests without persisting tool schemas',()=>{
+ for(const [tools,expected] of [[undefined,undefined],[[],false],
+    [[{name:'runtime_python_analysis_query'}],true],
+    [[{function:{name:'runtime_python_analysis_query',description:'private schema'}}],true],
+    [[{name:'runtime_python_analysis_explore'}],false]]){
+  const body={messages:[],tools};
+  const events=[];
+  const receipt=modelReceipt({body,request:JSON.stringify(body),model:'test',emit:(_,data)=>events.push(data)});
+  receipt.finish({httpStatus:200});
+  assert.equal(events.at(-1).requestContext.analysisQueryVisible,expected);
+  assert.ok(!JSON.stringify(events).includes('private schema'));
+ }
+});

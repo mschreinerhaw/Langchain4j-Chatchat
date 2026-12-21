@@ -637,7 +637,12 @@ function renderRunMetrics(panel,row){
   ['重复读取结果',t.hashedReads?number(t.repeatOutput||0)+' / '+number(t.hashedReads):'—'],
   ['文件写入 write',number(t.write||0)],['编辑及补丁',number((t.edit||0)+(t.apply_patch||0))],
   ['Shell',number(t.shell||0)],['其他工具',number(t.other||0)]]));
- panel.append(text('p','文件 SDK 统计 通用文件和 Excel 工具，不含脚本内调用或独立 Skill。工具按已返回的调用统计，含失败。重复读取结果按 read 回执摘要相同的次数统计，分母为有摘要的成功读取。相同内容可能来自不同文件。','muted'));
+ const exposure=t.queryObserved?number(t.queryVisible||0)+' / '+number(t.queryObserved):'未记录';
+ const outcome=t.queryCalls?'调用 '+number(t.queryCalls)+' 次，失败 '+number(t.queryErrors||0)+' 次'
+   :t.queryVisible?'工具可见，未观察到调用，模型选择原因未知'
+   :t.queryObserved?'已记录的工具清单中未出现':'未记录工具清单，无法判断是否可见';
+ panel.append(text('p','结构化查询 analysis_query · 可见请求 / 已记录清单的请求 '+exposure+' · '+outcome,'muted'));
+ panel.append(text('p','文件 SDK 统计通用文件、Excel 和结构化分析工具，不含脚本内调用或独立 Skill。工具按已返回的调用统计，含失败。重复读取结果按 read 回执摘要相同的次数统计，分母为有摘要的成功读取。相同内容可能来自不同文件。','muted'));
  panel.append(text('h3','各回合明细'));
  const wrap=text('div','','table-wrap');
  const table=document.createElement('table');

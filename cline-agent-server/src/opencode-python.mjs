@@ -78,6 +78,8 @@ const tool = {
   },
 };
 
+const tableRefs=Boolean(progress && analysisTools.length);
+const tableHint=tableRefs?' Returns tableRef for runtime_python_analysis_query and _explore. ':'';
 const excelAvailable=fileInspection && /\bXLSX? x/.test(formats);
 const excelHint=excelAvailable?'Excel: runtime_python_excel_inspect, _read, _profile, _search. ':'';
 const excelTools=[];
@@ -90,8 +92,8 @@ if(excelAvailable){
       name:{type:'string',minLength:1,maxLength:512,description:'Mounted workbook path or filename. Omit for unique workbook.'},
       ...properties,full:{type:'boolean',description:'Replay cached details.'}
     }}});
-  add('excel_inspect','Excel worksheet names and sample headers. Empty arguments for inventory.',{headerRow});
-  add('excel_profile','Excel row counts, field types, missing counts and numeric sums. Empty arguments batch up to 16 sheets, first 12 columns, 20000 rows per sheet. Specify sheet for detailed statistics.',{sheet,headerRow});
+  add('excel_inspect','Excel worksheet names and sample headers. Empty arguments for inventory.'+tableHint,{headerRow});
+  add('excel_profile','Excel row counts, field types, missing counts and numeric sums. Empty arguments batch up to 16 sheets, first 12 columns, 20000 rows per sheet. Specify sheet for detailed statistics.'+tableHint,{sheet,headerRow});
   add('excel_read','Read Excel cells by inclusive one-based row and column numbers. Default first 10 rows x 8 columns. Up to 200 cells. Formulas and errors excluded.',
     {sheet,startRow:integer(50000),endRow:integer(50000),startColumn:integer(256),endColumn:integer(256)},['sheet']);
   add('excel_search','Locate Excel cells by case-insensitive literal substring. First 20 matches in up to 16 sheets, 20000 rows and 256 columns each. Returns sheet and A1 addresses.',
@@ -123,7 +125,7 @@ async function inspectExcel(tool,input={}){
 
 const filesTool = {
   name:'files',
-  description:(formats?'Mounted: '+formats+'. ':'')+excelHint+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or current file outlines on a fresh mount; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
+  description:tableHint+(formats?'Mounted: '+formats+'. ':'')+excelHint+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or current file outlines on a fresh mount; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
     operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
@@ -218,8 +220,8 @@ async function inspectFiles(input={},excelOptions={}) {
       added,removed,typeChanges,details:'full:true returns cached schema and first rows.'});
   }
   if(operation==='workbook' && result.cached && !input.full){
-    const {path,sheet,mode,headerRow,nonEmptyRows,status}=data.summary;
-    return resultContent({cached:true,receiptId,path,sheet,mode,headerRow,nonEmptyRows,status,details:'full:true replays workbook details.'});
+    const {path,sheet,mode,headerRow,nonEmptyRows,status,tableRef}=data.summary;
+    return resultContent({cached:true,receiptId,path,sheet,mode,headerRow,nonEmptyRows,status,tableRef,details:'full:true replays workbook details.'});
   }
   if(operation==='content' && result.cached && !input.full){
     const {path,bytes,sha256,format}=data.summary;
@@ -390,6 +392,38 @@ async function inspectionKey(args){
 }
 const rule=dashboard?helpers.reportRule(process.argv):undefined;
 const outputSnapshot=()=>rule?helpers.outputSummary(progress,rule):undefined;
+// Scoped to this task MCP process. Only the isolated SDK subprocess gets fd 3.
+// A GET follows manifest resolution and byte verification inside the SDK.
+const frames=new Map();
+const frameLimit=8*1024*1024;
+function serveFrames(channel){
+  let buffer=Buffer.alloc(0);
+  channel.on('error',()=>channel.destroy());
+  channel.on('data',chunk=>{
+    buffer=Buffer.concat([buffer,chunk]);
+    while(buffer.length>=33){
+      const key=buffer.toString('hex',1,33);
+      if(buffer[0]===71){ // GET
+        const data=frames.get(key);
+        const size=Buffer.alloc(4);
+        size.writeUInt32BE(data?.length||0);
+        channel.write(size);
+        if(data)channel.write(data);
+        buffer=buffer.subarray(33);
+      }else if(buffer[0]===80){ // PUT
+        if(buffer.length<37)return;
+        const length=buffer.readUInt32BE(33);
+        if(!length || length>frameLimit)return channel.destroy();
+        if(buffer.length<37+length)return;
+        frames.delete(key);
+        frames.set(key,Buffer.from(buffer.subarray(37,37+length)));
+        while(frames.size>8 || [...frames.values()].reduce((n,v)=>n+v.length,0)>frameLimit)
+          frames.delete(frames.keys().next().value);
+        buffer=buffer.subarray(37+length);
+      }else return channel.destroy();
+    }
+  });
+}
 async function sdkCall(name,input={}){
   let argv;
   try { argv=sdkArgs(name,input); } catch(error){return fileError('INVALID_REQUEST: '+error.message);}
@@ -430,16 +464,20 @@ async function execute(input, render=false, sdk=null) {
   const relative = args[0].startsWith(workspace+'/') ? args[0].slice(workspace.length+1) : undefined;
   const sourceSha256 = relative && progress ? await progress.source(relative) : undefined;
   const pipe=render || sdk?.[0]?.endsWith('-stdin');
+  const exchange=tableRefs && sdk && ['--query-stdin','--explore-stdin','--dataset'].includes(sdk[0]);
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
+        ...(tableRefs && (sdk || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
+        ...(exchange ? {SDK_FRAME_CHANNEL:'3'} : {}),
         PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
         MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', MATPLOTLIBRC: '/opt/chatchat/matplotlib',
         OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
         POLARS_MAX_THREADS: '2', RAYON_NUM_THREADS: '2',
       },
-      stdio: [pipe?'pipe':'ignore','pipe','pipe'], timeout: 120000, killSignal: 'SIGKILL',
+      stdio: [pipe?'pipe':'ignore','pipe','pipe',exchange?'pipe':'ignore'], timeout: 120000, killSignal: 'SIGKILL',
   });
   try {
+    if(exchange)serveFrames(child.stdio[3]);
     if(pipe){
       child.stdin.on('error',()=>{});
       child.stdin.end(JSON.stringify(input));

@@ -324,14 +324,28 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         var ids=turns.stream().map(t->t.get("viewId")).toArray();
         String params=String.join(",",Collections.nCopies(ids.length,"?"));
         jdbc.query("select view_id,sequence,native_type,event_json from runtime_coding_event_view where view_id in ("+params+
-            ") and native_type in ('tool.completed','tool.failed') order by view_id,sequence",
+            ") and native_type in ('tool.completed','tool.failed','model.request.completed') order by view_id,sequence",
             (org.springframework.jdbc.core.RowCallbackHandler) rs->{
                 var event=decode(rs.getString("event_json"));
+                if ("model.request.completed".equals(rs.getString("native_type"))) {
+                    if (event.get("analysisQueryVisible") instanceof Boolean visible) {
+                        counts.merge("queryObserved", 1L, Long::sum);
+                        if (visible) counts.merge("queryVisible", 1L, Long::sum);
+                    }
+                    return;
+                }
                 String call=CodingMonitorMetrics.string(event.get("toolCallId"));
                 if(!calls.add(List.of(rs.getString("view_id"),CodingMonitorMetrics.string(event.get("sessionId")),
                     call.isBlank()?"#"+rs.getLong("sequence"):call)))return;
                 String tool=CodingMonitorMetrics.string(event.get("tool"));
+                if ("runtime_python_analysis_query".equals(tool)) {
+                    counts.merge("queryCalls", 1L, Long::sum);
+                    if ("tool.failed".equals(rs.getString("native_type")))
+                        counts.merge("queryErrors", 1L, Long::sum);
+                }
                 String category=AgentWorkbenchView.FILE_TOOLS.contains(tool) ? "runtime_python_files" : switch(tool){
+                    case "runtime_python_analysis_query","runtime_python_analysis_explore","runtime_python_analysis_profile",
+                         "runtime_python_analysis_catalog","runtime_python_analysis_discover" -> "runtime_python_files";
                     case "runtime_python_execute","glob","read","write","shell","edit","apply_patch" -> tool;
                     default -> "other";
                 };
@@ -447,6 +461,9 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
     }
     public static Map<String,Object> event(CodingExecutionEvent event){
         var payload=event.payload();var result=new LinkedHashMap<String,Object>();
+        if (payload.get("requestContext") instanceof Map<?,?> context
+                && context.get("analysisQueryVisible") instanceof Boolean visible)
+            result.put("analysisQueryVisible", visible);
         result.put("eventId",event.eventId());result.put("sequence",event.sequence());result.put("occurredAt",event.occurredAt());result.put("taskId",event.taskId());result.put("runId",event.scope().runId());
         result.put("nativeEventType",payload.getOrDefault("nativeEventType",event.type().name()));
         result.put("nativeEventId",payload.get("nativeEventId"));result.put("sessionId",payload.get("sessionId"));result.put("toolCallId",payload.get("toolCallId"));

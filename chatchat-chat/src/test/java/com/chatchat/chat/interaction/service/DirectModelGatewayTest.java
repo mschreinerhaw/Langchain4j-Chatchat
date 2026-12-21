@@ -351,4 +351,22 @@ class DirectModelGatewayTest {
 
         @Override public void close() { server.stop(0); }
     }
+
+    @org.junit.jupiter.api.Test
+    void historySelectionIsBoundToOfferedRefsAndStandaloneRoute() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var items = java.util.List.of(new SessionArtifactCatalog.Item("a","summary.csv",20,1));
+        var route = json.createObjectNode().put("type","CODING").put("attachments",false);
+        var selected = route.putArray("historyFiles").add("a");
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("a"),DirectModelGateway.selection(route,items));
+        selected.add("a");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,()->DirectModelGateway.selection(route,items));
+        selected.removeAll().add("forged");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,()->DirectModelGateway.selection(route,items));
+        selected.removeAll().add("a");
+        route.put("type","FILE_ANALYSIS").put("attachments",true).put("execution",true);
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("a"),DirectModelGateway.selection(route,items));
+        route.put("type","MCP_ANALYSIS");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,()->DirectModelGateway.selection(route,items));
+    }
 }

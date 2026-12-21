@@ -206,3 +206,24 @@ test('default large snapshot reads are bounded without changing explicit pages o
     assert.equal(read(input),text);
   assert.equal(emit('main','','small',{tool:'read',input:{path}}),'small');
 });
+
+import {resumeSummary} from '../src/opencode-analysis/summary.mjs';
+
+test('recovery includes executed script, computed data and checked page despite many images',()=>{
+  const files=Array.from({length:20},(_,i)=>({path:'output/'+i+'.png',sha256:'a'.repeat(64)}));
+  files.push({path:'work/old.py',execution:'changed'}, {path:'output/data.csv'},
+    {path:'work/latest.py',execution:'succeeded'}, {path:'output/index.html',browserHistory:{mobile:'succeeded'}});
+  const text=resumeSummary({files:files.map(f=>({...f,sha256:'a'.repeat(64)})),drafts:[],dashboards:[],
+    receipts:[{script:'work/latest.py'}]});
+  assert.ok(Buffer.byteLength(text)<=2400);
+  const summary=JSON.parse(text);
+  assert.equal(summary.partial,true);
+  assert.deepEqual(summary.files.slice(0,3).map(f=>f.path),['work/latest.py','output/data.csv','output/index.html']);
+  const hooks=resumeDiscovery({id:'root'},()=>text);
+  hooks.request({kind:'compaction',sessionID:'root'});
+  hooks.after({sessionID:'root',status:'completed',tool:'runtime_python_status',result:{isError:true}});
+  const event={sessionID:'root',status:'completed',tool:'edit',result:{content:[]}};
+  hooks.after(event);
+  hooks.after(event);
+  assert.deepEqual(event.result.content,[{type:'text',text}]);
+});

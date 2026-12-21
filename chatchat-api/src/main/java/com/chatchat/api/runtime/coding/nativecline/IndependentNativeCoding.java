@@ -1,6 +1,8 @@
 package com.chatchat.api.runtime.coding.nativecline;
 
 import com.chatchat.api.assets.AssetAnalysisInputs;
+import com.chatchat.common.runtime.capability.WorkflowOutcome;
+import com.chatchat.chat.interaction.service.SessionArtifactCatalog;
 import com.chatchat.api.assets.UserAssetService;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.analysis.CodingReasoningPolicy;
@@ -32,6 +34,17 @@ import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.STOP;
 @Service
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 public class IndependentNativeCoding implements IndependentCodingPort {
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObjectProvider<SessionArtifactCatalog> history;
+
+    static boolean committed(Map<String,Object> result) {
+        return "COMPLETED".equals(result.get("status"))
+            && !Boolean.TRUE.equals(result.get("reconciliationRequired"))
+            && !Boolean.TRUE.equals(result.get("cancellationRequested"))
+            && (Boolean.TRUE.equals(result.get("fileDeliveryCompleted"))
+                || Boolean.TRUE.equals(result.get("consoleDeliveryCompleted")));
+    }
+
     private final NativeCodingTasks coding;
     private final CodingInvocationContext identity;
     private final ObjectProvider<AssetAnalysisInputs> attachments;
@@ -72,6 +85,8 @@ public class IndependentNativeCoding implements IndependentCodingPort {
             if (files == null) throw new IllegalStateException("附件分析暂不可用。");
             files.validate(new UserAssetService.Owner(request.getTenantId(), request.getUserId()), ids);
         }
+        var refs = request.getSessionArtifactRefs();
+        var inputs = refs == null || refs.isEmpty() ? ids : history.getObject().resolve(request, context, skill, refs);
         String run = context.requestId();
         var scope = new KernelDataScope(request.getTenantId(), request.getUserId(), context.requestId(),
             context.conversationId(), run, null, Map.of());
@@ -84,8 +99,8 @@ public class IndependentNativeCoding implements IndependentCodingPort {
         var progress = InteractionExecution.modelProgress(request);
         progress.accept(Map.of("phase", "NATIVE_PREPARING"));
         return identity.as(scope, Set.of(READ, SUBMIT, STOP), () -> {
-            var task = coding.submit(scope, "conversation-coding-v1", ids, instruction, model, List.of("REPORT"),
-                Map.of(), preferences(request, model, ids.size()));
+            var task = coding.submit(scope, "conversation-coding-v1", inputs, instruction, model, List.of("REPORT"),
+                Map.of(), preferences(request, model, inputs.size()));
             var codingTask = Map.of("runId", run, "taskId", task.taskId());
             progress.accept(Map.of("phase", "NATIVE_PREPARING", "codingRunId", run, "codingTaskId", task.taskId()));
             var lastPhase = new java.util.concurrent.atomic.AtomicReference<String>();
@@ -116,6 +131,12 @@ public class IndependentNativeCoding implements IndependentCodingPort {
                 ? Objects.toString(row.get("reportMarkdown"), "") : "";
             if (answer.isBlank()) throw new IllegalStateException("代码任务未取得可显示的结果。请查看任务运行记录。");
             var metadata = new LinkedHashMap<String,Object>();
+            if (committed(result)) {
+                if (Boolean.TRUE.equals(result.get("fileDeliveryCompleted"))) metadata.put("sessionDelivery", codingTask);
+                metadata.put(WorkflowOutcome.METADATA_KEY, new WorkflowOutcome(WorkflowOutcome.Type.READY_TO_ANSWER,
+                    "NATIVE_DELIVERY_COMPLETED", List.of(), List.of(), true));
+            }
+            if (refs != null && !refs.isEmpty()) metadata.put("sessionArtifactRefs", refs);
             metadata.put("codingTaskId", task.taskId());
             metadata.put("codingTask", codingTask);
             metadata.put("executionEngine", coding.usesOpenCode(model) ? "OPENCODE" : "CLINE");

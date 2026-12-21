@@ -18,6 +18,10 @@ import java.util.Map;
 @NoArgsConstructor
 @AllArgsConstructor
 public class InteractionRequest {
+    // Server-side selection for this turn only. Never accept or persist client-supplied refs.
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient java.util.List<String> sessionArtifactRefs;
+
 
     private String conversationId;
     private String requestSource;

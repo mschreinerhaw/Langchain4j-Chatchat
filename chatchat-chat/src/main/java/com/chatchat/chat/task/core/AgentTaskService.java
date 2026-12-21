@@ -1378,7 +1378,7 @@ public class AgentTaskService {
                 }
                 completePayload.put("executionResult", completeExecutionResult);
                 completePayload.put("answerSummary", resultContract.answerSummary());
-                completePayload.put("finalNotificationJson", finalNotificationPayload(resultContract));
+                completePayload.put("finalNotificationJson", finalNotificationPayload(resultContract, response));
                 var telemetry = routingTelemetry(response);
                 if (!telemetry.isEmpty()) completePayload.put("runtimeTaskRouting", telemetry);
                 AgentEvent completeEvent = copyEvent(question, "COMPLETE", resultContract.status(), writePayload(completePayload));
@@ -1397,7 +1397,7 @@ public class AgentTaskService {
                     resultContract.status(),
                     resultContract.answerSummary(),
                     null,
-                    finalNotificationPayload(resultContract)
+                    finalNotificationPayload(resultContract, response)
                 );
                 eventBus.publishResult(resultEvent);
                 return;
@@ -1845,7 +1845,7 @@ public class AgentTaskService {
     private Map<String, Object> routingTelemetry(InteractionResponse response) {
         if (response.getMetadata() == null) return Map.of();
         var telemetry = new LinkedHashMap<String,Object>();
-        for (String key : List.of("taskRoute", "executionEngine", "modelReceipt", "routingModelReceipt", "codingTask",
+        for (String key : List.of("taskRoute", "executionEngine", "modelReceipt", "routingModelReceipt", "codingTask", "sessionArtifactRefs",
                 "mcpCalls", "dataSupplyFiles", "dataSupplyBytes", "sandboxStarts", "duplicateAssetRegistrations", "analysisFallback")) {
             var value = response.getMetadata().get(key);
             if (value != null) telemetry.put(key, value);
@@ -2228,8 +2228,17 @@ public class AgentTaskService {
     }
 
     private String finalNotificationPayload(ExecutionResultContract resultContract) {
+        return finalNotificationPayload(resultContract, null);
+    }
+
+    private String finalNotificationPayload(ExecutionResultContract resultContract, InteractionResponse response) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("answer", resultContract == null ? "" : resultContract.answerSummary());
+        if (response != null && response.getMetadata() != null
+                && response.getMetadata().get("sessionDelivery") instanceof Map<?,?> delivery
+                && delivery.get("runId") instanceof String run && delivery.get("taskId") instanceof String task) {
+            payload.put("sessionDelivery", Map.of("runId", run, "taskId", task));
+        }
         payload.put("references", resultContract == null ? List.of() : resultContract.citations());
         if (resultContract != null && resultContract.uiResponse() != null
                 && resultContract.uiResponse().visualReport() instanceof Map<?, ?> visual

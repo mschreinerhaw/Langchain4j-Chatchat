@@ -107,9 +107,10 @@ export function resumeDiscovery(binding, summary) {
     },
     after(event) {
       if(!pending || event.sessionID!==binding.id || event.status!=='completed') return;
+      if(event.result?.isError) return;
       if(event.tool==='runtime_python_status') {pending=false;return;}
-      if(!['read','glob','shell'].includes(event.tool) || !Array.isArray(event.result?.content)
-          || event.result.isError || (event.tool==='shell' && event.result.metadata?.exit!==0)) return;
+      if(!['read','glob','shell','write','edit','apply_patch'].includes(event.tool) || !Array.isArray(event.result?.content)
+          || (event.tool==='shell' && event.result.metadata?.exit!==0)) return;
       pending=false;
       try {
         const text=summary(binding.progressDir);

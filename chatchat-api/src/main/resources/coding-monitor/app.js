@@ -639,20 +639,36 @@ function renderRunMetrics(panel,row){
   ['Shell',number(t.shell||0)],['其他工具',number(t.other||0)]]));
  panel.append(text('p','工具按已返回的调用统计，含失败。重复读取结果按 read 回执摘要相同的次数统计，分母为有摘要的成功读取。相同内容可能来自不同文件。','muted'));
  panel.append(text('h3','各回合明细'));
+ const wrap=text('div','','table-wrap');
+ const table=document.createElement('table');
+ table.setAttribute('aria-label','各回合明细');
+ const header=table.createTHead().insertRow();
+ for(const title of ['回合','状态','创建时间','模型请求','Token','耗时','操作']){
+  const th=text('th',title);
+  th.scope='col';
+  header.append(th);
+ }
+ const body=table.createTBody();
  for(const turn of m.turns){
-  const isCurrent=turn.taskId===row.taskId;
-  const label=(turn.deliveryMode==='TEXT'?'文本回合':'执行回合')+(isCurrent?' · 当前':'');
-  const section=facts([[label,labels[turn.status]||turn.status],['创建时间',date(turn.created)],
-   ['模型请求',number(turn.modelRequests)],['Token',turn.tokens==null?'≥ '+number(turn.confirmedTokenLowerBound):number(turn.tokens)],
-   ['耗时',duration(turn.durationMs)]]);
-  section.title=turn.taskId;
-  panel.append(section);
-  if(!isCurrent){
-   const button=text('button','查看'+label+' · '+turn.taskId.slice(-10),'link');
+  const label=turn.deliveryMode==='TEXT'?'文本回合':'执行回合';
+  const tr=body.insertRow();
+  const name=text('td',label);
+  name.title=turn.taskId;
+  tr.append(name,text('td',labels[turn.status]||turn.status),text('td',date(turn.created)),
+   text('td',number(turn.modelRequests)),text('td',turn.tokens==null?'≥ '+number(turn.confirmedTokenLowerBound):number(turn.tokens)),
+   text('td',duration(turn.durationMs)));
+  const action=tr.insertCell();
+  if(turn.taskId===row.taskId){
+   action.append(text('span','当前回合','muted'));
+  }else{
+   const button=text('button','查看详情','link');
+   button.setAttribute('aria-label','查看'+label+'详情 · '+turn.taskId.slice(-10));
    button.onclick=()=>openObservation({runId:row.runId,taskId:turn.taskId}).catch(error=>notice(error.message));
-   panel.append(button);
+   action.append(button);
   }
  }
+ wrap.append(table);
+ panel.append(wrap);
  panel.append(text('p','按同一提交人、同一 Run ID 汇总全部回合。运行耗时包含回合间隔，不含平台前后处理。≥ 表示计量尚不完整。','muted'));
 }
 const detailTabs=['process','run','model','diagnosis','workbench'];
@@ -731,12 +747,6 @@ async function loadDetail(){
  if(context)$('overview').append(text('p',context,'wb-user-task'));
  renderProgress();
  $('overview').append(facts([['执行引擎',engineName(result.engineType)],['创建时间',date(out.createdAt)],['启动时间',date(out.startedAt)],['已执行时间',elapsed(out)],['本回合请求',number(out.usage?.consumed?.modelCalls)]]));
- if(result.runMetrics){
-  const m=result.runMetrics;
-  const link=text('button','整次运行 · '+m.count+' 回合 · '+number(m.requests)+' 次请求 · '+runTokens(m)+' Token · '+runElapsed(m)+'　查看执行指标','link');
-  link.onclick=()=>selectDetailTab('run',true);
-  $('overview').append(link);
- }
  if(out.status==='FAILED'&&out.summary)$('overview').append(text('p',out.summary,'error'));
  const delivery={ARCHIVED:'已归档',PARTIALLY_ARCHIVED:'已归档部分产物',PARTIAL_ARCHIVE_FAILED:'部分产物归档失败',PENDING:'等待交付',NOT_ARCHIVED:'未归档',NOT_APPLICABLE:'不适用'};
  const completed=result.nativeTurnCompleted||[...events.values()].some(row=>row.nativeEventType==='turn.completed');

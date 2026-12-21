@@ -70,4 +70,17 @@ class AgentWorkbenchViewTest {
                     .contains("ValueError: example", "password=[REDACTED]").doesNotContain("private"));
         }
     }
+
+    @Test void fileDiagnosticsNeverIncludeContentsOrRawErrors() throws Exception {
+        var event = json.createObjectNode().put("eventType", "tool.started");
+        var payload = event.putObject("payload").put("toolName","runtime_python_files");
+        payload.putObject("input").put("operation","compare").put("name","secret");
+        assertThat(AgentWorkbenchView.observation(event)).containsEntry("result","比较文件版本");
+        event.put("eventType","tool.failed");
+        payload.put("error","MCP failed: DISTINCT_FILES_REQUIRED: secret");
+        assertThat(AgentWorkbenchView.observation(event).toString()).contains("DISTINCT_FILES_REQUIRED").doesNotContain("secret");
+        event.put("eventType","tool.completed");
+        payload.put("output","{\"cached\":true,\"firstRow\":\"secret\"}");
+        assertThat(AgentWorkbenchView.observation(event).toString()).contains("复用").doesNotContain("secret");
+    }
 }

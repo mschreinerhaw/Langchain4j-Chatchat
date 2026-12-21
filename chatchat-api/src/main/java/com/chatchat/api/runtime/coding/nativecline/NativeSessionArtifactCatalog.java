@@ -33,7 +33,7 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
     private final UserAssetService assets;
     private final org.springframework.beans.factory.ObjectProvider<TemplateWorkflowDirectory> directories;
 
-    private record Candidate(KernelDataScope scope, UserAssetService.File file) {
+    private record Candidate(KernelDataScope scope, UserAssetService.File file, List<String> inputIds, int deliveryRank) {
         Item item() {
             return new Item(file.id().substring(0, 20), file.fileName(), file.size(), file.createdAt(),
                 file.sha256() != null && file.sha256().matches("[0-9a-fA-F]{64}") ? file.sha256().substring(0, 16) : "");
@@ -42,11 +42,25 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
 
     public List<Item> list(InteractionRequest request, InteractionContext context, SkillDefinition skill) {
         try {
-            return discover(request, context, skill).stream().map(Candidate::item).toList();
+            var visible = discover(request, context, skill);
+            var refs = new HashMap<String, String>();
+            for (var file : visible) refs.put(file.file().id(), file.item().ref());
+            return visible.stream().map(candidate -> {
+                var item = candidate.item();
+                var inputs = visibleInputs(candidate.inputIds(), refs);
+                return new Item(item.ref(), item.name(), item.bytes(), item.createdAt(), item.sha256Prefix(), inputs, candidate.deliveryRank());
+            }).toList();
         } catch (RuntimeException unavailable) {
             log.warn("Session catalog unavailable request={} reason={}", context.requestId(), unavailable.getClass().getSimpleName());
             return List.of();
         }
+    }
+
+    // Only expose complete source sets inside this request's already authorized window.
+    static List<String> visibleInputs(List<String> ids, Map<String, String> visible) {
+        if (ids.isEmpty() || !visible.keySet().containsAll(ids)) return List.of();
+        if (new HashSet<>(visible.values()).size() != visible.size()) return List.of();
+        return ids.stream().map(visible::get).toList();
     }
 
     public List<String> resolve(InteractionRequest request, InteractionContext context, SkillDefinition skill, List<String> refs) {
@@ -95,17 +109,22 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
             }
         }
         var graph = new Lineage();
+        var inputsByTask = new HashMap<String, List<String>>();
         var candidates = new ArrayList<Candidate>();
+        var batchRanks = new LinkedHashMap<String, Integer>();
         for (var archive : archives.values().stream().limit(16).toList()) {
             try {
-                graph.verify(archive.task(), task -> parents(archives.get(task), skill.id()));
+                graph.verify(archive.task(), task -> parents(archives.get(task), skill.id(), inputsByTask));
                 var scope = archive.scope();
                 var files = assets.list(UserAssetService.Owner.of(scope), UserAssetService.Kind.ARTIFACT, archive.task(), 100)
                     .stream().filter(file -> eligibleFile(scope.runId(), archive.task(), file)).toList();
                 if (files.isEmpty()) continue;
                 identity.as(scope, Set.of(READ), () -> coding.deliveryAsset(scope, archive.task(),
                     archive.entry().isBlank() ? files.get(0).id() : archive.entry()));
-                files.forEach(file -> candidates.add(new Candidate(scope, file)));
+                // Rank only visible deliveries, never count denied tasks or expose their identifiers.
+                int rank = batchRanks.computeIfAbsent(archive.task(), ignored -> batchRanks.size() + 1);
+                var inputIds = inputsByTask.getOrDefault(archive.task(), List.of());
+                files.forEach(file -> candidates.add(new Candidate(scope, file, inputIds, rank)));
             } catch (RuntimeException denied) {
                 if (Thread.currentThread().isInterrupted() || denied instanceof java.util.concurrent.CancellationException) throw denied;
                 log.debug("Session archive skipped request={} reason={}", context.requestId(), denied.getClass().getSimpleName());
@@ -157,7 +176,7 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
         }
     }
 
-    private List<String> parents(Archive archive, String agent) {
+    private List<String> parents(Archive archive, String agent, Map<String, List<String>> inputsByTask) {
         if (archive == null) throw new SecurityException();
         var scope = archive.scope();
         var task = archive.task();
@@ -194,6 +213,8 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
                 });
                 parents.add(file.taskId());
             }
+            if (!parents.isEmpty())
+                inputsByTask.put(task, inputs.stream().map(i -> i.assetId()).toList());
             return List.copyOf(parents);
         });
     }

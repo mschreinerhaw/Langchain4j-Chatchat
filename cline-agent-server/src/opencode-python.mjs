@@ -79,33 +79,61 @@ const tool = {
 
 const filesTool = {
   name:'files',
-  description:(formats?'Mounted: '+formats+'. ':'')+pairHint+'List versions (empty args), preview (name), stats, first or compare. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
+  description:(formats?'Mounted: '+formats+'. ':'')+pairHint+'List versions (empty args), preview (name), stats, first or compare. recent lists valid receipts; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
-    operation:{type:'string',enum:['preview','compare','stats','first'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
+    operation:{type:'string',enum:['preview','compare','stats','first','recent'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
+    receiptId:{type:'string',maxLength:36,description:'From this workspace. Use alone to replay the full inspection.'},
     compareWith:{type:'string',minLength:1,maxLength:512,description:'Delta is compareWith minus name. Omit both paths for a unique version pair, earlier to later.'},
     full:{type:'boolean',description:'Include sample rows or comparison details again on a cache hit.'}
   }}
 };
 
+function fileError(message){
+  return {isError:true,content:[{type:'text',text:message}]};
+}
+
+async function recentFiles(receiptId){
+  const receipts=[];
+  for(const [key,entry] of [...previewCache].reverse()){
+    if(receiptId && receiptId!==entry.id)continue;
+    if(await inspectionKey(entry.args)!==key){
+      previewCache.delete(key);
+      continue;
+    }
+    const data=JSON.parse(entry.stdout);
+    if(receiptId)return resultContent({cached:true,receiptId,...(data.summary??data.preview)});
+    const names=entry.args.slice(3);
+    if(!names.length && data.summary?.left)names.push(data.summary.left.path,data.summary.right.path);
+    receipts.push({receiptId:entry.id,operation:data.tool.slice('analysis.'.length),paths:names});
+    if(receipts.length===4)break;
+  }
+  if(receiptId)return fileError('RECEIPT_UNAVAILABLE: Missing or changed input. List current mounts with empty arguments.');
+  return receipts;
+}
+
 async function inspectFiles(input={}) {
+  if(input && typeof input==='object' && Object.keys(input).length===1){
+    if(input.operation==='recent')return resultContent({receipts:await recentFiles()});
+    if(typeof input.receiptId==='string' && /^[a-f0-9-]{36}$/.test(input.receiptId))return recentFiles(input.receiptId);
+  }
   if (!input || typeof input!=='object' || Array.isArray(input)
       || Object.keys(input).some(k=>!['name','full','operation','compareWith'].includes(k))
       || Object.hasOwn(input,'full') && typeof input.full!=='boolean')
-    throw Error('Invalid file preview options');
+    return fileError('INVALID_REQUEST: Use receiptId alone, recent alone, or a file operation.');
   const preview=Object.hasOwn(input,'name');
   const operation=input.operation??(Object.hasOwn(input,'compareWith')?'compare':'preview');
   const selected=operation==='compare' && !preview && !Object.hasOwn(input,'compareWith');
   if(!selected && (!['preview','compare','stats','first'].includes(operation)
       || (!preview && operation!=='preview')
       || (operation==='compare')!==Object.hasOwn(input,'compareWith')))
-    throw Error('Specify name for first/stats, name and compareWith for compare. Omit both to list mounted paths.');
+    return fileError('INVALID_REQUEST: Specify name for first/stats, name and compareWith for compare. Omit both to list mounted paths.');
   const args=selected?['--compare-selected']:preview?['--'+operation,input.name]:['--files'];
   if(!selected && operation==='compare')args.push(input.compareWith);
   const response=await execute({module:'analysis_sdk',args});
   const result=JSON.parse(response.content[0].text);
   if(result.exitCode!==0) {
-    let message=result.error || 'File inspection failed';
+    let message=result.exitCode===null?'INVALID_REQUEST: Check operation, workspace-relative path and arguments.':result.error || 'File inspection failed';
     try {
       const {code,detail}=JSON.parse(result.stdout);
       if(['DISTINCT_FILES_REQUIRED','AMBIGUOUS_FILE','UNSUPPORTED_ENCODING','DATASET_INCOMPLETE','DATASET_NOT_FOUND','RESOURCE_LIMIT'].includes(code))
@@ -114,20 +142,25 @@ async function inspectFiles(input={}) {
     } catch {}
     return {isError:true,content:[{type:'text',text:message}]};
   }
-  if(result.stdoutFile)return {isError:true,content:[{type:'text',text:'Inspection receipt too large. Use analysis_sdk in Python and select fields.'}]};
+  if(result.stdoutFile)return {isError:true,content:[{type:'text',text:'RESOURCE_LIMIT: Inspection receipt too large. Use analysis_sdk in Python and select fields.'}]};
   const data=JSON.parse(result.stdout);
+  const receiptId=result.receiptId;
   if(operation==='compare' && result.cached && !input.full){
     const {left,right,identicalContent,rowCountDelta,added,removed,typeChanges}=data.summary;
     const compact=({path,bytes,sha256,encoding,rowCount,selectedVersion})=>({path,bytes,sha256,encoding,rowCount,selectedVersion});
-    return resultContent({cached:true,left:compact(left),right:compact(right),identicalContent,rowCountDelta,
+    return resultContent({cached:true,receiptId,left:compact(left),right:compact(right),identicalContent,rowCountDelta,
       added,removed,typeChanges,details:'full:true returns cached schema and first rows.'});
   }
-  if(data.summary)return resultContent({...data.summary,cached:!!result.cached});
-  if(!preview)return resultContent({files:data.files,total:data.total,truncated:data.truncated,comparison:data.comparison});
+  if(data.summary)return resultContent({cached:!!result.cached,receiptId,...data.summary});
+  if(!preview){
+    const receipts=await recentFiles();
+    return resultContent({files:data.files,total:data.total,truncated:data.truncated,comparison:data.comparison,
+      ...(receipts.length?{receipts}:{})});
+  }
   const {path,encoding,fields,sha256Prefix}=data.preview;
   if(result.cached && !input.full)
-    return resultContent({cached:true,path,encoding,sha256Prefix,fields:fields.map(f=>[f.name,f.type]),sample:'Use full:true to repeat rows.'});
-  return resultContent({...data.preview,python:'analysis_sdk.read_file(name) returns polars.DataFrame'});
+    return resultContent({cached:true,receiptId,path,encoding,sha256Prefix,fields:fields.map(f=>[f.name,f.type]),sample:'Use full:true to repeat rows.'});
+  return resultContent({cached:!!result.cached,receiptId,...data.preview,python:'analysis_sdk.read_file(name) returns polars.DataFrame'});
 }
 
 async function readDiagnostic(stderr) {
@@ -269,6 +302,12 @@ async function capture(stream, name, limit=4096) {
 // SDK signatures are static for this MCP process. Refresh file state on every hit.
 const helpCache=new Map();
 const previewCache=new Map();
+async function inspectionKey(args){
+  if(fileInspection && args[2]==='--compare-selected')return helpers.pairKey();
+  if(!fileInspection || !['--preview','--stats','--first','--compare'].includes(args[2]))return null;
+  const keys=await Promise.all(args.slice(3).map(name=>helpers.previewKey(name)));
+  return keys.every(Boolean)?JSON.stringify([args[2],...keys]):null;
+}
 const rule=dashboard?helpers.reportRule(process.argv):undefined;
 const outputSnapshot=()=>rule?helpers.outputSummary(progress,rule):undefined;
 async function execute(input, render=false) {
@@ -283,15 +322,10 @@ async function execute(input, render=false) {
     return resultContent({cached:true,exitCode:0,stdout:helpCache.get(help),stderr:'',
       outputSnapshot:await outputSnapshot()});
   }
-  const inspectionKey=async()=>{
-    if(fileInspection && args[2]==='--compare-selected')return helpers.pairKey();
-    if (!fileInspection || !['--preview','--stats','--first','--compare'].includes(args[2])) return null;
-    const keys=await Promise.all(args.slice(3).map(name=>helpers.previewKey(name)));
-    return keys.every(Boolean)?JSON.stringify([args[2],...keys]):null;
-  };
-  const key=await inspectionKey();
-  if (key && previewCache.has(key))
-    return resultContent({cached:true,exitCode:0,stdout:previewCache.get(key),stderr:''});
+  const key=await inspectionKey(args);
+  const previous=key && previewCache.get(key);
+  if(previous)return resultContent({cached:true,receiptId:previous.id,exitCode:0,stdout:previous.stdout,stderr:''});
+  let receiptId;
   const useEntry = createSource && args[0].startsWith(workspace+'/work/');
   const entry = useEntry ? [fileURLToPath(new URL('./opencode-python-entry.py',import.meta.url))] : [];
   const relative = args[0].startsWith(workspace+'/') ? args[0].slice(workspace.length+1) : undefined;
@@ -337,9 +371,10 @@ async function execute(input, render=false) {
         if (receipt.schemaVersion==='analysis-tool-receipt.v1' && /^[A-Z0-9_]{1,64}$/.test(receipt.code)) sdkCode=receipt.code;
       } catch {}
     }
-    if (key && !failure && !stdout.saved && !stderr.text && key===await inspectionKey()) {
+    if (key && !failure && !stdout.saved && !stderr.text && key===await inspectionKey(args)) {
       if (previewCache.size>=16) previewCache.delete(previewCache.keys().next().value);
-      previewCache.set(key,stdout.text);
+      receiptId=randomUUID();
+      previewCache.set(key,{id:receiptId,args,stdout:stdout.text});
     }
     if (help && !failure && !stdout.saved && !stderr.text) {
       helpCache.set(help,stdout.text.split('\n').slice(0,10).join('\n')+'\n[Cached overview. fullHelp:true returns full help.]');
@@ -347,7 +382,7 @@ async function execute(input, render=false) {
     const diagnostic = fileInspection && relative && failure ? await readDiagnostic(stderr.text) : null;
     const resume = progress && args[2]==='--report-help' ? await progress.status().catch(()=>null) : null;
     const datasets = dashboard && relative && !failure ? await progress.datasets().catch(()=>[]) : [];
-    return resultContent({exitCode, ...(diagnostic?{diagnostic}:{}), ...(!failure && relative?{outputSnapshot:await outputSnapshot()}:{}), ...(datasets.length ? {dashboardInputs:datasets} : {}), ...(resume?.files.length ? {progress:resume} : {}), stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
+    return resultContent({exitCode,receiptId, ...(diagnostic?{diagnostic}:{}), ...(!failure && relative?{outputSnapshot:await outputSnapshot()}:{}), ...(datasets.length ? {dashboardInputs:datasets} : {}), ...(resume?.files.length ? {progress:resume} : {}), stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),
       ...(args[2]==='--dataset-path'?{operation:'dataset.profile'}:{}),
       ...(!failure && stdout.saved ? {stdoutFile:stdout.saved} : {}), ...(signal ? {signal} : {}),
       ...(failure ? {status:'FAILED',error:sdkCode ? failure+' ('+sdkCode+')' : failure} : {})});
@@ -374,7 +409,9 @@ for await (const line of input) {
       case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool]:[]),...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
       case 'tools/call':
         if (progress && request.params?.name==='status') {
-          result = resultContent(await progress.status());
+          const status=await progress.status();
+          const receipts=await recentFiles();
+          result=resultContent({...status,...(receipts.length?{fileReceipts:receipts}:{})});
         } else if (fileInspection && request.params?.name==='files') {
           result = await inspectFiles(request.params.arguments);
         } else if (dashboard && request.params?.name==='dashboard') {

@@ -12,7 +12,7 @@ public final class AgentWorkbenchView {
     private static final int LIMIT = 8192;
     private static final Set<String> LOCAL_TOOLS = Set.of(
         "read_files", "list_files", "search_files", "search_codebase", "editor", "apply_patch", "execute_command", "run_commands",
-        "runtime_python_execute", "runtime_browser_test", "runtime_browser_chunk",
+        "runtime_python_files", "runtime_python_execute", "runtime_browser_test", "runtime_browser_chunk",
         "shell", "bash", "read", "write", "edit", "glob", "grep");
     private AgentWorkbenchView() {}
 
@@ -81,6 +81,10 @@ public final class AgentWorkbenchView {
                 if (payload.path("nativeSessionId").asText().matches("ses_[A-Za-z0-9_-]{1,128}"))
                     body.put("nativeSessionId", payload.path("nativeSessionId").asText());
                 var input = payload.path("input");
+                if ("runtime_python_files".equals(tool)) {
+                    fileObservation(body, event.path("eventType").asText(), input, payload);
+                    break;
+                }
                 var paths = new ArrayList<String>();
                 if ("runtime_browser_test".equals(tool)) {
                     copyText(body, "viewport", input.path("viewport"));
@@ -123,6 +127,39 @@ public final class AgentWorkbenchView {
             default -> {}
         }
         return body;
+    }
+
+    // File tool responses can contain actual data. Project only fixed labels and error codes.
+    private static void fileObservation(Map<String, Object> body, String event, JsonNode input, JsonNode payload) {
+        if ("tool.started".equals(event)) {
+            String operation = input.path("operation").asText(input.has("compareWith") ? "compare" : input.has("name") ? "preview" : "list");
+            body.put("result", switch (operation) {
+                case "list" -> "查看已挂载文件";
+                case "compare" -> "比较文件版本";
+                case "preview" -> "预览文件";
+                case "first" -> "读取首行";
+                case "stats" -> "统计字段";
+                case "recent" -> "复用文件回执";
+                default -> "检查文件";
+            });
+        } else if ("tool.failed".equals(event)) {
+            String message = payload.path("error").asText("");
+            var reasons = Map.of(
+                "AMBIGUOUS_FILE", "存在同名文件，请使用完整挂载路径。",
+                "DISTINCT_FILES_REQUIRED", "无法唯一确定两个版本，请指定两个不同的挂载路径。",
+                "DATASET_NOT_FOUND", "未找到所选文件，请核对当前挂载清单。",
+                "DATASET_INCOMPLETE", "数据集不完整。",
+                "UNSUPPORTED_ENCODING", "文件编码无法识别。",
+                "SCHEMA_MISMATCH", "文件校验或解析失败，请检查版本、表头和分隔符。",
+                "RESOURCE_LIMIT", "文件回执过大，请缩小字段范围。",
+                "INVALID_REQUEST", "文件工具参数无效，请检查操作和路径。",
+                "RECEIPT_UNAVAILABLE", "当前文件版本没有可复用的回执。");
+            body.put("error", reasons.entrySet().stream().filter(e -> message.contains(e.getKey()))
+                .map(e -> e.getKey() + " · " + e.getValue()).findFirst().orElse("文件检查失败，未返回可识别的错误码。"));
+        } else {
+            boolean cached = payload.path("output").asText("").startsWith("{\"cached\":true");
+            body.put("result", cached ? "已复用文件检查回执" : "文件检查完成");
+        }
     }
 
     private static void addPath(List<String> paths, JsonNode node) {

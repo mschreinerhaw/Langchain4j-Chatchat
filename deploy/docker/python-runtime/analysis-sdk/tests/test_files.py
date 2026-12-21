@@ -186,6 +186,11 @@ def test_compare_selected_pair(tmp_path):
     old = "input/data/1/selected-v1-of-2-created-2026-12-21T03-01-01Z/table.csv"
     new = "input/data/0/selected-v2-of-2-created-2026-12-21T05-01-01Z/table.csv"
     mount(tmp_path, {new: b"a\n2\n3", old: b"a\n1"})
+    with pytest.raises(AnalysisError) as ambiguous:
+        preview_file("table.csv", workspace=tmp_path)
+    assert ambiguous.value.code == "AMBIGUOUS_FILE"
+    assert '"operation": "compare"' in ambiguous.value.detail
+    assert old in ambiguous.value.detail and new in ambiguous.value.detail
     diff = compare_files(workspace=tmp_path)
     assert diff["left"]["path"] == old and diff["right"]["path"] == new
     assert diff["rowCountDelta"] == 1

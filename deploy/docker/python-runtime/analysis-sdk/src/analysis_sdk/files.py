@@ -64,7 +64,16 @@ def _resolve(name, workspace, allow_partial):
     if "/" not in name:
         matches = [path for path in files if PurePosixPath(path).name == name]
         if len(matches) > 1:
-            raise AnalysisError("AMBIGUOUS_FILE", "Multiple matches. Use an exact path from list_files()")
+            # Use only this validated catalog, never a directory scan or an inferred latest file.
+            pair = _version_pair([{"path": path, **_version(path)} for path in files])
+            options = {"matches": len(matches)}
+            if pair and set(pair) == set(matches):
+                options["comparison"] = {"operation": "compare"}
+            options["paths"] = matches[:3]
+            if len(json.dumps(options, ensure_ascii=False).encode()) > 768:
+                del options["paths"]
+            raise AnalysisError("AMBIGUOUS_FILE", "Use an exact path from list_files(). "
+                                + json.dumps(options, ensure_ascii=False))
         if matches:
             name = matches[0]
     if name not in files:

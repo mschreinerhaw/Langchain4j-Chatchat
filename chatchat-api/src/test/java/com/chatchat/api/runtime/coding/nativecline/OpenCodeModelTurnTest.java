@@ -166,4 +166,14 @@ class OpenCodeModelTurnTest {
         assertThat(deadlines.get(1)).isBetween(start.plusSeconds(600), end.plusSeconds(600));
         assertThat(deadlines.get(2)).isEqualTo(inherited);
     }
+
+    @Test void routingKeepsTheFileCatalogWhenDroppingLongDialogue() {
+        var messages = List.of(Map.of("role","system","content","route policy"),
+            Map.of("role","assistant","content","old".repeat(9000)),
+            Map.of("role","catalog","content","{\"historyFiles\":[]}"),
+            Map.of("role","user","content","question"));
+        assertThat(turn.objective(messages,true)).contains("route policy","historyFiles","question")
+            .doesNotContain("oldold","Reply to the latest");
+        assertThat(turn.objective(messages,false)).contains("Reply to the latest");
+    }
 }

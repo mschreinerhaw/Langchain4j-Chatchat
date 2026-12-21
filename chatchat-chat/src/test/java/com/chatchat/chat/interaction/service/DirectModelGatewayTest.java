@@ -483,4 +483,14 @@ class DirectModelGatewayTest {
         assertThatThrownBy(() -> DirectModelGateway.workspaceSelection(route, List.of()))
             .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test void latestDeliveryIsIndependentOfFilenameAndCoversTheWholeBatch() {
+        var items = DirectModelGateway.historyVersions(List.of(
+            new SessionArtifactCatalog.Item("x", "old.json", 1, 100, "", List.of(), 2),
+            new SessionArtifactCatalog.Item("y", "new.json", 2, 101, "", List.of("x"), 1),
+            new SessionArtifactCatalog.Item("z", "notes.md", 3, 102, "", List.of("x"), 1)));
+        assertThat(items.get(0)).containsEntry("deliveryRank", 2).doesNotContainKey("latestDelivery");
+        for (var item : items.subList(1, 3))
+            assertThat(item).containsEntry("latestDelivery", true).containsEntry("taskInputRefs", List.of("x"));
+    }
 }

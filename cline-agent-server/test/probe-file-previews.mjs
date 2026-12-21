@@ -26,6 +26,7 @@ async function call(name,args={}) {
   child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/call',params:{name,arguments:args}})+'\n');
   const reply=JSON.parse((await lines.next()).value);
   assert.equal(reply.id,id);
+  if(reply.result.isError)return {error:reply.result.content[0].text};
   return JSON.parse(reply.result.content[0].text);
 }
 const preview=name=>call('execute',{module:'analysis_sdk',args:['--preview',name]});
@@ -102,11 +103,24 @@ try {
   assert.equal(diff.left.path,old);
   assert.equal(diff.right.path,recent);
   assert.equal(diff.rowCountDelta,1);
+  assert.equal(typeof diff.receiptId,'string');
+  const index=await call('files',{operation:'recent'});
+  assert.equal(index.receipts[0].receiptId,diff.receiptId);
+  assert.equal(index.receipts[0].operation,'compare');
+  assert.ok(!JSON.stringify(index).includes('firstRow'));
+  const replay=await call('files',{receiptId:diff.receiptId});
+  assert.equal(replay.cached,true);
+  assert.deepEqual(replay.left,diff.left);
+  if(!process.argv.includes('--standalone'))
+    assert.deepEqual((await call('status')).fileReceipts,index.receipts);
+  assert.match((await call('files',{operation:'stats'})).error,/INVALID_REQUEST/);
   const hit=await call('files',comparison);
   assert.equal(hit.cached,true);
   assert.equal(hit.left.firstRow,undefined);
   assert.deepEqual((await call('files',{...comparison,full:true})).left.firstRow,{a:1,b:2});
   manifest([entry(recent,data)]);
+  assert.match((await call('files',{receiptId:diff.receiptId})).error,/RECEIPT_UNAVAILABLE/);
+  assert.deepEqual((await call('files',{operation:'recent'})).receipts,[]);
   assert.match((await call('execute',{module:'analysis_sdk',args:['--compare-selected']})).error,/DISTINCT_FILES_REQUIRED/);
   const wide=Buffer.from(Array.from({length:24},(_,i)=>'c'+i).join(',')+'\n'+Array(24).fill('x'.repeat(100)).join(',')+'\n'+Array(24).fill('y'.repeat(100)).join(','));
   writeFileSync(other,wide);

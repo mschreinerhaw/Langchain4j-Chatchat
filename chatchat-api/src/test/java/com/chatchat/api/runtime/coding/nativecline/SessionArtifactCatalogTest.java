@@ -171,4 +171,13 @@ class SessionArtifactCatalogTest {
         assertEquals(16, visible.size());
         assertEquals(true, visible.containsAll(java.util.List.of("data:2", "data:1", "report:20", "report:1")));
     }
+
+    @Test void onlyLinkCompleteVisibleInputSets() {
+        var refs = java.util.Map.of("id1", "a", "id2", "b");
+        assertEquals(java.util.List.of("b", "a"),
+            NativeSessionArtifactCatalog.visibleInputs(java.util.List.of("id2", "id1"), refs));
+        assertTrue(NativeSessionArtifactCatalog.visibleInputs(java.util.List.of("id2", "hidden"), refs).isEmpty());
+        assertTrue(NativeSessionArtifactCatalog.visibleInputs(java.util.List.of("id1"),
+            java.util.Map.of("id1","same","id2","same")).isEmpty());
+    }
 }

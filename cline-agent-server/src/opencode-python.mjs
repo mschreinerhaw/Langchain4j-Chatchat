@@ -46,6 +46,7 @@ const tool = {
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
     + (dashboard ? 'Offline dashboards: runtime_python_dashboard renders directly from rows. Workspace receipts: runtime_python_status. Custom Python: analysis_sdk.Report, charts; module analysis_sdk args ["--report-help"]. ' :
        createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
+    + 'Mounted inputs: from analysis_sdk import list_files, preview_file, read_file; read_file(name) returns a Polars DataFrame (unique basename or input/ path, automatic BOM/encoding). '
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
       : 'Pass a .py path, never a dataset. ') + (createSource
@@ -62,7 +63,7 @@ const tool = {
       module: { type: 'string', enum: ['analysis_sdk'] },
       ...(progress?{fullHelp:{type:'boolean',description:'Include full output on repeated --help or --report-help.'}}:{}),
       args: { type: 'array', items: { type: 'string' }, maxItems: 2,
-        description: 'Optional SDK arguments: --help, --report-help, --discover, --profile-all, --explore, --dataset <reference>, or --query-request work/<file>.json' },
+        description: 'Optional SDK arguments: --files, --preview <name>, --help, --report-help, --discover, --profile-all, --explore, --dataset <reference>, or --query-request work/<file>.json' },
     },
     oneOf: [{ required: ['path'], not: { anyOf: [{ required: ['module'] }, { required: ['args'] }] } },
       { required: ['module'], not: { anyOf: [{ required: ['path'] }, { required: ['source'] }] } }],
@@ -98,7 +99,8 @@ async function pythonArguments(input) {
       throw Error('Invalid analysis_sdk arguments');
     const [option, value] = args;
     if (args.length === 0
-        || args.length === 1 && ['--help', '--report-help', '--discover', '--profile-all', '--explore'].includes(option)
+        || args.length === 1 && ['--files', '--help', '--report-help', '--discover', '--profile-all', '--explore'].includes(option)
+        || args.length === 2 && option === '--preview' && safePath(value) && !value.startsWith('-')
         || args.length === 2 && option === '--dataset' && value.length > 0 && !value.startsWith('-')
         || args.length === 2 && option === '--query-request' && safePath(value)
           && value.startsWith('work/') && value.endsWith('.json'))

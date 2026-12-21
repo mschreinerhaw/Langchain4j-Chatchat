@@ -58,10 +58,46 @@ def run_query(ctx, path, *, exploration=False):
             "inputs": [ctx.evidence(ref) for ref in refs]}
 
 
+def _catalog_operation(args, result):
+    ctx = AnalysisContext.from_task(args.workspace)
+    result.update(pythonVersion=platform.python_version(), inputSnapshotVersion=ctx.snapshot_id)
+    if isinstance(ctx.analysis_programs, dict) and "taskId" in ctx.analysis_programs:
+        result["taskId"] = ctx.analysis_programs["taskId"]
+    if args.explore:
+        result.update(run_query(ctx, "work/analysis/probe.json", exploration=True))
+    elif args.query_request:
+        result.update(run_query(ctx, args.query_request))
+    elif args.discover:
+        result["discovery"] = ctx.analysis_programs
+    elif args.dataset_path is not None:
+        entry = next((item for item in ctx.list_datasets() if item.path == args.dataset_path), None)
+        if entry is None:
+            raise AnalysisError("DATASET_NOT_FOUND", "Path is not registered in this task inventory")
+        result.update(evidence=ctx.evidence(entry.id), profile=ctx.profile(ctx.load_dataset(entry.id)))
+    elif args.dataset:
+        result.update(evidence=ctx.evidence(args.dataset),
+                      profile=ctx.profile(ctx.load_dataset(args.dataset)))
+    elif args.profile_all:
+        profiles = []
+        for entry in ctx.list_datasets():
+            summary = ctx.evidence(entry.id)
+            try:
+                summary["profile"] = ctx.profile(ctx.load_dataset(entry.id))
+            except AnalysisError as error:
+                summary["errorCode"] = error.code
+            profiles.append(summary)
+        result["datasets"] = profiles
+    else:
+        result["datasets"] = [entry.model_dump(mode="json")
+                              for entry in ctx.list_datasets()]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Inspect authorized analysis input")
     parser.add_argument("--workspace", default=".")
     operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--files", action="store_true", help="List mounted analysis files")
+    operation.add_argument("--preview", help="Inspect a mounted file by exact path or unique name")
     operation.add_argument("--dataset", help="Profile one exact dataset reference")
     operation.add_argument("--dataset-path", help="Profile an exact registered snapshot path")
     operation.add_argument("--profile-all", action="store_true", help="Profile the authorized catalog without printing rows")
@@ -79,37 +115,18 @@ def main():
     started = perf_counter_ns()
     result = {"schemaVersion": "analysis-tool-receipt.v1", "tool": tool, "sdkVersion": __version__}
     try:
-        ctx = AnalysisContext.from_task(args.workspace)
-        result.update(pythonVersion=platform.python_version(), inputSnapshotVersion=ctx.snapshot_id)
-        if isinstance(ctx.analysis_programs, dict) and "taskId" in ctx.analysis_programs:
-            result["taskId"] = ctx.analysis_programs["taskId"]
-        if args.explore:
-            result.update(run_query(ctx, "work/analysis/probe.json", exploration=True))
-        elif args.query_request:
-            result.update(run_query(ctx, args.query_request))
-        elif args.discover:
-            result["discovery"] = ctx.analysis_programs
-        elif args.dataset_path is not None:
-            entry = next((item for item in ctx.list_datasets() if item.path == args.dataset_path), None)
-            if entry is None:
-                raise AnalysisError("DATASET_NOT_FOUND", "Path is not registered in this task inventory")
-            result.update(evidence=ctx.evidence(entry.id), profile=ctx.profile(ctx.load_dataset(entry.id)))
-        elif args.dataset:
-            result.update(evidence=ctx.evidence(args.dataset),
-                          profile=ctx.profile(ctx.load_dataset(args.dataset)))
-        elif args.profile_all:
-            profiles = []
-            for entry in ctx.list_datasets():
-                summary = ctx.evidence(entry.id)
-                try:
-                    summary["profile"] = ctx.profile(ctx.load_dataset(entry.id))
-                except AnalysisError as error:
-                    summary["errorCode"] = error.code
-                profiles.append(summary)
-            result["datasets"] = profiles
+        if args.files or args.preview is not None:
+            from .files import list_files, preview_file
+            if args.files:
+                files = list_files(workspace=args.workspace)
+                page = files[:24]
+                while len(json.dumps(page, ensure_ascii=False).encode()) > 6144:
+                    page.pop()
+                result.update(tool="analysis.files", files=page, total=len(files), truncated=len(files) > len(page))
+            else:
+                result.update(tool="analysis.preview", preview=preview_file(args.preview, workspace=args.workspace))
         else:
-            result["datasets"] = [entry.model_dump(mode="json")
-                                  for entry in ctx.list_datasets()]
+            _catalog_operation(args, result)
     except AnalysisError as error:
         result.update(status="FAILED", code=error.code, detail=error.detail[:1000])
     except (ValidationError, ValueError, OSError, RecursionError):

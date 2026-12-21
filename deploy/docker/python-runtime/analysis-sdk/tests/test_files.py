@@ -1,0 +1,105 @@
+from hashlib import sha256
+from io import BytesIO
+import json
+import subprocess
+import sys
+
+import polars as pl
+import pytest
+
+from analysis_sdk import AnalysisContext, AnalysisError, list_files, preview_file, read_file, resolve_file
+
+
+def mount(root, files):
+    entries = []
+    for path, data in files.items():
+        output = root / path
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(data)
+        entries.append(dict(path=path, size=len(data), sha256=sha256(data).hexdigest(), objectVersion="v1"))
+    (root / "input/manifest.json").write_text(json.dumps(dict(
+        schemaVersion="coding_node_input.v1", inputSnapshotVersion="v1", files=entries)))
+
+
+@pytest.mark.parametrize("codec", ["utf-8", "utf-8-sig", "gb18030", "utf-16", "utf-32"])
+def test_chinese_header(tmp_path, codec):
+    mount(tmp_path, {"input/data/1/汇总.csv": '组别,值\r\n甲,12\r\n乙,13\r\n'.encode(codec)})
+    assert list_files(workspace=tmp_path)[0]["path"] == "input/data/1/汇总.csv"
+    sample = preview_file("汇总.csv", workspace=tmp_path, rows=1)
+    assert sample["encoding"] == codec
+    assert sample["fields"] == [{"name": "组别", "type": "String"}, {"name": "值", "type": "Int64"}]
+    assert sample["rows"] == [["甲", 12]]
+    assert read_file("汇总.csv", workspace=tmp_path)["值"].sum() == 25
+    assert resolve_file("汇总.csv", workspace=tmp_path).is_absolute()
+    with pytest.raises(AnalysisError):
+        AnalysisContext.from_task(tmp_path)
+
+
+def test_ambiguous_and_unmounted(tmp_path):
+    mount(tmp_path, {"input/a/x.csv": b"x\n1", "input/b/x.csv": b"x\n2"})
+    (tmp_path / "input/private.csv").write_bytes(b"private")
+    for name in ["x.csv", "input/private.csv", "../x.csv", "/etc/passwd", "input/../x.csv", "input/manifest.json"]:
+        with pytest.raises(AnalysisError):
+            read_file(name, workspace=tmp_path)
+    assert read_file("input/a/x.csv", workspace=tmp_path).item() == 1
+    path = tmp_path / "input/a/x.csv"
+    path.write_bytes(b"x\n9")
+    with pytest.raises(AnalysisError, match="integrity"):
+        preview_file("input/a/x.csv", workspace=tmp_path)
+    path.unlink()
+    path.symlink_to(tmp_path / "input/b/x.csv")
+    with pytest.raises(AnalysisError, match="Symbolic"):
+        list_files(workspace=tmp_path)
+
+
+def test_tabular(tmp_path):
+    mount(tmp_path, {"input/a.tsv": b"code\tvalue\n001\t2.5",
+                     "input/b.csv": b'code;value\n"a;b";1',
+                     "input/c.csv": b"x,x\n1,2"})
+    assert read_file("a.tsv", workspace=tmp_path, schema_overrides={"code": pl.String}).row(0) == ("001", 2.5)
+    assert preview_file("b.csv", workspace=tmp_path)["rows"] == [["a;b", 1]]
+    with pytest.raises(AnalysisError):
+        read_file("c.csv", workspace=tmp_path)
+
+
+@pytest.mark.parametrize("fmt", ["json", "jsonl", "parquet", "arrow", "xlsx"])
+def test_formats(tmp_path, fmt):
+    buf = BytesIO()
+    df = pl.DataFrame({"a": [1, 2]})
+    if fmt == "xlsx":
+        import openpyxl
+        wb = openpyxl.Workbook()
+        wb.active.append(["a"])
+        wb.active.append([1])
+        wb.active.append([2])
+        wb.save(buf)
+    else:
+        getattr(df, "write_"+{"arrow":"ipc", "jsonl":"ndjson"}.get(fmt, fmt))(buf)
+    name = "table." + fmt
+    mount(tmp_path, {"input/" + name: buf.getvalue()})
+    assert preview_file(name, workspace=tmp_path)["rows"] == [[1], [2]]
+    assert read_file(name, workspace=tmp_path).to_dicts() == df.to_dicts()
+
+
+def test_preview_bounds_and_cli(tmp_path):
+    data = b'{"x":"' + b'a'*4000 + b'"}'
+    mount(tmp_path, {"input/data/0/x.json": b'[' + b','.join([data]*400) + b']'})
+    result = preview_file("x.json", workspace=tmp_path)
+    assert result["sampleRows"] == 32 and len(result["rows"][0][0]) == 120
+    with pytest.raises(AnalysisError):
+        preview_file("x.json", rows=100, workspace=tmp_path)
+    for args in (["--files"], ["--preview", "x.json"]):
+        out = subprocess.check_output([sys.executable,"-m","analysis_sdk",*args], cwd=tmp_path)
+        assert json.loads(out)["status"] == "SUCCEEDED" and len(out) < 7000
+
+
+def test_inventory_validation(tmp_path):
+    data = b"id\n1"
+    dataset = dict(datasetReference="a",path="input/data/x.csv",format="CSV",bytes=len(data),
+                   sha256=sha256(data).hexdigest(),rowCount=2,inputStatus="SOURCE_INCOMPLETE")
+    supply = dict(schemaVersion="native-data-supply-inventory.v1",datasets=[dataset])
+    mount(tmp_path, {dataset["path"]: data,"input/data-supply-manifest.json":json.dumps(supply).encode()})
+    with pytest.raises(AnalysisError, match="DATASET_INCOMPLETE"):
+        preview_file("x.csv", workspace=tmp_path)
+    with pytest.raises(AnalysisError, match="row count"):
+        read_file("x.csv", workspace=tmp_path, allow_partial=True)

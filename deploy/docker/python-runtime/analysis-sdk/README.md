@@ -2,6 +2,26 @@
 
 在 Native Cline 任务根目录运行 `python -m analysis_sdk`。使用 `--dataset <数据集引用>` 查看字段、类型、空值数及证据。SDK 使用 Runtime OS 已授权并交付的数据。外层清单绑定对象版本，SDK 核对业务清单和读取的数据文件的摘要、大小及行数。
 
+## 读取任务输入文件
+
+在任务根目录可用 `python -m analysis_sdk --files` 查看前 24 个文件及总数，用 `python -m analysis_sdk --preview 汇总.csv` 获取字段、样本类型及前三行。两个操作的有效载荷各限制在 6 KiB 左右。OpenCode 可通过已有 Python 工具传入 `module="analysis_sdk"` 与相应的 `args`。也可在自己的程序中直接调用以下接口。
+
+```python
+import polars as pl
+from analysis_sdk import list_files, preview_file, read_file, resolve_file
+
+print(list_files())                         # 完整列表，不递归扫描目录
+print(preview_file("汇总.csv", rows=0))      # 仅查看样本字段和类型
+df = read_file("汇总.csv", schema_overrides={"编号": pl.String})
+path = resolve_file("汇总.csv")              # 已校验路径，供自选读取器使用
+```
+
+- 仅解析任务清单中已挂载的支持格式。重名时使用列表返回的完整相对路径。读取前核对大小及 SHA-256，因此预览仍有完整文件校验的 I/O 成本。正式读取带数据集清单的文件还会核对行数。默认拒绝不完整数据集。
+- CSV、TSV、JSON、JSONL/NDJSON 按 BOM 识别 UTF-8/16/32，无 BOM 时以头部 64 KiB 尝试 UTF-8、GB18030。自动识别有歧义时可指定 `encoding="gbk"` 等编码。支持 Parquet、Arrow IPC 和 XLSX 首张工作表。JSON 输入为对象或对象数组。
+- 预览按最多 32 条记录推断类型，文本取前 1 MiB，最多展示 32 个字段、10 行，每格 120 字符。默认返回 3 行，行内值与字段顺序一致。样本可能遗漏稀疏字段、混合类型或前导零。需要完整数据时使用 `read_file`，业务口径和筛选由分析程序决定。
+
+## 使用数据集引用
+
 ```python
 from analysis_sdk import AnalysisContext
 

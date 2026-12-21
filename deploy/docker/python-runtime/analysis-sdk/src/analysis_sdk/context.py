@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
+import csv
 from hashlib import file_digest
 import json
 from pathlib import Path, PurePosixPath
@@ -110,7 +111,7 @@ class AnalysisContext:
         return cls._open(Path(workspace).resolve(), str(manifest).replace("\\", "/"))
 
     @classmethod
-    def _open(cls, root, manifest):
+    def _open(cls, root, manifest, *, transport_only=False):
         try:
             files = {}
             snapshot_id = None
@@ -131,6 +132,8 @@ class AnalysisContext:
                 if manifest is None:
                     matches = [name for name in files
                                if PurePosixPath(name).name == "data-supply-manifest.json"]
+                    if not matches and transport_only:
+                        return cls(root, {}, {}, {}, snapshot_id, files)
                     if len(matches) != 1:
                         raise ValueError("Expected a single Native data supply inventory")
                     manifest = matches[0]
@@ -211,40 +214,18 @@ class AnalysisContext:
         overrides = dict(schema_overrides or {})
         try:
             _verify(path, entry.size, entry.sha256)
+            from .files import _read
             if entry.size == 0 and entry.row_count == 0:
                 frame = pl.DataFrame(schema={**dict.fromkeys(entry.fields, pl.Null), **overrides})
-            elif entry.format in ("JSONL", "JSON_LINES", "JSON"):
-                if entry.format == "JSON":
-                    rows = _decode(path.read_bytes())
-                    rows = [rows] if isinstance(rows, dict) else rows
-                else:
-                    with path.open("rb") as source:
-                        rows = [_decode(line) for line in source]
-                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-                    raise ValueError("Expected object records")
-                if rows:
-                    # Polars determines available columns from the first dictionary.
-                    columns = dict.fromkeys(key for row in rows for key in row)
-                    first = rows[0]
-                    rows[0] = dict.fromkeys(columns) | first
-                    frame = pl.from_dicts(rows, schema_overrides=overrides, infer_schema_length=None)
-                else:
-                    frame = pl.DataFrame(schema={**dict.fromkeys(entry.fields, pl.Null), **overrides})
-            elif entry.format == "CSV":
-                frame = pl.read_csv(path, schema_overrides=overrides, infer_schema_length=None)
-            elif entry.format == "PARQUET":
-                frame = pl.read_parquet(path, parallel="none")
-            elif entry.format in ("XLSX", "EXCEL"):
-                frame = pl.read_excel(path, engine="openpyxl", schema_overrides=overrides)
             else:
-                frame = pl.read_ipc(path)
+                frame, _ = _read(path, entry.format, overrides, fields=entry.fields)
             absent = (set(required_fields) | overrides.keys()) - set(frame.columns)
             if absent:
                 raise AnalysisError("FIELD_NOT_FOUND", f"{dataset_id}: {', '.join(sorted(absent))}")
             if frame.height != entry.row_count:
                 raise AnalysisError("SCHEMA_MISMATCH", f"Row count mismatch: {dataset_id}")
             return frame.cast(overrides) if overrides else frame
-        except (MemoryError, pl.exceptions.PolarsError, ValueError, OSError) as error:
+        except (MemoryError, pl.exceptions.PolarsError, ValueError, OSError, csv.Error) as error:
             code = "RESOURCE_LIMIT" if isinstance(error, MemoryError) else "SCHEMA_MISMATCH"
             raise AnalysisError(code, f"Cannot load {dataset_id}: {error}") from error
 

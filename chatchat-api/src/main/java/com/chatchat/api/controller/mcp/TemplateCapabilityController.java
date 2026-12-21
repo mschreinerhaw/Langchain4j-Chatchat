@@ -48,7 +48,7 @@ public class TemplateCapabilityController {
             if(saved.path("templateKey").isTextual())ownerGrants.ensureUserOwnerGrant(ResourceAuthorizationPort.TEMPLATE,access.tenant(request),saved.path("templateKey").asText(),access.user(request));
             if(saved.path("publication").path("toolName").isTextual()) {
                 ownerGrants.ensureUserOwnerGrant(ResourceAuthorizationPort.MCP_TOOL,access.tenant(request),TemplateToolNames.local(saved.path("publication").path("toolName").asText()),access.user(request));
-                runtime.refresh();
+                syncPublication(saved.path("publication"));
             }
             audit(request,"sql-authoring-"+method.toLowerCase(Locale.ROOT),saved.path("id").asText());
         }
@@ -90,14 +90,22 @@ public class TemplateCapabilityController {
         if (agent != null) {
             bindReviewed(request, agent, saved.path("toolName").asText(), saved);
         }
-        runtime.refresh();
+        syncPublication(saved);
         return ApiResponse.success(saved);
     }
     @PostMapping("/publications/{id}/offline") public ApiResponse<JsonNode> offline(HttpServletRequest request, @PathVariable("id") String id) {
         authorize(request, "mcp:publication:publish");
         if (!id.matches("[a-zA-Z0-9-]{1,64}")) throw new IllegalArgumentException("Invalid publication ID");
         var result = client.request("POST", "/api/v1/template-capabilities/publications/" + id + "/offline" + scope(request), null);
-        audit(request, "template-offline", id); runtime.refresh(); return ApiResponse.success(result);
+        audit(request, "template-offline", id); syncPublication(result); return ApiResponse.success(result);
+    }
+
+    private void syncPublication(JsonNode release) {
+        runtime.refresh();
+        String state = release.path("state").asText();
+        if ("RUNNING".equals(state) || "OFFLINE".equals(state)) {
+            identities.syncTemplatePublication(release.path("toolName").asText(), "OFFLINE".equals(state));
+        }
     }
     @GetMapping("/agents") public ApiResponse<List<Map<String, String>>> agentCatalog(HttpServletRequest request) {
         if (access.user(request) == null || !identities.hasPermission(access.user(request), "platform:agents:workshop")) throw new SecurityException("Agent assignment denied");

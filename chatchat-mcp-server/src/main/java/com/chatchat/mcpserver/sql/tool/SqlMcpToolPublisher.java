@@ -816,6 +816,8 @@ public class SqlMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
         governance.put("audit", mutableMap("enabled", true, "log_params", true, "log_result_summary", true));
         Map<String, Object> meta = new LinkedHashMap<>(
             governanceFactory.toMeta("sql_gateway", "sql_query_execute", governance, null));
+        // The router supplies the actual datasource and checks it again after resolution.
+        meta.put("authorizationScope", Map.of("assetType", "sql_datasource", "capability", "execute", "action", "query"));
         meta.put("data_type", "DATA_FETCH");
         meta.put("runtime_action", "confirm_required");
         meta.put("runtimeAction", "confirm_required");

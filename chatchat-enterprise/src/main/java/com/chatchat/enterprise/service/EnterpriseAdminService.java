@@ -1177,6 +1177,29 @@ public class EnterpriseAdminService implements ApplicationRunner {
         return saved;
     }
 
+    /** Reconcile only the named template after a confirmed publication change. */
+    @Transactional
+    public void syncTemplatePublication(String toolName, boolean offline) {
+        String local = com.chatchat.common.tool.TemplateToolNames.local(toolName);
+        String remote = com.chatchat.common.tool.TemplateToolNames.remote(toolName);
+        var live = runtimeKernel.tools(McpToolQuery.all()).stream()
+            .filter(t -> local.equals(t.localToolName()) && remote.equals(t.remoteToolName()))
+            .findFirst();
+        if (offline) {
+            // Another release of this logical tool may still be running.
+            if (live.isPresent()) return;
+            toolAssetRepository.findByLocalToolName(local)
+                .filter(asset -> remote.equals(asset.getRemoteToolName()) && asset.isEnabled())
+                .ifPresent(asset -> {
+                    asset.setEnabled(false);
+                    asset.setStatus("offline");
+                    toolAssetRepository.save(asset);
+                });
+        } else {
+            live.ifPresent(this::saveRegisteredTool);
+        }
+    }
+
     /**
      * Synchronizes the mcp tools.
      *
@@ -1196,23 +1219,25 @@ public class EnterpriseAdminService implements ApplicationRunner {
     @Transactional
     public List<McpToolAsset> syncRegisteredMcpTools() {
         List<McpToolDescriptor> registered = runtimeKernel.tools(McpToolQuery.all());
-        for (McpToolDescriptor tool : registered) {
-            McpToolAsset asset = toolAssetRepository.findByLocalToolName(tool.localToolName())
-                .orElseGet(McpToolAsset::new);
-            asset.setLocalToolName(tool.localToolName());
-            asset.setServiceId(tool.serviceId());
-            Object serviceName = tool.metadata().get("serviceName");
-            asset.setServiceName(trimToNull(serviceName == null ? tool.serviceId() : String.valueOf(serviceName)));
-            asset.setRemoteToolName(tool.remoteToolName());
-            asset.setDescription(trimToNull(tool.description()));
-            asset.setResourceType("tool");
-            asset.setEnabled(true);
-            asset.setStatus("online");
-            toolAssetRepository.save(asset);
-        }
+        registered.forEach(this::saveRegisteredTool);
         audit(null, null, "system", "mcp_tool", "sync", "mcp_tool", null,
             "synced registered tools: " + registered.size());
         return toolAssetRepository.findAllByOrderByLocalToolNameAsc();
+    }
+
+    private void saveRegisteredTool(McpToolDescriptor tool) {
+        McpToolAsset asset = toolAssetRepository.findByLocalToolName(tool.localToolName())
+            .orElseGet(McpToolAsset::new);
+        asset.setLocalToolName(tool.localToolName());
+        asset.setServiceId(tool.serviceId());
+        Object serviceName = tool.metadata().get("serviceName");
+        asset.setServiceName(trimToNull(serviceName == null ? tool.serviceId() : String.valueOf(serviceName)));
+        asset.setRemoteToolName(tool.remoteToolName());
+        asset.setDescription(trimToNull(tool.description()));
+        asset.setResourceType("tool");
+        asset.setEnabled(true);
+        asset.setStatus("online");
+        toolAssetRepository.save(asset);
     }
 
     /**

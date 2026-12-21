@@ -14,6 +14,33 @@ class TemplateWorkflowMcpTest {
     private final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
     private final String id="a".repeat(64);
 
+    @Test void replayKeyIgnoresNestedObjectOrderButPreservesTaskReleaseAndArrayOrder() {
+        var nested=new LinkedHashMap<String,Object>();
+        nested.put("z",1);
+        nested.put("a",List.of(1,2));
+        var params=Map.of("filter",nested);
+        var key=TemplateWorkflowMcp.executionKey(json,"task",id,params);
+        nested.remove("z");
+        nested.put("z",1);
+        assertEquals(key,TemplateWorkflowMcp.executionKey(json,"task",id,params));
+        assertNotEquals(key,TemplateWorkflowMcp.executionKey(json,"other",id,params));
+        assertNotEquals(key,TemplateWorkflowMcp.executionKey(json,"task","other",params));
+        nested.put("a",List.of(2,1));
+        assertNotEquals(key,TemplateWorkflowMcp.executionKey(json,"task",id,params));
+    }
+
+    @Test void repeatsPreserveDatasetEvidenceAndDoNotClaimPendingSuccess() {
+        var pending=Map.<String,Object>of("status","AWAITING_APPROVAL");
+        assertSame(pending,TemplateWorkflowMcp.replayReceipt(pending));
+        var original=Map.<String,Object>of("status","SUCCEEDED","datasetReference","workflow:x",
+                "columns",List.of("x"),"complete",false,"sha256",id);
+        var replay=TemplateWorkflowMcp.replayReceipt(original);
+        assertEquals(true,replay.get("reused"));
+        assertFalse(replay.containsKey("columns"));
+        assertTrue(original.containsKey("columns"));
+        for(String key:List.of("complete","sha256","datasetReference")) assertEquals(original.get(key),replay.get(key));
+    }
+
     @Test void apiReadScopeUsesTheBoundServiceAndNeverDowngradesWrites() {
         var row=json.createObjectNode().put("templateKey","api_service:example").put("operationLevel","read");
         var e=new TemplateWorkflowDirectory.Entry("id","asset","bound-api","group","executor",1,"api-template-workflow.v1",row);

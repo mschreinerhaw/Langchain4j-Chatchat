@@ -46,6 +46,33 @@ class EnterpriseAdminProtectedUserTest {
     private SysRoleRepository roleRepository;
     private SysPermissionRepository permissionRepository;
     private EnterpriseAdminService service;
+    private final McpToolAssetRepository tools = mock(McpToolAssetRepository.class);
+    private final McpRuntimeKernel kernel = mock(McpRuntimeKernel.class);
+
+    @Test void confirmedOfflineOnlyReconcilesTheMatchingAbsentTool() {
+        String remote = "tpl_" + "a".repeat(32);
+        String local = com.chatchat.common.tool.TemplateToolNames.local(remote);
+        var asset = new com.chatchat.enterprise.entity.mcp.McpToolAsset();
+        asset.setRemoteToolName(remote);
+        asset.setLocalToolName(local);
+        when(tools.findByLocalToolName(local)).thenReturn(Optional.of(asset));
+        var live = mock(com.chatchat.common.mcp.service.McpToolDescriptor.class);
+        when(live.localToolName()).thenReturn(local);
+        when(live.remoteToolName()).thenReturn(remote);
+        when(kernel.tools(any())).thenReturn(List.of(live));
+        service.syncTemplatePublication(remote,true);
+        assertThat(asset.isEnabled()).isTrue();
+        when(kernel.tools(any())).thenReturn(List.of());
+        service.syncTemplatePublication(remote,true);
+        service.syncTemplatePublication(remote,true);
+        assertThat(asset.isEnabled()).isFalse();
+        assertThat(asset.getStatus()).isEqualTo("offline");
+        verify(tools).save(asset);
+        when(kernel.tools(any())).thenReturn(List.of(live));
+        service.syncTemplatePublication(remote,false);
+        assertThat(asset.isEnabled()).isTrue();
+        assertThat(asset.getStatus()).isEqualTo("online");
+    }
 
     @BeforeEach
     void setUp() {
@@ -71,11 +98,11 @@ class EnterpriseAdminProtectedUserTest {
             mock(ResourceGrantRepository.class),
             mock(ExternalOrgRepository.class),
             mock(ExternalUserRepository.class),
-            mock(McpToolAssetRepository.class),
+            tools,
             mock(McpToolPermissionRepository.class),
             mock(DataSourceConfigRepository.class),
             mock(SysAuditLogRepository.class),
-            mock(McpRuntimeKernel.class),
+            kernel,
             mock(EmbedLoginTokenRepository.class),
             internalCredentials,
             mock(com.chatchat.enterprise.auth.ExternalAuthStore.class)

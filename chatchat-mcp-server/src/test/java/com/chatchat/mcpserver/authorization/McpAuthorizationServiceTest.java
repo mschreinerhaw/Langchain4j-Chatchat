@@ -75,6 +75,13 @@ class McpAuthorizationServiceTest {
         when(registry.getToolMetadata("gateway")).thenReturn(com.chatchat.common.tool.ToolMetadata.builder()
             .metadata(Map.of("authorizationScope",Map.of("assetType","sql_datasource","capability","execute","action","query"))).build());
         authority.setToolRegistry(registry);
+        var implicit=new com.chatchat.common.mcp.service.McpServiceCall(null,"scope-implicit","client","gateway",Map.of(),
+            Map.of("tenantId","tenant-1","userId","user-1"),0);
+        try(var ignored=McpInvocationContext.openCall(implicit)) {
+            assertThat(authority.authorizeResolvedResource("gateway","sql_datasource","db-allowed").allowed()).isTrue();
+            assertThat(authority.authorizeResolvedResource("gateway","sql_datasource","db-foreign").allowed()).isFalse();
+            assertThat(authority.authorizeResolvedResource("gateway","sql_datasource","db-allowed","write").allowed()).isFalse();
+        }
         var call=new com.chatchat.common.mcp.service.McpServiceCall(null,"scope-target","client","gateway",Map.of(),
             Map.of("tenantId","tenant-1","userId","user-1","scopeExpression","mcp:sql_datasource:execute:query@tenant=tenant-1;domain=db-allowed;level=read"),0);
         try(var ignored=McpInvocationContext.openCall(call)) {

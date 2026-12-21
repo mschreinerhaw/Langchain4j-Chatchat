@@ -281,11 +281,16 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                 "reviewed_template_discovery_agent",e.template(),e.executor(),e.target(),null,null,null,null);
             attrs.put("executionPlan",Map.of("parameters",Map.of(McpTemplateBindingEvidence.CONTEXT_KEY,binding.toMap())));
         }
-        String id=evidence.hash(List.of(c.taskId(),e.id(),new TreeMap<>(compiled.parameters())));
+        var lease=tasks.ownership(c.scope(),c.taskId());
+        String legacy=evidence.hash(List.of(c.taskId(),e.id(),new TreeMap<>(compiled.parameters())));
+        String canonical="read".equals(e.row().path("operationLevel").asText())
+                ? executionKey(json,c.taskId(),e.id(),compiled.parameters()) : legacy;
+        // Honor previously admitted work, including pending approvals, across rolling upgrades.
+        String id=!legacy.equals(canonical) && tasks.privateState(c.scope(),c.taskId(),STATE+legacy)!=null
+                ? legacy : canonical;
         if(resume!=null && !id.equals(resume)) throw new SecurityException();
         if(resume!=null && approvals.waitingFor(c,resume)) return waiting(resume);
         String key=STATE+id;
-        var lease=tasks.ownership(c.scope(),c.taskId());
         var pending=json.valueToTree(Map.of("executionId",id,"templateId",e.id(),"status","IN_PROGRESS_OR_UNKNOWN"));
         String admission=evidence.atomic(c,()->{
             if(tasks.privateState(c.scope(),c.taskId(),key)!=null) return "EXISTING";
@@ -303,7 +308,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         String binding=parameterHash(json,Map.of("execution",id,"target",e.target(),"executor",e.executor(),
                 "release",e.row(),"input",input,"plugin",e.plugin()));
         var decision=admission.equals("EXISTING") ? approvals.claim(c,id,binding) : null;
-        if(admission.equals("EXISTING") && decision==null) return receipt(c,entries,id,false);
+        if(admission.equals("EXISTING") && decision==null) return replayReceipt(receipt(c,entries,id,false));
         if(decision!=null && "WAITING".equals(decision.status())) return waiting(id);
         var result=new LinkedHashMap<>(json.convertValue(pending,MAP));
         try {
@@ -361,7 +366,23 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         return Map.of("executionId",id,"status","AWAITING_APPROVAL","approvalRequired",true);
     }
 
+    static String executionKey(ObjectMapper json,String task,String entry,Map<?,?> parameters) {
+        return orderedHash(json,List.of(task,entry,parameters));
+    }
+
+    static Map<String,Object> replayReceipt(Map<String,Object> receipt) {
+        if (!"SUCCEEDED".equals(receipt.get("status"))) return receipt;
+        var result=new LinkedHashMap<>(receipt);
+        result.put("reused",true);
+        result.remove("columns"); // Available on the original receipt via get_execution_status.
+        return result;
+    }
+
     public static String parameterHash(ObjectMapper json, Map<?,?> values) {
+        return orderedHash(json,values);
+    }
+
+    private static String orderedHash(ObjectMapper json,Object values) {
         try {
             return UserAssetService.hash(json.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).writeValueAsBytes(values));
         } catch(java.io.IOException invalid) { throw new IllegalArgumentException(invalid); }

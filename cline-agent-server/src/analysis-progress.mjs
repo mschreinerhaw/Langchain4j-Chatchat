@@ -134,6 +134,15 @@ export async function previewKey(name) {
   } catch { return null; }
 }
 
+export async function inventoryKey() {
+  try {
+    const {version,files}=await inventory();
+    if(files.length>32)return null;
+    const identities=await Promise.all(files.map(({path})=>identity(path)));
+    return version===(await inventory()).version ? JSON.stringify([version,...identities]) : null;
+  } catch { return null; }
+}
+
 // Bind implicit pair comparisons to both paths and to the inventory that selected them.
 // Python alone validates the version markers, ordering, name and input digests.
 export async function pairKey() {
@@ -151,7 +160,7 @@ export async function fileCapabilities() {
   const {files}=await inventory();
   const counts=new Map();
   for(const {path} of files) {
-    const match=/\.(csv|tsv|jsonl?|ndjson|arrow|ipc|feather|parquet|xlsx)$/i.exec(path);
+    const match=/\.(csv|tsv|jsonl?|ndjson|arrow|ipc|feather|parquet|xlsx|md|txt)$/i.exec(path);
     if (!match || /\/(data-supply-manifest|source-\d+-context|manifest)\.json$/.test(path)) continue;
     const format=match[1].toUpperCase();
     counts.set(format,(counts.get(format)??0)+1);
@@ -193,7 +202,7 @@ async function mountedInputs() {
   try {
     const {files}=await inventory();
     for(const {path,size} of files) {
-      if(!/\.(csv|tsv|jsonl?|ndjson|arrow|ipc|feather|parquet|xlsx)$/i.test(path)
+      if(!/\.(csv|tsv|jsonl?|ndjson|arrow|ipc|feather|parquet|xlsx|md|txt)$/i.test(path)
         || /\/(data-supply-manifest|source-\d+-context|manifest)\.json$/.test(path))continue;
       if(snapshots.length>=8)return {state:'partial',snapshots};
       await identity(path);

@@ -101,6 +101,7 @@ def main():
     operation.add_argument("--stats", help="Full-file field statistics")
     operation.add_argument("--compare-selected", action="store_true", help="Compare the unique mounted version pair")
     operation.add_argument("--compare", nargs=2, help="Compare two mounted paths in order")
+    operation.add_argument("--content", help="Complete small UTF-8 JSON/MD/TXT result")
     operation.add_argument("--preview", help="Inspect a mounted file by exact path or unique name")
     operation.add_argument("--dataset", help="Profile one exact dataset reference")
     operation.add_argument("--dataset-path", help="Profile an exact registered snapshot path")
@@ -119,9 +120,12 @@ def main():
     started = perf_counter_ns()
     result = {"schemaVersion": "analysis-tool-receipt.v1", "tool": tool, "sdkVersion": __version__}
     try:
-        if args.compare_selected or args.compare or args.first is not None or args.stats is not None:
+        if args.content is not None or args.compare_selected or args.compare or args.first is not None or args.stats is not None:
             from .files import compare_files, field_stats, first_row, _sample
-            if args.compare_selected or args.compare:
+            if args.content is not None:
+                from .files import file_content
+                op, summary = "content", file_content(args.content, workspace=args.workspace)
+            elif args.compare_selected or args.compare:
                 op, summary = "compare", compare_files(*(args.compare or []), workspace=args.workspace)
             elif args.first is not None:
                 op, summary = "first", _sample(first_row(args.first, workspace=args.workspace))
@@ -131,12 +135,20 @@ def main():
                 raise AnalysisError("RESOURCE_LIMIT", "Wide result. Use analysis_sdk in Python and select fields.")
             result.update(tool="analysis." + op, summary=summary)
         elif args.files or args.preview is not None:
-            from .files import list_files, preview_file, _version_pair
+            from .files import list_files, preview_file, _version_pair, _content_outline
             if args.files:
-                files = list_files(workspace=args.workspace)
-                if _version_pair(files):
+                files = list_files(workspace=args.workspace, documents=True)
+                for item in files:
+                    if item["format"] in ("JSON", "TEXT") and item["bytes"] <= 6144:
+                        item["operation"] = "content"
+                if _version_pair([item for item in files if item["format"] != "TEXT"]):
                     result["comparison"] = {"operation": "compare"}
                 page = files[:24]
+                for item in page[:4]:
+                    if item.get("selectedVersion") and item.get("operation") == "content":
+                        outline = _content_outline(item, args.workspace)
+                        if outline and len(json.dumps(page + [outline], ensure_ascii=False).encode()) < 5900:
+                            item["outline"] = outline
                 while len(json.dumps(page, ensure_ascii=False).encode()) > 6144:
                     page.pop()
                 result.update(tool="analysis.files", files=page, total=len(files), truncated=len(files) > len(page))

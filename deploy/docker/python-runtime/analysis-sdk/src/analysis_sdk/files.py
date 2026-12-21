@@ -1,6 +1,7 @@
 """Read only registered task inputs. Samples are not authoritative dataset profiles."""
 from decimal import Decimal
 import codecs
+import hashlib
 import csv
 import io
 import math
@@ -24,7 +25,7 @@ _BOMS = ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"),
          (codecs.BOM_UTF16_BE, "utf-16"))
 
 
-def _catalog(workspace):
+def _catalog(workspace, *, documents=False):
     ctx = AnalysisContext._open(Path(workspace).resolve(), None, transport_only=True)
     datasets = {entry.path: entry for entry in ctx.list_datasets()}
     metadata = {entry.context_path for entry in datasets.values()}
@@ -32,6 +33,8 @@ def _catalog(workspace):
     for path, bound in ctx._files.items():
         entry = datasets.get(path)
         fmt = entry.format if entry else _FORMATS.get(PurePosixPath(path).suffix.lower()[1:])
+        if documents and not fmt and PurePosixPath(path).suffix.lower() in (".md", ".txt"):
+            fmt = "TEXT"
         if fmt and path not in metadata and path != "input/manifest.json" and not path.endswith("/data-supply-manifest.json"):
             files[path] = (bound, fmt, entry)
     return ctx, files
@@ -48,16 +51,16 @@ def _version(path):
             "createdUtc": f"{match[3]}:{match[4]}:{match[5]}"}
 
 
-def list_files(*, workspace: str | Path = ".") -> list[dict]:
+def list_files(*, workspace: str | Path = ".", documents=False) -> list[dict]:
     """List mounted tabular inputs without opening their contents."""
-    _, files = _catalog(workspace)
+    _, files = _catalog(workspace, documents=documents)
     return [{"path": path, **_version(path), "format": fmt, "bytes": bound.size, "sha256Prefix": bound.sha256[:16],
              "status": entry.status if entry else "MOUNTED"}
             for path, (bound, fmt, entry) in files.items()]
 
 
-def _resolve(name, workspace, allow_partial):
-    ctx, files = _catalog(workspace)
+def _resolve(name, workspace, allow_partial, *, documents=False):
+    ctx, files = _catalog(workspace, documents=documents)
     name = str(name)
     if not name or any(c in name for c in ("\\", ":", "\0")):
         raise AnalysisError("DATASET_NOT_FOUND", "Use a file name or an exact input/ path")
@@ -274,6 +277,39 @@ def _cell(value):
     if isinstance(value, (dict, list, bytes)):
         return f"<{type(value).__name__}: {len(value)}>"
     return str(value)[:120]
+
+
+def _content_outline(item, workspace):
+    # Only selected, small, transport-bound artifacts. Return shape, never sample values.
+    try:
+        text = file_content(item["path"], workspace=workspace)["text"]
+        if item["format"] == "TEXT":
+            return {"lines": len(text.splitlines())}
+        value = _decode(text)
+        if isinstance(value, dict):
+            return {"keyCount": len(value), "keys": [key[:40] for key in islice(value, 8)]}
+        if isinstance(value, list):
+            return {"items": len(value)}
+        return {"scalar": True}
+    except (AnalysisError, OSError, ValueError, RecursionError):
+        return None
+
+
+def file_content(name, *, workspace="."):
+    """Return complete bounded UTF-8 content, preserving nested JSON and numeric spelling."""
+    path, bound, fmt, _ = _resolve(name, workspace, False, documents=True)
+    if fmt not in ("JSON", "TEXT") or bound.size > 6144:
+        raise AnalysisError("RESOURCE_LIMIT", "Content requires JSON, MD or TXT up to 6144 bytes")
+    with path.open("rb") as handle:
+        raw = handle.read(6145)
+    if len(raw) != bound.size or hashlib.sha256(raw).hexdigest() != bound.sha256:
+        raise AnalysisError("SCHEMA_MISMATCH", "Snapshot changed")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeError:
+        raise AnalysisError("UNSUPPORTED_ENCODING", "Content requires UTF-8") from None
+    return {"path": bound.path, **_version(bound.path), "bytes": bound.size, "sha256": bound.sha256,
+            "format": fmt, "complete": True, "text": text}
 
 
 def preview_file(name: str | Path, *, workspace: str | Path = ".",

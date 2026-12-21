@@ -200,3 +200,24 @@ def test_compare_selected_pair(tmp_path):
         mount(tmp_path, {old: b"a\n1", bad: b"a\n2"})
         with pytest.raises(AnalysisError, match="unique mounted version pair"):
             compare_files(workspace=tmp_path)
+
+
+def test_content_preserves_nested_values_without_widening_table_discovery(tmp_path):
+    from analysis_sdk import file_content
+    text = '{"nested":[{"n":1.2300,"id":9007199254740993}]}'
+    mount(tmp_path, {"input/a/report.json": text.encode(), "input/b/notes.md": b"# Notes"})
+    assert file_content("report.json", workspace=tmp_path)["text"] == text
+    assert file_content("notes.md", workspace=tmp_path)["complete"]
+    assert len(list_files(workspace=tmp_path)) == 1
+    assert len(list_files(workspace=tmp_path, documents=True)) == 2
+    mount(tmp_path, {"input/b/notes.md": b"# Notes"})
+    with pytest.raises(AnalysisError, match="Unknown input"):
+        file_content("report.json", workspace=tmp_path)
+
+
+@pytest.mark.parametrize("data", [b"X" * 6145, b"\xff"])
+def test_content_never_returns_silent_partial_text(tmp_path, data):
+    from analysis_sdk import file_content
+    mount(tmp_path, {"input/a/notes.txt": data})
+    with pytest.raises(AnalysisError):
+        file_content("notes.txt", workspace=tmp_path)

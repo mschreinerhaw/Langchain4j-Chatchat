@@ -79,10 +79,10 @@ const tool = {
 
 const filesTool = {
   name:'files',
-  description:(formats?'Mounted: '+formats+'. ':'')+pairHint+'List versions (empty args), preview (name), stats, first or compare. recent lists valid receipts; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
+  description:(formats?'Mounted: '+formats+'. ':'')+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
-    operation:{type:'string',enum:['preview','compare','stats','first','recent'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
+    operation:{type:'string',enum:['preview','content','compare','stats','first','recent'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
     receiptId:{type:'string',maxLength:36,description:'From this workspace. Use alone to replay the full inspection.'},
     compareWith:{type:'string',minLength:1,maxLength:512,description:'Delta is compareWith minus name. Omit both paths for a unique version pair, earlier to later.'},
     full:{type:'boolean',description:'Include sample rows or comparison details again on a cache hit.'}
@@ -96,7 +96,7 @@ function fileError(message){
 async function recentFiles(receiptId){
   const receipts=[];
   for(const [key,entry] of [...previewCache].reverse()){
-    if(receiptId && receiptId!==entry.id)continue;
+    if(entry.args[2]==='--files'||(receiptId && receiptId!==entry.id))continue;
     if(await inspectionKey(entry.args)!==key){
       previewCache.delete(key);
       continue;
@@ -105,7 +105,11 @@ async function recentFiles(receiptId){
     if(receiptId)return resultContent({cached:true,receiptId,...(data.summary??data.preview)});
     const names=entry.args.slice(3);
     if(!names.length && data.summary?.left)names.push(data.summary.left.path,data.summary.right.path);
-    receipts.push({receiptId:entry.id,operation:data.tool.slice('analysis.'.length),paths:names});
+    const info=data.summary??data.preview;
+    const facts=info.left&&info.right
+      ? {identicalContent:info.identicalContent,rowCountDelta:info.rowCountDelta}
+      : {bytes:info.bytes,sha256Prefix:info.sha256?.slice(0,16),format:info.format};
+    receipts.push({receiptId:entry.id,operation:data.tool.slice('analysis.'.length),paths:names,...facts});
     if(receipts.length===4)break;
   }
   if(receiptId)return fileError('RECEIPT_UNAVAILABLE: Missing or changed input. List current mounts with empty arguments.');
@@ -124,7 +128,7 @@ async function inspectFiles(input={}) {
   const preview=Object.hasOwn(input,'name');
   const operation=input.operation??(Object.hasOwn(input,'compareWith')?'compare':'preview');
   const selected=operation==='compare' && !preview && !Object.hasOwn(input,'compareWith');
-  if(!selected && (!['preview','compare','stats','first'].includes(operation)
+  if(!selected && (!['preview','content','compare','stats','first'].includes(operation)
       || (!preview && operation!=='preview')
       || (operation==='compare')!==Object.hasOwn(input,'compareWith')))
     return fileError('INVALID_REQUEST: Specify name for first/stats, name and compareWith for compare. Omit both to list mounted paths.');
@@ -151,10 +155,14 @@ async function inspectFiles(input={}) {
     return resultContent({cached:true,receiptId,left:compact(left),right:compact(right),identicalContent,rowCountDelta,
       added,removed,typeChanges,details:'full:true returns cached schema and first rows.'});
   }
+  if(operation==='content' && result.cached && !input.full){
+    const {path,bytes,sha256,format}=data.summary;
+    return resultContent({cached:true,receiptId,path,bytes,sha256,format,complete:false,details:'full:true replays complete text.'});
+  }
   if(data.summary)return resultContent({cached:!!result.cached,receiptId,...data.summary});
   if(!preview){
     const receipts=await recentFiles();
-    return resultContent({files:data.files,total:data.total,truncated:data.truncated,comparison:data.comparison,
+    return resultContent({cached:!!result.cached,files:data.files,total:data.total,truncated:data.truncated,comparison:data.comparison,
       ...(receipts.length?{receipts}:{})});
   }
   const {path,encoding,fields,sha256Prefix}=data.preview;
@@ -213,7 +221,7 @@ async function pythonArguments(input) {
         || args.length === 1 && ['--files', '--help', '--report-help', '--discover', '--profile-all', '--explore'].includes(option)
         || fileInspection && args.length===1 && option==='--compare-selected'
         || fileInspection && (args.length===3 && option==='--compare'
-            || args.length===2 && ['--first','--stats'].includes(option))
+            || args.length===2 && ['--first','--stats','--content'].includes(option))
           && args.slice(1).every(name=>safePath(name) && !name.startsWith('-'))
         || args.length === 2 && option === '--preview' && safePath(value) && !value.startsWith('-')
         || args.length === 2 && option === '--dataset' && value.length > 0 && !value.startsWith('-')
@@ -303,8 +311,9 @@ async function capture(stream, name, limit=4096) {
 const helpCache=new Map();
 const previewCache=new Map();
 async function inspectionKey(args){
+  if(fileInspection && args[2]==='--files')return helpers.inventoryKey();
   if(fileInspection && args[2]==='--compare-selected')return helpers.pairKey();
-  if(!fileInspection || !['--preview','--stats','--first','--compare'].includes(args[2]))return null;
+  if(!fileInspection || !['--preview','--content','--stats','--first','--compare'].includes(args[2]))return null;
   const keys=await Promise.all(args.slice(3).map(name=>helpers.previewKey(name)));
   return keys.every(Boolean)?JSON.stringify([args[2],...keys]):null;
 }
@@ -345,7 +354,7 @@ async function execute(input, render=false) {
       child.stdin.end(JSON.stringify(input));
     }
     // File CLI receipts carry up to 6 KiB plus their JSON envelope. Never parse a spooled preview.
-    const inspection=args[0]==='-m' && ['--files','--preview','--stats','--first','--compare','--compare-selected'].includes(args[2]);
+    const inspection=args[0]==='-m' && ['--files','--content','--preview','--stats','--first','--compare','--compare-selected'].includes(args[2]);
     const [[exitCode, signal], stdout, stderr] = await Promise.all([
       once(child,'close'), capture(child.stdout,'stdout',inspection?8192:4096), capture(child.stderr,'stderr'),
     ]);
@@ -373,7 +382,7 @@ async function execute(input, render=false) {
     }
     if (key && !failure && !stdout.saved && !stderr.text && key===await inspectionKey(args)) {
       if (previewCache.size>=16) previewCache.delete(previewCache.keys().next().value);
-      receiptId=randomUUID();
+      receiptId=args[2]==='--files'?undefined:randomUUID();
       previewCache.set(key,{id:receiptId,args,stdout:stdout.text});
     }
     if (help && !failure && !stdout.saved && !stderr.text) {

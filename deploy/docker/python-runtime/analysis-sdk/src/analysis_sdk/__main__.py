@@ -124,7 +124,10 @@ def main():
                     page.pop()
                 result.update(tool="analysis.files", files=page, total=len(files), truncated=len(files) > len(page))
             else:
-                result.update(tool="analysis.preview", preview=preview_file(args.preview, workspace=args.workspace))
+                result.update(tool="analysis.preview", preview=preview_file(args.preview, workspace=args.workspace),
+                              python="from analysis_sdk import read_file; import polars as pl; "
+                                     "df = read_file(name)  # Polars DataFrame, df.height, df.schema, "
+                                     "df.group_by(key).agg(pl.col(value).sum()), df.iter_rows(named=True)")
         else:
             _catalog_operation(args, result)
     except AnalysisError as error:

@@ -20,6 +20,26 @@ path = resolve_file("汇总.csv")              # 已校验路径，供自选读�
 - CSV、TSV、JSON、JSONL/NDJSON 按 BOM 识别 UTF-8/16/32，无 BOM 时以头部 64 KiB 尝试 UTF-8、GB18030。自动识别有歧义时可指定 `encoding="gbk"` 等编码。支持 Parquet、Arrow IPC 和 XLSX 首张工作表。JSON 输入为对象或对象数组。
 - 预览按最多 32 条记录推断类型，文本取前 1 MiB，最多展示 32 个字段、10 行，每格 120 字符。默认返回 3 行，行内值与字段顺序一致。样本可能遗漏稀疏字段、混合类型或前导零。需要完整数据时使用 `read_file`，业务口径和筛选由分析程序决定。
 
+### Polars 类型与预览复用
+
+`read_file` 返回 `polars.DataFrame`。字段类型以完整读取后的 `df.schema` 为准。下面的列名仅供示例，按实际文件修改。
+
+```python
+import polars as pl
+from analysis_sdk import read_file
+
+df = read_file("汇总.csv", schema_overrides={"编号": pl.String})
+print(df.height, df.schema)
+valid = df.filter(pl.col("数值").is_not_null())
+totals = valid.group_by("编号").agg(pl.col("数值").sum())
+for record in totals.iter_rows(named=True):
+    print(record["编号"], record["数值"])
+```
+
+- Python 进程内最多复用 16 份已序列化的预览。每次先重新核对清单与摘要。路径、版本、内容、编码、行数选项或清单中的类型信息变化时重新解析。调用方修改结果不会污染缓存。
+- 启用进度工具的 Worker 在同一 MCP 进程内按已挂载快照复用最近 16 份成功的 `--preview` 回执。唯一文件名和完整路径共享结果。每次核对只读挂载清单、供给清单与目标文件身份，发生变化或无法确认时重新执行 SDK。命中返回 `cached: true`，保留完整预览供压缩后恢复，因此仍消耗模型输入 Token。
+- 不缓存完整 DataFrame，不跨进程、任务或租户共享。状态工具只列出有限的文件元数据，文件清单和读取权限仍由 Java 管理。
+
 ## 使用数据集引用
 
 ```python

@@ -46,7 +46,7 @@ const tool = {
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
     + (dashboard ? 'Offline dashboards: runtime_python_dashboard renders directly from rows. Workspace receipts: runtime_python_status. Custom Python: analysis_sdk.Report, charts; module analysis_sdk args ["--report-help"]. ' :
        createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
-    + 'Mounted inputs: from analysis_sdk import list_files, preview_file, read_file; read_file(name) returns a Polars DataFrame (unique basename or input/ path, automatic BOM/encoding). '
+    + 'Mounted files: module analysis_sdk args ["--files"] or ["--preview",name] for encoding, fields, types and sample. Python: from analysis_sdk import read_file; df=read_file(name) handles BOM and unique names or input/ paths. Polars: df.schema, df.filter(pl.col("x")>0), df.iter_rows(named=True) yields dicts. '
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
       : 'Pass a .py path, never a dataset. ') + (createSource
@@ -183,6 +183,7 @@ async function capture(stream, name) {
 
 // SDK signatures are static for this MCP process. Refresh file state on every hit.
 const helpCache=new Map();
+const previewCache=new Map();
 const rule=dashboard?helpers.reportRule(process.argv):undefined;
 const outputSnapshot=()=>rule?helpers.outputSummary(progress,rule):undefined;
 async function execute(input, render=false) {
@@ -197,6 +198,9 @@ async function execute(input, render=false) {
     return resultContent({cached:true,exitCode:0,stdout:helpCache.get(help),stderr:'',
       outputSnapshot:await outputSnapshot()});
   }
+  const key = progress && args[2]==='--preview' ? await helpers.previewKey(args[3]) : null;
+  if (key && previewCache.has(key))
+    return resultContent({cached:true,exitCode:0,stdout:previewCache.get(key),stderr:''});
   const useEntry = createSource && args[0].startsWith(workspace+'/work/');
   const entry = useEntry ? [fileURLToPath(new URL('./opencode-python-entry.py',import.meta.url))] : [];
   const relative = args[0].startsWith(workspace+'/') ? args[0].slice(workspace.length+1) : undefined;
@@ -239,6 +243,10 @@ async function execute(input, render=false) {
         const receipt=JSON.parse(stdout.text);
         if (receipt.schemaVersion==='analysis-tool-receipt.v1' && /^[A-Z0-9_]{1,64}$/.test(receipt.code)) sdkCode=receipt.code;
       } catch {}
+    }
+    if (key && !failure && !stdout.saved && !stderr.text && key===await helpers.previewKey(args[3])) {
+      if (previewCache.size>=16) previewCache.delete(previewCache.keys().next().value);
+      previewCache.set(key,stdout.text);
     }
     if (help && !failure && !stdout.saved && !stderr.text) {
       helpCache.set(help,stdout.text.split('\n').slice(0,10).join('\n')+'\n[Cached overview. fullHelp:true returns full help.]');

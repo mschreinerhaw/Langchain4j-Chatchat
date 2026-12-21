@@ -103,3 +103,30 @@ def test_inventory_validation(tmp_path):
         preview_file("x.csv", workspace=tmp_path)
     with pytest.raises(AnalysisError, match="row count"):
         read_file("x.csv", workspace=tmp_path, allow_partial=True)
+
+
+def test_preview_reuse_is_bounded_and_verified(tmp_path, monkeypatch):
+    from analysis_sdk import files
+    calls = []
+    original = files._read
+
+    def counted(*args, **kwargs):
+        calls.append(args[0])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(files, "_read", counted)
+    path = "input/data/1/test.csv"
+    mount(tmp_path, {path: b"n\n1"})
+    first = preview_file("test.csv", workspace=tmp_path)
+    first["rows"].clear()
+    assert preview_file(path, workspace=tmp_path)["rows"] == [[1]]
+    assert len(calls) == 1
+    assert preview_file(path, rows=0, workspace=tmp_path)["rows"] == []
+    preview_file(path, encoding="utf-8", workspace=tmp_path)
+    assert len(calls) == 3
+    (tmp_path / path).write_bytes(b"n\n2")
+    with pytest.raises(AnalysisError, match="integrity"):
+        preview_file(path, workspace=tmp_path)
+    mount(tmp_path, {path: b"n\n2"})
+    assert preview_file(path, workspace=tmp_path)["rows"] == [[2]]
+    assert len(calls) == 4

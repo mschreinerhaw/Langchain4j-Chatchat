@@ -1,6 +1,6 @@
 import {constants} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {open, opendir, realpath} from 'node:fs/promises';
+import {open, opendir, realpath, lstat} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
 
 const text = {type:'string'};
@@ -93,10 +93,67 @@ async function inspect(path, describe=false,metadataOnly=false) {
   } finally { await handle.close(); }
 }
 
+// Only use the Java-mounted input inventory. Never cache data across MCP processes.
+async function identity(path) {
+  const absolute='/workspace/'+path;
+  if (!path.startsWith('input/') || path.length>512 || /[\\:\x00-\x1f]/.test(path)
+      || path.split('/').some(part=>!part || part==='.' || part==='..')
+      || await realpath(absolute)!==absolute) throw Error('Invalid snapshot path');
+  const stat=await lstat(absolute,{bigint:true});
+  if (!stat.isFile() || stat.nlink!==1n) throw Error('Invalid snapshot file');
+  return [stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
+}
+
+async function inventory() {
+  const path='input/manifest.json';
+  const version=await identity(path);
+  const file=await open('/workspace/'+path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try {
+    const info=await file.stat();
+    if (!info.isFile() || info.size>1048576 || await realpath('/proc/self/fd/'+file.fd)!=='/workspace/'+path)
+      throw Error('Invalid inventory');
+    const {schemaVersion,files}=JSON.parse(await file.readFile('utf8'));
+    if (schemaVersion!=='coding_node_input.v1' || !Array.isArray(files) || version!==await identity(path))
+      throw Error('Invalid inventory');
+    return {version,files};
+  } finally { await file.close(); }
+}
+
+// The SDK verifies the bytes on a miss. Only reuse while the read-only mount,
+// selected file and supply inventory all retain their original identities.
+export async function previewKey(name) {
+  try {
+    const {version,files}=await inventory();
+    const matches=files.filter(({path})=>name.includes('/')?path===name:path.split('/').at(-1)===name);
+    if(matches.length!==1)return null;
+    const supply=files.filter(({path})=>path.endsWith('/data-supply-manifest.json'));
+    if(supply.length>1)return null;
+    const {path,sha256,objectVersion}=matches[0];
+    return JSON.stringify([version,path,sha256,objectVersion,await identity(path),
+      supply.length?await identity(supply[0].path):null]);
+  } catch { return null; }
+}
+
 // Bounded metadata only. Never walk links or read snapshot contents.
 async function mountedInputs() {
   const base='/workspace/input/data';
   const snapshots=[];
+  try {
+    const {files}=await inventory();
+    for(const {path,size} of files) {
+      if(!/\.(csv|tsv|jsonl?|ndjson|arrow|ipc|feather|parquet|xlsx)$/i.test(path)
+        || /\/(data-supply-manifest|source-\d+-context|manifest)\.json$/.test(path))continue;
+      if(snapshots.length>=8)return {state:'partial',snapshots};
+      await identity(path);
+      snapshots.push({path,bytes:size});
+    }
+    return {state:'scanned',snapshots};
+  } catch(e) {
+    if(e.code!=='ENOENT' || snapshots.length)return {state:'unavailable'};
+    try { await lstat('/workspace/input/manifest.json'); return {state:'unavailable'}; }
+    catch(missing) { if(missing.code!=='ENOENT')return {state:'unavailable'}; }
+  }
+  // Legacy tasks without a transport manifest expose only native snapshot names.
   try {
     if (await realpath(base)!==base) return {state:'unavailable'};
     let scanned=0;

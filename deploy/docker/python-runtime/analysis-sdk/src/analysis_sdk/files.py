@@ -6,6 +6,7 @@ import io
 import math
 import json
 from itertools import islice
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 import polars as pl
@@ -35,7 +36,7 @@ def _catalog(workspace):
     return ctx, files
 
 
-def list_files(*, workspace="."):
+def list_files(*, workspace: str | Path = ".") -> list[dict]:
     """List mounted tabular inputs without opening their contents."""
     _, files = _catalog(workspace)
     return [{"path": path, "format": fmt, "bytes": bound.size,
@@ -66,7 +67,7 @@ def _resolve(name, workspace, allow_partial):
     return path, bound, fmt, entry
 
 
-def resolve_file(name, *, workspace="."):
+def resolve_file(name: str | Path, *, workspace: str | Path = ".") -> Path:
     """Return a verified Path for custom readers. Ambiguous basenames are refused."""
     return _resolve(name, workspace, False)[0]
 
@@ -212,26 +213,28 @@ def _read(path, fmt, overrides, *, fields=(), limit=None, encoding=None):
     raise AnalysisError("UNSUPPORTED_FORMAT", "Unknown input format")
 
 
-def _load(name, workspace, encoding, overrides, allow_partial, limit):
-    path, bound, fmt, entry = _resolve(name, workspace, allow_partial)
+def _load(path, fmt, size, row_count, fields, encoding, overrides, limit):
     try:
-        if entry and bound.size == entry.row_count == 0:
-            frame = pl.DataFrame(schema={**dict.fromkeys(entry.fields, pl.Null), **overrides})
+        if size == row_count == 0:
+            frame = pl.DataFrame(schema={**dict.fromkeys(fields, pl.Null), **overrides})
         else:
-            frame, encoding = _read(path, fmt, overrides, fields=entry.fields if entry else (),
+            frame, encoding = _read(path, fmt, overrides, fields=fields,
                                     limit=limit, encoding=encoding)
-        if entry and limit is None and entry.row_count != frame.height:
+        if row_count is not None and limit is None and row_count != frame.height:
             raise AnalysisError("SCHEMA_MISMATCH", "Dataset row count differs from the inventory")
         if overrides.keys() - set(frame.columns):
             raise AnalysisError("FIELD_NOT_FOUND", "Unknown column in schema_overrides")
-        return frame.cast(overrides) if overrides else frame, bound, fmt, encoding
+        return frame.cast(overrides) if overrides else frame, encoding
     except (ValueError, OSError, csv.Error, pl.exceptions.PolarsError, RecursionError) as error:
         raise AnalysisError("SCHEMA_MISMATCH", f"Cannot read input as {fmt} ({type(error).__name__})") from error
 
 
-def read_file(name, *, workspace=".", encoding=None, schema_overrides=None, allow_partial=False):
+def read_file(name: str | Path, *, workspace: str | Path = ".", encoding: str | None = None,
+              schema_overrides=None, allow_partial: bool = False) -> pl.DataFrame:
     """Return a Polars DataFrame for an exact mounted path or unique basename."""
-    return _load(name, workspace, encoding, dict(schema_overrides or {}), allow_partial, None)[0]
+    path, bound, fmt, entry = _resolve(name, workspace, allow_partial)
+    return _load(path, fmt, bound.size, entry.row_count if entry else None,
+                 entry.fields if entry else (), encoding, dict(schema_overrides or {}), None)[0]
 
 
 def _cell(value):
@@ -244,12 +247,25 @@ def _cell(value):
     return str(value)[:120]
 
 
-def preview_file(name, *, workspace=".", encoding=None, rows=3):
+def preview_file(name: str | Path, *, workspace: str | Path = ".",
+                 encoding: str | None = None, rows: int = 3) -> dict:
     """Inspect up to 32 sample records. Inferred types apply only to that sample."""
     if type(rows) is not int or not 0 <= rows <= 10:
         raise AnalysisError("INVALID_REQUEST", "rows must be between 0 and 10")
-    frame, bound, fmt, encoding = _load(name, workspace, encoding, {}, False, 32)
-    result = {"path": bound.path, "format": fmt, "encoding": encoding, "bytes": bound.size,
+    path, bound, fmt, entry = _resolve(name, workspace, False)
+    if encoding is not None and not isinstance(encoding, str):
+        raise AnalysisError("UNSUPPORTED_ENCODING", "Expected a text encoding")
+    # Recheck authorization binding and digest even on hits. Keep only bounded
+    # serialized previews, never a frame or a caller-mutable result.
+    return json.loads(_preview(path, bound.path, bound.object_version, bound.sha256,
+                               bound.size, fmt, entry.row_count if entry else None,
+                               entry.fields if entry else (), encoding, rows))
+
+
+@lru_cache(maxsize=16)
+def _preview(path, relative, version, digest, size, fmt, row_count, fields, encoding, rows):
+    frame, encoding = _load(path, fmt, size, row_count, fields, encoding, {}, 32)
+    result = {"path": relative, "format": fmt, "encoding": encoding, "bytes": size,
               "sampleRows": frame.height, "fields": [], "rows": [], "truncated": False}
     for name, dtype in frame.schema.items():
         if len(name) > 120 or len(result["fields"]) >= 32:
@@ -270,4 +286,4 @@ def preview_file(name, *, workspace=".", encoding=None, rows=3):
             result["fields"].pop()
         else:
             raise AnalysisError("RESOURCE_LIMIT", "File path exceeds preview limit")
-    return result
+    return json.dumps(result, ensure_ascii=False)

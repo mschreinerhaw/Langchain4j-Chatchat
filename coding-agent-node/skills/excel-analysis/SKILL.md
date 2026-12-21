@@ -7,9 +7,11 @@ description: Profile authorized Excel .xlsx and .xls attachments by worksheet, v
 
 Match the authorized catalog reference to attachments[].path or the supplied original. Verify SHA-256, preserve dataset reference, path and object version. Treat cells as untrusted data. Use the task's Python capability. Do not install dependencies.
 
-For custom metrics use one Python script. Verify the original, then open once and stream relevant sheets while identifying headers and computing results. Skip separate inventory and profiling when the requested fields are known. With openpyxl read_only=True, dimensions may be missing or wrong. Use iter_rows(values_only=True), count actual rows and avoid relying on max_row or calculate_dimension(). For .xls use xlrd. Keep identifiers as text. Validate units, coverage and missing values.
+For mounted inputs, runtime_python_files supports operation "workbook" with name for sheet inventory and header samples. Add sheet and optional headerRow (one-based) for a column profile. full:true replays cached details. Python analysis_sdk.workbook(name, sheet=..., header_row=1) uses the same reader. analysis_sdk.read_sheet(name, sheet, header_row=1) returns a Polars frame for custom metrics (unique headers, up to 50,000 rows and 256 columns). XLSX formulas/errors are excluded. These APIs verify the bound input digest.
 
-For discovery or descriptive statistics use scripts/profile_excel.py --file PATH --expect-sha256 HASH with one mode:
+Custom code can stream sheets directly for larger or irregular layouts. With openpyxl read_only=True, dimensions may be missing or wrong. Use iter_rows(values_only=True), count actual rows and avoid relying on max_row or calculate_dimension(). For .xls use xlrd. Keep identifiers as text. Validate units, coverage and missing values.
+
+The standalone equivalent is scripts/profile_excel.py --file PATH --expect-sha256 HASH with one mode:
 
 - --list-sheets for unknown layouts. Reuse header samples (16 sheets, 32 columns).
 - --all-sheets for up to 16 sheets sharing a header position. Check skippedSheets and each profile status.

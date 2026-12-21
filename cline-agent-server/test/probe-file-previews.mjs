@@ -1,6 +1,6 @@
 // Run inside a disposable worker with an empty /workspace.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {createInterface} from 'node:readline';
@@ -154,7 +154,28 @@ try {
   writeFileSync(doc,'{}');
   assert.match((await call('files',{receiptId:short.receiptId})).error,/RECEIPT_UNAVAILABLE/);
   assert.ok((await call('files',request)).error);
+  const excel='input/data/0/report.xlsx';
+  const book=execFileSync('python3',['-c',`import openpyxl, sys
+b=openpyxl.Workbook()
+b.active.append(["Cover"])
+s=b.create_sheet("Rows")
+s.append(["title"])
+s.append(["id","amount"])
+s.append(["001",7])
+b.save(sys.stdout.buffer)`]);
+  writeFileSync(excel,book);
+  manifest([entry(excel,book)]);
+  const inventory=await call('files',{name:excel,operation:'workbook'});
+  assert.deepEqual(inventory.sheets,['Sheet','Rows'],inventory.error);
+  const sheetArgs={name:excel,operation:'workbook',sheet:'Rows',headerRow:2};
+  const stats=await call('files',sheetArgs);
+  assert.equal(stats.columns[1].numeric.sum,'7');
+  assert.equal((await call('files',sheetArgs)).cached,true);
+  assert.equal((await call('files',{...sheetArgs,full:true})).columns[0].header,'id');
+  assert.equal((await call('files',{...sheetArgs,sheet:'Sheet'})).cached,false);
+  assert.match((await call('files',{...sheetArgs,headerRow:0})).error,/INVALID_REQUEST/);
   manifest([]);
+  assert.match((await call('files',{receiptId:stats.receiptId})).error,/RECEIPT_UNAVAILABLE/);
   assert.match((await preview(path)).error,/DATASET_NOT_FOUND/);
   if(!process.argv.includes("--standalone")) assert.deepEqual((await call('status')).inputs.snapshots,[]);
   console.log('Preview reuse, file replacement and revocation passed');

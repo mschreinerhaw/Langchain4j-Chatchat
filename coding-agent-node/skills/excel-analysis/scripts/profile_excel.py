@@ -161,7 +161,7 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
     ))
 
 
-def read_xlsx(source, args):
+def read_xlsx(source, args, consume=workbook_profile):
     import openpyxl
     from defusedxml.common import DefusedXmlException
 
@@ -182,20 +182,20 @@ def read_xlsx(source, args):
     try:
         book = openpyxl.load_workbook(source, read_only=True, data_only=False, keep_links=False)
         try:
-            return workbook_profile(book, [sheet.title for sheet in book.worksheets], args, rows, "excluded")
+            return consume(book, [sheet.title for sheet in book.worksheets], args, rows, "excluded")
         finally:
             book.close()
     except DefusedXmlException as exc:
         raise WorkbookError("Workbook contains unsupported XML constructs") from exc
 
 
-def read_xls(source, args):
+def read_xls(source, args, consume=workbook_profile):
     import xlrd
 
     try:
         book = xlrd.open_workbook(file_contents=source.read(), on_demand=True, ragged_rows=True)
         try:
-            return workbook_profile(book, book.sheet_names(), args, xls_rows, "cached_values_indistinguishable")
+            return consume(book, book.sheet_names(), args, xls_rows, "cached_values_indistinguishable")
         finally:
             book.release_resources()
     except xlrd.XLRDError as exc:

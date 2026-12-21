@@ -35,6 +35,8 @@ def _catalog(workspace, *, documents=False):
         fmt = entry.format if entry else _FORMATS.get(PurePosixPath(path).suffix.lower()[1:])
         if documents and not fmt and PurePosixPath(path).suffix.lower() in (".md", ".txt"):
             fmt = "TEXT"
+        if documents and not fmt and PurePosixPath(path).suffix.lower() == ".xls":
+            fmt = "XLS"
         if fmt and path not in metadata and path != "input/manifest.json" and not path.endswith("/data-supply-manifest.json"):
             files[path] = (bound, fmt, entry)
     return ctx, files

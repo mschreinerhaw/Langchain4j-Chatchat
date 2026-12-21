@@ -72,20 +72,20 @@
     "id": "builtin:excel-analysis",
     "name": "excel-analysis",
     "description": "Profile authorized Excel .xlsx and .xls attachments by worksheet, verify the original file hash, and summarize missing cells, types, and numeric statistics.",
-    "version": "1.0.2",
+    "version": "1.1.0",
     "origin": "SYSTEM_BUILTIN",
     "category": "Python",
     "displayName": "Excel 基础分析",
     "descriptionZh": "校验授权 Excel 原文件，列出工作表，并统计行数、缺失值、字段类型和数值指标。",
     "source": "Runtime OS",
-    "sourceVersion": "1.0.2",
+    "sourceVersion": "1.1.0",
     "builtin": true,
     "enabled": true,
     "resources": [
       {
         "path": "scripts/profile_excel.py",
-        "sha256": "1d8e090a9cd1f5c7dc568aa54358e706f8c90f08fd1d97b997ce702a003a890d",
-        "size": 10011
+        "sha256": "4a584f884cbac3e6983cfca51ddace080145e906385a5a2feda385c2dbf763f0",
+        "size": 10045
       }
     ]
   },

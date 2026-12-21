@@ -221,3 +221,29 @@ def test_content_never_returns_silent_partial_text(tmp_path, data):
     mount(tmp_path, {"input/a/notes.txt": data})
     with pytest.raises(AnalysisError):
         file_content("notes.txt", workspace=tmp_path)
+
+
+def test_excel_inventory_named_sheet_profile_and_frame(tmp_path):
+    import openpyxl
+    from analysis_sdk import workbook, read_sheet
+    book = openpyxl.Workbook()
+    book.active.append(["cover"])
+    data = book.create_sheet("明细")
+    data.append(["title"])
+    data.append(["code", "value"])
+    data.append(["001", 4])
+    data.append(["002", "=2+2"])
+    buf = BytesIO()
+    book.save(buf)
+    mount(tmp_path, {"input/a/report.xlsx": buf.getvalue()})
+    assert workbook("report.xlsx", workspace=tmp_path)["sheets"] == ["Sheet", "明细"]
+    profile = workbook("report.xlsx", sheet="明细", header_row=2, workspace=tmp_path)
+    assert profile["columns"][1]["numeric"]["sum"] == "4"
+    assert profile["columns"][1]["types"]["formula"] == 1
+    df = read_sheet("report.xlsx", "明细", header_row=2, workspace=tmp_path)
+    assert df.rows() == [("001", 4), ("002", None)]
+    with pytest.raises(AnalysisError):
+        read_sheet("report.xlsx", "unknown", workspace=tmp_path)
+    (tmp_path / "input/a/report.xlsx").write_bytes(b"changed")
+    with pytest.raises(AnalysisError):
+        workbook("report.xlsx", workspace=tmp_path)

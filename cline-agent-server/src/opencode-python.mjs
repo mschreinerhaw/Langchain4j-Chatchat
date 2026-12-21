@@ -77,13 +77,17 @@ const tool = {
   },
 };
 
+const excelHint=/\bXLSX? x/.test(formats)
+  ? 'Excel workbook(name): sheet names and header samples. Add sheet for row counts, types, missing and numeric stats. Python analysis_sdk.read_sheet(name, sheet, header_row=1) returns Polars. ' : '';
 const filesTool = {
   name:'files',
-  description:(formats?'Mounted: '+formats+'. ':'')+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or current file outlines on a fresh mount; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
+  description:(formats?'Mounted: '+formats+'. ':'')+excelHint+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or current file outlines on a fresh mount; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
-    operation:{type:'string',enum:['preview','content','compare','stats','first','recent'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
+    operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
     receiptId:{type:'string',maxLength:36,description:'From this workspace. Use alone to replay the full inspection.'},
+    sheet:{type:'string',minLength:1,maxLength:31,description:'Exact worksheet for workbook statistics.'},
+    headerRow:{type:'integer',minimum:1,maximum:50000,description:'One-based Excel header row.'},
     compareWith:{type:'string',minLength:1,maxLength:512,description:'Delta is compareWith minus name. Omit both paths for a unique version pair, earlier to later.'},
     full:{type:'boolean',description:'Include sample rows or comparison details again on a cache hit.'}
   }}
@@ -103,10 +107,10 @@ async function recentFiles(receiptId){
     }
     const data=JSON.parse(entry.stdout);
     if(receiptId)return resultContent({cached:true,receiptId,...(data.summary??data.preview)});
-    const names=entry.args.slice(3);
+    const names=entry.args[2]==='--workbook'?[data.summary.path]:entry.args.slice(3);
     if(!names.length && data.summary?.left)names.push(data.summary.left.path,data.summary.right.path);
     const info=data.summary??data.preview;
-    const facts=info.left&&info.right
+    const facts=entry.args[2]==='--workbook'?{sheet:info.sheet,headerRow:info.headerRow,mode:info.mode}:info.left&&info.right
       ? {identicalContent:info.identicalContent,rowCountDelta:info.rowCountDelta}
       : {bytes:info.bytes,sha256Prefix:info.sha256?.slice(0,16),format:info.format};
     receipts.push({receiptId:entry.id,operation:data.tool.slice('analysis.'.length),paths:names,...facts});
@@ -131,17 +135,22 @@ async function inspectFiles(input={}) {
     if(typeof input.receiptId==='string' && /^[a-f0-9-]{36}$/.test(input.receiptId))return recentFiles(input.receiptId);
   }
   if (!input || typeof input!=='object' || Array.isArray(input)
-      || Object.keys(input).some(k=>!['name','full','operation','compareWith'].includes(k))
+      || Object.keys(input).some(k=>!['name','full','operation','compareWith','sheet','headerRow'].includes(k))
       || Object.hasOwn(input,'full') && typeof input.full!=='boolean')
     return fileError('INVALID_REQUEST: Use receiptId alone, recent alone, or a file operation.');
   const preview=Object.hasOwn(input,'name');
   const operation=input.operation??(Object.hasOwn(input,'compareWith')?'compare':'preview');
+  if((Object.hasOwn(input,'sheet')||Object.hasOwn(input,'headerRow'))&&operation!=='workbook'
+      || Object.hasOwn(input,'sheet')&&(typeof input.sheet!=='string'||!input.sheet||input.sheet.length>31)
+      || Object.hasOwn(input,'headerRow')&&(!Number.isInteger(input.headerRow)||input.headerRow<1||input.headerRow>50000))
+    return fileError('INVALID_REQUEST: workbook accepts an exact sheet and a one-based headerRow.');
   const selected=operation==='compare' && !preview && !Object.hasOwn(input,'compareWith');
-  if(!selected && (!['preview','content','compare','stats','first'].includes(operation)
+  if(!selected && (!['preview','workbook','content','compare','stats','first'].includes(operation)
       || (!preview && operation!=='preview')
       || (operation==='compare')!==Object.hasOwn(input,'compareWith')))
     return fileError('INVALID_REQUEST: Specify name for first/stats, name and compareWith for compare. Omit both to list mounted paths.');
   const args=selected?['--compare-selected']:preview?['--'+operation,input.name]:['--files'];
+  if(operation==='workbook')args.push(JSON.stringify({sheet:input.sheet,headerRow:input.headerRow??1}));
   if(!selected && operation==='compare')args.push(input.compareWith);
   const response=await execute({module:'analysis_sdk',args});
   const result=JSON.parse(response.content[0].text);
@@ -163,6 +172,10 @@ async function inspectFiles(input={}) {
     const compact=({path,bytes,sha256,encoding,rowCount,selectedVersion})=>({path,bytes,sha256,encoding,rowCount,selectedVersion});
     return resultContent({cached:true,receiptId,left:compact(left),right:compact(right),identicalContent,rowCountDelta,
       added,removed,typeChanges,details:'full:true returns cached schema and first rows.'});
+  }
+  if(operation==='workbook' && result.cached && !input.full){
+    const {path,sheet,mode,headerRow,nonEmptyRows,status}=data.summary;
+    return resultContent({cached:true,receiptId,path,sheet,mode,headerRow,nonEmptyRows,status,details:'full:true replays workbook details.'});
   }
   if(operation==='content' && result.cached && !input.full){
     const {path,bytes,sha256,format}=data.summary;
@@ -228,6 +241,7 @@ async function pythonArguments(input) {
     const [option, value] = args;
     if (args.length === 0
         || args.length === 1 && ['--files', '--help', '--report-help', '--discover', '--profile-all', '--explore'].includes(option)
+        || fileInspection && args.length===3 && option==='--workbook' && safePath(value) && !value.startsWith('-') && args[2].startsWith('{')
         || fileInspection && args.length===1 && option==='--compare-selected'
         || fileInspection && (args.length===3 && option==='--compare'
             || args.length===2 && ['--first','--stats','--content'].includes(option))
@@ -320,6 +334,10 @@ async function capture(stream, name, limit=4096) {
 const helpCache=new Map();
 const previewCache=new Map();
 async function inspectionKey(args){
+  if(fileInspection && args[2]==='--workbook'){
+    const key=await helpers.previewKey(args[3]);
+    return key?JSON.stringify([args[2],key,args[4]]):null;
+  }
   if(fileInspection && args[2]==='--files')return helpers.inventoryKey();
   if(fileInspection && args[2]==='--compare-selected')return helpers.pairKey();
   if(!fileInspection || !['--preview','--content','--stats','--first','--compare'].includes(args[2]))return null;
@@ -363,7 +381,7 @@ async function execute(input, render=false) {
       child.stdin.end(JSON.stringify(input));
     }
     // File CLI receipts carry up to 6 KiB plus their JSON envelope. Never parse a spooled preview.
-    const inspection=args[0]==='-m' && ['--files','--content','--preview','--stats','--first','--compare','--compare-selected'].includes(args[2]);
+    const inspection=args[0]==='-m' && ['--files','--workbook','--content','--preview','--stats','--first','--compare','--compare-selected'].includes(args[2]);
     const [[exitCode, signal], stdout, stderr] = await Promise.all([
       once(child,'close'), capture(child.stdout,'stdout',inspection?8192:4096), capture(child.stderr,'stderr'),
     ]);

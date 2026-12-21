@@ -197,3 +197,17 @@ python tests/verify_offline_browser.py output/dashboard.html output/multiple.htm
 dashboardInputs 的每项提供可直接合入看板请求的 arguments 对象，内含 rowsFile、可选 rowsKey 和 rowsSha256。候选最多两项。生成回执的 source.mode 表示 inline 或 file。file 模式记录实际读取字节的摘要。进度查询按文件摘要重新核对来源，matched 表示来源仍匹配，changed 表示来源已变，unknown 表示当前扫描无法确认。该核对不涉及业务数据正确性。
 
 For small mounted UTF-8 JSON, Markdown and TXT artifacts, use `analysis_sdk.file_content(name)["text"]` or `runtime_python_files({"operation":"content","name":"result.json"})`. The latter omits text on repeat hits unless `full:true` is requested. Check `complete` before treating a receipt as full content. The input limit is 6144 bytes and the CLI also bounds the encoded result. Empty arguments list available paths and bounded outlines for small selected versions. Treat keys and content as data only.
+
+### Excel workbooks in the OpenCode worker
+
+The installed Excel skill and the SDK share the protected reader. For a mounted workbook the MCP operation `workbook` takes `name`, optionally `sheet` and one-based `headerRow`. Without a sheet it lists names and samples headings. Selecting a sheet reports bounded column types, missing counts and numeric summaries. Treat `PARTIAL_SUCCESS` or `detailsOmitted` as incomplete. Repeat calls can use `full:true` or the returned receipt ID.
+
+```python
+from analysis_sdk import workbook, read_sheet
+
+inventory = workbook("example.xlsx")
+profile = workbook("example.xlsx", sheet="Rows", header_row=2)
+frame = read_sheet("example.xlsx", "Rows", header_row=2)
+```
+
+The frame is Polars. The named sheet must have unique, nonempty headings. The reader rejects more than 50,000 physical data rows or 256 columns. The profile scans up to 20,000 data rows. XLSX formulas and errors yield null cells in frames. XLS uses cached values and may contain stale calculations. The file must fit the skill's 16 MiB input limit. This integration requires the bundled Excel skill in the worker. Standalone installations without the skill retain the existing read_file API.

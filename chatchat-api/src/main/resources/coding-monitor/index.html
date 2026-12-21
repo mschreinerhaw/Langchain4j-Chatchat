@@ -57,6 +57,7 @@
 <section id="detail" hidden><button id="back">← 任务列表</button><div id="overview" class="panel"></div>
 <div class="detail-tabs" role="tablist" aria-label="任务详情">
 <button id="tab-process" type="button" role="tab" aria-controls="pane-process" aria-selected="true">执行过程</button>
+<button id="tab-run" type="button" role="tab" aria-controls="pane-run" aria-selected="false" tabindex="-1">执行指标</button>
 <button id="tab-model" type="button" role="tab" aria-controls="pane-model" aria-selected="false" tabindex="-1">模型指标</button>
 <button id="tab-diagnosis" type="button" role="tab" aria-controls="pane-diagnosis" aria-selected="false" tabindex="-1">结果诊断</button>
 <button id="tab-workbench" type="button" role="tab" aria-controls="pane-workbench" aria-selected="false" tabindex="-1">Agent 工作台</button>
@@ -66,6 +67,7 @@
 <section class="panel"><h2>源码与执行结果</h2><div id="executions"></div></section>
 <details id="artifacts-panel" class="panel fold"><summary>交付产物</summary><div class="heading"><p id="delivery-state" class="muted"></p><button id="refresh-files">刷新产物</button></div><div id="files"></div></details>
 </section>
+<section id="pane-run" class="panel" role="tabpanel" aria-labelledby="tab-run" tabindex="0" hidden></section>
 <section id="pane-model" role="tabpanel" aria-labelledby="tab-model" tabindex="0" hidden>
 <section class="panel"><h2>模型用量</h2><div id="usage"></div><div class="table-wrap"><table><thead><tr><th>请求 / 模型</th><th>状态</th><th>推理档位（选择 / 生效）</th><th>输入 Token</th><th>输出 Token</th><th>总 Token</th><th>缓存 Token</th><th>首 Token</th><th>耗时</th></tr></thead><tbody id="model-rows"></tbody></table></div></section>
 </section>

@@ -35,6 +35,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
     }
     @PostConstruct void schema(){
         jdbc.execute("create table if not exists runtime_coding_task_view (id varchar(64) primary key,tenant_id varchar(128) not null,user_id varchar(128) not null,run_id varchar(256) not null,task_id varchar(256) not null,task_name varchar(256) not null,status varchar(32) not null,created_at bigint not null,updated_at bigint not null,revision bigint not null,summary_json text not null)");
+        jdbc.execute("create index if not exists idx_coding_view_run on runtime_coding_task_view(tenant_id,user_id,run_id)");
         jdbc.execute("create index if not exists idx_coding_view_owner_time on runtime_coding_task_view(tenant_id,user_id,created_at,id)");
         jdbc.execute("alter table runtime_coding_task_view add column if not exists ended_at bigint");
         jdbc.execute("create index if not exists idx_coding_view_owner_end on runtime_coding_task_view(tenant_id,user_id,ended_at)");
@@ -197,6 +198,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                         if(position>=offset&&items.size()<pageSize)items.add(listItem(row,raw.getString(2),user,username,judgment));
                     }
                 },args);
+            if(studio.isEmpty())attachRuns(tenant,items,false);
             return Map.of("studio",studio,"items",items,"total",total[0],"page",page,"size",size,"projectionLagging",lagging);
         }
         var parameters=new ArrayList<>(Arrays.asList(args));parameters.add(size);parameters.add(Math.multiplyExact(page,size));
@@ -205,6 +207,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                 var item=decode(row.get("summary_json"));
                 return listItem(item,row.get("user_id").toString(),user,username,assess.apply(item));
             }).toList();
+        if(studio.isEmpty())attachRuns(tenant,items,false);
         return Map.of("studio",studio,"items",items,"total",jdbc.queryForObject("select count(*) from runtime_coding_task_view"+where,Long.class,args),"page",page,"size",size,"projectionLagging",lagging);
     }
     private static Map<String,Object> listItem(Map<String,Object> row,String user,String viewer,String username,Map<String,Object> assessment){
@@ -245,7 +248,105 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             safe.keySet().retainAll(Set.of("sequence","occurredAt","nativeEventType","type","tool","status","durationMs","exitCode"));
             return safe;
         }).toList();
-        return Optional.of(Map.of("summary",observerSummary(decode(row.get("summary_json")),owner),"events",timeline));
+        var summary=observerSummary(decode(row.get("summary_json")),owner);
+        attachRuns(tenant,List.of(summary),true);
+        return Optional.of(Map.of("summary",summary,"events",timeline));
+    }
+    // The keys are obtained only from an authorized page or an owner-checked contract.
+    private record RunKey(String owner,String run){}
+    private static RunKey runKey(Map<String,Object> item){
+        return new RunKey((String)item.get("submitterUserId"),(String)item.get("runId"));
+    }
+    public Object runMetrics(KernelDataScope scope){
+        var item=new HashMap<String,Object>();
+        item.put("submitterUserId",scope.userId());
+        item.put("runId",scope.runId());
+        attachRuns(scope.tenantId(),List.of(item),true);
+        return item.get("runMetrics");
+    }
+    private void attachRuns(String tenant,List<Map<String,Object>> items,boolean details){
+        var keys=items.stream().map(CodingMonitorProjection::runKey)
+            .filter(k->k.owner()!=null&&k.run()!=null&&!k.run().isBlank()).distinct().toList();
+        if(keys.isEmpty())return;
+        var args=new ArrayList<Object>();
+        args.add(tenant);
+        for(var k:keys){args.add(k.owner());args.add(k.run());}
+        String where=String.join(" or ",Collections.nCopies(keys.size(),"(user_id=? and run_id=?)"));
+        var groups=new HashMap<RunKey,List<Map<String,Object>>>();
+        jdbc.query("select id,user_id,run_id,task_id,created_at,ended_at,summary_json from runtime_coding_task_view "+
+            "where tenant_id=? and ("+where+") order by created_at,id",(org.springframework.jdbc.core.RowCallbackHandler) rs->{
+                var key=new RunKey(rs.getString("user_id"),rs.getString("run_id"));
+                var row=decode(rs.getString("summary_json"));
+                var turn=new LinkedHashMap<String,Object>();
+                for(String k:List.of("modelRequests","tokens","confirmedTokenLowerBound","deliveryMode","durationMs","status"))
+                    if(row.get(k)!=null)turn.put(k,row.get(k));
+                turn.put("taskId",rs.getString("task_id"));
+                turn.put("viewId",rs.getString("id"));
+                turn.put("created",rs.getLong("created_at"));
+                long end=rs.getLong("ended_at");
+                if(!rs.wasNull())turn.put("ended",end);
+                groups.computeIfAbsent(key,k->new ArrayList<>()).add(turn);
+            },args.toArray());
+        var results=new HashMap<RunKey,Map<String,Object>>();
+        groups.forEach((key,turns)->{
+            var result=new LinkedHashMap<String,Object>();
+            long requests=0,tokens=0,end=0;
+            boolean complete=true,finished=true;
+            for(var turn:turns){
+                requests+=CodingMonitorMetrics.number(turn.get("modelRequests"));
+                tokens+=CodingMonitorMetrics.number(turn.getOrDefault("tokens",turn.get("confirmedTokenLowerBound")));
+                complete&=turn.containsKey("tokens");
+                finished&=turn.containsKey("ended");
+                end=Math.max(end,CodingMonitorMetrics.number(turn.get("ended")));
+            }
+            result.put("requests",requests);
+            result.put("tokens",tokens);
+            result.put("complete",complete);
+            result.put("count",turns.size());
+            result.put("start",turns.get(0).get("created"));
+            if(finished)result.put("end",end);
+            if(details){
+                result.put("tools",toolBreakdown(turns));
+                turns.forEach(t->t.remove("viewId"));
+                result.put("turns",turns);
+            }
+            results.put(key,result);
+        });
+        for(var item:items){
+            var metrics=results.get(runKey(item));
+            if(metrics!=null)item.put("runMetrics",metrics);
+        }
+    }
+    private Map<String,Long> toolBreakdown(List<Map<String,Object>> turns){
+        var counts=new TreeMap<String,Long>();
+        var calls=new HashSet<List<String>>();
+        var reads=new HashSet<String>();
+        var ids=turns.stream().map(t->t.get("viewId")).toArray();
+        String params=String.join(",",Collections.nCopies(ids.length,"?"));
+        jdbc.query("select view_id,sequence,native_type,event_json from runtime_coding_event_view where view_id in ("+params+
+            ") and native_type in ('tool.completed','tool.failed') order by view_id,sequence",
+            (org.springframework.jdbc.core.RowCallbackHandler) rs->{
+                var event=decode(rs.getString("event_json"));
+                String call=CodingMonitorMetrics.string(event.get("toolCallId"));
+                if(!calls.add(List.of(rs.getString("view_id"),CodingMonitorMetrics.string(event.get("sessionId")),
+                    call.isBlank()?"#"+rs.getLong("sequence"):call)))return;
+                String tool=CodingMonitorMetrics.string(event.get("tool"));
+                String category=switch(tool){
+                    case "runtime_python_files","runtime_python_execute","glob","read","write","shell","edit","apply_patch" -> tool;
+                    default -> "other";
+                };
+                counts.merge(category,1L,Long::sum);
+                if("tool.failed".equals(rs.getString("native_type"))){
+                    counts.merge("failed",1L,Long::sum);
+                }else if("read".equals(tool)){
+                    String digest=CodingMonitorMetrics.string(event.get("resultSha256"));
+                    if(!digest.isBlank()){
+                        counts.merge("hashedReads",1L,Long::sum);
+                        if(!reads.add(digest))counts.merge("repeatOutput",1L,Long::sum);
+                    }
+                }
+            },ids);
+        return counts;
     }
     private static boolean matches(Map<String,Object> row,Map<String,Object> assessment,String metric,
             String model,String runtime,String skill){

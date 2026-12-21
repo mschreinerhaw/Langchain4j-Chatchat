@@ -116,6 +116,24 @@ class CodingMonitorProjectionReplayTest {
         assertThat(monitor.observation("tenant","owner",false,"","task",0).orElseThrow()).containsEntry("own",true);
     }
 
+    @Test void aggregatesOnlyTheSameTenantOwnerAndRunAndCountsToolReceiptsOnce(){
+        Fixture f=new Fixture();
+        for(int n=0;n<5;n++){
+            f.jdbc.update("insert into runtime_coding_task_view(id,tenant_id,user_id,run_id,task_id,task_name,status,created_at,updated_at,revision,summary_json,ended_at) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "v"+n,n==2?"else":"tenant",n==3?"else":"owner",n==4?"else":"run","t"+n,"title","COMPLETED",10+n,20+n,1,
+                n==0?"{\"runId\":\"run\",\"tokens\":123,\"modelRequests\":1}":"{\"runId\":\"run\",\"confirmedTokenLowerBound\":7,\"modelRequests\":2}",20+n);
+        }
+        for(int n=0;n<3;n++)f.jdbc.update("insert into runtime_coding_event_view values(?,?,?,?,?,?)","v1",n,15,"tool.completed","TOOL",
+            "{\"tool\":\"read\",\"resultSha256\":\"digest\",\"toolCallId\":\"call"+(n%2)+"\"}");
+        var m=(Map<?,?>)f.projection.runMetrics(f.scope);
+        assertThat(m.get("count")).isEqualTo(2);
+        assertThat(m.get("requests")).isEqualTo(3L);
+        assertThat(m.get("tokens")).isEqualTo(130L);
+        assertThat(m.get("complete")).isEqualTo(false);
+        assertThat(m.get("tools")).isEqualTo(Map.of("read",2L,"hashedReads",2L,"repeatOutput",1L));
+        assertThat(m.toString()).doesNotContain("digest","viewId");
+    }
+
     static class Fixture {
         final JdbcTemplate jdbc=spy(new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1")));
         final KernelDataScope scope=new KernelDataScope("tenant","owner",null,null,"run",null,Map.of());

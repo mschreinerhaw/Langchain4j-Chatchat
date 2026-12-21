@@ -190,7 +190,10 @@ public final class LightCodingMonitorController {
             result.put("evidenceTrace",CodingMonitorMetrics.evidenceTrace(evidenceRows));
             if(quota!=null)try{result.put("settlement",quota.monitorSettlement(scope,taskId));}
             catch(org.springframework.dao.DataAccessException unavailable){/* The ledger observation is optional. */}
-            if(projection!=null)result.put("observed",projection.observed(scope,taskId));
+            if(projection!=null){
+                result.put("observed",projection.observed(scope,taskId));
+                result.put("runMetrics",projection.runMetrics(scope));
+            }
             if(nativeTask&&!outcome.status().terminal()&&outcome.executionControl().stopReason()==null){
                 var wait=tasks.privateState(scope,taskId,DurableCodingTaskService.NATIVE_MODEL_WAIT);
                 if(wait!=null&&wait.isObject()){

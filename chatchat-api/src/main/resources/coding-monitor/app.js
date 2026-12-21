@@ -408,7 +408,7 @@ function platformPayload(event){
  try{return JSON.parse(event.payload)||{};}catch{return {};}
 }
 async function openObservation(row){
- closePlatformTask();
+ stopStream();selected=null;workbench?.reset();closePlatformTask();
  const view={observation:true,taskId:row.taskId,runId:row.runId||'',cursor:0};
  platformSelection=view;
  $('list').hidden=true;$('detail').hidden=true;$('platform-task-detail').hidden=false;
@@ -425,7 +425,10 @@ async function refreshObservation(view){
  view.runId=row.runId;
  $('platform-task-overview').replaceChildren(text('h1',row.name||row.taskId),text('p','只读监控 · '+row.taskId),
   facts([['提交用户',row.submitterUserId],['执行状态',row.status],['创建时间',date(row.createdAt)],
-   ['模型请求',number(row.modelRequests)],['Token',number(row.tokens)],['工具调用',number(row.observed.toolCalls)]]));
+   ['本回合请求',number(row.modelRequests)],['本回合 Token',number(row.tokens)],['工具调用',number(row.observed.toolCalls)]]));
+ const metrics=document.createElement('section');
+ renderRunMetrics(metrics,row);
+ $('platform-task-overview').append(metrics);
  for(const event of data.events){
   view.cursor=event.sequence;
   const label=[event.nativeEventType||event.type,event.tool,event.status].filter(Boolean).join(' · ');
@@ -570,6 +573,8 @@ function renderListRows(){
    if(observed.models?.length)title.append(text('small',observed.models.join('、'),'row-metrics'));
    title.append(text('small','工具 '+number(observed.toolCalls)+' · Python '+number(observed.pythonExecutions)+'','row-metrics'));
   }
+  const m=row.runMetrics;
+  if(m?.count>1)title.append(text('small','整次运行 · '+m.count+' 回合 · '+number(m.requests)+' 次请求 · '+runTokens(m)+' Token · '+runElapsed(m),'row-metrics'));
   const submitter=text('td',row.submitterUsername||row.submitterUserId||'—');
   if(row.submitterUsername&&row.submitterUserId)submitter.title=row.submitterUserId;
   const engine=text('td',!row.engineType&&!row.readOnly&&!candidate?'读取中':engineName(row.engineType),'engine-cell');
@@ -610,7 +615,48 @@ async function readHistoricalEngines(entries){
  }
 }
 function route(suffix=''){return root+'/tasks/'+encodeURIComponent(selected.runId)+'/'+encodeURIComponent(selected.taskId)+suffix;}
-const detailTabs=['process','model','diagnosis','workbench'];
+function runTokens(metrics){
+ return (metrics.complete?'':'≥ ')+number(metrics.tokens);
+}
+function runElapsed(metrics){
+ return duration(Math.max(0,(metrics.end??Date.now())-metrics.start));
+}
+function renderRunMetrics(panel,row){
+ const m=row.runMetrics;
+ panel.replaceChildren(text('h2','整次运行 · 执行指标'));
+ if(!m?.turns){
+  panel.append(text('p','暂无运行汇总，等待监控记录同步。','muted'));
+  return;
+ }
+ const t=m.tools||{};
+ panel.append(facts([['回合数',number(m.count)],['模型请求',number(m.requests)],['Token 消耗',runTokens(m)],
+  [m.end==null?'运行中':'运行耗时',runElapsed(m)],['工具失败',number(t.failed||0)]]));
+ panel.append(text('h3','文件与工具调用'),facts([
+  ['文件 SDK',number(t.runtime_python_files||0)],['Python 执行',number(t.runtime_python_execute||0)],
+  ['目录探索 glob',number(t.glob||0)],['文件读取 read',number(t.read||0)],
+  ['重复读取结果',t.hashedReads?number(t.repeatOutput||0)+' / '+number(t.hashedReads):'—'],
+  ['文件写入 write',number(t.write||0)],['编辑及补丁',number((t.edit||0)+(t.apply_patch||0))],
+  ['Shell',number(t.shell||0)],['其他工具',number(t.other||0)]]));
+ panel.append(text('p','工具按已返回的调用统计，含失败。重复读取结果按 read 回执摘要相同的次数统计，分母为有摘要的成功读取。相同内容可能来自不同文件。','muted'));
+ panel.append(text('h3','各回合明细'));
+ for(const turn of m.turns){
+  const isCurrent=turn.taskId===row.taskId;
+  const label=(turn.deliveryMode==='TEXT'?'文本回合':'执行回合')+(isCurrent?' · 当前':'');
+  const section=facts([[label,labels[turn.status]||turn.status],['创建时间',date(turn.created)],
+   ['模型请求',number(turn.modelRequests)],['Token',turn.tokens==null?'≥ '+number(turn.confirmedTokenLowerBound):number(turn.tokens)],
+   ['耗时',duration(turn.durationMs)]]);
+  section.title=turn.taskId;
+  panel.append(section);
+  if(!isCurrent){
+   const button=text('button','查看'+label+' · '+turn.taskId.slice(-10),'link');
+   button.onclick=()=>openObservation({runId:row.runId,taskId:turn.taskId}).catch(error=>notice(error.message));
+   panel.append(button);
+  }
+ }
+ panel.append(text('p','按同一提交人、同一 Run ID 汇总全部回合。运行耗时包含回合间隔，不含平台前后处理。≥ 表示计量尚不完整。','muted'));
+}
+const detailTabs=['process','run','model','diagnosis','workbench'];
+if(candidate&&$('tab-run'))$('tab-run').hidden=true;
 const workbench=window.createAgentWorkbench?.({
  request,route,notice,loadOlder:()=> $('history').click(),download:downloadFile
 });
@@ -680,10 +726,17 @@ async function loadDetail(){
  const heading=text('div','','task-heading');
  heading.append(badge(status,stopPending(out),reconciliationPending(out),out.reasonCode),text('h1',studioSource(selected.runId)?studioLabel(selected.runId)+' · '+codingTitle(selected.runId,result.name):result.name));
  $('overview').replaceChildren(heading);
+ if(!candidate&&$('pane-run'))renderRunMetrics($('pane-run'),selected);
  const context=result.userTask?.startsWith(result.name)?result.userTask.slice(result.name.length).trim():result.userTask;
  if(context)$('overview').append(text('p',context,'wb-user-task'));
  renderProgress();
- $('overview').append(facts([['执行引擎',engineName(result.engineType)],['创建时间',date(out.createdAt)],['启动时间',date(out.startedAt)],['已执行时间',elapsed(out)],['模型请求',number(out.usage?.consumed?.modelCalls)]]));
+ $('overview').append(facts([['执行引擎',engineName(result.engineType)],['创建时间',date(out.createdAt)],['启动时间',date(out.startedAt)],['已执行时间',elapsed(out)],['本回合请求',number(out.usage?.consumed?.modelCalls)]]));
+ if(result.runMetrics){
+  const m=result.runMetrics;
+  const link=text('button','整次运行 · '+m.count+' 回合 · '+number(m.requests)+' 次请求 · '+runTokens(m)+' Token · '+runElapsed(m)+'　查看执行指标','link');
+  link.onclick=()=>selectDetailTab('run',true);
+  $('overview').append(link);
+ }
  if(out.status==='FAILED'&&out.summary)$('overview').append(text('p',out.summary,'error'));
  const delivery={ARCHIVED:'已归档',PARTIALLY_ARCHIVED:'已归档部分产物',PARTIAL_ARCHIVE_FAILED:'部分产物归档失败',PENDING:'等待交付',NOT_ARCHIVED:'未归档',NOT_APPLICABLE:'不适用'};
  const completed=result.nativeTurnCompleted||[...events.values()].some(row=>row.nativeEventType==='turn.completed');

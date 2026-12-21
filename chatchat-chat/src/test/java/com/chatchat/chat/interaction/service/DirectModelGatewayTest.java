@@ -399,12 +399,67 @@ class DirectModelGatewayTest {
         var items = DirectModelGateway.historyVersions(files);
         assertThat(items.get(0)).containsEntry("ref","new").containsEntry("latest",true)
             .containsEntry("visibleVersion",2).containsEntry("sha256Prefix",latest.sha256Prefix());
-        assertThat(items.get(1)).containsEntry("ref","old").containsEntry("latest",false);
+        assertThat(items.get(1)).containsEntry("ref","old").containsEntry("latest",false).containsEntry("earliest",true);
         assertThat(items.get(2)).doesNotContainKey("visibleVersion");
         var route = JSON.createObjectNode().put("type","CODING");
         var refs = route.putArray("historyFiles").add(latest.sha256Prefix());
         assertThatThrownBy(() -> DirectModelGateway.selection(route,files)).isInstanceOf(IllegalArgumentException.class);
         refs.removeAll().add("old");
         assertThat(DirectModelGateway.selection(route,files)).containsExactly("old");
+        route.put("execution", true).put("attachments", false);
+        assertThatThrownBy(() -> DirectModelGateway.workspaceSelection(route, files))
+            .isInstanceOf(IllegalArgumentException.class);
+        route.put("historyFileCount", 1);
+        assertThat(DirectModelGateway.workspaceSelection(route, files)).containsExactly("old");
+    }
+
+    @Test
+    void excessVersionsRequireClarificationWithoutChoosingASubset() {
+        var items = java.util.stream.IntStream.rangeClosed(1, 4)
+            .mapToObj(i -> new SessionArtifactCatalog.Item("v" + i, "a.csv", 20, i)).toList();
+        var route = JSON.createObjectNode().put("type", "FILE_ANALYSIS").put("attachments", true).put("execution", false);
+        var refs = route.putArray("historyFiles").add("v1").add("v2").add("v3").add("v4");
+        assertThatThrownBy(() -> DirectModelGateway.workspaceSelection(route, items))
+            .isInstanceOf(DirectModelGateway.SelectionLimit.class).hasMessageContaining("最多使用 3 份");
+        assertThat(route.path("execution").asBoolean()).isFalse();
+        refs.add("unknown");
+        assertThatThrownBy(() -> DirectModelGateway.workspaceSelection(route, items))
+            .isExactlyInstanceOf(IllegalArgumentException.class);
+        refs.removeAll().add("v1").add("v4");
+        assertThat(DirectModelGateway.workspaceSelection(route, items)).containsExactly("v1", "v4");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void nativeIncompleteOrInsufficientSelectionNeverBecomesAnAnswerOrAnExecution() {
+        var gateway = new DirectModelGateway(mock(ModelResourceRegistry.class), JSON);
+        var port = mock(NativeModelTurnPort.class);
+        var catalog = mock(SessionArtifactCatalog.class);
+        org.springframework.beans.factory.ObjectProvider<SessionArtifactCatalog> provider =
+            mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(catalog);
+        var request = InteractionRequest.builder().modelName("published").query("Compare versions").build();
+        var context = InteractionContext.builder().build();
+        when(catalog.list(request, context, null)).thenReturn(List.of(
+            new SessionArtifactCatalog.Item("a", "file.csv", 10, 1),
+            new SessionArtifactCatalog.Item("b", "file.csv", 10, 2)));
+        org.springframework.test.util.ReflectionTestUtils.setField(gateway, "history", provider);
+        org.springframework.test.util.ReflectionTestUtils.setField(gateway, "nativeDialogEnabled", true);
+        org.springframework.test.util.ReflectionTestUtils.setField(gateway, "nativeDialog", port);
+        String candidate = """
+            {"runtimeRoute":{"type":"CODING","attachments":false,"execution":true,"historyFileCount":2,"historyFiles":["a"]}}
+            """;
+        when(port.run(org.mockito.ArgumentMatchers.eq(request), org.mockito.ArgumentMatchers.eq(context),
+            org.mockito.ArgumentMatchers.eq("published"), org.mockito.ArgumentMatchers.anyList(),
+            org.mockito.ArgumentMatchers.eq("route"), org.mockito.ArgumentMatchers.eq(java.time.Duration.ZERO),
+            org.mockito.ArgumentMatchers.eq(0))).thenReturn(
+                new NativeModelTurnPort.Turn("```json\n" + candidate, Map.of()),
+                new NativeModelTurnPort.Turn(candidate, Map.of()));
+        for (var message : List.of("未能确认", "实际选中 1")) {
+            var reply = gateway.submit(request, context, null, true);
+            assertThat(reply.route().type()).isEqualTo(TaskRouter.Type.CHAT);
+            assertThat(reply.response().getAnswer()).contains(message).doesNotContain("runtimeRoute");
+            assertThat(request.getSessionArtifactRefs()).isNullOrEmpty();
+        }
     }
 }

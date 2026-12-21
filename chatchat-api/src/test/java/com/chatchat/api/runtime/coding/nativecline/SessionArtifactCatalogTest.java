@@ -161,4 +161,14 @@ class SessionArtifactCatalogTest {
         assertEquals(16, visible.size());
         assertEquals(java.util.List.of("report:20", "table:1", "report:19"), visible.subList(0, 3));
     }
+
+    @Test void reserveBothEndsOfEachVersionHistoryBeforeIntermediateCopies() {
+        var names = new java.util.ArrayList<String>();
+        names.add("data:2");
+        for (int i=20; i>0; i--) names.add("report:" + i);
+        names.add("data:1");
+        var visible = NativeSessionArtifactCatalog.catalogWindow(names, item -> item.split(":")[0]);
+        assertEquals(16, visible.size());
+        assertEquals(true, visible.containsAll(java.util.List.of("data:2", "data:1", "report:20", "report:1")));
+    }
 }

@@ -307,3 +307,62 @@ def _preview(path, relative, version, digest, size, fmt, row_count, fields, enco
         else:
             raise AnalysisError("RESOURCE_LIMIT", "File path exceeds preview limit")
     return json.dumps(result, ensure_ascii=False)
+
+
+def first_row(file_or_frame, *, workspace=".", encoding=None):
+    """First record as a named dict, or None. Reuse a loaded Polars frame if supplied."""
+    if isinstance(file_or_frame, pl.DataFrame):
+        frame = file_or_frame
+    else:
+        path, bound, fmt, entry = _resolve(file_or_frame, workspace, False)
+        frame, _ = _load(path, fmt, bound.size, entry.row_count if entry else None,
+                         entry.fields if entry else (), encoding, {}, 1)
+    return frame.row(0, named=True) if frame.height else None
+
+
+def field_stats(file_or_frame, *, columns=None, workspace=".", encoding=None):
+    """Full-frame counts (distinct excludes nulls), plus numeric min, max and mean."""
+    frame = (file_or_frame if isinstance(file_or_frame, pl.DataFrame)
+             else read_file(file_or_frame, workspace=workspace, encoding=encoding))
+    names = frame.columns if columns is None else [columns] if isinstance(columns, str) else list(columns)
+    if any(name not in frame.columns for name in names):
+        raise AnalysisError("FIELD_NOT_FOUND", "Use column names from the file schema")
+    stats = {}
+    for name in names:
+        col = frame[name]
+        item = {"type": str(col.dtype), "nulls": col.null_count()}
+        item["distinct"] = None if col.dtype.is_nested() else col.n_unique() - int(item["nulls"] > 0)
+        if col.dtype.is_numeric():
+            item.update(min=_cell(col.min()), max=_cell(col.max()), mean=_cell(col.mean()))
+        stats[name] = item
+    return {"rowCount": frame.height, "fields": stats}
+
+
+def _sample(row):
+    truncated = False
+    if row is not None:
+        truncated = any(isinstance(v, (dict, list, bytes)) or len(str(v)) > 120 for v in row.values())
+        row = {k: _cell(v) for k, v in row.items()}
+    return {"firstRow": row, "truncated": truncated}
+
+
+def _summary(name, workspace):
+    path, bound, fmt, entry = _resolve(name, workspace, False)
+    frame, encoding = _load(path, fmt, bound.size, entry.row_count if entry else None,
+                            entry.fields if entry else (), None, {}, None)
+    return {"path": bound.path, **_version(bound.path), "sha256": bound.sha256, "bytes": bound.size,
+            "encoding": encoding, "rowCount": frame.height, **_sample(first_row(frame)),
+            "fields": {k: str(v) for k, v in frame.schema.items()}}
+
+
+def compare_files(left, right, *, workspace="."):
+    """Compare exact inputs in argument order. Content equality uses the entire file digest."""
+    a = _summary(left, workspace)
+    b = _summary(right, workspace)
+    if a["path"] == b["path"]:
+        raise AnalysisError("DISTINCT_FILES_REQUIRED", "Choose two different paths from list_files()")
+    old, new = a["fields"], b["fields"]
+    return {"left": a, "right": b, "identicalContent": a["sha256"] == b["sha256"],
+            "rowCountDelta": b["rowCount"] - a["rowCount"],
+            "added": [k for k in new if k not in old], "removed": [k for k in old if k not in new],
+            "typeChanges": {k: [old[k], new[k]] for k in old if k in new and old[k] != new[k]}}

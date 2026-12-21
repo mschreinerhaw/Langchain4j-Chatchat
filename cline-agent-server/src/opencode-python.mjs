@@ -76,32 +76,42 @@ const tool = {
 const formats=fileInspection ? await helpers.fileCapabilities().catch(()=>'') : '';
 const filesTool = {
   name:'files',
-  description:(formats?'Mounted: '+formats+'. ':'')+'Inspect file versions, BOM/encoding, column types and sample rows without a script. Omit name to list. Python analysis_sdk.read_file(name) handles BOM.',
+  description:(formats?'Mounted: '+formats+'. ':'')+'List mounted versions (omit name), preview BOM/types/rows, compare two paths (digest, schema, counts, first rows), stats or first without glob, shell or scripts. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
+    operation:{type:'string',enum:['preview','compare','stats','first'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
+    compareWith:{type:'string',minLength:1,maxLength:512,description:'Second path for compare. Delta is compareWith minus name.'},
     full:{type:'boolean',description:'Include sample rows again on a cache hit.'}
   }}
 };
 
 async function inspectFiles(input={}) {
   if (!input || typeof input!=='object' || Array.isArray(input)
-      || Object.keys(input).some(k=>!['name','full'].includes(k))
+      || Object.keys(input).some(k=>!['name','full','operation','compareWith'].includes(k))
       || Object.hasOwn(input,'full') && typeof input.full!=='boolean')
     throw Error('Invalid file preview options');
   const preview=Object.hasOwn(input,'name');
-  const response=await execute({module:'analysis_sdk',args:preview?['--preview',input.name]:['--files']});
+  const operation=input.operation??(Object.hasOwn(input,'compareWith')?'compare':'preview');
+  if(!['preview','compare','stats','first'].includes(operation)
+      || (!preview && operation!=='preview')
+      || (operation==='compare')!==Object.hasOwn(input,'compareWith'))
+    throw Error('Specify name for first/stats, name and compareWith for compare. Omit both to list mounted paths.');
+  const args=preview?['--'+operation,input.name]:['--files'];
+  if(operation==='compare')args.push(input.compareWith);
+  const response=await execute({module:'analysis_sdk',args});
   const result=JSON.parse(response.content[0].text);
   if(result.exitCode!==0) {
     let message=result.error || 'File inspection failed';
     try {
       const {code,detail}=JSON.parse(result.stdout);
-      if(['AMBIGUOUS_FILE','UNSUPPORTED_ENCODING','DATASET_INCOMPLETE','DATASET_NOT_FOUND','RESOURCE_LIMIT'].includes(code))
+      if(['DISTINCT_FILES_REQUIRED','AMBIGUOUS_FILE','UNSUPPORTED_ENCODING','DATASET_INCOMPLETE','DATASET_NOT_FOUND','RESOURCE_LIMIT'].includes(code))
         message=code+': '+detail;
       if(code==='SCHEMA_MISMATCH')message+='; check file integrity, delimiter, headers or JSON structure.';
     } catch {}
     return {isError:true,content:[{type:'text',text:message}]};
   }
   const data=JSON.parse(result.stdout);
+  if(data.summary)return resultContent({...data.summary,cached:!!result.cached});
   if(!preview)return resultContent({files:data.files,total:data.total,truncated:data.truncated});
   const {path,encoding,fields,sha256Prefix}=data.preview;
   if(result.cached && !input.full)
@@ -151,12 +161,15 @@ async function pythonArguments(input) {
     throw Error('Source creation requires an authorized new work/<name>.py and nonempty source.');
   if (input?.module === 'analysis_sdk' && !Object.hasOwn(input, 'path')) {
     const args = Object.hasOwn(input, 'args') ? input.args : [];
-    if (!Array.isArray(args) || args.length > 2
+    if (!Array.isArray(args) || args.length > 3
         || args.some(value => typeof value !== 'string' || value.length > 512 || /[\u0000-\u001f]/.test(value)))
       throw Error('Invalid analysis_sdk arguments');
     const [option, value] = args;
     if (args.length === 0
         || args.length === 1 && ['--files', '--help', '--report-help', '--discover', '--profile-all', '--explore'].includes(option)
+        || fileInspection && (args.length===3 && option==='--compare'
+            || args.length===2 && ['--first','--stats'].includes(option))
+          && args.slice(1).every(name=>safePath(name) && !name.startsWith('-'))
         || args.length === 2 && option === '--preview' && safePath(value) && !value.startsWith('-')
         || args.length === 2 && option === '--dataset' && value.length > 0 && !value.startsWith('-')
         || args.length === 2 && option === '--query-request' && safePath(value)
@@ -259,7 +272,12 @@ async function execute(input, render=false) {
     return resultContent({cached:true,exitCode:0,stdout:helpCache.get(help),stderr:'',
       outputSnapshot:await outputSnapshot()});
   }
-  const key = fileInspection && args[2]==='--preview' ? await helpers.previewKey(args[3]) : null;
+  const inspectionKey=async()=>{
+    if (!fileInspection || !['--preview','--stats','--first','--compare'].includes(args[2])) return null;
+    const keys=await Promise.all(args.slice(3).map(name=>helpers.previewKey(name)));
+    return keys.every(Boolean)?JSON.stringify([args[2],...keys]):null;
+  };
+  const key=await inspectionKey();
   if (key && previewCache.has(key))
     return resultContent({cached:true,exitCode:0,stdout:previewCache.get(key),stderr:''});
   const useEntry = createSource && args[0].startsWith(workspace+'/work/');
@@ -305,7 +323,7 @@ async function execute(input, render=false) {
         if (receipt.schemaVersion==='analysis-tool-receipt.v1' && /^[A-Z0-9_]{1,64}$/.test(receipt.code)) sdkCode=receipt.code;
       } catch {}
     }
-    if (key && !failure && !stdout.saved && !stderr.text && key===await helpers.previewKey(args[3])) {
+    if (key && !failure && !stdout.saved && !stderr.text && key===await inspectionKey()) {
       if (previewCache.size>=16) previewCache.delete(previewCache.keys().next().value);
       previewCache.set(key,stdout.text);
     }

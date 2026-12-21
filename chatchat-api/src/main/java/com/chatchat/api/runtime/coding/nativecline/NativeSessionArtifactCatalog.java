@@ -119,9 +119,19 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
     // Newest archive first. Keep earlier versions in the remaining catalog slots.
     static <T> List<T> catalogWindow(List<T> candidates, java.util.function.Function<T, String> name) {
         var latest = new LinkedHashMap<String, T>();
-        for (T candidate : candidates) latest.putIfAbsent(name.apply(candidate), candidate);
+        var earliest = new LinkedHashMap<String, T>();
+        for (T candidate : candidates) {
+            var key = name.apply(candidate);
+            latest.putIfAbsent(key, candidate);
+            earliest.put(key, candidate);
+        }
+        // Reserve endpoints before filling remaining slots with intermediate revisions.
+        // Keep the existing newest-first ordering within the selected history.
+        var selected = java.util.stream.Stream.concat(
+                java.util.stream.Stream.concat(latest.values().stream(), earliest.values().stream()),
+                candidates.stream()).distinct().limit(16).collect(java.util.stream.Collectors.toSet());
         return java.util.stream.Stream.concat(latest.values().stream(), candidates.stream())
-            .distinct().limit(16).toList();
+            .filter(selected::contains).distinct().toList();
     }
 
     private record Archive(KernelDataScope scope, String task, String entry) {}

@@ -8,14 +8,20 @@
 
 ```python
 import polars as pl
-from analysis_sdk import list_files, preview_file, read_file, resolve_file
+from analysis_sdk import list_files, preview_file, read_file, resolve_file, first_row, field_stats, compare_files
 
 print(list_files())                         # 完整列表，不递归扫描目录
 print(preview_file("汇总.csv", rows=0))      # 仅查看样本字段和类型
 df = read_file("汇总.csv", schema_overrides={"编号": pl.String})
+row = first_row(df)                         # 首行字典或 None，无需包装迭代器
+stats = field_stats(df, columns=["编号"])   # 复用内存中的 Polars 表
 path = resolve_file("汇总.csv")              # 已校验路径，供自选读取器使用
 ```
 
+`runtime_python_files` 无参数返回已挂载目录。指定 `name` 时默认预览，可选 `operation="first"`、`"stats"` 或 `"compare"`。比较时另传 `compareWith`。CLI 对应 `--first PATH`、`--stats PATH`、`--compare LEFT RIGHT`。摘要超过 6 KiB 时改用 Python 自选字段。
+
+- `compare_files(left, right)` 接受两个不同的已挂载路径，按传入顺序比较全文件 SHA-256、大小、编码、行数和字段，附首行样本。行数差为右减左，增删及类型变化以左侧为基准。不会按路径猜测新旧或逐行关联。首行样本长文本截到 120 字符，嵌套值仅展示类型与长度，完整首行使用 `first_row`。
+- `field_stats` 和 `first_row` 同时支持文件名与已加载的 DataFrame。前者统计整表，distinct 排除 null，嵌套类型不计算 distinct。数值列另有 min、max 和 mean。后者按文件读取时仅读首条样本，类型可能与整表推断不同。
 - 仅解析任务清单中已挂载的支持格式。重名时使用列表返回的完整相对路径。读取前核对大小及 SHA-256，因此预览仍有完整文件校验的 I/O 成本。正式读取带数据集清单的文件还会核对行数。默认拒绝不完整数据集。
 - CSV、TSV、JSON、JSONL/NDJSON 按 BOM 识别 UTF-8/16/32，无 BOM 时以头部 64 KiB 尝试 UTF-8、GB18030。自动识别有歧义时可指定 `encoding="gbk"` 等编码。支持 Parquet、Arrow IPC 和 XLSX 首张工作表。JSON 输入为对象或对象数组。
 - 预览按最多 32 条记录推断类型，文本取前 1 MiB，最多展示 32 个字段、10 行，每格 120 字符。默认返回 3 行，行内值与字段顺序一致。样本可能遗漏稀疏字段、混合类型或前导零。需要完整数据时使用 `read_file`，业务口径和筛选由分析程序决定。

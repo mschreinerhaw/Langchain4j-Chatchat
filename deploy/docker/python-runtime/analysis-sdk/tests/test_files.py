@@ -156,3 +156,26 @@ def test_version_uses_platform_parent_not_mount_index(tmp_path):
     for item in [preview_file("sample.csv", workspace=tmp_path), list_files(workspace=tmp_path)[0]]:
         assert item["selectedVersion"] == item["selectedCount"] == 2
         assert item["createdUtc"] == "2026-12-21T05:12:08.932Z"
+
+
+def test_file_tools(tmp_path):
+    from analysis_sdk import first_row, field_stats, compare_files
+    a, b = "input/data/0/a.csv", "input/data/1/a.csv"
+    mount(tmp_path, {a: b"key,x,y\na,1,2\na,1,3\nb,,4", b: b"key,x,z\na,test,4"})
+    frame = read_file(a, workspace=tmp_path)
+    assert first_row(frame) == first_row(a, workspace=tmp_path) == dict(key="a", x=1, y=2)
+    assert first_row(frame.clear()) is None
+    assert field_stats(frame, columns="x")["fields"]["x"] == dict(
+        type="Int64", nulls=1, distinct=1, min=1, max=1, mean=1)
+    assert field_stats(a, workspace=tmp_path)["fields"]["key"]["distinct"] == 2
+    diff = compare_files(a, b, workspace=tmp_path)
+    assert diff["typeChanges"] == {"x": ["Int64", "String"]}
+    assert diff["added"] == ["z"] and diff["removed"] == ["y"]
+    assert diff["rowCountDelta"] == -2 and not diff["identicalContent"]
+    with pytest.raises(AnalysisError):
+        compare_files(a, a, workspace=tmp_path)
+    with pytest.raises(AnalysisError):
+        first_row("a.csv", workspace=tmp_path)
+    (tmp_path / b).write_bytes(b"key,x,z\na,edit,4")
+    with pytest.raises(AnalysisError):
+        compare_files(a, b, workspace=tmp_path)

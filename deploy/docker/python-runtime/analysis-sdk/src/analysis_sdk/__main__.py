@@ -97,6 +97,9 @@ def main():
     parser.add_argument("--workspace", default=".")
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--files", action="store_true", help="List mounted analysis files")
+    operation.add_argument("--first", help="First named record")
+    operation.add_argument("--stats", help="Full-file field statistics")
+    operation.add_argument("--compare", nargs=2, help="Compare two mounted paths in order")
     operation.add_argument("--preview", help="Inspect a mounted file by exact path or unique name")
     operation.add_argument("--dataset", help="Profile one exact dataset reference")
     operation.add_argument("--dataset-path", help="Profile an exact registered snapshot path")
@@ -115,7 +118,18 @@ def main():
     started = perf_counter_ns()
     result = {"schemaVersion": "analysis-tool-receipt.v1", "tool": tool, "sdkVersion": __version__}
     try:
-        if args.files or args.preview is not None:
+        if args.compare or args.first is not None or args.stats is not None:
+            from .files import compare_files, field_stats, first_row, _sample
+            if args.compare:
+                op, summary = "compare", compare_files(*args.compare, workspace=args.workspace)
+            elif args.first is not None:
+                op, summary = "first", _sample(first_row(args.first, workspace=args.workspace))
+            else:
+                op, summary = "stats", field_stats(args.stats, workspace=args.workspace)
+            if len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
+                raise AnalysisError("RESOURCE_LIMIT", "Wide result. Use analysis_sdk in Python and select fields.")
+            result.update(tool="analysis." + op, summary=summary)
+        elif args.files or args.preview is not None:
             from .files import list_files, preview_file
             if args.files:
                 files = list_files(workspace=args.workspace)

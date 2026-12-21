@@ -1,0 +1,254 @@
+{
+  "promptSha256": "a8e4e65365b1ba3e0f7ec6baaa887effdc62dcaab7eaa059adb9dfc979e4b642",
+  "snapshotsSha256": "3e9bc5c8ef93637d93cece480c04c6fd70880cb539232a5fb96151f1e70be72d",
+  "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+  "model": "qwen3.6-plus",
+  "effectiveBudget": {
+    "output": 4096,
+    "context": 32768,
+    "task": 786432
+  },
+  "group": "D",
+  "runId": "5749e4ed-1608-3d32-9d9c-be8f06895c6e",
+  "version": "sha256:035ca312a5b4775b063a87ba74bcc62c8a9387f203abe909a43c70c973d3aec0",
+  "status": "COMPLETED",
+  "modelRequests": 14,
+  "durationMs": 147934,
+  "inputTokens": 158576,
+  "outputTokens": 4818,
+  "totalTokens": 163394,
+  "reasoningTokens": 1235,
+  "cacheReadTokens": null,
+  "cacheWriteTokens": null,
+  "nativeCompleted": true,
+  "reportDelivered": null,
+  "independentGradePassed": null,
+  "rep": 3,
+  "jsonPassed": null,
+  "htmlPassed": null,
+  "tools": {
+    "get_current_turn_classification": 1,
+    "runtime_python_files": 5,
+    "runtime_python_excel_inspect": 1,
+    "runtime_python_excel_profile": 2,
+    "runtime_python_excel_read": 4,
+    "write": 1,
+    "runtime_python_execute": 1,
+    "read": 2,
+    "shell": 1,
+    "runtime_browser_test": 1
+  },
+  "errors": {
+    "get_current_turn_classification": 1,
+    "runtime_python_files": 3
+  },
+  "platform": "SUCCESS",
+  "case": "excel-follow",
+  "index": 35,
+  "sessionDigest": "8f9845c7ea1c6acfa069bb5b68a3eb861ed3cda15f04a35c80c209aa958715f4",
+  "turns": [
+    "COMPLETED",
+    "COMPLETED"
+  ],
+  "usageComplete": true,
+  "requests": [
+    {
+      "durationMs": 5887,
+      "usage": {
+        "inputTokens": 2480,
+        "outputTokens": 309,
+        "totalTokens": 2789,
+        "reasoningTokens": 253,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1079,
+      "usage": {
+        "inputTokens": 2840,
+        "outputTokens": 43,
+        "totalTokens": 2883,
+        "reasoningTokens": 16,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2916,
+      "usage": {
+        "inputTokens": 10562,
+        "outputTokens": 124,
+        "totalTokens": 10686,
+        "reasoningTokens": 25,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1291,
+      "usage": {
+        "inputTokens": 10762,
+        "outputTokens": 45,
+        "totalTokens": 10807,
+        "reasoningTokens": 13,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2908,
+      "usage": {
+        "inputTokens": 10998,
+        "outputTokens": 124,
+        "totalTokens": 11122,
+        "reasoningTokens": 39,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 4512,
+      "usage": {
+        "inputTokens": 11662,
+        "outputTokens": 229,
+        "totalTokens": 11891,
+        "reasoningTokens": 135,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 4844,
+      "usage": {
+        "inputTokens": 12644,
+        "outputTokens": 258,
+        "totalTokens": 12902,
+        "reasoningTokens": 66,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 6556,
+      "usage": {
+        "inputTokens": 13736,
+        "outputTokens": 341,
+        "totalTokens": 14077,
+        "reasoningTokens": 149,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 35567,
+      "usage": {
+        "inputTokens": 16072,
+        "outputTokens": 2048,
+        "totalTokens": 18120,
+        "reasoningTokens": 355,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 13530,
+      "usage": {
+        "inputTokens": 17904,
+        "outputTokens": 740,
+        "totalTokens": 18644,
+        "reasoningTokens": 110,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1298,
+      "usage": {
+        "inputTokens": 10779,
+        "outputTokens": 51,
+        "totalTokens": 10830,
+        "reasoningTokens": 16,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2086,
+      "usage": {
+        "inputTokens": 10882,
+        "outputTokens": 97,
+        "totalTokens": 10979,
+        "reasoningTokens": 12,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2805,
+      "usage": {
+        "inputTokens": 12920,
+        "outputTokens": 116,
+        "totalTokens": 13036,
+        "reasoningTokens": 30,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 5632,
+      "usage": {
+        "inputTokens": 14335,
+        "outputTokens": 293,
+        "totalTokens": 14628,
+        "reasoningTokens": 16,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    }
+  ],
+  "repeatedReads": 0,
+  "artifacts": [
+    {
+      "extension": ".html",
+      "sha256": "b9158f3badf0d952b731201dba296834e49e63c1d76c27ea0ed1fca03a0e7533",
+      "verified": false
+    },
+    {
+      "extension": ".json",
+      "sha256": "c0fb715881881c85b95a3a43661ba0caa4f3f871cc8d99680d56f6c338162187",
+      "verified": false
+    }
+  ],
+  "skillsDiscovered": [
+    "skills.discovered: runtime-image-014b9757bcbb-plotting",
+    "skills.discovered: runtime-image-02ff76b82478-analysis-framework",
+    "skills.discovered: runtime-image-1092dc310669-azure-kusto",
+    "skills.discovered: runtime-image-18623cdc25a6-skill-creator",
+    "skills.discovered: runtime-image-36c7404089c7-financial-visualization",
+    "skills.discovered: runtime-image-5ce78cf13585-financial-news-analysis",
+    "skills.discovered: runtime-image-65ccc12c001e-azure-ai-ml-py",
+    "skills.discovered: runtime-image-65f3979ceac9-python-data-analysis",
+    "skills.discovered: runtime-image-673497f47d37-html-image-assets",
+    "skills.discovered: runtime-image-7ed11a5b5faa-echarts-resource-delivery",
+    "skills.discovered: runtime-image-937aeb8ce941-artifact-management",
+    "skills.discovered: runtime-image-9e04abb0dcb5-evidence-based-answering",
+    "skills.discovered: runtime-image-ace310d4c9a6-excel-analysis",
+    "skills.discovered: runtime-image-bb18face9cb5-financial-market-analysis",
+    "skills.discovered: runtime-image-c432f381170f-analyzer",
+    "skills.discovered: runtime-image-c54083ff3155-mcp-builder",
+    "skills.discovered: runtime-image-c80f7cc5f67e-frontend-design",
+    "skills.discovered: runtime-image-d19cd6a6235b-runtime-internet-research",
+    "skills.discovered: runtime-image-de580f8b9319-opensearch-knowledge-exploration",
+    "skills.discovered: runtime-image-f41fe7648580-python-code-development",
+    "skills.discovered: runtime-image-f9d63ed9e41f-data-acquisition"
+  ],
+  "events": {
+    "model.request.completed": 14,
+    "tool.failed": 4,
+    "turn.completed": 2,
+    "skills.discovered": 21,
+    "tool.completed": 15
+  },
+  "validation": "not assessed before cleanup"
+}

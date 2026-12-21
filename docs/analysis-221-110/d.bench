@@ -1,0 +1,12 @@
+SORT BY [col("v1")]
+  AGGREGATE[maintain_order: false]
+    [len(), col("v59").sum()] BY [col("v1")]
+    FROM
+    simple π 2/2 ["v1", "v59"]
+      Parquet SCAN [72902 in-mem bytes]
+      PROJECT 3/60 COLUMNS
+      SELECTION: col("v0") < 20
+      ESTIMATED ROWS: 12000
+{"lazy": true, "elapsedNs": 16260622, "rows": 20, "resultSha256": "cbbfea29a0807c6b9397f3ea8b6f2883077a9da6789038a28308900d0c1f793d", "scan": {"reader": "scan_parquet", "verifiedBytes": 72902, "verifyNs": 366641}, "maxRssKiB": 149760}
+{"read": 0, "elapsedNs": 968645113, "resultSha256": "172f8ee3ffe02e5e2dd265935395b866c97b000a5650415ea91fbb98d38b74b9", "verifyNs": 2073515, "hit": false, "parseNs": 948129438, "convertNs": 8236379, "bytes": 34925, "sha256": "88e9bf2b6dd651738f30d3730e62550b60f86915364bc3afb03fd0ea05cfa941", "rows": 15000, "columns": 2}
+{"read": 1, "elapsedNs": 9043301, "resultSha256": "172f8ee3ffe02e5e2dd265935395b866c97b000a5650415ea91fbb98d38b74b9", "verifyNs": 1928405, "hit": true, "readNs": 4840465, "bytes": 34925, "sha256": "88e9bf2b6dd651738f30d3730e62550b60f86915364bc3afb03fd0ea05cfa941"}

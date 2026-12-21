@@ -1,6 +1,8 @@
 package com.chatchat.api.assets;
 
 import com.chatchat.api.security.ObjectAccessService;
+import com.chatchat.api.enterprise.controller.ReportExportController;
+import org.springframework.test.util.ReflectionTestUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import org.junit.jupiter.api.*;
@@ -19,6 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Real HTTP argument binding + SQL owner policy. The fixture supplies authenticated principal attributes. */
 class UserAssetControllerHttpTest {
+    final ReportExportController exports = mock(ReportExportController.class);
     MockMvc mvc;UserAssetService assets;
     final String route="/api/v1/data-science/user-assets";
     @BeforeEach void setup(){
@@ -28,7 +31,9 @@ class UserAssetControllerHttpTest {
         var access=mock(ObjectAccessService.class);
         when(access.tenant(any())).thenReturn("tenant");
         when(access.user(any())).thenAnswer(call->((HttpServletRequest)call.getArgument(0)).getHeader("X-Test-Principal"));
-        mvc=MockMvcBuilders.standaloneSetup(new UserAssetController(assets,access,config)).build();
+        var controller = new UserAssetController(assets,access,config);
+        ReflectionTestUtils.setField(controller, "reportExports", exports);
+        mvc=MockMvcBuilders.standaloneSetup(controller).build();
     }
     @Test void uploadListFilterInfoDownloadDeleteBindRealHttpParameters()throws Exception{
         byte[] data="a,b\n1,2".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -90,6 +95,11 @@ class UserAssetControllerHttpTest {
             .andExpect(header().string("X-Content-Type-Options","nosniff"));
         mvc.perform(get(route+"/"+entry.id()+"/content").header("X-Test-Principal","bob")).andExpect(status().isNotFound());
         mvc.perform(get(route+"/"+entry.id()+"/report-bundle")).andExpect(status().isUnauthorized());
+        verify(exports, times(1)).requireFileDownload(any(),eq(entry.id()));
+        doThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN))
+            .when(exports).requireFileDownload(any(),eq(entry.id()));
+        mvc.perform(get(route+"/"+entry.id()+"/content").header("X-Test-Principal","alice"))
+            .andExpect(status().isForbidden());
         var stopped=assets.store(alice,UserAssetService.Kind.ARTIFACT,"task","run",
             "coding-node-partial:s0:output/report/original.html","original.html","application/octet-stream","<h1>Recovered</h1>".getBytes());
         mvc.perform(get(route+"/"+stopped.id()+"/content").header("X-Test-Principal","alice"))

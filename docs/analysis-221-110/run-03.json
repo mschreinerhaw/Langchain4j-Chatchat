@@ -1,0 +1,227 @@
+{
+  "promptSha256": "a8e4e65365b1ba3e0f7ec6baaa887effdc62dcaab7eaa059adb9dfc979e4b642",
+  "snapshotsSha256": "3e9bc5c8ef93637d93cece480c04c6fd70880cb539232a5fb96151f1e70be72d",
+  "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+  "model": "qwen3.6-plus",
+  "effectiveBudget": {
+    "output": 4096,
+    "context": 32768,
+    "task": 786432
+  },
+  "group": "A",
+  "runId": "83a3edac-f494-3bed-9999-543258472d85",
+  "version": "sha256:d0369ec4bbc7aa88b9a99b3245e83b70ffe6a1f97ad875dd2837647a820db076",
+  "status": "COMPLETED",
+  "modelRequests": 12,
+  "durationMs": 130981,
+  "inputTokens": 103295,
+  "outputTokens": 4662,
+  "totalTokens": 107957,
+  "reasoningTokens": 1167,
+  "cacheReadTokens": null,
+  "cacheWriteTokens": null,
+  "nativeCompleted": true,
+  "reportDelivered": true,
+  "independentGradePassed": false,
+  "rep": 1,
+  "jsonPassed": false,
+  "htmlPassed": false,
+  "tools": {
+    "runtime_route": 1,
+    "exec_bash": 1,
+    "glob": 1,
+    "runtime_python_files": 1,
+    "runtime_python_excel_inspect": 1,
+    "runtime_python_excel_profile": 2,
+    "runtime_python_excel_read": 4,
+    "write": 1,
+    "runtime_python_execute": 1,
+    "read": 2
+  },
+  "errors": {
+    "runtime_route": 1,
+    "exec_bash": 1
+  },
+  "platform": "SUCCESS",
+  "case": "excel-follow",
+  "index": 1,
+  "sessionDigest": "dda9a2b8bc6963ab31681e3c562d576206b738f434ac4bdf39c27217b612c7f4",
+  "turns": [
+    "COMPLETED",
+    "COMPLETED"
+  ],
+  "usageComplete": true,
+  "requests": [
+    {
+      "durationMs": 3988,
+      "usage": {
+        "inputTokens": 2480,
+        "outputTokens": 198,
+        "totalTokens": 2678,
+        "reasoningTokens": 144,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1977,
+      "usage": {
+        "inputTokens": 2727,
+        "outputTokens": 79,
+        "totalTokens": 2806,
+        "reasoningTokens": 33,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 8508,
+      "usage": {
+        "inputTokens": 2856,
+        "outputTokens": 452,
+        "totalTokens": 3308,
+        "reasoningTokens": 426,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 3036,
+      "usage": {
+        "inputTokens": 7002,
+        "outputTokens": 138,
+        "totalTokens": 7140,
+        "reasoningTokens": 78,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1546,
+      "usage": {
+        "inputTokens": 7233,
+        "outputTokens": 48,
+        "totalTokens": 7281,
+        "reasoningTokens": 10,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2226,
+      "usage": {
+        "inputTokens": 7488,
+        "outputTokens": 105,
+        "totalTokens": 7593,
+        "reasoningTokens": 11,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 3650,
+      "usage": {
+        "inputTokens": 8337,
+        "outputTokens": 166,
+        "totalTokens": 8503,
+        "reasoningTokens": 24,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 5810,
+      "usage": {
+        "inputTokens": 8839,
+        "outputTokens": 304,
+        "totalTokens": 9143,
+        "reasoningTokens": 136,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 50665,
+      "usage": {
+        "inputTokens": 11118,
+        "outputTokens": 2820,
+        "totalTokens": 13938,
+        "reasoningTokens": 214,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2325,
+      "usage": {
+        "inputTokens": 13959,
+        "outputTokens": 44,
+        "totalTokens": 14003,
+        "reasoningTokens": 11,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1743,
+      "usage": {
+        "inputTokens": 14061,
+        "outputTokens": 73,
+        "totalTokens": 14134,
+        "reasoningTokens": 7,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 5552,
+      "usage": {
+        "inputTokens": 17195,
+        "outputTokens": 235,
+        "totalTokens": 17430,
+        "reasoningTokens": 73,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    }
+  ],
+  "repeatedReads": 0,
+  "artifacts": [
+    {
+      "extension": ".html",
+      "sha256": "d8616c0c9ea3c2fbe0d798a771dc7e20c26fd7a4dae0dfa49913a6820bea423e",
+      "verified": true,
+      "render": {
+        "chart": [],
+        "pass": false,
+        "rows": 21,
+        "broken": 0
+      }
+    },
+    {
+      "extension": ".html",
+      "sha256": "d8616c0c9ea3c2fbe0d798a771dc7e20c26fd7a4dae0dfa49913a6820bea423e",
+      "verified": true,
+      "render": {
+        "chart": [],
+        "pass": false,
+        "rows": 21,
+        "broken": 0
+      }
+    },
+    {
+      "extension": ".json",
+      "sha256": "6ccc2fc7b1bbca8015dbaa31f7205da38dc5b95c08617ec0baff51f5382c4f46",
+      "verified": true,
+      "grade": false
+    }
+  ],
+  "skillsDiscovered": [],
+  "events": {
+    "tool.failed": 2,
+    "model.request.completed": 12,
+    "turn.completed": 2,
+    "tool.completed": 13,
+    "delivery.sealed": 2
+  }
+}

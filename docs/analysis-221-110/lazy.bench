@@ -1,0 +1,12 @@
+SORT BY [col("v1")]
+  AGGREGATE[maintain_order: false]
+    [len(), col("v59").sum()] BY [col("v1")]
+    FROM
+    simple π 2/2 ["v1", "v59"]
+      Parquet SCAN [72902 in-mem bytes]
+      PROJECT 3/60 COLUMNS
+      SELECTION: col("v0") < 20
+      ESTIMATED ROWS: 12000
+{"lazy": true, "elapsedNs": 21005397, "rows": 20, "resultSha256": "cbbfea29a0807c6b9397f3ea8b6f2883077a9da6789038a28308900d0c1f793d", "scan": {"reader": "scan_parquet", "verifiedBytes": 72902, "verifyNs": 687509}, "maxRssKiB": 147840}
+{"read": 0, "elapsedNs": 1051114887, "resultSha256": "172f8ee3ffe02e5e2dd265935395b866c97b000a5650415ea91fbb98d38b74b9"}
+{"read": 1, "elapsedNs": 814195525, "resultSha256": "172f8ee3ffe02e5e2dd265935395b866c97b000a5650415ea91fbb98d38b74b9"}

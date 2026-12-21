@@ -1,0 +1,272 @@
+{
+  "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+  "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+  "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+  "model": "qwen3.6-plus",
+  "effectiveBudget": {
+    "output": 4096,
+    "context": 32768,
+    "task": 786432
+  },
+  "group": "C",
+  "runId": "ba5f1693-e798-31c7-84f8-da64ce6c5c6d",
+  "version": "sha256:921518689c2f05bb4204b4145152f210728a7e28e813537c9dfebb2417c79771",
+  "status": "COMPLETED",
+  "modelRequests": 15,
+  "durationMs": 142163,
+  "inputTokens": 185734,
+  "outputTokens": 4209,
+  "totalTokens": 189943,
+  "reasoningTokens": 1166,
+  "cacheReadTokens": null,
+  "cacheWriteTokens": null,
+  "nativeCompleted": true,
+  "reportDelivered": true,
+  "independentGradePassed": true,
+  "rep": 1,
+  "jsonPassed": true,
+  "htmlPassed": true,
+  "tools": {
+    "runtime_python_analysis_profile": 1,
+    "runtime_python_files": 10,
+    "runtime_python_analysis_explore": 1,
+    "runtime_python_execute": 4,
+    "write": 1,
+    "edit": 1,
+    "runtime_python_status": 1,
+    "runtime_browser_test": 1
+  },
+  "errors": {
+    "runtime_python_files": 6,
+    "runtime_python_execute": 1
+  },
+  "platform": "SUCCESS",
+  "case": "join",
+  "index": 14,
+  "sessionDigest": "4ddd34b429e7631799c9378131d11bac20ef2dda5fddd900303965c943fe400e",
+  "turns": [
+    "COMPLETED",
+    "COMPLETED"
+  ],
+  "usageComplete": true,
+  "requests": [
+    {
+      "durationMs": 4892,
+      "usage": {
+        "inputTokens": 2435,
+        "outputTokens": 237,
+        "totalTokens": 2672,
+        "reasoningTokens": 183,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 3853,
+      "usage": {
+        "inputTokens": 9650,
+        "outputTokens": 184,
+        "totalTokens": 9834,
+        "reasoningTokens": 18,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 4623,
+      "usage": {
+        "inputTokens": 10403,
+        "outputTokens": 239,
+        "totalTokens": 10642,
+        "reasoningTokens": 35,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 3170,
+      "usage": {
+        "inputTokens": 11521,
+        "outputTokens": 143,
+        "totalTokens": 11664,
+        "reasoningTokens": 37,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 4941,
+      "usage": {
+        "inputTokens": 11798,
+        "outputTokens": 239,
+        "totalTokens": 12037,
+        "reasoningTokens": 47,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 8072,
+      "usage": {
+        "inputTokens": 12738,
+        "outputTokens": 433,
+        "totalTokens": 13171,
+        "reasoningTokens": 123,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2308,
+      "usage": {
+        "inputTokens": 13238,
+        "outputTokens": 91,
+        "totalTokens": 13329,
+        "reasoningTokens": 44,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2728,
+      "usage": {
+        "inputTokens": 13719,
+        "outputTokens": 125,
+        "totalTokens": 13844,
+        "reasoningTokens": 32,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 20083,
+      "usage": {
+        "inputTokens": 14274,
+        "outputTokens": 1151,
+        "totalTokens": 15425,
+        "reasoningTokens": 319,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1503,
+      "usage": {
+        "inputTokens": 15447,
+        "outputTokens": 40,
+        "totalTokens": 15487,
+        "reasoningTokens": 6,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2758,
+      "usage": {
+        "inputTokens": 16247,
+        "outputTokens": 136,
+        "totalTokens": 16383,
+        "reasoningTokens": 67,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1556,
+      "usage": {
+        "inputTokens": 16406,
+        "outputTokens": 40,
+        "totalTokens": 16446,
+        "reasoningTokens": 6,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 13009,
+      "usage": {
+        "inputTokens": 16978,
+        "outputTokens": 711,
+        "totalTokens": 17689,
+        "reasoningTokens": 90,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1682,
+      "usage": {
+        "inputTokens": 9867,
+        "outputTokens": 71,
+        "totalTokens": 9938,
+        "reasoningTokens": 51,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 6880,
+      "usage": {
+        "inputTokens": 11013,
+        "outputTokens": 369,
+        "totalTokens": 11382,
+        "reasoningTokens": 108,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    }
+  ],
+  "repeatedReads": 0,
+  "artifacts": [
+    {
+      "extension": ".html",
+      "sha256": "4313177f436c8c5e61554315440e35d2fccbafca7fcf261d6a47e912272a220a",
+      "verified": true,
+      "render": {
+        "chart": [
+          "canvas",
+          "canvas"
+        ],
+        "pass": true,
+        "rows": 4,
+        "broken": 0
+      }
+    },
+    {
+      "extension": ".json",
+      "sha256": "b42af244e7802324472a515cfe445395d22d52c16845a4f7bc238226ec2cf177",
+      "verified": true,
+      "grade": true
+    }
+  ],
+  "skillsDiscovered": [
+    "skills.discovered: runtime-image-014b9757bcbb-plotting",
+    "skills.discovered: runtime-image-02ff76b82478-analysis-framework",
+    "skills.discovered: runtime-image-1092dc310669-azure-kusto",
+    "skills.discovered: runtime-image-18623cdc25a6-skill-creator",
+    "skills.discovered: runtime-image-36c7404089c7-financial-visualization",
+    "skills.discovered: runtime-image-5ce78cf13585-financial-news-analysis",
+    "skills.discovered: runtime-image-65ccc12c001e-azure-ai-ml-py",
+    "skills.discovered: runtime-image-65f3979ceac9-python-data-analysis",
+    "skills.discovered: runtime-image-673497f47d37-html-image-assets",
+    "skills.discovered: runtime-image-7ed11a5b5faa-echarts-resource-delivery",
+    "skills.discovered: runtime-image-937aeb8ce941-artifact-management",
+    "skills.discovered: runtime-image-9e04abb0dcb5-evidence-based-answering",
+    "skills.discovered: runtime-image-ace310d4c9a6-excel-analysis",
+    "skills.discovered: runtime-image-bb18face9cb5-financial-market-analysis",
+    "skills.discovered: runtime-image-c432f381170f-analyzer",
+    "skills.discovered: runtime-image-c54083ff3155-mcp-builder",
+    "skills.discovered: runtime-image-c80f7cc5f67e-frontend-design",
+    "skills.discovered: runtime-image-d19cd6a6235b-runtime-internet-research",
+    "skills.discovered: runtime-image-de580f8b9319-opensearch-knowledge-exploration",
+    "skills.discovered: runtime-image-f41fe7648580-python-code-development",
+    "skills.discovered: runtime-image-f9d63ed9e41f-data-acquisition"
+  ],
+  "events": {
+    "model.request.completed": 15,
+    "turn.completed": 2,
+    "skills.discovered": 21,
+    "tool.completed": 13,
+    "tool.failed": 7
+  }
+}

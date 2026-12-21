@@ -1,0 +1,193 @@
+{
+  "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+  "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+  "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+  "model": "qwen3.6-plus",
+  "effectiveBudget": {
+    "output": 4096,
+    "context": 32768,
+    "task": 786432
+  },
+  "group": "A",
+  "runId": "69ba3a29-5fb4-3eb2-b484-30716015c03e",
+  "version": "sha256:d0369ec4bbc7aa88b9a99b3245e83b70ffe6a1f97ad875dd2837647a820db076",
+  "status": "COMPLETED",
+  "modelRequests": 9,
+  "durationMs": 105962,
+  "inputTokens": 75677,
+  "outputTokens": 4167,
+  "totalTokens": 79844,
+  "reasoningTokens": 1196,
+  "cacheReadTokens": null,
+  "cacheWriteTokens": null,
+  "nativeCompleted": true,
+  "reportDelivered": true,
+  "independentGradePassed": false,
+  "rep": 1,
+  "jsonPassed": false,
+  "htmlPassed": true,
+  "tools": {
+    "glob": 3,
+    "read": 6,
+    "write": 1,
+    "shell": 2
+  },
+  "errors": {
+    "shell": 1
+  },
+  "platform": "SUCCESS",
+  "case": "join",
+  "index": 12,
+  "sessionDigest": "c82c95d7e043099ca73ef8dd83cc5b50ebaa6b66a17af2e495b0b8916bbdb00c",
+  "turns": [
+    "COMPLETED",
+    "COMPLETED"
+  ],
+  "usageComplete": true,
+  "requests": [
+    {
+      "durationMs": 5688,
+      "usage": {
+        "inputTokens": 2435,
+        "outputTokens": 292,
+        "totalTokens": 2727,
+        "reasoningTokens": 239,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 3325,
+      "usage": {
+        "inputTokens": 6128,
+        "outputTokens": 156,
+        "totalTokens": 6284,
+        "reasoningTokens": 96,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2695,
+      "usage": {
+        "inputTokens": 6331,
+        "outputTokens": 133,
+        "totalTokens": 6464,
+        "reasoningTokens": 11,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 46956,
+      "usage": {
+        "inputTokens": 7236,
+        "outputTokens": 2712,
+        "totalTokens": 9948,
+        "reasoningTokens": 390,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 2933,
+      "usage": {
+        "inputTokens": 9970,
+        "outputTokens": 123,
+        "totalTokens": 10093,
+        "reasoningTokens": 87,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1841,
+      "usage": {
+        "inputTokens": 10145,
+        "outputTokens": 61,
+        "totalTokens": 10206,
+        "reasoningTokens": 28,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1971,
+      "usage": {
+        "inputTokens": 10225,
+        "outputTokens": 68,
+        "totalTokens": 10293,
+        "reasoningTokens": 30,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 1747,
+      "usage": {
+        "inputTokens": 10369,
+        "outputTokens": 78,
+        "totalTokens": 10447,
+        "reasoningTokens": 12,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    },
+    {
+      "durationMs": 9870,
+      "usage": {
+        "inputTokens": 12838,
+        "outputTokens": 544,
+        "totalTokens": 13382,
+        "reasoningTokens": 303,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null
+      }
+    }
+  ],
+  "repeatedReads": 0,
+  "artifacts": [
+    {
+      "extension": ".html",
+      "sha256": "6b9694c29dc59d0f9acf09e38522d3049c05310559f8c7826e8853495050c863",
+      "verified": true,
+      "render": {
+        "chart": [
+          "canvas",
+          "canvas"
+        ],
+        "pass": true,
+        "rows": 9,
+        "broken": 0
+      }
+    },
+    {
+      "extension": ".html",
+      "sha256": "6b9694c29dc59d0f9acf09e38522d3049c05310559f8c7826e8853495050c863",
+      "verified": true,
+      "render": {
+        "chart": [
+          "canvas",
+          "canvas"
+        ],
+        "pass": true,
+        "rows": 9,
+        "broken": 0
+      }
+    },
+    {
+      "extension": ".json",
+      "sha256": "dc2025c47de8663afff0259560f8cef4d639a644d23de6992aff6f802246da03",
+      "verified": true,
+      "grade": false
+    }
+  ],
+  "skillsDiscovered": [],
+  "events": {
+    "model.request.completed": 9,
+    "turn.completed": 2,
+    "tool.completed": 11,
+    "tool.failed": 1,
+    "delivery.sealed": 2
+  }
+}

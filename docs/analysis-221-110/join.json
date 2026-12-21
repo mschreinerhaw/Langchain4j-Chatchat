@@ -1,0 +1,370 @@
+{
+  "conditions": {
+    "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+    "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+    "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+    "model": "qwen3.6-plus",
+    "effectiveBudget": {
+      "output": 4096,
+      "context": 32768,
+      "task": 786432
+    }
+  },
+  "runs": [
+    {
+      "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+      "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+      "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+      "model": "qwen3.6-plus",
+      "effectiveBudget": {
+        "output": 4096,
+        "context": 32768,
+        "task": 786432
+      },
+      "group": "A",
+      "runId": "69ba3a29-5fb4-3eb2-b484-30716015c03e",
+      "version": "sha256:d0369ec4bbc7aa88b9a99b3245e83b70ffe6a1f97ad875dd2837647a820db076",
+      "status": "COMPLETED",
+      "modelRequests": 9,
+      "durationMs": 105962,
+      "inputTokens": 75677,
+      "outputTokens": 4167,
+      "totalTokens": 79844,
+      "reasoningTokens": 1196,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "nativeCompleted": true,
+      "reportDelivered": true,
+      "independentGradePassed": false,
+      "rep": 1,
+      "jsonPassed": false,
+      "htmlPassed": true,
+      "tools": {
+        "glob": 3,
+        "read": 6,
+        "write": 1,
+        "shell": 2
+      },
+      "errors": {
+        "shell": 1
+      },
+      "platform": "SUCCESS",
+      "evidencePath": "run-14.json",
+      "evidenceSha256": "51a5319466632125bac353053c71f458b4221be754c11461523cf36fe0eec93a"
+    },
+    {
+      "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+      "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+      "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+      "model": "qwen3.6-plus",
+      "effectiveBudget": {
+        "output": 4096,
+        "context": 32768,
+        "task": 786432
+      },
+      "group": "B",
+      "runId": "e6fbe10d-e61d-30e0-8aaf-bd4c8a39f5a5",
+      "version": "sha256:391e672a1a382fab3b244f6400a46b520e5de768282e6c5560603d2809faba42",
+      "status": "COMPLETED",
+      "modelRequests": 12,
+      "durationMs": 137338,
+      "inputTokens": 142173,
+      "outputTokens": 3770,
+      "totalTokens": 145943,
+      "reasoningTokens": 1076,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "nativeCompleted": true,
+      "reportDelivered": true,
+      "independentGradePassed": true,
+      "rep": 1,
+      "jsonPassed": true,
+      "htmlPassed": true,
+      "tools": {
+        "runtime_python_files": 8,
+        "shell": 2,
+        "write": 1,
+        "edit": 1,
+        "runtime_python_execute": 1,
+        "glob": 1,
+        "runtime_browser_test": 2
+      },
+      "errors": {
+        "runtime_python_files": 5
+      },
+      "platform": "SUCCESS",
+      "evidencePath": "run-15.json",
+      "evidenceSha256": "619c8ff67247c482924c8aadb84582f873949890499faad54fcf62616b960fef"
+    },
+    {
+      "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+      "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+      "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+      "model": "qwen3.6-plus",
+      "effectiveBudget": {
+        "output": 4096,
+        "context": 32768,
+        "task": 786432
+      },
+      "group": "C",
+      "runId": "ba5f1693-e798-31c7-84f8-da64ce6c5c6d",
+      "version": "sha256:921518689c2f05bb4204b4145152f210728a7e28e813537c9dfebb2417c79771",
+      "status": "COMPLETED",
+      "modelRequests": 15,
+      "durationMs": 142163,
+      "inputTokens": 185734,
+      "outputTokens": 4209,
+      "totalTokens": 189943,
+      "reasoningTokens": 1166,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "nativeCompleted": true,
+      "reportDelivered": true,
+      "independentGradePassed": true,
+      "rep": 1,
+      "jsonPassed": true,
+      "htmlPassed": true,
+      "tools": {
+        "runtime_python_analysis_profile": 1,
+        "runtime_python_files": 10,
+        "runtime_python_analysis_explore": 1,
+        "runtime_python_execute": 4,
+        "write": 1,
+        "edit": 1,
+        "runtime_python_status": 1,
+        "runtime_browser_test": 1
+      },
+      "errors": {
+        "runtime_python_files": 6,
+        "runtime_python_execute": 1
+      },
+      "platform": "SUCCESS",
+      "evidencePath": "run-16.json",
+      "evidenceSha256": "e55ae79e40c17acb53b85adcaced9dc9a9f0f6c73df0ae6a13e3339b768e29a3"
+    },
+    {
+      "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+      "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+      "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+      "model": "qwen3.6-plus",
+      "effectiveBudget": {
+        "output": 4096,
+        "context": 32768,
+        "task": 786432
+      },
+      "group": "D",
+      "runId": "313f20c4-1820-3088-834c-b86120170f17",
+      "version": "sha256:035ca312a5b4775b063a87ba74bcc62c8a9387f203abe909a43c70c973d3aec0",
+      "status": "COMPLETED",
+      "modelRequests": 9,
+      "durationMs": 98174,
+      "inputTokens": 109224,
+      "outputTokens": 2486,
+      "totalTokens": 111710,
+      "reasoningTokens": 604,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "nativeCompleted": true,
+      "reportDelivered": true,
+      "independentGradePassed": true,
+      "rep": 1,
+      "jsonPassed": true,
+      "htmlPassed": true,
+      "tools": {
+        "read": 4,
+        "runtime_python_files": 4,
+        "write": 1,
+        "runtime_python_execute": 1,
+        "runtime_browser_test": 1
+      },
+      "errors": {
+        "runtime_python_files": 2
+      },
+      "platform": "SUCCESS",
+      "evidencePath": "run-17.json",
+      "evidenceSha256": "612aabeba421d6e36ab15c020a5609b78da275309e04fa24497885d4edfd9ff9"
+    },
+    {
+      "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+      "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+      "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+      "model": "qwen3.6-plus",
+      "effectiveBudget": {
+        "output": 4096,
+        "context": 32768,
+        "task": 786432
+      },
+      "group": "B",
+      "runId": "f51b393e-049a-3b7b-ad92-87f2c8c15be3",
+      "version": "sha256:391e672a1a382fab3b244f6400a46b520e5de768282e6c5560603d2809faba42",
+      "status": "COMPLETED",
+      "modelRequests": 22,
+      "durationMs": 193119,
+      "inputTokens": 282012,
+      "outputTokens": 5760,
+      "totalTokens": 287772,
+      "reasoningTokens": 1849,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "nativeCompleted": true,
+      "reportDelivered": true,
+      "independentGradePassed": true,
+      "rep": 2,
+      "jsonPassed": true,
+      "htmlPassed": true,
+      "tools": {
+        "runtime_python_files": 10,
+        "runtime_python_analysis_catalog": 1,
+        "glob": 1,
+        "read": 5,
+        "write": 1,
+        "runtime_python_execute": 4,
+        "edit": 4,
+        "runtime_browser_test": 2
+      },
+      "errors": {
+        "runtime_python_files": 4,
+        "runtime_python_execute": 3
+      },
+      "platform": "SUCCESS",
+      "evidencePath": "run-30.json",
+      "evidenceSha256": "eede27509955b40a0fa8407909fe32ea1afa6aa4143696f7d4c4d26f3de62faf"
+    },
+    {
+      "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+      "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+      "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+      "model": "qwen3.6-plus",
+      "effectiveBudget": {
+        "output": 4096,
+        "context": 32768,
+        "task": 786432
+      },
+      "group": "C",
+      "runId": "5937be77-e6f8-3d80-aa37-6bf66a984635",
+      "version": "sha256:921518689c2f05bb4204b4145152f210728a7e28e813537c9dfebb2417c79771",
+      "status": "COMPLETED",
+      "modelRequests": 15,
+      "durationMs": 139642,
+      "inputTokens": 188384,
+      "outputTokens": 4128,
+      "totalTokens": 192512,
+      "reasoningTokens": 1311,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "nativeCompleted": true,
+      "reportDelivered": true,
+      "independentGradePassed": true,
+      "rep": 2,
+      "jsonPassed": true,
+      "htmlPassed": true,
+      "tools": {
+        "runtime_python_analysis_catalog": 1,
+        "runtime_python_files": 4,
+        "read": 4,
+        "write": 1,
+        "runtime_python_execute": 3,
+        "edit": 3,
+        "runtime_browser_test": 1
+      },
+      "errors": {
+        "runtime_python_files": 1,
+        "runtime_python_execute": 2
+      },
+      "platform": "SUCCESS",
+      "evidencePath": "run-31.json",
+      "evidenceSha256": "0262030f2e98ce2d80af08afbac66bf1ae3665ecedc5eb67f9950fbe421d8043"
+    },
+    {
+      "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+      "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+      "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+      "model": "qwen3.6-plus",
+      "effectiveBudget": {
+        "output": 4096,
+        "context": 32768,
+        "task": 786432
+      },
+      "group": "D",
+      "runId": "dc4fd74e-aabe-36f0-ac3e-68d2ab037adf",
+      "version": "sha256:035ca312a5b4775b063a87ba74bcc62c8a9387f203abe909a43c70c973d3aec0",
+      "status": "COMPLETED",
+      "modelRequests": 14,
+      "durationMs": 137194,
+      "inputTokens": 167379,
+      "outputTokens": 4578,
+      "totalTokens": 171957,
+      "reasoningTokens": 1884,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "nativeCompleted": true,
+      "reportDelivered": true,
+      "independentGradePassed": false,
+      "rep": 2,
+      "jsonPassed": true,
+      "htmlPassed": false,
+      "tools": {
+        "system_calendar_get_calendar_context": 1,
+        "read": 5,
+        "runtime_python_analysis_catalog": 1,
+        "runtime_python_files": 4,
+        "write": 1,
+        "runtime_python_execute": 2,
+        "runtime_python_status": 1,
+        "edit": 1,
+        "glob": 1,
+        "runtime_browser_test": 1
+      },
+      "errors": {
+        "runtime_python_files": 2,
+        "runtime_python_execute": 1
+      },
+      "platform": "SUCCESS",
+      "evidencePath": "run-32.json",
+      "evidenceSha256": "84c1f0efd879b9459aba6caa09cfc505741c223af895ecc7fdc32273f9b0e0fb"
+    },
+    {
+      "promptSha256": "db5f3f3a914f4415c6ed88d55ee3b051f232302cc9f51f2deabff47b2249c001",
+      "snapshotsSha256": "3e9f70876f5d66da1bbcf375cda467caea6766008bb6e6d0584bd4b53e196f65",
+      "graderSha256": "85010bba3f5d16daa4b07c8cc63dcebfd672e6c7e558f1d02a865a4a7e6dbd14",
+      "model": "qwen3.6-plus",
+      "effectiveBudget": {
+        "output": 4096,
+        "context": 32768,
+        "task": 786432
+      },
+      "group": "A",
+      "runId": "0c6b9ebd-f81f-344c-a5a5-7ebf0a2af5c8",
+      "version": "sha256:d0369ec4bbc7aa88b9a99b3245e83b70ffe6a1f97ad875dd2837647a820db076",
+      "status": "COMPLETED",
+      "modelRequests": 7,
+      "durationMs": 103660,
+      "inputTokens": 79358,
+      "outputTokens": 3533,
+      "totalTokens": 82891,
+      "reasoningTokens": 624,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "nativeCompleted": true,
+      "reportDelivered": true,
+      "independentGradePassed": false,
+      "rep": 2,
+      "jsonPassed": false,
+      "htmlPassed": false,
+      "tools": {
+        "read": 5,
+        "runtime_python_files": 1,
+        "write": 1,
+        "runtime_python_execute": 1,
+        "runtime_browser_test": 1
+      },
+      "errors": {
+        "runtime_python_files": 1
+      },
+      "platform": "SUCCESS",
+      "evidencePath": "run-33.json",
+      "evidenceSha256": "577cb39af2c79d6cadf3d9ab8a181f9616cba40e8319e06c4a4f0d5992794c7f"
+    }
+  ],
+  "regressions": {}
+}

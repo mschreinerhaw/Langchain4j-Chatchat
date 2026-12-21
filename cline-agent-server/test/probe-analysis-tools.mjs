@@ -100,7 +100,20 @@ for(const authorized of [false,"text",true]){
     const q={tables:{x:'sample'},sql:'select n from x where n > ?',parameters:[3]};
     const a=await rpc('analysis_explore',q), b=await rpc('analysis_explore',q);
     assert.equal(a.rows,1,JSON.stringify(a));
-    assert.notEqual(a.outputs[0].path,b.outputs[0].path);
+    assert.equal(a.computation,'computed');
+    assert.equal(b.computation,'reused',JSON.stringify(b));
+    assert.deepEqual(a.resultRef,b.resultRef);
+    assert.deepEqual(a.preview,b.preview);
+    assert.equal(b.inputs,undefined);
+    assert.equal((await rpc('status')).pastQueryReceipts.at(-1).previewComplete,true);
+    assert.equal((await rpc('analysis_explore',{...q,parameters:[0]})).rows,2);
+    writeFileSync(a.resultRef.path,'[]');
+    const replaced=await rpc('analysis_explore',q);
+    assert.equal(replaced.computation,'computed');
+    assert.notEqual(replaced.resultRef.path,a.resultRef.path);
+    const volatile={...q,sql:'select random() from x'};
+    delete volatile.parameters;
+    for(let i=0;i<2;i++)assert.equal((await rpc('analysis_explore',volatile)).computation,'computed');
     assert.ok(!existsSync('output/result/query.json'));
     for(const invalid of [{tables:{x:'other'}},{sql:'select 1;select 2'},{sql:"select * from read_csv('outside.csv')"},
         {sql:'select unknown from x'},{resultPath:'output/../private.json'},{maxRows:0},{tenant:'other'}])
@@ -144,6 +157,7 @@ print(query("SELECT CAST(sum(n) AS BIGINT) AS total FROM t", tables={"t":df}).to
     assert.equal(trial.rows,1,JSON.stringify(trial));
     const out=await rpc('analysis_query',combined);
     assert.ok(out.inputs,JSON.stringify(out));
+    assert.equal((await rpc('analysis_query',combined)).computation,'reused');
     assert.equal(out.inputs.filter(x=>x.cacheHit).length,3);
     assert.deepEqual(JSON.parse(readFileSync(out.dashboardInputs.rowsFile)),[{total:7}]);
     const arrays=await rpc('analysis_query',{...combined,resultFormat:'arrays'});
@@ -155,6 +169,7 @@ print(query("SELECT CAST(sum(n) AS BIGINT) AS total FROM t", tables={"t":df}).to
     writeFileSync(f.path,'tampered');
     assert.ok((await rpc('analysis_query',combined)).error);
     assert.ok((await rpc('analysis_query',q)).error);
+    assert.ok((await rpc('analysis_explore',q)).error);
     writeFileSync('input/manifest.json','{}');
     assert.ok((await rpc('analysis_profile',{dataset:'sample'})).error);
   } finally {proc.stdin.end();}

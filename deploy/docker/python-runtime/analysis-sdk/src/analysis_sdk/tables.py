@@ -38,6 +38,21 @@ def attach_sheets(summary, workspace, header):
             item["tableRef"] = f"{base}:{header}:{item['sheet']}"
 
 
+def receipt_bytes(key, value=None):
+    """Private, bounded MCP channel. Only SDK-generated keys and receipts."""
+    with socket.socket(fileno=os.dup(3)) as sock:
+        if value is not None:
+            if len(value) <= 8192:
+                sock.sendall(b"P" + key + struct.pack(">I", len(value)) + value)
+            return
+        sock.sendall(b"G" + key)
+        with sock.makefile("rb") as stream:
+            size, = struct.unpack(">I", stream.read(4))
+            if size > 8192:
+                raise AnalysisError("RESOURCE_LIMIT", "Invalid receipt size")
+            return stream.read(size)
+
+
 def _cached(key, load):
     # The MCP server owns this socket. No model-controlled file, pickle or shared store.
     if os.environ.get("SDK_FRAME_CHANNEL") != "3":

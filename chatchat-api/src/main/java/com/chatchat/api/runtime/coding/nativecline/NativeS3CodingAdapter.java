@@ -1595,6 +1595,19 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(p.has("output")){
                 projected.put("resultSha256",evidence.hash(p.get("output")));
                 projected.put("resultBytes",evidence.bytes(p.get("output")).length);
+                if ("tool.completed".equals(type) && Set.of("runtime_python_analysis_query",
+                        "runtime_python_analysis_explore").contains(tool) && p.path("output").isTextual()) {
+                    try {
+                        var receipt = json.readTree(p.path("output").asText());
+                        String mode = receipt.path("computation").asText();
+                        if ("SUCCEEDED".equals(receipt.path("status").asText())
+                                && Set.of("computed","reused").contains(mode)
+                                && receipt.path("resultRef").path("sha256").asText().matches("[a-f0-9]{64}"))
+                            projected.put("sqlComputation",mode);
+                    } catch (java.io.IOException | RuntimeException ignored) {
+                        // Legacy or truncated output has no reliable reuse telemetry.
+                    }
+                }
             }
             // These metadata callbacks reserve their calls in the same Runtime journal before dispatch.
             if(NativeSiloTaskService.studio(r.c)&&tool.matches("(?:runtime_resources_|runtime__|tenant_data__)?workspace_(?:metadata|validate)"))

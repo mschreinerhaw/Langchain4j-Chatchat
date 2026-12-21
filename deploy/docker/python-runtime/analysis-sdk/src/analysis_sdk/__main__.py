@@ -72,6 +72,22 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     loaded = {ref: tables.load_table(ctx, ref) if direct else (ctx.load_dataset(ref), ctx.evidence(ref))
               for ref in refs}
     frames = {ref: pair[0] for ref, pair in loaded.items()}
+    cache_key = None
+    if direct and request.resultPath is None and request.reportPath is None and os.getenv("SDK_FRAME_CHANNEL") == "3":
+        from .engine import reusable_select
+        if reusable_select(request.sql, request.tables):
+            identity = [request.model_dump(), scratch, ctx.snapshot_id, [loaded[r][1]["sha256"] for r in refs]]
+            scope = sha256((ctx.workspace / "input/manifest.json").read_bytes()).digest()
+            cache_key = sha256(b"query-v1:" + scope + json.dumps(identity).encode()).digest()
+            saved = tables.receipt_bytes(cache_key)
+            if saved:
+                receipt = json.loads(saved)
+                ref = receipt["resultRef"]
+                path = _safe_path(ctx.workspace, ref["path"], prefix="work" if scratch else "output")
+                if path.is_file() and path.stat().st_size == receipt["resultBytes"]:
+                    with path.open("rb") as stream:
+                        if file_digest(stream, "sha256").hexdigest() == ref["sha256"]:
+                            return dict(receipt, computation="reused", inputs=[loaded[r][1] for r in refs])
     rows = ctx.query(request.sql, tables={alias: frames[ref] for alias, ref in request.tables.items()},
                      parameters=request.parameters, max_rows=request.maxRows)
     if rows.nbytes > 16 * 1024 * 1024:
@@ -107,9 +123,14 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         budget = json.dumps([extra, rows.column_names, outputs, [loaded[r][1] for r in refs]], ensure_ascii=False)
         if len(budget.encode()) > 7200:
             del extra["preview"], extra["previewComplete"]
-    if direct and exploration:
-        return {**extra, "rows": rows.num_rows, "fields": rows.column_names, "outputs": outputs,
-                "inputs": [loaded[ref][1] for ref in refs]}
+    if direct:
+        receipt = dict(extra, rows=rows.num_rows, fields=rows.column_names, outputs=outputs,
+                       resultBytes=artifacts[0].stat().st_size, computation="computed")
+        if not exploration:
+            receipt["fieldsCount"] = rows.num_columns
+        if cache_key:
+            tables.receipt_bytes(cache_key, json.dumps(receipt, ensure_ascii=False).encode())
+        return dict(receipt, inputs=[loaded[r][1] for r in refs])
     if exploration:
         return {"rows": rows.num_rows, "fieldsCount": rows.num_columns, "outputs": outputs}
     return {**extra, "rows": rows.num_rows, "fieldsCount": rows.num_columns, "fields": rows.column_names, "outputs": outputs,

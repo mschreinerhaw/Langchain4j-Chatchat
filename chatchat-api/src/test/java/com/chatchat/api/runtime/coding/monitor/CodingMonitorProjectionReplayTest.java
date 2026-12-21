@@ -125,12 +125,19 @@ class CodingMonitorProjectionReplayTest {
         }
         for(int n=0;n<3;n++)f.jdbc.update("insert into runtime_coding_event_view values(?,?,?,?,?,?)","v1",n,15,"tool.completed","TOOL",
             "{\"tool\":\"read\",\"resultSha256\":\"digest\",\"toolCallId\":\"call"+(n%2)+"\"}");
+        f.jdbc.update("insert into runtime_coding_event_view values(?,?,?,?,?,?)","v1",4,15,"model.request.completed","MODEL",
+            "{\"usage\":{\"inputTokens\":100}}");
+        int seq=5;
+        for(String mode:List.of("computed","reused","reused","unknown"))
+            f.jdbc.update("insert into runtime_coding_event_view values(?,?,?,?,?,?)","v1",seq++,15,"tool.completed","TOOL",
+                "{\"tool\":\"runtime_python_analysis_explore\",\"sqlComputation\":\""+mode+"\",\"toolCallId\":\""+mode+"\"}");
         var m=(Map<?,?>)f.projection.runMetrics(f.scope);
         assertThat(m.get("count")).isEqualTo(2);
         assertThat(m.get("requests")).isEqualTo(3L);
         assertThat(m.get("tokens")).isEqualTo(130L);
         assertThat(m.get("complete")).isEqualTo(false);
-        assertThat(m.get("tools")).isEqualTo(Map.of("read",2L,"hashedReads",2L,"repeatOutput",1L));
+        assertThat(m.get("tools")).isEqualTo(Map.of("read",2L,"hashedReads",2L,"repeatOutput",1L,
+            "sqlComputed",1L,"sqlReused",1L,"sqlUnknown",1L,"runtime_python_files",3L,"inputTokens",100L,"inputReceipts",1L));
         assertThat(m.toString()).doesNotContain("digest","viewId");
     }
 

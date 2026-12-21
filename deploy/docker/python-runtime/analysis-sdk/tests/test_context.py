@@ -16,6 +16,21 @@ from analysis_sdk.bound_results import SCHEMA, validate_delivery
 from analysis_sdk.native_evidence import summarize
 
 
+def test_query_reuse_eligibility_and_sql_repair():
+    from analysis_sdk.engine import reusable_select, query
+
+    assert reusable_select("select count(*), sum(n) from t where n > ?", {"t"})
+    for sql in ("select random() from t", "select current_timestamp", "select uuid()",
+                "select * from t using sample 1 rows", "select * from other", "select 1; select 2"):
+        assert not reusable_select(sql, {"t"}), sql
+    for sql, hint in (("select wrong from t", "aliases"), ("select n as from t", "caret"),
+                      ("select (select n from t)", "IN/EXISTS")):
+        with pytest.raises(AnalysisError) as exc:
+            query(sql, tables={"t": pa.table({"n": [1, 2]})})
+        assert hint in exc.value.detail
+        assert "scalar_subquery_error_on_multiple_rows" not in exc.value.detail
+
+
 def native_catalog(root, snapshots, *, semantics=None):
     files = []
     entries = []

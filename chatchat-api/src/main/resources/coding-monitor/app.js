@@ -631,6 +631,12 @@ function renderRunMetrics(panel,row){
  const t=m.tools||{};
  panel.append(facts([['回合数',number(m.count)],['模型请求',number(m.requests)],['Token 消耗',runTokens(m)],
   [m.end==null?'运行中':'运行耗时',runElapsed(m)],['工具失败',number(t.failed||0)]]));
+ const sqlCount=n=>!t.sqlComputed&&!t.sqlReused&&t.sqlUnknown?'未记录':(t.sqlUnknown?'≥ ':'')+number(n||0);
+ panel.append(text('h3','计算与上下文'),facts([
+  ['SQL 实际计算',sqlCount(t.sqlComputed)],['重复请求复用',sqlCount(t.sqlReused)],
+  ['输入 Token',t.inputReceipts?((t.inputReceipts<m.requests?'≥ ':'')+number(t.inputTokens)):'未记录'],
+  ['输入计量回执',number(t.inputReceipts||0)+' / '+number(m.requests)]]),
+  text('p','仅统计查询和探索工具成功返回的计算。重复请求复用指核验后直接返回已有结果，不推断复核意图。≥ 表示记录不完整。','muted'));
  panel.append(text('h3','文件与工具调用'),facts([
   ['文件 SDK（MCP）',number(t.runtime_python_files||0)],['Python 执行',number(t.runtime_python_execute||0)],
   ['目录探索 glob',number(t.glob||0)],['文件读取 read',number(t.read||0)],

@@ -8,6 +8,57 @@ import pyarrow as pa
 from .errors import AnalysisError
 
 
+def reusable_select(sql, aliases):
+    """Opt in only parsed SELECTs over supplied frames and known stable functions."""
+    import json
+    allowed = set("sum avg count count_star min max round abs floor ceil coalesce nullif "
+                  "median stddev stddev_samp stddev_pop variance length lower upper trim "
+                  "date_part date_trunc year month day + - * / % //".split())
+
+    def stable(node):
+        if isinstance(node, list):
+            return all(map(stable, node))
+        if not isinstance(node, dict):
+            return True
+        if node.get("sample") or node.get("type") in {"TABLE_FUNCTION", "PIVOT", "WINDOW"}:
+            return False
+        if node.get("type") == "BASE_TABLE" and (node.get("schema_name") or node.get("catalog_name")
+                or node.get("table_name") not in aliases):
+            return False
+        if node.get("class") == "COLUMN_REF" and any(
+                name.lower().startswith(("current_", "localtime", "session_user", "user"))
+                for name in node["column_names"]):
+            return False
+        if "function_name" in node and (node["function_name"] not in allowed or node.get("schema")):
+            return False
+        return all(map(stable, node.values()))
+
+    try:
+        with duckdb.connect(":memory:", config={"threads": "1", "enable_external_access": "false",
+                            "autoinstall_known_extensions": "false", "autoload_known_extensions": "false"}) as db:
+            tree = json.loads(db.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0])
+        return not tree["error"] and len(tree["statements"]) == 1 and stable(tree)
+    except (duckdb.Error, KeyError, ValueError, RecursionError, TypeError):
+        return False
+
+
+def diagnostic(error):
+    detail = str(error).split('Use "SET scalar_subquery_error_on_multiple_rows')[0].strip()
+    if "scalar subquer" in detail.lower():
+        return "Scalar subquery returned multiple rows. Check grouping and join keys. Use an aggregate for one value or IN/EXISTS for a set."
+    hint = ""
+    if isinstance(error, duckdb.BinderException):
+        hint = "Check the named column against input fields and qualify ambiguous names with table aliases."
+    elif isinstance(error, duckdb.ParserException):
+        hint = "Check syntax near the caret. Double-quote reserved identifiers and single-quote string literals."
+    elif isinstance(error, duckdb.ConversionException):
+        hint = "Check source types and invalid values before casting."
+    # Keep DuckDB's location and caret even after a long list of candidate columns.
+    if len(detail) > 780:
+        detail = detail[:360] + " ... " + detail[-410:]
+    return (detail + " " + hint).strip()
+
+
 def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
           parameters: Sequence | Mapping | None = None, max_rows: int | None = None) -> pa.Table:
     """Run one SELECT over explicitly registered in-memory frames and Arrow tables."""
@@ -52,4 +103,4 @@ def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
     except (duckdb.OutOfMemoryException, MemoryError) as error:
         raise AnalysisError("RESOURCE_LIMIT", str(error)) from error
     except duckdb.Error as error:
-        raise AnalysisError("SQL_EXECUTION_ERROR", str(error)) from error
+        raise AnalysisError("SQL_EXECUTION_ERROR", diagnostic(error)) from error

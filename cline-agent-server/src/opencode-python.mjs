@@ -451,12 +451,17 @@ function serveFrames(channel){
   });
 }
 // Supply a usable binding only when this task actually exposes SQL tools.
+const recentQueries=new Map();
+const hintedRefs=new Set();
 function queryHint(items){
   if(!tableRefs) return {};
   const ref=items.find(item=>item?.tableRef)?.tableRef;
-  return ref ? {queryExample:{tool:'runtime_python_analysis_query',
+  if(!ref || hintedRefs.has(ref))return {};
+  if(hintedRefs.size>=64)hintedRefs.delete(hintedRefs.values().next().value);
+  hintedRefs.add(ref);
+  return {queryExample:{tool:'runtime_python_analysis_query',
     arguments:{tables:{t:ref},sql:'SELECT * FROM t LIMIT 5'}},
-    sqlHint:'JOIN by mapping another alias to a tableRef or dataset ID. For custom Python use analysis_sdk.read_table(ref) for a verified Polars DataFrame.'} : {};
+    sqlHint:'JOIN by mapping another alias to a tableRef or dataset ID. For custom Python use analysis_sdk.read_table(ref) for a verified Polars DataFrame.'};
 }
 async function sdkCall(name,input={}){
   let argv;
@@ -472,10 +477,26 @@ async function sdkCall(name,input={}){
     if(run.exitCode!==0)return fileError(JSON.stringify(receipt));
     if(receipt.datasets?.some(d=>d.errorCode))receipt.status='PARTIAL_SUCCESS';
     if(name==='analysis_catalog') Object.assign(receipt,queryHint(receipt.tables??[]));
+    if(receipt.computation && receipt.status==='SUCCEEDED' && receipt.resultRef){
+      const {computation,resultRef,rows,fields,preview,previewComplete,resultFormat}=receipt;
+      const summary={resultRef,rows,resultFormat,fields:fields.slice(0,12),previewComplete:false};
+      if(previewComplete)Object.assign(summary,{preview,previewComplete});
+      // Historical observations only. Replaying SQL always rechecks inputs and artifact bytes in the SDK.
+      if(Buffer.byteLength(JSON.stringify(summary))<=1536){
+        recentQueries.delete(resultRef.path);
+        recentQueries.set(resultRef.path,summary);
+        if(recentQueries.size>3)recentQueries.delete(recentQueries.keys().next().value);
+      }
+      if(computation==='reused'){
+        return resultContent({status:receipt.status,tool:receipt.tool,computation,resultRef,rows,fields,
+          resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
+          scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
+      }
+    }
     if(receipt.scratch && receipt.status==='SUCCEEDED' && receipt.resultRef){
       // Keep input evidence and the verified result locator, omit duplicated paths and runtime metadata.
       const {status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch}=receipt;
-      return resultContent({status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
+      return resultContent({status,tool,computation:receipt.computation,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
         ...(name==='analysis_explore'?{outputs:receipt.outputs}:{})});
     }
     return resultContent(receipt);
@@ -593,7 +614,8 @@ for await (const line of input) {
         } else if (progress && request.params?.name==='status') {
           const status=await progress.status();
           const receipts=await recentFiles();
-          result=resultContent({...status,...(receipts.length?{fileReceipts:receipts}:{})});
+          result=resultContent({...status,...(recentQueries.size?{pastQueryReceipts:[...recentQueries.values()]}:{}),
+            ...(receipts.length?{fileReceipts:receipts}:{})});
         } else if (excelTools.some(t=>t.name===request.params?.name)) {
           result = await inspectExcel(excelTools.find(t=>t.name===request.params.name),request.params.arguments);
         } else if (fileInspection && request.params?.name==='files') {

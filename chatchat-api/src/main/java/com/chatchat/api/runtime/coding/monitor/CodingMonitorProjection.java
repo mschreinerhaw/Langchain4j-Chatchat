@@ -328,6 +328,10 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             (org.springframework.jdbc.core.RowCallbackHandler) rs->{
                 var event=decode(rs.getString("event_json"));
                 if ("model.request.completed".equals(rs.getString("native_type"))) {
+                    if(event.get("usage") instanceof Map<?,?> u && u.get("inputTokens") instanceof Number input){
+                        counts.merge("inputTokens",input.longValue(),Long::sum);
+                        counts.merge("inputReceipts",1L,Long::sum);
+                    }
                     if (event.get("analysisQueryVisible") instanceof Boolean visible) {
                         counts.merge("queryObserved", 1L, Long::sum);
                         if (visible) counts.merge("queryVisible", 1L, Long::sum);
@@ -342,6 +346,15 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                     counts.merge("queryCalls", 1L, Long::sum);
                     if ("tool.failed".equals(rs.getString("native_type")))
                         counts.merge("queryErrors", 1L, Long::sum);
+                }
+                if(Set.of("runtime_python_analysis_query","runtime_python_analysis_explore").contains(tool)
+                        && "tool.completed".equals(rs.getString("native_type"))){
+                    String metric=switch(CodingMonitorMetrics.string(event.get("sqlComputation"))){
+                        case "computed" -> "sqlComputed";
+                        case "reused" -> "sqlReused";
+                        default -> "sqlUnknown";
+                    };
+                    counts.merge(metric,1L,Long::sum);
                 }
                 String category=AgentWorkbenchView.FILE_TOOLS.contains(tool) ? "runtime_python_files" : switch(tool){
                     case "runtime_python_analysis_query","runtime_python_analysis_explore","runtime_python_analysis_profile",
@@ -469,6 +482,8 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         result.put("nativeEventId",payload.get("nativeEventId"));result.put("sessionId",payload.get("sessionId"));result.put("toolCallId",payload.get("toolCallId"));
         if(payload.get("nativeOccurredAt") instanceof String time)result.put("nativeOccurredAt",time);
         if(payload.get("phase") instanceof String phase)result.put("phase",phase);
+        if(payload.get("sqlComputation") instanceof String mode && Set.of("computed","reused").contains(mode))
+            result.put("sqlComputation",mode);
         if(payload.get("resultBytes") instanceof Number size)result.put("resultBytes",size);
         if(payload.get("resultSha256") instanceof String sha256&&sha256.matches("[a-f0-9]{64}"))
             result.put("resultSha256",sha256);

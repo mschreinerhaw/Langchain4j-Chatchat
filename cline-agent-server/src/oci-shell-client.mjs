@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {polarsDiagnostic} from './analysis-tools.mjs';
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
 import {frames,maxRequestBytes,shellEnvironment,writeBytes} from './oci-shell-wire.mjs';
@@ -20,15 +21,22 @@ try{
  if(request.length>maxRequestBytes)throw Error('Shell arguments exceed transport limit');
  await writeBytes(connection,request);
  stdin=process.stdin.pipe(connection);
- let exit;
+ let exit, stderrTail='';
+ let diagnostic;
  for await(const {channel,bytes} of frames(connection)){
   if(channel===4)continue;
   if(channel===3){if(exit!==undefined)throw Error('Duplicate Shell exit status');exit=bytes[0];continue;}
   if(exit!==undefined)throw Error('Shell output follows its exit status');
+  if(channel===2 && !diagnostic){
+   const text=stderrTail+bytes.toString();
+   diagnostic=polarsDiagnostic(text);
+   stderrTail=text.slice(-80);
+  }
   await writeBytes(channel===1?process.stdout:process.stderr,bytes);
  }
  process.exitCode??=exit??125;
  if(exit!==0){
+  if(diagnostic && exit!==undefined)process.stderr.write('\n'+diagnostic.check+'\n');
   const failure=exit===undefined?'OCI Shell disconnected before reporting an exit status.':'OCI Shell exited with code '+exit+'.';
   process.stderr.write('\n'+failure+(exit===undefined?fallback:'\n'));
  }

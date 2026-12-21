@@ -6,6 +6,7 @@ ARG OPTIMIZED_SKILLS=0
 ARG LAZY_SCAN=0
 ARG EXCEL_REUSE=0
 RUN --mount=type=bind,target=/src set -eu; cd /src; \
+    install -m 0555 cline-agent-server/src/oci-shell-client.mjs /opt/runtime-os/coding-node/service/src/oci-shell-client.mjs; \
     cp cline-agent-server/src/analysis-progress.mjs cline-agent-server/src/analysis-tools.mjs cline-agent-server/src/opencode-worker.mjs cline-agent-server/src/opencode-python.mjs /opt/runtime-os/coding-node/service/src/; \
     cd deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk; cp __init__.py __main__.py engine.py files.py context.py excel.py sheet_cache.py tables.py /usr/local/lib/python3.11/site-packages/analysis_sdk/; \
     cp /src/coding-agent-node/skills/excel-analysis/scripts/profile_excel.py /opt/runtime-os/coding-node/coding-agent-node/skills/excel-analysis/scripts/; \

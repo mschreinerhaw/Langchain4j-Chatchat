@@ -2,6 +2,14 @@ import {existsSync} from 'node:fs';
 
 // Image-owned marker. A workspace, prompt or tool argument cannot turn this on.
 const enabled = existsSync('/opt/runtime-os/experiments/analysis-tools');
+export const polarsBranchHint = 'Polars: .then(pl.lit("label")).otherwise(pl.lit("other")) for text values; bare strings are column names.';
+
+export function polarsDiagnostic(stderr) {
+  if (!/(?:^|\n)(?:polars\.exceptions\.)?ColumnNotFoundError:/m.test(stderr)) return;
+  return {kind:'ColumnNotFoundError',check:polarsBranchHint+
+    ' For field references check df.columns and use pl.col(name). Split dependent expressions into consecutive with_columns calls.'};
+}
+
 const ref = {description:'Use tableRef from files or excel_inspect/profile, or a registered dataset ID.',type:'string',minLength:1,maxLength:240};
 const query = {
   sql:{type:'string',minLength:1,maxLength:16384,

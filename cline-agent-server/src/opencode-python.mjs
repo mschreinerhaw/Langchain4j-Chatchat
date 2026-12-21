@@ -1,4 +1,4 @@
-import {analysisTools,sdkArgs} from './analysis-tools.mjs';
+import {analysisTools,sdkArgs,polarsBranchHint,polarsDiagnostic} from './analysis-tools.mjs';
 import { constants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { lstat, mkdir, open, realpath } from 'node:fs/promises';
@@ -60,6 +60,7 @@ const tool = {
        createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
     + (fileInspection ? pairHint || 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
     + (tableRefs ? 'Prefer existing SDK operations where sufficient: runtime_python_analysis_query for DuckDB joins and aggregates. For custom Python: from analysis_sdk import read_table, query; df=read_table(ref) returns Polars for a tableRef or dataset ID; query(sql,tables={"t":df}) returns Arrow. ' : '')
+    + (tableRefs ? polarsBranchHint+' ' : '')
     + 'analysis_sdk.read_file(name) handles BOM and returns Polars. df.iter_rows(named=True) yields dicts. '
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
       ? 'Pass a .py path to execute, or the exact input/ dataset path for a read-only SDK profile. '
@@ -255,18 +256,19 @@ async function inspectFiles(input={},excelOptions={}) {
 }
 
 async function readDiagnostic(stderr) {
-  const kind=/^(KeyError|ColumnNotFoundError|UnicodeDecodeError|FileNotFoundError|JSONDecodeError|ParserError):/m
+  const polars=polarsDiagnostic(stderr);
+  if(polars)return polars;
+  const kind=/^(KeyError|UnicodeDecodeError|FileNotFoundError|JSONDecodeError|ParserError):/m
     .exec(stderr.trimEnd().split('\n').at(-1))?.[1];
   if (!kind) return;
   const hints={
     KeyError:'Check key spelling and column headers, including a possible leading BOM.',
-    ColumnNotFoundError:'Check the exact column names and delimiter.',
     UnicodeDecodeError:'Check the detected text encoding.',
     FileNotFoundError:'Check the mounted paths. Use exact input/ paths for duplicate names.',
     JSONDecodeError:'Check JSON versus JSONL and the failing record.',
     ParserError:'Check delimiter, quoting and row widths.',
   };
-  const bom=['KeyError','ColumnNotFoundError','UnicodeDecodeError'].includes(kind)
+  const bom=['KeyError','UnicodeDecodeError'].includes(kind)
     ? await helpers.inputBom().catch(()=>null) : null;
   return {kind,check:hints[kind],...(bom?{mountedInputBom:bom}:{}),
     inspect:'runtime_python_files',reader:'analysis_sdk.read_file(name)'};
@@ -549,10 +551,11 @@ async function execute(input, render=false, sdk=null) {
     ]);
     const failure = child.killed ? 'Python exceeded the execution time limit' :
       signal ? 'Python was terminated by ' + signal : exitCode !== 0 ? 'Python exited with code ' + exitCode : null;
+    const diagnostic = fileInspection && relative && failure ? await readDiagnostic(stderr.text) : null;
     const scriptPath = args[0].startsWith(workspace + '/') ? args[0].slice(workspace.length+1) : undefined;
     if (progress && (relative || render || args[2]==='--report-help')) {
       const receipt = {at:new Date().toISOString(),status:failure?'failed':'succeeded',exitCode,
-        ...(relative ? {script:relative, sourceSha256, stdoutFile:stdout.saved} :
+        ...(relative ? {script:relative, sourceSha256, stdoutFile:stdout.saved, diagnostic:diagnostic??undefined} :
           {component:render?'dashboard':'report-help'})};
       if (render && !failure) receipt.report = JSON.parse(stdout.text);
       // A lost index must not trigger an automatic rerun of completed Python.
@@ -577,7 +580,6 @@ async function execute(input, render=false, sdk=null) {
     if (help && !failure && !stdout.saved && !stderr.text) {
       helpCache.set(help,stdout.text.split('\n').slice(0,10).join('\n')+'\n[Cached overview. fullHelp:true returns full help.]');
     }
-    const diagnostic = fileInspection && relative && failure ? await readDiagnostic(stderr.text) : null;
     const resume = progress && args[2]==='--report-help' ? await progress.status().catch(()=>null) : null;
     const datasets = dashboard && relative && !failure ? await progress.datasets().catch(()=>[]) : [];
     return resultContent({exitCode,receiptId, ...(diagnostic?{diagnostic}:{}), ...(!failure && relative?{outputSnapshot:await outputSnapshot()}:{}), ...(datasets.length ? {dashboardInputs:datasets} : {}), ...(resume?.files.length ? {progress:resume} : {}), stdout:stdout.text, stderr:stderr.text, scriptPath, ...(useEntry?{workspaceEntry:true}:{}),

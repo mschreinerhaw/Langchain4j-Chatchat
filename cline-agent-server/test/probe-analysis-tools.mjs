@@ -152,6 +152,13 @@ for(const authorized of [false,"text",true]){
     assert.ok(linked.resultRef,JSON.stringify(linked));
     assert.equal(linked.previewComplete,true);
     assert.deepEqual(linked.preview,[{weighted:18}]);
+    const branch="import polars as pl; df=pl.DataFrame({'n':[0,1]}); print(df.with_columns(pl.when(pl.col('n')>0).then(VALUE).otherwise(pl.lit('no')).alias('tag'))['tag'].to_list())";
+    const bad=await rpc('execute',{source:branch.replace('VALUE',"'yes'")});
+    assert.equal(bad.diagnostic?.kind,'ColumnNotFoundError',JSON.stringify(bad));
+    assert.match(bad.diagnostic.check,/pl[.]lit/);
+    assert.match(bad.stderr,/polars.exceptions.ColumnNotFoundError/);
+    const fixed=await rpc('execute',{source:branch.replace('VALUE',"pl.lit('yes')")});
+    assert.equal(fixed.stdout.trim(),"['no', 'yes']");
     const frame=await rpc('execute',{source:`from analysis_sdk import read_table, query
 df=read_table(${JSON.stringify(excel)})
 print(query("SELECT CAST(sum(n) AS BIGINT) AS total FROM t", tables={"t":df}).to_pylist()[0]["total"])`});

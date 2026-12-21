@@ -404,3 +404,37 @@ def test_read_table_and_query_preview(tmp_path):
     (tmp_path / "input/data/0/events.jsonl").write_bytes(b"changed")
     with pytest.raises(AnalysisError):
         read_table(ref, workspace=tmp_path)
+
+
+def test_text_queries_keep_intermediate_files_private(tmp_path, monkeypatch):
+    from analysis_sdk.__main__ import execute_query
+
+    ctx = native_catalog(tmp_path, [
+        ("sample", "csv", "CSV", b"n\n1\n2\n", 2, "DELIVERED_SNAPSHOT"),
+    ])
+    monkeypatch.setenv("SDK_TEXT_ANALYSIS", "1")
+    q = {"tables": {"t": "sample"}, "sql": "SELECT count(*) AS n FROM t"}
+    first = execute_query(ctx, q, direct=True)
+    assert first["scratch"] and "dashboardInputs" not in first
+    assert first["preview"] == [{"n": 2}]
+    assert first["resultRef"]["path"].startswith("work/analysis/exploration/")
+    assert execute_query(ctx, dict(q, resultFormat="arrays"), direct=True)["preview"] == [[2]]
+    assert not (tmp_path / "output").exists()
+    explicit = execute_query(ctx, dict(q, resultPath="output/result/requested.json"), direct=True)
+    assert explicit["dashboardInputs"]["rowsFile"] == "output/result/requested.json"
+    repeat = execute_query(ctx, dict(q, resultPath="output/result/requested.json"), direct=True)
+    assert repeat["resultRef"] == explicit["resultRef"]
+    with pytest.raises(AnalysisError):
+        execute_query(ctx, dict(q, sql="SELECT 3 AS n", resultPath="output/result/requested.json"), direct=True)
+
+
+def test_scalar_checks_detect_fanout_without_truncating_totals():
+    from analysis_sdk import query
+
+    frames = {"a": pl.DataFrame({"i": range(40)}), "b": pl.DataFrame({"j": range(30)})}
+    checks = "SELECT (SELECT count(*) FROM a) AS na, (SELECT count(*) FROM b) AS nb"
+    with pytest.raises(AnalysisError) as exc:
+        query(checks + " FROM a,b", tables=frames, max_rows=1000)
+    assert exc.value.code == "RESOURCE_LIMIT"
+    assert "1000" in exc.value.detail and "outer FROM" in exc.value.detail
+    assert query(checks, tables=frames, max_rows=1000).to_pylist() == [{"na": 40, "nb": 30}]

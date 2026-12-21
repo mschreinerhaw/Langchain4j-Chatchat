@@ -4,10 +4,11 @@ import {existsSync} from 'node:fs';
 const enabled = existsSync('/opt/runtime-os/experiments/analysis-tools');
 const ref = {description:'Use tableRef from files or excel_inspect/profile, or a registered dataset ID.',type:'string',minLength:1,maxLength:240};
 const query = {
-  sql:{type:'string',minLength:1,maxLength:16384},
+  sql:{type:'string',minLength:1,maxLength:16384,
+    description:'One DuckDB SELECT. For independent counts use SELECT (SELECT count(*) FROM a) AS na, (SELECT count(*) FROM b) AS nb without an outer FROM. Comma joins multiply rows.'},
   tables:{type:'object',minProperties:1,maxProperties:32,propertyNames:{pattern:'^[A-Za-z][A-Za-z0-9_]{0,62}$'},additionalProperties:ref},
   parameters:{anyOf:[{type:'array'},{type:'object'}]},
-  maxRows:{type:'integer',minimum:1,maximum:10000}
+  maxRows:{type:'integer',minimum:1,maximum:10000,description:'Default 1000. Excess rows fail the query, no silent truncation.'}
 };
 function tool(name,description,properties={},required=[]){
   return {name:'analysis_'+name,description,inputSchema:{type:'object',additionalProperties:false,properties,required}};

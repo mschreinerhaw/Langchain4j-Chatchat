@@ -382,6 +382,7 @@ export async function openCodeWorker(config, session) {
         type: 'local', command: [process.execPath, python,
           ...(fileInspection ? ['--mounted-files'] : []),
           ...(progressDir ? ['--progress-dir',progressDir] : []),
+          ...(progressDir && config.nativeAnalysisText === true ? ['--text-analysis'] : []),
           ...(progressDir && draftDir ? ['--draft-dir',draftDir] : []),
           ...(dashboard ? ['--dashboard',...reportArgs] : []),
           ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('editor')

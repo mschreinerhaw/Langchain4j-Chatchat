@@ -50,17 +50,19 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         raise AnalysisError("INVALID_REQUEST", "Exploration has no report options")
     if exploration and (request.resultPath is not None or request.reportPath is not None):
         raise AnalysisError("INVALID_REQUEST", "Exploration uses a fixed scratch result path")
-    result_path = ("work/analysis/exploration/result.json" if exploration
+    scratch = exploration or (direct and os.environ.get("SDK_TEXT_ANALYSIS") == "1"
+                              and request.resultPath is None and request.reportPath is None)
+    result_path = ("work/analysis/exploration/result.json" if scratch
                    else request.resultPath if request.resultPath is not None else "output/result/query.json")
     if direct:
-        if exploration:
+        if scratch:
             result_path = f"work/analysis/exploration/{uuid4().hex}.json"
         elif request.resultPath is None:
             key = sha256(request.model_dump_json().encode()).hexdigest()
             result_path = f"output/result/query-{key}.json"
         for output in (result_path, request.reportPath):
             if output is not None:
-                _safe_path(ctx.workspace, output, prefix="work" if exploration else "output")
+                _safe_path(ctx.workspace, output, prefix="work" if scratch else "output")
 
     if not result_path.endswith(".json") or (
         request.reportPath is not None and not request.reportPath.endswith((".md", ".html"))
@@ -77,7 +79,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     if direct and len(set(rows.column_names)) != rows.num_columns:
         raise AnalysisError("INVALID_REQUEST", "Use unique SELECT aliases for result columns")
     data = rows if request.resultFormat == "records" else [list(row.values()) for row in rows.to_pylist()]
-    artifacts = [ctx.write_result(data, path=result_path, exploration=exploration, exclusive=direct)]
+    artifacts = [ctx.write_result(data, path=result_path, exploration=scratch, exclusive=direct)]
     if request.reportPath:
         artifacts.append(ctx.write_report(request.title, rows.to_pylist(), path=request.reportPath, exclusive=direct))
     outputs = []
@@ -96,7 +98,9 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             encoded = json.dumps(values, default=_json_value, ensure_ascii=False, allow_nan=False)
             if len(encoded.encode()) <= 1024:
                 extra.update(preview=json.loads(encoded), previewComplete=rows.num_rows <= 3)
-        if (not exploration and request.resultFormat == "records" and rows.num_rows
+        if scratch:
+            extra["scratch"] = True
+        if (not scratch and request.resultFormat == "records" and rows.num_rows
                 and Path(result_path).parent == Path("output/result") and artifacts[0].stat().st_size <= 1048576):
             extra["dashboardInputs"] = dict(rowsFile=result_path, rowsSha256=outputs[0]["sha256"])
     if "preview" in extra:

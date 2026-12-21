@@ -49,8 +49,9 @@ for(const name of names.map(n=>'runtime_python_'+n)){
   assert.ok(!grants('runtime-analysis',full,true).includes(name));
   assert.ok(!grants('runtime-planning',full).includes(name));
 }
-for(const authorized of [false,true]){
+for(const authorized of [false,"text",true]){
   const proc=spawn(process.execPath,['/opt/runtime-os/coding-node/service/src/opencode-python.mjs',
+    ...(authorized==='text'?['--text-analysis']:[]),
     ...(authorized?['--create-source','--dataset-profile','--progress-dir','/tmp/state']:['--mounted-files'])],
     {stdio:['pipe','pipe','inherit']});
   const lines=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
@@ -71,6 +72,17 @@ for(const authorized of [false,true]){
       continue;
     }
     for(const name of names)assert.ok(tools.some(t=>t.name===name));
+    if(authorized==='text'){
+      const q={tables:{t:'sample'},sql:'SELECT count(*) AS n FROM t'};
+      assert.match(tools.find(t=>t.name==='analysis_query').description,/scratch/);
+      const receipt=await rpc('analysis_query',q);
+      assert.equal(receipt.scratch,true,JSON.stringify(receipt));
+      assert.match(receipt.resultRef.path,/^work[/]analysis[/]exploration[/]/);
+      assert.equal(receipt.preview[0].n,2);
+      const explicit=await rpc('analysis_query',{...q,resultPath:'output/result/selected.json'});
+      assert.equal(explicit.dashboardInputs.rowsFile,'output/result/selected.json');
+      continue;
+    }
     assert.ok((await rpc('analysis_catalog',{user:'other'})).error);
     const catalog=await rpc('analysis_catalog');
     assert.equal(catalog.datasets.length,2);

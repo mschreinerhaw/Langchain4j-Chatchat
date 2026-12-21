@@ -43,7 +43,10 @@ def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
                         raise AnalysisError("RESOURCE_LIMIT", "Expected an output limit between 1 and 10000 rows")
                     rows = result.limit(max_rows + 1).to_arrow_table()
                     if rows.num_rows > max_rows:
-                        raise AnalysisError("RESOURCE_LIMIT", "Query output exceeds the requested row limit")
+                        raise AnalysisError(
+                            "RESOURCE_LIMIT", f"Query output exceeds {max_rows} rows. Check join multiplicity. "
+                            "Independent scalar subqueries need no outer FROM. "
+                            "Aggregate for totals or use LIMIT for a sample only.")
                     return rows
                 return result.to_arrow_table()
     except (duckdb.OutOfMemoryException, MemoryError) as error:

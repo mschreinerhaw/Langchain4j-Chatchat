@@ -49,6 +49,10 @@ const pairHint=formats.includes('version pair candidate')
   ? 'For one selected version pair: runtime_python_files({operation:"compare"}) or Python analysis_sdk.compare_files() with no paths. '
   : '';
 const tableRefs=Boolean(progress && analysisTools.length);
+const textAnalysis=tableRefs && process.argv.includes('--text-analysis');
+const sdkTools=textAnalysis ? analysisTools.map(t=>t.name==='analysis_query' ? {...t,
+  description:'Text answer: omit resultPath/reportPath for scratch results. Only set paths for requested files. Use complete previews directly. '+t.description
+} : t) : analysisTools;
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
@@ -492,6 +496,7 @@ async function execute(input, render=false, sdk=null) {
       cwd: workspace, env: {
         ...(tableRefs && (sdk || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
         ...(exchange ? {SDK_FRAME_CHANNEL:'3'} : {}),
+        ...(textAnalysis && sdk?.[0]==='--query-stdin' ? {SDK_TEXT_ANALYSIS:'1'} : {}),
         PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
         MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', MATPLOTLIBRC: '/opt/chatchat/matplotlib',
         OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
@@ -567,7 +572,7 @@ for await (const line of input) {
       case 'initialize': result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...analysisTools]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
+      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...sdkTools]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
       case 'tools/call':
         if (progress && analysisTools.some(t=>t.name===request.params?.name)) {
           result=await sdkCall(request.params.name,request.params.arguments);

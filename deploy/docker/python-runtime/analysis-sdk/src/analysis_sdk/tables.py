@@ -53,17 +53,17 @@ def attach_sheets(summary, workspace, header):
             item["tableRef"] = f"{base}:{header}:{item['sheet']}"
 
 
-def receipt_bytes(key, value=None):
+def receipt_bytes(key, value=None, *, limit=8192):
     """Private, bounded MCP channel. Only SDK-generated keys and receipts."""
     with socket.socket(fileno=os.dup(3)) as sock:
         if value is not None:
-            if len(value) <= 8192:
+            if len(value) <= limit:
                 sock.sendall(b"P" + key + struct.pack(">I", len(value)) + value)
             return
         sock.sendall(b"G" + key)
         with sock.makefile("rb") as stream:
             size, = struct.unpack(">I", stream.read(4))
-            if size > 8192:
+            if size > limit:
                 raise AnalysisError("RESOURCE_LIMIT", "Invalid receipt size")
             return stream.read(size)
 
@@ -90,6 +90,8 @@ def _cached(key, load, *, query=False):
                     except (pl.exceptions.PolarsError, OSError, ValueError):
                         pass
         frame = load()
+        if isinstance(frame, _BatchSource):
+            return frame, False
         if frame.estimated_size() <= 4 * LIMIT:
             try:
                 if frame.estimated_size() >= 512 * 1024:
@@ -125,7 +127,8 @@ def prepare_table(ctx, ref, *, query=True):
         raw, item = _verified_result_bytes(ctx, ref[7:])
         def fetch():
             return _ParquetScan(raw, item["rows"]) if query else pl.read_parquet(raw, parallel="none")
-        return fetch, dict(tableRef=ref, sha256=item["digest"], rowCount=item["rows"], cacheHit=True)
+        return fetch, dict(tableRef=ref, sha256=item["digest"], rowCount=item["rows"], cacheHit=True,
+                           reader="parquet_scan" if query else "arrow")
     if not ref.startswith("tbl:") or any(e.id == ref for e in ctx.list_datasets()):
         entry = ctx.verify_snapshot(ref)
         if entry.status in ("FAILED", "MISSING", "UNAVAILABLE"):
@@ -133,7 +136,7 @@ def prepare_table(ctx, ref, *, query=True):
         if entry.status == "SOURCE_INCOMPLETE":
             raise AnalysisError("DATASET_INCOMPLETE", ref)
         key = sha256(CACHE_VERSION + b"dataset:" + _scope(ctx).encode() + ref.encode()).digest()
-        return _prepare(key, lambda: ctx.load_dataset(ref), ctx.evidence(ref), query,
+        return _prepare(ctx.workspace, key, lambda: ctx.load_dataset(ref), ctx.evidence(ref), query,
                         _safe_path(ctx.workspace, entry.path), entry, entry.format, entry)
     parts = ref.split(":", 3)
     name = next((p for p, k in inventory(ctx.workspace).items() if k == ":".join(parts[:2])), None)
@@ -158,10 +161,10 @@ def prepare_table(ctx, ref, *, query=True):
         raise AnalysisError("INVALID_REQUEST", "Only workbooks support sheet selection")
     scope = (ctx.workspace / "input/manifest.json").read_bytes()
     key = sha256(CACHE_VERSION + scope + ref.encode()).digest()
-    return _prepare(key, load, evidence, query, path, bound, fmt, entry)
+    return _prepare(ctx.workspace, key, load, evidence, query, path, bound, fmt, entry)
 
 
-def _prepare(key, load, evidence, query, path, bound, fmt, entry):
+def _prepare(workspace, key, load, evidence, query, path, bound, fmt, entry):
     def fetch():
         if query and fmt == "PARQUET" and bound.size:
             source = _scan_source(path, bound, verified=True)
@@ -176,7 +179,23 @@ def _prepare(key, load, evidence, query, path, bound, fmt, entry):
                 evidence.update(cacheHit=False)
                 return _BatchSource(lambda: _text_batches(path, bound, fmt, encoding),
                                     entry.row_count if entry else None, evidence, load)
-        frame, hit = _cached(key, load, query=query)
+        def adaptive_load():
+            if query and fmt in BOOKS and "sheet" in evidence:
+                from .excel import _stream_candidate, _read_sheet
+                if _stream_candidate(path):
+                    def consume(callback):
+                        return _read_sheet(bound.path, evidence["sheet"], header_row=evidence["headerRow"],
+                                           workspace=workspace,
+                                           consume_batches=callback)
+                    def publish(staged, size):
+                        if size <= LIMIT and os.environ.get("SDK_FRAME_CHANNEL") == "3":
+                            receipt_bytes(key, staged.read_bytes(), limit=LIMIT)
+                    return _BatchSource(None, None, evidence, load, consume=consume, publish=publish)
+            return load()
+        frame, hit = _cached(key, adaptive_load, query=query)
+        if isinstance(frame, _BatchSource):
+            evidence.update(cacheHit=False)
+            return frame
         evidence.update(rowCount=frame.height, cacheHit=hit)
         if query:
             evidence["reader"] = "parquet_scan" if isinstance(frame, _ParquetScan) else "arrow"

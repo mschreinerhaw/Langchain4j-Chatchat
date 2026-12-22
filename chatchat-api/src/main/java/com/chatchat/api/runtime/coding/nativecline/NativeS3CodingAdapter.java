@@ -265,6 +265,26 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private static final Duration LEASE_DURATION=Duration.ofMinutes(3);
     private static final Duration LEASE_RENEW_INTERVAL=Duration.ofSeconds(30);
     private static final String WORKER_STOPPED_WITHOUT_DELIVERY="Native Worker stopped without a committed delivery";
+    static Map<String,Integer> inputMetrics(com.fasterxml.jackson.databind.JsonNode inputs) {
+        var counts = new java.util.LinkedHashMap<String,Integer>();
+        if (!inputs.isArray() || inputs.size() > 64) return counts;
+        for (var item : inputs) {
+            String metric = switch (item.path("reader").asText()) {
+                case "arrow" -> "arrowInputs";
+                case "arrow_compat" -> "compatInputs";
+                case "excel_stream" -> "excelStreams";
+                case "batched_parquet" -> "textStreams";
+                case "parquet_scan" -> "parquetScans";
+                default -> "";
+            };
+            if (metric.isEmpty()) continue;
+            counts.merge(metric,1,Integer::sum);
+            if (item.path("cacheHit").isBoolean() && item.path("cacheHit").asBoolean())
+                counts.merge("cachedInputs",1,Integer::sum);
+        }
+        return counts;
+    }
+
     private static final class Run {
         final CodingTaskContract c;
         final CodingJournal.Lease lease;
@@ -1626,8 +1646,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                         String mode = receipt.path("computation").asText();
                         if ("SUCCEEDED".equals(receipt.path("status").asText())
                                 && Set.of("computed","reused").contains(mode)
-                                && receipt.path("resultRef").path("sha256").asText().matches("[a-f0-9]{64}"))
+                                && receipt.path("resultRef").path("sha256").asText().matches("[a-f0-9]{64}")) {
                             projected.put("sqlComputation",mode);
+                            if ("computed".equals(mode)) projected.putAll(inputMetrics(receipt.path("inputs")));
+                        }
                     } catch (java.io.IOException | RuntimeException ignored) {
                         // Legacy or truncated output has no reliable reuse telemetry.
                     }

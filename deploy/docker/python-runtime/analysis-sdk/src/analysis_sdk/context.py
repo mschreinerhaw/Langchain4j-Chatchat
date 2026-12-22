@@ -355,8 +355,8 @@ class AnalysisContext:
             target = _safe_path(self.workspace, name, prefix=prefix)
             target.parent.mkdir(parents=True, exist_ok=True)
             content = render()
-            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,
-                                    newline="\n", delete=False) as stream:
+            options = {"mode": "wb"} if isinstance(content, bytes) else {"mode": "w", "encoding": "utf-8", "newline": "\n"}
+            with NamedTemporaryFile(dir=target.parent, delete=False, **options) as stream:
                 temporary = Path(stream.name)
                 stream.write(content)
             if exclusive:

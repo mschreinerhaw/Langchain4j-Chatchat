@@ -58,7 +58,19 @@ def workbook(name, *, sheet=None, header_row=1, all_sheets=False, workspace=".",
     return _inspect(name, sheet, header_row, workspace, all_sheets=all_sheets, inspect_keys=inspect_keys)
 
 
-def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None):
+def _stream_candidate(path):
+    from zipfile import ZipFile
+    if path.suffix.lower() != ".xlsx":
+        return False
+    try:
+        with ZipFile(path) as book:
+            return any(info.filename.startswith("xl/worksheets/") and info.file_size > 1024 * 1024
+                       for info in book.infolist())
+    except (BadZipFile, OSError):
+        return False
+
+
+def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None, consume_batches=None):
     """Read one named worksheet as Polars. Exclude XLSX formulas and errors."""
     def frame(book, names, args, rows, policy):
         if sheet not in names:
@@ -77,6 +89,8 @@ def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None):
                 raise AnalysisError("SCHEMA_MISMATCH", "Select a header row with unique nonempty names")
             if len(columns) > 256:
                 raise AnalysisError("RESOURCE_LIMIT", "Sheet exceeds 256 columns")
+            if consume_batches:
+                return consume_batches(_sheet_batches(data, columns))
             records = []
             text_size = 0
             for index, row in enumerate(islice(data, 50001)):
@@ -95,6 +109,30 @@ def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None):
         finally:
             data.close()
     return _inspect(name, sheet, header_row, workspace, frame)
+
+
+def _sheet_batches(data, columns):
+    pending = []
+    size = 0
+    limit = min(4096, 65536 // len(columns))
+    for row in data:
+        if any(kind != "blank" for kind, _ in row[len(columns):]):
+            raise AnalysisError("SCHEMA_MISMATCH", "Row exceeds header width")
+        values = [None if kind in ("error", "formula") else v for kind, v in row[:len(columns)]]
+        size += sum(len(v) for v in values if isinstance(v, str))
+        pending.append(values + [None] * (len(columns) - len(values)))
+        if len(pending) >= limit or size >= 1048576:
+            yield _arrow_batch(pending, columns)
+            pending.clear()
+            size = 0
+    if pending:
+        yield _arrow_batch(pending, columns)
+
+
+def _arrow_batch(rows, columns):
+    import pyarrow as pa
+    frame = pl.DataFrame(rows, schema=columns, orient="row", infer_schema_length=None)
+    return pa.Table.from_arrays([col.to_arrow() for col in frame], names=columns)
 
 
 def workbook_cells(name, options, *, workspace="."):

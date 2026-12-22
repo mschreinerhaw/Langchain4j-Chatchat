@@ -637,6 +637,13 @@ function renderRunMetrics(panel,row){
   ['输入 Token',t.inputReceipts?((t.inputReceipts<m.requests?'≥ ':'')+number(t.inputTokens)):'未记录'],
   ['输入计量回执',number(t.inputReceipts||0)+' / '+number(m.requests)]]),
   text('p','仅统计查询和探索工具成功返回的计算。重复请求复用指核验后直接返回已有结果，不推断复核意图。≥ 表示记录不完整。','muted'));
+ const readers=[['内存 Arrow','arrowInputs'],['Excel 流式','excelStreams'],['文本分批','textStreams'],
+  ['Parquet 扫描','parquetScans'],['兼容读取','compatInputs']];
+ const reads=readers.reduce((n,[,key])=>n+(t[key]||0),0);
+ if(reads)panel.append(text('h3','自适应数据读取'),facts([
+  ...readers.map(([label,key])=>[label,number(t[key]||0)]),
+  ['缓存命中 / 输入',number(t.cachedInputs||0)+' / '+number(reads)]]),
+  text('p','按成功 SQL 计算回执中的输入表计数。缓存命中包含已注册的计算表。直接复用查询结果时不重复计入。','muted'));
  panel.append(text('h3','文件与工具调用'),facts([
   ['文件 SDK（MCP）',number(t.runtime_python_files||0)],['Python 执行',number(t.runtime_python_execute||0)],
   ['目录探索 glob',number(t.glob||0)],['文件读取 read',number(t.read||0)],

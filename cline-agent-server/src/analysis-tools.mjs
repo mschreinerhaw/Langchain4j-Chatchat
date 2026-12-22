@@ -35,7 +35,7 @@ export const analysisTools = enabled ? [
   tool('discover','Discover authorized analysis programs and their references.'),
   tool('explore','One bounded SELECT on catalog tableNames or explicit aliases. Scratch JSON only.',query,['sql']),
   tool('query','DuckDB SQL on authorized JSONL/JSON, Excel sheets, CSV and Parquet. JOIN, GROUP BY, window functions or UNNEST in one SELECT without a script. Use tableName from analysis_catalog or excel_inspect directly in SQL, no tables argument needed. Alternatively bind aliases to tableRefs or dataset IDs. previewComplete=true contains all result rows. Use recent resultTable directly in SQL or Python tables.get(name). Check analysis_catalog for live names. Reuse completeResults or status.pastQueryReceipts when sufficient. A mean is not a per-key count. Row ratios are not amount ratios. Reuse dashboardInputs for charts.',
-    {...query,resultFormat:{type:'string',enum:['records','arrays'],description:'records (default) for dashboard, arrays for positional JSON in SELECT order.'},resultPath:{type:'string',pattern:'^output/.+[.]json$'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
+    {...query,resultFormat:{type:'string',enum:['records','arrays'],description:'records (default) for dashboard, arrays for positional JSON in SELECT order.'},resultPath:{type:'string',pattern:'^output/.+[.](json|parquet)$',description:'Optional delivery. Use .parquet with records for a typed table reusable in later authorized turns (4 MiB max). Scratch results stay private.'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
       title:{type:'string',minLength:1,maxLength:200}},['sql'])
 ] : [];
 if(enabled) analysisTools[1].inputSchema.oneOf=[{required:['dataset']},{required:['all']}];

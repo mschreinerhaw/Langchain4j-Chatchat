@@ -89,10 +89,11 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             if output is not None:
                 _safe_path(ctx.workspace, output, prefix="work" if scratch else "output")
 
-    if not result_path.endswith(".json") or (
+    parquet = direct and not scratch and result_path.endswith(".parquet") and request.resultFormat == "records"
+    if not (parquet or result_path.endswith(".json")) or (
         request.reportPath is not None and not request.reportPath.endswith((".md", ".html"))
     ):
-        raise AnalysisError("INVALID_REQUEST", "Query outputs require JSON and optional Markdown or HTML paths")
+        raise AnalysisError("INVALID_REQUEST", "Use JSON or direct records Parquet and optional Markdown or HTML paths")
     refs = tuple(dict.fromkeys(request.tables.values()))
     loaded = {ref: tables.prepare_table(ctx, ref) if direct or ctx.snapshot_id and any(
                   e.id == ref for e in ctx.list_datasets()) else
@@ -144,7 +145,19 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     if direct and len(set(rows.column_names)) != rows.num_columns:
         raise AnalysisError("INVALID_REQUEST", "Use unique SELECT aliases for result columns")
     data = rows if request.resultFormat == "records" else [list(row.values()) for row in rows.to_pylist()]
-    artifacts = [ctx.write_result(data, path=result_path, exploration=scratch, exclusive=direct)]
+    if parquet:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        def render():
+            buf = pa.BufferOutputStream()
+            pq.write_table(rows, buf, compression="zstd", row_group_size=4096)
+            raw = buf.getvalue().to_pybytes()
+            if len(raw) > 4 * 1024 * 1024:
+                raise AnalysisError("RESOURCE_LIMIT", "Parquet delivery exceeds history limit of 4 MiB")
+            return raw
+        artifacts = [ctx._write(result_path, render, "RESULT_WRITE_ERROR", exclusive=True)]
+    else:
+        artifacts = [ctx.write_result(data, path=result_path, exploration=scratch, exclusive=direct)]
     if request.reportPath:
         artifacts.append(ctx.write_report(request.title, rows.to_pylist(), path=request.reportPath, exclusive=direct))
     outputs = []
@@ -154,7 +167,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                             "sha256": file_digest(stream, "sha256").hexdigest()})
     extra = {}
     if direct:
-        extra.update(resultRef=outputs[0], resultFormat=request.resultFormat)
+        extra.update(resultRef=outputs[0], resultFormat="parquet" if parquet else request.resultFormat)
         if facts:
             functions = facts.pop("functionsByIndex", {})
             if functions:
@@ -185,7 +198,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 break
         if scratch:
             extra["scratch"] = True
-        if (not scratch and request.resultFormat == "records" and rows.num_rows
+        if (not scratch and not parquet and request.resultFormat == "records" and rows.num_rows
                 and Path(result_path).parent == Path("output/result") and artifacts[0].stat().st_size <= 1048576):
             extra["dashboardInputs"] = dict(rowsFile=result_path, rowsSha256=outputs[0]["sha256"])
     if "preview" in extra:

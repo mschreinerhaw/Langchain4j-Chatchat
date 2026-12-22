@@ -80,6 +80,8 @@ class SessionArtifactCatalogTest {
     @Test void restrictToBoundedSealedOutputsWithinRun() {
         var file = file("summary.csv", 200, "coding-node:v1:output/summary.csv");
         assertTrue(NativeSessionArtifactCatalog.eligibleFile("run","task",file));
+        assertTrue(NativeSessionArtifactCatalog.eligibleFile("run","task",file("derived.parquet",1024,"coding-node:v1:output/result/derived.parquet")));
+        assertFalse(NativeSessionArtifactCatalog.eligibleFile("run","task",file("derived.parquet",4194305,"coding-node:v1:output/result/derived.parquet")));
         assertFalse(NativeSessionArtifactCatalog.eligibleFile("other","task",file));
         assertFalse(NativeSessionArtifactCatalog.eligibleFile("run","other",file));
         assertFalse(NativeSessionArtifactCatalog.eligibleFile("run","task",file("summary.csv",200,"partial")));

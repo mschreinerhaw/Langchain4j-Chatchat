@@ -147,3 +147,34 @@ def test_batch_drift_and_storage_guard(tmp_path, monkeypatch):
     batch = _BatchSource(lambda: iter([pa.table({"v": [1]})]), 1, {}, None)
     with pytest.raises(AnalysisError, match="RESOURCE_LIMIT"):
         batch.stage(tmp_path / "small.parquet", 2)
+
+
+def test_stream_sheet_and_remount_parquet(tmp_path):
+    from analysis_sdk import tables
+    from analysis_sdk.__main__ import execute_query
+    book = openpyxl.Workbook(write_only=True)
+    sheet = book.create_sheet("Data")
+    sheet.append(["id", "v", "formula"])
+    for i in range(51000):
+        sheet.append([i, i % 5, "=1+2"])
+    buf = BytesIO()
+    book.save(buf)
+    mount(tmp_path, {"input/x.xlsx": buf.getvalue()})
+    ctx, _ = tables._catalog(tmp_path, documents=True)
+    ref = tables.inventory(tmp_path)["input/x.xlsx"] + ":1:Data"
+    payload = dict(tables={"t": ref}, sql="select v, count(*) as n, count(formula) as nf from t group by v order by v",
+                   resultPath="output/result/derived.parquet")
+    out = execute_query(ctx, payload, direct=True)
+    assert out["inputs"][0]["reader"] == "excel_stream"
+    assert out["inputs"][0]["rowCount"] == 51000
+    assert out["resultFormat"] == "parquet" and "dashboardInputs" not in out
+    target = tmp_path / out["resultRef"]["path"]
+    later = tmp_path / "later"
+    mount(later, {"input/derived.parquet": target.read_bytes()})
+    totals = tables.sql("select sum(n), sum(nf) from t1", workspace=later)
+    assert totals.row(0) == (51000, 0)
+    with pytest.raises(AnalysisError):
+        tables.read_table(ref, workspace=later)
+    (later / "input/derived.parquet").write_bytes(b"stale")
+    with pytest.raises(AnalysisError):
+        tables.sql("select * from t1", workspace=later)

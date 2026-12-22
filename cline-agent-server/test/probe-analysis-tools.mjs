@@ -6,7 +6,8 @@ import {createInterface} from 'node:readline';
 import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
 import {analysisTools} from '../src/analysis-tools.mjs';
 
-const logical=process.argv.includes('--logical-only');
+const largeExcel=process.argv.includes('--large-excel');
+const logical=largeExcel||process.argv.includes('--logical-only');
 process.chdir('/workspace');
 mkdirSync('/tmp/state');
 mkdirSync('input/data/0',{recursive:true});
@@ -38,6 +39,7 @@ third=book.create_sheet("third")
 third.append(["k","n"])
 third.append(["a",3])
 third.append(["b",4])` : ''}
+${largeExcel ? "for i in range(51000):third.append([str(i),1])" : ""}
 book.save('/tmp/book.xlsx')
 pl.DataFrame({'n':[3,4]}).write_parquet('/tmp/sample.parquet')
 `]);
@@ -86,6 +88,20 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       continue;
     }
     for(const name of names)assert.ok(tools.some(t=>t.name===name));
+    if(largeExcel){
+      const catalog=await rpc('analysis_catalog');
+      const sheet=catalog.tables.find(t=>t.sheet==='third');
+      assert.ok(sheet);
+      for(const [fn,reader,total] of [['sum','excel_stream',51007],['count','parquet_scan',51002]]){
+        const start=Date.now();
+        const out=await rpc('analysis_query',{sql:`select ${fn}(n) as total from ${sheet.tableName}`});
+        assert.equal(out.inputs?.[0]?.reader,reader,JSON.stringify(out).slice(0,300));
+        assert.equal(out.inputs[0].cacheHit,reader==='parquet_scan');
+        assert.equal(Number(out.preview[0].total),total);
+        console.log('PASS',reader,total,Date.now()-start,'ms');
+      }
+      continue;
+    }
     if(logical){
       const firstLook=tools.find(t=>t.name==='analysis_catalog').description;
       console.log('early aliases',firstLook.includes('Mounted aliases include'));
@@ -290,6 +306,10 @@ print(query("SELECT CAST(sum(n) AS BIGINT) AS total FROM t", tables={"t":df}).to
     assert.equal((await rpc('analysis_query',combined)).computation,'reused');
     assert.equal(out.inputs.filter(x=>x.cacheHit).length,3);
     assert.deepEqual(JSON.parse(readFileSync(out.dashboardInputs.rowsFile)),[{total:7}]);
+    const typed=await rpc('analysis_query',{...combined,resultPath:'output/result/derived.parquet'});
+    assert.equal(typed.resultFormat,'parquet',JSON.stringify(typed));
+    assert.equal(typed.dashboardInputs,undefined);
+    assert.equal(readFileSync(typed.resultRef.path).subarray(0,4).toString(),'PAR1');
     const arrays=await rpc('analysis_query',{...combined,resultFormat:'arrays'});
     assert.deepEqual(JSON.parse(readFileSync(arrays.resultRef.path)),[[7]]);
     assert.ok(!arrays.dashboardInputs);

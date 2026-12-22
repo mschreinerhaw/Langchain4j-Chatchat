@@ -297,6 +297,6 @@ public class NativeSessionArtifactCatalog implements SessionArtifactCatalog {
         return task.equals(file.taskId()) && run.equals(file.runId()) && file.sealedNativeArtifact()
             && "AVAILABLE".equals(file.state()) && "ARTIFACT".equals(file.kind()) && file.id().length() >= 20
             && file.size() > 0 && file.size() <= 4 * 1024 * 1024
-            && file.fileName().matches("(?iu)[\\p{L}0-9 _.()-]{1,100}\\.(csv|json|txt|md|html|tsv)");
+            && file.fileName().matches("(?iu)[\\p{L}0-9 _.()-]{1,100}\\.(csv|json|txt|md|html|tsv|parquet)");
     }
 }

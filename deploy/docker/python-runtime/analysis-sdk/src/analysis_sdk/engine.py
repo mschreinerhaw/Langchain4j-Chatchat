@@ -163,11 +163,25 @@ class _ParquetScan:
 class _BatchSource:
     """Stage large text inputs in the query's private spill directory, charged before writes."""
 
-    def __init__(self, batches, expected, evidence, fallback):
+    def __init__(self, batches, expected, evidence, fallback, *, consume=None, publish=None):
+        self.consume, self.publish = consume, publish
         self.batches, self.expected = batches, expected
         self.evidence, self.fallback = evidence, fallback
 
     def stage(self, path, available):
+        if self.consume:
+            result = self.consume(lambda chunks: self._stage(path, available, chunks))
+        else:
+            result = self._stage(path, available, self.batches())
+        if result is None:
+            frame = self.fallback()
+            self.evidence.update(rowCount=frame.height, reader="arrow_compat")
+            return frame, 0
+        if self.publish and result[1]:
+            self.publish(path, result[1])
+        return result
+
+    def _stage(self, path, available, batches):
         import pyarrow.parquet as pq
 
         class Sink:
@@ -175,17 +189,21 @@ class _BatchSource:
 
             def write(self, data):
                 if stream.tell() + len(data) > available:
-                    raise AnalysisError("RESOURCE_LIMIT", "Text conversion exceeds temporary storage budget")
+                    raise AnalysisError("RESOURCE_LIMIT", "Table conversion exceeds temporary storage budget")
                 return stream.write(data)
 
         try:
             with path.open("xb") as stream:
-                chunks = iter(self.batches())
+                chunks = iter(batches)
                 first = next(chunks, None)
                 if first is not None:
                     with pq.ParquetWriter(Sink(), first.schema, compression="zstd") as writer:
                         writer.write_table(first)
                         for chunk in chunks:
+                            if self.consume and chunk.schema != first.schema and all(
+                                    a.type == b.type or pa.types.is_null(a.type)
+                                    for a, b in zip(chunk.schema, first.schema, strict=True)):
+                                chunk = chunk.cast(first.schema)
                             if chunk.schema != first.schema:
                                 # Never coerce a later decimal or silently drop a late JSON field.
                                 break
@@ -194,14 +212,12 @@ class _BatchSource:
                             writer.close()
                             stream.flush()
                             scan = _ParquetScan(path, self.expected)
-                            self.evidence.update(rowCount=scan.height, reader="batched_parquet")
+                            self.evidence.update(rowCount=scan.height, reader="excel_stream" if self.consume else "batched_parquet")
                             return scan, stream.tell()
         except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
             raise AnalysisError("SCHEMA_MISMATCH", "Cannot convert tabular input in batches") from exc
         path.unlink()
-        frame = self.fallback()
-        self.evidence.update(rowCount=frame.height, reader="arrow_compat")
-        return frame, 0
+        return None
 
 
 def _stage_inputs(tables, scratch, limits):

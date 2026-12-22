@@ -253,6 +253,9 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         return Optional.of(Map.of("summary",summary,"events",timeline));
     }
     // The keys are obtained only from an authorized page or an owner-checked contract.
+    private static final List<String> INPUT_METRICS = List.of("arrowInputs","compatInputs","excelStreams",
+        "textStreams","parquetScans","cachedInputs");
+
     private record RunKey(String owner,String run){}
     private static RunKey runKey(Map<String,Object> item){
         return new RunKey((String)item.get("submitterUserId"),(String)item.get("runId"));
@@ -355,6 +358,10 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                         default -> "sqlUnknown";
                     };
                     counts.merge(metric,1L,Long::sum);
+                    if ("sqlComputed".equals(metric)) for (String key : INPUT_METRICS) {
+                        if (event.get(key) instanceof Number n && n.longValue()>0 && n.longValue()<=64)
+                            counts.merge(key,n.longValue(),Long::sum);
+                    }
                 }
                 String category=AgentWorkbenchView.FILE_TOOLS.contains(tool) ? "runtime_python_files" : switch(tool){
                     case "runtime_python_analysis_query","runtime_python_analysis_explore","runtime_python_analysis_profile",
@@ -484,6 +491,9 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         if(payload.get("phase") instanceof String phase)result.put("phase",phase);
         if(payload.get("sqlComputation") instanceof String mode && Set.of("computed","reused").contains(mode))
             result.put("sqlComputation",mode);
+        for (String key : INPUT_METRICS)
+            if(payload.get(key) instanceof Number n && n.longValue()>0 && n.longValue()<=64)
+                result.put(key,n.longValue());
         if(payload.get("resultBytes") instanceof Number size)result.put("resultBytes",size);
         if(payload.get("resultSha256") instanceof String sha256&&sha256.matches("[a-f0-9]{64}"))
             result.put("resultSha256",sha256);

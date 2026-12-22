@@ -221,6 +221,22 @@ export default {
         .filter(category => category.enabled !== false)
         .map(category => ({ value: category.id, label: `${category.name} / ${category.code}` }));
     },
+    httpCatalogs() {
+      return [
+        { tab: 'http', type: 'HTTP', title: 'HTTP / HTTPS 请求', subtitle: '维护 HTTP/HTTPS 接口、请求参数和认证配置。' },
+        { tab: 'microservice', type: 'MICROSERVICE', title: '微服务网关', subtitle: '维护微服务网关地址、接口参数和动态会话配置。' }
+      ].map(catalog => ({
+        ...catalog,
+        defaults: { ...this.httpDefaults, technicalType: catalog.type },
+        fields: this.httpFields.filter(field => field.key !== 'technicalType'),
+        columns: this.httpColumns.filter(column => column.key !== 'technicalType'),
+        filters: this.httpListFilters.map(filter => filter.key === 'gatewayAddress' && catalog.type === 'HTTP'
+          ? { ...filter, label: '服务地址', placeholder: '全部服务地址' }
+          : filter),
+        list: async () => (await api.listHttp() || []).filter(item => httpAssetType(item) === catalog.type),
+        save: asset => api.saveHttp({ ...asset, technicalType: catalog.type })
+      }));
+    },
     httpListFilters() {
       return [
         ...this.assetEnabledListFilters,
@@ -522,6 +538,10 @@ function envOptions() {
 
 function methodOptions() {
   return ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(value => ({ value, label: value }));
+}
+
+function httpAssetType(asset) {
+  return String(asset?.technicalType || '').trim().toUpperCase() === 'MICROSERVICE' ? 'MICROSERVICE' : 'HTTP';
 }
 
 function httpTechnicalTypeOptions() {

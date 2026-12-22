@@ -22,7 +22,7 @@
       <el-tabs v-model="activeTab" class="workspace-tabs">
         <el-tab-pane label="服务器资产" name="ssh" />
         <el-tab-pane label="数据库资产" name="sql" />
-        <el-tab-pane label="HTTP / 微服务网关" name="http" />
+        <el-tab-pane v-for="catalog in httpCatalogs" :key="catalog.tab" :label="catalog.title" :name="catalog.tab" />
         <el-tab-pane label="执行模板" name="templates" />
         <el-tab-pane v-if="canImport" label="元数据导入" name="metadata-import" />
         <el-tab-pane label="辅助索引" name="index-search" />
@@ -95,39 +95,41 @@
       @result="$emit('result', $event)"
     />
 
-    <CrudCatalog
-      v-if="visitedTabs.includes('http')"
-      v-show="activeTab === 'http'"
-      title="HTTP / 微服务网关"
-      subtitle="统一维护 HTTP 接口和微服务网关的地址、认证信息及启用状态。"
-      search-placeholder="搜索名称、工具、URL、环境、方法或标签"
-      :columns="httpColumns"
-      :form-fields="httpFields"
-      :defaults="httpDefaults"
-      :list-filters="httpListFilters"
-      stacked-header-actions
-      :searchable-fields="[
-        'name',
-        'toolName',
-        'title',
-        'description',
-        'urlTemplate',
-        'environment',
-        'method',
-        'technicalType',
-        'category',
-        'tags',
-      ]"
-      :list-action="api.listHttp"
-      :save-action="api.saveHttp"
-      :remove-action="api.deleteHttp"
-      :test-action="testHttp"
-      :form-test-action="testHttp"
-      form-test-label="测试请求"
-      @notify="$emit('notify', $event)"
-      @error="$emit('error', $event)"
-      @result="$emit('result', $event)"
-    />
+    <template v-for="catalog in httpCatalogs" :key="catalog.tab">
+      <CrudCatalog
+        v-if="visitedTabs.includes(catalog.tab)"
+        v-show="activeTab === catalog.tab"
+        :title="catalog.title"
+        :subtitle="catalog.subtitle"
+        search-placeholder="搜索名称、工具、URL、环境、方法或标签"
+        :columns="catalog.columns"
+        :form-fields="catalog.fields"
+        :defaults="catalog.defaults"
+        :list-filters="catalog.filters"
+        stacked-header-actions
+        :searchable-fields="[
+          'name',
+          'toolName',
+          'title',
+          'description',
+          'urlTemplate',
+          'environment',
+          'method',
+          'technicalType',
+          'category',
+          'tags',
+        ]"
+        :list-action="catalog.list"
+        :save-action="catalog.save"
+        :remove-action="api.deleteHttp"
+        :test-action="testHttp"
+        :form-test-action="testHttp"
+        form-test-label="测试请求"
+        @notify="$emit('notify', $event)"
+        @error="$emit('error', $event)"
+        @result="$emit('result', $event)"
+      />
+    </template>
 
     <section
       v-if="visitedTabs.includes('templates')"

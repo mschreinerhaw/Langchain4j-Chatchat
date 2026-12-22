@@ -7,7 +7,8 @@ import re
 from pathlib import Path
 import duckdb
 from hashlib import file_digest
-from .context import _safe_path, _verify
+from .context import _safe_path, _verify, _scan_source
+from .engine import _ParquetScan, _BatchSource
 import socket
 import struct
 
@@ -20,7 +21,7 @@ BOOKS = {"XLS", "XLSX", "EXCEL"}
 FLAT_FORMATS = {"CSV", "TSV", "PARQUET", "JSON_LINES", "JSONL", "JSON"}
 FORMATS = BOOKS | FLAT_FORMATS
 LIMIT = 8 * 1024 * 1024
-CACHE_VERSION = f"tables-v6:{pl.__version__}:{duckdb.__version__}:".encode()
+CACHE_VERSION = f"tables-v7:{pl.__version__}:{duckdb.__version__}:".encode()
 
 
 def _key(ctx, bound):
@@ -67,7 +68,7 @@ def receipt_bytes(key, value=None):
             return stream.read(size)
 
 
-def _cached(key, load):
+def _cached(key, load, *, query=False):
     # The MCP server owns this socket. No model-controlled file, pickle or shared store.
     if os.environ.get("SDK_FRAME_CHANNEL") != "3":
         return load(), False
@@ -82,6 +83,8 @@ def _cached(key, load):
                 if len(raw) == size:
                     try:
                         if raw.startswith(b"PAR1"):
+                            if query:
+                                return _ParquetScan(raw), True
                             return pl.read_parquet(BytesIO(raw), parallel="none"), True
                         return pl.read_ipc(BytesIO(raw)), True
                     except (pl.exceptions.PolarsError, OSError, ValueError):
@@ -112,19 +115,31 @@ def read_table(ref: str, *, workspace=".") -> pl.DataFrame:
 
 
 def load_table(ctx, ref):
+    fetch, evidence = prepare_table(ctx, ref, query=False)
+    return fetch(), evidence
+
+
+def prepare_table(ctx, ref, *, query=True):
+    """Verify bindings now, defer decoding until a computation actually needs rows."""
     if ref.startswith("result:") and ref[7:] in _results():
-        frame, item = _result(ctx, ref[7:])
-        return frame.collect(), dict(tableRef=ref, sha256=item["digest"], rowCount=item["rows"], cacheHit=True)
+        raw, item = _verified_result_bytes(ctx, ref[7:])
+        def fetch():
+            return _ParquetScan(raw, item["rows"]) if query else pl.read_parquet(raw, parallel="none")
+        return fetch, dict(tableRef=ref, sha256=item["digest"], rowCount=item["rows"], cacheHit=True)
     if not ref.startswith("tbl:") or any(e.id == ref for e in ctx.list_datasets()):
-        ctx.verify_snapshot(ref)
+        entry = ctx.verify_snapshot(ref)
+        if entry.status in ("FAILED", "MISSING", "UNAVAILABLE"):
+            raise AnalysisError("DATASET_NOT_FOUND", ref)
+        if entry.status == "SOURCE_INCOMPLETE":
+            raise AnalysisError("DATASET_INCOMPLETE", ref)
         key = sha256(CACHE_VERSION + b"dataset:" + _scope(ctx).encode() + ref.encode()).digest()
-        frame, hit = _cached(key, lambda: ctx.load_dataset(ref))
-        return frame, dict(ctx.evidence(ref), cacheHit=hit)
+        return _prepare(key, lambda: ctx.load_dataset(ref), ctx.evidence(ref), query,
+                        _safe_path(ctx.workspace, entry.path), entry, entry.format, entry)
     parts = ref.split(":", 3)
     name = next((p for p, k in inventory(ctx.workspace).items() if k == ":".join(parts[:2])), None)
     if not name:
         raise AnalysisError("DATASET_NOT_FOUND", "Unknown or stale tableRef. Check mounted files.")
-    _, bound, fmt, entry = _resolve(name, ctx.workspace, False, documents=True)
+    path, bound, fmt, entry = _resolve(name, ctx.workspace, False, documents=True)
     if _key(ctx, bound) != ":".join(parts[:2]):
         raise AnalysisError("SCHEMA_MISMATCH", "Table revision changed")
     evidence = dict(tableRef=ref, sha256=bound.sha256, format=fmt)
@@ -143,9 +158,30 @@ def load_table(ctx, ref):
         raise AnalysisError("INVALID_REQUEST", "Only workbooks support sheet selection")
     scope = (ctx.workspace / "input/manifest.json").read_bytes()
     key = sha256(CACHE_VERSION + scope + ref.encode()).digest()
-    frame, hit = _cached(key, load)
-    evidence.update(rowCount=frame.height, cacheHit=hit)
-    return frame, evidence
+    return _prepare(key, load, evidence, query, path, bound, fmt, entry)
+
+
+def _prepare(key, load, evidence, query, path, bound, fmt, entry):
+    def fetch():
+        if query and fmt == "PARQUET" and bound.size:
+            source = _scan_source(path, bound, verified=True)
+            scan = _ParquetScan(source, entry.row_count if entry else None)
+            if max(scan.expanded, bound.size, scan.height * 8) >= 512 * 1024:
+                evidence.update(rowCount=scan.height, cacheHit=False, reader="parquet_scan")
+                return scan
+        if query and bound.size > LIMIT and fmt in ("CSV", "TSV", "JSON_LINES", "JSONL"):
+            from .files import _encoding, _text_batches
+            encoding = _encoding(path, None)
+            if fmt in ("JSON_LINES", "JSONL") or encoding in ("utf-8", "utf-8-sig"):
+                evidence.update(cacheHit=False)
+                return _BatchSource(lambda: _text_batches(path, bound, fmt, encoding),
+                                    entry.row_count if entry else None, evidence, load)
+        frame, hit = _cached(key, load, query=query)
+        evidence.update(rowCount=frame.height, cacheHit=hit)
+        if query:
+            evidence["reader"] = "parquet_scan" if isinstance(frame, _ParquetScan) else "arrow"
+        return frame
+    return fetch, evidence
 
 
 def alias(refs, path):
@@ -445,7 +481,8 @@ def sql(statement, *, workspace=".", parameters=None, max_rows=1000):
     """One bounded DuckDB SELECT over catalog tables, returning Polars."""
     from .engine import query
     refs = bindings(workspace, statement)
-    frames = {key: read_table(ref, workspace=workspace) for key, ref in refs.items()}
+    ctx, _ = _catalog(workspace, documents=True)
+    frames = {key: prepare_table(ctx, ref)[0]() for key, ref in refs.items()}
     return pl.from_arrow(query(statement, tables=frames, parameters=parameters, max_rows=max_rows))
 
 
@@ -551,12 +588,9 @@ def scan(name, *, workspace="."):
         if index < len(keys):
             path = keys[index]
             bound, fmt, entry = files[path]
-            if fmt == "PARQUET" and 0 < bound.size <= 64 * 1024 * 1024:
+            if fmt == "PARQUET" and bound.size:
                 if entry:
                     return ctx.scan_dataset(entry.id)
-                with _safe_path(ctx.workspace, path).open("rb") as stream:
-                    raw = stream.read(bound.size + 1)
-                if len(raw) != bound.size or sha256(raw).hexdigest() != bound.sha256:
-                    raise AnalysisError("SCHEMA_MISMATCH", "Parquet input changed")
-                return pl.scan_parquet(raw, parallel="none")
+                data = _scan_source(_safe_path(ctx.workspace, path), bound)
+                return pl.scan_parquet(data, parallel="none", glob=False, hive_partitioning=False)
     return get(name, workspace=workspace).lazy()

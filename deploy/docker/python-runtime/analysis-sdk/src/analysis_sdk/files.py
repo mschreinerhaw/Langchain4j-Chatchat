@@ -129,7 +129,7 @@ def _prefix(path, encoding, limit):
     return text, cut
 
 
-def _delimited(text, fmt, overrides, limit, cut, direct):
+def _delimited(text, fmt, overrides, limit, cut, direct, *, lazy=False):
     if cut:
         text = text[:text.rfind("\n") + 1]
         if not text:
@@ -157,8 +157,30 @@ def _delimited(text, fmt, overrides, limit, cut, direct):
                 raise
             end = stream.tell()
         text = text[:end]
+    if lazy:
+        return pl.scan_csv(direct, separator=separator, infer_schema_length=None, glob=False)
     return pl.read_csv(direct or io.BytesIO(text.encode("utf-8")), separator=separator,
                        schema_overrides=overrides, infer_schema_length=None)
+
+
+def _text_batches(path, bound, fmt, encoding):
+    from .context import _scan_source
+    import pyarrow as pa
+    source = _scan_source(path, bound, verified=True)
+    if fmt in ("CSV", "TSV"):
+        text, cut = _prefix(path, encoding, 32)
+        plan = _delimited(text.removeprefix("\ufeff"), fmt, {}, None, cut, source, lazy=True)
+        for batch in plan.collect_batches(chunk_size=16384, engine="streaming"):
+            yield pa.Table.from_arrays([col.to_arrow() for col in batch], names=batch.columns)
+        return
+    stream = source.open("rb") if isinstance(source, Path) else io.BytesIO(source)
+    with io.TextIOWrapper(stream, encoding=encoding) as lines:
+        while rows := [_decode(line) for line in islice(lines, 4096)]:
+            if any(not isinstance(row, dict) for row in rows):
+                raise ValueError("Expected object records")
+            rows[0] = dict.fromkeys(key for row in rows for key in row) | rows[0]
+            frame = pl.from_dicts(rows, infer_schema_length=None)
+            yield pa.Table.from_arrays([col.to_arrow() for col in frame], names=frame.columns)
 
 
 def _json_rows(text, fmt, limit, cut):

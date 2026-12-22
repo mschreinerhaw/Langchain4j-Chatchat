@@ -72,6 +72,21 @@ def _safe_path(root, path, prefix="input"):
     return candidate
 
 
+def _scan_source(path, bound, *, verified=False):
+    """Keep mutable snapshots pinned. Read-only worker mounts allow range reads."""
+    import os
+    if hasattr(os, "statvfs") and os.statvfs(path).f_flag & os.ST_RDONLY:
+        if not verified:
+            _verify(path, bound.size, bound.sha256)
+        return path
+    from hashlib import sha256
+    with path.open("rb") as stream:
+        data = stream.read(bound.size + 1)
+    if len(data) != bound.size or sha256(data).hexdigest() != bound.sha256:
+        raise AnalysisError("SCHEMA_MISMATCH", "Snapshot integrity mismatch")
+    return data
+
+
 def _verify(path, size, digest):
     if not path.is_file():
         raise AnalysisError("DATASET_NOT_FOUND", f"Snapshot file unavailable: {path.name}")
@@ -232,11 +247,10 @@ class AnalysisContext:
     def scan_dataset(self, dataset_id, *, schema_overrides=None, required_fields=(),
                      allow_partial=False):
         """Return a lazy plan pinned to verified Parquet bytes, or a compatibility frame."""
-        from hashlib import sha256
         from time import perf_counter_ns
         entry = self.dataset(dataset_id)
         self.scan_metrics = {"reader": "eager"}
-        if entry.format != "PARQUET" or not entry.size or entry.size > 64 * 1024 * 1024:
+        if entry.format != "PARQUET" or not entry.size:
             self.scan_metrics["reason"] = "format_or_size"
             return self.load_dataset(dataset_id, schema_overrides=schema_overrides,
                                      required_fields=required_fields, allow_partial=allow_partial).lazy()
@@ -249,13 +263,10 @@ class AnalysisContext:
         if not self.snapshot_id or not bound or (entry.size, entry.sha256) != (bound.size, bound.sha256):
             raise AnalysisError("EVIDENCE_UNBOUND", "Missing transport binding")
         try:
-            with _safe_path(self.workspace, entry.path).open("rb") as source:
-                data = source.read(entry.size + 1)
-            if len(data) != entry.size or sha256(data).hexdigest() != entry.sha256:
-                raise AnalysisError("SCHEMA_MISMATCH", "Snapshot integrity mismatch")
-            self.scan_metrics = {"reader": "scan_parquet", "verifiedBytes": len(data),
+            data = _scan_source(_safe_path(self.workspace, entry.path), bound)
+            self.scan_metrics = {"reader": "scan_parquet", "verifiedBytes": entry.size,
                                  "verifyNs": perf_counter_ns()-started}
-            plan = pl.scan_parquet(data, parallel="none")
+            plan = pl.scan_parquet(data, parallel="none", glob=False, hive_partitioning=False)
             fields = plan.collect_schema().names()
             overrides = dict(schema_overrides or {})
             if (set(required_fields) | overrides.keys()) - set(fields):

@@ -94,9 +94,9 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     ):
         raise AnalysisError("INVALID_REQUEST", "Query outputs require JSON and optional Markdown or HTML paths")
     refs = tuple(dict.fromkeys(request.tables.values()))
-    loaded = {ref: tables.load_table(ctx, ref) if direct else (ctx.load_dataset(ref), ctx.evidence(ref))
-              for ref in refs}
-    frames = {ref: pair[0] for ref, pair in loaded.items()}
+    loaded = {ref: tables.prepare_table(ctx, ref) if direct or ctx.snapshot_id and any(
+                  e.id == ref for e in ctx.list_datasets()) else
+              (lambda ref=ref: ctx.load_dataset(ref), ctx.evidence(ref)) for ref in refs}
     cache_key = None
     rows = None
     facts = {}
@@ -132,7 +132,11 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             if not scratch:
                 rows = _exploration_rows(ctx, scratch_key)
     promoted = rows is not None
+    if promoted:
+        for _, evidence in loaded.values():
+            evidence.update(cacheHit=True, reader="exploration")
     if rows is None:
+        frames = {ref: pair[0]() for ref, pair in loaded.items()}
         rows = ctx.query(request.sql, tables={alias: frames[ref] for alias, ref in request.tables.items()},
                          parameters=request.parameters, max_rows=request.maxRows)
     if rows.nbytes > 16 * 1024 * 1024:

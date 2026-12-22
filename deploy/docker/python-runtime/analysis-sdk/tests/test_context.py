@@ -24,8 +24,8 @@ def test_signed_engine_limits(monkeypatch):
     for key, value in (("THREADS", "1"), ("MEMORY_MIB", "64"), ("TEMP_MIB", "8")):
         monkeypatch.setenv("ANALYSIS_DUCK_" + key, value)
     row = query("select current_setting('threads') as n, current_setting('memory_limit') as mem, "
-                "current_setting('max_temp_directory_size') as tmp", tables={}).to_pylist()[0]
-    assert row["n"] == 1
+                "current_setting('async_threads') as io_threads, current_setting('max_temp_directory_size') as tmp", tables={}).to_pylist()[0]
+    assert row["n"] == row["io_threads"] == 1
     assert float(row["mem"].split()[0]) <= 64
     assert float(row["tmp"].split()[0]) <= 8
     monkeypatch.setenv("ANALYSIS_DUCK_THREADS", "0")

@@ -96,3 +96,54 @@ def test_large_parquet_lazy_aggregate(tmp_path, count):
     mount(tmp_path, {"input/data/0/sample.parquet": buf.getvalue()})
     plan = tables.scan("t1", workspace=tmp_path)
     assert plan.filter(pl.col("seq") == 9876).select(pl.len()).collect().item() == count // 10000
+
+
+def test_query_projection_and_self_join(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from analysis_sdk import tables
+    buf = BytesIO()
+    pq.write_table(pa.table({"k": range(100000), "extra": range(100000)}), buf)
+    # Intentionally unreadable second column. Its pages must never be decoded.
+    offset = pq.ParquetFile(buf).metadata.row_group(0).column(1).dictionary_page_offset
+    raw = bytearray(buf.getvalue())
+    raw[offset:offset+10] = bytes(10)
+    ctx = native_catalog(tmp_path, [("wide", "parquet", "PARQUET", bytes(raw), 100000, "DELIVERED_SNAPSHOT")])
+    fetch, evidence = tables.prepare_table(ctx, "wide")
+    frame = fetch()
+    assert evidence["reader"] == "parquet_scan"
+    assert ctx.query("select sum(a.k) from t a join t b using(k) where a.k < 4",
+                     tables={"t": frame}).column(0)[0].as_py() == 6
+    with pytest.raises(AnalysisError):
+        ctx.query("select sum(extra) from t", tables={"t": frame})
+
+
+@pytest.mark.parametrize("kind,raw,rows", [
+    ("CSV", b"k;v\n" + b"1;2\n" * 17000, 17000),
+    ("JSONL", b'{"k":1,"v":2.00}\n' * 5000, 5000),
+])
+def test_adaptive_batches(tmp_path, monkeypatch, kind, raw, rows):
+    from analysis_sdk import tables
+    ctx = native_catalog(tmp_path, [("data", kind.lower(), kind, raw, rows, "DELIVERED_SNAPSHOT")])
+    monkeypatch.setattr(tables, "LIMIT", 1024)
+    fetch, evidence = tables.prepare_table(ctx, "data")
+    result = ctx.query("select sum(v) from t", tables={"t": fetch()})
+    assert result.column(0)[0].as_py() == rows * 2
+    assert evidence["reader"] == "batched_parquet"
+    if kind == "JSONL":
+        assert result.column(0)[0].as_py().as_tuple().exponent == -2
+
+
+def test_batch_drift_and_storage_guard(tmp_path, monkeypatch):
+    from analysis_sdk import tables
+    from analysis_sdk.engine import _BatchSource
+    import pyarrow as pa
+    raw = b'{"n":1}\n' * 4096 + b'{"n":1,"newcol":42}\n'
+    ctx = native_catalog(tmp_path, [("data", "jsonl", "JSONL", raw, 4097, "DELIVERED_SNAPSHOT")])
+    monkeypatch.setattr(tables, "LIMIT", 1024)
+    fetch, evidence = tables.prepare_table(ctx, "data")
+    assert ctx.query("select max(newcol) from t", tables={"t": fetch()}).column(0)[0].as_py() == 42
+    assert evidence["reader"] == "arrow_compat"
+    batch = _BatchSource(lambda: iter([pa.table({"v": [1]})]), 1, {}, None)
+    with pytest.raises(AnalysisError, match="RESOURCE_LIMIT"):
+        batch.stage(tmp_path / "small.parquet", 2)

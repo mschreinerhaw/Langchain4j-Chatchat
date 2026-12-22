@@ -17,7 +17,8 @@ def engine_limits(*, parsing=False):
             raise AnalysisError("RESOURCE_LIMIT", "Invalid DuckDB allocation: " + key)
         return int(value)
 
-    return {"threads": "1" if parsing else str(read("THREADS", 2, 64)),
+    # DuckDB 2 sizes the async pool independently from the query thread count.
+    return {"async_threads": "1", "threads": "1" if parsing else str(read("THREADS", 2, 64)),
             "memory_limit": str(read("MEMORY_MIB", 128, 65536)) + "MiB",
             "max_temp_directory_size": "0B" if parsing else str(read("TEMP_MIB", 128, 128)) + "MiB"}
 
@@ -130,13 +131,105 @@ def diagnostic(error):
     return (detail + " " + hint).strip()
 
 
+class _ParquetScan:
+    """One verified file, no directory discovery or SQL filesystem access."""
+
+    def __init__(self, source, expected=None):
+        from pathlib import Path
+        import pyarrow.dataset as ds
+        import pyarrow.fs as fs
+        class ProjectedDataset(ds.FileSystemDataset):
+            # DuckDB supplies projection and predicates here. A prebuilt Scanner loses pushdown.
+            def scanner(self, *args, **kwargs):
+                kwargs.update(batch_size=16384, batch_readahead=1,
+                              fragment_readahead=1, use_threads=False)
+                return super().scanner(*args, **kwargs)
+
+        fmt = ds.ParquetFileFormat()
+        fmt.default_fragment_scan_options.pre_buffer = False
+        try:
+            fragment = (fmt.make_fragment(str(source), filesystem=fs.LocalFileSystem())
+                        if isinstance(source, Path) else fmt.make_fragment(pa.py_buffer(source)))
+            meta = fragment.metadata
+            self.height = meta.num_rows
+            if expected is not None and expected != self.height:
+                raise AnalysisError("SCHEMA_MISMATCH", "Original row count mismatch")
+            self.expanded = sum(meta.row_group(i).total_byte_size for i in range(meta.num_row_groups))
+            self.dataset = ProjectedDataset([fragment], fragment.physical_schema, fmt)
+        except (pa.ArrowInvalid, OSError, ValueError) as exc:
+            raise AnalysisError("SCHEMA_MISMATCH", "Cannot scan verified Parquet") from exc
+
+
+class _BatchSource:
+    """Stage large text inputs in the query's private spill directory, charged before writes."""
+
+    def __init__(self, batches, expected, evidence, fallback):
+        self.batches, self.expected = batches, expected
+        self.evidence, self.fallback = evidence, fallback
+
+    def stage(self, path, available):
+        import pyarrow.parquet as pq
+
+        class Sink:
+            closed = False
+
+            def write(self, data):
+                if stream.tell() + len(data) > available:
+                    raise AnalysisError("RESOURCE_LIMIT", "Text conversion exceeds temporary storage budget")
+                return stream.write(data)
+
+        try:
+            with path.open("xb") as stream:
+                chunks = iter(self.batches())
+                first = next(chunks, None)
+                if first is not None:
+                    with pq.ParquetWriter(Sink(), first.schema, compression="zstd") as writer:
+                        writer.write_table(first)
+                        for chunk in chunks:
+                            if chunk.schema != first.schema:
+                                # Never coerce a later decimal or silently drop a late JSON field.
+                                break
+                            writer.write_table(chunk)
+                        else:
+                            writer.close()
+                            stream.flush()
+                            scan = _ParquetScan(path, self.expected)
+                            self.evidence.update(rowCount=scan.height, reader="batched_parquet")
+                            return scan, stream.tell()
+        except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
+            raise AnalysisError("SCHEMA_MISMATCH", "Cannot convert tabular input in batches") from exc
+        path.unlink()
+        frame = self.fallback()
+        self.evidence.update(rowCount=frame.height, reader="arrow_compat")
+        return frame, 0
+
+
+def _stage_inputs(tables, scratch, limits):
+    from pathlib import Path
+    remaining = int(limits["max_temp_directory_size"].removesuffix("MiB")) * 1024**2
+    staged = {}
+    inputs = {}
+    for name, value in tables.items():
+        if isinstance(value, _BatchSource):
+            if value not in staged:
+                target = Path(scratch) / f"input-{len(staged)}.parquet"
+                staged[value], size = value.stage(target, remaining)
+                remaining -= size
+                limits["max_temp_directory_size"] = f"{remaining}B"
+            value = staged[value]
+        inputs[name] = value
+    return inputs
+
+
 def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
           parameters: Sequence | Mapping | None = None, max_rows: int | None = None) -> pa.Table:
-    """Run one SELECT over explicitly registered in-memory frames and Arrow tables."""
+    """Run one SELECT over registered frames, verified scans and bounded staging files."""
     try:
         with TemporaryDirectory(prefix="analysis-sql-") as scratch:
+            limits = engine_limits()
+            tables = _stage_inputs(tables, scratch, limits)
             with duckdb.connect(":memory:", config={
-                **engine_limits(),
+                **limits,
                 "temp_directory": scratch,
                 "autoinstall_known_extensions": "false",
                 "autoload_known_extensions": "false",
@@ -149,6 +242,9 @@ def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
                 if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
                     raise AnalysisError("SQL_EXECUTION_ERROR", "Expected one SELECT statement")
                 for name, table in tables.items():
+                    if isinstance(table, _ParquetScan):
+                        connection.register(name, table.dataset)
+                        continue
                     if isinstance(table, pl.DataFrame):
                         # The frame export can create a host-sized thread pool inside a PID-limited worker.
                         table = pa.Table.from_arrays([column.to_arrow() for column in table], names=table.columns)

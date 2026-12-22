@@ -43,6 +43,19 @@ export async function exchangeMcp(rpc, send, signal, live, reconnect) {
   }
 }
 
+// A Studio task has one durable execution intent. Hold its slot until the
+// entire RPC settles, including receipt reconciliation. Never retry a call.
+export function studioQueue() {
+  let tail=Promise.resolve();
+  return async function acquire() {
+    const previous=tail;
+    let release;
+    tail=new Promise(resolve=>{ release=resolve; });
+    await previous;
+    return release;
+  };
+}
+
 export function selectCatalog(tools, granted) {
   const names=new Set();
   return tools.filter(tool=>{

@@ -4,7 +4,7 @@ import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,veri
 import {resolveRuntimeModel,prepareRuntimeModelRequest} from './runtime-model.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
-import {exchangeMcp,selectCatalog} from './runtime-mcp.mjs';
+import {exchangeMcp,selectCatalog,studioQueue} from './runtime-mcp.mjs';
 import {stageNativeSkills,stageNativeDownload,nativeSkillDiscoveryContext,
  nativeCodingSkillIndex,nativeCodingSkillContext} from './native-capability-files.mjs';
 import http from 'node:http';
@@ -338,9 +338,10 @@ async function authorizedPackages(r,tenant){
 }
 
 async function broker(r,path){
+ const acquireStudio=studioQueue();
  let validatingNode=false;
  const server=http.createServer(async(req,res)=>{
-  let observation,requestBody,upstreamSignal,ownsValidation,awaitingTool=false;
+  let observation,requestBody,upstreamSignal,ownsValidation,releaseStudio,awaitingTool=false;
   const workflow=req.url===workflowPath;
   const calendar=req.url===calendarPath;
   const mcpRequest=req.url==='/mcp'||workflow||calendar;
@@ -560,6 +561,11 @@ async function broker(r,path){
       &&openCodeResourceTools.includes(name);
      if((!studioTool&&!templateTool&&!openCodeResource&&!tenant.mcp.tools.includes(name))||(tenant.mcp.authMode==='native-runtime'?!r.contract.runtimeTools?.includes(name):!r.contract.dataPermissions.includes(requestBody.params?.arguments?.datasetId)))throw error('Dataset or tool not granted',403);
      event(r,'mcp.authorized',{tool:name,datasetId:requestBody.params?.arguments?.datasetId});
+     if(studioTool){
+      releaseStudio=await acquireStudio();
+      if(res.destroyed||req.aborted)return;
+      if(!live(r))throw error('Task lease inactive',403);
+     }
      if(cfg.operations&&!studioTool&&!templateTool&&!openCodeResource){
       const context=requestBody.params?._meta?.runtimeNative;
       if(!r.nativeSessionId||!context||context.epoch!==r.nativeEpoch)throw error('Native operation context required',409);
@@ -764,7 +770,7 @@ async function broker(r,path){
     event(r,'runtime.tool.failed',{tool:requestBody.params?.name,requestId:requestBody.id,code,isError:true});
     send(res,e.status??200,{jsonrpc:'2.0',id:requestBody.id,result:{isError:true,content:[{type:'text',text:JSON.stringify({status:'ERROR',errorCode:code,guidance:code==='RUNTIME_TOOL_OUTCOME_UNKNOWN'?'Execution may have completed. Check the existing receipt before any new invocation.':'No verified file was delivered by this call. Inspect authorization or resource limits and choose a currently authorized alternative.'})}]}});
    }else if(!res.headersSent)send(res,e.status??502,{code:e.status?'BROKER_DENIED':'UPSTREAM_UNAVAILABLE'});else res.destroy();
-  }finally{if(ownsValidation)validatingNode=false;}
+  }finally{releaseStudio?.();if(ownsValidation)validatingNode=false;}
  });
  if(existsSync(path))unlinkSync(path);await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(path,resolve);});const runtime=workerRuntime(cfg),uid=runtime.supervisorUid??runtime.uid;chownSync(path,uid,uid);chmodSync(path,0o600);brokers.set(r.workerId,server);
 }

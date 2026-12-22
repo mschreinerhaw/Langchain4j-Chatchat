@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {exchangeMcp,selectCatalog} from '../src/runtime-mcp.mjs';
+import {exchangeMcp,selectCatalog,studioQueue} from '../src/runtime-mcp.mjs';
 
 const rpc={jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'execute_template'}};
 const good={jsonrpc:'2.0',id:7,result:{content:[]}};
@@ -74,4 +74,26 @@ test('signed catalog keeps schema and long description intact and denies collisi
   assert.deepEqual(selectCatalog([{name:'private'},tool],grant),[tool]);
   assert.throws(()=>selectCatalog([tool,tool],grant));
   assert.throws(()=>selectCatalog([{name:'lookup'}],grant));
+});
+
+test('Studio serializes a burst per task without replay or blocking another task',async()=>{
+  const acquire=studioQueue(),other=studioQueue(),seen=[];
+  let active=0,peak=0;
+  const run=async id=>{
+    const release=await acquire();
+    try {
+      seen.push(id);
+      peak=Math.max(peak,++active);
+      await new Promise(resolve=>setImmediate(resolve));
+      if(id===3)throw Error('rejected');
+    } finally {active--;release();}
+  };
+  const batch=Array.from({length:9},(_,i)=>run(i));
+  const independent=await other();
+  assert.deepEqual(seen,[0]);
+  independent();
+  const results=await Promise.allSettled(batch);
+  assert.deepEqual(seen,[0,1,2,3,4,5,6,7,8]);
+  assert.equal(peak,1);
+  assert.equal(results.filter(r=>r.status==='rejected').length,1);
 });

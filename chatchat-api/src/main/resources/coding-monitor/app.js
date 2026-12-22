@@ -285,6 +285,10 @@ const platformTerminal=new Set(['SUCCEEDED','PARTIAL','FAILED','CANCELLED','REJE
 const platformModes={CHAT:'普通问答',FILE_ANALYSIS:'附件分析',MCP_ANALYSIS:'业务数据分析',CODING:'独立代码任务'};
 const routingReasons={AGENT_MCP_BINDING_REQUIRES_INTERPRETATION:'需要解析助手绑定的业务工具',DIRECT_MODEL:'直接回答',ANSWERED_WITHOUT_TOOLS:'文本即可回答',EXPLICIT_TOOL:'已选择工具',ACCEPTED_PLAN:'已确认计划'};
 const platformStatus=task=>platformStates[task.canonicalState]||task.status||'未记录';
+function submitterName(task){
+ const name=task.submitterName?.trim()||task.submitterUsername?.trim();
+ return name&&name!==task.userId&&name!==task.submitterUserId&&!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(name)?name:'未记录';
+}
 const platformApi='/api/v1/agent/tasks';
 const platformEventPage=100;
 function platformTaskLink(task){
@@ -347,7 +351,7 @@ function renderPlatformRows(result){
   const detail=text('button','详情','open-task');detail.type='button';detail.onclick=link.onclick;
   action.append(detail);state.append(statusChip(task));title.append(link,taskIdControl(task.taskId));
   const tr=document.createElement('tr');
-  const user=text('td',task.userId,'user-id');user.title=user.textContent;
+  const user=text('td',submitterName(task));
   tr.append(title,state,user,text('td',date(task.createTime)),
    text('td',elapsed({createdAt:task.createTime,endedAt:task.finishedAt})),action);
   return tr;
@@ -433,7 +437,7 @@ async function refreshObservation(view){
  const row=data.summary;
  view.runId=row.runId;
  $('platform-task-overview').replaceChildren(text('h1',row.name||row.taskId),text('p','只读监控 · '+row.taskId),
-  facts([['提交用户',row.submitterUserId],['执行状态',row.status],['创建时间',date(row.createdAt)],
+  facts([['提交用户',submitterName(row)],['执行状态',row.status],['创建时间',date(row.createdAt)],
    ['本回合请求',number(row.modelRequests)],['本回合 Token',number(row.tokens)],['工具调用',number(row.observed.toolCalls)]]));
  const metrics=document.createElement('section');
  renderRunMetrics(metrics,row);
@@ -502,7 +506,7 @@ function renderPlatformTask(task,view){
  const overview=$('platform-task-overview'),routing=view.routing,route=routing?.taskRoute;
  const receipt=routing?.modelReceipt;
  const values=[
-  ['任务 ID',task.taskId],['状态',platformStatus(task)],['提交用户',task.userId],['会话 ID',task.sessionId],
+  ['任务 ID',task.taskId],['状态',platformStatus(task)],['提交用户',submitterName(task)],['会话 ID',task.sessionId],
   ['创建时间',date(task.createTime)],['结束时间',date(task.finishedAt)],
   ['总耗时',elapsed({createdAt:task.createTime,endedAt:task.finishedAt})],
   ['任务类型',route?(platformModes[route.type]||route.type):'未记录'],
@@ -584,8 +588,7 @@ function renderListRows(){
   }
   const m=row.runMetrics;
   if(m?.count>1)title.append(text('small','整次运行 · '+m.count+' 回合 · '+number(m.requests)+' 次请求 · '+runTokens(m)+' Token · '+runElapsed(m),'row-metrics'));
-  const submitter=text('td',row.submitterUsername||row.submitterUserId||'—');
-  if(row.submitterUsername&&row.submitterUserId)submitter.title=row.submitterUserId;
+  const submitter=text('td',submitterName(row));
   const engine=text('td',!row.engineType&&!row.readOnly&&!candidate?'读取中':engineName(row.engineType),'engine-cell');
   if(!row.engineType&&!row.readOnly&&!candidate)unreadEngines.push({row,engine});
   tr.append(submitter,engine);

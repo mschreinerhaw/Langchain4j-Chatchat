@@ -61,6 +61,7 @@ import java.util.stream.Collectors;
 public class AgentTaskController {
 
     private final AgentTaskService taskService;
+    private final TaskSubmitterNames submitters;
     private final SysAuditLogRepository auditLogRepository;
     private final ObjectMapper objectMapper;
     private final ToolRegistry toolRegistry;
@@ -150,12 +151,13 @@ public class AgentTaskController {
      */
     @GetMapping("/{taskId}")
     @Operation(summary = "Get latest Agent task status")
-    public ApiResponse<AgentTaskResponse> get(@RequestParam("tenantId") String tenantId,
+    public ApiResponse<TaskSubmitterNames.Task> get(@RequestParam("tenantId") String tenantId,
                                               @PathVariable("taskId") String taskId,
                                               HttpServletRequest servletRequest) {
         try {
-            return taskService.get(scopedTenantId(servletRequest, tenantId), taskId)
-                .map(ApiResponse::success)
+            String tenant = scopedTenantId(servletRequest, tenantId);
+            return taskService.get(tenant, taskId)
+                .map(task -> ApiResponse.success(submitters.task(tenant, task)))
                 .orElseGet(() -> ApiResponse.notFound("Task not found: " + taskId));
         } catch (IllegalArgumentException e) {
             return ApiResponse.badRequest(e.getMessage());
@@ -190,7 +192,7 @@ public class AgentTaskController {
 
     @GetMapping("/page")
     @Operation(summary = "Page and search Agent tasks")
-    public ApiResponse<AgentTaskService.AgentTaskPage> page(
+    public ApiResponse<TaskSubmitterNames.Page> page(
         @RequestParam("tenantId") String tenantId,
         @RequestParam(value = "keyword", required = false) String keyword,
         @RequestParam(value = "status", required = false) String status,
@@ -199,12 +201,11 @@ public class AgentTaskController {
         HttpServletRequest servletRequest
     ) {
         try {
-            if (objectAccess.user(servletRequest) != null && !objectAccess.canManageTasks(servletRequest))
-                return ApiResponse.success(taskService.listOwned(scopedTenantId(servletRequest, tenantId),
-                    objectAccess.ownerAliases(servletRequest), null, keyword, status, page, pageSize));
-            return ApiResponse.success(taskService.listPage(
-                scopedTenantId(servletRequest, tenantId), keyword, status, page, pageSize
-            ));
+            String tenant = scopedTenantId(servletRequest, tenantId);
+            var visible = objectAccess.user(servletRequest) != null && !objectAccess.canManageTasks(servletRequest)
+                ? taskService.listOwned(tenant, objectAccess.ownerAliases(servletRequest), null, keyword, status, page, pageSize)
+                : taskService.listPage(tenant, keyword, status, page, pageSize);
+            return ApiResponse.success(submitters.page(tenant, visible));
         } catch (IllegalArgumentException e) {
             return ApiResponse.badRequest(e.getMessage());
         }

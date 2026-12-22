@@ -45,6 +45,30 @@ class ExternalApiMarketTest {
             "[{\"key\":\"ticker\",\"name\":\"代码\",\"required\":true}]","[{\"name\":\"price\",\"type\":\"double\"}]");
     }
 
+    @Test void sqlSourceUsesSelectedSchemaAndAliasesAcrossScheduledAndManualSync() {
+        String sql="SELECT a.api_name, a.state, b.description, a.id AS id, a.api_id, a.params, a.response_columns "
+            +"FROM apis a LEFT JOIN apis b ON a.id=b.id WHERE a.state=0 ORDER BY a.id;";
+        var source=new ExternalApiSource("SQL","ds",null,ExternalApiSource.Format.SQL,null,null,5,"PUBLIC",sql);
+        var id=market.add(source,"admin");
+        assertEquals(sql,market.sources().get(0).config().querySql());
+        market.poll();
+        var item=market.list(id,"quo",1).items().get(0);
+        assertEquals("REVIEW",item.status());
+        assertTrue(market.detail(id,item.id(),item.revision()).input().at("/properties/ticker").isObject());
+        assertEquals(0,market.sync(id,"admin",false).changed());
+    }
+
+    @Test void rejectsUnsafeSqlAndInvalidResultColumns() {
+        for(String sql:List.of("","delete from apis","select * from apis; delete from apis",
+                "select * from other.apis","select * into copy from apis","select * from apis for update",
+                "select dangerous() from apis","select * from apis where id in (select id from other.apis)"))
+            assertThrows(IllegalArgumentException.class,()->ExternalApiQuery.compile(sql,""),sql);
+        for(String sql:List.of("select id from apis","select id,id,api_id,api_name,description,state from apis")){
+            var id=market.add(new ExternalApiSource("SQL","ds",null,ExternalApiSource.Format.SQL,null,null,0,"PUBLIC",sql),"admin");
+            assertThrows(IllegalStateException.class,()->market.sync(id,"admin",false));
+        }
+    }
+
     @Test void scheduledImportIsIsolatedAndAtomic() {
         var id=market.add(source,"admin");
         market.poll();

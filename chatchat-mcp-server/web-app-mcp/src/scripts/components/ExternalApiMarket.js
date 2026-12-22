@@ -15,11 +15,9 @@ export default {
   data() {
     return {
       busy:false, creating:false, reviewing:false, sources:[], databases:[], gateways:[],
-      selected:this.initialSource, status:'', picks:[], queue:[], mode:'DB', existing:false, target:'ld_dataservice_api', upload:null, dragging:false, fileError:'', receipt:'', minutes:0, page:1, query:'', total:0, items:[], form:{}, columns:{}, linked:false,
-      relation:{}, detail:null, row:null, review:{},
+      selected:this.initialSource, status:'', picks:[], queue:[], mode:'DB', existing:false, target:'ld_dataservice_api', upload:null, dragging:false, fileError:'', receipt:'', minutes:0, page:1, query:'', total:0, items:[], form:{},
+      detail:null, row:null, review:{},
       labels:{INCOMPLETE:'缺少 Skills 描述',REVIEW:'待审核', UNPUBLISHED:'源端未发布', MISSING:'源端缺失', INVALID:'定义不合规'},
-      fields:{id:'唯一标识',name:'英文名称',title:'中文简称',description:'Skills 描述',state:'发布状态（0 已发布）',
-        input:'参数（可选）',output:'返回字段（可选）',version:'版本（可选）'}
     };
   },
   computed:{
@@ -34,7 +32,7 @@ export default {
     ready(){
       if(!this.form.name?.trim())return false;
       if(this.mode!=='DB')return !!this.upload && !!this.target;
-      return !!this.form.datasourceId && !!this.form.database && !!this.form.tableName;
+      return !!this.form.datasourceId && !!this.form.database && !!(this.form.format==='SQL' ? this.form.querySql?.trim() : this.form.tableName);
     },
     current(){ return this.sources.find(s=>s.id===this.selected); },
     canRegister(){ return this.detail?.status==='REVIEW' && !this.row?.serviceId; },
@@ -74,7 +72,7 @@ export default {
        this.receipt=''; this.query=''; this.status=''; this.search();
     },
     sourceLabel(s){
-      const kind=({EXCEL:'Excel',DDL:'SQL 文件',PUSH:'手动导入'})[s.config.format] || s.config.tableName;
+      const kind=({SQL:'SQL 查询',EXCEL:'Excel',DDL:'SQL 文件',PUSH:'手动导入'})[s.config.format] || s.config.tableName;
       return [s.config.name,s.config.database,kind].filter(Boolean).join(' · ');
     },
     download(template){
@@ -112,9 +110,8 @@ export default {
       this.existing=existing;
       this.target='ld_dataservice_api';
       this.mode=existing?(this.current.config.format==='DDL'?'DDL':'EXCEL'):'DB';
-      this.form={name:existing?this.current.config.name:'',datasourceId:'',format:'STANDARD',database:'',tableName:'ld_dataservice_api',intervalMinutes:0};
-      this.linked=false; this.relation={}; this.clearFile(); this.receipt='';
-      this.columns={id:'id',name:'api_id',title:'api_name',description:'description',state:'state'};
+      this.form={name:existing?this.current.config.name:'',datasourceId:'',format:'STANDARD',database:'',tableName:'ld_dataservice_api',querySql:'',intervalMinutes:0};
+      this.clearFile(); this.receipt='';
       this.creating=true;
       if(!existing)this.run(async()=>{this.databases=await apiFetch(API_BASE+'/sql/metadata-imports/assets');});
     },
@@ -152,10 +149,8 @@ export default {
         if(this.mode!=='DB')return this.importFile();
         const data={...this.form};
         if(this.liveTable)data.format='LIVEDATA';
-        if(data.format==='MAPPED'){
-          data.columns=Object.fromEntries(Object.entries(this.columns).filter(([,v])=>v));
-          if(this.linked)data.join=this.relation;
-        }
+        if(data.format==='SQL') delete data.tableName;
+        else delete data.querySql;
         this.selected=await send('','POST',data);
         this.creating=false;this.receipt='';await this.refresh();
       });

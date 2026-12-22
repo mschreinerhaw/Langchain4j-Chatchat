@@ -53,6 +53,10 @@
         </template>
       </div>
       <el-alert :closable="false" :type="current?.result==='FAILED'?'error':'info'" :title="summary" />
+      <details v-if="importing && current?.config.format==='SQL'" class="market-saved-query">
+        <summary>查看 SQL 查询语句</summary>
+        <pre>{{ current.config.querySql }}</pre>
+      </details>
       <el-alert v-if="importing && receipt" :title="receipt" type="success" :closable="false" />
       <template v-if="!importing">
         <el-table :data="items" stripe border empty-text="暂无匹配接口，请检查来源或点击同步" @selection-change="picks=$event">
@@ -126,32 +130,32 @@
           <p v-if="fileError" role="alert" class="import-error">{{ fileError }}</p>
         </template>
         <template v-else>
-        <el-form-item label="数据表结构">
+        <el-form-item label="查询方式">
           <el-radio-group v-model="form.format">
             <el-radio value="STANDARD">标准表</el-radio>
-            <el-radio value="MAPPED">自定义列、关联表或视图</el-radio>
+            <el-radio value="SQL">SQL 查询</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="元数据库资产">
           <el-select v-model="form.datasourceId" filterable><el-option v-for="a in databases" :key="a.id" :value="a.id" :label="a.name || a.id" /></el-select>
         </el-form-item>
         <ImportDatabase v-model="form.database" :asset-id="form.datasourceId" @error="$emit('error',$event)" />
-        <el-form-item label="表或视图名称"><el-input v-model.trim="form.tableName" placeholder="填写所选库内的表名或视图名" /></el-form-item>
-        <template v-if="form.format==='MAPPED'">
-          <el-checkbox v-model="linked">关联另一张表</el-checkbox>
-          <div v-if="linked" class="market-fields">
-            <el-input v-model.trim="relation.tableName" placeholder="关联表名" />
-            <el-input v-model.trim="relation.localColumn" placeholder="主表关联键" />
-            <el-input v-model.trim="relation.remoteColumn" placeholder="关联表唯一键" />
-          </div>
-          <p>填写列名。关联字段使用 related.列名，复杂关联请先建立视图。</p>
-          <div class="market-fields">
-            <el-form-item v-for="(label,key) in fields" :key="key" :label="label">
-              <el-input v-model.trim="columns[key]" />
-            </el-form-item>
+        <template v-if="form.format==='SQL'">
+          <el-form-item label="SQL 查询语句" required>
+            <el-input v-model="form.querySql" type="textarea" class="market-query" :rows="8"
+              maxlength="16000" show-word-limit spellcheck="false" resize="vertical"
+              :placeholder="'SELECT id, api_id, api_name, description, state,\n       params, response_columns, version\nFROM api_definitions'"/>
+          </el-form-item>
+          <div class="market-query-help">
+            仅支持一条只读 SELECT，可使用 JOIN、WHERE 和 ORDER BY。表名无需加库名。<br>
+            必需列为 <code>id, api_id, api_name, description, state</code>，可用 AS 指定别名。<br>
+            可选列为 <code>params, response_columns, version</code>。id 须唯一，state 为 0 表示已发布。
           </div>
         </template>
-        <p v-else>读取 {{ liveTable ? 'dedup_row_id' : 'id' }}、api_id、api_name、description、params、response_columns、version、state。</p>
+        <template v-else>
+          <el-form-item label="表或视图名称"><el-input v-model.trim="form.tableName" placeholder="填写所选库内的表名或视图名" /></el-form-item>
+          <p>读取 {{ liveTable ? 'dedup_row_id' : 'id' }}、api_id、api_name、description、params、response_columns、version、state。</p>
+        </template>
         <el-form-item label="自动同步间隔（分钟，0 为仅手动）"><el-input-number v-model="form.intervalMinutes" :min="0" :max="10080" :precision="0" /></el-form-item>
         </template>
         <p v-if="mode!=='DB'">每个文件最多 10,000 条，超过请分文件导入同一来源。相同 id 更新，未提交的记录保留。导入后需在 API 市场同步。</p>

@@ -69,7 +69,7 @@ public class ExternalApiMarket {
         return db.query("select * from mcp_external_source order by id",(r,n)-> {
             var c=decode(r.getString("config"),ExternalApiSource.class);
             return new Source(r.getString("id"),new ExternalApiSource(c.name(),c.datasourceId(),c.tableName(),
-                c.format(),c.columns(),c.join(),r.getInt("interval_minutes"),c.database()),r.getLong("last_attempt"),r.getString("result"));
+                c.format(),c.columns(),c.join(),r.getInt("interval_minutes"),c.database(),c.querySql()),r.getLong("last_attempt"),r.getString("result"));
         });
     }
 
@@ -256,7 +256,7 @@ public class ExternalApiMarket {
         return db.queryForObject("select config,interval_minutes from mcp_external_source where id=? for update",
             (r,n)->{
                 var c=decode(r.getString(1),ExternalApiSource.class);
-                return new ExternalApiSource(c.name(),c.datasourceId(),c.tableName(),c.format(),c.columns(),c.join(),r.getInt(2),c.database());
+                return new ExternalApiSource(c.name(),c.datasourceId(),c.tableName(),c.format(),c.columns(),c.join(),r.getInt(2),c.database(),c.querySql());
             },id);
     }
 

@@ -2,14 +2,18 @@ package com.chatchat.mcpserver.externalapi;
 
 import java.util.*;
 
-/** Identifiers only. Related columns can reference the single, explicitly bound lookup table. */
+/** Database projections, including legacy identifier mappings and scoped SELECT statements. */
 public record ExternalApiSource(String name, String datasourceId, String tableName, Format format,
-                                Map<String,String> columns, Join join, int intervalMinutes,String database) {
+                                Map<String,String> columns, Join join, int intervalMinutes,String database,String querySql) {
+    public ExternalApiSource(String name,String datasourceId,String tableName,Format format,
+                             Map<String,String> columns,Join join,int intervalMinutes,String database) {
+        this(name,datasourceId,tableName,format,columns,join,intervalMinutes,database,null);
+    }
     public ExternalApiSource(String name,String datasourceId,String tableName,Format format,
                              Map<String,String> columns,Join join,int intervalMinutes) {
         this(name,datasourceId,tableName,format,columns,join,intervalMinutes,null);
     }
-    public enum Format { STANDARD, LIVEDATA, MAPPED, PUSH, DDL, EXCEL;
+    public enum Format { STANDARD, LIVEDATA, MAPPED, SQL, PUSH, DDL, EXCEL;
         boolean manual() { return this==PUSH || this==DDL || this==EXCEL; }
     }
     public record Join(String tableName, String localColumn, String remoteColumn) {}
@@ -27,12 +31,18 @@ public record ExternalApiSource(String name, String datasourceId, String tableNa
         if (name == null || name.isBlank() || name.length()>100 || datasourceId == null || datasourceId.isBlank()
                 || datasourceId.length()>64 || format==null || intervalMinutes<0 || intervalMinutes>10080)
             throw new IllegalArgumentException("Invalid API source");
-        if(database!=null){
+        if (format==Format.SQL) {
+            if (database==null || database.isBlank()) throw new IllegalArgumentException("请选择数据库");
+            ExternalApiQuery.compile(querySql,"");
+            querySql=querySql.strip();
+            tableName=null;
+        } else if (querySql!=null) throw new IllegalArgumentException("仅 SQL 查询来源允许填写查询语句");
+        if(database!=null && format!=Format.SQL){
             if(format.manual() || database.isBlank())throw new IllegalArgumentException("请选择数据库");
             identifier(tableName);
             if(join!=null)identifier(join.tableName());
         }
-        table(tableName);
+        if(format!=Format.SQL) table(tableName);
         if (format != Format.MAPPED) {
             if (join != null) throw new IllegalArgumentException("Join requires mapped format");
             columns = new LinkedHashMap<>(STANDARD);
@@ -66,6 +76,7 @@ public record ExternalApiSource(String name, String datasourceId, String tableNa
 
     String select() { return select(""); }
     String select(String prefix) {
+        if (format==Format.SQL) return ExternalApiQuery.compile(querySql,prefix);
         if (format.manual()) throw new IllegalStateException("Push sources have no SQL projection");
         var projection=new StringJoiner(", ");
         for (String field:FIELDS) {

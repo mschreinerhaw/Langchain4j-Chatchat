@@ -3,7 +3,11 @@
 .market-toolbar .market-status { width:160px; }
 .external-market .el-alert { margin-bottom:16px; }
 .external-market code { overflow-wrap:anywhere; }
-.market-fields { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); margin:12px 0; }
+.market-query :deep(.el-textarea__inner) { font: 14px/1.65 Consolas, monospace; padding: 12px 14px 24px; tab-size: 2; }
+.market-query-help { margin: -8px 0 16px; font-size: 13px; line-height: 1.8; color: var(--el-text-color-regular); }
+.market-query-help code { color: var(--el-text-color-primary); overflow-wrap: anywhere; }
+.market-saved-query summary { cursor: pointer; color: var(--el-color-primary); font-size: 14px; }
+.market-saved-query pre { padding: 12px; background: var(--el-fill-color-light); border-radius: 6px; }
 pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:30vh; overflow:auto; }
 .external-market .el-pagination { margin-top:16px; }
 

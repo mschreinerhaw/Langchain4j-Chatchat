@@ -37,12 +37,14 @@ class ExternalApiReader {
                 stmt.setMaxRows(100001);
                 var ids=new HashSet<String>();
                 try (var rows=stmt.executeQuery()) {
+                    int[] col=source.format()==ExternalApiSource.Format.SQL
+                        ? labels(rows.getMetaData()) : new int[]{1,2,3,4,5,6,7,8};
                     while (rows.next()) {
-                        String id=field(rows,1,180);
+                        String id=field(rows,col[0],180);
                         if (id.isBlank() || !ids.add(id) || ids.size()>100000)
                             throw new IllegalArgumentException("Invalid, duplicate or excessive API identities");
-                        accept.accept(new Metadata(id,field(rows,2,128),field(rows,3,200),field(rows,4,2000),
-                            field(rows,5,65536),field(rows,6,65536),field(rows,7,32),field(rows,8,100)));
+                        accept.accept(new Metadata(id,field(rows,col[1],128),field(rows,col[2],200),field(rows,col[3],2000),
+                            field(rows,col[4],65536),field(rows,col[5],65536),field(rows,col[6],32),field(rows,col[7],100)));
                     }
                 }
             } finally {
@@ -51,7 +53,20 @@ class ExternalApiReader {
         }
     }
 
+    private static int[] labels(ResultSetMetaData meta) throws SQLException {
+        var index=new HashMap<String,Integer>();
+        for(int i=1;i<=meta.getColumnCount();i++){
+            String label=meta.getColumnLabel(i).toLowerCase(Locale.ROOT);
+            if(index.put(label,i)!=null) throw new IllegalArgumentException("查询结果列名重复，请使用 AS 指定唯一列名");
+        }
+        var names=List.of("id","api_id","api_name","description","params","response_columns","state","version");
+        for(String key:List.of("id","api_id","api_name","description","state"))
+            if(!index.containsKey(key)) throw new IllegalArgumentException("查询结果缺少列 "+key);
+        return names.stream().mapToInt(key->index.getOrDefault(key,0)).toArray();
+    }
+
     private static String field(ResultSet rows,int column,int max) throws SQLException {
+        if(column==0) return "";
         String text=rows.getString(column);
         if (text==null) return "";
         if (text.length()>max) throw new IllegalArgumentException("Metadata field too large");

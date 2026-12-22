@@ -17,11 +17,17 @@ import java.util.regex.Pattern;
 public class GatewaySessions {
     public record Endpoint(String path, String method, String headers, String body, String source, String field) {}
     public record Policy(Endpoint login, Endpoint refresh, int ttlSeconds, boolean retry,
-                         String target, String name, String prefix) {}
+                         String target, String name, String prefix, GatewayAuthFlow.Flow flow) {
+        public Policy(Endpoint login, Endpoint refresh, int ttlSeconds, boolean retry,
+                      String target, String name, String prefix) {
+            this(login, refresh, ttlSeconds, retry, target, name, prefix, null);
+        }
+    }
     public record Reply(int status, String body, Map<String,List<String>> headers) {}
     private record Key(String id, URI origin, Policy policy) {}
     private static final class Slot {
         String token;
+        Map<String,String> variables;
         long issued;
     }
 
@@ -32,12 +38,18 @@ public class GatewaySessions {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
         .followRedirects(HttpClient.Redirect.NEVER).build();
 
+    private final GatewayAuthFlow authFlow = new GatewayAuthFlow(JSON, client);
+
     public static Policy validate(String config, String template, String method) {
         if (config == null || config.isBlank()) return null;
         try {
             Policy policy = JSON.readValue(config, Policy.class);
             URI origin = origin(template);
             check(policy.ttlSeconds >= 0 && policy.ttlSeconds <= 31536000, "刷新周期须在 0 到 31536000 秒之间");
+            if (policy.flow != null) {
+                new GatewayAuthFlow(JSON, null).validate(policy.flow, origin, method, policy.ttlSeconds);
+                return policy;
+            }
             check(policy.name != null && !policy.name.isBlank(), "请填写会话写入字段");
             if ("header".equals(policy.target)) {
                 HttpRequest.newBuilder().header(policy.name, Objects.toString(policy.prefix, "") + "token");
@@ -53,6 +65,8 @@ public class GatewaySessions {
             }
             return policy;
         } catch (IllegalArgumentException e) {
+            if (e instanceof GatewayAuthFlow.FlowException)
+                throw new IllegalArgumentException("网关会话配置错误：" + e.getMessage());
             if (e.getMessage() != null && e.getMessage().startsWith("网关会话")) throw e;
             throw new IllegalArgumentException("网关会话地址或请求头无效");
         } catch (Exception e) {
@@ -157,6 +171,7 @@ public class GatewaySessions {
         Slot slot = slot(key);
         Duration timeout = request.timeout().orElse(Duration.ofSeconds(10));
         try {
+            if (policy.flow != null) return sendFlow(key, slot, request, body, timeout);
             ObjectNode payload = null;
             if ("body".equals(policy.target)) {
                 JsonNode parsed = JSON.readTree(blank(body) ? "{}" : body);
@@ -196,8 +211,48 @@ public class GatewaySessions {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("网关会话请求已中断");
         } catch (Exception e) {
+            if (e instanceof GatewayAuthFlow.FlowException) throw new IllegalStateException(e.getMessage());
             if (e.getMessage() != null && e.getMessage().startsWith("网关会话配置错误：")) throw new IllegalStateException(e.getMessage());
             throw new IllegalStateException("网关会话请求失败，请检查接口连通性、超时和响应格式");
+        }
+    }
+    private Map<String,String> flowVariables(Key key, Slot slot, Duration timeout) throws Exception {
+        synchronized (slot) {
+            if (slot.variables != null && System.nanoTime() - slot.issued < Duration.ofSeconds(key.policy.ttlSeconds).toNanos())
+                return slot.variables;
+            var flow = key.policy.flow;
+            Map<String,String> previous = slot.variables;
+            slot.variables = null;
+            boolean refresh = previous != null && flow.refreshSteps() != null && !flow.refreshSteps().isEmpty();
+            slot.variables = authFlow.execute(refresh ? flow.refreshSteps() : flow.steps(), key.origin,
+                refresh ? previous : Map.of(), timeout);
+            slot.issued = System.nanoTime();
+            return slot.variables;
+        }
+    }
+
+    private Reply sendFlow(Key key, Slot slot, HttpRequest request, String body, Duration timeout) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            Map<String,String> variables = flowVariables(key, slot, timeout);
+            var response = client.send(authFlow.bind(key.policy.flow, request, body, variables), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 401 || response.statusCode() == 403) {
+                synchronized (slot) {
+                    if (slot.variables == variables) slot.variables = null;
+                }
+                if (key.policy.retry && attempt == 0) continue;
+            }
+            List<String> secrets = variables.values().stream().distinct().sorted(Comparator.comparingInt(String::length).reversed()).toList();
+            Map<String,List<String>> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            response.headers().map().forEach((name, values) -> {
+                if (!"set-cookie".equalsIgnoreCase(name) && values.stream().noneMatch(v -> secrets.stream().anyMatch(v::contains)))
+                    headers.put(name, values);
+            });
+            String text = response.body();
+            for (String value : secrets) {
+                String encoded = JSON.writeValueAsString(value);
+                text = text.replace(encoded.substring(1, encoded.length()-1), "***").replace(value, "***");
+            }
+            return new Reply(response.statusCode(), text, headers);
         }
     }
 }

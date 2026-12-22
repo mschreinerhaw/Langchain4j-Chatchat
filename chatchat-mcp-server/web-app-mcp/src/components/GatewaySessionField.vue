@@ -1,8 +1,10 @@
 <template>
   <div class="w-100">
-    <el-switch :model-value="!!policy" :disabled="disabled" active-text="自动获取并更新 sessionId" @change="toggle" />
+    <el-switch :model-value="!!policy" :disabled="disabled" active-text="启用动态认证" @change="toggle" />
     <div v-if="policy" class="mt-2 p-3 border rounded">
-      <fieldset :disabled="disabled" class="el-form el-form--label-top">
+      <GatewayAuthFlowField v-if="policy.flow" :policy="policy" :disabled="disabled" />
+      <fieldset v-else :disabled="disabled" class="el-form el-form--label-top">
+        <div class="d-flex justify-content-end mb-2"><el-button :disabled="disabled" @click="upgradeFlow">转换为多步骤认证</el-button></div>
         <div class="row g-3">
           <div class="col-md-4">
             <el-form-item label="写入位置">

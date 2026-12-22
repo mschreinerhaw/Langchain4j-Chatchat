@@ -81,6 +81,68 @@ class GatewaySessionsTest {
         assertEquals(2, logins.get());
         assertEquals(3, calls.get());
     }
+    @Test void executesMultipleStepsAndRefreshesBothCredentials() throws Exception {
+        AtomicInteger tokenCalls = new AtomicInteger(), loginCalls = new AtomicInteger(), refreshCalls = new AtomicInteger();
+        server.createContext("/token", exchange -> {
+            assertEquals("grant_type=client_credentials", new String(exchange.getRequestBody().readAllBytes()));
+            tokenCalls.incrementAndGet();
+            reply(exchange, "{\"access_token\":\"access-1\"}");
+        });
+        server.createContext("/gateway-login", exchange -> {
+            assertEquals("Bearer access-1", exchange.getRequestHeaders().getFirst("Authorization"));
+            assertEquals("client=access-1", exchange.getRequestURI().getRawQuery());
+            loginCalls.incrementAndGet();
+            exchange.getResponseHeaders().add("X-Session", "session-1");
+            reply(exchange, "{\"refresh_token\":\"refresh-1\"}");
+        });
+        server.createContext("/gateway-refresh", exchange -> {
+            assertEquals("refresh-1", json.readTree(exchange.getRequestBody()).path("refresh").asText());
+            refreshCalls.incrementAndGet();
+            reply(exchange, "{\"access\":\"access-2\",\"session\":\"session-2\"}");
+        });
+        server.createContext("/protected", exchange -> {
+            String token = exchange.getRequestHeaders().getFirst("Authorization");
+            String session = json.readTree(exchange.getRequestBody()).path("session").asText();
+            assertEquals(token.endsWith("1") ? "session-1" : "session-2", session);
+            reply(exchange, json.writeValueAsString(java.util.Map.of("token", token, "session", session)));
+        });
+        String endpoint = url.replace("/data", "/protected");
+        var steps = java.util.List.of(
+            new GatewayAuthFlow.Step("/token","POST","{}","{\"grant_type\":\"client_credentials\"}","form",
+                java.util.List.of(new GatewayAuthFlow.Output("access","json","access_token"))),
+            new GatewayAuthFlow.Step("/gateway-login","POST","{\"Authorization\":\"Bearer {{access}}\"}","{}","json",
+                java.util.List.of(new GatewayAuthFlow.Output("session","header","X-Session"),new GatewayAuthFlow.Output("refresh","json","refresh_token")), "{\"client\":\"{{access}}\"}"));
+        var refresh = new GatewayAuthFlow.Step("/gateway-refresh","POST","{}","{\"refresh\":\"{{refresh}}\"}","json",
+            java.util.List.of(new GatewayAuthFlow.Output("access","json","access"),new GatewayAuthFlow.Output("session","json","session")));
+        var flow = new GatewayAuthFlow.Flow(steps, java.util.List.of(refresh), java.util.List.of(
+            new GatewayAuthFlow.Binding("header","Authorization","Bearer {{access}}"),
+            new GatewayAuthFlow.Binding("body","session","{{session}}")));
+        String config = json.writeValueAsString(new GatewaySessions.Policy(null,null,1,false,null,null,null,flow));
+        var request = HttpRequest.newBuilder(URI.create(endpoint)).POST(HttpRequest.BodyPublishers.noBody()).build();
+        var first = sessions.send("flow", endpoint, config, request, "{}");
+        assertEquals(200,first.status());
+        assertFalse(first.body().contains("access-1"));
+        assertFalse(first.body().contains("session-1"));
+        assertEquals(200,sessions.send("flow", endpoint, config,request,"{}").status());
+        assertEquals(1,tokenCalls.get());
+        Thread.sleep(1050);
+        var renewed = sessions.send("flow",endpoint,config,request,"{}");
+        assertEquals(200,renewed.status());
+        assertFalse(renewed.body().contains("access-2"));
+        assertFalse(renewed.body().contains("session-2"));
+        assertEquals(1,refreshCalls.get());
+        assertEquals(1,loginCalls.get());
+        assertThrows(IllegalArgumentException.class, () -> GatewaySessions.validate(
+            config.replace("{{access}}","{{unknown}}"),endpoint,"POST"));
+    }
+
+    private void reply(com.sun.net.httpserver.HttpExchange exchange, String body) throws java.io.IOException {
+        byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(200,bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
+    }
+
     @Test void retryOnlyWhenEnabledAndMaskEcho() throws Exception {
         var result = get(policy(100,true,null));
         assertEquals(200,result.status());
